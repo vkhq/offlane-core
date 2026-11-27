@@ -1,5 +1,6 @@
 // The launcher's shared types, used by the main process and the launcher page.
 // No Electron, Node or React imports, since both sides load this.
+import type { ExternalToolId } from '../externalTools';
 import type { FileKind } from '../fileKinds';
 
 /** Where an item came from. */
@@ -25,8 +26,15 @@ export const LAUNCHER_IPC = {
   resize: 'launcher:resize',
   run: 'launcher:run',
   shown: 'launcher:shown',
+  state: 'launcher:state',
   willHide: 'launcher:will-hide',
 } as const;
+
+/** What the page asks main for each time it shows (`launcher:state`). */
+export interface LauncherState {
+  /** Programs turned on in Settings › Toolkits: their tools are listed. */
+  enabledExternal: ExternalToolId[];
+}
 
 /** main → main window: open a tool in a new tab. */
 export const APP_OPEN = 'app:open';
