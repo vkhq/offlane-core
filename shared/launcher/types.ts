@@ -5,12 +5,19 @@ import type { FileKind } from '../fileKinds';
 import type { FrecencyTable } from './frecency';
 
 /** Where an item came from. */
-export type Source = 'tool' | 'command';
+export type Source = 'tool' | 'command' | 'app';
 
 /** What can be done to an item: a tool opens (now, or in a background
- *  tab), a command runs, and either can have its ranking reset. Main runs
- *  each by id, and refuses one the item doesn't have. */
-export type ActionId = 'open' | 'open-background' | 'run' | 'reset-ranking';
+ *  tab), a command runs, an app opens, shows in Finder or has its path
+ *  copied, and any can have its ranking reset. Main runs each by id, and
+ *  refuses one the item doesn't have. */
+export type ActionId =
+  | 'open'
+  | 'open-background'
+  | 'run'
+  | 'reveal'
+  | 'copy-path'
+  | 'reset-ranking';
 
 /** One action as the ⌘K panel lists it (`launcher:actions`). */
 export interface ActionDescriptor {
@@ -33,6 +40,9 @@ export interface LauncherItem {
   keywords?: string[];
   /** For files: which tools can take it. */
   kind?: FileKind;
+  /** An icon main makes and caches (an app's), asked for by key with
+   *  `launcher:icons` once its row shows. */
+  icon?: { type: 'cached'; key: string };
   /** What can be done to it, the first being what ↵ does. */
   actions: ActionId[];
 }
@@ -43,6 +53,28 @@ export interface RunRequest {
   action: ActionId;
   /** What was typed when it ran. */
   query: string;
+}
+
+/** An item with the score it ranked by, so results ranked in main and in
+ *  the page can be merged into one list. */
+export interface ScoredItem {
+  item: LauncherItem;
+  score: number;
+}
+
+/** The page asks main for the items only it knows (apps) that match what
+ *  was typed (`launcher:search`); an empty query asks for the ones used
+ *  most. */
+export interface SearchRequest {
+  /** Rises with each request: an answer to an older one is dropped. */
+  requestId: number;
+  query: string;
+}
+
+/** Main's answer: its items, scored as rank() and suggest() score. */
+export interface SearchResponse {
+  requestId: number;
+  items: ScoredItem[];
 }
 
 /** Main's answer to a run request. */
@@ -58,10 +90,12 @@ export interface RunResult {
 export const LAUNCHER_IPC = {
   actions: 'launcher:actions',
   hide: 'launcher:hide',
+  icons: 'launcher:icons',
   painted: 'launcher:painted',
   ready: 'launcher:ready',
   resize: 'launcher:resize',
   run: 'launcher:run',
+  search: 'launcher:search',
   shown: 'launcher:shown',
   state: 'launcher:state',
   willHide: 'launcher:will-hide',

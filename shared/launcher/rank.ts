@@ -13,7 +13,7 @@ import {
   valueAt,
 } from './frecency';
 import { normalize } from './normalize';
-import type { LauncherItem, Source } from './types';
+import type { LauncherItem, ScoredItem, Source } from './types';
 
 export { normalize };
 
@@ -38,8 +38,16 @@ const FRECENCY_WEIGHT = 0.35;
 const AFFINITY_WEIGHT = 0.6;
 
 /** A small lift by kind of item, and the order kinds tie-break in. */
-const PRIOR: Record<Source, number> = { tool: 0.15, command: 0.1 };
-const SOURCE_ORDER: Record<Source, number> = { tool: 0, command: 1 };
+const PRIOR: Record<Source, number> = { tool: 0.15, command: 0.1, app: 0 };
+const SOURCE_ORDER: Record<Source, number> = { tool: 0, command: 1, app: 2 };
+
+/** The order of scored items: by score, then kind, then title, so the
+ *  order never jumps around as the query grows. Also merges items scored
+ *  apart (apps in main, tools in the page) into one list. */
+export const byScore = (a: ScoredItem, b: ScoredItem) =>
+  b.score - a.score ||
+  SOURCE_ORDER[a.item.source] - SOURCE_ORDER[b.item.source] ||
+  a.item.title.localeCompare(b.item.title);
 
 /** Affinity counts fully once a prefix has led somewhere this many times. */
 const AFFINITY_CONFIDENT = 3;
@@ -168,6 +176,16 @@ export function rank(
   context?: RankContext,
   limit = 8,
 ): LauncherItem[] {
+  return rankScored(query, items, context, limit).map(({ item }) => item);
+}
+
+/** rank(), with each item's score. */
+export function rankScored(
+  query: string,
+  items: readonly LauncherItem[],
+  context?: RankContext,
+  limit = 8,
+): ScoredItem[] {
   if (!normalize(query)) return [];
   const fMax = context
     ? Math.max(
@@ -187,14 +205,9 @@ export function rank(
       return { item, match, score: match * (1 + learnt) + PRIOR[item.source] };
     })
     .filter(({ match }) => match >= MIN_MATCH)
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        SOURCE_ORDER[a.item.source] - SOURCE_ORDER[b.item.source] ||
-        a.item.title.localeCompare(b.item.title),
-    )
-    .slice(0, limit)
-    .map(({ item }) => item);
+    .map(({ item, score }) => ({ item, score }))
+    .sort(byScore)
+    .slice(0, limit);
 }
 
 /**
@@ -210,18 +223,27 @@ export function suggest(
   now: number,
   limit = 8,
 ): LauncherItem[] {
+  return suggestScored(items, frecency, now, limit).map(({ item }) => item);
+}
+
+/** suggest(), with each item's frecency now as its score. */
+export function suggestScored(
+  items: readonly LauncherItem[],
+  frecency: FrecencyTable,
+  now: number,
+  limit = 8,
+): ScoredItem[] {
   return items
     .map((item) => {
       const entry = frecency[item.id];
       return {
         item,
-        value: entry ? valueAt(entry, now, FRECENCY_HALF_LIFE) : 0,
+        score: entry ? valueAt(entry, now, FRECENCY_HALF_LIFE) : 0,
       };
     })
-    .filter(({ value }) => value > 0)
+    .filter(({ score }) => score > 0)
     .sort(
-      (a, b) => b.value - a.value || a.item.title.localeCompare(b.item.title),
+      (a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title),
     )
-    .slice(0, limit)
-    .map(({ item }) => item);
+    .slice(0, limit);
 }
