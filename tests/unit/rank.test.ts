@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { matchScore, normalize, rank } from '../../shared/launcher/rank';
+import { readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import {
+  affinityKeys,
+  bump,
+  AFFINITY_HALF_LIFE,
+} from '../../shared/launcher/frecency';
+import {
+  matchScore,
+  normalize,
+  rank,
+  type RankContext,
+  suggest,
+} from '../../shared/launcher/rank';
+import { LauncherStore } from '../../main/launcher/store';
+import { allItems } from './launcherItems';
 import type { LauncherItem } from '../../shared/launcher/types';
 
 const tool = (title: string, keywords?: string[]): LauncherItem => ({
@@ -9,6 +27,7 @@ const tool = (title: string, keywords?: string[]): LauncherItem => ({
   source: 'tool',
   title,
   keywords,
+  actions: ['open'],
 });
 
 const titles = (items: LauncherItem[]) => items.map((item) => item.title);
@@ -109,12 +128,120 @@ describe('rank', () => {
       tool(`Tool ${String(i).padStart(2, '0')}`),
     );
     assert.equal(rank('tool', many).length, 8);
-    assert.deepEqual(titles(rank('tool', many, 2)), ['Tool 00', 'Tool 01']);
+    assert.deepEqual(titles(rank('tool', many, undefined, 2)), [
+      'Tool 00',
+      'Tool 01',
+    ]);
   });
 
   test("doesn't change the list it was given", () => {
     const before = titles(items);
     rank('video', items);
     assert.deepEqual(titles(items), before);
+  });
+});
+
+type Use = { id: string; query: string; times: number; daysAgo: number };
+type Case = { query: string; expectTop: string[]; expectNone?: boolean };
+type Learnt = Case & { about: string; uses: Use[] };
+
+const golden = JSON.parse(
+  readFileSync(path.join(__dirname, 'fixtures', 'ranking.json'), 'utf8'),
+) as { cases: Case[]; learnt: Learnt[] };
+
+const DAY = 24 * 60 * 60 * 1000;
+const now = Date.UTC(2026, 10, 30, 12);
+
+/** What the launcher would have learnt from `uses`, replayed with bump. */
+function learntFrom(uses: Use[]): RankContext {
+  const context: RankContext = { frecency: {}, affinity: {}, now };
+  for (const use of uses) {
+    const at = now - use.daysAgo * DAY;
+    for (let i = 0; i < use.times; i++) {
+      context.frecency[use.id] = bump(context.frecency[use.id], at);
+      for (const key of affinityKeys(use.query)) {
+        const table = (context.affinity[key] ??= {});
+        table[use.id] = bump(table[use.id], at, 1, AFFINITY_HALF_LIFE);
+      }
+    }
+  }
+  return context;
+}
+
+const ids = (items: { id: string }[]) => items.map((item) => item.id);
+
+describe('golden ranking, nothing learnt', () => {
+  for (const { query, expectTop, expectNone } of golden.cases) {
+    test(`"${query}"`, () => {
+      const top = ids(rank(query, allItems));
+      if (expectNone) assert.deepEqual(top, []);
+      else assert.deepEqual(top.slice(0, expectTop.length), expectTop);
+    });
+  }
+});
+
+describe('golden ranking, after use', () => {
+  for (const { about, uses, query, expectTop } of golden.learnt) {
+    test(about, () => {
+      const top = ids(rank(query, allItems, learntFrom(uses)));
+      assert.deepEqual(top.slice(0, expectTop.length), expectTop);
+    });
+  }
+});
+
+test('using Compress PDF three times makes "comp" put it first', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'launcher-rank-'));
+  try {
+    const store = new LauncherStore(path.join(dir, 'launcher.json'), () => now);
+    assert.equal(ids(rank('comp', allItems))[0], 'tool:compress-images');
+    for (let i = 0; i < 3; i++) store.recordUse('tool:compress-pdf', 'comp', 1);
+    const { frecency, affinity } = store.snapshot();
+    assert.equal(
+      ids(rank('comp', allItems, { frecency, affinity, now }))[0],
+      'tool:compress-pdf',
+    );
+    store.flush();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('suggest', () => {
+  const at = (daysAgo: number) => now - daysAgo * DAY;
+  const titles = (items: { title: string }[]) => items.map((i) => i.title);
+
+  test('nothing used yet: no suggestions (the page shows its defaults)', () => {
+    assert.deepEqual(suggest(allItems, {}, now), []);
+  });
+
+  test('the items used most, by frecency now', () => {
+    const frecency = {
+      'tool:trim-video': bump(bump(undefined, at(1)), at(1)), // 2, a day ago
+      'tool:video-to-gif': bump(undefined, at(0)), // 1, today
+      'command:history': [8, at(28)] as [number, number], // 8 → 0.5
+    };
+    assert.deepEqual(titles(suggest(allItems, frecency, now)), [
+      'Trim Video',
+      'Video to GIF',
+      'History',
+    ]);
+  });
+
+  test('at most 8, and equal values by title', () => {
+    const frecency = Object.fromEntries(
+      allItems.slice(0, 12).map((item) => [item.id, [1, now]]),
+    ) as Record<string, [number, number]>;
+    const top = suggest(allItems, frecency, now);
+    assert.equal(top.length, 8);
+    const sorted = [...titles(top)].sort((a, b) => a.localeCompare(b));
+    assert.deepEqual(titles(top), sorted);
+  });
+
+  test('ids no longer listed are skipped', () => {
+    const frecency = {
+      'tool:gone-tool': [5, now] as [number, number],
+      'tool:mute-video': [1, now] as [number, number],
+    };
+    assert.deepEqual(titles(suggest(allItems, frecency, now)), ['Mute Video']);
   });
 });

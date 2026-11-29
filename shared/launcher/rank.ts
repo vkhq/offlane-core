@@ -1,7 +1,21 @@
-// Orders launcher items for a query. Plain prefix and substring rules are
-// enough for about 40 tools.
+// Orders launcher items for a query. How well each matches (prefix rules,
+// or a fuzzy match that forgives missing letters) is scaled up by how often
+// and how lately it was used (frecency), and by how often this query led to
+// it before (affinity).
 // No Electron, Node or React imports, since both sides load this.
-import type { LauncherItem } from './types';
+import fuzzysort from 'fuzzysort';
+
+import {
+  affinityKeys,
+  AFFINITY_HALF_LIFE,
+  type FrecencyTable,
+  FRECENCY_HALF_LIFE,
+  valueAt,
+} from './frecency';
+import { normalize } from './normalize';
+import type { LauncherItem, Source } from './types';
+
+export { normalize };
 
 /** Score for each way a query can match, best first. */
 const SCORE = {
@@ -13,17 +27,29 @@ const SCORE = {
   keywordContains: 0.6,
 } as const;
 
-/**
- * Text as it is compared: lower case, accents stripped (so "resume" finds
- * "Résumé"), trimmed, with runs of spaces collapsed to one.
- */
-export function normalize(text: string): string {
-  return text
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .trim()
-    .replace(/\s+/g, ' ');
+/** Matches weaker than this are dropped: below it, fuzzy matches are noise. */
+export const MIN_MATCH = 0.35;
+
+/** A keyword match counts a little less than the same title match. */
+const KEYWORD_WEIGHT = 0.85;
+
+/** How much frecency (α) and affinity (β) scale up a match. */
+const FRECENCY_WEIGHT = 0.35;
+const AFFINITY_WEIGHT = 0.6;
+
+/** A small lift by kind of item, and the order kinds tie-break in. */
+const PRIOR: Record<Source, number> = { tool: 0.15, command: 0.1 };
+const SOURCE_ORDER: Record<Source, number> = { tool: 0, command: 1 };
+
+/** Affinity counts fully once a prefix has led somewhere this many times. */
+const AFFINITY_CONFIDENT = 3;
+
+/** What the launcher has learnt from use, for ranking (launcher.json). */
+export interface RankContext {
+  frecency: FrecencyTable;
+  affinity: Record<string, FrecencyTable>;
+  /** The time to decay scores to: now. */
+  now: number;
 }
 
 /** The words of normalised text: runs of letters and digits. */
@@ -71,22 +97,130 @@ export function matchScore(query: string, item: LauncherItem): number {
   return 0;
 }
 
+/** A fuzzy match of the query in `text`, from 0 to 1: forgives letters
+ *  left out ("trnscribe" still finds Transcribe). */
+function fuzzy(query: string, text: string): number {
+  return fuzzysort.single(query, text)?.score ?? 0;
+}
+
 /**
- * The items that match a query, best first, at most `limit` of them. Equal
- * scores go by title, so the order never jumps around as the query grows.
- * An empty query gives none.
+ * How well an item matches a query, from 0 to 1: the better of the prefix
+ * rules (matchScore) and a fuzzy match of its title, or of a keyword (which
+ * counts a little less).
+ */
+export function matchQuality(query: string, item: LauncherItem): number {
+  const q = normalize(query);
+  if (!q) return 0;
+  const keywordFuzzy = (item.keywords ?? []).map(
+    (keyword) => fuzzy(q, normalize(keyword)) * KEYWORD_WEIGHT,
+  );
+  return Math.max(
+    matchScore(q, item),
+    fuzzy(q, normalize(item.title)),
+    ...keywordFuzzy,
+  );
+}
+
+/** Frecency F, 0 to 1: the item's decayed use, on a log scale against the
+ *  most-used item's, so the busiest item scores 1. */
+function frecencyOf(id: string, context: RankContext, fMax: number): number {
+  const entry = context.frecency[id];
+  if (!entry || fMax <= 0) return 0;
+  const f = valueAt(entry, context.now, FRECENCY_HALF_LIFE);
+  return Math.log1p(f) / Math.log1p(fMax);
+}
+
+/**
+ * Affinity A, 0 to 1: of the picks made after typing this query's start
+ * (its 1–4-character prefixes), the share that went to this item; damped
+ * until a prefix has led somewhere 3 times. The best prefix counts.
+ */
+function affinityOf(id: string, query: string, context: RankContext): number {
+  let best = 0;
+  for (const key of affinityKeys(query)) {
+    const table = context.affinity[key];
+    if (!table?.[id]) continue;
+    const values = Object.values(table).map((entry) =>
+      valueAt(entry, context.now, AFFINITY_HALF_LIFE),
+    );
+    const total = values.reduce((sum, value) => sum + value, 0);
+    if (total <= 0) continue;
+    const share = valueAt(table[id], context.now, AFFINITY_HALF_LIFE) / total;
+    best = Math.max(best, share * Math.min(1, total / AFFINITY_CONFIDENT));
+  }
+  return best;
+}
+
+/**
+ * The items that match a query, best first, at most `limit` of them.
+ *
+ * Each item scores S = M · (1 + 0.35·F + 0.6·A) + prior: its match M,
+ * scaled up by frecency F and affinity A, plus +0.15 for tools and +0.10
+ * for commands. Learning scales a match rather than adding to it, so a
+ * well-used item can't outrank a much better match. Items matching under
+ * 0.35 are dropped. Equal scores go by kind, then title, so the order never
+ * jumps around as the query grows. An empty query gives none: see
+ * suggest().
  */
 export function rank(
   query: string,
   items: readonly LauncherItem[],
+  context?: RankContext,
   limit = 8,
 ): LauncherItem[] {
   if (!normalize(query)) return [];
+  const fMax = context
+    ? Math.max(
+        0,
+        ...Object.values(context.frecency).map((entry) =>
+          valueAt(entry, context.now, FRECENCY_HALF_LIFE),
+        ),
+      )
+    : 0;
   return items
-    .map((item) => ({ item, score: matchScore(query, item) }))
-    .filter(({ score }) => score > 0)
+    .map((item) => {
+      const match = matchQuality(query, item);
+      const learnt = context
+        ? FRECENCY_WEIGHT * frecencyOf(item.id, context, fMax) +
+          AFFINITY_WEIGHT * affinityOf(item.id, query, context)
+        : 0;
+      return { item, match, score: match * (1 + learnt) + PRIOR[item.source] };
+    })
+    .filter(({ match }) => match >= MIN_MATCH)
     .sort(
-      (a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title),
+      (a, b) =>
+        b.score - a.score ||
+        SOURCE_ORDER[a.item.source] - SOURCE_ORDER[b.item.source] ||
+        a.item.title.localeCompare(b.item.title),
+    )
+    .slice(0, limit)
+    .map(({ item }) => item);
+}
+
+/**
+ * What to suggest before anything is typed: the items used most, by their
+ * frecency now, at most `limit` of them. Items never used (or whose use has
+ * faded to nothing) aren't suggested, nor are ids no longer in `items` (a
+ * tool turned off, say). Equal values go by title. Empty when nothing has
+ * been used yet: the page then shows its defaults.
+ */
+export function suggest(
+  items: readonly LauncherItem[],
+  frecency: FrecencyTable,
+  now: number,
+  limit = 8,
+): LauncherItem[] {
+  return items
+    .map((item) => {
+      const entry = frecency[item.id];
+      return {
+        item,
+        value: entry ? valueAt(entry, now, FRECENCY_HALF_LIFE) : 0,
+      };
+    })
+    .filter(({ value }) => value > 0)
+    .sort(
+      (a, b) => b.value - a.value || a.item.title.localeCompare(b.item.title),
     )
     .slice(0, limit)
     .map(({ item }) => item);
