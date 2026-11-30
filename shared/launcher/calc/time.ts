@@ -59,7 +59,9 @@ const TIME = String.raw`(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)(?![a-z])|\d{1,2}:\
 
 // ---- Amounts of time
 
-const UNITS: [RegExp, unit: 'minute' | 'day' | 'month', size: number][] = [
+type Units = [RegExp, unit: 'minute' | 'day' | 'month', size: number][];
+
+const UNITS: Units = [
   [/^(?:minutes?|mins?)$/i, 'minute', 1],
   [/^(?:hours?|hrs?|h)$/i, 'minute', 60],
   [/^(?:days?|d)$/i, 'day', 1],
@@ -77,7 +79,7 @@ interface Span {
 }
 
 /** "3 weeks", "1 month and 2 days", "a week". */
-function spanOf(text: string, locale?: string): Span | null {
+function spanOf(text: string, locale?: string, units = UNITS): Span | null {
   const decimal = separatorsOf(locale).decimal === ',' ? /,(?=\d)/g : /(?!)/;
   const plain = text
     .trim()
@@ -90,7 +92,7 @@ function spanOf(text: string, locale?: string): Span | null {
   for (const [, amount, word] of plain.matchAll(
     /(\d+(?:\.\d+)?)\s*([a-z]+)/gi,
   )) {
-    const unit = UNITS.find(([pattern]) => pattern.test(word));
+    const unit = units.find(([pattern]) => pattern.test(word));
     if (!unit) return null;
     const size = Number(amount) * unit[2];
     if (unit[1] === 'minute') span.minutes += size;
@@ -100,6 +102,41 @@ function spanOf(text: string, locale?: string): Span | null {
     else span.months += size;
   }
   return span;
+}
+
+/** Said of a timer, where "m" can't be metres. */
+const TIMER_UNITS: Units = [
+  [/^m$/i, 'minute', 1],
+  [/^(?:seconds?|secs?|s)$/i, 'minute', 1 / 60],
+  ...UNITS,
+];
+
+/** How long, in ms: "25m", "1h 30m", "half an hour", "1:30" (minutes and
+ *  seconds), "1:30:00", or minutes as a bare number. Null for what isn't, or
+ *  is days or more. */
+export function durationOf(text: string, locale?: string): number | null {
+  const plain = text
+    .trim()
+    .toLowerCase()
+    .replace(/^half an hour$/, '30 min')
+    .replace(/^(?:an? hour and a half)$/, '90 min');
+  const clock = /^(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)$/.exec(plain);
+  if (clock) {
+    const [hours, minutes, seconds] = clock.slice(1).map((n) => Number(n ?? 0));
+    return clock[1] && minutes > 59
+      ? null
+      : ((hours * 60 + minutes) * 60 + seconds) * 1000;
+  }
+  const bare = /^\d+(?:[.,]\d+)?$/.test(plain) ? `${plain} min` : plain;
+  // "2h30" ends in minutes.
+  const span = spanOf(
+    bare.replace(/(\d\s*h)\s*(\d{1,2})$/, '$1 $2 min'),
+    locale,
+    TIMER_UNITS,
+  );
+  return span && !span.days && !span.months
+    ? Math.round(span.minutes * 60_000)
+    : null;
 }
 
 // ---- Dates

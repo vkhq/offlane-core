@@ -7,6 +7,7 @@ import { FINDER_FILES_ID, FINDER_REFUSED_ID, finderToolOf } from './finder';
 import { quickTitle } from './quickTools';
 import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
 import { isLibraryId } from './quicklinks-library';
+import { NEW_TIMER_ID } from './timers';
 import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import { isSettingId } from './settingsPanes';
 import type { ActionDescriptor, ActionId, RunRequest, Source } from './types';
@@ -61,6 +62,21 @@ export const APP_COMMANDS = [
     keywords: ['google', 'youtube', 'wikipedia', 'search engines'],
   },
   {
+    id: 'command:start-timer',
+    title: 'Start Timer',
+    keywords: ['countdown', 'alarm', 'remind', 'stopwatch'],
+  },
+  {
+    id: 'command:pomodoro',
+    title: 'Start Pomodoro',
+    keywords: ['focus', 'timer', 'break', 'work'],
+  },
+  {
+    id: 'command:timers',
+    title: 'Timers',
+    keywords: ['running', 'cancel timer', 'stop timer', 'countdown'],
+  },
+  {
     id: 'command:about-launcher',
     title: 'About Launcher',
     keywords: ['help', 'shortcuts', 'keys', 'version'],
@@ -90,6 +106,8 @@ export const ITEM_ACTIONS = {
   calc: ['copy-result', 'copy-expression'],
   quicklink: QUICKLINK_ACTIONS,
   library: ['add'],
+  timer: ['cancel-timer'],
+  'new-timer': ['start-timer'],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -109,6 +127,8 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   calc: 'copy-expression',
   quicklink: null,
   library: null,
+  timer: null,
+  'new-timer': null,
 };
 
 const ACTION_TITLES: Record<ActionId, string> = {
@@ -128,6 +148,8 @@ const ACTION_TITLES: Record<ActionId, string> = {
   edit: 'Edit Quicklink',
   delete: 'Delete Quicklink',
   add: 'Add Quicklink',
+  'start-timer': 'Start Timer',
+  'cancel-timer': 'Cancel Timer',
   'set-alias': 'Set Alias…',
   'set-hotkey': 'Set Hotkey…',
   'reset-ranking': 'Reset Ranking',
@@ -168,7 +190,9 @@ export type CheckedItem =
   | { kind: 'context'; itemId: string }
   | { kind: 'calc'; itemId: string }
   | { kind: 'quicklink'; itemId: string; id: string }
-  | { kind: 'library'; itemId: string };
+  | { kind: 'library'; itemId: string }
+  | { kind: 'timer'; itemId: string }
+  | { kind: 'new-timer'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -226,6 +250,11 @@ export function checkItemId(
     return known.has(itemId)
       ? { kind: 'quicklink', itemId, id: quicklink }
       : null;
+  }
+  // What is typed, which main reads again.
+  if (itemId === NEW_TIMER_ID) return { kind: 'new-timer', itemId };
+  if (itemId.startsWith('timer:')) {
+    return known.has(itemId) ? { kind: 'timer', itemId } : null;
   }
   if (isLibraryId(itemId)) return { kind: 'library', itemId };
   const tool = TOOL_ID.exec(itemId);

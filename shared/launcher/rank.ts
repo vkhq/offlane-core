@@ -53,6 +53,8 @@ const PRIOR: Record<Source, number> = {
   calc: 0,
   quicklink: 0.03,
   library: 0,
+  timer: 0,
+  'new-timer': 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -66,6 +68,8 @@ const SOURCE_ORDER: Record<Source, number> = {
   calc: 8,
   quicklink: 9,
   library: 10,
+  timer: 10,
+  'new-timer': 10,
 };
 
 /** The order of scored items: by score, then kind, then title, so the

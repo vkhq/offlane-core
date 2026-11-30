@@ -22,12 +22,15 @@ export type Source =
   | 'context'
   | 'calc'
   | 'quicklink'
-  | 'library';
+  | 'library'
+  | 'timer'
+  | 'new-timer';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
  *  copied, a file those and more, an answer and what it answers are copied,
- *  a quicklink is filled in, changed or deleted, or added from the library, and any but a file can have its ranking
+ *  a quicklink is filled in, changed or deleted, or added from the library,
+ *  a timer is started or cancelled, and any but a file can have its ranking
  *  reset. Main runs each by id, and
  *  refuses one the item doesn't have. */
 export type ActionId =
@@ -47,6 +50,8 @@ export type ActionId =
   | 'edit'
   | 'delete'
   | 'add'
+  | 'start-timer'
+  | 'cancel-timer'
   | 'set-alias'
   | 'set-hotkey'
   | 'reset-ranking';
@@ -222,13 +227,26 @@ export interface LauncherSettings {
   hotkey: string;
   /** Whether it asks Finder what is selected, on each show. */
   useFinderSelection: boolean;
+  /** Whether its icon is in the menu bar, while it is on. */
+  showInMenuBar: boolean;
 }
+
+/** Whether Offlane opens at login: macOS keeps it, and may want the person to
+ *  allow it in System Settings first. */
+export type OpenAtLogin = 'on' | 'off' | 'needs-approval';
+
+/** A change to the settings. */
+export type LauncherSettingsPatch = Partial<
+  LauncherSettings & { openAtLogin: boolean }
+>;
 
 /** The settings, and how they stand now, for Settings › Launcher. */
 export interface LauncherSettingsState extends LauncherSettings {
   /** Whether macOS gave the launcher its hotkey; false when another app
    *  holds it. True while the launcher is off. */
   hotkeyOk: boolean;
+  /** Null where it can't be had: in development. */
+  openAtLogin: OpenAtLogin | null;
   /** The aliases and hotkeys given to items. */
   bindings: BindingRow[];
   /** A hotkey just asked for that couldn't be had: the one before stays. */
@@ -243,18 +261,21 @@ export const LAUNCHER_SETTINGS_IPC = {
   stopRecording: 'launcher-settings:stop-recording',
   resetLearning: 'launcher-settings:reset-learning',
   removeBinding: 'launcher-settings:remove-binding',
+  openLoginItems: 'launcher-settings:open-login-items',
 } as const;
 
 /** What the main window's preload exposes as `window.launcherSettings`. */
 export interface LauncherSettingsApi {
   get(): Promise<LauncherSettingsState>;
   /** Changes settings; a new hotkey is tried at once (see `rejected`). */
-  set(patch: Partial<LauncherSettings>): Promise<LauncherSettingsState>;
+  set(patch: LauncherSettingsPatch): Promise<LauncherSettingsState>;
   /** While a new hotkey is being pressed, the current one doesn't fire. */
   startRecording(): Promise<void>;
   stopRecording(): Promise<void>;
   /** Deletes an item's alias and hotkey. */
   removeBinding(itemId: string): Promise<LauncherSettingsState>;
+  /** Shows System Settings › Login Items. */
+  openLoginItems(): Promise<void>;
   /** Forgets frecency, affinity and Calculator History; settings stay. */
   resetLearning(): Promise<void>;
 }

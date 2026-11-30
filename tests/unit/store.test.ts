@@ -111,16 +111,19 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     enabled: true,
     hotkey: 'Alt+Space',
     useFinderSelection: false,
+    showInMenuBar: true,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
   store.setSettings({ useFinderSelection: true });
+  store.setSettings({ showInMenuBar: false });
   store.flush();
   // As the next launch reads them.
   assert.deepEqual(new LauncherStore(filePath, () => t0).getSettings(), {
     enabled: false,
     hotkey: 'Control+Alt+L',
     useFinderSelection: true,
+    showInMenuBar: false,
   });
 });
 
@@ -132,13 +135,19 @@ test('bad settings on disk fall back to the defaults', () => {
       v: 1,
       frecency: {},
       affinity: {},
-      settings: { enabled: 'yes', hotkey: 'Shift+L', useFinderSelection: 1 },
+      settings: {
+        enabled: 'yes',
+        hotkey: 'Shift+L',
+        useFinderSelection: 1,
+        showInMenuBar: 'no',
+      },
     }),
   );
   assert.deepEqual(new LauncherStore(filePath, () => t0).getSettings(), {
     enabled: true,
     hotkey: 'Alt+Space',
     useFinderSelection: false,
+    showInMenuBar: true,
   });
 });
 
@@ -200,12 +209,14 @@ test('reset forgets everything, settings too, at once', () => {
     calcHistory: [],
     quicklinks: [],
     bindings: {},
+    jobs: [],
     settings: {},
   });
   assert.deepEqual(store.getSettings(), {
     enabled: true,
     hotkey: 'Alt+Space',
     useFinderSelection: false,
+    showInMenuBar: true,
   });
 });
 
