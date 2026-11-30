@@ -11,4 +11,5 @@ export default defineTool({
   requires: ['media'],
   // Runs the person's own yt-dlp; the app never ships one.
   enabledBy: 'ytdlp',
+  keywords: ['save video', 'link', 'url', 'online', 'web', 'offline', 'stream'],
 });

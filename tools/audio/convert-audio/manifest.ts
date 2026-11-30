@@ -9,4 +9,16 @@ export default defineTool({
   accepts: ['audio'],
   banner,
   requires: ['media'],
+  keywords: [
+    'mp3',
+    'm4a',
+    'wav',
+    'flac',
+    'ogg',
+    'opus',
+    'aiff',
+    'alac',
+    'aac',
+    'change format',
+  ],
 });

@@ -8,4 +8,15 @@ export default defineTool({
   icon: Images,
   accepts: ['image'],
   banner,
+  keywords: [
+    'heic',
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'avif',
+    'tiff',
+    'photos',
+    'change format',
+  ],
 });

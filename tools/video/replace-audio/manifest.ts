@@ -9,4 +9,13 @@ export default defineTool({
   accepts: ['video'],
   banner,
   requires: ['media'],
+  keywords: [
+    'swap audio',
+    'new soundtrack',
+    'music',
+    'background music',
+    'add music',
+    'dub',
+    'voiceover',
+  ],
 });

@@ -8,4 +8,13 @@ export default defineTool({
   icon: FileArchive,
   accepts: ['pdf'],
   banner,
+  keywords: [
+    'smaller',
+    'reduce size',
+    'optimise',
+    'optimize',
+    'mb',
+    'email',
+    'upload',
+  ],
 });

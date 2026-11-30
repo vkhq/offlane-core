@@ -10,4 +10,5 @@ export default defineTool({
   oneFile: true,
   banner,
   requires: ['media'],
+  keywords: ['cut', 'clip', 'shorten', 'start', 'end', 'snip', 'ringtone'],
 });

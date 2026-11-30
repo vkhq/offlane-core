@@ -8,4 +8,12 @@ export default defineTool({
   icon: RotateCw,
   accepts: ['image'],
   banner,
+  keywords: [
+    'sideways',
+    'upright',
+    'upside down',
+    'mirror',
+    'orientation',
+    'straighten',
+  ],
 });

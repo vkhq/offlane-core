@@ -8,4 +8,13 @@ export default defineTool({
   icon: FileImage,
   accepts: ['image'],
   banner,
+  keywords: [
+    'jpg to pdf',
+    'png to pdf',
+    'photos to pdf',
+    'pictures',
+    'scan',
+    'combine',
+    'document',
+  ],
 });

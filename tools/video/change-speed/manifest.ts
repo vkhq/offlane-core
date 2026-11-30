@@ -10,4 +10,14 @@ export default defineTool({
   oneFile: true,
   banner,
   requires: ['media'],
+  keywords: [
+    'faster',
+    'slower',
+    'speed up',
+    'slow down',
+    'slow motion',
+    'timelapse',
+    'fast forward',
+    '2x',
+  ],
 });

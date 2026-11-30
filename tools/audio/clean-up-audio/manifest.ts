@@ -9,4 +9,17 @@ export default defineTool({
   accepts: ['audio'],
   banner,
   requires: ['media'],
+  keywords: [
+    'noise',
+    'hiss',
+    'hum',
+    'denoise',
+    'silence',
+    'loud',
+    'quiet',
+    'volume',
+    'normalise',
+    'normalize',
+    'podcast',
+  ],
 });

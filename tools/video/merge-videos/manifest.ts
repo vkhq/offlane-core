@@ -9,4 +9,5 @@ export default defineTool({
   accepts: ['video'],
   banner,
   requires: ['media'],
+  keywords: ['join', 'combine', 'concatenate', 'stitch', 'append', 'clips'],
 });

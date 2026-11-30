@@ -8,4 +8,12 @@ export default defineTool({
   icon: SquareSplitHorizontal,
   accepts: ['pdf'],
   banner,
+  keywords: [
+    'separate',
+    'divide',
+    'break up',
+    'split pages',
+    'each page',
+    'chapters',
+  ],
 });

@@ -8,4 +8,14 @@ export default defineTool({
   icon: Languages,
   accepts: ['file'],
   banner,
+  keywords: [
+    'language',
+    'foreign',
+    'english',
+    'spanish',
+    'french',
+    'german',
+    'localise',
+    'localize',
+  ],
 });

@@ -9,4 +9,14 @@ export default defineTool({
   accepts: ['video'],
   banner,
   requires: ['media'],
+  keywords: [
+    'shrink',
+    'smaller',
+    'reduce size',
+    'mp4',
+    'mb',
+    'email',
+    'share',
+    'upload',
+  ],
 });

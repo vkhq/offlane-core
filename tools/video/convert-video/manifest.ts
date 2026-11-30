@@ -9,4 +9,5 @@ export default defineTool({
   accepts: ['video'],
   banner,
   requires: ['media'],
+  keywords: ['mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v', 'change format'],
 });

@@ -8,4 +8,13 @@ export default defineTool({
   icon: LayoutGrid,
   accepts: ['pdf'],
   banner,
+  keywords: [
+    'reorder',
+    'rearrange',
+    'sort',
+    'order',
+    'arrange',
+    'move pages',
+    'rotate pages',
+  ],
 });

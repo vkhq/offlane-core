@@ -8,4 +8,14 @@ export default defineTool({
   icon: Mic,
   banner,
   requires: ['media'],
+  keywords: [
+    'microphone',
+    'mic',
+    'voice memo',
+    'voice recording',
+    'capture',
+    'sound',
+    'narration',
+    'podcast',
+  ],
 });

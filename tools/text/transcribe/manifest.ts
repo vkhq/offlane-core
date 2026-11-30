@@ -9,4 +9,13 @@ export default defineTool({
   accepts: ['audio', 'video'],
   banner,
   featured: true,
+  keywords: [
+    'speech to text',
+    'voice to text',
+    'transcript',
+    'captions',
+    'subtitles',
+    'srt',
+    'dictation',
+  ],
 });

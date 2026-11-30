@@ -10,4 +10,15 @@ export default defineTool({
   oneFile: true,
   banner,
   requires: ['media'],
+  keywords: [
+    'mp3',
+    'm4a',
+    'wav',
+    'sound',
+    'music',
+    'soundtrack',
+    'song',
+    'rip',
+    'audio from video',
+  ],
 });

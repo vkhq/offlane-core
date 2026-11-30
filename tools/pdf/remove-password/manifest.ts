@@ -8,4 +8,5 @@ export default defineTool({
   icon: LockOpen,
   accepts: ['pdf'],
   banner,
+  keywords: ['unlock', 'decrypt', 'unprotect', 'no password'],
 });

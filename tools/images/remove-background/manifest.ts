@@ -9,4 +9,14 @@ export default defineTool({
   accepts: ['image'],
   banner,
   featured: true,
+  keywords: [
+    'transparent',
+    'png',
+    'subject',
+    'isolate',
+    'erase background',
+    'no background',
+    'backdrop',
+    'sticker',
+  ],
 });

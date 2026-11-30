@@ -8,4 +8,15 @@ export default defineTool({
   icon: Tag,
   accepts: ['image'],
   banner,
+  keywords: [
+    'exif',
+    'gps',
+    'location',
+    'privacy',
+    'strip',
+    'camera',
+    'date taken',
+    'anonymise',
+    'anonymize',
+  ],
 });

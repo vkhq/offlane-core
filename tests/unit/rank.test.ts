@@ -19,7 +19,7 @@ import {
   suggest,
 } from '../../shared/launcher/rank';
 import { LauncherStore } from '../../main/launcher/store';
-import { allItems } from './launcherItems';
+import { allItems, appItems } from './launcherItems';
 import type { LauncherItem } from '../../shared/launcher/types';
 
 const tool = (title: string, keywords?: string[]): LauncherItem => ({
@@ -173,7 +173,7 @@ const ids = (items: { id: string }[]) => items.map((item) => item.id);
 describe('golden ranking, nothing learnt', () => {
   for (const { query, expectTop, expectNone } of golden.cases) {
     test(`"${query}"`, () => {
-      const top = ids(rank(query, allItems));
+      const top = ids(rank(query, [...allItems, ...appItems]));
       if (expectNone) assert.deepEqual(top, []);
       else assert.deepEqual(top.slice(0, expectTop.length), expectTop);
     });

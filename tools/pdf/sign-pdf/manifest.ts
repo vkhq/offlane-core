@@ -8,4 +8,12 @@ export default defineTool({
   icon: PenLine,
   accepts: ['pdf'],
   banner,
+  keywords: [
+    'signature',
+    'sign',
+    'initials',
+    'autograph',
+    'contract',
+    'fill in',
+  ],
 });

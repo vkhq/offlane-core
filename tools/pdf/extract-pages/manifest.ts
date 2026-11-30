@@ -8,4 +8,12 @@ export default defineTool({
   icon: FileOutput,
   accepts: ['pdf'],
   banner,
+  keywords: [
+    'pull out',
+    'save pages',
+    'copy pages',
+    'select pages',
+    'page range',
+    'pages',
+  ],
 });

@@ -10,4 +10,5 @@ export default defineTool({
   oneFile: true,
   banner,
   requires: ['media'],
+  keywords: ['gif', 'animate', 'animation', 'loop', 'meme', 'reaction'],
 });

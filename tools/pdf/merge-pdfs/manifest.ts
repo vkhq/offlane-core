@@ -9,4 +9,5 @@ export default defineTool({
   accepts: ['pdf'],
   banner,
   featured: true,
+  keywords: ['join', 'combine', 'append', 'stitch', 'one pdf'],
 });

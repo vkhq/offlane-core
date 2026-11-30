@@ -9,4 +9,12 @@ export default defineTool({
   accepts: ['video'],
   banner,
   requires: ['media'],
+  keywords: [
+    'silent',
+    'remove sound',
+    'no audio',
+    'no sound',
+    'strip audio',
+    'quiet',
+  ],
 });

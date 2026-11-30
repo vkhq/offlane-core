@@ -8,4 +8,5 @@ export default defineTool({
   icon: FileMinus,
   accepts: ['pdf'],
   banner,
+  keywords: ['remove pages', 'take out', 'blank page', 'drop pages', 'pages'],
 });

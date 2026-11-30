@@ -8,4 +8,5 @@ export default defineTool({
   icon: Lock,
   accepts: ['pdf'],
   banner,
+  keywords: ['lock', 'encrypt', 'protect', 'secure', 'private', 'secret'],
 });

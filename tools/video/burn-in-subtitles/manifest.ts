@@ -9,4 +9,13 @@ export default defineTool({
   accepts: ['video'],
   banner,
   requires: ['media'],
+  keywords: [
+    'captions',
+    'subtitles',
+    'srt',
+    'vtt',
+    'hardcode',
+    'open captions',
+    'text on video',
+  ],
 });

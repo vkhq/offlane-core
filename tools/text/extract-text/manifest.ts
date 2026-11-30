@@ -8,4 +8,14 @@ export default defineTool({
   icon: ScanText,
   accepts: ['image', 'pdf'],
   banner,
+  keywords: [
+    'ocr',
+    'scan',
+    'copy text',
+    'read text',
+    'text from image',
+    'recognise',
+    'recognize',
+    'screenshot',
+  ],
 });

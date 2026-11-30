@@ -8,4 +8,15 @@ export default defineTool({
   icon: MoveDiagonal2,
   accepts: ['image'],
   banner,
+  keywords: [
+    'scale',
+    'smaller',
+    'bigger',
+    'width',
+    'height',
+    'pixels',
+    'dimensions',
+    'resolution',
+    'thumbnail',
+  ],
 });

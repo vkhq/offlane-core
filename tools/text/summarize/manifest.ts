@@ -8,4 +8,13 @@ export default defineTool({
   icon: TextQuote,
   accepts: ['file'],
   banner,
+  keywords: [
+    'summary',
+    'summarise',
+    'key points',
+    'tldr',
+    'digest',
+    'overview',
+    'shorten',
+  ],
 });

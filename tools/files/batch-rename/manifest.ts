@@ -8,4 +8,15 @@ export default defineTool({
   icon: FilePenLine,
   accepts: ['file'],
   banner,
+  keywords: [
+    'rename',
+    'number',
+    'sequence',
+    'bulk',
+    'many files',
+    'prefix',
+    'suffix',
+    'find and replace',
+    'file names',
+  ],
 });

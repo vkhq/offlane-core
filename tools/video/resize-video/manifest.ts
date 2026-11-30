@@ -20,5 +20,6 @@ export default defineTool({
     '720p',
     'smaller',
     'bigger',
+    'dimensions',
   ],
 });

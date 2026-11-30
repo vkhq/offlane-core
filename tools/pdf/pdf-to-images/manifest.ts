@@ -8,4 +8,5 @@ export default defineTool({
   icon: Image,
   accepts: ['pdf'],
   banner,
+  keywords: ['jpg', 'png', 'pictures', 'export pages', 'convert pdf', 'pages'],
 });

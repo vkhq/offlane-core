@@ -8,4 +8,17 @@ export default defineTool({
   icon: Minimize2,
   accepts: ['image'],
   banner,
+  keywords: [
+    'shrink',
+    'smaller',
+    'reduce size',
+    'optimise',
+    'optimize',
+    'jpg',
+    'jpeg',
+    'png',
+    'mb',
+    'photos',
+    'email',
+  ],
 });
