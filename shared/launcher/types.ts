@@ -387,4 +387,7 @@ export interface OpenRequest {
   items?: SavedFile[];
   /** A link to open it with, as if pasted there. */
   link?: string;
+  /** Start at once with what it was opened with: look the link up. The
+   *  page does so once, when it first shows. */
+  start?: true;
 }
