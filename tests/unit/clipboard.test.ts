@@ -121,7 +121,13 @@ async function setUp({
     clock,
   });
   clock.idle = () => watcher.idle();
-  return { dir, clock, history, source, watcher };
+  /** Starts it, with nothing on the clipboard: what follows is copied. */
+  const begin = async () => {
+    watcher.start();
+    await watcher.look();
+    source.reads = 0;
+  };
+  return { dir, clock, history, source, watcher, begin };
 }
 
 /** Every byte of the database's files. */
@@ -134,8 +140,8 @@ const onDisk = (dir: string) =>
 
 describe('the clipboard watcher', () => {
   test('copying text, a link and a picture keeps three, each of its kind', async () => {
-    const { clock, history, source, watcher } = await setUp();
-    watcher.start();
+    const { clock, history, source, watcher, begin } = await setUp();
+    await begin();
     source.text = 'Hello there';
     await clock.pass(0);
     source.text = 'https://example.com/watch?v=1';
@@ -157,8 +163,8 @@ describe('the clipboard watcher', () => {
   });
 
   test('what it keeps isn’t plain on disk', async () => {
-    const { dir, history, source, watcher } = await setUp();
-    watcher.start();
+    const { dir, history, source, watcher, begin } = await setUp();
+    await begin();
     source.text = 'correct horse battery staple';
     await watcher.look();
     source.text = '';
@@ -173,8 +179,8 @@ describe('the clipboard watcher', () => {
 
   test('a copy marked secret is never read, nor kept', async () => {
     for (const marker of SECRET_MARKERS) {
-      const { history, source, watcher } = await setUp();
-      watcher.start();
+      const { history, source, watcher, begin } = await setUp();
+      await begin();
       source.text = 'hunter2';
       source.markers.add(marker);
       await watcher.look();
@@ -185,8 +191,8 @@ describe('the clipboard watcher', () => {
   });
 
   test('if the markers can’t be checked, the copy is skipped', async () => {
-    const { history, source, watcher } = await setUp();
-    watcher.start();
+    const { history, source, watcher, begin } = await setUp();
+    await begin();
     source.text = 'hunter2';
     source.broken = true;
     await watcher.look();
@@ -196,8 +202,8 @@ describe('the clipboard watcher', () => {
   });
 
   test('a marker put there while it was read drops it', async () => {
-    const { history, source, watcher } = await setUp();
-    watcher.start();
+    const { history, source, watcher, begin } = await setUp();
+    await begin();
     let release = () => {};
     source.hold = new Promise((resolve) => {
       release = resolve;
@@ -213,8 +219,8 @@ describe('the clipboard watcher', () => {
   });
 
   test('the same thing copied again moves to the top, not kept twice', async () => {
-    const { clock, history, source, watcher } = await setUp();
-    watcher.start();
+    const { clock, history, source, watcher, begin } = await setUp();
+    await begin();
     source.text = 'one';
     await watcher.look();
     clock.time += 1000;
@@ -233,22 +239,43 @@ describe('the clipboard watcher', () => {
     history.close();
   });
 
-  test('what is on the clipboard as it starts, if kept, stays where it is', async () => {
+  test('what is on the clipboard as it starts isn’t kept', async () => {
     const { clock, history, source, watcher } = await setUp();
+    source.text = 'from before';
     watcher.start();
-    source.text = 'already kept';
     await watcher.look();
+    await watcher.look();
+    assert.equal(history.count(), 0);
+    source.text = 'copied now';
+    await watcher.look();
+    assert.equal(history.count(), 1);
+    // Off and on again: nor is what was copied meanwhile.
     watcher.stop();
     clock.time += DAY;
+    source.text = 'copied while off';
     watcher.start();
     await watcher.look();
-    assert.equal(history.get(1)?.lastUsed, t0);
+    await watcher.look();
+    assert.equal(history.count(), 1);
+    history.close();
+  });
+
+  test('a password there as it starts doesn’t cost the next copy', async () => {
+    const { history, source, watcher } = await setUp();
+    source.text = 'hunter2';
+    source.markers.add(SECRET_MARKERS[0]);
+    watcher.start();
+    await watcher.look();
+    source.markers.clear();
+    source.text = 'copied now';
+    await watcher.look();
+    assert.equal(history.count(), 1);
     history.close();
   });
 
   test('what Offlane copies back isn’t a new copy', async () => {
-    const { history, source, watcher } = await setUp();
-    watcher.start();
+    const { history, source, watcher, begin } = await setUp();
+    await begin();
     source.text = 'one';
     await watcher.look();
     const hash = history.mac('text', 'something kept') ?? '';
@@ -266,8 +293,8 @@ describe('the clipboard watcher', () => {
   });
 
   test('turning it off stops at once, a look under way too', async () => {
-    const { clock, history, source, watcher } = await setUp();
-    watcher.start();
+    const { clock, history, source, watcher, begin } = await setUp();
+    await begin();
     let release = () => {};
     source.hold = new Promise((resolve) => {
       release = resolve;
@@ -286,8 +313,8 @@ describe('the clipboard watcher', () => {
   });
 
   test('a slow read is never overlapped by the next', async () => {
-    const { clock, history, source, watcher } = await setUp();
-    watcher.start();
+    const { clock, history, source, watcher, begin } = await setUp();
+    await begin();
     let release = () => {};
     source.hold = new Promise((resolve) => {
       release = resolve;
@@ -306,24 +333,52 @@ describe('the clipboard watcher', () => {
     history.close();
   });
 
-  test('paused, it reads nothing until it resumes or the time is up', async () => {
-    const { clock, history, source, watcher } = await setUp();
-    watcher.start();
+  test('paused, it reads nothing, and never keeps what was copied then', async () => {
+    const { clock, history, source, watcher, begin } = await setUp();
+    await begin();
     watcher.pause(5 * 60_000);
     assert.equal(watcher.isPaused(), true);
     source.text = 'during the pause';
     await clock.pass(4 * 60_000);
     assert.equal(source.reads, 0);
-    await clock.pass(60_000 + POLL_MS);
+    await clock.pass(60_000 + 2 * POLL_MS);
     assert.ok(source.reads > 0);
     assert.equal(watcher.isPaused(), false);
+    assert.equal(history.count(), 0);
+    source.text = 'after it';
+    await clock.pass(POLL_MS);
+    assert.equal(history.count(), 1);
+    // The same when it is resumed by hand.
+    watcher.pause();
+    source.text = 'during another';
+    watcher.resume();
+    await clock.pass(2 * POLL_MS);
+    assert.equal(history.count(), 1);
+    watcher.stop();
+    history.close();
+  });
+
+  test('a look under way as it is paused keeps nothing', async () => {
+    const { history, source, watcher, begin } = await setUp();
+    await begin();
+    let release = () => {};
+    source.hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    source.text = 'just as it paused';
+    const looking = watcher.look();
+    await settle();
+    watcher.pause();
+    release();
+    await looking;
+    assert.equal(history.count(), 0);
     watcher.stop();
     history.close();
   });
 
   test('a picture over 20 MB is skipped', async () => {
-    const { history, source, watcher } = await setUp();
-    watcher.start();
+    const { history, source, watcher, begin } = await setUp();
+    await begin();
     source.image = Buffer.alloc(MAX_IMAGE_BYTES + 1);
     await watcher.look();
     assert.equal(history.count(), 0);
@@ -331,8 +386,8 @@ describe('the clipboard watcher', () => {
   });
 
   test('never says what was copied, even when keeping it fails', async () => {
-    const { history, source, watcher } = await setUp();
-    watcher.start();
+    const { history, source, watcher, begin } = await setUp();
+    await begin();
     history.close();
     const said: unknown[] = [];
     const error = console.error;

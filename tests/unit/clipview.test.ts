@@ -405,6 +405,10 @@ describe('a picture written out for a tool', () => {
     assert.equal(existsSync(file), true);
     await removeOldImageFiles(dir, Date.now() + 2 * 86_400_000);
     assert.equal(existsSync(file), false);
+    // All of them, with clipboard history.
+    const fresh = await writeImageFile(dir, Buffer.from('b'));
+    await removeOldImageFiles(dir, Date.now(), true);
+    assert.equal(existsSync(fresh), false);
   });
 });
 
