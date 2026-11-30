@@ -226,19 +226,26 @@ export function suggest(
   return suggestScored(items, frecency, now, limit).map(({ item }) => item);
 }
 
-/** suggest(), with each item's frecency now as its score. */
+/**
+ * suggest(), with each item's score: its frecency now, plus what `baseline`
+ * gives it. That is how an app not yet used in the launcher is suggested,
+ * by how much macOS says it's used.
+ */
 export function suggestScored(
   items: readonly LauncherItem[],
   frecency: FrecencyTable,
   now: number,
   limit = 8,
+  baseline: (item: LauncherItem) => number = () => 0,
 ): ScoredItem[] {
   return items
     .map((item) => {
       const entry = frecency[item.id];
       return {
         item,
-        score: entry ? valueAt(entry, now, FRECENCY_HALF_LIFE) : 0,
+        score:
+          (entry ? valueAt(entry, now, FRECENCY_HALF_LIFE) : 0) +
+          baseline(item),
       };
     })
     .filter(({ score }) => score > 0)

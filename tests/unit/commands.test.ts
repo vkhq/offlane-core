@@ -70,11 +70,11 @@ describe('checkRunRequest', () => {
       null,
     );
     assert.equal(
-      check({ itemId: 'command:quit', action: 'open', query: '' }),
+      check({ itemId: 'command:history', action: 'open', query: '' }),
       null,
     );
     assert.equal(
-      check({ itemId: 'command:quit', action: 'delete', query: '' }),
+      check({ itemId: 'command:history', action: 'delete', query: '' }),
       null,
     );
   });
@@ -86,10 +86,10 @@ describe('checkRunRequest', () => {
       'tool:trim-video',
       42,
       {},
-      { itemId: 'command:quit', action: 'run' },
-      { itemId: 'command:quit', action: 'run', query: 7 },
+      { itemId: 'command:history', action: 'run' },
+      { itemId: 'command:history', action: 'run', query: 7 },
       { itemId: 7, action: 'run', query: '' },
-      { itemId: 'command:quit', action: 'run', query: 'x'.repeat(1001) },
+      { itemId: 'command:history', action: 'run', query: 'x'.repeat(1001) },
     ]) {
       assert.equal(check(request), null, JSON.stringify(request));
     }
@@ -108,10 +108,14 @@ describe('the other actions', () => {
 
   test('a command can have its ranking reset, but not open in a tab', () => {
     assert.ok(
-      check({ itemId: 'command:quit', action: 'reset-ranking', query: '' }),
+      check({ itemId: 'command:history', action: 'reset-ranking', query: '' }),
     );
     assert.equal(
-      check({ itemId: 'command:quit', action: 'open-background', query: '' }),
+      check({
+        itemId: 'command:history',
+        action: 'open-background',
+        query: '',
+      }),
       null,
     );
   });

@@ -31,7 +31,6 @@ export const APP_COMMANDS = [
     title: 'Resume All Downloads',
     keywords: ['continue', 'start', 'unpause'],
   },
-  { id: 'command:quit', title: 'Quit Offlane', keywords: ['exit', 'close'] },
 ] as const;
 
 export type CommandId = (typeof APP_COMMANDS)[number]['id'];

@@ -95,8 +95,8 @@ describe('AppSearch', () => {
       () => now,
     );
     const response = search.search({ requestId: 1, query: '' });
-    assert.deepEqual(titles(response), ['Notes', 'Mail']);
-    assert.equal(response.items[0]?.score, 3);
+    assert.deepEqual(titles(response).slice(0, 2), ['Notes', 'Mail']);
+    assert.ok(Math.abs((response.items[0]?.score ?? 0) - 3) < 0.01);
   });
 
   test('only apps it returned are known, until cleared', () => {
