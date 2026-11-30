@@ -51,8 +51,9 @@ type Definition = {
   countFiles?: boolean;
 };
 
-/** The launcher's database and its blobs, in its folder: an item of their
- *  own, which the launcher's item doesn't count again. */
+/** The launcher's encrypted database (clipboard history and snippets) and
+ *  its blobs, in its folder: an item of their own, which the launcher's item
+ *  doesn't count again. */
 const CLIPBOARD_PATHS = [
   'launcher/launcher.db',
   'launcher/launcher.db-wal',
@@ -117,28 +118,28 @@ const definitions: Definition[] = [
     group: 'App Data',
     name: 'Launcher',
     description:
-      'What the launcher has learnt from use, its calculator history, your quicklinks, aliases and hotkeys, timers, its settings, and its list of your apps with their icons.',
+      'What the launcher has learnt from use, its calculator history, your quicklinks, aliases and hotkeys, timers, its settings, and its list of your apps with their icons. Your snippets and clipboard history are listed below.',
     paths: ['launcher.json', 'launcher.json.tmp', 'launcher'],
     onlyIfClearable: true,
     clear: {
       label: 'Reset…',
       confirm:
-        'Your quicklinks, aliases and hotkeys are deleted, and timers cancelled. The launcher forgets what you use most and its calculator history, its encrypted database is deleted with its key and all it kept, so clipboard history is deleted and turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
+        'Your quicklinks, snippets, aliases and hotkeys are deleted, and timers cancelled. The launcher forgets what you use most and its calculator history, clipboard history is deleted and turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
     },
   },
   {
     id: 'clipboard-history',
     group: 'App Data',
-    name: 'Clipboard History',
+    name: 'Clipboard History and Snippets',
     description:
-      'What you copied, if clipboard history is on, in the launcher’s encrypted database, and the pictures, each encrypted in a file of its own.',
+      'Your snippets, and what you copied if clipboard history is on: the launcher’s encrypted database, and the pictures you copied, each encrypted in a file of its own. Clearing deletes clipboard history only; your snippets stay.',
     paths: CLIPBOARD_PATHS,
     onlyIfClearable: true,
     countFiles: true,
     clear: {
-      label: 'Clear…',
+      label: 'Clear Clipboard History…',
       confirm:
-        'Everything clipboard history kept is deleted, pinned items too, and the space it took is given back. This can’t be undone.',
+        'Everything clipboard history kept is deleted, pinned items too, and the space it took is given back. Your snippets stay. This can’t be undone.',
     },
   },
   {

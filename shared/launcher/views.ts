@@ -36,6 +36,9 @@ export interface DetailView {
   type: 'detail';
   title: string;
   markdown: string;
+  /** Text shown as it is, under the markdown, in a block of its own: never
+   *  read as markdown, so nothing in it can change how the page looks. */
+  text?: string;
   metadata?: { label: string; value: string }[];
 }
 
@@ -74,6 +77,11 @@ export type FormField = FieldBase &
         required?: boolean;
         /** A tall box, with placeholders and files to put in it. */
         link?: boolean;
+        /** A tall box with placeholders to put in it, which keeps line
+         *  breaks: a snippet's text. */
+        multiline?: boolean;
+        /** The most it may hold, where that is more than usual. */
+        maxLength?: number;
       }
     /** Words, with commas between. */
     | { kind: 'tags'; value: string; placeholder?: string }
@@ -133,7 +141,9 @@ export function checkForm(
       checked[field.id] = value;
       continue;
     }
-    if (typeof value !== 'string' || value.length > MAX_TEXT) return null;
+    const max =
+      field.kind === 'text' && field.maxLength ? field.maxLength : MAX_TEXT;
+    if (typeof value !== 'string' || value.length > max) return null;
     if (
       field.kind === 'dropdown' &&
       !field.options.some((option) => option.value === value)
@@ -151,6 +161,8 @@ export type LauncherView = ListView | DetailView | FormView;
 export type ViewPatch = { viewId: string } & (
   | { op: 'replace'; payload: LauncherView }
   | { op: 'append-markdown'; payload: string }
+  /** More of a detail view's plain text. */
+  | { op: 'append-text'; payload: string }
   | { op: 'set-items'; payload: ViewSection[] }
 );
 
@@ -227,6 +239,10 @@ export function applyPatch(view: LauncherView, patch: ViewPatch): LauncherView {
     case 'append-markdown':
       return view.type === 'detail'
         ? { ...view, markdown: view.markdown + patch.payload }
+        : view;
+    case 'append-text':
+      return view.type === 'detail'
+        ? { ...view, text: (view.text ?? '') + patch.payload }
         : view;
     case 'set-items':
       return view.type === 'list' ? { ...view, sections: patch.payload } : view;

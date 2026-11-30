@@ -108,11 +108,12 @@ export function wholeTemplate(text: string): string {
 }
 
 /** What is wrong with a quicklink's fields, by field; empty if nothing is.
- *  `taken` is whether something that isn't a quicklink has an alias. */
+ *  `taken` is whether something that isn't a quicklink has an alias, or
+ *  what has it, which is then said. */
 export function quicklinkErrors(
   link: Omit<Quicklink, 'id'>,
   others: readonly Quicklink[] = [],
-  taken: (alias: string) => boolean = () => false,
+  taken: (alias: string) => boolean | string | null = () => false,
 ): Partial<Record<'name' | 'template' | 'alias' | 'tags', string>> {
   const errors: ReturnType<typeof quicklinkErrors> = {};
   if (!link.name) errors.name = 'Give it a name';
@@ -130,8 +131,13 @@ export function quicklinkErrors(
   if (alias !== undefined) {
     const problem = aliasProblem(alias);
     if (problem) errors.alias = problem;
-    else if (taken(alias)) errors.alias = 'Something else has that alias';
-    else if (others.some((other) => sameAlias(other.alias, alias))) {
+    else if (taken(alias)) {
+      const owner = taken(alias);
+      errors.alias =
+        typeof owner === 'string'
+          ? `${owner} has that as its keyword`
+          : 'Something else has that alias';
+    } else if (others.some((other) => sameAlias(other.alias, alias))) {
       errors.alias = 'Another quicklink has that alias';
     }
   }

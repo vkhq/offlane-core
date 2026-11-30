@@ -101,11 +101,11 @@ describe('the launcher database', () => {
     const row = db.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(row.value, '2');
+    assert.equal(row.value, '3');
     db.close();
   });
 
-  test('one from the first version gains the app’s name, and keeps all', async () => {
+  test('one from the first version gains the app’s name and snippets, and keeps all', async () => {
     const dir = newDir();
     const db = await open(dir);
     db.sql
@@ -114,6 +114,7 @@ describe('the launcher database', () => {
       )
       .run(db.seal('kept'));
     db.sql.exec(`
+      DROP TABLE snippet;
       ALTER TABLE clip DROP COLUMN source_app;
       UPDATE meta SET value = '1' WHERE key = 'schema';
     `);
@@ -124,7 +125,64 @@ describe('the launcher database', () => {
       .get() as { body: Uint8Array; source_app: string | null };
     assert.equal(again.unseal(row.body).toString(), 'kept');
     assert.equal(row.source_app, null);
+    assert.ok(again.sql.prepare('SELECT count(*) AS n FROM snippet').get());
+    const schema = again.sql
+      .prepare("SELECT value FROM meta WHERE key = 'schema'")
+      .get() as { value: string };
+    assert.equal(schema.value, '3');
     again.close();
+  });
+
+  test('one from the second version gains snippets, and keeps all', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    db.sql
+      .prepare(
+        "INSERT INTO clip (kind, created, last_used, size, hash, body, source_app) VALUES ('text', 1, 1, 1, 'h', ?, 'Notes')",
+      )
+      .run(db.seal('kept'));
+    db.sql.exec(`
+      DROP TABLE snippet;
+      UPDATE meta SET value = '2' WHERE key = 'schema';
+    `);
+    db.close();
+    const again = await open(dir);
+    const row = again.sql
+      .prepare('SELECT body, source_app FROM clip')
+      .get() as { body: Uint8Array; source_app: string | null };
+    assert.equal(again.unseal(row.body).toString(), 'kept');
+    assert.equal(row.source_app, 'Notes');
+    again.sql
+      .prepare(
+        "INSERT INTO snippet (id, name, body, created, updated) VALUES ('a', ?, ?, 1, 1)",
+      )
+      .run(again.seal('n'), again.seal('t'));
+    again.close();
+  });
+
+  test('a migration that fails changes nothing', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    insertClip(db, 'kept');
+    // A version 2 that somehow has the table already: making it fails.
+    db.sql.exec("UPDATE meta SET value = '2' WHERE key = 'schema'");
+    db.close();
+    const opened = await openLauncherDb(dir, sealer);
+    assert.equal(!opened.ok && opened.problem, 'file');
+    const again = await openLauncherDb(dir, sealer);
+    assert.equal(!again.ok && again.problem, 'file');
+    // Still version 2, with all it held.
+    const { DatabaseSync } = await import('node:sqlite');
+    const raw = new DatabaseSync(path.join(dir, DB_FILE));
+    const schema = raw
+      .prepare("SELECT value FROM meta WHERE key = 'schema'")
+      .get() as { value: string };
+    assert.equal(schema.value, '2');
+    assert.equal(
+      (raw.prepare('SELECT count(*) AS n FROM clip').get() as { n: number }).n,
+      1,
+    );
+    raw.close();
   });
 
   test('its keys are wrapped by the sealer, not kept plain', async () => {
@@ -192,6 +250,18 @@ describe('the launcher database', () => {
     db.close();
     const opened = await openLauncherDb(dir, sealer);
     assert.equal(!opened.ok && opened.problem, 'keys');
+    // Nor over snippets alone.
+    const other = newDir();
+    const second = await open(other);
+    second.sql
+      .prepare(
+        "INSERT INTO snippet (id, name, body, created, updated) VALUES ('a', ?, ?, 1, 1)",
+      )
+      .run(second.seal('n'), second.seal('t'));
+    second.sql.exec("DELETE FROM meta WHERE key = 'keys'");
+    second.close();
+    const reopened = await openLauncherDb(other, sealer);
+    assert.equal(!reopened.ok && reopened.problem, 'keys');
   });
 
   test('says so, and changes nothing, for a file that isn’t a database', async () => {

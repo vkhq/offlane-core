@@ -11,6 +11,7 @@ import { isLibraryId } from './quicklinks-library';
 import { NEW_TIMER_ID } from './timers';
 import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import { isSettingId } from './settingsPanes';
+import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
 import type { ActionDescriptor, ActionId, RunRequest, Source } from './types';
 
 /** App commands: items that do something in Offlane, or to the Mac, rather
@@ -83,6 +84,21 @@ export const APP_COMMANDS = [
     keywords: ['copied', 'copy', 'paste', 'pasteboard'],
   },
   {
+    id: 'command:search-snippets',
+    title: 'Search Snippets',
+    keywords: ['text', 'insert', 'paste', 'saved text', 'templates'],
+  },
+  {
+    id: 'command:create-snippet',
+    title: 'Create Snippet',
+    keywords: ['new snippet', 'save text', 'template'],
+  },
+  {
+    id: 'command:import-snippets',
+    title: 'Import Snippets',
+    keywords: ['json', 'load', 'snippets file'],
+  },
+  {
     id: 'command:about-launcher',
     title: 'About Launcher',
     keywords: ['help', 'shortcuts', 'keys', 'version'],
@@ -126,6 +142,7 @@ export const ITEM_ACTIONS = {
     'delete-clip',
     'delete-all-clips',
   ],
+  snippet: SNIPPET_ACTIONS,
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -148,6 +165,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   timer: null,
   'new-timer': null,
   clip: 'copy-clip',
+  snippet: 'copy-snippet',
 };
 
 const ACTION_TITLES: Record<ActionId, string> = {
@@ -180,6 +198,10 @@ const ACTION_TITLES: Record<ActionId, string> = {
   unpin: 'Unpin',
   'delete-clip': 'Delete',
   'delete-all-clips': 'Delete All',
+  'insert-snippet': 'Paste Snippet',
+  'copy-snippet': 'Copy to Clipboard',
+  'edit-snippet': 'Edit Snippet',
+  'delete-snippet': 'Delete Snippet',
 };
 
 /** Keys that do an action from a list, without the ⌘K panel. */
@@ -227,7 +249,8 @@ export type CheckedItem =
   | { kind: 'library'; itemId: string }
   | { kind: 'timer'; itemId: string }
   | { kind: 'new-timer'; itemId: string }
-  | { kind: 'clip'; itemId: string; id: number };
+  | { kind: 'clip'; itemId: string; id: number }
+  | { kind: 'snippet'; itemId: string; id: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -237,7 +260,7 @@ export type CheckedRun = CheckedItem & {
   inTool?: string;
   /** For the calculator's answer: what it is. */
   calc?: CalcAnswer;
-  /** For a quicklink: what it is filled with. */
+  /** For a quicklink or a snippet: what it is filled with. */
   args?: Record<string, string>;
 };
 
@@ -297,6 +320,11 @@ export function checkItemId(
   if (clip !== null) {
     return known.has(itemId) ? { kind: 'clip', itemId, id: clip } : null;
   }
+  // A snippet, by its random id: one main listed this show.
+  const snippet = snippetIdOf(itemId);
+  if (snippet !== null) {
+    return known.has(itemId) ? { kind: 'snippet', itemId, id: snippet } : null;
+  }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
     return toolIds.has(tool[1])
@@ -355,7 +383,10 @@ export function checkRunRequest(
   const allowed: readonly string[] = ITEM_ACTIONS[item.kind];
   if (typeof action !== 'string' || !allowed.includes(action)) return null;
   const checked = { ...item, action: action as ActionId, query };
-  if (item.kind === 'quicklink' && args !== undefined) {
+  if (
+    (item.kind === 'quicklink' || item.kind === 'snippet') &&
+    args !== undefined
+  ) {
     const given = checkArgs(args);
     return given && { ...checked, args: given };
   }
@@ -404,6 +435,7 @@ export function describeActions(
         id === 'delete' ||
         id === 'delete-clip' ||
         id === 'delete-all-clips' ||
+        id === 'delete-snippet' ||
         (id === 'run' && asksTwice.has(item.itemId))) && { destructive: true }),
       ...(item.kind === 'tool' &&
         (id === 'open' || id === 'open-background') && {

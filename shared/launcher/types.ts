@@ -27,14 +27,16 @@ export type Source =
   | 'library'
   | 'timer'
   | 'new-timer'
-  | 'clip';
+  | 'clip'
+  | 'snippet';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
  *  copied, a file those and more, an answer and what it answers are copied,
  *  a quicklink is filled in, changed or deleted, or added from the library,
  *  a timer is started or cancelled, a copy kept in clipboard history is
- *  pinned or deleted, and any but a file can have its ranking reset. Main
+ *  pinned or deleted, a snippet inserted, copied, changed or deleted, and
+ *  any but a file can have its ranking reset. Main
  *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
   | 'open'
@@ -65,7 +67,11 @@ export type ActionId =
   | 'pin'
   | 'unpin'
   | 'delete-clip'
-  | 'delete-all-clips';
+  | 'delete-all-clips'
+  | 'insert-snippet'
+  | 'copy-snippet'
+  | 'edit-snippet'
+  | 'delete-snippet';
 
 /** One action as the ⌘K panel lists it (`launcher:actions`). */
 export interface ActionDescriptor {
@@ -96,6 +102,9 @@ export interface LauncherItem {
   confirm?: boolean;
   /** For a copy in clipboard history: what it is. */
   clip?: ClipKind;
+  /** The short name it goes by of its own, shown beside it: a snippet's
+   *  keyword. Typed alone, it puts the item first. */
+  alias?: string;
   /** What a list view's side pane shows of it. */
   detail?: ItemDetail;
   /** For files: it is a folder (and has no kind). */

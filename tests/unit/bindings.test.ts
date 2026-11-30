@@ -27,7 +27,11 @@ after(() => {
 });
 
 /** The feature, with hotkeys macOS gives unless another app has them. */
-function setup({ taken = [] as string[], on = true } = {}) {
+function setup({
+  taken = [] as string[],
+  on = true,
+  keywords = {} as Record<string, string>,
+} = {}) {
   const store = new LauncherStore(path.join(dir, `${stores.length}.json`));
   stores.push(store);
   const views = new Views(() => {});
@@ -56,6 +60,7 @@ function setup({ taken = [] as string[], on = true } = {}) {
     on: () => state.on,
     nameOf: (itemId) =>
       itemId.startsWith('tool:gone') ? null : itemId.replace(/^\w+:/, ''),
+    keywordOwner: (alias) => keywords[alias.toLowerCase()] ?? null,
   });
   const submit = (pushed: unknown, values: object) => {
     const { viewId } = pushed as { viewId: string; view: FormView };
@@ -146,6 +151,17 @@ describe('aliases', () => {
     await setAlias('quicklink:q', '');
     assert.equal('alias' in store.quicklinks()[0], false);
     assert.deepEqual(Object.keys(store.bindings()), ['tool:a']);
+  });
+
+  test('a snippet’s keyword is refused, saying whose', async () => {
+    const { setAlias, store } = setup({
+      keywords: { sig: 'The snippet “Signature”' },
+    });
+    assert.equal(
+      wrong(await setAlias('tool:a', 'SIG'))?.alias,
+      'The snippet “Signature” has that as its keyword',
+    );
+    assert.deepEqual(store.bindings(), {});
   });
 
   test('typed whole, put their item first, whatever else matches', () => {
