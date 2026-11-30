@@ -114,3 +114,53 @@ export function clipIdOf(itemId: unknown): number | null {
   const id = Number(match[1]);
   return Number.isSafeInteger(id) ? id : null;
 }
+
+/** The kinds a clipboard list can be narrowed to (⌘P). */
+export const CLIP_FILTERS: { value: 'all' | ClipKind; label: string }[] = [
+  { value: 'all', label: 'All Types' },
+  { value: 'text', label: 'Text' },
+  { value: 'link', label: 'Links' },
+  { value: 'colour', label: 'Colours' },
+  { value: 'image', label: 'Images' },
+];
+
+/** What each kind is called on its row. */
+export const CLIP_LABELS: Record<ClipKind, string> = {
+  text: 'Text',
+  link: 'Link',
+  colour: 'Colour',
+  image: 'Image',
+};
+
+/** The longest title a copy's row has. */
+const MAX_TITLE = 100;
+/** The most of a text its side pane shows. */
+export const MAX_PREVIEW = 1000;
+
+/** A copy's row title: its first line with text, spaces run together. */
+export function clipTitle(text: string): string {
+  const line =
+    text
+      .slice(0, MAX_PREVIEW)
+      .split(/\r?\n/)
+      .find((one) => one.trim()) ?? '';
+  const plain = line.replace(/\s+/g, ' ').trim();
+  return plain.length > MAX_TITLE ? `${plain.slice(0, MAX_TITLE - 1)}…` : plain;
+}
+
+/** What its side pane shows of a text: its start. */
+export const clipPreview = (text: string) =>
+  text.length > MAX_PREVIEW ? `${text.slice(0, MAX_PREVIEW - 1)}…` : text;
+
+/** A size as a person reads it: "1.2 MB". */
+export function writeBytes(bytes: number): string {
+  const units = ['bytes', 'KB', 'MB', 'GB'];
+  let size = bytes;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  if (unit === 0) return bytes === 1 ? '1 byte' : `${bytes} bytes`;
+  return `${size.toFixed(1)} ${units[unit]}`;
+}

@@ -4,7 +4,7 @@ import type { ExternalToolId } from '../externalTools';
 import type { FileKind } from '../fileKinds';
 import type { SavedFile } from '../types';
 import type { CalcAnswer } from './calc/types';
-import type { ClipboardSettings } from './clipboard';
+import type { ClipboardSettings, ClipKind } from './clipboard';
 import type { BindingRow } from './bindings';
 import type { FinderContext } from './finder';
 import type { FrecencyTable } from './frecency';
@@ -25,15 +25,16 @@ export type Source =
   | 'quicklink'
   | 'library'
   | 'timer'
-  | 'new-timer';
+  | 'new-timer'
+  | 'clip';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
  *  copied, a file those and more, an answer and what it answers are copied,
  *  a quicklink is filled in, changed or deleted, or added from the library,
- *  a timer is started or cancelled, and any but a file can have its ranking
- *  reset. Main runs each by id, and
- *  refuses one the item doesn't have. */
+ *  a timer is started or cancelled, a copy kept in clipboard history is
+ *  pinned or deleted, and any but a file can have its ranking reset. Main
+ *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
   | 'open'
   | 'open-background'
@@ -55,7 +56,11 @@ export type ActionId =
   | 'cancel-timer'
   | 'set-alias'
   | 'set-hotkey'
-  | 'reset-ranking';
+  | 'reset-ranking'
+  | 'pin'
+  | 'unpin'
+  | 'delete-clip'
+  | 'delete-all-clips';
 
 /** One action as the ⌘K panel lists it (`launcher:actions`). */
 export interface ActionDescriptor {
@@ -84,6 +89,10 @@ export interface LauncherItem {
   kind?: FileKind;
   /** It is asked for twice. */
   confirm?: boolean;
+  /** For a copy in clipboard history: what it is. */
+  clip?: ClipKind;
+  /** What a list view's side pane shows of it. */
+  detail?: ItemDetail;
   /** For files: it is a folder (and has no kind). */
   folder?: boolean;
   /** An icon main makes and caches (an app's), asked for by key with
@@ -91,6 +100,17 @@ export interface LauncherItem {
   icon?: { type: 'cached'; key: string };
   /** What can be done to it, the first being what ↵ does. */
   actions: ActionId[];
+}
+
+/** What a side pane shows of an item: only what is seen, never more. */
+export interface ItemDetail {
+  /** The start of its text. */
+  text?: string;
+  /** A picture of it, as a data: URL. */
+  image?: string;
+  /** A colour to show, one main has checked is a colour. */
+  colour?: string;
+  metadata: { label: string; value: string }[];
 }
 
 /** The page asks main to do something to an item (`launcher:run`). */
@@ -130,6 +150,9 @@ export interface SearchResponse {
   /** Files Offlane made lately, in order: when only they are searched, or
    *  nothing is typed. */
   outputs?: LauncherItem[];
+  /** Copies kept in clipboard history, newest first: when only they are
+   *  searched. */
+  clips?: LauncherItem[];
 }
 
 /** Results that take main a while to find (files), sent as they come with
@@ -218,6 +241,8 @@ export interface LauncherState {
   quicklinks: QuicklinkSummary[];
   /** How numbers are written, as macOS is set: "de-DE". */
   locale: string;
+  /** Whether clipboard history is on: its command and its scope are. */
+  clipboardHistory: boolean;
 }
 
 /** The launcher's settings, kept in launcher.json (Settings › Launcher). */

@@ -10,6 +10,14 @@ export interface ViewSection {
   items: LauncherItem[];
 }
 
+/** A list view's choice of what to show (⌘P), such as one kind of thing. */
+export interface ViewFilter {
+  label: string;
+  options: { value: string; label: string }[];
+  /** The one chosen at first. */
+  value: string;
+}
+
 export interface ListView {
   type: 'list';
   title: string;
@@ -18,6 +26,10 @@ export interface ListView {
   /** Main searches it (`launcher:view-search`), as what is typed changes;
    *  otherwise the page filters its rows. */
   search?: 'main';
+  /** A pane at the right with the selected row's detail. */
+  detail?: 'side';
+  /** A choice of what to list, which main searches by. */
+  filter?: ViewFilter;
 }
 
 export interface DetailView {
@@ -151,6 +163,8 @@ export interface OpenView {
   selectedId: string | null;
   /** What a form had filled in. */
   values?: FormValues;
+  /** A list's filter, once it is changed from its first. */
+  filter?: string;
 }
 
 export type StackAction =
@@ -161,7 +175,9 @@ export type StackAction =
   /** In the one on top: typing selects the first row again. */
   | { type: 'query'; query: string }
   | { type: 'select'; itemId: string | null }
-  | { type: 'values'; values: FormValues };
+  | { type: 'values'; values: FormValues }
+  /** In the one on top: a new filter selects the first row again. */
+  | { type: 'filter'; filter: string };
 
 /** The views open over the search, the last on top. */
 export function stackReducer(
@@ -192,6 +208,8 @@ export function stackReducer(
       return onTop({ selectedId: action.itemId });
     case 'values':
       return onTop({ values: action.values });
+    case 'filter':
+      return onTop({ filter: action.filter, selectedId: null });
     case 'patch':
       return stack.map((open) =>
         open.viewId === action.patch.viewId

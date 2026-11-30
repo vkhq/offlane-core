@@ -2,6 +2,7 @@
 // passes before main acts on it. No Electron, Node or React imports, so the
 // launcher page, main and the unit tests all load it.
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
+import { clipIdOf } from './clipboard';
 import { isFallbackLink } from './fallbacks';
 import { FINDER_FILES_ID, FINDER_REFUSED_ID, finderToolOf } from './finder';
 import { quickTitle } from './quickTools';
@@ -77,6 +78,11 @@ export const APP_COMMANDS = [
     keywords: ['running', 'cancel timer', 'stop timer', 'countdown'],
   },
   {
+    id: 'command:clipboard-history',
+    title: 'Clipboard History',
+    keywords: ['copied', 'copy', 'paste', 'pasteboard'],
+  },
+  {
     id: 'command:about-launcher',
     title: 'About Launcher',
     keywords: ['help', 'shortcuts', 'keys', 'version'],
@@ -108,6 +114,8 @@ export const ITEM_ACTIONS = {
   library: ['add'],
   timer: ['cancel-timer'],
   'new-timer': ['start-timer'],
+  // Each copy offers only Pin or Unpin, as it is (see the clipboard view).
+  clip: ['pin', 'unpin', 'delete-clip', 'delete-all-clips'],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -129,6 +137,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   library: null,
   timer: null,
   'new-timer': null,
+  clip: null,
 };
 
 const ACTION_TITLES: Record<ActionId, string> = {
@@ -153,6 +162,17 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'set-alias': 'Set Alias…',
   'set-hotkey': 'Set Hotkey…',
   'reset-ranking': 'Reset Ranking',
+  pin: 'Pin',
+  unpin: 'Unpin',
+  'delete-clip': 'Delete',
+  'delete-all-clips': 'Delete All',
+};
+
+/** Keys that do an action from a list, without the ⌘K panel. */
+export const ACTION_KEYS: Partial<Record<ActionId, string>> = {
+  pin: '⌘⇧P',
+  unpin: '⌘⇧P',
+  'delete-clip': '⌃X',
 };
 
 /** An action's name, as the footer and the ⌘K panel show it: Open is
@@ -192,7 +212,8 @@ export type CheckedItem =
   | { kind: 'quicklink'; itemId: string; id: string }
   | { kind: 'library'; itemId: string }
   | { kind: 'timer'; itemId: string }
-  | { kind: 'new-timer'; itemId: string };
+  | { kind: 'new-timer'; itemId: string }
+  | { kind: 'clip'; itemId: string; id: number };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -257,6 +278,11 @@ export function checkItemId(
     return known.has(itemId) ? { kind: 'timer', itemId } : null;
   }
   if (isLibraryId(itemId)) return { kind: 'library', itemId };
+  // A copy in clipboard history, by its number: one main listed this show.
+  const clip = clipIdOf(itemId);
+  if (clip !== null) {
+    return known.has(itemId) ? { kind: 'clip', itemId, id: clip } : null;
+  }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
     return toolIds.has(tool[1])
@@ -352,9 +378,11 @@ export function describeActions(
               ? '⌘Y'
               : id === 'fill'
                 ? '⇥'
-                : undefined,
+                : ACTION_KEYS[id],
       ...((id === 'trash' ||
         id === 'delete' ||
+        id === 'delete-clip' ||
+        id === 'delete-all-clips' ||
         (id === 'run' && asksTwice.has(item.itemId))) && { destructive: true }),
       ...(item.kind === 'tool' &&
         (id === 'open' || id === 'open-background') && {
