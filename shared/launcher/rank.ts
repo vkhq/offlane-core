@@ -57,6 +57,7 @@ const PRIOR: Record<Source, number> = {
   'new-timer': 0,
   clip: 0,
   snippet: 0,
+  script: 0.03,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -74,6 +75,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   'new-timer': 10,
   clip: 11,
   snippet: 12,
+  script: 1,
 };
 
 /** The order of scored items: by score, then kind, then title, so the

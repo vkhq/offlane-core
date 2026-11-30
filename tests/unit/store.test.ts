@@ -119,6 +119,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
       retentionDays: 30,
       excludedApps: [...DEFAULT_EXCLUDED],
     },
+    scriptsFolder: null,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -138,6 +139,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     showInMenuBar: false,
     showOn: 'key-window',
     clipboardHistory: { enabled: true, retentionDays: 7, excludedApps },
+    scriptsFolder: null,
   });
 });
 
@@ -169,6 +171,7 @@ test('bad settings on disk fall back to the defaults', () => {
       retentionDays: 30,
       excludedApps: [...DEFAULT_EXCLUDED],
     },
+    scriptsFolder: null,
   });
 });
 
@@ -231,6 +234,7 @@ test('reset forgets everything, settings too, at once', () => {
     quicklinks: [],
     bindings: {},
     jobs: [],
+    scriptApprovals: {},
     settings: {},
   });
   assert.deepEqual(store.getSettings(), {
@@ -244,6 +248,7 @@ test('reset forgets everything, settings too, at once', () => {
       retentionDays: 30,
       excludedApps: [...DEFAULT_EXCLUDED],
     },
+    scriptsFolder: null,
   });
 });
 
@@ -407,4 +412,54 @@ test('a kept time clipboard history doesn’t offer falls back to its default', 
       excludedApps: [...DEFAULT_EXCLUDED],
     },
   );
+});
+
+test('scripts’ approvals and folder are read back only if sound, and reset forgets them', () => {
+  const filePath = newFile();
+  const hash = 'a'.repeat(64);
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      settings: { scriptsFolder: '/Users/someone/Scripts' },
+      scriptApprovals: {
+        '/Users/someone/Scripts/a.sh': hash,
+        'relative.sh': hash,
+        '/Users/someone/Scripts/b.sh': 'not a hash',
+      },
+      scriptKey: 'not a key',
+    }),
+  );
+  const store = new LauncherStore(filePath, () => t0);
+  assert.equal(store.getSettings().scriptsFolder, '/Users/someone/Scripts');
+  assert.equal(store.scriptApproval('/Users/someone/Scripts/a.sh'), hash);
+  assert.equal(store.scriptApproval('relative.sh'), undefined);
+  assert.equal(store.scriptApproval('/Users/someone/Scripts/b.sh'), undefined);
+  assert.equal(store.scriptApproval('__proto__'), undefined);
+  const key = store.scriptKey(() => 'k'.repeat(43) + '=');
+  assert.equal(
+    store.scriptKey(() => 'other'),
+    key,
+  );
+  store.approveScript('/Users/someone/Scripts/c.sh', 'b'.repeat(64));
+  store.reset();
+  assert.equal(store.getSettings().scriptsFolder, null);
+  assert.equal(store.scriptApproval('/Users/someone/Scripts/a.sh'), undefined);
+  assert.equal(store.scriptApproval('/Users/someone/Scripts/c.sh'), undefined);
+  assert.notEqual(
+    store.scriptKey(() => 'n'.repeat(43) + '='),
+    key,
+  );
+  store.flush();
+});
+
+test('forgets the ranking of every item picked, wherever it was learnt', () => {
+  const store = new LauncherStore(newFile(), () => t0);
+  store.recordUse('snippet:' + 'a'.repeat(32), 'sig', 1);
+  store.recordUse('tool:trim-video', 'tr', 1);
+  store.forgetWhere((itemId) => itemId.startsWith('snippet:'));
+  const { frecency, affinity } = store.snapshot();
+  assert.deepEqual(Object.keys(frecency), ['tool:trim-video']);
+  assert.equal(JSON.stringify(affinity).includes('snippet:'), false);
+  store.flush();
 });

@@ -76,3 +76,24 @@ test('it isn’t listed where there is no launcher', async () => {
     undefined,
   );
 });
+
+test('scripts are listed only where their folder is, and never cleared', async () => {
+  const before = await inventory({ launcher: () => {} }).report();
+  assert.equal(
+    before.items.find(({ id }) => id === 'scripts'),
+    undefined,
+  );
+  mkdirSync(path.join(dir, 'Scripts'));
+  writeFileSync(path.join(dir, 'Scripts', 'hello.sh'), 'x'.repeat(30));
+  const storage = inventory({ launcher: () => {} });
+  const { items } = await storage.report();
+  const scripts = items.find(({ id }) => id === 'scripts');
+  assert.equal(scripts?.size, 30);
+  assert.equal(scripts?.clear, null);
+  assert.equal(
+    items.find(({ id }) => id === 'other'),
+    undefined,
+  );
+  await assert.rejects(storage.clear('scripts'));
+  rmSync(path.join(dir, 'Scripts'), { recursive: true });
+});

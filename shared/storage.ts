@@ -13,6 +13,7 @@ export const storageItemIds = [
   'tool-results',
   'launcher',
   'clipboard-history',
+  'scripts',
   'unfinished-downloads',
   'lookups',
   'playback',

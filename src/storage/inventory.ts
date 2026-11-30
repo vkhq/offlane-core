@@ -47,6 +47,8 @@ type Definition = {
   clear?: { label: string; confirm: string | null };
   /** Listed only where it can be cleared: the launcher is macOS only. */
   onlyIfClearable?: boolean;
+  /** Listed only where it is there; it is never cleared from here. */
+  onlyIfPresent?: boolean;
   /** Count its files: a number worth seeing (toolkits' files aren't). */
   countFiles?: boolean;
 };
@@ -118,13 +120,13 @@ const definitions: Definition[] = [
     group: 'App Data',
     name: 'Launcher',
     description:
-      'What the launcher has learnt from use, its calculator history, your quicklinks, aliases and hotkeys, timers, its settings, and its list of your apps with their icons. Your snippets and clipboard history are listed below.',
+      'What the launcher has learnt from use, its calculator history, your quicklinks, aliases and hotkeys, timers, its settings, which scripts you approved, and its list of your apps with their icons. Your snippets and clipboard history are listed below.',
     paths: ['launcher.json', 'launcher.json.tmp', 'launcher'],
     onlyIfClearable: true,
     clear: {
       label: 'Reset…',
       confirm:
-        'Your quicklinks, snippets, aliases and hotkeys are deleted, and timers cancelled. The launcher forgets what you use most and its calculator history, clipboard history is deleted and turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
+        'Your quicklinks, snippets, aliases and hotkeys are deleted, and timers cancelled. The launcher forgets what you use most, its calculator history and which scripts you approved; clipboard history is deleted and turned off, script commands are turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again. Your scripts themselves are left as they are.',
     },
   },
   {
@@ -141,6 +143,16 @@ const definitions: Definition[] = [
       confirm:
         'Everything clipboard history kept is deleted, pinned items too, and the space it took is given back. Your snippets stay. This can’t be undone.',
     },
+  },
+  {
+    id: 'scripts',
+    group: 'Your Files',
+    name: 'Scripts',
+    description:
+      'The scripts you put in the launcher’s Scripts folder, if you use that one, for its script commands. They are yours: Offlane never deletes, changes or downloads them, and runs one only once you have approved it.',
+    paths: ['Scripts'],
+    onlyIfPresent: true,
+    countFiles: true,
   },
   {
     id: 'unfinished-downloads',
@@ -386,6 +398,12 @@ export class StorageInventory {
 
     for (const definition of definitions) {
       if (definition.onlyIfClearable && !clearable(definition.id)) continue;
+      if (
+        definition.onlyIfPresent &&
+        !(await exists(this.abs(definition.paths[0])))
+      ) {
+        continue;
+      }
       const measured = await measureAll(
         definition.paths.map((p) => this.abs(p)),
       );

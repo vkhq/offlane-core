@@ -11,6 +11,7 @@ import { isLibraryId } from './quicklinks-library';
 import { NEW_TIMER_ID } from './timers';
 import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import { isSettingId } from './settingsPanes';
+import { SCRIPT_ACTIONS, scriptIdOf } from './scripts';
 import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
 import type { ActionDescriptor, ActionId, RunRequest, Source } from './types';
 
@@ -143,6 +144,7 @@ export const ITEM_ACTIONS = {
     'delete-all-clips',
   ],
   snippet: SNIPPET_ACTIONS,
+  script: SCRIPT_ACTIONS,
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -166,6 +168,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   'new-timer': null,
   clip: 'copy-clip',
   snippet: 'copy-snippet',
+  script: null,
 };
 
 const ACTION_TITLES: Record<ActionId, string> = {
@@ -202,6 +205,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'copy-snippet': 'Copy to Clipboard',
   'edit-snippet': 'Edit Snippet',
   'delete-snippet': 'Delete Snippet',
+  'run-script': 'Run Script',
 };
 
 /** Keys that do an action from a list, without the ⌘K panel. */
@@ -250,7 +254,8 @@ export type CheckedItem =
   | { kind: 'timer'; itemId: string }
   | { kind: 'new-timer'; itemId: string }
   | { kind: 'clip'; itemId: string; id: number }
-  | { kind: 'snippet'; itemId: string; id: string };
+  | { kind: 'snippet'; itemId: string; id: string }
+  | { kind: 'script'; itemId: string; id: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -324,6 +329,12 @@ export function checkItemId(
   const snippet = snippetIdOf(itemId);
   if (snippet !== null) {
     return known.has(itemId) ? { kind: 'snippet', itemId, id: snippet } : null;
+  }
+  // One of the person's scripts, by a keyed hash of where it is: one main
+  // listed this show. Never by its path or name.
+  const script = scriptIdOf(itemId);
+  if (script !== null) {
+    return known.has(itemId) ? { kind: 'script', itemId, id: script } : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {

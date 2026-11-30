@@ -28,7 +28,8 @@ export type Source =
   | 'timer'
   | 'new-timer'
   | 'clip'
-  | 'snippet';
+  | 'snippet'
+  | 'script';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
@@ -71,7 +72,8 @@ export type ActionId =
   | 'insert-snippet'
   | 'copy-snippet'
   | 'edit-snippet'
-  | 'delete-snippet';
+  | 'delete-snippet'
+  | 'run-script';
 
 /** One action as the ⌘K panel lists it (`launcher:actions`). */
 export interface ActionDescriptor {
@@ -277,6 +279,8 @@ export interface LauncherSettings {
   showOn: 'cursor' | 'key-window';
   /** Whether what is copied is kept, and for how long. */
   clipboardHistory: ClipboardSettings;
+  /** The folder whose scripts are commands; null while that is off. */
+  scriptsFolder: string | null;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
@@ -285,7 +289,7 @@ export type OpenAtLogin = 'on' | 'off' | 'needs-approval';
 
 /** A change to the settings. */
 export type LauncherSettingsPatch = Partial<
-  Omit<LauncherSettings, 'clipboardHistory'> & {
+  Omit<LauncherSettings, 'clipboardHistory' | 'scriptsFolder'> & {
     openAtLogin: boolean;
     clipboardHistory: Partial<Omit<ClipboardSettings, 'excludedApps'>>;
   }
@@ -307,6 +311,8 @@ export interface LauncherSettingsState extends LauncherSettings {
   databaseProblem?: { message: string; resets: 'all' | 'clipboard' };
   /** What macOS lets it do. */
   permissions: PermissionRow[];
+  /** Script commands: how many are listed, and why none can be, if so. */
+  scripts: { count: number; problem?: string };
 }
 
 /** Channels for Settings › Launcher, sent by the main window only. */
@@ -322,6 +328,9 @@ export const LAUNCHER_SETTINGS_IPC = {
   addExcludedApp: 'launcher-settings:add-excluded-app',
   removeExcludedApp: 'launcher-settings:remove-excluded-app',
   requestPermission: 'launcher-settings:request-permission',
+  openScriptsFolder: 'launcher-settings:open-scripts-folder',
+  chooseScriptsFolder: 'launcher-settings:choose-scripts-folder',
+  turnOffScripts: 'launcher-settings:turn-off-scripts',
 } as const;
 
 /** What the main window's preload exposes as `window.launcherSettings`. */
@@ -346,6 +355,13 @@ export interface LauncherSettingsApi {
   removeExcludedApp(bundleId: string): Promise<LauncherSettingsState>;
   /** Asks macOS for one, or shows where it can be changed. */
   requestPermission(name: Permission): Promise<void>;
+  /** Shows the scripts folder in Finder: Offlane's own, made now, if there
+   *  is none yet, which turns script commands on. */
+  openScriptsFolder(): Promise<LauncherSettingsState>;
+  /** Has the person choose the scripts folder. */
+  chooseScriptsFolder(): Promise<LauncherSettingsState>;
+  /** Turns script commands off, forgetting which were approved. */
+  turnOffScripts(): Promise<LauncherSettingsState>;
 }
 
 /** main → main window: open a page (a tool, History, Settings…). */

@@ -113,6 +113,20 @@ describe('applyPatch', () => {
     );
   });
 
+  test('plain text is added to a detail view’s own, never its markdown', () => {
+    const once = applyPatch(
+      detail,
+      patch({ op: 'append-text', payload: '# not a heading\n' }),
+    );
+    const twice = applyPatch(once, patch({ op: 'append-text', payload: 'b' }));
+    assert.equal(twice.type === 'detail' && twice.text, '# not a heading\nb');
+    assert.equal(twice.type === 'detail' && twice.markdown, detail.markdown);
+    assert.equal(
+      applyPatch(list, patch({ op: 'append-text', payload: 'x' })),
+      list,
+    );
+  });
+
   test('one that doesn’t fit the view changes nothing', () => {
     assert.equal(
       applyPatch(list, patch({ op: 'append-markdown', payload: 'x' })),
