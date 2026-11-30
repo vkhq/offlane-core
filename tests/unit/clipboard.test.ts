@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import { LauncherDatabase } from '../../main/launcher/database';
 import type { KeySealer } from '../../main/launcher/db';
 import {
   ClipboardFeature,
@@ -108,7 +109,11 @@ async function setUp({
 }: { limits?: { clips: number; bytes: number } } = {}) {
   const dir = newDir();
   const clock = new FakeClock();
-  const history = new ClipHistory({ dir, sealer, now: clock.now, limits });
+  const history = new ClipHistory({
+    database: new LauncherDatabase({ dir, sealer }),
+    now: clock.now,
+    limits,
+  });
   assert.equal(await history.open(), true);
   const source = new FakeClipboard();
   const watcher = new ClipboardWatcher({
@@ -547,11 +552,13 @@ describe('the history', () => {
 
   test('says why, and touches nothing, when its key is gone', async () => {
     const dir = newDir();
-    const first = new ClipHistory({ dir, sealer });
+    const first = new ClipHistory({
+      database: new LauncherDatabase({ dir, sealer }),
+    });
     await first.open();
     first.addText('kept', 'text', first.mac('text', 'kept') ?? '');
     first.close();
-    const lost = new ClipHistory({
+    const database = new LauncherDatabase({
       dir,
       sealer: {
         ...sealer,
@@ -560,12 +567,16 @@ describe('the history', () => {
         },
       },
     });
+    const lost = new ClipHistory({ database });
     assert.equal(await lost.open(), false);
     const status = lost.state();
     assert.equal(status.state, 'failed');
     assert.match(status.state === 'failed' ? status.message : '', /Keychain/);
+    // Clearing it alone can't be done: it can't be read.
+    await assert.rejects(lost.clear(), /Settings › Launcher can reset it/);
     // Reset by choice: a new, empty one.
-    await lost.erase(true);
+    await database.erase();
+    assert.equal(await lost.open(), true);
     assert.equal(lost.state().state, 'open');
     assert.equal(lost.count(), 0);
     lost.close();

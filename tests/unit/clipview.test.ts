@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import { LauncherDatabase } from '../../main/launcher/database';
 import type { KeySealer } from '../../main/launcher/db';
 import {
   removeOldImageFiles,
@@ -48,8 +49,10 @@ async function setUp() {
   let time = t0;
   const now = () => time;
   const history = new ClipHistory({
-    dir: path.join(root, String((dirs += 1))),
-    sealer,
+    database: new LauncherDatabase({
+      dir: path.join(root, String((dirs += 1))),
+      sealer,
+    }),
     now,
   });
   await history.open();

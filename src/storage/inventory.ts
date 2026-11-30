@@ -123,7 +123,7 @@ const definitions: Definition[] = [
     clear: {
       label: 'Reset…',
       confirm:
-        'Your quicklinks, aliases and hotkeys are deleted, and timers cancelled. The launcher forgets what you use most and its calculator history, clipboard history is deleted and turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
+        'Your quicklinks, aliases and hotkeys are deleted, and timers cancelled. The launcher forgets what you use most and its calculator history, its encrypted database is deleted with its key and all it kept, so clipboard history is deleted and turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
     },
   },
   {
@@ -131,14 +131,14 @@ const definitions: Definition[] = [
     group: 'App Data',
     name: 'Clipboard History',
     description:
-      'What you copied, if clipboard history is on: an encrypted database, and the pictures, each encrypted in a file of its own.',
+      'What you copied, if clipboard history is on, in the launcher’s encrypted database, and the pictures, each encrypted in a file of its own.',
     paths: CLIPBOARD_PATHS,
     onlyIfClearable: true,
     countFiles: true,
     clear: {
       label: 'Clear…',
       confirm:
-        'Everything clipboard history kept is deleted, pinned items too, with the key it was encrypted with. This can’t be undone.',
+        'Everything clipboard history kept is deleted, pinned items too, and the space it took is given back. This can’t be undone.',
     },
   },
   {

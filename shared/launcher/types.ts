@@ -293,8 +293,9 @@ export interface LauncherSettingsState extends LauncherSettings {
   bindings: BindingRow[];
   /** A hotkey just asked for that couldn't be had: the one before stays. */
   rejected?: string;
-  /** Why clipboard history can't be opened, if it can't: it can be reset. */
-  clipboardProblem?: string;
+  /** Why the launcher's encrypted database can't be opened, if it can't,
+   *  and what resetting it deletes: all of it, or only clipboard history. */
+  databaseProblem?: { message: string; resets: 'all' | 'clipboard' };
   /** What macOS lets it do. */
   permissions: PermissionRow[];
 }
@@ -308,7 +309,7 @@ export const LAUNCHER_SETTINGS_IPC = {
   resetLearning: 'launcher-settings:reset-learning',
   removeBinding: 'launcher-settings:remove-binding',
   openLoginItems: 'launcher-settings:open-login-items',
-  resetClipboard: 'launcher-settings:reset-clipboard',
+  resetDatabase: 'launcher-settings:reset-database',
   addExcludedApp: 'launcher-settings:add-excluded-app',
   removeExcludedApp: 'launcher-settings:remove-excluded-app',
   requestPermission: 'launcher-settings:request-permission',
@@ -328,8 +329,9 @@ export interface LauncherSettingsApi {
   openLoginItems(): Promise<void>;
   /** Forgets frecency, affinity and Calculator History; settings stay. */
   resetLearning(): Promise<void>;
-  /** Deletes clipboard history, its key too, and starts it afresh. */
-  resetClipboard(): Promise<LauncherSettingsState>;
+  /** Deletes what in the launcher's database can't be read, and starts it
+   *  afresh: all of it, with its key, or only clipboard history. */
+  resetDatabase(): Promise<LauncherSettingsState>;
   /** Has the person choose an app clipboard history is to leave alone. */
   addExcludedApp(): Promise<LauncherSettingsState>;
   removeExcludedApp(bundleId: string): Promise<LauncherSettingsState>;
