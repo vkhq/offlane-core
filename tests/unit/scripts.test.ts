@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -30,7 +31,10 @@ import type {
 
 // Small scripts of the tests' own, run with /bin/sh in a temporary folder
 // that goes when they are done.
-const root = mkdtempSync(path.join(tmpdir(), 'launcher-scripts-'));
+// As it really is: macOS's is reached through a link.
+const root = realpathSync(
+  mkdtempSync(path.join(tmpdir(), 'launcher-scripts-')),
+);
 const made: ScriptCommands[] = [];
 after(() => {
   for (const scripts of made) scripts.stop();
@@ -338,7 +342,10 @@ describe('running a script', () => {
       '[]',
       folder,
     ]);
-    const env = lines.slice(3).filter((line) => !line.startsWith('PWD='));
+    const env = lines.slice(3).filter(
+      // What the shell itself adds.
+      (line) => !/^(?:PWD|_)=/.test(line),
+    );
     assert.deepEqual(
       env.map((line) => line.split('=')[0]),
       ['HOME', 'LANG', 'PATH', 'SHLVL'].filter((name) =>
