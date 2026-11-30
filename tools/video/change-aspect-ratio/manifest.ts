@@ -9,6 +9,7 @@ export default defineTool({
     'Reshape a video for Reels, Shorts or YouTube, with bars or a crop.',
   icon: Ratio,
   accepts: ['video'],
+  oneFile: true,
   banner,
   requires: ['media'],
   keywords: [

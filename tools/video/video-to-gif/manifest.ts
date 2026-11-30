@@ -7,6 +7,7 @@ export default defineTool({
   description: 'Turn part of a video into a looping GIF.',
   icon: CircleDot,
   accepts: ['video'],
+  oneFile: true,
   banner,
   requires: ['media'],
 });

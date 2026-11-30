@@ -27,8 +27,9 @@ const SCORE = {
   keywordContains: 0.6,
 } as const;
 
-/** Matches weaker than this are dropped: below it, fuzzy matches are noise. */
-export const MIN_MATCH = 0.35;
+/** Matches weaker than this are dropped: below it, fuzzy matches are noise.
+ *  Near misses above it trail the list, after what matches well. */
+export const MIN_MATCH = 0.25;
 
 /** A keyword match counts a little less than the same title match. */
 const KEYWORD_WEIGHT = 0.85;
@@ -37,9 +38,29 @@ const KEYWORD_WEIGHT = 0.85;
 const FRECENCY_WEIGHT = 0.35;
 const AFFINITY_WEIGHT = 0.6;
 
-/** A small lift by kind of item, and the order kinds tie-break in. */
-const PRIOR: Record<Source, number> = { tool: 0.15, command: 0.1, app: 0 };
-const SOURCE_ORDER: Record<Source, number> = { tool: 0, command: 1, app: 2 };
+/** A small lift by kind of item, and the order kinds tie-break in. Less than
+ *  the step from a name that starts with the query to one with a later word
+ *  that does, so an app that starts with it isn't put below that. */
+const PRIOR: Record<Source, number> = {
+  tool: 0.05,
+  command: 0.03,
+  app: 0,
+  file: 0,
+  output: 0,
+  setting: 0,
+  fallback: 0,
+  context: 0,
+};
+const SOURCE_ORDER: Record<Source, number> = {
+  tool: 0,
+  command: 1,
+  app: 2,
+  file: 3,
+  output: 4,
+  setting: 5,
+  fallback: 6,
+  context: 7,
+};
 
 /** The order of scored items: by score, then kind, then title, so the
  *  order never jumps around as the query grows. Also merges items scored
@@ -163,10 +184,10 @@ function affinityOf(id: string, query: string, context: RankContext): number {
  * The items that match a query, best first, at most `limit` of them.
  *
  * Each item scores S = M · (1 + 0.35·F + 0.6·A) + prior: its match M,
- * scaled up by frecency F and affinity A, plus +0.15 for tools and +0.10
+ * scaled up by frecency F and affinity A, plus +0.05 for tools and +0.03
  * for commands. Learning scales a match rather than adding to it, so a
  * well-used item can't outrank a much better match. Items matching under
- * 0.35 are dropped. Equal scores go by kind, then title, so the order never
+ * 0.25 are dropped. Equal scores go by kind, then title, so the order never
  * jumps around as the query grows. An empty query gives none: see
  * suggest().
  */

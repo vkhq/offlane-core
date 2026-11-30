@@ -7,6 +7,7 @@ export default defineTool({
   description: 'Pull the soundtrack out of a video file.',
   icon: AudioWaveform,
   accepts: ['video'],
+  oneFile: true,
   banner,
   requires: ['media'],
 });

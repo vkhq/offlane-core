@@ -7,6 +7,7 @@ export default defineTool({
   description: 'Cut an audio file down to just the part you need.',
   icon: AudioLines,
   accepts: ['audio'],
+  oneFile: true,
   banner,
   requires: ['media'],
 });

@@ -7,6 +7,7 @@ export default defineTool({
   description: 'Cut a video down to just the part you need.',
   icon: Scissors,
   accepts: ['video'],
+  oneFile: true,
   banner,
   requires: ['media'],
 });

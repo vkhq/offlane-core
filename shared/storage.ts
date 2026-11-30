@@ -11,6 +11,7 @@ export const storageItemIds = [
   'history',
   'download-list',
   'tool-results',
+  'launcher',
   'unfinished-downloads',
   'lookups',
   'playback',

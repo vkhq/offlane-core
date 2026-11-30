@@ -107,14 +107,20 @@ test('forget drops one item from frecency and every prefix', () => {
 test('settings default to on and ⌥Space, and keep what is changed', () => {
   const filePath = newFile();
   const store = new LauncherStore(filePath, () => t0);
-  assert.deepEqual(store.getSettings(), { enabled: true, hotkey: 'Alt+Space' });
+  assert.deepEqual(store.getSettings(), {
+    enabled: true,
+    hotkey: 'Alt+Space',
+    useFinderSelection: false,
+  });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
+  store.setSettings({ useFinderSelection: true });
   store.flush();
   // As the next launch reads them.
   assert.deepEqual(new LauncherStore(filePath, () => t0).getSettings(), {
     enabled: false,
     hotkey: 'Control+Alt+L',
+    useFinderSelection: true,
   });
 });
 
@@ -126,12 +132,13 @@ test('bad settings on disk fall back to the defaults', () => {
       v: 1,
       frecency: {},
       affinity: {},
-      settings: { enabled: 'yes', hotkey: 'Shift+L' },
+      settings: { enabled: 'yes', hotkey: 'Shift+L', useFinderSelection: 1 },
     }),
   );
   assert.deepEqual(new LauncherStore(filePath, () => t0).getSettings(), {
     enabled: true,
     hotkey: 'Alt+Space',
+    useFinderSelection: false,
   });
 });
 
@@ -145,4 +152,56 @@ test('clearLearning forgets use but keeps the settings', () => {
   assert.deepEqual(data.affinity, {});
   assert.equal(store.getSettings().hotkey, 'Control+Alt+L');
   store.flush();
+});
+
+test('which tools a kind of file is opened in is kept, and forgotten on Reset', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.recordKind('video', 'trim-video');
+  store.recordKind('video', 'trim-video');
+  store.recordKind('pdf', 'merge-pdfs');
+  store.flush();
+  const again = new LauncherStore(filePath, () => t0);
+  assert.deepEqual(again.kindUse('video'), { 'trim-video': [2, t0] });
+  assert.deepEqual(again.kindUse('image'), {});
+  again.clearLearning();
+  assert.deepEqual(again.kindUse('video'), {});
+  again.flush();
+});
+
+test('a launcher.json from before kinds were kept still loads', () => {
+  const filePath = newFile();
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      frecency: { 'tool:a': [1, t0] },
+      affinity: {},
+      settings: {},
+    }),
+  );
+  const store = new LauncherStore(filePath, () => t0);
+  assert.deepEqual(store.kindUse('video'), {});
+  assert.deepEqual(store.snapshot().frecency, { 'tool:a': [1, t0] });
+});
+
+test('reset forgets everything, settings too, at once', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.setSettings({ hotkey: 'Control+Alt+L', useFinderSelection: true });
+  store.recordUse('tool:a', 'a', 1);
+  store.recordKind('video', 'trim-video');
+  store.reset();
+  assert.deepEqual(JSON.parse(readFileSync(filePath, 'utf8')), {
+    v: 1,
+    frecency: {},
+    affinity: {},
+    kindAffinity: {},
+    settings: {},
+  });
+  assert.deepEqual(store.getSettings(), {
+    enabled: true,
+    hotkey: 'Alt+Space',
+    useFinderSelection: false,
+  });
 });

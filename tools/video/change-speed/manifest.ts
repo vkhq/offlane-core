@@ -7,6 +7,7 @@ export default defineTool({
   description: 'Speed up or slow down a video without changing pitch.',
   icon: Gauge,
   accepts: ['video'],
+  oneFile: true,
   banner,
   requires: ['media'],
 });

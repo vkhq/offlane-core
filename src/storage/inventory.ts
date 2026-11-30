@@ -45,6 +45,8 @@ type Definition = {
   /** Paths inside userData it is made of. */
   paths: string[];
   clear?: { label: string; confirm: string | null };
+  /** Listed only where it can be cleared: the launcher is macOS only. */
+  onlyIfClearable?: boolean;
   /** Count its files: a number worth seeing (toolkits' files aren't). */
   countFiles?: boolean;
 };
@@ -99,6 +101,20 @@ const definitions: Definition[] = [
       'The results the tools list under their pages, finished, failed or cancelled, kept across restarts. Clearing takes them off; the files stay.',
     paths: ['tools'],
     clear: { label: 'Clear Finished', confirm: null },
+  },
+  {
+    id: 'launcher',
+    group: 'App Data',
+    name: 'Launcher',
+    description:
+      'What the launcher has learnt from use, its settings, and its list of your apps with their icons.',
+    paths: ['launcher.json', 'launcher.json.tmp', 'launcher'],
+    onlyIfClearable: true,
+    clear: {
+      label: 'Reset…',
+      confirm:
+        'The launcher forgets what you use most, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
+    },
   },
   {
     id: 'unfinished-downloads',
@@ -341,6 +357,7 @@ export class StorageInventory {
     });
 
     for (const definition of definitions) {
+      if (definition.onlyIfClearable && !clearable(definition.id)) continue;
       const measured = await measureAll(
         definition.paths.map((p) => this.abs(p)),
       );

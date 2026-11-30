@@ -8,6 +8,7 @@ export default defineTool({
   description: 'Turn a sideways video upright, or flip it.',
   icon: RotateCw,
   accepts: ['video'],
+  oneFile: true,
   banner,
   requires: ['media'],
   keywords: [

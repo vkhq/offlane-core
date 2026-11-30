@@ -129,6 +129,21 @@ describe('IconCache', () => {
     assert.equal(again['com.example.notes-1'], url('/Applications/Notes.app'));
   });
 
+  test('cleared, its files go and icons are made again', async () => {
+    const icons = newDir();
+    const { made, make } = counting();
+    const cache = new IconCache(icons, () => [app('Notes')], make);
+    await cache.get(['com.example.notes-1']);
+    await cache.clear();
+    assert.ok(!existsSync(icons));
+    await cache.get(['com.example.notes-1']);
+    assert.equal(made.length, 2);
+    assert.ok(existsSync(icons));
+    // Nothing there to clear is no error.
+    await cache.clear();
+    await cache.clear();
+  });
+
   test('two asks at once make one icon', async () => {
     const { made, make } = counting();
     const cache = new IconCache(newDir(), () => [app('Notes')], make);

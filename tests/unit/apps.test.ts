@@ -413,6 +413,24 @@ describe('AppIndex', () => {
     second.close();
   });
 
+  test('rebuild makes the cache again, though the apps are the same', async () => {
+    const file = path.join(newTree(), 'apps-index.json');
+    const index = new AppIndex(file, {
+      roots: [],
+      scan: async () => [entry('Notes')],
+    });
+    await index.refresh();
+    const rebuilding = index.rebuild();
+    // Still there to search meanwhile.
+    assert.deepEqual(index.list(), [entry('Notes')]);
+    await rebuilding;
+    index.close();
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+      v: 1,
+      apps: [entry('Notes')],
+    });
+  });
+
   test('a damaged cache, or damaged entries, are dropped', () => {
     const file = path.join(newTree(), 'apps-index.json');
     writeFileSync(

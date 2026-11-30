@@ -77,8 +77,19 @@ describe('AppSearch', () => {
       nothingLearnt,
       () => now,
     );
-    const response = search.search({ requestId: 1, query: 'm' });
-    assert.equal(response.items.length, MAX_APPS);
+    const many = Array.from({ length: 50 }, (_, i) =>
+      app(`Many ${i}`, `com.example.many${i}`),
+    );
+    const crowded = new AppSearch(
+      () => many,
+      nothingLearnt,
+      () => now,
+    );
+    assert.equal(
+      crowded.search({ requestId: 1, query: 'm' }).items.length,
+      MAX_APPS,
+    );
+    assert.ok(search.search({ requestId: 1, query: 'm' }).items.length >= 6);
   });
 
   test('an empty query gives the apps used most', () => {
@@ -214,4 +225,21 @@ describe('app run requests', () => {
     const item = appItem(apps[0]!);
     assert.ok(!JSON.stringify(item).includes('/Applications'));
   });
+});
+
+test('an app whose name starts with the query comes before a tool with a later word that does', () => {
+  const search = new AppSearch(
+    () => apps,
+    nothingLearnt,
+    () => now,
+  );
+  const order = [
+    ...rankScored('s', allItems, undefined, 60),
+    ...search.search({ requestId: 1, query: 's' }).items,
+  ]
+    .sort(byScore)
+    .map(({ item }) => item.title);
+  const at = (title: string) => order.indexOf(title);
+  assert.ok(at('Slack') >= 0 && at('Slack') < at('Burn In Subtitles'));
+  assert.ok(at('Sign PDF') < at('Slack'));
 });

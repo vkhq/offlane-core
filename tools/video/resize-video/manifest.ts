@@ -7,6 +7,7 @@ export default defineTool({
   description: 'Make a video bigger or smaller, keeping its shape.',
   icon: MoveDiagonal2,
   accepts: ['video'],
+  oneFile: true,
   banner,
   requires: ['media'],
   keywords: [
