@@ -2,7 +2,7 @@
 // passes before main acts on it. No Electron, Node or React imports, so the
 // launcher page, main and the unit tests all load it.
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
-import { clipIdOf } from './clipboard';
+import { CLIP_IMAGE_TOOLS, clipIdOf } from './clipboard';
 import { isFallbackLink } from './fallbacks';
 import { FINDER_FILES_ID, FINDER_REFUSED_ID, finderToolOf } from './finder';
 import { quickTitle } from './quickTools';
@@ -114,8 +114,17 @@ export const ITEM_ACTIONS = {
   library: ['add'],
   timer: ['cancel-timer'],
   'new-timer': ['start-timer'],
-  // Each copy offers only Pin or Unpin, as it is (see the clipboard view).
-  clip: ['pin', 'unpin', 'delete-clip', 'delete-all-clips'],
+  // Each copy offers only what fits it: Pin or Unpin, as it is, and the
+  // link's actions only for a link (see the clipboard view).
+  clip: [
+    'copy-clip',
+    'open-link',
+    'download-video',
+    'pin',
+    'unpin',
+    'delete-clip',
+    'delete-all-clips',
+  ],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -162,6 +171,9 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'set-alias': 'Set Alias…',
   'set-hotkey': 'Set Hotkey…',
   'reset-ranking': 'Reset Ranking',
+  'copy-clip': 'Copy to Clipboard',
+  'open-link': 'Open in Browser',
+  'download-video': 'Download Video',
   pin: 'Pin',
   unpin: 'Unpin',
   'delete-clip': 'Delete',
@@ -319,6 +331,13 @@ export function checkRunRequest(
     (action === 'open-in-tool' || action === 'quick-run')
   ) {
     if (typeof toolId !== 'string' || !toolIds.has(toolId)) return null;
+    return { ...item, action, query, inTool: toolId };
+  }
+  // A copied picture, in one of the tools for pictures.
+  if (item.kind === 'clip' && action === 'open-in-tool') {
+    const tools: readonly string[] = CLIP_IMAGE_TOOLS;
+    if (typeof toolId !== 'string' || !tools.includes(toolId)) return null;
+    if (!toolIds.has(toolId)) return null;
     return { ...item, action, query, inTool: toolId };
   }
   // On Finder's selection, the tool is the row's own.

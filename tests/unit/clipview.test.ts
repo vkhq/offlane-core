@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import type { KeySealer } from '../../main/launcher/db';
+import {
+  removeOldImageFiles,
+  writeImageFile,
+} from '../../main/launcher/features/clipboard/exports';
 import { ClipHistory } from '../../main/launcher/features/clipboard/history';
 import { ClipboardView } from '../../main/launcher/features/clipboard/view';
 import { Views } from '../../main/launcher/views';
@@ -49,15 +59,43 @@ async function setUp() {
   };
   const patches: ViewPatch[] = [];
   const views = new Views((patch) => patches.push(patch));
-  const state = { enabled: true };
+  const state = { enabled: true, download: true };
+  const calls: string[] = [];
+  /** A hash, as the calls name it: "known" for what is kept. */
+  const named = (hash: string, kind: 'text' | 'image') =>
+    hash === history.mac(kind, kind === 'text' ? 'one' : 'full picture')
+      ? 'known'
+      : hash;
   const view = new ClipboardView({
     history,
     views,
     enabled: () => state.enabled,
     locale: () => 'en-GB',
     now,
+    use: {
+      writeText: async (text) => void calls.push(`write text ${text}`),
+      writeImage: async (png) => void calls.push(`write image ${png}`),
+      ownCopy: (hash, kind) =>
+        void calls.push(`own ${kind} ${named(hash, kind)}`),
+      hidePanel: async () => void calls.push('hide'),
+      openLink: async (link) => void calls.push(`open ${link}`),
+      canDownload: () => state.download,
+      downloadVideo: async (link) => {
+        calls.push(`download ${link}`);
+        return { kind: 'done', hide: true };
+      },
+      imageTools: () => [
+        { id: 'compress-images', name: 'Compress Images' },
+        { id: 'convert-images', name: 'Convert Images' },
+      ],
+      openImageIn: async (toolId, png) => {
+        calls.push(`${toolId} ${png}`);
+        return { kind: 'done', hide: true };
+      },
+    },
   });
-  return { history, add, views, view, patches, state };
+  const later = () => void (time += 1000);
+  return { history, add, later, views, view, patches, state, calls };
 }
 
 const pushed = (result: RunResult) => {
@@ -66,10 +104,18 @@ const pushed = (result: RunResult) => {
 };
 const titles = (view: ListView) =>
   view.sections.map(({ title, items }) => [title, items.map((i) => i.title)]);
-const run = (view: ClipboardView, itemId: string, action: string) => {
-  const checked = checkRunRequest({ itemId, action, query: '' }, new Set(), {
-    has: (id) => view.has(id),
-  });
+const toolIds = new Set(['compress-images', 'convert-images', 'trim-video']);
+const run = (
+  view: ClipboardView,
+  itemId: string,
+  action: string,
+  toolId?: string,
+) => {
+  const checked = checkRunRequest(
+    { itemId, action, query: '', toolId },
+    toolIds,
+    { has: (id) => view.has(id) },
+  );
   assert.ok(checked && checked.kind === 'clip', `${action} ${itemId}`);
   return view.run(checked as Extract<typeof checked, { kind: 'clip' }>);
 };
@@ -157,7 +203,8 @@ describe('the clipboard history view', () => {
     assert.deepEqual(
       actions.map(({ id, shortcut }) => [id, shortcut]),
       [
-        ['pin', '↵'],
+        ['copy-clip', '↵'],
+        ['pin', '⌘⇧P'],
         ['delete-clip', '⌃X'],
         ['delete-all-clips', undefined],
       ],
@@ -174,7 +221,7 @@ describe('the clipboard history view', () => {
       ],
     );
     assert.equal(
-      view.actions({ kind: 'clip', itemId: 'clip:1', id: 1 })[0].id,
+      view.actions({ kind: 'clip', itemId: 'clip:1', id: 1 })[1].id,
       'unpin',
     );
     await run(view, 'clip:1', 'unpin');
@@ -223,6 +270,141 @@ describe('the clipboard history view', () => {
     assert.deepEqual(view.search('apple'), []);
     assert.throws(() => view.open(), /off/);
     assert.equal(view.has('clip:1'), false);
+  });
+});
+
+describe('what can be done with a copy', () => {
+  test('↵ copies it back, tells the watcher first, and moves it up', async () => {
+    const { add, later, history, view, calls } = await setUp();
+    add('one');
+    add('two');
+    pushed(view.open());
+    later();
+    const result = await run(view, 'clip:1', 'copy-clip');
+    assert.deepEqual(result, {
+      kind: 'done',
+      hide: false,
+      toast: 'Copied: press ⌘V to paste',
+      thenHide: true,
+    });
+    assert.deepEqual(calls, ['own text known', 'write text one']);
+    assert.ok(
+      (history.get(1)?.lastUsed ?? 0) > (history.get(2)?.lastUsed ?? 0),
+    );
+    assert.equal(history.count(), 2);
+  });
+
+  test('a picture is copied back whole, and opens in a picture tool', async () => {
+    const { history, view, calls } = await setUp();
+    await history.addImage(
+      {
+        png: Buffer.from('full picture'),
+        width: 8,
+        height: 6,
+        thumbnail: Buffer.from('thumb'),
+      },
+      history.mac('image', 'full picture') ?? '',
+    );
+    pushed(view.open());
+    assert.deepEqual(
+      view
+        .actions({ kind: 'clip', itemId: 'clip:1', id: 1 })
+        .slice(0, 3)
+        .map(({ title, toolId }) => [title, toolId]),
+      [
+        ['Copy to Clipboard', undefined],
+        ['Open in Compress Images', 'compress-images'],
+        ['Open in Convert Images', 'convert-images'],
+      ],
+    );
+    await run(view, 'clip:1', 'copy-clip');
+    await run(view, 'clip:1', 'open-in-tool', 'convert-images');
+    assert.deepEqual(calls, [
+      'own image known',
+      'write image full picture',
+      'convert-images full picture',
+    ]);
+    // Only the picture tools, and only for a picture.
+    assert.equal(
+      checkRunRequest(
+        {
+          itemId: 'clip:1',
+          action: 'open-in-tool',
+          query: '',
+          toolId: 'trim-video',
+        },
+        toolIds,
+        { has: (id) => view.has(id) },
+      ),
+      null,
+    );
+  });
+
+  test('a picture tool is refused for text', async () => {
+    const { add, view } = await setUp();
+    add('one');
+    pushed(view.open());
+    await assert.rejects(
+      run(view, 'clip:1', 'open-in-tool', 'compress-images'),
+      /doesn’t take/,
+    );
+  });
+
+  test('a link opens in the browser, or in Download Video while it is on', async () => {
+    const { add, view, calls, state } = await setUp();
+    add('https://example.com/watch?v=1', 'link');
+    add('plain text');
+    const list = pushed(view.open()).view as ListView;
+    const [text, link] = list.sections[1].items;
+    assert.deepEqual(link.actions.slice(0, 3), [
+      'copy-clip',
+      'open-link',
+      'download-video',
+    ]);
+    assert.equal(text.actions.includes('open-link'), false);
+    await run(view, 'clip:1', 'open-link');
+    await run(view, 'clip:1', 'download-video');
+    assert.deepEqual(calls, [
+      'hide',
+      'open https://example.com/watch?v=1',
+      'download https://example.com/watch?v=1',
+    ]);
+    await assert.rejects(run(view, 'clip:2', 'open-link'), /Not a web link/);
+    state.download = false;
+    await assert.rejects(run(view, 'clip:1', 'download-video'), /off/);
+    const again = pushed(view.open()).view as ListView;
+    assert.equal(
+      again.sections[1].items[1].actions.includes('download-video'),
+      false,
+    );
+  });
+});
+
+describe('a picture written out for a tool', () => {
+  test('is named for when, never overwrites, and is the person’s only', async () => {
+    const dir = path.join(root, 'images');
+    const at = new Date(2026, 10, 30, 14, 5, 9).getTime();
+    const first = await writeImageFile(dir, Buffer.from('a'), at);
+    const second = await writeImageFile(dir, Buffer.from('b'), at);
+    assert.equal(
+      path.basename(first),
+      'Clipboard Image 2026-11-30 at 14.05.09.png',
+    );
+    assert.equal(
+      path.basename(second),
+      'Clipboard Image 2026-11-30 at 14.05.09 2.png',
+    );
+    assert.equal(readFileSync(first, 'utf8'), 'a');
+    assert.equal(statSync(first).mode & 0o777, 0o600);
+  });
+
+  test('is deleted a day later', async () => {
+    const dir = path.join(root, 'old-images');
+    const file = await writeImageFile(dir, Buffer.from('a'));
+    await removeOldImageFiles(dir, Date.now() + 60_000);
+    assert.equal(existsSync(file), true);
+    await removeOldImageFiles(dir, Date.now() + 2 * 86_400_000);
+    assert.equal(existsSync(file), false);
   });
 });
 

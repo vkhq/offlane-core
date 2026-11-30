@@ -57,6 +57,9 @@ export type ActionId =
   | 'set-alias'
   | 'set-hotkey'
   | 'reset-ranking'
+  | 'copy-clip'
+  | 'open-link'
+  | 'download-video'
   | 'pin'
   | 'unpin'
   | 'delete-clip'
@@ -187,6 +190,8 @@ export interface RunDone {
   pop?: boolean;
   /** A short note of what happened, e.g. "Paused 2 downloads". */
   toast?: string;
+  /** The panel shows the note a moment, then hides. */
+  thenHide?: boolean;
 }
 
 /** Channel names for the launcher's IPC. */

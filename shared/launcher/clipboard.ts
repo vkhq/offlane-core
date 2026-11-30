@@ -115,6 +115,13 @@ export function clipIdOf(itemId: unknown): number | null {
   return Number.isSafeInteger(id) ? id : null;
 }
 
+/** The tools a copied picture can be opened in, in this order. */
+export const CLIP_IMAGE_TOOLS = [
+  'compress-images',
+  'convert-images',
+  'remove-background',
+] as const;
+
 /** The kinds a clipboard list can be narrowed to (⌘P). */
 export const CLIP_FILTERS: { value: 'all' | ClipKind; label: string }[] = [
   { value: 'all', label: 'All Types' },
