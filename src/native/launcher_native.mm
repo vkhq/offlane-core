@@ -1,6 +1,6 @@
 // What the launcher needs of macOS that Electron doesn't give: the clipboard's
 // change counter and everything on it, the app in front and its window,
-// selected text, posting ⌘V, and whether a permission was given.
+// selected text, posting ⌘V, dragging, and whether a permission was given.
 // Build it with `npm run build:launcher-native`; the result,
 // launcher_native.node, is committed beside this file.
 #import <AppKit/AppKit.h>
@@ -106,6 +106,22 @@ static napi_value WriteItems(napi_env env, napi_callback_info info) {
   }
 }
 
+// The files on the clipboard, as paths. Finder puts them there by reference
+// (file:///.file/id=…), which only macOS can turn into a path.
+static napi_value FilePaths(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value paths; napi_create_array(env, &paths); uint32_t place = 0;
+    NSArray *urls = [NSPasteboard.generalPasteboard readObjectsForClasses:@[ NSURL.class ]
+                                                                  options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+    for (NSURL *url in urls) {
+      NSString *path = url.filePathURL.path;
+      // One that has gone since has no path.
+      if (path) napi_set_element(env, paths, place++, Str(env, path));
+    }
+    return paths;
+  }
+}
+
 // ---- The app in front
 
 static napi_value FrontmostApp(napi_env env, napi_callback_info info) {
@@ -152,6 +168,18 @@ static napi_value Activate(napi_env env, napi_callback_info info) {
     pid_t pid = Args(env, info, argv, 1) < 1 ? 0 : PidOf(env, argv[0]);
     NSRunningApplication *app = pid ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid] : nil;
     return Bool(env, app && [app activateWithOptions:0]);
+  }
+}
+
+// Which mouse buttons are down (bit 0 the left), and the drag clipboard's
+// change counter, which moves as a drag begins. Electron tells neither, and a
+// window that isn't in front hears nothing of a drag begun elsewhere.
+static napi_value DragState(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value state; napi_create_object(env, &state);
+    Set(env, state, "buttons", Num(env, (double)NSEvent.pressedMouseButtons));
+    Set(env, state, "dragCount", Num(env, (double)[NSPasteboard pasteboardWithName:NSPasteboardNameDrag].changeCount));
+    return state;
   }
 }
 
@@ -261,8 +289,8 @@ static napi_value Automation(napi_env env, napi_callback_info info) {
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
-      {"changeCount", ChangeCount}, {"readItems", ReadItems}, {"writeItems", WriteItems},
-      {"frontmostApp", FrontmostApp}, {"windowBounds", WindowBounds}, {"activate", Activate},
+      {"changeCount", ChangeCount}, {"readItems", ReadItems}, {"writeItems", WriteItems}, {"filePaths", FilePaths},
+      {"frontmostApp", FrontmostApp}, {"windowBounds", WindowBounds}, {"activate", Activate}, {"dragState", DragState},
       {"selectedText", SelectedText}, {"postKeys", PostKeys}, {"secureInput", SecureInput},
       {"automation", Automation}};
   for (const auto &one : all) {

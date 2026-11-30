@@ -15,6 +15,9 @@ export interface LauncherNative {
   readItems(maxBytes: number): PasteboardItems | null;
   /** Puts this there instead; the change count then. */
   writeItems(items: PasteboardItems): number | null;
+  /** The files on the clipboard, by path. Finder puts them there by
+   *  reference, so readItems can't tell. */
+  filePaths(): string[];
   frontmostApp(): FrontApp | null;
   /** Where an app's frontmost window is, as Electron counts. */
   windowBounds(
@@ -22,6 +25,9 @@ export interface LauncherNative {
   ): { x: number; y: number; width: number; height: number } | null;
   /** Brings an app to the front. */
   activate(pid: number): boolean;
+  /** Which mouse buttons are down (bit 0 the left), and how often a drag has
+   *  begun, anywhere. */
+  dragState(): { buttons: number; dragCount: number };
   /** What is selected in an app's focused field; null if it doesn't say. */
   selectedText(pid: number): string | null;
   /** Presses keys in the app in front. */
