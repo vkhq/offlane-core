@@ -122,7 +122,7 @@ describe('the other actions', () => {
 });
 
 describe('describeActions', () => {
-  test('a tool has three: Open (↵), Background Tab (⌘↵), Reset Ranking', () => {
+  test('a tool: Open (↵), Background Tab (⌘↵), an alias, a hotkey, Reset Ranking', () => {
     const item = checkItemId('tool:trim-video', toolIds);
     assert.ok(item);
     assert.deepEqual(describeActions(item), [
@@ -133,17 +133,21 @@ describe('describeActions', () => {
         shortcut: '⌘↵',
         toolId: 'trim-video',
       },
+      { id: 'set-alias', title: 'Set Alias…', shortcut: undefined },
+      { id: 'set-hotkey', title: 'Set Hotkey…', shortcut: undefined },
       { id: 'reset-ranking', title: 'Reset Ranking', shortcut: undefined },
     ]);
   });
 
-  test('a command has two: Run (↵) and Reset Ranking, with no ⌘↵', () => {
+  test('a command: Run (↵), the same others, and no ⌘↵', () => {
     const item = checkItemId('command:history', toolIds);
     assert.ok(item);
     assert.deepEqual(
       describeActions(item).map(({ id, shortcut }) => [id, shortcut]),
       [
         ['run', '↵'],
+        ['set-alias', undefined],
+        ['set-hotkey', undefined],
         ['reset-ranking', undefined],
       ],
     );
@@ -153,5 +157,103 @@ describe('describeActions', () => {
     for (const itemId of ['command:rm-rf', 'tool:format-disk', 7, null]) {
       assert.equal(checkItemId(itemId, toolIds), null, String(itemId));
     }
+  });
+});
+
+describe('the calculator', () => {
+  const calc = { result: '1,000', copy: '1000', expression: '500 × 2' };
+  const request = {
+    itemId: 'calc:answer',
+    action: 'copy-result',
+    query: '500*2',
+    calc,
+  };
+
+  test('its answer, copied, passes with what it is', () => {
+    const expected = { kind: 'calc', itemId: 'calc:answer', query: '500*2' };
+    for (const action of ['copy-result', 'copy-expression']) {
+      assert.deepEqual(check({ ...request, action }), {
+        ...expected,
+        action,
+        calc,
+      });
+    }
+  });
+
+  test('an answer that isn’t one, or another action, is refused', () => {
+    for (const bad of [undefined, {}, { ...calc, copy: 'a\nb' }]) {
+      assert.equal(check({ ...request, calc: bad }), null);
+    }
+    assert.equal(check({ ...request, action: 'open' }), null);
+    assert.equal(check({ ...request, action: 'reset-ranking' }), null);
+  });
+
+  test('one kept passes only if it is, and never with an answer', () => {
+    const kept = { ...request, itemId: 'calc:5' };
+    assert.equal(check(kept), null);
+    assert.deepEqual(checkRunRequest(kept, toolIds, new Set(['calc:5'])), {
+      kind: 'calc',
+      itemId: 'calc:5',
+      action: 'copy-result',
+      query: '500*2',
+    });
+  });
+
+  test('its actions, as listed', () => {
+    assert.deepEqual(
+      describeActions({ kind: 'calc', itemId: 'calc:answer' }).map(
+        ({ title, shortcut }) => [title, shortcut],
+      ),
+      [
+        ['Copy Answer', '↵'],
+        ['Copy Calculation', '⌘↵'],
+      ],
+    );
+  });
+});
+
+describe('quicklinks', () => {
+  const known = new Set(['quicklink:a']);
+  const ask = (more: object) =>
+    checkRunRequest(
+      { itemId: 'quicklink:a', action: 'open', query: 'yt', ...more },
+      toolIds,
+      known,
+    );
+
+  test('one that is kept passes, with what it is filled with', () => {
+    assert.deepEqual(ask({ args: { query: 'cats' } }), {
+      kind: 'quicklink',
+      itemId: 'quicklink:a',
+      id: 'a',
+      action: 'open',
+      query: 'yt',
+      args: { query: 'cats' },
+    });
+    for (const action of ['fill', 'edit', 'delete', 'reset-ranking']) {
+      assert.ok(ask({ action }), action);
+    }
+  });
+
+  test('one that isn’t, another action, or odd arguments are refused', () => {
+    assert.equal(ask({ itemId: 'quicklink:b' }), null);
+    assert.equal(ask({ action: 'reveal' }), null);
+    for (const args of [
+      null,
+      'x',
+      ['x'],
+      { a: 1 },
+      { a: 'x'.repeat(1001) },
+      { a: '', b: '', c: '', d: '' },
+    ]) {
+      assert.equal(ask({ args }), null);
+    }
+  });
+
+  test('one in the library can be added, and nothing else', () => {
+    const add = { itemId: 'library:youtube', action: 'add', query: '' };
+    assert.equal(check(add)?.kind, 'library');
+    assert.equal(check({ ...add, itemId: 'library:nope' }), null);
+    assert.equal(check({ ...add, action: 'open' }), null);
   });
 });

@@ -197,6 +197,9 @@ test('reset forgets everything, settings too, at once', () => {
     frecency: {},
     affinity: {},
     kindAffinity: {},
+    calcHistory: [],
+    quicklinks: [],
+    bindings: {},
     settings: {},
   });
   assert.deepEqual(store.getSettings(), {
@@ -204,4 +207,147 @@ test('reset forgets everything, settings too, at once', () => {
     hotkey: 'Alt+Space',
     useFinderSelection: false,
   });
+});
+
+const sum = (n: number) => ({
+  result: `${n}`,
+  copy: `${n}`,
+  expression: `${n} + 0`,
+});
+
+test('keeps the last 50 calculations, the latest first, each once', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  for (let n = 1; n <= 60; n += 1) store.recordCalc(sum(n));
+  store.recordCalc(sum(30));
+  const kept = store.calcHistory();
+  assert.equal(kept.length, 50);
+  assert.deepEqual(
+    kept.slice(0, 3).map(({ result }) => result),
+    ['30', '60', '59'],
+  );
+  assert.equal(kept.filter(({ result }) => result === '30').length, 1);
+  assert.equal(new Set(kept.map(({ at }) => at)).size, 50);
+  assert.equal(store.calcEntry(`calc:${kept[1].at}`)?.result, '60');
+  assert.equal(store.calcEntry('calc:1'), undefined);
+  store.flush();
+  assert.deepEqual(new LauncherStore(filePath).calcHistory(), kept);
+  store.clearLearning();
+  assert.deepEqual(store.calcHistory(), []);
+  store.flush();
+});
+
+test('kept calculations that aren’t are dropped', () => {
+  const filePath = newFile();
+  const good = { ...sum(4), at: 5 };
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      calcHistory: [
+        'x',
+        null,
+        good,
+        good,
+        { ...sum(5) },
+        { ...sum(6), at: 'now' },
+        { ...sum(7), copy: 'a\nb', at: 7 },
+      ],
+    }),
+  );
+  assert.deepEqual(new LauncherStore(filePath).calcHistory(), [good]);
+});
+
+test('quicklinks are written at once, read back, and kept by Reset Learning', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  const yt = {
+    id: 'a',
+    name: 'YouTube',
+    template: 'https://e.com/{query}',
+    alias: 'yt',
+  };
+  store.saveQuicklink(yt);
+  store.saveQuicklink({ id: 'b', name: 'Home', template: '~/' });
+  store.saveQuicklink({ ...yt, name: 'Tube' });
+  store.recordUse('quicklink:b', '', 1);
+  const kept = new LauncherStore(filePath).quicklinks();
+  assert.deepEqual(
+    kept.map(({ name }) => name),
+    ['Tube', 'Home'],
+  );
+  store.clearLearning();
+  assert.equal(store.quicklinks().length, 2);
+  store.recordUse('quicklink:b', 'h', 1);
+  store.removeQuicklink('b');
+  assert.deepEqual(store.snapshot().frecency, {});
+  assert.deepEqual(new LauncherStore(filePath).quicklinks().length, 1);
+});
+
+test('quicklinks that aren’t sound are dropped, and a taken alias', () => {
+  const filePath = newFile();
+  const good = { id: 'a', name: 'A', template: 'https://e.com', alias: 'x' };
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      quicklinks: [
+        null,
+        'x',
+        good,
+        { ...good, name: 'same id' },
+        { ...good, id: 'b' },
+        { ...good, id: 'c', template: 'javascript:alert(1)' },
+        { ...good, id: '../d' },
+        { id: 'e', name: 'E', template: '/tmp', openWith: 'relative.app' },
+      ],
+    }),
+  );
+  assert.deepEqual(new LauncherStore(filePath).quicklinks(), [
+    good,
+    { id: 'b', name: 'A', template: 'https://e.com' },
+    { id: 'e', name: 'E', template: '/tmp' },
+  ]);
+});
+
+test('aliases and hotkeys are written at once, read back and made sound', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.saveBinding('tool:a', { alias: 'dl', hotkey: 'Control+Alt+G' });
+  store.saveBinding('tool:b', { alias: 'x' });
+  store.saveBinding('tool:b', {});
+  store.clearLearning();
+  store.flush();
+  assert.deepEqual(new LauncherStore(filePath).bindings(), {
+    'tool:a': { alias: 'dl', hotkey: 'Control+Alt+G' },
+  });
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      quicklinks: [
+        { id: 'q', name: 'Q', template: 'https://e.com', alias: 'yt' },
+      ],
+      bindings: {
+        'tool:a': { alias: 'ok', hotkey: 'Control+Alt+G' },
+        'tool:b': { alias: 'OK', hotkey: 'Control+Alt+G' },
+        'tool:c': { alias: 'YT', hotkey: 'Shift+G' },
+        'tool:d': { alias: 'f', hotkey: 'Command+C' },
+        'tool:e': null,
+        'tool:f': { alias: 5, hotkey: 'Alt+1' },
+      },
+    }),
+  );
+  assert.deepEqual(new LauncherStore(filePath).bindings(), {
+    'tool:a': { alias: 'ok', hotkey: 'Control+Alt+G' },
+    'tool:f': { hotkey: 'Alt+1' },
+  });
+});
+
+test('deleting a quicklink deletes its hotkey', () => {
+  const store = new LauncherStore(newFile(), () => t0);
+  store.saveQuicklink({ id: 'q', name: 'Q', template: 'https://e.com' });
+  store.saveBinding('quicklink:q', { hotkey: 'Alt+1' });
+  store.removeQuicklink('q');
+  assert.deepEqual(store.bindings(), {});
 });

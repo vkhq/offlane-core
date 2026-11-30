@@ -50,6 +50,9 @@ const PRIOR: Record<Source, number> = {
   setting: 0,
   fallback: 0,
   context: 0,
+  calc: 0,
+  quicklink: 0.03,
+  library: 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -60,6 +63,9 @@ const SOURCE_ORDER: Record<Source, number> = {
   setting: 5,
   fallback: 6,
   context: 7,
+  calc: 8,
+  quicklink: 9,
+  library: 10,
 };
 
 /** The order of scored items: by score, then kind, then title, so the
@@ -77,9 +83,14 @@ const AFFINITY_CONFIDENT = 3;
 export interface RankContext {
   frecency: FrecencyTable;
   affinity: Record<string, FrecencyTable>;
+  /** The short names the person gave items, by id. */
+  aliases?: Readonly<Record<string, string>>;
   /** The time to decay scores to: now. */
   now: number;
 }
+
+/** What an item scores above all others for its alias, typed whole. */
+const ALIAS_BONUS = 10;
 
 /** The words of normalised text: runs of letters and digits. */
 function words(text: string): string[] {
@@ -200,6 +211,10 @@ export function rank(
   return rankScored(query, items, context, limit).map(({ item }) => item);
 }
 
+/** Whether what is typed is an alias, and nothing more. */
+export const isAlias = (query: string, alias: string | undefined) =>
+  alias !== undefined && normalize(query) === normalize(alias);
+
 /** rank(), with each item's score. */
 export function rankScored(
   query: string,
@@ -218,12 +233,15 @@ export function rankScored(
     : 0;
   return items
     .map((item) => {
-      const match = matchQuality(query, item);
+      const named = isAlias(query, context?.aliases?.[item.id]);
+      const match = named ? 1 : matchQuality(query, item);
       const learnt = context
         ? FRECENCY_WEIGHT * frecencyOf(item.id, context, fMax) +
           AFFINITY_WEIGHT * affinityOf(item.id, query, context)
         : 0;
-      return { item, match, score: match * (1 + learnt) + PRIOR[item.source] };
+      const score =
+        match * (1 + learnt) + PRIOR[item.source] + (named ? ALIAS_BONUS : 0);
+      return { item, match, score };
     })
     .filter(({ match }) => match >= MIN_MATCH)
     .map(({ item, score }) => ({ item, score }))

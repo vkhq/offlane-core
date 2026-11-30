@@ -140,5 +140,5 @@ export const settingItems: LauncherItem[] = PANES.map(([id, name, words]) => ({
   subtitle: 'System Settings',
   // Each word, and all of them, so that "dark mode" is found too.
   keywords: words ? [words, ...words.split(' ')] : undefined,
-  actions: ['open', 'reset-ranking'],
+  actions: ['open', 'set-alias', 'set-hotkey', 'reset-ranking'],
 }));

@@ -1,0 +1,232 @@
+// Screens pushed inside the launcher panel, over the search: a list or a
+// page of text. Main makes them and the page shows them; Esc goes back. No
+// Electron, Node or React imports, so both sides and the unit tests load it.
+import { MIN_MATCH, matchQuality } from './rank';
+import type { LauncherItem, RunResult } from './types';
+
+/** A group of rows in a list view; one with no rows isn't shown. */
+export interface ViewSection {
+  title?: string;
+  items: LauncherItem[];
+}
+
+export interface ListView {
+  type: 'list';
+  title: string;
+  sections: ViewSection[];
+  searchPlaceholder?: string;
+  /** Main searches it (`launcher:view-search`), as what is typed changes;
+   *  otherwise the page filters its rows. */
+  search?: 'main';
+}
+
+export interface DetailView {
+  type: 'detail';
+  title: string;
+  markdown: string;
+  metadata?: { label: string; value: string }[];
+}
+
+/** One of a dropdown's choices. */
+export interface FormOption {
+  value: string;
+  label: string;
+  /** An app's icon, by key, as a row's is (`launcher:icons`). */
+  iconKey?: string;
+  /** Or the icon itself, as a data: URL. */
+  iconUrl?: string;
+  /** Beside it: "Default". */
+  note?: string;
+}
+
+/** What comes of one of a form's buttons: a view, some text, or nothing. */
+export type FormToolResult =
+  | Extract<RunResult, { kind: 'push' }>
+  | { kind: 'text'; text: string }
+  | null;
+
+interface FieldBase {
+  id: string;
+  label: string;
+  /** A line under it. */
+  hint?: string;
+}
+
+/** One thing to fill in, with what it starts as. */
+export type FormField = FieldBase &
+  (
+    | {
+        kind: 'text';
+        value: string;
+        placeholder?: string;
+        required?: boolean;
+        /** A tall box, with placeholders and files to put in it. */
+        link?: boolean;
+      }
+    /** Words, with commas between. */
+    | { kind: 'tags'; value: string; placeholder?: string }
+    /** A quicklink's icon, at the end of the box before it; what is empty
+     *  follows from the link in the field `from`. */
+    | { kind: 'icon'; value: string; from: string }
+    | {
+        kind: 'dropdown';
+        value: string;
+        options: FormOption[];
+      }
+    | { kind: 'checkbox'; value: boolean }
+    /** Keys to press: accelerator text, or nothing. */
+    | { kind: 'hotkey'; value: string }
+  );
+
+export interface FormView {
+  type: 'form';
+  title: string;
+  fields: FormField[];
+  /** What sending it does: "Save Quicklink". */
+  submit: string;
+  /** Its title isn't shown: what it is for is plain. */
+  untitled?: boolean;
+  /** A link at its top. */
+  aside?: string;
+  /** The field some choices follow from: main is asked for them as it
+   *  changes (`launcher:form-resolve`). */
+  resolvesFrom?: string;
+}
+
+/** What is filled in, by field id. */
+export type FormValues = Record<string, string | boolean>;
+
+/** Main's answer to a form: as to a run request, or what is wrong, by
+ *  field. */
+export type FormResult =
+  | RunResult
+  | { kind: 'errors'; errors: Record<string, string> };
+
+/** The longest text a field may have. */
+const MAX_TEXT = 4000;
+
+/** What was filled in, from the page, which is untrusted: every field, of its
+ *  own kind, a choice being one that was offered. Null for anything else. */
+export function checkForm(
+  fields: readonly FormField[],
+  values: unknown,
+): FormValues | null {
+  if (!values || typeof values !== 'object') return null;
+  const given = values as Record<string, unknown>;
+  const checked: FormValues = {};
+  for (const field of fields) {
+    const value = Object.hasOwn(given, field.id) ? given[field.id] : undefined;
+    if (field.kind === 'checkbox') {
+      if (typeof value !== 'boolean') return null;
+      checked[field.id] = value;
+      continue;
+    }
+    if (typeof value !== 'string' || value.length > MAX_TEXT) return null;
+    if (
+      field.kind === 'dropdown' &&
+      !field.options.some((option) => option.value === value)
+    ) {
+      return null;
+    }
+    checked[field.id] = value;
+  }
+  return checked;
+}
+
+export type LauncherView = ListView | DetailView | FormView;
+
+/** A change to a view that is open, from main (`launcher:view-patch`). */
+export type ViewPatch = { viewId: string } & (
+  | { op: 'replace'; payload: LauncherView }
+  | { op: 'append-markdown'; payload: string }
+  | { op: 'set-items'; payload: ViewSection[] }
+);
+
+/** An open view, with what was typed in it and which row is selected (null
+ *  is the first). */
+export interface OpenView {
+  viewId: string;
+  view: LauncherView;
+  query: string;
+  selectedId: string | null;
+  /** What a form had filled in. */
+  values?: FormValues;
+}
+
+export type StackAction =
+  | { type: 'push'; viewId: string; view: LauncherView }
+  | { type: 'pop' }
+  | { type: 'clear' }
+  | { type: 'patch'; patch: ViewPatch }
+  /** In the one on top: typing selects the first row again. */
+  | { type: 'query'; query: string }
+  | { type: 'select'; itemId: string | null }
+  | { type: 'values'; values: FormValues };
+
+/** The views open over the search, the last on top. */
+export function stackReducer(
+  stack: readonly OpenView[],
+  action: StackAction,
+): readonly OpenView[] {
+  const top = stack.at(-1);
+  const onTop = (change: Partial<OpenView>) =>
+    top ? [...stack.slice(0, -1), { ...top, ...change }] : stack;
+  switch (action.type) {
+    case 'push':
+      return [
+        ...stack,
+        {
+          viewId: action.viewId,
+          view: action.view,
+          query: '',
+          selectedId: null,
+        },
+      ];
+    case 'pop':
+      return stack.slice(0, -1);
+    case 'clear':
+      return stack.length > 0 ? [] : stack;
+    case 'query':
+      return onTop({ query: action.query, selectedId: null });
+    case 'select':
+      return onTop({ selectedId: action.itemId });
+    case 'values':
+      return onTop({ values: action.values });
+    case 'patch':
+      return stack.map((open) =>
+        open.viewId === action.patch.viewId
+          ? { ...open, view: applyPatch(open.view, action.patch) }
+          : open,
+      );
+  }
+}
+
+/** A view with a change made; one that doesn't fit its kind changes nothing. */
+export function applyPatch(view: LauncherView, patch: ViewPatch): LauncherView {
+  switch (patch.op) {
+    case 'replace':
+      return patch.payload;
+    case 'append-markdown':
+      return view.type === 'detail'
+        ? { ...view, markdown: view.markdown + patch.payload }
+        : view;
+    case 'set-items':
+      return view.type === 'list' ? { ...view, sections: patch.payload } : view;
+  }
+}
+
+/** A list view's rows that match what is typed, in the order they were in. */
+export function filterSections(
+  sections: readonly ViewSection[],
+  query: string,
+): ViewSection[] {
+  if (!query.trim()) return [...sections];
+  return sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) => matchQuality(query, item) >= MIN_MATCH,
+      ),
+    }))
+    .filter(({ items }) => items.length > 0);
+}

@@ -55,7 +55,14 @@ describe('AppSearch', () => {
       title: 'Safari',
       keywords: [],
       icon: { type: 'cached', key: 'com.apple.Safari-5' },
-      actions: ['open', 'reveal', 'copy-path', 'reset-ranking'],
+      actions: [
+        'open',
+        'reveal',
+        'copy-path',
+        'set-alias',
+        'set-hotkey',
+        'reset-ranking',
+      ],
     });
   });
 
@@ -216,6 +223,8 @@ describe('app run requests', () => {
         ['Open Application', '↵'],
         ['Reveal in Finder', '⌘↵'],
         ['Copy Path', undefined],
+        ['Set Alias…', undefined],
+        ['Set Hotkey…', undefined],
         ['Reset Ranking', undefined],
       ],
     );

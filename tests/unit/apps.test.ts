@@ -489,7 +489,7 @@ describe('AppIndex', () => {
     index.close();
   });
 
-  test('watching a root re-scans after a change settles', async () => {
+  test('watching a root re-scans after a change settles', async (t) => {
     const root = newTree();
     const file = path.join(newTree(), 'apps-index.json');
     let scans = 0;
@@ -500,12 +500,13 @@ describe('AppIndex', () => {
         return [];
       },
     });
+    // Left open by a failure, it would keep the tests from ending.
+    t.after(() => index.close());
     index.watch();
     // fs.watch may not report at once; give it a moment, then change.
     await new Promise((resolve) => setTimeout(resolve, 100));
     mkdirSync(path.join(root, 'New.app'));
     await new Promise((resolve) => setTimeout(resolve, 2600));
     assert.equal(scans, 1);
-    index.close();
   });
 });

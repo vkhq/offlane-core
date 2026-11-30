@@ -3,8 +3,12 @@
 import type { ExternalToolId } from '../externalTools';
 import type { FileKind } from '../fileKinds';
 import type { SavedFile } from '../types';
+import type { CalcAnswer } from './calc/types';
+import type { BindingRow } from './bindings';
 import type { FinderContext } from './finder';
 import type { FrecencyTable } from './frecency';
+import type { QuicklinkSummary } from './quicklinks';
+import type { LauncherView } from './views';
 
 /** Where an item came from. */
 export type Source =
@@ -15,11 +19,15 @@ export type Source =
   | 'output'
   | 'setting'
   | 'fallback'
-  | 'context';
+  | 'context'
+  | 'calc'
+  | 'quicklink'
+  | 'library';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
- *  copied, a file those and more, and any but a file can have its ranking
+ *  copied, a file those and more, an answer and what it answers are copied,
+ *  a quicklink is filled in, changed or deleted, or added from the library, and any but a file can have its ranking
  *  reset. Main runs each by id, and
  *  refuses one the item doesn't have. */
 export type ActionId =
@@ -31,7 +39,16 @@ export type ActionId =
   | 'copy-name'
   | 'quick-look'
   | 'open-in-tool'
+  | 'quick-run'
   | 'trash'
+  | 'copy-result'
+  | 'copy-expression'
+  | 'fill'
+  | 'edit'
+  | 'delete'
+  | 'add'
+  | 'set-alias'
+  | 'set-hotkey'
   | 'reset-ranking';
 
 /** One action as the ⌘K panel lists it (`launcher:actions`). */
@@ -55,8 +72,12 @@ export interface LauncherItem {
   /** A second line: the tool's group, an app's folder… */
   subtitle?: string;
   keywords?: string[];
+  /** For quicklinks: one of their icons, by name (quicklinkIcons.ts). */
+  symbol?: string;
   /** For files: which tools can take it. */
   kind?: FileKind;
+  /** It is asked for twice. */
+  confirm?: boolean;
   /** For files: it is a folder (and has no kind). */
   folder?: boolean;
   /** An icon main makes and caches (an app's), asked for by key with
@@ -72,8 +93,12 @@ export interface RunRequest {
   action: ActionId;
   /** What was typed when it ran. */
   query: string;
-  /** For open-in-tool: which. */
+  /** For open-in-tool and quick-run: which. */
   toolId?: string;
+  /** For the calculator's answer, which only the page knows. */
+  calc?: CalcAnswer;
+  /** For a quicklink: what it is filled with, by name. */
+  args?: Record<string, string>;
 }
 
 /** An item with the score it ranked by, so results ranked in main and in
@@ -114,13 +139,23 @@ export interface ResultsChunk {
   note?: string;
 }
 
-/** Main's answer to a run request. */
-export interface RunResult {
+/** Main's answer to a run request: it is done, or a view to push. */
+export type RunResult =
+  | RunDone
+  | { kind: 'push'; viewId: string; view: LauncherView };
+
+export interface RunDone {
   kind: 'done';
   /** Whether the panel was hidden for it. */
   hide: boolean;
   /** Not done yet: a destructive action, to be asked for again at once. */
   confirm?: boolean;
+  /** Not done: macOS won't let Offlane, and this is how to say so. */
+  refused?: string;
+  /** The quick conversion it started, shown under the search field. */
+  job?: string;
+  /** Goes back from the view it was done in. */
+  pop?: boolean;
   /** A short note of what happened, e.g. "Paused 2 downloads". */
   toast?: string;
 }
@@ -130,15 +165,26 @@ export const LAUNCHER_IPC = {
   actions: 'launcher:actions',
   cancel: 'launcher:cancel',
   context: 'launcher:context',
+  formResolve: 'launcher:form-resolve',
+  formSubmit: 'launcher:form-submit',
+  formTool: 'launcher:form-tool',
   hide: 'launcher:hide',
   icons: 'launcher:icons',
+  jobAction: 'launcher:job-action',
+  jobs: 'launcher:jobs',
+  menuHeight: 'launcher:menu-height',
+  menuReady: 'launcher:menu-ready',
   painted: 'launcher:painted',
+  pushView: 'launcher:push-view',
+  recordHotkey: 'launcher:record-hotkey',
   ready: 'launcher:ready',
   results: 'launcher:results',
   run: 'launcher:run',
   search: 'launcher:search',
   shown: 'launcher:shown',
   state: 'launcher:state',
+  viewPatch: 'launcher:view-patch',
+  viewSearch: 'launcher:view-search',
   willHide: 'launcher:will-hide',
 } as const;
 
@@ -147,6 +193,8 @@ export const LAUNCHER_IPC = {
 export interface LauncherContext {
   /** The site of a web link on the clipboard. The link stays in main. */
   clipboardHost?: string;
+  /** What couldn't be said meanwhile: macOS refused the notification. */
+  note?: string;
   /** What is selected in Finder, if that is asked. The files stay in main. */
   finder?: FinderContext;
 }
@@ -158,6 +206,12 @@ export interface LauncherState {
   /** What use has taught the launcher, for ranking (launcher.json). */
   frecency: FrecencyTable;
   affinity: Record<string, FrecencyTable>;
+  /** The short names the person gave items, by id. */
+  aliases: Record<string, string>;
+  /** The links the person saved. */
+  quicklinks: QuicklinkSummary[];
+  /** How numbers are written, as macOS is set: "de-DE". */
+  locale: string;
 }
 
 /** The launcher's settings, kept in launcher.json (Settings › Launcher). */
@@ -175,6 +229,8 @@ export interface LauncherSettingsState extends LauncherSettings {
   /** Whether macOS gave the launcher its hotkey; false when another app
    *  holds it. True while the launcher is off. */
   hotkeyOk: boolean;
+  /** The aliases and hotkeys given to items. */
+  bindings: BindingRow[];
   /** A hotkey just asked for that couldn't be had: the one before stays. */
   rejected?: string;
 }
@@ -186,6 +242,7 @@ export const LAUNCHER_SETTINGS_IPC = {
   startRecording: 'launcher-settings:start-recording',
   stopRecording: 'launcher-settings:stop-recording',
   resetLearning: 'launcher-settings:reset-learning',
+  removeBinding: 'launcher-settings:remove-binding',
 } as const;
 
 /** What the main window's preload exposes as `window.launcherSettings`. */
@@ -196,7 +253,9 @@ export interface LauncherSettingsApi {
   /** While a new hotkey is being pressed, the current one doesn't fire. */
   startRecording(): Promise<void>;
   stopRecording(): Promise<void>;
-  /** Forgets frecency and affinity; settings stay. */
+  /** Deletes an item's alias and hotkey. */
+  removeBinding(itemId: string): Promise<LauncherSettingsState>;
+  /** Forgets frecency, affinity and Calculator History; settings stay. */
   resetLearning(): Promise<void>;
 }
 

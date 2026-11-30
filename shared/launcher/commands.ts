@@ -1,12 +1,18 @@
 // The launcher's app commands, as data, and the check every run request
 // passes before main acts on it. No Electron, Node or React imports, so the
 // launcher page, main and the unit tests all load it.
+import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { isFallbackLink } from './fallbacks';
 import { FINDER_FILES_ID, FINDER_REFUSED_ID, finderToolOf } from './finder';
+import { quickTitle } from './quickTools';
+import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
+import { isLibraryId } from './quicklinks-library';
+import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import { isSettingId } from './settingsPanes';
 import type { ActionDescriptor, ActionId, RunRequest, Source } from './types';
 
-/** App commands: items that do something in Offlane rather than open a tool. */
+/** App commands: items that do something in Offlane, or to the Mac, rather
+ *  than open a tool. */
 export const APP_COMMANDS = [
   {
     id: 'command:open-offlane',
@@ -34,20 +40,56 @@ export const APP_COMMANDS = [
     title: 'Resume All Downloads',
     keywords: ['continue', 'start', 'unpause'],
   },
+  {
+    id: 'command:calc-history',
+    title: 'Calculator History',
+    keywords: ['sums', 'maths', 'answers', 'results'],
+  },
+  {
+    id: 'command:create-quicklink',
+    title: 'Create Quicklink',
+    keywords: ['new link', 'bookmark', 'url', 'website'],
+  },
+  {
+    id: 'command:edit-quicklinks',
+    title: 'Edit Quicklinks',
+    keywords: ['delete', 'change', 'manage', 'links', 'alias'],
+  },
+  {
+    id: 'command:quicklink-library',
+    title: 'Add Quicklink from Library',
+    keywords: ['google', 'youtube', 'wikipedia', 'search engines'],
+  },
+  {
+    id: 'command:about-launcher',
+    title: 'About Launcher',
+    keywords: ['help', 'shortcuts', 'keys', 'version'],
+  },
+  ...SYSTEM_COMMANDS,
 ] as const;
 
 export type CommandId = (typeof APP_COMMANDS)[number]['id'];
 
 /** What can be done to each kind of item, the first being what ↵ does. */
 export const ITEM_ACTIONS = {
-  tool: ['open', 'open-background', 'reset-ranking'],
-  command: ['run', 'reset-ranking'],
-  app: ['open', 'reveal', 'copy-path', 'reset-ranking'],
+  tool: ['open', 'open-background', 'set-alias', 'set-hotkey', 'reset-ranking'],
+  command: ['run', 'set-alias', 'set-hotkey', 'reset-ranking'],
+  app: [
+    'open',
+    'reveal',
+    'copy-path',
+    'set-alias',
+    'set-hotkey',
+    'reset-ranking',
+  ],
   file: ['open', 'reveal', 'quick-look', 'copy-path', 'copy-name', 'trash'],
   output: ['open', 'reveal', 'quick-look', 'copy-path', 'copy-name', 'trash'],
-  setting: ['open', 'reset-ranking'],
+  setting: ['open', 'set-alias', 'set-hotkey', 'reset-ranking'],
   fallback: ['open'],
   context: ['open'],
+  calc: ['copy-result', 'copy-expression'],
+  quicklink: QUICKLINK_ACTIONS,
+  library: ['add'],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -64,6 +106,9 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   setting: null,
   fallback: null,
   context: null,
+  calc: 'copy-expression',
+  quicklink: null,
+  library: null,
 };
 
 const ACTION_TITLES: Record<ActionId, string> = {
@@ -75,7 +120,16 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'copy-name': 'Copy Name',
   'quick-look': 'Quick Look',
   'open-in-tool': 'Open in Tool',
+  'quick-run': 'Run with Defaults',
   trash: 'Move to Trash',
+  'copy-result': 'Copy Answer',
+  'copy-expression': 'Copy Calculation',
+  fill: 'Fill In…',
+  edit: 'Edit Quicklink',
+  delete: 'Delete Quicklink',
+  add: 'Add Quicklink',
+  'set-alias': 'Set Alias…',
+  'set-hotkey': 'Set Hotkey…',
   'reset-ranking': 'Reset Ranking',
 };
 
@@ -87,10 +141,13 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
   if (action === 'open' && (source === 'file' || source === 'output')) {
     return 'Open';
   }
+  if (action === 'open' && source === 'quicklink') return 'Open Quicklink';
   if (action === 'open' && source === 'setting') return 'Open Settings';
   if (action === 'open' && source === 'fallback') return 'Open';
   if (action === 'open' && source === 'context') {
-    if (itemId === FINDER_REFUSED_ID) return 'Open System Settings';
+    if (itemId === FINDER_REFUSED_ID || itemId === AUTOMATION_REFUSED_ID) {
+      return 'Open System Settings';
+    }
     if (finderToolOf(itemId)) return 'Open with Selection';
     return 'Open in Download Video';
   }
@@ -108,20 +165,28 @@ export type CheckedItem =
   | { kind: 'file'; itemId: string }
   | { kind: 'setting'; itemId: string }
   | { kind: 'fallback'; itemId: string }
-  | { kind: 'context'; itemId: string };
+  | { kind: 'context'; itemId: string }
+  | { kind: 'calc'; itemId: string }
+  | { kind: 'quicklink'; itemId: string; id: string }
+  | { kind: 'library'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
   action: ActionId;
   query: string;
-  /** For a file's open-in-tool: the tool, one main knows. */
+  /** For open-in-tool and quick-run: the tool, one main knows. */
   inTool?: string;
+  /** For the calculator's answer: what it is. */
+  calc?: CalcAnswer;
+  /** For a quicklink: what it is filled with. */
+  args?: Record<string, string>;
 };
 
 const TOOL_ID = /^tool:([a-z0-9-]{1,64})$/;
 const commandIds = new Set<string>(APP_COMMANDS.map((command) => command.id));
 
-/** Which app and file items main has handed the page (its item cache). */
+/** Which app, file and other items main has handed the page (its item
+ *  cache). */
 export type KnownIds = Pick<ReadonlySet<string>, 'has'>;
 
 const nothing: KnownIds = { has: () => false };
@@ -150,6 +215,19 @@ export function checkItemId(
   if (itemId.startsWith('context:')) {
     return known.has(itemId) ? { kind: 'context', itemId } : null;
   }
+  // The answer to what is typed, which the page itself works out, or one
+  // that was kept.
+  if (itemId === CALC_ANSWER_ID) return { kind: 'calc', itemId };
+  if (itemId.startsWith('calc:')) {
+    return known.has(itemId) ? { kind: 'calc', itemId } : null;
+  }
+  const quicklink = quicklinkIdOf(itemId);
+  if (quicklink !== null) {
+    return known.has(itemId)
+      ? { kind: 'quicklink', itemId, id: quicklink }
+      : null;
+  }
+  if (isLibraryId(itemId)) return { kind: 'library', itemId };
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
     return toolIds.has(tool[1])
@@ -174,34 +252,65 @@ export function checkRunRequest(
   known: KnownIds = nothing,
 ): CheckedRun | null {
   if (!request || typeof request !== 'object') return null;
-  const { itemId, action, query, toolId } = request as Partial<
+  const { itemId, action, query, toolId, calc, args } = request as Partial<
     Record<keyof RunRequest, unknown>
   >;
   if (typeof query !== 'string' || query.length > MAX_QUERY) return null;
   const item = checkItemId(itemId, toolIds, known);
   if (!item) return null;
   // Not among a file's fixed actions: there is one per tool that takes it.
-  if (item.kind === 'file' && action === 'open-in-tool') {
+  if (
+    item.kind === 'file' &&
+    (action === 'open-in-tool' || action === 'quick-run')
+  ) {
     if (typeof toolId !== 'string' || !toolIds.has(toolId)) return null;
     return { ...item, action, query, inTool: toolId };
+  }
+  // On Finder's selection, the tool is the row's own.
+  if (item.kind === 'context' && action === 'quick-run') {
+    const inTool = finderToolOf(item.itemId);
+    return inTool ? { ...item, action, query, inTool } : null;
   }
   // The attached files aren't a row: they can only be previewed.
   if (item.itemId === FINDER_FILES_ID) {
     return action === 'quick-look' ? { ...item, action, query } : null;
   }
+  if (action === 'set-hotkey' && !mayHaveHotkey(item.itemId)) return null;
   const allowed: readonly string[] = ITEM_ACTIONS[item.kind];
   if (typeof action !== 'string' || !allowed.includes(action)) return null;
-  return { ...item, action: action as ActionId, query };
+  const checked = { ...item, action: action as ActionId, query };
+  if (item.kind === 'quicklink' && args !== undefined) {
+    const given = checkArgs(args);
+    return given && { ...checked, args: given };
+  }
+  if (item.itemId !== CALC_ANSWER_ID) return checked;
+  const answer = checkAnswer(calc);
+  return answer && { ...checked, calc: answer };
 }
 
-/** Every action for a checked item, as the ⌘K panel lists them; for a file,
- *  with the tools it can be opened in after Open. */
+/** The commands that are asked for twice. */
+const asksTwice = new Set<string>(
+  SYSTEM_COMMANDS.filter((command) => 'confirm' in command).map(({ id }) => id),
+);
+
+/** Whether an item may have a hotkey: not one that is asked for twice, as
+ *  there would be nowhere to ask. */
+export const mayHaveHotkey = (itemId: string) => !asksTwice.has(itemId);
+
+/** Every action for a checked item, as the ⌘K panel lists them; for files,
+ *  with the tools that can be run on them at once (`quick`, by id) and those
+ *  a file can be opened in, after Open. */
 export function describeActions(
   item: CheckedItem,
   tools: readonly { id: string; name: string }[] = [],
+  quick: readonly string[] = [],
 ): ActionDescriptor[] {
   const secondary = SECONDARY_ACTION[item.kind];
-  const actions = ITEM_ACTIONS[item.kind].map(
+  const all: readonly ActionId[] = ITEM_ACTIONS[item.kind];
+  const offered = all.filter(
+    (id) => id !== 'set-hotkey' || mayHaveHotkey(item.itemId),
+  );
+  const actions = offered.map(
     (id, index): ActionDescriptor => ({
       id,
       title: actionTitle(id, item.kind, item.itemId),
@@ -212,10 +321,16 @@ export function describeActions(
             ? '⌘↵'
             : id === 'quick-look'
               ? '⌘Y'
-              : undefined,
-      ...(id === 'trash' && { destructive: true }),
+              : id === 'fill'
+                ? '⇥'
+                : undefined,
+      ...((id === 'trash' ||
+        id === 'delete' ||
+        (id === 'run' && asksTwice.has(item.itemId))) && { destructive: true }),
       ...(item.kind === 'tool' &&
-        id !== 'reset-ranking' && { toolId: item.toolId }),
+        (id === 'open' || id === 'open-background') && {
+          toolId: item.toolId,
+        }),
     }),
   );
   if (item.kind === 'file') {
@@ -228,5 +343,16 @@ export function describeActions(
     );
     actions.splice(1, 0, ...inTools);
   }
+  actions.splice(
+    1,
+    0,
+    ...quick.map(
+      (toolId): ActionDescriptor => ({
+        id: 'quick-run',
+        title: quickTitle(toolId),
+        toolId,
+      }),
+    ),
+  );
   return actions;
 }

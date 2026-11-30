@@ -50,7 +50,7 @@ test('a settings pane opens by its own id, and only a listed one', () => {
     describeActions({ kind: 'setting', itemId: sound.id }).map(
       ({ title }) => title,
     ),
-    ['Open Settings', 'Reset Ranking'],
+    ['Open Settings', 'Set Alias…', 'Set Hotkey…', 'Reset Ranking'],
   );
   assert.equal(
     new Set(settingItems.map(({ id }) => id)).size,

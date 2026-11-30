@@ -107,13 +107,13 @@ const definitions: Definition[] = [
     group: 'App Data',
     name: 'Launcher',
     description:
-      'What the launcher has learnt from use, its settings, and its list of your apps with their icons.',
+      'What the launcher has learnt from use, its calculator history, your quicklinks, aliases and hotkeys, its settings, and its list of your apps with their icons.',
     paths: ['launcher.json', 'launcher.json.tmp', 'launcher'],
     onlyIfClearable: true,
     clear: {
       label: 'Reset…',
       confirm:
-        'The launcher forgets what you use most, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
+        'Your quicklinks, aliases and hotkeys are deleted. The launcher forgets what you use most and its calculator history, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
     },
   },
   {

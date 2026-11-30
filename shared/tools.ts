@@ -146,6 +146,42 @@ export const inBar = (
   );
 };
 
+/** The choices made, as the summary and History show them. */
+export function summarizeOptions<O extends Options>(
+  options: O,
+  values: OptionValues<O>,
+) {
+  return Object.entries(options)
+    .filter(([key]) => inBar(options, key, values))
+    .map(([key, setting]) => summarize(setting, values[key]))
+    .filter((part): part is string => Boolean(part));
+}
+
+/** One choice as the summary shows it, or null to leave it out. */
+function summarize(setting: Setting, value: SettingValue): string | null {
+  switch (setting.kind) {
+    case 'select':
+      return setting.summary
+        ? setting.summary(String(value))
+        : String(value) || null;
+    case 'info':
+      return setting.value || null;
+    case 'slider':
+      return `${setting.label} ${value}%`;
+    case 'toggle':
+      return value ? setting.label : null;
+    case 'number':
+      return setting.time
+        ? `${setting.label} ${clock(Number(value))}`
+        : `${setting.label} ${value}${setting.unit ?? ''}`;
+    case 'text':
+    case 'file':
+      return String(value) || null;
+    default:
+      return null;
+  }
+}
+
 /** `setting`, shown only while option `option` is one of `is`. */
 export const shownWhen = <S extends Setting>(
   setting: S,

@@ -184,6 +184,11 @@ export class ToolQueue extends EventEmitter<{
     return [...this.deps.handlers.keys()];
   }
 
+  /** A tool's options; none, if it has no handler. */
+  optionsOf(toolId: string): Options | undefined {
+    return this.deps.handlers.get(toolId)?.options;
+  }
+
   list(): ToolJob[] {
     return [...this.entries.values()].map((entry) => entry.job);
   }

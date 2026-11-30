@@ -6,8 +6,8 @@ import {
   FinderSelection,
   finderSelection,
   MAX_SELECTED,
-  type RunScript,
 } from '../../main/launcher/providers/finder';
+import type { RunScript } from '../../main/launcher/applescript';
 import { actionTitle, checkRunRequest } from '../../shared/launcher/commands';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import {

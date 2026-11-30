@@ -13,9 +13,21 @@ export class Confirm {
   /** True when `key` was just asked for: go ahead. Otherwise it is noted,
    *  in place of anything asked before. */
   ask(key: string): boolean {
-    const at = this.now();
-    const again = this.asked?.key === key && at - this.asked.at <= CONFIRM_MS;
-    this.asked = again ? null : { key, at };
+    if (this.again(key)) return true;
+    this.note(key);
+    return false;
+  }
+
+  /** Whether `key` was just asked for, which then counts no more. */
+  again(key: string): boolean {
+    const again =
+      this.asked?.key === key && this.now() - this.asked.at <= CONFIRM_MS;
+    if (again) this.asked = null;
     return again;
+  }
+
+  /** Notes that `key` was asked for, in place of anything before. */
+  note(key: string): void {
+    this.asked = { key, at: this.now() };
   }
 }
