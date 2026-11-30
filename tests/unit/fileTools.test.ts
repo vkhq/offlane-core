@@ -185,20 +185,28 @@ describe('Open in a tool', () => {
     }
   });
 
-  test('⌘K lists the tools after Open', () => {
+  test('⌘K lists the tools after the file’s own actions, before Trash', () => {
     const actions = describeActions({ kind: 'file', itemId: id }, [
       { id: 'trim-video', name: 'Trim Video' },
     ]);
-    assert.deepEqual(actions[1], {
+    assert.deepEqual(actions.at(-2), {
       id: 'open-in-tool',
       title: 'Open in Trim Video',
+      group: 'tools',
       toolId: 'trim-video',
     });
-    assert.deepEqual(actions.map((action) => action.id).slice(0, 3), [
-      'open',
-      'open-in-tool',
-      'reveal',
-    ]);
+    assert.deepEqual(
+      actions.map((action) => action.id),
+      [
+        'open',
+        'reveal',
+        'quick-look',
+        'copy-path',
+        'copy-name',
+        'open-in-tool',
+        'trash',
+      ],
+    );
   });
 });
 

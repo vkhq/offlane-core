@@ -125,18 +125,48 @@ describe('describeActions', () => {
   test('a tool: Open (↵), Background Tab (⌘↵), an alias, a hotkey, Reset Ranking', () => {
     const item = checkItemId('tool:trim-video', toolIds);
     assert.ok(item);
-    assert.deepEqual(describeActions(item), [
-      { id: 'open', title: 'Open Tool', shortcut: '↵', toolId: 'trim-video' },
-      {
-        id: 'open-background',
-        title: 'Open in Background Tab',
-        shortcut: '⌘↵',
-        toolId: 'trim-video',
-      },
-      { id: 'set-alias', title: 'Set Alias…', shortcut: undefined },
-      { id: 'set-hotkey', title: 'Set Hotkey…', shortcut: undefined },
-      { id: 'reset-ranking', title: 'Reset Ranking', shortcut: undefined },
-    ]);
+    assert.deepEqual(
+      describeActions(item).map((action) => {
+        // Its words are the panel's, tested there.
+        const copy = { ...action };
+        delete copy.keywords;
+        return copy;
+      }),
+      [
+        {
+          id: 'open',
+          title: 'Open Tool',
+          group: 'main',
+          shortcut: '↵',
+          toolId: 'trim-video',
+        },
+        {
+          id: 'open-background',
+          title: 'Open in Background Tab',
+          group: 'main',
+          shortcut: '⌘↵',
+          toolId: 'trim-video',
+        },
+        {
+          id: 'set-alias',
+          title: 'Set Alias…',
+          group: 'main',
+          shortcut: undefined,
+        },
+        {
+          id: 'set-hotkey',
+          title: 'Set Hotkey…',
+          group: 'main',
+          shortcut: undefined,
+        },
+        {
+          id: 'reset-ranking',
+          title: 'Reset Ranking',
+          group: 'main',
+          shortcut: undefined,
+        },
+      ],
+    );
   });
 
   test('a command: Run (↵), the same others, and no ⌘↵', () => {

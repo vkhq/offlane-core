@@ -324,16 +324,18 @@ describe('what can be done with a copy', () => {
       history.mac('image', 'full picture') ?? '',
     );
     pushed(view.open());
-    assert.deepEqual(
-      view
-        .actions({ kind: 'clip', itemId: 'clip:1', id: 1 })
-        .slice(0, 3)
-        .map(({ title, toolId }) => [title, toolId]),
-      [
-        ['Copy to Clipboard', undefined],
-        ['Open in Compress Images', 'compress-images'],
-        ['Open in Convert Images', 'convert-images'],
-      ],
+    // The tools after what is done to the copy itself, before Delete.
+    const listed = view
+      .actions({ kind: 'clip', itemId: 'clip:1', id: 1 })
+      .map(({ title, toolId, group }) => [title, toolId, group]);
+    const tools = listed.findIndex(([, , group]) => group === 'tools');
+    assert.deepEqual(listed.slice(tools, tools + 2), [
+      ['Open in Compress Images', 'compress-images', 'tools'],
+      ['Open in Convert Images', 'convert-images', 'tools'],
+    ]);
+    assert.ok(listed.slice(0, tools).every(([, , group]) => group === 'main'));
+    assert.ok(
+      listed.slice(tools + 2).every(([, , group]) => group === 'danger'),
     );
     await run(view, 'clip:1', 'copy-clip');
     await run(view, 'clip:1', 'open-in-tool', 'convert-images');

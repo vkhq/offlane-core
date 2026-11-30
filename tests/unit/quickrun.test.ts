@@ -415,14 +415,15 @@ describe('asking', () => {
     assert.equal(ask({ itemId: 'tool:mute-video' }), null);
   });
 
-  test('⌘K lists them after Open, before the tools to open it in', () => {
+  test('⌘K lists them among the tools, before those to open it in', () => {
     const titles = describeActions(
       { kind: 'file', itemId: 'file:a' },
       [{ id: 'trim-video', name: 'Trim Video' }],
       ['compress-video', 'mute-video'],
-    ).map(({ title }) => title);
-    assert.deepEqual(titles.slice(0, 4), [
-      'Open',
+    )
+      .filter(({ group }) => group === 'tools')
+      .map(({ title }) => title);
+    assert.deepEqual(titles, [
       'Compress (defaults)',
       'Mute (defaults)',
       'Open in Trim Video',

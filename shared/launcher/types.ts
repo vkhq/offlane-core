@@ -75,10 +75,18 @@ export type ActionId =
   | 'delete-snippet'
   | 'run-script';
 
+/** Where an action is in the ⌘K panel, in this order: what is done to the
+ *  item itself, to its file, the tools it can go to, and what can't be
+ *  undone. */
+export type ActionGroup = 'main' | 'file' | 'tools' | 'danger';
+
 /** One action as the ⌘K panel lists it (`launcher:actions`). */
 export interface ActionDescriptor {
   id: ActionId;
   title: string;
+  group: ActionGroup;
+  /** Other words it is found by in the panel. */
+  keywords?: string[];
   /** Its key in the launcher: "↵", "⌘↵". */
   shortcut?: string;
   /** Shown in red, and asked for twice. */

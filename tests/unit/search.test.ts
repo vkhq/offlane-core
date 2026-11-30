@@ -214,18 +214,18 @@ describe('app run requests', () => {
     );
   });
 
-  test('⌘K on an app lists Open, Reveal in Finder, Copy Path', () => {
+  test('⌘K on an app lists Open, Reveal in Finder, then Copy Path', () => {
     assert.deepEqual(
       describeActions({ kind: 'app', itemId: 'app:com.apple.Safari' }).map(
-        ({ title, shortcut }) => [title, shortcut],
+        ({ title, shortcut, group }) => [title, shortcut, group],
       ),
       [
-        ['Open Application', '↵'],
-        ['Reveal in Finder', '⌘↵'],
-        ['Copy Path', undefined],
-        ['Set Alias…', undefined],
-        ['Set Hotkey…', undefined],
-        ['Reset Ranking', undefined],
+        ['Open Application', '↵', 'main'],
+        ['Reveal in Finder', '⌘↵', 'main'],
+        ['Set Alias…', undefined, 'main'],
+        ['Set Hotkey…', undefined, 'main'],
+        ['Reset Ranking', undefined, 'main'],
+        ['Copy Path', undefined, 'file'],
       ],
     );
   });

@@ -13,7 +13,13 @@ import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import { isSettingId } from './settingsPanes';
 import { SCRIPT_ACTIONS, scriptIdOf } from './scripts';
 import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
-import type { ActionDescriptor, ActionId, RunRequest, Source } from './types';
+import type {
+  ActionDescriptor,
+  ActionGroup,
+  ActionId,
+  RunRequest,
+  Source,
+} from './types';
 
 /** App commands: items that do something in Offlane, or to the Mac, rather
  *  than open a tool. */
@@ -215,6 +221,72 @@ export const ACTION_KEYS: Partial<Record<ActionId, string>> = {
   'delete-clip': '⌃X',
 };
 
+/** Other words an action is found by in the ⌘K panel. */
+const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
+  reveal: ['finder', 'show', 'folder', 'where'],
+  'quick-look': ['preview', 'look', 'see'],
+  'copy-path': ['location', 'folder'],
+  'copy-name': ['file name', 'title'],
+  trash: ['delete', 'remove', 'bin'],
+  'set-alias': ['nickname', 'abbreviation', 'shortcut'],
+  'set-hotkey': ['shortcut', 'keyboard', 'key'],
+  'reset-ranking': ['forget', 'order'],
+  'open-background': ['tab', 'behind'],
+  'copy-clip': ['clipboard'],
+  'copy-snippet': ['clipboard'],
+  'paste-clip': ['insert'],
+  'insert-snippet': ['paste'],
+  'delete-clip': ['remove', 'forget'],
+  'delete-all-clips': ['remove', 'clear', 'forget'],
+  delete: ['remove'],
+  'delete-snippet': ['remove'],
+  'open-link': ['browser', 'web'],
+  pin: ['keep'],
+  'cancel-timer': ['stop'],
+};
+
+/** The order of the ⌘K panel's groups. */
+const GROUP_ORDER: Record<ActionGroup, number> = {
+  main: 0,
+  file: 1,
+  tools: 2,
+  danger: 3,
+};
+
+/** Actions put in the panel's order, by group; within one, as given. */
+export const orderActions = (
+  actions: readonly ActionDescriptor[],
+): ActionDescriptor[] =>
+  actions
+    .map((action, place) => ({ action, place }))
+    .sort(
+      (a, b) =>
+        GROUP_ORDER[a.action.group] - GROUP_ORDER[b.action.group] ||
+        a.place - b.place,
+    )
+    .map(({ action }) => action);
+
+/** Actions on the item's file, rather than the item itself. */
+const FILE_ACTIONS: readonly ActionId[] = [
+  'reveal',
+  'quick-look',
+  'copy-path',
+  'copy-name',
+];
+
+/** The group of an action: what ↵ and ⌘↵ do stay at the top whatever they
+ *  are; something that can't be undone goes last. */
+function groupOf(
+  id: ActionId,
+  keyed: boolean,
+  destructive: boolean,
+): ActionGroup {
+  if (keyed) return 'main';
+  if (destructive) return 'danger';
+  if (id === 'open-in-tool' || id === 'quick-run') return 'tools';
+  return FILE_ACTIONS.includes(id) ? 'file' : 'main';
+}
+
 /** An action's name, as the footer and the ⌘K panel show it: Open is
  *  "Open Application" on an app, just that on a file, and what it opens on a
  *  row offered for what was noticed. */
@@ -415,9 +487,9 @@ const asksTwice = new Set<string>(
  *  there would be nowhere to ask. */
 export const mayHaveHotkey = (itemId: string) => !asksTwice.has(itemId);
 
-/** Every action for a checked item, as the ⌘K panel lists them; for files,
- *  with the tools that can be run on them at once (`quick`, by id) and those
- *  a file can be opened in, after Open. */
+/** Every action for a checked item, as the ⌘K panel lists them, in its
+ *  groups (orderActions); for files, with the tools that can be run on them
+ *  at once (`quick`, by id) and those a file can be opened in. */
 export function describeActions(
   item: CheckedItem,
   tools: readonly { id: string; name: string }[] = [],
@@ -428,10 +500,19 @@ export function describeActions(
   const offered = all.filter(
     (id) => id !== 'set-hotkey' || mayHaveHotkey(item.itemId),
   );
-  const actions = offered.map(
-    (id, index): ActionDescriptor => ({
+  const actions = offered.map((id, index): ActionDescriptor => {
+    const destructive =
+      id === 'trash' ||
+      id === 'delete' ||
+      id === 'delete-clip' ||
+      id === 'delete-all-clips' ||
+      id === 'delete-snippet' ||
+      (id === 'run' && asksTwice.has(item.itemId));
+    return {
       id,
       title: actionTitle(id, item.kind, item.itemId),
+      group: groupOf(id, index === 0 || id === secondary, destructive),
+      ...(ACTION_KEYWORDS[id] && { keywords: ACTION_KEYWORDS[id] }),
       shortcut:
         index === 0
           ? '↵'
@@ -442,23 +523,19 @@ export function describeActions(
               : id === 'fill'
                 ? '⇥'
                 : ACTION_KEYS[id],
-      ...((id === 'trash' ||
-        id === 'delete' ||
-        id === 'delete-clip' ||
-        id === 'delete-all-clips' ||
-        id === 'delete-snippet' ||
-        (id === 'run' && asksTwice.has(item.itemId))) && { destructive: true }),
+      ...(destructive && { destructive: true }),
       ...(item.kind === 'tool' &&
         (id === 'open' || id === 'open-background') && {
           toolId: item.toolId,
         }),
-    }),
-  );
+    };
+  });
   if (item.kind === 'file') {
     const inTools = tools.map(
       ({ id, name }): ActionDescriptor => ({
         id: 'open-in-tool',
         title: `Open in ${name}`,
+        group: 'tools',
         toolId: id,
       }),
     );
@@ -471,9 +548,10 @@ export function describeActions(
       (toolId): ActionDescriptor => ({
         id: 'quick-run',
         title: quickTitle(toolId),
+        group: 'tools',
         toolId,
       }),
     ),
   );
-  return actions;
+  return orderActions(actions);
 }

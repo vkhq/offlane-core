@@ -149,7 +149,7 @@ test('an output has a file’s actions, with the tools that take it', () => {
   assert.equal(
     describeActions({ kind: 'file', itemId: id }, [
       { id: 'compress-images', name: 'Compress Images' },
-    ])[1].title,
+    ]).find(({ group }) => group === 'tools')?.title,
     'Open in Compress Images',
   );
 });

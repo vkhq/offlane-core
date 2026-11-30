@@ -160,7 +160,14 @@ describe('running the copied link', () => {
     );
     assert.deepEqual(
       describeActions({ kind: 'context', itemId: COPIED_LINK_ID }),
-      [{ id: 'open', title: 'Open in Download Video', shortcut: '↵' }],
+      [
+        {
+          id: 'open',
+          title: 'Open in Download Video',
+          group: 'main',
+          shortcut: '↵',
+        },
+      ],
     );
   });
 });
