@@ -112,11 +112,13 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     hotkey: 'Alt+Space',
     useFinderSelection: false,
     showInMenuBar: true,
+    clipboardHistory: { enabled: false, retentionDays: 30 },
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
   store.setSettings({ useFinderSelection: true });
   store.setSettings({ showInMenuBar: false });
+  store.setSettings({ clipboardHistory: { enabled: true, retentionDays: 7 } });
   store.flush();
   // As the next launch reads them.
   assert.deepEqual(new LauncherStore(filePath, () => t0).getSettings(), {
@@ -124,6 +126,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     hotkey: 'Control+Alt+L',
     useFinderSelection: true,
     showInMenuBar: false,
+    clipboardHistory: { enabled: true, retentionDays: 7 },
   });
 });
 
@@ -140,6 +143,7 @@ test('bad settings on disk fall back to the defaults', () => {
         hotkey: 'Shift+L',
         useFinderSelection: 1,
         showInMenuBar: 'no',
+        clipboardHistory: { enabled: 'yes', retentionDays: 7 },
       },
     }),
   );
@@ -148,6 +152,7 @@ test('bad settings on disk fall back to the defaults', () => {
     hotkey: 'Alt+Space',
     useFinderSelection: false,
     showInMenuBar: true,
+    clipboardHistory: { enabled: false, retentionDays: 30 },
   });
 });
 
@@ -217,6 +222,7 @@ test('reset forgets everything, settings too, at once', () => {
     hotkey: 'Alt+Space',
     useFinderSelection: false,
     showInMenuBar: true,
+    clipboardHistory: { enabled: false, retentionDays: 30 },
   });
 });
 
@@ -361,4 +367,19 @@ test('deleting a quicklink deletes its hotkey', () => {
   store.saveBinding('quicklink:q', { hotkey: 'Alt+1' });
   store.removeQuicklink('q');
   assert.deepEqual(store.bindings(), {});
+});
+
+test('a kept time clipboard history doesn’t offer falls back to its default', () => {
+  const filePath = newFile();
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      settings: { clipboardHistory: { enabled: true, retentionDays: 12 } },
+    }),
+  );
+  assert.deepEqual(
+    new LauncherStore(filePath, () => t0).getSettings().clipboardHistory,
+    { enabled: true, retentionDays: 30 },
+  );
 });

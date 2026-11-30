@@ -4,6 +4,7 @@ import type { ExternalToolId } from '../externalTools';
 import type { FileKind } from '../fileKinds';
 import type { SavedFile } from '../types';
 import type { CalcAnswer } from './calc/types';
+import type { ClipboardSettings } from './clipboard';
 import type { BindingRow } from './bindings';
 import type { FinderContext } from './finder';
 import type { FrecencyTable } from './frecency';
@@ -229,6 +230,8 @@ export interface LauncherSettings {
   useFinderSelection: boolean;
   /** Whether its icon is in the menu bar, while it is on. */
   showInMenuBar: boolean;
+  /** Whether what is copied is kept, and for how long. */
+  clipboardHistory: ClipboardSettings;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
@@ -237,7 +240,10 @@ export type OpenAtLogin = 'on' | 'off' | 'needs-approval';
 
 /** A change to the settings. */
 export type LauncherSettingsPatch = Partial<
-  LauncherSettings & { openAtLogin: boolean }
+  Omit<LauncherSettings, 'clipboardHistory'> & {
+    openAtLogin: boolean;
+    clipboardHistory: Partial<ClipboardSettings>;
+  }
 >;
 
 /** The settings, and how they stand now, for Settings › Launcher. */
@@ -251,6 +257,8 @@ export interface LauncherSettingsState extends LauncherSettings {
   bindings: BindingRow[];
   /** A hotkey just asked for that couldn't be had: the one before stays. */
   rejected?: string;
+  /** Why clipboard history can't be opened, if it can't: it can be reset. */
+  clipboardProblem?: string;
 }
 
 /** Channels for Settings › Launcher, sent by the main window only. */
@@ -262,6 +270,7 @@ export const LAUNCHER_SETTINGS_IPC = {
   resetLearning: 'launcher-settings:reset-learning',
   removeBinding: 'launcher-settings:remove-binding',
   openLoginItems: 'launcher-settings:open-login-items',
+  resetClipboard: 'launcher-settings:reset-clipboard',
 } as const;
 
 /** What the main window's preload exposes as `window.launcherSettings`. */
@@ -278,6 +287,8 @@ export interface LauncherSettingsApi {
   openLoginItems(): Promise<void>;
   /** Forgets frecency, affinity and Calculator History; settings stay. */
   resetLearning(): Promise<void>;
+  /** Deletes clipboard history, its key too, and starts it afresh. */
+  resetClipboard(): Promise<LauncherSettingsState>;
 }
 
 /** main → main window: open a page (a tool, History, Settings…). */

@@ -51,6 +51,16 @@ type Definition = {
   countFiles?: boolean;
 };
 
+/** The launcher's database and its blobs, in its folder: an item of their
+ *  own, which the launcher's item doesn't count again. */
+const CLIPBOARD_PATHS = [
+  'launcher/launcher.db',
+  'launcher/launcher.db-wal',
+  'launcher/launcher.db-shm',
+  'launcher/launcher.db-journal',
+  'launcher/blobs',
+];
+
 // The data folder's contents, by what they are. Names Chromium uses vary a
 // little between versions; anything unlisted shows under Other.
 const definitions: Definition[] = [
@@ -113,7 +123,22 @@ const definitions: Definition[] = [
     clear: {
       label: 'Reset…',
       confirm:
-        'Your quicklinks, aliases and hotkeys are deleted, and timers cancelled. The launcher forgets what you use most and its calculator history, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
+        'Your quicklinks, aliases and hotkeys are deleted, and timers cancelled. The launcher forgets what you use most and its calculator history, clipboard history is deleted and turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again.',
+    },
+  },
+  {
+    id: 'clipboard-history',
+    group: 'App Data',
+    name: 'Clipboard History',
+    description:
+      'What you copied, if clipboard history is on: an encrypted database, and the pictures, each encrypted in a file of its own.',
+    paths: CLIPBOARD_PATHS,
+    onlyIfClearable: true,
+    countFiles: true,
+    clear: {
+      label: 'Clear…',
+      confirm:
+        'Everything clipboard history kept is deleted, pinned items too, with the key it was encrypted with. This can’t be undone.',
     },
   },
   {
@@ -316,6 +341,8 @@ export class StorageInventory {
         found.push(name);
         continue;
       }
+      // Claimed whole (launcher/), even if part of it is another item's.
+      if (claimed.has(name)) continue;
       // A claimed folder some of whose contents are claimed separately
       // (downloads/): anything else in it is unclaimed.
       const children = [...claimed].filter((item) =>
@@ -361,6 +388,15 @@ export class StorageInventory {
       const measured = await measureAll(
         definition.paths.map((p) => this.abs(p)),
       );
+      // What another item lists inside one of its folders is that item's.
+      const inside = definitions
+        .flatMap((other) => (other === definition ? [] : other.paths))
+        .filter((other) =>
+          definition.paths.some((own) => other.startsWith(`${own}/`)),
+        );
+      const theirs = await measureAll(inside.map((p) => this.abs(p)));
+      measured.size -= theirs.size;
+      measured.files -= theirs.files;
       items.push({
         id: definition.id,
         group: definition.group,

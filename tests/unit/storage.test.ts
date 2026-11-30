@@ -12,6 +12,10 @@ mkdirSync(path.join(dir, 'launcher', 'icons'), { recursive: true });
 writeFileSync(path.join(dir, 'launcher.json'), 'x'.repeat(10));
 writeFileSync(path.join(dir, 'launcher', 'apps-index.json'), 'x'.repeat(200));
 writeFileSync(path.join(dir, 'launcher', 'icons', 'a-1.png'), 'x'.repeat(3000));
+mkdirSync(path.join(dir, 'launcher', 'blobs'), { recursive: true });
+writeFileSync(path.join(dir, 'launcher', 'launcher.db'), 'x'.repeat(4000));
+writeFileSync(path.join(dir, 'launcher', 'launcher.db-wal'), 'x'.repeat(500));
+writeFileSync(path.join(dir, 'launcher', 'blobs', 'b'), 'x'.repeat(20));
 
 const inventory = (actions: object) =>
   new StorageInventory({
@@ -40,10 +44,35 @@ test('the launcher’s data is listed, whole, and none of it under Other', async
   assert.equal(resets, 2);
 });
 
+test('clipboard history is listed apart, and not counted twice', async () => {
+  let clears = 0;
+  const storage = inventory({
+    launcher: () => {},
+    'clipboard-history': () => void (clears += 1),
+  });
+  const { items, total } = await storage.report();
+  const clips = items.find(({ id }) => id === 'clipboard-history');
+  assert.equal(clips?.size, 4520);
+  assert.equal(clips?.files, 3);
+  assert.ok(clips?.clear?.confirm);
+  assert.equal(items.find(({ id }) => id === 'launcher')?.size, 3210);
+  assert.equal(
+    items.find(({ id }) => id === 'other'),
+    undefined,
+  );
+  assert.ok(total >= 3210 + 4520);
+  await storage.clear('clipboard-history');
+  assert.equal(clears, 1);
+});
+
 test('it isn’t listed where there is no launcher', async () => {
   const { items } = await inventory({}).report();
   assert.equal(
     items.find(({ id }) => id === 'launcher'),
+    undefined,
+  );
+  assert.equal(
+    items.find(({ id }) => id === 'clipboard-history'),
     undefined,
   );
 });
