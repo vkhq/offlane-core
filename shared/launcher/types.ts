@@ -104,6 +104,9 @@ export interface LauncherItem {
   /** A second line: the tool's group, an app's folder… */
   subtitle?: string;
   keywords?: string[];
+  /** What it does, in a sentence: a tool's. Its words find it too, after
+   *  its name and keywords. */
+  description?: string;
   /** For quicklinks: one of their icons, by name (quicklinkIcons.ts). */
   symbol?: string;
   /** For files: which tools can take it. */

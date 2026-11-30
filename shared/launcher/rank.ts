@@ -25,7 +25,29 @@ const SCORE = {
   keywordPrefix: 0.85,
   titleContains: 0.7,
   keywordContains: 0.6,
+  /** A word of its description starts with what is typed: below every
+   *  match of its name or its words, so it only adds what they miss. */
+  descriptionWord: 0.4,
 } as const;
+
+/** The shortest query a description is searched for: shorter ones ("a",
+ *  "to", "the") start a word in nearly every sentence. */
+const DESCRIPTION_MIN = 4;
+
+/** Words of a sentence that say nothing of what a tool does: typed, they
+ *  aren't looked for in descriptions. */
+const DESCRIPTION_SKIPS = new Set([
+  'from',
+  'into',
+  'that',
+  'them',
+  'then',
+  'this',
+  'what',
+  'when',
+  'with',
+  'your',
+]);
 
 /** Matches weaker than this are dropped: below it, fuzzy matches are noise.
  *  Near misses above it trail the list, after what matches well. */
@@ -120,7 +142,7 @@ function wordStartsWith(text: string, query: string): boolean {
  * How well an item matches a query, from 0 (not at all) to 1 (its title
  * starts with it): the best of the rules in SCORE.
  */
-export function matchScore(query: string, item: LauncherItem): number {
+export function matchScore(query: string, item: Matchable): number {
   const q = normalize(query);
   if (!q) return 0;
   const title = normalize(item.title);
@@ -153,23 +175,54 @@ function fuzzy(query: string, text: string): number {
   return fuzzysort.single(query, text)?.score ?? 0;
 }
 
+/** What is matched of something: its name, the words it goes by, and a
+ *  sentence of what it does (tools only: an app or a file has none, which
+ *  keeps searching them fast). */
+export type Matchable = Pick<
+  LauncherItem,
+  'title' | 'keywords' | 'description'
+>;
+
 /**
  * How well an item matches a query, from 0 to 1: the better of the prefix
  * rules (matchScore) and a fuzzy match of its title, or of a keyword (which
- * counts a little less).
+ * counts a little less); failing those, a word of its description that
+ * starts with the query. The one matcher for every search: the launcher's,
+ * its ⌘K panel's, Quick Search's, Home's and What's Next?'s.
  */
-export function matchQuality(query: string, item: LauncherItem): number {
+export function matchQuality(query: string, item: Matchable): number {
   const q = normalize(query);
   if (!q) return 0;
   const keywordFuzzy = (item.keywords ?? []).map(
     (keyword) => fuzzy(q, normalize(keyword)) * KEYWORD_WEIGHT,
   );
-  return Math.max(
+  const best = Math.max(
     matchScore(q, item),
     fuzzy(q, normalize(item.title)),
     ...keywordFuzzy,
   );
+  if (best >= SCORE.descriptionWord || !item.description) return best;
+  return q.length >= DESCRIPTION_MIN &&
+    !DESCRIPTION_SKIPS.has(q) &&
+    wordStartsWith(normalize(item.description), q)
+    ? SCORE.descriptionWord
+    : best;
 }
+
+/** Something named, as the main window lists tools and pages, to match. */
+export const named = ({
+  name,
+  keywords,
+  description,
+}: {
+  name: string;
+  keywords?: string[];
+  description?: string;
+}): Matchable => ({ title: name, keywords, description });
+
+/** Whether something matches a query well enough to be listed. */
+export const matches = (query: string, item: Matchable) =>
+  matchQuality(query, item) >= MIN_MATCH;
 
 /** Frecency F, 0 to 1: the item's decayed use, on a log scale against the
  *  most-used item's, so the busiest item scores 1. */
