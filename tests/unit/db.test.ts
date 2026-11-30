@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+
+import {
+  BLOBS_DIR,
+  DB_FILE,
+  eraseLauncherDb,
+  type KeySealer,
+  LauncherDb,
+  matchQuery,
+  openLauncherDb,
+  openSearchIndex,
+} from '../../main/launcher/db';
+
+const root = mkdtempSync(path.join(tmpdir(), 'launcher-db-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+let dirs = 0;
+const newDir = () => path.join(root, String((dirs += 1)));
+
+/** Stands in for safeStorage: reversible, and its output isn't the input. */
+const sealer: KeySealer = {
+  encrypt: async (text) =>
+    Buffer.from(`sealed:${Buffer.from(text).toString('base64')}`),
+  decrypt: async (data) => {
+    const text = data.toString();
+    if (!text.startsWith('sealed:')) throw new Error('not ours');
+    return Buffer.from(text.slice(7), 'base64').toString();
+  },
+};
+
+/** The Keychain item is gone: nothing it wrapped can be unwrapped. */
+const lostKeychain: KeySealer = {
+  encrypt: sealer.encrypt,
+  decrypt: async () => {
+    throw new Error('The key is gone');
+  },
+};
+
+async function open(dir: string, using = sealer): Promise<LauncherDb> {
+  const opened = await openLauncherDb(dir, using);
+  assert.ok(opened.ok, opened.ok ? '' : opened.message);
+  return opened.db;
+}
+
+/** Every byte of the database's files, the log too. */
+const onDisk = (dir: string) =>
+  Buffer.concat(
+    readdirSync(dir)
+      .filter((name) => name.startsWith(DB_FILE))
+      .map((name) => readFileSync(path.join(dir, name))),
+  );
+
+const insertClip = (db: LauncherDb, text: string, at = 1) =>
+  Number(
+    db.sql
+      .prepare(
+        `INSERT INTO clip (kind, created, last_used, size, hash, body)
+         VALUES ('text', ?, ?, ?, ?, ?)`,
+      )
+      .run(at, at, text.length, db.mac('text', text), db.seal(text))
+      .lastInsertRowid,
+  );
+
+describe('the launcher database', () => {
+  test('round-trips a row, and its content isn’t plain text on disk', async () => {
+    const dir = newDir();
+    const secret = 'my bank PIN is 4921, remember it';
+    let db = await open(dir);
+    const id = insertClip(db, secret);
+    db.close();
+
+    // Not in the file, nor its log; nor is its hash a bare SHA-256.
+    const bytes = onDisk(dir);
+    assert.equal(bytes.includes(Buffer.from(secret)), false);
+    assert.equal(bytes.includes(Buffer.from('4921')), false);
+    const bare = createHash('sha256').update(secret).digest('hex');
+    assert.equal(bytes.includes(Buffer.from(bare)), false);
+
+    db = await open(dir);
+    const row = db.sql
+      .prepare('SELECT body, hash FROM clip WHERE id = ?')
+      .get(id) as { body: Uint8Array; hash: string };
+    assert.equal(db.unseal(row.body).toString(), secret);
+    assert.equal(row.hash, db.mac('text', secret));
+    db.close();
+  });
+
+  test('keeps its schema version in meta', async () => {
+    const db = await open(newDir());
+    const row = db.sql
+      .prepare("SELECT value FROM meta WHERE key = 'schema'")
+      .get() as { value: string };
+    assert.equal(row.value, '1');
+    db.close();
+  });
+
+  test('its keys are wrapped by the sealer, not kept plain', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    const row = db.sql
+      .prepare("SELECT value FROM meta WHERE key = 'keys'")
+      .get() as { value: string };
+    const unwrapped = await sealer.decrypt(Buffer.from(row.value, 'base64'));
+    const { data } = JSON.parse(unwrapped) as { data: string };
+    db.close();
+    assert.equal(
+      onDisk(dir).includes(Buffer.from(data, 'base64')),
+      false,
+      'the data key is on disk as it is',
+    );
+  });
+
+  test('a hash is keyed: the same text hashes otherwise in another database', async () => {
+    const a = await open(newDir());
+    const b = await open(newDir());
+    assert.notEqual(a.mac('text', 'hello'), b.mac('text', 'hello'));
+    assert.notEqual(a.mac('text', 'hello'), a.mac('image', 'hello'));
+    assert.equal(a.mac('text', 'hello'), a.mac('text', 'hello'));
+    a.close();
+    b.close();
+  });
+
+  test('a changed row is refused, not read as something else', async () => {
+    const db = await open(newDir());
+    const sealed = db.seal('hello');
+    sealed[sealed.length - 1] ^= 1;
+    assert.throws(() => db.unseal(sealed));
+    assert.throws(() => db.unseal(Buffer.from('hello')));
+    db.close();
+  });
+
+  test('says so, and changes nothing, when its keys can’t be unwrapped', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    insertClip(db, 'kept');
+    db.close();
+    const before = onDisk(dir);
+
+    const opened = await openLauncherDb(dir, lostKeychain);
+    assert.equal(opened.ok, false);
+    assert.equal(!opened.ok && opened.problem, 'keys');
+    assert.ok(!opened.ok && /Keychain/.test(opened.message));
+    assert.deepEqual(onDisk(dir), before);
+
+    // With the key back, all is there.
+    const again = await open(dir);
+    const { n } = again.sql.prepare('SELECT count(*) AS n FROM clip').get() as {
+      n: number;
+    };
+    assert.equal(n, 1);
+    again.close();
+  });
+
+  test('doesn’t make new keys over content it can’t read', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    insertClip(db, 'kept');
+    db.sql.exec("DELETE FROM meta WHERE key = 'keys'");
+    db.close();
+    const opened = await openLauncherDb(dir, sealer);
+    assert.equal(!opened.ok && opened.problem, 'keys');
+  });
+
+  test('says so, and changes nothing, for a file that isn’t a database', async () => {
+    const dir = newDir();
+    await open(dir).then((db) => db.close());
+    rmSync(path.join(dir, `${DB_FILE}-wal`), { force: true });
+    rmSync(path.join(dir, `${DB_FILE}-shm`), { force: true });
+    const file = path.join(dir, DB_FILE);
+    writeFileSync(file, 'this is not a database at all, '.repeat(200));
+    const before = readFileSync(file);
+    const opened = await openLauncherDb(dir, sealer);
+    assert.equal(!opened.ok && opened.problem, 'file');
+    assert.deepEqual(readFileSync(file), before);
+  });
+
+  test('won’t open what a newer version wrote', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    db.sql.exec("UPDATE meta SET value = '99' WHERE key = 'schema'");
+    db.close();
+    const opened = await openLauncherDb(dir, sealer);
+    assert.equal(!opened.ok && opened.problem, 'newer');
+  });
+
+  test('a transaction is written whole or not at all', async () => {
+    const db = await open(newDir());
+    assert.throws(() =>
+      db.transaction(() => {
+        insertClip(db, 'one');
+        throw new Error('half way');
+      }),
+    );
+    const { n } = db.sql.prepare('SELECT count(*) AS n FROM clip').get() as {
+      n: number;
+    };
+    assert.equal(n, 0);
+    db.close();
+  });
+
+  test('keeps blobs sealed, under random names', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    const picture = Buffer.from('PNG pretend picture bytes, quite private');
+    const name = await db.writeBlob(picture);
+    assert.match(name, /^[0-9a-f-]{36}$/);
+    assert.notEqual(name, createHash('sha256').update(picture).digest('hex'));
+    const file = readFileSync(path.join(dir, BLOBS_DIR, name));
+    assert.equal(file.includes(picture), false);
+    assert.deepEqual(await db.readBlob(name), picture);
+    assert.deepEqual(await db.blobFiles(), [name]);
+    await db.removeBlobs([name]);
+    assert.deepEqual(await db.blobFiles(), []);
+    await assert.rejects(db.readBlob('../launcher.db'));
+    db.close();
+  });
+
+  test('erasing deletes the database and its blobs', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    await db.writeBlob(Buffer.from('x'));
+    db.close();
+    await eraseLauncherDb(dir);
+    assert.equal(existsSync(path.join(dir, DB_FILE)), false);
+    assert.equal(existsSync(path.join(dir, BLOBS_DIR)), false);
+  });
+});
+
+describe('the search index', () => {
+  test('finds rows by the start of their words, all of them', () => {
+    const index = openSearchIndex([
+      { id: 1, text: 'Meeting notes for Thursday' },
+      { id: 2, text: 'https://github.com/offlane/app/pull/12' },
+      { id: 3, text: 'Café au lait' },
+    ]);
+    assert.deepEqual(index.search('meet'), new Set([1]));
+    assert.deepEqual(index.search('git pull'), new Set([2]));
+    assert.deepEqual(index.search('cafe'), new Set([3]));
+    assert.deepEqual(index.search('notes friday'), new Set());
+    assert.equal(index.search('  '), null);
+    index.set(1, 'something else');
+    assert.deepEqual(index.search('meet'), new Set());
+    index.remove(2);
+    assert.deepEqual(index.search('github'), new Set());
+    index.close();
+  });
+
+  test('nothing typed is taken for its own syntax', () => {
+    assert.equal(matchQuery('a" OR *'), '"a"* AND "OR"*');
+    const index = openSearchIndex([{ id: 1, text: 'NEAR AND NOT' }]);
+    assert.deepEqual(index.search('near( "and'), new Set([1]));
+    index.close();
+  });
+});
