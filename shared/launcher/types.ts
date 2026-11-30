@@ -203,8 +203,11 @@ export interface RunDone {
   pop?: boolean;
   /** A short note of what happened, e.g. "Paused 2 downloads". */
   toast?: string;
-  /** The panel shows the note a moment, then hides. */
+  /** The panel shows the note a moment, then hides, unless a key is
+   *  pressed or the pointer moved meanwhile (laterHide.ts). */
   thenHide?: boolean;
+  /** The note takes reading: it is seen a little longer first. */
+  slow?: boolean;
 }
 
 /** Channel names for the launcher's IPC. */
