@@ -29,11 +29,49 @@ export interface ClipboardSettings {
   /** Off until turned on: nothing is read from the clipboard till then. */
   enabled: boolean;
   retentionDays: RetentionDays;
+  /** Apps whose copies are never read. */
+  excludedApps: ExcludedApp[];
 }
+
+/** An app clipboard history leaves alone. */
+export interface ExcludedApp {
+  bundleId: string;
+  name: string;
+}
+
+/** The most there can be. */
+export const MAX_EXCLUDED = 100;
+
+/** Password managers, to start with. */
+export const DEFAULT_EXCLUDED: readonly ExcludedApp[] = [
+  { bundleId: 'com.1password.1password', name: '1Password' },
+  { bundleId: 'com.agilebits.onepassword7', name: '1Password 7' },
+  { bundleId: 'com.bitwarden.desktop', name: 'Bitwarden' },
+  { bundleId: 'com.apple.keychainaccess', name: 'Keychain Access' },
+  { bundleId: 'com.apple.Passwords', name: 'Passwords' },
+];
+
+/** Those read from disk, made safe to use; null if it isn't a list. */
+export function readExcluded(value: unknown): ExcludedApp[] | null {
+  if (!Array.isArray(value)) return null;
+  const apps = new Map<string, ExcludedApp>();
+  for (const entry of value as unknown[]) {
+    if (apps.size >= MAX_EXCLUDED) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const { bundleId, name } = entry as Record<string, unknown>;
+    if (!isBundleId(bundleId) || typeof name !== 'string' || !name) continue;
+    apps.set(bundleId, { bundleId, name: name.slice(0, 100) });
+  }
+  return [...apps.values()];
+}
+
+export const isBundleId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[\w.-]{1,200}$/.test(value);
 
 export const DEFAULT_CLIPBOARD: ClipboardSettings = {
   enabled: false,
   retentionDays: DEFAULT_RETENTION,
+  excludedApps: [...DEFAULT_EXCLUDED],
 };
 
 /** The most kept, pinned ones aside. */
@@ -48,6 +86,8 @@ export const MAX_CLIP_TEXT = 1_000_000;
 export const THUMBNAIL_PX = 160;
 /** How often the clipboard is looked at while it is on. */
 export const POLL_MS = 1000;
+/** How often macOS's count of its changes is, where that can be had. */
+export const COUNT_POLL_MS = 250;
 /** How long Pause Clipboard History lasts. */
 export const PAUSE_MS = 5 * 60_000;
 

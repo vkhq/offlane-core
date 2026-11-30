@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
+import { DEFAULT_EXCLUDED } from '../../shared/launcher/clipboard';
 import { LauncherStore } from '../../main/launcher/store';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'launcher-store-'));
@@ -112,13 +113,22 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     hotkey: 'Alt+Space',
     useFinderSelection: false,
     showInMenuBar: true,
-    clipboardHistory: { enabled: false, retentionDays: 30 },
+    showOn: 'cursor',
+    clipboardHistory: {
+      enabled: false,
+      retentionDays: 30,
+      excludedApps: [...DEFAULT_EXCLUDED],
+    },
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
   store.setSettings({ useFinderSelection: true });
   store.setSettings({ showInMenuBar: false });
-  store.setSettings({ clipboardHistory: { enabled: true, retentionDays: 7 } });
+  store.setSettings({ showOn: 'key-window' });
+  const excludedApps = [{ bundleId: 'com.example.vault', name: 'Vault' }];
+  store.setSettings({
+    clipboardHistory: { enabled: true, retentionDays: 7, excludedApps },
+  });
   store.flush();
   // As the next launch reads them.
   assert.deepEqual(new LauncherStore(filePath, () => t0).getSettings(), {
@@ -126,7 +136,8 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     hotkey: 'Control+Alt+L',
     useFinderSelection: true,
     showInMenuBar: false,
-    clipboardHistory: { enabled: true, retentionDays: 7 },
+    showOn: 'key-window',
+    clipboardHistory: { enabled: true, retentionDays: 7, excludedApps },
   });
 });
 
@@ -152,7 +163,12 @@ test('bad settings on disk fall back to the defaults', () => {
     hotkey: 'Alt+Space',
     useFinderSelection: false,
     showInMenuBar: true,
-    clipboardHistory: { enabled: false, retentionDays: 30 },
+    showOn: 'cursor',
+    clipboardHistory: {
+      enabled: false,
+      retentionDays: 30,
+      excludedApps: [...DEFAULT_EXCLUDED],
+    },
   });
 });
 
@@ -222,7 +238,12 @@ test('reset forgets everything, settings too, at once', () => {
     hotkey: 'Alt+Space',
     useFinderSelection: false,
     showInMenuBar: true,
-    clipboardHistory: { enabled: false, retentionDays: 30 },
+    showOn: 'cursor',
+    clipboardHistory: {
+      enabled: false,
+      retentionDays: 30,
+      excludedApps: [...DEFAULT_EXCLUDED],
+    },
   });
 });
 
@@ -380,6 +401,10 @@ test('a kept time clipboard history doesn’t offer falls back to its default', 
   );
   assert.deepEqual(
     new LauncherStore(filePath, () => t0).getSettings().clipboardHistory,
-    { enabled: true, retentionDays: 30 },
+    {
+      enabled: true,
+      retentionDays: 30,
+      excludedApps: [...DEFAULT_EXCLUDED],
+    },
   );
 });

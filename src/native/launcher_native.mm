@@ -1,0 +1,274 @@
+// What the launcher needs of macOS that Electron doesn't give: the clipboard's
+// change counter and everything on it, the app in front and its window,
+// selected text, posting ⌘V, and whether a permission was given.
+// Build it with `npm run build:launcher-native`; the result,
+// launcher_native.node, is committed beside this file.
+#import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
+#include <node_api.h>
+
+// ---- Node-API helpers
+
+static napi_value Null(napi_env env) { napi_value v; napi_get_null(env, &v); return v; }
+static napi_value Bool(napi_env env, bool b) { napi_value v; napi_get_boolean(env, b, &v); return v; }
+static napi_value Num(napi_env env, double n) { napi_value v; napi_create_double(env, n, &v); return v; }
+static napi_value Str(napi_env env, NSString *s) {
+  const char *utf8 = s.UTF8String;
+  if (!utf8) return Null(env);
+  napi_value v; napi_create_string_utf8(env, utf8, NAPI_AUTO_LENGTH, &v); return v;
+}
+static void Set(napi_env env, napi_value object, const char *name, napi_value value) {
+  napi_set_named_property(env, object, name, value);
+}
+static size_t Args(napi_env env, napi_callback_info info, napi_value *argv, size_t max) {
+  size_t argc = max; napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr); return argc;
+}
+static NSString *StringOf(napi_env env, napi_value value) {
+  napi_valuetype type;
+  if (napi_typeof(env, value, &type) != napi_ok || type != napi_string) return nil;
+  size_t length = 0;
+  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok) return nil;
+  NSMutableData *data = [NSMutableData dataWithLength:length + 1];
+  napi_get_value_string_utf8(env, value, (char *)data.mutableBytes, length + 1, &length);
+  return [[NSString alloc] initWithBytes:data.bytes length:length encoding:NSUTF8StringEncoding];
+}
+static pid_t PidOf(napi_env env, napi_value value) {
+  int32_t pid = 0;
+  return napi_get_value_int32(env, value, &pid) == napi_ok && pid > 0 ? pid : 0;
+}
+
+// ---- The clipboard
+
+static napi_value ChangeCount(napi_env env, napi_callback_info info) {
+  @autoreleasepool { return Num(env, (double)NSPasteboard.generalPasteboard.changeCount); }
+}
+
+// readItems(maxBytes): everything on the clipboard, as [[type, Buffer], …]
+// for each item; null if it is more than that, or changes as it is read.
+static napi_value ReadItems(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value argv[1]; double max = 0;
+    if (Args(env, info, argv, 1) < 1 || napi_get_value_double(env, argv[0], &max) != napi_ok) return Null(env);
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    NSInteger count = board.changeCount;
+    napi_value items; napi_create_array(env, &items);
+    double total = 0; uint32_t place = 0;
+    for (NSPasteboardItem *item in board.pasteboardItems) {
+      napi_value entries; napi_create_array(env, &entries); uint32_t entry = 0;
+      for (NSPasteboardType type in item.types) {
+        // Files that would be made only when asked for: not asked for.
+        if ([type containsString:@"promised-file"]) return Null(env);
+        NSData *data = [item dataForType:type];
+        if (!data) continue;
+        total += data.length;
+        if (total > max) return Null(env);
+        napi_value buffer, pair; void *to;
+        if (napi_create_buffer_copy(env, data.length, data.bytes, &to, &buffer) != napi_ok) return Null(env);
+        napi_create_array_with_length(env, 2, &pair);
+        napi_set_element(env, pair, 0, Str(env, type));
+        napi_set_element(env, pair, 1, buffer);
+        napi_set_element(env, entries, entry++, pair);
+      }
+      napi_set_element(env, items, place++, entries);
+    }
+    return board.changeCount == count ? items : Null(env);
+  }
+}
+
+// writeItems(items): puts them on the clipboard in place of what is there;
+// its change count then, or null if that couldn't be done.
+static napi_value WriteItems(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value argv[1]; uint32_t count = 0;
+    if (Args(env, info, argv, 1) < 1 || napi_get_array_length(env, argv[0], &count) != napi_ok) return Null(env);
+    NSMutableArray<NSPasteboardItem *> *items = [NSMutableArray array];
+    for (uint32_t i = 0; i < count; i++) {
+      napi_value entries; uint32_t length = 0;
+      napi_get_element(env, argv[0], i, &entries);
+      if (napi_get_array_length(env, entries, &length) != napi_ok) return Null(env);
+      NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+      for (uint32_t j = 0; j < length; j++) {
+        napi_value pair, name, buffer; void *bytes; size_t size; bool isBuffer = false;
+        napi_get_element(env, entries, j, &pair);
+        if (napi_get_element(env, pair, 0, &name) != napi_ok || napi_get_element(env, pair, 1, &buffer) != napi_ok) return Null(env);
+        NSString *type = StringOf(env, name);
+        if (!type || napi_is_buffer(env, buffer, &isBuffer) != napi_ok || !isBuffer) return Null(env);
+        napi_get_buffer_info(env, buffer, &bytes, &size);
+        [item setData:[NSData dataWithBytes:bytes length:size] forType:type];
+      }
+      [items addObject:item];
+    }
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    [board clearContents];
+    if (items.count > 0 && ![board writeObjects:items]) return Null(env);
+    return Num(env, (double)board.changeCount);
+  }
+}
+
+// ---- The app in front
+
+static napi_value FrontmostApp(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (!front) return Null(env);
+    napi_value app; napi_create_object(env, &app);
+    Set(env, app, "pid", Num(env, front.processIdentifier));
+    Set(env, app, "bundleId", Str(env, front.bundleIdentifier ?: @""));
+    Set(env, app, "name", Str(env, front.localizedName ?: @""));
+    return app;
+  }
+}
+
+// windowBounds(pid): where its frontmost window is, in points from the main
+// display's top left, as Electron counts; null if it has none on screen.
+static napi_value WindowBounds(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value argv[1];
+    pid_t pid = Args(env, info, argv, 1) < 1 ? 0 : PidOf(env, argv[0]);
+    if (!pid) return Null(env);
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *window in windows) {
+      if ([window[(id)kCGWindowOwnerPID] intValue] != pid || [window[(id)kCGWindowLayer] intValue] != 0) continue;
+      CGRect bounds;
+      if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds)) continue;
+      // Not a sliver some apps keep.
+      if (bounds.size.width < 40 || bounds.size.height < 40) continue;
+      napi_value rect; napi_create_object(env, &rect);
+      Set(env, rect, "x", Num(env, bounds.origin.x));
+      Set(env, rect, "y", Num(env, bounds.origin.y));
+      Set(env, rect, "width", Num(env, bounds.size.width));
+      Set(env, rect, "height", Num(env, bounds.size.height));
+      return rect;
+    }
+    return Null(env);
+  }
+}
+
+static napi_value Activate(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value argv[1];
+    pid_t pid = Args(env, info, argv, 1) < 1 ? 0 : PidOf(env, argv[0]);
+    NSRunningApplication *app = pid ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid] : nil;
+    return Bool(env, app && [app activateWithOptions:0]);
+  }
+}
+
+// ---- Selected text and keys, which need Accessibility
+
+// selectedText(pid): what is selected in the app's focused field, "" for
+// nothing; null if it doesn't say.
+static napi_value SelectedText(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value argv[1];
+    pid_t pid = Args(env, info, argv, 1) < 1 ? 0 : PidOf(env, argv[0]);
+    if (!pid || !AXIsProcessTrusted()) return Null(env);
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    // An app that hangs must not hang Offlane.
+    AXUIElementSetMessagingTimeout(app, 0.25);
+    CFTypeRef focused = nullptr, text = nullptr;
+    napi_value result = nullptr;
+    if (AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute, &focused) == kAXErrorSuccess && focused) {
+      if (CFGetTypeID(focused) == AXUIElementGetTypeID()) {
+        AXUIElementRef element = (AXUIElementRef)focused;
+        AXUIElementSetMessagingTimeout(element, 0.25);
+        if (AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute, &text) == kAXErrorSuccess && text &&
+            CFGetTypeID(text) == CFStringGetTypeID()) {
+          result = Str(env, (__bridge NSString *)text);
+        }
+      }
+    }
+    if (text) CFRelease(text);
+    if (focused) CFRelease(focused);
+    CFRelease(app);
+    return result ?: Null(env);
+  }
+}
+
+// The key that types a letter with ⌘ held, in the keyboard layout in use: "v"
+// isn't in the same place on every one.
+static bool KeyFor(UniChar letter, CGKeyCode *key) {
+  TISInputSourceRef source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
+  if (!source) return false;
+  bool found = false;
+  CFDataRef data = (CFDataRef)TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+  if (data) {
+    const UCKeyboardLayout *layout = (const UCKeyboardLayout *)CFDataGetBytePtr(data);
+    for (CGKeyCode code = 0; code < 128 && !found; code++) {
+      UInt32 dead = 0; UniChar typed[4]; UniCharCount length = 0;
+      OSStatus status = UCKeyTranslate(layout, code, kUCKeyActionDown, (cmdKey >> 8) & 0xFF, LMGetKbdType(),
+                                       kUCKeyTranslateNoDeadKeysMask, &dead, 4, &length, typed);
+      if (status == noErr && length == 1 && typed[0] == letter) { *key = code; found = true; }
+    }
+  }
+  CFRelease(source);
+  return found;
+}
+
+// postKeys("cmd+v" | "cmd+c" | "left"): to the app in front; whether it was
+// posted. Only these: the page or a template can't choose others.
+static napi_value PostKeys(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value argv[1];
+    NSString *keys = Args(env, info, argv, 1) < 1 ? nil : StringOf(env, argv[0]);
+    if (!AXIsProcessTrusted() || IsSecureEventInputEnabled()) return Bool(env, false);
+    CGKeyCode code = 0; CGEventFlags flags = kCGEventFlagMaskCommand;
+    if ([keys isEqualToString:@"cmd+v"]) { if (!KeyFor('v', &code)) code = kVK_ANSI_V; }
+    else if ([keys isEqualToString:@"cmd+c"]) { if (!KeyFor('c', &code)) code = kVK_ANSI_C; }
+    else if ([keys isEqualToString:@"left"]) { code = kVK_LeftArrow; flags = 0; }
+    else return Bool(env, false);
+    // Its own state: keys the person still holds (the hotkey's) aren't added.
+    CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (!source) return Bool(env, false);
+    CGEventRef down = CGEventCreateKeyboardEvent(source, code, true);
+    CGEventRef up = CGEventCreateKeyboardEvent(source, code, false);
+    bool made = down && up;
+    if (made) {
+      CGEventSetFlags(down, flags); CGEventSetFlags(up, flags);
+      CGEventPost(kCGHIDEventTap, down); CGEventPost(kCGHIDEventTap, up);
+    }
+    if (down) CFRelease(down);
+    if (up) CFRelease(up);
+    CFRelease(source);
+    return Bool(env, made);
+  }
+}
+
+// Whether some app has the keyboard to itself, as password fields do: then
+// posted keys are dropped.
+static napi_value SecureInput(napi_env env, napi_callback_info info) {
+  return Bool(env, IsSecureEventInputEnabled());
+}
+
+// automation(bundleId): whether macOS lets Offlane control an app, without
+// asking: "granted", "denied", "unasked", or "unknown" (it isn't running).
+static napi_value Automation(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value argv[1];
+    NSString *bundleId = Args(env, info, argv, 1) < 1 ? nil : StringOf(env, argv[0]);
+    NSString *answer = @"unknown";
+    if (bundleId) {
+      NSAppleEventDescriptor *target = [NSAppleEventDescriptor descriptorWithBundleIdentifier:bundleId];
+      OSStatus status = AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, false);
+      if (status == noErr) answer = @"granted";
+      else if (status == errAEEventNotPermitted) answer = @"denied";
+      else if (status == errAEEventWouldRequireUserConsent) answer = @"unasked";
+    }
+    return Str(env, answer);
+  }
+}
+
+NAPI_MODULE_INIT() {
+  const struct { const char *name; napi_callback fn; } all[] = {
+      {"changeCount", ChangeCount}, {"readItems", ReadItems}, {"writeItems", WriteItems},
+      {"frontmostApp", FrontmostApp}, {"windowBounds", WindowBounds}, {"activate", Activate},
+      {"selectedText", SelectedText}, {"postKeys", PostKeys}, {"secureInput", SecureInput},
+      {"automation", Automation}};
+  for (const auto &one : all) {
+    napi_value fn;
+    napi_create_function(env, one.name, NAPI_AUTO_LENGTH, one.fn, nullptr, &fn);
+    napi_set_named_property(env, exports, one.name, fn);
+  }
+  return exports;
+}

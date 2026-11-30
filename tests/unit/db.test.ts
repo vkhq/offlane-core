@@ -101,8 +101,30 @@ describe('the launcher database', () => {
     const row = db.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(row.value, '1');
+    assert.equal(row.value, '2');
     db.close();
+  });
+
+  test('one from the first version gains the app’s name, and keeps all', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    db.sql
+      .prepare(
+        "INSERT INTO clip (kind, created, last_used, size, hash, body) VALUES ('text', 1, 1, 1, 'h', ?)",
+      )
+      .run(db.seal('kept'));
+    db.sql.exec(`
+      ALTER TABLE clip DROP COLUMN source_app;
+      UPDATE meta SET value = '1' WHERE key = 'schema';
+    `);
+    db.close();
+    const again = await open(dir);
+    const row = again.sql
+      .prepare('SELECT body, source_app FROM clip')
+      .get() as { body: Uint8Array; source_app: string | null };
+    assert.equal(again.unseal(row.body).toString(), 'kept');
+    assert.equal(row.source_app, null);
+    again.close();
   });
 
   test('its keys are wrapped by the sealer, not kept plain', async () => {

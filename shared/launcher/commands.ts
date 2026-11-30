@@ -117,6 +117,7 @@ export const ITEM_ACTIONS = {
   // Each copy offers only what fits it: Pin or Unpin, as it is, and the
   // link's actions only for a link (see the clipboard view).
   clip: [
+    'paste-clip',
     'copy-clip',
     'open-link',
     'download-video',
@@ -146,7 +147,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   library: null,
   timer: null,
   'new-timer': null,
-  clip: null,
+  clip: 'copy-clip',
 };
 
 const ACTION_TITLES: Record<ActionId, string> = {
@@ -171,6 +172,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'set-alias': 'Set Alias…',
   'set-hotkey': 'Set Hotkey…',
   'reset-ranking': 'Reset Ranking',
+  'paste-clip': 'Paste',
   'copy-clip': 'Copy to Clipboard',
   'open-link': 'Open in Browser',
   'download-video': 'Download Video',

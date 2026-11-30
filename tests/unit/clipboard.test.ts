@@ -18,6 +18,7 @@ import { type Clock, Scheduler } from '../../main/launcher/scheduler';
 import {
   DEFAULT_CLIPBOARD,
   MAX_IMAGE_BYTES,
+  COUNT_POLL_MS,
   POLL_MS,
   SECRET_MARKERS,
 } from '../../shared/launcher/clipboard';
@@ -372,6 +373,122 @@ describe('the clipboard watcher', () => {
     release();
     await looking;
     assert.equal(history.count(), 0);
+    watcher.stop();
+    history.close();
+  });
+
+  test('with a change count, it reads only when that has changed', async () => {
+    const { clock, history, source, watcher } = await setUp();
+    let count = 7;
+    (source as ClipboardSource).changeCount = () => count;
+    watcher.start();
+    await clock.pass(0);
+    const reads = source.reads;
+    await clock.pass(10_000);
+    assert.equal(source.reads, reads);
+    source.text = 'new';
+    count += 1;
+    await clock.pass(COUNT_POLL_MS);
+    assert.equal(history.count(), 1);
+    // Something put there and taken back unseen: nothing is kept twice.
+    count += 1;
+    await clock.pass(COUNT_POLL_MS);
+    assert.equal(history.count(), 1);
+    watcher.stop();
+    history.close();
+  });
+
+  test('a change during a look is looked at too', async () => {
+    const { clock, history, source, watcher } = await setUp();
+    let count = 1;
+    (source as ClipboardSource).changeCount = () => count;
+    watcher.start();
+    await clock.pass(0);
+    let release = () => {};
+    source.hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    source.text = 'one';
+    count += 1;
+    await clock.pass(COUNT_POLL_MS);
+    source.hold = null;
+    count += 1;
+    release();
+    await settle();
+    source.text = 'two';
+    await clock.pass(2 * COUNT_POLL_MS);
+    assert.equal(history.count(), 2);
+    watcher.stop();
+    history.close();
+  });
+
+  test('paused, what was copied isn’t kept with a change count either', async () => {
+    const { clock, history, source, watcher } = await setUp();
+    let count = 1;
+    (source as ClipboardSource).changeCount = () => count;
+    watcher.start();
+    await clock.pass(0);
+    watcher.pause();
+    source.text = 'during the pause';
+    count += 1;
+    await clock.pass(1000);
+    watcher.resume();
+    await clock.pass(1000);
+    assert.equal(history.count(), 0);
+    source.text = 'after';
+    count += 1;
+    await clock.pass(1000);
+    assert.equal(history.count(), 1);
+    watcher.stop();
+    history.close();
+  });
+
+  test('what Offlane puts there for a moment isn’t kept', async () => {
+    const { clock, history, source, watcher } = await setUp();
+    let count = 1;
+    (source as ClipboardSource).changeCount = () => count;
+    watcher.start();
+    await clock.pass(0);
+    watcher.hold(true);
+    source.text = 'what was selected';
+    count += 1;
+    await clock.pass(1000);
+    source.text = 'what was there';
+    count += 1;
+    watcher.hold(false);
+    await clock.pass(1000);
+    assert.equal(history.count(), 0);
+    watcher.stop();
+    history.close();
+  });
+
+  test('a copy in an excluded app is never read; others say where', async () => {
+    const { clock, history, source } = await setUp();
+    const front = { bundleId: 'com.example.vault', name: 'Vault' };
+    const watcher = new ClipboardWatcher({
+      source,
+      history,
+      thumbnail: async () => ({
+        width: 1,
+        height: 1,
+        thumbnail: Buffer.alloc(0),
+      }),
+      frontApp: () => front,
+      excluded: (bundleId) => bundleId === 'com.example.vault',
+      clock,
+    });
+    watcher.start();
+    await watcher.look();
+    source.reads = 0;
+    source.text = 'secret';
+    await watcher.look();
+    assert.equal(source.reads, 0);
+    front.bundleId = 'com.apple.Safari';
+    front.name = 'Safari';
+    source.text = 'plain';
+    await watcher.look();
+    assert.equal(history.count(), 1);
+    assert.equal(history.get(1)?.app, 'Safari');
     watcher.stop();
     history.close();
   });

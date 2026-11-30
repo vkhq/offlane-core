@@ -8,6 +8,7 @@ import type { ClipboardSettings, ClipKind } from './clipboard';
 import type { BindingRow } from './bindings';
 import type { FinderContext } from './finder';
 import type { FrecencyTable } from './frecency';
+import type { Permission, PermissionRow } from './permissions';
 import type { QuicklinkSummary } from './quicklinks';
 import type { LauncherView } from './views';
 
@@ -57,6 +58,7 @@ export type ActionId =
   | 'set-alias'
   | 'set-hotkey'
   | 'reset-ranking'
+  | 'paste-clip'
   | 'copy-clip'
   | 'open-link'
   | 'download-video'
@@ -229,6 +231,8 @@ export interface LauncherContext {
   clipboardHost?: string;
   /** What couldn't be said meanwhile: macOS refused the notification. */
   note?: string;
+  /** The app in front, by name. */
+  frontApp?: string;
   /** What is selected in Finder, if that is asked. The files stay in main. */
   finder?: FinderContext;
 }
@@ -260,6 +264,8 @@ export interface LauncherSettings {
   useFinderSelection: boolean;
   /** Whether its icon is in the menu bar, while it is on. */
   showInMenuBar: boolean;
+  /** The display it shows on: the pointer's, or the front window's. */
+  showOn: 'cursor' | 'key-window';
   /** Whether what is copied is kept, and for how long. */
   clipboardHistory: ClipboardSettings;
 }
@@ -272,7 +278,7 @@ export type OpenAtLogin = 'on' | 'off' | 'needs-approval';
 export type LauncherSettingsPatch = Partial<
   Omit<LauncherSettings, 'clipboardHistory'> & {
     openAtLogin: boolean;
-    clipboardHistory: Partial<ClipboardSettings>;
+    clipboardHistory: Partial<Omit<ClipboardSettings, 'excludedApps'>>;
   }
 >;
 
@@ -289,6 +295,8 @@ export interface LauncherSettingsState extends LauncherSettings {
   rejected?: string;
   /** Why clipboard history can't be opened, if it can't: it can be reset. */
   clipboardProblem?: string;
+  /** What macOS lets it do. */
+  permissions: PermissionRow[];
 }
 
 /** Channels for Settings › Launcher, sent by the main window only. */
@@ -301,6 +309,9 @@ export const LAUNCHER_SETTINGS_IPC = {
   removeBinding: 'launcher-settings:remove-binding',
   openLoginItems: 'launcher-settings:open-login-items',
   resetClipboard: 'launcher-settings:reset-clipboard',
+  addExcludedApp: 'launcher-settings:add-excluded-app',
+  removeExcludedApp: 'launcher-settings:remove-excluded-app',
+  requestPermission: 'launcher-settings:request-permission',
 } as const;
 
 /** What the main window's preload exposes as `window.launcherSettings`. */
@@ -319,6 +330,11 @@ export interface LauncherSettingsApi {
   resetLearning(): Promise<void>;
   /** Deletes clipboard history, its key too, and starts it afresh. */
   resetClipboard(): Promise<LauncherSettingsState>;
+  /** Has the person choose an app clipboard history is to leave alone. */
+  addExcludedApp(): Promise<LauncherSettingsState>;
+  removeExcludedApp(bundleId: string): Promise<LauncherSettingsState>;
+  /** Asks macOS for one, or shows where it can be changed. */
+  requestPermission(name: Permission): Promise<void>;
 }
 
 /** main → main window: open a page (a tool, History, Settings…). */

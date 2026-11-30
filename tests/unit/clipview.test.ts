@@ -59,7 +59,13 @@ async function setUp() {
   };
   const patches: ViewPatch[] = [];
   const views = new Views((patch) => patches.push(patch));
-  const state = { enabled: true, download: true };
+  const state = {
+    enabled: true,
+    download: true,
+    canPaste: false,
+    ready: true,
+    pastes: true,
+  };
   const calls: string[] = [];
   /** A hash, as the calls name it: "known" for what is kept. */
   const named = (hash: string, kind: 'text' | 'image') =>
@@ -78,6 +84,15 @@ async function setUp() {
       ownCopy: (hash, kind) =>
         void calls.push(`own ${kind} ${named(hash, kind)}`),
       hidePanel: async () => void calls.push('hide'),
+      canPaste: () => state.canPaste,
+      pasteReady: () => state.ready,
+      paste: async (content) => {
+        calls.push(
+          `paste ${'text' in content ? content.text : content.png.toString()}`,
+        );
+        return state.pastes;
+      },
+      tell: (title) => void calls.push(`tell ${title}`),
       openLink: async (link) => void calls.push(`open ${link}`),
       canDownload: () => state.download,
       downloadVideo: async (link) => {
@@ -337,6 +352,69 @@ describe('what can be done with a copy', () => {
         { has: (id) => view.has(id) },
       ),
       null,
+    );
+  });
+
+  test('↵ pastes where that can be done, and ⌘↵ copies', async () => {
+    const { add, later, view, state, calls } = await setUp();
+    state.canPaste = true;
+    add('one');
+    pushed(view.open());
+    later();
+    const actions = view.actions({ kind: 'clip', itemId: 'clip:1', id: 1 });
+    assert.deepEqual(
+      actions.slice(0, 2).map(({ id, shortcut }) => [id, shortcut]),
+      [
+        ['paste-clip', '↵'],
+        ['copy-clip', '⌘↵'],
+      ],
+    );
+    assert.deepEqual(await run(view, 'clip:1', 'paste-clip'), {
+      kind: 'done',
+      hide: true,
+    });
+    assert.deepEqual(calls, ['paste one']);
+  });
+
+  test('not allowed to paste, it is copied, saying how to allow it', async () => {
+    const { add, view, state, calls } = await setUp();
+    state.canPaste = true;
+    state.ready = false;
+    add('one');
+    pushed(view.open());
+    const result = await run(view, 'clip:1', 'paste-clip');
+    assert.ok(result.kind === 'done' && result.thenHide);
+    assert.match(result.toast ?? '', /Accessibility/);
+    assert.deepEqual(calls, ['own text known', 'write text one']);
+  });
+
+  test('a paste that fails is copied, and said so', async () => {
+    const { add, view, state, calls } = await setUp();
+    state.canPaste = true;
+    state.pastes = false;
+    add('one');
+    pushed(view.open());
+    await run(view, 'clip:1', 'paste-clip');
+    assert.deepEqual(calls, [
+      'paste one',
+      'own text known',
+      'write text one',
+      'hide',
+      'tell Copied',
+    ]);
+  });
+
+  test('says which app it was copied in', async () => {
+    const { history, view } = await setUp();
+    history.addText('a', 'text', history.mac('text', 'a') ?? '', 'Safari');
+    // Copied back, by Offlane: still where it came from.
+    history.touch(history.mac('text', 'a') ?? '');
+    const list = pushed(view.open()).view as ListView;
+    const detail = list.sections[1].items[0].detail;
+    assert.ok(
+      detail?.metadata.some(
+        ({ label, value }) => label === 'Application' && value === 'Safari',
+      ),
     );
   });
 
