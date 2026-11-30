@@ -8,7 +8,12 @@ import {
   checkRunRequest,
   describeActions,
 } from '../../shared/launcher/commands';
-import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
+import {
+  listsTool,
+  readyToolIds,
+  type ToolInfo,
+  toolsForKinds,
+} from '../../shared/launcher/fileTools';
 import type { FileKind } from '../../shared/fileKinds';
 
 const now = Date.UTC(2026, 10, 30);
@@ -193,6 +198,50 @@ describe('Open in a tool', () => {
       'open',
       'open-in-tool',
       'reveal',
+    ]);
+  });
+});
+
+describe('ready tools', () => {
+  // As main offers tools for files: only the ready ones are looked at.
+  const offered = (kind: FileKind, connected: string[], on = false) => {
+    const ready = new Set(readyToolIds(tools, connected));
+    return ids(
+      toolsForKinds(
+        [kind],
+        tools.filter(({ id }) => ready.has(id)),
+        on ? ['ytdlp'] : [],
+        {},
+        now,
+      ),
+    );
+  };
+
+  test('with only Trim Video connected, a video offers just that', () => {
+    assert.deepEqual(offered('video', ['trim-video']), ['trim-video']);
+    assert.deepEqual(offered('pdf', ['trim-video']), []);
+    assert.deepEqual(offered('image', ['trim-video']), []);
+  });
+
+  test('one that runs through a program is ready, and listed once it is on', () => {
+    const ready = new Set(readyToolIds(tools, ['trim-video']));
+    const download = tools.find(({ id }) => id === 'download-video');
+    assert.ok(download && ready.has('download-video'));
+    assert.equal(listsTool(download, ready, []), false);
+    assert.equal(listsTool(download, ready, ['ytdlp']), true);
+  });
+
+  test('one that isn’t ready is listed only while its alias is typed', () => {
+    const ready = new Set(readyToolIds(tools, ['trim-video']));
+    const pdf = { id: 'merge-pdfs' };
+    assert.equal(listsTool(pdf, ready, []), false);
+    assert.equal(listsTool(pdf, ready, [], true), true);
+    assert.equal(listsTool({ id: 'trim-video' }, ready, []), true);
+  });
+
+  test('an unknown id is never ready', () => {
+    assert.deepEqual(readyToolIds(tools, ['nothing-like-it']), [
+      'download-video',
     ]);
   });
 });

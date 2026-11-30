@@ -111,6 +111,7 @@ function setup({ open = false } = {}) {
   const notes: QuickNote[] = [];
   const quick = new QuickRuns({
     queue,
+    ready: (toolId) => toolId === 'mute-video',
     visible: () => state.open,
     changed: () => void (state.changes += 1),
     notify: (note) => notes.push(note),
@@ -177,6 +178,7 @@ describe('running', () => {
         on: (event: string, listener: (value: never) => void) =>
           events.on(event, listener as (value: unknown) => void),
       },
+      ready: () => true,
       visible: () => true,
       changed: () => {},
       notify: () => {},
@@ -559,6 +561,7 @@ describe('in History', () => {
     };
     const quick = new QuickRuns({
       queue,
+      ready: () => true,
       visible: () => true,
       changed: () => {},
       notify: () => {},

@@ -252,6 +252,9 @@ export interface LauncherContext {
 export interface LauncherState {
   /** Programs turned on in Settings › Toolkits: their tools are listed. */
   enabledExternal: ExternalToolId[];
+  /** The tools that can do their work: only these are listed. It doesn't
+   *  change while the app runs. */
+  ready: string[];
   /** What use has taught the launcher, for ranking (launcher.json). */
   frecency: FrecencyTable;
   affinity: Record<string, FrecencyTable>;

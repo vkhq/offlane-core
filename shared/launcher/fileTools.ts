@@ -16,6 +16,48 @@ export interface ToolInfo {
   enabledBy?: ExternalToolId;
 }
 
+/** What is needed of a tool to know whether it is ready. */
+export interface ToolReadiness {
+  id: string;
+  enabledBy?: ExternalToolId;
+}
+
+/**
+ * The tools that can do their work, by id: those with a back end
+ * (`connected`), and those that run through a program the person installs,
+ * which brings its own (Download Video, through the download manager).
+ * Every place the launcher offers a tool (its rows, the ⌘K panel, Finder's
+ * selection and quick conversions) goes by this, so nothing it offers ends
+ * in "isn't connected yet". Whether that program is turned on is asked
+ * apart (`enabledExternal`), as it can change while the app runs.
+ */
+export function readyToolIds(
+  tools: Iterable<ToolReadiness>,
+  connected: Iterable<string>,
+): string[] {
+  const handled = new Set(connected);
+  return [...tools]
+    .filter(({ id, enabledBy }) => handled.has(id) || enabledBy !== undefined)
+    .map(({ id }) => id);
+}
+
+/**
+ * Whether the launcher lists a tool: it is ready, and the program it waits
+ * for, if any, is turned on. One that isn't ready is still listed while its
+ * alias is typed whole (`named`), so the alias opens its page as before.
+ */
+export function listsTool(
+  { id, enabledBy }: ToolReadiness,
+  ready: ReadonlySet<string>,
+  enabledExternal: readonly ExternalToolId[],
+  named = false,
+): boolean {
+  return (
+    (ready.has(id) || named) &&
+    (!enabledBy || enabledExternal.includes(enabledBy))
+  );
+}
+
 /**
  * The tools that take all these files at once, by their kinds; those used
  * most for that kind first (`used`: tool id → its entry), then by name. A
