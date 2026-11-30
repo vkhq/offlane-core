@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   mkdirSync,
@@ -175,6 +176,23 @@ describe('which scripts are listed', () => {
     assert.deepEqual(scripts.status(), { count: 1 });
   });
 
+  test('a named pipe in the folder doesn’t hold it up', async () => {
+    const { folder, scripts, write, titles } = await setUp();
+    write('a.sh', script('Alpha', 'echo a'));
+    execFileSync('mkfifo', [path.join(folder, 'pipe')]);
+    chmodSync(path.join(folder, 'pipe'), 0o700);
+    await scripts.sync();
+    assert.deepEqual(titles(), ['Alpha']);
+  });
+
+  test('a file’s name is shown plain when it is asked about', async () => {
+    const { scripts, write, run } = await setUp();
+    write('safe\u202ehs.exe\n.sh', script('Odd Name', 'echo odd'));
+    await scripts.sync();
+    const asked = await run('Odd Name');
+    assert.match(toastOf(asked), /^“safe hs\.exe \.sh” is new/);
+  });
+
   test('nothing, when others can change what is in the folder', async () => {
     const { folder, scripts, write, titles } = await setUp();
     write('a.sh', script('Alpha', 'echo a'));
@@ -239,7 +257,7 @@ describe('trusting a script', () => {
     await scripts.sync();
     const first = await run('Hello');
     assert.equal(first.kind === 'done' && first.confirm, true);
-    assert.match(toastOf(first), /^hello\.sh is new: press ↵ again/);
+    assert.match(toastOf(first), /^“hello\.sh” is new: press ↵ again/);
     assert.deepEqual(calls, []);
     const second = await run('Hello');
     assert.equal(toastOf(second), 'hi');
@@ -255,7 +273,7 @@ describe('trusting a script', () => {
     await approveAndRun('Hello');
     write('hello.sh', script('Hello', 'echo two'));
     const asked = await run('Hello');
-    assert.match(toastOf(asked), /hello\.sh has changed/);
+    assert.match(toastOf(asked), /“hello\.sh” has changed/);
     // Changed again before the second ↵: that isn't what was shown.
     write('hello.sh', script('Hello', 'echo three'));
     const again = await run('Hello');
@@ -470,6 +488,19 @@ describe('running a script', () => {
     await scripts.sync();
     const result = await approveAndRun('Loud');
     assert.match(toastOf(result), /output past 1 MB was dropped/);
+  });
+
+  test('asked twice at once, it runs once', async () => {
+    const { scripts, write, approveAndRun, run, folder } = await setUp();
+    write('count.sh', script('Count', 'echo x >> runs\nsleep 0.3\necho done'));
+    await scripts.sync();
+    await approveAndRun('Count');
+    const both = await Promise.allSettled([run('Count'), run('Count')]);
+    assert.deepEqual(both.map(({ status }) => status).sort(), [
+      'fulfilled',
+      'rejected',
+    ]);
+    assert.equal(readFileSync(path.join(folder, 'runs'), 'utf8'), 'x\nx\n');
   });
 
   test('one run of a script at a time; turning off stops what runs', async () => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
@@ -535,12 +536,30 @@ describe('importing snippets', () => {
     await assert.rejects(snippets.importFile(), /too big/);
     state.importFile = path.dirname(dir);
     await assert.rejects(snippets.importFile());
+    // A named pipe: refused at once, not waited on.
+    const pipe = path.join(dir, '..', `${path.basename(dir)}-pipe`);
+    execFileSync('mkfifo', [pipe]);
+    state.importFile = pipe;
+    await assert.rejects(snippets.importFile(), /isn’t a file/);
     state.importFile = null;
     assert.deepEqual(await snippets.importFile(), {
       kind: 'done',
       hide: false,
     });
     assert.equal(snippets.count(), 0);
+    snippets.stop();
+  });
+
+  test('a huge list is read only so far, and says only so much', async () => {
+    const { snippets, state, dir } = await setUp();
+    const file = path.join(dir, '..', `${path.basename(dir)}-zeros.json`);
+    writeFileSync(file, `[${Array(2_000_000).fill(0).join(',')}]`);
+    state.importFile = file;
+    const report = pushed(await snippets.importFile()).view as DetailView;
+    assert.match(report.markdown, /Left out: 10001/);
+    const lines = (report.text ?? '').split('\n');
+    assert.equal(lines.length, 101);
+    assert.equal(lines.at(-1), 'And 9,901 more');
     snippets.stop();
   });
 

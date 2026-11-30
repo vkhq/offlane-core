@@ -15,6 +15,8 @@ export const MAX_SNIPPET_TEXT = 100_000;
 export const MAX_SNIPPET_NAME = 80;
 /** The largest file that is imported. */
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+/** The most entries of an import file that are looked at. */
+export const MAX_IMPORT_ENTRIES = 10_000;
 /** Further back than this, the cursor is left at the end. */
 export const MAX_CURSOR_BACK = 500;
 /** How much of a text its side pane shows. */
@@ -51,10 +53,11 @@ export function snippetIdOf(itemId: unknown): string | null {
 /** A keyword as it is matched and kept unique: however it is capitalised. */
 export const keywordKey = (keyword: string) => keyword.trim().toLowerCase();
 
-/** A name as it is kept: on one line, its spaces run together. */
+/** A name as it is kept: on one line, its spaces run together, with
+ *  nothing in it that changes the order text is shown in. */
 export const snippetName = (name: string) =>
   name
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -103,7 +106,8 @@ export function readSnippetImport(
   if (!Array.isArray(value)) return null;
   const entries: (SnippetInput & { at: number })[] = [];
   const leftOut: LeftOut[] = [];
-  (value as unknown[]).forEach((entry, index) => {
+  const all = value as unknown[];
+  all.slice(0, MAX_IMPORT_ENTRIES).forEach((entry, index) => {
     const at = index + 1;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       leftOut.push({ at, reason: 'Not a snippet' });
@@ -146,6 +150,13 @@ export function readSnippetImport(
     }
     entries.push({ ...snippet, at });
   });
+  // Those past it, all at once.
+  if (all.length > MAX_IMPORT_ENTRIES) {
+    leftOut.push({
+      at: MAX_IMPORT_ENTRIES + 1,
+      reason: `This and the ${(all.length - MAX_IMPORT_ENTRIES - 1).toLocaleString('en-GB')} after it: a file is read up to its ${MAX_IMPORT_ENTRIES.toLocaleString('en-GB')}th entry`,
+    });
+  }
   return { entries, leftOut };
 }
 
