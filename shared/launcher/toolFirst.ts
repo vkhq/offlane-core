@@ -4,7 +4,7 @@
 // Electron, Node or React imports, so main, the page and the unit tests
 // load it.
 import type { FileKind } from '../fileKinds';
-import type { HeldRow, HeldState } from './held';
+import { heldChoiceOf, type HeldRow, type HeldState, heldToolOf } from './held';
 import type { LauncherItem } from './types';
 
 /** Every kind of file there is. */
@@ -82,11 +82,21 @@ export function toolFirstStep(
   const own = rows.find((row) => !row.choice);
   if (!own) return { step: 'refused' };
   if (adjust) return { step: 'adjust', row: own };
-  if (own.does !== 'run' && rows.some((row) => row.choice)) {
+  const choices = rows.filter((row) => row.choice);
+  if (own.does !== 'run' && choices.length > 0) {
     return { step: 'choose', query: title };
   }
   return { step: 'do', row: own };
 }
+
+/** Of the rows listed to choose from for a tool, the one selected to begin
+ *  with: its first choice that can be done, or -1 for none. What is learnt
+ *  of the file may dim one, which then gives way to the next. */
+export const firstChoice = (items: readonly LauncherItem[], toolId: string) =>
+  items.findIndex(
+    ({ id, dimmed }) =>
+      !dimmed && heldToolOf(id) === toolId && heldChoiceOf(id) !== null,
+  );
 
 /** The verb ↵ shows in the footer for a file, with a tool picked first:
  *  its action ("Compress"), or what will be done. */
