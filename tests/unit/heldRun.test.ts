@@ -164,7 +164,10 @@ describe('↵ on a row that runs', () => {
 
   test('⌘K can save the other way, this once', async () => {
     const { deps, row, started } = setup(['/v/a.mov']);
-    await runHeldRow(row('Compress Video'), 'do', deps, 'beside');
+    await runHeldRow(row('Compress Video'), 'save-elsewhere', {
+      ...deps,
+      elsewhere: 'beside',
+    });
     assert.equal(started[0]?.place, 'beside');
     const plain = setup(['/v/b.mov']);
     await runHeldRow(plain.row('Compress Video'), 'do', plain.deps);

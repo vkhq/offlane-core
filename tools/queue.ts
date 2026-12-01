@@ -525,7 +525,9 @@ export class ToolQueue extends EventEmitter<{
         note = text;
       },
       outputPath: (suffix, ext) => {
-        const { dir } = where;
+        // Beside the original, the folder is looked at again: one swapped
+        // for a link since the job started isn't followed.
+        const dir = stillThere(where.dir, this.deps.getOutputDir());
         let candidate = path.join(dir, `${name}${suffix}.${ext}`);
         for (
           let n = 2;
@@ -580,6 +582,17 @@ export class ToolQueue extends EventEmitter<{
         });
       }
     }
+  }
+}
+
+/** `dir` if it is still the folder it was, not a link to another: else the
+ *  save folder. The save folder itself is used as it is. */
+function stillThere(dir: string, saveDir: string): string {
+  if (dir === saveDir) return dir;
+  try {
+    return realFolder(dir) === dir ? dir : saveDir;
+  } catch {
+    return saveDir;
   }
 }
 
