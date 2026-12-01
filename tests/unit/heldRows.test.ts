@@ -13,6 +13,7 @@ import {
   type HeldFacts,
   heldRowId,
   heldSections,
+  type HeldRow,
   type HeldState,
   heldToolOf,
   parseHeldRowId,
@@ -646,5 +647,91 @@ describe('what ↵ does as the file is learnt', () => {
       'open',
       'open',
     ]);
+  });
+});
+
+describe('typing while files are held', () => {
+  const row = (
+    key: string,
+    title: string,
+    section: 'now' | 'adjust' | 'file',
+    more: Partial<HeldRow> = {},
+  ): HeldRow => ({
+    id: `held:h:${key}`,
+    toolId: key.split(':')[0],
+    ...(key.includes(':') && { choice: key.split(':')[1] }),
+    title,
+    section,
+    does: section === 'adjust' ? 'open' : 'run',
+    ...more,
+  });
+  const state = (rows: HeldRow[]): HeldState => ({
+    id: 'h',
+    what: 'files',
+    origin: 'drop',
+    label: 'a.mp4',
+    kind: 'video',
+    count: 1,
+    rows,
+  });
+  const words = (toolId: string, choice?: string) =>
+    toolId === 'change-aspect-ratio'
+      ? {
+          keywords: ['crop', 'reframe'],
+          own:
+            choice === '1-1' ? ['Square'] : choice ? ['Vertical'] : undefined,
+        }
+      : undefined;
+  const rows = [
+    row('extract-audio:m4a', 'Extract Audio as M4A', 'now', { typed: true }),
+    row('change-aspect-ratio:9-16', 'Change to 9:16 with Bars', 'now'),
+    row('change-aspect-ratio:1-1', 'Change to 1:1 with Bars', 'now'),
+    row('convert-video:mov', 'Convert to MOV', 'now'),
+    row('convert-video:avi', 'Convert to AVI', 'now', { typed: true }),
+    row('convert-video:webm', 'Convert to WebM', 'now', {
+      blocked: { reason: 'Already WebM' },
+    }),
+    row('trim-video', 'Trim Video', 'adjust'),
+    row('crop-video', 'Crop Video', 'adjust'),
+  ];
+  const first = (query: string) =>
+    heldSections(state(rows), query, words).flatMap(({ items }) => items)[0]
+      ?.title;
+
+  test('the best match comes first, whichever section it is in', () => {
+    assert.equal(first('crop'), 'Crop Video');
+    assert.equal(first('trim'), 'Trim Video');
+    assert.equal(first('m4a'), 'Extract Audio as M4A');
+  });
+
+  test('alike, they keep their order, those that can’t be done last', () => {
+    const titles = heldSections(state(rows), 'convert', words)[0].items.map(
+      ({ title }) => title,
+    );
+    assert.deepEqual(titles, [
+      'Convert to MOV',
+      'Convert to AVI',
+      'Convert to WebM',
+    ]);
+    // What was typed whole is still what is selected, and says why not.
+    assert.equal(first('webm'), 'Convert to WebM');
+  });
+
+  test('a choice is found by its own words, before its tool’s others', () => {
+    assert.equal(first('square'), 'Change to 1:1 with Bars');
+    assert.equal(first('vertical'), 'Change to 9:16 with Bars');
+    assert.equal(first('reframe'), 'Change to 9:16 with Bars');
+  });
+
+  test('nothing typed: the sections in their order, less what waits', () => {
+    const all = heldSections(state(rows), '', words);
+    assert.deepEqual(
+      all.map(({ heading, items }) => [heading, items.length]),
+      [
+        ['Do Now', 4],
+        ['Open to Adjust', 2],
+        ['File', 0],
+      ],
+    );
   });
 });

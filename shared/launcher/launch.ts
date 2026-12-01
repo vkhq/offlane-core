@@ -25,6 +25,8 @@ export interface LaunchChoice {
   /** Verb first, the choice in it: "Convert to MP3". */
   title: string;
   values: Values;
+  /** What else it alone is found by: "square" for 1:1. */
+  words?: readonly string[];
   /** Why it would change nothing for this file ("Already MP3"), or null
    *  when it would, or when that isn't known yet. */
   pointless?: (facts: HeldFacts) => string | null;

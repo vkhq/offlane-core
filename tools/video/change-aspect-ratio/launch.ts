@@ -23,6 +23,8 @@ export default defineLaunch({
       id: choiceId(aspect.split(' ')[0]),
       title: `Change to ${aspect.split(' ')[0]} with Bars`,
       values: { aspect, fit: 'Fit with Bars' },
+      // What its shape is called: "1:1 Square" → square.
+      words: aspect.split(' ').slice(1),
       pointless: ({ width, height }) =>
         width && height && Math.abs(width / height - ratioOf(aspect)) < 0.01
           ? `Already ${aspect.split(' ')[0]}`

@@ -4,7 +4,8 @@
 // Electron, Node or React imports, so main, the launcher page and the unit
 // tests all load it.
 import { type FileKind, fileKindOf } from '../fileKinds';
-import { rank } from './rank';
+import { normalize } from './normalize';
+import { rankScored } from './rank';
 import type { ActionId, LauncherItem } from './types';
 
 /** How the held things came in. */
@@ -275,15 +276,27 @@ export function heldActions(row: HeldRow): ActionId[] {
   return row.toolId && row.does === 'run' ? ['do', 'adjust'] : ['do'];
 }
 
-/** What a tool is also found by, and said to be, by its id. */
+/** What a tool is also found by, and said to be, by its id; and what one of
+ *  its choices alone goes by (`own`): "square" for 1:1. */
 export type ToolWords = (
   toolId: string,
-) => Pick<LauncherItem, 'subtitle' | 'keywords' | 'description'> | undefined;
+  choice?: string,
+) =>
+  | (Pick<LauncherItem, 'subtitle' | 'keywords' | 'description'> & {
+      own?: readonly string[];
+    })
+  | undefined;
 
 /** A held row, as the list shows it; a tool's is found by the same words
  *  as when nothing is held. */
-export const heldItem = (row: HeldRow, words?: ToolWords): LauncherItem => ({
-  ...(row.toolId && words?.(row.toolId)),
+export const heldItem = (row: HeldRow, words?: ToolWords): LauncherItem => {
+  const { own = [], ...found } =
+    (row.toolId && words?.(row.toolId, row.choice)) || {};
+  if (own.length > 0) found.keywords = [...(found.keywords ?? []), ...own];
+  return { ...found, ...rowItem(row) };
+};
+
+const rowItem = (row: HeldRow): LauncherItem => ({
   id: row.id,
   source: 'held',
   title: row.title,
@@ -299,27 +312,66 @@ const HEADINGS: Record<HeldRow['section'], string> = {
   file: 'File',
 };
 
-/** The rows for what is held, in their sections: those shown before
- *  anything is typed, or with something typed all that match it, best
- *  first within each. */
+/** What its own word lifts a choice by, over its tool's other choices,
+ *  which the tool's words find as well. */
+const OWN_WORD = 0.05;
+
+/**
+ * The rows for what is held, in their sections: those shown before anything
+ * is typed. With something typed, all that match it, best first, and the
+ * section with the best match first, so ↵ does what was typed whichever
+ * section it is in. Of those that match alike, one that can't be done comes
+ * last, and the rest keep the order they are offered in.
+ */
 export function heldSections(
   state: HeldState,
   query: string,
   words?: ToolWords,
 ): { heading: string; items: LauncherItem[] }[] {
-  const typed = query.trim() !== '';
-  return (['now', 'adjust', 'file'] as const).map((section) => {
-    const items = state.rows
-      .filter((row) => row.section === section && (typed || !row.typed))
-      .map((row) => heldItem(row, words));
-    return {
-      heading:
-        section === 'file' && state.what === 'link'
-          ? 'Link'
-          : HEADINGS[section],
-      items: typed ? rank(query, items, undefined, items.length) : items,
-    };
-  });
+  const typed = normalize(query);
+  const headingOf = (section: HeldRow['section']) =>
+    section === 'file' && state.what === 'link' ? 'Link' : HEADINGS[section];
+  const rowsOf = (section: HeldRow['section']) =>
+    state.rows.filter((row) => row.section === section);
+  const sections = ['now', 'adjust', 'file'] as const;
+  if (!typed) {
+    return sections.map((section) => ({
+      heading: headingOf(section),
+      items: rowsOf(section)
+        .filter((row) => !row.typed)
+        .map((row) => heldItem(row, words)),
+    }));
+  }
+  const lift = (row: HeldRow) =>
+    row.toolId &&
+    words?.(row.toolId, row.choice)?.own?.some((word) =>
+      normalize(word).startsWith(typed),
+    )
+      ? OWN_WORD
+      : 0;
+  return sections
+    .map((section) => {
+      const rows = rowsOf(section);
+      const items = rows.map((row) => heldItem(row, words));
+      const found = rankScored(query, items, undefined, items.length)
+        .map(({ item, score }) => {
+          const place = items.indexOf(item);
+          return { item, place, score: score + lift(rows[place]) };
+        })
+        .sort(
+          (a, b) =>
+            b.score - a.score ||
+            Number(!!a.item.dimmed) - Number(!!b.item.dimmed) ||
+            a.place - b.place,
+        );
+      return {
+        heading: headingOf(section),
+        items: found.map(({ item }) => item),
+        best: found[0]?.score ?? 0,
+      };
+    })
+    .sort((a, b) => b.best - a.best)
+    .map(({ heading, items }) => ({ heading, items }));
 }
 
 /**
