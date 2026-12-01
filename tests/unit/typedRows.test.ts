@@ -266,3 +266,14 @@ describe('a setting that needs the length', () => {
     await assert.rejects(read, /offered/);
   });
 });
+
+test('no path in what the page is told of typed rows', () => {
+  const { held } = holding();
+  held.hold(['/Users/me/Movies/clip.mov'], 'drop');
+  for (const text of ['0:10-0:25', '1.5x', 'mp3', 'first 30s', 'q60']) {
+    const told = JSON.stringify(
+      held.typed(text).rows.map(({ row }) => heldItem(row)),
+    );
+    assert.ok(!told.includes('/Users'), text);
+  }
+});
