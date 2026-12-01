@@ -7,6 +7,9 @@ import { toolsForKinds } from '../../shared/launcher/fileTools';
 import { checkRunRequest } from '../../shared/launcher/commands';
 import {
   heldChoiceOf,
+  heldFilesOf,
+  heldKindOf,
+  selectionLabel,
   type HeldFacts,
   heldRowId,
   heldSections,
@@ -18,6 +21,7 @@ import {
   dimRows,
   heldRows,
   heldStep,
+  kindTitle,
   MAX_ROWS,
   namedFacts,
 } from '../../shared/launcher/heldRows';
@@ -502,6 +506,101 @@ describe('what ↵ does on a held row', () => {
     assert.deepEqual(
       heldStep({ ...row, file: 'reveal', toolId: undefined }, 'do'),
       { step: 'file' },
+    );
+  });
+});
+
+describe('several kinds at once', () => {
+  const kinds: FileKind[] = ['video', 'image', 'video', 'image', 'video'];
+  const mixed = () =>
+    heldRows({
+      holdId: 'h1',
+      kind: 'file',
+      count: kinds.length,
+      tools: toolsForKinds(kinds, ready, [], {}, 0),
+      launchOf: (id) => launches.get(id),
+      facts: kinds.map((kind, at) =>
+        namedFacts(`f${at}.${kind === 'video' ? 'mov' : 'png'}`, kind),
+      ),
+      byKind: (['video', 'image'] as const).map((kind) => {
+        const count = kinds.filter((one) => one === kind).length;
+        return {
+          kind,
+          count,
+          tools: toolsForKinds(Array(count).fill(kind), ready, [], {}, 0),
+        };
+      }),
+    });
+
+  test('are said as such', () => {
+    assert.equal(
+      selectionLabel(
+        kinds.map((_, at) => `f${at}`),
+        kinds,
+      ),
+      '3 videos, 2 images',
+    );
+    assert.equal(
+      selectionLabel(['a', 'b'], ['video', 'file']),
+      '1 video, 1 file',
+    );
+    assert.equal(selectionLabel(['a', 'b'], ['file', 'file']), '2 files');
+  });
+
+  test('offer what can be done to the files of each kind', () => {
+    assert.deepEqual(shown(mixed()), [
+      'now · Compress the 3 videos · open',
+      'now · Convert the 3 videos to MP4 · open',
+      'now · Convert the 3 videos to WebM · open',
+      'now · Mute the 3 videos · open',
+      'now · Compress the 2 images · open',
+      'now · Convert the 2 images to JPEG · open',
+      'now · Convert the 2 images to WebP · open',
+      'now · Resize the 2 images to 1920 px · open',
+      'now · Resize the 2 images to 1280 px · open',
+      'now · Rotate the 2 images 90° Right · open',
+      'now · Remove Metadata from the 2 images · open',
+      'adjust · Merge the 3 videos · open',
+    ]);
+    for (const row of mixed()) {
+      assert.ok(heldKindOf(row.id), row.id);
+      assert.equal(heldToolOf(row.id), row.toolId);
+    }
+  });
+
+  test('a row for one kind is for those files alone', () => {
+    const videos = mixed().find(({ title }) => title === 'Mute the 3 videos');
+    assert.ok(videos);
+    assert.equal(videos.id, 'held:h1:mute-video@video');
+    assert.deepEqual(heldFilesOf(videos.id, kinds), [0, 2, 4]);
+    assert.deepEqual(
+      heldFilesOf('held:h1:convert-images:png@image', kinds),
+      [1, 3],
+    );
+    assert.deepEqual(
+      heldFilesOf('held:h1:compress-video', kinds),
+      [0, 1, 2, 3, 4],
+    );
+    assert.equal(parseHeldRowId('held:h1:mute-video@files'), null);
+    assert.equal(parseHeldRowId('held:h1:mute-video@video@image'), null);
+  });
+
+  test('titles put the files after the verb', () => {
+    const files = 'the 3 videos';
+    assert.equal(kindTitle('Compress', files), 'Compress the 3 videos');
+    assert.equal(kindTitle('Mute Video', files), 'Mute the 3 videos');
+    assert.equal(kindTitle('Clean Up', files), 'Clean Up the 3 videos');
+    assert.equal(
+      kindTitle('Remove Metadata', files),
+      'Remove Metadata from the 3 videos',
+    );
+    assert.equal(
+      kindTitle('Convert to MP4', files, { choice: true }),
+      'Convert the 3 videos to MP4',
+    );
+    assert.equal(
+      kindTitle('Speed Up to 2×', files, { choice: true }),
+      'Speed Up the 3 videos to 2×',
     );
   });
 });

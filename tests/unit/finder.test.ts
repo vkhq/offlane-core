@@ -109,7 +109,7 @@ test('selectionLabel', () => {
   assert.equal(selectionLabel(['a', 'b'], ['audio', 'audio']), '2 audio files');
   assert.equal(
     selectionLabel(['a', 'b', 'c'], ['image', 'pdf', 'pdf']),
-    '3 files',
+    '1 image, 2 PDFs',
   );
 });
 

@@ -7,7 +7,13 @@
 // load it.
 import type { FileKind } from '../fileKinds';
 import type { ToolInfo } from './fileTools';
-import { type HeldFacts, type HeldRow, heldRowId } from './held';
+import {
+  countOf,
+  type HeldFacts,
+  heldKindOf,
+  type HeldRow,
+  heldRowId,
+} from './held';
 import type { Launch } from './launch';
 
 /** The most rows offered for tools before anything is typed: the rest are
@@ -85,6 +91,8 @@ export interface HeldRowsInput {
   /** The toolkit a tool needs that isn't installed, by name ("Media"), or
    *  null. */
   missingToolkit?: (toolId: string) => string | null;
+  /** Of several kinds, what is offered for those of each kind alone. */
+  byKind?: readonly KindGroup[];
 }
 
 /** A row being built, with what decides whether it is shown before typing. */
@@ -119,120 +127,182 @@ export function orderTools(
   );
 }
 
+/** What is offered for the files of one kind, when several kinds are held:
+ *  how many there are, and the ready tools that take them all. */
+export interface KindGroup {
+  kind: FileKind;
+  count: number;
+  tools: readonly ToolInfo[];
+}
+
+/** "the 3 videos", "the image": the files of one kind, of those held. */
+export function theFiles(count: number, kind: FileKind): string {
+  return count === 1
+    ? `the ${countOf(1, kind).slice(2)}`
+    : `the ${countOf(count, kind)}`;
+}
+
+/** A word naming the kind of file, at the end of an action: "Mute Video". */
+const KIND_WORD = /\s+(Videos?|Audio|Images?|PDFs?|Files?)$/;
+
+/**
+ * A row's title for the files of one kind: an action as its page says it
+ * ("Compress", "Mute Video", "Remove Metadata") with those files after its
+ * verb ("Compress the 3 videos", "Remove Metadata from the 2 images"); a
+ * choice's title with them after its verb ("Convert the 3 videos to MP4",
+ * "Rotate the 2 images 90° Right").
+ */
+export function kindTitle(
+  title: string,
+  files: string,
+  { choice = false }: { choice?: boolean } = {},
+): string {
+  const words = title.replace(KIND_WORD, '').split(' ');
+  // A verb with its particle stays together: Clean Up, Speed Up.
+  const verb = /^(Up|Down|In|Out)$/.test(words[1] ?? '') ? 2 : 1;
+  const rest = words.slice(verb).join(' ');
+  const head = words.slice(0, verb).join(' ');
+  if (choice || !rest) return [head, files, rest].filter(Boolean).join(' ');
+  return `${head} ${rest} from ${files}`;
+}
+
+/** Where the rows for one set of files go, and how they are named. */
+interface Scope {
+  kind: FileKind;
+  count: number;
+  /** Of several kinds, the kind these rows are for, in their ids. */
+  only?: FileKind;
+  facts: readonly HeldFacts[];
+}
+
 /**
  * The rows for the tools that take what is held, in their sections (Do
  * Now for those that run, Open to Adjust for those that open) and in the
- * tools' order. Before anything is typed, at most MAX_ROWS are shown: each
- * tool's first, then second choices, then the rows that open a choice
- * tool, while there is room; the rest are marked `typed`, to be found by
- * typing. Until running is ready, every row opens its tool.
+ * tools' order. Of several kinds, those that take every kind come first,
+ * then, for each kind, those that run on the files of that kind alone
+ * ("Compress the 3 videos"). Before anything is typed, at most MAX_ROWS are
+ * shown: each tool's first, then second choices, then the rows that open a
+ * choice tool, while there is room; the rest are marked `typed`, to be
+ * found by typing.
  */
 export function heldRows(input: HeldRowsInput): HeldRow[] {
-  const {
-    holdId,
-    count,
-    launchOf,
-    detailOf,
-    facts = [],
-    used = {},
-    last,
-  } = input;
+  const { holdId, launchOf, detailOf, facts = [], used = {}, last } = input;
   const drafts: Draft[] = [];
-  for (const tool of orderTools(input.tools, input)) {
-    const launch = launchOf(tool.id) ?? opens(tool.name);
-    // Joining needs two at least.
-    if (launch.kind === 'combine' && count < 2) continue;
-    const detail = detailOf?.(tool.id);
-    // Its own page asks for the toolkit, and installs it: there it opens.
-    const toolkit = input.missingToolkit?.(tool.id);
-    const base = {
-      toolId: tool.id,
-      does: 'open' as const,
-      ...(detail && { detail }),
-      ...(toolkit && {
-        blocked: {
-          reason: `Needs the ${toolkit} toolkit`,
-          fix: 'install-toolkit' as const,
-        },
-      }),
-    };
-    if (launch.kind === 'instant') {
+
+  const draft = (tools: readonly ToolInfo[], scope: Scope) => {
+    const { count, only } = scope;
+    const suffix = only ? `@${only}` : '';
+    const files = only && theFiles(count, only);
+    for (const tool of orderTools(tools, {
+      ...input,
+      kind: scope.kind,
+      count,
+    })) {
+      const launch = launchOf(tool.id) ?? opens(tool.name);
+      // Joining needs two at least.
+      if (launch.kind === 'combine' && count < 2) continue;
+      // Of one kind among several, only what runs on them all, or joins.
+      if (only && (tool.oneFile || launch.kind === 'editor')) continue;
+      const detail = detailOf?.(tool.id);
+      // Its own page asks for the toolkit, and installs it: there it opens.
+      const toolkit = input.missingToolkit?.(tool.id);
+      const base = {
+        toolId: tool.id,
+        does: 'open' as const,
+        ...(detail && { detail }),
+        ...(toolkit && {
+          blocked: {
+            reason: `Needs the ${toolkit} toolkit`,
+            fix: 'install-toolkit' as const,
+          },
+        }),
+      };
+      const titled = (title: string, choice = false) =>
+        files ? kindTitle(title, files, { choice }) : title;
+      if (launch.kind === 'choice') {
+        // One its name shows would change nothing isn't offered at all. The
+        // one done last, then those used most, take the first places.
+        const learnt = (id: string) =>
+          last === `${tool.id}:${id}`
+            ? Infinity
+            : (used[`${tool.id}:${id}`] ?? 0);
+        const useful = (launch.choices ?? [])
+          .filter(
+            (choice) =>
+              !choice.pointless || !problemOf(choice.pointless, scope.facts),
+          )
+          .map((choice, place) => ({ choice, place }))
+          .sort(
+            (a, b) =>
+              learnt(b.choice.id) - learnt(a.choice.id) || a.place - b.place,
+          )
+          .map(({ choice }) => choice);
+        useful.forEach((choice, index) => {
+          drafts.push({
+            row: {
+              ...base,
+              id: heldRowId(holdId, `${tool.id}:${choice.id}${suffix}`),
+              choice: choice.id,
+              title: titled(choice.title, true),
+              section: 'now',
+            },
+            phase: index === 0 ? 1 : index < MAX_CHOICES ? 2 : 'typed',
+          });
+        });
+        // Its other settings, on its page: for all the files only.
+        if (!only) {
+          drafts.push({
+            row: {
+              ...base,
+              id: heldRowId(holdId, tool.id),
+              title: `${tool.name}…`,
+              section: 'adjust',
+            },
+            phase: 3,
+          });
+        }
+        continue;
+      }
+      const runsAsIs = launch.kind === 'instant';
       drafts.push({
         row: {
           ...base,
-          id: heldRowId(holdId, tool.id),
-          title: tool.name,
-          section: 'now',
+          id: heldRowId(holdId, `${tool.id}${suffix}`),
+          title: files ? titled(launch.action) : tool.name,
+          section: runsAsIs ? 'now' : 'adjust',
         },
         phase: 1,
       });
-      continue;
     }
-    if (launch.kind === 'choice') {
-      // One its name shows would change nothing isn't offered at all. The
-      // one done last, then those used most, take the first places.
-      const learnt = (id: string) =>
-        last === `${tool.id}:${id}`
-          ? Infinity
-          : (used[`${tool.id}:${id}`] ?? 0);
-      const useful = (launch.choices ?? [])
-        .filter(
-          (choice) => !choice.pointless || !problemOf(choice.pointless, facts),
-        )
-        .map((choice, place) => ({ choice, place }))
-        .sort(
-          (a, b) =>
-            learnt(b.choice.id) - learnt(a.choice.id) || a.place - b.place,
-        )
-        .map(({ choice }) => choice);
-      useful.forEach((choice, index) => {
-        drafts.push({
-          row: {
-            ...base,
-            id: heldRowId(holdId, `${tool.id}:${choice.id}`),
-            choice: choice.id,
-            title: choice.title,
-            section: 'now',
-          },
-          phase: index === 0 ? 1 : index < MAX_CHOICES ? 2 : 'typed',
-        });
-      });
-      drafts.push({
-        row: {
-          ...base,
-          id: heldRowId(holdId, tool.id),
-          title: `${tool.name}…`,
-          section: 'adjust',
-        },
-        phase: 3,
-      });
-      continue;
-    }
-    drafts.push({
-      row: {
-        ...base,
-        id: heldRowId(holdId, tool.id),
-        title: tool.name,
-        section: 'adjust',
-      },
-      phase: 1,
+  };
+
+  draft(input.tools, { kind: input.kind, count: input.count, facts });
+  for (const group of input.byKind ?? []) {
+    draft(group.tools, {
+      kind: group.kind,
+      count: group.count,
+      only: group.kind,
+      facts: facts.filter(({ kind }) => kind === group.kind),
     });
   }
+
   // What is shown before typing, by phase, while there is room.
   const shown = new Set<Draft>();
   for (const phase of [1, 2, 3] as const) {
-    for (const draft of drafts) {
-      if (draft.phase === phase && shown.size < MAX_ROWS) shown.add(draft);
+    for (const one of drafts) {
+      if (one.phase === phase && shown.size < MAX_ROWS) shown.add(one);
     }
   }
-  const rows = drafts.map(({ row }, at) => {
+  const rows = drafts.map((one) => {
+    const { row } = one;
     const key = row.choice ? `${row.toolId}:${row.choice}` : row.toolId;
-    // What was done last is selected, if it is offered as it was.
+    // What was done last is selected, if it is offered as it was, for
+    // all the files.
     const marked =
-      last !== undefined && key === last
+      last !== undefined && key === last && !heldKindOf(row.id)
         ? { ...row, last: true as const }
         : row;
-    return shown.has(drafts[at]) ? marked : { ...marked, typed: true as const };
+    return shown.has(one) ? marked : { ...marked, typed: true as const };
   });
   // Do Now first; within a section, in the tools' order, those that can't
   // be done after the others.
@@ -294,7 +364,13 @@ export function dimRows(
 ): HeldRow[] {
   return rows.map((row) => {
     if (row.blocked) return row;
-    const problem = rowProblem(row, facts, launchOf);
+    // A row for the files of one kind is about those alone.
+    const kind = heldKindOf(row.id);
+    const problem = rowProblem(
+      row,
+      kind ? facts.filter((one) => one.kind === kind) : facts,
+      launchOf,
+    );
     return problem ? { ...row, blocked: { reason: problem } } : row;
   });
 }

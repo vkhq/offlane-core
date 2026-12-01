@@ -76,9 +76,10 @@ export const MAX_HELD = 1000;
 /** What a hold's id may be: main makes them, and they name nothing. */
 const HOLD_ID = /^[A-Za-z0-9_-]{1,32}$/;
 
-/** A row's key: a File row's, or a tool's id, then its choice's. */
+/** A row's key: a File row's, or a tool's id, then its choice's, then the
+ *  kind of file it is for, of several kinds. */
 const ROW_ID =
-  /^held:([A-Za-z0-9_-]{1,32}):((?:file-[a-z-]{1,24})|(?:(?!file-)[a-z0-9-]{1,64}(?::[a-z0-9-]{1,32})?))$/;
+  /^held:([A-Za-z0-9_-]{1,32}):((?:file-[a-z-]{1,24})|(?:(?!file-)[a-z0-9-]{1,64}(?::[a-z0-9-]{1,32})?(?:@(?:video|audio|image|pdf))?))$/;
 
 /** The id of a row of one hold. */
 export const heldRowId = (holdId: string, key: string) =>
@@ -120,7 +121,26 @@ export function heldFileOf(itemId: string): HeldFileAction | null {
 export function heldToolOf(itemId: string): string | null {
   const key = parseHeldRowId(itemId)?.key;
   if (key === undefined || key.startsWith('file-')) return null;
-  return key.split(':')[0];
+  return key.split(/[:@]/)[0];
+}
+
+/** Which of the files held (by their kinds, in order) a row is for: all of
+ *  them, or those of its kind alone. */
+export function heldFilesOf(
+  itemId: string,
+  kinds: readonly FileKind[],
+): number[] {
+  const only = heldKindOf(itemId);
+  return kinds.flatMap((kind, at) =>
+    only === null || kind === only ? [at] : [],
+  );
+}
+
+/** The kind of file a held row is for, by its id, when files of several
+ *  kinds are held and it is for those of one; null otherwise. */
+export function heldKindOf(itemId: string): FileKind | null {
+  const kind = parseHeldRowId(itemId)?.key.split('@')[1];
+  return kind ? (kind as FileKind) : null;
 }
 
 /** Which of its tool's choices a held row runs, by its id; null for a row
@@ -128,7 +148,7 @@ export function heldToolOf(itemId: string): string | null {
 export function heldChoiceOf(itemId: string): string | null {
   const key = parseHeldRowId(itemId)?.key;
   if (key === undefined || key.startsWith('file-')) return null;
-  return key.split(':')[1] ?? null;
+  return key.split('@')[0].split(':')[1] ?? null;
 }
 
 const FILE_TITLES: Record<HeldFileAction, string> = {
@@ -153,14 +173,40 @@ const NOUNS: Record<FileKind, string> = {
   file: 'files',
 };
 
-/** One file's name; of several, "4 images", or "4 files" of mixed kinds. */
+const NOUN: Record<FileKind, string> = {
+  video: 'video',
+  audio: 'audio file',
+  image: 'image',
+  pdf: 'PDF',
+  file: 'file',
+};
+
+/** "3 videos", "1 image": how many files of a kind. */
+export const countOf = (count: number, kind: FileKind) =>
+  `${count} ${count === 1 ? NOUN[kind] : NOUNS[kind]}`;
+
+/** One file's name; of several, "4 images", or of several kinds "3 videos,
+ *  2 images", each kind in the order it first comes. */
 export function selectionLabel(
   names: readonly string[],
   kinds: readonly FileKind[],
 ): string {
-  return names.length === 1
-    ? names[0]
-    : `${names.length} ${NOUNS[commonKind(kinds)]}`;
+  if (names.length === 1) return names[0];
+  const kind = commonKind(kinds);
+  if (kind !== 'file' || kinds.every((one) => one === 'file')) {
+    return `${names.length} ${NOUNS[kind]}`;
+  }
+  return kindCounts(kinds)
+    .map(([one, count]) => countOf(count, one))
+    .join(', ');
+}
+
+/** How many files there are of each kind, each in the order it first
+ *  comes. */
+export function kindCounts(kinds: readonly FileKind[]): [FileKind, number][] {
+  const counts = new Map<FileKind, number>();
+  for (const kind of kinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  return [...counts];
 }
 
 /** The longest name shown whole. */
