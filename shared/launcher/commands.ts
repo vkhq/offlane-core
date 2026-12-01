@@ -4,6 +4,7 @@
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf } from './clipboard';
 import { isFallbackLink } from './fallbacks';
+import { PASTE_COPIED_ID } from './pasteRow';
 import { FINDER_REFUSED_ID } from './finder';
 import {
   heldFileOf,
@@ -428,6 +429,7 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
   if (action === 'open' && source === 'hint') return 'Turn On';
   if (action === 'reveal' && source === 'run') return 'Show in Finder';
   if (action === 'open' && source === 'context') {
+    if (itemId === PASTE_COPIED_ID) return 'Paste';
     if (itemId === FINDER_REFUSED_ID || itemId === AUTOMATION_REFUSED_ID) {
       return 'Open System Settings';
     }
