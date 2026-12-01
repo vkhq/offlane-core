@@ -192,6 +192,7 @@ describe('records', () => {
           'open',
           'reveal',
           'quick-look',
+          'copy-file',
           'copy-path',
           'copy-name',
           'trash',

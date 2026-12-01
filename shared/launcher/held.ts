@@ -23,6 +23,7 @@ export type HeldFileAction =
   | 'open'
   | 'reveal'
   | 'quick-look'
+  | 'copy-file'
   | 'copy-path'
   | 'privacy'
   | 'open-link'
@@ -154,6 +155,7 @@ const FILE_KEYS: Record<string, HeldFileAction> = {
   'file-open': 'open',
   'file-reveal': 'reveal',
   'file-quick-look': 'quick-look',
+  'file-copy-file': 'copy-file',
   'file-copy-path': 'copy-path',
   'file-privacy': 'privacy',
   'file-open-link': 'open-link',
@@ -231,15 +233,18 @@ const FILE_TITLES: Record<HeldFileAction, string> = {
   open: 'Open',
   reveal: 'Reveal in Finder',
   'quick-look': 'Quick Look',
+  'copy-file': 'Copy File',
   'copy-path': 'Copy Path',
   privacy: 'Open Privacy Settings',
   'open-link': 'Open in Browser',
   'copy-link': 'Copy Link',
 };
 
-/** A row of the File section's title; Copy Path names several paths. */
+/** A row of the File section's title; those that copy name several. */
 export const heldFileTitle = (action: HeldFileAction, count = 1) =>
-  action === 'copy-path' && count > 1 ? 'Copy Paths' : FILE_TITLES[action];
+  (action === 'copy-path' || action === 'copy-file') && count > 1
+    ? `${FILE_TITLES[action]}s`
+    : FILE_TITLES[action];
 
 const NOUNS: Record<FileKind, string> = {
   video: 'videos',

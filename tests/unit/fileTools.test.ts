@@ -201,6 +201,7 @@ describe('Open in a tool', () => {
         'open',
         'reveal',
         'quick-look',
+        'copy-file',
         'copy-path',
         'copy-name',
         'open-in-tool',

@@ -48,6 +48,7 @@ export type ActionId =
   | 'open-background'
   | 'run'
   | 'reveal'
+  | 'copy-file'
   | 'copy-path'
   | 'copy-name'
   | 'quick-look'

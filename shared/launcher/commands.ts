@@ -145,8 +145,24 @@ export const ITEM_ACTIONS = {
     'set-hotkey',
     'reset-ranking',
   ],
-  file: ['open', 'reveal', 'quick-look', 'copy-path', 'copy-name', 'trash'],
-  output: ['open', 'reveal', 'quick-look', 'copy-path', 'copy-name', 'trash'],
+  file: [
+    'open',
+    'reveal',
+    'quick-look',
+    'copy-file',
+    'copy-path',
+    'copy-name',
+    'trash',
+  ],
+  output: [
+    'open',
+    'reveal',
+    'quick-look',
+    'copy-file',
+    'copy-path',
+    'copy-name',
+    'trash',
+  ],
   setting: ['open', 'set-alias', 'set-hotkey', 'reset-ranking'],
   fallback: ['open'],
   context: ['open'],
@@ -176,6 +192,7 @@ export const ITEM_ACTIONS = {
     'open',
     'reveal',
     'quick-look',
+    'copy-file',
     'hold',
     'try-again',
     'change-settings',
@@ -232,6 +249,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'open-background': 'Open in Background Tab',
   run: 'Run Command',
   reveal: 'Reveal in Finder',
+  'copy-file': 'Copy File',
   'copy-path': 'Copy Path',
   'copy-name': 'Copy Name',
   'quick-look': 'Quick Look',
@@ -277,12 +295,14 @@ export const ACTION_KEYS: Partial<Record<ActionId, string>> = {
   pin: '⌘⇧P',
   unpin: '⌘⇧P',
   'delete-clip': '⌃X',
+  'copy-file': '⌘C',
 };
 
 /** Other words an action is found by in the ⌘K panel. */
 const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   reveal: ['finder', 'show', 'folder', 'where'],
   'quick-look': ['preview', 'look', 'see'],
+  'copy-file': ['clipboard', 'paste'],
   'copy-path': ['location', 'folder'],
   'copy-name': ['file name', 'title'],
   trash: ['delete', 'remove', 'bin'],
@@ -329,6 +349,7 @@ export const orderActions = (
 const FILE_ACTIONS: readonly ActionId[] = [
   'reveal',
   'quick-look',
+  'copy-file',
   'copy-path',
   'copy-name',
 ];

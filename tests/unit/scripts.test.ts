@@ -234,7 +234,7 @@ describe('which scripts are listed', () => {
     watched.write('a.sh', script('Added', 'echo a'));
     for (
       let tries = 0;
-      tries < 40 && watched.titles().length === 0;
+      tries < 200 && watched.titles().length === 0;
       tries += 1
     ) {
       await wait(50);

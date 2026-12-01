@@ -72,6 +72,7 @@ export function finishedActions(run: FinishedRun): ActionId[] {
     ...(run.made === 1 ? (['open'] as const) : []),
     'reveal',
     'quick-look',
+    'copy-file',
     'hold',
     'repeat',
     'change-settings',

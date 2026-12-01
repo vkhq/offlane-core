@@ -281,6 +281,7 @@ describe('a folder held on its own', () => {
         'Open',
         'Reveal in Finder',
         'Quick Look',
+        'Copy File',
         'Copy Path',
       ],
     );

@@ -85,6 +85,7 @@ describe('Held', () => {
       'held:h1:file-open',
       'held:h1:file-reveal',
       'held:h1:file-quick-look',
+      'held:h1:file-copy-file',
       'held:h1:file-copy-path',
     ]);
     assert.deepEqual(
@@ -96,6 +97,7 @@ describe('Held', () => {
         ['Open', 'file', 'run'],
         ['Reveal in Finder', 'file', 'run'],
         ['Quick Look', 'file', 'run'],
+        ['Copy File', 'file', 'run'],
         ['Copy Path', 'file', 'run'],
       ],
     );
@@ -115,6 +117,7 @@ describe('Held', () => {
         'Mute Video',
         'Reveal in Finder',
         'Quick Look',
+        'Copy Files',
         'Copy Paths',
       ],
     );
@@ -126,7 +129,7 @@ describe('Held', () => {
     assert.equal(held.state()?.note, 'Image tools aren’t ready yet.');
     assert.deepEqual(
       held.state()?.rows.map(({ file }) => file),
-      ['open', 'reveal', 'quick-look', 'copy-path'],
+      ['open', 'reveal', 'quick-look', 'copy-file', 'copy-path'],
     );
     held.hold(['/a/notes.xyz'], 'search');
     assert.equal(held.state()?.note, 'Nothing here opens this kind of file.');
@@ -303,7 +306,7 @@ describe('Held', () => {
     assert.deepEqual(ids(later), ids(first));
     assert.deepEqual(
       later?.rows.map(({ blocked }) => blocked?.reason ?? null),
-      [null, 'It is empty', null, null, null, null, null],
+      [null, 'It is empty', null, null, null, null, null, null],
     );
     assert.equal(pushed.at(-1), later);
     // A dimmed row is still one main handed out, to say why on ↵.
@@ -453,7 +456,7 @@ describe('the page', () => {
       [
         ['Do Now', 0],
         ['Open to Adjust', 3],
-        ['File', 4],
+        ['File', 5],
       ],
     );
     assert.deepEqual(all[1].items[0].actions, ['do']);
@@ -713,7 +716,7 @@ describe('files that moved, or aren’t what they seem', () => {
     assert.equal(state.count, 1);
     assert.deepEqual(
       state.rows.map(({ file }) => file),
-      ['open', 'reveal', 'quick-look', 'copy-path'],
+      ['open', 'reveal', 'quick-look', 'copy-file', 'copy-path'],
     );
     assert.ok(isPackage('/Applications/Mail.app/'));
     assert.ok(!isPackage('/a/report.pdf'));
