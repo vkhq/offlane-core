@@ -56,6 +56,9 @@ export interface Launch {
   remember?: string[];
   /** Why it can't be done to this file (a codec it can't read), or null. */
   refuses?: (facts: HeldFacts) => string | null;
+  /** Whether these values can run at all: remembered ones that can't (every
+   *  part of a clean-up turned off) are let go, for the defaults. */
+  runnable?: (values: Values) => boolean;
 }
 
 /** Declares a tool's launch; only here so its type is checked. */
@@ -63,6 +66,42 @@ export const defineLaunch = (launch: Launch) => launch;
 
 /** What a choice's id may be: it is in row ids. */
 export const CHOICE_ID = /^[a-z0-9-]{1,32}$/;
+
+/**
+ * A tool's choices, from one of its option's own list (a select's, or its
+ * presets), so their values are never typed twice: those named in `first`
+ * in that order, then the rest as listed, less those in `leave`. Throws for
+ * a name the list hasn't, so a change to the options can't go unseen.
+ */
+export function choicesFrom(
+  list: readonly string[],
+  { first = [], leave = [] }: { first?: string[]; leave?: string[] },
+  make: (value: string) => LaunchChoice,
+): LaunchChoice[] {
+  for (const name of [...first, ...leave]) {
+    if (!list.includes(name)) throw new Error(`${name} isn’t offered`);
+  }
+  return [
+    ...first,
+    ...list.filter((value) => !first.includes(value) && !leave.includes(value)),
+  ].map(make);
+}
+
+/** A choice's id from its value: "1.5×" → "1-5x", "90° Right" → "90-right". */
+export const choiceId = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/×/g, 'x')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 32);
+
+/** Says a choice changes nothing for a file with one of these extensions:
+ *  "Already MP3". */
+export const already =
+  (name: string, extensions: readonly string[]) =>
+  (facts: HeldFacts): string | null =>
+    extensions.includes(facts.ext) ? `Already ${name}` : null;
 
 /** Whether a kind runs from the launcher, rather than opening. */
 export const runs = (kind: LaunchKind) =>
@@ -119,14 +158,23 @@ export function launchValues(
       kept[key] = remembered[key];
     }
   }
-  const fromFile = launch.defaultsFor && facts ? launch.defaultsFor(facts) : {};
+  // Unknown until the file has been looked at: then the tool opens.
+  const fromFile = launch.defaultsFor
+    ? facts
+      ? launch.defaultsFor(facts)
+      : null
+    : {};
   if (fromFile === null) return null;
   // The remembered values first pass on their own, so one that no longer
-  // fits (an option since changed) falls back to its default, not to junk.
-  const remembering = parseValues(options, {
+  // fits (an option since changed) falls back to its default, not to junk;
+  // and together, so a set that can't run gives way to the defaults.
+  let remembering = parseValues(options, {
     ...defaultValues(options),
     ...kept,
-  });
+  }) as Values;
+  if (launch.runnable && !launch.runnable(remembering)) {
+    remembering = defaultValues(options) as Values;
+  }
   return parseValues(options, {
     ...remembering,
     ...fromFile,

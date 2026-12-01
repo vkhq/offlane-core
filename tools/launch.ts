@@ -3,6 +3,9 @@
 // launcher holds files for it. Pure, like options.ts, so main, the pages
 // and the tests all load it; it never reaches ../ui or ../backend.
 export {
+  already,
+  choiceId,
+  choicesFrom,
   defineLaunch,
   type HeldFacts,
   type Launch,

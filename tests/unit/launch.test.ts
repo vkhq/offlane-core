@@ -211,8 +211,8 @@ describe('what is wrong with a launch', () => {
   });
 });
 
-test('Mute Video’s launch is found and right', async () => {
-  const mute = (await loadTools()).find(({ id }) => id === 'mute-video');
+test('Mute Video’s launch is found and right', () => {
+  const mute = loadTools().find(({ id }) => id === 'mute-video');
   assert.ok(mute?.launch);
   assert.equal(mute.launch.kind, 'instant');
   assert.equal(mute.launch.action, mute.pageAction);
