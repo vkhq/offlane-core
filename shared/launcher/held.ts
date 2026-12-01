@@ -72,7 +72,19 @@ export interface HeldRow {
   /** For a folder held: holds instead the files inside of this kind, or
    *  (`all`) every file inside it and its subfolders. */
   inside?: FileKind | 'all';
+  /** Does again two runs done one after the other, the second on what the
+   *  first made. */
+  again?: true;
 }
+
+/** What ⌘R does with what is held: the row of what was done last to a
+ *  file of this kind, if it is offered as it was. */
+export const repeatRow = (state: HeldState | null): HeldRow | null =>
+  state?.rows.find((row) => row.last && !row.blocked) ?? null;
+
+/** What the footer says ⌘R will do: "Repeat: Compress Video, quality 60". */
+export const repeatHint = (row: HeldRow) =>
+  `Repeat: ${row.title}${row.detail ? `, ${row.detail}` : ''}`;
 
 /** The most files held at once: the most the app runs a tool on. */
 export const MAX_HELD = 1000;
@@ -84,7 +96,14 @@ const HOLD_ID = /^[A-Za-z0-9_-]{1,32}$/;
  *  id, then its choice's, then the kind of file it is for, of several
  *  kinds. */
 const ROW_ID =
-  /^held:([A-Za-z0-9_-]{1,32}):((?:file-[a-z-]{1,24})|(?:inside-(?:video|audio|image|pdf|file|all))|(?:(?!file-|inside-)[a-z0-9-]{1,64}(?::[a-z0-9-]{1,32})?(?:@(?:video|audio|image|pdf))?))$/;
+  /^held:([A-Za-z0-9_-]{1,32}):((?:file-[a-z-]{1,24})|(?:inside-(?:video|audio|image|pdf|file|all))|again|(?:(?!file-|inside-|again$)[a-z0-9-]{1,64}(?::[a-z0-9-]{1,32})?(?:@(?:video|audio|image|pdf))?))$/;
+
+/** The key of the row that does again two runs done one after the other. */
+export const AGAIN_KEY = 'again';
+
+/** Whether a held row does again two runs done one after the other. */
+export const heldAgainOf = (itemId: string) =>
+  parseHeldRowId(itemId)?.key === AGAIN_KEY;
 
 /** The id of a row of one hold. */
 export const heldRowId = (holdId: string, key: string) =>
@@ -136,14 +155,16 @@ export function heldInsideOf(itemId: string): FileKind | 'all' | null {
 /** Whether a held row is only done (↵), never opened to adjust: a File
  *  row, or a folder's. */
 export const heldOnlyDone = (itemId: string) =>
-  heldFileOf(itemId) !== null || heldInsideOf(itemId) !== null;
+  heldFileOf(itemId) !== null ||
+  heldInsideOf(itemId) !== null ||
+  heldAgainOf(itemId);
 
 /** The tool a held row opens or runs, by its id; null for a row of the
  *  File section, or a folder's. */
 export function heldToolOf(itemId: string): string | null {
   const key = parseHeldRowId(itemId)?.key;
   if (key === undefined || key.startsWith('file-')) return null;
-  if (key.startsWith('inside-')) return null;
+  if (key.startsWith('inside-') || key === AGAIN_KEY) return null;
   return key.split(/[:@]/)[0];
 }
 
@@ -171,7 +192,7 @@ export function heldKindOf(itemId: string): FileKind | null {
 export function heldChoiceOf(itemId: string): string | null {
   const key = parseHeldRowId(itemId)?.key;
   if (key === undefined || key.startsWith('file-')) return null;
-  if (key.startsWith('inside-')) return null;
+  if (key.startsWith('inside-') || key === AGAIN_KEY) return null;
   return key.split('@')[0].split(':')[1] ?? null;
 }
 

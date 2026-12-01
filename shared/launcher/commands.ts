@@ -180,6 +180,7 @@ export const ITEM_ACTIONS = {
     'try-again',
     'change-settings',
     'undo',
+    'repeat',
     'dismiss',
   ],
 } as const satisfies Record<Source, readonly ActionId[]>;
@@ -268,6 +269,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'try-again': 'Try Again',
   'change-settings': 'Change Settings',
   undo: 'Undo: Move to Trash',
+  repeat: 'Choose Again',
 };
 
 /** Keys that do an action from a list, without the ⌘K panel. */

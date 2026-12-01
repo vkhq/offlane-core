@@ -73,6 +73,8 @@ export function finishedActions(run: FinishedRun): ActionId[] {
     'reveal',
     'quick-look',
     'hold',
+    'repeat',
+    'change-settings',
     ...again,
     ...(run.undo ? (['undo'] as const) : []),
     'dismiss',

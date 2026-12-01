@@ -84,7 +84,8 @@ export type ActionId =
   | 'dismiss'
   | 'try-again'
   | 'change-settings'
-  | 'undo';
+  | 'undo'
+  | 'repeat';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
