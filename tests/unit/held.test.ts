@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { Held } from '../../main/launcher/held';
+import { Held, pathsToHold } from '../../main/launcher/held';
 import {
   actionTitle,
   checkRunRequest,
@@ -10,6 +10,7 @@ import {
 import type { FileKind } from '../../shared/fileKinds';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import {
+  checkHoldItems,
   displayName,
   heldFileOf,
   heldNote,
@@ -473,5 +474,68 @@ describe('kept for a minute after the panel hides', () => {
     held.hold(['/a/two.mov'], 'paste');
     assert.equal(timers.size, 0);
     assert.deepEqual(held.paths(), ['/a/two.mov']);
+  });
+});
+
+describe('⇥ holds a file or a result', () => {
+  const files = new Map([
+    ['file:/a/demo.mov', { path: '/a/demo.mov', folder: false }],
+    ['output:/b/made.mp3', { path: '/b/made.mp3', folder: false }],
+    ['file:/a/Movies', { path: '/a/Movies', folder: true }],
+  ]);
+  const lookup = (id: string) => files.get(id);
+
+  test('rows main listed, by id', () => {
+    assert.deepEqual(
+      pathsToHold(['file:/a/demo.mov', 'output:/b/made.mp3'], lookup),
+      ['/a/demo.mov', '/b/made.mp3'],
+    );
+  });
+
+  test('an unknown id, or one of another kind, is refused', () => {
+    for (const id of [
+      'file:/etc/passwd',
+      'app:/Applications/X.app',
+      'held:h1:x',
+    ]) {
+      assert.throws(() => pathsToHold([id], lookup), /can’t be held/, id);
+    }
+  });
+
+  test('a folder isn’t held yet', () => {
+    assert.throws(() => pathsToHold(['file:/a/Movies'], lookup), /Folders/);
+  });
+
+  test('a held result opens in a tool', () => {
+    const { held } = make();
+    held.hold(pathsToHold(['output:/b/made.mp3'], lookup), 'search');
+    assert.equal(held.state()?.origin, 'search');
+    assert.deepEqual(
+      held
+        .state()
+        ?.rows.filter(({ toolId }) => toolId)
+        .map(({ toolId }) => toolId),
+      ['convert-audio'],
+    );
+  });
+
+  test('the request is checked', () => {
+    assert.deepEqual(checkHoldItems({ ids: ['a', 'a', 'b'] }), {
+      ids: ['a', 'b'],
+      add: false,
+    });
+    assert.equal(checkHoldItems({ ids: ['a'], add: true }).add, true);
+    for (const bad of [
+      null,
+      [],
+      { ids: [] },
+      { ids: 'a' },
+      { ids: [5] },
+      { ids: ['a'], add: 'yes' },
+      { ids: ['x'.repeat(2000)] },
+      { ids: Array.from({ length: MAX_HELD + 1 }, (_, i) => `${i}`) },
+    ]) {
+      assert.throws(() => checkHoldItems(bad), /Not a request/);
+    }
   });
 });

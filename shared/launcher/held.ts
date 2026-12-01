@@ -286,3 +286,29 @@ export function checkRelease(request: unknown): boolean {
   }
   throw new Error('Not a request to let go');
 }
+
+/** The longest item id that can name a file to hold: "file:" and a path. */
+const MAX_ITEM_ID = 1100;
+
+/** A request to hold files by the ids of their rows, from the page, which
+ *  is untrusted: a list of ids, and whether they are added to what is
+ *  held. */
+export function checkHoldItems(request: unknown): {
+  ids: string[];
+  add: boolean;
+} {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    throw new Error('Not a request to hold files');
+  }
+  const { ids, add } = request as { ids?: unknown; add?: unknown };
+  if (
+    !Array.isArray(ids) ||
+    ids.length === 0 ||
+    ids.length > MAX_HELD ||
+    !ids.every((id) => typeof id === 'string' && id.length <= MAX_ITEM_ID) ||
+    (add !== undefined && add !== true)
+  ) {
+    throw new Error('Not a request to hold files');
+  }
+  return { ids: [...new Set(ids as string[])], add: add === true };
+}

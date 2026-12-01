@@ -235,6 +235,7 @@ export const LAUNCHER_IPC = {
   formTool: 'launcher:form-tool',
   held: 'launcher:held',
   hide: 'launcher:hide',
+  holdItems: 'launcher:hold-items',
   icons: 'launcher:icons',
   jobAction: 'launcher:job-action',
   jobs: 'launcher:jobs',
