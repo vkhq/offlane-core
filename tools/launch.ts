@@ -7,6 +7,7 @@ export {
   choiceId,
   choicesFrom,
   defineLaunch,
+  reencodes,
   type HeldFacts,
   type Launch,
   type LaunchChoice,

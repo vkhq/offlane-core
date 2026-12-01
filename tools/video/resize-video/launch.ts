@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { choiceId, choicesFrom, defineLaunch } from '../../launch';
+import { choiceId, choicesFrom, defineLaunch, reencodes } from '../../launch';
 import { presets } from './options';
 
 /** A preset's long side: "1920 × 1080" → 1920. */
@@ -12,6 +12,8 @@ const longSide = (size: string) =>
 export default defineLaunch({
   kind: 'choice',
   action: 'Resize',
+  // It re-encodes the picture, which can't be read from HEVC.
+  refuses: reencodes,
   words: { doing: 'Resizing', done: 'Resized' },
   choices: choicesFrom(
     presets,

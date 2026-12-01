@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { choiceId, choicesFrom, defineLaunch } from '../../launch';
+import { choiceId, choicesFrom, defineLaunch, reencodes } from '../../launch';
 import { speeds } from './options';
 
 // One row a speed, as its options name it: 1.5×, 2× and 0.5× first. 1×
@@ -7,6 +7,8 @@ import { speeds } from './options';
 export default defineLaunch({
   kind: 'choice',
   action: 'Change Speed',
+  // It re-encodes the picture, which can't be read from HEVC.
+  refuses: reencodes,
   words: { doing: 'Changing the speed of', done: 'Changed the speed of' },
   choices: choicesFrom(
     speeds,

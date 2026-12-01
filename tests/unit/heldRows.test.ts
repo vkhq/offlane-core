@@ -17,6 +17,7 @@ import {
 import {
   dimRows,
   heldRows,
+  heldStep,
   MAX_ROWS,
   namedFacts,
 } from '../../shared/launcher/heldRows';
@@ -374,5 +375,133 @@ describe('what was done before', () => {
     const rows = audio({ last: 'convert-audio:flac' });
     assert.ok(!rows.some(({ choice }) => choice === 'flac'));
     assert.ok(!rows.some(({ last }) => last));
+  });
+});
+
+describe('what can’t be done here', () => {
+  test('with no toolkit, every media row says so, last, and opens', () => {
+    const rows = heldRows({
+      holdId: 'h1',
+      kind: 'video',
+      count: 1,
+      tools: toolsForKinds(['video'], ready, [], {}, 0),
+      launchOf: (id) => launches.get(id),
+      missingToolkit: () => 'Media',
+    });
+    assert.ok(rows.length > 0);
+    for (const row of rows) {
+      assert.deepEqual(row.blocked, {
+        reason: 'Needs the Media toolkit',
+        fix: 'install-toolkit',
+      });
+      assert.equal(row.does, 'open');
+    }
+  });
+
+  test('those that can are first, in their section', () => {
+    const rows = heldRows({
+      holdId: 'h1',
+      kind: 'video',
+      count: 1,
+      tools: toolsForKinds(['video'], ready, [], {}, 0),
+      launchOf: (id) => launches.get(id),
+      missingToolkit: (id) => (id === 'compress-video' ? 'Media' : null),
+    });
+    const now = rows.filter(({ section }) => section === 'now');
+    assert.equal(now.at(-1)?.title, 'Compress Video');
+    assert.ok(now.slice(0, -1).every(({ blocked }) => !blocked));
+  });
+
+  test('HEVC: what re-encodes is dimmed; what copies stays', () => {
+    const later = dimRows(
+      rowsFor(['video']),
+      [
+        {
+          ...namedFacts('phone.mov', 'video'),
+          videoCodec: 'hevc',
+          audioTracks: 1,
+        },
+      ],
+      (id) => launches.get(id),
+    );
+    const said = (title: string) =>
+      later.find((row) => row.title === title)?.blocked?.reason ?? null;
+    const hevc = 'HEVC video can’t be converted yet';
+    for (const title of [
+      'Compress Video',
+      'Speed Up to 1.5×',
+      'Resize to 1920 × 1080',
+      'Rotate 90° Right',
+      'Change to 9:16 with Bars',
+      'Trim Video',
+      'Crop Video',
+      'Video to GIF',
+      'Convert to WebM',
+      'Convert to AVI',
+    ]) {
+      assert.equal(said(title), hevc, title);
+    }
+    for (const title of [
+      'Mute Video',
+      'Extract Original Audio',
+      'Extract Audio as MP3',
+      'Convert to MP4',
+      'Convert to MKV',
+      'Convert Video…',
+    ]) {
+      assert.equal(said(title), null, title);
+    }
+    // MOV is dimmed for its name, not its codec.
+    assert.equal(said('Convert to MOV'), 'Already MOV');
+  });
+});
+
+describe('what ↵ does on a held row', () => {
+  const row = {
+    id: 'held:h1:convert-audio:mp3',
+    toolId: 'convert-audio',
+    choice: 'mp3',
+    title: 'Convert to MP3',
+    section: 'now' as const,
+    does: 'open' as const,
+  };
+
+  test('a dimmed one says why; ⌘↵ still opens it', () => {
+    const dimmed = { ...row, blocked: { reason: 'Already MP3' } };
+    assert.deepEqual(heldStep(dimmed, 'do'), {
+      step: 'say',
+      note: 'Already MP3',
+    });
+    assert.deepEqual(heldStep(dimmed, 'quick-run'), {
+      step: 'say',
+      note: 'Already MP3',
+    });
+    assert.deepEqual(heldStep(dimmed, 'adjust'), { step: 'open' });
+  });
+
+  test('one needing a toolkit opens, where it is installed', () => {
+    const needs = {
+      ...row,
+      does: 'run' as const,
+      blocked: {
+        reason: 'Needs the Media toolkit',
+        fix: 'install-toolkit' as const,
+      },
+    };
+    for (const action of ['do', 'adjust', 'quick-run'] as const) {
+      assert.deepEqual(heldStep(needs, action), { step: 'open' }, action);
+    }
+  });
+
+  test('otherwise ↵ does what the row says, and ⌘↵ opens', () => {
+    assert.deepEqual(heldStep(row, 'do'), { step: 'open' });
+    assert.deepEqual(heldStep({ ...row, does: 'run' }, 'do'), { step: 'run' });
+    assert.deepEqual(heldStep({ ...row, does: 'run' }, 'adjust'), {
+      step: 'open',
+    });
+    assert.deepEqual(
+      heldStep({ ...row, file: 'reveal', toolId: undefined }, 'do'),
+      { step: 'file' },
+    );
   });
 });

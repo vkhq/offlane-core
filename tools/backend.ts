@@ -1,6 +1,7 @@
 // Everything a tool's handler.ts uses, in one place. Main process only: no
 // React, and nothing a page imports.
 import type { Options } from '../shared/tools';
+import { undecodableName } from '../shared/undecodable';
 import {
   pickAacEncoder,
   pickEncoder,
@@ -18,21 +19,15 @@ export const defineHandler = <O extends Options>(handler: ToolHandler<O>) =>
  *  its protocols (`concat:`, `http:` and so on). */
 export const fileInput = (input: string) => `file:${input}`;
 
-/** Video formats Offlane's FFmpeg can read the details of and copy, but has
- *  no decoder for: their patents are pooled, so none is shipped. */
-const undecodable: Record<string, string> = {
-  hevc: 'HEVC (H.265)',
-  vvc: 'VVC (H.266)',
-};
-
 /** What to tell the person when FFmpeg fails: why, for a video it has no
  *  decoder for, or otherwise its last error line, without the
  *  `file:<path>: ` it starts with. */
 const lastError = (stderr: string[], fallback: string) => {
   for (const line of stderr) {
     const codec = /no decoder found for: (\w+)/.exec(line)?.[1];
-    if (codec && codec in undecodable) {
-      return `This video is in ${undecodable[codec]}, which Offlane can’t convert yet.`;
+    const name = codec && undecodableName(codec);
+    if (name) {
+      return `This video is in ${name}, which Offlane can’t convert yet.`;
     }
   }
   return stderr.at(-1)?.replace(/^file:.+?\.\w+: /, '') || fallback;
@@ -268,10 +263,9 @@ export async function probeStreams(
   };
 }
 
-/** Why a video can't be decoded here, or null if it can: Offlane ships no
- *  decoder for formats whose patents are pooled. */
-export const undecodableName = (codec: string): string | null =>
-  Object.hasOwn(undecodable, codec) ? undecodable[codec] : null;
+// Why a video can't be decoded here, or null if it can: Offlane ships no
+// decoder for formats whose patents are pooled.
+export { undecodableName } from '../shared/undecodable';
 
 /** More of what `runFfmpeg` can do, for a tool that runs FFmpeg more than
  *  once or reads what it prints. */

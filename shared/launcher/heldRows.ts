@@ -82,6 +82,9 @@ export interface HeldRowsInput {
   facts?: readonly HeldFacts[];
   /** What a tool's row says it will do: "quality 80". */
   detailOf?: (toolId: string) => string | undefined;
+  /** The toolkit a tool needs that isn't installed, by name ("Media"), or
+   *  null. */
+  missingToolkit?: (toolId: string) => string | null;
 }
 
 /** A row being built, with what decides whether it is shown before typing. */
@@ -140,10 +143,18 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
     // Joining needs two at least.
     if (launch.kind === 'combine' && count < 2) continue;
     const detail = detailOf?.(tool.id);
+    // Its own page asks for the toolkit, and installs it: there it opens.
+    const toolkit = input.missingToolkit?.(tool.id);
     const base = {
       toolId: tool.id,
       does: 'open' as const,
       ...(detail && { detail }),
+      ...(toolkit && {
+        blocked: {
+          reason: `Needs the ${toolkit} toolkit`,
+          fix: 'install-toolkit' as const,
+        },
+      }),
     };
     if (launch.kind === 'instant') {
       drafts.push({
@@ -223,15 +234,20 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
         : row;
     return shown.has(drafts[at]) ? marked : { ...marked, typed: true as const };
   });
-  // Do Now first; within a section, in the tools' order.
-  return dimRows(
-    [
-      ...rows.filter((row) => row.section === 'now'),
-      ...rows.filter((row) => row.section === 'adjust'),
-    ],
-    facts,
-    launchOf,
-  );
+  // Do Now first; within a section, in the tools' order, those that can't
+  // be done after the others.
+  const inOrder = (section: HeldRow['section']) => {
+    const these = dimRows(
+      rows.filter((row) => row.section === section),
+      facts,
+      launchOf,
+    );
+    return [
+      ...these.filter((row) => !row.blocked),
+      ...these.filter((row) => row.blocked),
+    ];
+  };
+  return [...inOrder('now'), ...inOrder('adjust')];
 }
 
 /** What one check says of these files: its reason, if it says so of every
@@ -290,3 +306,29 @@ export const namedFacts = (name: string, kind: FileKind): HeldFacts => ({
   kind,
   count: 1,
 });
+
+/** What pressing a key on a held row comes to: its File action, opening its
+ *  tool, running it, or only saying why it can't be done. */
+export type HeldStep =
+  | { step: 'file' }
+  | { step: 'open' }
+  | { step: 'run' }
+  | { step: 'say'; note: string };
+
+/**
+ * What ↵ (`do`), ⌘↵ (`adjust`) or a quick run from ⌘K does with a held
+ * row. A row shown dimmed says why, except that one needing a toolkit opens
+ * its tool, whose page installs it, and ⌘↵ may open any. ⌘↵ always opens,
+ * so the person can adjust first.
+ */
+export function heldStep(
+  row: HeldRow,
+  action: 'do' | 'adjust' | 'quick-run',
+): HeldStep {
+  if (row.file) return { step: 'file' };
+  if (row.blocked?.fix === 'install-toolkit') return { step: 'open' };
+  if (action === 'adjust') return { step: 'open' };
+  if (row.blocked) return { step: 'say', note: row.blocked.reason };
+  if (action === 'quick-run') return { step: 'run' };
+  return row.does === 'run' ? { step: 'run' } : { step: 'open' };
+}

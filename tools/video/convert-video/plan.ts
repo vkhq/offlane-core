@@ -70,6 +70,11 @@ const holds: Record<
 const has = (list: string[] | 'any', codec: string) =>
   list === 'any' || list.includes(codec);
 
+/** Whether a picture in `codec` is copied into `format` as it is, rather
+ *  than re-encoded: the only way an HEVC video can go. */
+export const copiesVideo = (format: VideoFormat, codec: string) =>
+  has(holds[format].video, codec);
+
 /** "1 subtitle track", "2 subtitle tracks". */
 const tracks = (count: number, what: string) =>
   `${count} ${what} ${count === 1 ? 'track' : 'tracks'}`;

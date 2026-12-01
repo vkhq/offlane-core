@@ -10,6 +10,7 @@ import {
   parseValues,
   type SettingValue,
 } from '../tools';
+import { undecodableShort } from '../undecodable';
 import type { HeldFacts } from './held';
 
 export type { HeldFacts } from './held';
@@ -102,6 +103,13 @@ export const already =
   (name: string, extensions: readonly string[]) =>
   (facts: HeldFacts): string | null =>
     extensions.includes(facts.ext) ? `Already ${name}` : null;
+
+/** Says a tool that re-encodes the picture can't read this video: one
+ *  in HEVC, which Offlane has no decoder for. */
+export const reencodes = ({ videoCodec }: HeldFacts): string | null => {
+  const format = videoCodec && undecodableShort(videoCodec);
+  return format ? `${format} video can’t be converted yet` : null;
+};
 
 /** Whether a kind runs from the launcher, rather than opening. */
 export const runs = (kind: LaunchKind) =>

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { choiceId, choicesFrom, defineLaunch } from '../../launch';
+import { choiceId, choicesFrom, defineLaunch, reencodes } from '../../launch';
 import { options } from './options';
 
 /** The shape a preset names, width over height: "9:16 Vertical" → 0.5625. */
@@ -13,6 +13,8 @@ const ratioOf = (aspect: string) => {
 export default defineLaunch({
   kind: 'choice',
   action: 'Change Aspect Ratio',
+  // It re-encodes the picture, which can't be read from HEVC.
+  refuses: reencodes,
   words: { doing: 'Reshaping', done: 'Reshaped' },
   choices: choicesFrom(
     options.aspect.options,
