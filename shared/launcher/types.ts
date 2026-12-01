@@ -322,6 +322,9 @@ export interface LauncherContext {
   /** That macOS won't let Offlane ask Finder what is selected. What is
    *  selected, when it can be asked, is held (`launcher:held`). */
   finder?: FinderContext;
+  /** The screenshot or download made just now, as a row, if Just Now is
+   *  on and there is one. Its id names no path. */
+  justNow?: LauncherItem;
 }
 
 /** What the page asks main for each time it shows (`launcher:state`). */
@@ -380,6 +383,9 @@ export interface LauncherSettings {
   saveResults: 'folder' | 'beside';
   /** How long the second ↵ (or ⌘.) may take, in seconds. */
   confirmSeconds: 2 | 5;
+  /** Whether a screenshot or download made in the last two minutes is
+   *  offered as the launcher shows (Just Now). */
+  justNow: boolean;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to

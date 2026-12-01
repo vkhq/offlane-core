@@ -124,6 +124,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     returnOnFile: 'open',
     saveResults: 'folder',
     confirmSeconds: 2,
+    justNow: false,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -148,6 +149,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     returnOnFile: 'open',
     saveResults: 'folder',
     confirmSeconds: 2,
+    justNow: false,
   });
 });
 
@@ -184,6 +186,7 @@ test('bad settings on disk fall back to the defaults', () => {
     returnOnFile: 'open',
     saveResults: 'folder',
     confirmSeconds: 2,
+    justNow: false,
   });
 });
 
@@ -325,6 +328,7 @@ test('reset forgets everything, settings too, at once', () => {
     returnOnFile: 'open',
     saveResults: 'folder',
     confirmSeconds: 2,
+    justNow: false,
   });
 });
 
