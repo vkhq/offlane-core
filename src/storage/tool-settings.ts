@@ -57,6 +57,17 @@ export class ToolSettings {
     return Object.keys(kept).length > 0 ? kept : undefined;
   }
 
+  /** What every tool kept was last run with, each checked as `get` checks
+   *  it: what a new page of it starts from. */
+  all(): Record<string, Values> {
+    return Object.fromEntries(
+      Object.keys(this.data.tools).flatMap((toolId) => {
+        const kept = this.get(toolId);
+        return kept ? [[toolId, kept]] : [];
+      }),
+    );
+  }
+
   /** Notes what a tool was run with, from the launcher or its page (which
    *  is untrusted): only what it remembers, checked. */
   note(toolId: unknown, values: unknown): void {
