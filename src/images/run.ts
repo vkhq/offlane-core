@@ -4,6 +4,7 @@
 //
 // No Electron import, so it can be driven by plain Node in tests.
 import { open } from 'node:fs/promises';
+import path from 'node:path';
 
 import type { HandlerContext } from '../tools/queue';
 import { writeOutput } from '../tools/output';
@@ -58,7 +59,8 @@ export async function runImage(
     plannedExtension(input, op),
     async (dir) => {
       const result = await imageRunner().run(
-        { input: context.input, dir, op },
+        // As the worker checks it: absolute, with no `.`, `..` or `//`.
+        { input: path.resolve(context.input), dir: path.resolve(dir), op },
         { signal: context.signal, onProgress: context.progress },
       );
       if (result.note) context.note(result.note);

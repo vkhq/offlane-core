@@ -6,6 +6,7 @@ import {
   type Clip,
   alike,
   concatList,
+  concatListOf,
   planMerge,
 } from '../../tools/video/merge-videos/plan';
 
@@ -196,5 +197,16 @@ describe('Merge Videos', () => {
     ]);
     assert.ok(merged.mode === 'copy');
     assert.deepEqual(merged.partExts, ['mp4', 'mp4']);
+  });
+
+  test('on a disk without links, the list quotes each path as a file', () => {
+    assert.equal(
+      concatListOf(["/Volumes/USB/-it's a.mp4", '/Volumes/USB/b.mov']),
+      "ffconcat version 1.0\nfile 'file:/Volumes/USB/-it'\\''s a.mp4'\nfile 'file:/Volumes/USB/b.mov'\n",
+    );
+    assert.throws(
+      () => concatListOf(['/Volumes/USB/two\nlines.mp4']),
+      /line break in its name can’t be joined on this disk/,
+    );
   });
 });

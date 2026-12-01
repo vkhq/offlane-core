@@ -77,7 +77,17 @@ export async function writeOutput(
     throw plainFileError(error);
   }
   try {
-    const made = await make(dir);
+    let made: Made | null;
+    try {
+      made = await make(dir);
+    } catch (error) {
+      // A full disk, said plainly, whatever said it; the rest as they are.
+      const message = error instanceof Error ? error.message : '';
+      const full =
+        (error as NodeJS.ErrnoException | null)?.code === 'ENOSPC' ||
+        /No space left on device/i.test(message);
+      throw full ? plainFileError({ code: 'ENOSPC' }) : error;
+    }
     if (context.signal.aborted) throw new Error('Cancelled');
     if (!made) return null;
     if (path.dirname(made.file) !== dir) {

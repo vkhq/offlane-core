@@ -133,6 +133,26 @@ describe('saving an output', () => {
     assert.ok(existsSync(elsewhere));
   });
 
+  test('a full disk is said plainly, without FFmpeg’s path', async () => {
+    const { context } = saveFolder();
+    await assert.rejects(
+      writeOutput(context, '', 'mp4', async (work) => {
+        throw new Error(
+          `Error writing trailer of ${work}/video.mp4: No space left on device`,
+        );
+      }),
+      (error: Error) =>
+        error.message === 'There isn’t enough free space to save it.',
+    );
+    // Anything else is passed on as it is.
+    await assert.rejects(
+      writeOutput(context, '', 'mp4', async () => {
+        throw new Error('This video has no sound.');
+      }),
+      /^Error: This video has no sound\.$/,
+    );
+  });
+
   test('a save folder that is gone says so, without its path', async () => {
     const { dir, context } = saveFolder();
     rmSync(dir, { recursive: true });

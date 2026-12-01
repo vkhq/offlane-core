@@ -12,7 +12,7 @@ import {
   writeOutput,
 } from '../../backend';
 import { options } from './options';
-import { type Clip, concatList, planMerge } from './plan';
+import { type Clip, concatList, concatListOf, planMerge } from './plan';
 
 /**
  * Joins the videos, in the order given, into one. Clips that are alike
@@ -27,7 +27,10 @@ export default defineHandler({
   combines: true,
   async run(context) {
     const { inputs } = context;
-    const names = inputs.map((input) => path.basename(input));
+    // As messages name them: on one line, whatever is in them.
+    const names = inputs.map((input) =>
+      path.basename(input).replace(/\p{Cc}/gu, ' '),
+    );
     const clips: Clip[] = [];
     let bitrate = 0;
     for (const input of inputs) {
@@ -49,15 +52,35 @@ export default defineHandler({
       const file = path.join(dir, `merged.${plan.ext}`);
       if (plan.mode === 'copy') {
         // Each clip is linked under a plain name, so the list needs no
-        // escaping, whatever the clips are called.
-        for (const [i, input] of inputs.entries()) {
-          await symlink(input, path.join(dir, `part-${i}.${plan.partExts[i]}`));
-        }
+        // escaping, whatever the clips are called; on a disk that can't
+        // hold links, the list names them where they are.
         const list = path.join(dir, 'list.ffconcat');
-        await writeFile(list, concatList(plan.partExts));
+        let linked = true;
+        try {
+          for (const [i, input] of inputs.entries()) {
+            await symlink(
+              input,
+              path.join(dir, `part-${i}.${plan.partExts[i]}`),
+            );
+          }
+        } catch {
+          linked = false;
+        }
+        await writeFile(
+          list,
+          linked ? concatList(plan.partExts) : concatListOf(inputs),
+        );
         await runFfmpeg(
           context,
-          ['-f', 'concat', '-i', fileInput(list), ...plan.args, file],
+          [
+            '-f',
+            'concat',
+            ...(linked ? [] : ['-safe', '0']),
+            '-i',
+            fileInput(list),
+            ...plan.args,
+            file,
+          ],
           total,
         );
       } else {

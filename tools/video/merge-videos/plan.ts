@@ -222,3 +222,22 @@ export const concatList = (partExts: string[]) =>
     ...partExts.map((ext, i) => `file 'part-${i}.${ext}'`),
     '',
   ].join('\n');
+
+/**
+ * The concat demuxer's list naming the clips where they are, for a disk
+ * that can't hold links (exFAT, say): each path quoted, as a file and
+ * never one of FFmpeg's protocols. A line break can't be written in it,
+ * so a clip named with one is refused.
+ */
+export function concatListOf(paths: string[]) {
+  if (paths.some((file) => /[\r\n]/.test(file))) {
+    throw new Error(
+      'A clip with a line break in its name can’t be joined on this disk. Rename it, or choose a save folder on this Mac.',
+    );
+  }
+  return [
+    'ffconcat version 1.0',
+    ...paths.map((file) => `file 'file:${file.replaceAll("'", "'\\''")}'`),
+    '',
+  ].join('\n');
+}
