@@ -128,6 +128,14 @@ export const APP_COMMANDS = [
     title: 'About Launcher',
     keywords: ['help', 'shortcuts', 'keys', 'version'],
   },
+  // Reached by ⌘, alone, and not listed: a search for "settings" finds
+  // what it always has.
+  {
+    id: 'command:launcher-settings',
+    title: 'Launcher Settings',
+    keywords: [],
+    unlisted: true,
+  },
   ...SYSTEM_COMMANDS,
 ] as const;
 

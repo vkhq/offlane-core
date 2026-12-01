@@ -284,6 +284,7 @@ export const LAUNCHER_IPC = {
   menuReady: 'launcher:menu-ready',
   painted: 'launcher:painted',
   pill: 'launcher:pill',
+  searched: 'launcher:searched',
   pushView: 'launcher:push-view',
   recordHotkey: 'launcher:record-hotkey',
   release: 'launcher:release',
@@ -345,6 +346,8 @@ export interface LauncherState {
   returnOnFile: LauncherSettings['returnOnFile'];
   /** How long the second ↵ may take, in milliseconds. */
   confirmMs: number;
+  /** What was searched lately, the newest first, for ↑; memory only. */
+  past: string[];
 }
 
 /** The launcher's settings, kept in launcher.json (Settings › Launcher). */
