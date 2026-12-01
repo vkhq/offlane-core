@@ -75,6 +75,37 @@ export interface HeldRow {
   /** Does again two runs done one after the other, the second on what the
    *  first made. */
   again?: true;
+  /** Does what was typed: a setting main read from it ("1.5x"), whose
+   *  values main keeps. */
+  setting?: true;
+}
+
+/** A section's rows, with those for settings typed first, in Do Now,
+ *  which comes first; a choice's row that says the same as one gives way
+ *  to it, so nothing is listed twice. */
+export function withTyped(
+  sections: readonly { heading: string; items: LauncherItem[] }[],
+  typed: readonly { item: LauncherItem; replaces?: string }[],
+): { heading: string; items: LauncherItem[] }[] {
+  if (typed.length === 0) return [...sections];
+  const replaced = new Set(typed.flatMap(({ replaces }) => replaces ?? []));
+  const now = sections.find(({ heading }) => heading === HEADINGS.now);
+  const rest = sections
+    .filter((section) => section !== now)
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(({ id }) => !replaced.has(id)),
+    }));
+  return [
+    {
+      heading: HEADINGS.now,
+      items: [
+        ...typed.map(({ item }) => item),
+        ...(now?.items ?? []).filter(({ id }) => !replaced.has(id)),
+      ],
+    },
+    ...rest,
+  ];
 }
 
 /** What ⌘R does with what is held: the row of what was done last to a

@@ -274,6 +274,7 @@ export const LAUNCHER_IPC = {
   jobs: 'launcher:jobs',
   finished: 'launcher:finished',
   undo: 'launcher:undo',
+  typed: 'launcher:typed',
   menuHeight: 'launcher:menu-height',
   menuReady: 'launcher:menu-ready',
   painted: 'launcher:painted',

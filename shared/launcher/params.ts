@@ -8,6 +8,7 @@ import type { FileKind } from '../fileKinds';
 import { clock, type Options, parseClock } from '../tools';
 import { durationText, type HeldFacts } from './held';
 import type { Launch, Values } from './launch';
+import type { LauncherItem } from './types';
 
 /** A setting read from what was typed, for one tool. */
 export interface TypedSetting {
@@ -455,9 +456,44 @@ export function readSettings(text: string, context: ReadContext): Typed {
   return { settings: settings.slice(0, MAX_TYPED) };
 }
 
-/** The key of a typed setting's row: its tool's, and which it is. */
-export const typedKey = (toolId: string, at: number) => `${toolId}:typed-${at}`;
+/** The key of a typed setting's row: its tool's, which reading of the text
+ *  it is for (so a row for older text never names one for newer), and
+ *  which of that reading's settings. */
+export const typedKey = (toolId: string, turn: number, at: number) =>
+  `${toolId}:typed-${turn % 1_000_000_000}-${at}`;
 
-/** Whether a choice id is one a typed setting's row is named by. */
-export const isTypedChoice = (choice: string | undefined) =>
-  choice !== undefined && /^typed-\d$/.test(choice);
+/** The page asks what is typed says, while files are held
+ *  (`launcher:typed`). */
+export interface TypedRequest {
+  /** Rises with each: an answer to an older one is dropped. */
+  requestId: number;
+  text: string;
+}
+
+/** Main's answer: rows for the settings it read, for one hold and one
+ *  text, each naming the row of a choice it replaces, if any. */
+export interface TypedAnswer {
+  requestId: number;
+  holdId: string | null;
+  text: string;
+  rows: { item: LauncherItem; replaces?: string }[];
+  /** Why there is none: "The video is only 0:42 long". */
+  note?: string;
+}
+
+/** A request from the page, which is untrusted: a whole-number id, and a
+ *  string of sane length. */
+export function checkTypedRequest(request: unknown): TypedRequest {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    throw new Error('Not a request');
+  }
+  const { requestId, text } = request as Record<string, unknown>;
+  if (
+    !Number.isSafeInteger(requestId) ||
+    typeof text !== 'string' ||
+    text.length > 1000
+  ) {
+    throw new Error('Not a request');
+  }
+  return { requestId: requestId as number, text };
+}

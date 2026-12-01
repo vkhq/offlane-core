@@ -92,6 +92,27 @@ export function runsFor(
   return facts.length === 1 && launch.defaultsFor(facts[0]) !== null;
 }
 
+/**
+ * Whether ↵ runs a row for a setting typed, rather than opening its tool:
+ * an editor runs with what was typed for it (a part to keep), but never
+ * with nothing typed (Video to GIF), and what only the file can tell must
+ * be known, as for any row.
+ */
+export function typedRunsFor(
+  toolId: string,
+  launch: Launch | undefined,
+  values: Readonly<Record<string, unknown>>,
+  facts: readonly HeldFacts[],
+): boolean {
+  if (!launch || NEVER_RUN.includes(toolId)) return false;
+  if (launch.kind === 'combine') return false;
+  if (launch.kind === 'editor' && Object.keys(values).length === 0) {
+    return false;
+  }
+  if (!launch.defaultsFor) return true;
+  return facts.length === 1 && launch.defaultsFor(facts[0]) !== null;
+}
+
 /** A tool without a launch.ts opens, as an editor does. */
 const opens = (name: string): Launch => ({ kind: 'editor', action: name });
 
