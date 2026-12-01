@@ -34,13 +34,17 @@ import type { Options, ToolJob } from '../../shared/tools';
 
 const toolsDir = path.join(import.meta.dirname, '../../tools');
 
-test('the list is the tools with a back end and no editor', () => {
+test('the list is the tools with a back end and no editor, one file each', () => {
   const found: string[] = [];
   for (const group of readdirSync(toolsDir, { withFileTypes: true })) {
     if (!group.isDirectory()) continue;
     const dir = path.join(toolsDir, group.name);
     for (const tool of readdirSync(dir)) {
-      if (!existsSync(path.join(dir, tool, 'handler.ts'))) continue;
+      const handler = path.join(dir, tool, 'handler.ts');
+      if (!existsSync(handler)) continue;
+      // One that joins its files (Merge Videos) needs them chosen and put
+      // in order: it opens, rather than running on what is selected.
+      if (/\bcombines: true\b/.test(readFileSync(handler, 'utf8'))) continue;
       const page = readFileSync(path.join(dir, tool, 'page.tsx'), 'utf8');
       if (!/\beditor:/.test(page)) found.push(tool);
     }
