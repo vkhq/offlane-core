@@ -135,11 +135,11 @@ export function arrangePins<
 
 /** Whether a list of ids, from a file or a page, is sound: each one of
  *  `ok`, once, and not too many. */
-export function readIds(
+export function readIds<T extends string>(
   value: unknown,
-  ok: (id: unknown) => id is string,
+  ok: (id: unknown) => id is T,
   max: number,
-): string[] {
+): T[] {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.filter(ok))].slice(0, max);
 }

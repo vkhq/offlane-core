@@ -13,6 +13,7 @@ import type { Permission, PermissionRow } from './permissions';
 import type { QuicklinkSummary } from './quicklinks';
 import type { LauncherView } from './views';
 import type { PinRow, PinState } from './pins';
+import type { HintId } from './hints';
 
 /** Where an item came from. */
 export type Source =
@@ -33,7 +34,8 @@ export type Source =
   | 'snippet'
   | 'script'
   | 'held'
-  | 'run';
+  | 'run'
+  | 'hint';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
@@ -348,6 +350,8 @@ export interface LauncherState {
   confirmMs: number;
   /** What was searched lately, the newest first, for ↑; memory only. */
   past: string[];
+  /** The first-run hints still to show at the end of the empty launcher. */
+  hints: HintId[];
 }
 
 /** The launcher's settings, kept in launcher.json (Settings › Launcher). */

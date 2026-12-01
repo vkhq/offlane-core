@@ -238,6 +238,8 @@ export const ITEM_ACTIONS = {
     'repeat',
     'dismiss',
   ],
+  // A first-run hint: the Finder one turns it on; each can be put away.
+  hint: ['open', 'dismiss'],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -264,6 +266,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   script: null,
   held: 'adjust',
   run: 'reveal',
+  hint: null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -422,6 +425,7 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
   if (action === 'open' && source === 'setting') return 'Open Settings';
   if (action === 'open' && source === 'fallback') return 'Open';
   if (action === 'open' && source === 'run') return 'Open';
+  if (action === 'open' && source === 'hint') return 'Turn On';
   if (action === 'reveal' && source === 'run') return 'Show in Finder';
   if (action === 'open' && source === 'context') {
     if (itemId === FINDER_REFUSED_ID || itemId === AUTOMATION_REFUSED_ID) {
@@ -459,7 +463,8 @@ export type CheckedItem =
   | { kind: 'snippet'; itemId: string; id: string }
   | { kind: 'script'; itemId: string; id: string }
   | { kind: 'held'; itemId: string }
-  | { kind: 'run'; itemId: string; id: string };
+  | { kind: 'run'; itemId: string; id: string }
+  | { kind: 'hint'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -516,6 +521,10 @@ export function checkItemId(
   }
   if (itemId.startsWith('context:')) {
     return known.has(itemId) ? { kind: 'context', itemId } : null;
+  }
+  // A first-run hint, one main offers now.
+  if (itemId.startsWith('hint:')) {
+    return known.has(itemId) ? { kind: 'hint', itemId } : null;
   }
   // A run that ended lately, one main offered this show.
   const run = runIdOf(itemId);

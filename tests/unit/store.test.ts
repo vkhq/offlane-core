@@ -307,6 +307,7 @@ test('reset forgets everything, settings too, at once', () => {
     settings: {},
     pins: { items: [], actions: {} },
     hidden: { items: [], actions: [] },
+    hints: { done: [], opens: 0 },
   });
   assert.deepEqual(store.getSettings(), {
     enabled: true,
