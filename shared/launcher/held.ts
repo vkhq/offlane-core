@@ -243,3 +243,46 @@ export function takesHeld(
   if (incoming.origin !== 'finder' || current) return true;
   return !typing && !detached;
 }
+
+/** What VoiceOver says when what is held changes: "Holding 3 videos. 8
+ *  actions.", and why there is little to do, if so. */
+export function heldAnnouncement(state: HeldState): string {
+  const count = state.rows.length;
+  return [
+    `Holding ${state.label}.`,
+    state.note,
+    `${count} ${count === 1 ? 'action' : 'actions'}.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** What is said when nothing offered for what is held matches the text:
+ *  never a search of everything instead. */
+export function nothingMatches(query: string, state: HeldState): string {
+  const what =
+    state.what === 'link'
+      ? 'this link'
+      : state.count === 1
+        ? 'this file'
+        : 'these files';
+  return `Nothing matches “${query.trim()}” for ${what}`;
+}
+
+/** Whether a request to let go is for the file added last only; anything
+ *  but `{}` or `{ last: true }` is refused. */
+export function checkRelease(request: unknown): boolean {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    throw new Error('Not a request to let go');
+  }
+  const keys = Object.keys(request);
+  if (keys.length === 0) return false;
+  if (
+    keys.length === 1 &&
+    keys[0] === 'last' &&
+    (request as { last: unknown }).last === true
+  ) {
+    return true;
+  }
+  throw new Error('Not a request to let go');
+}

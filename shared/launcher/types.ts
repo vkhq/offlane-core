@@ -243,6 +243,7 @@ export const LAUNCHER_IPC = {
   painted: 'launcher:painted',
   pushView: 'launcher:push-view',
   recordHotkey: 'launcher:record-hotkey',
+  release: 'launcher:release',
   ready: 'launcher:ready',
   results: 'launcher:results',
   run: 'launcher:run',
