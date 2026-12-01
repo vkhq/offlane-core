@@ -28,6 +28,7 @@ import {
   checkFromJob,
   checkStarted,
 } from './messages';
+import { stoppable } from '../utilityWorker';
 
 /** A started worker, as Electron's UtilityProcess is. */
 export type WorkerHandle = {
@@ -273,7 +274,7 @@ export function appFork(role: WorkerRole): (() => WorkerHandle) | null {
     role === 'reader'
       ? `${brand.productName} PDF Reader`
       : `${brand.productName} PDF`;
-  return () => utilityProcess.fork(worker, [role], { serviceName });
+  return () => stoppable(utilityProcess.fork(worker, [role], { serviceName }));
 }
 
 /** Ends `stop` when the app quits. */

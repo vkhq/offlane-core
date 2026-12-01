@@ -13,6 +13,7 @@ import path from 'node:path';
 
 import { brand } from '../../shared/brand';
 import { checkFromWorker, type ImageJob, type ImageResult } from './messages';
+import { stoppable } from '../utilityWorker';
 import { ImageError } from './plan';
 
 /** A started worker, as Electron's UtilityProcess is. */
@@ -289,11 +290,13 @@ function appPool(): ImagePool {
   const worker = path.join(__dirname, 'image-worker.cjs');
   const pool = new ImagePool({
     fork: () =>
-      utilityProcess.fork(worker, [], {
-        serviceName: `${brand.productName} Images`,
-        // libvips's warnings about a picture are its own business.
-        env: { ...process.env, VIPS_WARNING: '0' },
-      }),
+      stoppable(
+        utilityProcess.fork(worker, [], {
+          serviceName: `${brand.productName} Images`,
+          // libvips's warnings about a picture are its own business.
+          env: { ...process.env, VIPS_WARNING: '0' },
+        }),
+      ),
   });
   app.on('will-quit', () => pool.stop());
   return pool;
