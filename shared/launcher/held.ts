@@ -3,7 +3,7 @@
 // themselves; the page is only ever told their names, kinds and rows. No
 // Electron, Node or React imports, so main, the launcher page and the unit
 // tests all load it.
-import type { FileKind } from '../fileKinds';
+import { type FileKind, fileKindOf } from '../fileKinds';
 import { rank } from './rank';
 import type { ActionId, LauncherItem } from './types';
 
@@ -18,7 +18,12 @@ export type HeldOrigin =
   | 'app';
 
 /** What a row in the File section does to the files held. */
-export type HeldFileAction = 'open' | 'reveal' | 'quick-look' | 'copy-path';
+export type HeldFileAction =
+  | 'open'
+  | 'reveal'
+  | 'quick-look'
+  | 'copy-path'
+  | 'privacy';
 
 /** What main tells the page is held. Names, never paths. */
 export interface HeldState {
@@ -83,6 +88,7 @@ const FILE_KEYS: Record<string, HeldFileAction> = {
   'file-reveal': 'reveal',
   'file-quick-look': 'quick-look',
   'file-copy-path': 'copy-path',
+  'file-privacy': 'privacy',
 };
 
 /** The key of a row in the File section. */
@@ -109,6 +115,7 @@ const FILE_TITLES: Record<HeldFileAction, string> = {
   reveal: 'Reveal in Finder',
   'quick-look': 'Quick Look',
   'copy-path': 'Copy Path',
+  privacy: 'Open Privacy Settings',
 };
 
 /** A row of the File section's title; Copy Path names several paths. */
@@ -368,4 +375,79 @@ export function factsDetails(facts: HeldFacts): string | undefined {
         ];
   const said = parts.filter((part): part is string => !!part);
   return said.length > (facts.count > 1 ? 1 : 0) ? said.join(' · ') : undefined;
+}
+
+/** What Spotlight calls an MPEG transport stream: a ".ts" that is video,
+ *  not TypeScript. */
+const VIDEO_TS_TYPES = new Set([
+  'public.mpeg-2-transport-stream',
+  'public.avchd-mpeg-2-transport-stream',
+]);
+
+/**
+ * A file's kind, by its name and, for a ".ts", what Spotlight says it is
+ * (`contentType`; null where it doesn't know). Developers have many
+ * TypeScript files, which aren't video. Without asking (undefined), the
+ * name alone decides.
+ */
+export function kindOf(name: string, contentType?: string | null): FileKind {
+  const kind = fileKindOf(name);
+  if (contentType === undefined || !/\.ts$/i.test(name)) return kind;
+  return contentType !== null && VIDEO_TS_TYPES.has(contentType)
+    ? 'video'
+    : 'file';
+}
+
+/** Whether a name needs Spotlight asked before its kind is known. */
+export const needsContentType = (name: string) => /\.ts$/i.test(name);
+
+/** Folders macOS shows as one file: apps, libraries, documents of some
+ *  apps. They are held as they are, with only the file actions. */
+const PACKAGES = new Set([
+  'app',
+  'bundle',
+  'framework',
+  'plugin',
+  'kext',
+  'pkg',
+  'mpkg',
+  'photoslibrary',
+  'photolibrary',
+  'musiclibrary',
+  'tvlibrary',
+  'imovielibrary',
+  'fcpbundle',
+  'logicx',
+  'band',
+  'rtfd',
+  'pages',
+  'numbers',
+  'key',
+  'xcodeproj',
+  'xcworkspace',
+  'playground',
+  'scriptd',
+  'wdgt',
+  'prefpane',
+  'saver',
+  'qlgenerator',
+  'mdimporter',
+]);
+
+export const isPackage = (name: string) =>
+  PACKAGES.has(
+    name.replace(/\/+$/, '').split('.').pop()?.toLowerCase() ?? '',
+  ) && name.includes('.');
+
+/** What is said when a held file can't be read because macOS won't let
+ *  Offlane: the row after it opens the settings to change that. */
+export const PERMISSION_NOTE = 'macOS won’t let Offlane read this folder.';
+
+/** What is said of files that have gone since they were held. */
+export function goneNote(names: readonly string[]): string {
+  const shown = names.slice(0, 2).map(displayName);
+  const more = names.length - shown.length;
+  return more > 0
+    ? `Couldn’t find ${shown.join(', ')} and ${more} more`
+    : `Couldn’t find ${shown.join(' or ')}`;
 }

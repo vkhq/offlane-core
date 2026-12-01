@@ -156,15 +156,37 @@ describe('records', () => {
         path: '/Users/me/a.pdf',
         mtime: Date.UTC(2026, 10, 29, 19, 27, 26),
         folder: false,
+        contentType: 'com.adobe.pdf',
       },
     );
     assert.deepEqual(
       parseRecord(
         record('/Users/me/Trip\n1', '(null)', 'public.folder').slice(0, -1),
       ),
-      { path: '/Users/me/Trip\n1', mtime: null, folder: true },
+      {
+        path: '/Users/me/Trip\n1',
+        mtime: null,
+        folder: true,
+        contentType: 'public.folder',
+      },
     );
     assert.equal(parseRecord('rubbish'), null);
+  });
+
+  test('a .ts is a video only if Spotlight says so', () => {
+    const ts = (contentType: string | null) =>
+      fileItem(
+        { path: '/Users/me/a.ts', mtime: 1, folder: false, contentType },
+        home,
+      ).kind;
+    assert.equal(ts('public.mpeg-2-transport-stream'), 'video');
+    assert.equal(ts('com.microsoft.typescript'), 'file');
+    assert.equal(ts(null), 'file');
+    assert.equal(
+      parseRecord(record('/a/b.ts', '(null)', '(null)').slice(0, -1))
+        ?.contentType,
+      null,
+    );
   });
 
   test('a row shows the name and its folder, with ~ for home', () => {

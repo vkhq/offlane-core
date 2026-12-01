@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import type { Described } from '../../main/launcher/facts';
+import {
+  type Described,
+  type RunProgram,
+  spotlightKinds,
+} from '../../main/launcher/facts';
+import { FinderSelection } from '../../main/launcher/providers/finder';
 import { Held, pathsToHold } from '../../main/launcher/held';
 import {
   actionTitle,
@@ -13,6 +18,9 @@ import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import {
   checkHoldItems,
   displayName,
+  goneNote,
+  isPackage,
+  kindOf,
   heldFileOf,
   heldNote,
   heldRowId,
@@ -505,7 +513,7 @@ describe('⇥ holds a file or a result', () => {
   test('rows main listed, by id', () => {
     assert.deepEqual(
       pathsToHold(['file:/a/demo.mov', 'output:/b/made.mp3'], lookup),
-      ['/a/demo.mov', '/b/made.mp3'],
+      { paths: ['/a/demo.mov', '/b/made.mp3'], kinds: ['video', 'audio'] },
     );
   });
 
@@ -525,7 +533,7 @@ describe('⇥ holds a file or a result', () => {
 
   test('a held result opens in a tool', () => {
     const { held } = make();
-    held.hold(pathsToHold(['output:/b/made.mp3'], lookup), 'search');
+    held.hold(pathsToHold(['output:/b/made.mp3'], lookup).paths, 'search');
     assert.equal(held.state()?.origin, 'search');
     assert.deepEqual(
       held
@@ -554,5 +562,145 @@ describe('⇥ holds a file or a result', () => {
     ]) {
       assert.throws(() => checkHoldItems(bad), /Not a request/);
     }
+  });
+});
+
+describe('files that moved, or aren’t what they seem', () => {
+  /** A Held whose files are as `disk` says: there, gone or refused. */
+  function onDisk(disk: Record<string, 'there' | 'gone' | 'refused'>) {
+    let next = 0;
+    const held = new Held({
+      toolsFor,
+      push: () => {},
+      newId: () => `d${++next}`,
+      stat: async (file) => {
+        const state = disk[file] ?? 'gone';
+        if (state === 'there') return {};
+        throw Object.assign(new Error(state), {
+          code: state === 'refused' ? 'EPERM' : 'ENOENT',
+        });
+      },
+    });
+    return held;
+  }
+
+  test('all there: nothing to say, nothing changes', async () => {
+    const held = onDisk({ '/a/one.mov': 'there' });
+    held.hold(['/a/one.mov'], 'search');
+    const before = held.state();
+    assert.equal(await held.recheck(), null);
+    assert.equal(held.state(), before);
+  });
+
+  test('those gone are named and let go; the rest stay, with new rows', async () => {
+    const held = onDisk({ '/a/one.mov': 'there' });
+    held.hold(['/a/one.mov', '/a/demo.mov'], 'search');
+    const old = held.state()!.rows[0].id;
+    assert.equal(await held.recheck(), 'Couldn’t find demo.mov');
+    assert.deepEqual(held.paths(), ['/a/one.mov']);
+    // What was offered before can't be run: it waits for ↵ again.
+    assert.equal(held.lookup(old), null);
+  });
+
+  test('all gone: let go', async () => {
+    const held = onDisk({});
+    held.hold(['/a/a.mov', '/a/b.mov', '/a/c.mov'], 'search');
+    assert.equal(await held.recheck(), 'Couldn’t find a.mov, b.mov and 1 more');
+    assert.equal(held.state(), null);
+  });
+
+  test('macOS refuses: one line, and a row to where that is changed', async () => {
+    const held = onDisk({ '/Users/me/Desktop/a.mov': 'refused' });
+    held.hold(['/Users/me/Desktop/a.mov'], 'finder');
+    assert.equal(
+      await held.recheck(),
+      'macOS won’t let Offlane read this folder.',
+    );
+    const state = held.state()!;
+    assert.equal(state.note, 'macOS won’t let Offlane read this folder.');
+    const privacy = state.rows.find(({ file }) => file === 'privacy');
+    assert.equal(privacy?.title, 'Open Privacy Settings');
+    assert.equal(heldFileOf(privacy!.id), 'privacy');
+    // Asked again, still refused: still said, and nothing runs.
+    assert.equal(
+      await held.recheck(),
+      'macOS won’t let Offlane read this folder.',
+    );
+  });
+
+  test('a package is one file, with only the file actions', () => {
+    const { held } = make();
+    held.hold(['/Users/me/Pictures/Photos Library.photoslibrary'], 'search');
+    const state = held.state()!;
+    assert.equal(state.count, 1);
+    assert.deepEqual(
+      state.rows.map(({ file }) => file),
+      ['open', 'reveal', 'quick-look', 'copy-path'],
+    );
+    assert.ok(isPackage('/Applications/Mail.app/'));
+    assert.ok(!isPackage('/a/report.pdf'));
+    assert.ok(!isPackage('/a/app'));
+  });
+
+  test('a .ts is a video only if Spotlight says so', async () => {
+    assert.equal(kindOf('clip.ts', 'public.mpeg-2-transport-stream'), 'video');
+    assert.equal(kindOf('index.ts', 'com.microsoft.typescript'), 'file');
+    assert.equal(kindOf('index.TS', null), 'file');
+    // Not asked: by its name, as before.
+    assert.equal(kindOf('clip.ts'), 'video');
+    assert.equal(kindOf('clip.mov', 'public.data'), 'video');
+    const asked: string[][] = [];
+    const run: RunProgram = async (_program, args) => {
+      asked.push(args);
+      return Buffer.from(
+        args.at(-1) === '/a/clip.ts'
+          ? 'public.mpeg-2-transport-stream'
+          : '(null)',
+      );
+    };
+    assert.deepEqual(
+      await spotlightKinds(['/a/clip.ts', '/a/index.ts', '/a/b.mov'], run),
+      ['video', 'file', 'video'],
+    );
+    assert.equal(asked.length, 2);
+    assert.deepEqual(asked[0].slice(0, 3), [
+      '-name',
+      'kMDItemContentType',
+      '-raw',
+    ]);
+    const { held } = make();
+    held.hold(['/a/index.ts'], 'finder', ['file']);
+    assert.equal(held.state()?.note, 'Nothing here opens this kind of file.');
+  });
+
+  test('Finder’s selection is held with what Spotlight says', async () => {
+    const found: [string[], FileKind[] | undefined][] = [];
+    const finder = new FinderSelection(
+      () => true,
+      (paths, kinds) => found.push([paths, kinds]),
+      () => {},
+      async () => ['/a/index.ts'],
+      async () => ['file'],
+    );
+    await finder.look();
+    assert.deepEqual(found, [[['/a/index.ts'], ['file']]]);
+    // Hidden while Spotlight was asked: dropped.
+    const late = new FinderSelection(
+      () => true,
+      (paths) => found.push([paths, undefined]),
+      () => {},
+      async () => ['/a/index.ts'],
+      async () => {
+        late.clear();
+        return ['file'];
+      },
+    );
+    await late.look();
+    assert.equal(found.length, 1);
+  });
+
+  test('goneNote', () => {
+    assert.equal(goneNote(['a.mov', 'b.mov']), 'Couldn’t find a.mov or b.mov');
+    assert.equal(goneNote(['a\nb.mov']), 'Couldn’t find a b.mov');
   });
 });
