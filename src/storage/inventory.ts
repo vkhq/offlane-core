@@ -145,6 +145,18 @@ const definitions: Definition[] = [
     },
   },
   {
+    id: 'signatures',
+    group: 'App Data',
+    name: 'Saved Signatures',
+    description:
+      'The signatures you chose to keep for signing PDFs, each encrypted in a file of its own with a key in your Keychain.',
+    paths: ['signatures'],
+    clear: {
+      label: 'Delete All…',
+      confirm: 'Every saved signature is deleted. This can’t be undone.',
+    },
+  },
+  {
     id: 'scripts',
     group: 'Your Files',
     name: 'Scripts',
