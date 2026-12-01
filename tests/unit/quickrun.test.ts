@@ -900,7 +900,7 @@ describe('starting from a tool’s launch', () => {
       label: '2 audio files',
     });
     assert.equal(quick.list()[0].label, '2 audio files');
-    assert.equal(quick.running(), 2);
+    assert.equal(quick.list()[0].title, 'Converting 2 files');
   });
 
   test('keeps twenty, the oldest ended going first', () => {
