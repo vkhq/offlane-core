@@ -31,7 +31,8 @@ export type Source =
   | 'clip'
   | 'snippet'
   | 'script'
-  | 'held';
+  | 'held'
+  | 'run';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
@@ -78,7 +79,9 @@ export type ActionId =
   | 'delete-snippet'
   | 'run-script'
   | 'do'
-  | 'adjust';
+  | 'adjust'
+  | 'hold'
+  | 'dismiss';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
@@ -100,6 +103,8 @@ export interface ActionDescriptor {
   toolId?: string;
   /** For a quick run: which of the tool's choices, by its id. */
   choice?: string;
+  /** For one of a run's files: which, in the order it made them. */
+  index?: number;
 }
 
 /** One row in the results. */
@@ -134,6 +139,8 @@ export interface LauncherItem {
   does?: 'run' | 'open';
   /** Why it can't be done now, for a row shown dimmed: "Already MP3". */
   dimmed?: string;
+  /** A run just ended, not yet seen in a show: it is selected first. */
+  fresh?: true;
   /** An icon main makes and caches (an app's), asked for by key with
    *  `launcher:icons` once its row shows. */
   icon?: { type: 'cached'; key: string };
@@ -163,6 +170,8 @@ export interface RunRequest {
   /** For quick-run: which of the tool's choices, by its id. Main checks
    *  it is one it offered. */
   choice?: string;
+  /** For a run's row: which of the files it made, if not the first. */
+  index?: number;
   /** For the calculator's answer, which only the page knows. */
   calc?: CalcAnswer;
   /** For a quicklink: what it is filled with, by name. */
@@ -259,6 +268,7 @@ export const LAUNCHER_IPC = {
   icons: 'launcher:icons',
   jobAction: 'launcher:job-action',
   jobs: 'launcher:jobs',
+  finished: 'launcher:finished',
   menuHeight: 'launcher:menu-height',
   menuReady: 'launcher:menu-ready',
   painted: 'launcher:painted',

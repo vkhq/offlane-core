@@ -12,6 +12,7 @@ import {
   heldOnlyDone,
   parseHeldRowId,
 } from './held';
+import { runIdOf } from './finished';
 import { CHOICE_ID } from './launch';
 import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
 import { isLibraryId } from './quicklinks-library';
@@ -170,6 +171,8 @@ export const ITEM_ACTIONS = {
   script: SCRIPT_ACTIONS,
   // What ↵ does with what is held, and opening the tool to adjust it.
   held: ['do', 'adjust'],
+  // A run that ended lately: each offers those that fit it (finished.ts).
+  run: ['open', 'reveal', 'quick-look', 'hold', 'dismiss'],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -195,7 +198,20 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   snippet: 'copy-snippet',
   script: null,
   held: 'adjust',
+  run: 'reveal',
 };
+
+/** What ⌘↵ does to an item, if it has that action: a run's row offers only
+ *  what fits it. */
+export function secondaryOf(item: {
+  source: Source;
+  actions: readonly ActionId[];
+}): ActionId | null {
+  const secondary = SECONDARY_ACTION[item.source];
+  if (!secondary || !item.actions.includes(secondary)) return null;
+  // What ↵ already does isn't offered again.
+  return item.actions[0] === secondary ? null : secondary;
+}
 
 const ACTION_TITLES: Record<ActionId, string> = {
   open: 'Open Tool',
@@ -234,6 +250,8 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'run-script': 'Run Script',
   do: 'Open in Tool',
   adjust: 'Adjust',
+  hold: 'Hold Its Files',
+  dismiss: 'Dismiss',
 };
 
 /** Keys that do an action from a list, without the ⌘K panel. */
@@ -320,6 +338,8 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
   if (action === 'open' && source === 'quicklink') return 'Open Quicklink';
   if (action === 'open' && source === 'setting') return 'Open Settings';
   if (action === 'open' && source === 'fallback') return 'Open';
+  if (action === 'open' && source === 'run') return 'Open';
+  if (action === 'reveal' && source === 'run') return 'Show in Finder';
   if (action === 'open' && source === 'context') {
     if (itemId === FINDER_REFUSED_ID || itemId === AUTOMATION_REFUSED_ID) {
       return 'Open System Settings';
@@ -355,7 +375,8 @@ export type CheckedItem =
   | { kind: 'clip'; itemId: string; id: number }
   | { kind: 'snippet'; itemId: string; id: string }
   | { kind: 'script'; itemId: string; id: string }
-  | { kind: 'held'; itemId: string };
+  | { kind: 'held'; itemId: string }
+  | { kind: 'run'; itemId: string; id: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -370,6 +391,8 @@ export type CheckedRun = CheckedItem & {
   calc?: CalcAnswer;
   /** For a quicklink or a snippet: what it is filled with. */
   args?: Record<string, string>;
+  /** For a run's row: which of the files it made. */
+  index?: number;
 };
 
 const TOOL_ID = /^tool:([a-z0-9-]{1,64})$/;
@@ -410,6 +433,11 @@ export function checkItemId(
   }
   if (itemId.startsWith('context:')) {
     return known.has(itemId) ? { kind: 'context', itemId } : null;
+  }
+  // A run that ended lately, one main offered this show.
+  const run = runIdOf(itemId);
+  if (run !== null) {
+    return known.has(itemId) ? { kind: 'run', itemId, id: run } : null;
   }
   // The answer to what is typed, which the page itself works out, or one
   // that was kept.
@@ -469,7 +497,7 @@ export function checkRunRequest(
   known: KnownIds = nothing,
 ): CheckedRun | null {
   if (!request || typeof request !== 'object') return null;
-  const { itemId, action, query, toolId, choice, calc, args } =
+  const { itemId, action, query, toolId, choice, calc, args, index } =
     request as Partial<Record<keyof RunRequest, unknown>>;
   if (typeof query !== 'string' || query.length > MAX_QUERY) return null;
   const item = checkItemId(itemId, toolIds, known);
@@ -501,6 +529,19 @@ export function checkRunRequest(
   const allowed: readonly string[] = ITEM_ACTIONS[item.kind];
   if (typeof action !== 'string' || !allowed.includes(action)) return null;
   const checked = { ...item, action: action as ActionId, query };
+  // One of a run's files, by its place: main checks it has that many.
+  if (index !== undefined) {
+    if (
+      item.kind !== 'run' ||
+      (action !== 'open' && action !== 'quick-look') ||
+      !Number.isSafeInteger(index) ||
+      (index as number) < 0 ||
+      (index as number) >= 1000
+    ) {
+      return null;
+    }
+    return { ...checked, index: index as number };
+  }
   if (
     (item.kind === 'quicklink' || item.kind === 'snippet') &&
     args !== undefined

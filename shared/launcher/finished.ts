@@ -1,0 +1,88 @@
+// Runs that ended lately, as rows of the empty launcher once their cards
+// have gone: for ten minutes, the newest three. Named by ids main made,
+// never by what they made. No Electron, Node or React imports, so main,
+// the page and the unit tests load it.
+import type { ActionId, LauncherItem } from './types';
+
+/** How long an ended run is offered. */
+export const FINISHED_MS = 10 * 60_000;
+
+/** The most offered at once. */
+export const MAX_FINISHED = 3;
+
+/** An ended run, as far as its row needs it. */
+export interface FinishedRun {
+  id: string;
+  /** "Muted clip.mov", "Muted 5 files". */
+  title: string;
+  detail: string;
+  state: 'done' | 'failed';
+  /** How many files it made. */
+  made: number;
+  endedAt: number;
+  /** Its card is still shown: it isn't a row as well. */
+  carded: boolean;
+  /** It was offered as a row in an earlier show: it no longer takes the
+   *  selection. */
+  seen: boolean;
+}
+
+/** A run's row's id. */
+export const runItemId = (id: string) => `run:${id}`;
+
+const RUN_ID = /^run:([0-9a-f-]{36})$/;
+
+/** The run a row names, by its id; null for anything else. */
+export function runIdOf(itemId: unknown): string | null {
+  return typeof itemId === 'string' ? (RUN_ID.exec(itemId)?.[1] ?? null) : null;
+}
+
+/** Those offered now: ended within FINISHED_MS, their cards gone, the
+ *  newest first, at most MAX_FINISHED. */
+export function finishedRuns<T extends FinishedRun>(
+  runs: readonly T[],
+  now: number,
+): T[] {
+  return runs
+    .filter(
+      (run) =>
+        !run.carded &&
+        now - run.endedAt >= 0 &&
+        now - run.endedAt <= FINISHED_MS,
+    )
+    .sort((a, b) => b.endedAt - a.endedAt)
+    .slice(0, MAX_FINISHED);
+}
+
+/** What can be done to a run's row, the first being what ↵ does: open what
+ *  it made (one file), or show them (several). */
+export function finishedActions(run: FinishedRun): ActionId[] {
+  if (run.state === 'failed') return ['dismiss'];
+  if (run.made === 0) return ['dismiss'];
+  return [
+    ...(run.made === 1 ? (['open'] as const) : []),
+    'reveal',
+    'quick-look',
+    'hold',
+    'dismiss',
+  ];
+}
+
+/** A run's row. One not yet seen is `fresh`: it takes the selection. */
+export function finishedItem(run: FinishedRun): LauncherItem {
+  return {
+    id: runItemId(run.id),
+    source: 'run',
+    title: run.title,
+    ...(run.detail && { subtitle: run.detail }),
+    ...(!run.seen && { fresh: true as const }),
+    actions: finishedActions(run),
+  };
+}
+
+/** The row selected to begin with: the first, unless it is an ended run
+ *  already seen, which leaves it to the first row that isn't one. */
+export function firstSelected(items: readonly LauncherItem[]): number {
+  const at = items.findIndex((item) => item.source !== 'run' || item.fresh);
+  return at === -1 ? 0 : at;
+}
