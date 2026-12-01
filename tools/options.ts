@@ -13,6 +13,7 @@ export {
   number,
   pageRange,
   password,
+  plan,
   quality,
   select,
   shownWhen,

@@ -118,8 +118,16 @@ export const runs = (kind: LaunchKind) =>
   kind === 'instant' || kind === 'choice';
 
 /** Kinds of option never remembered: what a password, a file, a text, a
- *  time or a box drawn on one file says belongs to that file alone. */
-const UNREMEMBERED = new Set(['password', 'file', 'text', 'info', 'editor']);
+ *  time, a box drawn on one file or the pages chosen in one PDF says
+ *  belongs to that file alone. */
+const UNREMEMBERED = new Set([
+  'password',
+  'file',
+  'text',
+  'info',
+  'editor',
+  'plan',
+]);
 
 /** Whether an option may be remembered between runs. */
 export function rememberable(options: Options, key: string): boolean {

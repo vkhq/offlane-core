@@ -841,3 +841,7 @@ export { writeOutput } from '../main/tools/output';
 export { runImage } from '../main/images/run';
 export { convertFormats } from '../main/images/formats';
 export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
+
+// PDFs, worked on in processes of their own (src/main/pdf): `pdf` runs a
+// job and saves what it made; `readPlan` checks the pages a screen chose.
+export { runPdf as pdf, readPlan } from '../main/pdf/run';

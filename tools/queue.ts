@@ -10,8 +10,10 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   statSync,
@@ -32,6 +34,7 @@ import { isFile } from '../files';
 import type { ToolkitId } from '../../shared/toolkits';
 import type { ResolvedFfmpeg } from '../engine/binaries';
 import { ToolkitMissingError } from '../toolkits/store';
+import { plainFileError } from './output';
 import {
   canWrite,
   isSavePlace,
@@ -64,6 +67,19 @@ export type HandlerContext<V> = {
   /** A path `outputPath` gave won't be used: whatever is there is not the
    *  job's, so it is neither listed nor deleted. */
   unusedPath?: (file: string) => void;
+  /**
+   * As `outputPath`, but named `name` rather than after the input: a name
+   * the person chose, which the handler has already made safe. In `folder`
+   * if given, which must be one `outputFolder` made for this job.
+   */
+  namedPath?: (name: string, ext: string, folder?: string) => string;
+  /**
+   * A new, empty folder in the output folder, named `name` ("Lease pages",
+   * or "Lease pages (2)" if that is there), for a job that makes several
+   * files. If the job fails or is cancelled, it is deleted with the job's
+   * outputs, unless something else was put in it meanwhile.
+   */
+  outputFolder?: (name: string) => string;
   /** The FFmpeg in use; throws if there is none. */
   ffmpeg: () => { ffmpeg: string; ffprobe: string };
   /** Runs a program with an argv array, never a shell (engine/runner.ts). */
@@ -127,6 +143,8 @@ type Entry = {
   controller: AbortController;
   /** Full paths of what it wrote, or is writing. */
   outputs: string[];
+  /** Folders it made for its outputs. */
+  folders: string[];
   /** Where it was asked to save, for this run alone. */
   place?: SavePlace;
 };
@@ -176,6 +194,7 @@ export class ToolQueue extends EventEmitter<{
         values: {} as OptionValues<Options>,
         controller: new AbortController(),
         outputs,
+        folders: [],
       });
     }
   }
@@ -315,6 +334,7 @@ export class ToolQueue extends EventEmitter<{
         values: values as OptionValues<Options>,
         controller: new AbortController(),
         outputs: [],
+        folders: [],
         ...(isSavePlace(request.place) && { place: request.place }),
       });
       this.emit('job-updated', job);
@@ -474,6 +494,17 @@ export class ToolQueue extends EventEmitter<{
     }
   }
 
+  /** A new path for one of `entry`'s outputs in `dir`, named `stem` with
+   *  `ext`, never one that exists or that another job is to write. */
+  private claim(entry: Entry, dir: string, stem: string, ext: string) {
+    let candidate = path.join(dir, `${stem}.${ext}`);
+    for (let n = 2; existsSync(candidate) || this.taken(candidate); n += 1) {
+      candidate = path.join(dir, `${stem} (${n}).${ext}`);
+    }
+    entry.outputs.push(candidate);
+    return candidate;
+  }
+
   /** Whether a job under way is to write this file. Names that differ only
    *  in case are one file on most disks. */
   private taken(file: string) {
@@ -524,23 +555,55 @@ export class ToolQueue extends EventEmitter<{
       note: (text) => {
         note = text;
       },
-      outputPath: (suffix, ext) => {
-        // Beside the original, the folder is looked at again: one swapped
-        // for a link since the job started isn't followed.
-        const dir = stillThere(where.dir, this.deps.getOutputDir());
-        let candidate = path.join(dir, `${name}${suffix}.${ext}`);
-        for (
-          let n = 2;
-          existsSync(candidate) || this.taken(candidate);
-          n += 1
-        ) {
-          candidate = path.join(dir, `${name}${suffix} (${n}).${ext}`);
-        }
-        entry.outputs.push(candidate);
-        return candidate;
-      },
+      // Beside the original, the folder is looked at again: one swapped
+      // for a link since the job started isn't followed.
+      outputPath: (suffix, ext) =>
+        this.claim(
+          entry,
+          stillThere(where.dir, this.deps.getOutputDir()),
+          `${name}${suffix}`,
+          ext,
+        ),
       unusedPath: (file) => {
         entry.outputs = entry.outputs.filter((output) => output !== file);
+      },
+      namedPath: (named, ext, folder) => {
+        if (!plainName(named) || !plainName(`x.${ext}`)) {
+          throw new Error('That name can’t be used for a file.');
+        }
+        if (folder === undefined) {
+          return this.claim(
+            entry,
+            stillThere(where.dir, this.deps.getOutputDir()),
+            named,
+            ext,
+          );
+        }
+        // Only a folder this job made, and still a folder, not a link put
+        // in its place.
+        if (!entry.folders.includes(folder) || !isFolder(folder)) {
+          throw new Error('The folder for the results isn’t there any more.');
+        }
+        return this.claim(entry, folder, named, ext);
+      },
+      outputFolder: (named) => {
+        if (!plainName(named)) {
+          throw new Error('That name can’t be used for a folder.');
+        }
+        const dir = stillThere(where.dir, this.deps.getOutputDir());
+        for (let n = 1; ; n += 1) {
+          const candidate = path.join(dir, n === 1 ? named : `${named} (${n})`);
+          try {
+            // Made, not found: one that is there already is someone else's.
+            mkdirSync(candidate);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === 'EEXIST' && n < 1000) continue;
+            throw plainFileError(error);
+          }
+          entry.folders.push(candidate);
+          return candidate;
+        }
       },
       ffmpeg: () => {
         const found = this.deps.getFfmpeg();
@@ -556,6 +619,9 @@ export class ToolQueue extends EventEmitter<{
       // A name asked for but never written isn't an output: a job can end
       // done with none, as a picture already as small as it gets does.
       entry.outputs = entry.outputs.filter((output) => existsSync(output));
+      // A folder made for files that never came isn't kept.
+      for (const folder of entry.folders) removeMadeFolder(folder);
+      entry.folders = [];
       // Why it isn't beside its file, if it was to be, before the tool's own.
       const said = [where.note, note].filter(Boolean).join(' ');
       this.update(entry, {
@@ -573,6 +639,8 @@ export class ToolQueue extends EventEmitter<{
     } catch (error) {
       for (const output of entry.outputs) rmSync(output, { force: true });
       entry.outputs = [];
+      for (const folder of entry.folders) removeMadeFolder(folder);
+      entry.folders = [];
       if (entry.controller.signal.aborted) {
         this.update(entry, { status: 'cancelled' });
       } else {
@@ -582,6 +650,39 @@ export class ToolQueue extends EventEmitter<{
         });
       }
     }
+  }
+}
+
+/** Whether `name` is one file's name: no folder parts, nothing hidden at
+ *  its start, nothing a disk refuses, and short enough for one. */
+const plainName = (name: string) =>
+  name.length > 0 &&
+  !/[/\0]/.test(name) &&
+  !name.startsWith('.') &&
+  Buffer.byteLength(name) <= 255;
+
+/** Whether `dir` is a folder itself, not a link to one. */
+function isFolder(dir: string) {
+  try {
+    return lstatSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deletes a folder a job made, once its outputs are gone or were never
+ * there: only if nothing is left in it but what Finder puts in any folder
+ * it shows, so nothing the person put there meanwhile goes with it.
+ */
+function removeMadeFolder(dir: string) {
+  try {
+    if (!isFolder(dir)) return;
+    if (readdirSync(dir).every((name) => name === '.DS_Store')) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } catch {
+    // Left as it is: it is only an empty folder.
   }
 }
 

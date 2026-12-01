@@ -76,6 +76,31 @@ export type EditorListSetting = {
   value: string;
 };
 
+/**
+ * What a PDF tool's screen saves, as a page plan (see shared/pdf/plan.ts)
+ * written as JSON. Sent to the handler, which checks it again with
+ * parsePlan against the files it was given; never shown in the options bar
+ * or a summary, and never remembered between runs, as it belongs to the
+ * files it was made on. A tab's session keeps it whole or not at all: one
+ * longer than MAX_PLAN_BYTES falls back to none, never to part of one.
+ */
+export type PlanSetting = {
+  kind: 'plan';
+  /** What it is, for anyone reading the code or a saved tab. */
+  label: string;
+  value: string;
+};
+
+/** The longest plan a page may send, in bytes of UTF-8. */
+export const MAX_PLAN_BYTES = 512 * 1024;
+
+/** Whether `value` is no longer than MAX_PLAN_BYTES once written as UTF-8. */
+const planSized = (value: string) =>
+  // Each character is one to three bytes, so most are told by length alone.
+  value.length <= MAX_PLAN_BYTES &&
+  (value.length * 3 <= MAX_PLAN_BYTES ||
+    new TextEncoder().encode(value).length <= MAX_PLAN_BYTES);
+
 export type Setting = (
   | SelectSetting
   | ToggleSetting
@@ -87,6 +112,7 @@ export type Setting = (
   | InfoSetting
   | EditorSetting
   | EditorListSetting
+  | PlanSetting
 ) & { when?: Condition };
 
 export type SettingValue = string | number | boolean;
@@ -142,7 +168,10 @@ export const inBar = (
 ) => {
   const kind = options[key]?.kind;
   return (
-    kind !== 'editor' && kind !== 'editorList' && isShown(options, key, values)
+    kind !== 'editor' &&
+    kind !== 'editorList' &&
+    kind !== 'plan' &&
+    isShown(options, key, values)
   );
 };
 
@@ -177,6 +206,9 @@ function summarize(setting: Setting, value: SettingValue): string | null {
     case 'text':
     case 'file':
       return String(value) || null;
+    case 'plan':
+      // The pages chosen are the work itself, not a choice to list.
+      return null;
     default:
       return null;
   }
@@ -233,6 +265,10 @@ export function parseValues<O extends Options>(
           const list = parseList(value);
           if (list) values[key] = formatList(list);
         }
+        break;
+      case 'plan':
+        // Whole or not at all: a plan cut short would save other pages.
+        if (typeof value === 'string' && planSized(value)) values[key] = value;
         break;
       case 'info':
         // Fixed text, never chosen.
@@ -294,6 +330,13 @@ export function parseList(value: string): number[] | null {
 /** Numbers as an editor list holds them: [0, 2] → "0,2". */
 export const formatList = (numbers: number[]) =>
   [...new Set(numbers)].sort((a, b) => a - b).join(',');
+
+/** The pages a PDF tool's screen saves (see `PlanSetting`); none at first. */
+export const plan = (label = 'Pages'): PlanSetting => ({
+  kind: 'plan',
+  label,
+  value: '',
+});
 
 export const info = (label: string, value: string): InfoSetting => ({
   kind: 'info',
