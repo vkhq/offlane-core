@@ -5,8 +5,14 @@ import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf } from './clipboard';
 import { isFallbackLink } from './fallbacks';
 import { FINDER_REFUSED_ID } from './finder';
-import { heldFileOf, heldFileTitle, heldToolOf, parseHeldRowId } from './held';
-import { quickTitle } from './quickTools';
+import {
+  heldChoiceOf,
+  heldFileOf,
+  heldFileTitle,
+  heldToolOf,
+  parseHeldRowId,
+} from './held';
+import { CHOICE_ID } from './launch';
 import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
 import { isLibraryId } from './quicklinks-library';
 import { NEW_TIMER_ID } from './timers';
@@ -354,6 +360,9 @@ export type CheckedRun = CheckedItem & {
   query: string;
   /** For open-in-tool and quick-run: the tool, one main knows. */
   inTool?: string;
+  /** For quick-run: one of the tool's choices, by its id; main checks it
+   *  is one it offered. */
+  inChoice?: string;
   /** For the calculator's answer: what it is. */
   calc?: CalcAnswer;
   /** For a quicklink or a snippet: what it is filled with. */
@@ -457,9 +466,8 @@ export function checkRunRequest(
   known: KnownIds = nothing,
 ): CheckedRun | null {
   if (!request || typeof request !== 'object') return null;
-  const { itemId, action, query, toolId, calc, args } = request as Partial<
-    Record<keyof RunRequest, unknown>
-  >;
+  const { itemId, action, query, toolId, choice, calc, args } =
+    request as Partial<Record<keyof RunRequest, unknown>>;
   if (typeof query !== 'string' || query.length > MAX_QUERY) return null;
   const item = checkItemId(itemId, toolIds, known);
   if (!item) return null;
@@ -469,6 +477,10 @@ export function checkRunRequest(
     (action === 'open-in-tool' || action === 'quick-run')
   ) {
     if (typeof toolId !== 'string' || !toolIds.has(toolId)) return null;
+    if (action === 'quick-run' && choice !== undefined) {
+      if (typeof choice !== 'string' || !CHOICE_ID.test(choice)) return null;
+      return { ...item, action, query, inTool: toolId, inChoice: choice };
+    }
     return { ...item, action, query, inTool: toolId };
   }
   // A copied picture, in one of the tools for pictures.
@@ -478,10 +490,13 @@ export function checkRunRequest(
     if (!toolIds.has(toolId)) return null;
     return { ...item, action, query, inTool: toolId };
   }
-  // On what is held, the tool is the row's own.
+  // On what is held, the tool and its choice are the row's own.
   if (item.kind === 'held' && action === 'quick-run') {
     const inTool = heldToolOf(item.itemId);
-    return inTool ? { ...item, action, query, inTool } : null;
+    const inChoice = heldChoiceOf(item.itemId);
+    return inTool
+      ? { ...item, action, query, inTool, ...(inChoice && { inChoice }) }
+      : null;
   }
   // A row of the File section is only done.
   if (item.kind === 'held' && heldFileOf(item.itemId) && action !== 'do') {
@@ -513,12 +528,13 @@ const asksTwice = new Set<string>(
 export const mayHaveHotkey = (itemId: string) => !asksTwice.has(itemId);
 
 /** Every action for a checked item, as the ⌘K panel lists them, in its
- *  groups (orderActions); for files, with the tools that can be run on them
- *  at once (`quick`, by id) and those a file can be opened in. */
+ *  groups (orderActions); for files, with what can be run on them at once
+ *  (`quick`: a tool, and its choice) and the tools a file can be opened
+ *  in. */
 export function describeActions(
   item: CheckedItem,
   tools: readonly { id: string; name: string }[] = [],
-  quick: readonly string[] = [],
+  quick: readonly { toolId: string; choice?: string; title: string }[] = [],
 ): ActionDescriptor[] {
   const secondary = SECONDARY_ACTION[item.kind];
   const all: readonly ActionId[] = ITEM_ACTIONS[item.kind];
@@ -573,11 +589,12 @@ export function describeActions(
     1,
     0,
     ...quick.map(
-      (toolId): ActionDescriptor => ({
+      ({ toolId, choice, title }): ActionDescriptor => ({
         id: 'quick-run',
-        title: quickTitle(toolId),
+        title,
         group: 'tools',
         toolId,
+        ...(choice && { choice }),
       }),
     ),
   );

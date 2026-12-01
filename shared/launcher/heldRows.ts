@@ -408,3 +408,40 @@ export function heldStep(
   if (action === 'quick-run') return { step: 'run' };
   return row.does === 'run' ? { step: 'run' } : { step: 'open' };
 }
+
+/** A run ⌘K offers for a file that isn't held: a tool as it is, or its
+ *  first choice that would do something. */
+export interface QuickAction {
+  toolId: string;
+  choice?: string;
+  title: string;
+}
+
+/**
+ * What ⌘K offers to run at once on a file found by a search, or on one
+ * Offlane made: each tool that runs on several files at once, as it is
+ * (Compress Video) or with its first choice that changes something
+ * (Convert to MP3). Tools with an editor on their page open instead.
+ */
+export function quickActions(
+  tools: readonly ToolInfo[],
+  launchOf: (toolId: string) => Launch | undefined,
+  facts: readonly HeldFacts[],
+): QuickAction[] {
+  return tools.flatMap((tool): QuickAction[] => {
+    const launch = launchOf(tool.id);
+    if (!launch || tool.oneFile) return [];
+    if (launch.refuses && problemOf(launch.refuses, facts)) return [];
+    if (launch.kind === 'instant')
+      return [{ toolId: tool.id, title: tool.name }];
+    if (launch.kind !== 'choice') return [];
+    const choice = launch.choices?.find(
+      ({ pointless, refuses }) =>
+        !(pointless && problemOf(pointless, facts)) &&
+        !(refuses && problemOf(refuses, facts)),
+    );
+    return choice
+      ? [{ toolId: tool.id, choice: choice.id, title: choice.title }]
+      : [];
+  });
+}

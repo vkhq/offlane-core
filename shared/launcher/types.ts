@@ -98,6 +98,8 @@ export interface ActionDescriptor {
   destructive?: boolean;
   /** For actions that open a tool: which. */
   toolId?: string;
+  /** For a quick run: which of the tool's choices, by its id. */
+  choice?: string;
 }
 
 /** One row in the results. */
@@ -158,6 +160,9 @@ export interface RunRequest {
   query: string;
   /** For open-in-tool and quick-run: which. */
   toolId?: string;
+  /** For quick-run: which of the tool's choices, by its id. Main checks
+   *  it is one it offered. */
+  choice?: string;
   /** For the calculator's answer, which only the page knows. */
   calc?: CalcAnswer;
   /** For a quicklink: what it is filled with, by name. */

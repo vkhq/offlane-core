@@ -394,13 +394,15 @@ describe('running a held row', () => {
 
   test('⌘K: the row, then its quick conversions', () => {
     assert.deepEqual(
-      describeActions({ kind: 'held', itemId: row }, [], ['mute-video']).map(
-        ({ id, title, toolId }) => [id, title, toolId],
-      ),
+      describeActions(
+        { kind: 'held', itemId: row },
+        [],
+        [{ toolId: 'mute-video', title: 'Mute Video' }],
+      ).map(({ id, title, toolId }) => [id, title, toolId]),
       [
         ['do', 'Open in Tool', undefined],
         ['adjust', 'Open to Adjust', undefined],
-        ['quick-run', 'Mute (defaults)', 'mute-video'],
+        ['quick-run', 'Mute Video', 'mute-video'],
       ],
     );
     assert.deepEqual(
