@@ -47,10 +47,13 @@ export interface HeldState {
 }
 
 export interface HeldRow {
-  /** "held:<hold>:trim-video": good for this hold only. */
+  /** "held:<hold>:trim-video", "held:<hold>:convert-audio:mp3": good for
+   *  this hold only. */
   id: string;
-  /** The tool it opens, for a tool's row. */
+  /** The tool it opens or runs, for a tool's row. */
   toolId?: string;
+  /** Which of the tool's choices it runs (launch.ts), for a choice's row. */
+  choice?: string;
   /** What it does to the files, for a row in the File section. */
   file?: HeldFileAction;
   title: string;
@@ -61,6 +64,8 @@ export interface HeldRow {
   does: 'run' | 'open';
   /** Shown dimmed, and can't be run: "Needs the Media toolkit". */
   blocked?: { reason: string; fix?: 'install-toolkit' };
+  /** Shown only once something is typed: there are more rows than fit. */
+  typed?: true;
 }
 
 /** The most files held at once: the most the app runs a tool on. */
@@ -69,7 +74,9 @@ export const MAX_HELD = 1000;
 /** What a hold's id may be: main makes them, and they name nothing. */
 const HOLD_ID = /^[A-Za-z0-9_-]{1,32}$/;
 
-const ROW_ID = /^held:([A-Za-z0-9_-]{1,32}):([a-z0-9-]{1,72})$/;
+/** A row's key: a File row's, or a tool's id, then its choice's. */
+const ROW_ID =
+  /^held:([A-Za-z0-9_-]{1,32}):((?:file-[a-z-]{1,24})|(?:(?!file-)[a-z0-9-]{1,64}(?::[a-z0-9-]{1,32})?))$/;
 
 /** The id of a row of one hold. */
 export const heldRowId = (holdId: string, key: string) =>
@@ -106,12 +113,20 @@ export function heldFileOf(itemId: string): HeldFileAction | null {
     : null;
 }
 
-/** The tool a held row opens, by its id; null for a row of the File
- *  section. */
+/** The tool a held row opens or runs, by its id; null for a row of the
+ *  File section. */
 export function heldToolOf(itemId: string): string | null {
   const key = parseHeldRowId(itemId)?.key;
   if (key === undefined || key.startsWith('file-')) return null;
-  return key;
+  return key.split(':')[0];
+}
+
+/** Which of its tool's choices a held row runs, by its id; null for a row
+ *  that has none. */
+export function heldChoiceOf(itemId: string): string | null {
+  const key = parseHeldRowId(itemId)?.key;
+  if (key === undefined || key.startsWith('file-')) return null;
+  return key.split(':')[1] ?? null;
 }
 
 const FILE_TITLES: Record<HeldFileAction, string> = {
@@ -225,17 +240,20 @@ export const heldItem = (row: HeldRow, words?: ToolWords): LauncherItem => ({
   source: 'held',
   title: row.title,
   ...(row.detail && { subtitle: row.detail }),
+  ...(row.toolId && { does: row.does }),
+  ...(row.blocked && { dimmed: row.blocked.reason }),
   actions: heldActions(row),
 });
 
 const HEADINGS: Record<HeldRow['section'], string> = {
   now: 'Do Now',
-  adjust: 'Open In',
+  adjust: 'Open to Adjust',
   file: 'File',
 };
 
-/** The rows for what is held, in their sections: all of them, or with
- *  something typed those that match it, best first within each. */
+/** The rows for what is held, in their sections: those shown before
+ *  anything is typed, or with something typed all that match it, best
+ *  first within each. */
 export function heldSections(
   state: HeldState,
   query: string,
@@ -244,7 +262,7 @@ export function heldSections(
   const typed = query.trim() !== '';
   return (['now', 'adjust', 'file'] as const).map((section) => {
     const items = state.rows
-      .filter((row) => row.section === section)
+      .filter((row) => row.section === section && (typed || !row.typed))
       .map((row) => heldItem(row, words));
     return {
       heading:
@@ -277,7 +295,8 @@ export function takesHeld(
 /** What VoiceOver says when what is held changes: "Holding 3 videos. 8
  *  actions.", and why there is little to do, if so. */
 export function heldAnnouncement(state: HeldState): string {
-  const count = state.rows.length;
+  // Those shown: the rest wait for typing.
+  const count = state.rows.filter((row) => !row.typed).length;
   return [
     `Holding ${state.label}.`,
     state.note,

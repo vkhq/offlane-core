@@ -77,10 +77,11 @@ describe('Held', () => {
     assert.equal(state?.kind, 'video');
     assert.equal(state?.count, 1);
     assert.equal(state?.origin, 'finder');
+    // In the order set for videos; without a launch.ts, each opens.
     assert.deepEqual(ids(state), [
       'held:h1:compress-video',
-      'held:h1:mute-video',
       'held:h1:trim-video',
+      'held:h1:mute-video',
       'held:h1:file-open',
       'held:h1:file-reveal',
       'held:h1:file-quick-look',
@@ -90,8 +91,8 @@ describe('Held', () => {
       state?.rows.map(({ title, section, does }) => [title, section, does]),
       [
         ['Compress Video', 'adjust', 'open'],
-        ['Mute Video', 'adjust', 'open'],
         ['Trim Video', 'adjust', 'open'],
+        ['Mute Video', 'adjust', 'open'],
         ['Open', 'file', 'run'],
         ['Reveal in Finder', 'file', 'run'],
         ['Quick Look', 'file', 'run'],
@@ -396,7 +397,7 @@ describe('the page', () => {
       all.map(({ heading, items }) => [heading, items.length]),
       [
         ['Do Now', 0],
-        ['Open In', 3],
+        ['Open to Adjust', 3],
         ['File', 4],
       ],
     );

@@ -2,6 +2,7 @@
 // No Electron, Node or React imports, since both sides load this.
 import type { ExternalToolId } from '../externalTools';
 import type { FileKind } from '../fileKinds';
+import type { SettingValue } from '../tools';
 import type { SavedFile } from '../types';
 import type { CalcAnswer } from './calc/types';
 import type { ClipboardSettings, ClipKind } from './clipboard';
@@ -126,6 +127,11 @@ export interface LauncherItem {
   detail?: ItemDetail;
   /** For files: it is a folder (and has no kind). */
   folder?: boolean;
+  /** For a tool's row offered for held files: what ↵ does with it, said
+   *  at its right. */
+  does?: 'run' | 'open';
+  /** Why it can't be done now, for a row shown dimmed: "Already MP3". */
+  dimmed?: string;
   /** An icon main makes and caches (an app's), asked for by key with
    *  `launcher:icons` once its row shows. */
   icon?: { type: 'cached'; key: string };
@@ -419,6 +425,9 @@ export interface OpenRequest {
   /** Files to open it with, as if added there. The page never learns their
    *  paths. */
   items?: SavedFile[];
+  /** The option values to open it with, as main worked them out for the
+   *  files (a choice offered for them). */
+  values?: Record<string, SettingValue>;
   /** A link to open it with, as if pasted there. */
   link?: string;
   /** Start at once with what it was opened with: look the link up. The
