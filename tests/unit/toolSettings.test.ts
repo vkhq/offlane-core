@@ -88,6 +88,11 @@ describe('a tool’s settings', () => {
     const kept = new ToolSettings(newFile(), deps);
     kept.note('tool', { quality: 'high', loud: 'yes' });
     assert.equal(kept.get('tool'), undefined);
+    // A slider is a share: nothing else is kept of it.
+    for (const quality of [-5, 101, 1e9]) {
+      kept.note('tool', { quality });
+      assert.equal(kept.get('tool'), undefined, String(quality));
+    }
     kept.note('tool', { quality: 70 });
     assert.deepEqual(kept.get('tool'), { quality: 70 });
     kept.flush();

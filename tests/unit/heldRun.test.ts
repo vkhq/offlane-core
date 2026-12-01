@@ -371,3 +371,38 @@ describe('a heavy run asks first', () => {
     );
   });
 });
+
+test('nothing shown to the page, learnt or run names a path', async () => {
+  /** Every string in what was pushed, but a picture. */
+  const strings = (value: unknown): string[] =>
+    typeof value === 'string'
+      ? value.startsWith('data:')
+        ? []
+        : [value]
+      : value && typeof value === 'object'
+        ? Object.values(value).flatMap(strings)
+        : [];
+  const { deps, row, pushed, learnt, tell } = setup([
+    '/Users/me/Movies/a.mov',
+    '/Users/me/Pictures/p.png',
+    '/Users/me/Movies/b.mov',
+  ]);
+  tell({
+    details: '2 files',
+    facts: [
+      {
+        name: 'a.mov',
+        ext: 'mov',
+        kind: 'video',
+        count: 1,
+        width: 1280,
+        height: 720,
+      },
+    ],
+    thumbnail: 'data:image/jpeg;base64,/9j/',
+  });
+  await runHeldRow(row('Compress the 2 videos'), 'do', deps);
+  assert.ok(pushed.length > 2);
+  for (const text of strings(pushed)) assert.ok(!text.includes('/'), text);
+  for (const text of strings(learnt)) assert.ok(!text.includes('/'), text);
+});

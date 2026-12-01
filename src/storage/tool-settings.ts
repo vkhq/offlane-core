@@ -95,7 +95,15 @@ export class ToolSettings {
     const kept: Values = {};
     for (const key of launch.remember) {
       if (!rememberable(options, key) || !Object.hasOwn(raw, key)) continue;
-      if (parsed[key] === raw[key]) kept[key] = parsed[key];
+      // A slider is a share, 0 to 100, whatever a page or the file says.
+      const value = parsed[key];
+      if (
+        options[key].kind === 'slider' &&
+        (typeof value !== 'number' || value < 0 || value > 100)
+      ) {
+        continue;
+      }
+      if (value === raw[key]) kept[key] = value;
     }
     return kept;
   }
