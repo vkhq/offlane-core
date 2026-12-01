@@ -102,20 +102,29 @@ let shellPath: Promise<string[]> | null = null;
  */
 export function loginShellPath(): Promise<string[]> {
   if (process.platform === 'win32') return Promise.resolve([]);
-  shellPath ??= new Promise((resolve) => {
+  shellPath ??= readShellPath(process.env.SHELL || '/bin/zsh');
+  return shellPath;
+}
+
+/** The PATH a shell says it has; empty if it doesn't answer within `ms`. */
+export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
+  return new Promise((resolve) => {
     // Marked, so whatever the shell's start-up files print is ignored.
     const mark = '__OFFLANE_PATH__';
     execFile(
-      process.env.SHELL || '/bin/zsh',
+      shell,
       ['-ilc', `printf '${mark}%s${mark}' "$PATH"`],
-      { timeout: 5000, encoding: 'utf8' },
+      // Killed outright: an interactive shell ignores being asked to stop.
+      { timeout: ms, killSignal: 'SIGKILL', encoding: 'utf8' },
       (_error, stdout) => {
+        clearTimeout(late);
         const found = new RegExp(`${mark}(.*)${mark}`).exec(stdout ?? '')?.[1];
         resolve((found ?? '').split(':').filter((dir) => path.isAbsolute(dir)));
       },
     );
+    // Something it started may hold its output open once it is gone.
+    const late = setTimeout(() => resolve([]), ms + 500);
   });
-  return shellPath;
 }
 
 const isExecutable = (file: string) => {
