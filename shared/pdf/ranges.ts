@@ -170,6 +170,9 @@ export function parseRanges(text: string, context: RangeContext): RangeResult {
   const pages: number[] = [];
   const add = (found: Iterable<number>) => {
     for (const page of found) {
+      // Every page is there already: the rest of the text is still checked,
+      // but there is nothing more to add.
+      if (pages.length === count) return;
       if (seen[page]) continue;
       seen[page] = 1;
       pages.push(page);
