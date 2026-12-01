@@ -176,6 +176,103 @@ export async function probeMedia(
   };
 }
 
+/** One stream of a media file, as a tool that keeps every stream sees it. */
+export type MediaStream = {
+  /** Its index in the file, for `-map 0:<index>`. */
+  index: number;
+  type: 'video' | 'audio' | 'subtitle' | 'data' | 'attachment' | 'other';
+  codec: string;
+  /** A picture attached as cover art, not a video track. */
+  cover: boolean;
+  /** Video: as the picture is seen (after a rotation tag); 0 if unknown. */
+  width: number;
+  height: number;
+  /** Video: the rotation tag, 0, 90, 180 or 270. */
+  rotation: number;
+  /** Video: frames per second, or null. */
+  fps: number | null;
+  /** Video: the pixel format ("yuv420p"), or ''. */
+  pixelFormat: string;
+  /** Audio: channels, sample rate and bits per second, or null. */
+  channels: number | null;
+  sampleRate: number | null;
+  bitrate: number | null;
+};
+
+/** Every stream of a media file, in order, with its length in seconds and
+ *  its bits per second over the whole file (null where unknown). */
+export async function probeStreams(
+  context: HandlerContext<unknown>,
+  input: string,
+): Promise<{
+  duration: number | null;
+  bitrate: number | null;
+  streams: MediaStream[];
+}> {
+  const { ffprobe } = context.ffmpeg();
+  const lines: string[] = [];
+  const result = await context.run(
+    ffprobe,
+    [
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration,bit_rate:stream=index,codec_type,codec_name,width,height,avg_frame_rate,pix_fmt,channels,sample_rate,bit_rate:stream_side_data=rotation:stream_disposition=attached_pic',
+      '-of',
+      'json',
+      fileInput(input),
+    ],
+    {
+      signal: context.signal,
+      timeoutMs: 30_000,
+      onStdout: (line) => void lines.push(line),
+    },
+  );
+  if (result.code !== 0 && !result.killed) {
+    throw new Error(
+      lastError(result.stderrTail, "Can't read this file's media details."),
+    );
+  }
+  let probed: { format?: Record<string, unknown>; streams?: ProbedStream[] };
+  try {
+    probed = JSON.parse(lines.join('\n') || '{}');
+  } catch {
+    throw new Error("Can't read this file's media details.");
+  }
+  const types = ['video', 'audio', 'subtitle', 'data', 'attachment'];
+  return {
+    duration: positive(probed.format?.duration),
+    bitrate: positive(probed.format?.bit_rate),
+    streams: (probed.streams ?? []).map((stream): MediaStream => {
+      const tag = Math.round(Number(stream.side_data_list?.[0]?.rotation ?? 0));
+      const rotation = ((tag % 360) + 360) % 360 || 0;
+      const turned = rotation === 90 || rotation === 270;
+      const width = positive(stream.width) ?? 0;
+      const height = positive(stream.height) ?? 0;
+      const type = String(stream.codec_type ?? '');
+      return {
+        index: Number(stream.index),
+        type: (types.includes(type) ? type : 'other') as MediaStream['type'],
+        codec: String(stream.codec_name ?? ''),
+        cover: Boolean(stream.disposition?.attached_pic),
+        width: turned ? height : width,
+        height: turned ? width : height,
+        rotation,
+        fps: rate(stream.avg_frame_rate),
+        pixelFormat: String(stream.pix_fmt ?? ''),
+        channels: positive(stream.channels),
+        sampleRate: positive(stream.sample_rate),
+        bitrate: positive(stream.bit_rate),
+      };
+    }),
+  };
+}
+
+/** Why a video can't be decoded here, or null if it can: Offlane ships no
+ *  decoder for formats whose patents are pooled. */
+export const undecodableName = (codec: string): string | null =>
+  Object.hasOwn(undecodable, codec) ? undecodable[codec] : null;
+
 /** More of what `runFfmpeg` can do, for a tool that runs FFmpeg more than
  *  once or reads what it prints. */
 export type FfmpegRunOptions = {
