@@ -477,6 +477,29 @@ describe('the page', () => {
   });
 });
 
+describe('a page that loads late', () => {
+  test('is told again what is held, if anything', () => {
+    const pushed: (HeldState | null)[] = [];
+    const held = new Held({
+      toolsFor,
+      push: (state) => pushed.push(state),
+      newId: () => 'h1',
+      setTimer: () => 1,
+      clearTimer: () => {},
+    });
+    held.retell();
+    assert.deepEqual(pushed, []);
+    held.hold(['/a/one.mov'], 'dock');
+    held.retell();
+    assert.equal(pushed.length, 2);
+    assert.equal(pushed[1], pushed[0]);
+    // Not while it is only kept, with the panel hidden.
+    held.suspend();
+    held.retell();
+    assert.equal(pushed.length, 2);
+  });
+});
+
 describe('kept for a minute after the panel hides', () => {
   /** A Held on a fake clock: `tick(ms)` moves it on. */
   function onClock() {
