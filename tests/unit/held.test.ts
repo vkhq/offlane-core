@@ -402,6 +402,11 @@ describe('running a held row', () => {
       [
         ['do', 'Open in Tool', '↵'],
         ['adjust', 'Adjust', '⌘↵'],
+        // Main offers Pin or Unpin, as it is (see Pins); no keys of their
+        // own in the list.
+        ['pin', 'Pin', undefined],
+        ['unpin', 'Unpin', undefined],
+        ['hide-item', 'Hide from Launcher', undefined],
       ],
     );
     assert.deepEqual(

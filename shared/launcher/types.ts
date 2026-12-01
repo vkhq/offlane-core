@@ -12,6 +12,7 @@ import type { FrecencyTable } from './frecency';
 import type { Permission, PermissionRow } from './permissions';
 import type { QuicklinkSummary } from './quicklinks';
 import type { LauncherView } from './views';
+import type { PinRow, PinState } from './pins';
 
 /** Where an item came from. */
 export type Source =
@@ -72,6 +73,7 @@ export type ActionId =
   | 'download-video'
   | 'pin'
   | 'unpin'
+  | 'hide-item'
   | 'delete-clip'
   | 'delete-all-clips'
   | 'insert-snippet'
@@ -335,6 +337,8 @@ export interface LauncherState {
   locale: string;
   /** Whether clipboard history is on: its command and its scope are. */
   clipboardHistory: boolean;
+  /** What is pinned to the empty launcher, and what is never listed. */
+  pins: PinState;
 }
 
 /** The launcher's settings, kept in launcher.json (Settings › Launcher). */
@@ -378,6 +382,8 @@ export interface LauncherSettingsState extends LauncherSettings {
   openAtLogin: OpenAtLogin | null;
   /** The aliases and hotkeys given to items. */
   bindings: BindingRow[];
+  /** What is pinned, and what is hidden from the launcher. */
+  pins: PinRow[];
   /** A hotkey just asked for that couldn't be had: the one before stays. */
   rejected?: string;
   /** Why the launcher's encrypted database can't be opened, if it can't,
@@ -405,6 +411,7 @@ export const LAUNCHER_SETTINGS_IPC = {
   openScriptsFolder: 'launcher-settings:open-scripts-folder',
   chooseScriptsFolder: 'launcher-settings:choose-scripts-folder',
   turnOffScripts: 'launcher-settings:turn-off-scripts',
+  removePin: 'launcher-settings:remove-pin',
 } as const;
 
 /** What the main window's preload exposes as `window.launcherSettings`. */
@@ -436,6 +443,8 @@ export interface LauncherSettingsApi {
   chooseScriptsFolder(): Promise<LauncherSettingsState>;
   /** Turns script commands off, forgetting which were approved. */
   turnOffScripts(): Promise<LauncherSettingsState>;
+  /** Unpins one, or brings one hidden back to the launcher. */
+  removePin(id: string): Promise<LauncherSettingsState>;
 }
 
 /** main → main window: open a page (a tool, History, Settings…). */

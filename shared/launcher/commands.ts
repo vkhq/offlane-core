@@ -135,14 +135,34 @@ export type CommandId = (typeof APP_COMMANDS)[number]['id'];
 
 /** What can be done to each kind of item, the first being what ↵ does. */
 export const ITEM_ACTIONS = {
-  tool: ['open', 'open-background', 'set-alias', 'set-hotkey', 'reset-ranking'],
-  command: ['run', 'set-alias', 'set-hotkey', 'reset-ranking'],
+  tool: [
+    'open',
+    'open-background',
+    'set-alias',
+    'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
+    'reset-ranking',
+  ],
+  command: [
+    'run',
+    'set-alias',
+    'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
+    'reset-ranking',
+  ],
   app: [
     'open',
     'reveal',
     'copy-path',
     'set-alias',
     'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
     'reset-ranking',
   ],
   file: [
@@ -185,8 +205,9 @@ export const ITEM_ACTIONS = {
   ],
   snippet: SNIPPET_ACTIONS,
   script: SCRIPT_ACTIONS,
-  // What ↵ does with what is held, and opening the tool to adjust it.
-  held: ['do', 'adjust'],
+  // What ↵ does with what is held, opening the tool to adjust it, and
+  // keeping a tool's row at the top for files of its kind, or never.
+  held: ['do', 'adjust', 'pin', 'unpin', 'hide-item'],
   // A run that ended lately: each offers those that fit it (finished.ts).
   run: [
     'open',
@@ -273,6 +294,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'download-video': 'Download Video',
   pin: 'Pin',
   unpin: 'Unpin',
+  'hide-item': 'Hide from Launcher',
   'delete-clip': 'Delete',
   'delete-all-clips': 'Delete All',
   'insert-snippet': 'Paste Snippet',
@@ -319,7 +341,8 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   delete: ['remove'],
   'delete-snippet': ['remove'],
   'open-link': ['browser', 'web'],
-  pin: ['keep'],
+  pin: ['keep', 'favourite', 'top'],
+  'hide-item': ['remove', 'never'],
   'cancel-timer': ['stop'],
   undo: ['trash', 'delete', 'remove'],
 };
@@ -643,7 +666,10 @@ export function describeActions(
               ? '⌘Y'
               : id === 'fill'
                 ? '⇥'
-                : ACTION_KEYS[id],
+                : // A held row has no keys of its own in the list.
+                  item.kind === 'held'
+                  ? undefined
+                  : ACTION_KEYS[id],
       ...(destructive && { destructive: true }),
       ...(item.kind === 'tool' &&
         (id === 'open' || id === 'open-background') && {

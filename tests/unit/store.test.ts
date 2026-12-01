@@ -280,6 +280,10 @@ test('reset forgets everything, settings too, at once', () => {
   store.setSettings({ hotkey: 'Control+Alt+L', useFinderSelection: true });
   store.recordUse('tool:a', 'a', 1);
   store.recordKind('video', 'trim-video');
+  store.savePins(
+    { items: ['tool:a'], actions: { video: ['mute-video'] } },
+    { items: ['command:history'], actions: ['trim-video'] },
+  );
   store.reset();
   assert.deepEqual(JSON.parse(readFileSync(filePath, 'utf8')), {
     v: 1,
@@ -292,6 +296,8 @@ test('reset forgets everything, settings too, at once', () => {
     jobs: [],
     scriptApprovals: {},
     settings: {},
+    pins: { items: [], actions: {} },
+    hidden: { items: [], actions: [] },
   });
   assert.deepEqual(store.getSettings(), {
     enabled: true,

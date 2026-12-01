@@ -8,6 +8,7 @@ import type { ToolInfo } from './fileTools';
 import { commonKind, type HeldFacts, type HeldRow, kindCounts } from './held';
 import { heldRows } from './heldRows';
 import type { Launch } from './launch';
+import { pinRows } from './pins';
 
 /** What the rows for files are worked out from. */
 export interface FileRowsDeps {
@@ -24,6 +25,10 @@ export interface FileRowsDeps {
   detailOf?: (toolId: string) => string | undefined;
   /** The toolkit a tool needs that isn't installed, by name, or null. */
   missingToolkit?: (toolId: string) => string | null;
+  /** The actions pinned for a kind of file, first, in order. */
+  pinnedFor?: (kind: FileKind) => readonly string[];
+  /** The actions never offered. */
+  hiddenActions?: () => ReadonlySet<string>;
 }
 
 /**
@@ -50,7 +55,7 @@ export function rowsForFiles(
             tools: deps.toolsFor(Array<FileKind>(many).fill(one)),
           }))
       : [];
-  return heldRows({
+  const rows = heldRows({
     holdId,
     kind,
     count: kinds.length,
@@ -63,4 +68,10 @@ export function rowsForFiles(
     facts,
     byKind,
   });
+  // What the person pinned for this kind first, and what they hid left out.
+  return pinRows(
+    rows,
+    kind === 'file' ? [] : (deps.pinnedFor?.(kind) ?? []),
+    deps.hiddenActions?.() ?? new Set(),
+  );
 }

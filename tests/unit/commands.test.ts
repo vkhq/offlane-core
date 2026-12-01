@@ -122,7 +122,7 @@ describe('the other actions', () => {
 });
 
 describe('describeActions', () => {
-  test('a tool: Open (↵), Background Tab (⌘↵), an alias, a hotkey, Reset Ranking', () => {
+  test('a tool: Open (↵), Background Tab (⌘↵), an alias, a hotkey, a pin, Hide, Reset Ranking', () => {
     const item = checkItemId('tool:trim-video', toolIds);
     assert.ok(item);
     assert.deepEqual(
@@ -159,6 +159,15 @@ describe('describeActions', () => {
           group: 'main',
           shortcut: undefined,
         },
+        // Main offers Pin or Unpin, as it is (see Pins).
+        { id: 'pin', title: 'Pin', group: 'main', shortcut: '⌘⇧P' },
+        { id: 'unpin', title: 'Unpin', group: 'main', shortcut: '⌘⇧P' },
+        {
+          id: 'hide-item',
+          title: 'Hide from Launcher',
+          group: 'main',
+          shortcut: undefined,
+        },
         {
           id: 'reset-ranking',
           title: 'Reset Ranking',
@@ -178,6 +187,9 @@ describe('describeActions', () => {
         ['run', '↵'],
         ['set-alias', undefined],
         ['set-hotkey', undefined],
+        ['pin', '⌘⇧P'],
+        ['unpin', '⌘⇧P'],
+        ['hide-item', undefined],
         ['reset-ranking', undefined],
       ],
     );

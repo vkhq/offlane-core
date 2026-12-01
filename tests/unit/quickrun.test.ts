@@ -487,7 +487,7 @@ describe('asking', () => {
         [],
         [{ toolId: 'mute-video', title: 'Mute Video' }],
       )
-        .filter(({ id }) => id !== 'adjust')
+        .filter(({ id }) => id === 'do' || id === 'quick-run')
         .map(({ title, toolId }) => [title, toolId]),
       [
         ['Open in Tool', undefined],
