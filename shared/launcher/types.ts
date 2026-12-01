@@ -461,4 +461,7 @@ export interface OpenRequest {
   /** Start at once with what it was opened with: look the link up. The
    *  page does so once, when it first shows. */
   start?: true;
+  /** The app it was opened from, which it offers to go back to once it
+   *  has run: by name, or "" where that isn't known. */
+  from?: string;
 }

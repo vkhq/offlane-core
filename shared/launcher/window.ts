@@ -11,7 +11,20 @@ import type { HeldRow } from './held';
 export const WINDOW_IPC = {
   /** page → main: the files given, by path (from the preload) or token. */
   actionsFor: 'window:actions-for',
+  /** page → main: hides Offlane, so the app it was opened from is back;
+   *  the run's job id, whose result goes with it. */
+  handBack: 'window:hand-back',
+  /** page → main: opens the launcher holding the page's files or what its
+   *  runs made (⌘⇧K). */
+  openLauncher: 'window:open-launcher',
 } as const;
+
+/** What ⌘⇧K hands the launcher: the page's files, or what its runs made,
+ *  by their jobs. */
+export interface LauncherRequest {
+  files?: GivenFile[];
+  jobs?: string[];
+}
 
 /** One of the files given, as the preload names it to main: the path of a
  *  real File, which only the preload can see, a saved file's token, or what
@@ -49,6 +62,51 @@ export interface WindowActionsApi {
   actionsFor(items: readonly (File | SavedFile)[]): Promise<WindowActions>;
   /** The same, for what earlier runs or downloads made (What's Next?). */
   actionsForOutputs(outputs: readonly OutputRef[]): Promise<WindowActions>;
+  /** Back to the app the tool was opened from, with the run's result. */
+  handBack(jobId?: string): Promise<void>;
+  /** Opens the launcher holding these: what runs made (by job), else the
+   *  page's files; with neither, empty. */
+  openLauncher(what: {
+    jobs?: readonly string[];
+    items?: readonly (File | SavedFile)[];
+  }): Promise<void>;
+}
+
+/**
+ * What a tool opened from the launcher says it goes back to: the app that
+ * was in front as the launcher showed, by name; "" where its name isn't
+ * known, which says only "Back"; none when that was Offlane itself.
+ */
+export function handBackName(
+  front: { bundleId: string; name: string } | null | undefined,
+  ownBundleId: string,
+): string | null {
+  if (!front) return '';
+  if (front.bundleId === ownBundleId) return null;
+  const name = front.name.trim();
+  return name.length > 0 && name.length <= 64 && !/[\p{C}]/u.test(name)
+    ? name
+    : '';
+}
+
+/** The Back button's words: "Back to Safari", or "Back". */
+export const handBackLabel = (name: string) =>
+  name ? `Back to ${name}` : 'Back';
+
+/**
+ * Whether a page opened from the launcher offers to go back: once a run of
+ * it has finished, and none is still going, so the person isn't sent away
+ * from work under way.
+ */
+export function handBackShown(
+  name: string | null | undefined,
+  runs: readonly string[],
+): boolean {
+  if (name === null || name === undefined) return false;
+  return (
+    runs.includes('done') &&
+    !runs.some((status) => status === 'running' || status === 'queued')
+  );
 }
 
 /** The most files asked about at once: the most a run takes. */
