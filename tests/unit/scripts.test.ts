@@ -216,6 +216,17 @@ describe('which scripts are listed', () => {
     assert.equal(scripts.status().count, 200);
   });
 
+  test('read again while being read, both end with it listed', async () => {
+    const { scripts, write } = await setUp();
+    write('one.sh', script('One', ''));
+    await scripts.sync();
+    write('two.sh', script('Another', ''));
+    const first = scripts.scan();
+    void scripts.scan();
+    await first;
+    assert.equal(scripts.status().count, 2);
+  });
+
   test('read again as the folder changes, or on show if it can’t be watched', async () => {
     const watched = await setUp();
     await watched.scripts.sync();
