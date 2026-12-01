@@ -404,6 +404,8 @@ describe('running a held row', () => {
         ['adjust', 'Adjust', '⌘↵'],
         // Main names it for where it saves, for a row that runs.
         ['save-elsewhere', 'Run and Save Elsewhere', undefined],
+        // A hotkey for its action, with its choice, for a row that runs.
+        ['set-hotkey', 'Set Hotkey…', undefined],
         // Main offers Pin or Unpin, as it is (see Pins); no keys of their
         // own in the list.
         ['pin', 'Pin', undefined],

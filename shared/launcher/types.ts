@@ -283,6 +283,7 @@ export const LAUNCHER_IPC = {
   menuHeight: 'launcher:menu-height',
   menuReady: 'launcher:menu-ready',
   painted: 'launcher:painted',
+  pill: 'launcher:pill',
   pushView: 'launcher:push-view',
   recordHotkey: 'launcher:record-hotkey',
   release: 'launcher:release',

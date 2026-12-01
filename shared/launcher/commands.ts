@@ -208,7 +208,15 @@ export const ITEM_ACTIONS = {
   // What ↵ does with what is held, opening the tool to adjust it, and
   // keeping a tool's row at the top for files of its kind, or never.
   // A row that runs can also save, this once, where Settings doesn't say.
-  held: ['do', 'adjust', 'save-elsewhere', 'pin', 'unpin', 'hide-item'],
+  held: [
+    'do',
+    'adjust',
+    'save-elsewhere',
+    'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
+  ],
   // A run that ended lately: each offers those that fit it (finished.ts).
   run: [
     'open',
