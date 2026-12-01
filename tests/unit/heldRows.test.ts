@@ -323,3 +323,56 @@ describe('what would change nothing', () => {
     );
   });
 });
+
+describe('what was done before', () => {
+  const audio = (learnt: { used?: Record<string, number>; last?: string }) =>
+    heldRows({
+      holdId: 'h1',
+      kind: 'audio',
+      count: 1,
+      tools: toolsForKinds(['audio'], ready, [], {}, 0),
+      launchOf: (id) => launches.get(id),
+      facts: [namedFacts('song.flac', 'audio')],
+      ...learnt,
+    });
+
+  test('WAV picked once is first next time, and selected', () => {
+    const rows = audio({
+      used: { 'convert-audio': 1, 'convert-audio:wav': 1 },
+      last: 'convert-audio:wav',
+    });
+    assert.equal(rows[0].title, 'Convert to WAV');
+    assert.equal(rows[0].last, true);
+    // It takes one of the tool's two places: MP3 keeps the other.
+    assert.deepEqual(
+      rows
+        .filter(({ typed, choice }) => choice && !typed)
+        .map(({ title }) => title),
+      ['Convert to WAV', 'Convert to MP3'],
+    );
+    assert.equal(rows.filter(({ last }) => last).length, 1);
+  });
+
+  test('a tool used last comes first, its own row selected', () => {
+    const rows = audio({ used: { 'trim-audio': 1 }, last: 'trim-audio' });
+    const adjust = rows.filter(({ section }) => section === 'adjust');
+    assert.equal(adjust[0].title, 'Trim Audio');
+    assert.equal(adjust[0].last, true);
+  });
+
+  test('a choice that no longer exists is ignored', () => {
+    const rows = audio({
+      used: { 'convert-audio:wma': 5 },
+      last: 'convert-audio:wma',
+    });
+    assert.equal(rows[0].title, 'Convert to MP3');
+    assert.ok(!rows.some(({ last }) => last));
+    assert.ok(!rows.some(({ choice }) => choice === 'wma'));
+  });
+
+  test('nor is what isn’t offered for the file: FLAC for a FLAC', () => {
+    const rows = audio({ last: 'convert-audio:flac' });
+    assert.ok(!rows.some(({ choice }) => choice === 'flac'));
+    assert.ok(!rows.some(({ last }) => last));
+  });
+});

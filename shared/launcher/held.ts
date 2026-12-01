@@ -66,6 +66,8 @@ export interface HeldRow {
   blocked?: { reason: string; fix?: 'install-toolkit' };
   /** Shown only once something is typed: there are more rows than fit. */
   typed?: true;
+  /** What was done last to a file of this kind: selected to begin with. */
+  last?: true;
 }
 
 /** The most files held at once: the most the app runs a tool on. */

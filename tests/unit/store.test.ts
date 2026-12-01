@@ -202,6 +202,59 @@ test('which tools a kind of file is opened in is kept, and forgotten on Reset', 
   again.flush();
 });
 
+test('a whole action is learnt beside its tool, and done last is known', () => {
+  let now = t0;
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => now);
+  store.recordKind('audio', 'convert-audio', 'wav');
+  now += 1000;
+  store.recordKind('audio', 'trim-audio');
+  assert.deepEqual(store.kindUse('audio'), {
+    'convert-audio': [1, t0],
+    'convert-audio:wav': [1, t0],
+    'trim-audio': [1, t0 + 1000],
+  });
+  assert.equal(store.lastKind('audio'), 'trim-audio');
+  now += 1000;
+  store.recordKind('audio', 'convert-audio', 'mp3');
+  // Both at once: the choice, the more of what was done.
+  assert.equal(store.lastKind('audio'), 'convert-audio:mp3');
+  assert.equal(store.lastKind('video'), undefined);
+  // Never a file's name, nor a kind there isn't.
+  store.recordKind('audio', 'convert-audio', '/Users/me/a.wav');
+  store.recordKind('files', 'trim-audio');
+  assert.ok(
+    Object.keys(store.kindUse('audio')).every((key) => !key.includes('/')),
+  );
+  assert.deepEqual(store.kindUse('files'), {});
+  store.flush();
+});
+
+test('what was learnt of kinds is checked as it is read', () => {
+  const filePath = newFile();
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      frecency: {},
+      affinity: {},
+      kindAffinity: {
+        audio: {
+          'convert-audio:wav': [1, t0],
+          'convert-audio:/Users/me/song.wav': [1, t0],
+          'Convert Audio': [1, t0],
+          'trim-audio': 'often',
+        },
+        nonsense: { 'trim-audio': [1, t0] },
+      },
+      settings: {},
+    }),
+  );
+  const store = new LauncherStore(filePath, () => t0);
+  assert.deepEqual(store.kindUse('audio'), { 'convert-audio:wav': [1, t0] });
+  assert.deepEqual(store.kindUse('nonsense'), {});
+});
+
 test('a launcher.json from before kinds were kept still loads', () => {
   const filePath = newFile();
   writeFileSync(

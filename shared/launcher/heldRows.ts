@@ -73,8 +73,11 @@ export interface HeldRowsInput {
   tools: readonly ToolInfo[];
   /** Each tool's launch, by id; none for a tool without one. */
   launchOf: (toolId: string) => Launch | undefined;
-  /** How much each tool was used for files of this kind, by id. */
+  /** How much each tool, and each of its choices ("convert-audio:wav"),
+   *  was used for files of this kind. */
   used?: Readonly<Record<string, number>>;
+  /** What was done last to a file of this kind, the same way. */
+  last?: string;
   /** What is known of each file so far: at least its name. */
   facts?: readonly HeldFacts[];
   /** What a tool's row says it will do: "quality 80". */
@@ -89,21 +92,23 @@ interface Draft {
   phase: 1 | 2 | 3 | 'typed';
 }
 
-/** The tools in the order they are offered: Merge first for several
- *  files, then what was used most for this kind, then the order set for
- *  it, then by name. */
+/** The tools in the order they are offered: the one used last for this
+ *  kind, then Merge for several files, then what was used most for this
+ *  kind, then the order set for it, then by name. */
 export function orderTools(
   tools: readonly ToolInfo[],
-  { kind, count, launchOf, used = {} }: HeldRowsInput,
+  { kind, count, launchOf, used = {}, last }: HeldRowsInput,
 ): ToolInfo[] {
   const order = KIND_ORDER[kind];
   const place = (id: string) => {
     const at = order.indexOf(id);
     return at === -1 ? order.length : at;
   };
+  const lastTool = last?.split(':')[0];
   const joins = (id: string) => count > 1 && launchOf(id)?.kind === 'combine';
   return [...tools].sort(
     (a, b) =>
+      Number(b.id === lastTool) - Number(a.id === lastTool) ||
       Number(joins(b.id)) - Number(joins(a.id)) ||
       (used[b.id] ?? 0) - (used[a.id] ?? 0) ||
       place(a.id) - place(b.id) ||
@@ -120,7 +125,15 @@ export function orderTools(
  * typing. Until running is ready, every row opens its tool.
  */
 export function heldRows(input: HeldRowsInput): HeldRow[] {
-  const { holdId, count, launchOf, detailOf, facts = [] } = input;
+  const {
+    holdId,
+    count,
+    launchOf,
+    detailOf,
+    facts = [],
+    used = {},
+    last,
+  } = input;
   const drafts: Draft[] = [];
   for (const tool of orderTools(input.tools, input)) {
     const launch = launchOf(tool.id) ?? opens(tool.name);
@@ -145,10 +158,22 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
       continue;
     }
     if (launch.kind === 'choice') {
-      // One its name shows would change nothing isn't offered at all.
-      const useful = (launch.choices ?? []).filter(
-        (choice) => !choice.pointless || !problemOf(choice.pointless, facts),
-      );
+      // One its name shows would change nothing isn't offered at all. The
+      // one done last, then those used most, take the first places.
+      const learnt = (id: string) =>
+        last === `${tool.id}:${id}`
+          ? Infinity
+          : (used[`${tool.id}:${id}`] ?? 0);
+      const useful = (launch.choices ?? [])
+        .filter(
+          (choice) => !choice.pointless || !problemOf(choice.pointless, facts),
+        )
+        .map((choice, place) => ({ choice, place }))
+        .sort(
+          (a, b) =>
+            learnt(b.choice.id) - learnt(a.choice.id) || a.place - b.place,
+        )
+        .map(({ choice }) => choice);
       useful.forEach((choice, index) => {
         drafts.push({
           row: {
@@ -189,9 +214,15 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
       if (draft.phase === phase && shown.size < MAX_ROWS) shown.add(draft);
     }
   }
-  const rows = drafts.map(({ row }, at) =>
-    shown.has(drafts[at]) ? row : { ...row, typed: true as const },
-  );
+  const rows = drafts.map(({ row }, at) => {
+    const key = row.choice ? `${row.toolId}:${row.choice}` : row.toolId;
+    // What was done last is selected, if it is offered as it was.
+    const marked =
+      last !== undefined && key === last
+        ? { ...row, last: true as const }
+        : row;
+    return shown.has(drafts[at]) ? marked : { ...marked, typed: true as const };
+  });
   // Do Now first; within a section, in the tools' order.
   return dimRows(
     [
