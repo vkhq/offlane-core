@@ -34,6 +34,8 @@ export interface ReadContext {
   kind: FileKind;
   /** What is known of the file, when one is held. */
   facts?: HeldFacts;
+  /** How many files are held: first and last seconds are for one. */
+  count?: number;
   /** A tool's options, as its back end checks them. */
   optionsOf: (toolId: string) => Options | undefined;
   launchOf: (toolId: string) => Launch | undefined;
@@ -420,6 +422,54 @@ function trim(text: string, context: ReadContext): Typed {
   };
 }
 
+/** "30", "30s", "90 seconds", "1:30", "2 min": a length, in seconds. */
+function secondsOf(text: string): number | null {
+  const minutes = /^(\d+(?:\.\d+)?)\s*(?:m|min|mins|minutes?)$/.exec(text);
+  if (minutes) return Number(minutes[1]) * 60;
+  const seconds = /^(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)$/.exec(text);
+  if (seconds) return Number(seconds[1]);
+  return parseClock(text);
+}
+
+/**
+ * "first 30s", "last 10s": the start or the end of one file, which needs
+ * its length. Until that is known the setting says so (`needsLength`),
+ * and its values are worked out again once it is; longer than the file,
+ * it is said, and there is none.
+ */
+function firstLast(text: string, context: ReadContext): Typed {
+  const toolId = trimTool(context.kind);
+  const match = /^(first|last)\s+(.+)$/.exec(text);
+  if (!toolId || !match || (context.count ?? 1) !== 1) {
+    return { settings: [] };
+  }
+  const seconds = secondsOf(match[2]);
+  if (seconds === null || !(seconds > 0)) return { settings: [] };
+  const which = match[1] as 'first' | 'last';
+  const title = `Trim to the ${which} ${lengthText(seconds)}`;
+  const duration = context.facts?.duration;
+  if (duration === undefined) {
+    if (!context.optionsOf(toolId)) return { settings: [] };
+    return {
+      settings: [{ toolId, values: {}, title, needsLength: true }],
+    };
+  }
+  if (seconds > duration + 0.05) {
+    return { settings: [], note: tooLong(context.kind, duration) };
+  }
+  const start =
+    which === 'first' ? 0 : Math.round((duration - seconds) * 100) / 100;
+  const end = which === 'first' ? seconds : Math.round(duration * 100) / 100;
+  return {
+    settings: setting(
+      context,
+      toolId,
+      { start: Math.max(0, start), end },
+      `${title} (${momentText(Math.max(0, start))} – ${momentText(end)})`,
+    ),
+  };
+}
+
 /** The parsers, in the order their settings are offered. */
 const READERS: readonly ((
   text: string,
@@ -449,8 +499,11 @@ export function readSettings(text: string, context: ReadContext): Typed {
   if (!typed || typed.length > MAX_TEXT) return { settings: [] };
   const trimmed = trim(typed, context);
   if (trimmed.note) return trimmed;
+  const ends = firstLast(typed, context);
+  if (ends.note) return ends;
   const settings = [
     ...trimmed.settings,
+    ...ends.settings,
     ...READERS.flatMap((read) => read(typed, context)),
   ];
   return { settings: settings.slice(0, MAX_TYPED) };

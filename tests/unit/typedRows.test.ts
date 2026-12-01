@@ -36,8 +36,8 @@ function holding() {
     launchOf,
     push: (now) => (state = now),
     newId: () => `h${++next}`,
-    readTyped: (text, kind, facts) =>
-      readSettings(text, { kind, facts, optionsOf, launchOf }),
+    readTyped: (text, kind, facts, count) =>
+      readSettings(text, { kind, facts, count, optionsOf, launchOf }),
     stat: async () => ({}),
   });
   return { held, state: () => state };
@@ -191,5 +191,78 @@ describe('where typed rows go', () => {
       false,
     );
     assert.equal(typedRunsFor('add-password', trim, { start: 1 }, []), false);
+  });
+});
+
+describe('a setting that needs the length', () => {
+  /** A Held whose looking at the file tells what `tell` is given, when
+   *  the test says, and timers the test moves. */
+  function waiting() {
+    let tell: (facts: { facts: unknown[] }) => void = () => {};
+    const timers: (() => void)[] = [];
+    let next = 0;
+    const held = new Held({
+      toolsFor: (kinds) => toolsForKinds(kinds, tools, [], {}, 0),
+      launchOf,
+      push: () => {},
+      newId: () => `h${++next}`,
+      readTyped: (text, kind, facts, count) =>
+        readSettings(text, { kind, facts, count, optionsOf, launchOf }),
+      look: (_files, _signal, told) => {
+        tell = told as typeof tell;
+      },
+      setTimer: (fn) => {
+        timers.push(fn);
+        return fn;
+      },
+      clearTimer: () => {},
+      stat: async () => ({}),
+    });
+    held.hold(['/v/clip.mov'], 'drop');
+    const length = (duration: number) =>
+      tell({
+        facts: [
+          { name: 'clip.mov', ext: 'mov', kind: 'video', count: 1, duration },
+        ],
+      });
+    return { held, length, timeUp: () => timers.forEach((fn) => fn()) };
+  }
+
+  test('says it is reading the length; ↵ waits for it, then reads again', async () => {
+    const { held, length } = waiting();
+    const [{ row }] = held.typed('last 10s').rows;
+    assert.equal(row.detail, 'Reading the length…');
+    assert.equal(row.does, 'run');
+    assert.equal(held.needsLength(row.id), true);
+    const read = held.readAgain(row.id, 2000);
+    length(42);
+    assert.deepEqual(await read, { values: { start: 32, end: 42 } });
+  });
+
+  test('longer than the file, once known: said', async () => {
+    const { held, length } = waiting();
+    const [{ row }] = held.typed('first 60s').rows;
+    const read = held.readAgain(row.id, 2000);
+    length(42);
+    assert.deepEqual(await read, { note: 'The video is only 0:42 long' });
+  });
+
+  test('not known within the wait: said, nothing run', async () => {
+    const { held, timeUp } = waiting();
+    const [{ row }] = held.typed('first 30s').rows;
+    const read = held.readAgain(row.id, 2000);
+    timeUp();
+    assert.deepEqual(await read, {
+      note: 'Couldn’t read the length of clip.mov',
+    });
+  });
+
+  test('held anew while waiting: refused', async () => {
+    const { held, timeUp } = waiting();
+    const [{ row }] = held.typed('first 30s').rows;
+    const read = held.readAgain(row.id, 2000);
+    held.hold(['/v/other.mov'], 'drop');
+    timeUp();
+    await assert.rejects(read, /offered/);
   });
 });

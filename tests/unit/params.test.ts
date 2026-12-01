@@ -236,3 +236,61 @@ describe('typed settings', () => {
     );
   });
 });
+
+describe('first and last seconds', () => {
+  test('without the length: a row that says it waits for it', () => {
+    const [first] = read('first 30s', 'video').settings;
+    assert.deepEqual(
+      [first.toolId, first.title, first.needsLength],
+      ['trim-video', 'Trim to the first 30 s', true],
+    );
+    assert.equal(read('last 10s', 'audio').settings[0].toolId, 'trim-audio');
+    assert.equal(
+      read('last 2 min', 'audio').settings[0].title,
+      'Trim to the last 2:00',
+    );
+  });
+
+  test('with it: the part of the file, said', () => {
+    const facts = { duration: 42 };
+    assert.deepEqual(gives('first 30s', 'video', facts), [
+      ['trim-video', { start: 0, end: 30 }],
+    ]);
+    assert.deepEqual(gives('last 10s', 'video', facts), [
+      ['trim-video', { start: 32, end: 42 }],
+    ]);
+    assert.deepEqual(gives('last 1:00', 'audio', { duration: 90.5 }), [
+      ['trim-audio', { start: 30.5, end: 90.5 }],
+    ]);
+    assert.equal(
+      read('last 10s', 'video', facts).settings[0].title,
+      'Trim to the last 10 s (0:32 – 0:42)',
+    );
+  });
+
+  test('longer than the file: said, and no row', () => {
+    const past = read('first 60s', 'video', { duration: 42 });
+    assert.deepEqual(past.settings, []);
+    assert.equal(past.note, 'The video is only 0:42 long');
+    assert.equal(
+      read('last 2 min', 'audio', { duration: 42 }).note,
+      'The sound is only 0:42 long',
+    );
+  });
+
+  test('nonsense, several files, or a kind with no time: none', () => {
+    for (const text of ['first 0', 'first banana', 'first', 'last -5s']) {
+      assert.deepEqual(read(text, 'video').settings, [], text);
+    }
+    assert.deepEqual(
+      readSettings('first 30s', {
+        kind: 'video',
+        count: 3,
+        optionsOf,
+        launchOf,
+      }).settings,
+      [],
+    );
+    assert.deepEqual(read('first 30s', 'image').settings, []);
+  });
+});
