@@ -31,7 +31,6 @@ import {
   resultNames,
   runPdf,
 } from '../../../main/pdf/run';
-import { NOT_BUILT } from '../../../main/pdf/worker/context';
 import { workFolderPrefix } from '../../../main/tools/output';
 import { ToolQueue, type ToolHandler } from '../../../main/tools/queue';
 import { rememberable } from '../../../shared/launcher/launch';
@@ -624,10 +623,11 @@ after(() => {
 });
 
 describe('with a real worker process', () => {
-  test('work not in this version fails plainly and leaves nothing', async () => {
+  test('two parts are saved in a folder named after the PDF', async () => {
     const { save, files } = setup();
     const input = path.join(files, 'Three.pdf');
-    writeFileSync(input, await textPdf(3));
+    const bytes = await textPdf(3);
+    writeFileSync(input, bytes);
     setPdfJobs(
       new PdfJobs({
         fork: () => {
@@ -652,8 +652,11 @@ describe('with a real worker process', () => {
       values: { plan: planText('a', 'b') },
     });
     const done = await ended(queue, job.id);
-    assert.equal(done.status, 'failed');
-    assert.equal(done.error, NOT_BUILT);
-    assert.deepEqual(listed(save), []);
+    assert.equal(done.status, 'done', done.error ?? '');
+    assert.deepEqual(listed(save), ['Three pages']);
+    const made = path.join(save, 'Three pages');
+    assert.deepEqual(listed(made), ['a.pdf', 'b.pdf']);
+    // The person's own file is as it was.
+    assert.deepEqual(readFileSync(input), Buffer.from(bytes));
   });
 });

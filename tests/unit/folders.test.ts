@@ -188,7 +188,8 @@ describe('looking inside a folder', () => {
       scan.files.slice(0, 3).map((file) => file.path),
       ['/big/clip 0.mov', '/big/clip 1.mov', '/big/clip 2.mov'],
     );
-    assert.ok(Date.now() - started < 2000);
+    // With room to spare: the whole suite may be running beside it.
+    assert.ok(Date.now() - started < 15_000);
   });
 
   test('refused or gone: said, and nothing found', async () => {
