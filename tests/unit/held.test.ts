@@ -369,3 +369,109 @@ describe('the page', () => {
     );
   });
 });
+
+describe('kept for a minute after the panel hides', () => {
+  /** A Held on a fake clock: `tick(ms)` moves it on. */
+  function onClock() {
+    let now = 0;
+    const timers = new Map<number, { at: number; fn: () => void }>();
+    let next = 0;
+    let ids = 0;
+    const pushed: (HeldState | null)[] = [];
+    const held = new Held({
+      toolsFor,
+      push: (state) => pushed.push(state),
+      newId: () => `k${++ids}`,
+      setTimer: (fn, ms) => {
+        timers.set(++next, { at: now + ms, fn });
+        return next;
+      },
+      clearTimer: (timer) => void timers.delete(timer as number),
+    });
+    const tick = (ms: number) => {
+      now += ms;
+      for (const [id, timer] of timers) {
+        if (timer.at > now) continue;
+        timers.delete(id);
+        timer.fn();
+      }
+    };
+    return { held, pushed, tick, timers };
+  }
+
+  test('back within 59 s, with new row ids', () => {
+    const { held, pushed, tick } = onClock();
+    held.hold(['/a/one.mov'], 'search');
+    const before = held.state()!.rows[0].id;
+    held.suspend();
+    // Nothing handed out can be run while it is hidden.
+    assert.equal(held.lookup(before), null);
+    tick(59_000);
+    held.resume();
+    const after = held.state()!;
+    assert.deepEqual(held.paths(), ['/a/one.mov']);
+    assert.notEqual(after.rows[0].id, before);
+    assert.equal(held.lookup(before), null);
+    assert.ok(held.lookup(after.rows[0].id));
+    assert.equal(pushed.at(-1), after);
+  });
+
+  test('gone after 61 s: nothing comes back', () => {
+    const { held, pushed, tick, timers } = onClock();
+    held.hold(['/a/one.mov'], 'drop');
+    held.suspend();
+    tick(61_000);
+    assert.equal(held.state(), null);
+    assert.deepEqual(held.paths(), []);
+    const told = pushed.length;
+    held.resume();
+    assert.equal(pushed.length, told);
+    assert.equal(timers.size, 0);
+  });
+
+  test('not after a row was used, even as the panel hides for it', () => {
+    const { held, tick } = onClock();
+    held.hold(['/a/one.mov'], 'search');
+    held.used();
+    held.suspend();
+    assert.equal(held.state(), null);
+    // Opening a tool hides the panel before it is known to have worked.
+    held.hold(['/a/one.mov'], 'search');
+    held.suspend();
+    held.used();
+    tick(1);
+    held.resume();
+    assert.equal(held.state(), null);
+  });
+
+  test('what was kept wins over a new Finder selection', () => {
+    const { held } = onClock();
+    held.hold(['/a/one.mov'], 'paste');
+    held.suspend();
+    held.resume();
+    assert.equal(held.asksFinder(), false);
+    held.release();
+    assert.equal(held.asksFinder(), true);
+  });
+
+  test('Finder’s selection isn’t kept: it is asked again', () => {
+    const { held, timers } = onClock();
+    held.hold(['/a/one.mov'], 'finder');
+    held.suspend();
+    assert.equal(held.state(), null);
+    assert.equal(timers.size, 0);
+  });
+
+  test('letting go, or holding anew, ends the wait', () => {
+    const { held, timers } = onClock();
+    held.hold(['/a/one.mov'], 'search');
+    held.suspend();
+    held.release();
+    assert.equal(timers.size, 0);
+    held.hold(['/a/one.mov'], 'search');
+    held.suspend();
+    held.hold(['/a/two.mov'], 'paste');
+    assert.equal(timers.size, 0);
+    assert.deepEqual(held.paths(), ['/a/two.mov']);
+  });
+});
