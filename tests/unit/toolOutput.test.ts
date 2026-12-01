@@ -224,3 +224,84 @@ describe('a job that ends done with no output', () => {
     assert.deepEqual(kept?.outputs, []);
   });
 });
+
+describe('names while jobs run at once', () => {
+  const run = async (files: string[], act: ToolHandler['run']) => {
+    const dir = path.join(root, `save-${folders++}`);
+    mkdirSync(dir);
+    const queue = new ToolQueue({
+      handlers: new Map([['tool', { options: defineOptions({}), run: act }]]),
+      getFfmpeg: () => null,
+      getOutputDir: () => dir,
+    });
+    const inputs = files.map((name) => {
+      const file = path.join(root, name);
+      writeFileSync(file, name);
+      return file;
+    });
+    queue.run('tool', { files: inputs, links: [], values: {} });
+    const busy = () =>
+      queue
+        .list()
+        .some(({ status }) => status === 'queued' || status === 'running');
+    for (let n = 0; busy() && n < 200; n++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const jobs = queue.list().toSorted((a, b) => (a.input < b.input ? -1 : 1));
+    return { dir, jobs };
+  };
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 40));
+
+  test('two pictures of one name get a name each', async () => {
+    const { dir, jobs } = await run(
+      ['Pic.bmp', 'pic.heic'],
+      async (context) => {
+        await writeOutput(context, '', 'jpg', async (work) => {
+          await pause();
+          const file = path.join(work, 'out.jpg');
+          writeFileSync(file, path.basename(context.input));
+          return { file, ext: 'jpg' };
+        });
+      },
+    );
+    assert.deepEqual(
+      jobs.map(({ input, outputs }) => [
+        input,
+        outputs.map((name) => readFileSync(path.join(dir, name), 'utf8')),
+      ]),
+      [
+        ['Pic.bmp', ['Pic.bmp']],
+        ['pic.heic', ['pic.heic']],
+      ],
+    );
+  });
+
+  test('a job that fails leaves a file that took its name', async () => {
+    const { dir, jobs } = await run(['taken.png'], async (context) => {
+      await writeOutput(context, '', 'jpg', async (work) => {
+        writeFileSync(
+          path.join(path.dirname(work), 'taken.jpg'),
+          'someone else’s',
+        );
+        throw new Error('It went wrong.');
+      });
+    });
+    assert.equal(jobs[0].status, 'failed');
+    assert.equal(
+      readFileSync(path.join(dir, 'taken.jpg'), 'utf8'),
+      'someone else’s',
+    );
+  });
+
+  test('a name lost to another file isn’t listed as made', async () => {
+    const { jobs } = await run(['lost.png'], async (context) => {
+      await writeOutput(context, '', 'jpg', async (work) => {
+        writeFileSync(path.join(path.dirname(work), 'lost.jpg'), 'other');
+        const file = path.join(work, 'out.jpg');
+        writeFileSync(file, 'mine');
+        return { file, ext: 'jpg' };
+      });
+    });
+    assert.deepEqual(jobs[0].outputs, ['lost (2).jpg']);
+  });
+});

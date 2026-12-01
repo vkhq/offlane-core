@@ -464,7 +464,8 @@ describe('running a script', () => {
 
   test('after its time, it and what it started are killed, and that is said', async () => {
     const { scripts, write, approveAndRun, folder } = await setUp({
-      timeoutMs: 400,
+      // Long enough to have started what it starts, on a busy machine.
+      timeoutMs: 1500,
     });
     write(
       'slow.sh',
@@ -474,10 +475,7 @@ describe('running a script', () => {
     const started = Date.now();
     const result = await approveAndRun('Slow');
     assert.ok(Date.now() - started < 5000);
-    assert.match(
-      toastOf(result),
-      /took over 0 seconds, so it and what it started were stopped|took over/,
-    );
+    assert.match(toastOf(result), /took over/);
     const child = Number(readFileSync(path.join(folder, 'child.pid'), 'utf8'));
     assert.ok(await endsSoon(child), 'what it started is gone too');
   });

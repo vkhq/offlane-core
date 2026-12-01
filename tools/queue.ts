@@ -49,10 +49,14 @@ export type HandlerContext<V> = {
   note: (text: string) => void;
   /**
    * A new path in the output folder, named after the input with `suffix`
-   * and the extension `ext`, never one that exists. It counts as the job's
-   * output once the job succeeds, and is deleted if it does not.
+   * and the extension `ext`, never one that exists or that another job is
+   * to write. It counts as the job's output once the job succeeds, and is
+   * deleted if it does not.
    */
   outputPath: (suffix: string, ext: string) => string;
+  /** A path `outputPath` gave won't be used: whatever is there is not the
+   *  job's, so it is neither listed nor deleted. */
+  unusedPath?: (file: string) => void;
   /** The FFmpeg in use; throws if there is none. */
   ffmpeg: () => { ffmpeg: string; ffprobe: string };
   /** Runs a program with an argv array, never a shell (engine/runner.ts). */
@@ -366,6 +370,10 @@ export class ToolQueue extends EventEmitter<{
         outputs.push(output);
         return output;
       },
+      unusedPath: (file) => {
+        const at = outputs.indexOf(file);
+        if (at !== -1) outputs.splice(at, 1);
+      },
       ffmpeg: () => {
         const found = this.deps.getFfmpeg();
         if (!found) throw new ToolkitMissingError('media');
@@ -446,6 +454,22 @@ export class ToolQueue extends EventEmitter<{
     }
   }
 
+  /** Whether a job under way is to write this file. Names that differ only
+   *  in case are one file on most disks. */
+  private taken(file: string) {
+    const same = (a: string) => a.normalize().toLowerCase();
+    const wanted = same(file);
+    for (const { job, outputs } of this.entries.values()) {
+      if (
+        job.status === 'running' &&
+        outputs.some((output) => same(output) === wanted)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private async start(entry: Entry) {
     this.update(entry, { status: 'running', progress: null });
     const [input] = entry.inputs;
@@ -475,13 +499,16 @@ export class ToolQueue extends EventEmitter<{
         let candidate = path.join(dir, `${name}${suffix}.${ext}`);
         for (
           let n = 2;
-          existsSync(candidate) || entry.outputs.includes(candidate);
+          existsSync(candidate) || this.taken(candidate);
           n += 1
         ) {
           candidate = path.join(dir, `${name}${suffix} (${n}).${ext}`);
         }
         entry.outputs.push(candidate);
         return candidate;
+      },
+      unusedPath: (file) => {
+        entry.outputs = entry.outputs.filter((output) => output !== file);
       },
       ffmpeg: () => {
         const found = this.deps.getFfmpeg();

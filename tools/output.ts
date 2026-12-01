@@ -64,16 +64,27 @@ export async function placeFile(from: string, to: string) {
  * asked for. Returns where the output went, or null.
  */
 export async function writeOutput(
-  context: Pick<HandlerContext<unknown>, 'outputPath' | 'signal'>,
+  context: Pick<
+    HandlerContext<unknown>,
+    'outputPath' | 'unusedPath' | 'signal'
+  >,
   suffix: string,
   ext: string,
   make: (dir: string) => Promise<Made | null>,
 ): Promise<string | null> {
-  const reserved = context.outputPath(suffix, ext);
+  // The name it has now, until the output is there: a name given up is no
+  // longer the job's, whoever's file is there.
+  let target = context.outputPath(suffix, ext);
+  let placed = false;
+  const renamed = (newExt: string) => {
+    context.unusedPath?.(target);
+    target = context.outputPath(suffix, newExt);
+  };
   let dir: string;
   try {
-    dir = await mkdtemp(path.join(path.dirname(reserved), workFolderPrefix));
+    dir = await mkdtemp(path.join(path.dirname(target), workFolderPrefix));
   } catch (error) {
+    context.unusedPath?.(target);
     throw plainFileError(error);
   }
   try {
@@ -93,19 +104,20 @@ export async function writeOutput(
     if (path.dirname(made.file) !== dir) {
       throw new Error('The output was made in the wrong place.');
     }
-    let target =
-      made.ext === ext ? reserved : context.outputPath(suffix, made.ext);
+    if (made.ext !== ext) renamed(made.ext);
     for (let tries = 0; ; tries++) {
       try {
         await placeFile(made.file, target);
+        placed = true;
         return target;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== 'EEXIST' || tries >= 10) throw plainFileError(error);
-        target = context.outputPath(suffix, made.ext);
+        renamed(made.ext);
       }
     }
   } finally {
+    if (!placed) context.unusedPath?.(target);
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
