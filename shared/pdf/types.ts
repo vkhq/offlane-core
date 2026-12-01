@@ -60,7 +60,15 @@ export const PDF_IPC = {
   text: 'pdf:text',
   search: 'pdf:search',
   fields: 'pdf:fields',
+  // What a PDF screen needs around its document: whether its file changed,
+  // opening it again, and showing it in the Finder.
+  onDisk: 'pdf:on-disk',
+  reload: 'pdf:reload',
+  reveal: 'pdf:reveal',
 } as const;
+
+/** Whether an open PDF's file is as it was opened, changed, or gone. */
+export type PdfOnDisk = 'same' | 'changed' | 'gone';
 
 /** What the preload gives a page as window.pdf. Every call but `close`
  *  answers through main's envelope; `close` waits for nothing. */
@@ -90,4 +98,11 @@ export interface PdfApi {
   search(id: PdfId, query: string, from?: number): Promise<Hit[]>;
   /** Its form fields, each where it is on its page. */
   fields(id: PdfId): Promise<FormField[]>;
+  /** Whether its file is as it was when it was opened. */
+  onDisk(id: PdfId): Promise<PdfOnDisk>;
+  /** Opens it again from its file, under the same id, as the next version.
+   *  A file that has gone answers `failed`, and the id means nothing after. */
+  reload(id: PdfId): Promise<PdfOpened>;
+  /** Shows its file in the Finder. */
+  reveal(id: PdfId): Promise<null>;
 }
