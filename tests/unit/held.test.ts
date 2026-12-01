@@ -402,6 +402,8 @@ describe('running a held row', () => {
       [
         ['do', 'Open in Tool', '↵'],
         ['adjust', 'Adjust', '⌘↵'],
+        // Main names it for where it saves, for a row that runs.
+        ['save-elsewhere', 'Run and Save Elsewhere', undefined],
         // Main offers Pin or Unpin, as it is (see Pins); no keys of their
         // own in the list.
         ['pin', 'Pin', undefined],

@@ -207,7 +207,8 @@ export const ITEM_ACTIONS = {
   script: SCRIPT_ACTIONS,
   // What ↵ does with what is held, opening the tool to adjust it, and
   // keeping a tool's row at the top for files of its kind, or never.
-  held: ['do', 'adjust', 'pin', 'unpin', 'hide-item'],
+  // A row that runs can also save, this once, where Settings doesn't say.
+  held: ['do', 'adjust', 'save-elsewhere', 'pin', 'unpin', 'hide-item'],
   // A run that ended lately: each offers those that fit it (finished.ts).
   run: [
     'open',
@@ -295,6 +296,8 @@ const ACTION_TITLES: Record<ActionId, string> = {
   pin: 'Pin',
   unpin: 'Unpin',
   'hide-item': 'Hide from Launcher',
+  // Main names it for where it saves (see listActions).
+  'save-elsewhere': 'Run and Save Elsewhere',
   'delete-clip': 'Delete',
   'delete-all-clips': 'Delete All',
   'insert-snippet': 'Paste Snippet',
@@ -343,6 +346,7 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'open-link': ['browser', 'web'],
   pin: ['keep', 'favourite', 'top'],
   'hide-item': ['remove', 'never'],
+  'save-elsewhere': ['folder', 'beside', 'original', 'save'],
   'cancel-timer': ['stop'],
   undo: ['trash', 'delete', 'remove'],
 };

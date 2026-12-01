@@ -121,6 +121,9 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
       excludedApps: [...DEFAULT_EXCLUDED],
     },
     scriptsFolder: null,
+    returnOnFile: 'open',
+    saveResults: 'folder',
+    confirmSeconds: 2,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -142,6 +145,9 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     notifyRuns: true,
     clipboardHistory: { enabled: true, retentionDays: 7, excludedApps },
     scriptsFolder: null,
+    returnOnFile: 'open',
+    saveResults: 'folder',
+    confirmSeconds: 2,
   });
 });
 
@@ -175,6 +181,9 @@ test('bad settings on disk fall back to the defaults', () => {
       excludedApps: [...DEFAULT_EXCLUDED],
     },
     scriptsFolder: null,
+    returnOnFile: 'open',
+    saveResults: 'folder',
+    confirmSeconds: 2,
   });
 });
 
@@ -312,6 +321,9 @@ test('reset forgets everything, settings too, at once', () => {
       excludedApps: [...DEFAULT_EXCLUDED],
     },
     scriptsFolder: null,
+    returnOnFile: 'open',
+    saveResults: 'folder',
+    confirmSeconds: 2,
   });
 });
 

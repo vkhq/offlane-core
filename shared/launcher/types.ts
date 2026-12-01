@@ -74,6 +74,7 @@ export type ActionId =
   | 'pin'
   | 'unpin'
   | 'hide-item'
+  | 'save-elsewhere'
   | 'delete-clip'
   | 'delete-all-clips'
   | 'insert-snippet'
@@ -339,6 +340,10 @@ export interface LauncherState {
   clipboardHistory: boolean;
   /** What is pinned to the empty launcher, and what is never listed. */
   pins: PinState;
+  /** What ↵ does on a file found (Settings › Launcher). */
+  returnOnFile: LauncherSettings['returnOnFile'];
+  /** How long the second ↵ may take, in milliseconds. */
+  confirmMs: number;
 }
 
 /** The launcher's settings, kept in launcher.json (Settings › Launcher). */
@@ -359,6 +364,14 @@ export interface LauncherSettings {
   clipboardHistory: ClipboardSettings;
   /** The folder whose scripts are commands; null while that is off. */
   scriptsFolder: string | null;
+  /** What ↵ does on a file found: opens it, or shows what can be done
+   *  with it, as ⇥ does. */
+  returnOnFile: 'open' | 'actions';
+  /** Where every tool run saves: the save folder, or beside the file it
+   *  ran on where it can. */
+  saveResults: 'folder' | 'beside';
+  /** How long the second ↵ (or ⌘.) may take, in seconds. */
+  confirmSeconds: 2 | 5;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to

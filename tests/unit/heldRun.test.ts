@@ -162,6 +162,15 @@ describe('↵ on a row that runs', () => {
     assert.equal(started.length, 1);
   });
 
+  test('⌘K can save the other way, this once', async () => {
+    const { deps, row, started } = setup(['/v/a.mov']);
+    await runHeldRow(row('Compress Video'), 'do', deps, 'beside');
+    assert.equal(started[0]?.place, 'beside');
+    const plain = setup(['/v/b.mov']);
+    await runHeldRow(plain.row('Compress Video'), 'do', plain.deps);
+    assert.equal('place' in (plain.started[0] ?? {}), false);
+  });
+
   test('a choice runs with its own choice, and one file’s facts', async () => {
     const { deps, row, started, tell } = setup(['/m/song.wav']);
     tell({

@@ -2,10 +2,26 @@
 // Node or React imports, so the unit tests can load it.
 import { sizeText } from './held';
 
-/** How long the second ↵ may take. */
+/** How long the second ↵ may take, unless the person chose longer. */
 export const CONFIRM_MS = 2000;
 
-/** Asks for everything twice: the same thing again within CONFIRM_MS. */
+/** The times the person may choose, in Settings › Launcher. */
+export const CONFIRM_TIMES = [2000, 5000] as const;
+
+/** How long it may take now: one setting for the process it is in. */
+let confirmMs: number = CONFIRM_MS;
+
+/** How long the second ↵ may take now. */
+export const confirmTime = () => confirmMs;
+
+/** Takes the person's choice; anything but one of CONFIRM_TIMES is not. */
+export function setConfirmTime(ms: unknown): void {
+  if ((CONFIRM_TIMES as readonly unknown[]).includes(ms)) {
+    confirmMs = ms as number;
+  }
+}
+
+/** Asks for everything twice: the same thing again within confirmTime. */
 export class Confirm {
   private asked: { key: string; at: number } | null = null;
 
@@ -22,7 +38,7 @@ export class Confirm {
   /** Whether `key` was just asked for, which then counts no more. */
   again(key: string): boolean {
     const again =
-      this.asked?.key === key && this.now() - this.asked.at <= CONFIRM_MS;
+      this.asked?.key === key && this.now() - this.asked.at <= confirmTime();
     if (again) this.asked = null;
     return again;
   }

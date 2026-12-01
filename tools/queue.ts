@@ -32,6 +32,13 @@ import { isFile } from '../files';
 import type { ToolkitId } from '../../shared/toolkits';
 import type { ResolvedFfmpeg } from '../engine/binaries';
 import { ToolkitMissingError } from '../toolkits/store';
+import {
+  canWrite,
+  isSavePlace,
+  outputFolder,
+  realFolder,
+  type SavePlace,
+} from './outputFolder';
 
 export type HandlerContext<V> = {
   /** An absolute file path, or an http(s) link: the first of `inputs`. */
@@ -87,6 +94,14 @@ export type QueueDeps = {
   assertToolkits?: (ids: readonly ToolkitId[]) => void;
   /** Where outputs are saved: the app's save folder. */
   getOutputDir: () => string;
+  /** Where results go unless a run says: the save folder, or beside the
+   *  file run on, as the person chose. The save folder without this. */
+  savePlace?: () => SavePlace;
+  /** Whether a folder is one of Offlane's own for the moment (pasted,
+   *  recorded): never saved beside. */
+  temporary?: (dir: string) => boolean;
+  /** Whether results can be written in a folder; a fake in tests. */
+  canWrite?: (dir: string) => boolean;
   /** How many jobs run at once. */
   concurrency?: number;
   /** Where finished runs are kept, so they are still listed after the app
@@ -112,6 +127,8 @@ type Entry = {
   controller: AbortController;
   /** Full paths of what it wrote, or is writing. */
   outputs: string[];
+  /** Where it was asked to save, for this run alone. */
+  place?: SavePlace;
 };
 
 export class ToolQueue extends EventEmitter<{
@@ -227,6 +244,8 @@ export class ToolQueue extends EventEmitter<{
       links: string[];
       values: unknown;
       attachments?: Record<string, string>;
+      /** Where to save, this once, instead of where Settings says. */
+      place?: SavePlace;
     },
   ): ToolJob[] {
     const handler = this.deps.handlers.get(toolId);
@@ -296,6 +315,7 @@ export class ToolQueue extends EventEmitter<{
         values: values as OptionValues<Options>,
         controller: new AbortController(),
         outputs: [],
+        ...(isSavePlace(request.place) && { place: request.place }),
       });
       this.emit('job-updated', job);
       return job;
@@ -476,6 +496,16 @@ export class ToolQueue extends EventEmitter<{
     const name = baseName(input);
     let lastProgress = 0;
     let note: string | undefined;
+    // Decided once, as it starts: every output of the job goes there.
+    const where = outputFolder({
+      inputs: entry.inputs,
+      isFile: (one) => path.isAbsolute(one),
+      place: entry.place ?? this.deps.savePlace?.() ?? 'folder',
+      saveDir: this.deps.getOutputDir(),
+      temporary: this.deps.temporary ?? (() => false),
+      writable: this.deps.canWrite ?? canWrite,
+      real: realFolder,
+    });
     const context: HandlerContext<OptionValues<Options>> = {
       input,
       inputs: [...entry.inputs],
@@ -495,7 +525,7 @@ export class ToolQueue extends EventEmitter<{
         note = text;
       },
       outputPath: (suffix, ext) => {
-        const dir = this.deps.getOutputDir();
+        const { dir } = where;
         let candidate = path.join(dir, `${name}${suffix}.${ext}`);
         for (
           let n = 2;
@@ -524,10 +554,12 @@ export class ToolQueue extends EventEmitter<{
       // A name asked for but never written isn't an output: a job can end
       // done with none, as a picture already as small as it gets does.
       entry.outputs = entry.outputs.filter((output) => existsSync(output));
+      // Why it isn't beside its file, if it was to be, before the tool's own.
+      const said = [where.note, note].filter(Boolean).join(' ');
       this.update(entry, {
         status: 'done',
         progress: 100,
-        ...(note && { note }),
+        ...(said && { note: said }),
         outputs: entry.outputs.map((output) => path.basename(output)),
         ...(entry.outputs.length > 0 && {
           outputSize: entry.outputs.reduce(
