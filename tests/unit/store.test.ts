@@ -114,6 +114,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     useFinderSelection: false,
     showInMenuBar: true,
     showOn: 'cursor',
+    notifyRuns: true,
     clipboardHistory: {
       enabled: false,
       retentionDays: 30,
@@ -138,6 +139,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     useFinderSelection: true,
     showInMenuBar: false,
     showOn: 'key-window',
+    notifyRuns: true,
     clipboardHistory: { enabled: true, retentionDays: 7, excludedApps },
     scriptsFolder: null,
   });
@@ -166,6 +168,7 @@ test('bad settings on disk fall back to the defaults', () => {
     useFinderSelection: false,
     showInMenuBar: true,
     showOn: 'cursor',
+    notifyRuns: true,
     clipboardHistory: {
       enabled: false,
       retentionDays: 30,
@@ -296,6 +299,7 @@ test('reset forgets everything, settings too, at once', () => {
     useFinderSelection: false,
     showInMenuBar: true,
     showOn: 'cursor',
+    notifyRuns: true,
     clipboardHistory: {
       enabled: false,
       retentionDays: 30,

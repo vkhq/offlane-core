@@ -349,6 +349,8 @@ export interface LauncherSettings {
   showInMenuBar: boolean;
   /** The display it shows on: the pointer's, or the front window's. */
   showOn: 'cursor' | 'key-window';
+  /** Whether a notification says a run has ended, while it is hidden. */
+  notifyRuns: boolean;
   /** Whether what is copied is kept, and for how long. */
   clipboardHistory: ClipboardSettings;
   /** The folder whose scripts are commands; null while that is off. */

@@ -129,14 +129,14 @@ function setup({ open = false, saves = true } = {}) {
     on: (event: string, listener: (value: never) => void) =>
       events.on(event, listener as (value: unknown) => void),
   };
-  const notes: QuickNote[] = [];
+  const notes: Omit<QuickNote, 'ms'>[] = [];
   const quick = new QuickRuns({
     queue,
     ready: (toolId) => toolId === 'mute-video',
     launchOf,
     visible: () => state.open,
     changed: () => void (state.changes += 1),
-    notify: (note) => notes.push(note),
+    notify: ({ title, body, outputs }) => notes.push({ title, body, outputs }),
   });
   return { quick, asked, notes, end, events, state, cancelled };
 }
@@ -273,7 +273,7 @@ describe('with the launcher closed', () => {
     assert.deepEqual(notes, [
       {
         title: 'Muted clip.mov',
-        body: 'Saved as 0-muted.mov. Click to show it in Finder.',
+        body: 'Saved as 0-muted.mov.',
         outputs: ['/out/0-muted.mov'],
       },
     ]);
