@@ -1,0 +1,508 @@
+// The messages between the main process and the PDF workers, and their
+// checks. There are two kinds of worker, started from the same file: a job
+// worker runs one job in a process of its own, and the reader, kept
+// running, answers what the PDF screens ask about open documents.
+//
+// Each side checks what it gets: a worker takes only work it can do safely,
+// and main only an answer to what it asked, of the shape it asked for, with
+// files only in the job's own folder. A password may go to a worker beside
+// its work, but is never said back: main looks for it in anything that
+// comes back and puts plain words in its place.
+//
+// No Electron or engine import: tests and every process load it.
+import path from 'node:path';
+
+import {
+  type JobSecrets,
+  type PdfJob,
+  MAX_JOB_PAGES,
+  checkJob,
+  checkSecrets,
+  isJobPath,
+  isPassword,
+  jobInputs,
+} from '../../shared/pdf/jobs';
+import type { PdfId, PdfOpened } from '../../shared/pdf/types';
+
+/** Something went wrong with a PDF, said in words a person can read. */
+export class PdfError extends Error {
+  override name = 'PdfError';
+}
+
+/** Said when a job is stopped by the person or by the app quitting. */
+export const CANCELLED = 'Cancelled';
+
+/** What a worker says as it starts: whether it loaded the engine. */
+export type WorkerStarted =
+  | { type: 'ready' }
+  | { type: 'unavailable'; message: string };
+
+// The job worker.
+
+/** Main to a job worker: run this job, writing in `dir`. */
+export type ToJob = {
+  type: 'run';
+  id: string;
+  job: PdfJob;
+  dir: string;
+  secrets: JobSecrets;
+};
+
+/** What a job made: files in its own folder, and anything to tell the
+ *  person about it. */
+export type PdfJobResult = { files: string[]; note?: string };
+
+/** A job worker to main, about its job. */
+export type FromJob =
+  | { type: 'progress'; id: string; percent: number }
+  | { type: 'done'; id: string; result: PdfJobResult }
+  | { type: 'failed'; id: string; message: string };
+
+// The reader.
+
+/** The widths a page's picture is drawn at, in pixels. */
+export const PICTURE_WIDTHS = [160, 320, 640, 1280, 2400] as const;
+export type PictureWidth = (typeof PICTURE_WIDTHS)[number];
+
+/** How soon an ask is wanted: 0 for what is on screen, 1 for what is near
+ *  it, 2 for the rest. */
+export type Priority = 0 | 1 | 2;
+
+/** What main asks the reader about an open document. A document is opened
+ *  once with its path (and, if it is locked, its password), then named by
+ *  its id; the reader may close one it hasn't used lately and open it again
+ *  from what it was first told. */
+export type ReaderAsk =
+  | { do: 'open'; doc: PdfId; path: string }
+  | { do: 'unlock'; doc: PdfId; path: string; password: string }
+  | { do: 'close'; doc: PdfId }
+  | { do: 'outline'; doc: PdfId }
+  | { do: 'text'; doc: PdfId; page: number }
+  | { do: 'search'; doc: PdfId; query: string; from: number }
+  | { do: 'fields'; doc: PdfId }
+  | { do: 'picture'; doc: PdfId; page: number; width: PictureWidth };
+
+export type ReaderAskKind = ReaderAsk['do'];
+
+/** Every kind of ask, in the order they are listed above. */
+export const ASK_KINDS: readonly ReaderAskKind[] = [
+  'open',
+  'unlock',
+  'close',
+  'outline',
+  'text',
+  'search',
+  'fields',
+  'picture',
+];
+
+/** A page's picture, as the reader draws it. */
+export type PagePicture = {
+  type: 'image/jpeg' | 'image/png';
+  width: PictureWidth;
+  bytes: Uint8Array;
+};
+
+/** What each kind of ask is answered with. Those whose shape is settled
+ *  alongside the work that makes them are, until then, plain data. */
+export type ReaderAnswers = {
+  open: PdfOpened;
+  unlock: PdfOpened;
+  close: null;
+  outline: unknown[];
+  text: Record<string, unknown>;
+  search: unknown[];
+  fields: unknown[];
+  picture: PagePicture;
+};
+
+/** Main to the reader: answer this, or stop working on it. */
+export type ToReader =
+  | { type: 'ask'; id: string; ask: ReaderAsk }
+  | { type: 'cancel'; id: string };
+
+/** The reader to main, about one ask. Each answer says how much memory the
+ *  reader is using, so main can replace it before it grows too big. */
+export type FromReader =
+  | { type: 'answer'; id: string; value: unknown; memory: number }
+  | { type: 'failed'; id: string; message: string; memory: number };
+
+// Checks.
+
+const record = (value: unknown): Record<string, unknown> | null =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+/** A message's id: short, plain characters. */
+export const isMessageId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(value);
+
+/** An open document's id, as main makes them. */
+export const isPdfId = (value: unknown): value is PdfId =>
+  typeof value === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(value);
+
+const isPage = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= 0 &&
+  value < MAX_JOB_PAGES;
+
+const isPercent = (value: unknown): value is number =>
+  typeof value === 'number' && value >= 0 && value <= 100;
+
+/** Words for a person: not empty, and short. */
+const isWords = (value: unknown, most = 500): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= most;
+
+const isMemory = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** Main's own words in place of anything that would say a password. */
+const withheld = 'This PDF couldn’t be worked on.';
+
+/** `text`, unless it says one of `secrets`; then plain words instead. */
+export function unsaid(text: string, secrets: readonly string[]): string {
+  return secrets.some((secret) => secret.length > 0 && text.includes(secret))
+    ? withheld
+    : text;
+}
+
+/** What main sent a job worker, as the worker checks it, or null. */
+export function checkToJob(raw: unknown): ToJob | null {
+  const message = record(raw);
+  if (message?.type !== 'run' || !isMessageId(message.id)) return null;
+  const job = checkJob(message.job);
+  if (!job || !isJobPath(message.dir)) return null;
+  const secrets = checkSecrets(message.secrets, jobInputs(job));
+  if (!secrets) return null;
+  return { type: 'run', id: message.id, job, dir: message.dir, secrets };
+}
+
+/** The most files one job may make: a picture of every page it may name. */
+export const MAX_JOB_FILES = MAX_JOB_PAGES;
+const outputExtensions = ['.pdf', '.png', '.jpg', '.webp'];
+
+/**
+ * What a job worker sent about the job `id` writing in `dir`, as main checks
+ * it, or null. A file must be the job's own: directly in its folder, once,
+ * with an extension a PDF job makes. Nothing that says one of `secrets`
+ * gets through as it was.
+ */
+export function checkFromJob(
+  raw: unknown,
+  id: string,
+  dir: string,
+  secrets: readonly string[] = [],
+): FromJob | null {
+  const message = record(raw);
+  if (!message || message.id !== id) return null;
+  switch (message.type) {
+    case 'progress':
+      return isPercent(message.percent)
+        ? { type: 'progress', id, percent: message.percent }
+        : null;
+    case 'failed':
+      return isWords(message.message)
+        ? { type: 'failed', id, message: unsaid(message.message, secrets) }
+        : null;
+    case 'done': {
+      const result = record(message.result);
+      if (!result || !Array.isArray(result.files)) return null;
+      const { note } = result;
+      if (result.files.length > MAX_JOB_FILES) return null;
+      const files: string[] = [];
+      const seen = new Set<string>();
+      for (const file of result.files as unknown[]) {
+        if (
+          !isJobPath(file) ||
+          path.dirname(file) !== dir ||
+          !outputExtensions.includes(path.extname(file).toLowerCase()) ||
+          seen.has(file)
+        ) {
+          return null;
+        }
+        seen.add(file);
+        files.push(file);
+      }
+      if (note !== undefined && !isWords(note, 1000)) return null;
+      return {
+        type: 'done',
+        id,
+        result: {
+          files,
+          ...(note !== undefined && { note: unsaid(note, secrets) }),
+        },
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/** An ask from untrusted data, or null. */
+export function checkAsk(raw: unknown): ReaderAsk | null {
+  const ask = record(raw);
+  if (!ask || !isPdfId(ask.doc)) return null;
+  const { doc } = ask;
+  switch (ask.do) {
+    case 'open':
+      return isJobPath(ask.path) ? { do: 'open', doc, path: ask.path } : null;
+    case 'unlock':
+      return isJobPath(ask.path) && isPassword(ask.password)
+        ? { do: 'unlock', doc, path: ask.path, password: ask.password }
+        : null;
+    case 'close':
+    case 'outline':
+    case 'fields':
+      return { do: ask.do, doc };
+    case 'text':
+      return isPage(ask.page) ? { do: 'text', doc, page: ask.page } : null;
+    case 'search':
+      return typeof ask.query === 'string' &&
+        ask.query.length > 0 &&
+        ask.query.length <= 1_000 &&
+        isPage(ask.from)
+        ? { do: 'search', doc, query: ask.query, from: ask.from }
+        : null;
+    case 'picture':
+      return isPage(ask.page) &&
+        (PICTURE_WIDTHS as readonly unknown[]).includes(ask.width)
+        ? {
+            do: 'picture',
+            doc,
+            page: ask.page,
+            width: ask.width as PictureWidth,
+          }
+        : null;
+    default:
+      return null;
+  }
+}
+
+/** What main sent the reader, as the reader checks it, or null. */
+export function checkToReader(raw: unknown): ToReader | null {
+  const message = record(raw);
+  if (!message || !isMessageId(message.id)) return null;
+  if (message.type === 'cancel') return { type: 'cancel', id: message.id };
+  if (message.type !== 'ask') return null;
+  const ask = checkAsk(message.ask);
+  return ask ? { type: 'ask', id: message.id, ask } : null;
+}
+
+const turns: readonly unknown[] = [0, 90, 180, 270];
+const failures: readonly unknown[] = [
+  'not-pdf',
+  'damaged',
+  'too-big',
+  'gone',
+  'busy',
+];
+
+/** A file's name as the reader may give it: no folder in it. */
+const isName = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length <= 1_024 &&
+  !value.includes('/') &&
+  !value.includes('\0');
+
+/** A page's side as seen, in points. A page may scale its own unit up to
+ *  75,000 times, so the largest is far past the usual 14,400. */
+const isSide = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  value > 0 &&
+  value <= 14_400 * 75_000;
+
+/** What the reader says of a document it opened as `doc`, built afresh, or
+ *  null. */
+function checkOpened(raw: unknown, doc: PdfId): PdfOpened | null {
+  const opened = record(raw);
+  if (!opened) return null;
+  switch (opened.state) {
+    case 'locked':
+      return opened.id === doc && isName(opened.name)
+        ? { state: 'locked', id: doc, name: opened.name }
+        : null;
+    case 'failed':
+      return isName(opened.name) && failures.includes(opened.reason)
+        ? {
+            state: 'failed',
+            name: opened.name,
+            reason: opened.reason as Extract<
+              PdfOpened,
+              { state: 'failed' }
+            >['reason'],
+          }
+        : null;
+    case 'ready': {
+      const info = record(opened.info);
+      if (!info || info.id !== doc || !isName(info.name)) return null;
+      const { bytes, version, attachments, encrypted } = info;
+      const flags = ['outline', 'forms', 'signed', 'xfa', 'repaired'] as const;
+      if (!flags.every((flag) => typeof info[flag] === 'boolean')) return null;
+      const limits = record(info.limits);
+      if (
+        !limits ||
+        typeof limits.print !== 'boolean' ||
+        typeof limits.copy !== 'boolean' ||
+        typeof limits.edit !== 'boolean'
+      ) {
+        return null;
+      }
+      if (
+        !Number.isSafeInteger(bytes) ||
+        (bytes as number) < 0 ||
+        !Number.isSafeInteger(version) ||
+        (version as number) < 0 ||
+        !Number.isSafeInteger(attachments) ||
+        (attachments as number) < 0 ||
+        (encrypted !== 'no' &&
+          encrypted !== 'limits' &&
+          encrypted !== 'password')
+      ) {
+        return null;
+      }
+      if (
+        !Array.isArray(info.pages) ||
+        info.pages.length < 1 ||
+        info.pages.length > MAX_JOB_PAGES
+      ) {
+        return null;
+      }
+      const pages = [];
+      for (const rawPage of info.pages as unknown[]) {
+        const page = record(rawPage);
+        if (
+          !page ||
+          !isSide(page.width) ||
+          !isSide(page.height) ||
+          !turns.includes(page.turn) ||
+          typeof page.label !== 'string' ||
+          page.label.length > 100
+        ) {
+          return null;
+        }
+        pages.push({
+          width: page.width,
+          height: page.height,
+          turn: page.turn as 0 | 90 | 180 | 270,
+          label: page.label,
+        });
+      }
+      return {
+        state: 'ready',
+        info: {
+          id: doc,
+          name: info.name,
+          bytes: bytes as number,
+          version: version as number,
+          pages,
+          outline: info.outline as boolean,
+          forms: info.forms as boolean,
+          signed: info.signed as boolean,
+          xfa: info.xfa as boolean,
+          attachments: attachments as number,
+          repaired: info.repaired as boolean,
+          limits: {
+            print: limits.print,
+            copy: limits.copy,
+            edit: limits.edit,
+          },
+          encrypted,
+        },
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/** The most a picture may weigh: a big page, drawn wide, as PNG. */
+const MAX_PICTURE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The value of the reader's answer to `ask`, if it is of the shape that ask
+ * is answered with; else undefined. Answers whose full shape is settled
+ * alongside the work that makes them are, until then, checked for their
+ * kind and size only.
+ */
+export function checkAnswer(ask: ReaderAsk, value: unknown): unknown {
+  switch (ask.do) {
+    case 'open':
+    case 'unlock':
+      return checkOpened(value, ask.doc) ?? undefined;
+    case 'close':
+      return value === null ? null : undefined;
+    case 'outline':
+    case 'fields':
+      return Array.isArray(value) && value.length <= MAX_JOB_PAGES * 10
+        ? value
+        : undefined;
+    case 'search':
+      return Array.isArray(value) && value.length <= 1_000 ? value : undefined;
+    case 'text':
+      return record(value) ?? undefined;
+    case 'picture': {
+      const picture = record(value);
+      if (
+        !picture ||
+        (picture.type !== 'image/jpeg' && picture.type !== 'image/png') ||
+        picture.width !== ask.width ||
+        !(picture.bytes instanceof Uint8Array) ||
+        picture.bytes.length === 0 ||
+        picture.bytes.length > MAX_PICTURE_BYTES
+      ) {
+        return undefined;
+      }
+      return {
+        type: picture.type,
+        width: ask.width,
+        bytes: picture.bytes,
+      } satisfies PagePicture;
+    }
+  }
+}
+
+/** The passwords an ask carries, to look for in what comes back. */
+export function askSecrets(ask: ReaderAsk): string[] {
+  return ask.do === 'unlock' && ask.password ? [ask.password] : [];
+}
+
+/**
+ * What the reader sent about the ask `id`, as main checks it against that
+ * ask, or null. A failure that says the ask's password is given plain words
+ * instead.
+ */
+export function checkFromReader(
+  raw: unknown,
+  id: string,
+  ask: ReaderAsk,
+): FromReader | null {
+  const message = record(raw);
+  if (!message || message.id !== id || !isMemory(message.memory)) return null;
+  const { memory } = message;
+  if (message.type === 'failed') {
+    return isWords(message.message)
+      ? {
+          type: 'failed',
+          id,
+          message: unsaid(message.message, askSecrets(ask)),
+          memory,
+        }
+      : null;
+  }
+  if (message.type !== 'answer') return null;
+  const value = checkAnswer(ask, message.value);
+  return value === undefined ? null : { type: 'answer', id, value, memory };
+}
+
+/** What a worker said as it started, or null if it wasn't that. */
+export function checkStarted(raw: unknown): WorkerStarted | null {
+  const message = record(raw);
+  if (message?.type === 'ready' && !('id' in message)) return { type: 'ready' };
+  if (message?.type === 'unavailable' && isWords(message.message)) {
+    return { type: 'unavailable', message: message.message };
+  }
+  return null;
+}
