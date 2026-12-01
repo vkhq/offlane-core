@@ -536,7 +536,7 @@ describe('in History', () => {
 
   test('it is in its page’s words', () => {
     for (const [id, { history }] of Object.entries(QUICK_TOOLS)) {
-      const group = ['video', 'audio'].find((name) =>
+      const group = ['video', 'audio', 'images'].find((name) =>
         existsSync(path.join(toolsDir, name, id)),
       );
       const page = readFileSync(
