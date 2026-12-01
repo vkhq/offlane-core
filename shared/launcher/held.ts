@@ -23,7 +23,9 @@ export type HeldFileAction =
   | 'reveal'
   | 'quick-look'
   | 'copy-path'
-  | 'privacy';
+  | 'privacy'
+  | 'open-link'
+  | 'copy-link';
 
 /** What main tells the page is held. Names, never paths. */
 export interface HeldState {
@@ -89,6 +91,8 @@ const FILE_KEYS: Record<string, HeldFileAction> = {
   'file-quick-look': 'quick-look',
   'file-copy-path': 'copy-path',
   'file-privacy': 'privacy',
+  'file-open-link': 'open-link',
+  'file-copy-link': 'copy-link',
 };
 
 /** The key of a row in the File section. */
@@ -116,6 +120,8 @@ const FILE_TITLES: Record<HeldFileAction, string> = {
   'quick-look': 'Quick Look',
   'copy-path': 'Copy Path',
   privacy: 'Open Privacy Settings',
+  'open-link': 'Open in Browser',
+  'copy-link': 'Copy Link',
 };
 
 /** A row of the File section's title; Copy Path names several paths. */
@@ -186,6 +192,10 @@ const KIND_NAMES: Partial<Record<FileKind, string>> = {
   pdf: 'PDF',
 };
 
+/** Said of a held folder: what is in it can't be used yet. */
+export const FOLDER_NOTE =
+  'Folders can’t be used here yet. Choose the files in it instead.';
+
 /** Why nothing can be done with files of these kinds. */
 export function heldNote(kinds: readonly FileKind[]): string {
   const kind = commonKind(kinds);
@@ -237,7 +247,10 @@ export function heldSections(
       .filter((row) => row.section === section)
       .map((row) => heldItem(row, words));
     return {
-      heading: HEADINGS[section],
+      heading:
+        section === 'file' && state.what === 'link'
+          ? 'Link'
+          : HEADINGS[section],
       items: typed ? rank(query, items, undefined, items.length) : items,
     };
   });

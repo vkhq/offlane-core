@@ -107,6 +107,16 @@ export const APP_COMMANDS = [
     keywords: ['json', 'load', 'snippets file'],
   },
   {
+    id: 'command:choose-file',
+    title: 'Choose a File…',
+    keywords: ['open', 'pick', 'browse', 'hold', 'file'],
+  },
+  {
+    id: 'command:keep-open',
+    title: 'Keep Launcher Open',
+    keywords: ['pin', 'stay', 'lock', 'on top'],
+  },
+  {
     id: 'command:about-launcher',
     title: 'About Launcher',
     keywords: ['help', 'shortcuts', 'keys', 'version'],

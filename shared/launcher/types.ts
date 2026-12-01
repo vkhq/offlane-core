@@ -233,8 +233,14 @@ export const LAUNCHER_IPC = {
   formResolve: 'launcher:form-resolve',
   formSubmit: 'launcher:form-submit',
   formTool: 'launcher:form-tool',
+  choose: 'launcher:choose',
   held: 'launcher:held',
   hide: 'launcher:hide',
+  holdFiles: 'launcher:hold-files',
+  holdLink: 'launcher:hold-link',
+  keepOpen: 'launcher:keep-open',
+  keptOpen: 'launcher:kept-open',
+  paste: 'launcher:paste',
   holdItems: 'launcher:hold-items',
   icons: 'launcher:icons',
   jobAction: 'launcher:job-action',
@@ -256,6 +262,13 @@ export const LAUNCHER_IPC = {
   willHide: 'launcher:will-hide',
 } as const;
 
+/** What the empty launcher offers to paste. */
+export type CopiedThing = 'files' | 'image';
+
+/** What ⌘V did: held something, or nothing, and then the text goes in the
+ *  field, or why there is none. */
+export type PasteAnswer = { held: true } | { held: false; note?: string };
+
 /** What main noticed as the panel showed (`launcher:context`), sent after
  *  `launcher:shown`, each part as it is known. */
 export interface LauncherContext {
@@ -263,6 +276,8 @@ export interface LauncherContext {
   clipboardHost?: string;
   /** What couldn't be said meanwhile: macOS refused the notification. */
   note?: string;
+  /** Files or a picture on the clipboard, not read: only that they are. */
+  copied?: CopiedThing;
   /** The app in front, by name. */
   frontApp?: string;
   /** That macOS won't let Offlane ask Finder what is selected. What is

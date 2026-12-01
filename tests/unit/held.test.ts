@@ -695,7 +695,7 @@ describe('files that moved, or aren’t what they seem', () => {
     );
     assert.deepEqual(read, ['/a/clip.ts', '/a/index.ts', '/a/gone.ts']);
     const { held } = make();
-    held.hold(['/a/index.ts'], 'finder', ['file']);
+    held.hold(['/a/index.ts'], 'finder', { kinds: ['file'] });
     assert.equal(held.state()?.note, 'Nothing here opens this kind of file.');
   });
 
