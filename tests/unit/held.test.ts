@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import type { Described } from '../../main/launcher/facts';
 import { Held, pathsToHold } from '../../main/launcher/held';
 import {
   actionTitle,
@@ -32,13 +33,12 @@ const tools: ToolInfo[] = [
 const toolsFor = (kinds: FileKind[]) => toolsForKinds(kinds, tools, [], {}, 0);
 
 /** A Held, everything it told the page, and ids that count up. */
-function make(picture?: (file: string) => Promise<string | null>) {
+function make() {
   const pushed: (HeldState | null)[] = [];
   let next = 0;
   const held = new Held({
     toolsFor,
     push: (state) => pushed.push(state),
-    picture,
     newId: () => `h${++next}`,
   });
   return { held, pushed };
@@ -204,21 +204,38 @@ describe('Held', () => {
     }
   });
 
-  test('an image’s picture follows, unless the hold has changed', async () => {
-    const waits: ((picture: string) => void)[] = [];
-    const { held, pushed } = make(
-      () => new Promise((resolve) => waits.push(resolve)),
+  test('what is learnt follows, unless the hold has changed', () => {
+    const tells: ((found: Described) => void)[] = [];
+    const signals: AbortSignal[] = [];
+    const pushed: (HeldState | null)[] = [];
+    let next = 0;
+    const held = new Held({
+      toolsFor,
+      push: (state) => pushed.push(state),
+      newId: () => `h${++next}`,
+      look: (_files, signal, tell) => {
+        signals.push(signal);
+        tells.push(tell);
+      },
+    });
+    held.hold(['/a/one.mov'], 'finder');
+    held.hold(['/a/two.mov'], 'finder');
+    // Holding anew stops looking at what was held.
+    assert.deepEqual(
+      signals.map(({ aborted }) => aborted),
+      [true, false],
     );
-    held.hold(['/a/one.png'], 'finder');
-    held.hold(['/a/two.png'], 'finder');
-    waits[0]('data:image/png;base64,old');
-    waits[1]('data:image/png;base64,new');
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(pushed.length, 3);
-    assert.equal(pushed[2]?.id, 'h2');
-    assert.equal(pushed[2]?.thumbnail, 'data:image/png;base64,new');
-    // The picture never changes the rows.
-    assert.deepEqual(ids(pushed[2]), ids(pushed[1]));
+    tells[0]({ details: 'old' });
+    tells[1]({ details: '0:05 · 1.0 MB' });
+    tells[1]({ thumbnail: 'data:image/jpeg;base64,x' });
+    assert.equal(pushed.length, 4);
+    assert.equal(pushed[3]?.details, '0:05 · 1.0 MB');
+    assert.equal(pushed[3]?.thumbnail, 'data:image/jpeg;base64,x');
+    // What follows never changes the rows.
+    assert.deepEqual(ids(pushed[3]), ids(pushed[1]));
+    // Letting go stops it.
+    held.release();
+    assert.equal(signals[1].aborted, true);
   });
 
   test('a link: its site, and nothing to do with it yet', () => {

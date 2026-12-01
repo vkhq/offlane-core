@@ -312,3 +312,60 @@ export function checkHoldItems(request: unknown): {
   }
   return { ids: [...new Set(ids as string[])], add: add === true };
 }
+
+/** What is known of a held file, for the person and for choosing what to
+ *  offer. Several files: their count, and the size of them all. */
+export interface HeldFacts {
+  name: string;
+  ext: string;
+  kind: FileKind;
+  count: number;
+  size?: number;
+  /** Seconds. */
+  duration?: number;
+  /** As the picture is seen, after a phone's rotation. */
+  width?: number;
+  height?: number;
+  videoCodec?: string;
+  audioTracks?: number;
+}
+
+/** A size as the footer says it: "248 MB", "1.2 GB", "900 KB". */
+export function sizeText(bytes: number): string {
+  const units = ['bytes', 'KB', 'MB', 'GB', 'TB'];
+  let size = bytes;
+  let unit = 0;
+  while (size >= 1000 && unit < units.length - 1) {
+    size /= 1000;
+    unit += 1;
+  }
+  if (unit === 0) return bytes === 1 ? '1 byte' : `${bytes} bytes`;
+  return `${size < 10 ? size.toFixed(1) : Math.round(size)} ${units[unit]}`;
+}
+
+/** A length as the footer says it: "1:42", "1:02:05". */
+export function durationText(seconds: number): string {
+  const whole = Math.round(seconds);
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const s = String(whole % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+/** What the footer says of what is held: "1:42 · 248 MB · 1920 × 1080" for
+ *  one file; the count and their total size for several. */
+export function factsDetails(facts: HeldFacts): string | undefined {
+  const parts =
+    facts.count > 1
+      ? [
+          `${facts.count} files`,
+          facts.size !== undefined && sizeText(facts.size),
+        ]
+      : [
+          facts.duration !== undefined && durationText(facts.duration),
+          facts.size !== undefined && sizeText(facts.size),
+          facts.width && facts.height && `${facts.width} × ${facts.height}`,
+        ];
+  const said = parts.filter((part): part is string => !!part);
+  return said.length > (facts.count > 1 ? 1 : 0) ? said.join(' · ') : undefined;
+}
