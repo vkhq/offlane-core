@@ -568,6 +568,76 @@ describe('in History', () => {
     assert.equal(listed.meta.duration, 3);
   });
 
+  test('several files open as their page would have them', async () => {
+    const { sessions, deps } = setupHistory();
+    const files = ['a', 'b', 'c', 'd', 'e'].map((name) => {
+      const file = path.join(dir, `${name}.mov`);
+      writeFileSync(file, name);
+      return file;
+    });
+    await recordQuickRun(
+      {
+        toolId: 'convert-video',
+        files,
+        jobs: files.map(
+          (_, at) =>
+            ({ id: `j${at}`, status: at === 0 ? 'done' : 'queued' }) as ToolJob,
+        ),
+        options: {
+          format: {
+            kind: 'select',
+            label: 'Format',
+            options: ['MP4', 'MOV'],
+            value: 'MP4',
+          },
+        } as unknown as Options,
+        values: { format: 'MOV' },
+        done: 'Converted',
+      },
+      deps,
+    );
+    const [listed] = sessions.list();
+    assert.equal(listed.title, 'a.mov and 4 more');
+    assert.equal(listed.summary, 'MOV');
+    assert.equal(listed.meta.done, 'Converted');
+    // One that ended before it was saved is saved as ended.
+    assert.deepEqual(listed.meta.jobs, {
+      j0: 'done',
+      j1: 'running',
+      j2: 'running',
+      j3: 'running',
+      j4: 'running',
+    });
+    const state = JSON.parse(sessions.get(listed.id)?.state ?? '');
+    // The keys its page keeps with its tab, and nothing else.
+    assert.deepEqual(Object.keys(state).sort(), [
+      'attachments',
+      'items',
+      'jobs',
+      'link',
+      'notice',
+      'session',
+      'steps',
+      'values',
+    ]);
+    assert.deepEqual(state.values, { format: 'MOV' });
+    assert.deepEqual(state.jobs, ['j0', 'j1', 'j2', 'j3', 'j4']);
+    // Each file by the token a page would have for it, in order.
+    assert.deepEqual(
+      state.items.map(({ token }: { token: string }) =>
+        sessions.filePath(token),
+      ),
+      files,
+    );
+    assert.deepEqual(
+      state.items.map(({ token }: { token: string }) => token),
+      files.map(
+        (file) => sessions.addFile(file, { name: '', size: 0, type: '' }).token,
+      ),
+    );
+    assert.ok(!JSON.stringify(state).includes(dir));
+  });
+
   test('one removed meanwhile doesn’t come back', async () => {
     const { sessions, deps } = setupHistory();
     await recordQuickRun(run([clip], 'j1'), {
