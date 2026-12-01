@@ -741,3 +741,12 @@ export {
   channelsName,
   originalFile,
 } from '../shared/audioTracks';
+
+// Saving an output safely: made in a temporary folder beside it, moved into
+// place when whole, never over a file that is there.
+export { writeOutput } from '../main/tools/output';
+
+// Images, worked on in their own process (src/main/images).
+export { runImage } from '../main/images/run';
+export { convertFormats } from '../main/images/formats';
+export { turnOf, widthOf, type ImageOp } from '../main/images/plan';

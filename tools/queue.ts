@@ -494,15 +494,20 @@ export class ToolQueue extends EventEmitter<{
     try {
       await entry.handler.run(context);
       if (entry.controller.signal.aborted) throw new Error('Cancelled');
+      // A name asked for but never written isn't an output: a job can end
+      // done with none, as a picture already as small as it gets does.
+      entry.outputs = entry.outputs.filter((output) => existsSync(output));
       this.update(entry, {
         status: 'done',
         progress: 100,
         ...(note && { note }),
         outputs: entry.outputs.map((output) => path.basename(output)),
-        outputSize: entry.outputs.reduce(
-          (total, output) => total + (sizeOf(output) ?? 0),
-          0,
-        ),
+        ...(entry.outputs.length > 0 && {
+          outputSize: entry.outputs.reduce(
+            (total, output) => total + (sizeOf(output) ?? 0),
+            0,
+          ),
+        }),
       });
     } catch (error) {
       for (const output of entry.outputs) rmSync(output, { force: true });
