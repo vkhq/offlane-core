@@ -14,7 +14,7 @@ import {
   type HeldRow,
   heldRowId,
 } from './held';
-import type { Launch } from './launch';
+import { type Launch, runs } from './launch';
 
 /** The most rows offered for tools before anything is typed: the rest are
  *  found by typing. */
@@ -65,6 +65,32 @@ export const KIND_ORDER: Readonly<Record<FileKind, readonly string[]>> = {
   ],
   file: [],
 };
+
+/** Tools never run on ↵, whatever their launch says: one changes the
+ *  files themselves (Batch Rename), others need a password or a signature
+ *  the person gives on the page. */
+export const NEVER_RUN: readonly string[] = [
+  'batch-rename',
+  'add-password',
+  'remove-password',
+  'sign-pdf',
+];
+
+/**
+ * Whether ↵ runs a tool's row for these files, rather than opening the
+ * tool: it runs as it is or with a choice, isn't one never run, and has
+ * the values only the file can tell (one Extract Audio track), as far as
+ * is known yet.
+ */
+export function runsFor(
+  toolId: string,
+  launch: Launch,
+  facts: readonly HeldFacts[],
+): boolean {
+  if (!runs(launch.kind) || NEVER_RUN.includes(toolId)) return false;
+  if (!launch.defaultsFor) return true;
+  return facts.length === 1 && launch.defaultsFor(facts[0]) !== null;
+}
 
 /** A tool without a launch.ts opens, as an editor does. */
 const opens = (name: string): Launch => ({ kind: 'editor', action: name });
@@ -206,9 +232,12 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
       const detail = detailOf?.(tool.id);
       // Its own page asks for the toolkit, and installs it: there it opens.
       const toolkit = input.missingToolkit?.(tool.id);
+      // ↵ runs it, unless it must be opened, here or for this file.
+      const does: HeldRow['does'] =
+        !toolkit && runsFor(tool.id, launch, scope.facts) ? 'run' : 'open';
       const base = {
         toolId: tool.id,
-        does: 'open' as const,
+        does,
         ...(detail && { detail }),
         ...(toolkit && {
           blocked: {
@@ -254,6 +283,7 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
           drafts.push({
             row: {
               ...base,
+              does: 'open',
               id: heldRowId(holdId, tool.id),
               title: `${tool.name}…`,
               section: 'adjust',
@@ -267,6 +297,7 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
       drafts.push({
         row: {
           ...base,
+          does: runsAsIs ? base.does : 'open',
           id: heldRowId(holdId, `${tool.id}${suffix}`),
           title: files ? titled(launch.action) : tool.name,
           section: runsAsIs ? 'now' : 'adjust',
@@ -366,12 +397,17 @@ export function dimRows(
     if (row.blocked) return row;
     // A row for the files of one kind is about those alone.
     const kind = heldKindOf(row.id);
-    const problem = rowProblem(
-      row,
-      kind ? facts.filter((one) => one.kind === kind) : facts,
-      launchOf,
-    );
-    return problem ? { ...row, blocked: { reason: problem } } : row;
+    const these = kind ? facts.filter((one) => one.kind === kind) : facts;
+    const problem = rowProblem(row, these, launchOf);
+    if (problem) return { ...row, blocked: { reason: problem } };
+    // What the file tells may let ↵ run what had to open (one sound track
+    // to extract): said in place, as the row stays where it is.
+    const launch = row.toolId ? launchOf(row.toolId) : undefined;
+    if (row.section !== 'now' || !row.toolId || !launch?.defaultsFor) {
+      return row;
+    }
+    const does = runsFor(row.toolId, launch, these) ? 'run' : 'open';
+    return does === row.does ? row : { ...row, does };
   });
 }
 

@@ -5,13 +5,7 @@ import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf } from './clipboard';
 import { isFallbackLink } from './fallbacks';
 import { FINDER_REFUSED_ID } from './finder';
-import {
-  heldChoiceOf,
-  heldFileOf,
-  heldFileTitle,
-  heldToolOf,
-  parseHeldRowId,
-} from './held';
+import { heldFileOf, heldFileTitle, parseHeldRowId } from './held';
 import { CHOICE_ID } from './launch';
 import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
 import { isLibraryId } from './quicklinks-library';
@@ -233,7 +227,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'delete-snippet': 'Delete Snippet',
   'run-script': 'Run Script',
   do: 'Open in Tool',
-  adjust: 'Open to Adjust',
+  adjust: 'Adjust',
 };
 
 /** Keys that do an action from a list, without the ⌘K panel. */
@@ -489,14 +483,6 @@ export function checkRunRequest(
     if (typeof toolId !== 'string' || !tools.includes(toolId)) return null;
     if (!toolIds.has(toolId)) return null;
     return { ...item, action, query, inTool: toolId };
-  }
-  // On what is held, the tool and its choice are the row's own.
-  if (item.kind === 'held' && action === 'quick-run') {
-    const inTool = heldToolOf(item.itemId);
-    const inChoice = heldChoiceOf(item.itemId);
-    return inTool
-      ? { ...item, action, query, inTool, ...(inChoice && { inChoice }) }
-      : null;
   }
   // A row of the File section is only done.
   if (item.kind === 'held' && heldFileOf(item.itemId) && action !== 'do') {

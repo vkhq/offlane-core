@@ -74,15 +74,15 @@ describe('the rows offered', () => {
   test('one video: at most twelve before typing, each tool once at least', () => {
     const rows = rowsFor(['video']);
     assert.deepEqual(shown(rows), [
-      'now · Compress Video · open',
-      'now · Convert to MP4 · open',
-      'now · Convert to MOV · open',
+      'now · Compress Video · run',
+      'now · Convert to MP4 · run',
+      'now · Convert to MOV · run',
       'now · Extract Original Audio · open',
-      'now · Mute Video · open',
-      'now · Resize to 1920 × 1080 · open',
-      'now · Change to 9:16 with Bars · open',
-      'now · Speed Up to 1.5× · open',
-      'now · Rotate 90° Right · open',
+      'now · Mute Video · run',
+      'now · Resize to 1920 × 1080 · run',
+      'now · Change to 9:16 with Bars · run',
+      'now · Speed Up to 1.5× · run',
+      'now · Rotate 90° Right · run',
       'adjust · Trim Video · open',
       'adjust · Video to GIF · open',
       'adjust · Crop Video · open',
@@ -99,15 +99,15 @@ describe('the rows offered', () => {
 
   test('one WAV: Convert to MP3 first, and every row fits', () => {
     assert.deepEqual(lines(rowsFor(['audio'])), [
-      'now · Convert to MP3 · open',
-      'now · Convert to M4A · open',
-      'now · Convert to WAV · open · typed',
-      'now · Convert to FLAC · open · typed',
-      'now · Convert to OGG · open · typed',
-      'now · Convert to Opus · open · typed',
-      'now · Convert to AIFF · open · typed',
-      'now · Convert to ALAC · open · typed',
-      'now · Clean Up Audio · open',
+      'now · Convert to MP3 · run',
+      'now · Convert to M4A · run',
+      'now · Convert to WAV · run · typed',
+      'now · Convert to FLAC · run · typed',
+      'now · Convert to OGG · run · typed',
+      'now · Convert to Opus · run · typed',
+      'now · Convert to AIFF · run · typed',
+      'now · Convert to ALAC · run · typed',
+      'now · Clean Up Audio · run',
       'adjust · Convert Audio… · open',
       'adjust · Trim Audio · open',
     ]);
@@ -115,10 +115,10 @@ describe('the rows offered', () => {
 
   test('five videos: Merge first, then those that take them all', () => {
     assert.deepEqual(shown(rowsFor(Array(5).fill('video'))), [
-      'now · Compress Video · open',
-      'now · Convert to MP4 · open',
-      'now · Convert to MOV · open',
-      'now · Mute Video · open',
+      'now · Compress Video · run',
+      'now · Convert to MP4 · run',
+      'now · Convert to MOV · run',
+      'now · Mute Video · run',
       'adjust · Merge Videos · open',
       'adjust · Convert Video… · open',
     ]);
@@ -133,8 +133,8 @@ describe('the rows offered', () => {
       used: { 'rotate-video': 3, 'crop-video': 1 },
     });
     assert.deepEqual(shown(rows).slice(0, 2), [
-      'now · Rotate 90° Right · open',
-      'now · Rotate 90° Left · open',
+      'now · Rotate 90° Right · run',
+      'now · Rotate 90° Left · run',
     ]);
     assert.deepEqual(
       rows
@@ -549,17 +549,17 @@ describe('several kinds at once', () => {
 
   test('offer what can be done to the files of each kind', () => {
     assert.deepEqual(shown(mixed()), [
-      'now · Compress the 3 videos · open',
-      'now · Convert the 3 videos to MP4 · open',
-      'now · Convert the 3 videos to WebM · open',
-      'now · Mute the 3 videos · open',
-      'now · Compress the 2 images · open',
-      'now · Convert the 2 images to JPEG · open',
-      'now · Convert the 2 images to WebP · open',
-      'now · Resize the 2 images to 1920 px · open',
-      'now · Resize the 2 images to 1280 px · open',
-      'now · Rotate the 2 images 90° Right · open',
-      'now · Remove Metadata from the 2 images · open',
+      'now · Compress the 3 videos · run',
+      'now · Convert the 3 videos to MP4 · run',
+      'now · Convert the 3 videos to WebM · run',
+      'now · Mute the 3 videos · run',
+      'now · Compress the 2 images · run',
+      'now · Convert the 2 images to JPEG · run',
+      'now · Convert the 2 images to WebP · run',
+      'now · Resize the 2 images to 1920 px · run',
+      'now · Resize the 2 images to 1280 px · run',
+      'now · Rotate the 2 images 90° Right · run',
+      'now · Remove Metadata from the 2 images · run',
       'adjust · Merge the 3 videos · open',
     ]);
     for (const row of mixed()) {
@@ -602,5 +602,49 @@ describe('several kinds at once', () => {
       kindTitle('Speed Up to 2×', files, { choice: true }),
       'Speed Up the 3 videos to 2×',
     );
+  });
+});
+
+describe('what ↵ does as the file is learnt', () => {
+  test('Extract Audio opens until one sound track is known, then runs', () => {
+    const rows = rowsFor(['video']);
+    const extract = (list: typeof rows) =>
+      list
+        .filter(
+          ({ toolId, section }) =>
+            toolId === 'extract-audio' && section === 'now',
+        )
+        .map(({ does }) => does);
+    assert.deepEqual(extract(rows), [
+      'open',
+      'open',
+      'open',
+      'open',
+      'open',
+      'open',
+    ]);
+    const one = dimRows(
+      rows,
+      [{ ...namedFacts('a.mov', 'video'), audioTracks: 1 }],
+      (id) => launches.get(id),
+    );
+    assert.deepEqual(extract(one), ['run', 'run', 'run', 'run', 'run', 'run']);
+    assert.deepEqual(
+      one.map(({ id }) => id),
+      rows.map(({ id }) => id),
+    );
+    const two = dimRows(
+      rows,
+      [{ ...namedFacts('a.mov', 'video'), audioTracks: 2 }],
+      (id) => launches.get(id),
+    );
+    assert.deepEqual(extract(two), [
+      'open',
+      'open',
+      'open',
+      'open',
+      'open',
+      'open',
+    ]);
   });
 });

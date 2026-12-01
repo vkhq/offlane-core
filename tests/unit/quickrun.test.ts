@@ -438,17 +438,27 @@ describe('asking', () => {
       ask({ itemId: 'file:a', toolId: 'mute-video' })?.inTool,
       'mute-video',
     );
+    // And a choice, by a well-formed id; main checks it is one it offered.
+    assert.equal(
+      ask({ itemId: 'file:a', toolId: 'mute-video', choice: 'mp3' })?.inChoice,
+      'mp3',
+    );
+    for (const choice of ['MP3', '../x', 5, '', 'a'.repeat(40)]) {
+      assert.equal(
+        ask({ itemId: 'file:a', toolId: 'mute-video', choice }),
+        null,
+        String(choice),
+      );
+    }
     for (const toolId of [undefined, 5, 'nope']) {
       assert.equal(ask({ itemId: 'file:a', toolId }), null);
     }
     assert.equal(ask({ itemId: 'file:b', toolId: 'mute-video' }), null);
   });
 
-  test('for held files the tool is the row’s, whatever is named', () => {
-    assert.equal(
-      ask({ itemId: row, toolId: 'trim-video' })?.inTool,
-      'mute-video',
-    );
+  test('held files are run by their row, never asked of it', () => {
+    assert.equal(ask({ itemId: row, toolId: 'trim-video' }), null);
+    assert.equal(ask({ itemId: row, toolId: 'mute-video' }), null);
     assert.equal(ask({ itemId: 'context:copied-link' }), null);
     assert.equal(ask({ itemId: 'tool:mute-video' }), null);
   });

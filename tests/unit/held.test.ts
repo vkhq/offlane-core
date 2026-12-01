@@ -379,11 +379,10 @@ describe('running a held row', () => {
     assert.equal(ask({ itemId: row, action: 'trash' }), null);
   });
 
-  test('a quick conversion is the row’s own tool, whatever is named', () => {
-    assert.equal(
-      ask({ itemId: row, action: 'quick-run', toolId: 'trim-video' })?.inTool,
-      'mute-video',
-    );
+  test('a row runs itself: no quick conversion is asked of it', () => {
+    for (const toolId of ['mute-video', 'trim-video', undefined]) {
+      assert.equal(ask({ itemId: row, action: 'quick-run', toolId }), null);
+    }
     assert.equal(ask({ itemId: reveal, action: 'quick-run' }), null);
   });
 
@@ -392,17 +391,14 @@ describe('running a held row', () => {
     assert.equal(ask({ itemId: reveal, action: 'adjust' }), null);
   });
 
-  test('⌘K: the row, then its quick conversions', () => {
+  test('⌘K: the row, and opening it to adjust', () => {
     assert.deepEqual(
-      describeActions(
-        { kind: 'held', itemId: row },
-        [],
-        [{ toolId: 'mute-video', title: 'Mute Video' }],
-      ).map(({ id, title, toolId }) => [id, title, toolId]),
+      describeActions({ kind: 'held', itemId: row }).map(
+        ({ id, title, shortcut }) => [id, title, shortcut],
+      ),
       [
-        ['do', 'Open in Tool', undefined],
-        ['adjust', 'Open to Adjust', undefined],
-        ['quick-run', 'Mute Video', 'mute-video'],
+        ['do', 'Open in Tool', '↵'],
+        ['adjust', 'Adjust', '⌘↵'],
       ],
     );
     assert.deepEqual(
