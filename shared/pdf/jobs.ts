@@ -10,6 +10,7 @@
 //
 // No Electron, Node, React or engine imports, so the page, main, the worker
 // and the unit tests all load it.
+import { MAX_TARGET, MIN_TARGET } from './compress';
 import { type PagePlan, parsePlan } from './plan';
 import type { Turn } from './types';
 
@@ -64,7 +65,14 @@ export type PdfJob =
       plan: PagePlan;
       keep: { outline: boolean; perFile: boolean; fields: boolean };
     }
-  | { kind: 'compress'; input: string; preset: CompressPreset }
+  | {
+      kind: 'compress';
+      input: string;
+      preset: CompressPreset;
+      /** If given, the file is to be under this many bytes: presets are
+       *  tried from the best looking down until one is. */
+      target?: number;
+    }
   | {
       kind: 'pictures';
       input: string;
@@ -301,7 +309,16 @@ function parseJob(raw: unknown): PdfJob | null {
       if (!isJobPath(job.input) || !preset) return null;
       const { dpi, quality } = preset;
       if (!isWhole(dpi, 36, 600) || !isWhole(quality, 1, 100)) return null;
-      return { kind: 'compress', input: job.input, preset: { dpi, quality } };
+      const { target } = job;
+      if (target !== undefined && !isWhole(target, MIN_TARGET, MAX_TARGET)) {
+        return null;
+      }
+      return {
+        kind: 'compress',
+        input: job.input,
+        preset: { dpi, quality },
+        ...(target !== undefined && { target }),
+      };
     }
     case 'pictures': {
       const pages = pageList(job.pages);
