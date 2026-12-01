@@ -88,7 +88,7 @@ describe('messages to and from the reader', () => {
       { ...picture(3), doc: '../../etc/passwd' },
       { ...open(), path: 'relative.pdf' },
       { do: 'unlock', doc, path: '/a.pdf', password: 'x'.repeat(128) },
-      { do: 'search', doc, query: '', from: 0 },
+      { do: 'search', doc, query: '', from: 0, skip: 0 },
       { do: 'eval', doc },
       null,
     ]) {
@@ -138,7 +138,10 @@ describe('messages to and from the reader', () => {
     assert.equal(checkAnswer({ do: 'close', doc }, null), null);
     assert.equal(checkAnswer({ do: 'close', doc }, {}), undefined);
     assert.equal(
-      checkAnswer({ do: 'search', doc, query: 'a', from: 0 }, Array(1_001)),
+      checkAnswer(
+        { do: 'search', doc, query: 'a', from: 0, skip: 0 },
+        Array(1_001),
+      ),
       undefined,
     );
   });

@@ -24,8 +24,13 @@ import {
   type PdfId,
   type PdfOpened,
 } from '../../shared/pdf/types';
-import { PdfError, isPdfId } from './messages';
-import type { PdfReader } from './reader';
+import {
+  PdfError,
+  type ReaderAnswers,
+  type ReaderAsk,
+  isPdfId,
+} from './messages';
+import type { AskOptions, PdfReader } from './reader';
 import { type PdfSecrets, TOO_FAST } from './secrets';
 
 type FailedReason = Extract<PdfOpened, { state: 'failed' }>['reason'];
@@ -245,6 +250,25 @@ export class PdfDocs {
       version: doc.version,
       locked: doc.state === 'locked',
     };
+  }
+
+  /**
+   * Asks the reader about the PDF `ask.doc`, which the window `owner` must
+   * have open, and unlocked. The answer is the reader's, as main checked it.
+   */
+  async read<A extends Exclude<ReaderAsk, { path: string }>>(
+    owner: number,
+    ask: A,
+    options: AskOptions = {},
+  ): Promise<ReaderAnswers[A['do']]> {
+    const doc = this.mine(owner, ask.doc);
+    if (!doc || doc.state === 'opening') {
+      throw new PdfError('That PDF isn’t open any more.');
+    }
+    if (doc.state === 'locked') {
+      throw new PdfError('This PDF needs its password first.');
+    }
+    return this.deps.reader().ask(ask, options);
   }
 
   /** Whether the file of the open PDF `id` is as it was when it opened;

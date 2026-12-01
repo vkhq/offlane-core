@@ -2,6 +2,7 @@
 // never gets a path or the file's bytes.
 // No Electron, Node, React or engine imports, so the page and the unit tests
 // load it.
+import type { FormField, Hit, OutlineItem, PageText } from './text';
 
 /** A random id for one open PDF, which belongs to one window and dies with
  *  its tab. Matches ^[A-Za-z0-9_-]{16,64}$. */
@@ -55,6 +56,10 @@ export const PDF_IPC = {
   close: 'pdf:close',
   unlock: 'pdf:unlock',
   setSecret: 'pdf:set-secret',
+  outline: 'pdf:outline',
+  text: 'pdf:text',
+  search: 'pdf:search',
+  fields: 'pdf:fields',
 } as const;
 
 /** What the preload gives a page as window.pdf. Every call but `close`
@@ -74,4 +79,15 @@ export interface PdfApi {
    * was unlocked with; with no id, for `password`, which can't be empty.
    */
   setSecret(id: PdfId | null, password: string): Promise<string>;
+  /** Its bookmarks, with the page each goes to. */
+  outline(id: PdfId): Promise<OutlineItem[]>;
+  /** The words on a page, from 0, with their boxes; and whether the page
+   *  looks blank or scanned. */
+  text(id: PdfId, page: number): Promise<PageText>;
+  /** Where words are, case and accents aside, in page order; pages near
+   *  `from` are searched first. A newer search of the same PDF stops this
+   *  one, which then fails as "Cancelled". */
+  search(id: PdfId, query: string, from?: number): Promise<Hit[]>;
+  /** Its form fields, each where it is on its page. */
+  fields(id: PdfId): Promise<FormField[]>;
 }

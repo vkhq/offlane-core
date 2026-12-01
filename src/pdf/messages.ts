@@ -22,6 +22,16 @@ import {
   isPassword,
   jobInputs,
 } from '../../shared/pdf/jobs';
+import {
+  type FormField,
+  type OutlineItem,
+  type PageText,
+  type SearchPart,
+  checkFields,
+  checkOutline,
+  checkPageText,
+  checkSearchPart,
+} from '../../shared/pdf/text';
 import type { PdfId, PdfOpened } from '../../shared/pdf/types';
 
 /** Something went wrong with a PDF, said in words a person can read. */
@@ -78,7 +88,9 @@ export type ReaderAsk =
   | { do: 'close'; doc: PdfId }
   | { do: 'outline'; doc: PdfId }
   | { do: 'text'; doc: PdfId; page: number }
-  | { do: 'search'; doc: PdfId; query: string; from: number }
+  /** Searches from the page `from`, nearest pages first, going on past the
+   *  first `skip` of them, which an earlier part searched. */
+  | { do: 'search'; doc: PdfId; query: string; from: number; skip: number }
   | { do: 'fields'; doc: PdfId }
   | { do: 'picture'; doc: PdfId; page: number; width: PictureWidth };
 
@@ -103,16 +115,15 @@ export type PagePicture = {
   bytes: Uint8Array;
 };
 
-/** What each kind of ask is answered with. Those whose shape is settled
- *  alongside the work that makes them are, until then, plain data. */
+/** What each kind of ask is answered with. */
 export type ReaderAnswers = {
   open: PdfOpened;
   unlock: PdfOpened;
   close: null;
-  outline: unknown[];
-  text: Record<string, unknown>;
-  search: unknown[];
-  fields: unknown[];
+  outline: OutlineItem[];
+  text: PageText;
+  search: SearchPart;
+  fields: FormField[];
   picture: PagePicture;
 };
 
@@ -262,8 +273,15 @@ export function checkAsk(raw: unknown): ReaderAsk | null {
       return typeof ask.query === 'string' &&
         ask.query.length > 0 &&
         ask.query.length <= 1_000 &&
-        isPage(ask.from)
-        ? { do: 'search', doc, query: ask.query, from: ask.from }
+        isPage(ask.from) &&
+        isPage(ask.skip)
+        ? {
+            do: 'search',
+            doc,
+            query: ask.query,
+            from: ask.from,
+            skip: ask.skip,
+          }
         : null;
     case 'picture':
       return isPage(ask.page) &&
@@ -423,9 +441,7 @@ const MAX_PICTURE_BYTES = 64 * 1024 * 1024;
 
 /**
  * The value of the reader's answer to `ask`, if it is of the shape that ask
- * is answered with; else undefined. Answers whose full shape is settled
- * alongside the work that makes them are, until then, checked for their
- * kind and size only.
+ * is answered with; else undefined.
  */
 export function checkAnswer(ask: ReaderAsk, value: unknown): unknown {
   switch (ask.do) {
@@ -435,14 +451,13 @@ export function checkAnswer(ask: ReaderAsk, value: unknown): unknown {
     case 'close':
       return value === null ? null : undefined;
     case 'outline':
+      return checkOutline(value, MAX_JOB_PAGES) ?? undefined;
     case 'fields':
-      return Array.isArray(value) && value.length <= MAX_JOB_PAGES * 10
-        ? value
-        : undefined;
+      return checkFields(value, MAX_JOB_PAGES) ?? undefined;
     case 'search':
-      return Array.isArray(value) && value.length <= 1_000 ? value : undefined;
+      return checkSearchPart(value, ask.skip, MAX_JOB_PAGES) ?? undefined;
     case 'text':
-      return record(value) ?? undefined;
+      return checkPageText(value, ask.page, MAX_JOB_PAGES) ?? undefined;
     case 'picture': {
       const picture = record(value);
       if (

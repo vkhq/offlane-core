@@ -1,0 +1,136 @@
+// What a page may ask about the words in a PDF it has open: a page's text,
+// a search, the bookmarks and the form fields. Everything the page sends is
+// checked here; what comes back is the reader's answer, already checked by
+// main against the shape it is asked for (see messages.ts).
+//
+// A search is asked of the reader in parts, so a long PDF never holds it
+// for long and the pictures on screen are drawn in between. Each window has
+// one search going for each PDF: a new one stops the last, as does closing
+// the PDF.
+//
+// No Electron import: tests call it with a fake of the documents.
+import {
+  type FormField,
+  type Hit,
+  MAX_HITS,
+  MAX_QUERY,
+  type OutlineItem,
+  type PageText,
+  type SearchPart,
+  inPageOrder,
+} from '../../shared/pdf/text';
+import { MAX_PDF_PAGES } from '../../shared/pdf/types';
+import { CANCELLED, PdfError, isPdfId } from './messages';
+import type { PdfDocs } from './docs';
+
+/** Words for a call whose values aren't ones the page could mean. */
+const REFUSED = 'That can’t be read from this PDF.';
+
+/** A page number from the page: whole, from 0, and one a PDF may have. */
+const isPage = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= 0 &&
+  value < MAX_PDF_PAGES;
+
+/** How soon these answers are wanted: after the pictures on screen, which
+ *  a person sees first, and before the rest. */
+const NEAR = 1;
+
+export class PdfReading {
+  /** The search going for each window and PDF, so a new one stops it. */
+  private searches = new Map<string, AbortController>();
+
+  constructor(private docs: Pick<PdfDocs, 'read'>) {}
+
+  /** The bookmarks of the PDF `id`. */
+  outline(owner: number, id: unknown): Promise<OutlineItem[]> {
+    if (!isPdfId(id)) return Promise.reject(new PdfError(REFUSED));
+    return this.docs.read(
+      owner,
+      { do: 'outline', doc: id },
+      { priority: NEAR },
+    );
+  }
+
+  /** The words on page `page` of the PDF `id`, from 0. */
+  text(owner: number, id: unknown, page: unknown): Promise<PageText> {
+    if (!isPdfId(id) || !isPage(page)) {
+      return Promise.reject(new PdfError(REFUSED));
+    }
+    return this.docs.read(
+      owner,
+      { do: 'text', doc: id, page },
+      { priority: NEAR },
+    );
+  }
+
+  /** The form fields of the PDF `id`. */
+  fields(owner: number, id: unknown): Promise<FormField[]> {
+    if (!isPdfId(id)) return Promise.reject(new PdfError(REFUSED));
+    return this.docs.read(owner, { do: 'fields', doc: id }, { priority: NEAR });
+  }
+
+  /**
+   * Where `query` is in the PDF `id`, case and accents aside, in page order:
+   * at most `MAX_HITS`, those nearest page `from` kept when there are more.
+   * Fails as "Cancelled" when a newer search of the same PDF from the same
+   * window takes its place.
+   */
+  async search(
+    owner: number,
+    id: unknown,
+    query: unknown,
+    from: unknown = 0,
+  ): Promise<Hit[]> {
+    if (
+      !isPdfId(id) ||
+      typeof query !== 'string' ||
+      query.length > MAX_QUERY ||
+      !isPage(from)
+    ) {
+      throw new PdfError(REFUSED);
+    }
+    const key = `${owner}:${id}`;
+    this.searches.get(key)?.abort();
+    const controller = new AbortController();
+    this.searches.set(key, controller);
+    const { signal } = controller;
+    try {
+      const hits: Hit[] = [];
+      if (!query.trim()) return hits;
+      let skip: number | null = 0;
+      while (skip !== null && hits.length < MAX_HITS) {
+        const part: SearchPart = await this.docs.read(
+          owner,
+          { do: 'search', doc: id, query, from, skip },
+          { priority: NEAR, signal },
+        );
+        if (signal.aborted) throw new PdfError(CANCELLED);
+        hits.push(...part.hits.slice(0, MAX_HITS - hits.length));
+        skip = part.next;
+      }
+      return inPageOrder(hits);
+    } finally {
+      if (this.searches.get(key) === controller) this.searches.delete(key);
+    }
+  }
+
+  /** Stops the search the window `owner` has going in the PDF `id`, if
+   *  any: the PDF is being closed. */
+  stop(owner: number, id: unknown) {
+    const key = `${owner}:${String(id)}`;
+    this.searches.get(key)?.abort();
+    this.searches.delete(key);
+  }
+
+  /** Stops every search the window `owner` has going: its page went. */
+  stopAll(owner: number) {
+    for (const [key, controller] of this.searches) {
+      if (key.startsWith(`${owner}:`)) {
+        controller.abort();
+        this.searches.delete(key);
+      }
+    }
+  }
+}
