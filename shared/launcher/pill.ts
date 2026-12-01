@@ -11,7 +11,7 @@ export const PILL_MS = 3000;
 
 /** Its size, in points. */
 export const PILL_WIDTH = 320;
-export const PILL_HEIGHT = 56;
+export const PILL_HEIGHT = 64;
 
 /** How far from the pointer it shows, down and to the right. */
 const OFFSET = 18;
