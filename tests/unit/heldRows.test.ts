@@ -7,13 +7,19 @@ import { toolsForKinds } from '../../shared/launcher/fileTools';
 import { checkRunRequest } from '../../shared/launcher/commands';
 import {
   heldChoiceOf,
+  type HeldFacts,
   heldRowId,
   heldSections,
   type HeldState,
   heldToolOf,
   parseHeldRowId,
 } from '../../shared/launcher/held';
-import { heldRows, MAX_ROWS } from '../../shared/launcher/heldRows';
+import {
+  dimRows,
+  heldRows,
+  MAX_ROWS,
+  namedFacts,
+} from '../../shared/launcher/heldRows';
 import { loadTools } from './toolLaunches';
 
 const tools = loadTools();
@@ -211,5 +217,109 @@ describe('the page', () => {
         null,
       );
     }
+  });
+});
+
+describe('what would change nothing', () => {
+  const named = (name: string, kind: FileKind) => [namedFacts(name, kind)];
+
+  test('an MP3 isn’t offered Convert to MP3', () => {
+    const rows = heldRows({
+      holdId: 'h1',
+      kind: 'audio',
+      count: 1,
+      tools: toolsForKinds(['audio'], ready, [], {}, 0),
+      launchOf: (id) => launches.get(id),
+      facts: named('song.MP3', 'audio'),
+    });
+    assert.deepEqual(
+      rows.filter(({ typed }) => !typed).map(({ title }) => title),
+      [
+        'Convert to M4A',
+        'Convert to WAV',
+        'Clean Up Audio',
+        'Convert Audio…',
+        'Trim Audio',
+      ],
+    );
+    assert.ok(!rows.some(({ title }) => title === 'Convert to MP3'));
+  });
+
+  test('of several, only what changes none of them is left out', () => {
+    const tools = toolsForKinds(['audio', 'audio'], ready, [], {}, 0);
+    const titles = (...names: string[]) =>
+      heldRows({
+        holdId: 'h1',
+        kind: 'audio',
+        count: names.length,
+        tools,
+        launchOf: (id) => launches.get(id),
+        facts: names.map((name) => namedFacts(name, 'audio')),
+      }).map(({ title }) => title);
+    assert.ok(!titles('a.mp3', 'b.mp3').includes('Convert to MP3'));
+    assert.ok(titles('a.mp3', 'b.wav').includes('Convert to MP3'));
+  });
+
+  const video = (more: Partial<HeldFacts>): HeldFacts[] => [
+    { ...namedFacts('clip.mov', 'video'), ...more },
+  ];
+
+  test('learnt later, it is dimmed in place, and why', () => {
+    const rows = rowsFor(['video']);
+    const later = dimRows(rows, video({ width: 1280, height: 720 }), (id) =>
+      launches.get(id),
+    );
+    assert.deepEqual(
+      later.map(({ id }) => id),
+      rows.map(({ id }) => id),
+    );
+    assert.deepEqual(
+      later.flatMap(({ title, blocked }) =>
+        blocked ? [`${title}: ${blocked.reason}`] : [],
+      ),
+      [
+        // Its name says so, but it was offered before that was known.
+        'Convert to MOV: Already MOV',
+        'Resize to 1920 × 1080: Already 1920 × 1080 or smaller',
+        'Resize to 1280 × 720: Already 1280 × 720 or smaller',
+        'Resize to 3840 × 2160: Already 3840 × 2160 or smaller',
+        'Resize to 2560 × 1440: Already 2560 × 1440 or smaller',
+        'Change to 16:9 with Bars: Already 16:9',
+      ],
+    );
+  });
+
+  test('a portrait video is measured on its long side', () => {
+    const later = dimRows(
+      rowsFor(['video']),
+      video({ width: 1080, height: 1920 }),
+      (id) => launches.get(id),
+    );
+    const resize = later.filter(({ toolId }) => toolId === 'resize-video');
+    assert.deepEqual(
+      resize.filter(({ blocked }) => !blocked).map(({ title }) => title),
+      [
+        'Resize to 1280 × 720',
+        'Resize to 854 × 480',
+        'Resize to 640 × 360',
+        'Resize Video…',
+      ],
+    );
+  });
+
+  test('a silent video has no sound to extract', () => {
+    const later = dimRows(rowsFor(['video']), video({ audioTracks: 0 }), (id) =>
+      launches.get(id),
+    );
+    const extract = later.filter(({ toolId }) => toolId === 'extract-audio');
+    assert.ok(extract.length > 1);
+    for (const row of extract) {
+      assert.equal(row.blocked?.reason, 'This video has no sound', row.title);
+    }
+    assert.ok(
+      later
+        .filter(({ toolId }) => toolId !== 'extract-audio')
+        .every(({ blocked }) => blocked?.reason !== 'This video has no sound'),
+    );
   });
 });

@@ -256,6 +256,63 @@ describe('Held', () => {
     assert.equal(signals[1].aborted, true);
   });
 
+  test('what is learnt dims rows in place, and the name leaves some out', () => {
+    let tell: ((found: Described) => void) | undefined;
+    const pushed: (HeldState | null)[] = [];
+    const held = new Held({
+      toolsFor,
+      push: (state) => pushed.push(state),
+      newId: () => 'h1',
+      launchOf: (id) =>
+        id === 'convert-audio'
+          ? {
+              kind: 'choice',
+              action: 'Convert',
+              words: { doing: 'Converting', done: 'Converted' },
+              choices: ['MP3', 'WAV', 'FLAC'].map((format) => ({
+                id: format.toLowerCase(),
+                title: `Convert to ${format}`,
+                values: { format },
+                pointless: (facts) =>
+                  facts.ext === format.toLowerCase()
+                    ? `Already ${format}`
+                    : null,
+                refuses: (facts) =>
+                  format === 'FLAC' && facts.duration === 0
+                    ? 'It is empty'
+                    : null,
+              })),
+            }
+          : undefined,
+      look: (_files, _signal, told) => {
+        tell = told;
+      },
+    });
+    held.hold(['/a/song.mp3'], 'drop');
+    const first = held.state();
+    assert.deepEqual(
+      first?.rows.filter(({ toolId }) => toolId).map(({ title }) => title),
+      ['Convert to WAV', 'Convert to FLAC', 'Convert Audio…'],
+    );
+    tell?.({
+      facts: [
+        { name: 'song.mp3', ext: 'mp3', kind: 'audio', count: 1, duration: 0 },
+      ],
+    });
+    const later = held.state();
+    assert.deepEqual(ids(later), ids(first));
+    assert.deepEqual(
+      later?.rows.map(({ blocked }) => blocked?.reason ?? null),
+      [null, 'It is empty', null, null, null, null, null],
+    );
+    assert.equal(pushed.at(-1), later);
+    // A dimmed row is still one main handed out, to say why on ↵.
+    assert.equal(
+      held.lookup(later?.rows[1].id)?.blocked?.reason,
+      'It is empty',
+    );
+  });
+
   test('a link: its site, and nothing to do with it yet', () => {
     const { held } = make();
     held.holdLink('https://www.example.com/a/b?c=d');

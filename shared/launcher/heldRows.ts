@@ -7,7 +7,7 @@
 // load it.
 import type { FileKind } from '../fileKinds';
 import type { ToolInfo } from './fileTools';
-import { type HeldRow, heldRowId } from './held';
+import { type HeldFacts, type HeldRow, heldRowId } from './held';
 import type { Launch } from './launch';
 
 /** The most rows offered for tools before anything is typed: the rest are
@@ -75,6 +75,8 @@ export interface HeldRowsInput {
   launchOf: (toolId: string) => Launch | undefined;
   /** How much each tool was used for files of this kind, by id. */
   used?: Readonly<Record<string, number>>;
+  /** What is known of each file so far: at least its name. */
+  facts?: readonly HeldFacts[];
   /** What a tool's row says it will do: "quality 80". */
   detailOf?: (toolId: string) => string | undefined;
 }
@@ -118,7 +120,7 @@ export function orderTools(
  * typing. Until running is ready, every row opens its tool.
  */
 export function heldRows(input: HeldRowsInput): HeldRow[] {
-  const { holdId, count, launchOf, detailOf } = input;
+  const { holdId, count, launchOf, detailOf, facts = [] } = input;
   const drafts: Draft[] = [];
   for (const tool of orderTools(input.tools, input)) {
     const launch = launchOf(tool.id) ?? opens(tool.name);
@@ -143,7 +145,11 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
       continue;
     }
     if (launch.kind === 'choice') {
-      (launch.choices ?? []).forEach((choice, index) => {
+      // One its name shows would change nothing isn't offered at all.
+      const useful = (launch.choices ?? []).filter(
+        (choice) => !choice.pointless || !problemOf(choice.pointless, facts),
+      );
+      useful.forEach((choice, index) => {
         drafts.push({
           row: {
             ...base,
@@ -187,8 +193,69 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
     shown.has(drafts[at]) ? row : { ...row, typed: true as const },
   );
   // Do Now first; within a section, in the tools' order.
-  return [
-    ...rows.filter((row) => row.section === 'now'),
-    ...rows.filter((row) => row.section === 'adjust'),
-  ];
+  return dimRows(
+    [
+      ...rows.filter((row) => row.section === 'now'),
+      ...rows.filter((row) => row.section === 'adjust'),
+    ],
+    facts,
+    launchOf,
+  );
 }
+
+/** What one check says of these files: its reason, if it says so of every
+ *  one of them, else null. */
+function problemOf(
+  check: (facts: HeldFacts) => string | null,
+  facts: readonly HeldFacts[],
+): string | null {
+  if (facts.length === 0) return null;
+  const reasons = facts.map(check);
+  return reasons.every((reason) => reason !== null) ? reasons[0] : null;
+}
+
+/** Why a tool's row can't help with these files ("This video has no sound",
+ *  "Already MP3"), from what is known of them; null when it can, or when
+ *  that isn't known yet. */
+export function rowProblem(
+  row: HeldRow,
+  facts: readonly HeldFacts[],
+  launchOf: (toolId: string) => Launch | undefined,
+): string | null {
+  const launch = row.toolId ? launchOf(row.toolId) : undefined;
+  if (!launch) return null;
+  const choice = row.choice
+    ? launch.choices?.find(({ id }) => id === row.choice)
+    : undefined;
+  for (const check of [launch.refuses, choice?.refuses, choice?.pointless]) {
+    const problem = check && problemOf(check, facts);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+/**
+ * The rows as they are, each dimmed with its reason once what is learnt of
+ * the files shows it can't help: never moved or taken away, as the person
+ * may be about to press ↵ on one. A row blocked for another reason (a
+ * toolkit to install) keeps that.
+ */
+export function dimRows(
+  rows: readonly HeldRow[],
+  facts: readonly HeldFacts[],
+  launchOf: (toolId: string) => Launch | undefined,
+): HeldRow[] {
+  return rows.map((row) => {
+    if (row.blocked) return row;
+    const problem = rowProblem(row, facts, launchOf);
+    return problem ? { ...row, blocked: { reason: problem } } : row;
+  });
+}
+
+/** What is known of a file before it is looked at: its name. */
+export const namedFacts = (name: string, kind: FileKind): HeldFacts => ({
+  name,
+  ext: /\.([^./]+)$/.exec(name)?.[1]?.toLowerCase() ?? '',
+  kind,
+  count: 1,
+});
