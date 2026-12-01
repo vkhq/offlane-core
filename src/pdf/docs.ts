@@ -50,6 +50,9 @@ export type DocsDeps = {
   perWindow?: number;
   /** Where the passwords that opened PDFs are kept. None keeps none. */
   secrets?: Pick<PdfSecrets, 'keep' | 'forToken' | 'drop'>;
+  /** Told when the PDF `id` is let go of, or opened again as a new
+   *  version, so what was kept of it can be dropped. */
+  changed?: (id: PdfId) => void;
 };
 
 /** What a file was when it was opened. */
@@ -71,6 +74,8 @@ interface Doc {
   identity: Identity;
   version: number;
   state: 'opening' | 'ready' | 'locked';
+  /** How many pages it has, once it is ready. */
+  pages: number;
 }
 
 /** What a later piece of work needs to know of an open PDF. */
@@ -80,6 +85,8 @@ export interface OpenDoc {
   token: string;
   version: number;
   locked: boolean;
+  /** How many pages it has; none while it is locked. */
+  pages: number;
 }
 
 /** Whether a file is as it was opened, changed, or gone. */
@@ -148,6 +155,7 @@ export class PdfDocs {
       identity: found.identity,
       version: 1,
       state: 'opening',
+      pages: 0,
     };
     this.docs.set(id, doc);
     return this.ask(id, doc);
@@ -183,11 +191,14 @@ export class PdfDocs {
     if ('reason' in found) {
       this.docs.delete(id as PdfId);
       this.deps.secrets?.drop(id as PdfId);
+      this.deps.changed?.(id as PdfId);
       return { state: 'failed', name: doc.name, reason: found.reason };
     }
     doc.path = found.path;
     doc.identity = found.identity;
     doc.version += 1;
+    doc.pages = 0;
+    this.deps.changed?.(id as PdfId);
     return this.ask(id as PdfId, doc);
   }
 
@@ -249,6 +260,7 @@ export class PdfDocs {
       token: doc.token,
       version: doc.version,
       locked: doc.state === 'locked',
+      pages: doc.pages,
     };
   }
 
@@ -369,6 +381,7 @@ export class PdfDocs {
       case 'ready':
         doc.state = 'ready';
         if (known) this.deps.secrets?.keep(doc.owner, id, doc.token, known);
+        doc.pages = opened.info.pages.length;
         return {
           state: 'ready',
           info: {
@@ -384,7 +397,9 @@ export class PdfDocs {
   /** Forgets `id`, and its password, here and in the reader. */
   private forget(id: PdfId) {
     this.deps.secrets?.drop(id);
-    if (this.docs.delete(id)) this.tellClosed(id);
+    if (!this.docs.delete(id)) return;
+    this.tellClosed(id);
+    this.deps.changed?.(id);
   }
 
   /** Tells the reader to close `id`; nothing waits for it. */

@@ -23,6 +23,12 @@ import {
   jobInputs,
 } from '../../shared/pdf/jobs';
 import {
+  type PagePriority,
+  type PageWidth,
+  pagePriorities,
+  pageWidths,
+} from '../../shared/pdf/pageUrl';
+import {
   type FormField,
   type OutlineItem,
   type PageText,
@@ -70,13 +76,25 @@ export type FromJob =
 
 // The reader.
 
-/** The widths a page's picture is drawn at, in pixels. */
-export const PICTURE_WIDTHS = [160, 320, 640, 1280, 2400] as const;
-export type PictureWidth = (typeof PICTURE_WIDTHS)[number];
+/** The widths a page's picture is drawn at, in pixels: the same list a
+ *  page's picture URL names them from. */
+export const PICTURE_WIDTHS = pageWidths;
+export type PictureWidth = PageWidth;
 
 /** How soon an ask is wanted: 0 for what is on screen, 1 for what is near
  *  it, 2 for the rest. */
 export type Priority = 0 | 1 | 2;
+
+/** The priority a picture's URL names in words, as the reader's number: the
+ *  words are listed in that order. */
+export function priorityOf(word: PagePriority): Priority {
+  const at = pagePriorities.indexOf(word);
+  return at === 0 || at === 1 || at === 2 ? at : 2;
+}
+
+/** Said when a page of an open document can't be drawn: asking again won't
+ *  help. */
+export const PAGE_NOT_DRAWN = 'This page couldn’t be shown.';
 
 /** What main asks the reader about an open document. A document is opened
  *  once with its path (and, if it is locked, its password), then named by
