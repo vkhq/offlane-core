@@ -202,8 +202,15 @@ export function heldActions(row: HeldRow): ActionId[] {
   return row.toolId && row.does === 'run' ? ['do', 'adjust'] : ['do'];
 }
 
-/** A held row, as the list shows it. */
-export const heldItem = (row: HeldRow): LauncherItem => ({
+/** What a tool is also found by, and said to be, by its id. */
+export type ToolWords = (
+  toolId: string,
+) => Pick<LauncherItem, 'subtitle' | 'keywords' | 'description'> | undefined;
+
+/** A held row, as the list shows it; a tool's is found by the same words
+ *  as when nothing is held. */
+export const heldItem = (row: HeldRow, words?: ToolWords): LauncherItem => ({
+  ...(row.toolId && words?.(row.toolId)),
   id: row.id,
   source: 'held',
   title: row.title,
@@ -222,12 +229,13 @@ const HEADINGS: Record<HeldRow['section'], string> = {
 export function heldSections(
   state: HeldState,
   query: string,
+  words?: ToolWords,
 ): { heading: string; items: LauncherItem[] }[] {
   const typed = query.trim() !== '';
   return (['now', 'adjust', 'file'] as const).map((section) => {
     const items = state.rows
       .filter((row) => row.section === section)
-      .map(heldItem);
+      .map((row) => heldItem(row, words));
     return {
       heading: HEADINGS[section],
       items: typed ? rank(query, items, undefined, items.length) : items,
@@ -379,29 +387,30 @@ export function factsDetails(facts: HeldFacts): string | undefined {
   return said.length > (facts.count > 1 ? 1 : 0) ? said.join(' · ') : undefined;
 }
 
-/** What Spotlight calls an MPEG transport stream: a ".ts" that is video,
- *  not TypeScript. */
-const VIDEO_TS_TYPES = new Set([
-  'public.mpeg-2-transport-stream',
-  'public.avchd-mpeg-2-transport-stream',
-]);
+/** Whether a name can't tell its kind: a ".ts" is TypeScript far more often
+ *  than video, and macOS itself calls both video. */
+export const needsLook = (name: string) => /\.ts$/i.test(name);
 
-/**
- * A file's kind, by its name and, for a ".ts", what Spotlight says it is
- * (`contentType`; null where it doesn't know). Developers have many
- * TypeScript files, which aren't video. Without asking (undefined), the
- * name alone decides.
- */
-export function kindOf(name: string, contentType?: string | null): FileKind {
-  const kind = fileKindOf(name);
-  if (contentType === undefined || !/\.ts$/i.test(name)) return kind;
-  return contentType !== null && VIDEO_TS_TYPES.has(contentType)
-    ? 'video'
-    : 'file';
-}
+/** A file's kind by its name; a ".ts" is video only once it has been looked
+ *  inside (`stream`), and until then a plain file. */
+export const kindOf = (name: string, stream = false): FileKind =>
+  needsLook(name) && !stream ? 'file' : fileKindOf(name);
 
-/** Whether a name needs Spotlight asked before its kind is known. */
-export const needsContentType = (name: string) => /\.ts$/i.test(name);
+/** A transport stream's packets begin with this byte, every 188 bytes; a
+ *  camera's (192) have four bytes before it. */
+const SYNC = 0x47;
+
+/** How much of a file tells whether it is one. */
+export const STREAM_HEAD = 4 + 192 * 3;
+
+/** Whether a file that begins so is an MPEG transport stream: video. */
+export const isTransportStream = (head: Uint8Array): boolean =>
+  [
+    [0, 188],
+    [4, 192],
+  ].some(([start, size]) =>
+    [0, 1, 2].every((packet) => head[start + size * packet] === SYNC),
+  );
 
 /** Folders macOS shows as one file: apps, libraries, documents of some
  *  apps. They are held as they are, with only the file actions. */

@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import {
-  type Described,
-  type RunProgram,
-  spotlightKinds,
-} from '../../main/launcher/facts';
+import { type Described, lookedKinds } from '../../main/launcher/facts';
 import { FinderSelection } from '../../main/launcher/providers/finder';
 import { Held, pathsToHold } from '../../main/launcher/held';
 import {
@@ -16,10 +12,12 @@ import {
 import type { FileKind } from '../../shared/fileKinds';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import {
+  STREAM_HEAD,
   checkHoldItems,
   displayName,
   goneNote,
   isPackage,
+  isTransportStream,
   kindOf,
   heldFileOf,
   heldNote,
@@ -408,6 +406,15 @@ describe('the page', () => {
       typed.flatMap(({ items }) => items.map(({ title }) => title)),
       ['Mute Video'],
     );
+    // Found by the words a tool is found by with nothing held, too.
+    const words = (id: string) =>
+      id === 'mute-video' ? { keywords: ['silence'] } : undefined;
+    const spoken = (query: string, known?: typeof words) =>
+      heldSections(held.state()!, query, known).flatMap(({ items }) =>
+        items.map(({ title }) => title),
+      );
+    assert.deepEqual(spoken('silence'), []);
+    assert.deepEqual(spoken('silence', words), ['Mute Video']);
   });
 });
 
@@ -528,7 +535,7 @@ describe('⇥ holds a file or a result', () => {
   test('rows main listed, by id', () => {
     assert.deepEqual(
       pathsToHold(['file:/a/demo.mov', 'output:/b/made.mp3'], lookup),
-      { paths: ['/a/demo.mov', '/b/made.mp3'], kinds: ['video', 'audio'] },
+      ['/a/demo.mov', '/b/made.mp3'],
     );
   });
 
@@ -548,7 +555,7 @@ describe('⇥ holds a file or a result', () => {
 
   test('a held result opens in a tool', () => {
     const { held } = make();
-    held.hold(pathsToHold(['output:/b/made.mp3'], lookup).paths, 'search');
+    held.hold(pathsToHold(['output:/b/made.mp3'], lookup), 'search');
     assert.equal(held.state()?.origin, 'search');
     assert.deepEqual(
       held
@@ -657,38 +664,42 @@ describe('files that moved, or aren’t what they seem', () => {
     assert.ok(!isPackage('/a/app'));
   });
 
-  test('a .ts is a video only if Spotlight says so', async () => {
-    assert.equal(kindOf('clip.ts', 'public.mpeg-2-transport-stream'), 'video');
-    assert.equal(kindOf('index.ts', 'com.microsoft.typescript'), 'file');
-    assert.equal(kindOf('index.TS', null), 'file');
-    // Not asked: by its name, as before.
-    assert.equal(kindOf('clip.ts'), 'video');
-    assert.equal(kindOf('clip.mov', 'public.data'), 'video');
-    const asked: string[][] = [];
-    const run: RunProgram = async (_program, args) => {
-      asked.push(args);
-      return Buffer.from(
-        args.at(-1) === '/a/clip.ts'
-          ? 'public.mpeg-2-transport-stream'
-          : '(null)',
-      );
+  test('a .ts is a video only if it is one inside', async () => {
+    assert.equal(kindOf('clip.ts'), 'file');
+    assert.equal(kindOf('index.TS'), 'file');
+    assert.equal(kindOf('clip.ts', true), 'video');
+    assert.equal(kindOf('clip.mov'), 'video');
+    const stream = (start: number, size: number) => {
+      const head = new Uint8Array(STREAM_HEAD);
+      for (let at = start; at < head.length; at += size) head[at] = 0x47;
+      return head;
     };
+    assert.ok(isTransportStream(stream(0, 188)));
+    assert.ok(isTransportStream(stream(4, 192)));
+    // "G" alone, as text may begin, or too short a file.
+    assert.ok(!isTransportStream(new TextEncoder().encode('Go home')));
+    assert.ok(!isTransportStream(new Uint8Array()));
+    const read: string[] = [];
     assert.deepEqual(
-      await spotlightKinds(['/a/clip.ts', '/a/index.ts', '/a/b.mov'], run),
-      ['video', 'file', 'video'],
+      await lookedKinds(
+        ['/a/clip.ts', '/a/index.ts', '/a/b.mov', '/a/gone.ts'],
+        async (file) => {
+          read.push(file);
+          if (file === '/a/gone.ts') throw new Error('ENOENT');
+          return file === '/a/clip.ts'
+            ? stream(0, 188)
+            : new TextEncoder().encode('export const a = 1;');
+        },
+      ),
+      ['video', 'file', 'video', 'file'],
     );
-    assert.equal(asked.length, 2);
-    assert.deepEqual(asked[0].slice(0, 3), [
-      '-name',
-      'kMDItemContentType',
-      '-raw',
-    ]);
+    assert.deepEqual(read, ['/a/clip.ts', '/a/index.ts', '/a/gone.ts']);
     const { held } = make();
     held.hold(['/a/index.ts'], 'finder', ['file']);
     assert.equal(held.state()?.note, 'Nothing here opens this kind of file.');
   });
 
-  test('Finder’s selection is held with what Spotlight says', async () => {
+  test('Finder’s selection is held with what is inside', async () => {
     const found: [string[], FileKind[] | undefined][] = [];
     const finder = new FinderSelection(
       () => true,
@@ -699,7 +710,7 @@ describe('files that moved, or aren’t what they seem', () => {
     );
     await finder.look();
     assert.deepEqual(found, [[['/a/index.ts'], ['file']]]);
-    // Hidden while Spotlight was asked: dropped.
+    // Hidden while they were looked inside: dropped.
     const late = new FinderSelection(
       () => true,
       (paths) => found.push([paths, undefined]),
