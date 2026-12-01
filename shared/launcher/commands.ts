@@ -179,6 +179,7 @@ export const ITEM_ACTIONS = {
     'hold',
     'try-again',
     'change-settings',
+    'undo',
     'dismiss',
   ],
 } as const satisfies Record<Source, readonly ActionId[]>;
@@ -266,6 +267,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   dismiss: 'Dismiss',
   'try-again': 'Try Again',
   'change-settings': 'Change Settings',
+  undo: 'Undo: Move to Trash',
 };
 
 /** Keys that do an action from a list, without the ⌘K panel. */
@@ -297,6 +299,7 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'open-link': ['browser', 'web'],
   pin: ['keep'],
   'cancel-timer': ['stop'],
+  undo: ['trash', 'delete', 'remove'],
 };
 
 /** The order of the ⌘K panel's groups. */

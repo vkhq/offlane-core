@@ -83,7 +83,8 @@ export type ActionId =
   | 'hold'
   | 'dismiss'
   | 'try-again'
-  | 'change-settings';
+  | 'change-settings'
+  | 'undo';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
@@ -271,6 +272,7 @@ export const LAUNCHER_IPC = {
   jobAction: 'launcher:job-action',
   jobs: 'launcher:jobs',
   finished: 'launcher:finished',
+  undo: 'launcher:undo',
   menuHeight: 'launcher:menu-height',
   menuReady: 'launcher:menu-ready',
   painted: 'launcher:painted',

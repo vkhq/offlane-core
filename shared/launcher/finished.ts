@@ -27,6 +27,8 @@ export interface FinishedRun {
   seen: boolean;
   /** Some of it failed, and can be tried again. */
   retry: boolean;
+  /** What it made can be moved to the Trash. */
+  undo?: boolean;
 }
 
 /** A run's row's id. */
@@ -72,6 +74,7 @@ export function finishedActions(run: FinishedRun): ActionId[] {
     'quick-look',
     'hold',
     ...again,
+    ...(run.undo ? (['undo'] as const) : []),
     'dismiss',
   ];
 }
