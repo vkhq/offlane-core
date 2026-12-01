@@ -4,7 +4,7 @@
 // as the launcher works them out for files it holds. No Electron, Node or
 // React imports, so main, the preload, the page and the unit tests load it.
 import type { FileKind } from '../fileKinds';
-import type { SettingValue } from '../tools';
+import type { OutputRef, SettingValue } from '../tools';
 import type { SavedFile } from '../types';
 import type { HeldRow } from './held';
 
@@ -14,8 +14,12 @@ export const WINDOW_IPC = {
 } as const;
 
 /** One of the files given, as the preload names it to main: the path of a
- *  real File, which only the preload can see, or a saved file's token. */
-export type GivenFile = { path: string } | { token: string };
+ *  real File, which only the preload can see, a saved file's token, or what
+ *  a run or a download made, by its job. */
+export type GivenFile =
+  | { path: string }
+  | { token: string }
+  | { output: OutputRef };
 
 /** A row offered for the files given, and what opening its tool fills in. */
 export interface WindowRow extends HeldRow {
@@ -43,6 +47,8 @@ export interface WindowActions {
 export interface WindowActionsApi {
   /** The rows for these files: those dropped (real Files) or pasted. */
   actionsFor(items: readonly (File | SavedFile)[]): Promise<WindowActions>;
+  /** The same, for what earlier runs or downloads made (What's Next?). */
+  actionsForOutputs(outputs: readonly OutputRef[]): Promise<WindowActions>;
 }
 
 /** The most files asked about at once: the most a run takes. */
