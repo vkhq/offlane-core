@@ -264,6 +264,7 @@ export const LAUNCHER_IPC = {
   choose: 'launcher:choose',
   held: 'launcher:held',
   hide: 'launcher:hide',
+  dragOut: 'launcher:drag-out',
   holdFiles: 'launcher:hold-files',
   holdLink: 'launcher:hold-link',
   keepOpen: 'launcher:keep-open',
