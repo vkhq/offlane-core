@@ -796,6 +796,7 @@ describe('starting from a tool’s launch', () => {
 
   function make(remembered?: Record<string, string>) {
     const asked: { toolId: string; values: unknown }[] = [];
+    const ran: unknown[] = [];
     let n = 0;
     const quick = new QuickRuns({
       queue: {
@@ -824,21 +825,24 @@ describe('starting from a tool’s launch', () => {
           'trim-audio': trim,
         })[id],
       remembered: () => remembered,
+      ran: (toolId, values) => void ran.push([toolId, values]),
       visible: () => true,
       changed: () => {},
       notify: () => {},
     });
-    return { quick, asked };
+    return { quick, asked, ran };
   }
 
   test('its values are main’s: the choice’s, over what was remembered', () => {
-    const { quick, asked } = make({ bitrate: '320 kbps', format: 'WAV' });
+    const { quick, asked, ran } = make({ bitrate: '320 kbps', format: 'WAV' });
     quick.start({ toolId: 'convert-audio', choice: 'mp3', paths: ['/a.wav'] });
     assert.deepEqual(asked[0].values, {
       format: 'MP3',
       bitrate: '320 kbps',
       tracks: '',
     });
+    // Noted, to be remembered for next time.
+    assert.deepEqual(ran, [['convert-audio', asked[0].values]]);
     const [shown] = quick.list();
     assert.equal(shown.title, 'Converting a.wav');
     assert.equal(shown.label, 'a.wav');
