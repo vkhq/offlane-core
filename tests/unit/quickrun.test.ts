@@ -353,7 +353,8 @@ describe('its buttons', () => {
   });
 
   test('cancel stops what is left, and it goes, with nothing said', () => {
-    const { quick, notes, end, cancelled } = setup();
+    // Asked of its card, which only a panel that shows has.
+    const { quick, notes, end, cancelled } = setup({ open: true });
     const id = quick.start({
       toolId: 'mute-video',
       paths: ['/a.mov', '/b.mov'],

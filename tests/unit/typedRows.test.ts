@@ -277,3 +277,13 @@ test('no path in what the page is told of typed rows', () => {
     assert.ok(!told.includes('/Users'), text);
   }
 });
+
+test('the same text read again keeps its rows’ ids', () => {
+  const { held } = holding();
+  held.hold(['/v/clip.mov'], 'drop');
+  const [first] = held.typed('1.5x').rows;
+  const [again] = held.typed('1.5x').rows;
+  assert.equal(again.row.id, first.row.id);
+  const [other] = held.typed('2x').rows;
+  assert.notEqual(other.row.id, first.row.id);
+});

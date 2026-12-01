@@ -165,3 +165,15 @@ describe('do the same again', () => {
     assert.ok(!(state as HeldState | null)?.rows.some(({ again }) => again));
   });
 });
+
+test('cancelled part way: the second step never starts', () => {
+  const { quick, end, started } = runs({ launchOf: (id) => launches.get(id) });
+  quick.start({ toolId: 'mute-video', paths: ['/v/a.mov'] });
+  end('0', { status: 'done' });
+  quick.start({ toolId: 'compress-video', paths: ['/out/a-muted.mov'] });
+  end('1', { status: 'done' });
+  const id = quick.startAgain({ paths: ['/v/b.mov', '/v/c.mov'] }, 'video');
+  end('2', { status: 'done' });
+  quick.act(id, 'cancel');
+  assert.equal(started.at(-1)?.toolId, 'mute-video');
+});
