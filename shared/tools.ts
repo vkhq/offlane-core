@@ -566,6 +566,14 @@ export type ToolsApi = {
   reveal: (id: string, index?: number) => Promise<void>;
   /** Opens a finished job's output in the computer's own app for it. */
   open: (id: string, index?: number) => Promise<void>;
+  /**
+   * A finished job's output as a file the page can give another tool, as
+   * it gives one dropped: by a token, never its path.
+   */
+  outputFile: (
+    id: string,
+    index?: number,
+  ) => Promise<import('./types').SavedFile>;
   /** A frame of a finished job's video output, and its length; nothing
    *  for one that isn't a video, or can't be read. */
   preview: (id: string) => Promise<import('./types').FilePreview>;

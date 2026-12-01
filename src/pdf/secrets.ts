@@ -18,6 +18,7 @@
 //
 // No Electron import, so unit tests load it.
 import { randomBytes } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 
 import type { PdfId } from '../../shared/pdf/types';
 import { isSecretTicket } from '../../shared/tools';
@@ -45,6 +46,12 @@ interface Kept {
 interface Ticket {
   owner: number;
   password: string;
+  /**
+   * For a ticket that stands for the passwords of a run's files: each file,
+   * by its real path, with the password that opened it ('' for one that
+   * needed none), in the run's order. A file given twice is here twice.
+   */
+  files?: { path: string; password: string }[];
   /** When it stops being good. */
   until: number;
   claimed: boolean;
@@ -120,6 +127,29 @@ export class PdfSecrets {
 
   /** A ticket for `password`, for one run in the window `owner`. */
   ticket(owner: number, password: string): string {
+    return this.add(owner, { password });
+  }
+
+  /**
+   * A ticket for the passwords of the files a run works on, in its order,
+   * for one run in the window `owner`: a run on several locked files names
+   * all their passwords with one ticket, and each of its jobs takes those
+   * of its own files (see `takeFiles`).
+   */
+  ticketForFiles(
+    owner: number,
+    files: readonly { path: string; password: string }[],
+  ): string {
+    return this.add(owner, {
+      password: '',
+      files: files.map(({ path, password }) => ({ path, password })),
+    });
+  }
+
+  private add(
+    owner: number,
+    secret: Pick<Ticket, 'password' | 'files'>,
+  ): string {
     this.sweep();
     const mine = [...this.tickets].filter(
       ([, ticket]) => ticket.owner === owner && !ticket.claimed,
@@ -135,7 +165,7 @@ export class PdfSecrets {
     }
     this.tickets.set(name, {
       owner,
-      password,
+      ...secret,
       until: this.now() + TICKET_LIFE_MS,
       claimed: false,
     });
@@ -162,9 +192,34 @@ export class PdfSecrets {
     this.sweep();
     if (!isSecretTicket(ticket)) return null;
     const held = this.tickets.get(ticket);
-    if (!held?.claimed) return null;
+    if (!held?.claimed || held.files) return null;
     this.tickets.delete(ticket);
     return held.password;
+  }
+
+  /**
+   * The passwords a claimed ticket for a run's files holds for `paths`, a
+   * job's inputs by their real paths, in their order: each file's own, ''
+   * for one that needed none. Each is taken once; the ticket is gone once
+   * all of them are. Null if the ticket isn't claimed, is no longer good,
+   * or doesn't name every one of `paths`: then nothing is taken.
+   */
+  takeFiles(ticket: unknown, paths: readonly string[]): string[] | null {
+    this.sweep();
+    if (!isSecretTicket(ticket)) return null;
+    const held = this.tickets.get(ticket);
+    if (!held?.claimed || !held.files) return null;
+    const left = [...held.files];
+    const found: string[] = [];
+    for (const wanted of paths) {
+      const at = left.findIndex((file) => file.path === wanted);
+      if (at < 0) return null;
+      found.push(left[at].password);
+      left.splice(at, 1);
+    }
+    if (left.length === 0) this.tickets.delete(ticket);
+    else held.files = left;
+    return found;
   }
 
   /** Lets go of every ticket past its time. */
@@ -231,4 +286,30 @@ export function takeSecret(ticket: unknown): string {
   const password = pdfSecrets().take(ticket);
   if (password === null) throw new PdfError(TICKET_GONE);
   return password;
+}
+
+/** A file's real path, as an open PDF's is kept; as given if it can't be
+ *  read, so it simply matches nothing. */
+function realOf(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
+/**
+ * The passwords of a job's `inputs`, in their order, from the ticket a
+ * PDF screen's run names them by: '' for a file that needed none. Taken
+ * once. Throws words for the person if the ticket is used, too old, or
+ * doesn't stand for these files.
+ */
+export function takeFileSecrets(
+  ticket: unknown,
+  inputs: readonly string[],
+  secrets: PdfSecrets = pdfSecrets(),
+): string[] {
+  const passwords = secrets.takeFiles(ticket, inputs.map(realOf));
+  if (passwords === null) throw new PdfError(TICKET_GONE);
+  return passwords;
 }

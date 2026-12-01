@@ -145,6 +145,64 @@ describe('Undo', () => {
     assert.throws(() => quick.undoRow(`run:${id}`), /offered/);
   });
 
+  test('a folder the run made for its files goes once they leave it empty', async () => {
+    const files = new Map<string, Fingerprint>();
+    const trashed: string[] = [];
+    // What is in each folder, as the disk would say.
+    const inside = new Map<string, string[]>();
+    const setup = runs({
+      look: async (file) => files.get(file) ?? null,
+      trash: async (file) => {
+        trashed.push(file);
+        files.delete(file);
+        for (const [dir, names] of inside) {
+          inside.set(
+            dir,
+            names.filter((name) => `${dir}/${name}` !== file),
+          );
+        }
+      },
+      emptyFolder: async (dir) =>
+        (inside.get(dir) ?? ['not known']).every(
+          (name) => name === '.DS_Store',
+        ),
+    });
+    const { quick, folders, end } = setup;
+    // Two runs: one whose folder holds only its file, one whose folder
+    // the person put a file of their own in. The save folder itself is
+    // never one a run made.
+    quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+    folders.set('0', ['/out']);
+    inside.set('/out', ['a-muted.mov', '.DS_Store']);
+    files.set('/out/a-muted.mov', print({ ino: 0 }));
+    end('0', { status: 'done' });
+    assert.equal(await quick.undoLatest(), 'Moved 1 file to the Trash');
+    assert.deepEqual(trashed, ['/out/a-muted.mov', '/out']);
+
+    trashed.length = 0;
+    quick.start({ toolId: 'mute-video', paths: ['/in/b.mov'] });
+    folders.set('1', ['/out']);
+    inside.set('/out', ['b-muted.mov', 'mine.txt']);
+    files.set('/out/b-muted.mov', print({ ino: 1 }));
+    end('1', { status: 'done' });
+    assert.equal(await quick.undoLatest(), 'Moved 1 file to the Trash');
+    assert.deepEqual(trashed, ['/out/b-muted.mov']);
+  });
+
+  test('a folder is left when none of the run’s files could go', async () => {
+    const trashed: string[] = [];
+    const setup = runs({
+      look: async () => null,
+      trash: async (file) => void trashed.push(file),
+      emptyFolder: async () => true,
+    });
+    setup.quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+    setup.folders.set('0', ['/out']);
+    setup.end('0', { status: 'done' });
+    await setup.quick.undoLatest();
+    assert.deepEqual(trashed, []);
+  });
+
   test('never a file another run made', async () => {
     const { quick, trashed, run } = undoable();
     // Both made a file of the same name.

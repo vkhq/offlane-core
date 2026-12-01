@@ -50,6 +50,7 @@ export const IPC = {
   toolsRemove: 'tools:remove',
   toolsReveal: 'tools:reveal',
   toolsOpen: 'tools:open',
+  toolsOutputFile: 'tools:output-file',
   toolsPreview: 'tools:preview',
   toolsPreparePlayback: 'tools:prepare-playback',
   toolsCancelPlayback: 'tools:cancel-playback',

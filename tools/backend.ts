@@ -844,9 +844,14 @@ export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
 
 // PDFs, worked on in processes of their own (src/main/pdf): `pdf` runs a
 // job and saves what it made; `readPlan` checks the pages a screen chose;
-// `pdfPassword` gives the password a password option's ticket stands for.
+// `pdfPassword` gives the password a password option's ticket stands for;
+// `pdfPasswords` gives those of a job's inputs, from the ticket a PDF
+// screen's run names all its files' passwords by.
 export { runPdf as pdf, readPlan } from '../main/pdf/run';
-export { takeSecret as pdfPassword } from '../main/pdf/secrets';
+export {
+  takeSecret as pdfPassword,
+  takeFileSecrets as pdfPasswords,
+} from '../main/pdf/secrets';
 
 // How many pages a PDF has and their labels, read before a job is run on
 // it, so pages a person typed can be read as the ones they mean.

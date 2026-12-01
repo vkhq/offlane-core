@@ -585,6 +585,8 @@ describe('saving through the queue', () => {
       path.join(folder, 'a.pdf'),
       path.join(folder, 'b.pdf'),
     ]);
+    // The folder made for them is remembered, for Undo to take once empty.
+    assert.deepEqual(queue.foldersOf(job.id), [folder]);
     // The person adds a file of their own to the folder afterwards.
     writeFileSync(path.join(folder, 'notes.txt'), 'mine');
     const look = (file: string): Fingerprint | null => {

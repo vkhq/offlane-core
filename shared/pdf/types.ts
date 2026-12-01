@@ -65,6 +65,8 @@ export const PDF_IPC = {
   onDisk: 'pdf:on-disk',
   reload: 'pdf:reload',
   reveal: 'pdf:reveal',
+  // One ticket for the passwords of a run's files.
+  setSecrets: 'pdf:set-secrets',
 } as const;
 
 /** Whether an open PDF's file is as it was opened, changed, or gone. */
@@ -87,6 +89,13 @@ export interface PdfApi {
    * was unlocked with; with no id, for `password`, which can't be empty.
    */
   setSecret(id: PdfId | null, password: string): Promise<string>;
+  /**
+   * One ticket for the passwords of the open PDFs a run works on, in the
+   * run's order (a PDF given twice is named twice): each the password it
+   * was unlocked with, or none. Good for one run, from this window, for a
+   * minute; each of the run's jobs takes those of its own files.
+   */
+  setSecrets(ids: PdfId[]): Promise<string>;
   /** Its bookmarks, with the page each goes to. */
   outline(id: PdfId): Promise<OutlineItem[]>;
   /** The words on a page, from 0, with their boxes; and whether the page

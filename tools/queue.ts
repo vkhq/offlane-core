@@ -240,6 +240,13 @@ export class ToolQueue extends EventEmitter<{
     return entry?.job.status === 'done' ? entry.outputs : [];
   }
 
+  /** Folders a finished job made for its outputs, as `outputFolder` gave
+   *  them: none for one that saved its files directly. */
+  foldersOf(id: string): string[] {
+    const entry = this.entries.get(id);
+    return entry?.job.status === 'done' ? [...entry.folders] : [];
+  }
+
   /** What a finished job's output `file` was made from: its first input. */
   inputOf(file: string): string | undefined {
     for (const entry of this.entries.values()) {
@@ -622,9 +629,10 @@ export class ToolQueue extends EventEmitter<{
       // A name asked for but never written isn't an output: a job can end
       // done with none, as a picture already as small as it gets does.
       entry.outputs = entry.outputs.filter((output) => existsSync(output));
-      // A folder made for files that never came isn't kept.
+      // A folder made for files that never came isn't kept; one that holds
+      // them is remembered, so undoing the run can take it too once empty.
       for (const folder of entry.folders) removeMadeFolder(folder);
-      entry.folders = [];
+      entry.folders = entry.folders.filter((folder) => isFolder(folder));
       // Why it isn't beside its file, if it was to be, before the tool's own.
       const said = [where.note, note].filter(Boolean).join(' ');
       this.update(entry, {
