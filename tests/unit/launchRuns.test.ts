@@ -87,6 +87,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
     first: ['Convert to MP4', 'Convert to MOV'],
   },
   'merge-videos': { kind: 'combine' },
+  'pdf-to-images': { kind: 'editor' },
 };
 
 describe('every tool with a back end', () => {

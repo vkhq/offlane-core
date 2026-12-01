@@ -847,3 +847,7 @@ export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
 // `pdfPassword` gives the password a password option's ticket stands for.
 export { runPdf as pdf, readPlan } from '../main/pdf/run';
 export { takeSecret as pdfPassword } from '../main/pdf/secrets';
+
+// How many pages a PDF has and their labels, read before a job is run on
+// it, so pages a person typed can be read as the ones they mean.
+export { pdfPages } from '../main/pdf/facts';
