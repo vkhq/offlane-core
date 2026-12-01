@@ -5,7 +5,13 @@ import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf } from './clipboard';
 import { isFallbackLink } from './fallbacks';
 import { FINDER_REFUSED_ID } from './finder';
-import { heldFileOf, heldFileTitle, parseHeldRowId } from './held';
+import {
+  heldFileOf,
+  heldFileTitle,
+  heldInsideOf,
+  heldOnlyDone,
+  parseHeldRowId,
+} from './held';
 import { CHOICE_ID } from './launch';
 import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
 import { isLibraryId } from './quicklinks-library';
@@ -323,6 +329,9 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
   // A row of the File section, for held files: what it does.
   const file = source === 'held' ? heldFileOf(itemId) : null;
   if (action === 'do' && file) return heldFileTitle(file);
+  if (action === 'do' && source === 'held' && heldInsideOf(itemId)) {
+    return 'Use These Files';
+  }
   return ACTION_TITLES[action];
 };
 
@@ -484,8 +493,8 @@ export function checkRunRequest(
     if (!toolIds.has(toolId)) return null;
     return { ...item, action, query, inTool: toolId };
   }
-  // A row of the File section is only done.
-  if (item.kind === 'held' && heldFileOf(item.itemId) && action !== 'do') {
+  // A row of the File section, or a folder's, is only done.
+  if (item.kind === 'held' && heldOnlyDone(item.itemId) && action !== 'do') {
     return null;
   }
   if (action === 'set-hotkey' && !mayHaveHotkey(item.itemId)) return null;
@@ -527,8 +536,9 @@ export function describeActions(
   const offered = all.filter(
     (id) =>
       (id !== 'set-hotkey' || mayHaveHotkey(item.itemId)) &&
-      // A row of the File section for what is held is only done.
-      (id === 'do' || item.kind !== 'held' || !heldFileOf(item.itemId)),
+      // A row of the File section for what is held, or a folder's, is
+      // only done.
+      (id === 'do' || item.kind !== 'held' || !heldOnlyDone(item.itemId)),
   );
   const actions = offered.map((id, index): ActionDescriptor => {
     const destructive =

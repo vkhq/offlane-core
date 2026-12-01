@@ -15,7 +15,7 @@ import {
 import { PastedImages } from '../../main/pageFiles';
 import { SECRET_MARKERS } from '../../shared/launcher/clipboard';
 import { pathsInText } from '../../shared/launcher/clipboardForms';
-import { FOLDER_NOTE, type HeldState } from '../../shared/launcher/held';
+import { EMPTY_FOLDER_NOTE, type HeldState } from '../../shared/launcher/held';
 
 const root = mkdtempSync(path.join(tmpdir(), 'launcher-paste-'));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -262,8 +262,9 @@ describe('what is given to hold', () => {
 
   test('a folder is held as it is, whatever its name, and that is said', async () => {
     const { intake } = make();
+    // Nothing looked inside it here: there is nothing in it to use.
     const state = await intake.files(['/a/folder.mov/'], 'drop', false);
-    assert.equal(state?.note, FOLDER_NOTE);
+    assert.equal(state?.note, EMPTY_FOLDER_NOTE);
     assert.equal(state?.kind, 'file');
     assert.equal(state?.label, 'folder.mov');
     assert.ok(state?.rows.every(({ toolId }) => !toolId));

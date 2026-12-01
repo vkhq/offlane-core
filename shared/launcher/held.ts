@@ -69,6 +69,9 @@ export interface HeldRow {
   typed?: true;
   /** What was done last to a file of this kind: selected to begin with. */
   last?: true;
+  /** For a folder held: holds instead the files inside of this kind, or
+   *  (`all`) every file inside it and its subfolders. */
+  inside?: FileKind | 'all';
 }
 
 /** The most files held at once: the most the app runs a tool on. */
@@ -77,10 +80,11 @@ export const MAX_HELD = 1000;
 /** What a hold's id may be: main makes them, and they name nothing. */
 const HOLD_ID = /^[A-Za-z0-9_-]{1,32}$/;
 
-/** A row's key: a File row's, or a tool's id, then its choice's, then the
- *  kind of file it is for, of several kinds. */
+/** A row's key: a File row's, a folder's (what is inside it), or a tool's
+ *  id, then its choice's, then the kind of file it is for, of several
+ *  kinds. */
 const ROW_ID =
-  /^held:([A-Za-z0-9_-]{1,32}):((?:file-[a-z-]{1,24})|(?:(?!file-)[a-z0-9-]{1,64}(?::[a-z0-9-]{1,32})?(?:@(?:video|audio|image|pdf))?))$/;
+  /^held:([A-Za-z0-9_-]{1,32}):((?:file-[a-z-]{1,24})|(?:inside-(?:video|audio|image|pdf|file|all))|(?:(?!file-|inside-)[a-z0-9-]{1,64}(?::[a-z0-9-]{1,32})?(?:@(?:video|audio|image|pdf))?))$/;
 
 /** The id of a row of one hold. */
 export const heldRowId = (holdId: string, key: string) =>
@@ -117,11 +121,29 @@ export function heldFileOf(itemId: string): HeldFileAction | null {
     : null;
 }
 
+/** The key of a row that holds what is inside a folder instead. */
+export const heldInsideKey = (inside: FileKind | 'all') => `inside-${inside}`;
+
+/** What a folder's row holds instead of it, by its id; null for any other
+ *  row. */
+export function heldInsideOf(itemId: string): FileKind | 'all' | null {
+  const key = parseHeldRowId(itemId)?.key;
+  return key?.startsWith('inside-')
+    ? (key.slice('inside-'.length) as FileKind | 'all')
+    : null;
+}
+
+/** Whether a held row is only done (↵), never opened to adjust: a File
+ *  row, or a folder's. */
+export const heldOnlyDone = (itemId: string) =>
+  heldFileOf(itemId) !== null || heldInsideOf(itemId) !== null;
+
 /** The tool a held row opens or runs, by its id; null for a row of the
- *  File section. */
+ *  File section, or a folder's. */
 export function heldToolOf(itemId: string): string | null {
   const key = parseHeldRowId(itemId)?.key;
   if (key === undefined || key.startsWith('file-')) return null;
+  if (key.startsWith('inside-')) return null;
   return key.split(/[:@]/)[0];
 }
 
@@ -149,6 +171,7 @@ export function heldKindOf(itemId: string): FileKind | null {
 export function heldChoiceOf(itemId: string): string | null {
   const key = parseHeldRowId(itemId)?.key;
   if (key === undefined || key.startsWith('file-')) return null;
+  if (key.startsWith('inside-')) return null;
   return key.split('@')[0].split(':')[1] ?? null;
 }
 
@@ -256,9 +279,12 @@ const KIND_NAMES: Partial<Record<FileKind, string>> = {
   pdf: 'PDF',
 };
 
-/** Said of a held folder: what is in it can't be used yet. */
-export const FOLDER_NOTE =
-  'Folders can’t be used here yet. Choose the files in it instead.';
+/** Said of a folder held with other things: what is in it is offered only
+ *  for a folder on its own. */
+export const FOLDER_NOTE = 'Hold a folder on its own to use what’s in it.';
+
+/** Said of a folder with nothing in it to use. */
+export const EMPTY_FOLDER_NOTE = 'There’s nothing in this folder to use.';
 
 /** Why nothing can be done with files of these kinds. */
 export function heldNote(kinds: readonly FileKind[]): string {
