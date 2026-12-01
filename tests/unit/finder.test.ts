@@ -6,19 +6,13 @@ import {
   FinderSelection,
   finderSelection,
   MAX_SELECTED,
+  selectionForTool,
 } from '../../main/launcher/providers/finder';
 import type { RunScript } from '../../main/launcher/applescript';
 import { actionTitle, checkRunRequest } from '../../shared/launcher/commands';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
-import {
-  FINDER_FILES_ID,
-  FINDER_REFUSED_ID,
-  type FinderContext,
-  finderItemId,
-  finderToolOf,
-  selectionLabel,
-  shortLabel,
-} from '../../shared/launcher/finder';
+import { FINDER_REFUSED_ID } from '../../shared/launcher/finder';
+import { selectionLabel, shortLabel } from '../../shared/launcher/held';
 
 const answering =
   (stdout: string, failure: string | null = null): RunScript =>
@@ -35,6 +29,15 @@ const toolsFor = (kinds: Parameters<typeof toolsForKinds>[0]) =>
 const ids = (list: ToolInfo[]) => list.map(({ id }) => id);
 
 describe('finderSelection', () => {
+  test('Finder answers only while it is in front', async () => {
+    let asked = '';
+    await finderSelection(async (script) => {
+      asked = script;
+      return { stdout: '', failure: null };
+    });
+    assert.match(asked, /if not frontmost then return ""/);
+  });
+
   test('paths, whatever is in their names', async () => {
     assert.deepEqual(
       await finderSelection(answering('/a/one.png\0/a/line\nbreak.png\0\n')),
@@ -132,46 +135,27 @@ describe('FinderSelection', () => {
     selection: string[] | 'refused' | null,
     state = { on: true },
   ) => {
-    const found: FinderContext[] = [];
+    const found: string[][] = [];
+    const refused = { count: 0 };
     const asked = { count: 0 };
     const finder = new FinderSelection(
       () => state.on,
-      toolsFor,
-      (context) => found.push(context),
-      async (image) => `data:${image.length}`,
+      (paths) => found.push(paths),
+      () => (refused.count += 1),
       async () => {
         asked.count += 1;
         return selection;
       },
     );
-    return { finder, found, asked };
+    return { finder, found, refused, asked };
   };
 
-  test('tells the page the tools, never the paths, until it hides', async () => {
+  test('reports what is selected, to be held', async () => {
     const paths = ['/Users/me/a.png', '/Users/me/b.jpg'];
     const { finder, found } = make(paths);
     await finder.look();
-    const files = {
-      label: '2 images',
-      kind: 'image',
-      tools: ['rename', 'compress-images', 'extract-text'],
-    };
-    assert.deepEqual(found, [
-      files,
-      // The picture follows.
-      { ...files, thumbnail: `data:${paths[0].length}` },
-    ]);
-    assert.ok(!JSON.stringify(found).includes('/Users'));
-    const row = finder.lookup(finderItemId('compress-images'));
-    assert.ok(row && row !== 'refused');
-    assert.deepEqual(row.paths, paths);
-    assert.equal(finder.lookup(finderItemId('trim')), null);
+    assert.deepEqual(found, [paths]);
     assert.equal(finder.lookup(FINDER_REFUSED_ID), null);
-    assert.equal(finder.preview(FINDER_FILES_ID), paths[0]);
-    assert.equal(finder.preview(finderItemId('rename')), null);
-    finder.clear();
-    assert.equal(finder.preview(FINDER_FILES_ID), null);
-    assert.equal(finder.lookup(finderItemId('compress-images')), null);
   });
 
   test('turned off, Finder isn’t asked', async () => {
@@ -180,12 +164,14 @@ describe('FinderSelection', () => {
     assert.deepEqual([found, asked.count], [[], 0]);
   });
 
-  test('refused: one row, to allow it', async () => {
-    const { finder, found } = make('refused');
+  test('refused: one row, to allow it, until the panel hides', async () => {
+    const { finder, found, refused } = make('refused');
     await finder.look();
-    assert.deepEqual(found, ['refused']);
+    assert.deepEqual([found, refused.count], [[], 1]);
     assert.equal(finder.lookup(FINDER_REFUSED_ID), 'refused');
-    assert.equal(finder.lookup(finderItemId('rename')), null);
+    assert.equal(finder.lookup('context:finder:rename'), null);
+    finder.clear();
+    assert.equal(finder.lookup(FINDER_REFUSED_ID), null);
   });
 
   test('nothing selected, no answer, or an answer too late: nothing', async () => {
@@ -200,27 +186,50 @@ describe('FinderSelection', () => {
     await looking;
     assert.deepEqual(found, []);
   });
+
+  test('let go meanwhile, a late answer doesn’t hold it again', async () => {
+    const { finder, found } = make(['/a.png']);
+    const looking = finder.look();
+    finder.drop();
+    await looking;
+    assert.deepEqual(found, []);
+  });
 });
 
-test('its rows: ids, titles and the run check', () => {
-  const id = finderItemId('compress-images');
-  assert.equal(finderToolOf(id), 'compress-images');
-  assert.equal(finderToolOf(FINDER_REFUSED_ID), null);
-  assert.equal(actionTitle('open', 'context', id), 'Open with Selection');
+describe('a tool’s hotkey takes Finder’s selection', () => {
+  const answer = (paths: string[] | 'refused' | null) => async () => paths;
+
+  test('when the tool takes every file', async () => {
+    const taken = await selectionForTool(
+      'compress-images',
+      toolsFor,
+      answer(['/a/b.png', '/a/c.jpg']),
+    );
+    assert.equal(taken?.tool.id, 'compress-images');
+    assert.deepEqual(taken?.paths, ['/a/b.png', '/a/c.jpg']);
+  });
+
+  test('not when it doesn’t, nor with nothing selected or no answer', async () => {
+    for (const paths of [['/a/b.mov'], [], null, 'refused' as const]) {
+      assert.equal(
+        await selectionForTool('compress-images', toolsFor, answer(paths)),
+        null,
+      );
+    }
+    // Trim takes one video at a time.
+    assert.equal(
+      await selectionForTool('trim', toolsFor, answer(['/a.mov', '/b.mov'])),
+      null,
+    );
+  });
+});
+
+test('the row that helps when macOS refused', () => {
   assert.equal(
     actionTitle('open', 'context', FINDER_REFUSED_ID),
     'Open System Settings',
   );
-  const request = { itemId: id, action: 'open', query: '' };
+  const request = { itemId: FINDER_REFUSED_ID, action: 'open', query: '' };
   assert.equal(checkRunRequest(request, new Set()), null);
-  assert.ok(checkRunRequest(request, new Set(), new Set([id])));
-  // The attached files can be previewed while offered, and nothing else.
-  const files = { itemId: FINDER_FILES_ID, action: 'quick-look', query: '' };
-  const known = new Set([FINDER_FILES_ID]);
-  assert.ok(checkRunRequest(files, new Set(), known));
-  assert.equal(checkRunRequest(files, new Set()), null);
-  assert.equal(
-    checkRunRequest({ ...files, action: 'open' }, new Set(), known),
-    null,
-  );
+  assert.ok(checkRunRequest(request, new Set(), new Set([FINDER_REFUSED_ID])));
 });

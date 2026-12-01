@@ -25,7 +25,7 @@ import {
   checkRunRequest,
   describeActions,
 } from '../../shared/launcher/commands';
-import { finderItemId } from '../../shared/launcher/finder';
+import { heldRowId } from '../../shared/launcher/held';
 import { quickJobActions } from '../../shared/launcher/quickJobs';
 import { QUICK_TOOLS, quickToolsFor } from '../../shared/launcher/quickTools';
 import { SessionStore } from '../../main/storage/sessions';
@@ -386,7 +386,7 @@ describe('its buttons', () => {
 
 describe('asking', () => {
   const toolIds = new Set(['mute-video', 'trim-video']);
-  const row = finderItemId('mute-video');
+  const row = heldRowId('h1', 'mute-video');
   const known = new Set(['file:a', row, 'context:copied-link']);
   const ask = (request: object) =>
     checkRunRequest(
@@ -406,7 +406,7 @@ describe('asking', () => {
     assert.equal(ask({ itemId: 'file:b', toolId: 'mute-video' }), null);
   });
 
-  test('for Finder’s selection the tool is the row’s, whatever is named', () => {
+  test('for held files the tool is the row’s, whatever is named', () => {
     assert.equal(
       ask({ itemId: row, toolId: 'trim-video' })?.inTool,
       'mute-video',
@@ -429,11 +429,11 @@ describe('asking', () => {
       'Open in Trim Video',
     ]);
     assert.deepEqual(
-      describeActions({ kind: 'context', itemId: row }, [], ['mute-video']).map(
-        ({ title, toolId }) => [title, toolId],
-      ),
+      describeActions({ kind: 'held', itemId: row }, [], ['mute-video'])
+        .filter(({ id }) => id !== 'adjust')
+        .map(({ title, toolId }) => [title, toolId]),
       [
-        ['Open with Selection', undefined],
+        ['Open in Tool', undefined],
         ['Mute (defaults)', 'mute-video'],
       ],
     );

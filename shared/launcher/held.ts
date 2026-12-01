@@ -1,0 +1,245 @@
+// What the launcher holds: files from Finder's selection, a search or any
+// other way in, and what can be done with them. Main keeps the files
+// themselves; the page is only ever told their names, kinds and rows. No
+// Electron, Node or React imports, so main, the launcher page and the unit
+// tests all load it.
+import type { FileKind } from '../fileKinds';
+import { rank } from './rank';
+import type { ActionId, LauncherItem } from './types';
+
+/** How the held things came in. */
+export type HeldOrigin =
+  | 'finder'
+  | 'drop'
+  | 'paste'
+  | 'search'
+  | 'choose'
+  | 'dock'
+  | 'app';
+
+/** What a row in the File section does to the files held. */
+export type HeldFileAction = 'open' | 'reveal' | 'quick-look' | 'copy-path';
+
+/** What main tells the page is held. Names, never paths. */
+export interface HeldState {
+  /** New each time what is held changes. */
+  id: string;
+  what: 'files' | 'link';
+  origin: HeldOrigin;
+  /** One file's name, "4 images", or a link's site. */
+  label: string;
+  /** The kind they all are; "file" for a mixture. */
+  kind: FileKind;
+  count: number;
+  rows: HeldRow[];
+  /** Each follows later, and never moves the rows. */
+  thumbnail?: string;
+  details?: string;
+  /** Why there is nothing to do: "Image tools aren't ready yet." */
+  note?: string;
+}
+
+export interface HeldRow {
+  /** "held:<hold>:trim-video": good for this hold only. */
+  id: string;
+  /** The tool it opens, for a tool's row. */
+  toolId?: string;
+  /** What it does to the files, for a row in the File section. */
+  file?: HeldFileAction;
+  title: string;
+  /** What will happen: "quality 80". */
+  detail?: string;
+  section: 'now' | 'adjust' | 'file';
+  /** What ↵ does. */
+  does: 'run' | 'open';
+  /** Shown dimmed, and can't be run: "Needs the Media toolkit". */
+  blocked?: { reason: string; fix?: 'install-toolkit' };
+}
+
+/** The most files held at once: the most the app runs a tool on. */
+export const MAX_HELD = 1000;
+
+/** What a hold's id may be: main makes them, and they name nothing. */
+const HOLD_ID = /^[A-Za-z0-9_-]{1,32}$/;
+
+const ROW_ID = /^held:([A-Za-z0-9_-]{1,32}):([a-z0-9-]{1,72})$/;
+
+/** The id of a row of one hold. */
+export const heldRowId = (holdId: string, key: string) =>
+  `held:${holdId}:${key}`;
+
+export const isHoldId = (id: string) => HOLD_ID.test(id);
+
+/** A held row's id taken apart: which hold, and which row of it. */
+export function parseHeldRowId(
+  itemId: string,
+): { holdId: string; key: string } | null {
+  const match = ROW_ID.exec(itemId);
+  return match ? { holdId: match[1], key: match[2] } : null;
+}
+
+const FILE_KEYS: Record<string, HeldFileAction> = {
+  'file-open': 'open',
+  'file-reveal': 'reveal',
+  'file-quick-look': 'quick-look',
+  'file-copy-path': 'copy-path',
+};
+
+/** The key of a row in the File section. */
+export const heldFileKey = (action: HeldFileAction) => `file-${action}`;
+
+/** What a row of the File section does, by its id; null for a tool's. */
+export function heldFileOf(itemId: string): HeldFileAction | null {
+  const key = parseHeldRowId(itemId)?.key;
+  return key !== undefined && Object.hasOwn(FILE_KEYS, key)
+    ? FILE_KEYS[key]
+    : null;
+}
+
+/** The tool a held row opens, by its id; null for a row of the File
+ *  section. */
+export function heldToolOf(itemId: string): string | null {
+  const key = parseHeldRowId(itemId)?.key;
+  if (key === undefined || key.startsWith('file-')) return null;
+  return key;
+}
+
+const FILE_TITLES: Record<HeldFileAction, string> = {
+  open: 'Open',
+  reveal: 'Reveal in Finder',
+  'quick-look': 'Quick Look',
+  'copy-path': 'Copy Path',
+};
+
+/** A row of the File section's title; Copy Path names several paths. */
+export const heldFileTitle = (action: HeldFileAction, count = 1) =>
+  action === 'copy-path' && count > 1 ? 'Copy Paths' : FILE_TITLES[action];
+
+const NOUNS: Record<FileKind, string> = {
+  video: 'videos',
+  audio: 'audio files',
+  image: 'images',
+  pdf: 'PDFs',
+  file: 'files',
+};
+
+/** One file's name; of several, "4 images", or "4 files" of mixed kinds. */
+export function selectionLabel(
+  names: readonly string[],
+  kinds: readonly FileKind[],
+): string {
+  return names.length === 1
+    ? names[0]
+    : `${names.length} ${NOUNS[commonKind(kinds)]}`;
+}
+
+/** The longest name shown whole. */
+const MAX_LABEL = 20;
+
+/** A name cut in the middle to fit the search field, as Finder cuts them,
+ *  its extension kept: "a very long…goes.png". */
+export function shortLabel(label: string): string {
+  const letters = Array.from(label);
+  if (letters.length <= MAX_LABEL) return label;
+  const extension = /\.[^.\s]{1,5}$/.exec(label)?.[0] ?? '';
+  // The extension and the last few letters before it.
+  const end = letters.slice(-(Array.from(extension).length + 4));
+  const start = letters.slice(0, MAX_LABEL - 1 - end.length);
+  return `${start.join('').trimEnd()}…${end.join('').trimStart()}`;
+}
+
+/** The kind they all are, or "file" for a mixture. */
+export const commonKind = (kinds: readonly FileKind[]): FileKind =>
+  kinds.every((kind) => kind === kinds[0]) ? (kinds[0] ?? 'file') : 'file';
+
+/** The longest name shown, in letters: a file's name may be 255 bytes. */
+const MAX_NAME = 120;
+
+/**
+ * A file's name as it is safe to show: no line breaks or other control
+ * characters, which would break a row, and no marks that change the
+ * direction of the text, which could make "gpj.exe" read as "exe.jpg".
+ * Long names are cut in the middle, keeping their ends.
+ */
+export function displayName(name: string): string {
+  const plain = name
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, ' ')
+    .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+    .trim();
+  const letters = Array.from(plain || '?');
+  if (letters.length <= MAX_NAME) return letters.join('');
+  const half = Math.floor((MAX_NAME - 1) / 2);
+  return `${letters.slice(0, half).join('')}…${letters.slice(-half).join('')}`;
+}
+
+const KIND_NAMES: Partial<Record<FileKind, string>> = {
+  video: 'Video',
+  audio: 'Audio',
+  image: 'Image',
+  pdf: 'PDF',
+};
+
+/** Why nothing can be done with files of these kinds. */
+export function heldNote(kinds: readonly FileKind[]): string {
+  const kind = commonKind(kinds);
+  const name = KIND_NAMES[kind];
+  if (name) return `${name} tools aren’t ready yet.`;
+  return new Set(kinds).size > 1
+    ? 'Nothing here takes all of these together.'
+    : 'Nothing here opens this kind of file.';
+}
+
+/** What can be asked of a held row: ↵ does it; a tool's row can also be
+ *  opened to adjust, once ↵ runs rather than opens it. */
+export function heldActions(row: HeldRow): ActionId[] {
+  return row.toolId && row.does === 'run' ? ['do', 'adjust'] : ['do'];
+}
+
+/** A held row, as the list shows it. */
+export const heldItem = (row: HeldRow): LauncherItem => ({
+  id: row.id,
+  source: 'held',
+  title: row.title,
+  ...(row.detail && { subtitle: row.detail }),
+  actions: heldActions(row),
+});
+
+const HEADINGS: Record<HeldRow['section'], string> = {
+  now: 'Do Now',
+  adjust: 'Open In',
+  file: 'File',
+};
+
+/** The rows for what is held, in their sections: all of them, or with
+ *  something typed those that match it, best first within each. */
+export function heldSections(
+  state: HeldState,
+  query: string,
+): { heading: string; items: LauncherItem[] }[] {
+  const typed = query.trim() !== '';
+  return (['now', 'adjust', 'file'] as const).map((section) => {
+    const items = state.rows
+      .filter((row) => row.section === section)
+      .map(heldItem);
+    return {
+      heading: HEADINGS[section],
+      items: typed ? rank(query, items, undefined, items.length) : items,
+    };
+  });
+}
+
+/**
+ * Whether the page takes what main says is held now. Letting go always is.
+ * Finder's selection, which comes a moment after the panel shows, never
+ * replaces a search already being typed, nor comes back once taken off this
+ * show (`detached`).
+ */
+export function takesHeld(
+  current: HeldState | null,
+  incoming: HeldState | null,
+  { typing, detached }: { typing: boolean; detached: boolean },
+): boolean {
+  if (!incoming) return true;
+  if (incoming.origin !== 'finder' || current) return true;
+  return !typing && !detached;
+}

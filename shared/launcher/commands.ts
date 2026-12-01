@@ -4,7 +4,8 @@
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf } from './clipboard';
 import { isFallbackLink } from './fallbacks';
-import { FINDER_FILES_ID, FINDER_REFUSED_ID, finderToolOf } from './finder';
+import { FINDER_REFUSED_ID } from './finder';
+import { heldFileOf, heldFileTitle, heldToolOf, parseHeldRowId } from './held';
 import { quickTitle } from './quickTools';
 import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
 import { isLibraryId } from './quicklinks-library';
@@ -151,6 +152,8 @@ export const ITEM_ACTIONS = {
   ],
   snippet: SNIPPET_ACTIONS,
   script: SCRIPT_ACTIONS,
+  // What ↵ does with what is held, and opening the tool to adjust it.
+  held: ['do', 'adjust'],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -175,6 +178,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   clip: 'copy-clip',
   snippet: 'copy-snippet',
   script: null,
+  held: 'adjust',
 };
 
 const ACTION_TITLES: Record<ActionId, string> = {
@@ -212,6 +216,8 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'edit-snippet': 'Edit Snippet',
   'delete-snippet': 'Delete Snippet',
   'run-script': 'Run Script',
+  do: 'Open in Tool',
+  adjust: 'Open to Adjust',
 };
 
 /** Keys that do an action from a list, without the ⌘K panel. */
@@ -302,9 +308,11 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
     if (itemId === FINDER_REFUSED_ID || itemId === AUTOMATION_REFUSED_ID) {
       return 'Open System Settings';
     }
-    if (finderToolOf(itemId)) return 'Open with Selection';
     return 'Open in Download Video';
   }
+  // A row of the File section, for held files: what it does.
+  const file = source === 'held' ? heldFileOf(itemId) : null;
+  if (action === 'do' && file) return heldFileTitle(file);
   return ACTION_TITLES[action];
 };
 
@@ -327,7 +335,8 @@ export type CheckedItem =
   | { kind: 'new-timer'; itemId: string }
   | { kind: 'clip'; itemId: string; id: number }
   | { kind: 'snippet'; itemId: string; id: string }
-  | { kind: 'script'; itemId: string; id: string };
+  | { kind: 'script'; itemId: string; id: string }
+  | { kind: 'held'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -371,6 +380,12 @@ export function checkItemId(
   }
   if (isSettingId(itemId)) return { kind: 'setting', itemId };
   if (isFallbackLink(itemId)) return { kind: 'fallback', itemId };
+  // A row offered for what is held: one of the hold main has now.
+  if (itemId.startsWith('held:')) {
+    return parseHeldRowId(itemId) && known.has(itemId)
+      ? { kind: 'held', itemId }
+      : null;
+  }
   if (itemId.startsWith('context:')) {
     return known.has(itemId) ? { kind: 'context', itemId } : null;
   }
@@ -453,14 +468,14 @@ export function checkRunRequest(
     if (!toolIds.has(toolId)) return null;
     return { ...item, action, query, inTool: toolId };
   }
-  // On Finder's selection, the tool is the row's own.
-  if (item.kind === 'context' && action === 'quick-run') {
-    const inTool = finderToolOf(item.itemId);
+  // On what is held, the tool is the row's own.
+  if (item.kind === 'held' && action === 'quick-run') {
+    const inTool = heldToolOf(item.itemId);
     return inTool ? { ...item, action, query, inTool } : null;
   }
-  // The attached files aren't a row: they can only be previewed.
-  if (item.itemId === FINDER_FILES_ID) {
-    return action === 'quick-look' ? { ...item, action, query } : null;
+  // A row of the File section is only done.
+  if (item.kind === 'held' && heldFileOf(item.itemId) && action !== 'do') {
+    return null;
   }
   if (action === 'set-hotkey' && !mayHaveHotkey(item.itemId)) return null;
   const allowed: readonly string[] = ITEM_ACTIONS[item.kind];
@@ -498,7 +513,10 @@ export function describeActions(
   const secondary = SECONDARY_ACTION[item.kind];
   const all: readonly ActionId[] = ITEM_ACTIONS[item.kind];
   const offered = all.filter(
-    (id) => id !== 'set-hotkey' || mayHaveHotkey(item.itemId),
+    (id) =>
+      (id !== 'set-hotkey' || mayHaveHotkey(item.itemId)) &&
+      // A row of the File section for what is held is only done.
+      (id === 'do' || item.kind !== 'held' || !heldFileOf(item.itemId)),
   );
   const actions = offered.map((id, index): ActionDescriptor => {
     const destructive =

@@ -80,6 +80,7 @@ const PRIOR: Record<Source, number> = {
   clip: 0,
   snippet: 0,
   script: 0.03,
+  held: 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -98,6 +99,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   clip: 11,
   snippet: 12,
   script: 1,
+  held: 0,
 };
 
 /** The order of scored items: by score, then kind, then title, so the

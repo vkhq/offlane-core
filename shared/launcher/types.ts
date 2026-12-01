@@ -29,15 +29,17 @@ export type Source =
   | 'new-timer'
   | 'clip'
   | 'snippet'
-  | 'script';
+  | 'script'
+  | 'held';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
  *  copied, a file those and more, an answer and what it answers are copied,
  *  a quicklink is filled in, changed or deleted, or added from the library,
  *  a timer is started or cancelled, a copy kept in clipboard history is
- *  pinned or deleted, a snippet inserted, copied, changed or deleted, and
- *  any but a file can have its ranking reset. Main
+ *  pinned or deleted, a snippet inserted, copied, changed or deleted, a
+ *  row offered for held files done or opened to adjust, and any but a file
+ *  can have its ranking reset. Main
  *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
   | 'open'
@@ -73,7 +75,9 @@ export type ActionId =
   | 'copy-snippet'
   | 'edit-snippet'
   | 'delete-snippet'
-  | 'run-script';
+  | 'run-script'
+  | 'do'
+  | 'adjust';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
@@ -229,6 +233,7 @@ export const LAUNCHER_IPC = {
   formResolve: 'launcher:form-resolve',
   formSubmit: 'launcher:form-submit',
   formTool: 'launcher:form-tool',
+  held: 'launcher:held',
   hide: 'launcher:hide',
   icons: 'launcher:icons',
   jobAction: 'launcher:job-action',
@@ -258,7 +263,8 @@ export interface LauncherContext {
   note?: string;
   /** The app in front, by name. */
   frontApp?: string;
-  /** What is selected in Finder, if that is asked. The files stay in main. */
+  /** That macOS won't let Offlane ask Finder what is selected. What is
+   *  selected, when it can be asked, is held (`launcher:held`). */
   finder?: FinderContext;
 }
 
