@@ -72,14 +72,55 @@ async function load(): Promise<Engine> {
 
 /**
  * Opens a PDF from its bytes, with the JavaScript a PDF may carry turned
- * off. Every document the worker opens comes through here, so no script in
- * a file ever runs.
+ * off. Every document the worker opens comes through here or through
+ * `openPdfStream`, so no script in a file ever runs.
  */
 export async function openPdf(
   bytes: Uint8Array | ArrayBuffer,
 ): Promise<EngineDocument> {
   const engine = await loadEngine();
-  const document = engine.Document.openDocument(bytes, 'application/pdf');
+  return withoutScripts(engine.Document.openDocument(bytes, 'application/pdf'));
+}
+
+/** Where the engine reads a file from, a piece at a time, as it needs it. */
+export interface StreamSource {
+  /** The file's length in bytes. */
+  fileSize(): number;
+  /** Reads `length` bytes at `position` into `memory` from `offset`; how
+   *  many were read. */
+  read(
+    memory: Uint8Array,
+    offset: number,
+    length: number,
+    position: number,
+  ): number;
+  /** Called once, when the engine has no more use for it. */
+  close(): void;
+}
+
+/**
+ * Opens a PDF that is read from `source` only where the engine needs it, so
+ * a large file never has to fit in the engine's memory whole. JavaScript in
+ * it is off, as with `openPdf`. The engine closes `source` when the
+ * document is let go of, or at once if it can't be opened.
+ */
+export async function openPdfStream(
+  source: StreamSource,
+): Promise<EngineDocument> {
+  const engine = await loadEngine();
+  const stream = new engine.Stream(source);
+  try {
+    return withoutScripts(
+      engine.Document.openDocument(stream, 'application/pdf'),
+    );
+  } finally {
+    // The document holds the stream for as long as it needs it; this is
+    // only this side's hold let go of.
+    stream.destroy();
+  }
+}
+
+function withoutScripts(document: EngineDocument): EngineDocument {
   const pdf = document.asPDF();
   if (pdf) pdf.disableJS();
   return document;

@@ -7,6 +7,11 @@
  *  its tab. Matches ^[A-Za-z0-9_-]{16,64}$. */
 export type PdfId = string;
 
+/** The largest file a PDF screen opens, in bytes; past it, `too-big`. */
+export const MAX_PDF_BYTES = 1.5 * 1024 * 1024 * 1024;
+/** The most pages a PDF may have to be opened. */
+export const MAX_PDF_PAGES = 20_000;
+
 /** A quarter turn clockwise, in degrees. */
 export type Turn = 0 | 90 | 180 | 270;
 
@@ -43,3 +48,18 @@ export type PdfOpened =
       name: string;
       reason: 'not-pdf' | 'damaged' | 'too-big' | 'gone' | 'busy';
     };
+
+/** The channels window.pdf's calls go by, page to main. */
+export const PDF_IPC = {
+  open: 'pdf:open',
+  close: 'pdf:close',
+} as const;
+
+/** What the preload gives a page as window.pdf. Every call but `close`
+ *  answers through main's envelope; `close` waits for nothing. */
+export interface PdfApi {
+  /** Opens the file a saved-file token stands for. */
+  open(token: string): Promise<PdfOpened>;
+  /** Lets go of an open PDF: its id means nothing after. */
+  close(id: PdfId): void;
+}
