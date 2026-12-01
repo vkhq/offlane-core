@@ -64,7 +64,7 @@ const options = {
 } as unknown as Options;
 
 /** The feature, over a queue whose jobs end when told to. */
-function setup({ open = false } = {}) {
+function setup({ open = false, saves = true } = {}) {
   const events = new EventEmitter();
   const asked: unknown[] = [];
   const cancelled: string[] = [];
@@ -104,7 +104,7 @@ function setup({ open = false } = {}) {
     },
     optionsOf: (toolId) => (toolId === 'mute-video' ? options : undefined),
     outputsOf: (id) =>
-      jobs.get(id)?.status === 'done' ? [`/out/${id}-muted.mov`] : [],
+      saves && jobs.get(id)?.status === 'done' ? [`/out/${id}-muted.mov`] : [],
     on: (event: string, listener: (value: never) => void) =>
       events.on(event, listener as (value: unknown) => void),
   };
@@ -571,5 +571,60 @@ describe('in History', () => {
     quick.run('mute-video', ['/a', '/b']);
     assert.throws(() => quick.run('mute-video', ['/gone']));
     assert.deepEqual(recorded, [['/a', '/b']]);
+  });
+});
+
+describe('a run that saved nothing', () => {
+  // A picture already as small as it gets ends done, with no file.
+  const note = 'Already as small as it gets.';
+
+  test('says why, not "Saved as"', () => {
+    const { quick, end, notes } = setup({ open: true, saves: false });
+    quick.run('mute-video', ['/v/clip.mov']);
+    end('0', { status: 'done', note });
+    const [shown] = quick.list();
+    assert.equal(shown.state, 'done');
+    assert.equal(shown.detail, note);
+    assert.equal(shown.made, 0);
+    assert.deepEqual(notes, []);
+  });
+
+  test('its notification has nothing to show in Finder', () => {
+    const { quick, end, notes } = setup({ saves: false });
+    quick.run('mute-video', ['/v/a.mov', '/v/b.mov']);
+    end('0', { status: 'done', note });
+    end('1', { status: 'done', note });
+    assert.deepEqual(notes, [
+      { title: 'Muted 2 files', body: 'Nothing needed saving.', outputs: [] },
+    ]);
+  });
+
+  test('in History it is still a run', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'quick-none-'));
+    const sessions = new SessionStore(path.join(dir, 'sessions.db'));
+    after(() => {
+      sessions.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const clip = path.join(dir, 'photo.png');
+    writeFileSync(clip, 'x');
+    await recordQuickRun(
+      {
+        toolId: 'mute-video',
+        files: [clip],
+        jobs: [
+          { id: 'j1', status: 'done', outputs: [], note } as unknown as ToolJob,
+        ],
+        options,
+        values: { muted: true },
+      },
+      {
+        sessions,
+        preview: async () => ({ thumbnail: null, duration: null }),
+        aspectOf: () => null,
+        changed: () => {},
+      },
+    );
+    assert.equal(sessions.list().length, 1);
   });
 });
