@@ -184,6 +184,17 @@ describe('Held', () => {
     assert.equal(pushed.at(-1), null);
   });
 
+  test('⌫ takes off Finder’s selection at once, as it always did', () => {
+    const { held } = make();
+    held.hold(['/a/one.mov', '/a/two.mov', '/a/three.mov'], 'finder');
+    held.add(['/b/four.mov', '/b/five.mov']);
+    // What was added with + goes first, together.
+    held.dropLast();
+    assert.equal(held.state()?.count, 3);
+    held.dropLast();
+    assert.equal(held.state(), null);
+  });
+
   test('release lets go, once', () => {
     const { held, pushed } = make();
     held.hold(['/a/one.mov'], 'search');
@@ -367,6 +378,10 @@ describe('the page', () => {
     // Its picture, which follows, is taken.
     assert.ok(
       takesHeld(finder, state('finder'), { typing: true, detached: false }),
+    );
+    // But never in place of a file held from a search.
+    assert.ok(
+      !takesHeld(state('search'), finder, { typing: false, detached: false }),
     );
     // Letting go always is; a file held from a search always is.
     assert.ok(takesHeld(finder, null, { typing: true, detached: true }));

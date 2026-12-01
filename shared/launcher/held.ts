@@ -247,7 +247,9 @@ export function takesHeld(
   { typing, detached }: { typing: boolean; detached: boolean },
 ): boolean {
   if (!incoming) return true;
-  if (incoming.origin !== 'finder' || current) return true;
+  if (incoming.origin !== 'finder') return true;
+  // What follows for what is held now (its picture), not something else.
+  if (current) return current.origin === 'finder';
   return !typing && !detached;
 }
 
