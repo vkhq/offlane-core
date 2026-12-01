@@ -8,6 +8,10 @@
 // sees the token, with the file's name and size. A run resolves the token
 // back to the path, so a page can never name a path of its own.
 //
+// A password typed in a tool is never kept: whatever a page sends, the
+// values of a tool's password options are taken out before a session is
+// written, and any written before this was checked were taken out once.
+//
 // Uses Node's own node:sqlite, which Electron's Node has, so there is no
 // native module to rebuild. No Electron import, so the integration tests
 // can use it with plain Node.
@@ -27,7 +31,62 @@ import type {
 } from '../../shared/types';
 
 /** Bumped with each change to the tables; see `migrate`. */
-const version = 3;
+const version = 4;
+
+export type SessionStoreDeps = {
+  /** The keys of tool `toolId`'s options that hold a password; none for a
+   *  tool that has none, or isn't known. */
+  secretKeys?: (toolId: string) => readonly string[];
+};
+
+/** `values` without the keys in `keys`; the same object if it has none. */
+function without(values: unknown, keys: readonly string[]): unknown {
+  if (typeof values !== 'object' || values === null || Array.isArray(values))
+    return values;
+  const found = keys.filter((key) => Object.hasOwn(values, key));
+  if (found.length === 0) return values;
+  const kept = { ...(values as Record<string, unknown>) };
+  for (const key of found) delete kept[key];
+  return kept;
+}
+
+/**
+ * A session's state, of tool `toolId`, with the values of password options
+ * taken out: the page's own option values, and each step's, by its own
+ * tool. The same text if there were none; state that isn't what a page
+ * saves is left as it is, as it holds no option values.
+ */
+export function withoutPasswords(
+  state: string,
+  toolId: string,
+  keysOf: (toolId: string) => readonly string[],
+): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(state);
+  } catch {
+    return state;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    return state;
+  const page = parsed as Record<string, unknown>;
+  let changed = false;
+  const values = without(page.values, keysOf(toolId));
+  if (values !== page.values) changed = true;
+  let { steps } = page;
+  if (Array.isArray(steps)) {
+    steps = steps.map((step: unknown) => {
+      const stepTool = (step as { toolId?: unknown } | null)?.toolId;
+      if (typeof stepTool !== 'string') return step;
+      const own = (step as { values?: unknown }).values;
+      const kept = without(own, keysOf(stepTool));
+      if (kept === own) return step;
+      changed = true;
+      return { ...(step as object), values: kept };
+    });
+  }
+  return changed ? JSON.stringify({ ...page, values, steps }) : state;
+}
 
 type Row = {
   id: string;
@@ -43,7 +102,10 @@ type Row = {
 export class SessionStore {
   private db: DatabaseSync;
 
-  constructor(file: string) {
+  constructor(
+    file: string,
+    private deps: SessionStoreDeps = {},
+  ) {
     mkdirSync(path.dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
     // Readers never wait on the writer, and a crash never half-writes.
@@ -77,7 +139,37 @@ export class SessionStore {
         UPDATE files SET preview = NULL;
       `);
     }
+    if (current < 4) this.forgetPasswords();
     this.db.exec(`PRAGMA user_version = ${version}`);
+  }
+
+  /**
+   * Takes the passwords out of every session saved before they were
+   * checked for, and leaves no copy behind: the database is written anew,
+   * without the pages it no longer uses, and its journal emptied.
+   */
+  private forgetPasswords() {
+    const rows = this.db
+      .prepare('SELECT id, tool_id, state FROM sessions')
+      .all() as Pick<Row, 'id' | 'tool_id' | 'state'>[];
+    const update = this.db.prepare(
+      'UPDATE sessions SET state = ? WHERE id = ?',
+    );
+    for (const row of rows) {
+      const state = this.clean(row.tool_id, row.state);
+      if (state !== row.state) update.run(state, row.id);
+    }
+    // Always, as an earlier version of a session that is clean now may
+    // still be on a page the database no longer uses.
+    this.db.exec(
+      'PRAGMA secure_delete = ON; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);',
+    );
+  }
+
+  /** `state` of a session of tool `toolId`, without its passwords. */
+  private clean(toolId: string, state: string): string {
+    const { secretKeys } = this.deps;
+    return secretKeys ? withoutPasswords(state, toolId, secretKeys) : state;
   }
 
   private createTables() {
@@ -134,7 +226,7 @@ export class SessionStore {
         input.title,
         input.summary,
         JSON.stringify(input.meta),
-        input.state,
+        this.clean(input.toolId, input.state),
         now,
         now,
       );

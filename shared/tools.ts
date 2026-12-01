@@ -356,10 +356,58 @@ export const text = (
   placeholder?: string,
 ): TextSetting => ({ kind: 'text', label, value, placeholder });
 
+/**
+ * A password typed on the page. The page keeps it only in memory, and sends
+ * a run not the password but a ticket for it (see `isSecretTicket`), which
+ * main swaps for the password as the run starts. It is never saved with a
+ * session, remembered, or kept with a run.
+ */
 export const password = (
   label: string,
   placeholder?: string,
 ): PasswordSetting => ({ kind: 'password', label, placeholder });
+
+/** Whether `value` has the shape of a ticket for a password held in main:
+ *  a run names a password by one of these, good for one run. */
+export const isSecretTicket = (value: unknown): value is string =>
+  typeof value === 'string' && /^secret:[A-Za-z0-9_-]{32}$/.test(value);
+
+/** The keys of the options that hold a password. */
+export const secretKeys = (options: Options): string[] =>
+  Object.keys(options).filter((key) => options[key].kind === 'password');
+
+/**
+ * `values` without anything under a password option's key: what may be
+ * written down. The same object when there was nothing to take out.
+ */
+export function withoutSecrets<T>(
+  options: Options,
+  values: Readonly<Record<string, T>>,
+): Readonly<Record<string, T>> {
+  const keys = secretKeys(options).filter((key) => Object.hasOwn(values, key));
+  if (keys.length === 0) return values;
+  const kept = { ...values };
+  for (const key of keys) delete kept[key];
+  return kept;
+}
+
+/**
+ * `values` as a run may hold them: a password option holds a ticket or
+ * nothing, never a password itself. Anything else there is emptied, so a
+ * password a page sent by mistake never reaches a handler or its record.
+ */
+export function onlyTickets<T extends Record<string, unknown>>(
+  options: Options,
+  values: T,
+): T {
+  const checked: Record<string, unknown> = { ...values };
+  for (const key of secretKeys(options)) {
+    if (Object.hasOwn(checked, key) && !isSecretTicket(checked[key])) {
+      checked[key] = '';
+    }
+  }
+  return checked as T;
+}
 
 export const file = (label: string, accept: string): FileSetting => ({
   kind: 'file',

@@ -26,6 +26,7 @@ import {
   type Options,
   type ToolJob,
   isShown,
+  onlyTickets,
   parseValues,
 } from '../../shared/tools';
 import { validateUrl } from '../engine/args';
@@ -288,10 +289,11 @@ export class ToolQueue extends EventEmitter<{
     const links = request.links.map(validateUrl);
     const inputs = [...files, ...links];
     if (inputs.length === 0) throw new Error('Nothing to work on.');
-    const values = parseValues(handler.options, request.values) as Record<
-      string,
-      unknown
-    >;
+    // A password option holds a ticket, never the password itself.
+    const values = onlyTickets(
+      handler.options,
+      parseValues(handler.options, request.values) as Record<string, unknown>,
+    );
     for (const [key, setting] of Object.entries(handler.options)) {
       if (setting.kind !== 'file') continue;
       const attached = request.attachments?.[key];
@@ -372,10 +374,11 @@ export class ToolQueue extends EventEmitter<{
     if (!path.isAbsolute(file) || !isFile(file)) {
       throw new Error(`Can't read ${path.basename(file) || 'that file'}.`);
     }
-    const values = parseValues(handler.options, request.values) as Record<
-      string,
-      unknown
-    >;
+    // A password option holds a ticket, never the password itself.
+    const values = onlyTickets(
+      handler.options,
+      parseValues(handler.options, request.values) as Record<string, unknown>,
+    );
     // A preview has no attachments: a file option is left empty.
     for (const [key, setting] of Object.entries(handler.options)) {
       if (setting.kind === 'file') values[key] = '';

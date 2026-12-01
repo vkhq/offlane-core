@@ -53,6 +53,8 @@ export type PdfOpened =
 export const PDF_IPC = {
   open: 'pdf:open',
   close: 'pdf:close',
+  unlock: 'pdf:unlock',
+  setSecret: 'pdf:set-secret',
 } as const;
 
 /** What the preload gives a page as window.pdf. Every call but `close`
@@ -62,4 +64,14 @@ export interface PdfApi {
   open(token: string): Promise<PdfOpened>;
   /** Lets go of an open PDF: its id means nothing after. */
   close(id: PdfId): void;
+  /** Tries a password on a locked PDF: still `locked` if it was wrong.
+   *  Once it opens, main keeps the password while the PDF is open. */
+  unlock(id: PdfId, password: string): Promise<PdfOpened>;
+  /**
+   * A ticket for a password, which a run names in place of the password
+   * itself: good for one run, from this window, for a minute. With an open
+   * PDF's id and an empty password, it stands for the password that PDF
+   * was unlocked with; with no id, for `password`, which can't be empty.
+   */
+  setSecret(id: PdfId | null, password: string): Promise<string>;
 }

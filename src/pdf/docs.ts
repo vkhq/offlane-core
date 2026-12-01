@@ -8,6 +8,11 @@
 // noticed; reloading opens it again under the same id, its version one up,
 // so pictures of the old pages are never mistaken for the new.
 //
+// A locked PDF is unlocked with its password, which is then kept in main's
+// memory (see secrets.ts) for as long as the PDF is open, so it opens again
+// without asking: after a reload, after the reader restarts, or when the
+// same window opens the same file again.
+//
 // No Electron import: the reader and the way a token is looked up are
 // passed in, so unit tests load it.
 import { randomBytes } from 'node:crypto';
@@ -21,6 +26,7 @@ import {
 } from '../../shared/pdf/types';
 import { PdfError, isPdfId } from './messages';
 import type { PdfReader } from './reader';
+import { type PdfSecrets, TOO_FAST } from './secrets';
 
 type FailedReason = Extract<PdfOpened, { state: 'failed' }>['reason'];
 
@@ -37,6 +43,8 @@ export type DocsDeps = {
   newId?: () => PdfId;
   /** How many one window may have open; tests pass a smaller number. */
   perWindow?: number;
+  /** Where the passwords that opened PDFs are kept. None keeps none. */
+  secrets?: Pick<PdfSecrets, 'keep' | 'forToken' | 'drop'>;
 };
 
 /** What a file was when it was opened. */
@@ -63,6 +71,8 @@ interface Doc {
 /** What a later piece of work needs to know of an open PDF. */
 export interface OpenDoc {
   path: string;
+  /** The saved-file token it was opened by. */
+  token: string;
   version: number;
   locked: boolean;
 }
@@ -167,12 +177,40 @@ export class PdfDocs {
     }
     if ('reason' in found) {
       this.docs.delete(id as PdfId);
+      this.deps.secrets?.drop(id as PdfId);
       return { state: 'failed', name: doc.name, reason: found.reason };
     }
     doc.path = found.path;
     doc.identity = found.identity;
     doc.version += 1;
     return this.ask(id as PdfId, doc);
+  }
+
+  /**
+   * Tries `password` on the locked PDF `id`. Wrong, it is still locked; the
+   * page says so. Right, it is ready, and the password is kept for as long
+   * as the PDF is open. A PDF already unlocked is told as it is.
+   */
+  async unlock(
+    owner: number,
+    id: unknown,
+    password: string,
+  ): Promise<PdfOpened> {
+    const doc = this.mine(owner, id);
+    if (!doc) throw new PdfError('That PDF isn’t open any more.');
+    // Clicked again while the last try, or opening, is still under way.
+    if (doc.state === 'opening') throw new PdfError(TOO_FAST);
+    const wasLocked = doc.state === 'locked';
+    doc.state = 'opening';
+    const opened = await this.ask(id as PdfId, doc, password);
+    if (
+      opened.state === 'ready' &&
+      wasLocked &&
+      this.docs.get(id as PdfId) === doc
+    ) {
+      this.deps.secrets?.keep(owner, id as PdfId, doc.token, password);
+    }
+    return opened;
   }
 
   /** Lets go of the PDF `id`, if the window `owner` has it open. */
@@ -203,6 +241,7 @@ export class PdfDocs {
     if (!doc || doc.state === 'opening') return null;
     return {
       path: doc.path,
+      token: doc.token,
       version: doc.version,
       locked: doc.state === 'locked',
     };
@@ -246,12 +285,40 @@ export class PdfDocs {
     }
   }
 
-  /** Asks the reader to open `doc` as `id`, and keeps what it says. */
-  private async ask(id: PdfId, doc: Doc): Promise<PdfOpened> {
+  /**
+   * Asks the reader to open `doc` as `id`, with `password` if one is given,
+   * and keeps what it says. One that opens locked is tried with a password
+   * that opened its file before in the same window, if there is one.
+   */
+  private async ask(
+    id: PdfId,
+    doc: Doc,
+    password?: string,
+  ): Promise<PdfOpened> {
     const reader = this.deps.reader();
     let opened: PdfOpened;
+    let known: string | null | undefined = null;
     try {
-      opened = await reader.ask({ do: 'open', doc: id, path: doc.path });
+      opened =
+        password === undefined
+          ? await reader.ask({ do: 'open', doc: id, path: doc.path })
+          : await reader.ask({
+              do: 'unlock',
+              doc: id,
+              path: doc.path,
+              password,
+            });
+      if (password === undefined && opened.state === 'locked') {
+        known = this.deps.secrets?.forToken(doc.owner, doc.token);
+      }
+      if (known && this.docs.get(id) === doc) {
+        opened = await reader.ask({
+          do: 'unlock',
+          doc: id,
+          path: doc.path,
+          password: known,
+        });
+      }
     } catch {
       // The reader's own words can be about a crash; the page is told only
       // the reason. One closed while opening is also told it was busy.
@@ -277,6 +344,7 @@ export class PdfDocs {
         return { state: 'locked', id, name: doc.name };
       case 'ready':
         doc.state = 'ready';
+        if (known) this.deps.secrets?.keep(doc.owner, id, doc.token, known);
         return {
           state: 'ready',
           info: {
@@ -289,8 +357,9 @@ export class PdfDocs {
     }
   }
 
-  /** Forgets `id` here and in the reader. */
+  /** Forgets `id`, and its password, here and in the reader. */
   private forget(id: PdfId) {
+    this.deps.secrets?.drop(id);
     if (this.docs.delete(id)) this.tellClosed(id);
   }
 

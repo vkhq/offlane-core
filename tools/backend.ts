@@ -843,5 +843,7 @@ export { convertFormats } from '../main/images/formats';
 export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
 
 // PDFs, worked on in processes of their own (src/main/pdf): `pdf` runs a
-// job and saves what it made; `readPlan` checks the pages a screen chose.
+// job and saves what it made; `readPlan` checks the pages a screen chose;
+// `pdfPassword` gives the password a password option's ticket stands for.
 export { runPdf as pdf, readPlan } from '../main/pdf/run';
+export { takeSecret as pdfPassword } from '../main/pdf/secrets';
