@@ -392,3 +392,27 @@ describe('FileSearch', () => {
     assert.deepEqual([...ids], [2]);
   });
 });
+
+describe('a tool picked first', () => {
+  test('only files of its kinds are listed or known; never a folder', async () => {
+    const out = [
+      record('/Users/me/clip.mov'),
+      record('/Users/me/clip.ts'),
+      record('/Users/me/clip.mp3'),
+      record('/Users/me/clips', '(null)', 'public.folder'),
+    ].join('');
+    const chunk = await new Promise<ResultsChunk>((resolve) => {
+      const search = new FileSearch((sent) => {
+        if (!sent.done) return;
+        assert.equal(search.has('file:/Users/me/clip.mp3'), false);
+        resolve(sent);
+      }, options(out));
+      search.search({ requestId: 1, query: 'clip', kinds: ['video'] });
+    });
+    // A ".ts" can't be told a video by its name: it isn't offered.
+    assert.deepEqual(
+      chunk.items.map(({ item }) => item.title),
+      ['clip.mov'],
+    );
+  });
+});

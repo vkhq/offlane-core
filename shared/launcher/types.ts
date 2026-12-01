@@ -183,6 +183,9 @@ export interface SearchRequest {
   /** Rises with each request: an answer to an older one is dropped. */
   requestId: number;
   query: string;
+  /** Only files of these kinds, for a tool picked first: no apps, and no
+   *  folders. Checked in main. */
+  kinds?: FileKind[];
 }
 
 /** Main's answer: its apps, scored as rank() and suggest() score. */
