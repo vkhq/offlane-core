@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import type { Described } from '../../main/launcher/facts';
+import { Confirm, CONFIRM_MS } from '../../shared/launcher/confirm';
 import type { QuickStart } from '../../main/launcher/features/quickrun';
 import { Held } from '../../main/launcher/held';
 import { type HeldRunDeps, runHeldRow } from '../../main/launcher/heldRun';
@@ -60,8 +61,11 @@ function setup(
     gone = [] as string[],
     fails = null as string | null,
     slowStat = false,
+    bytes = 1000,
   } = {},
 ) {
+  let now = 0;
+  const confirm = new Confirm(() => now);
   const pushed: (HeldState | null)[] = [];
   let tell: ((found: Described) => void) | undefined;
   let next = 0;
@@ -109,6 +113,8 @@ function setup(
     fileAction: async () => ({ kind: 'done', hide: true }),
     linkAction: async () => ({ kind: 'done', hide: true }),
     privacy: async () => ({ kind: 'done', hide: true }),
+    confirm,
+    sizeOf: async (files) => files.length * bytes,
   };
   const row = (title: string) => {
     const found = held.state()?.rows.find((one) => one.title === title);
@@ -126,6 +132,7 @@ function setup(
     dropped: () => dropped,
     tell: (found: Described) => tell?.(found),
     finishStat: () => release?.(),
+    wait: (ms: number) => void (now += ms),
   };
 }
 
@@ -296,4 +303,71 @@ test('what changes the files themselves, or asks a secret, never runs on ↵', (
     rows.map(({ does }) => does),
     ['open'],
   );
+});
+
+describe('a heavy run asks first', () => {
+  const many = (count: number, ext = 'mov') =>
+    Array.from({ length: count }, (_, at) => `/v/clip ${at}.${ext}`);
+
+  test('twenty files run at once; twenty-one ask, then run on ↵ again', async () => {
+    const twenty = setup(many(20));
+    await runHeldRow(twenty.row('Compress Video'), 'do', twenty.deps);
+    assert.equal(twenty.started.length, 1);
+
+    const more = setup(many(21));
+    const id = more.row('Compress Video');
+    assert.deepEqual(await runHeldRow(id, 'do', more.deps), {
+      kind: 'done',
+      hide: false,
+      confirm: true,
+      toast: 'Compress 21 videos, 21 KB? ↵ again',
+    });
+    assert.equal(more.started.length, 0);
+    assert.deepEqual(more.held.paths(), many(21));
+    await runHeldRow(id, 'do', more.deps);
+    assert.equal(more.started.length, 1);
+  });
+
+  test('by the sizes read in main: one file over 10 GB asks', async () => {
+    const big = setup(['/v/film.mov'], { bytes: 18_000_000_000 });
+    const result = await runHeldRow(big.row('Compress Video'), 'do', big.deps);
+    assert.equal(
+      result.kind === 'done' && result.toast,
+      'Compress 1 video, 18 GB? ↵ again',
+    );
+    assert.equal(big.started.length, 0);
+  });
+
+  test('a choice says what it will do', async () => {
+    const songs = setup(many(25, 'wav'));
+    const result = await runHeldRow(
+      songs.row('Convert to MP3'),
+      'do',
+      songs.deps,
+    );
+    assert.equal(
+      result.kind === 'done' && result.toast,
+      'Convert 25 audio files to MP3, 25 KB? ↵ again',
+    );
+  });
+
+  test('the second ↵ is for the same row, and soon', async () => {
+    const songs = setup(many(25, 'wav'));
+    const mp3 = songs.row('Convert to MP3');
+    const wav = songs.row('Convert to WAV');
+    await runHeldRow(mp3, 'do', songs.deps);
+    // Another row asks for itself.
+    const other = await runHeldRow(wav, 'do', songs.deps);
+    assert.equal(other.kind === 'done' && other.confirm, true);
+    // Too late: asked again.
+    songs.wait(CONFIRM_MS + 1);
+    const late = await runHeldRow(wav, 'do', songs.deps);
+    assert.equal(late.kind === 'done' && late.confirm, true);
+    assert.equal(songs.started.length, 0);
+    await runHeldRow(wav, 'do', songs.deps);
+    assert.deepEqual(
+      songs.started.map(({ choice }) => choice),
+      ['wav'],
+    );
+  });
 });
