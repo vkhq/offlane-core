@@ -230,7 +230,7 @@ describe('running', () => {
     const [ended] = quick.list();
     assert.deepEqual(
       [ended.state, ended.title, ended.detail, ended.made],
-      ['done', 'Muted 2 files', '1 failed. b.mov: Broken.', 2],
+      ['done', 'Muted 2 files, 1 failed', '1 failed. b.mov: Broken.', 2],
     );
   });
 
@@ -344,7 +344,8 @@ describe('its buttons', () => {
     assert.deepEqual(may(), ['reveal', 'open', 'dismiss']);
     quick.start({ toolId: 'mute-video', paths: ['/b.mov'] });
     end('1', { status: 'failed', error: 'x' });
-    assert.deepEqual(may(), ['dismiss']);
+    // Failed: tried again, opened to change its settings, or put away.
+    assert.deepEqual(may(), ['retry', 'settings', 'dismiss']);
     quick.start({ toolId: 'mute-video', paths: ['/c.mov', '/d.mov'] });
     end('2', { status: 'done' });
     end('3', { status: 'done' });

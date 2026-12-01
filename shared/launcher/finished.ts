@@ -25,6 +25,8 @@ export interface FinishedRun {
   /** It was offered as a row in an earlier show: it no longer takes the
    *  selection. */
   seen: boolean;
+  /** Some of it failed, and can be tried again. */
+  retry: boolean;
 }
 
 /** A run's row's id. */
@@ -55,15 +57,21 @@ export function finishedRuns<T extends FinishedRun>(
 }
 
 /** What can be done to a run's row, the first being what ↵ does: open what
- *  it made (one file), or show them (several). */
+ *  it made (one file), or show them (several); for one that failed, try it
+ *  again, or change its settings (⌘↵). Of one that partly failed, what
+ *  failed can be tried again too. */
 export function finishedActions(run: FinishedRun): ActionId[] {
-  if (run.state === 'failed') return ['dismiss'];
-  if (run.made === 0) return ['dismiss'];
+  const again = run.retry ? (['try-again'] as const) : [];
+  if (run.state === 'failed') {
+    return [...again, 'change-settings', 'dismiss'];
+  }
+  if (run.made === 0) return [...again, 'dismiss'];
   return [
     ...(run.made === 1 ? (['open'] as const) : []),
     'reveal',
     'quick-look',
     'hold',
+    ...again,
     'dismiss',
   ];
 }

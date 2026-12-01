@@ -172,7 +172,15 @@ export const ITEM_ACTIONS = {
   // What ↵ does with what is held, and opening the tool to adjust it.
   held: ['do', 'adjust'],
   // A run that ended lately: each offers those that fit it (finished.ts).
-  run: ['open', 'reveal', 'quick-look', 'hold', 'dismiss'],
+  run: [
+    'open',
+    'reveal',
+    'quick-look',
+    'hold',
+    'try-again',
+    'change-settings',
+    'dismiss',
+  ],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -207,7 +215,11 @@ export function secondaryOf(item: {
   source: Source;
   actions: readonly ActionId[];
 }): ActionId | null {
-  const secondary = SECONDARY_ACTION[item.source];
+  // A run that failed: open its tool to change its settings.
+  const secondary =
+    item.source === 'run' && !item.actions.includes('reveal')
+      ? 'change-settings'
+      : SECONDARY_ACTION[item.source];
   if (!secondary || !item.actions.includes(secondary)) return null;
   // What ↵ already does isn't offered again.
   return item.actions[0] === secondary ? null : secondary;
@@ -252,6 +264,8 @@ const ACTION_TITLES: Record<ActionId, string> = {
   adjust: 'Adjust',
   hold: 'Hold Its Files',
   dismiss: 'Dismiss',
+  'try-again': 'Try Again',
+  'change-settings': 'Change Settings',
 };
 
 /** Keys that do an action from a list, without the ⌘K panel. */

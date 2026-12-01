@@ -24,6 +24,8 @@ export interface QuickJob {
   endedAt?: number;
   /** It is in History, where ↵ on its title opens it. */
   opens?: true;
+  /** What failed of it can be tried again. */
+  retry?: true;
 }
 
 /**
@@ -55,17 +57,28 @@ export type QuickJobAction =
   | 'reveal'
   | 'open'
   | 'dismiss'
+  | 'retry'
+  | 'settings'
   /** Its session, in History: ↵ on its title. */
   | 'session';
 
 /** What can be done now, the first being what ↵ does. */
-export function quickJobActions({ state, made }: QuickJob): QuickJobAction[] {
+export function quickJobActions({
+  state,
+  made,
+  retry,
+}: QuickJob): QuickJobAction[] {
   if (state === 'running') return ['background', 'cancel'];
+  // Failed: try again, or change the settings first.
+  if (state === 'failed') {
+    return [...(retry ? (['retry'] as const) : []), 'settings', 'dismiss'];
+  }
+  const again = retry ? (['retry'] as const) : [];
   return made === 0
-    ? ['dismiss']
+    ? [...again, 'dismiss']
     : made === 1
-      ? ['reveal', 'open', 'dismiss']
-      : ['reveal', 'dismiss'];
+      ? ['reveal', 'open', ...again, 'dismiss']
+      : ['reveal', ...again, 'dismiss'];
 }
 
 export const quickJobTitles: Record<QuickJobAction, string> = {
@@ -74,6 +87,8 @@ export const quickJobTitles: Record<QuickJobAction, string> = {
   reveal: 'Show in Finder',
   open: 'Open',
   dismiss: 'Dismiss',
+  retry: 'Try Again',
+  settings: 'Change Settings',
   session: 'Open in History',
 };
 

@@ -81,7 +81,9 @@ export type ActionId =
   | 'do'
   | 'adjust'
   | 'hold'
-  | 'dismiss';
+  | 'dismiss'
+  | 'try-again'
+  | 'change-settings';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
