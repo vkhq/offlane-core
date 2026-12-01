@@ -347,6 +347,15 @@ const article = (name: string) =>
 export const worthKeeping = (before: number, after: number) =>
   after > 0 && after <= before * 0.99;
 
+/**
+ * The turn to give sharp for "turn by `turn`, then mirror left to right".
+ * sharp always mirrors before it turns, whatever order it is told, and a
+ * picture turned and then mirrored is the same as one mirrored and then
+ * turned the other way.
+ */
+export const sharpTurn = (turn: 0 | 90 | 180 | 270, flip: boolean) =>
+  (flip ? (360 - turn) % 360 : turn) as 0 | 90 | 180 | 270;
+
 /** What Rotate Images' choice means, in degrees clockwise. */
 export function turnOf(choice: string): 0 | 90 | 180 | 270 {
   switch (choice) {
