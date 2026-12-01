@@ -313,18 +313,20 @@ describe('what would change nothing', () => {
     );
   });
 
-  test('a silent video has no sound to extract', () => {
+  test('a silent video has no sound to extract, nor to mute', () => {
     const later = dimRows(rowsFor(['video']), video({ audioTracks: 0 }), (id) =>
       launches.get(id),
     );
-    const extract = later.filter(({ toolId }) => toolId === 'extract-audio');
-    assert.ok(extract.length > 1);
-    for (const row of extract) {
+    const sound = ['extract-audio', 'mute-video'];
+    const refused = later.filter(({ toolId }) => sound.includes(toolId ?? ''));
+    assert.ok(refused.some(({ toolId }) => toolId === 'mute-video'));
+    assert.ok(refused.length > 2);
+    for (const row of refused) {
       assert.equal(row.blocked?.reason, 'This video has no sound', row.title);
     }
     assert.ok(
       later
-        .filter(({ toolId }) => toolId !== 'extract-audio')
+        .filter(({ toolId }) => !sound.includes(toolId ?? ''))
         .every(({ blocked }) => blocked?.reason !== 'This video has no sound'),
     );
   });

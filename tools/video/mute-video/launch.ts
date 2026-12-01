@@ -7,5 +7,8 @@ export default defineLaunch({
   action: 'Mute Video',
   words: { doing: 'Muting', done: 'Muted' },
   remember: ['removeSubtitles'],
+  // Nothing to take out: it would only make a copy.
+  refuses: ({ audioTracks }) =>
+    audioTracks === 0 ? 'This video has no sound' : null,
   detail: (values) => (values.removeSubtitles ? 'subtitles too' : null),
 });
