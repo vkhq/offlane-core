@@ -96,9 +96,10 @@ export class PastedImages {
       throw new Error('The picture is too large to add.');
     }
     const folder = path.join(this.dir, randomUUID());
-    mkdirSync(folder, { recursive: true });
+    // The person's only: it may be of anything.
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
     const file = path.join(folder, pastedImageName(when));
-    writeFileSync(file, png);
+    writeFileSync(file, png, { mode: 0o600 });
     return file;
   }
 
@@ -143,7 +144,9 @@ export async function readPaste(
   images: PastedImages,
   limit = MAX_PAGE_FILES,
 ): Promise<FoundFiles & { concealed?: true; tooBig?: true }> {
-  if (await source.concealed()) return { paths: [], left: 0, concealed: true };
+  // If that can't be told, it is taken to be.
+  if (await source.concealed().catch(() => true))
+    return { paths: [], left: 0, concealed: true };
   const copied = source.filePaths();
   if (copied.length > 0) return expandPaths(copied, limit);
   const png = await source.readPng(MAX_PASTED_IMAGE_BYTES);
