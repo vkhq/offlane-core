@@ -96,6 +96,16 @@ export interface FormField {
   multiline: boolean;
   /** The most letters a text field takes, if it says. */
   maxLength: number | null;
+  /** What the form calls the field for a person, when it says and that
+   *  isn't its name. */
+  label?: string;
+  /** Its value is worked out from others by a script, which never runs
+   *  here, as JavaScript in PDFs is off. */
+  calculated?: boolean;
+  /** A list that takes several choices. */
+  several?: boolean;
+  /** A choice that also takes text typed in. */
+  typed?: boolean;
 }
 
 // Limits, kept by the worker as it reads and checked again by main.
@@ -623,6 +633,9 @@ const FIELD_KINDS: readonly unknown[] = [
   'signature',
 ];
 
+/** A field's facts that are said only when they are so. */
+const FIELD_FACTS = ['calculated', 'several', 'typed'] as const;
+
 /** A field's value, as its kind has it, or undefined. */
 function checkFieldValue(
   kind: FieldKind,
@@ -673,6 +686,10 @@ export function checkFields(raw: unknown, pages = 20_000): FormField[] | null {
         (Number.isInteger(field.maxLength) &&
           (field.maxLength as number) > 0 &&
           (field.maxLength as number) <= 1_000_000)
+      ) ||
+      !(field.label === undefined || isText(field.label, MAX_FIELD_NAME)) ||
+      !FIELD_FACTS.every(
+        (fact) => field[fact] === undefined || typeof field[fact] === 'boolean',
       )
     ) {
       return null;
@@ -680,6 +697,13 @@ export function checkFields(raw: unknown, pages = 20_000): FormField[] | null {
     const kind = field.kind as FieldKind;
     const value = checkFieldValue(kind, field.value);
     if (value === undefined) return null;
+    // Facts that are only said when they are so.
+    const facts: Pick<FormField, (typeof FIELD_FACTS)[number] | 'label'> = {};
+    for (const fact of FIELD_FACTS)
+      if (field[fact] === true) facts[fact] = true;
+    if (typeof field.label === 'string' && field.label !== '') {
+      facts.label = field.label;
+    }
     fields.push({
       name: field.name,
       kind,
@@ -692,6 +716,7 @@ export function checkFields(raw: unknown, pages = 20_000): FormField[] | null {
       needed: field.needed,
       multiline: field.multiline,
       maxLength: field.maxLength as number | null,
+      ...facts,
     });
   }
   return fields;

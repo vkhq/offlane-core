@@ -6,6 +6,7 @@
 
 import {
   type Box,
+  type FieldValue,
   type TextColour,
   isTextColour,
 } from '../../../shared/pdf/jobs';
@@ -39,6 +40,9 @@ export const NOT_YET =
 
 /** Why the main button is off with nothing on the pages. */
 export const NOTHING_PLACED = 'Place your signature on a page first.';
+
+/** Why it is off with nothing placed or filled in, on a form. */
+export const NOTHING_DONE = 'Place your signature or fill in a field first.';
 
 /** Why it is off while a placed signature's picture is gone. */
 export const PICTURE_GONE =
@@ -80,13 +84,35 @@ export const pagesSigned = (
   things: readonly (Pick<Thing, 'page' | 'kind'> & { text?: string })[],
 ) => new Set(things.filter(counts).map(({ page }) => page)).size;
 
-/** The main button: "Sign", "Sign 1 Page", "Sign 3 Pages". */
+/** The main button: "Sign", "Sign 1 Page", "Sign 3 Pages"; with only
+ *  fields filled in, "Fill In 2 Fields". */
 export function mainLabel(
   things: readonly (Pick<Thing, 'page' | 'kind'> & { text?: string })[],
+  filled = 0,
 ): string {
   const pages = pagesSigned(things);
+  if (pages === 0 && filled > 0) {
+    return `Fill In ${filled} ${filled === 1 ? 'Field' : 'Fields'}`;
+  }
   if (pages === 0) return 'Sign';
   return `Sign ${pages} ${pages === 1 ? 'Page' : 'Pages'}`;
+}
+
+/** What a save did, in words for its strip and History: "3 pages
+ *  signed", "2 fields filled in", or both. */
+export function doneWords(
+  things: readonly (Pick<Thing, 'page' | 'kind'> & { text?: string })[],
+  filled = 0,
+): string {
+  const pages = pagesSigned(things);
+  return [
+    pages > 0 ? `${pages} ${pages === 1 ? 'page' : 'pages'} signed` : '',
+    filled > 0
+      ? `${filled} ${filled === 1 ? 'field' : 'fields'} filled in`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
 
 /** Whether a signature was made as initials: by its label, which the New
@@ -132,13 +158,17 @@ export const picturesGone = (
   );
 
 /** Why the main button is off, or '' when it can be pressed. `have` are
- *  the ids of the signatures there are. */
+ *  the ids of the signatures there are; `filled`, how many fields are
+ *  filled in, or null for a PDF with no form to fill in. */
 export function saveReason(
   things: readonly Thing[],
   have: ReadonlySet<string>,
   saves = SAVES,
+  filled: number | null = null,
 ): string {
-  if (!things.some(counts)) return NOTHING_PLACED;
+  if (!things.some(counts) && !filled) {
+    return filled === null ? NOTHING_PLACED : NOTHING_DONE;
+  }
   if (picturesGone(things, have).length > 0) return PICTURE_GONE;
   return saves ? '' : NOT_YET;
 }
@@ -198,13 +228,15 @@ export function sentOf(things: readonly Thing[]): SentThing[] {
 export const workOf = (things: readonly Thing[]) =>
   JSON.stringify(sentOf(things));
 
-/** The values a run is given. */
+/** The values a run is given; `fields`, what is filled in, as
+ *  `fillWork` writes it. */
 export function runValues(
   things: readonly Thing[],
   name: string,
   flatten: boolean,
-): { things: string; name: string; flatten: boolean } {
-  return { things: workOf(things), name: name.trim(), flatten };
+  fields = '',
+): { things: string; fields: string; name: string; flatten: boolean } {
+  return { things: workOf(things), fields, name: name.trim(), flatten };
 }
 
 // The handler's check of what it is sent. The page may be hostile: only
@@ -284,6 +316,23 @@ export function readSent(text: unknown): SentThing[] | null {
     things.push(thing);
   }
   return things;
+}
+
+/**
+ * What a run was sent: the things placed and the fields filled in, as
+ * `readFilled` read them (null if it couldn't). Either may be none, but
+ * not both; null if either can't be read.
+ */
+export function readWork(
+  things: unknown,
+  fields: FieldValue[] | null,
+): { things: SentThing[]; fields: FieldValue[] } | null {
+  if (!fields) return null;
+  if ((things === '' || things === '[]') && fields.length > 0) {
+    return { things: [], fields };
+  }
+  const sent = readSent(things);
+  return sent ? { things: sent, fields } : null;
 }
 
 // Where things snap to on a page.

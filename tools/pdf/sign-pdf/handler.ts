@@ -9,13 +9,14 @@ import {
   signaturePng,
   workFolderPrefix,
 } from '../../backend';
+import { readFilled } from '../../../shared/pdf/fill';
 import type { Placed } from '../../../shared/pdf/jobs';
 import { options } from './options';
-import { SIGNATURE_GONE, SUFFIX, UNREADABLE, readSent } from './work';
+import { SIGNATURE_GONE, SUFFIX, UNREADABLE, readWork } from './work';
 
 /**
  * Saves a copy of a PDF with signatures, ticks and crosses put on its
- * pages where they were placed. Each signature's picture is the one kept
+ * pages where they were placed, and its form filled in. Each signature's picture is the one kept
  * in main, named by its id: the page never sends a picture or a path.
  * With Make Permanent, form fields and notes become part of the pages.
  * The file given is never changed; the copy is named as typed, or after
@@ -25,7 +26,7 @@ export default defineHandler({
   options,
   async run(context) {
     const { values } = context;
-    const sent = readSent(values.things);
+    const sent = readWork(values.things, readFilled(values.fields));
     if (!sent) throw new Error(UNREADABLE);
 
     // A PDF screen names the passwords of its files by one ticket.
@@ -44,7 +45,7 @@ export default defineHandler({
     try {
       const files = new Map<string, string>();
       const things: Placed[] = [];
-      for (const thing of sent) {
+      for (const thing of sent.things) {
         if (thing.kind !== 'picture') {
           things.push(thing);
           continue;
@@ -78,7 +79,7 @@ export default defineHandler({
           kind: 'place',
           input: context.input,
           things,
-          fields: [],
+          fields: sent.fields,
           flatten: values.flatten,
         },
         {
