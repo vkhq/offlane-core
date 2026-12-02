@@ -19,6 +19,7 @@ import {
 } from '../../shared/pdf/metadata';
 import { type WeightsPart, checkWeightsPart } from '../../shared/pdf/weights';
 import {
+  type Box,
   type JobSecrets,
   type PdfJob,
   MAX_JOB_PAGES,
@@ -132,7 +133,10 @@ export type ReaderAsk =
   | { do: 'weights'; doc: PdfId; from: number }
   /** What it says about itself beside its pages, to be shown before it is
    *  removed. */
-  | { do: 'metadata'; doc: PdfId };
+  | { do: 'metadata'; doc: PdfId }
+  /** Where a page has anything drawn on it, as seen: for trimming its
+   *  white margins. */
+  | { do: 'ink'; doc: PdfId; page: number };
 
 export type ReaderAskKind = ReaderAsk['do'];
 
@@ -149,6 +153,7 @@ export const ASK_KINDS: readonly ReaderAskKind[] = [
   'links',
   'weights',
   'metadata',
+  'ink',
 ];
 
 /** A page's picture, as the reader draws it. */
@@ -171,6 +176,7 @@ export type ReaderAnswers = {
   links: PageLink[];
   weights: WeightsPart;
   metadata: MetadataFound;
+  ink: Box | null;
 };
 
 /** Main to the reader: answer this, or stop working on it. */
@@ -401,6 +407,8 @@ export function checkAsk(raw: unknown): ReaderAsk | null {
         : null;
     case 'weights':
       return isPage(ask.from) ? { do: 'weights', doc, from: ask.from } : null;
+    case 'ink':
+      return isPage(ask.page) ? { do: 'ink', doc, page: ask.page } : null;
     default:
       return null;
   }
@@ -544,6 +552,24 @@ function checkOpened(raw: unknown, doc: PdfId): PdfOpened | null {
   }
 }
 
+/** A side or a place on a page, in points: PDFs allow up to 14,400. */
+const isPoints = (value: unknown, low: number): value is number =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  value >= low &&
+  value <= 14_400;
+
+/** Where a page has ink, built afresh: a box on it, or null for none;
+ *  undefined for anything else. */
+function checkInk(value: unknown): Box | null | undefined {
+  if (value === null) return null;
+  if (!Array.isArray(value) || value.length !== 4) return undefined;
+  const [x, y, w, h] = value as unknown[];
+  if (!isPoints(x, 0) || !isPoints(y, 0)) return undefined;
+  if (!isPoints(w, 0) || !isPoints(h, 0)) return undefined;
+  return [x, y, w, h];
+}
+
 /** The most a picture may weigh: a big page, drawn wide, as PNG. */
 const MAX_PICTURE_BYTES = 64 * 1024 * 1024;
 
@@ -572,6 +598,8 @@ export function checkAnswer(ask: ReaderAsk, value: unknown): unknown {
       return checkWeightsPart(value, ask.from, MAX_JOB_PAGES) ?? undefined;
     case 'metadata':
       return checkMetadataFound(value) ?? undefined;
+    case 'ink':
+      return checkInk(value);
     case 'picture': {
       const picture = record(value);
       if (

@@ -4,6 +4,7 @@
 // load it.
 import type { PresetName } from './compress';
 import type { CompressCompared, CompressEstimate } from './looks';
+import type { Box } from './jobs';
 import type { PageLink } from './links';
 import type { MetadataFound } from './metadata';
 import type { OutHow, OutPage, PagesOut } from './out';
@@ -87,6 +88,8 @@ export const PDF_IPC = {
   locale: 'pdf:locale',
   // What a PDF says about itself beside its pages.
   metadata: 'pdf:metadata',
+  // Where a page has anything drawn, for trimming its white margins.
+  ink: 'pdf:ink',
 } as const;
 
 /** Whether an open PDF's file is as it was opened, changed, or gone. */
@@ -172,4 +175,7 @@ export interface PdfApi {
   /** What it says about itself beside its pages: author, title, software,
    *  dates, other details, attachments, comments and earlier versions. */
   metadata(id: PdfId): Promise<MetadataFound>;
+  /** Where a page, from 0, has anything drawn on it, with its notes, in
+   *  points on it as seen; null when nothing is. */
+  ink(id: PdfId, page: number): Promise<Box | null>;
 }

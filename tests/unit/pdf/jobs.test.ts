@@ -59,6 +59,7 @@ const good: PdfJob[] = [
     ],
     flatten: true,
   },
+  { kind: 'crop', input: '/a.pdf', pages: [0, 2], box: [36, 36, 500, 700] },
   {
     kind: 'stamp',
     input: '/a.pdf',

@@ -82,6 +82,9 @@ export interface RedactMark {
   page: number;
   box: Box;
 }
+/** The smallest side a page is cropped to, in points: a sliver no app
+ *  could show is never what was meant. */
+export const MIN_CROP = 4;
 
 /** A form field's new value, by the field's full name. */
 export interface FieldValue {
@@ -138,6 +141,16 @@ export type PdfJob =
       picture?: string;
     }
   | {
+      /** Each of `pages` (from 0) shows only the part of it inside `box`,
+       *  a place on the page as it is seen; what is outside is hidden, not
+       *  removed. On a page smaller than the box, the part of the box on
+       *  the page is kept. */
+      kind: 'crop';
+      input: string;
+      pages: number[];
+      box: Box;
+    }
+  | {
       /** What each preset would likely make of a PDF, without making it. */
       kind: 'compress-estimate';
       input: string;
@@ -180,6 +193,7 @@ export const JOB_KINDS: readonly PdfJobKind[] = [
   'unlock',
   'place',
   'stamp',
+  'crop',
   'compress-estimate',
   'compress-compare',
   'redact',
@@ -544,6 +558,14 @@ function parseJob(raw: unknown): PdfJob | null {
         stamp,
         ...(picture !== undefined && { picture }),
       };
+    }
+    case 'crop': {
+      const pages = pageList(job.pages);
+      const where = box(job.box);
+      if (!isJobPath(job.input) || !pages || !where) return null;
+      // A place on a page as seen starts at its top left corner.
+      if (where[0] < 0 || where[1] < 0) return null;
+      return { kind: 'crop', input: job.input, pages, box: where };
     }
     default:
       return null;
