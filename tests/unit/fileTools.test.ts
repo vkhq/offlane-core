@@ -138,7 +138,6 @@ describe('toolsForKind', () => {
     );
     assert.deepEqual(ids(toolsForKind('file', tools, [], {}, now)), [
       'batch-rename',
-      'summarize',
     ]);
   });
 

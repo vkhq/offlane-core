@@ -75,6 +75,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'burn-in-subtitles': { kind: 'editor' },
   transcribe: { kind: 'editor' },
   translate: { kind: 'editor' },
+  summarize: { kind: 'editor' },
   'compress-images': { kind: 'instant' },
   'extract-text': { kind: 'instant' },
   'convert-images': {

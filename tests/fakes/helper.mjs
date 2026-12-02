@@ -29,7 +29,10 @@
 // added to, as "<command> <request JSON>", so tests can see what was sent.
 // FAKE_HELPER_TRANSLATION_MISSING, a JSON list, names translation languages
 // this Mac lists but hasn't added yet; FAKE_HELPER_DETECTED is the language
-// translate finds when it isn't told one (default "en").
+// translate finds when it isn't told one (default "en"). FAKE_HELPER_DECLINE
+// is a text generate declines any prompt holding (as the model's safety
+// rules do); FAKE_HELPER_PROMPT_MAX, the most characters of prompt it
+// takes before answering that it is too long.
 import {
   appendFileSync,
   existsSync,
@@ -275,6 +278,14 @@ async function answer(request) {
     case 'generate': {
       const code = MODEL_ERRORS[caps.model.availability];
       if (code) return fail(code, 'The model can’t be used.');
+      const decline = process.env.FAKE_HELPER_DECLINE;
+      if (decline && request.prompt.includes(decline)) {
+        return fail('refused-by-model', 'The model declined.');
+      }
+      const most = Number(process.env.FAKE_HELPER_PROMPT_MAX ?? Infinity);
+      if (request.prompt.length > most) {
+        return fail('too-long', 'The prompt is too long.');
+      }
       return say({
         type: 'result',
         value: { text: `Summary: ${request.prompt.slice(0, 40)}` },
