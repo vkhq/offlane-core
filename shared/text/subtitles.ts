@@ -49,6 +49,9 @@ type Word = {
   spaced: boolean;
   start: number;
   end: number;
+  /** It ends a sentence, or the engine's stretch of speech: where a
+   *  subtitle that is full is best broken. */
+  ends?: boolean;
 };
 
 // Chinese, Japanese and their punctuation are written without spaces, so a
@@ -154,9 +157,18 @@ function linesOf(words: readonly Word[]): string[] | null {
  */
 export function cuesFromSegments(segments: readonly Segment[]): SubtitleCue[] {
   const tidy = tidySegments(segments);
-  const words = tidy.flatMap((segment, index) =>
-    wordsOf(segment, index === 0 ? null : tidy[index - 1].text),
-  );
+  const words = tidy.flatMap((segment, index) => {
+    const found = wordsOf(segment, index === 0 ? null : tidy[index - 1].text);
+    return found.map((word, i) => ({
+      ...word,
+      ends: i === found.length - 1 || sentenceEnd.test(word.text),
+    }));
+  });
+  /** Whether `word` can't join `group`: it would make it too long to
+   *  show, or more than two lines. */
+  const overflows = (group: readonly Word[], word: Word) =>
+    word.end - group[0].start > CUE_MAX_SECONDS ||
+    linesOf([...group, word]) === null;
   const groups: Word[][] = [];
   let current: Word[] = [];
   for (const word of words) {
@@ -165,11 +177,28 @@ export function cuesFromSegments(segments: readonly Segment[]): SubtitleCue[] {
       // To the millisecond, as times are kept: 2.3 − 2 is a hair under
       // 0.3 in floating point.
       const paused = word.start - last.end >= CUE_PAUSE_SECONDS - 0.0005;
-      const tooLong = word.end - current[0].start > CUE_MAX_SECONDS;
-      const tooMuch = linesOf([...current, word]) === null;
-      if (paused || tooLong || tooMuch) {
+      if (paused) {
         groups.push(current);
         current = [];
+      } else if (overflows(current, word)) {
+        // Full: broken after its last sentence or stretch of speech, if it
+        // has one before its end, so a subtitle never stops mid-sentence
+        // when it needn't; the rest starts the next.
+        const at = current.findLastIndex(
+          (one, i) => one.ends && i < current.length - 1,
+        );
+        if (at >= 0) {
+          groups.push(current.slice(0, at + 1));
+          current = current.slice(at + 1);
+          current[0] = { ...current[0], spaced: false };
+          if (overflows(current, word)) {
+            groups.push(current);
+            current = [];
+          }
+        } else {
+          groups.push(current);
+          current = [];
+        }
       }
     }
     current.push(word);
