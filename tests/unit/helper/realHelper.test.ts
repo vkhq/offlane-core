@@ -316,11 +316,82 @@ describe('the Mac helper', { skip }, () => {
     assert.equal(status, 'unsupported');
   });
 
-  test('answers a command it can’t do yet with words, not a crash', async () => {
-    await assert.rejects(
-      runner.run('count-tokens', { text: 'hello' }, {}),
-      (error: unknown) =>
-        error instanceof HelperError && error.code === 'failed',
+  test('says whether a pair of languages can be translated here', async () => {
+    const { status } = await runner.run(
+      'translation-language',
+      { from: 'en', to: 'xx', install: false },
+      {},
     );
+    assert.equal(status, 'unsupported');
+  });
+
+  test('translates each text, keeping their order', async (t) => {
+    const { status } = await runner.run(
+      'translation-language',
+      { from: 'en', to: 'fr', install: false },
+      {},
+    );
+    if (status !== 'installed') return t.skip(`English → French is ${status}`);
+    try {
+      const { from, texts } = await runner.run(
+        'translate',
+        {
+          from: null,
+          to: 'fr',
+          texts: ['Good morning.', '', 'Thank you very much.'],
+        },
+        {},
+      );
+      assert.equal(from, 'en');
+      assert.equal(texts.length, 3);
+      assert.match(texts[0], /bonjour/i);
+      assert.equal(texts[1], '');
+      assert.match(texts[2], /merci/i);
+    } catch (error) {
+      // macOS's translation can be unavailable for a while (being updated):
+      // said, and not this code's fault.
+      if (error instanceof HelperError && /right now/.test(error.message)) {
+        return t.skip(error.message);
+      }
+      throw error;
+    }
+  });
+
+  test('writes with the on-device model, or says why not', async (t) => {
+    try {
+      const { text } = await runner.run(
+        'generate',
+        {
+          instructions: 'Answer with one word.',
+          prompt: 'What colour is the sky on a clear day?',
+          maxTokens: 20,
+          temperature: 0,
+        },
+        {},
+      );
+      assert.match(text, /blue/i);
+    } catch (error) {
+      if (
+        error instanceof HelperError &&
+        [
+          'not-enabled',
+          'not-eligible',
+          'model-not-ready',
+          'unsupported-os',
+        ].includes(error.code)
+      ) {
+        return t.skip(error.message);
+      }
+      throw error;
+    }
+  });
+
+  test('counts a text’s tokens', async () => {
+    const { tokens } = await runner.run(
+      'count-tokens',
+      { text: 'Offlane keeps everything on this Mac, and it is quick.' },
+      {},
+    );
+    assert.ok(tokens > 5 && tokens < 40, String(tokens));
   });
 });

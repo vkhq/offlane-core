@@ -21,8 +21,14 @@ enum Commands {
       return try await SpeechCommands.transcribe(request)
     case "speech-language":
       return try await SpeechCommands.language(request)
-    case "translate", "translation-language", "generate", "count-tokens":
-      throw HelperFailure(.failed, "This version of Offlane can't do that yet.")
+    case "translate":
+      return try await LanguageCommands.translate(request)
+    case "translation-language":
+      return try await LanguageCommands.translationLanguage(request)
+    case "generate":
+      return try await LanguageCommands.generate(request)
+    case "count-tokens":
+      return try await LanguageCommands.countTokens(request)
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")
     }
