@@ -1,15 +1,17 @@
-// What Delete Pages makes of the pages marked on its Board: which pages a
-// typed range or clicks mark, why the main button can't be pressed, the
-// values a run is given, and the plan a handler will accept. Pure, so the
-// page, the handler and the tests all load it.
-import type { Board } from '../../../shared/pdf/board';
+// What Delete Pages makes of the pages marked on its Board: why the main
+// button can't be pressed, the values a run is given, and the plan a
+// handler will accept. How a typed range and clicks mark pages is shared
+// with Extract Pages, in marking.ts. Pure, so the page, the handler and the
+// tests all load it.
+import { type Marked } from '../../../shared/pdf/marking';
 import { type PagePlan, type PlanPage } from '../../../shared/pdf/plan';
-import {
-  type RangeContext,
-  parseRanges,
-  rangeText,
-} from '../../../shared/pdf/ranges';
-import { selectedPlaces } from '../../../shared/pdf/select';
+
+export {
+  type Marked,
+  markedBy,
+  textOf,
+  withMarks,
+} from '../../../shared/pdf/marking';
 
 /** Added to the file's name when nothing else is typed. */
 export const SUFFIX = '-pages-deleted';
@@ -26,56 +28,6 @@ export const ALL_MARKED =
  *  of one file's pages, in order, unturned. */
 export const ONLY_DELETES =
   'Delete Pages only leaves pages out. Mark them again and try once more.';
-
-/** Pages, from 0 and lowest first, read from a range typed or kept. */
-export type Marked =
-  | { ok: true; pages: number[] }
-  | { ok: false; message: string; from: number; to: number };
-
-/**
- * The pages `text` marks, from 0 and lowest first. Empty text marks none,
- * as nothing goes until it is marked. Words for the person, and where in
- * the text, when it can't be read.
- */
-export function markedBy(text: string, context: RangeContext): Marked {
-  const value = typeof text === 'string' ? text : '';
-  if (value.trim() === '') return { ok: true, pages: [] };
-  const read = parseRanges(value, context);
-  if (!read.ok) {
-    const { message, from, to } = read.problem;
-    return { ok: false, message, from, to };
-  }
-  return { ok: true, pages: [...read.pages].sort((a, b) => a - b) };
-}
-
-/**
- * The Board with exactly the pages at `pages` (from 0) chosen, which is how
- * it shows them marked. Its focus and anchor are left where the person put
- * them, so keys go on from the page they were on.
- */
-export function withMarks(board: Board, pages: readonly number[]): Board {
-  const selected = [
-    ...new Set(
-      pages
-        .filter((at) => Number.isInteger(at) && at >= 0)
-        .filter((at) => at < board.pages.length),
-    ),
-  ]
-    .sort((a, b) => a - b)
-    .map((at) => board.pages[at].key);
-  const same =
-    selected.length === board.selected.length &&
-    selected.every((key, i) => key === board.selected[i]);
-  return same ? board : { ...board, selected };
-}
-
-/** What the range field says for the pages chosen on `board`: the text a
- *  person would type for them, or empty for none. */
-export const textOf = (board: Board, context: RangeContext): string =>
-  rangeText(
-    selectedPlaces(board).map((place) => place - 1),
-    context,
-  );
 
 /** Why the main button is off, or '' when it can be pressed. */
 export function deleteReason(marked: Marked, count: number): string {
