@@ -88,6 +88,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
     first: ['Rotate 90° Right', 'Rotate 90° Left'],
   },
   'remove-metadata': { kind: 'instant' },
+  'remove-background': { kind: 'editor' },
   'convert-video': {
     kind: 'choice',
     first: ['Convert to MP4', 'Convert to MOV'],
@@ -246,7 +247,7 @@ exit 0
   // The image worker, as a stand-in that notes what it was asked.
   setImageRunner({
     run: async (job) => {
-      ops.push(job.op);
+      ops.push(job.op as ImageOp);
       const file = path.join(job.dir, 'made.png');
       writeFileSync(file, 'made');
       return { file, ext: 'png' };

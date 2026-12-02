@@ -20,13 +20,21 @@
 //                apart (default 50)
 //
 // FAKE_HELPER_MODEL sets the language model's availability (default
-// "available"); FAKE_HELPER_CAPABILITIES, a JSON object, replaces the
+// "available"); FAKE_HELPER_SUBJECTS, how many subjects lift-subject finds
+// (default 1: a box in the middle of the picture, half its width and
+// height); FAKE_HELPER_CAPABILITIES, a JSON object, replaces the
 // capabilities outright. FAKE_HELPER_LINES, a JSON list of recognized
 // lines, is what recognize-text finds on every picture ([] for none).
 // FAKE_HELPER_LOG names a file each request is
 // added to, as "<command> <request JSON>", so tests can see what was sent.
-import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 
 const command = process.argv[process.argv.length - 1];
 const mode = process.env.FAKE_HELPER ?? 'ok';
@@ -57,11 +65,47 @@ function capabilities() {
   };
 }
 
-// A picture of one see-through pixel.
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-  'base64',
-);
+/** One chunk of a PNG: its length, type, data and checksum. */
+function chunk(type, data) {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, 'latin1');
+  const sum = Buffer.alloc(4);
+  sum.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, sum]);
+}
+
+/** A PNG of `width` × `height` RGBA pixels, `pixel(x, y)` giving each. */
+function png(width, height, pixel) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 6, 0, 0, 0], 8);
+  const rows = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const at = y * (width * 4 + 1);
+    for (let x = 0; x < width; x++) rows.set(pixel(x, y), at + 1 + x * 4);
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** A PNG's size from its header; one of 64 × 48 for anything else. */
+function sizeOf(file) {
+  const bytes = readFileSync(file);
+  if (bytes.length >= 24 && bytes.toString('latin1', 12, 16) === 'IHDR') {
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  }
+  return { width: 64, height: 48 };
+}
+
+/** The colour of the made-up subject. */
+const SUBJECT = [200, 40, 40, 255];
+const CLEAR = [0, 0, 0, 0];
 
 /** The error the model's availability gives, if it can't be used. */
 const MODEL_ERRORS = {
@@ -108,15 +152,48 @@ async function answer(request) {
       return say({ type: 'result', value: { pages } });
     }
 
-    case 'lift-subject':
+    case 'lift-subject': {
       if (!existsSync(request.image)) {
         return fail('unreadable', "Can't open the picture.");
       }
-      writeFileSync(request.out, PNG);
+      const subjects = Number(process.env.FAKE_HELPER_SUBJECTS ?? 1);
+      const { width, height } = sizeOf(request.image);
+      if (subjects === 0) {
+        return say({ type: 'result', value: { width, height, subjects } });
+      }
+      // The subject: the middle half of the picture each way.
+      const box = {
+        left: Math.floor(width / 4),
+        top: Math.floor(height / 4),
+        width: Math.max(1, Math.floor(width / 2)),
+        height: Math.max(1, Math.floor(height / 2)),
+      };
+      say({ type: 'progress', fraction: 0.5 });
+      if (request.crop) {
+        writeFileSync(
+          request.out,
+          png(box.width, box.height, () => SUBJECT),
+        );
+      } else {
+        writeFileSync(
+          request.out,
+          png(width, height, (x, y) =>
+            x >= box.left &&
+            x < box.left + box.width &&
+            y >= box.top &&
+            y < box.top + box.height
+              ? SUBJECT
+              : CLEAR,
+          ),
+        );
+      }
       return say({
         type: 'result',
-        value: { width: 1, height: 1, subjects: 1 },
+        value: request.crop
+          ? { width: box.width, height: box.height, subjects }
+          : { width, height, subjects },
       });
+    }
 
     case 'transcribe': {
       if (!existsSync(request.audio)) {

@@ -6,12 +6,19 @@
 // No Electron or sharp import: tests and both processes load it.
 import path from 'node:path';
 
+import {
+  CUTOUT_EXTENSIONS,
+  type CutoutFormat,
+  type CutoutOp,
+  MAX_SIDE,
+  type Rgb,
+} from '../../shared/images/cutout';
 import type { ExifDrop } from './exif';
 import { type ImageFormat, convertFormats } from './formats';
 import type { ImageOp } from './plan';
 
 /** One picture's work: the file, the folder to write in, what to do. */
-export type ImageJob = { input: string; dir: string; op: ImageOp };
+export type ImageJob = { input: string; dir: string; op: ImageOp | CutoutOp };
 
 /** What came of it: the file made (in the job's folder) and its extension,
  *  or no file when there was nothing worth keeping, with what to tell the
@@ -49,10 +56,42 @@ const isPath = (value: unknown): value is string =>
 const formats: readonly string[] = Object.values(convertFormats);
 const turns = [0, 90, 180, 270];
 
+/** A colour as red, green and blue from untrusted data, or null. */
+const isRgb = (value: unknown): value is Rgb =>
+  Array.isArray(value) &&
+  value.length === 3 &&
+  value.every((part) => Number.isInteger(part) && part >= 0 && part <= 255);
+
 /** An operation from untrusted data, or null. */
-export function checkOp(raw: unknown): ImageOp | null {
+export function checkOp(raw: unknown): ImageOp | CutoutOp | null {
   const op = record(raw);
   switch (op?.kind) {
+    case 'cutout-source':
+      return op.longest === null ||
+        (Number.isInteger(op.longest) &&
+          (op.longest as number) >= 16 &&
+          (op.longest as number) <= MAX_SIDE)
+        ? { kind: 'cutout-source', longest: op.longest as number | null }
+        : null;
+    case 'cutout': {
+      const { background, format, crop, before } = op;
+      if (background !== null && !isRgb(background)) return null;
+      if (
+        typeof format !== 'string' ||
+        !Object.hasOwn(CUTOUT_EXTENSIONS, format) ||
+        typeof crop !== 'boolean' ||
+        (before !== null && !isPath(before))
+      ) {
+        return null;
+      }
+      return {
+        kind: 'cutout',
+        background: background === null ? null : [...background],
+        format: format as CutoutFormat,
+        crop,
+        before,
+      };
+    }
     case 'convert':
       return typeof op.format === 'string' && formats.includes(op.format)
         ? { kind: 'convert', format: op.format as ImageFormat }

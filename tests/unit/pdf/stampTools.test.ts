@@ -338,7 +338,7 @@ describe('saving numbered and watermarked copies', () => {
     let madeFile = '';
     setImageRunner({
       run: async (job) => {
-        ops.push(job.op);
+        ops.push(job.op as ImageOp);
         madeFile = path.join(job.dir, 'made.png');
         writeFileSync(madeFile, 'made');
         return { file: madeFile, ext: 'png' };

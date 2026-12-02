@@ -81,6 +81,8 @@ export type MacChoiceSetting = {
   automatic?: string;
 };
 export type InfoSetting = { kind: 'info'; label: string; value: string };
+/** A colour picked with the system's colour picker, held as "#rrggbb". */
+export type ColourSetting = { kind: 'colour'; label: string; value: string };
 /**
  * Which engine a tool runs on (see shared/engines.ts): the first in its
  * bar. Its value is an engine's id, or '' for none chosen yet, which runs
@@ -160,6 +162,7 @@ export type Setting = (
   | MacChoiceSetting
   | EngineSetting
   | InfoSetting
+  | ColourSetting
   | EditorSetting
   | EditorListSetting
   | PlanSetting
@@ -269,6 +272,8 @@ function summarize(setting: Setting, value: SettingValue): string | null {
     case 'text':
     case 'file':
       return String(value) || null;
+    case 'colour':
+      return `${setting.label} ${String(value).toUpperCase()}`;
     case 'macChoice':
       return macChoiceName(setting, String(value));
     case 'engine':
@@ -366,6 +371,10 @@ export function parseValues<O extends Options>(
       case 'info':
         // Fixed text, never chosen.
         break;
+      case 'colour':
+        // Only a colour as the picker gives one, kept in small letters.
+        if (isHexColour(value)) values[key] = value.toLowerCase();
+        break;
       default:
         if (typeof value === 'string' && value.length <= 4096)
           values[key] = value;
@@ -450,6 +459,17 @@ export const info = (label: string, value: string): InfoSetting => ({
   label,
   value,
 });
+
+/** A colour, held as "#rrggbb", picked with the system's colour picker. */
+export const colour = (label: string, value: string): ColourSetting => ({
+  kind: 'colour',
+  label,
+  value,
+});
+
+/** Whether `value` is a colour as a colour option holds one: "#2f6feb". */
+export const isHexColour = (value: unknown): value is string =>
+  typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 
 export const number = (
   label: string,

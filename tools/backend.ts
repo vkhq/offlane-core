@@ -849,6 +849,11 @@ export { imageRunner } from '../main/images/pool';
 export { convertFormats, sniffImage } from '../main/images/formats';
 export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
 
+// macOS's own engines, or a downloaded one, for the tool's Engine option
+// (src/main/engines): a handler names the work, never a program.
+export { EngineError, runEngine } from '../main/engines';
+export { HelperError } from '../main/helper/run';
+
 // PDFs, worked on in processes of their own (src/main/pdf): `pdf` runs a
 // job and saves what it made; `readPlan` checks the pages a screen chose;
 // `pdfPassword` gives the password a password option's ticket stands for;
@@ -866,9 +871,3 @@ export { pdfPages } from '../main/pdf/facts';
 
 // A saved signature's picture as a PNG, by the id a screen placed it by.
 export { SignatureGone, signaturePng } from '../main/pdf/signatures';
-
-// Work done by an engine a tool's Engine option chose (src/main/engines):
-// macOS's own through the Mac helper, or a downloaded one. A handler names
-// the engine and the work, never a program or a model's path.
-export { EngineError, runEngine } from '../main/engines';
-export { HelperError } from '../main/helper/run';

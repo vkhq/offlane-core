@@ -104,7 +104,8 @@ describe('every command against the fake helper', () => {
       out,
       crop: true,
     });
-    assert.deepEqual(result, { width: 1, height: 1, subjects: 1 });
+    // What isn't a PNG counts as 64 × 48; the subject is its middle half.
+    assert.deepEqual(result, { width: 32, height: 24, subjects: 1 });
     assert.ok(readFileSync(out).subarray(1, 4).equals(Buffer.from('PNG')));
   });
 

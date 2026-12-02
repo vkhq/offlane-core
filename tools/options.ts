@@ -1,6 +1,7 @@
 // The option builders a tool's options.ts uses. Shared by its page and its
 // handler, so nothing here may import React or Electron.
 export {
+  colour,
   defineOptions,
   editorList,
   editorValue,
