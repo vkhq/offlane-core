@@ -59,6 +59,7 @@ export const IPC = {
   toolsRecordingFinish: 'tools:recording-finish',
   toolsRecordingDiscard: 'tools:recording-discard',
   toolsRecordingLeftover: 'tools:recording-leftover',
+  toolsRecordingSystemAudio: 'tools:recording-system-audio',
   toolsMakePreview: 'tools:make-preview',
   toolsCancelPreview: 'tools:cancel-preview',
   toolsGifBytes: 'tools:gif-bytes',

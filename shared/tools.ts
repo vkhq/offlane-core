@@ -168,8 +168,9 @@ export type Setting = (
   | PlanSetting
 ) & {
   when?: Condition;
-  /** Set in the tool's own list (see StandardTool.list), never in the
-   *  options bar; still in the summary, as any other choice. */
+  /** Set in the tool's own list (see StandardTool.list) or on its
+   *  recorder (see RecordInput.choice), never in the options bar; still
+   *  in the summary, as any other choice. */
   inList?: boolean;
 };
 
@@ -845,7 +846,8 @@ export type ToolsApi = {
    * id each piece is sent with; `finish` gives the file, which goes to `run`
    * as one of its files. `leftover` offers, once, a recording the app
    * didn't finish when it last ran; `finish` keeps it and `discard` throws
-   * it away, as for one being made.
+   * it away, as for one being made. `systemAudio` says why the Mac's own
+   * sound can't be recorded here, or null when it can.
    */
   recording: {
     begin: (type: string) => Promise<string>;
@@ -853,6 +855,7 @@ export type ToolsApi = {
     finish: (id: string) => Promise<import('./types').SavedFile>;
     discard: (id: string) => Promise<void>;
     leftover: () => Promise<{ id: string; when: number } | null>;
+    systemAudio: () => Promise<string | null>;
   };
   list: () => Promise<ToolJob[]>;
   cancel: (id: string) => Promise<void>;
