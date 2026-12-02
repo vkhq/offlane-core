@@ -70,6 +70,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'crop-video': { kind: 'editor' },
   'video-to-gif': { kind: 'editor' },
   'replace-audio': { kind: 'editor' },
+  'burn-in-subtitles': { kind: 'editor' },
   'compress-images': { kind: 'instant' },
   'convert-images': {
     kind: 'choice',

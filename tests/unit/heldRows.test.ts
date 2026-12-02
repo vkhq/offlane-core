@@ -86,15 +86,19 @@ describe('the rows offered', () => {
       'adjust · Trim Video · open',
       'adjust · Video to GIF · open',
       'adjust · Crop Video · open',
-      'adjust · Replace Audio · open',
+      'adjust · Burn In Subtitles · open',
     ]);
     assert.ok(shown(rows).length <= MAX_ROWS);
     // Each tool that takes one video has a row before typing.
     const offered = new Set(
       rows.filter(({ typed }) => !typed).map(({ toolId }) => toolId),
     );
+    // Merge takes several; Replace Audio and Burn In Subtitles need a
+    // second file chosen in the tool, so they may be left to typing when
+    // the rows are full.
+    const mayWait = ['merge-videos', 'replace-audio', 'burn-in-subtitles'];
     for (const { id } of toolsForKinds(['video'], ready, [], {}, 0)) {
-      if (id !== 'merge-videos') assert.ok(offered.has(id), id);
+      if (!mayWait.includes(id)) assert.ok(offered.has(id), id);
     }
   });
 
@@ -122,6 +126,7 @@ describe('the rows offered', () => {
       'now · Mute Video · run',
       'adjust · Merge Videos · open',
       'adjust · Convert Video… · open',
+      'adjust · Burn In Subtitles · open',
       'adjust · Replace Audio · open',
     ]);
   });
@@ -143,7 +148,7 @@ describe('the rows offered', () => {
       rows
         .filter(({ section, typed }) => section === 'adjust' && !typed)
         .map(({ title }) => title),
-      ['Crop Video', 'Trim Video', 'Video to GIF', 'Replace Audio'],
+      ['Crop Video', 'Trim Video', 'Video to GIF', 'Burn In Subtitles'],
     );
   });
 

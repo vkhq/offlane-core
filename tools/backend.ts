@@ -833,6 +833,10 @@ export {
   originalFile,
 } from '../shared/audioTracks';
 
+// Subtitles burnt in by libass, drawn in the app's own Noto Sans, written
+// as TrueType into a folder of the run's own.
+export { writeSubtitleFonts } from '../main/media/fontsDir';
+
 // Saving an output safely: made in a temporary folder beside it, moved into
 // place when whole, never over a file that is there.
 export { workFolderPrefix, writeOutput } from '../main/tools/output';

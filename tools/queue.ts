@@ -101,6 +101,10 @@ export type ToolHandler<O extends Options = Options> = {
   /** Can be run as a preview (see ToolQueue.preview): its page shows what
    *  it will make before it is run, as Video to GIF does. */
   previews?: boolean;
+  /** What its preview makes, where that is less than a run: one frame of
+   *  the video with its subtitles, not the whole video. A run's own work
+   *  if none. */
+  preview?: (context: HandlerContext<OptionValues<O>>) => Promise<void>;
   run: (context: HandlerContext<OptionValues<O>>) => Promise<void>;
 };
 
@@ -385,11 +389,16 @@ export class ToolQueue extends EventEmitter<{
    * name of its own), for the caller to show and then delete. Only a tool
    * whose handler `previews` can. Stopped by `signal`; anything written is
    * deleted if it fails or is stopped, and every output but the first once
-   * it is done.
+   * it is done. A file option's value is the path sent for it in
+   * `attachments`, checked as `run` checks it, or '' if none was.
    */
   async preview(
     toolId: string,
-    request: { file: string; values: unknown },
+    request: {
+      file: string;
+      values: unknown;
+      attachments?: Record<string, string>;
+    },
     {
       dir,
       signal,
@@ -403,15 +412,22 @@ export class ToolQueue extends EventEmitter<{
     const handler = this.deps.handlers.get(toolId);
     if (!handler?.previews) throw new Error("This tool can't be previewed.");
     this.deps.assertToolkits?.(this.deps.requirements?.get(toolId) ?? []);
-    const { file } = request;
-    if (!path.isAbsolute(file) || !isFile(file)) {
-      throw new Error(`Can't read ${path.basename(file) || 'that file'}.`);
-    }
+    const checkFile = (file: string) => {
+      if (!path.isAbsolute(file) || !isFile(file)) {
+        throw new Error(`Can't read ${path.basename(file) || 'that file'}.`);
+      }
+      return file;
+    };
+    const file = checkFile(request.file);
     // A password option holds a ticket, never the password itself.
     const values = this.checkedValues(toolId, handler, request.values);
-    // A preview has no attachments: a file option is left empty.
     for (const [key, setting] of Object.entries(handler.options)) {
-      if (setting.kind === 'file') values[key] = '';
+      if (setting.kind !== 'file') continue;
+      const attached = request.attachments?.[key];
+      values[key] =
+        attached && isShown(handler.options, key, values)
+          ? checkFile(attached)
+          : '';
     }
     mkdirSync(dir, { recursive: true });
     const outputs: string[] = [];
@@ -455,7 +471,7 @@ export class ToolQueue extends EventEmitter<{
       run,
     };
     try {
-      await handler.run(context);
+      await (handler.preview ?? handler.run)(context);
       if (signal.aborted) throw new Error('Cancelled');
       const [output, ...rest] = outputs;
       if (!output || !existsSync(output)) {

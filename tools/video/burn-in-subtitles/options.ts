@@ -1,11 +1,31 @@
-import { defineOptions, macChoice, select, shownWhen } from '../../options';
+import {
+  defineOptions,
+  file,
+  macChoice,
+  notYet,
+  select,
+  shownWhen,
+} from '../../options';
+import {
+  SUBTITLE_ACCEPT,
+  SUBTITLE_STYLES,
+  TEXT_SIZES,
+} from '../../../shared/media/subtitles';
 
 export const options = defineOptions({
-  subtitles: select('Subtitles', ['Transcribe', 'From File']),
+  // Transcribing is listed, so it is known to be coming, but can't be
+  // chosen until it is built.
+  subtitles: notYet(select('Subtitles', ['From File', 'Transcribe']), {
+    Transcribe: 'Comes with Transcribe',
+  }),
+  subtitleFile: shownWhen(file('Subtitle File', SUBTITLE_ACCEPT), 'subtitles', [
+    'From File',
+  ]),
   // The language to listen for; a file's subtitles are already written.
   // The languages this Mac can transcribe.
   language: shownWhen(macChoice('Language', 'speech-languages'), 'subtitles', [
     'Transcribe',
   ]),
-  textSize: select('Text Size', ['Small', 'Medium', 'Large'], 'Medium'),
+  textSize: select('Text Size', Object.keys(TEXT_SIZES), 'Medium'),
+  style: select('Style', [...SUBTITLE_STYLES]),
 });

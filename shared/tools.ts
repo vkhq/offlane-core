@@ -28,6 +28,10 @@ export type SelectSetting = {
   /** Shows the editor's words for the chosen value (see OptionHints) in
    *  the bar too, after it: Extract Audio's "Original (M4A)". */
   hintInBar?: boolean;
+  /** Choices listed but not offered yet, each with the words why ("Comes
+   *  with Transcribe"): shown dimmed in the menu, never chosen, and
+   *  refused from a page (see `notYet`). */
+  later?: Record<string, string>;
 };
 export type ToggleSetting = { kind: 'toggle'; label: string; value: boolean };
 export type NumberSetting = {
@@ -298,7 +302,11 @@ export function parseValues<O extends Options>(
           values[key] = value;
         break;
       case 'select':
-        if (typeof value === 'string' && setting.options.includes(value))
+        if (
+          typeof value === 'string' &&
+          setting.options.includes(value) &&
+          !offeredLater(setting, value)
+        )
           values[key] = value;
         break;
       case 'editor':
@@ -344,6 +352,20 @@ export const select = (
   options: string[],
   value = options[0],
 ): SelectSetting => ({ kind: 'select', label, options, value });
+
+/**
+ * `setting` with some of its choices listed but not offered yet, each with
+ * the words why: they are shown dimmed and can't be chosen. Its default
+ * must be one that is offered.
+ */
+export const notYet = (
+  setting: SelectSetting,
+  later: Record<string, string>,
+): SelectSetting => ({ ...setting, later });
+
+/** Whether a select's choice is one listed but not offered yet. */
+export const offeredLater = (setting: SelectSetting, value: string) =>
+  setting.later !== undefined && Object.hasOwn(setting.later, value);
 
 export const toggle = (label: string, value = false): ToggleSetting => ({
   kind: 'toggle',
@@ -729,13 +751,15 @@ export type ToolsApi = {
    * a tool whose handler `previews`): nothing is listed or saved, and the
    * file comes back as bytes. `id` names this preview, so it can be stopped
    * (cancelPreview, or another makePreview with the same id) and its
-   * progress told apart. Rejects with "Cancelled" once stopped.
+   * progress told apart. Rejects with "Cancelled" once stopped. The file
+   * chosen for each file option goes by the token it was saved with.
    */
   makePreview: (
     id: string,
     toolId: string,
     media: import('./types').MediaRef,
     values: Record<string, unknown>,
+    attachments?: Record<string, string>,
   ) => Promise<ToolPreview>;
   cancelPreview: (id: string) => Promise<void>;
   onPreviewProgress: (cb: (progress: PreviewProgress) => void) => () => void;
