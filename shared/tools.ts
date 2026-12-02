@@ -670,13 +670,20 @@ export type ToolsApi = {
     },
   ) => Promise<ToolJob[]>;
   /**
-   * Saves a recording made in the page (MediaRecorder's bytes and MIME
-   * type); the result goes to `run` as one of its files.
+   * A recording made in the page, written to disk as it is made so a crash
+   * doesn't lose it. `begin` takes MediaRecorder's MIME type and gives the
+   * id each piece is sent with; `finish` gives the file, which goes to `run`
+   * as one of its files. `leftover` offers, once, a recording the app
+   * didn't finish when it last ran; `finish` keeps it and `discard` throws
+   * it away, as for one being made.
    */
-  saveRecording: (
-    data: ArrayBuffer,
-    type: string,
-  ) => Promise<import('./types').SavedFile>;
+  recording: {
+    begin: (type: string) => Promise<string>;
+    append: (id: string, data: ArrayBuffer) => Promise<void>;
+    finish: (id: string) => Promise<import('./types').SavedFile>;
+    discard: (id: string) => Promise<void>;
+    leftover: () => Promise<{ id: string; when: number } | null>;
+  };
   list: () => Promise<ToolJob[]>;
   cancel: (id: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
