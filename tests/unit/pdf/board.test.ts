@@ -745,6 +745,19 @@ describe('board: what a screen reader hears', () => {
   test('an unknown page says nothing', () => {
     assert.equal(pageHeard(boardWith(2), 'x'), '');
   });
+  test('each new Board is heard as it is, after the one before', () => {
+    const board = boardWith(5);
+    assert.equal(pageHeard(board, 'e'), 'Page 5 of 5, portrait');
+    const moved = apply(board, { do: 'move', keys: ['e'], before: 'a' });
+    const chosen = { ...moved, selected: ['b', 'e'], cuts: ['c'] };
+    assert.equal(pageHeard(chosen, 'e'), 'Page 1 of 5, portrait, selected');
+    assert.equal(
+      pageHeard(chosen, 'c'),
+      'Page 4 of 5, portrait, starts part 2',
+    );
+    // The one before is still heard as it was.
+    assert.equal(pageHeard(board, 'e'), 'Page 5 of 5, portrait');
+  });
 
   const heard = (board: Board, command: BoardCommand) =>
     commandHeard(command, board, apply(board, command));

@@ -519,11 +519,39 @@ const TURN_HEARD: Record<number, string> = {
   270: 'turned left',
 };
 
+/** Where each page, chosen page and cut is on a Board, found once for
+ *  each list: every page shown asks, on every frame of a scroll, and
+ *  looking through thousands of pages each time would hold it up. A Board's
+ *  lists are never changed, only replaced, so what is found stays true. */
+const placesKept = new WeakMap<readonly BoardPage[], Map<string, number>>();
+const keysKept = new WeakMap<readonly string[], Map<string, number>>();
+
+function placeIn(pages: readonly BoardPage[], key: string): number {
+  let places = placesKept.get(pages);
+  if (!places) {
+    places = placesOf(pages);
+    placesKept.set(pages, places);
+  }
+  return places.get(key) ?? -1;
+}
+
+function keyIn(keys: readonly string[], key: string): number {
+  let places = keysKept.get(keys);
+  if (!places) {
+    places = new Map();
+    // The first place of each, as `indexOf` gives.
+    for (const [at, one] of keys.entries())
+      if (!places.has(one)) places.set(one, at);
+    keysKept.set(keys, places);
+  }
+  return places.get(key) ?? -1;
+}
+
 /** What a screen reader says for a page: "Page 3 of 12, landscape, turned
  *  right, selected". `label` is the document's own number for it, when it
  *  has one ("iv"). */
 export function pageHeard(board: Board, key: string, label?: string): string {
-  const at = board.pages.findIndex((page) => page.key === key);
+  const at = placeIn(board.pages, key);
   if (at < 0) return '';
   const page = board.pages[at];
   const [width, height] = shownSize(page);
@@ -538,9 +566,9 @@ export function pageHeard(board: Board, key: string, label?: string): string {
     width > height ? 'landscape' : width < height ? 'portrait' : 'square',
   );
   if (TURN_HEARD[page.turn]) words.push(TURN_HEARD[page.turn]);
-  if (board.cuts.includes(key))
-    words.push(`starts part ${board.cuts.indexOf(key) + 2}`);
-  if (board.selected.includes(key)) words.push('selected');
+  const cut = keyIn(board.cuts, key);
+  if (cut >= 0) words.push(`starts part ${cut + 2}`);
+  if (keyIn(board.selected, key) >= 0) words.push('selected');
   return words.join(', ');
 }
 

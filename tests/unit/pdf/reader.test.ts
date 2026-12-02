@@ -331,30 +331,184 @@ describe('the PDF reader', () => {
     assert.ok(!reader.running);
   });
 
-  test('replaced when grown, once nothing waits: mid-scroll it carries on', async () => {
+  test('when grown, a successor starts beside it and takes over between asks once ready', async () => {
     const { reader, workers } = await opened();
     const [worker] = workers;
-    const scroll = [1, 2, 3].map((page) =>
+    const scroll = [1, 2, 3, 4].map((page) =>
       reader.ask(picture(page), { priority: 1 }),
     );
     answer(worker, drawn, 950 * MB);
     await tick();
-    // Over the limit, but pages are waiting: it keeps going.
+    // Over the limit: the next worker starts at once, and the scroll goes
+    // on in this one while it loads.
+    assert.equal(workers.length, 2);
+    assert.ok(reader.waitingSuccessor);
+    assert.ok(!worker.killed);
+    assert.deepEqual(asked(worker), ['open', 'picture:1', 'picture:2']);
+    // Ready while a page is being drawn: that page is finished first.
+    workers[1].say({ type: 'ready' });
     assert.ok(!worker.killed);
     answer(worker, drawn, 960 * MB);
     await tick();
-    assert.ok(!worker.killed);
-    answer(worker, drawn, 970 * MB);
-    await Promise.all(scroll);
     assert.ok(worker.killed);
+    // The successor opens the document, then carries on with the scroll.
+    assert.deepEqual(asked(workers[1]), ['open']);
+    answer(workers[1], ready());
+    answer(workers[1], drawn);
+    answer(workers[1], drawn);
+    await Promise.all(scroll);
+    assert.deepEqual(asked(workers[1]), ['open', 'picture:3', 'picture:4']);
+    assert.ok(!reader.waitingSuccessor);
+    assert.equal(workers.length, 2);
+  });
+
+  test('a grown worker goes on answering until its successor is ready', async () => {
+    const { reader, workers } = await opened();
+    const one = reader.ask(picture(1));
+    answer(workers[0], drawn, 950 * MB);
+    await one;
+    // Nothing waits, but the successor is still loading: the grown worker
+    // answers what comes meanwhile.
+    assert.ok(!workers[0].killed);
+    const two = reader.ask(picture(2));
+    assert.deepEqual(asked(workers[0]).at(-1), 'picture:2');
+    answer(workers[0], drawn, 960 * MB);
+    await two;
+    assert.equal(workers.length, 2);
+    // Ready while idle: it takes over at once, and the grown one goes.
+    workers[1].say({ type: 'ready' });
+    assert.ok(workers[0].killed);
     assert.ok(!reader.running);
-    // The next ask starts a new one, which opens the document first.
-    const next = reader.ask(picture(4));
+    const three = reader.ask(picture(3));
+    assert.deepEqual(asked(workers[1]), ['open']);
+    answer(workers[1], ready());
+    answer(workers[1], drawn);
+    assert.deepEqual(await three, drawn);
+  });
+
+  test('a successor that can’t start leaves it to be replaced once nothing waits', async () => {
+    const { workers, fork } = fakeForks();
+    let starts = 0;
+    const reader = new PdfReader({
+      fork: () => {
+        // The second start, the successor's, fails.
+        if (starts++ === 1) throw new Error('no room');
+        return fork();
+      },
+    });
+    const first = reader.ask(open());
+    answer(workers[0], ready());
+    await first;
+    const scroll = [1, 2].map((page) => reader.ask(picture(page)));
+    answer(workers[0], drawn, 950 * MB);
+    await tick();
+    assert.ok(!reader.waitingSuccessor);
+    assert.ok(!workers[0].killed);
+    // Tried once only, not after every answer.
+    answer(workers[0], drawn, 960 * MB);
+    await Promise.all(scroll);
+    assert.equal(starts, 2);
+    assert.ok(workers[0].killed);
+    const next = reader.ask(picture(3));
+    assert.equal(workers.length, 2);
+    answer(workers[1], ready());
+    answer(workers[1], drawn);
+    assert.deepEqual(await next, drawn);
+  });
+
+  test('a successor that ends or says anything but ready is let go', async () => {
+    for (const end of [
+      (worker: FakeWorker) => worker.crash(),
+      (worker: FakeWorker) =>
+        worker.say({ type: 'unavailable', message: 'No engine.' }),
+      (worker: FakeWorker) => worker.say({ type: 'answer', id: 'ask-1' }),
+    ]) {
+      const { reader, workers } = await opened();
+      const scroll = [1, 2].map((page) => reader.ask(picture(page)));
+      answer(workers[0], drawn, 950 * MB);
+      await tick();
+      end(workers[1]);
+      assert.ok(!reader.waitingSuccessor);
+      // The grown worker finishes what waits, and is replaced after.
+      answer(workers[0], drawn, 960 * MB);
+      await Promise.all(scroll);
+      assert.ok(workers[0].killed);
+      assert.equal(workers.length, 2);
+      reader.stop();
+    }
+  });
+
+  test('a successor that never gets ready is let go', async () => {
+    const { reader, workers, clock } = await opened();
+    const one = reader.ask(picture(1));
+    answer(workers[0], drawn, 950 * MB);
+    await one;
+    assert.ok(reader.waitingSuccessor);
+    assert.ok(!workers[0].killed);
+    clock.advance(60_000);
+    assert.ok(!reader.waitingSuccessor);
+    assert.ok(workers[1].killed);
+    // The grown worker is replaced, as nothing waits.
+    assert.ok(workers[0].killed);
+  });
+
+  test('a crash while the successor loads goes on in the successor', async () => {
+    const { reader, workers } = await opened();
+    const one = reader.ask(picture(1));
+    const two = reader.ask(picture(2));
+    answer(workers[0], drawn, 950 * MB);
+    await one;
+    workers[0].crash();
+    await assert.rejects(two, /couldn’t be read/);
+    const three = reader.ask(picture(3));
+    // No third worker: the successor takes the work.
     assert.equal(workers.length, 2);
     assert.deepEqual(asked(workers[1]), ['open']);
     answer(workers[1], ready());
     answer(workers[1], drawn);
-    assert.deepEqual(await next, drawn);
+    assert.deepEqual(await three, drawn);
+  });
+
+  test('successors are started at most once in ten seconds', async () => {
+    const { reader, workers, clock } = await opened();
+    const grow = async (page: number) => {
+      const asked = reader.ask(picture(page));
+      answer(workers.at(-1)!, drawn, 950 * MB);
+      await asked;
+    };
+    // The first grows, and its successor takes over.
+    await grow(1);
+    assert.equal(workers.length, 2);
+    workers[1].say({ type: 'ready' });
+    assert.ok(workers[0].killed);
+    const opening = reader.ask(picture(2));
+    answer(workers[1], ready());
+    answer(workers[1], drawn, 950 * MB);
+    await opening;
+    // Grown again at once: no successor yet. Replaced once nothing waits,
+    // as it would be with none.
+    assert.equal(workers.length, 2);
+    assert.ok(workers[1].killed);
+    clock.advance(10_000);
+    const later = reader.ask(picture(3));
+    answer(workers[2], ready());
+    answer(workers[2], drawn, 950 * MB);
+    await later;
+    // Ten seconds on, a successor starts again.
+    assert.equal(workers.length, 4);
+    assert.ok(reader.waitingSuccessor);
+    reader.stop();
+  });
+
+  test('quitting ends a successor too', async () => {
+    const { reader, workers } = await opened();
+    const one = reader.ask(picture(1));
+    const two = reader.ask(picture(2));
+    answer(workers[0], drawn, 950 * MB);
+    await one;
+    reader.stop();
+    await assert.rejects(two, /Cancelled/);
+    assert.ok(workers.every((worker) => worker.killed));
   });
 
   test('replaced at once when grown far past its limit', async () => {

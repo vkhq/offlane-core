@@ -11,8 +11,12 @@
 // worker; documents are opened again there, from what the first open said,
 // before anything else is asked of them. Crashing more than three times in
 // a minute stops it, with words to say so, until the minute has passed.
-// Once it says it is using more than 900 MB, it is replaced as soon as
-// nothing is waiting.
+//
+// Once it says it is using more than 900 MB, its successor is started at
+// once, beside it, and takes over as soon as it is ready and nothing is
+// under way: so a scroll goes on without waiting for a new worker to load
+// the engine. If the successor can't start, the worker is replaced once
+// nothing is waiting, as a new one then has to start anyway.
 //
 // No ask may keep the worker for more than ten seconds: one that does, as a
 // page whose drawing unpacks to gigabytes would, is stopped with the worker.
@@ -52,6 +56,8 @@ export type ReaderDeps = {
   memoryHardLimit?: number;
   /** How long one ask may take before the worker is stopped, in ms. */
   askTimeoutMs?: number;
+  /** The shortest time between starting one successor and the next. */
+  successorEveryMs?: number;
   /** How many restarts are allowed in `crashWindowMs`. */
   crashLimit?: number;
   crashWindowMs?: number;
@@ -90,6 +96,9 @@ export const MEMORY_LIMIT = 900 * 1024 * 1024;
 export const MEMORY_HARD_LIMIT = 1_500 * 1024 * 1024;
 /** The longest one ask may take before the worker is stopped, in ms. */
 export const ASK_TIMEOUT_MS = 10_000;
+/** Ten seconds: a document that alone takes the reader past its limit
+ *  would otherwise have a new worker started for it again and again. */
+export const SUCCESSOR_EVERY_MS = 10_000;
 
 /** How much bringing the worker down weighs against what was asked, and
  *  how much it takes for that to be refused from then on. */
@@ -146,6 +155,14 @@ export class PdfReader {
   private harm = new Map<PdfId, Harm>();
   /** Said it is using more than it should. */
   private grown = false;
+  /** The worker that takes over from a grown one, started early so it is
+   *  ready when it does; whether it has said so; and whether starting one
+   *  failed, so the grown worker is simply replaced instead. */
+  private successor: WorkerHandle | null = null;
+  private successorReady = false;
+  private successorFailed = false;
+  /** When the last successor was started. */
+  private successorAt = -Infinity;
   private ended = false;
   private nextId = 1;
 
@@ -170,6 +187,11 @@ export class PdfReader {
   /** Whether a worker is running, for tests. */
   get running() {
     return this.worker !== null;
+  }
+
+  /** Whether a successor is waiting to take over, for tests. */
+  get waitingSuccessor() {
+    return this.successor !== null;
   }
 
   /** Whether it has crashed too often lately to start again yet. */
@@ -266,6 +288,7 @@ export class PdfReader {
     this.ended = true;
     this.failAll(new PdfError(CANCELLED));
     this.replace();
+    this.dropSuccessor();
     this.openers.clear();
     this.harm.clear();
   }
@@ -351,12 +374,23 @@ export class PdfReader {
 
   private pump() {
     if (this.current || this.ended) return;
-    if (this.grown && this.waiting.every((list) => list.length === 0)) {
-      // Replaced while nothing waits; the next ask starts a new one.
-      this.replace();
-      return;
+    if (this.grown) {
+      if (this.successorReady) {
+        // Between asks, the successor takes over. Until it is ready the
+        // grown worker goes on answering, so nothing waits for the engine
+        // to load.
+        this.replace();
+      } else if (
+        !this.successor &&
+        this.waiting.every((list) => list.length === 0)
+      ) {
+        // No successor is coming; the next ask starts a new one.
+        this.replace();
+        return;
+      }
     }
     if (this.down) {
+      this.dropSuccessor();
       this.failAll(new PdfError(stopped));
       return;
     }
@@ -388,7 +422,12 @@ export class PdfReader {
   }
 
   private start() {
-    const worker = this.deps.fork();
+    // A successor already started takes over; it may still be loading, and
+    // hears what is asked once it has.
+    const worker = this.successor ?? this.deps.fork();
+    this.successor = null;
+    this.successorReady = false;
+    this.successorFailed = false;
     this.worker = worker;
     this.known.clear();
     this.grown = false;
@@ -409,6 +448,7 @@ export class PdfReader {
       this.current = null;
       if (message.memory > (this.deps.memoryLimit ?? MEMORY_LIMIT)) {
         this.grown = true;
+        this.startSuccessor();
       }
       if (message.type === 'answer') {
         this.remember(current.ask, message.value);
@@ -425,6 +465,65 @@ export class PdfReader {
       if (this.worker !== worker) return;
       this.crash(READ_CRASHED);
     });
+  }
+
+  /** Starts the worker that will take over from a grown one, unless one
+   *  is already started or couldn't be, or one was started a moment ago:
+   *  then the grown one is replaced once nothing waits, as before there
+   *  were successors. A successor only says it is ready until it takes
+   *  over; anything else, or its end, means it can't be used. */
+  private startSuccessor() {
+    if (this.successor || this.successorFailed || this.ended) return;
+    const now = this.now();
+    if (
+      now - this.successorAt <
+      (this.deps.successorEveryMs ?? SUCCESSOR_EVERY_MS)
+    )
+      return;
+    this.successorAt = now;
+    let successor: WorkerHandle;
+    try {
+      successor = this.deps.fork();
+    } catch {
+      this.successorFailed = true;
+      return;
+    }
+    this.successor = successor;
+    // One that doesn't load in the time an ask may take never will.
+    this.setTimer(() => {
+      if (this.successor !== successor || this.successorReady) return;
+      this.dropSuccessor(true);
+      this.pump();
+    }, this.deps.askTimeoutMs ?? 60_000);
+    successor.on('message', (raw) => {
+      if (this.successor !== successor) return;
+      if (checkStarted(raw)?.type === 'ready') {
+        this.successorReady = true;
+        this.pump();
+        return;
+      }
+      this.dropSuccessor(true);
+      this.pump();
+    });
+    successor.on('exit', () => {
+      if (this.successor !== successor) return;
+      this.dropSuccessor(true);
+      this.pump();
+    });
+  }
+
+  /** Ends a successor that hasn't taken over; `failed` if it couldn't be
+   *  used, so no other is started for this worker. */
+  private dropSuccessor(failed = false) {
+    const { successor } = this;
+    this.successor = null;
+    this.successorReady = false;
+    if (failed) this.successorFailed = true;
+    try {
+      successor?.kill();
+    } catch {
+      // Already gone.
+    }
   }
 
   /** Keeps how a document was opened, once it has been. */
@@ -481,7 +580,8 @@ export class PdfReader {
     this.settle(owner, new PdfError(message));
   }
 
-  /** Stops the worker and forgets what it knew. */
+  /** Stops the worker and forgets what it knew. A successor, if one was
+   *  started, takes over at the next ask. */
   private replace() {
     const { worker } = this;
     this.worker = null;
