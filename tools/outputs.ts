@@ -3,6 +3,15 @@
 // so a step in a chain can only work on files a tool or download wrote.
 //
 // No Electron import, so it can be driven by plain Node in tests.
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+
+import {
+  MAX_TEXT_BYTES,
+  type OutputText,
+  decodeText,
+  textKindOf,
+} from '../../shared/textResult';
 import type { Job } from '../../shared/types';
 import type { OutputRef } from '../../shared/tools';
 
@@ -44,3 +53,82 @@ export function resolveOutputs(raw: unknown, sources: OutputSources): string[] {
     return job.outputPath;
   });
 }
+
+/**
+ * Which page ran each run, so a run's text reaches only the page that ran
+ * it: a page never gets text from a file it didn't run a tool on. A run from
+ * before the app started, or whose page has gone (the window was closed
+ * and opened again), belongs to no page, and the main window's page may
+ * read it, as History shows it there.
+ */
+export class RunOwners {
+  private owners = new Map<string, number>();
+
+  /** Notes that the page `owner` started the runs `ids`. */
+  claim(ids: readonly string[], owner: number) {
+    for (const id of ids) this.owners.set(id, owner);
+  }
+
+  /** Forgets a run that was taken off the list. */
+  forget(id: string) {
+    this.owners.delete(id);
+  }
+
+  /** Whether the page `reader` may read the run `id`'s text: one it ran,
+   *  or one whose page is no longer open (`open` says which are). */
+  mayRead(id: string, reader: number, open: (page: number) => boolean) {
+    const owner = this.owners.get(id);
+    return owner === undefined || owner === reader || !open(owner);
+  }
+}
+
+/**
+ * A run's text output, for its card: only a .txt, .md, .srt or .vtt file,
+ * of at most MAX_TEXT_BYTES, that is text. The file is opened without
+ * following a link, then measured and read through what was opened, so a
+ * link put in its place is never followed, and a file that grows while it
+ * is read is refused rather than read past what was measured.
+ */
+export async function readOutputText(file: string): Promise<OutputText> {
+  const kind = textKindOf(file);
+  if (!kind) throw new Error('This result isn’t text.');
+  let handle;
+  try {
+    // Without blocking, so a pipe of that name can't hold the read open.
+    handle = await open(
+      file,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch {
+    throw new Error('That result is no longer there.');
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error('This result isn’t text.');
+    if (info.size > MAX_TEXT_BYTES) throw tooLarge();
+    // One byte past its size, to tell a file that grew since.
+    const bytes = new Uint8Array(info.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await handle.read(
+        bytes,
+        length,
+        bytes.length - length,
+        length,
+      );
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length > info.size) {
+      throw new Error('This result changed while it was read. Try again.');
+    }
+    const text = decodeText(bytes.subarray(0, length));
+    if (text === null) throw new Error('This result isn’t text.');
+    return { kind, text };
+  } finally {
+    await handle.close();
+  }
+}
+
+const tooLarge = () =>
+  new Error('This text is too long to show here. Open it to read it.');

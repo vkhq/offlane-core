@@ -588,6 +588,15 @@ export type ToolsApi = {
     cb: (progress: import('./types').PlaybackProgress) => void,
   ) => () => void;
   onJob: (cb: (job: ToolJob) => void) => () => void;
+  /**
+   * A finished job's text output (its `index`th, the first by default), to
+   * show on its card: only for a run this page started, and only a .txt,
+   * .md, .srt or .vtt file small enough to show.
+   */
+  outputText: (
+    id: string,
+    index?: number,
+  ) => Promise<import('./textResult').OutputText>;
   onJobRemoved: (cb: (id: string) => void) => () => void;
   /**
    * Runs a tool on an editor's file as a preview of what it will make (only
