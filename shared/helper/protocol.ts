@@ -217,6 +217,10 @@ export function helperTimeoutMs<C extends HelperCommand>(
       const reading = ((instructions.length + prompt.length) / 1000) * 1000;
       return capped(2 * BASE_TIMEOUT_MS + reading + (maxTokens / 5) * 1000);
     }
+    case 'lift-subject':
+      // As text recognition, the first cut-out after macOS or the app is
+      // updated waits for Vision to get ready: well past half a minute.
+      return capped(6 * BASE_TIMEOUT_MS);
     case 'recognize-text': {
       const { images } = request as HelperRequests['recognize-text'];
       // The first request after macOS or the app is updated can take more
