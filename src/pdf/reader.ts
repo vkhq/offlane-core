@@ -71,7 +71,14 @@ export type AskOptions = {
   priority?: Priority;
   /** Cancels the ask when it aborts. */
   signal?: AbortSignal;
+  /** How long it may take, for a job reading in the background, which
+   *  can wait more than a screen; never past LONGEST_ASK_MS. A screen's
+   *  asks keep ASK_TIMEOUT_MS. */
+  timeoutMs?: number;
 };
+
+/** The longest any one ask may take, whoever asks. */
+export const LONGEST_ASK_MS = 60_000;
 
 type Pending = {
   id: string;
@@ -88,6 +95,8 @@ type Pending = {
   for: Pending | null;
   /** No longer wanted: its answer, when it comes, is dropped. */
   dropped: boolean;
+  /** How long it may take, if not the reader's own limit. */
+  timeoutMs?: number;
   /** Its promise has been settled. */
   done: boolean;
 };
@@ -213,7 +222,7 @@ export class PdfReader {
   /** As `ask`, with the ask's id, which `cancel` takes. */
   request<A extends ReaderAsk>(
     raw: A,
-    { priority = 0, signal }: AskOptions = {},
+    { priority = 0, signal, timeoutMs }: AskOptions = {},
   ): { id: string; answer: Promise<ReaderAnswers[A['do']]> } {
     const id = `ask-${this.nextId++}`;
     const answer = new Promise<ReaderAnswers[A['do']]>((resolve, reject) => {
@@ -252,6 +261,11 @@ export class PdfReader {
         for: null,
         dropped: false,
         done: false,
+        ...(timeoutMs !== undefined &&
+          Number.isFinite(timeoutMs) &&
+          timeoutMs > 0 && {
+            timeoutMs: Math.min(timeoutMs, LONGEST_ASK_MS),
+          }),
       };
       signal?.addEventListener('abort', cancel, { once: true });
       if (ask.do === 'close') {
@@ -412,7 +426,7 @@ export class PdfReader {
     }
     this.deadline = this.setTimer(
       () => this.crash(READ_TOO_LONG),
-      this.deps.askTimeoutMs ?? ASK_TIMEOUT_MS,
+      pending.timeoutMs ?? this.deps.askTimeoutMs ?? ASK_TIMEOUT_MS,
     );
     this.worker?.postMessage({
       type: 'ask',

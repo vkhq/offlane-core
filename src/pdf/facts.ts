@@ -17,7 +17,7 @@ import { isJobPath } from '../../shared/pdf/jobs';
 import type { PageText } from '../../shared/pdf/text';
 import type { PdfId, PdfOpened } from '../../shared/pdf/types';
 import { CANCELLED, PdfError } from './messages';
-import { pdfReader } from './reader';
+import { LONGEST_ASK_MS, pdfReader } from './reader';
 
 /** How many pages a PDF has, and each one's label. */
 export interface PdfPages {
@@ -105,7 +105,9 @@ export async function pdfText(
   if (!isJobPath(file)) throw new PdfError(PAGES_UNREADABLE);
   const reader = pdfReader();
   const doc: PdfId = randomBytes(18).toString('base64url');
-  const options = { priority: 2 as const, signal };
+  // A job reading in the background may wait longer than a screen: on a
+  // busy Mac a page's text can take more than a screen's ten seconds.
+  const options = { priority: 2 as const, signal, timeoutMs: LONGEST_ASK_MS };
   try {
     const { info } = await opened(reader, doc, file, password, options);
     // The file's limits say what it holds back: copying, when set.
@@ -130,7 +132,7 @@ async function opened(
   doc: PdfId,
   file: string,
   password: string,
-  options: { priority: 1 | 2; signal?: AbortSignal },
+  options: { priority: 1 | 2; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<Extract<PdfOpened, { state: 'ready' }>> {
   let answer = await reader.ask({ do: 'open', doc, path: file }, options);
   if (answer.state === 'locked') {
