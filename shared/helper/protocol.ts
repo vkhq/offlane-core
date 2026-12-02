@@ -219,9 +219,10 @@ export function helperTimeoutMs<C extends HelperCommand>(
     }
     case 'recognize-text': {
       const { images } = request as HelperRequests['recognize-text'];
-      // The first request after macOS is updated can take a minute while
-      // Vision gets ready.
-      return capped(2 * BASE_TIMEOUT_MS + images.length * 15_000);
+      // The first request after macOS or the app is updated can take more
+      // than a minute while Vision gets ready (67 s seen on an M1, longer
+      // on a busy Mac).
+      return capped(6 * BASE_TIMEOUT_MS + images.length * 15_000);
     }
     case 'translate': {
       const { texts } = request as HelperRequests['translate'];
