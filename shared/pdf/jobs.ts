@@ -74,6 +74,13 @@ export type Placed =
     }
   | { kind: 'tick' | 'cross'; page: number; box: Box };
 
+/** A place on a page to redact, on the page as it is seen. Pages are
+ *  counted from 0. */
+export interface RedactMark {
+  page: number;
+  box: Box;
+}
+
 /** A form field's new value, by the field's full name. */
 export interface FieldValue {
   name: string;
@@ -133,6 +140,14 @@ export type PdfJob =
       page: number;
       preset: CompressPreset;
       width: PageWidth;
+    }
+  | {
+      /** A copy with everything under each mark gone for good: its text,
+       *  pictures and lines, and the words it held from everywhere else
+       *  in the file. */
+      kind: 'redact';
+      input: string;
+      marks: RedactMark[];
     };
 
 export type PdfJobKind = PdfJob['kind'];
@@ -148,6 +163,7 @@ export const JOB_KINDS: readonly PdfJobKind[] = [
   'place',
   'compress-estimate',
   'compress-compare',
+  'redact',
 ];
 
 /** The passwords a job needs, beside it: those that open its inputs, by
@@ -165,6 +181,8 @@ export const MAX_JOB_PAGES = 20_000;
 /** The most things one job may put on pages, and fields it may fill in. */
 export const MAX_PLACED = 2_000;
 export const MAX_FIELDS = 5_000;
+/** The most places one job may redact. */
+export const MAX_MARKS = 5_000;
 /** The longest a path may be, as macOS allows. */
 export const MAX_PATH = 4_096;
 /** A PDF password may be at most 127 bytes once written as UTF-8. */
@@ -283,6 +301,13 @@ function placed(raw: unknown): Placed | null {
     default:
       return null;
   }
+}
+
+function redactMark(raw: unknown): RedactMark | null {
+  const mark = record(raw);
+  if (!mark || !isIndex(mark.page, MAX_JOB_PAGES)) return null;
+  const where = box(mark.box);
+  return where ? { page: mark.page, box: where } : null;
 }
 
 function fieldValue(raw: unknown): FieldValue | null {
@@ -472,6 +497,12 @@ function parseJob(raw: unknown): PdfJob | null {
         fields,
         flatten: job.flatten,
       };
+    }
+    case 'redact': {
+      if (!isJobPath(job.input)) return null;
+      const marks = list(job.marks, MAX_MARKS, redactMark);
+      if (!marks || marks.length === 0) return null;
+      return { kind: 'redact', input: job.input, marks };
     }
     default:
       return null;

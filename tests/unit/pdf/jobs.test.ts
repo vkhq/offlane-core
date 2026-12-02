@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 
 import {
   JOB_KINDS,
+  MAX_MARKS,
   type PdfJob,
   checkJob,
   checkSecrets,
@@ -72,6 +73,14 @@ const good: PdfJob[] = [
     page: 2,
     preset: { dpi: 96, quality: 60 },
     width: 1280,
+  },
+  {
+    kind: 'redact',
+    input: '/a.pdf',
+    marks: [
+      { page: 0, box: [72, 70.5, 120, 24] },
+      { page: 3, box: [-10, 0, 0.5, 900] },
+    ],
   },
 ];
 
@@ -199,6 +208,34 @@ describe('PDF jobs', () => {
       assert.equal(checkJob(raw), null, JSON.stringify(raw).slice(0, 200));
   });
 
+  test('a redaction names at least one place, each on a page and sensible', () => {
+    const redact = good[good.length - 1];
+    assert.equal(redact.kind, 'redact');
+    const mark = { page: 0, box: [0, 0, 10, 10] };
+    for (const raw of [
+      { ...redact, marks: [] },
+      { ...redact, marks: 'all' },
+      { ...redact, marks: [{ ...mark, page: -1 }] },
+      { ...redact, marks: [{ ...mark, page: 1.5 }] },
+      { ...redact, marks: [{ ...mark, page: 20_000 }] },
+      { ...redact, marks: [{ ...mark, box: [0, 0, 0, 10] }] },
+      { ...redact, marks: [{ ...mark, box: [0, 0, 10] }] },
+      { ...redact, marks: [{ ...mark, box: [0, 0, 10, Number.NaN] }] },
+      { ...redact, marks: [{ page: 0 }] },
+      { ...redact, marks: [null] },
+      { ...redact, input: 'a.pdf' },
+      { ...redact, marks: Array(MAX_MARKS + 1).fill(mark) },
+    ]) {
+      assert.equal(checkJob(raw), null, JSON.stringify(raw).slice(0, 200));
+    }
+    const checked = checkJob({
+      ...redact,
+      marks: [{ ...mark, extra: 'x' }],
+    });
+    assert.deepEqual(checked, { ...redact, marks: [mark] });
+    assert.ok(checkJob({ ...redact, marks: Array(MAX_MARKS).fill(mark) }));
+  });
+
   test('a job never carries a password', () => {
     const raw = { ...good[5], password: 'hunter2', secrets: { open: ['x'] } };
     assert.ok(!JSON.stringify(checkJob(raw)).includes('hunter2'));
@@ -206,7 +243,7 @@ describe('PDF jobs', () => {
   });
 
   test('counts a job’s inputs', () => {
-    assert.deepEqual(good.map(jobInputs), [1, 1, 1, 2, 1, 1, 1, 1, 1]);
+    assert.deepEqual(good.map(jobInputs), [1, 1, 1, 2, 1, 1, 1, 1, 1, 1]);
   });
 });
 
