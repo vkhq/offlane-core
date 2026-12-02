@@ -94,9 +94,14 @@ describe('the rows offered', () => {
       rows.filter(({ typed }) => !typed).map(({ toolId }) => toolId),
     );
     // Merge takes several; Replace Audio and Burn In Subtitles need a
-    // second file chosen in the tool, so they may be left to typing when
-    // the rows are full.
-    const mayWait = ['merge-videos', 'replace-audio', 'burn-in-subtitles'];
+    // second file chosen in the tool, and Transcribe a language, so they
+    // may be left to typing when the rows are full.
+    const mayWait = [
+      'merge-videos',
+      'replace-audio',
+      'burn-in-subtitles',
+      'transcribe',
+    ];
     for (const { id } of toolsForKinds(['video'], ready, [], {}, 0)) {
       if (!mayWait.includes(id)) assert.ok(offered.has(id), id);
     }
@@ -115,6 +120,7 @@ describe('the rows offered', () => {
       'now · Clean Up Audio · run',
       'adjust · Convert Audio… · open',
       'adjust · Trim Audio · open',
+      'adjust · Transcribe · open',
     ]);
   });
 
@@ -128,6 +134,7 @@ describe('the rows offered', () => {
       'adjust · Convert Video… · open',
       'adjust · Burn In Subtitles · open',
       'adjust · Replace Audio · open',
+      'adjust · Transcribe · open',
     ]);
   });
 
@@ -253,6 +260,7 @@ describe('what would change nothing', () => {
         'Clean Up Audio',
         'Convert Audio…',
         'Trim Audio',
+        'Transcribe',
       ],
     );
     assert.ok(!rows.some(({ title }) => title === 'Convert to MP3'));

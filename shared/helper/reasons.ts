@@ -359,6 +359,8 @@ export const MAC_IPC = {
   recheck: 'mac:recheck',
   /** page → main: open the pane of System Settings an action names. */
   openSettings: 'mac:open-settings',
+  /** page → main: download a speech language from Apple (Download). */
+  installSpeech: 'mac:install-speech',
   /** main → page: the MacView has changed. */
   changed: 'mac:changed',
 } as const;
@@ -368,5 +370,8 @@ export interface MacApi {
   view(): Promise<MacView>;
   recheck(): Promise<void>;
   openSettings(action: SettingsAction): Promise<void>;
+  /** Downloads speech in `language` from Apple, which the person asked
+   *  for; resolves once it is on this Mac. */
+  installSpeechLanguage(language: string): Promise<void>;
   onChanged(listener: (view: MacView) => void): () => void;
 }

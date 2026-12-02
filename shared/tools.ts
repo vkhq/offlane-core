@@ -774,6 +774,9 @@ export type ToolJob = {
   note?: string;
   error?: string;
   createdAt: number;
+  /** While it runs, what it has made so far, for its card: a transcript's
+   *  newest words. Gone once it ends, and never kept. */
+  partial?: string;
 };
 
 /** What the preload exposes to the page as `window.tools`. */

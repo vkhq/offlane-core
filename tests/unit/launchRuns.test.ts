@@ -73,6 +73,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'video-to-gif': { kind: 'editor' },
   'replace-audio': { kind: 'editor' },
   'burn-in-subtitles': { kind: 'editor' },
+  transcribe: { kind: 'editor' },
   'compress-images': { kind: 'instant' },
   'extract-text': { kind: 'instant' },
   'convert-images': {

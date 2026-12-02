@@ -9,6 +9,8 @@ export default defineTool({
   accepts: ['audio', 'video'],
   banner,
   needs: ['speech'],
+  // FFmpeg makes the sound into what speech engines read.
+  requires: ['media'],
   featured: true,
   keywords: [
     'speech to text',

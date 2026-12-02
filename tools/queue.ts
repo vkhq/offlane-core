@@ -63,6 +63,10 @@ export type HandlerContext<V> = {
   /** A short line shown with the finished job, for something the person
    *  should know about it ("This video had no sound."). The last one wins. */
   note: (text: string) => void;
+  /** What the job has made so far, shown on its card while it runs (a
+   *  transcript's words as they are heard). The last one wins; it goes
+   *  when the job ends. A preview has none. */
+  partial?: (text: string) => void;
   /**
    * A new path in the output folder, named after the input with `suffix`
    * and the extension `ext`, never one that exists or that another job is
@@ -553,6 +557,8 @@ export class ToolQueue extends EventEmitter<{
 
   private update(entry: Entry, patch: Partial<ToolJob>) {
     entry.job = { ...entry.job, ...patch };
+    // What it had made so far is only for while it runs.
+    if (patch.status && finished(patch.status)) delete entry.job.partial;
     this.emit('job-updated', entry.job);
     // Kept once it has finished, one way or another.
     if (patch.status && finished(patch.status)) this.save();
@@ -603,6 +609,7 @@ export class ToolQueue extends EventEmitter<{
     const [input] = entry.inputs;
     const name = baseName(input);
     let lastProgress = 0;
+    let lastPartial = 0;
     let note: string | undefined;
     // Decided once, as it starts: every output of the job goes there.
     const where = outputFolder({
@@ -631,6 +638,13 @@ export class ToolQueue extends EventEmitter<{
       },
       note: (text) => {
         note = text;
+      },
+      // As progress, at most a few times a second, and only while it runs.
+      partial: (text) => {
+        const now = Date.now();
+        if (now - lastPartial < 250 || entry.job.status !== 'running') return;
+        lastPartial = now;
+        this.update(entry, { partial: text });
       },
       // Beside the original, the folder is looked at again: one swapped
       // for a link since the job started isn't followed.
