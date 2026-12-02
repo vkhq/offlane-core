@@ -9,7 +9,11 @@ enum Commands {
     switch command {
     case "capabilities":
       return await Capabilities.current()
-    case "recognize-text", "lift-subject", "transcribe", "speech-language",
+    case "recognize-text":
+      return try VisionCommands.recognizeText(request)
+    case "lift-subject":
+      return try VisionCommands.liftSubject(request)
+    case "transcribe", "speech-language",
       "translate", "translation-language", "generate", "count-tokens":
       throw HelperFailure(.failed, "This version of Offlane can't do that yet.")
     default:
