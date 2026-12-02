@@ -4,6 +4,7 @@
 
 import CoreImage
 import Foundation
+import ImageIO
 import NaturalLanguage
 import Vision
 
@@ -35,11 +36,23 @@ enum VisionCommands {
     } else if #available(macOS 13.0, *) {
       request.automaticallyDetectsLanguage = true
     }
-    let handler = VNImageRequestHandler(url: URL(fileURLWithPath: file))
-    do {
-      try handler.perform([request])
-    } catch {
-      throw HelperFailure(.unreadable, "This picture can't be read.")
+    let url = URL(fileURLWithPath: file)
+    // A picture that doesn't open is said so; one that does but Vision
+    // fails on (a busy Mac, models still loading) is tried once more.
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      CGImageSourceGetCount(source) > 0
+    else { throw HelperFailure(.unreadable, "This picture can't be read.") }
+    var done = false
+    for _ in 0..<2 where !done {
+      do {
+        try VNImageRequestHandler(url: url).perform([request])
+        done = true
+      } catch {
+        FileHandle.standardError.write("recognize-text: \(error)\n".data(using: .utf8)!)
+      }
+    }
+    guard done else {
+      throw HelperFailure(.failed, "macOS couldn't read the text in this picture. Try again.")
     }
     var lines: [[String: Any]] = []
     var text = ""
