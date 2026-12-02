@@ -49,11 +49,29 @@ export type Box = readonly [
   height: number,
 ];
 
+/** The colours typed text can be: as ink is, black or a ballpoint's blue. */
+export type TextColour = 'black' | 'blue';
+
+/** Each colour's red, green and blue, from 0 to 255: the blue is the one
+ *  a signature is drawn in, so a date beside one matches it. */
+export const TEXT_RGB: Record<TextColour, readonly [number, number, number]> = {
+  black: [0, 0, 0],
+  blue: [0x19, 0x3c, 0xb8],
+};
+
 /** Something put on a page: a picture (a signature, made by main as a PNG
- *  file), a line of text, or a tick or cross. Pages are counted from 0. */
+ *  file), a line of text, or a tick or cross. Pages are counted from 0.
+ *  Text with no colour is black. */
 export type Placed =
   | { kind: 'picture'; page: number; box: Box; file: string }
-  | { kind: 'text'; page: number; box: Box; text: string; size: number }
+  | {
+      kind: 'text';
+      page: number;
+      box: Box;
+      text: string;
+      size: number;
+      colour?: TextColour;
+    }
   | { kind: 'tick' | 'cross'; page: number; box: Box };
 
 /** A form field's new value, by the field's full name. */
@@ -222,6 +240,10 @@ function box(raw: unknown): Box | null {
   return [x, y, width, height];
 }
 
+/** Whether a value is one of the colours text can be. */
+export const isTextColour = (value: unknown): value is TextColour =>
+  value === 'black' || value === 'blue';
+
 function placed(raw: unknown): Placed | null {
   const thing = record(raw);
   if (!thing || !isIndex(thing.page, MAX_JOB_PAGES)) return null;
@@ -233,15 +255,28 @@ function placed(raw: unknown): Placed | null {
       return isJobPath(thing.file)
         ? { kind: 'picture', page, box: where, file: thing.file }
         : null;
-    case 'text':
-      return typeof thing.text === 'string' &&
-        thing.text.length <= 2_000 &&
-        typeof thing.size === 'number' &&
-        Number.isFinite(thing.size) &&
-        thing.size >= 4 &&
-        thing.size <= 144
-        ? { kind: 'text', page, box: where, text: thing.text, size: thing.size }
+    case 'text': {
+      if (
+        typeof thing.text !== 'string' ||
+        thing.text.length > 2_000 ||
+        typeof thing.size !== 'number' ||
+        !Number.isFinite(thing.size) ||
+        thing.size < 4 ||
+        thing.size > 144
+      ) {
+        return null;
+      }
+      const text = {
+        kind: 'text',
+        page,
+        box: where,
+        text: thing.text,
+      } as const;
+      if (thing.colour === undefined) return { ...text, size: thing.size };
+      return isTextColour(thing.colour)
+        ? { ...text, size: thing.size, colour: thing.colour }
         : null;
+    }
     case 'tick':
     case 'cross':
       return { kind: thing.kind, page, box: where };

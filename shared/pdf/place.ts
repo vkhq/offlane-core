@@ -10,7 +10,8 @@
 // No Electron, Node, React or engine imports, so the page and the unit
 // tests load it.
 
-import type { Box } from './jobs';
+import { type Box, type TextColour, isTextColour } from './jobs';
+import { type DateMark, readDateMark, textHeight } from './typing';
 import type { Turn } from './types';
 import type { ViewBox } from './view';
 
@@ -28,11 +29,18 @@ interface Common {
 }
 
 /** `picture` names the picture by an id the tool gives it (a saved
- *  signature's); never a path. `size` is the text's size in points. */
+ *  signature's); never a path. `size` is the text's size in points; text
+ *  with no `colour` is black, and a `date` is text written from a day. */
 export type Thing = Common &
   (
     | { kind: 'picture'; picture: string }
-    | { kind: 'text'; text: string; size: number }
+    | {
+        kind: 'text';
+        text: string;
+        size: number;
+        colour?: TextColour;
+        date?: DateMark;
+      }
     | { kind: 'tick' | 'cross' | 'box' }
   );
 
@@ -209,7 +217,22 @@ export type ThingCommand =
   | { do: 'copy'; ids: readonly string[]; by: readonly [number, number] }
   | { do: 'repeat'; id: string; pages: readonly number[] }
   | { do: 'remove'; ids: readonly string[] }
-  | { do: 'text'; id: string; text: string };
+  | { do: 'text'; id: string; text: string }
+  | ({ do: 'write'; id: string } & TextWrite);
+
+/**
+ * A change to a text: what is typed, its size, its colour, or the day it
+ * is written from (with its text, as the screen writes it). `width` is how
+ * wide it measures after the change, in points, which only the screen can
+ * tell; its height follows from its lines and size.
+ */
+export interface TextWrite {
+  text?: string;
+  size?: number;
+  colour?: TextColour;
+  date?: DateMark;
+  width: number;
+}
 
 /** An id no thing in `things` has, counted up from `t1`. */
 export function freshId(taken: ReadonlySet<string>): string {
@@ -235,6 +258,18 @@ const kept = (thing: Thing, sizes: Sizes): Thing => {
 const sameBox = (a: Box, b: Box) =>
   a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
 
+/** Two texts the same in all a change can change. */
+const sameText = (
+  a: Extract<Thing, { kind: 'text' }>,
+  b: Extract<Thing, { kind: 'text' }>,
+) =>
+  a.text === b.text &&
+  a.size === b.size &&
+  (a.colour ?? 'black') === (b.colour ?? 'black') &&
+  a.date?.day === b.date?.day &&
+  a.date?.style === b.date?.style &&
+  sameBox(a.box, b.box);
+
 /**
  * Where a thing goes on another page of a different size: as far from the
  * same sides as it was, the nearer of left and right and of top and
@@ -253,6 +288,35 @@ export function sameSpot(box: Box, from: Size, to: Size): Box {
 /** A text's size when its box is made `ratio` times as tall. */
 const textSize = (size: number, ratio: number) =>
   Math.min(TEXT_SIZES.max, Math.max(TEXT_SIZES.min, size * ratio));
+
+/**
+ * A text after a change: its box as wide as it measures and as tall as its
+ * lines, from the same top left, kept on its page; if the page made it
+ * smaller, its size shrinks with it.
+ */
+export function written(
+  thing: Extract<Thing, { kind: 'text' }>,
+  change: TextWrite,
+  size: Size,
+): Extract<Thing, { kind: 'text' }> {
+  const text = (change.text ?? thing.text).slice(0, 2_000);
+  const want = textSize(change.size ?? thing.size, 1);
+  const width = Math.max(MIN_SIDE, finite(change.width, MIN_SIDE));
+  const box: Box = [thing.box[0], thing.box[1], width, textHeight(text, want)];
+  const kept = keepWithin(box, size, true);
+  const next = {
+    ...thing,
+    text,
+    size: textSize(want, box[3] > 0 ? kept[3] / box[3] : 1),
+    box: kept,
+  };
+  if (change.colour !== undefined) {
+    if (change.colour === 'black') delete next.colour;
+    else next.colour = change.colour;
+  }
+  if (change.date !== undefined) next.date = change.date;
+  return next;
+}
 
 /** A thing with a new box: a text's size follows its height. */
 function withBox(thing: Thing, box: Box): Thing {
@@ -367,6 +431,22 @@ export function apply(
       const left = things.filter(({ id }) => !ids.has(id));
       return left.length === things.length ? same : left;
     }
+    case 'write': {
+      let changed = false;
+      const edited = things.map((thing) => {
+        if (
+          thing.id !== command.id ||
+          thing.kind !== 'text' ||
+          !onPage(thing, sizes)
+        )
+          return thing;
+        const next = written(thing, command, sizes[thing.page]);
+        if (sameText(next, thing)) return thing;
+        changed = true;
+        return next;
+      });
+      return changed ? edited : same;
+    }
     case 'text': {
       let changed = false;
       const edited = things.map((thing) => {
@@ -439,6 +519,16 @@ export function wordsFor(
       return `Remove ${called(things, command.ids)}`;
     case 'text':
       return 'Change Text';
+    case 'write': {
+      const was = things.find(({ id }) => id === command.id);
+      const date = was?.kind === 'text' && was.date !== undefined;
+      if (command.date !== undefined) return 'Change Date';
+      if (command.text !== undefined)
+        return date ? 'Change Date' : 'Change Text';
+      if (command.size !== undefined) return 'Change Text Size';
+      if (command.colour !== undefined) return 'Change Text Colour';
+      return 'Change Text';
+    }
     default:
       return '';
   }
@@ -554,9 +644,19 @@ export function middleOf(carried: Carried, size: Size): Box {
 }
 
 /** A carried thing made into one, at `box` on `page`. Its id is settled
- *  when it is added. */
+ *  when it is added. Text made larger or smaller to fit, as onto a line,
+ *  has its size follow. */
 export function placed(carried: Carried, page: number, box: Box): Thing {
-  const { width: _w, height: _h, ...rest } = carried;
+  const { width: _w, height, ...rest } = carried;
+  if (rest.kind === 'text' && height > 0 && box[3] !== height) {
+    return {
+      ...rest,
+      size: textSize(rest.size, box[3] / height),
+      id: '',
+      page,
+      box,
+    };
+  }
   return { ...rest, id: '', page, box } as Thing;
 }
 
@@ -630,11 +730,17 @@ function readThing(raw: unknown, sizes: Sizes): Thing | null {
       const { size } = thing;
       if (!shortText(thing.text, 2_000)) return null;
       if (typeof size !== 'number' || !Number.isFinite(size)) return null;
+      // A colour or a day that isn't one is left out: the text is kept,
+      // black, or as plain text.
+      const date = readDateMark(thing.date);
       made = {
         ...common,
         kind: 'text',
         text: thing.text,
         size: Math.min(TEXT_SIZES.max, Math.max(TEXT_SIZES.min, size)),
+        ...(isTextColour(thing.colour) &&
+          thing.colour !== 'black' && { colour: thing.colour }),
+        ...(date && { date }),
       };
       break;
     }

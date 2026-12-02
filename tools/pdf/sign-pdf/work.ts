@@ -4,7 +4,11 @@
 // pressed, what a run sends, and the handler's check of what it is sent.
 // Pure, so the page, the handler and the tests all load it.
 
-import type { Box } from '../../../shared/pdf/jobs';
+import {
+  type Box,
+  type TextColour,
+  isTextColour,
+} from '../../../shared/pdf/jobs';
 import {
   type Carried,
   type Thing,
@@ -17,16 +21,17 @@ import {
 } from '../../../shared/pdf/signatures';
 import { MAX_TARGETS, type SnapTarget } from '../../../shared/pdf/snap';
 import { type FormField, type Word, fold } from '../../../shared/pdf/text';
+import { isBlank } from '../../../shared/pdf/typing';
 
 /** Added to the file's name when nothing else is typed. */
 export const SUFFIX = '-signed';
 
 /**
- * Whether a signed copy can be saved yet. The job that writes what is
- * placed into the file comes separately; until it is in, everything can be
- * placed and arranged, and the main button says why it can't save.
+ * Whether a signed copy can be saved: the job that writes what is placed
+ * into the file is in. Left as a switch so the button's words for a
+ * version that can't save stay tested.
  */
-export const SAVES = false;
+export const SAVES = true;
 
 /** Why the main button is off while saving isn't there yet. */
 export const NOT_YET =
@@ -65,12 +70,20 @@ export const markOf = (name: string, bytes: number, pages: number) =>
 
 // What is placed.
 
+/** Whether a thing puts anything on its page: text with nothing typed
+ *  doesn't, and isn't saved. */
+export const counts = (thing: Pick<Thing, 'kind'> & { text?: string }) =>
+  thing.kind !== 'text' || !isBlank(thing.text ?? '');
+
 /** How many pages have something on them. */
-export const pagesSigned = (things: readonly Pick<Thing, 'page'>[]) =>
-  new Set(things.map(({ page }) => page)).size;
+export const pagesSigned = (
+  things: readonly (Pick<Thing, 'page' | 'kind'> & { text?: string })[],
+) => new Set(things.filter(counts).map(({ page }) => page)).size;
 
 /** The main button: "Sign", "Sign 1 Page", "Sign 3 Pages". */
-export function mainLabel(things: readonly Pick<Thing, 'page'>[]): string {
+export function mainLabel(
+  things: readonly (Pick<Thing, 'page' | 'kind'> & { text?: string })[],
+): string {
   const pages = pagesSigned(things);
   if (pages === 0) return 'Sign';
   return `Sign ${pages} ${pages === 1 ? 'Page' : 'Pages'}`;
@@ -125,7 +138,7 @@ export function saveReason(
   have: ReadonlySet<string>,
   saves = SAVES,
 ): string {
-  if (things.length === 0) return NOTHING_PLACED;
+  if (!things.some(counts)) return NOTHING_PLACED;
   if (picturesGone(things, have).length > 0) return PICTURE_GONE;
   return saves ? '' : NOT_YET;
 }
@@ -136,16 +149,24 @@ export function saveReason(
  *  path or the picture itself. Pages are counted from 0. */
 export type SentThing =
   | { kind: 'picture'; page: number; box: Box; signature: string }
-  | { kind: 'text'; page: number; box: Box; text: string; size: number }
+  | {
+      kind: 'text';
+      page: number;
+      box: Box;
+      text: string;
+      size: number;
+      colour?: TextColour;
+    }
   | { kind: 'tick' | 'cross'; page: number; box: Box };
 
 /** A hundredth of a point is finer than anything drawn. */
 const fine = (value: number) => Math.round(value * 100) / 100;
 
 /** What a run sends of the things placed, in the order they are read;
- *  a box, which a PDF can't draw, is left out. */
+ *  a box, which a PDF can't draw, and text with nothing typed are left
+ *  out. Text is sent with its colour only when it isn't black. */
 export function sentOf(things: readonly Thing[]): SentThing[] {
-  return things.flatMap((thing): SentThing[] => {
+  return things.filter(counts).flatMap((thing): SentThing[] => {
     const box = thing.box.map(fine) as unknown as Box;
     switch (thing.kind) {
       case 'picture':
@@ -160,6 +181,7 @@ export function sentOf(things: readonly Thing[]): SentThing[] {
             box,
             text: thing.text,
             size: thing.size,
+            ...(thing.colour === 'blue' && { colour: thing.colour }),
           },
         ];
       case 'tick':
@@ -226,7 +248,11 @@ function readSentThing(raw: unknown): SentThing | null {
       if (typeof text !== 'string' || text.length > 2_000) return null;
       if (typeof size !== 'number' || !Number.isFinite(size)) return null;
       if (size < TEXT_SIZES.min || size > TEXT_SIZES.max) return null;
-      return { kind: 'text', page, box, text, size };
+      const { colour } = thing;
+      if (colour === undefined) return { kind: 'text', page, box, text, size };
+      return isTextColour(colour)
+        ? { kind: 'text', page, box, text, size, colour }
+        : null;
     }
     case 'tick':
     case 'cross':

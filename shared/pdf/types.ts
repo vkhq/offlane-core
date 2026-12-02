@@ -82,6 +82,8 @@ export const PDF_IPC = {
   weights: 'pdf:weights',
   // Pages taken out as a PDF of their own: dragged out, or copied.
   pagesOut: 'pdf:pages-out',
+  // How the Mac writes dates, for a date put on a page.
+  locale: 'pdf:locale',
 } as const;
 
 /** Whether an open PDF's file is as it was opened, changed, or gone. */
@@ -161,4 +163,7 @@ export interface PdfApi {
    * window stops this one, which then fails as "Cancelled".
    */
   pagesOut(pages: OutPage[], how: OutHow): Promise<PagesOut>;
+  /** The Mac's own region and language, as it writes dates ("en-GB"),
+   *  which the page's own may not be. */
+  locale(): Promise<string>;
 }
