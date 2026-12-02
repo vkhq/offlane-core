@@ -5,6 +5,7 @@
 import type { PresetName } from './compress';
 import type { CompressCompared, CompressEstimate } from './looks';
 import type { PageLink } from './links';
+import type { OutHow, OutPage, PagesOut } from './out';
 import type { FormField, Hit, OutlineItem, PageText } from './text';
 import type { PageWeights } from './weights';
 
@@ -79,6 +80,8 @@ export const PDF_IPC = {
   compare: 'pdf:compare',
   // What each page takes of its file, for the size of a part.
   weights: 'pdf:weights',
+  // Pages taken out as a PDF of their own: dragged out, or copied.
+  pagesOut: 'pdf:pages-out',
 } as const;
 
 /** Whether an open PDF's file is as it was opened, changed, or gone. */
@@ -151,4 +154,11 @@ export interface PdfApi {
   /** What each of its pages takes of its file, so a part cut from it can
    *  be told its size before it is saved. Takes a while on a long PDF. */
   weights(id: PdfId): Promise<PageWeights>;
+  /**
+   * Makes a PDF of these pages of open PDFs, at most OUT_MAX_PAGES, and
+   * drags it out of the window, if the mouse button is still held, or
+   * copies it as the Finder copies a file. A newer call from the same
+   * window stops this one, which then fails as "Cancelled".
+   */
+  pagesOut(pages: OutPage[], how: OutHow): Promise<PagesOut>;
 }
