@@ -470,7 +470,7 @@ export class ToolQueue extends EventEmitter<{
       toolId,
       handler,
       request.values,
-      engineFiles(files, handler.options, request.attachments),
+      engineFiles(files, handler.options, request.attachments, request.values),
     );
     for (const [key, setting] of Object.entries(handler.options)) {
       if (setting.kind !== 'file') continue;
@@ -566,7 +566,7 @@ export class ToolQueue extends EventEmitter<{
       toolId,
       handler,
       request.values,
-      engineFiles([file], handler.options, request.attachments),
+      engineFiles([file], handler.options, request.attachments, request.values),
     );
     for (const [key, setting] of Object.entries(handler.options)) {
       if (setting.kind !== 'file') continue;
@@ -924,18 +924,27 @@ function stillThere(dir: string, saveDir: string): string {
 
 /**
  * The names of a run's files, as an engine is asked whether it can read
- * them: the files it runs on, and the file sent for each file option.
- * Names only; the files themselves are checked where they are used.
+ * them: the files it runs on, and the file sent for each file option shown
+ * with the page's `values` (one hidden isn't used, so it can't hold an
+ * engine back). Names only; the files themselves are checked where they
+ * are used.
  */
 function engineFiles(
   files: readonly string[],
   options: Options,
   attachments: Record<string, string> | undefined,
+  values: unknown,
 ): EngineFiles {
   const named: Record<string, string> = {};
+  const parsed = parseValues(options, values) as Record<string, unknown>;
   for (const [key, setting] of Object.entries(options)) {
     const attached = attachments?.[key];
-    if (setting.kind === 'file' && typeof attached === 'string' && attached) {
+    if (
+      setting.kind === 'file' &&
+      typeof attached === 'string' &&
+      attached &&
+      isShown(options, key, parsed)
+    ) {
       named[key] = path.basename(attached);
     }
   }

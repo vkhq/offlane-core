@@ -6,14 +6,10 @@ import {
   EngineError,
   HelperError,
   defineHandler,
-  fileInput,
   probeMedia,
-  runEngine,
-  runFfmpeg,
   writeOutput,
 } from '../../backend';
 import {
-  type Segment,
   type TranscriptFormat,
   liveText,
   transcriptExt,
@@ -26,10 +22,7 @@ import {
   transcribeProblem,
 } from './problems';
 import { options } from './options';
-
-/** The part of the bar making the sound the engine reads fills, in
- *  percent: it takes seconds even for an hour. */
-const PREPARED = 10;
+import { speechLanguageStatus, transcribeSpeech } from './speech';
 
 /** The engine's own reason, in the person's words; anything else (a file
  *  that couldn't be written, FFmpeg's error) as it is. */
@@ -51,7 +44,7 @@ function said(error: unknown, language: string): unknown {
 export default defineHandler({
   options,
   async run(context) {
-    const { values, signal } = context;
+    const { values } = context;
     const language = values.language;
     if (!language) throw new Error('Choose a language under Language first.');
     const engine = values.engine;
@@ -59,15 +52,7 @@ export default defineHandler({
     // Asked first, so a language still to be downloaded costs nothing.
     let status;
     try {
-      ({ status } = await runEngine(
-        'speech',
-        engine,
-        {
-          command: 'speech-language',
-          input: { language, install: false },
-        },
-        { signal },
-      ));
+      status = await speechLanguageStatus(context, engine, language);
     } catch (error) {
       if (error instanceof EngineError) throw error;
       throw said(error, language);
@@ -78,55 +63,20 @@ export default defineHandler({
     const media = await probeMedia(context, context.input);
     if (!media.audio) throw new Error(NO_SOUND);
 
-    const segments: Segment[] = [];
     const written = await writeOutput(
       context,
       '',
       transcriptExt(values.format as TranscriptFormat),
       async (dir) => {
-        const sound = path.join(dir, 'sound.wav');
-        await runFfmpeg(
-          context,
-          [
-            '-i',
-            fileInput(context.input),
-            '-map',
-            '0:a:0',
-            '-vn',
-            '-ac',
-            '1',
-            '-ar',
-            '16000',
-            '-c:a',
-            'pcm_s16le',
-            '-map_metadata',
-            '-1',
-            sound,
-          ],
-          media.duration,
-          { span: [0, PREPARED] },
-        );
-        context.progress(PREPARED);
+        let segments;
         try {
-          await runEngine(
-            'speech',
+          segments = await transcribeSpeech(context, {
             engine,
-            { command: 'transcribe', input: { audio: sound, language } },
-            {
-              signal,
-              ...(media.duration !== null && { inputSeconds: media.duration }),
-              onProgress: (fraction) =>
-                context.progress(
-                  fraction === null
-                    ? null
-                    : PREPARED + fraction * (100 - PREPARED),
-                ),
-              onSegment: (segment) => {
-                segments.push(segment);
-                context.partial?.(liveText(segments));
-              },
-            },
-          );
+            language,
+            media,
+            dir,
+            onSegment: (_, all) => context.partial?.(liveText(all)),
+          });
         } catch (error) {
           throw said(error, language);
         }

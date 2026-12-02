@@ -1,9 +1,11 @@
 // Burning subtitles into a video: the subtitle file checked before a run,
 // the look libass is told to give its lines, the moment the preview frame
-// is taken at, and how a value is written into FFmpeg's filter graph.
+// is taken at, how a value is written into FFmpeg's filter graph, and
+// subtitles made from the speech heard in the video.
 // No Electron, Node or React imports, so every side and the tests load it.
 
 import { type Cue, decodeText, parseCues } from '../textResult';
+import { type Segment, cuesFromSegments, writeSrt } from '../text/subtitles';
 import { decodeWindows1252 } from '../text/windows1252';
 
 /** The largest subtitle file taken: far more than any film's subtitles
@@ -340,3 +342,39 @@ export const ASS_LOOK_KEPT =
 /** Said when every line of the file starts after the video ends. */
 export const NONE_SHOWN =
   'None of these subtitles start before the video ends. Check it’s the right file.';
+
+/**
+ * Subtitles made from the lines heard in a video, as Transcribe makes an
+ * SRT: at most two lines of 42 characters a cue, each shown for one to
+ * seven seconds. Null when nothing was heard, which the run says.
+ */
+export function heardSubtitles(
+  segments: readonly Segment[],
+): CheckedSubtitles | null {
+  const text = writeSrt(cuesFromSegments(segments));
+  const cues = parseCues(text);
+  return cues.length === 0 ? null : { kind: 'srt', text, cues };
+}
+
+/** The line the preview shows before the words are heard. */
+export const SAMPLE_LINE = 'The words heard in the video will look like this.';
+
+/** Said under that preview, so the sample isn't taken for what was heard. */
+export const SAMPLE_NOTE =
+  'A sample line: the words are heard from the video when it is burned in.';
+
+/**
+ * A sample cue from the start of a video, for the preview when the
+ * subtitles are to be heard from it: the size, the style and the wrapping
+ * can be checked before anything is transcribed.
+ */
+export function sampleSubtitles(): CheckedSubtitles {
+  const text = writeSrt(
+    cuesFromSegments([{ start: 0, end: 4, text: SAMPLE_LINE }]),
+  );
+  return { kind: 'srt', text, cues: parseCues(text) };
+}
+
+/** Said when no words were heard in the video. */
+export const NONE_HEARD =
+  'No speech was heard in this video. Choose a subtitle file under Subtitles instead.';

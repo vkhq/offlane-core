@@ -3,7 +3,6 @@ import {
   engine,
   file,
   macChoice,
-  notYet,
   select,
   shownWhen,
 } from '../../options';
@@ -17,11 +16,9 @@ import { FFMPEG_ONLY } from '../../../shared/media/engines';
 export const options = defineOptions({
   // macOS's own, or FFmpeg; first in the bar.
   engine: engine('media'),
-  // Transcribing is listed, so it is known to be coming, but can't be
-  // chosen until it is built.
-  subtitles: notYet(select('Subtitles', ['From File', 'Transcribe']), {
-    Transcribe: 'Comes with Transcribe',
-  }),
+  // A file of subtitles already written, or the video's own speech heard
+  // by macOS's speech engine, whatever Engine burns them in.
+  subtitles: select('Subtitles', ['From File', 'Transcribe']),
   subtitleFile: shownWhen(file('Subtitle File', SUBTITLE_ACCEPT), 'subtitles', [
     'From File',
   ]),

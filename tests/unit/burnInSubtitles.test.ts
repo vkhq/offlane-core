@@ -235,22 +235,21 @@ describe('a value in FFmpeg’s filter graph', () => {
 });
 
 describe('Burn In Subtitles’ options', () => {
-  test('From File first; Transcribe listed, dimmed, and never taken', () => {
+  test('From File first; Transcribe a choice; values never forged', () => {
     const defaults = defaultValues(options);
     assert.equal(defaults.subtitles, 'From File');
     assert.equal(defaults.textSize, 'Medium');
     assert.equal(defaults.style, 'Outline');
     assert.deepEqual(options.subtitles.options, ['From File', 'Transcribe']);
-    assert.ok(offeredLater(options.subtitles, 'Transcribe'));
-    assert.ok(!offeredLater(options.subtitles, 'From File'));
-    assert.equal(options.subtitles.later?.Transcribe, 'Comes with Transcribe');
+    assert.ok(!offeredLater(options.subtitles, 'Transcribe'));
     const forged = parseValues(options, {
-      subtitles: 'Transcribe',
+      subtitles: 'Spoken',
       language: 'fr-FR',
       textSize: 'Huge',
       style: 'Box',
     });
     assert.equal(forged.subtitles, 'From File');
+    // Not a language this Mac was said to have.
     assert.equal(forged.language, '');
     assert.equal(forged.textSize, 'Medium');
     assert.equal(forged.style, 'Box');
