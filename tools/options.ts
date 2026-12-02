@@ -8,6 +8,7 @@ export {
   parseList,
   file,
   info,
+  inList,
   language,
   languages,
   macChoice,

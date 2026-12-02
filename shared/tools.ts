@@ -136,7 +136,12 @@ export type Setting = (
   | EditorSetting
   | EditorListSetting
   | PlanSetting
-) & { when?: Condition };
+) & {
+  when?: Condition;
+  /** Set in the tool's own list (see StandardTool.list), never in the
+   *  options bar; still in the summary, as any other choice. */
+  inList?: boolean;
+};
 
 export type SettingValue = string | number | boolean;
 
@@ -180,11 +185,9 @@ export function isShown(
   return !when || when.is.includes(values[when.option] as SettingValue);
 }
 
-/**
- * Whether option `key` is one the options bar and the summary show: shown
- * (see `isShown`), and not one an editor sets.
- */
-export const inBar = (
+/** Whether option `key` is one the summary shows: shown (see `isShown`),
+ *  and not one an editor sets. */
+const inSummary = (
   options: Options,
   key: string,
   values: Record<string, unknown>,
@@ -198,13 +201,23 @@ export const inBar = (
   );
 };
 
+/**
+ * Whether option `key` is one the options bar shows: one the summary shows,
+ * and not one the tool's own list sets.
+ */
+export const inBar = (
+  options: Options,
+  key: string,
+  values: Record<string, unknown>,
+) => !options[key]?.inList && inSummary(options, key, values);
+
 /** The choices made, as the summary and History show them. */
 export function summarizeOptions<O extends Options>(
   options: O,
   values: OptionValues<O>,
 ) {
   return Object.entries(options)
-    .filter(([key]) => inBar(options, key, values))
+    .filter(([key]) => inSummary(options, key, values))
     .map(([key, setting]) => summarize(setting, values[key]))
     .filter((part): part is string => Boolean(part));
 }
@@ -238,6 +251,13 @@ function summarize(setting: Setting, value: SettingValue): string | null {
       return null;
   }
 }
+
+/** `setting`, set in the tool's own list rather than the options bar (see
+ *  `Setting.inList`). */
+export const inList = <S extends Setting>(setting: S): S => ({
+  ...setting,
+  inList: true,
+});
 
 /** `setting`, shown only while option `option` is one of `is`. */
 export const shownWhen = <S extends Setting>(
@@ -714,6 +734,15 @@ export type ToolsApi = {
   onPreviewProgress: (cb: (progress: PreviewProgress) => void) => () => void;
   /** A finished job's GIF, as bytes, for the app's GIF player. */
   gifBytes: (id: string) => Promise<Uint8Array>;
+  /**
+   * What Batch Rename's list needs to know of the files the page was given
+   * (see shared/rename/info.ts): each one's folder, by a key that isn't its
+   * path, and dates, and the names already in those folders. Names only:
+   * never a path.
+   */
+  renameInfo: (
+    files: (File | import('./types').SavedFile)[],
+  ) => Promise<import('./rename/info').RenameInfo>;
 };
 
 /** A tool's preview (see ToolsApi.makePreview): the file it would make. */
