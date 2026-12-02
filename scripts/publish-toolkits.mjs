@@ -17,8 +17,11 @@
 // Optional, from the environment:
 //   APPLE_SIGNING_IDENTITY   macOS: sign every program with the hardened
 //                            runtime before packing, so Gatekeeper accepts it
+//   APPLE_NOTARY_PROFILE     macOS: also notarize each archive, with the
+//                            credentials saved in the Keychain under this
+//                            name by `xcrun notarytool store-credentials`
 //   APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
-//                            macOS: also notarize each archive
+//                            macOS: or notarize with these instead
 //   TOOLKITS_SIGNING_KEY     path to the Ed25519 private key (PEM) that
 //                            signs toolkits.json; without it the feed is
 //                            written unsigned and the app ignores it
@@ -124,22 +127,30 @@ function codesign(dir, files) {
 
 /** Submits an archive to Apple's notary service and waits for it. */
 function notarize(archive) {
-  const { APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID } = process.env;
-  if (!APPLE_ID || !APPLE_APP_SPECIFIC_PASSWORD || !APPLE_TEAM_ID) return;
+  const {
+    APPLE_NOTARY_PROFILE,
+    APPLE_ID,
+    APPLE_APP_SPECIFIC_PASSWORD,
+    APPLE_TEAM_ID,
+  } = process.env;
   if (!process.env.APPLE_SIGNING_IDENTITY || process.platform !== 'darwin')
     return;
-  sh('xcrun', [
-    'notarytool',
-    'submit',
-    archive,
-    '--apple-id',
-    APPLE_ID,
-    '--password',
-    APPLE_APP_SPECIFIC_PASSWORD,
-    '--team-id',
-    APPLE_TEAM_ID,
-    '--wait',
-  ]);
+  let credentials;
+  if (APPLE_NOTARY_PROFILE) {
+    credentials = ['--keychain-profile', APPLE_NOTARY_PROFILE];
+  } else if (APPLE_ID && APPLE_APP_SPECIFIC_PASSWORD && APPLE_TEAM_ID) {
+    credentials = [
+      '--apple-id',
+      APPLE_ID,
+      '--password',
+      APPLE_APP_SPECIFIC_PASSWORD,
+      '--team-id',
+      APPLE_TEAM_ID,
+    ];
+  } else {
+    return;
+  }
+  sh('xcrun', ['notarytool', 'submit', archive, ...credentials, '--wait']);
 }
 
 /**
