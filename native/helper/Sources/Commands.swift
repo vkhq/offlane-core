@@ -13,6 +13,10 @@ enum Commands {
       return try VisionCommands.recognizeText(request)
     case "lift-subject":
       return try VisionCommands.liftSubject(request)
+    case "probe-media":
+      return try await MediaCommands.probe(request)
+    case "extract-audio":
+      return try await MediaCommands.extractAudio(request)
     case "replace-audio":
       return try await MediaCommands.replaceAudio(request)
     case "burn-subtitles":

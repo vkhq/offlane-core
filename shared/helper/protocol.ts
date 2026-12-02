@@ -19,7 +19,9 @@ export type HelperCommand =
   | 'generate'
   | 'count-tokens'
   | 'replace-audio'
-  | 'burn-subtitles';
+  | 'burn-subtitles'
+  | 'probe-media'
+  | 'extract-audio';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
@@ -33,6 +35,8 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'count-tokens',
   'replace-audio',
   'burn-subtitles',
+  'probe-media',
+  'extract-audio',
 ];
 
 /** Why the helper couldn't do what it was asked. */
@@ -146,6 +150,12 @@ export type HelperRequests = {
     out: string;
     size: number;
   };
+  /** What a sound or video is, as macOS reads it: the media tools' macOS
+   *  engine measures with this instead of FFprobe. */
+  'probe-media': { file: string };
+  /** A file's sound as 16 kHz mono 16-bit WAV at `out`, for speech
+   *  recognition, without FFmpeg. */
+  'extract-audio': { media: string; out: string };
 };
 
 /** What each command answers with, in its result line. */
@@ -167,6 +177,14 @@ export type HelperResults = {
   /** How long the video made lasts, in seconds. */
   'replace-audio': { seconds: number };
   'burn-subtitles': { seconds: number };
+  /** Its length; its picture's size as shown (turned), or null for none;
+   *  and whether it has sound. */
+  'probe-media': {
+    seconds: number;
+    video: { width: number; height: number } | null;
+    audio: boolean;
+  };
+  'extract-audio': { seconds: number };
 };
 
 /** The longest line main reads from the helper, in bytes. */
@@ -233,6 +251,7 @@ export function helperTimeoutMs<C extends HelperCommand>(
       const length = texts.reduce((sum, text) => sum + text.length, 0);
       return capped(BASE_TIMEOUT_MS + (length / 500) * 1000);
     }
+    case 'extract-audio':
     case 'replace-audio':
     case 'burn-subtitles': {
       // Making a video again takes about as long as it plays at worst

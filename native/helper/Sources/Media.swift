@@ -216,6 +216,80 @@ enum MediaCommands {
     }
   }
 
+  // MARK: Measuring and taking out the sound
+
+  /** What a sound or video is: its length, its picture as shown, and
+   *  whether it has sound. */
+  static func probe(_ request: [String: Any]) async throws -> [String: Any] {
+    guard let path = request["file"] as? String else {
+      throw HelperFailure(.failed, "Offlane's helper wasn't told which file.")
+    }
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    guard let length = try? await asset.load(.duration), length.isNumeric,
+      let tracks = try? await asset.load(.tracks), !tracks.isEmpty
+    else { throw HelperFailure(.unreadable, "macOS can't read this file.") }
+    var video: Any = NSNull()
+    if let picture = try? await asset.loadTracks(withMediaType: .video).first {
+      let size = try await picture.load(.naturalSize)
+      let turn = try await picture.load(.preferredTransform)
+      let shown = CGRect(origin: .zero, size: size).applying(turn)
+      let width = Int(abs(shown.width).rounded())
+      let height = Int(abs(shown.height).rounded())
+      if width > 0, height > 0 { video = ["width": width, "height": height] }
+    }
+    let sound = (try? await asset.loadTracks(withMediaType: .audio).first) != nil
+    return ["seconds": max(length.seconds, 0), "video": video, "audio": sound]
+  }
+
+  /** The file's sound as 16 kHz mono 16-bit WAV, as speech recognition
+   *  takes it. */
+  static func extractAudio(_ request: [String: Any]) async throws -> [String: Any] {
+    guard let path = request["media"] as? String, let outPath = request["out"] as? String else {
+      throw HelperFailure(.failed, "Offlane's helper wasn't told which files to use.")
+    }
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    guard let sound = try? await asset.loadTracks(withMediaType: .audio).first else {
+      throw HelperFailure(.unreadable, "This file has no sound macOS can read.")
+    }
+    let length = try await asset.load(.duration)
+    let pcm: [String: Any] = [
+      AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
+      AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+      AVLinearPCMIsNonInterleaved: false,
+    ]
+    let reader: AVAssetReader
+    let writer: AVAssetWriter
+    do {
+      reader = try AVAssetReader(asset: asset)
+      writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: outPath), fileType: .wav)
+    } catch {
+      throw HelperFailure(.failed, "The sound couldn't be taken out of this file.")
+    }
+    let output = AVAssetReaderTrackOutput(track: sound, outputSettings: pcm)
+    let input = AVAssetWriterInput(mediaType: .audio, outputSettings: pcm)
+    input.expectsMediaDataInRealTime = false
+    reader.add(output)
+    writer.add(input)
+    guard reader.startReading(), writer.startWriting() else {
+      throw HelperFailure(.failed, "The sound couldn't be taken out of this file.")
+    }
+    writer.startSession(atSourceTime: .zero)
+    let total = max(length.seconds, 0.001)
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask { pump(output, into: input, label: "sound", total: total) }
+    }
+    if reader.status == .failed {
+      writer.cancelWriting()
+      throw HelperFailure(.failed, "The sound couldn't be read through.")
+    }
+    await writer.finishWriting()
+    guard writer.status == .completed else {
+      throw HelperFailure(.failed, "The sound couldn't be written.")
+    }
+    Output.progress(1)
+    return ["seconds": max(length.seconds, 0)]
+  }
+
   // MARK: Burn In Subtitles
 
   static func burnSubtitles(_ request: [String: Any]) async throws -> [String: Any] {

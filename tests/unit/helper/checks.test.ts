@@ -107,6 +107,8 @@ describe('helper requests', () => {
         out: '/a/out.mp4',
         size: 0.055,
       },
+      'probe-media': { file: '/a/in.mov' },
+      'extract-audio': { media: '/a/in.mov', out: '/a/sound.wav' },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(

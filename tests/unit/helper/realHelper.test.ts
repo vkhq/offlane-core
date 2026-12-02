@@ -316,6 +316,58 @@ describe('the Mac helper', { skip }, () => {
     assert.equal(status, 'unsupported');
   });
 
+  test('measures a video as macOS reads it', { skip: noClips }, async () => {
+    const found = await runner.run('probe-media', { file: clip() }, {});
+    assert.ok(Math.abs(found.seconds - 6) < 0.1);
+    assert.deepEqual(found.video, { width: 640, height: 360 });
+    assert.equal(found.audio, true);
+    await assert.rejects(
+      runner.run('probe-media', { file: path.join(dir, 'gone.mov') }, {}),
+      (error: unknown) =>
+        error instanceof HelperError && error.code === 'unreadable',
+    );
+  });
+
+  test(
+    'takes a video’s sound out as 16 kHz mono WAV',
+    { skip: noClips },
+    async () => {
+      const out = path.join(dir, 'sound.wav');
+      const made = await runner.run(
+        'extract-audio',
+        { media: clip(), out },
+        {},
+      );
+      assert.ok(Math.abs(made.seconds - 6) < 0.1);
+      const info = JSON.parse(
+        spawnSync(
+          ffprobe,
+          [
+            '-v',
+            'error',
+            '-show_entries',
+            'stream=codec_name,sample_rate,channels',
+            '-of',
+            'json',
+            out,
+          ],
+          { encoding: 'utf8' },
+        ).stdout,
+      ) as {
+        streams: {
+          codec_name: string;
+          sample_rate: string;
+          channels: number;
+        }[];
+      };
+      assert.deepEqual(info.streams[0], {
+        codec_name: 'pcm_s16le',
+        sample_rate: '16000',
+        channels: 1,
+      });
+    },
+  );
+
   test('says whether a pair of languages can be translated here', async () => {
     const { status } = await runner.run(
       'translation-language',

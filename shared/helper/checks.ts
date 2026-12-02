@@ -265,6 +265,18 @@ const requestChecks: {
     if (out === video || out === subtitles) return null;
     return { video, subtitles, out, size };
   },
+
+  'probe-media': (raw) => {
+    const file = checkHelperPath(raw.file);
+    return file ? { file } : null;
+  },
+
+  'extract-audio': (raw) => {
+    const media = checkHelperPath(raw.media);
+    const out = checkHelperPath(raw.out);
+    if (!media || !out || out === media) return null;
+    return { media, out };
+  },
 };
 
 // ---- What the helper sends back ----
@@ -416,6 +428,21 @@ const resultChecks: {
 
   'replace-audio': (raw) => videoMade(raw),
   'burn-subtitles': (raw) => videoMade(raw),
+  'extract-audio': (raw) => videoMade(raw),
+
+  'probe-media': (raw) => {
+    const seconds = number(raw.seconds, 0, 1e7);
+    if (seconds === null || typeof raw.audio !== 'boolean') return null;
+    let video: { width: number; height: number } | null = null;
+    if (raw.video !== null) {
+      if (!isObject(raw.video)) return null;
+      const width = integer(raw.video.width, 1, 100_000);
+      const height = integer(raw.video.height, 1, 100_000);
+      if (width === null || height === null) return null;
+      video = { width, height };
+    }
+    return { seconds, video, audio: raw.audio };
+  },
 };
 
 /** A video the helper made: how long it lasts. */

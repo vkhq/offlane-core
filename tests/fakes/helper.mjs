@@ -298,6 +298,22 @@ async function answer(request) {
         value: { tokens: Math.ceil(request.text.length / 3.5) },
       });
 
+    case 'probe-media':
+      if (!existsSync(request.file)) {
+        return fail('unreadable', "macOS can't read this file.");
+      }
+      return say({
+        type: 'result',
+        value: { seconds: 4, video: { width: 640, height: 360 }, audio: true },
+      });
+
+    case 'extract-audio':
+      if (!existsSync(request.media)) {
+        return fail('unreadable', "macOS can't read this file.");
+      }
+      writeFileSync(request.out, 'RIFF');
+      return say({ type: 'result', value: { seconds: 4 } });
+
     case 'replace-audio':
     case 'burn-subtitles': {
       const inputs =
