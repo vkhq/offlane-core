@@ -859,3 +859,6 @@ export {
 // How many pages a PDF has and their labels, read before a job is run on
 // it, so pages a person typed can be read as the ones they mean.
 export { pdfPages } from '../main/pdf/facts';
+
+// A saved signature's picture as a PNG, by the id a screen placed it by.
+export { SignatureGone, signaturePng } from '../main/pdf/signatures';

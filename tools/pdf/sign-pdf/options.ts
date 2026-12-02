@@ -1,11 +1,15 @@
-import { defineOptions, file, select } from '../../options';
+import { defineOptions, password, plan, text, toggle } from '../../options';
 
 export const options = defineOptions({
-  signature: file('Signature', 'image/*'),
-  page: select('Page', ['Last', 'First', 'All']),
-  position: select('Position', [
-    'Bottom Right',
-    'Bottom Left',
-    'Bottom Center',
-  ]),
+  // What is placed on the pages, as JSON (see sentOf in work.ts): never
+  // summed up or remembered, as it belongs to the file it was placed on.
+  things: plan('Placed'),
+  // Empty means the file's name with "-signed".
+  name: text('Save As', ''),
+  // Form fields and notes become part of the page, so the signed copy
+  // can't be changed by filling it in again.
+  flatten: toggle('Make Permanent', true),
+  // A ticket for a locked file's password, held in main; never the
+  // password itself.
+  password: password('Password', 'If it has one'),
 });

@@ -68,6 +68,9 @@ export interface SignatureDeps {
 /** A sentence meant for the person, passed to the page as it is. */
 export class SignatureError extends Error {}
 
+/** Said of a signature asked for that isn't kept, or no longer is. */
+export class SignatureGone extends SignatureError {}
+
 const KEY_FILE = 'key';
 const INDEX_FILE = 'index';
 const SUFFIX = '.sig';
@@ -82,6 +85,10 @@ const NO_KEYCHAIN =
 /** Said when there is a key, or signatures, but the key can't be read. */
 const NO_KEY =
   'The signatures kept on this Mac can’t be read: their key in your Keychain is missing or was refused. New ones are kept only until Offlane quits. Settings › Storage can delete the old ones.';
+/** Said when a signature asked for isn't kept. */
+const GONE = 'This signature is gone.';
+/** Said by a run when the app's signatures can't be reached. */
+const NOT_SERVED = 'Signatures can’t be read now. Try again.';
 /** Said when the disk fails, by what was being done. */
 const FAILED = {
   read: 'Signatures couldn’t be read on this Mac.',
@@ -113,7 +120,14 @@ export class SignatureStore {
   }
 
   /** One signature's picture as a data: URL, for the page to show. */
-  picture(rawId: unknown): Promise<string> {
+  async picture(rawId: unknown): Promise<string> {
+    const png = await this.png(rawId);
+    return `data:image/png;base64,${png.toString('base64')}`;
+  }
+
+  /** One signature's picture, as the PNG kept: for a run that puts it on
+   *  a PDF's pages. */
+  png(rawId: unknown): Promise<Buffer> {
     return this.inTurn('read', async () => {
       const id = checkId(rawId);
       const loaded = await this.load();
@@ -122,8 +136,8 @@ export class SignatureStore {
         (loaded.keeps && loaded.key && loaded.entries.some((e) => e.id === id)
           ? (await this.readFile(loaded.key, id))?.png
           : undefined);
-      if (!png) throw new SignatureError('This signature is gone.');
-      return `data:image/png;base64,${png.toString('base64')}`;
+      if (!png) throw new SignatureGone(GONE);
+      return png;
     });
   }
 
@@ -498,7 +512,7 @@ export const reencodePng: Reencode = async (png) => {
 };
 
 const checkId = (raw: unknown): string => {
-  if (!isSignatureId(raw)) throw new SignatureError('This signature is gone.');
+  if (!isSignatureId(raw)) throw new SignatureGone(GONE);
   return raw;
 };
 
@@ -553,4 +567,19 @@ function unseal(key: Buffer, data: Buffer): Buffer {
     decipher.update(data.subarray(1 + IV_BYTES + TAG_BYTES)),
     decipher.final(),
   ]);
+}
+
+// The app's one store, for tools' handlers: they run in main but are
+// loaded apart from where the store is made, so it is handed here once.
+let served: Pick<SignatureStore, 'png'> | null = null;
+
+/** Gives handlers the app's store; null takes it away again. */
+export function serveSignatures(store: Pick<SignatureStore, 'png'> | null) {
+  served = store;
+}
+
+/** A saved signature's picture as a PNG, by its id, for a tool's run. */
+export function signaturePng(id: unknown): Promise<Buffer> {
+  if (!served) return Promise.reject(new SignatureError(NOT_SERVED));
+  return served.png(id);
 }
