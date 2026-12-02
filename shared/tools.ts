@@ -910,6 +910,16 @@ export type ToolsApi = {
    * whose card shows it (see showsOriginal), read again from its input.
    */
   originalText: (id: string) => Promise<import('./textResult').OutputText>;
+  /**
+   * The video a finished run's subtitle output (its `index`th) has the
+   * times of, through any translations of it (see videoUnderSubtitles), as
+   * a file the page can give Burn In Subtitles: by a token, never its path.
+   * Only for runs this page started; null where there is no such video.
+   */
+  subtitledVideo: (
+    id: string,
+    index?: number,
+  ) => Promise<import('./types').SavedFile | null>;
   onJobRemoved: (cb: (id: string) => void) => () => void;
   /**
    * Runs a tool on an editor's file as a preview of what it will make (only

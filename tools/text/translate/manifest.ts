@@ -11,6 +11,8 @@ export default defineTool({
   // pictures are turned away on the page, and the launcher doesn't offer
   // it for them.
   accepts: ['pdf'],
+  // A run's text files lead on to it, as it reads them.
+  readsText: true,
   banner,
   needs: ['translation'],
   keywords: [
