@@ -14,6 +14,7 @@ import { MAX_TARGET, MIN_TARGET } from './compress';
 import { type MetadataChoice, checkChoice } from './metadata';
 import { type PageWidth, pageWidths } from './pageUrl';
 import { type PagePlan, parsePlan } from './plan';
+import { type SearchPage, checkSearchPages } from './searchable';
 import { type Stamp, checkStamp } from './stamp';
 import type { Turn } from './types';
 
@@ -188,6 +189,14 @@ export type PdfJob =
       kind: 'render-for-text';
       input: string;
       pages: number[];
+    }
+  | {
+      /** A copy with the text recognized on each of `pages` written into
+       *  it, unseen, where it was read (see searchable.ts), so it can be
+       *  selected and searched while it looks the same. */
+      kind: 'searchable';
+      input: string;
+      pages: SearchPage[];
     };
 
 export type PdfJobKind = PdfJob['kind'];
@@ -208,6 +217,7 @@ export const JOB_KINDS: readonly PdfJobKind[] = [
   'redact',
   'remove-metadata',
   'render-for-text',
+  'searchable',
 ];
 
 /** The passwords a job needs, beside it: those that open its inputs, by
@@ -557,6 +567,11 @@ function parseJob(raw: unknown): PdfJob | null {
       const pages = pageList(job.pages);
       if (!isJobPath(job.input) || !pages) return null;
       return { kind: 'render-for-text', input: job.input, pages };
+    }
+    case 'searchable': {
+      const pages = checkSearchPages(job.pages, MAX_JOB_PAGES);
+      if (!isJobPath(job.input) || !pages) return null;
+      return { kind: 'searchable', input: job.input, pages };
     }
     case 'stamp': {
       const stamp = checkStamp(job.stamp);

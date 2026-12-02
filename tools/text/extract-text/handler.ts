@@ -10,6 +10,12 @@ import type {
 } from '../../../shared/helper/protocol';
 import { textPictureName } from '../../../shared/pdf/forText';
 import {
+  MAX_SEARCH_CHARS,
+  type SearchPage,
+  fitLines,
+  searchableNote,
+} from '../../../shared/pdf/searchable';
+import {
   MAX_DOCUMENT_CHARS,
   capText,
   cutNote,
@@ -29,6 +35,7 @@ import {
   type HandlerContext,
   HelperError,
   defineHandler,
+  pdf,
   pdfJobs,
   pdfPassword,
   pdfText,
@@ -133,21 +140,100 @@ async function recognize(
 type Context = HandlerContext<OptionValues<typeof options>>;
 
 /**
+ * Draws the `scanned` pages of the PDF `input` a few at a time into a
+ * folder of the run's own, recognizes the text in each, and hands each
+ * page's lines to `found`, in page order. Each picture is deleted once it
+ * is read, and the folder when all are. `along` is told how far it has
+ * got, from 0 to 1. Gives how many pages couldn't be drawn, or null if the
+ * run was cancelled.
+ */
+async function recognizePages(
+  context: Context,
+  name: string,
+  input: string,
+  password: string,
+  scanned: readonly number[],
+  found: (page: number, lines: RecognizedLine[]) => void,
+  along: (share: number) => void,
+): Promise<number | null> {
+  const { values, signal } = context;
+  let notDrawn = 0;
+  if (scanned.length === 0) return notDrawn;
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'offlane-text-'));
+  try {
+    let done = 0;
+    for (const batch of inBatches([...scanned], RECOGNIZE_BATCH)) {
+      const step = (share: number) =>
+        along((done + share * batch.length) / scanned.length);
+      const { files } = await pdfJobs().run(
+        { kind: 'render-for-text', input, pages: batch },
+        {
+          dir: folder,
+          signal,
+          onProgress: (percent) => step(percent / 200),
+          ...(password && { secrets: { open: [password] } }),
+        },
+      );
+      if (signal.aborted) return null;
+      // Each picture is told by its name, which says its page: one with
+      // any other name, or anywhere else, isn't one asked for. Whatever
+      // is wrong, the folder and all in it go below.
+      const byName = new Map(
+        batch.map((page) => [textPictureName(page), page]),
+      );
+      const drawn = files.map((file) => {
+        const page = byName.get(path.basename(file));
+        if (page === undefined || path.dirname(file) !== folder) {
+          throw new Error(CONFUSED);
+        }
+        byName.delete(path.basename(file));
+        return { file, page };
+      });
+      notDrawn += batch.length - drawn.length;
+      try {
+        if (drawn.length > 0) {
+          const lines = await recognize(
+            drawn.map((one) => one.file),
+            values,
+            signal,
+            (fraction) => {
+              if (fraction !== null) step(0.5 + fraction / 2);
+            },
+            (code) => pdfRecognitionProblem(code, name),
+          );
+          if (signal.aborted) return null;
+          if (lines.length !== drawn.length) throw new Error(CONFUSED);
+          for (const [at, one] of drawn.entries()) found(one.page, lines[at]);
+        }
+      } finally {
+        // Read, or not wanted: either way, gone before the next pages.
+        await Promise.all(
+          drawn.map((one) => rm(one.file, { force: true })),
+        ).catch(() => {});
+      }
+      done += batch.length;
+      along(done / scanned.length);
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true }).catch(() => {});
+  }
+  return notDrawn;
+}
+
+/**
  * The text of the PDF the run is on: each page's own text where it has
  * some, and, for pages with none that aren't blank, the text recognized in
  * a picture of the page. Each page is laid out as it is read, so only its
  * text is kept, and reading stops once there is more than a file of text
- * holds. The pictures are drawn a few pages at a time into a folder of the
- * run's own and deleted once read. Empty if no page has any text; null if
- * the run was cancelled.
+ * holds. Empty if no page has any text; null if the run was cancelled.
  */
-async function readPdf(context: Context, name: string): Promise<string | null> {
+async function readPdf(
+  context: Context,
+  name: string,
+  layout: { format: TextFormat; keepLineBreaks: boolean },
+): Promise<string | null> {
   const { values, signal } = context;
   const input = path.resolve(context.input);
-  const layout = {
-    format: values.format as TextFormat,
-    keepLineBreaks: values.keepLineBreaks,
-  };
   // The ticket is taken once: the same password opens the file to read
   // its text and again to draw its pages.
   const password = values.password ? pdfPassword(values.password) : '';
@@ -170,69 +256,19 @@ async function readPdf(context: Context, name: string): Promise<string | null> {
   if (signal.aborted) return null;
 
   const scanned = pagesToRecognize(facts);
-  let notDrawn = 0;
-  if (scanned.length > 0) {
-    const folder = await mkdtemp(path.join(os.tmpdir(), 'offlane-text-'));
-    try {
-      let done = 0;
-      for (const batch of inBatches(scanned, RECOGNIZE_BATCH)) {
-        const along = (share: number) =>
-          context.progress(readProgress(1, scanned.length, done, share));
-        const { files } = await pdfJobs().run(
-          { kind: 'render-for-text', input, pages: batch },
-          {
-            dir: folder,
-            signal,
-            onProgress: (percent) => along(percent / 200),
-            ...(password && { secrets: { open: [password] } }),
-          },
-        );
-        if (signal.aborted) return null;
-        // Each picture is told by its name, which says its page: one with
-        // any other name, or anywhere else, isn't one asked for. Whatever
-        // is wrong, the folder and all in it go below.
-        const byName = new Map(
-          batch.map((page) => [textPictureName(page), page]),
-        );
-        const drawn = files.map((file) => {
-          const page = byName.get(path.basename(file));
-          if (page === undefined || path.dirname(file) !== folder) {
-            throw new Error(CONFUSED);
-          }
-          byName.delete(path.basename(file));
-          return { file, page };
-        });
-        notDrawn += batch.length - drawn.length;
-        try {
-          if (drawn.length > 0) {
-            const found = await recognize(
-              drawn.map((one) => one.file),
-              values,
-              signal,
-              (fraction) => {
-                if (fraction !== null) along(0.5 + fraction / 2);
-              },
-              (code) => pdfRecognitionProblem(code, name),
-            );
-            if (signal.aborted) return null;
-            if (found.length !== drawn.length) throw new Error(CONFUSED);
-            for (const [at, one] of drawn.entries()) {
-              texts[one.page] = layoutText(found[at], layout);
-            }
-          }
-        } finally {
-          // Read, or not wanted: either way, gone before the next pages.
-          await Promise.all(
-            drawn.map((one) => rm(one.file, { force: true })),
-          ).catch(() => {});
-        }
-        done += batch.length;
-        along(0);
-      }
-    } finally {
-      await rm(folder, { recursive: true, force: true }).catch(() => {});
-    }
-  }
+  const notDrawn = await recognizePages(
+    context,
+    name,
+    input,
+    password,
+    scanned,
+    (page, lines) => {
+      texts[page] = layoutText(lines, layout);
+    },
+    (share) =>
+      context.progress(readProgress(1, scanned.length, share * scanned.length)),
+  );
+  if (notDrawn === null) return null;
 
   const own = facts.filter((page) => page.words > 0).length;
   const capped = capText(joinPages(texts), MAX_DOCUMENT_CHARS);
@@ -244,21 +280,150 @@ async function readPdf(context: Context, name: string): Promise<string | null> {
   return capped.text;
 }
 
+/** What a searchable copy is called: "Scan-searchable.pdf". */
+export const SEARCHABLE_SUFFIX = '-searchable';
+
+/** The Format choice that saves a searchable copy of a PDF. */
+export const SEARCHABLE = 'Searchable PDF';
+
+/** How much of a searchable copy's run is reading and recognizing; the
+ *  rest is writing the copy. */
+const READING_SHARE = 0.85;
+
+/**
+ * Saves a searchable copy of the PDF the run is on: its scanned pages,
+ * those with no text of their own that aren't blank, are drawn and
+ * recognized, and what is read is written into them, unseen, where it was
+ * read. Pages with text of their own are left as they are. A PDF that has
+ * no scanned pages, or none with any text found, is said plainly, and
+ * nothing is saved for it.
+ */
+async function searchablePdf(context: Context, name: string): Promise<void> {
+  const { values, signal } = context;
+  const input = path.resolve(context.input);
+  const reading = (percent: number) =>
+    context.progress(percent * READING_SHARE);
+  // The ticket is taken once: the same password opens the file to read
+  // it, to draw its pages and to write the copy.
+  const password = values.password ? pdfPassword(values.password) : '';
+  const facts: PageFacts[] = [];
+  await pdfText(input, password, signal, ({ text }, page, pages) => {
+    facts.push({ words: text.words.length, blank: text.blank });
+    reading(readProgress((page + 1) / pages, 1, 0));
+    return true;
+  });
+  if (signal.aborted) return;
+
+  const scanned = pagesToRecognize(facts);
+  if (scanned.length === 0) {
+    throw new Error(
+      facts.some((page) => page.words > 0)
+        ? `${name} can already be searched: every page has text of its own.`
+        : `No text was found in ${name}.`,
+    );
+  }
+  const pages: SearchPage[] = [];
+  let empty = 0;
+  let tooMuch = 0;
+  let chars = 0;
+  const notDrawn = await recognizePages(
+    context,
+    name,
+    input,
+    password,
+    scanned,
+    (page, lines) => {
+      const kept = fitLines(lines);
+      if (kept.length === 0) {
+        empty++;
+        return;
+      }
+      // Pages come in order, so once one is past what a copy can hold,
+      // so is every one after it.
+      const more = kept.reduce((sum, line) => sum + line.text.length, 0);
+      if (tooMuch > 0 || chars + more > MAX_SEARCH_CHARS) {
+        tooMuch++;
+        return;
+      }
+      chars += more;
+      pages.push({ page, lines: kept });
+    },
+    (share) => reading(readProgress(1, scanned.length, share * scanned.length)),
+  );
+  if (notDrawn === null || signal.aborted) return;
+  if (pages.length === 0) throw new Error(`No text was found in ${name}.`);
+
+  context.note(searchableNote(pages.length, empty, notDrawn, tooMuch));
+  await pdf(
+    {
+      ...context,
+      progress: (percent) =>
+        context.progress(
+          percent === null
+            ? null
+            : READING_SHARE * 100 + percent * (1 - READING_SHARE),
+        ),
+    },
+    { kind: 'searchable', input: context.input, pages },
+    {
+      ...(password && { secrets: { open: [password] } }),
+      suffix: SEARCHABLE_SUFFIX,
+    },
+  );
+}
+
+/**
+ * What a run saves, by the Format chosen and whether its file is a PDF: a
+ * searchable copy only of a PDF; for a picture with Searchable PDF chosen,
+ * its text as plain text, which is said, so a run of pictures and PDFs
+ * together does what it can for each.
+ */
+export function saveAs(
+  format: string,
+  isPdf: boolean,
+  name: string,
+): { searchable: boolean; text: TextFormat; note: string | null } {
+  if (format !== SEARCHABLE) {
+    return {
+      searchable: false,
+      text: format === 'Markdown' ? 'Markdown' : 'Plain Text',
+      note: null,
+    };
+  }
+  return isPdf
+    ? { searchable: true, text: 'Plain Text', note: null }
+    : {
+        searchable: false,
+        text: 'Plain Text',
+        note: `A searchable copy is made only of a PDF, so the text of ${name} was saved as plain text.`,
+      };
+}
+
 /**
  * Reads the text in a picture, on the engine chosen (macOS's Vision on its
  * own Mac), or in a PDF, from its own text and, for scanned pages,
  * recognition; and saves it as plain text or Markdown with its paragraphs
- * and columns in reading order. A file with no text in it is said plainly,
- * and nothing is saved for it.
+ * and columns in reading order, or, for a PDF, as a searchable copy. A file
+ * with no text in it is said plainly, and nothing is saved for it.
  */
 export default defineHandler({
   options,
   async run(context) {
     const { input, values } = context;
     const name = path.basename(input);
+    const isPdf = path.extname(input).toLowerCase() === '.pdf';
+    const save = saveAs(values.format, isPdf, name);
+    if (save.searchable) {
+      await searchablePdf(context, name);
+      return;
+    }
+    const layout = {
+      format: save.text,
+      keepLineBreaks: values.keepLineBreaks,
+    };
     let text: string | null;
-    if (path.extname(input).toLowerCase() === '.pdf') {
-      text = await readPdf(context, name);
+    if (isPdf) {
+      text = await readPdf(context, name, layout);
     } else {
       // Until the first line is read, macOS may still be getting ready.
       context.progress(null);
@@ -272,20 +437,15 @@ export default defineHandler({
             context.progress(fraction === null ? null : fraction * 95),
           (code) => recognitionProblem(code, name),
         );
-        text = context.signal.aborted
-          ? null
-          : layoutText(lines ?? [], {
-              format: values.format as TextFormat,
-              keepLineBreaks: values.keepLineBreaks,
-            });
+        text = context.signal.aborted ? null : layoutText(lines ?? [], layout);
       } finally {
         await picture.done();
       }
     }
     if (text === null || context.signal.aborted) return;
     if (!text) throw new Error(`No text was found in ${name}.`);
-    const format = values.format as TextFormat;
-    const out = context.outputPath('', format === 'Markdown' ? 'md' : 'txt');
+    if (save.note) context.note(save.note);
+    const out = context.outputPath('', save.text === 'Markdown' ? 'md' : 'txt');
     // A new file only: never one that is there.
     await writeFile(out, text, { flag: 'wx' });
   },

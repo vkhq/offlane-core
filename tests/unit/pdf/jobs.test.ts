@@ -110,6 +110,13 @@ const good: PdfJob[] = [
     },
   },
   { kind: 'render-for-text', input: '/a.pdf', pages: [0, 3] },
+  {
+    kind: 'searchable',
+    input: '/a.pdf',
+    pages: [
+      { page: 1, lines: [{ text: 'Offlane', box: [0.1, 0.1, 0.5, 0.1] }] },
+    ],
+  },
 ];
 
 describe('PDF jobs', () => {
