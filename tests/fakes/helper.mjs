@@ -1,0 +1,246 @@
+#!/usr/bin/env node
+// A stand-in for the Mac helper (offlane-helper), for tests on any machine:
+// it speaks the same protocol (src/shared/helper/protocol.ts) and answers
+// from canned data, so main's side can be tested where macOS's frameworks
+// aren't. It is started as the helper is, with the command as its last
+// argument and the request as one JSON line on stdin.
+//
+// FAKE_HELPER picks what happens:
+//   ok (the default) answers each command as a Mac with everything would
+//   error        answers with the error named by FAKE_HELPER_ERROR
+//                (default "failed")
+//   crash        writes to stderr and ends without answering
+//   hang         never answers
+//   stubborn     never answers and ignores SIGTERM
+//   bad-json     writes a line that isn't JSON
+//   long-line    writes one line longer than the protocol allows
+//   flood        writes more than the protocol allows for one request
+//   wrong-shape  answers with a result of the wrong shape
+//   slow         as ok, with ten progress lines first, FAKE_HELPER_STEP_MS
+//                apart (default 50)
+//
+// FAKE_HELPER_MODEL sets the language model's availability (default
+// "available"); FAKE_HELPER_CAPABILITIES, a JSON object, replaces the
+// capabilities outright. FAKE_HELPER_LOG names a file each request is
+// added to, as "<command> <request JSON>", so tests can see what was sent.
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const command = process.argv[process.argv.length - 1];
+const mode = process.env.FAKE_HELPER ?? 'ok';
+const step = Number(process.env.FAKE_HELPER_STEP_MS ?? 50);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const say = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
+const fail = (code, message) => say({ type: 'error', code, message });
+
+/** Everything, as a recent Mac with Apple Intelligence on has it. */
+function capabilities() {
+  if (process.env.FAKE_HELPER_CAPABILITIES) {
+    return JSON.parse(process.env.FAKE_HELPER_CAPABILITIES);
+  }
+  return {
+    macos: '27.0.1',
+    text: { available: true, languages: ['en-US', 'fr-FR', 'de-DE'] },
+    subject: { available: true },
+    speech: {
+      available: true,
+      languages: ['en-US', 'en-GB', 'fr-FR', 'de-DE'],
+      installed: ['en-US', 'en-GB'],
+    },
+    translation: { available: true, languages: ['en', 'fr', 'de'] },
+    model: {
+      availability: process.env.FAKE_HELPER_MODEL ?? 'available',
+      contextSize: 4096,
+    },
+  };
+}
+
+// A picture of one see-through pixel.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+/** The error the model's availability gives, if it can't be used. */
+const MODEL_ERRORS = {
+  'not-enabled': 'not-enabled',
+  'not-eligible': 'not-eligible',
+  'not-ready': 'model-not-ready',
+  'unsupported-os': 'unsupported-os',
+};
+
+async function answer(request) {
+  const caps = capabilities();
+  switch (command) {
+    case 'capabilities':
+      return say({ type: 'result', value: caps });
+
+    case 'recognize-text': {
+      const pages = [];
+      for (const image of request.images) {
+        if (!existsSync(image)) {
+          return fail('unreadable', `Can't open ${path.basename(image)}.`);
+        }
+        pages.push({
+          lines: [
+            { text: 'Offlane', box: [0.1, 0.1, 0.5, 0.1], confidence: 0.98 },
+            {
+              text: 'on this Mac',
+              box: [0.1, 0.25, 0.6, 0.1],
+              confidence: 0.9,
+            },
+          ],
+          language: 'en-US',
+        });
+        say({
+          type: 'progress',
+          fraction: pages.length / request.images.length,
+        });
+      }
+      return say({ type: 'result', value: { pages } });
+    }
+
+    case 'lift-subject':
+      if (!existsSync(request.image)) {
+        return fail('unreadable', "Can't open the picture.");
+      }
+      writeFileSync(request.out, PNG);
+      return say({
+        type: 'result',
+        value: { width: 1, height: 1, subjects: 1 },
+      });
+
+    case 'transcribe': {
+      if (!existsSync(request.audio)) {
+        return fail('unreadable', "Can't open the audio.");
+      }
+      if (!caps.speech.installed.includes(request.language)) {
+        return fail('language-missing', `${request.language} isn't installed.`);
+      }
+      say({ type: 'progress', fraction: null });
+      const lines = ['Hello.', 'This is a test.', 'Goodbye.'];
+      for (const [i, text] of lines.entries()) {
+        say({ type: 'segment', start: i * 2, end: i * 2 + 1.5, text });
+        say({ type: 'progress', fraction: (i + 1) / lines.length });
+      }
+      return say({
+        type: 'result',
+        value: { language: request.language, seconds: 6 },
+      });
+    }
+
+    case 'speech-language': {
+      const { language, install } = request;
+      if (caps.speech.installed.includes(language)) {
+        return say({ type: 'result', value: { status: 'installed' } });
+      }
+      if (!caps.speech.languages.includes(language)) {
+        return say({ type: 'result', value: { status: 'unsupported' } });
+      }
+      if (install) say({ type: 'progress', fraction: 0.5 });
+      return say({
+        type: 'result',
+        value: { status: install ? 'installed' : 'downloadable' },
+      });
+    }
+
+    case 'translate':
+      return say({
+        type: 'result',
+        value: {
+          from: request.from ?? 'en',
+          texts: request.texts.map((text) => `[${request.to}] ${text}`),
+        },
+      });
+
+    case 'translation-language': {
+      const known = caps.translation.languages;
+      const both = known.includes(request.from) && known.includes(request.to);
+      return say({
+        type: 'result',
+        value: { status: both ? 'installed' : 'unsupported' },
+      });
+    }
+
+    case 'generate': {
+      const code = MODEL_ERRORS[caps.model.availability];
+      if (code) return fail(code, 'The model can’t be used.');
+      return say({
+        type: 'result',
+        value: { text: `Summary: ${request.prompt.slice(0, 40)}` },
+      });
+    }
+
+    case 'count-tokens':
+      return say({
+        type: 'result',
+        value: { tokens: Math.ceil(request.text.length / 3.5) },
+      });
+
+    default:
+      fail('failed', `Unknown command ${command}.`);
+      process.exitCode = 64;
+  }
+}
+
+async function main() {
+  let input = '';
+  for await (const chunk of process.stdin) input += chunk;
+  const request = JSON.parse(input);
+  if (process.env.FAKE_HELPER_LOG) {
+    appendFileSync(
+      process.env.FAKE_HELPER_LOG,
+      `${command} ${JSON.stringify(request)}\n`,
+    );
+  }
+
+  switch (mode) {
+    case 'error':
+      return fail(process.env.FAKE_HELPER_ERROR ?? 'failed', 'As asked.');
+    case 'crash':
+      // Ends once stderr is written, as nothing else is left to do.
+      process.stderr.write('fake helper: something broke\n');
+      process.exitCode = 6;
+      return;
+    case 'stubborn':
+      process.on('SIGTERM', () => {});
+    // falls through
+    case 'hang':
+      say({ type: 'progress', fraction: null });
+      setInterval(() => {}, 60_000);
+      return;
+    case 'bad-json':
+      process.stdout.write('this is not JSON\n');
+      return;
+    case 'long-line':
+      process.stdout.write(`"${'x'.repeat(2 * 1024 * 1024)}"\n`);
+      return;
+    case 'flood': {
+      // Each line is a valid progress line padded with spaces to just under
+      // the limit of one line, so only the total is too much.
+      const line = `{"type":"progress","fraction":0.5}${' '.repeat(1000 * 1000)}\n`;
+      for (let i = 0; i < 70; i++) {
+        if (!process.stdout.write(line)) {
+          await new Promise((resolve) => process.stdout.once('drain', resolve));
+        }
+      }
+      setInterval(() => {}, 60_000);
+      return;
+    }
+    case 'wrong-shape':
+      return say({ type: 'result', value: { surprise: true } });
+    case 'slow':
+      for (let i = 1; i <= 10; i++) {
+        await sleep(step);
+        say({ type: 'progress', fraction: i / 10 });
+      }
+      return answer(request);
+    default:
+      return answer(request);
+  }
+}
+
+main().catch((error) => {
+  process.stderr.write(`fake helper: ${error.message}\n`);
+  process.exitCode = 1;
+});
