@@ -14,6 +14,7 @@ import { MAX_TARGET, MIN_TARGET } from './compress';
 import { type MetadataChoice, checkChoice } from './metadata';
 import { type PageWidth, pageWidths } from './pageUrl';
 import { type PagePlan, parsePlan } from './plan';
+import { type Stamp, checkStamp } from './stamp';
 import type { Turn } from './types';
 
 /** How much a picture is let down when a PDF is made smaller: pictures go
@@ -128,6 +129,15 @@ export type PdfJob =
       flatten: boolean;
     }
   | {
+      /** Page numbers, or a watermark, written on the pages (see
+       *  stamp.ts). A picture watermark is a PNG main made for the job,
+       *  beside it: its words are then empty. */
+      kind: 'stamp';
+      input: string;
+      stamp: Stamp;
+      picture?: string;
+    }
+  | {
       /** What each preset would likely make of a PDF, without making it. */
       kind: 'compress-estimate';
       input: string;
@@ -169,6 +179,7 @@ export const JOB_KINDS: readonly PdfJobKind[] = [
   'lock',
   'unlock',
   'place',
+  'stamp',
   'compress-estimate',
   'compress-compare',
   'redact',
@@ -517,6 +528,22 @@ function parseJob(raw: unknown): PdfJob | null {
       const choice = checkChoice(job.choice);
       if (!isJobPath(job.input) || !choice) return null;
       return { kind: 'remove-metadata', input: job.input, choice };
+    }
+    case 'stamp': {
+      const stamp = checkStamp(job.stamp);
+      if (!isJobPath(job.input) || !stamp) return null;
+      const { picture } = job;
+      // A watermark is its words or a picture, never both or neither;
+      // page numbers have no picture.
+      const wantsPicture = stamp.kind === 'watermark' && stamp.text === '';
+      if (wantsPicture !== (picture !== undefined)) return null;
+      if (picture !== undefined && !isJobPath(picture)) return null;
+      return {
+        kind: 'stamp',
+        input: job.input,
+        stamp,
+        ...(picture !== undefined && { picture }),
+      };
     }
     default:
       return null;

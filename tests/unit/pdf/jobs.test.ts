@@ -60,6 +60,19 @@ const good: PdfJob[] = [
     flatten: true,
   },
   {
+    kind: 'stamp',
+    input: '/a.pdf',
+    stamp: {
+      kind: 'watermark',
+      text: '',
+      angle: 45,
+      opacity: 0.2,
+      share: 0.65,
+      pages: [0, 2],
+    },
+    picture: '/tmp/logo.png',
+  },
+  {
     kind: 'compress-estimate',
     input: '/a.pdf',
     presets: [
