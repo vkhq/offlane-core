@@ -111,7 +111,7 @@ const definitions: Definition[] = [
     group: 'App Data',
     name: 'Tool Results',
     description:
-      'The results the tools list under their pages, finished, failed or cancelled, kept across restarts. Clearing takes them off; the files stay.',
+      'The results the tools list under their pages, finished, failed or cancelled, kept across restarts, with what Batch Rename needs to undo its renames. Clearing takes them off; the files stay as they are, and those renames can no longer be undone.',
     paths: ['tools'],
     clear: { label: 'Clear Finished', confirm: null },
   },

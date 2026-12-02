@@ -113,6 +113,11 @@ export function typedRunsFor(
   return facts.length === 1 && launch.defaultsFor(facts[0]) !== null;
 }
 
+/** Tools that take any file but are seldom what is done to one of a kind
+ *  (renaming): offered after every other, so they have a row when there
+ *  is room, and are found by typing when there isn't. */
+const ANY_KIND_LAST: readonly string[] = ['batch-rename'];
+
 /** A tool without a launch.ts opens, as an editor does. */
 const opens = (name: string): Launch => ({ kind: 'editor', action: name });
 
@@ -159,6 +164,7 @@ export function orderTools(
 ): ToolInfo[] {
   const order = KIND_ORDER[kind];
   const place = (id: string) => {
+    if (ANY_KIND_LAST.includes(id)) return order.length + 1;
     const at = order.indexOf(id);
     return at === -1 ? order.length : at;
   };

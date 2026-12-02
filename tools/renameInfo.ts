@@ -5,6 +5,7 @@
 //
 // No Electron import, so it can be driven by plain Node in tests.
 import { createHmac, randomBytes } from 'node:crypto';
+import type { BigIntStats } from 'node:fs';
 import { lstat, opendir } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -27,6 +28,12 @@ const FOLDERS_AT_ONCE = 8;
 /** A date the disk gave, or null for none (some disks give 0). */
 const dateOf = (ms: number) => (Number.isFinite(ms) && ms > 0 ? ms : null);
 
+/** Which file this is, its size and when it was last changed, as text that
+ *  can't be worked back to them: what the list holds a file to, and what
+ *  the job checks again just before it renames it. */
+export const stampOf = (stats: BigIntStats) =>
+  keyOf(`file\u0000${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}`);
+
 /** One file as the list is told of it, or null if it isn't there. Links
  *  are looked at, not followed: renaming one renames the link. */
 async function fileInfo(file: string | null): Promise<RenameFileInfo | null> {
@@ -42,9 +49,7 @@ async function fileInfo(file: string | null): Promise<RenameFileInfo | null> {
       isFolder: stats.isDirectory(),
       created: dateOf(Number(stats.birthtimeMs)),
       modified: dateOf(Number(stats.mtimeMs)),
-      stamp: keyOf(
-        `file\u0000${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}`,
-      ),
+      stamp: stampOf(stats),
     };
   } catch {
     return null;

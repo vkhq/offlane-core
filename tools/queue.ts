@@ -22,6 +22,7 @@ import {
 import path from 'node:path';
 
 import {
+  type ListShown,
   type OptionValues,
   type Options,
   type ToolJob,
@@ -37,6 +38,13 @@ import { type EngineOffer, engineForRun } from '../../shared/engines';
 import { validateUrl } from '../engine/args';
 import { run } from '../engine/runner';
 import { isFile } from '../files';
+import {
+  isJournal,
+  journalFiles,
+  type JournalEntry,
+  undoRenames,
+} from './journal';
+import { undoWords } from '../../shared/rename/run';
 import type { ToolkitId } from '../../shared/toolkits';
 import type { ResolvedFfmpeg } from '../engine/binaries';
 import { ToolkitMissingError } from '../toolkits/store';
@@ -94,6 +102,12 @@ export type HandlerContext<V> = {
   ffmpeg: () => { ffmpeg: string; ffprobe: string };
   /** Runs a program with an argv array, never a shell (engine/runner.ts). */
   run: typeof run;
+  /** What the tool's list showed of its inputs, in their order, when it was
+   *  run from its page (see ListShown); none otherwise. */
+  shown?: ListShown;
+  /** Keeps what the job renamed in place, for Undo (see journal.ts): for
+   *  a handler that changes its inputs rather than making files. */
+  journal?: (entries: JournalEntry[]) => void;
 };
 
 /** A tool's back end: its handler.ts exports one as its default. */
@@ -105,6 +119,11 @@ export type ToolHandler<O extends Options = Options> = {
   /** Takes all its inputs in one job, in order (as Merge does), instead of
    *  one job each. */
   combines?: boolean;
+  /** Takes folders as well as files (Batch Rename renames them). */
+  folders?: boolean;
+  /** Changes its inputs where they are and saves nothing: no save folder
+   *  is looked for, so nothing is said of one. */
+  inPlace?: boolean;
   /** Can be run as a preview (see ToolQueue.preview): its page shows what
    *  it will make before it is run, as Video to GIF does. */
   previews?: boolean;
@@ -149,7 +168,15 @@ export type QueueDeps = {
 };
 
 /** A finished run as it is kept on disk. */
-type SavedRun = { job: ToolJob; inputs: string[]; outputs: string[] };
+type SavedRun = {
+  job: ToolJob;
+  inputs: string[];
+  outputs: string[];
+  journal?: KeptJournal;
+};
+
+/** What a run renamed in place, and whether Undo has renamed it back. */
+type KeptJournal = { entries: JournalEntry[]; undone: boolean };
 
 /** How many finished runs are kept; the oldest go first. */
 const keptRuns = 500;
@@ -170,6 +197,10 @@ type Entry = {
   folders: string[];
   /** Where it was asked to save, for this run alone. */
   place?: SavePlace;
+  /** What its tool's list showed when it was run. */
+  shown?: ListShown;
+  /** What it renamed in place, once done. */
+  journal?: KeptJournal;
 };
 
 export class ToolQueue extends EventEmitter<{
@@ -199,15 +230,24 @@ export class ToolQueue extends EventEmitter<{
     }
     if (!Array.isArray(saved)) return;
     for (const run of saved) {
-      const { job, inputs, outputs } = run ?? {};
+      const { job, inputs, outputs, journal } = run ?? {};
       if (!job?.id || !finished(job.status) || !Array.isArray(outputs)) {
         continue;
       }
       if (job.status === 'done' && !outputs.every((file) => existsSync(file))) {
         continue;
       }
+      // A journal that doesn't read back can't be undone, and says so.
+      const kept =
+        job.status === 'done' &&
+        journal &&
+        isJournal(journal.entries) &&
+        typeof journal.undone === 'boolean'
+          ? { entries: journal.entries, undone: journal.undone }
+          : undefined;
       this.entries.set(job.id, {
-        job,
+        job: { ...job, canUndo: !!kept && !kept.undone },
+        ...(kept && { journal: kept }),
         inputs: Array.isArray(inputs) ? inputs : [],
         // It won't run again; only its record and outputs are used.
         handler: this.deps.handlers.get(job.toolId) ?? {
@@ -231,7 +271,12 @@ export class ToolQueue extends EventEmitter<{
       .filter((entry) => finished(entry.job.status))
       .sort((a, b) => b.job.createdAt - a.job.createdAt)
       .slice(0, keptRuns)
-      .map(({ job, inputs, outputs }) => ({ job, inputs, outputs }));
+      .map(({ job, inputs, outputs, journal }) => ({
+        job,
+        inputs,
+        outputs,
+        ...(journal && { journal }),
+      }));
     try {
       mkdirSync(path.dirname(file), { recursive: true });
       const partial = `${file}.${process.pid}.tmp`;
@@ -305,6 +350,34 @@ export class ToolQueue extends EventEmitter<{
     return entry?.job.status === 'done' ? entry.outputs : [];
   }
 
+  /** What Show in Finder shows of a finished job: its outputs, or for one
+   *  that renamed in place, the files it renamed, where they are now. */
+  shownFiles(id: string): string[] {
+    const entry = this.entries.get(id);
+    if (entry?.job.status !== 'done') return [];
+    if (!entry.journal) return entry.outputs;
+    return journalFiles(entry.journal.entries, entry.journal.undone);
+  }
+
+  /**
+   * Renames back what a finished run renamed in place, as far as it can,
+   * and says what it did: once, so a second Undo, however quick, finds
+   * nothing to do. What it did is the run's note from then on.
+   */
+  undo(id: string): string {
+    const entry = this.entries.get(id);
+    const journal = entry?.job.status === 'done' ? entry.journal : undefined;
+    if (!entry || !journal || journal.undone)
+      return undoWords({ back: 0, moved: [], taken: [], failed: [] });
+    journal.undone = true;
+    const words = undoWords(
+      undoRenames(journal.entries, randomUUID().slice(0, 4)),
+    );
+    this.update(entry, { canUndo: false, note: words });
+    this.save();
+    return words;
+  }
+
   /** Folders a finished job made for its outputs, as `outputFolder` gave
    *  them: none for one that saved its files directly. */
   foldersOf(id: string): string[] {
@@ -338,6 +411,8 @@ export class ToolQueue extends EventEmitter<{
       attachments?: Record<string, string>;
       /** Where to save, this once, instead of where Settings says. */
       place?: SavePlace;
+      /** What the tool's list showed (see ListShown), already checked. */
+      shown?: ListShown;
     },
   ): ToolJob[] {
     const handler = this.deps.handlers.get(toolId);
@@ -357,7 +432,12 @@ export class ToolQueue extends EventEmitter<{
       }
       return file;
     };
-    const files = request.files.map(checkFile);
+    // A tool that takes folders takes anything that is there.
+    const checkInput = (file: string) =>
+      handler.folders && path.isAbsolute(file) && existsSync(file)
+        ? file
+        : checkFile(file);
+    const files = request.files.map(checkInput);
     const links = request.links.map(validateUrl);
     const inputs = [...files, ...links];
     if (inputs.length === 0) throw new Error('Nothing to work on.');
@@ -407,6 +487,7 @@ export class ToolQueue extends EventEmitter<{
         outputs: [],
         folders: [],
         ...(isSavePlace(request.place) && { place: request.place }),
+        ...(request.shown && { shown: request.shown }),
       });
       this.emit('job-updated', job);
       return job;
@@ -612,15 +693,17 @@ export class ToolQueue extends EventEmitter<{
     let lastPartial = 0;
     let note: string | undefined;
     // Decided once, as it starts: every output of the job goes there.
-    const where = outputFolder({
-      inputs: entry.inputs,
-      isFile: (one) => path.isAbsolute(one),
-      place: entry.place ?? this.deps.savePlace?.() ?? 'folder',
-      saveDir: this.deps.getOutputDir(),
-      temporary: this.deps.temporary ?? (() => false),
-      writable: this.deps.canWrite ?? canWrite,
-      real: realFolder,
-    });
+    const where = entry.handler.inPlace
+      ? { dir: this.deps.getOutputDir() }
+      : outputFolder({
+          inputs: entry.inputs,
+          isFile: (one) => path.isAbsolute(one),
+          place: entry.place ?? this.deps.savePlace?.() ?? 'folder',
+          saveDir: this.deps.getOutputDir(),
+          temporary: this.deps.temporary ?? (() => false),
+          writable: this.deps.canWrite ?? canWrite,
+          real: realFolder,
+        });
     const context: HandlerContext<OptionValues<Options>> = {
       input,
       inputs: [...entry.inputs],
@@ -702,8 +785,17 @@ export class ToolQueue extends EventEmitter<{
         return { ffmpeg: found.ffmpeg, ffprobe: found.ffprobe };
       },
       run,
+      ...(entry.shown && { shown: entry.shown }),
+      ...(entry.handler.inPlace && {
+        journal: (entries: JournalEntry[]) => {
+          journal = entries;
+        },
+      }),
     };
+    // Its handler has it now: not kept for as long as the run is listed.
+    entry.shown = undefined;
 
+    let journal: JournalEntry[] | undefined;
     try {
       await entry.handler.run(context);
       if (entry.controller.signal.aborted) throw new Error('Cancelled');
@@ -716,7 +808,14 @@ export class ToolQueue extends EventEmitter<{
       entry.folders = entry.folders.filter((folder) => isFolder(folder));
       // Why it isn't beside its file, if it was to be, before the tool's own.
       const said = [where.note, note].filter(Boolean).join(' ');
+      if (journal && journal.length > 0) {
+        entry.journal = { entries: journal, undone: false };
+      }
       this.update(entry, {
+        ...(entry.journal && {
+          renamed: entry.journal.entries.length,
+          canUndo: true,
+        }),
         status: 'done',
         progress: 100,
         ...(said && { note: said }),

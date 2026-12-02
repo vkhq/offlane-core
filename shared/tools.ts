@@ -777,7 +777,42 @@ export type ToolJob = {
   /** While it runs, what it has made so far, for its card: a transcript's
    *  newest words. Gone once it ends, and never kept. */
   partial?: string;
+  /** Once done, how many files it renamed in place (Batch Rename). */
+  renamed?: number;
+  /** Undo can still rename them back. */
+  canUndo?: boolean;
 };
+
+/**
+ * What a tool's list (see StandardTool.list) showed for each of its files
+ * when it was run, for the handler to hold the run to: which file each one
+ * was, by main's own stamp, and the new name shown for it (null for one
+ * left as it is). `locale` is the page's, so names with dates and case are
+ * worked out the same in main.
+ */
+export type ListShown = {
+  locale: string;
+  files: import('./rename/run').ShownFile[];
+};
+
+/** `raw` from the page as a ListShown for `count` files, or null if it
+ *  isn't one: never trusted further than its shape. */
+export function checkListShown(raw: unknown, count: number): ListShown | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { locale, files } = raw as Record<string, unknown>;
+  if (typeof locale !== 'string' || locale.length > 64) return null;
+  if (!Array.isArray(files) || files.length !== count) return null;
+  const checked = files.map((file: unknown) => {
+    const { stamp, name } = (file ?? {}) as Record<string, unknown>;
+    if (typeof stamp !== 'string' || stamp.length > 64) return null;
+    if (name !== null && (typeof name !== 'string' || name.length > 1024)) {
+      return null;
+    }
+    return { stamp, name };
+  });
+  if (checked.some((file) => file === null)) return null;
+  return { locale, files: checked as ListShown['files'] };
+}
 
 /** What the preload exposes to the page as `window.tools`. */
 export type ToolsApi = {
@@ -797,8 +832,13 @@ export type ToolsApi = {
       values: Record<string, unknown>;
       /** The file chosen for each file option, by the option's key. */
       attachments?: Record<string, File | import('./types').SavedFile>;
+      /** What the tool's list showed of its files (see ListShown). */
+      shown?: ListShown;
     },
   ) => Promise<ToolJob[]>;
+  /** Renames back what a finished Batch Rename renamed, as far as it can,
+   *  once; answers with what it did, in words. */
+  undo: (id: string) => Promise<string>;
   /**
    * A recording made in the page, written to disk as it is made so a crash
    * doesn't lose it. `begin` takes MediaRecorder's MIME type and gives the

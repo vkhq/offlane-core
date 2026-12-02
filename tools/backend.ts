@@ -872,8 +872,7 @@ export { pdfPages } from '../main/pdf/facts';
 // A saved signature's picture as a PNG, by the id a screen placed it by.
 export { SignatureGone, signaturePng } from '../main/pdf/signatures';
 
-// The engines a tool's work runs on (src/main/engines): macOS's own, through
-// the Mac helper, or one the person downloaded, as the run's Engine option
-// chose. A handler never starts the helper or an engine's program itself.
-export { EngineError, runEngine } from '../main/engines';
-export { HelperError } from '../main/helper/run';
+// Renaming files in place (Batch Rename): what the page's list was told of
+// them, and the renames themselves, all or none, kept for Undo.
+export { renameInfo, stampOf } from '../main/tools/renameInfo';
+export { renameAll } from '../main/tools/journal';

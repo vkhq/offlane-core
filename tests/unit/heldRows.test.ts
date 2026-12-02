@@ -94,13 +94,15 @@ describe('the rows offered', () => {
       rows.filter(({ typed }) => !typed).map(({ toolId }) => toolId),
     );
     // Merge takes several; Replace Audio and Burn In Subtitles need a
-    // second file chosen in the tool, and Transcribe a language, so they
-    // may be left to typing when the rows are full.
+    // second file chosen in the tool, Transcribe a language, and Batch
+    // Rename is for any file, so they may be left to typing when the rows
+    // are full.
     const mayWait = [
       'merge-videos',
       'replace-audio',
       'burn-in-subtitles',
       'transcribe',
+      'batch-rename',
     ];
     for (const { id } of toolsForKinds(['video'], ready, [], {}, 0)) {
       if (!mayWait.includes(id)) assert.ok(offered.has(id), id);
@@ -121,6 +123,7 @@ describe('the rows offered', () => {
       'adjust · Convert Audio… · open',
       'adjust · Trim Audio · open',
       'adjust · Transcribe · open',
+      'adjust · Batch Rename · open',
     ]);
   });
 
@@ -135,6 +138,7 @@ describe('the rows offered', () => {
       'adjust · Burn In Subtitles · open',
       'adjust · Replace Audio · open',
       'adjust · Transcribe · open',
+      'adjust · Batch Rename · open',
     ]);
   });
 
@@ -261,6 +265,7 @@ describe('what would change nothing', () => {
         'Convert Audio…',
         'Trim Audio',
         'Transcribe',
+        'Batch Rename',
       ],
     );
     assert.ok(!rows.some(({ title }) => title === 'Convert to MP3'));
@@ -569,7 +574,6 @@ describe('several kinds at once', () => {
     assert.deepEqual(shown(mixed()), [
       'now · Compress the 3 videos · run',
       'now · Convert the 3 videos to MP4 · run',
-      'now · Convert the 3 videos to WebM · run',
       'now · Mute the 3 videos · run',
       'now · Compress the 2 images · run',
       'now · Convert the 2 images to JPEG · run',
@@ -577,11 +581,17 @@ describe('several kinds at once', () => {
       'now · Extract Text from the 2 images · run',
       'now · Rotate the 2 images 90° Right · run',
       'now · Remove Metadata from the 2 images · run',
+      // The one tool that takes them all comes before those for each kind.
+      'adjust · Batch Rename · open',
       'adjust · Merge the 3 videos · open',
       'adjust · Make PDF from the 2 images · open',
     ]);
     for (const row of mixed()) {
-      assert.ok(heldKindOf(row.id), row.id);
+      // Only a tool that takes every kind has a row for all the files.
+      if (row.toolId === 'batch-rename') {
+        assert.equal(heldKindOf(row.id), null, row.id);
+        assert.deepEqual(heldFilesOf(row.id, kinds), [0, 1, 2, 3, 4]);
+      } else assert.ok(heldKindOf(row.id), row.id);
       assert.equal(heldToolOf(row.id), row.toolId);
     }
   });

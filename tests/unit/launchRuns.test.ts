@@ -114,6 +114,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'add-watermark': { kind: 'editor' },
   'crop-pdf': { kind: 'editor' },
   'redact-pdf': { kind: 'editor' },
+  'batch-rename': { kind: 'editor' },
 };
 
 describe('every tool with a back end', () => {
