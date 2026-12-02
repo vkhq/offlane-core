@@ -560,10 +560,10 @@ describe('several kinds at once', () => {
       'now · Convert the 2 images to JPEG · run',
       'now · Convert the 2 images to WebP · run',
       'now · Resize the 2 images to 1920 px · run',
-      'now · Resize the 2 images to 1280 px · run',
       'now · Rotate the 2 images 90° Right · run',
       'now · Remove Metadata from the 2 images · run',
       'adjust · Merge the 3 videos · open',
+      'adjust · Make PDF from the 2 images · open',
     ]);
     for (const row of mixed()) {
       assert.ok(heldKindOf(row.id), row.id);
@@ -596,6 +596,15 @@ describe('several kinds at once', () => {
     assert.equal(
       kindTitle('Remove Metadata', files),
       'Remove Metadata from the 3 videos',
+    );
+    // A kind of file it makes, not the one it is for, stays.
+    assert.equal(
+      kindTitle('Make PDF', 'the 2 images'),
+      'Make PDF from the 2 images',
+    );
+    assert.equal(
+      kindTitle('Compress PDF', 'the 2 PDFs'),
+      'Compress the 2 PDFs',
     );
     assert.equal(
       kindTitle('Convert to MP4', files, { choice: true }),

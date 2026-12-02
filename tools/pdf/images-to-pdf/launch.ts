@@ -1,8 +1,9 @@
 import { defineLaunch } from '../../launch';
 
-// The order of the pictures and the way each is turned are the person's to
-// set on its page, so the launcher opens it rather than running it.
+// Joins the pictures held into one PDF, so it is offered for two or more.
+// It opens with them in name order, where their order and the way each is
+// turned are set.
 export default defineLaunch({
-  kind: 'editor',
+  kind: 'combine',
   action: 'Make PDF',
 });

@@ -116,12 +116,13 @@ export const MAX_GIVEN = 1000;
  * What picking a row in the main window does: opens its tool with the
  * files and its values, the window being there to see it; a row that
  * can't be done for these files only says why. A toolkit missing is
- * installed on the tool's own page, so that row opens.
+ * installed on the tool's own page, and a PDF's password given there, so
+ * a row with a fix opens.
  */
 export function windowStep(
   row: Pick<HeldRow, 'blocked'>,
 ): { step: 'open' } | { step: 'say'; note: string } {
-  if (row.blocked && row.blocked.fix !== 'install-toolkit') {
+  if (row.blocked && !row.blocked.fix) {
     return { step: 'say', note: row.blocked.reason };
   }
   return { step: 'open' };

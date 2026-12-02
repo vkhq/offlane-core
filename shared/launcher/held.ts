@@ -64,8 +64,10 @@ export interface HeldRow {
   section: 'now' | 'adjust' | 'file';
   /** What ↵ does. */
   does: 'run' | 'open';
-  /** Shown dimmed, and can't be run: "Needs the Media toolkit". */
-  blocked?: { reason: string; fix?: 'install-toolkit' };
+  /** Shown dimmed, and can't be run: "Needs the Media toolkit". With a
+   *  fix, ↵ opens its tool, where it is put right: the toolkit installed
+   *  there, or what only its page can take (a PDF's password) given. */
+  blocked?: { reason: string; fix?: 'install-toolkit' | 'open' };
   /** Shown only once something is typed: there are more rows than fit. */
   typed?: true;
   /** What was done last to a file of this kind: selected to begin with. */
@@ -560,6 +562,10 @@ export interface HeldFacts {
   height?: number;
   videoCodec?: string;
   audioTracks?: number;
+  /** A PDF's pages, once it has been opened; never known of a locked one. */
+  pages?: number;
+  /** Whether a PDF needs its password to be opened at all. */
+  locked?: boolean;
 }
 
 /** A size as the footer says it: "248 MB", "1.2 GB", "900 KB". */
@@ -584,8 +590,13 @@ export function durationText(seconds: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
+/** A PDF's pages as the footer says them: "1 page", "1,204 pages". */
+export const pagesText = (pages: number) =>
+  pages === 1 ? '1 page' : `${pages.toLocaleString('en-GB')} pages`;
+
 /** What the footer says of what is held: "1:42 · 248 MB · 1920 × 1080" for
- *  one file; the count and their total size for several. */
+ *  one file, "12 pages · 3.4 MB" or "Locked · 3.4 MB" for a PDF; the count
+ *  and their total size for several. */
 export function factsDetails(facts: HeldFacts): string | undefined {
   const parts =
     facts.count > 1
@@ -594,6 +605,8 @@ export function factsDetails(facts: HeldFacts): string | undefined {
           facts.size !== undefined && sizeText(facts.size),
         ]
       : [
+          facts.locked && 'Locked',
+          facts.pages !== undefined && pagesText(facts.pages),
           facts.duration !== undefined && durationText(facts.duration),
           facts.size !== undefined && sizeText(facts.size),
           facts.width && facts.height && `${facts.width} × ${facts.height}`,

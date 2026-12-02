@@ -87,16 +87,19 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
     first: ['Convert to MP4', 'Convert to MOV'],
   },
   'merge-videos': { kind: 'combine' },
-  'pdf-to-images': { kind: 'editor' },
+  'pdf-to-images': {
+    kind: 'choice',
+    first: ['Export as PNG', 'Export as JPEG'],
+  },
   'add-password': { kind: 'editor' },
   'remove-password': { kind: 'editor' },
   'organize-pdf': { kind: 'editor' },
   'delete-pages': { kind: 'editor' },
   'extract-pages': { kind: 'editor' },
-  'split-pdf': { kind: 'editor' },
-  'images-to-pdf': { kind: 'editor' },
-  'compress-pdf': { kind: 'editor' },
-  'merge-pdfs': { kind: 'editor' },
+  'split-pdf': { kind: 'choice', first: ['Split into Single Pages'] },
+  'images-to-pdf': { kind: 'combine' },
+  'compress-pdf': { kind: 'instant' },
+  'merge-pdfs': { kind: 'combine' },
   'sign-pdf': { kind: 'editor' },
 };
 
@@ -349,8 +352,10 @@ const facts = {
 };
 
 describe('every row that runs', () => {
+  // A PDF tool's rows run through the PDF engine itself, with real
+  // documents, in pdf/launch.test.ts.
   const runners = withHandler.filter(
-    ({ launch }) => launch && runs(launch.kind),
+    ({ launch, group }) => launch && runs(launch.kind) && group !== 'pdf',
   );
 
   test('is proved here', () => {

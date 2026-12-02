@@ -192,19 +192,32 @@ export function theFiles(count: number, kind: FileKind): string {
 /** A word naming the kind of file, at the end of an action: "Mute Video". */
 const KIND_WORD = /\s+(Videos?|Audio|Images?|PDFs?|Files?)$/;
 
+/** An action without the word naming the files it is for ("Mute Video" for
+ *  videos is "Mute"), but with one naming what it makes of other files
+ *  ("Make PDF" for images). */
+function withoutKind(title: string, files: string): string {
+  const word = KIND_WORD.exec(title)?.[1];
+  if (!word) return title;
+  const kind = word.replace(/s$/, '').toLowerCase();
+  return files.toLowerCase().includes(kind)
+    ? title.replace(KIND_WORD, '')
+    : title;
+}
+
 /**
  * A row's title for the files of one kind: an action as its page says it
  * ("Compress", "Mute Video", "Remove Metadata") with those files after its
  * verb ("Compress the 3 videos", "Remove Metadata from the 2 images"); a
  * choice's title with them after its verb ("Convert the 3 videos to MP4",
- * "Rotate the 2 images 90° Right").
+ * "Rotate the 2 images 90° Right"); one that makes another kind of file
+ * keeps it ("Make PDF from the 2 images").
  */
 export function kindTitle(
   title: string,
   files: string,
   { choice = false }: { choice?: boolean } = {},
 ): string {
-  const words = title.replace(KIND_WORD, '').split(' ');
+  const words = withoutKind(title, files).split(' ');
   // A verb with its particle stays together: Clean Up, Speed Up.
   const verb = /^(Up|Down|In|Out)$/.test(words[1] ?? '') ? 2 : 1;
   const rest = words.slice(verb).join(' ');
@@ -421,9 +434,18 @@ export function dimRows(
     const these = kind ? facts.filter((one) => one.kind === kind) : facts;
     const problem = rowProblem(row, these, launchOf);
     if (problem) return { ...row, blocked: { reason: problem } };
+    const launch = row.toolId ? launchOf(row.toolId) : undefined;
+    // A row that would run, but can't until the tool's page is given
+    // something (a locked PDF's password), is dimmed, and ↵ opens it.
+    const asks =
+      row.section === 'now' &&
+      launch?.needsPage &&
+      problemOf(launch.needsPage, these);
+    if (asks) {
+      return { ...row, does: 'open', blocked: { reason: asks, fix: 'open' } };
+    }
     // What the file tells may let ↵ run what had to open (one sound track
     // to extract): said in place, as the row stays where it is.
-    const launch = row.toolId ? launchOf(row.toolId) : undefined;
     if (row.section !== 'now' || !row.toolId || !launch?.defaultsFor) {
       return row;
     }
@@ -450,16 +472,16 @@ export type HeldStep =
 
 /**
  * What ↵ (`do`), ⌘↵ (`adjust`) or a quick run from ⌘K does with a held
- * row. A row shown dimmed says why, except that one needing a toolkit opens
- * its tool, whose page installs it, and ⌘↵ may open any. ⌘↵ always opens,
- * so the person can adjust first.
+ * row. A row shown dimmed says why, except that one with a fix opens its
+ * tool, whose page puts it right (installs a toolkit, takes a password),
+ * and ⌘↵ may open any. ⌘↵ always opens, so the person can adjust first.
  */
 export function heldStep(
   row: HeldRow,
   action: 'do' | 'adjust' | 'quick-run',
 ): HeldStep {
   if (row.file) return { step: 'file' };
-  if (row.blocked?.fix === 'install-toolkit') return { step: 'open' };
+  if (row.blocked?.fix) return { step: 'open' };
   if (action === 'adjust') return { step: 'open' };
   if (row.blocked) return { step: 'say', note: row.blocked.reason };
   if (action === 'quick-run') return { step: 'run' };
@@ -489,6 +511,8 @@ export function quickActions(
     const launch = launchOf(tool.id);
     if (!launch || tool.oneFile) return [];
     if (launch.refuses && problemOf(launch.refuses, facts)) return [];
+    // What has to be given on its page first can't be run from here.
+    if (launch.needsPage && problemOf(launch.needsPage, facts)) return [];
     if (launch.kind === 'instant')
       return [{ toolId: tool.id, title: tool.name }];
     if (launch.kind !== 'choice') return [];

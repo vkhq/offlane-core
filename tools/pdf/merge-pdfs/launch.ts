@@ -1,8 +1,8 @@
 import { defineLaunch } from '../../launch';
 
-// The order of the files and the pages each gives are the person's to set
-// on its page, so the launcher opens it rather than running it.
+// Joins the PDFs held, so it is offered for two or more. It opens with
+// them in name order, where their order and the pages each gives are set.
 export default defineLaunch({
-  kind: 'editor',
+  kind: 'combine',
   action: 'Merge',
 });

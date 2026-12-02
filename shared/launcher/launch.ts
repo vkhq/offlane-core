@@ -59,6 +59,10 @@ export interface Launch {
   remember?: string[];
   /** Why it can't be done to this file (a codec it can't read), or null. */
   refuses?: (facts: HeldFacts) => string | null;
+  /** Why it can't run on this file until the person gives something only
+   *  its page takes ("Needs its password"), or null. Its rows that would
+   *  run are dimmed with it, and ↵ opens the tool instead. */
+  needsPage?: (facts: HeldFacts) => string | null;
   /** Whether these values can run at all: remembered ones that can't (every
    *  part of a clean-up turned off) are let go, for the defaults. */
   runnable?: (values: Values) => boolean;
@@ -112,6 +116,15 @@ export const reencodes = ({ videoCodec }: HeldFacts): string | null => {
   const format = videoCodec && undecodableShort(videoCodec);
   return format ? `${format} video can’t be converted yet` : null;
 };
+
+/** What a row that would run on a locked PDF says: its password is given
+ *  on the tool's page, which ↵ opens. */
+export const NEEDS_PASSWORD = 'Needs its password';
+
+/** Says a PDF has to be opened with its password, on the tool's page,
+ *  before the tool can run on it. */
+export const needsPassword = ({ locked }: HeldFacts): string | null =>
+  locked ? NEEDS_PASSWORD : null;
 
 /** Whether a kind runs from the launcher, rather than opening. */
 export const runs = (kind: LaunchKind) =>
