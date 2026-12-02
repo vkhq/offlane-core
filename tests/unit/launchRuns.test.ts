@@ -105,6 +105,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'add-page-numbers': { kind: 'editor' },
   'add-watermark': { kind: 'editor' },
   'crop-pdf': { kind: 'editor' },
+  'redact-pdf': { kind: 'editor' },
 };
 
 describe('every tool with a back end', () => {
