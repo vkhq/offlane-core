@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// offlane-helper: gives Offlane macOS's own text recognition, subject
+// lifting, speech, translation and on-device language model. Started once
+// per request as `offlane-helper <command>`; the request is one JSON line on
+// stdin, and the answers are JSON lines on stdout (see
+// src/shared/helper/protocol.ts): progress, segments, then one result or one
+// error. Main ends it after that, or with SIGTERM to cancel.
+//
+// It never uses the network itself: macOS fetches its own language assets
+// only when a request asks it to install one.
+
+import Foundation
+
+@main
+struct Helper {
+  static func main() async {
+    let arguments = CommandLine.arguments
+    guard arguments.count == 2 else {
+      Output.error(.failed, "Offlane's helper was started the wrong way.")
+      exit(2)
+    }
+    let command = arguments[1]
+    guard let line = readLine(strippingNewline: true),
+      let data = line.data(using: .utf8),
+      let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    else {
+      Output.error(.failed, "Offlane's helper couldn't read what it was asked.")
+      exit(2)
+    }
+    do {
+      let value = try await Commands.run(command, request)
+      Output.result(value)
+      exit(0)
+    } catch let failure as HelperFailure {
+      Output.error(failure.code, failure.message)
+      exit(1)
+    } catch {
+      Output.error(.failed, "Something went wrong in Offlane's helper.")
+      exit(1)
+    }
+  }
+}
