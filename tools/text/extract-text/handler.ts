@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { checkHelperPath } from '../../../shared/helper/checks';
 import type {
   HelperErrorCode,
   RecognizedLine,
 } from '../../../shared/helper/protocol';
+import {
+  SIZE_BYTES,
+  pictureSize,
+  pictureTooLarge,
+} from '../../../shared/images/size';
 import { textPictureName } from '../../../shared/pdf/forText';
 import {
   MAX_SEARCH_CHARS,
@@ -35,6 +40,7 @@ import {
   type HandlerContext,
   HelperError,
   defineHandler,
+  helperPaths,
   pdf,
   pdfJobs,
   pdfPassword,
@@ -81,24 +87,28 @@ export function pdfRecognitionProblem(
 const CONFUSED = 'Something went wrong while reading this PDF.';
 
 /**
- * The picture as the helper is given it: the person's own file where its
- * path can be sent as it is, or else a copy with a plain name in a folder
- * of this run's own (a name with a line break in it can't be). `done`
- * deletes the copy.
+ * Refuses, in words, a picture too large to read, from the size its header
+ * gives, before the engine is asked to load it. A file whose start can't
+ * be read, or whose size it doesn't say, is left for the engine to judge.
  */
-async function pictureFor(input: string) {
-  if (checkHelperPath(input)) return { file: input, done: async () => {} };
-  const folder = await mkdtemp(path.join(os.tmpdir(), 'offlane-text-'));
-  const ext = /^\.[a-z0-9]{1,8}$/i.exec(path.extname(input))?.[0] ?? '';
-  const file = path.join(folder, `picture${ext}`);
-  const done = () => rm(folder, { recursive: true, force: true });
+async function checkPictureSize(input: string, name: string): Promise<void> {
+  let start: Uint8Array;
   try {
-    await copyFile(input, file);
-  } catch (error) {
-    await done();
-    throw error;
+    // Without waiting, so a pipe named like a picture is never waited on.
+    const handle = await open(input, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      if (!(await handle.stat()).isFile()) return;
+      const buffer = Buffer.alloc(SIZE_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, SIZE_BYTES, 0);
+      start = buffer.subarray(0, bytesRead);
+    } finally {
+      await handle.close().catch(() => {});
+    }
+  } catch {
+    return;
   }
-  return { file, done };
+  const problem = pictureTooLarge(name, pictureSize(start));
+  if (problem) throw new Error(problem);
 }
 
 type Values = { engine: string; language: string };
@@ -142,10 +152,11 @@ type Context = HandlerContext<OptionValues<typeof options>>;
 /**
  * Draws the `scanned` pages of the PDF `input` a few at a time into a
  * folder of the run's own, recognizes the text in each, and hands each
- * page's lines to `found`, in page order. Each picture is deleted once it
- * is read, and the folder when all are. `along` is told how far it has
- * got, from 0 to 1. Gives how many pages couldn't be drawn, or null if the
- * run was cancelled.
+ * page's lines to `found`, in page order, until it answers false. Each
+ * picture is deleted once it is read, and the folder when all are.
+ * `along` is told how far it has got, from 0 to 1. Gives how many pages couldn't be drawn and how many
+ * were left unread once `found` said to stop, or null if the run was
+ * cancelled.
  */
 async function recognizePages(
   context: Context,
@@ -153,12 +164,14 @@ async function recognizePages(
   input: string,
   password: string,
   scanned: readonly number[],
-  found: (page: number, lines: RecognizedLine[]) => void,
+  found: (page: number, lines: RecognizedLine[]) => boolean,
   along: (share: number) => void,
-): Promise<number | null> {
+): Promise<{ notDrawn: number; left: number } | null> {
   const { values, signal } = context;
   let notDrawn = 0;
-  if (scanned.length === 0) return notDrawn;
+  let handed = 0;
+  let stopped = false;
+  if (scanned.length === 0) return { notDrawn, left: 0 };
   const folder = await mkdtemp(path.join(os.tmpdir(), 'offlane-text-'));
   try {
     let done = 0;
@@ -203,7 +216,13 @@ async function recognizePages(
           );
           if (signal.aborted) return null;
           if (lines.length !== drawn.length) throw new Error(CONFUSED);
-          for (const [at, one] of drawn.entries()) found(one.page, lines[at]);
+          for (const [at, one] of drawn.entries()) {
+            handed += 1;
+            if (!found(one.page, lines[at])) {
+              stopped = true;
+              break;
+            }
+          }
         }
       } finally {
         // Read, or not wanted: either way, gone before the next pages.
@@ -213,11 +232,14 @@ async function recognizePages(
       }
       done += batch.length;
       along(done / scanned.length);
+      // Enough has been read: the pages after it would only be left out,
+      // and a long scan's would take hours.
+      if (stopped) break;
     }
   } finally {
     await rm(folder, { recursive: true, force: true }).catch(() => {});
   }
-  return notDrawn;
+  return { notDrawn, left: scanned.length - handed - notDrawn };
 }
 
 /**
@@ -260,7 +282,7 @@ async function readPdf(
   if (signal.aborted) return null;
 
   const scanned = pagesToRecognize(facts);
-  const notDrawn = await recognizePages(
+  const recognized = await recognizePages(
     context,
     name,
     input,
@@ -268,17 +290,24 @@ async function readPdf(
     scanned,
     (page, lines) => {
       texts[page] = layoutText(lines, layout);
+      // Pages come in order: once those up to this one are more than is
+      // kept, every page after it would be cut.
+      let before = 0;
+      for (let at = 0; at <= page; at++) before += texts[at].length + 2;
+      return before <= MAX_DOCUMENT_CHARS;
     },
     (share) =>
       context.progress(readProgress(1, scanned.length, share * scanned.length)),
   );
-  if (notDrawn === null) return null;
+  if (recognized === null) return null;
+  const { notDrawn, left } = recognized;
 
   const own = facts.filter((page) => page.words > 0).length;
   const capped = capText(joinPages(texts), MAX_DOCUMENT_CHARS);
   const notes = [
-    readNote(own, scanned.length - notDrawn, notDrawn),
-    (capped.cut || texts.length < count) && cutNote(MAX_DOCUMENT_CHARS),
+    readNote(own, scanned.length - notDrawn - left, notDrawn),
+    (capped.cut || texts.length < count || left > 0) &&
+      cutNote(MAX_DOCUMENT_CHARS),
   ].filter((note): note is string => typeof note === 'string');
   if (notes.length > 0) context.note(notes.join(' '));
   return capped.text;
@@ -334,7 +363,7 @@ async function searchablePdf(context: Context, name: string): Promise<void> {
   let empty = 0;
   let tooMuch = 0;
   let chars = 0;
-  const notDrawn = await recognizePages(
+  const recognized = await recognizePages(
     context,
     name,
     input,
@@ -344,24 +373,26 @@ async function searchablePdf(context: Context, name: string): Promise<void> {
       const kept = fitLines(lines);
       if (kept.length === 0) {
         empty++;
-        return;
+        return true;
       }
       // Pages come in order, so once one is past what a copy can hold,
-      // so is every one after it.
+      // so is every one after it, and they aren't read.
       const more = kept.reduce((sum, line) => sum + line.text.length, 0);
-      if (tooMuch > 0 || chars + more > MAX_SEARCH_CHARS) {
+      if (chars + more > MAX_SEARCH_CHARS) {
         tooMuch++;
-        return;
+        return false;
       }
       chars += more;
       pages.push({ page, lines: kept });
+      return true;
     },
     (share) => reading(readProgress(1, scanned.length, share * scanned.length)),
   );
-  if (notDrawn === null || signal.aborted) return;
+  if (recognized === null || signal.aborted) return;
+  const { notDrawn, left } = recognized;
   if (pages.length === 0) throw new Error(`No text was found in ${name}.`);
 
-  context.note(searchableNote(pages.length, empty, notDrawn, tooMuch));
+  context.note(searchableNote(pages.length, empty, notDrawn, tooMuch + left));
   await pdf(
     {
       ...context,
@@ -433,12 +464,13 @@ export default defineHandler({
     if (isPdf) {
       text = await readPdf(context, name, layout);
     } else {
+      await checkPictureSize(input, name);
       // Until the first line is read, macOS may still be getting ready.
       context.progress(null);
-      const picture = await pictureFor(input);
+      const picture = await helperPaths([input]);
       try {
         const [lines] = await recognize(
-          [picture.file],
+          picture.paths,
           values,
           context.signal,
           (fraction) =>

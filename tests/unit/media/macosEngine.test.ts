@@ -7,6 +7,7 @@
 // skip, saying why, where there is none.
 import assert from 'node:assert/strict';
 import {
+  copyFileSync,
   chmodSync,
   existsSync,
   readFileSync,
@@ -182,6 +183,34 @@ describe('Replace Audio on macOS’s engine', { skip: noFfmpeg ?? false }, () =>
     assert.ok(path.isAbsolute(String(request.out)));
   });
 
+  test('files whose names hold a line break are given as plain links', async () => {
+    const log = path.join(freshDir('log'), 'helper.log');
+    const { queue, out } = queueFor({ FAKE_HELPER_LOG: log });
+    const dir = freshDir('odd names');
+    const video = path.join(dir, 'Holiday\nclip.mp4');
+    const audio = path.join(dir, 'song\n1.m4a');
+    copyFileSync(clip({ seconds: 2 }), video);
+    copyFileSync(tone(1), audio);
+    const [job] = queue.run('replace-audio', {
+      files: [video],
+      links: [],
+      values: values(),
+      attachments: { audio },
+    });
+    const done = await ended(queue, job.id);
+    assert.equal(done.status, 'done', done.error ?? '');
+    assert.deepEqual(filesIn(out), ['Holiday\nclip-new-audio.mp4']);
+    const [{ request }] = asked(log);
+    assert.equal(path.basename(String(request.video)), 'file-0.mp4');
+    assert.equal(path.basename(String(request.audio)), 'file-1.m4a');
+    // The links are gone with the run; the files are where they were.
+    assert.equal(existsSync(String(request.video)), false);
+    assert.deepEqual(readdirSync(dir).sort(), [
+      'Holiday\nclip.mp4',
+      'song\n1.m4a',
+    ]);
+  });
+
   test('a MOV stays a MOV', async () => {
     const { queue, out } = queueFor();
     const [job] = queue.run('replace-audio', {
@@ -326,6 +355,25 @@ describe(
       assert.notEqual(request.subtitles, file);
       assert.equal(path.basename(String(request.subtitles)), 'subtitles.srt');
       assert.equal(existsSync(String(request.subtitles)), false);
+    });
+
+    test('a video whose name holds a line break is given as a plain link', async () => {
+      const log = path.join(freshDir('log'), 'helper.log');
+      const { queue, out } = queueFor({ FAKE_HELPER_LOG: log });
+      const video = path.join(freshDir('odd name'), 'Talk\n2.mp4');
+      copyFileSync(clip({ seconds: 4 }), video);
+      const [job] = queue.run('burn-in-subtitles', {
+        files: [video],
+        links: [],
+        values: values(),
+        attachments: { subtitleFile: subtitles('talk.srt', srt()) },
+      });
+      const done = await ended(queue, job.id);
+      assert.equal(done.status, 'done', done.error ?? '');
+      assert.deepEqual(filesIn(out), ['Talk\n2-subtitled.mp4']);
+      const [{ request }] = asked(log);
+      assert.equal(path.basename(String(request.video)), 'file-0.mp4');
+      assert.equal(existsSync(String(request.video)), false);
     });
 
     test('an ASS file, or the Box style, is FFmpeg’s only', () => {

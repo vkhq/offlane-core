@@ -9,9 +9,11 @@ import {
   type HandlerContext,
   HelperError,
   type MediaInfo,
+  checkHelperOutput,
   defineHandler,
   fileInput,
   h264Args,
+  helperPaths,
   probeMedia,
   runEngine,
   runFfmpeg,
@@ -25,6 +27,7 @@ import type { HelperErrorCode } from '../../../shared/helper/protocol';
 import { subtitleSize } from '../../../shared/media/engines';
 import {
   ASS_LOOK_KEPT,
+  ASS_TAMED,
   type CheckedSubtitles,
   MAX_SUBTITLE_BYTES,
   NONE_HEARD,
@@ -42,6 +45,7 @@ import {
 } from '../../../shared/media/subtitles';
 import {
   languageProblem,
+  speechTooLong,
   transcribeProblem,
 } from '../../text/transcribe/problems';
 import {
@@ -165,6 +169,8 @@ async function onMacos(context: Context, { media, file, span }: Prepared) {
   const video = path.basename(input);
   await writeOutput(context, '-subtitled', 'mp4', async (dir) => {
     const made = path.join(dir, 'made.mp4');
+    checkHelperOutput(made);
+    const given = await helperPaths([input]);
     try {
       await runEngine(
         'media',
@@ -172,7 +178,7 @@ async function onMacos(context: Context, { media, file, span }: Prepared) {
         {
           command: 'burn-subtitles',
           input: {
-            video: path.resolve(input),
+            video: given.paths[0],
             subtitles: file,
             out: made,
             size: subtitleSize(values.textSize),
@@ -194,6 +200,8 @@ async function onMacos(context: Context, { media, file, span }: Prepared) {
       }
       if (error instanceof EngineError) throw error;
       throw new Error(`macOS couldn’t put the subtitles on ${video}.`);
+    } finally {
+      await given.done();
     }
     return { file: made, ext: 'mp4' };
   });
@@ -293,6 +301,10 @@ async function withSubtitles(
   if (transcribed && !preview) await checkLanguage(context);
   const media = await videoOf(context);
   if (transcribed && !media.audio) throw new Error(NO_SOUND);
+  // Said by the preview too, so a video too long to hear isn't found out
+  // only once it is run.
+  const longer = transcribed ? speechTooLong(media.duration) : null;
+  if (longer) throw new Error(longer);
   if (checked && previewTime(checked.cues, media.duration) === null) {
     throw new Error(NONE_SHOWN);
   }
@@ -327,7 +339,9 @@ async function withSubtitles(
       if (values.engine === MACOS) {
         throw new Error('macOS can’t read ASS: use FFmpeg.');
       }
-      context.note(ASS_LOOK_KEPT);
+      context.note(
+        checked.tamed ? `${ASS_LOOK_KEPT} ${ASS_TAMED}` : ASS_LOOK_KEPT,
+      );
     }
     await work({
       checked,

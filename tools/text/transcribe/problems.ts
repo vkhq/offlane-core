@@ -57,3 +57,27 @@ export const NO_SOUND = 'This file has no sound to transcribe.';
 
 /** What a file in which no words were heard is told. */
 export const NO_SPEECH = 'No speech was heard in this file.';
+
+/** The longest sound transcribed in one go, in seconds. Longer would pass
+ *  the longest a request to the engine may take on a slow Mac, and its
+ *  sound alone would fill gigabytes of disk while it is heard. */
+export const MAX_SPEECH_SECONDS = 8 * 60 * 60;
+
+/** A length as hours and minutes, or minutes: "10 hours 5 minutes". */
+function hoursOf(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  if (h === 0) return count(m, 'minute');
+  return m === 0
+    ? count(h, 'hour')
+    : `${count(h, 'hour')} ${count(m, 'minute')}`;
+}
+
+/** Why sound `seconds` long can't be transcribed in one go, in words; null
+ *  when it can, or its length isn't known. */
+export function speechTooLong(seconds: number | null): string | null {
+  if (seconds === null || !(seconds > MAX_SPEECH_SECONDS)) return null;
+  return `This file’s sound is ${hoursOf(seconds)} long. Up to ${hoursOf(MAX_SPEECH_SECONDS)} is transcribed at a time: trim it into parts first.`;
+}

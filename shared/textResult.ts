@@ -95,8 +95,10 @@ function plainWords(lines: string[]): string {
   return lines
     .map((line) =>
       line
-        .replace(/<[^>]*>/g, '')
-        .replace(/\{\\[^}]*\}/g, '')
+        // Neither pattern runs on past another opening mark, so a line of
+        // thousands of them with none closed is read once, not once each.
+        .replace(/<[^<>]*>/g, '')
+        .replace(/\{\\[^{}]*\}/g, '')
         .replace(/&lt;/g, '<')
         .replace(/&gt;/g, '>')
         .replace(/&nbsp;/g, ' ')

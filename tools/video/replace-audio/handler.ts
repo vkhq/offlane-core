@@ -15,9 +15,11 @@ import {
   type HandlerContext,
   HelperError,
   audioArgs,
+  checkHelperOutput,
   defineHandler,
   fileInput,
   h264Args,
+  helperPaths,
   probeMedia,
   runEngine,
   runFfmpeg,
@@ -37,20 +39,26 @@ const silentBelow = -90;
 const listening = 5;
 
 /**
- * Whether `audio`'s sound is silent from start to end: an audio file with
- * nothing in it would only make a silent video, so it is refused in words.
+ * Whether `audio`'s sound is silent from its start for `upTo` seconds (the
+ * video's length, as no more of it is ever heard), or to its end: an audio
+ * file with nothing in it would only make a silent video, so it is
+ * refused in words. Hours of audio for a short video are never all read.
  */
 async function isSilent(
   context: HandlerContext<unknown>,
   audio: string,
   seconds: number | null,
+  upTo: number | null,
 ) {
   let peak: number | null = null;
+  const listened =
+    upTo !== null && (seconds === null || upTo < seconds) ? upTo : null;
   await runFfmpeg(
     context,
     [
       '-i',
       fileInput(audio),
+      ...(listened !== null ? ['-t', String(listened)] : []),
       '-map',
       '0:a:0',
       '-af',
@@ -59,7 +67,7 @@ async function isSilent(
       'null',
       '-',
     ],
-    seconds,
+    listened ?? seconds,
     {
       span: [0, listening],
       onStderr: (line) => {
@@ -106,6 +114,8 @@ async function onMacos(
   const audio = path.basename(plan.audio);
   await writeOutput(context, '-new-audio', plan.ext, async (dir) => {
     const file = path.join(dir, `made.${plan.ext}`);
+    checkHelperOutput(file);
+    const given = await helperPaths([input, plan.audio]);
     try {
       await runEngine(
         'media',
@@ -113,8 +123,8 @@ async function onMacos(
         {
           command: 'replace-audio',
           input: {
-            video: path.resolve(input),
-            audio: path.resolve(plan.audio),
+            video: given.paths[0],
+            audio: given.paths[1],
             out: file,
             loop: values.loopToFill,
             keepOriginal: plan.keepOriginal,
@@ -139,6 +149,8 @@ async function onMacos(
       }
       if (error instanceof EngineError) throw error;
       throw new Error(`macOS couldn’t put ${audio} into ${video}.`);
+    } finally {
+      await given.done();
     }
     return { file, ext: plan.ext };
   });
@@ -164,8 +176,16 @@ export default defineHandler({
       throw new Error('This file has no video to put audio in.');
     const sound = await probeMedia(context, audio);
     if (!sound.audio) throw new Error(`${name} has no sound in it.`);
-    if (await isSilent(context, audio, sound.duration)) {
-      throw new Error(`${name} is silent: there is no sound in it to use.`);
+    if (await isSilent(context, audio, sound.duration, video.duration)) {
+      // Past the video by more than an encoder's padding.
+      const longer =
+        video.duration !== null &&
+        (sound.duration === null || sound.duration > video.duration + 0.5);
+      throw new Error(
+        longer
+          ? `${name} is silent for as long as the video lasts: there is no sound in it to use.`
+          : `${name} is silent: there is no sound in it to use.`,
+      );
     }
     if (context.signal.aborted) return;
 

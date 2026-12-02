@@ -431,6 +431,22 @@ describe('renaming all or none', () => {
       assert.equal(isJournal(bad), false, JSON.stringify(bad));
     }
   });
+
+  test('a name with a line break is renamed, and its journal kept whole', async () => {
+    const { dir, paths } = folderWith('Holiday\nphoto.jpg', 'tab\there.txt');
+    const journal = await renameAll(
+      await stepsFor(paths, ['Holiday photo.jpg', 'tab here.txt']),
+      { signal, tag: 't4', stampOf },
+    );
+    assert.deepEqual(names(dir), ['Holiday photo.jpg', 'tab here.txt']);
+    // Kept as JSON, read back as it was written.
+    const kept = JSON.parse(JSON.stringify(journal));
+    assert.ok(isJournal(kept));
+    assert.deepEqual(
+      kept.map((entry: { from: string }) => entry.from),
+      ['Holiday\nphoto.jpg', 'tab\there.txt'],
+    );
+  });
 });
 
 describe('Undo renames back only what is as it was left', () => {

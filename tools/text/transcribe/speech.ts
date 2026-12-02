@@ -3,6 +3,7 @@
 // Transcribe itself, and Burn In Subtitles when its subtitles are heard
 // from the video. The engine's reasons come out as they are, as
 // HelperError, so each tool says them in its own words.
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -14,6 +15,7 @@ import {
 } from '../../backend';
 import type { LanguageStatus } from '../../../shared/helper/protocol';
 import type { Segment } from '../../../shared/text/subtitles';
+import { MAX_SPEECH_SECONDS, speechTooLong } from './problems';
 
 /**
  * How speech in `language` stands on `engine`: on this Mac, to be
@@ -40,7 +42,9 @@ export async function speechLanguageStatus(
  * engines read (16 kHz mono WAV) in `dir`, a folder of the run's own,
  * which the caller removes. The bar moves through `span`: the sound takes
  * its first tenth, as it takes seconds even for an hour. Each line is
- * handed to `onSegment` as it is heard.
+ * handed to `onSegment` as it is heard. Sound longer than can be heard in
+ * one go is refused, in words, before any work where its length is known,
+ * and else once made, of which no more than that is ever written.
  */
 export async function transcribeSpeech(
   context: HandlerContext<unknown>,
@@ -61,6 +65,8 @@ export async function transcribeSpeech(
   },
 ): Promise<Segment[]> {
   const [from, to] = span;
+  const longer = speechTooLong(media.duration);
+  if (longer) throw new Error(longer);
   const prepared = from + (to - from) / 10;
   const sound = path.join(dir, 'sound.wav');
   await runFfmpeg(
@@ -79,12 +85,21 @@ export async function transcribeSpeech(
       'pcm_s16le',
       '-map_metadata',
       '-1',
+      // A second past the most heard, so a file whose length wasn't
+      // known is told from one that just fits.
+      '-t',
+      String(MAX_SPEECH_SECONDS + 1),
       sound,
     ],
     media.duration,
     { span: [from, prepared] },
   );
   context.progress(prepared);
+  // Its length, from its size: 16,000 samples of two bytes a second, after
+  // a header of a few dozen bytes.
+  const seconds = Math.max(0, ((await stat(sound)).size - 44) / 32_000);
+  const made = speechTooLong(seconds);
+  if (made) throw new Error(made);
   const segments: Segment[] = [];
   await runEngine(
     'speech',
@@ -92,7 +107,7 @@ export async function transcribeSpeech(
     { command: 'transcribe', input: { audio: sound, language } },
     {
       signal: context.signal,
-      ...(media.duration !== null && { inputSeconds: media.duration }),
+      inputSeconds: media.duration ?? seconds,
       onProgress: (fraction) =>
         context.progress(
           fraction === null ? null : prepared + fraction * (to - prepared),

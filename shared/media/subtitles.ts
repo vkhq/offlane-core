@@ -45,6 +45,190 @@ export interface CheckedSubtitles {
   text: string;
   /** Its lines with their times, in the order they start. */
   cues: Cue[];
+  /** Whether sizes in an ASS file far past its frame were made smaller
+   *  (see tameAss), which the run says. */
+  tamed?: boolean;
+}
+
+/** The most characters one subtitle may hold, by kind. A subtitle shows
+ *  two lines of about 42; libass slows to a crawl drawing many thousands
+ *  on every frame. An ASS line may hold a drawing, which is longer. */
+export const MAX_CUE_CHARS: Record<SubtitleKind, number> = {
+  srt: 2000,
+  vtt: 2000,
+  ass: 30_000,
+};
+
+/** The most subtitles a file may show at the same moment, by kind. An ASS
+ *  file may lay many pieces of one sign over each other; libass draws
+ *  every one on every frame they share. */
+export const MAX_SHOWN_AT_ONCE: Record<SubtitleKind, number> = {
+  srt: 20,
+  vtt: 20,
+  ass: 1000,
+};
+
+/** A moment as minutes and seconds, as a message names it: "1:05". */
+function moment(seconds: number): string {
+  const total = Math.floor(Math.max(0, seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+/**
+ * The most cues on screen at one moment, and the first moment it happens.
+ * A cue shows from its start until just before its end, so one ending as
+ * another starts doesn't share the screen with it.
+ */
+export function mostAtOnce(cues: readonly Cue[]): {
+  count: number;
+  at: number;
+} {
+  const edges: [number, 1 | -1][] = [];
+  for (const cue of cues) {
+    if (cue.end > cue.start) edges.push([cue.start, 1], [cue.end, -1]);
+  }
+  // Ends before starts at the same moment.
+  edges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let now = 0;
+  let most = { count: 0, at: 0 };
+  for (const [time, step] of edges) {
+    now += step;
+    if (now > most.count) most = { count: now, at: time };
+  }
+  return most;
+}
+
+// Control characters other than tab and the line breaks: no subtitle
+// shows them, and a crafted file may hold them to upset what reads it.
+// oxlint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
+/** The numbers that size an ASS line, as override tags write them, longest
+ *  name first so `\fs` never takes `\fscx`'s place. */
+const ASS_SIZE_TAG =
+  /\\(fscx|fscy|fsp|fs|xbord|ybord|bord|xshad|yshad|shad|blur|be)([+-]?(?:\d+\.?\d*|\.\d+))/g;
+
+/** The Style fields that size a line, by their name in the Format line. */
+const ASS_STYLE_SIZES = [
+  'fontsize',
+  'scalex',
+  'scaley',
+  'spacing',
+  'outline',
+  'shadow',
+] as const;
+
+/** A number written again only when it is past `max` either way. */
+function clampWritten(written: string, max: number): string {
+  const value = Number(written);
+  if (Number.isFinite(value) && Math.abs(value) <= max) return written;
+  const kept = Math.round(max);
+  return value < 0 ? String(-kept) : String(kept);
+}
+
+/** The height of an ASS file's own frame, as libass takes it: PlayResY,
+ *  else three quarters of PlayResX, else 288. */
+function assHeight(lines: readonly string[]): number {
+  let x = 0;
+  let y = 0;
+  for (const line of lines) {
+    const field = /^\s*PlayRes([XY])\s*:\s*(\d+)/i.exec(line);
+    if (!field) continue;
+    if (field[1].toUpperCase() === 'X') x = Number(field[2]);
+    else y = Number(field[2]);
+  }
+  const height = y || (x ? (x * 3) / 4 : 288);
+  return Math.max(1, Math.min(height, 100_000));
+}
+
+/**
+ * An ASS file with every size kept within reach of its frame: a font no
+ * taller than the frame, scaled to at most four times, letters spaced at
+ * most a frame apart, edges and shadows at most an eighth of it, and blur
+ * at most 100. libass takes many seconds over each frame of a line asked
+ * to be drawn tens of thousands of pixels tall, so a crafted file could
+ * keep a run going for days; no real subtitle comes near these. Only the
+ * numbers past them are written again; everything else is kept.
+ */
+export function tameAss(text: string): { text: string; tamed: boolean } {
+  const lines = text.split('\n');
+  const height = assHeight(lines);
+  const most: Record<string, number> = {
+    fs: height,
+    fontsize: height,
+    fscx: 400,
+    fscy: 400,
+    scalex: 400,
+    scaley: 400,
+    fsp: height,
+    spacing: height,
+    bord: height / 8,
+    xbord: height / 8,
+    ybord: height / 8,
+    outline: height / 8,
+    shad: height / 8,
+    xshad: height / 8,
+    yshad: height / 8,
+    shadow: height / 8,
+    blur: 100,
+    be: 100,
+  };
+  let section = '';
+  let styleFormat: string[] | null = null;
+  let tamed = false;
+  const out = lines.map((line) => {
+    const trimmed = line.trim();
+    if (/^\[.*\]$/.test(trimmed)) {
+      section = trimmed.toLowerCase();
+      return line;
+    }
+    const field = /^(\s*)([A-Za-z]+)(\s*:\s*)(.*)$/.exec(line);
+    if (!field) return line;
+    const [, lead, name, colon, rest] = field;
+    const key = name.toLowerCase();
+    if (section === '[v4+ styles]' || section === '[v4 styles]') {
+      if (key === 'format') {
+        styleFormat = rest.split(',').map((part) => part.trim().toLowerCase());
+        return line;
+      }
+      if (key !== 'style' || !styleFormat) return line;
+      const format = styleFormat;
+      const values = rest.split(',');
+      const kept = values.map((value, index) => {
+        const of = format[index] as (typeof ASS_STYLE_SIZES)[number];
+        if (!ASS_STYLE_SIZES.includes(of)) return value;
+        const number = /^(\s*)(\S+)(\s*)$/.exec(value);
+        if (!number || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(number[2])) {
+          return value;
+        }
+        const written = clampWritten(number[2], most[of]);
+        return written === number[2]
+          ? value
+          : `${number[1]}${written}${number[3]}`;
+      });
+      const again = kept.join(',');
+      if (again === rest) return line;
+      tamed = true;
+      return `${lead}${name}${colon}${again}`;
+    }
+    if (section !== '[events]' || key !== 'dialogue') return line;
+    // Override tags are only ever inside braces.
+    // A block runs to the next closing brace, but never on past another
+    // opening one, so thousands left open are read once, not once each.
+    const again = rest.replace(/\{[^{}]*\}/g, (block) =>
+      block.replace(ASS_SIZE_TAG, (tag, tagName: string, value: string) => {
+        const written = clampWritten(value, most[tagName]);
+        return written === value ? tag : `\\${tagName}${written}`;
+      }),
+    );
+    if (again === rest) return line;
+    tamed = true;
+    return `${lead}${name}${colon}${again}`;
+  });
+  return { text: tamed ? out.join('\n') : text, tamed };
 }
 
 /** A line quoted in a message, cut short if it is long. */
@@ -118,7 +302,7 @@ function assCues(lines: string[]): Cue[] {
       );
     }
     const text = at('text')
-      .replace(/\{[^}]*\}/g, '')
+      .replace(/\{[^{}]*\}/g, '')
       .replace(/\\[Nn]/g, '\n')
       .trim();
     if (text) cues.push({ start, end: Math.max(start, end), text });
@@ -172,7 +356,7 @@ export function checkSubtitles(
       `This isn’t a subtitle file: it holds no text. Choose an SRT, VTT or ASS file.`,
     );
   }
-  const text = decoded.replace(/^﻿/, '');
+  const text = decoded.replace(/^﻿/, '').replace(CONTROL, '');
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const label = kind.toUpperCase();
   if (kind === 'vtt' && !/^WEBVTT(?:[ \t]|$)/.test(lines[0] ?? '')) {
@@ -194,8 +378,30 @@ export function checkSubtitles(
       `No subtitles could be read in this ${label} file. Check it has lines with times.`,
     );
   }
+  const longest = cues.findIndex(
+    (cue) => cue.text.length > MAX_CUE_CHARS[kind],
+  );
+  if (longest !== -1) {
+    throw new Error(
+      `Subtitle ${longest + 1} of this ${label} file is ${cues[longest].text.length.toLocaleString('en-GB')} characters long, far more than a screen shows. Check it’s the right file.`,
+    );
+  }
+  const crowd = mostAtOnce(cues);
+  if (crowd.count > MAX_SHOWN_AT_ONCE[kind]) {
+    throw new Error(
+      `This ${label} file shows ${crowd.count.toLocaleString('en-GB')} subtitles at once at ${moment(crowd.at)}, more than a screen can hold. Check it’s the right file.`,
+    );
+  }
+  if (kind === 'ass') {
+    const tame = tameAss(text);
+    return { kind, text: tame.text, cues, tamed: tame.tamed };
+  }
   return { kind, text, cues };
 }
+
+/** Said with a run on an ASS file whose sizes were made smaller. */
+export const ASS_TAMED =
+  'Some lines of this ASS file asked for sizes far past the frame, so they were drawn smaller.';
 
 /**
  * The moment the preview frame is taken at: a little into the first line

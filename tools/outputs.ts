@@ -25,6 +25,29 @@ export type OutputSources = {
 
 const gone = () => new Error('That file is no longer available.');
 
+/** The most outputs one run makes. */
+const MOST_OUTPUTS = 100_000;
+
+/**
+ * Which of a run's outputs a page means: the first when it names none,
+ * else a whole number from 0. Anything else a page sends (a fraction, a
+ * string, a number past any run's outputs) is refused, never taken as the
+ * first, so a forged index names no file.
+ */
+export function checkOutputIndex(value: unknown): number {
+  if (value === undefined) return 0;
+  if (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value < MOST_OUTPUTS
+  ) {
+    // Adding zero makes -0 plain 0.
+    return value + 0;
+  }
+  throw new Error('Invalid request');
+}
+
 /** Checks a page's references, untrusted, and resolves them to paths. */
 export function resolveOutputs(raw: unknown, sources: OutputSources): string[] {
   if (raw === undefined) return [];

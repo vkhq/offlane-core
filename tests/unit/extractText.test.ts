@@ -422,16 +422,17 @@ describe('Extract Text, run on the fake helper', () => {
     assert.equal(job.error, 'Receipt.png can’t be read as a picture.');
   });
 
-  test('a name the helper can’t be sent is read from a plain copy', async () => {
+  test('a name the helper can’t be sent is read through a plain link', async () => {
     const odd = path.join(root, 'line\nbreak.png');
     writeFileSync(odd, 'a picture');
     const { job, sent } = await extract(odd);
     assert.equal(job.status, 'done', job.error ?? '');
     const [image] = sent[0].request.images as string[];
     assert.notEqual(image, odd);
-    assert.match(path.basename(image), /^picture\.png$/);
-    // The copy is gone once it has been read.
+    assert.match(path.basename(image), /^file-0\.png$/);
+    // The link is gone once it has been read, and the picture is still there.
     assert.throws(() => readFileSync(image));
+    assert.equal(readFileSync(odd, 'utf8'), 'a picture');
   });
 });
 
