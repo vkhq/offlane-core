@@ -133,6 +133,15 @@ enum LanguageCommands {
             throw HelperFailure(.tooLong, "This is too long for the model to read at once.")
           case .guardrailViolation, .refusal:
             throw HelperFailure(.refusedByModel, "The model wouldn't write about this text.")
+          case .unsupportedLanguageOrLocale:
+            throw HelperFailure(
+              .languageUnsupported, "Apple Intelligence can't write in this text's language.")
+          case .assetsUnavailable, .rateLimited, .concurrentRequests:
+            // The model's own files or turn aren't there just now.
+            FileHandle.standardError.write("generate: \(error)\n".data(using: .utf8)!)
+            throw HelperFailure(
+              .modelNotReady,
+              "Apple Intelligence isn't ready on this Mac right now. Try again in a few minutes.")
           default:
             FileHandle.standardError.write("generate: \(error)\n".data(using: .utf8)!)
             throw HelperFailure(.failed, "The model couldn't write this.")
