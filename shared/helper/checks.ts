@@ -235,6 +235,36 @@ const requestChecks: {
     const text = string(raw.text, LIMITS.countChars);
     return text === null ? null : { text };
   },
+
+  'replace-audio': (raw) => {
+    const video = checkHelperPath(raw.video);
+    const audio = checkHelperPath(raw.audio);
+    const out = checkHelperPath(raw.out);
+    const gain = number(raw.gain, 0, 1);
+    if (!video || !audio || !out || gain === null) return null;
+    if (typeof raw.loop !== 'boolean') return null;
+    if (typeof raw.keepOriginal !== 'boolean') return null;
+    // Never written over what it reads.
+    if (out === video || out === audio) return null;
+    return {
+      video,
+      audio,
+      out,
+      loop: raw.loop,
+      keepOriginal: raw.keepOriginal,
+      gain,
+    };
+  },
+
+  'burn-subtitles': (raw) => {
+    const video = checkHelperPath(raw.video);
+    const subtitles = checkHelperPath(raw.subtitles);
+    const out = checkHelperPath(raw.out);
+    const size = number(raw.size, 0.02, 0.12);
+    if (!video || !subtitles || !out || size === null) return null;
+    if (out === video || out === subtitles) return null;
+    return { video, subtitles, out, size };
+  },
 };
 
 // ---- What the helper sends back ----
@@ -383,7 +413,16 @@ const resultChecks: {
     const tokens = integer(raw.tokens, 0, 100_000_000);
     return tokens === null ? null : { tokens };
   },
+
+  'replace-audio': (raw) => videoMade(raw),
+  'burn-subtitles': (raw) => videoMade(raw),
 };
+
+/** A video the helper made: how long it lasts. */
+function videoMade(raw: Json): { seconds: number } | null {
+  const seconds = number(raw.seconds, 0, 1e7);
+  return seconds === null ? null : { seconds };
+}
 
 function languageStatus(raw: Json): { status: LanguageStatus } | null {
   return LANGUAGE_STATUS.includes(raw.status as LanguageStatus)

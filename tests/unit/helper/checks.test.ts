@@ -93,6 +93,20 @@ describe('helper requests', () => {
         temperature: 0.3,
       },
       'count-tokens': { text: '' },
+      'replace-audio': {
+        video: '/a/in.mov',
+        audio: '/a/song.m4a',
+        out: '/a/out.mov',
+        loop: true,
+        keepOriginal: false,
+        gain: 0.5,
+      },
+      'burn-subtitles': {
+        video: '/a/in.mp4',
+        subtitles: '/a/in.srt',
+        out: '/a/out.mp4',
+        size: 0.055,
+      },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(
@@ -155,6 +169,58 @@ describe('helper requests', () => {
         { instructions: '', prompt: 'a', maxTokens: 1, temperature: NaN },
       ],
       ['count-tokens', { text: 5 }],
+      // Never written over what it reads, never louder, a sensible size.
+      [
+        'replace-audio',
+        {
+          video: '/a/v.mov',
+          audio: '/a/s.m4a',
+          out: '/a/v.mov',
+          loop: false,
+          keepOriginal: false,
+          gain: 1,
+        },
+      ],
+      [
+        'replace-audio',
+        {
+          video: '/a/v.mov',
+          audio: '/a/s.m4a',
+          out: '/a/o.mov',
+          loop: false,
+          keepOriginal: false,
+          gain: 2,
+        },
+      ],
+      [
+        'replace-audio',
+        {
+          video: 'v.mov',
+          audio: '/a/s.m4a',
+          out: '/a/o.mov',
+          loop: false,
+          keepOriginal: false,
+          gain: 1,
+        },
+      ],
+      [
+        'burn-subtitles',
+        {
+          video: '/a/v.mp4',
+          subtitles: '/a/s.srt',
+          out: '/a/s.srt',
+          size: 0.05,
+        },
+      ],
+      [
+        'burn-subtitles',
+        {
+          video: '/a/v.mp4',
+          subtitles: '/a/s.srt',
+          out: '/a/o.mp4',
+          size: 0.5,
+        },
+      ],
       ['nonsense', {}],
     ];
     for (const [command, request] of bad) {

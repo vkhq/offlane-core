@@ -2,7 +2,14 @@
 // has been built (scripts/build-helper.sh). Elsewhere these tests are
 // skipped, saying why.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -98,6 +105,154 @@ describe('the Mac helper', { skip }, () => {
         .raw()
         .toBuffer({ resolveWithObject: true });
       assert.equal(data[3], 0);
+    },
+  );
+
+  // The media commands need clips to work on, made with this checkout's
+  // FFmpeg and macOS's own H.264 encoder.
+  const ffmpeg = path.resolve(
+    __dirname,
+    '../../../../vendor/mac-arm64/bin/ffmpeg',
+  );
+  const ffprobe = path.resolve(
+    __dirname,
+    '../../../../vendor/mac-arm64/bin/ffprobe',
+  );
+  const noClips = existsSync(ffmpeg)
+    ? false
+    : 'no FFmpeg in vendor/ to make clips';
+  const make = (...args: string[]) =>
+    assert.equal(
+      spawnSync(ffmpeg, ['-y', '-loglevel', 'error', ...args]).status,
+      0,
+      args.join(' '),
+    );
+  const streams = (file: string) =>
+    spawnSync(
+      ffprobe,
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=codec_type,duration',
+        '-of',
+        'json',
+        file,
+      ],
+      { encoding: 'utf8' },
+    ).stdout;
+  const durations = (file: string) =>
+    Object.fromEntries(
+      (
+        JSON.parse(streams(file)) as {
+          streams: { codec_type: string; duration: string }[];
+        }
+      ).streams.map((one) => [one.codec_type, Number(one.duration)]),
+    );
+  const clip = () => {
+    const video = path.join(dir, 'clip.mp4');
+    if (!existsSync(video)) {
+      make(
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc=size=640x360:rate=30',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=f=440',
+        '-t',
+        '6',
+        '-c:v',
+        'h264_videotoolbox',
+        '-b:v',
+        '2M',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-shortest',
+        video,
+      );
+    }
+    return video;
+  };
+
+  test(
+    'puts a short sound on a video, with silence to its end',
+    { skip: noClips },
+    async () => {
+      const song = path.join(dir, 'song.m4a');
+      make('-f', 'lavfi', '-i', 'sine=f=1000', '-t', '3', '-c:a', 'aac', song);
+      for (const loop of [false, true]) {
+        const out = path.join(dir, `new-audio-${loop}.mp4`);
+        const made = await runner.run(
+          'replace-audio',
+          {
+            video: clip(),
+            audio: song,
+            out,
+            loop,
+            keepOriginal: false,
+            gain: 1,
+          },
+          {},
+        );
+        assert.ok(Math.abs(made.seconds - 6) < 0.1);
+        const { video, audio } = durations(out);
+        assert.ok(Math.abs(video - 6) < 0.1, `video ${video}`);
+        // Repeated, or padded with silence: as long as the picture.
+        assert.ok(Math.abs(audio - 6) < 0.1, `audio ${audio}, loop ${loop}`);
+      }
+    },
+  );
+
+  test(
+    'draws subtitles on the frames they belong to',
+    { skip: noClips },
+    async () => {
+      const cues = path.join(dir, 'cues.srt');
+      writeFileSync(
+        cues,
+        '1\n00:00:01,000 --> 00:00:03,000\nÇa va très bien\n',
+      );
+      const out = path.join(dir, 'subtitled.mp4');
+      await runner.run(
+        'burn-subtitles',
+        { video: clip(), subtitles: cues, out, size: 0.07 },
+        {},
+      );
+      /** How many more white pixels the band at the frame's foot has than
+       *  the clip's: the letters. The export encodes the picture again, so
+       *  every colour shifts a little; white letters stand out from that. */
+      const letters = async (at: string) => {
+        const before = path.join(dir, `before-${at}.png`);
+        const after = path.join(dir, `after-${at}.png`);
+        make('-ss', at, '-i', clip(), '-frames:v', '1', before);
+        make('-ss', at, '-i', out, '-frames:v', '1', after);
+        // Below the pattern's moving bar, where the words sit.
+        const band = { left: 0, top: 318, width: 640, height: 42 };
+        const [a, b] = await Promise.all(
+          [before, after].map(async (file) => {
+            const pixels = await sharp(file)
+              .extract(band)
+              .removeAlpha()
+              .raw()
+              .toBuffer();
+            let white = 0;
+            for (let i = 0; i < pixels.length; i += 3) {
+              if (pixels[i] > 230 && pixels[i + 1] > 230 && pixels[i + 2] > 230)
+                white += 1;
+            }
+            return white;
+          }),
+        );
+        return b - a;
+      };
+      const on = await letters('2');
+      const off = await letters('4.5');
+      assert.ok(on > 300, `the cue is drawn while it is on (${on})`);
+      assert.ok(Math.abs(off) < 100, `and not after it (${off})`);
     },
   );
 

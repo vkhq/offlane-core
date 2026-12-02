@@ -177,6 +177,20 @@ async function answer(request) {
         value: { tokens: Math.ceil(request.text.length / 3.5) },
       });
 
+    case 'replace-audio':
+    case 'burn-subtitles': {
+      const inputs =
+        command === 'replace-audio'
+          ? [request.video, request.audio]
+          : [request.video, request.subtitles];
+      if (!inputs.every((file) => existsSync(file))) {
+        return fail('unreadable', "Can't open the video.");
+      }
+      say({ type: 'progress', fraction: 0.5 });
+      writeFileSync(request.out, 'video');
+      return say({ type: 'result', value: { seconds: 4 } });
+    }
+
     default:
       fail('failed', `Unknown command ${command}.`);
       process.exitCode = 64;

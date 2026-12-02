@@ -13,6 +13,10 @@ enum Commands {
       return try VisionCommands.recognizeText(request)
     case "lift-subject":
       return try VisionCommands.liftSubject(request)
+    case "replace-audio":
+      return try await MediaCommands.replaceAudio(request)
+    case "burn-subtitles":
+      return try await MediaCommands.burnSubtitles(request)
     case "transcribe", "speech-language",
       "translate", "translation-language", "generate", "count-tokens":
       throw HelperFailure(.failed, "This version of Offlane can't do that yet.")

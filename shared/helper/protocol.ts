@@ -17,7 +17,9 @@ export type HelperCommand =
   | 'translate'
   | 'translation-language'
   | 'generate'
-  | 'count-tokens';
+  | 'count-tokens'
+  | 'replace-audio'
+  | 'burn-subtitles';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
@@ -29,6 +31,8 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'translation-language',
   'generate',
   'count-tokens',
+  'replace-audio',
+  'burn-subtitles',
 ];
 
 /** Why the helper couldn't do what it was asked. */
@@ -121,6 +125,27 @@ export type HelperRequests = {
     temperature: number;
   };
   'count-tokens': { text: string };
+  /** The video's own picture, kept as it is, with `audio` as its sound:
+   *  repeated to the video's end with `loop`, else silence after it; under
+   *  the video's own sound with `keepOriginal`; at `gain` (1 is as it is,
+   *  never louder). Written at `out`. */
+  'replace-audio': {
+    video: string;
+    audio: string;
+    out: string;
+    loop: boolean;
+    keepOriginal: boolean;
+    gain: number;
+  };
+  /** The video with the cues of an SRT or VTT file drawn on it, at `size`
+   *  (the letters' height as a share of the picture's), written at `out`
+   *  as H.264. */
+  'burn-subtitles': {
+    video: string;
+    subtitles: string;
+    out: string;
+    size: number;
+  };
 };
 
 /** What each command answers with, in its result line. */
@@ -139,6 +164,9 @@ export type HelperResults = {
   generate: { text: string };
   /** Estimated where macOS can't count them. */
   'count-tokens': { tokens: number };
+  /** How long the video made lasts, in seconds. */
+  'replace-audio': { seconds: number };
+  'burn-subtitles': { seconds: number };
 };
 
 /** The longest line main reads from the helper, in bytes. */
@@ -154,7 +182,8 @@ export const LONGEST_TIMEOUT_MS = 3 * 60 * 60_000;
 
 /** What decides how long a request may run, beside the request itself. */
 export type TimeoutHints = {
-  /** How long the audio to transcribe lasts, in seconds, if known. */
+  /** How long the audio to transcribe, or the video to make, lasts, in
+   *  seconds, if known. */
   inputSeconds?: number;
 };
 
@@ -198,6 +227,16 @@ export function helperTimeoutMs<C extends HelperCommand>(
       const { texts } = request as HelperRequests['translate'];
       const length = texts.reduce((sum, text) => sum + text.length, 0);
       return capped(BASE_TIMEOUT_MS + (length / 500) * 1000);
+    }
+    case 'replace-audio':
+    case 'burn-subtitles': {
+      // Making a video again takes about as long as it plays at worst
+      // (burning in redraws every frame); copying it, far less.
+      const seconds = hints.inputSeconds;
+      if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+        return LONGEST_TIMEOUT_MS;
+      }
+      return capped(2 * BASE_TIMEOUT_MS + 2 * seconds * 1000);
     }
     case 'speech-language':
     case 'translation-language': {
