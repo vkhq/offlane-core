@@ -17,8 +17,11 @@ enum Commands {
       return try await MediaCommands.replaceAudio(request)
     case "burn-subtitles":
       return try await MediaCommands.burnSubtitles(request)
-    case "transcribe", "speech-language",
-      "translate", "translation-language", "generate", "count-tokens":
+    case "transcribe":
+      return try await SpeechCommands.transcribe(request)
+    case "speech-language":
+      return try await SpeechCommands.language(request)
+    case "translate", "translation-language", "generate", "count-tokens":
       throw HelperFailure(.failed, "This version of Offlane can't do that yet.")
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")

@@ -256,6 +256,66 @@ describe('the Mac helper', { skip }, () => {
     },
   );
 
+  // Speech made with macOS's own voice, as 16 kHz mono WAV as Transcribe
+  // makes it.
+  const speech = () => {
+    const wav = path.join(dir, 'speech.wav');
+    if (!existsSync(wav)) {
+      const aiff = path.join(dir, 'speech.aiff');
+      assert.equal(
+        spawnSync('say', [
+          '-o',
+          aiff,
+          'This is a short test of speech on this computer.',
+        ]).status,
+        0,
+      );
+      make('-i', aiff, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav);
+    }
+    return wav;
+  };
+  const english = async () => {
+    const { status } = await runner.run(
+      'speech-language',
+      { language: 'en-US', install: false },
+      {},
+    );
+    return status;
+  };
+
+  test(
+    'transcribes speech, in timed segments',
+    { skip: noClips },
+    async (t) => {
+      const status = await english().catch(() => 'unsupported');
+      if (status !== 'installed')
+        return t.skip(`English speech is ${status} here`);
+      const segments: { start: number; end: number; text: string }[] = [];
+      const done = await runner.run(
+        'transcribe',
+        { audio: speech(), language: 'en-US' },
+        { onSegment: (segment) => segments.push(segment) },
+      );
+      assert.equal(done.language, 'en-US');
+      assert.ok(done.seconds > 1);
+      const words = segments
+        .map(({ text }) => text)
+        .join(' ')
+        .toLowerCase();
+      assert.match(words, /short test/);
+      for (const { start, end } of segments) assert.ok(end >= start);
+    },
+  );
+
+  test('a language not on this Mac is said, never fetched', async () => {
+    const { status } = await runner.run(
+      'speech-language',
+      { language: 'xx-XX', install: false },
+      {},
+    );
+    assert.equal(status, 'unsupported');
+  });
+
   test('answers a command it can’t do yet with words, not a crash', async () => {
     await assert.rejects(
       runner.run('count-tokens', { text: 'hello' }, {}),
