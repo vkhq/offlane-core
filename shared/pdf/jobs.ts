@@ -87,7 +87,13 @@ export type PdfJob =
     }
   | { kind: 'from-pictures'; inputs: string[]; sheets: SheetPlan }
   | { kind: 'lock'; input: string; limits: Limits }
-  | { kind: 'unlock'; input: string }
+  | {
+      kind: 'unlock';
+      input: string;
+      /** The person said the PDF is theirs to change, so its limits go
+       *  too even without the owner password. */
+      mine?: boolean;
+    }
   | {
       kind: 'place';
       input: string;
@@ -412,8 +418,13 @@ function parseJob(raw: unknown): PdfJob | null {
       if (!isFlag(print) || !isFlag(copy) || !isFlag(edit)) return null;
       return { kind: 'lock', input: job.input, limits: { print, copy, edit } };
     }
-    case 'unlock':
-      return isJobPath(job.input) ? { kind: 'unlock', input: job.input } : null;
+    case 'unlock': {
+      if (!isJobPath(job.input)) return null;
+      if (job.mine === undefined) return { kind: 'unlock', input: job.input };
+      return isFlag(job.mine)
+        ? { kind: 'unlock', input: job.input, mine: job.mine }
+        : null;
+    }
     case 'place': {
       if (!isJobPath(job.input) || !isFlag(job.flatten)) return null;
       const things = list(job.things, MAX_PLACED, placed);

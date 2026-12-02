@@ -267,6 +267,7 @@ export function mainReason({
   toolReason = '',
   saveBytes,
   running = false,
+  takesLocked = false,
 }: {
   docs: readonly DeskDoc[];
   /** Why the tool can't save now, or '' when it can. */
@@ -275,6 +276,8 @@ export function mainReason({
   saveBytes?: number;
   /** A run the button started is still under way. */
   running?: boolean;
+  /** The tool unlocks locked files itself, as its button is pressed. */
+  takesLocked?: boolean;
 }): string {
   if (docs.length === 0) return 'Add a PDF first.';
   if (running) return '';
@@ -283,6 +286,7 @@ export function mainReason({
       case 'opening':
         return `${doc.name} is still opening.`;
       case 'locked':
+        if (takesLocked) break;
         return `Unlock ${doc.name} first.`;
       case 'failed':
         return `${doc.name} couldn’t be opened. Remove it or choose another.`;
