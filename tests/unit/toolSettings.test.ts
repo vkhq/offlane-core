@@ -182,8 +182,13 @@ test('no tool remembers what must never be kept', () => {
     if (!real?.remember) continue;
     for (const key of real.remember) {
       const kind = own[key]?.kind;
+      // A language from the Mac's own list is a choice too, checked
+      // against that list each time.
       assert.ok(
-        kind === 'select' || kind === 'toggle' || kind === 'slider',
+        kind === 'select' ||
+          kind === 'toggle' ||
+          kind === 'slider' ||
+          kind === 'macChoice',
         `${id}: ${key} (${kind})`,
       );
     }

@@ -4,6 +4,7 @@
 // function, so a file is offered the same things in both. No Electron,
 // Node or React imports, so main and the unit tests load it.
 import type { FileKind } from '../fileKinds';
+import type { CantRun } from './cantRun';
 import type { ToolInfo } from './fileTools';
 import { commonKind, type HeldFacts, type HeldRow, kindCounts } from './held';
 import { heldRows } from './heldRows';
@@ -25,6 +26,8 @@ export interface FileRowsDeps {
   detailOf?: (toolId: string) => string | undefined;
   /** The toolkit a tool needs that isn't installed, by name, or null. */
   missingToolkit?: (toolId: string) => string | null;
+  /** Why this Mac can't run a tool now, or null (cantRun.ts). */
+  cantRun?: (toolId: string) => CantRun | null;
   /** The actions pinned for a kind of file, first, in order. */
   pinnedFor?: (kind: FileKind) => readonly string[];
   /** The actions never offered. */
@@ -65,6 +68,7 @@ export function rowsForFiles(
     last: deps.lastFor?.(kind),
     detailOf: (toolId) => deps.detailOf?.(toolId),
     missingToolkit: (toolId) => deps.missingToolkit?.(toolId) ?? null,
+    ...(deps.cantRun && { cantRun: deps.cantRun }),
     facts,
     byKind,
   });

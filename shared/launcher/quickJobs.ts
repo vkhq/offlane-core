@@ -2,6 +2,14 @@
 // Electron, Node or React imports, so main, the launcher page and the unit
 // tests all load it.
 
+import {
+  isTimed,
+  MAX_TEXT_BYTES,
+  type OutputText,
+  parseCues,
+  textKindOf,
+  wordsOf,
+} from '../textResult';
 import { sizeText } from './held';
 
 /** A run started from the launcher, however many files: one ↵. */
@@ -26,6 +34,8 @@ export interface QuickJob {
   opens?: true;
   /** What failed of it can be tried again. */
   retry?: true;
+  /** What it made is text (a transcript, a summary): Copy copies it. */
+  copies?: true;
 }
 
 /**
@@ -59,6 +69,8 @@ export type QuickJobAction =
   | 'dismiss'
   | 'retry'
   | 'settings'
+  /** Copies the text it made. */
+  | 'copy'
   /** Its session, in History: ↵ on its title. */
   | 'session';
 
@@ -67,6 +79,7 @@ export function quickJobActions({
   state,
   made,
   retry,
+  copies,
 }: QuickJob): QuickJobAction[] {
   if (state === 'running') return ['background', 'cancel'];
   // Failed: try again, or change the settings first.
@@ -74,6 +87,12 @@ export function quickJobActions({
     return [...(retry ? (['retry'] as const) : []), 'settings', 'dismiss'];
   }
   const again = retry ? (['retry'] as const) : [];
+  // Text is what was wanted of it: ↵ copies it.
+  if (copies && made > 0) {
+    return made === 1
+      ? ['copy', 'reveal', 'open', ...again, 'dismiss']
+      : ['copy', 'reveal', ...again, 'dismiss'];
+  }
   return made === 0
     ? [...again, 'dismiss']
     : made === 1
@@ -89,8 +108,32 @@ export const quickJobTitles: Record<QuickJobAction, string> = {
   dismiss: 'Dismiss',
   retry: 'Try Again',
   settings: 'Change Settings',
+  copy: 'Copy',
   session: 'Open in History',
 };
+
+/** Whether every file a run made is text its card can copy. */
+export const allText = (files: readonly string[]) =>
+  files.length > 0 && files.every((file) => textKindOf(file) !== null);
+
+/** Said when what a run made is too much to copy at once. */
+export const TOO_MUCH_TO_COPY =
+  'This text is too long to copy from here. Open it to read it.';
+
+/**
+ * What Copy puts on the clipboard from the texts a run made, in order: each
+ * as it is, but a transcript's words without its times, as the text result
+ * copies them; several with a blank line between. Null past MAX_TEXT_BYTES
+ * characters in all, as one text result would be refused.
+ */
+export function textToCopy(texts: readonly OutputText[]): string | null {
+  const copied = texts
+    .map(({ kind, text }) => (isTimed(kind) ? wordsOf(parseCues(text)) : text))
+    .map((text) => text.trim())
+    .filter((text) => text !== '')
+    .join('\n\n');
+  return copied.length > MAX_TEXT_BYTES ? null : copied;
+}
 
 /** What can be asked of one by name from the page, beside its buttons: its
  *  session, if it has one. */

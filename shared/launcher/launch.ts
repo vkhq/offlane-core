@@ -5,8 +5,16 @@
 // launch.ts, beside its options. No Electron, Node or React imports, so
 // main, both pages, the tools and the unit tests all load it.
 import {
+  firstChoice,
+  languageLabel,
+  type MacChoices,
+  orderChoices,
+} from '../helper/reasons';
+import {
   defaultValues,
   engineOption,
+  isShown,
+  type MacChoiceSetting,
   type Options,
   parseValues,
   type SettingValue,
@@ -51,6 +59,16 @@ export interface Launch {
   words?: { doing: string; done: string };
   /** In first-use order. */
   choices?: LaunchChoice[];
+  /** Choices made from the languages one of its options takes from this
+   *  Mac (a `macChoice`), once they are known: one a language, the
+   *  person's own first ("Translate to French"). They come after any in
+   *  `choices`; see withLanguages. */
+  languages?: {
+    /** The option they set. */
+    key: string;
+    /** A choice's title, from the language's name. */
+    title: (language: string) => string;
+  };
   /** Values only the file can tell (Extract Audio's tracks), or null when
    *  the tool has to be opened for this file. */
   defaultsFor?: (facts: HeldFacts) => Values | null;
@@ -127,6 +145,84 @@ export const NEEDS_PASSWORD = 'Needs its password';
 export const needsPassword = ({ locked }: HeldFacts): string | null =>
   locked ? NEEDS_PASSWORD : null;
 
+/** What main knows of this Mac's languages, for values only it can give:
+ *  each list a `macChoice` option takes, and the languages the person reads,
+ *  in the system's order. */
+export interface LaunchMac {
+  choices: MacChoices;
+  preferred: readonly string[];
+}
+
+/** The macChoice option `key` of `options`, if it is one. */
+function macChoiceOf(options: Options, key: string): MacChoiceSetting | null {
+  if (!Object.hasOwn(options, key)) return null;
+  const setting = options[key];
+  return setting.kind === 'macChoice' ? setting : null;
+}
+
+/**
+ * A launch with its choices of language made from what this Mac has (see
+ * Launch.languages): the person's own languages first, then the rest by
+ * name. With the Mac not yet known, it has none of them, so only its page
+ * is offered. A launch without `languages` is given back as it is.
+ */
+export function withLanguages(
+  launch: Launch,
+  options: Options,
+  mac: LaunchMac,
+): Launch {
+  const { languages } = launch;
+  const setting = languages && macChoiceOf(options, languages.key);
+  if (!languages || !setting) return launch;
+  const list = orderChoices(mac.choices[setting.source] ?? [], mac.preferred);
+  const seen = new Set((launch.choices ?? []).map(({ id }) => id));
+  const made = list.flatMap((code): LaunchChoice[] => {
+    const id = choiceId(code);
+    // Two codes that say the same once lowercased are offered once.
+    if (!CHOICE_ID.test(id) || seen.has(id)) return [];
+    seen.add(id);
+    const name = languageLabel(code);
+    return [
+      {
+        id,
+        title: languages.title(name),
+        values: { [languages.key]: code },
+        words: [name.toLowerCase(), code.toLowerCase()],
+      },
+    ];
+  });
+  return { ...launch, choices: [...(launch.choices ?? []), ...made] };
+}
+
+/**
+ * Values with each shown language option this Mac decides made one it
+ * has: one it hasn't (remembered from before, say) gives way, as on the
+ * tool's page, to the automatic choice where the option has one, else to
+ * the person's own language, or the first in its list. With an empty list
+ * it is left empty, and the run is refused, as the Mac can't do it.
+ */
+function withMacLanguages(
+  options: Options,
+  values: Values,
+  mac: LaunchMac,
+): Values {
+  const out = { ...values };
+  for (const key of Object.keys(options)) {
+    const setting = macChoiceOf(options, key);
+    if (!setting || !isShown(options, key, out)) continue;
+    const list = mac.choices[setting.source] ?? [];
+    const value = out[key];
+    if (value === '' && setting.automatic) continue;
+    if (typeof value === 'string' && value !== '' && list.includes(value)) {
+      continue;
+    }
+    out[key] = setting.automatic
+      ? ''
+      : (firstChoice(list, mac.preferred) ?? '');
+  }
+  return out;
+}
+
 /** Whether a kind runs from the launcher, rather than opening. */
 export const runs = (kind: LaunchKind) =>
   kind === 'instant' || kind === 'choice';
@@ -158,8 +254,10 @@ export function rememberable(options: Options, key: string): boolean {
  * options' defaults, then what was remembered of the last run (its
  * `remember` keys only), then what the file tells (`defaultsFor`), then the
  * choice's, then anything typed; all checked by parseValues as a page's
- * would be. Null when the tool has to be opened for this file. A choice it
- * doesn't offer is refused.
+ * would be. With `mac`, a language must be one this Mac has, and one only
+ * it can give is chosen as the tool's page would (see withMacLanguages).
+ * Null when the tool has to be opened for this file. A choice it doesn't
+ * offer is refused.
  */
 export function launchValues(
   options: Options,
@@ -169,13 +267,16 @@ export function launchValues(
     choice,
     typed,
     facts,
+    mac,
   }: {
     remembered?: Values;
     choice?: string;
     typed?: Values;
     facts?: HeldFacts;
+    mac?: LaunchMac;
   } = {},
 ): Values | null {
+  const choices = mac?.choices;
   const chosen =
     choice === undefined
       ? undefined
@@ -205,19 +306,20 @@ export function launchValues(
   // The remembered values first pass on their own, so one that no longer
   // fits (an option since changed) falls back to its default, not to junk;
   // and together, so a set that can't run gives way to the defaults.
-  let remembering = parseValues(options, {
-    ...defaultValues(options),
-    ...kept,
-  }) as Values;
+  let remembering = parseValues(
+    options,
+    { ...defaultValues(options), ...kept },
+    choices,
+  ) as Values;
   if (launch.runnable && !launch.runnable(remembering)) {
     remembering = defaultValues(options) as Values;
   }
-  return parseValues(options, {
-    ...remembering,
-    ...fromFile,
-    ...chosen?.values,
-    ...typed,
-  }) as Values;
+  const values = parseValues(
+    options,
+    { ...remembering, ...fromFile, ...chosen?.values, ...typed },
+    choices,
+  ) as Values;
+  return mac ? withMacLanguages(options, values, mac) : values;
 }
 
 /**
@@ -232,8 +334,17 @@ export function checkLaunch(options: Options, launch: Launch): string[] {
   if (runs(launch.kind) && !launch.words) {
     problems.push('it runs, but has no words for its card');
   }
-  if (launch.kind === 'choice' && !launch.choices?.length) {
+  if (
+    launch.kind === 'choice' &&
+    !launch.choices?.length &&
+    !launch.languages
+  ) {
     problems.push('it is a choice with no choices');
+  }
+  if (launch.languages && !macChoiceOf(options, launch.languages.key)) {
+    problems.push(
+      `its languages set ${launch.languages.key}, which isn’t a language from this Mac`,
+    );
   }
   const seen = new Set<string>();
   for (const choice of launch.choices ?? []) {

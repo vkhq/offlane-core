@@ -120,9 +120,12 @@ describe('the rows offered', () => {
       'now · Convert to AIFF · run · typed',
       'now · Convert to ALAC · run · typed',
       'now · Clean Up Audio · run',
+      'now · Transcribe as Plain Text · run',
+      'now · Transcribe as SRT · run',
+      'now · Transcribe as VTT · run · typed',
       'adjust · Convert Audio… · open',
       'adjust · Trim Audio · open',
-      'adjust · Transcribe · open',
+      'adjust · Transcribe… · open',
       'adjust · Batch Rename · open',
     ]);
   });
@@ -133,11 +136,13 @@ describe('the rows offered', () => {
       'now · Convert to MP4 · run',
       'now · Convert to MOV · run',
       'now · Mute Video · run',
+      'now · Transcribe as Plain Text · run',
+      'now · Transcribe as SRT · run',
       'adjust · Merge Videos · open',
       'adjust · Convert Video… · open',
       'adjust · Burn In Subtitles · open',
       'adjust · Replace Audio · open',
-      'adjust · Transcribe · open',
+      'adjust · Transcribe… · open',
       'adjust · Batch Rename · open',
     ]);
   });
@@ -262,9 +267,11 @@ describe('what would change nothing', () => {
         'Convert to M4A',
         'Convert to WAV',
         'Clean Up Audio',
+        'Transcribe as Plain Text',
+        'Transcribe as SRT',
         'Convert Audio…',
         'Trim Audio',
-        'Transcribe',
+        'Transcribe…',
         'Batch Rename',
       ],
     );
@@ -337,7 +344,7 @@ describe('what would change nothing', () => {
     const later = dimRows(rowsFor(['video']), video({ audioTracks: 0 }), (id) =>
       launches.get(id),
     );
-    const sound = ['extract-audio', 'mute-video'];
+    const sound = ['extract-audio', 'mute-video', 'transcribe'];
     const refused = later.filter(({ toolId }) => sound.includes(toolId ?? ''));
     assert.ok(refused.some(({ toolId }) => toolId === 'mute-video'));
     assert.ok(refused.length > 2);
@@ -376,7 +383,12 @@ describe('what was done before', () => {
       rows
         .filter(({ typed, choice }) => choice && !typed)
         .map(({ title }) => title),
-      ['Convert to WAV', 'Convert to MP3'],
+      [
+        'Convert to WAV',
+        'Convert to MP3',
+        'Transcribe as Plain Text',
+        'Transcribe as SRT',
+      ],
     );
     assert.equal(rows.filter(({ last }) => last).length, 1);
   });
@@ -575,12 +587,12 @@ describe('several kinds at once', () => {
       'now · Compress the 3 videos · run',
       'now · Convert the 3 videos to MP4 · run',
       'now · Mute the 3 videos · run',
+      'now · Transcribe the 3 videos as Plain Text · run',
       'now · Compress the 2 images · run',
       'now · Convert the 2 images to JPEG · run',
       'now · Resize the 2 images to 1920 px · run',
+      'now · Remove Background from the 2 images · run',
       'now · Extract Text from the 2 images · run',
-      'now · Rotate the 2 images 90° Right · run',
-      'now · Remove Metadata from the 2 images · run',
       // The one tool that takes them all comes before those for each kind.
       'adjust · Batch Rename · open',
       'adjust · Merge the 3 videos · open',

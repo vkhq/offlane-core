@@ -6,6 +6,7 @@
 // after. No Electron, Node or React imports, so main and the unit tests
 // load it.
 import type { FileKind } from '../fileKinds';
+import type { CantRun } from './cantRun';
 import type { ToolInfo } from './fileTools';
 import {
   countOf,
@@ -143,6 +144,8 @@ export interface HeldRowsInput {
   /** The toolkit a tool needs that isn't installed, by name ("Media"), or
    *  null. */
   missingToolkit?: (toolId: string) => string | null;
+  /** Why this Mac can't run a tool now, or null (cantRun.ts). */
+  cantRun?: (toolId: string) => CantRun | null;
   /** Of several kinds, what is offered for those of each kind alone. */
   byKind?: readonly KindGroup[];
 }
@@ -388,7 +391,67 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
       ...these.filter((row) => row.blocked),
     ];
   };
-  return [...inOrder('now'), ...inOrder('adjust')];
+  const ordered = [...inOrder('now'), ...inOrder('adjust')];
+  // What this Mac can't run stays where its tool's order puts it.
+  return input.cantRun
+    ? macDim(ordered, facts, launchOf, input.cantRun)
+    : ordered;
+}
+
+/**
+ * The rows as they are, each of a tool this Mac can't run now dimmed in
+ * place with why (`cantRun`), and ↵ opening its tool, whose page says
+ * what to do; one dimmed so before that can run now is as it would have
+ * been. Never moved or taken away. A row dimmed for another reason (a
+ * toolkit to install, the file, a password) keeps that, as it is said
+ * first; rows for settings typed are made afresh as they are typed.
+ */
+export function macDim(
+  rows: readonly HeldRow[],
+  facts: readonly HeldFacts[],
+  launchOf: (toolId: string) => Launch | undefined,
+  cantRun: (toolId: string) => CantRun | null,
+): HeldRow[] {
+  // Asked once a tool, however many rows it has.
+  const asked = new Map<string, CantRun | null>();
+  const whyNot = (toolId: string) => {
+    if (!asked.has(toolId)) asked.set(toolId, cantRun(toolId));
+    return asked.get(toolId) ?? null;
+  };
+  return rows.map((row) => {
+    if (!row.toolId || row.setting) return row;
+    if (row.blocked && !row.blocked.mac) return row;
+    const why = whyNot(row.toolId);
+    if (why) {
+      const { blocked } = row;
+      if (blocked?.reason === why.words && blocked.short === why.short) {
+        return row;
+      }
+      return {
+        ...row,
+        does: 'open',
+        blocked: {
+          reason: why.words,
+          fix: 'open',
+          mac: true,
+          short: why.short,
+        },
+      };
+    }
+    if (!row.blocked) return row;
+    // It can run now: ↵ does what it would have, unless the files say
+    // otherwise.
+    const rest: HeldRow = { ...row };
+    delete rest.blocked;
+    const launch = launchOf(row.toolId);
+    const kind = heldKindOf(row.id);
+    const these = kind ? facts.filter((one) => one.kind === kind) : facts;
+    const does: HeldRow['does'] =
+      row.section === 'now' && launch && runsFor(row.toolId, launch, these)
+        ? 'run'
+        : 'open';
+    return dimRows([{ ...rest, does }], facts, launchOf)[0];
+  });
 }
 
 /** What one check says of these files: its reason, if it says so of every
@@ -512,10 +575,13 @@ export function quickActions(
   tools: readonly ToolInfo[],
   launchOf: (toolId: string) => Launch | undefined,
   facts: readonly HeldFacts[],
+  cantRun?: (toolId: string) => CantRun | null,
 ): QuickAction[] {
   return tools.flatMap((tool): QuickAction[] => {
     const launch = launchOf(tool.id);
     if (!launch || tool.oneFile) return [];
+    // What this Mac can't run now isn't offered to run at once.
+    if (cantRun?.(tool.id)) return [];
     if (launch.refuses && problemOf(launch.refuses, facts)) return [];
     // What has to be given on its page first can't be run from here.
     if (launch.needsPage && problemOf(launch.needsPage, facts)) return [];

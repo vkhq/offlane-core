@@ -61,12 +61,15 @@ test('⌘K runs on a file what runs on several at once, as it is or its first ch
   assert.deepEqual(of('b.wav', 'audio'), [
     'Clean Up Audio',
     'Convert to MP3 (mp3)',
+    'Transcribe as Plain Text (plain-text)',
   ]);
   assert.deepEqual(of('b.MP3', 'audio'), [
     'Clean Up Audio',
     'Convert to M4A (m4a)',
+    'Transcribe as Plain Text (plain-text)',
   ]);
   assert.deepEqual(of('c.mov', 'video'), [
+    'Transcribe as Plain Text (plain-text)',
     'Compress Video',
     'Convert to MP4 (mp4)',
     'Mute Video',
@@ -74,6 +77,7 @@ test('⌘K runs on a file what runs on several at once, as it is or its first ch
   assert.deepEqual(of('d.png', 'image'), [
     'Compress Images',
     'Convert to JPEG (jpeg)',
+    'Remove Background',
     'Remove Metadata',
     'Resize to 1920 px (1920-px)',
     'Rotate 90° Right (90-right)',

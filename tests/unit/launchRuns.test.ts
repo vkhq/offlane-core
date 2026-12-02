@@ -22,12 +22,14 @@ import { Engines, setEngines } from '../../main/engines';
 import type { HelperRun } from '../../main/helper/run';
 import { setImageRunner } from '../../main/images/pool';
 import type { ImageOp } from '../../main/images/plan';
+import type { CutoutOp } from '../../shared/images/cutout';
 import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
 import {
   checkLaunch,
   launchValues,
   runs,
   type Values,
+  withLanguages,
 } from '../../shared/launcher/launch';
 import type { ToolJob } from '../../shared/tools';
 import { loadTools, type ToolFiles } from './toolLaunches';
@@ -73,9 +75,13 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'video-to-gif': { kind: 'editor' },
   'replace-audio': { kind: 'editor' },
   'burn-in-subtitles': { kind: 'editor' },
-  transcribe: { kind: 'editor' },
-  translate: { kind: 'editor' },
-  summarize: { kind: 'editor' },
+  transcribe: {
+    kind: 'choice',
+    first: ['Transcribe as Plain Text', 'Transcribe as SRT'],
+  },
+  // Its choices are this Mac's languages: none until they are known.
+  translate: { kind: 'choice' },
+  summarize: { kind: 'instant' },
   'compress-images': { kind: 'instant' },
   'extract-text': { kind: 'instant' },
   'convert-images': {
@@ -91,7 +97,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
     first: ['Rotate 90° Right', 'Rotate 90° Left'],
   },
   'remove-metadata': { kind: 'instant' },
-  'remove-background': { kind: 'editor' },
+  'remove-background': { kind: 'instant' },
   'convert-video': {
     kind: 'choice',
     first: ['Convert to MP4', 'Convert to MOV'],
@@ -154,7 +160,7 @@ describe('every tool with a back end', () => {
 /** A folder with stand-ins for ffmpeg and ffprobe, and the files run on. */
 let root = '';
 let log = '';
-const ops: ImageOp[] = [];
+const ops: (ImageOp | CutoutOp)[] = [];
 
 before(() => {
   root = realpathSync(mkdtempSync(path.join(tmpdir(), 'launch-runs-')));
@@ -243,6 +249,10 @@ exit 0
   );
   writeFileSync(path.join(root, 'in', 'clip.mov'), 'not a real video');
   writeFileSync(path.join(root, 'in', 'song.wav'), 'not a real sound');
+  writeFileSync(
+    path.join(root, 'in', 'notes.txt'),
+    'Everything stays on this Mac.\n\nNothing is sent anywhere.\n',
+  );
   // A PNG's first bytes, as the image tools look at them.
   writeFileSync(
     path.join(root, 'in', 'photo.png'),
@@ -251,7 +261,7 @@ exit 0
   // The image worker, as a stand-in that notes what it was asked.
   setImageRunner({
     run: async (job) => {
-      ops.push(job.op as ImageOp);
+      ops.push(job.op);
       const file = path.join(job.dir, 'made.png');
       writeFileSync(file, 'made');
       return { file, ext: 'png' };
@@ -260,20 +270,62 @@ exit 0
 });
 
 /** A stand-in for the Mac helper: notes what it was asked, as the FFmpeg
- *  scripts do, and finds one line of text in any picture. */
-const helperRun = ((command: string, request: unknown) => {
+ *  scripts do, and answers each command as the Mac would: one line of text
+ *  in any picture, one subject, one sentence heard, every text translated
+ *  and every summary written. */
+const helperRun = ((
+  command: string,
+  request: Record<string, unknown>,
+  options?: {
+    onSegment?: (segment: { start: number; end: number; text: string }) => void;
+  },
+) => {
   writeFileSync(log, `${command}\n${JSON.stringify(request)}\n`, {
     flag: 'a',
   });
-  return Promise.resolve({
-    pages: [
-      {
-        lines: [{ text: 'Hello', box: [0.1, 0.1, 0.5, 0.1], confidence: 1 }],
-        language: 'en-US',
-      },
-    ],
-  });
+  switch (command) {
+    case 'lift-subject':
+      writeFileSync(String(request.out), 'a cut-out');
+      return Promise.resolve({ width: 4, height: 4, subjects: 1 });
+    case 'speech-language':
+    case 'translation-language':
+      return Promise.resolve({ status: 'installed' });
+    case 'transcribe':
+      options?.onSegment?.({ start: 0, end: 2, text: 'Hello there.' });
+      return Promise.resolve({ language: 'en-US', seconds: 2 });
+    case 'translate':
+      // Never the language asked for: that would be nothing to do.
+      return Promise.resolve({
+        from: request.to === 'en' ? 'fr' : 'en',
+        texts: (request.texts as string[]).map((text) => `[fr] ${text}`),
+      });
+    case 'count-tokens':
+      return Promise.resolve({ tokens: 20 });
+    case 'generate':
+      return Promise.resolve({ text: 'A short summary.' });
+    default:
+      return Promise.resolve({
+        pages: [
+          {
+            lines: [
+              { text: 'Hello', box: [0.1, 0.1, 0.5, 0.1], confidence: 1 },
+            ],
+            language: 'en-US',
+          },
+        ],
+      });
+  }
 }) as unknown as HelperRun;
+
+/** What main knows of the Mac's languages, for the values only it gives. */
+const mac = {
+  choices: {
+    'text-languages': ['en-US'],
+    'speech-languages': ['en-US'],
+    'translation-languages': ['en', 'fr'],
+  },
+  preferred: ['fr-FR'],
+};
 
 /** Engines on a Mac that can do everything, through the stand-in. */
 const engines = new Engines({
@@ -290,7 +342,7 @@ const engines = new Engines({
       text: { available: true, languages: ['en-US'] },
       subject: { available: true },
       speech: { available: true, languages: ['en-US'], installed: ['en-US'] },
-      translation: { available: true, languages: ['en'] },
+      translation: { available: true, languages: ['en', 'fr'] },
       model: { availability: 'available', contextSize: 4096 },
     },
   }),
@@ -310,7 +362,7 @@ after(() => {
 async function runTool(
   tool: ToolFiles,
   values: Values,
-): Promise<{ job: ToolJob; args: string; op?: ImageOp }> {
+): Promise<{ job: ToolJob; args: string; op?: ImageOp | CutoutOp }> {
   const handler = (
     require(path.join(tool.dir, 'handler.ts')) as { default: ToolHandler }
   ).default;
@@ -328,11 +380,14 @@ async function runTool(
     getOutputDir: () => path.join(root, 'out'),
     engineOffers: (toolId) => engines.offersFor(toolId),
   });
-  const input = {
-    video: 'clip.mov',
-    audio: 'song.wav',
-    image: 'photo.png',
-  }[tool.accepts[0] as 'video' | 'audio' | 'image'];
+  // Documents have no kind of their own: a text tool reads a .txt.
+  const input = tool.readsText
+    ? 'notes.txt'
+    : {
+        video: 'clip.mov',
+        audio: 'song.wav',
+        image: 'photo.png',
+      }[tool.accepts[0] as 'video' | 'audio' | 'image'];
   const ended = new Promise<ToolJob>((resolve) =>
     queue.on('job-updated', (job) => {
       if (job.status !== 'queued' && job.status !== 'running') resolve(job);
@@ -344,13 +399,14 @@ async function runTool(
     values,
   });
   const job = await ended;
-  return { job, args: readFileSync(log, 'utf8'), op: ops[0] };
+  // What the image worker was asked last: what was written.
+  return { job, args: readFileSync(log, 'utf8'), op: ops.at(-1) };
 }
 
 /** What a run of each choice must have asked for, to have done something. */
 const proof: Record<
   string,
-  (run: { args: string; op?: ImageOp }, values: Values) => boolean
+  (run: { args: string; op?: ImageOp | CutoutOp }, values: Values) => boolean
 > = {
   'compress-video': ({ args }) => /\n-b:v\n/.test(args),
   'mute-video': ({ args }) => /\n-an\n/.test(args) && /\ncopy\n/.test(args),
@@ -392,6 +448,18 @@ const proof: Record<
     op?.kind === 'resize' && op.width === Number.parseInt(String(width), 10),
   'rotate-images': ({ op }) => op?.kind === 'rotate' && op.turn !== 0,
   'extract-text': ({ args }) => args.startsWith('recognize-text\n'),
+  'remove-background': ({ args, op }) =>
+    args.startsWith('lift-subject\n') &&
+    op?.kind === 'cutout' &&
+    op.background === null &&
+    op.format === 'png',
+  // Heard in the person's own language of those this Mac has.
+  transcribe: ({ args }) => args.includes('transcribe\n{"audio":'),
+  // Into the language the choice names.
+  translate: ({ args }, { to }) =>
+    args.includes(`translate\n{"from":null,"to":"${String(to)}"`),
+  summarize: ({ args }) =>
+    args.includes('generate\n') && args.includes('one paragraph'),
   'remove-metadata': ({ op }) =>
     op?.kind === 'strip' &&
     op.drop.location &&
@@ -427,10 +495,18 @@ describe('every row that runs', () => {
   for (const tool of runners) {
     const { launch } = tool;
     if (!launch) continue;
-    const choices = launch.choices?.map(({ id }) => id) ?? [undefined];
+    // A choice of language is one of the Mac's (Translate's).
+    const made = launch.languages
+      ? withLanguages(launch, tool.options, mac)
+      : launch;
+    const choices = made.choices?.map(({ id }) => id) ?? [undefined];
     for (const choice of choices) {
       test(`${tool.id}${choice ? `: ${choice}` : ''} runs, and does something`, async () => {
-        const values = launchValues(tool.options, launch, { choice, facts });
+        const values = launchValues(tool.options, made, {
+          choice,
+          facts,
+          mac,
+        });
         assert.ok(values);
         const run = await runTool(tool, values);
         assert.equal(run.job.status, 'done', run.job.error ?? '');

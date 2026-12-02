@@ -66,8 +66,16 @@ export interface HeldRow {
   does: 'run' | 'open';
   /** Shown dimmed, and can't be run: "Needs the Media toolkit". With a
    *  fix, ↵ opens its tool, where it is put right: the toolkit installed
-   *  there, or what only its page can take (a PDF's password) given. */
-  blocked?: { reason: string; fix?: 'install-toolkit' | 'open' };
+   *  there, or what only its page can take (a PDF's password) given. One
+   *  this Mac can't run (`mac`) says why in a few words (`short`) in place
+   *  of its detail, and is dimmed or not again as the Mac's answer
+   *  changes. */
+  blocked?: {
+    reason: string;
+    fix?: 'install-toolkit' | 'open';
+    mac?: true;
+    short?: string;
+  };
   /** Shown only once something is typed: there are more rows than fit. */
   typed?: true;
   /** What was done last to a file of this kind: selected to begin with. */
@@ -385,7 +393,9 @@ const rowItem = (row: HeldRow): LauncherItem => ({
   id: row.id,
   source: 'held',
   title: row.title,
-  ...(row.detail && { subtitle: row.detail }),
+  ...((row.blocked?.short ?? row.detail) && {
+    subtitle: row.blocked?.short ?? row.detail,
+  }),
   ...(row.toolId && { does: row.does }),
   ...(row.blocked && { dimmed: row.blocked.reason }),
   actions: heldActions(row),

@@ -391,7 +391,7 @@ export function engineSize(bytes: number): string {
 }
 
 /** The short words for why macOS's engine can't run, beside its row. */
-function shortReason(area: EngineArea, reason: Reason | null): string {
+export function shortReason(area: EngineArea, reason: Reason | null): string {
   switch (reason?.code) {
     case 'checking':
       return 'Checking…';

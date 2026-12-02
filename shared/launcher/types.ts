@@ -4,6 +4,7 @@ import type { ExternalToolId } from '../externalTools';
 import type { FileKind } from '../fileKinds';
 import type { SettingValue } from '../tools';
 import type { SavedFile } from '../types';
+import type { CantRun } from './cantRun';
 import type { CalcAnswer } from './calc/types';
 import type { ClipboardSettings, ClipKind } from './clipboard';
 import type { BindingRow } from './bindings';
@@ -334,6 +335,9 @@ export interface LauncherState {
   /** The tools that can do their work: only these are listed. It doesn't
    *  change while the app runs. */
   ready: string[];
+  /** Why this Mac can't run each of them that it can't now, by tool id:
+   *  its row is dimmed, saying so. */
+  cantRun: Record<string, CantRun>;
   /** What use has taught the launcher, for ranking (launcher.json). */
   frecency: FrecencyTable;
   affinity: Record<string, FrecencyTable>;
