@@ -109,6 +109,7 @@ const good: PdfJob[] = [
       comments: false,
     },
   },
+  { kind: 'render-for-text', input: '/a.pdf', pages: [0, 3] },
 ];
 
 describe('PDF jobs', () => {

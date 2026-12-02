@@ -869,6 +869,11 @@ export {
 // it, so pages a person typed can be read as the ones they mean.
 export { pdfPages } from '../main/pdf/facts';
 
+// The words on every page of a PDF, and a job run for work that saves
+// nothing for the person (Extract Text draws scanned pages to read them).
+export { pdfText } from '../main/pdf/facts';
+export { pdfJobs } from '../main/pdf/pool';
+
 // A saved signature's picture as a PNG, by the id a screen placed it by.
 export { SignatureGone, signaturePng } from '../main/pdf/signatures';
 

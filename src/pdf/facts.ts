@@ -5,15 +5,18 @@
 // again, so the job itself is given whole page numbers, as it is always.
 //
 // The launcher asks the same of the PDFs it holds, to say how many pages
-// each has, or that one is locked, before anything is run on it.
+// each has, or that one is locked, before anything is run on it. Extract
+// Text asks for the words on every page, to use a PDF's own text where it
+// has some.
 //
 // No Electron import, so tests drive it with a reader over a fake worker.
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 import { isJobPath } from '../../shared/pdf/jobs';
+import type { PageText } from '../../shared/pdf/text';
 import type { PdfId, PdfOpened } from '../../shared/pdf/types';
-import { PdfError } from './messages';
+import { CANCELLED, PdfError } from './messages';
 import { pdfReader } from './reader';
 
 /** How many pages a PDF has, and each one's label. */
@@ -35,6 +38,9 @@ export const PAGES_WRONG_PASSWORD =
 export const PAGES_GONE = 'The PDF was moved or deleted. Choose it again.';
 /** Said when the file is too big to open. */
 export const PAGES_TOO_BIG = 'This PDF is too big for Offlane to open.';
+/** Said when a PDF asks not to have its text copied. */
+export const PAGES_COPY_LIMITED =
+  'This PDF doesn’t allow its text to be copied. If it’s yours, Remove Password can take that limit off.';
 /** Said when the reader has too much open already. */
 export const PAGES_BUSY =
   'Offlane has too many PDFs open. Close some, then try again.';
@@ -66,26 +72,79 @@ export async function pdfPages(
   const doc: PdfId = randomBytes(18).toString('base64url');
   const options = { priority: 1 as const, signal };
   try {
-    let opened = await reader.ask({ do: 'open', doc, path: file }, options);
-    if (opened.state === 'locked') {
-      if (!password) throw new PdfError(PAGES_LOCKED);
-      opened = await reader.ask(
-        { do: 'unlock', doc, path: file, password },
-        options,
-      );
-      if (opened.state === 'locked') {
-        throw new PdfError(PAGES_WRONG_PASSWORD);
-      }
-    }
-    if (opened.state === 'failed') {
-      throw new PdfError(FAILED_WORDS[opened.reason] ?? PAGES_UNREADABLE);
-    }
-    const { pages } = opened.info;
+    const { pages } = (await opened(reader, doc, file, password, options)).info;
     return { count: pages.length, labels: pages.map((page) => page.label) };
   } finally {
     // Let go of it whatever happened; a reader that stopped holds nothing.
     reader.ask({ do: 'close', doc }).catch(() => {});
   }
+}
+
+/** One page's words, with its size in points as it is seen. */
+export interface PdfPageText {
+  width: number;
+  height: number;
+  text: PageText;
+}
+
+/**
+ * The words on the pages of the PDF at `input`, opened with `password` if
+ * it is locked, read in turn after what is on a PDF screen. Each page is
+ * handed to `take` as it is read, with how many there are, so none need be
+ * kept: reading stops when `take` says it has enough. Fails in words for
+ * the person, as `pdfPages` does, and refuses a PDF that asks not to have
+ * its text copied. Gives how many pages the PDF has.
+ */
+export async function pdfText(
+  input: string,
+  password: string,
+  signal: AbortSignal,
+  take: (page: PdfPageText, index: number, count: number) => boolean,
+): Promise<number> {
+  const file = path.resolve(input);
+  if (!isJobPath(file)) throw new PdfError(PAGES_UNREADABLE);
+  const reader = pdfReader();
+  const doc: PdfId = randomBytes(18).toString('base64url');
+  const options = { priority: 2 as const, signal };
+  try {
+    const { info } = await opened(reader, doc, file, password, options);
+    // The file's limits say what it holds back: copying, when set.
+    if (info.limits.copy) throw new PdfError(PAGES_COPY_LIMITED);
+    const count = info.pages.length;
+    for (const [page, { width, height }] of info.pages.entries()) {
+      if (signal.aborted) throw new PdfError(CANCELLED);
+      const text = await reader.ask({ do: 'text', doc, page }, options);
+      if (!take({ width, height, text }, page, count)) break;
+    }
+    return count;
+  } finally {
+    // Let go of it whatever happened; a reader that stopped holds nothing.
+    reader.ask({ do: 'close', doc }).catch(() => {});
+  }
+}
+
+/** Opens `file` as `doc`, with `password` if it is locked: its facts, or
+ *  words for the person on why it can't be opened. */
+async function opened(
+  reader: ReturnType<typeof pdfReader>,
+  doc: PdfId,
+  file: string,
+  password: string,
+  options: { priority: 1 | 2; signal?: AbortSignal },
+): Promise<Extract<PdfOpened, { state: 'ready' }>> {
+  let answer = await reader.ask({ do: 'open', doc, path: file }, options);
+  if (answer.state === 'locked') {
+    if (!password) throw new PdfError(PAGES_LOCKED);
+    answer = await reader.ask(
+      { do: 'unlock', doc, path: file, password },
+      options,
+    );
+    if (answer.state === 'locked') throw new PdfError(PAGES_WRONG_PASSWORD);
+  }
+  if (answer.state === 'failed') {
+    throw new PdfError(FAILED_WORDS[answer.reason] ?? PAGES_UNREADABLE);
+  }
+  return answer;
 }
 
 /**

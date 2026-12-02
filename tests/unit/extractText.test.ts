@@ -433,15 +433,6 @@ describe('Extract Text, run on the fake helper', () => {
     // The copy is gone once it has been read.
     assert.throws(() => readFileSync(image));
   });
-
-  test('a PDF isn’t read yet, and says so', async () => {
-    const pdf = path.join(root, 'Scan.pdf');
-    writeFileSync(pdf, '%PDF-1.4');
-    const { job, sent } = await extract(pdf);
-    assert.equal(job.status, 'failed');
-    assert.match(job.error ?? '', /can’t read PDFs yet/);
-    assert.deepEqual(sent, []);
-  });
 });
 
 describe('Extract Text’s words and launch', () => {
@@ -460,10 +451,16 @@ describe('Extract Text’s words and launch', () => {
     );
   });
 
-  test('runs on a held picture, not on a PDF yet', () => {
+  test('runs on a held picture or PDF; a locked PDF opens it', () => {
     const facts = { name: 'a', ext: 'png', count: 1 } as const;
-    assert.equal(launch.refuses?.({ ...facts, kind: 'image' }), null);
-    assert.ok(launch.refuses?.({ ...facts, ext: 'pdf', kind: 'pdf' }));
+    assert.equal(launch.refuses?.({ ...facts, kind: 'image' }) ?? null, null);
+    assert.equal(
+      launch.refuses?.({ ...facts, ext: 'pdf', kind: 'pdf' }) ?? null,
+      null,
+    );
+    assert.ok(
+      launch.needsPage?.({ ...facts, ext: 'pdf', kind: 'pdf', locked: true }),
+    );
   });
 
   test('keeps line breaks unless told not to', () => {

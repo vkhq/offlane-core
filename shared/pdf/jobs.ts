@@ -179,6 +179,15 @@ export type PdfJob =
       kind: 'remove-metadata';
       input: string;
       choice: MetadataChoice;
+    }
+  | {
+      /** Each of `pages` (from 0) drawn as a PNG for text recognition to
+       *  read, at the resolution `textScale` gives it, named by
+       *  `textPictureName`. Nothing is saved for the person: the pictures
+       *  are read, then deleted. */
+      kind: 'render-for-text';
+      input: string;
+      pages: number[];
     };
 
 export type PdfJobKind = PdfJob['kind'];
@@ -198,6 +207,7 @@ export const JOB_KINDS: readonly PdfJobKind[] = [
   'compress-compare',
   'redact',
   'remove-metadata',
+  'render-for-text',
 ];
 
 /** The passwords a job needs, beside it: those that open its inputs, by
@@ -542,6 +552,11 @@ function parseJob(raw: unknown): PdfJob | null {
       const choice = checkChoice(job.choice);
       if (!isJobPath(job.input) || !choice) return null;
       return { kind: 'remove-metadata', input: job.input, choice };
+    }
+    case 'render-for-text': {
+      const pages = pageList(job.pages);
+      if (!isJobPath(job.input) || !pages) return null;
+      return { kind: 'render-for-text', input: job.input, pages };
     }
     case 'stamp': {
       const stamp = checkStamp(job.stamp);

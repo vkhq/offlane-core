@@ -2,6 +2,7 @@ import {
   defineOptions,
   engine,
   macChoice,
+  password,
   select,
   toggle,
 } from '../../options';
@@ -15,4 +16,6 @@ export const options = defineOptions({
   // Each line as the picture has it, or a paragraph's lines joined, as the
   // text would be typed.
   keepLineBreaks: toggle('Keep Line Breaks', true),
+  // A locked PDF's password: kept in main, and named by a ticket in a run.
+  password: password('Password', 'If a PDF has one'),
 });

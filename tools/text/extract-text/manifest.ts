@@ -6,8 +6,7 @@ export default defineTool({
   name: 'Extract Text',
   description: 'Read the text out of images and scanned PDFs.',
   icon: ScanText,
-  // PDFs too, once it reads them.
-  accepts: ['image'],
+  accepts: ['image', 'pdf'],
   banner,
   needs: ['text'],
   keywords: [
