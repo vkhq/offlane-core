@@ -13,6 +13,7 @@
 import path from 'node:path';
 
 import type { PdfWeight } from '../../shared/pdf/compress';
+import { type WeightsPart, checkWeightsPart } from '../../shared/pdf/weights';
 import {
   type JobSecrets,
   type PdfJob,
@@ -121,7 +122,10 @@ export type ReaderAsk =
   | { do: 'search'; doc: PdfId; query: string; from: number; skip: number }
   | { do: 'fields'; doc: PdfId }
   | { do: 'picture'; doc: PdfId; page: number; width: PictureWidth }
-  | { do: 'links'; doc: PdfId; page: number };
+  | { do: 'links'; doc: PdfId; page: number }
+  /** What the pages from `from` on take of the file, for as many pages as
+   *  the reader looks through before it answers. */
+  | { do: 'weights'; doc: PdfId; from: number };
 
 export type ReaderAskKind = ReaderAsk['do'];
 
@@ -136,6 +140,7 @@ export const ASK_KINDS: readonly ReaderAskKind[] = [
   'fields',
   'picture',
   'links',
+  'weights',
 ];
 
 /** A page's picture, as the reader draws it. */
@@ -156,6 +161,7 @@ export type ReaderAnswers = {
   fields: FormField[];
   picture: PagePicture;
   links: PageLink[];
+  weights: WeightsPart;
 };
 
 /** Main to the reader: answer this, or stop working on it. */
@@ -383,6 +389,8 @@ export function checkAsk(raw: unknown): ReaderAsk | null {
             width: ask.width as PictureWidth,
           }
         : null;
+    case 'weights':
+      return isPage(ask.from) ? { do: 'weights', doc, from: ask.from } : null;
     default:
       return null;
   }
@@ -550,6 +558,8 @@ export function checkAnswer(ask: ReaderAsk, value: unknown): unknown {
       return checkPageText(value, ask.page, MAX_JOB_PAGES) ?? undefined;
     case 'links':
       return checkLinks(value, MAX_JOB_PAGES) ?? undefined;
+    case 'weights':
+      return checkWeightsPart(value, ask.from, MAX_JOB_PAGES) ?? undefined;
     case 'picture': {
       const picture = record(value);
       if (

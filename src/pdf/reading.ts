@@ -21,6 +21,11 @@ import {
 } from '../../shared/pdf/text';
 import type { PageLink } from '../../shared/pdf/links';
 import { MAX_PDF_PAGES } from '../../shared/pdf/types';
+import {
+  type PageWeights,
+  type WeightsPart,
+  gatherWeights,
+} from '../../shared/pdf/weights';
 import { CANCELLED, PdfError, isPdfId } from './messages';
 import type { PdfDocs } from './docs';
 
@@ -37,6 +42,8 @@ const isPage = (value: unknown): value is number =>
 /** How soon these answers are wanted: after the pictures on screen, which
  *  a person sees first, and before the rest. */
 const NEAR = 1;
+/** How soon sizes are wanted: after every picture asked for. */
+const LAST = 2;
 
 export class PdfReading {
   /** The search going for each window and PDF, so a new one stops it. */
@@ -127,6 +134,34 @@ export class PdfReading {
     } finally {
       if (this.searches.get(key) === controller) this.searches.delete(key);
     }
+  }
+
+  /**
+   * What each page of the PDF `id` takes of its file, for saying how big a
+   * part cut from it would be. Asked of the reader in parts, as a search
+   * is, each after the pictures waiting, so pages on screen come first.
+   */
+  async weights(owner: number, id: unknown): Promise<PageWeights> {
+    if (!isPdfId(id)) throw new PdfError(REFUSED);
+    const parts: WeightsPart[] = [];
+    let from: number | null = 0;
+    let count = 0;
+    while (from !== null) {
+      const part: WeightsPart = await this.docs.read(
+        owner,
+        { do: 'weights', doc: id, from },
+        { priority: LAST },
+      );
+      // Every part is of the same PDF; one that says otherwise was of a
+      // PDF opened again meanwhile, and the sizes would be mixed.
+      if (parts.length > 0 && part.pages !== count) {
+        throw new PdfError(REFUSED);
+      }
+      count = part.pages;
+      parts.push(part);
+      from = part.next;
+    }
+    return gatherWeights(parts, count);
   }
 
   /** Stops the search the window `owner` has going in the PDF `id`, if

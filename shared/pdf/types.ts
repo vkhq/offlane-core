@@ -6,6 +6,7 @@ import type { PresetName } from './compress';
 import type { CompressCompared, CompressEstimate } from './looks';
 import type { PageLink } from './links';
 import type { FormField, Hit, OutlineItem, PageText } from './text';
+import type { PageWeights } from './weights';
 
 /** A random id for one open PDF, which belongs to one window and dies with
  *  its tab. Matches ^[A-Za-z0-9_-]{16,64}$. */
@@ -76,6 +77,8 @@ export const PDF_IPC = {
   // How making a PDF smaller would come out, before it is made.
   estimate: 'pdf:estimate',
   compare: 'pdf:compare',
+  // What each page takes of its file, for the size of a part.
+  weights: 'pdf:weights',
 } as const;
 
 /** Whether an open PDF's file is as it was opened, changed, or gone. */
@@ -145,4 +148,7 @@ export interface PdfApi {
     preset: PresetName,
     width: number,
   ): Promise<CompressCompared>;
+  /** What each of its pages takes of its file, so a part cut from it can
+   *  be told its size before it is saved. Takes a while on a long PDF. */
+  weights(id: PdfId): Promise<PageWeights>;
 }

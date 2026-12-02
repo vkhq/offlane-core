@@ -92,6 +92,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'remove-password': { kind: 'editor' },
   'organize-pdf': { kind: 'editor' },
   'delete-pages': { kind: 'editor' },
+  'split-pdf': { kind: 'editor' },
   'images-to-pdf': { kind: 'editor' },
   'compress-pdf': { kind: 'editor' },
 };
