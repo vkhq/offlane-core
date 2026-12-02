@@ -1,7 +1,9 @@
-import { defineOptions, file, info, toggle } from '../../options';
+import { volumes } from '../../../shared/media/replaceAudio';
+import { defineOptions, file, select, toggle } from '../../options';
 
 export const options = defineOptions({
   audio: file('Audio', 'audio/*'),
   loopToFill: toggle('Loop to Fill'),
-  video: info('Video', 'Unchanged'),
+  volume: select('Volume', [...volumes]),
+  keepOriginal: toggle('Keep Original Sound'),
 });

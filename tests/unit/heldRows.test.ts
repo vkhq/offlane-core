@@ -77,7 +77,6 @@ describe('the rows offered', () => {
     assert.deepEqual(shown(rows), [
       'now · Compress Video · run',
       'now · Convert to MP4 · run',
-      'now · Convert to MOV · run',
       'now · Extract Original Audio · open',
       'now · Mute Video · run',
       'now · Resize to 1920 × 1080 · run',
@@ -87,6 +86,7 @@ describe('the rows offered', () => {
       'adjust · Trim Video · open',
       'adjust · Video to GIF · open',
       'adjust · Crop Video · open',
+      'adjust · Replace Audio · open',
     ]);
     assert.ok(shown(rows).length <= MAX_ROWS);
     // Each tool that takes one video has a row before typing.
@@ -122,6 +122,7 @@ describe('the rows offered', () => {
       'now · Mute Video · run',
       'adjust · Merge Videos · open',
       'adjust · Convert Video… · open',
+      'adjust · Replace Audio · open',
     ]);
   });
 
@@ -133,15 +134,16 @@ describe('the rows offered', () => {
     const rows = rowsFor(['video'], {
       used: { 'rotate-video': 3, 'crop-video': 1 },
     });
+    // Its second choice has no room: every tool has a row first.
     assert.deepEqual(shown(rows).slice(0, 2), [
       'now · Rotate 90° Right · run',
-      'now · Rotate 90° Left · run',
+      'now · Compress Video · run',
     ]);
     assert.deepEqual(
       rows
         .filter(({ section, typed }) => section === 'adjust' && !typed)
         .map(({ title }) => title),
-      ['Crop Video', 'Trim Video', 'Video to GIF'],
+      ['Crop Video', 'Trim Video', 'Video to GIF', 'Replace Audio'],
     );
   });
 
