@@ -236,7 +236,7 @@ describe('PDF jobs', () => {
   });
 
   test('a redaction names at least one place, each on a page and sensible', () => {
-    const redact = good[good.length - 1];
+    const redact = good.find((job) => job.kind === 'redact')!;
     assert.equal(redact.kind, 'redact');
     const mark = { page: 0, box: [0, 0, 10, 10] };
     for (const raw of [
@@ -270,7 +270,10 @@ describe('PDF jobs', () => {
   });
 
   test('counts a job’s inputs', () => {
-    assert.deepEqual(good.map(jobInputs), [1, 1, 1, 2, 1, 1, 1, 1, 1, 1]);
+    assert.deepEqual(
+      good.map(jobInputs),
+      good.map((job) => (job.kind === 'from-pictures' ? 2 : 1)),
+    );
   });
 });
 
