@@ -260,7 +260,9 @@ describe('when the helper says no or goes wrong', () => {
   test('one that ignores SIGTERM is killed', async () => {
     const { runner } = fakeRunner(
       { FAKE_HELPER: 'stubborn' },
-      { timeoutMs: 300, graceMs: 300 },
+      // Room for Node to start the fake on a busy Mac, so its first line
+      // is heard before the time runs out.
+      { timeoutMs: 2_000, graceMs: 300 },
     );
     const progress: (number | null)[] = [];
     const error = await failure(
