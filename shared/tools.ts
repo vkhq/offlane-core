@@ -896,6 +896,14 @@ export type ToolsApi = {
     id: string,
     index?: number,
   ) => Promise<import('./textResult').OutputText>;
+  /**
+   * Readies the file a finished transcript was made from to play from its
+   * times, on the transcript's card: only for a run this page started,
+   * of a tool whose times are its source's (see playsSource).
+   */
+  playSource: (id: string) => Promise<import('./types').PlaybackSource>;
+  /** Stops readying it, when its card goes first. */
+  cancelSource: (id: string) => Promise<void>;
   onJobRemoved: (cb: (id: string) => void) => () => void;
   /**
    * Runs a tool on an editor's file as a preview of what it will make (only

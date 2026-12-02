@@ -36,6 +36,7 @@ import {
 import type { MacChoices, Reason } from '../../shared/helper/reasons';
 import { type EngineOffer, engineForRun } from '../../shared/engines';
 import { type EngineFiles, offersForFiles } from '../../shared/media/engines';
+import { isTimed, playsSource, textKindOf } from '../../shared/textResult';
 import { validateUrl } from '../engine/args';
 import { run } from '../engine/runner';
 import { isFile } from '../files';
@@ -396,6 +397,26 @@ export class ToolQueue extends EventEmitter<{
       }
     }
     return undefined;
+  }
+
+  /**
+   * The file a finished transcript was made from, to play from its times:
+   * only for a run of a tool whose times are its source's (see
+   * playsSource), that made one subtitle file, from a file rather than a
+   * link. Undefined for anything else.
+   */
+  sourceOf(id: string): string | undefined {
+    const entry = this.entries.get(id);
+    if (entry?.job.status !== 'done' || !playsSource(entry.job.toolId)) {
+      return undefined;
+    }
+    const [output] = entry.outputs;
+    const kind = entry.outputs.length === 1 ? textKindOf(output) : null;
+    const [source] = entry.inputs;
+    if (!kind || !isTimed(kind) || !source || !path.isAbsolute(source)) {
+      return undefined;
+    }
+    return source;
   }
 
   /**

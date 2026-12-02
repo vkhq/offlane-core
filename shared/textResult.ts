@@ -1,7 +1,8 @@
 // A text tool's result, shown as its text on its card: which outputs are
 // text, how their bytes become text, the times in a subtitle file, how much
-// of it the card shows at first, and the line under it saying where it was
-// made. No Electron, Node or React imports, so every side loads it.
+// of it the card shows at first, the line under it saying where it was
+// made, and a transcript's lines as they play and as keys move among them.
+// No Electron, Node or React imports, so every side loads it.
 
 /** The most of a text output that is read for its card: larger ones are
  *  refused, not cut, so the card never shows half a file as if it were all. */
@@ -213,4 +214,58 @@ export function madeOnThisMac(toolId: string, engine?: string): string | null {
   return toolId === 'summarize'
     ? `${withEngine}. Check it before relying on it.`
     : withEngine;
+}
+
+/** Tools whose transcript's times are times in the file they were run on,
+ *  so pressing one plays that file from there. Main holds a page to the
+ *  same list when it asks to play a run's source. */
+const playsItsSource = new Set(['transcribe']);
+
+/** Whether a run of `toolId` plays its source from its transcript's times. */
+export const playsSource = (toolId: string): boolean =>
+  playsItsSource.has(toolId);
+
+/**
+ * The cue being heard `seconds` in: of those it falls within (from its
+ * start, up to its end), the one that started last. Null in a pause
+ * between cues, before the first and after the last.
+ */
+export function cueAt(cues: readonly Cue[], seconds: number): number | null {
+  let found: number | null = null;
+  for (let index = 0; index < cues.length; index += 1) {
+    const cue = cues[index];
+    // Sorted by start, so none later can hold it.
+    if (cue.start > seconds) break;
+    if (seconds < cue.end || (cue.end === cue.start && seconds === cue.start)) {
+      found = index;
+    }
+  }
+  return found;
+}
+
+/**
+ * Where a key moves among `count` lines from line `at`: ↑ and ↓ to the
+ * one before or after (staying at the first or last), Home and End to the
+ * first or last. Null for any other key, or no lines.
+ */
+export function lineAfterKey(
+  at: number,
+  key: string,
+  count: number,
+): number | null {
+  if (count <= 0) return null;
+  const last = count - 1;
+  const from = Math.min(Math.max(0, at), last);
+  switch (key) {
+    case 'ArrowUp':
+      return Math.max(0, from - 1);
+    case 'ArrowDown':
+      return Math.min(last, from + 1);
+    case 'Home':
+      return 0;
+    case 'End':
+      return last;
+    default:
+      return null;
+  }
 }

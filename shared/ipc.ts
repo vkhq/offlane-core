@@ -64,6 +64,8 @@ export const IPC = {
   toolsCancelPreview: 'tools:cancel-preview',
   toolsGifBytes: 'tools:gif-bytes',
   toolsOutputText: 'tools:output-text',
+  toolsPlaySource: 'tools:play-source',
+  toolsCancelSource: 'tools:cancel-source',
   toolsRenameInfo: 'tools:rename-info',
   toolsUndo: 'tools:undo',
   sessionsSave: 'sessions:save',
