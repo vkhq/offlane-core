@@ -142,8 +142,9 @@ export interface HeldRowsInput {
   /** What a tool's row says it will do: "quality 80". */
   detailOf?: (toolId: string) => string | undefined;
   /** The toolkit a tool needs that isn't installed, by name ("Media"), or
-   *  null. */
-  missingToolkit?: (toolId: string) => string | null;
+   *  null: for a run on the files called `names`, as an engine may need
+   *  none. */
+  missingToolkit?: (toolId: string, names?: readonly string[]) => string | null;
   /** Why this Mac can't run a tool now, or null (cantRun.ts). */
   cantRun?: (toolId: string) => CantRun | null;
   /** Of several kinds, what is offered for those of each kind alone. */
@@ -274,7 +275,10 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
       if (only && (tool.oneFile || launch.kind === 'editor')) continue;
       const detail = detailOf?.(tool.id);
       // Its own page asks for the toolkit, and installs it: there it opens.
-      const toolkit = input.missingToolkit?.(tool.id);
+      const toolkit = input.missingToolkit?.(
+        tool.id,
+        input.facts?.map((one) => one.name),
+      );
       // ↵ runs it, unless it must be opened, here or for this file.
       const does: HeldRow['does'] =
         !toolkit && runsFor(tool.id, launch, scope.facts) ? 'run' : 'open';

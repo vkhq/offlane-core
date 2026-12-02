@@ -8,6 +8,7 @@ export default defineTool({
   icon: MessageSquareText,
   accepts: ['video'],
   banner,
+  // FFmpeg's engine only: macOS's needs no download.
   requires: ['media'],
   keywords: [
     'captions',

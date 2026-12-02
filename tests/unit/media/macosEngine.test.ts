@@ -3,8 +3,9 @@
 // through the queue as the app runs them: the first two on the fake Mac
 // helper (which writes "video" where it is told to), Record Audio on a
 // fake afconvert that copies the take and writes down what it was asked.
-// Lengths and sound are read by FFmpeg as in the app, so the first two
-// skip, saying why, where there is none.
+// Lengths and sound are read by macOS on its engine (the fake helper's
+// probe-media), so no FFmpeg is needed but where FFmpeg runs or makes the
+// files: those tests skip, saying why, where there is none.
 import assert from 'node:assert/strict';
 import {
   copyFileSync,
@@ -123,6 +124,14 @@ function ended(queue: ToolQueue, id: string): Promise<ToolJob> {
 
 /** What the fake helper was asked, from its log. */
 function asked(log: string) {
+  return everything(log).filter(
+    // Measuring each file comes first, and is looked at on its own below.
+    ({ command }) => command !== 'probe-media',
+  );
+}
+
+/** Everything the fake helper was asked, in order, from its log. */
+function everything(log: string) {
   return readFileSync(log, 'utf8')
     .trim()
     .split('\n')
@@ -170,6 +179,13 @@ describe('Replace Audio on macOS’s engine', { skip: noFfmpeg ?? false }, () =>
     assert.equal(
       readFileSync(path.join(out, 'clip-new-audio.mp4'), 'utf8'),
       'video',
+    );
+    // Both files measured by macOS, then the video made.
+    assert.deepEqual(
+      everything(log).map(({ command, request }) =>
+        command === 'probe-media' ? request.file : command,
+      ),
+      [video, audio, 'replace-audio'],
     );
     const [{ command, request }] = asked(log);
     assert.equal(command, 'replace-audio');
@@ -283,10 +299,8 @@ describe('Replace Audio on macOS’s engine', { skip: noFfmpeg ?? false }, () =>
     });
     const done = await ended(queue, job.id);
     assert.equal(done.status, 'failed');
-    assert.equal(
-      done.error,
-      'macOS couldn’t read clip.mp4 or tone.m4a. Choose FFmpeg under Engine.',
-    );
+    // Said as it measures the video, before anything is made.
+    assert.equal(done.error, 'macOS can’t read clip.mp4.');
     assert.deepEqual(readdirSync(out), []);
   });
 

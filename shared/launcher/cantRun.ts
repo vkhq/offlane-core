@@ -11,6 +11,7 @@ import {
   type Reason,
   speechLanguageReason,
 } from '../helper/reasons';
+import { offersForFiles } from '../media/engines';
 import { engineOption, isShown, type Options } from '../tools';
 import type { Values } from './launch';
 
@@ -104,4 +105,33 @@ export function cantRun({
     if (reason) return said(reason);
   }
   return null;
+}
+
+/**
+ * The engine a run from the launcher would use, as the queue resolves it:
+ * the remembered choice in `values`, as it stands for the files held
+ * (macOS's can't be used for one it can't read), else the first. Null for
+ * a tool with no Engine option, or none to resolve to.
+ */
+export function launchEngine({
+  toolId,
+  options,
+  offers,
+  values,
+  names,
+}: {
+  toolId: string;
+  options: Options;
+  offers: readonly EngineOffer[];
+  values: Values | null;
+  /** The names of the files held. */
+  names: readonly string[];
+}): EngineOffer | null {
+  const found = engineOption(options);
+  if (!found) return null;
+  const chosen = values?.[found[0]];
+  return resolveEngine(
+    offersForFiles(toolId, offers, { inputs: names, attachments: {} }),
+    typeof chosen === 'string' ? chosen : '',
+  );
 }

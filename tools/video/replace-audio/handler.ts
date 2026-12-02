@@ -20,7 +20,7 @@ import {
   fileInput,
   h264Args,
   helperPaths,
-  probeMedia,
+  mediaFacts,
   runEngine,
   runFfmpeg,
   sourceVideoBitrate,
@@ -99,7 +99,7 @@ function engineWords(code: HelperErrorCode, video: string, audio: string) {
  * MP4, MOV and M4V reach it), into a folder of the run's own, from which
  * it is moved into place whole.
  */
-async function onMacos(
+async function makeOnMacos(
   context: Context,
   plan: {
     audio: string;
@@ -161,7 +161,9 @@ async function onMacos(
  * copied as it is; the sound is encoded as AAC at 192 kbps. The video's
  * length is always kept: shorter audio is followed by silence or, with
  * Loop to Fill, repeats; longer audio is cut at the video's end. Made by
- * macOS's engine or by FFmpeg, as the Engine option says.
+ * macOS's engine or by FFmpeg, as the Engine option says; macOS's needs
+ * no FFmpeg at all, so it measures the files itself and doesn't listen
+ * for an audio file that is only silence, as FFmpeg's does.
  */
 export default defineHandler({
   options,
@@ -171,12 +173,19 @@ export default defineHandler({
     if (!audio) throw new Error('Choose the audio to put in.');
     const name = path.basename(audio);
 
-    const video = await probeMedia(context, input);
+    // Measured as the engine works: by macOS on its own, so it needs no
+    // FFmpeg.
+    const onMacos = values.engine === MACOS;
+    const video = await mediaFacts(context, input, values.engine);
     if (!video.video)
       throw new Error('This file has no video to put audio in.');
-    const sound = await probeMedia(context, audio);
+    const sound = await mediaFacts(context, audio, values.engine);
     if (!sound.audio) throw new Error(`${name} has no sound in it.`);
-    if (await isSilent(context, audio, sound.duration, video.duration)) {
+    // Listening for silence is FFmpeg's; macOS's engine has no way to.
+    if (
+      !onMacos &&
+      (await isSilent(context, audio, sound.duration, video.duration))
+    ) {
       // Past the video by more than an encoder's padding.
       const longer =
         video.duration !== null &&
@@ -202,9 +211,9 @@ export default defineHandler({
         : null,
     ].filter(Boolean);
 
-    if (values.engine === MACOS) {
+    if (onMacos) {
       // The page and the queue have already kept other kinds from it.
-      await onMacos(context, {
+      await makeOnMacos(context, {
         audio,
         ext: output.ext,
         seconds: video.duration,

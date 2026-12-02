@@ -175,8 +175,9 @@ export const engineDefinition = (area: EngineArea, id: unknown) =>
 /** The helper's commands each area's macOS engine answers. */
 export const AREA_COMMANDS: Record<EngineArea, readonly HelperCommand[]> = {
   // Record Audio's conversion is afconvert's, which every Mac has, not
-  // the helper's.
-  media: ['replace-audio', 'burn-subtitles'],
+  // the helper's. Measuring a file and taking out its sound for speech
+  // are the media engine's too, whichever tool asks.
+  media: ['replace-audio', 'burn-subtitles', 'probe-media', 'extract-audio'],
   subject: ['lift-subject'],
   text: ['recognize-text'],
   speech: ['transcribe', 'speech-language'],

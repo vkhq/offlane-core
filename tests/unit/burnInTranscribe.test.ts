@@ -156,7 +156,9 @@ describe(
      * A queue for the tool, on the fake helper with `env`, saving into a
      * fresh folder. What the helper is asked is written down as it is
      * asked: for burn-subtitles, the subtitles it was given to draw; for
-     * transcribe, what the sound made for it is. `silent` hears nothing.
+     * transcribe, what the sound FFmpeg made for it is (the fake helper's
+     * own, on macOS's engine, is a stand-in with nothing to look at).
+     * `silent` hears nothing.
      */
     function queueFor(env: Record<string, string> = {}, silent = false) {
       const runner = new HelperRunner({
@@ -174,7 +176,10 @@ describe(
           );
         }
         if (command === 'transcribe') {
-          one.heard = probe((request as { audio: string }).audio).audio;
+          const byMacos = asked.some((was) => was.command === 'extract-audio');
+          if (!byMacos) {
+            one.heard = probe((request as { audio: string }).audio).audio;
+          }
           if (silent) {
             asked.push(one);
             return Promise.resolve({ language: 'en-US', seconds: 2 }) as never;
@@ -337,11 +342,18 @@ describe(
       const { job: done } = await ended(queue, job.id);
       assert.equal(done.status, 'done', done.error ?? '');
       assert.deepEqual(readdirSync(out), ['clip-subtitled.mp4']);
+      // Measured, and its sound taken out, by macOS too: no FFmpeg.
       assert.deepEqual(
         asked.map((one) => one.command),
-        ['speech-language', 'transcribe', 'burn-subtitles'],
+        [
+          'speech-language',
+          'probe-media',
+          'extract-audio',
+          'transcribe',
+          'burn-subtitles',
+        ],
       );
-      assert.equal(asked[2].text, heardSubtitles(heardLines)!.text);
+      assert.equal(asked[4].text, heardSubtitles(heardLines)!.text);
     });
 
     test('a language still to download stops it before any work', async () => {

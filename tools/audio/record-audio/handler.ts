@@ -13,6 +13,7 @@ import {
   defineHandler,
   fileInput,
   isAfconvertFormat,
+  mediaFacts,
   probeMedia,
   runAfconvert,
   runFfmpeg,
@@ -44,7 +45,8 @@ async function channelsOf(file: string): Promise<number> {
 /**
  * Saves the take with afconvert, macOS's own: M4A (AAC at the Quality's
  * bitrate) or WAV, made in a folder of the run's own and moved into place
- * whole. MP3 is FFmpeg's, and the queue keeps it from this engine.
+ * whole, once macOS has said there is sound in it. MP3 is FFmpeg's, and
+ * the queue keeps it from this engine.
  */
 async function onMacos(context: Context) {
   const { input, values, signal } = context;
@@ -52,6 +54,8 @@ async function onMacos(context: Context) {
   if (!isAfconvertFormat(format)) {
     throw new Error(`${format} can’t be made with macOS’s engine.`);
   }
+  const media = await mediaFacts(context, input, MACOS);
+  if (!media.audio) throw new Error('The recording has no sound in it.');
   const ext = AFCONVERT_EXTENSIONS[format];
   const bitrate = aacBitrate(
     recordingKbps(values.quality),

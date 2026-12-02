@@ -32,7 +32,9 @@
 // translate finds when it isn't told one (default "en"). FAKE_HELPER_DECLINE
 // is a text generate declines any prompt holding (as the model's safety
 // rules do); FAKE_HELPER_PROMPT_MAX, the most characters of prompt it
-// takes before answering that it is too long.
+// takes before answering that it is too long. FAKE_HELPER_MEDIA, a JSON
+// object, is what probe-media finds in any file (default: 4 seconds of a
+// 640 × 360 picture, with sound).
 import {
   appendFileSync,
   existsSync,
@@ -304,7 +306,9 @@ async function answer(request) {
       }
       return say({
         type: 'result',
-        value: { seconds: 4, video: { width: 640, height: 360 }, audio: true },
+        value: process.env.FAKE_HELPER_MEDIA
+          ? JSON.parse(process.env.FAKE_HELPER_MEDIA)
+          : { seconds: 4, video: { width: 640, height: 360 }, audio: true },
       });
 
     case 'extract-audio':

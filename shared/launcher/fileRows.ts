@@ -24,8 +24,9 @@ export interface FileRowsDeps {
   lastFor?: (kind: FileKind) => string | undefined;
   /** What a tool's row says it will do: "quality 80". */
   detailOf?: (toolId: string) => string | undefined;
-  /** The toolkit a tool needs that isn't installed, by name, or null. */
-  missingToolkit?: (toolId: string) => string | null;
+  /** The toolkit a tool needs that isn't installed, by name, or null:
+   *  for a run on the files called `names`, as an engine may need none. */
+  missingToolkit?: (toolId: string, names?: readonly string[]) => string | null;
   /** Why this Mac can't run a tool now, or null (cantRun.ts). */
   cantRun?: (toolId: string) => CantRun | null;
   /** The actions pinned for a kind of file, first, in order. */
@@ -67,7 +68,8 @@ export function rowsForFiles(
     used: deps.usedFor?.(kind),
     last: deps.lastFor?.(kind),
     detailOf: (toolId) => deps.detailOf?.(toolId),
-    missingToolkit: (toolId) => deps.missingToolkit?.(toolId) ?? null,
+    missingToolkit: (toolId, names) =>
+      deps.missingToolkit?.(toolId, names) ?? null,
     ...(deps.cantRun && { cantRun: deps.cantRun }),
     facts,
     byKind,

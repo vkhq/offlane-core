@@ -7,6 +7,7 @@ export default defineTool({
   description: 'Capture audio from your microphone or the system.',
   icon: Mic,
   banner,
+  // FFmpeg's engine only: macOS's needs no download.
   requires: ['media'],
   keywords: [
     'microphone',

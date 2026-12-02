@@ -35,7 +35,11 @@ import {
 } from '../../shared/tools';
 import type { MacChoices, Reason } from '../../shared/helper/reasons';
 import { type EngineOffer, engineForRun } from '../../shared/engines';
-import { type EngineFiles, offersForFiles } from '../../shared/media/engines';
+import {
+  type EngineFiles,
+  offersForFiles,
+  runToolkits,
+} from '../../shared/media/engines';
 import { isTimed, playsSource, textKindOf } from '../../shared/textResult';
 import { validateUrl } from '../engine/args';
 import { run } from '../engine/runner';
@@ -139,7 +143,9 @@ export type ToolHandler<O extends Options = Options> = {
 export type QueueDeps = {
   handlers: Map<string, ToolHandler>;
   getFfmpeg: () => ResolvedFfmpeg | null;
-  /** The toolkits each tool needs, from its manifest's `requires`. */
+  /** The toolkits each tool needs, from its manifest's `requires`. A tool
+   *  with an Engine option needs them only on an engine that uses them
+   *  (see runToolkits): macOS's media engine needs no FFmpeg. */
   requirements?: Map<string, readonly ToolkitId[]>;
   /** Throws ToolkitMissingError for the first of `ids` not installed. */
   assertToolkits?: (ids: readonly ToolkitId[]) => void;
@@ -294,6 +300,10 @@ export class ToolQueue extends EventEmitter<{
    * the tool or a language option names one it doesn't have, else as
    * parseValues takes them, with a password option holding only a ticket.
    * `files` names what the run works on, which an engine may not read.
+   * For a tool with an Engine option, refused too, in the words it always
+   * was, when a toolkit the engine it runs on uses isn't installed. Where
+   * no engine can run and another is offered, its toolkit comes first, as
+   * installing it is the way on.
    */
   private checkedValues(
     toolId: string,
@@ -304,18 +314,26 @@ export class ToolQueue extends EventEmitter<{
     // A tool with an Engine option runs on the engine it resolves to, which
     // must be able to run; macOS's reason holds back only that engine.
     const withEngine = engineOption(handler.options);
+    const requires = this.deps.requirements?.get(toolId) ?? [];
     const sent =
       typeof raw === 'object' && raw !== null
         ? (raw as Record<string, unknown>)
         : {};
+    const offers = withEngine
+      ? offersForFiles(toolId, this.deps.engineOffers?.(toolId) ?? [], files)
+      : [];
     const chosen = withEngine
-      ? engineForRun(
-          withEngine[1].area,
-          offersForFiles(toolId, this.deps.engineOffers?.(toolId) ?? [], files),
-          sent[withEngine[0]],
-        )
+      ? engineForRun(withEngine[1].area, offers, sent[withEngine[0]])
       : null;
-    if (chosen && 'problem' in chosen) throw new Error(chosen.problem);
+    if (chosen && 'problem' in chosen) {
+      // Another engine is the way on: its toolkit first, if it has one.
+      if (offers.length > 1) this.deps.assertToolkits?.(requires);
+      throw new Error(chosen.problem);
+    }
+    // A tool with no Engine option has had its toolkits checked already.
+    if (chosen) {
+      this.deps.assertToolkits?.(runToolkits(requires, chosen.offer, files));
+    }
     const reason = withEngine ? null : this.deps.macReason?.(toolId);
     if (reason) throw new Error(reason.words);
     const choices = this.deps.macChoices?.();
@@ -441,8 +459,12 @@ export class ToolQueue extends EventEmitter<{
   ): ToolJob[] {
     const handler = this.deps.handlers.get(toolId);
     if (!handler) throw new Error(`This tool isn't connected yet.`);
-    // Checked here as well as on the page, so a page can't skip it.
-    this.deps.assertToolkits?.(this.deps.requirements?.get(toolId) ?? []);
+    // Checked here as well as on the page, so a page can't skip it: first,
+    // for a tool with no Engine option; for one with, once the engine its
+    // files resolve to is known (see checkedValues).
+    if (!engineOption(handler.options)) {
+      this.deps.assertToolkits?.(this.deps.requirements?.get(toolId) ?? []);
+    }
     const accepts = handler.accepts ?? 'files';
     if (request.files.length > 0 && accepts === 'links') {
       throw new Error('This tool works on links, not files.');
@@ -553,6 +575,8 @@ export class ToolQueue extends EventEmitter<{
   ): Promise<{ output: string; note?: string }> {
     const handler = this.deps.handlers.get(toolId);
     if (!handler?.previews) throw new Error("This tool can't be previewed.");
+    // A preview is FFmpeg's on any engine (one frame, which macOS's engine
+    // has no way to give), so it needs every toolkit the tool names.
     this.deps.assertToolkits?.(this.deps.requirements?.get(toolId) ?? []);
     const checkFile = (file: string) => {
       if (!path.isAbsolute(file) || !isFile(file)) {

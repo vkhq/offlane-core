@@ -8,6 +8,7 @@
 
 import { type EngineKind, type EngineOffer, MACOS } from '../engines';
 import type { Reason } from '../helper/reasons';
+import type { ToolkitId } from '../toolkits';
 import { type Volume, underOriginal, volumeDecibels } from './replaceAudio';
 import { TEXT_SIZES, type TextSize } from './subtitles';
 
@@ -106,6 +107,82 @@ export function offersForFiles(
   return offers.map((offer) =>
     offer.id === MACOS ? { ...offer, ready: false, reason } : offer,
   );
+}
+
+/** Files whose sound macOS takes out by itself: the videos and sound
+ *  files it reads. */
+const MACOS_SOUND: readonly string[] = [...MACOS_VIDEOS, ...MACOS_AUDIO];
+
+/** Whether macOS can take the sound out of the file called `name`, for
+ *  speech to be heard from it without FFmpeg. */
+export const macosTakesSound = (name: string) =>
+  MACOS_SOUND.includes(extensionOf(name));
+
+/** Why FFmpeg, not macOS, takes the sound out of one of the files called
+ *  `names` for speech ("macOS can’t take the sound out of MKV files, so
+ *  FFmpeg does."); null if macOS takes it out of them all. */
+export function ffmpegTakesSound(names: readonly string[]): string | null {
+  const name = names.find((one) => !macosTakesSound(one));
+  if (name === undefined) return null;
+  const ext = extensionOf(name);
+  const what = /^[a-z0-9]{1,5}$/.test(ext)
+    ? `${ext.toUpperCase()} files`
+    : 'this file';
+  return `macOS can’t take the sound out of ${what}, so FFmpeg does.`;
+}
+
+/**
+ * Whether a run on `engine` does its work with no FFmpeg at all: the media
+ * tools on macOS's engine (which reads only what it can, else it is held
+ * back first), and speech heard by macOS's engine from files whose sound
+ * macOS takes out itself. Anything else (FFmpeg's engine, a downloaded
+ * speech engine, a file macOS can't open, a tool with no Engine option)
+ * still needs it.
+ */
+export function freeOfFfmpeg(
+  engine: Pick<EngineOffer, 'kind' | 'area'> | null,
+  files: EngineFiles,
+): boolean {
+  if (engine?.kind !== 'macos') return false;
+  if (engine.area === 'media') return true;
+  return engine.area === 'speech' && files.inputs.every(macosTakesSound);
+}
+
+/**
+ * The toolkits a run needs: the tool's `requires`, less the Media toolkit
+ * where the engine it runs on does without FFmpeg (see freeOfFfmpeg). So
+ * the macOS engine needs no download, as the Engine menu says, while
+ * FFmpeg's still asks for its toolkit.
+ */
+export function runToolkits(
+  requires: readonly ToolkitId[],
+  engine: Pick<EngineOffer, 'kind' | 'area'> | null,
+  files: EngineFiles,
+): ToolkitId[] {
+  return freeOfFfmpeg(engine, files)
+    ? requires.filter((id) => id !== 'media')
+    : [...requires];
+}
+
+/**
+ * The toolkits a run needs, from the engine it resolves to (see
+ * resolveEngine) of those its tool `offers`, as the queue checks them:
+ * runToolkits for one that can run; for one that can't, all of `requires`
+ * where another engine is offered, as that one, which may need them, is
+ * then the way on. With no other, none: they would change nothing.
+ */
+export function toolkitsForRun(
+  requires: readonly ToolkitId[],
+  engine: Pick<EngineOffer, 'id' | 'kind' | 'area' | 'ready'> | null,
+  files: EngineFiles,
+  offers: readonly Pick<EngineOffer, 'id'>[],
+): ToolkitId[] {
+  if (engine && !engine.ready) {
+    return offers.some((offer) => offer.id !== engine.id)
+      ? [...requires]
+      : runToolkits(requires, engine, files);
+  }
+  return runToolkits(requires, engine, files);
 }
 
 /**

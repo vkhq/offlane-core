@@ -14,7 +14,7 @@ import {
   fileInput,
   h264Args,
   helperPaths,
-  probeMedia,
+  mediaFacts,
   runEngine,
   runFfmpeg,
   sourceVideoBitrate,
@@ -217,9 +217,10 @@ async function fromFile(context: Context): Promise<CheckedSubtitles> {
   );
 }
 
-/** The video's facts, refused if it has no picture to draw on. */
-async function videoOf(context: Context): Promise<MediaInfo> {
-  const media = await probeMedia(context, context.input);
+/** The video's facts, refused if it has no picture to draw on: measured
+ *  as `engine` works (see mediaFacts). */
+async function videoOf(context: Context, engine: string): Promise<MediaInfo> {
+  const media = await mediaFacts(context, context.input, engine);
   if (!media.video) {
     throw new Error('This file has no video to put subtitles on.');
   }
@@ -229,7 +230,8 @@ async function videoOf(context: Context): Promise<MediaInfo> {
 /**
  * Subtitles heard from the video's own speech, as Transcribe hears it,
  * made into an SRT; the bar fills to HEARD meanwhile. `folder` is the
- * run's own, for the sound the engine reads.
+ * run's own, for the sound the engine reads, which the engine that burns
+ * the subtitles in takes out: macOS's, or FFmpeg.
  */
 async function heard(
   context: Context,
@@ -243,6 +245,7 @@ async function heard(
       language,
       media,
       dir: folder,
+      soundBy: context.values.engine,
       span: [0, HEARD],
     });
     const made = heardSubtitles(segments);
@@ -299,7 +302,8 @@ async function withSubtitles(
   }
   let checked = transcribed ? null : await fromFile(context);
   if (transcribed && !preview) await checkLanguage(context);
-  const media = await videoOf(context);
+  // The preview is FFmpeg's on either engine, and measures as it does.
+  const media = await videoOf(context, preview ? 'ffmpeg' : values.engine);
   if (transcribed && !media.audio) throw new Error(NO_SOUND);
   // Said by the preview too, so a video too long to hear isn't found out
   // only once it is run.

@@ -8,6 +8,7 @@ export default defineTool({
   icon: Volume2,
   accepts: ['video'],
   banner,
+  // FFmpeg's engine only: macOS's needs no download.
   requires: ['media'],
   keywords: [
     'swap audio',

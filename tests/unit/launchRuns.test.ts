@@ -271,8 +271,8 @@ exit 0
 
 /** A stand-in for the Mac helper: notes what it was asked, as the FFmpeg
  *  scripts do, and answers each command as the Mac would: one line of text
- *  in any picture, one subject, one sentence heard, every text translated
- *  and every summary written. */
+ *  in any picture, one subject, one sentence heard from two seconds of
+ *  video, every text translated and every summary written. */
 const helperRun = ((
   command: string,
   request: Record<string, unknown>,
@@ -290,6 +290,16 @@ const helperRun = ((
     case 'speech-language':
     case 'translation-language':
       return Promise.resolve({ status: 'installed' });
+    // What macOS's engine measures, and the sound it takes out for speech.
+    case 'probe-media':
+      return Promise.resolve({
+        seconds: 2,
+        video: { width: 1920, height: 1080 },
+        audio: true,
+      });
+    case 'extract-audio':
+      writeFileSync(String(request.out), 'RIFF');
+      return Promise.resolve({ seconds: 2 });
     case 'transcribe':
       options?.onSegment?.({ start: 0, end: 2, text: 'Hello there.' });
       return Promise.resolve({ language: 'en-US', seconds: 2 });

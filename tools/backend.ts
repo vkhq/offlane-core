@@ -1,5 +1,8 @@
 // Everything a tool's handler.ts uses, in one place. Main process only: no
 // React, and nothing a page imports.
+import path from 'node:path';
+
+import { MACOS } from '../shared/engines';
 import type { Options } from '../shared/tools';
 import { undecodableName } from '../shared/undecodable';
 import {
@@ -8,6 +11,9 @@ import {
   pickH264Encoder,
 } from '../main/ffmpeg/encoders';
 import type { HandlerContext, ToolHandler } from '../main/tools/queue';
+import { EngineError, runEngine } from '../main/engines';
+import { HelperError } from '../main/helper/run';
+import { helperPaths } from '../main/helper/paths';
 
 export type { HandlerContext } from '../main/tools/queue';
 
@@ -168,6 +174,63 @@ export async function probeMedia(
         }
       : null,
     cover: cover ? String(cover.codec_name ?? '') : null,
+  };
+}
+
+/**
+ * A media file's length and whether it has a picture and sound, measured
+ * as the run's `engine` works: by macOS (the helper's probe-media) on
+ * macOS's engine, so no FFmpeg is needed, else by FFprobe. Both give the
+ * same shape; macOS says only the length, the picture's size as shown,
+ * and whether there is sound, so the rest is unknown (null, or '' for a
+ * codec). A file macOS can't read is said in words.
+ */
+export async function mediaFacts(
+  context: HandlerContext<unknown>,
+  file: string,
+  engine: string,
+): Promise<MediaInfo> {
+  if (engine !== MACOS) return probeMedia(context, file);
+  const given = await helperPaths([file]);
+  let found;
+  try {
+    found = await runEngine(
+      'media',
+      MACOS,
+      { command: 'probe-media', input: { file: given.paths[0] } },
+      { signal: context.signal },
+    );
+  } catch (error) {
+    if (context.signal.aborted) throw new Error('Cancelled');
+    if (error instanceof HelperError && error.code === 'unreadable') {
+      throw new Error(`macOS can’t read ${path.basename(file)}.`);
+    }
+    if (error instanceof EngineError) throw error;
+    throw new Error("Can't read this file's media details.");
+  } finally {
+    await given.done();
+  }
+  return {
+    duration: found.seconds > 0 ? found.seconds : null,
+    bitrate: null,
+    video: found.video && {
+      codec: '',
+      ...found.video,
+      // macOS gives the size as the picture is shown, already turned.
+      rotation: 0,
+      fps: null,
+      bitrate: null,
+    },
+    audio: found.audio
+      ? {
+          codec: '',
+          bitrate: null,
+          sampleRate: null,
+          channels: null,
+          bits: null,
+        }
+      : null,
+    cover: null,
   };
 }
 

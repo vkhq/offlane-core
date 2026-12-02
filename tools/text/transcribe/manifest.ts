@@ -9,7 +9,8 @@ export default defineTool({
   accepts: ['audio', 'video'],
   banner,
   needs: ['speech'],
-  // FFmpeg makes the sound into what speech engines read.
+  // FFmpeg makes the sound into what speech engines read, where macOS
+  // can't: a run on macOS's engine of a file macOS opens needs none.
   requires: ['media'],
   featured: true,
   keywords: [

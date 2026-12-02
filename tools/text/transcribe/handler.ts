@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { writeFile } from 'node:fs/promises';
+
 import path from 'node:path';
 
 import {
   EngineError,
   HelperError,
   defineHandler,
-  probeMedia,
+  mediaFacts,
   writeOutput,
 } from '../../backend';
+import { MACOS } from '../../../shared/engines';
+import { macosTakesSound } from '../../../shared/media/engines';
 import {
   type TranscriptFormat,
   liveText,
@@ -36,9 +39,10 @@ function said(error: unknown, language: string): unknown {
 /**
  * Turns the speech in a sound or video file into text, on the engine
  * chosen: as plain text in paragraphs (with a time at each, if asked), or as
- * SRT or VTT subtitles. FFmpeg first makes the file's sound into what speech
- * engines read (16 kHz mono WAV) in the job's own folder; the engine's lines
- * show on the card as they are heard. A language not yet on this Mac stops
+ * SRT or VTT subtitles. The file's sound is first made into what speech
+ * engines read (16 kHz mono WAV) in the job's own folder: by macOS, when
+ * its engine hears it and it reads the file, so no FFmpeg is needed; else
+ * by FFmpeg. The engine's lines show on the card as they are heard. A language not yet on this Mac stops
  * it before any work, saying how to get it.
  */
 export default defineHandler({
@@ -60,7 +64,12 @@ export default defineHandler({
     const missing = languageProblem(language, status);
     if (missing) throw new Error(missing);
 
-    const media = await probeMedia(context, context.input);
+    // As the queue decided which toolkits the run needs (runToolkits).
+    const soundBy =
+      engine === MACOS && macosTakesSound(path.basename(context.input))
+        ? MACOS
+        : 'ffmpeg';
+    const media = await mediaFacts(context, context.input, soundBy);
     if (!media.audio) throw new Error(NO_SOUND);
 
     const written = await writeOutput(
@@ -75,6 +84,7 @@ export default defineHandler({
             language,
             media,
             dir,
+            soundBy,
             onSegment: (_, all) => context.partial?.(liveText(all)),
           });
         } catch (error) {
