@@ -11,6 +11,7 @@
 // No Electron, Node, React or engine imports, so the page, main, the worker
 // and the unit tests all load it.
 import { MAX_TARGET, MIN_TARGET } from './compress';
+import { type MetadataChoice, checkChoice } from './metadata';
 import { type PageWidth, pageWidths } from './pageUrl';
 import { type PagePlan, parsePlan } from './plan';
 import type { Turn } from './types';
@@ -148,6 +149,13 @@ export type PdfJob =
       kind: 'redact';
       input: string;
       marks: RedactMark[];
+    }
+  | {
+      /** A copy without the metadata chosen, and without the earlier
+       *  versions the file keeps. */
+      kind: 'remove-metadata';
+      input: string;
+      choice: MetadataChoice;
     };
 
 export type PdfJobKind = PdfJob['kind'];
@@ -164,6 +172,7 @@ export const JOB_KINDS: readonly PdfJobKind[] = [
   'compress-estimate',
   'compress-compare',
   'redact',
+  'remove-metadata',
 ];
 
 /** The passwords a job needs, beside it: those that open its inputs, by
@@ -503,6 +512,11 @@ function parseJob(raw: unknown): PdfJob | null {
       const marks = list(job.marks, MAX_MARKS, redactMark);
       if (!marks || marks.length === 0) return null;
       return { kind: 'redact', input: job.input, marks };
+    }
+    case 'remove-metadata': {
+      const choice = checkChoice(job.choice);
+      if (!isJobPath(job.input) || !choice) return null;
+      return { kind: 'remove-metadata', input: job.input, choice };
     }
     default:
       return null;

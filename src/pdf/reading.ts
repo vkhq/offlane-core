@@ -20,6 +20,7 @@ import {
   inPageOrder,
 } from '../../shared/pdf/text';
 import type { PageLink } from '../../shared/pdf/links';
+import type { MetadataFound } from '../../shared/pdf/metadata';
 import { MAX_PDF_PAGES } from '../../shared/pdf/types';
 import {
   type PageWeights,
@@ -162,6 +163,17 @@ export class PdfReading {
       from = part.next;
     }
     return gatherWeights(parts, count);
+  }
+
+  /** What the PDF `id` says about itself beside its pages: its author,
+   *  dates, attachments, comments and the rest. */
+  metadata(owner: number, id: unknown): Promise<MetadataFound> {
+    if (!isPdfId(id)) return Promise.reject(new PdfError(REFUSED));
+    return this.docs.read(
+      owner,
+      { do: 'metadata', doc: id },
+      { priority: NEAR },
+    );
   }
 
   /** Stops the search the window `owner` has going in the PDF `id`, if

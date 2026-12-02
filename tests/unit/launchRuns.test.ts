@@ -101,6 +101,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'compress-pdf': { kind: 'instant' },
   'merge-pdfs': { kind: 'combine' },
   'sign-pdf': { kind: 'editor' },
+  'remove-pdf-metadata': { kind: 'editor' },
 };
 
 describe('every tool with a back end', () => {

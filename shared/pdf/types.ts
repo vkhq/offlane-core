@@ -5,6 +5,7 @@
 import type { PresetName } from './compress';
 import type { CompressCompared, CompressEstimate } from './looks';
 import type { PageLink } from './links';
+import type { MetadataFound } from './metadata';
 import type { OutHow, OutPage, PagesOut } from './out';
 import type { FormField, Hit, OutlineItem, PageText } from './text';
 import type { PageWeights } from './weights';
@@ -84,6 +85,8 @@ export const PDF_IPC = {
   pagesOut: 'pdf:pages-out',
   // How the Mac writes dates, for a date put on a page.
   locale: 'pdf:locale',
+  // What a PDF says about itself beside its pages.
+  metadata: 'pdf:metadata',
 } as const;
 
 /** Whether an open PDF's file is as it was opened, changed, or gone. */
@@ -166,4 +169,7 @@ export interface PdfApi {
   /** The Mac's own region and language, as it writes dates ("en-GB"),
    *  which the page's own may not be. */
   locale(): Promise<string>;
+  /** What it says about itself beside its pages: author, title, software,
+   *  dates, other details, attachments, comments and earlier versions. */
+  metadata(id: PdfId): Promise<MetadataFound>;
 }

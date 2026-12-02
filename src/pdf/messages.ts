@@ -13,6 +13,10 @@
 import path from 'node:path';
 
 import type { PdfWeight } from '../../shared/pdf/compress';
+import {
+  type MetadataFound,
+  checkMetadataFound,
+} from '../../shared/pdf/metadata';
 import { type WeightsPart, checkWeightsPart } from '../../shared/pdf/weights';
 import {
   type JobSecrets,
@@ -125,7 +129,10 @@ export type ReaderAsk =
   | { do: 'links'; doc: PdfId; page: number }
   /** What the pages from `from` on take of the file, for as many pages as
    *  the reader looks through before it answers. */
-  | { do: 'weights'; doc: PdfId; from: number };
+  | { do: 'weights'; doc: PdfId; from: number }
+  /** What it says about itself beside its pages, to be shown before it is
+   *  removed. */
+  | { do: 'metadata'; doc: PdfId };
 
 export type ReaderAskKind = ReaderAsk['do'];
 
@@ -141,6 +148,7 @@ export const ASK_KINDS: readonly ReaderAskKind[] = [
   'picture',
   'links',
   'weights',
+  'metadata',
 ];
 
 /** A page's picture, as the reader draws it. */
@@ -162,6 +170,7 @@ export type ReaderAnswers = {
   picture: PagePicture;
   links: PageLink[];
   weights: WeightsPart;
+  metadata: MetadataFound;
 };
 
 /** Main to the reader: answer this, or stop working on it. */
@@ -360,6 +369,7 @@ export function checkAsk(raw: unknown): ReaderAsk | null {
     case 'close':
     case 'outline':
     case 'fields':
+    case 'metadata':
       return { do: ask.do, doc };
     case 'text':
       return isPage(ask.page) ? { do: 'text', doc, page: ask.page } : null;
@@ -560,6 +570,8 @@ export function checkAnswer(ask: ReaderAsk, value: unknown): unknown {
       return checkLinks(value, MAX_JOB_PAGES) ?? undefined;
     case 'weights':
       return checkWeightsPart(value, ask.from, MAX_JOB_PAGES) ?? undefined;
+    case 'metadata':
+      return checkMetadataFound(value) ?? undefined;
     case 'picture': {
       const picture = record(value);
       if (

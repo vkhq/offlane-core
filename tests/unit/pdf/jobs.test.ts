@@ -82,6 +82,19 @@ const good: PdfJob[] = [
       { page: 3, box: [-10, 0, 0.5, 900] },
     ],
   },
+  {
+    kind: 'remove-metadata',
+    input: '/a.pdf',
+    choice: {
+      author: true,
+      title: false,
+      software: true,
+      dates: false,
+      other: true,
+      attachments: true,
+      comments: false,
+    },
+  },
 ];
 
 describe('PDF jobs', () => {
