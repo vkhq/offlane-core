@@ -8,6 +8,7 @@
 // byte order mark aren't taken as text at all, as no text file has one.
 //
 // No Electron, Node or React imports, so every side loads it.
+import { decodeWindows1252 } from './windows1252';
 
 /** The most characters read from one document. Past it, the rest is left
  *  out and the person is told. */
@@ -165,7 +166,10 @@ export function decodeDocument(bytes: Uint8Array, cut = false): Decoded | null {
   try {
     // Strictly, so bytes that say they are UTF-8 or UTF-16 and aren't
     // never quietly become the replacement character.
-    text = new TextDecoder(encoding, { fatal: true }).decode(body);
+    text =
+      encoding === 'windows-1252'
+        ? decodeWindows1252(body)
+        : new TextDecoder(encoding, { fatal: true }).decode(body);
   } catch {
     return null;
   }

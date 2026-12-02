@@ -4,6 +4,7 @@
 // No Electron, Node or React imports, so every side and the tests load it.
 
 import { type Cue, decodeText, parseCues } from '../textResult';
+import { decodeWindows1252 } from '../text/windows1252';
 
 /** The largest subtitle file taken: far more than any film's subtitles
  *  (a feature's SRT is about 100 KB), so a larger one is the wrong file. */
@@ -59,7 +60,7 @@ export function subtitleText(bytes: Uint8Array): string | null {
   const text = decodeText(bytes);
   if (text !== null) return text;
   if (bytes.includes(0)) return null;
-  return new TextDecoder('windows-1252').decode(bytes);
+  return decodeWindows1252(bytes);
 }
 
 // 0:01:02.34 in ASS: one digit of hours, hundredths after a point.
