@@ -10,5 +10,5 @@ export default defineTool({
   oneFile: true,
   banner,
   requires: ['media'],
-  keywords: ['cut out', 'trim edges', 'zoom in', 'region', 'frame', 'reframe'],
+  keywords: ['trim edges', 'zoom in', 'region', 'frame', 'reframe'],
 });

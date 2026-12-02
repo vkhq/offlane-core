@@ -4,7 +4,7 @@ import banner from './banner.webp';
 export default defineTool({
   id: 'translate',
   name: 'Translate',
-  description: 'Translate documents into another language.',
+  description: 'Translate documents and subtitles into another language.',
   icon: Languages,
   // Documents and subtitles have no kind of their own, so they are taken as
   // any file of no other kind is; PDFs are named. Videos, sounds and
@@ -24,5 +24,7 @@ export default defineTool({
     'german',
     'localise',
     'localize',
+    'translation',
+    'translate subtitles',
   ],
 });

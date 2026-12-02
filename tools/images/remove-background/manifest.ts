@@ -19,5 +19,9 @@ export default defineTool({
     'no background',
     'backdrop',
     'sticker',
+    'cut out',
+    'cutout',
+    'transparent background',
+    'background remover',
   ],
 });

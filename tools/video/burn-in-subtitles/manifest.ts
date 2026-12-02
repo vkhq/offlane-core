@@ -17,5 +17,7 @@ export default defineTool({
     'hardcode',
     'open captions',
     'text on video',
+    'add subtitles',
+    'add captions',
   ],
 });

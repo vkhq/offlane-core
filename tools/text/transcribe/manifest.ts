@@ -20,5 +20,8 @@ export default defineTool({
     'subtitles',
     'srt',
     'dictation',
+    'audio to text',
+    'video to text',
+    'closed captions',
   ],
 });

@@ -17,5 +17,7 @@ export default defineTool({
     'sound',
     'narration',
     'podcast',
+    'voice recorder',
+    'system audio',
   ],
 });

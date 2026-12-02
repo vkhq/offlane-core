@@ -18,5 +18,8 @@ export default defineTool({
     'recognise',
     'recognize',
     'screenshot',
+    'pdf to text',
+    'text from pdf',
+    'text recognition',
   ],
 });

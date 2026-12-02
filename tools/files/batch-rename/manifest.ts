@@ -18,5 +18,9 @@ export default defineTool({
     'suffix',
     'find and replace',
     'file names',
+    'rename photos',
+    'rename files',
+    'bulk rename',
+    'renumber',
   ],
 });
