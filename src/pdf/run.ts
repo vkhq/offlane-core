@@ -75,6 +75,9 @@ export type PdfRunOptions = {
   /** Added to the input's name for the folder that holds several results:
    *  " pages" by default, for "Lease pages". */
   folder?: string;
+  /** What a single result the job doesn't name itself is called, as the
+   *  person typed it; the input's name with `suffix` when it is empty. */
+  name?: string;
 };
 
 /** The input's name without its folder or extension, made safe. */
@@ -91,21 +94,22 @@ function withInputs(job: PdfJob, change: (input: string) => string): PdfJob {
 /**
  * What each result is called, before the queue makes it unique on disk: a
  * pages job's from its plan's part names, as the person gave them; any
- * other's from the input's name, or, for several, from what the worker
- * called each. A name left empty after cleaning is the input's, numbered
- * when there are several.
+ * other's from `name` or the input's name, or, for several, from what the
+ * worker called each. A name left empty after cleaning is the input's,
+ * numbered when there are several.
  */
 export function resultNames(
   job: PdfJob,
   files: readonly string[],
   input: string,
   suffix = '',
+  name = '',
 ): string[] {
   const stem = stemOf(input);
   const count = files.length;
   const fallback = (index: number) =>
     count === 1
-      ? cleanName(`${stem}${suffix}`, stem)
+      ? cleanName(name, cleanName(`${stem}${suffix}`, stem))
       : `${stem} ${partNumber(index + 1, count)}`;
   const names = files.map((file, index) => {
     if (job.kind === 'pages') {
@@ -127,7 +131,7 @@ export function resultNames(
 export async function runPdf(
   context: HandlerContext<unknown>,
   job: PdfJob,
-  { secrets, suffix = '', folder = ' pages' }: PdfRunOptions = {},
+  { secrets, suffix = '', folder = ' pages', name = '' }: PdfRunOptions = {},
 ): Promise<string[]> {
   const given = new Map(
     context.inputs.map((input) => [input, path.resolve(input)]),
@@ -179,7 +183,7 @@ export async function runPdf(
     if (result.note) context.note(result.note);
     if (files.length === 0) return [];
 
-    const names = resultNames(checked, files, context.input, suffix);
+    const names = resultNames(checked, files, context.input, suffix, name);
     const into =
       files.length > 1 && context.outputFolder
         ? context.outputFolder(cleanName(`${stemOf(context.input)}${folder}`))

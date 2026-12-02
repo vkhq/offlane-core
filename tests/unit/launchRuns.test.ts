@@ -88,6 +88,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   },
   'merge-videos': { kind: 'combine' },
   'pdf-to-images': { kind: 'editor' },
+  'add-password': { kind: 'editor' },
 };
 
 describe('every tool with a back end', () => {

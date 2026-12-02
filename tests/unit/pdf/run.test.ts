@@ -213,6 +213,29 @@ describe('naming what a job makes', () => {
       resultNames(pages(''), ['/w/1.pdf'], '/f/Lease.pdf', '-organized'),
       ['Lease-organized'],
     );
+    // A single result of any other job takes the name the person typed,
+    // made safe, or the input's when that comes to nothing.
+    const lock: PdfJob = {
+      kind: 'lock',
+      input: '/f/Lease.pdf',
+      limits: { print: true, copy: true, edit: true },
+    };
+    const one = ['/w/locked.pdf'];
+    assert.deepEqual(
+      resultNames(lock, one, '/f/Lease.pdf', '-locked', 'Lease for Sam'),
+      ['Lease for Sam'],
+    );
+    assert.deepEqual(
+      resultNames(lock, one, '/f/Lease.pdf', '-locked', '../a/b'),
+      ['-a-b'],
+    );
+    assert.deepEqual(
+      resultNames(lock, one, '/f/Lease.pdf', '-locked', ' \u202e '),
+      ['Lease-locked'],
+    );
+    assert.deepEqual(resultNames(lock, one, '/f/Lease.pdf', '-locked'), [
+      'Lease-locked',
+    ]);
     assert.deepEqual(
       resultNames(
         {
