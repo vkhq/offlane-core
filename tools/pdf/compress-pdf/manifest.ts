@@ -4,7 +4,8 @@ import banner from './banner.webp';
 export default defineTool({
   id: 'compress-pdf',
   name: 'Compress PDF',
-  description: 'Make a PDF smaller for email and uploads.',
+  description:
+    'Make a PDF smaller for email and uploads, or under a size you set.',
   icon: FileArchive,
   accepts: ['pdf'],
   banner,
@@ -16,5 +17,7 @@ export default defineTool({
     'mb',
     'email',
     'upload',
+    'smaller pdf',
+    'reduce pdf',
   ],
 });

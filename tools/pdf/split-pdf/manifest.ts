@@ -4,7 +4,7 @@ import banner from './banner.webp';
 export default defineTool({
   id: 'split-pdf',
   name: 'Split PDF',
-  description: 'Break a PDF into separate files by page.',
+  description: 'Cut a PDF into several files: by page, bookmark or size.',
   icon: SquareSplitHorizontal,
   accepts: ['pdf'],
   banner,
@@ -15,5 +15,7 @@ export default defineTool({
     'split pages',
     'each page',
     'chapters',
+    'bookmarks',
+    'by size',
   ],
 });

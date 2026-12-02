@@ -4,7 +4,7 @@ import banner from './banner.webp';
 export default defineTool({
   id: 'extract-pages',
   name: 'Extract Pages',
-  description: 'Save selected pages of a PDF as a new file.',
+  description: 'Save the pages you pick as a new PDF, or one PDF for each.',
   icon: FileOutput,
   accepts: ['pdf'],
   banner,
@@ -15,5 +15,6 @@ export default defineTool({
     'select pages',
     'page range',
     'pages',
+    'pick pages',
   ],
 });

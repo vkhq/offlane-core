@@ -4,7 +4,7 @@ import banner from './banner.webp';
 export default defineTool({
   id: 'images-to-pdf',
   name: 'Images to PDF',
-  description: 'Combine images into a single PDF document.',
+  description: 'Combine images into one PDF, on the paper size you choose.',
   icon: FileImage,
   accepts: ['image'],
   banner,
@@ -16,5 +16,7 @@ export default defineTool({
     'scan',
     'combine',
     'document',
+    'heic to pdf',
+    'screenshots to pdf',
   ],
 });
