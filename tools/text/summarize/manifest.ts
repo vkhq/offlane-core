@@ -8,6 +8,7 @@ export default defineTool({
   icon: TextQuote,
   accepts: ['file'],
   banner,
+  needs: ['model'],
   keywords: [
     'summary',
     'summarise',

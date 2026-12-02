@@ -10,6 +10,7 @@ export {
   info,
   language,
   languages,
+  macChoice,
   number,
   pageRange,
   password,

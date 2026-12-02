@@ -8,6 +8,7 @@ export default defineTool({
   icon: Languages,
   accepts: ['file'],
   banner,
+  needs: ['translation'],
   keywords: [
     'language',
     'foreign',

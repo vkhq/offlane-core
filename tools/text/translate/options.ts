@@ -1,6 +1,7 @@
-import { defineOptions, language, select } from '../../options';
+import { defineOptions, macChoice } from '../../options';
 
 export const options = defineOptions({
-  from: select('From', ['Detect Language']),
-  to: language('To'),
+  // The languages this Mac can translate between.
+  from: macChoice('From', 'translation-languages', 'Detect Language'),
+  to: macChoice('To', 'translation-languages'),
 });

@@ -3,6 +3,13 @@
 // its handler to validate what the page sent, so the two cannot drift.
 // No Electron or React import: both processes use this file.
 
+import { isLanguageCode } from './languages';
+import {
+  languageLabel,
+  type MacChoiceSource,
+  type MacChoices,
+} from './helper/reasons';
+
 /**
  * When an option is shown: only while another option (by key) has one of
  * these values. A hidden option is left out of the form and the summary,
@@ -44,6 +51,21 @@ export type PasswordSetting = {
   placeholder?: string;
 };
 export type FileSetting = { kind: 'file'; label: string; accept: string };
+/**
+ * A language this Mac can work in, from a list main asks the Mac for (see
+ * `macChoice`). Its value is a language code, or '' for `automatic` when
+ * the option has one; '' otherwise means none is chosen yet, and the page
+ * picks the person's own.
+ */
+export type MacChoiceSetting = {
+  kind: 'macChoice';
+  label: string;
+  source: MacChoiceSource;
+  value: string;
+  /** The choice before the list that leaves it to the Mac, as "Automatic"
+   *  or "Detect Language"; none if one must be chosen. */
+  automatic?: string;
+};
 export type InfoSetting = { kind: 'info'; label: string; value: string };
 /**
  * A whole number a tool's editor sets on the file, in pixels of the
@@ -109,6 +131,7 @@ export type Setting = (
   | TextSetting
   | PasswordSetting
   | FileSetting
+  | MacChoiceSetting
   | InfoSetting
   | EditorSetting
   | EditorListSetting
@@ -206,6 +229,8 @@ function summarize(setting: Setting, value: SettingValue): string | null {
     case 'text':
     case 'file':
       return String(value) || null;
+    case 'macChoice':
+      return macChoiceName(setting, String(value));
     case 'plan':
       // The pages chosen are the work itself, not a choice to list.
       return null;
@@ -231,6 +256,10 @@ export const shownWhen = <S extends Setting>(
 export function parseValues<O extends Options>(
   options: O,
   raw: unknown,
+  /** This Mac's lists, which a `macChoice` must be one of: main's, when it
+   *  checks a run. Without them, as on the page, a value need only look
+   *  like a language code. */
+  choices?: MacChoices,
 ): OptionValues<O> {
   const input =
     typeof raw === 'object' && raw !== null
@@ -269,6 +298,9 @@ export function parseValues<O extends Options>(
       case 'plan':
         // Whole or not at all: a plan cut short would save other pages.
         if (typeof value === 'string' && planSized(value)) values[key] = value;
+        break;
+      case 'macChoice':
+        if (macChoiceTakes(setting, value, choices)) values[key] = value;
         break;
       case 'info':
         // Fixed text, never chosen.
@@ -478,6 +510,73 @@ export const languages = [
 ];
 
 export const language = (label = 'Language') => select(label, languages);
+
+/**
+ * A language this Mac can work in, chosen from the list main has for
+ * `source` (see MacChoiceSetting); with `automatic`, a first choice that
+ * leaves it to the Mac. Tools that don't use macOS keep `language()`.
+ */
+export const macChoice = (
+  label: string,
+  source: MacChoiceSource,
+  automatic?: string,
+): MacChoiceSetting => ({
+  kind: 'macChoice',
+  label,
+  source,
+  value: '',
+  ...(automatic && { automatic }),
+});
+
+/** Whether a macChoice option takes `value`: '' (automatic, or none chosen
+ *  yet), or a code from this Mac's list; without the list, any code. */
+function macChoiceTakes(
+  setting: MacChoiceSetting,
+  value: unknown,
+  choices: MacChoices | undefined,
+): value is string {
+  if (value === '') return true;
+  if (!isLanguageCode(value)) return false;
+  if (!choices) return true;
+  return (choices[setting.source] ?? []).includes(value);
+}
+
+/** A macChoice's value as people read it: its automatic choice's words, or
+ *  the language's name; null for none chosen. */
+export const macChoiceName = (setting: MacChoiceSetting, value: string) =>
+  value ? languageLabel(value) : (setting.automatic ?? null);
+
+/**
+ * Why a run can't take a page's `raw` values for its macChoice options, in
+ * words; null when it can. Each shown one must be a language from this
+ * Mac's list (`choices`, main's), or automatic where it has that: a page
+ * can't name a language the Mac doesn't have, or skip one that must be
+ * chosen. While the lists aren't known, nothing can be chosen.
+ */
+export function macChoiceProblem(
+  options: Options,
+  raw: unknown,
+  choices: MacChoices,
+): string | null {
+  const values = parseValues(options, raw, choices) as Record<
+    string,
+    SettingValue
+  >;
+  const sent =
+    typeof raw === 'object' && raw !== null
+      ? (raw as Record<string, unknown>)
+      : {};
+  for (const [key, setting] of Object.entries(options)) {
+    if (setting.kind !== 'macChoice' || !isShown(options, key, values)) {
+      continue;
+    }
+    const refused = Object.hasOwn(sent, key) && sent[key] !== values[key];
+    if (refused || (values[key] === '' && !setting.automatic)) {
+      return `This Mac can’t work in that language. Choose another under ${setting.label}.`;
+    }
+  }
+  return null;
+}
 
 // Running a tool.
 

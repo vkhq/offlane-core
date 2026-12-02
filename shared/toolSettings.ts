@@ -60,13 +60,19 @@ export function startingValues(
 export const resettable = (options: Options) =>
   Object.keys(options).filter((key) => rememberable(options, key));
 
-/** Whether any of those differs from its default. */
+/** Whether any of those differs from its default. A language from the
+ *  Mac that must be chosen has no default of its own (the page picks the
+ *  person's), so it counts only where another does. */
 export function differsFromDefaults(
   options: Options,
   values: Readonly<Record<string, SettingValue>>,
 ): boolean {
   const defaults = defaultValues(options) as Record<string, SettingValue>;
-  return resettable(options).some((key) => values[key] !== defaults[key]);
+  return resettable(options).some((key) => {
+    const setting = options[key];
+    if (setting.kind === 'macChoice' && !setting.automatic) return false;
+    return values[key] !== defaults[key];
+  });
 }
 
 /** `values` with those put back to their defaults. */

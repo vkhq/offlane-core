@@ -8,6 +8,7 @@ export default defineTool({
   icon: ScanText,
   accepts: ['image', 'pdf'],
   banner,
+  needs: ['text'],
   keywords: [
     'ocr',
     'scan',

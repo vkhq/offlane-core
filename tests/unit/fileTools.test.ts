@@ -70,6 +70,21 @@ describe('the main build’s manifests', () => {
     ]);
   });
 
+  test('what each tool needs of macOS reaches main', () => {
+    const needs = (id: string) =>
+      (tools.find((tool) => tool.id === id) as { needs?: string[] }).needs;
+    assert.deepEqual(needs('summarize'), ['model']);
+    assert.deepEqual(needs('transcribe'), ['speech']);
+    assert.deepEqual(needs('translate'), ['translation']);
+    assert.deepEqual(needs('extract-text'), ['text']);
+    assert.deepEqual(needs('remove-background'), ['subject']);
+    assert.deepEqual(needs('trim-video'), []);
+    assert.deepEqual(
+      reduce("export default { id: 'x', name: 'X', needs: 'model' };").errors,
+      ['m.ts: needs must be a literal list'],
+    );
+  });
+
   test('a tool is marked for one file exactly when its page has an editor', () => {
     const withEditor = readdirSync(toolsDir, {
       recursive: true,

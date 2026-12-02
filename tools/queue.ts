@@ -26,9 +26,11 @@ import {
   type Options,
   type ToolJob,
   isShown,
+  macChoiceProblem,
   onlyTickets,
   parseValues,
 } from '../../shared/tools';
+import type { MacChoices, Reason } from '../../shared/helper/reasons';
 import { validateUrl } from '../engine/args';
 import { run } from '../engine/runner';
 import { isFile } from '../files';
@@ -124,6 +126,12 @@ export type QueueDeps = {
   /** Where finished runs are kept, so they are still listed after the app
    *  restarts (as downloads are). None keeps them in memory only. */
   file?: string;
+  /** Why this Mac can't run a tool now (see shared/helper/reasons.ts);
+   *  null when it can. */
+  macReason?: (toolId: string) => Reason | null;
+  /** This Mac's lists, which a language option's value must be one of.
+   *  Without this, a value need only look like a language code. */
+  macChoices?: () => MacChoices;
 };
 
 /** A finished run as it is kept on disk. */
@@ -220,6 +228,27 @@ export class ToolQueue extends EventEmitter<{
     }
   }
 
+  /**
+   * The page's values for `handler`, checked: refused if this Mac can't run
+   * the tool or a language option names one it doesn't have, else as
+   * parseValues takes them, with a password option holding only a ticket.
+   */
+  private checkedValues(
+    toolId: string,
+    handler: ToolHandler,
+    raw: unknown,
+  ): Record<string, unknown> {
+    const reason = this.deps.macReason?.(toolId);
+    if (reason) throw new Error(reason.words);
+    const choices = this.deps.macChoices?.();
+    const problem = choices && macChoiceProblem(handler.options, raw, choices);
+    if (problem) throw new Error(problem);
+    return onlyTickets(
+      handler.options,
+      parseValues(handler.options, raw, choices) as Record<string, unknown>,
+    );
+  }
+
   /** The ids of the tools that have a handler. */
   connected(): string[] {
     return [...this.deps.handlers.keys()];
@@ -297,10 +326,7 @@ export class ToolQueue extends EventEmitter<{
     const inputs = [...files, ...links];
     if (inputs.length === 0) throw new Error('Nothing to work on.');
     // A password option holds a ticket, never the password itself.
-    const values = onlyTickets(
-      handler.options,
-      parseValues(handler.options, request.values) as Record<string, unknown>,
-    );
+    const values = this.checkedValues(toolId, handler, request.values);
     for (const [key, setting] of Object.entries(handler.options)) {
       if (setting.kind !== 'file') continue;
       const attached = request.attachments?.[key];
@@ -382,10 +408,7 @@ export class ToolQueue extends EventEmitter<{
       throw new Error(`Can't read ${path.basename(file) || 'that file'}.`);
     }
     // A password option holds a ticket, never the password itself.
-    const values = onlyTickets(
-      handler.options,
-      parseValues(handler.options, request.values) as Record<string, unknown>,
-    );
+    const values = this.checkedValues(toolId, handler, request.values);
     // A preview has no attachments: a file option is left empty.
     for (const [key, setting] of Object.entries(handler.options)) {
       if (setting.kind === 'file') values[key] = '';

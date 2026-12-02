@@ -8,6 +8,7 @@ export default defineTool({
   icon: Eraser,
   accepts: ['image'],
   banner,
+  needs: ['subject'],
   featured: true,
   keywords: [
     'transparent',

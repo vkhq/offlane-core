@@ -1,6 +1,6 @@
 // The main process needs to know a few things about each tool: which
 // toolkits it requires, so it can refuse to run a job whose toolkit is
-// missing; and its name, the kinds of file it accepts (and whether only one) and
+// missing; what it needs of macOS, so it can say why it can't run; and its name, the kinds of file it accepts (and whether only one) and
 // the program it waits for, so the launcher can offer it for a file. The manifest says so.
 // But a manifest also imports the tool's icon, which is React, and React has
 // no place in the main process. So, for the main build only, this loader
@@ -57,6 +57,7 @@ module.exports = function manifestRequires(source) {
     id,
     name,
     requires: list('requires'),
+    needs: list('needs'),
     accepts: list('accepts'),
     enabledBy: string('enabledBy'),
     oneFile: /\boneFile:\s*true\b/.test(source) || undefined,

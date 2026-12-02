@@ -8,6 +8,7 @@ export default defineTool({
   icon: Captions,
   accepts: ['audio', 'video'],
   banner,
+  needs: ['speech'],
   featured: true,
   keywords: [
     'speech to text',

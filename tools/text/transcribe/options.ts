@@ -1,7 +1,8 @@
-import { defineOptions, language, select, toggle } from '../../options';
+import { defineOptions, macChoice, select, toggle } from '../../options';
 
 export const options = defineOptions({
-  language: language(),
+  // The languages this Mac can transcribe.
+  language: macChoice('Language', 'speech-languages'),
   format: select('Format', ['Plain Text', 'SRT', 'VTT']),
   timestamps: toggle('Timestamps'),
 });
