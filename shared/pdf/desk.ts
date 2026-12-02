@@ -105,15 +105,22 @@ export function counted(count: number, noun: string) {
  * The facts the bar gives after the file's name: "12 pages · 3.4 MB", or
  * for several files "3 PDFs · 28 pages · 9.1 MB". Only files that are open
  * count; with none, nothing is said. `size` writes a number of bytes.
+ * Pictures, each a page, are only counted: "3 pictures · 9.1 MB".
  */
 export function factsLine(
   docs: readonly DeskDoc[],
   size: (bytes: number) => string,
+  kind: 'pdf' | 'image' = 'pdf',
 ): string {
   const open = readyDocs(docs);
   if (open.length === 0) return '';
-  const pages = open.reduce((sum, doc) => sum + doc.info.pages.length, 0);
   const bytes = open.reduce((sum, doc) => sum + doc.info.bytes, 0);
+  if (kind === 'image') {
+    return docs.length > 1
+      ? `${counted(docs.length, 'picture')} · ${size(bytes)}`
+      : size(bytes);
+  }
+  const pages = open.reduce((sum, doc) => sum + doc.info.pages.length, 0);
   const parts = [counted(pages, 'page'), size(bytes)];
   if (docs.length > 1) parts.unshift(counted(docs.length, 'PDF'));
   return parts.join(' · ');
@@ -291,12 +298,15 @@ export function mainReason({
 }
 
 /** The line under the main button: that the files given aren't changed. */
-export function unchangedLine(docs: readonly DeskDoc[]): string {
+export function unchangedLine(
+  docs: readonly DeskDoc[],
+  kind: 'pdf' | 'image' = 'pdf',
+): string {
   if (docs.length === 0) return '';
   if (docs.length === 1) return `${docs[0].name} isn’t changed.`;
   if (docs.length === 2)
     return `${docs[0].name} and ${docs[1].name} aren’t changed.`;
-  return `The ${docs.length} PDFs aren’t changed.`;
+  return `The ${docs.length} ${kind === 'image' ? 'pictures' : 'PDFs'} aren’t changed.`;
 }
 
 /** Below this window width the panel becomes a drawer drawn out from the

@@ -835,11 +835,14 @@ export {
 
 // Saving an output safely: made in a temporary folder beside it, moved into
 // place when whole, never over a file that is there.
-export { writeOutput } from '../main/tools/output';
+export { workFolderPrefix, writeOutput } from '../main/tools/output';
 
-// Images, worked on in their own process (src/main/images).
+// Images, worked on in their own process (src/main/images). `imageRunner`
+// is that process, for a handler that needs a picture made over before it
+// does its own work with it.
 export { runImage } from '../main/images/run';
-export { convertFormats } from '../main/images/formats';
+export { imageRunner } from '../main/images/pool';
+export { convertFormats, sniffImage } from '../main/images/formats';
 export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
 
 // PDFs, worked on in processes of their own (src/main/pdf): `pdf` runs a

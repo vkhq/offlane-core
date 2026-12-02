@@ -29,11 +29,14 @@ export interface Limits {
 }
 
 /** How pictures are laid on sheets when they are made into a PDF: the
- *  paper, the space around each picture, and each picture's turn, by its
- *  place in the job's inputs. */
+ *  paper, the space around each picture, which way up the paper goes, and
+ *  each picture's turn, by its place in the job's inputs. */
 export interface SheetPlan {
   paper: 'fit' | 'a4' | 'letter';
   margin: 'none' | 'small' | 'large';
+  /** Which way up A4 or Letter goes: `auto`, the default, the way each
+   *  picture is. Paper that fits its picture already is. */
+  orientation?: 'auto' | 'portrait' | 'landscape';
   turns: Turn[];
 }
 
@@ -265,13 +268,25 @@ function sheets(raw: unknown, files: number): SheetPlan | null {
   if (!plan) return null;
   if (!oneOf(plan.paper, ['fit', 'a4', 'letter'] as const)) return null;
   if (!oneOf(plan.margin, ['none', 'small', 'large'] as const)) return null;
+  const { orientation } = plan;
+  if (
+    orientation !== undefined &&
+    !oneOf(orientation, ['auto', 'portrait', 'landscape'] as const)
+  ) {
+    return null;
+  }
   if (!Array.isArray(plan.turns) || plan.turns.length !== files) return null;
   const turns: Turn[] = [];
   for (const turn of plan.turns as unknown[]) {
     if (typeof turn !== 'number' || !TURNS.includes(turn)) return null;
     turns.push(turn as Turn);
   }
-  return { paper: plan.paper, margin: plan.margin, turns };
+  return {
+    paper: plan.paper,
+    margin: plan.margin,
+    ...(orientation !== undefined && { orientation }),
+    turns,
+  };
 }
 
 function pageList(raw: unknown): number[] | null {
