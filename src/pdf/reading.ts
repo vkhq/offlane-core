@@ -1,5 +1,5 @@
 // What a page may ask about the words in a PDF it has open: a page's text,
-// a search, the bookmarks and the form fields. Everything the page sends is
+// a search, the bookmarks, the form fields and a page's links. Everything the page sends is
 // checked here; what comes back is the reader's answer, already checked by
 // main against the shape it is asked for (see messages.ts).
 //
@@ -19,6 +19,7 @@ import {
   type SearchPart,
   inPageOrder,
 } from '../../shared/pdf/text';
+import type { PageLink } from '../../shared/pdf/links';
 import { MAX_PDF_PAGES } from '../../shared/pdf/types';
 import { CANCELLED, PdfError, isPdfId } from './messages';
 import type { PdfDocs } from './docs';
@@ -61,6 +62,18 @@ export class PdfReading {
     return this.docs.read(
       owner,
       { do: 'text', doc: id, page },
+      { priority: NEAR },
+    );
+  }
+
+  /** The links on page `page` of the PDF `id`, from 0. */
+  links(owner: number, id: unknown, page: unknown): Promise<PageLink[]> {
+    if (!isPdfId(id) || !isPage(page)) {
+      return Promise.reject(new PdfError(REFUSED));
+    }
+    return this.docs.read(
+      owner,
+      { do: 'links', doc: id, page },
       { priority: NEAR },
     );
   }

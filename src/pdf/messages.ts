@@ -23,6 +23,7 @@ import {
   isPassword,
   jobInputs,
 } from '../../shared/pdf/jobs';
+import { type PageLink, checkLinks } from '../../shared/pdf/links';
 import {
   type PagePriority,
   type PageWidth,
@@ -119,7 +120,8 @@ export type ReaderAsk =
    *  first `skip` of them, which an earlier part searched. */
   | { do: 'search'; doc: PdfId; query: string; from: number; skip: number }
   | { do: 'fields'; doc: PdfId }
-  | { do: 'picture'; doc: PdfId; page: number; width: PictureWidth };
+  | { do: 'picture'; doc: PdfId; page: number; width: PictureWidth }
+  | { do: 'links'; doc: PdfId; page: number };
 
 export type ReaderAskKind = ReaderAsk['do'];
 
@@ -133,6 +135,7 @@ export const ASK_KINDS: readonly ReaderAskKind[] = [
   'search',
   'fields',
   'picture',
+  'links',
 ];
 
 /** A page's picture, as the reader draws it. */
@@ -152,6 +155,7 @@ export type ReaderAnswers = {
   search: SearchPart;
   fields: FormField[];
   picture: PagePicture;
+  links: PageLink[];
 };
 
 /** Main to the reader: answer this, or stop working on it. */
@@ -353,6 +357,8 @@ export function checkAsk(raw: unknown): ReaderAsk | null {
       return { do: ask.do, doc };
     case 'text':
       return isPage(ask.page) ? { do: 'text', doc, page: ask.page } : null;
+    case 'links':
+      return isPage(ask.page) ? { do: 'links', doc, page: ask.page } : null;
     case 'search':
       return typeof ask.query === 'string' &&
         ask.query.length > 0 &&
@@ -542,6 +548,8 @@ export function checkAnswer(ask: ReaderAsk, value: unknown): unknown {
       return checkSearchPart(value, ask.skip, MAX_JOB_PAGES) ?? undefined;
     case 'text':
       return checkPageText(value, ask.page, MAX_JOB_PAGES) ?? undefined;
+    case 'links':
+      return checkLinks(value, MAX_JOB_PAGES) ?? undefined;
     case 'picture': {
       const picture = record(value);
       if (

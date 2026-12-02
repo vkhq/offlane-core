@@ -4,6 +4,7 @@
 // load it.
 import type { PresetName } from './compress';
 import type { CompressCompared, CompressEstimate } from './looks';
+import type { PageLink } from './links';
 import type { FormField, Hit, OutlineItem, PageText } from './text';
 
 /** A random id for one open PDF, which belongs to one window and dies with
@@ -62,6 +63,9 @@ export const PDF_IPC = {
   text: 'pdf:text',
   search: 'pdf:search',
   fields: 'pdf:fields',
+  // A page's links, and opening one that goes to the web or an email.
+  links: 'pdf:links',
+  openLink: 'pdf:open-link',
   // What a PDF screen needs around its document: whether its file changed,
   // opening it again, and showing it in the Finder.
   onDisk: 'pdf:on-disk',
@@ -112,6 +116,13 @@ export interface PdfApi {
   search(id: PdfId, query: string, from?: number): Promise<Hit[]>;
   /** Its form fields, each where it is on its page. */
   fields(id: PdfId): Promise<FormField[]>;
+  /** The links on a page, from 0: to its own pages, and to web and email
+   *  addresses that may be opened. */
+  links(id: PdfId, page: number): Promise<PageLink[]>;
+  /** Opens the web or email link at `index` in the list `links` gave for
+   *  that page, as main reads it from the PDF again. False when it wasn't
+   *  opened, as when another was opened a moment ago. */
+  openLink(id: PdfId, page: number, index: number): Promise<boolean>;
   /** Whether its file is as it was when it was opened. */
   onDisk(id: PdfId): Promise<PdfOnDisk>;
   /** Opens it again from its file, under the same id, as the next version.
