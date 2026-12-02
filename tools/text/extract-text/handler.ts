@@ -247,7 +247,11 @@ async function readPdf(
     ({ width, height, text }, page, pages) => {
       const own = layoutText(pdfLines(text.words, width, height), layout);
       texts.push(own);
-      facts.push({ words: text.words.length, blank: text.blank });
+      facts.push({
+        words: text.words.length,
+        blank: text.blank,
+        scanned: text.scanned,
+      });
       length += own.length;
       context.progress(readProgress((page + 1) / pages, 1, 0));
       return length <= MAX_DOCUMENT_CHARS;
@@ -308,7 +312,11 @@ async function searchablePdf(context: Context, name: string): Promise<void> {
   const password = values.password ? pdfPassword(values.password) : '';
   const facts: PageFacts[] = [];
   await pdfText(input, password, signal, ({ text }, page, pages) => {
-    facts.push({ words: text.words.length, blank: text.blank });
+    facts.push({
+      words: text.words.length,
+      blank: text.blank,
+      scanned: text.scanned,
+    });
     reading(readProgress((page + 1) / pages, 1, 0));
     return true;
   });

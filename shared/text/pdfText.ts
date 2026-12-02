@@ -13,7 +13,9 @@ import type { RecognizedLine } from '../helper/protocol';
 import type { Word } from '../pdf/text';
 
 /** What is known of a page before deciding how to read it. */
-export type PageFacts = { words: number; blank: boolean };
+/** What a page's own text says of it: how many words, whether it looks
+ *  blank, and whether it is mostly a picture, as a scan is. */
+export type PageFacts = { words: number; blank: boolean; scanned?: boolean };
 
 /** How many pages are drawn and recognized at a time: few enough that the
  *  pictures waiting never take much room on disk, enough that the helper
@@ -25,7 +27,9 @@ export const RECOGNIZE_BATCH = 8;
 export function pagesToRecognize(pages: readonly PageFacts[]): number[] {
   const found: number[] = [];
   for (const [page, facts] of pages.entries()) {
-    if (facts.words === 0 && !facts.blank) found.push(page);
+    // A scanned picture is read even when it holds little ink, as a slip
+    // with one line on it does: it only looks blank.
+    if (facts.words === 0 && (!facts.blank || facts.scanned)) found.push(page);
   }
   return found;
 }
