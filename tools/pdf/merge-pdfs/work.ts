@@ -1,8 +1,10 @@
 // What Merge PDFs makes of its files: the pages each gives, as its range
 // says; whether they can be merged, and if not, why; the plan and values a
 // run is given; about how big the new PDF will be; and the order of the
-// files, as they are moved and sorted. Pure, so the page, the handler and
+// files, as they are moved and sorted; and the same for Pages, where every
+// page of every file is on one Board. Pure, so the page, the handler and
 // the tests all load it.
+import type { BoardPage } from '../../../shared/pdf/board';
 import { counted } from '../../../shared/pdf/desk';
 import { naturalCompare } from '../../../shared/pdf/names';
 import {
@@ -12,8 +14,13 @@ import {
   type PagePlan,
   type PlanPage,
   parsePlan,
+  planOf,
 } from '../../../shared/pdf/plan';
-import { MAX_RANGE_TEXT, parseRanges } from '../../../shared/pdf/ranges';
+import {
+  MAX_RANGE_TEXT,
+  parseRanges,
+  rangeText,
+} from '../../../shared/pdf/ranges';
 import type { PdfId } from '../../../shared/pdf/types';
 
 /** Added to the first file's name when nothing else is typed. */
@@ -271,11 +278,19 @@ export function keepRange(
   if (place >= 0 && place < ranges.length) {
     ranges[place] = String(text).slice(0, MAX_RANGE_TEXT);
   }
-  return files.flatMap((file, index) =>
-    ranges[index]
-      ? [{ name: file.name, size: file.size, text: ranges[index] }]
-      : [],
-  );
+  return keptOf(files, ranges);
+}
+
+/** The ranges to keep for `files`, each given `texts` at its place: those
+ *  left empty aren't kept. */
+export function keptOf(
+  files: readonly GivenFile[],
+  texts: readonly string[],
+): KeptRange[] {
+  return files.flatMap((file, index) => {
+    const text = String(texts[index] ?? '').slice(0, MAX_RANGE_TEXT);
+    return text ? [{ name: file.name, size: file.size, text }] : [];
+  });
 }
 
 // The order of the files.
@@ -364,3 +379,190 @@ export function sortFiles(
 /** Whether files can be sorted by date: two or more have one. */
 export const canSortByDate = (files: readonly SortFile[]) =>
   files.filter((file) => typeof file.date === 'number').length > 1;
+
+// Pages: every page of every file on one Board, to be moved across files.
+
+/** Why Pages can't be shown while a file's range can't be read. */
+export const CHECK_RANGES = 'Check the pages typed on each file first.';
+
+/** Why the main button is off when only one file's pages are left. */
+export const ONE_FILE_LEFT = 'Keep pages from at least two PDFs to merge them.';
+
+/** Why the main button is off when every page was removed. */
+export const NO_PAGES_LEFT =
+  'There are no pages to merge. Undo to bring them back.';
+
+/** Said before going back to Files once the Board can't be put as files. */
+export const MIXED =
+  'Files can’t show pages mixed across files, turned or added. Going back puts each file’s pages as they were.';
+
+/** The pages `file` puts on the Board when Pages is shown: those its
+ *  range names, in that order; every page when the range can't be read. */
+export function boardPagesOf(file: MergeFile, range: string): BoardPage[] {
+  const chosen = chosenPages(range, file);
+  const pages = chosen.ok
+    ? chosen.pages
+    : Array.from({ length: file.pages.length }, (_, page) => page);
+  return pages.map((page) => ({
+    key: `${file.key}-${page}`,
+    doc: file.id,
+    page,
+    turn: 0,
+    size: [file.pages[page].width, file.pages[page].height],
+  }));
+}
+
+/** The pages of one file, in the order given, written as they would be
+ *  typed on its card: runs going up are joined ("4-6, 1-2"). */
+function rangeInOrder(pages: readonly number[], file: MergeFile): string {
+  const context = {
+    count: file.pages.length,
+    labels: file.pages.map(({ label }) => label),
+  };
+  const runs: number[][] = [];
+  for (const page of pages) {
+    const last = runs[runs.length - 1];
+    if (last && page === last[last.length - 1] + 1) last.push(page);
+    else runs.push([page]);
+  }
+  return runs.map((run) => rangeText(run, context)).join(', ');
+}
+
+/** What the Board comes to as Files: the open files in the order their
+ *  pages come, and the range each gives, by key. */
+export interface AsFiles {
+  order: string[];
+  ranges: Map<string, string>;
+}
+
+/**
+ * The Board as Files would show it, or null when it can't be: a page
+ * turned, a blank page, a file's pages not all together, an open file with
+ * none, or pages a range can't name (a page twice). Every page of a file,
+ * in order, is the empty range, which names all of them.
+ */
+export function filesOfBoard(
+  pages: readonly BoardPage[],
+  files: readonly MergeFile[],
+): AsFiles | null {
+  const byId = new Map(files.map((file) => [file.id, file]));
+  const order: MergeFile[] = [];
+  const chosen = new Map<string, number[]>();
+  for (const page of pages) {
+    if (page.doc === null || page.turn !== 0) return null;
+    const file = byId.get(page.doc);
+    if (!file) return null;
+    const last = order[order.length - 1];
+    if (last !== file) {
+      // A file met again after another's pages: mixed.
+      if (chosen.has(file.key)) return null;
+      order.push(file);
+      chosen.set(file.key, []);
+    }
+    chosen.get(file.key)?.push(page.page);
+  }
+  if (order.length !== files.length) return null;
+  const ranges = new Map<string, string>();
+  for (const file of order) {
+    const pages = chosen.get(file.key) ?? [];
+    const all =
+      pages.length === file.pages.length &&
+      pages.every((page, index) => page === index);
+    const text = all ? '' : rangeInOrder(pages, file);
+    // Only what reads back to the same pages is kept as a range.
+    const back = chosenPages(text, file);
+    if (
+      !back.ok ||
+      back.pages.length !== pages.length ||
+      back.pages.some((page, index) => page !== pages[index])
+    ) {
+      return null;
+    }
+    ranges.set(file.key, text);
+  }
+  return { order: order.map(({ key }) => key), ranges };
+}
+
+/** Every file's key in a new order: those in `moved` take the places the
+ *  same files had among `all`, in the order of `moved`; the rest, files
+ *  not open, keep their places. */
+export function orderWith(
+  all: readonly string[],
+  moved: readonly string[],
+): string[] {
+  const placing = new Set(moved);
+  const next = [...moved];
+  return all.map((key) => (placing.has(key) ? (next.shift() ?? key) : key));
+}
+
+/** The open files the Board takes pages from, in the Desk's order. */
+export function filesOnBoard(
+  pages: readonly BoardPage[],
+  files: readonly MergeFile[],
+): MergeFile[] {
+  const used = new Set(pages.map(({ doc }) => doc));
+  return files.filter(({ id }) => used.has(id));
+}
+
+/** About how big the Board's merge will be: each file's size in the share
+ *  of its pages on the Board, as for Files. A page there twice shares what
+ *  is on it, so counts once. */
+export function boardBytes(
+  pages: readonly BoardPage[],
+  files: readonly MergeFile[],
+): number {
+  const used = new Map<PdfId, Set<number>>();
+  for (const { doc, page } of pages) {
+    if (doc === null) continue;
+    const seen = used.get(doc) ?? new Set<number>();
+    seen.add(page);
+    used.set(doc, seen);
+  }
+  return files.reduce((sum, file) => {
+    const count = file.pages.length;
+    const share = Math.min(used.get(file.id)?.size ?? 0, count);
+    return count > 0 ? sum + (file.bytes * share) / count : sum;
+  }, 0);
+}
+
+/** Why the main button is off on Pages, or '' when it can be pressed. */
+export function boardReason(
+  pages: readonly BoardPage[],
+  files: readonly MergeFile[],
+): string {
+  if (files.length < 2) return ONE_ONLY;
+  if (pages.length === 0) return NO_PAGES_LEFT;
+  if (pages.length > MAX_PLAN_PAGES) return TOO_MANY_PAGES;
+  if (filesOnBoard(pages, files).length < 2) return ONE_FILE_LEFT;
+  return '';
+}
+
+/** The run that merges the Board's pages as they are, reading only the
+ *  files it takes pages from; null when it can't be saved as it is. */
+export function boardRunOf(
+  pages: readonly BoardPage[],
+  files: readonly MergeFile[],
+  { name = '', perFile = true }: { name?: string; perFile?: boolean } = {},
+): MergeRun | null {
+  if (boardReason(pages, files)) return null;
+  const used = filesOnBoard(pages, files);
+  const plan = planOf(
+    { pages, cuts: [] },
+    used.map(({ id }) => id),
+    [''],
+  );
+  if (!plan || plan.parts.length !== 1) return null;
+  return {
+    keys: used.map(({ key }) => key),
+    values: { plan: JSON.stringify(plan), name: name.trim(), perFile },
+  };
+}
+
+/** How many tints files are told apart by on the Board. */
+export const TINT_COUNT = 6;
+
+/** Each open file's tint on the Board, by its place among them. */
+export const tintsOf = (
+  files: readonly MergeFile[],
+): ReadonlyMap<PdfId, number> =>
+  new Map(files.map(({ id }, place) => [id, place % TINT_COUNT]));
