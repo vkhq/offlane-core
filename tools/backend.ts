@@ -866,3 +866,9 @@ export { pdfPages } from '../main/pdf/facts';
 
 // A saved signature's picture as a PNG, by the id a screen placed it by.
 export { SignatureGone, signaturePng } from '../main/pdf/signatures';
+
+// Work done by an engine a tool's Engine option chose (src/main/engines):
+// macOS's own through the Mac helper, or a downloaded one. A handler names
+// the engine and the work, never a program or a model's path.
+export { EngineError, runEngine } from '../main/engines';
+export { HelperError } from '../main/helper/run';

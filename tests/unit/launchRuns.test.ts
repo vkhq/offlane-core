@@ -18,6 +18,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
+import { Engines, setEngines } from '../../main/engines';
+import type { HelperRun } from '../../main/helper/run';
 import { setImageRunner } from '../../main/images/pool';
 import type { ImageOp } from '../../main/images/plan';
 import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
@@ -72,6 +74,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'replace-audio': { kind: 'editor' },
   'burn-in-subtitles': { kind: 'editor' },
   'compress-images': { kind: 'instant' },
+  'extract-text': { kind: 'instant' },
   'convert-images': {
     kind: 'choice',
     first: ['Convert to JPEG', 'Convert to PNG'],
@@ -251,7 +254,48 @@ exit 0
   });
 });
 
+/** A stand-in for the Mac helper: notes what it was asked, as the FFmpeg
+ *  scripts do, and finds one line of text in any picture. */
+const helperRun = ((command: string, request: unknown) => {
+  writeFileSync(log, `${command}\n${JSON.stringify(request)}\n`, {
+    flag: 'a',
+  });
+  return Promise.resolve({
+    pages: [
+      {
+        lines: [{ text: 'Hello', box: [0.1, 0.1, 0.5, 0.1], confidence: 1 }],
+        language: 'en-US',
+      },
+    ],
+  });
+}) as unknown as HelperRun;
+
+/** Engines on a Mac that can do everything, through the stand-in. */
+const engines = new Engines({
+  tools: withHandler.flatMap(({ id, name, options }) => {
+    const found = Object.values(options).find(
+      (setting) => setting.kind === 'engine',
+    );
+    return found?.kind === 'engine' ? [{ id, name, area: found.area }] : [];
+  }),
+  mac: () => ({
+    status: 'known',
+    capabilities: {
+      macos: '27.0.1',
+      text: { available: true, languages: ['en-US'] },
+      subject: { available: true },
+      speech: { available: true, languages: ['en-US'], installed: ['en-US'] },
+      translation: { available: true, languages: ['en'] },
+      model: { availability: 'available', contextSize: 4096 },
+    },
+  }),
+  run: helperRun,
+});
+
+before(() => setEngines(engines));
+
 after(() => {
+  setEngines(null);
   setImageRunner(null);
   rmSync(root, { recursive: true, force: true });
 });
@@ -277,6 +321,7 @@ async function runTool(
       version: null,
     }),
     getOutputDir: () => path.join(root, 'out'),
+    engineOffers: (toolId) => engines.offersFor(toolId),
   });
   const input = {
     video: 'clip.mov',
@@ -341,6 +386,7 @@ const proof: Record<
   'resize-images': ({ op }, { width }) =>
     op?.kind === 'resize' && op.width === Number.parseInt(String(width), 10),
   'rotate-images': ({ op }) => op?.kind === 'rotate' && op.turn !== 0,
+  'extract-text': ({ args }) => args.startsWith('recognize-text\n'),
   'remove-metadata': ({ op }) =>
     op?.kind === 'strip' &&
     op.drop.location &&

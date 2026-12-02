@@ -77,6 +77,7 @@ test('⌘K runs on a file what runs on several at once, as it is or its first ch
     'Remove Metadata',
     'Resize to 1920 px (1920-px)',
     'Rotate 90° Right (90-right)',
+    'Extract Text',
   ]);
 });
 

@@ -21,7 +21,9 @@
 //
 // FAKE_HELPER_MODEL sets the language model's availability (default
 // "available"); FAKE_HELPER_CAPABILITIES, a JSON object, replaces the
-// capabilities outright. FAKE_HELPER_LOG names a file each request is
+// capabilities outright. FAKE_HELPER_LINES, a JSON list of recognized
+// lines, is what recognize-text finds on every picture ([] for none).
+// FAKE_HELPER_LOG names a file each request is
 // added to, as "<command> <request JSON>", so tests can see what was sent.
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -82,14 +84,20 @@ async function answer(request) {
           return fail('unreadable', `Can't open ${path.basename(image)}.`);
         }
         pages.push({
-          lines: [
-            { text: 'Offlane', box: [0.1, 0.1, 0.5, 0.1], confidence: 0.98 },
-            {
-              text: 'on this Mac',
-              box: [0.1, 0.25, 0.6, 0.1],
-              confidence: 0.9,
-            },
-          ],
+          lines: process.env.FAKE_HELPER_LINES
+            ? JSON.parse(process.env.FAKE_HELPER_LINES)
+            : [
+                {
+                  text: 'Offlane',
+                  box: [0.1, 0.1, 0.5, 0.1],
+                  confidence: 0.98,
+                },
+                {
+                  text: 'on this Mac',
+                  box: [0.1, 0.25, 0.6, 0.1],
+                  confidence: 0.9,
+                },
+              ],
           language: 'en-US',
         });
         say({
