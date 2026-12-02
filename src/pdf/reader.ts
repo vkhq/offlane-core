@@ -14,11 +14,22 @@
 // Once it says it is using more than 900 MB, it is replaced as soon as
 // nothing is waiting.
 //
+// No ask may keep the worker for more than ten seconds: one that does, as a
+// page whose drawing unpacks to gigabytes would, is stopped with the worker.
+// A file that did that once would do it again, and a screen asks about the
+// same page again and again, so what brought the worker down is kept: the
+// page, or the kind of ask, of that document. Asked about again, it fails at
+// once instead, until the document is closed or opened again. A crash counts
+// half as much as running out of time, as one can come from the engine's
+// own leaks rather than the file. Running out of time isn't crashing, and
+// never stops the reader.
+//
 // No Electron import: the app passes in how a worker is started, and tests
 // a fake.
 import type { PdfId } from '../../shared/pdf/types';
 import {
   CANCELLED,
+  PAGE_NOT_DRAWN,
   PdfError,
   type Priority,
   type ReaderAnswers,
@@ -77,14 +88,46 @@ type Pending = {
 
 export const MEMORY_LIMIT = 900 * 1024 * 1024;
 export const MEMORY_HARD_LIMIT = 1_500 * 1024 * 1024;
+/** The longest one ask may take before the worker is stopped, in ms. */
+export const ASK_TIMEOUT_MS = 10_000;
 
-const crashed =
+/** How much bringing the worker down weighs against what was asked, and
+ *  how much it takes for that to be refused from then on. */
+const CRASH_WEIGHT = 1;
+const TIMEOUT_WEIGHT = 2;
+const REFUSED_AT = 2;
+
+export const READ_CRASHED =
   'This PDF couldn’t be read. It may be damaged, or too large for this Mac’s memory.';
 const confused = 'Something went wrong while reading this PDF.';
-const tooLong = 'This PDF took too long to read.';
+export const READ_TOO_LONG = 'This PDF took too long to read.';
 const stopped =
   'Offlane’s PDF reader stopped working. Close some PDFs, then try again in a minute.';
 const refused = 'Offlane can’t read this PDF.';
+
+/** The part of a document an ask is about, as far as bringing the worker
+ *  down goes: its page, for an ask about one page, or else the kind of
+ *  ask. */
+function spotOf(ask: ReaderAsk): string {
+  switch (ask.do) {
+    case 'picture':
+    case 'text':
+    case 'links':
+    case 'ink':
+      return `page ${ask.page}`;
+    default:
+      return ask.do;
+  }
+}
+
+/** Asks that are never refused for what went before: opening and closing
+ *  a document, and trying a password, start or end it. */
+const neverRefused = (ask: ReaderAsk) =>
+  ask.do === 'open' || ask.do === 'unlock' || ask.do === 'close';
+
+/** What brought the worker down in one document: how much, by spot, and
+ *  the words it failed with. */
+type Harm = Map<string, { weight: number; message: string }>;
 
 export class PdfReader {
   /** Asks waiting, one list for each priority. */
@@ -99,6 +142,8 @@ export class PdfReader {
   private openers = new Map<PdfId, ReaderAsk>();
   /** When the worker last crashed, oldest first. */
   private crashes: number[] = [];
+  /** What brought the worker down, by document. */
+  private harm = new Map<PdfId, Harm>();
   /** Said it is using more than it should. */
   private grown = false;
   private ended = false;
@@ -161,6 +206,14 @@ export class PdfReader {
         reject(new PdfError(CANCELLED));
         return;
       }
+      // Opened afresh, a document starts with a clean slate; anything else
+      // that brought the worker down before fails without being sent.
+      if (ask.do === 'open') this.harm.delete(ask.doc);
+      const refusal = this.refusal(ask);
+      if (refusal !== null) {
+        reject(new PdfError(refusal));
+        return;
+      }
       if (this.down) {
         reject(new PdfError(stopped));
         return;
@@ -214,6 +267,33 @@ export class PdfReader {
     this.failAll(new PdfError(CANCELLED));
     this.replace();
     this.openers.clear();
+    this.harm.clear();
+  }
+
+  /** The words an ask fails with without being sent, as it or its
+   *  document brought the worker down before; null if it may be sent. */
+  private refusal(ask: ReaderAsk): string | null {
+    if (neverRefused(ask)) return null;
+    const found = this.harm.get(ask.doc)?.get(spotOf(ask));
+    if (!found || found.weight < REFUSED_AT) return null;
+    // A picture that can't be drawn is said as a page that can't be shown,
+    // so the screen doesn't ask for it again.
+    return ask.do === 'picture' ? PAGE_NOT_DRAWN : found.message;
+  }
+
+  /** Keeps that `ask` brought the worker down, with `message`. */
+  private harmed(ask: ReaderAsk, weight: number, message: string) {
+    // Kept only for a document still open: one closed while its ask hung
+    // has nothing more to refuse.
+    if (neverRefused(ask) || !this.openers.has(ask.doc)) return;
+    let harm = this.harm.get(ask.doc);
+    if (!harm) {
+      harm = new Map();
+      this.harm.set(ask.doc, harm);
+    }
+    const spot = spotOf(ask);
+    const before = harm.get(spot)?.weight ?? 0;
+    harm.set(spot, { weight: before + weight, message });
   }
 
   /** Forgets a document. Its waiting asks are dropped, and the worker
@@ -221,6 +301,7 @@ export class PdfReader {
   private close(pending: Pending) {
     const { doc } = pending.ask;
     this.openers.delete(doc);
+    this.harm.delete(doc);
     for (const list of this.waiting) {
       for (const other of list.filter((one) => one.ask.doc === doc)) {
         list.splice(list.indexOf(other), 1);
@@ -296,8 +377,8 @@ export class PdfReader {
       this.known.add(pending.ask.doc);
     }
     this.deadline = this.setTimer(
-      () => this.crash(tooLong),
-      this.deps.askTimeoutMs ?? 60_000,
+      () => this.crash(READ_TOO_LONG),
+      this.deps.askTimeoutMs ?? ASK_TIMEOUT_MS,
     );
     this.worker?.postMessage({
       type: 'ask',
@@ -342,7 +423,7 @@ export class PdfReader {
     });
     worker.on('exit', () => {
       if (this.worker !== worker) return;
-      this.crash(crashed);
+      this.crash(READ_CRASHED);
     });
   }
 
@@ -364,7 +445,23 @@ export class PdfReader {
   private crash(message: string, all = false) {
     const { current } = this;
     this.current = null;
-    this.crashes.push(this.now());
+    // Running out of time isn't counted as crashing: each costs its ten
+    // seconds and is never asked again, while counting it would let a few
+    // pages of one PDF stop the reader for every PDF.
+    if (message !== READ_TOO_LONG) this.crashes.push(this.now());
+    // Only what the worker was on is to blame, and only for a crash or for
+    // running out of time. Opening a document again after a crash already
+    // worked once, so the crash that stops it says nothing of the file; nor
+    // does an answer the worker garbled.
+    const weight =
+      message === READ_TOO_LONG
+        ? TIMEOUT_WEIGHT
+        : message === READ_CRASHED
+          ? CRASH_WEIGHT
+          : 0;
+    if (current && !current.quiet && !all && weight > 0) {
+      this.harmed(current.ask, weight, message);
+    }
     this.replace();
     if (current) this.fail(current, message);
     if (all) this.failAll(new PdfError(message));
@@ -394,7 +491,7 @@ export class PdfReader {
     this.deadline = null;
     const { current } = this;
     this.current = null;
-    if (current) this.fail(current, crashed);
+    if (current) this.fail(current, READ_CRASHED);
     try {
       worker?.kill();
     } catch {

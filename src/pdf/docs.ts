@@ -19,6 +19,7 @@ import { randomBytes } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { shownName } from '../../shared/pdf/names';
 import {
   MAX_PDF_BYTES,
   type PdfId,
@@ -138,7 +139,8 @@ export class PdfDocs {
     if (!given) {
       throw new PdfError('Offlane doesn’t know that file. Choose it again.');
     }
-    const name = path.basename(given);
+    // The name a page shows: a file can be named to look like another.
+    const name = shownName(path.basename(given));
     const found = this.look(given);
     if ('reason' in found)
       return { state: 'failed', name, reason: found.reason };

@@ -73,6 +73,21 @@ export function cleanName(text: string, fallback = 'PDF'): string {
   return fallback === 'PDF' ? fallback : cleanName(fallback);
 }
 
+/**
+ * A file's name as a screen shows it: without anything unseen that could
+ * make it read as another name (a right-to-left override before "fdp.exe"
+ * shows it as "exe.pdf"), and with line breaks and other controls as one
+ * space each, so it stays on one line. Never empty.
+ */
+export function shownName(text: string): string {
+  const name = String(text ?? '')
+    .normalize('NFC')
+    .replace(UNSEEN, '')
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
+    .trim();
+  return name || 'PDF';
+}
+
 /** `n` padded with zeros to as many digits as `count` has. */
 export function partNumber(n: number, count: number) {
   const digits = String(Math.max(1, Math.floor(count) || 1)).length;
