@@ -904,6 +904,12 @@ export type ToolsApi = {
   playSource: (id: string) => Promise<import('./types').PlaybackSource>;
   /** Stops readying it, when its card goes first. */
   cancelSource: (id: string) => Promise<void>;
+  /**
+   * The text a finished job's output was made from, shown beside it (a
+   * translation's original): only for a run this page started of a tool
+   * whose card shows it (see showsOriginal), read again from its input.
+   */
+  originalText: (id: string) => Promise<import('./textResult').OutputText>;
   onJobRemoved: (cb: (id: string) => void) => () => void;
   /**
    * Runs a tool on an editor's file as a preview of what it will make (only

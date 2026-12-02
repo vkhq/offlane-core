@@ -6,7 +6,11 @@ export default defineTool({
   name: 'Translate',
   description: 'Translate documents into another language.',
   icon: Languages,
-  accepts: ['file'],
+  // Documents and subtitles have no kind of their own, so they are taken as
+  // any file of no other kind is; PDFs are named. Videos, sounds and
+  // pictures are turned away on the page, and the launcher doesn't offer
+  // it for them.
+  accepts: ['pdf'],
   banner,
   needs: ['translation'],
   keywords: [

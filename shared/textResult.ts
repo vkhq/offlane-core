@@ -192,6 +192,10 @@ export function shownCues(
   return { shown: cues.slice(0, count), more: count < cues.length };
 }
 
+/** Whether a tool's text card shows what its text was made from beside
+ *  it: Translate's, Original ⇄ Translation. */
+export const showsOriginal = (toolId: string) => toolId === 'translate';
+
 /** What each text tool did, as the line under its text says it. */
 const made: Record<string, string> = {
   'extract-text': 'Recognized on this Mac',

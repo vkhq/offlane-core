@@ -4,7 +4,7 @@
 //
 // No Electron import, so it can be driven by plain Node in tests.
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { lstat, open, stat } from 'node:fs/promises';
 
 import {
   MAX_TEXT_BYTES,
@@ -13,6 +13,7 @@ import {
   textKindOf,
 } from '../../shared/textResult';
 import type { Job } from '../../shared/types';
+import { type DocumentText, readDocument } from '../text/read';
 import type { OutputRef } from '../../shared/tools';
 
 export type OutputSources = {
@@ -132,3 +133,42 @@ export async function readOutputText(file: string): Promise<OutputText> {
 
 const tooLarge = () =>
   new Error('This text is too long to show here. Open it to read it.');
+
+/**
+ * The text a run's output was made from, for its card beside it (a
+ * translation's original): its input read again as the tool read it, any
+ * kind of document. Only while it is the file the run read: not a link put
+ * in its place, and not changed since `made` (the output) was written, as
+ * then it isn't what was translated, and the page never gets the text of a
+ * file it didn't run a tool on. Refused past MAX_TEXT_BYTES, as an output
+ * is, rather than shown in part.
+ */
+export async function readOriginalText(
+  file: string,
+  made: string,
+  read: (file: string) => Promise<DocumentText> = readDocument,
+): Promise<OutputText> {
+  const changed = () =>
+    new Error('The original has changed since it was translated.');
+  const stamp = async () => {
+    const info = await lstat(file).catch(() => null);
+    if (!info?.isFile()) throw changed();
+    return info;
+  };
+  const before = await stamp();
+  const output = await stat(made).catch(() => null);
+  if (!output || before.mtimeMs > output.mtimeMs) throw changed();
+  const { kind, text } = await read(file);
+  // The same file, as it was, once it has been read.
+  const after = await stamp();
+  if (
+    after.dev !== before.dev ||
+    after.ino !== before.ino ||
+    after.size !== before.size ||
+    after.mtimeMs !== before.mtimeMs
+  ) {
+    throw changed();
+  }
+  if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) throw tooLarge();
+  return { kind, text };
+}

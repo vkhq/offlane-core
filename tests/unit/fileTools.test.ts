@@ -129,6 +129,7 @@ describe('toolsForKind', () => {
     const pdf = toolsForKind('pdf', tools, [], {}, now);
     assert.ok(ids(pdf).includes('compress-pdf'));
     assert.ok(ids(pdf).includes('summarize'));
+    assert.ok(ids(pdf).includes('translate'));
     assert.ok(!ids(pdf).includes('video-to-gif'));
     const names = pdf.map(({ name }) => name);
     assert.deepEqual(
@@ -138,7 +139,6 @@ describe('toolsForKind', () => {
     assert.deepEqual(ids(toolsForKind('file', tools, [], {}, now)), [
       'batch-rename',
       'summarize',
-      'translate',
     ]);
   });
 

@@ -27,6 +27,9 @@
 // lines, is what recognize-text finds on every picture ([] for none).
 // FAKE_HELPER_LOG names a file each request is
 // added to, as "<command> <request JSON>", so tests can see what was sent.
+// FAKE_HELPER_TRANSLATION_MISSING, a JSON list, names translation languages
+// this Mac lists but hasn't added yet; FAKE_HELPER_DETECTED is the language
+// translate finds when it isn't told one (default "en").
 import {
   appendFileSync,
   existsSync,
@@ -114,6 +117,19 @@ const MODEL_ERRORS = {
   'not-ready': 'model-not-ready',
   'unsupported-os': 'unsupported-os',
 };
+
+/** Whether this Mac can translate from `from` to `to`: both listed, and
+ *  neither still to be added. */
+function translationStatus(caps, from, to) {
+  const known = caps.translation.languages;
+  if (!known.includes(from) || !known.includes(to)) return 'unsupported';
+  const missing = JSON.parse(
+    process.env.FAKE_HELPER_TRANSLATION_MISSING ?? '[]',
+  );
+  return missing.includes(from) || missing.includes(to)
+    ? 'downloadable'
+    : 'installed';
+}
 
 async function answer(request) {
   const caps = capabilities();
@@ -229,23 +245,32 @@ async function answer(request) {
       });
     }
 
-    case 'translate':
+    case 'translate': {
+      const from = request.from ?? process.env.FAKE_HELPER_DETECTED ?? 'en';
+      const status = translationStatus(caps, from, request.to);
+      if (status === 'downloadable') {
+        return fail(
+          'language-missing',
+          `${from} or ${request.to} isn't added.`,
+        );
+      }
+      if (status === 'unsupported') {
+        return fail('language-unsupported', `${from} to ${request.to}.`);
+      }
       return say({
         type: 'result',
         value: {
-          from: request.from ?? 'en',
+          from,
           texts: request.texts.map((text) => `[${request.to}] ${text}`),
         },
       });
+    }
 
-    case 'translation-language': {
-      const known = caps.translation.languages;
-      const both = known.includes(request.from) && known.includes(request.to);
+    case 'translation-language':
       return say({
         type: 'result',
-        value: { status: both ? 'installed' : 'unsupported' },
+        value: { status: translationStatus(caps, request.from, request.to) },
       });
-    }
 
     case 'generate': {
       const code = MODEL_ERRORS[caps.model.availability];

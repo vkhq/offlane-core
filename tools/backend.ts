@@ -862,6 +862,9 @@ export {
   isAfconvertFormat,
   runAfconvert,
 } from '../main/media/afconvert';
+// Any document a text tool is given, as text: Markdown and subtitles as
+// they are, Word, RTF, HTML and PDF files through macOS and the PDF reader.
+export { DocumentError, readDocument } from '../main/text/read';
 
 // PDFs, worked on in processes of their own (src/main/pdf): `pdf` runs a
 // job and saves what it made; `readPlan` checks the pages a screen chose;
