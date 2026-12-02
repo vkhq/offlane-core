@@ -208,7 +208,13 @@ export class PdfJobs implements PdfJobRunner {
       if (started?.type === 'unavailable') {
         return this.finish(task, new PdfError(started.message));
       }
-      const message = checkFromJob(raw, task.id, task.dir, task.words);
+      const message = checkFromJob(
+        raw,
+        task.id,
+        task.dir,
+        task.words,
+        task.job,
+      );
       if (!message) return this.finish(task, new PdfError(confused));
       switch (message.type) {
         case 'progress':

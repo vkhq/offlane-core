@@ -58,6 +58,21 @@ const good: PdfJob[] = [
     ],
     flatten: true,
   },
+  {
+    kind: 'compress-estimate',
+    input: '/a.pdf',
+    presets: [
+      { dpi: 96, quality: 60 },
+      { dpi: 150, quality: 75 },
+    ],
+  },
+  {
+    kind: 'compress-compare',
+    input: '/a.pdf',
+    page: 2,
+    preset: { dpi: 96, quality: 60 },
+    width: 1280,
+  },
 ];
 
 describe('PDF jobs', () => {
@@ -191,7 +206,7 @@ describe('PDF jobs', () => {
   });
 
   test('counts a job’s inputs', () => {
-    assert.deepEqual(good.map(jobInputs), [1, 1, 1, 2, 1, 1, 1]);
+    assert.deepEqual(good.map(jobInputs), [1, 1, 1, 2, 1, 1, 1, 1, 1]);
   });
 });
 
@@ -236,5 +251,59 @@ describe('PDF job secrets', () => {
   test('the words to look for leave out empty ones', () => {
     assert.deepEqual(secretWords({ open: ['', 'b'], set: 'c' }), ['b', 'c']);
     assert.deepEqual(secretWords({}), []);
+  });
+});
+
+describe('looks at making a PDF smaller', () => {
+  const preset = { dpi: 96, quality: 60 };
+  const estimate = { kind: 'compress-estimate', input: '/a.pdf' };
+  const compare = {
+    kind: 'compress-compare',
+    input: '/a.pdf',
+    page: 0,
+    preset,
+    width: 640,
+  };
+
+  test('an estimate weighs one to four sensible presets', () => {
+    assert.ok(checkJob({ ...estimate, presets: [preset] }));
+    for (const presets of [
+      [],
+      [preset, preset, preset, preset, preset],
+      [{ dpi: 10, quality: 60 }],
+      [{ dpi: 96, quality: 0 }],
+      [{ dpi: 96 }],
+      preset,
+      'balanced',
+    ]) {
+      assert.equal(
+        checkJob({ ...estimate, presets }),
+        null,
+        JSON.stringify(presets),
+      );
+    }
+    assert.equal(
+      checkJob({ ...estimate, input: 'a.pdf', presets: [preset] }),
+      null,
+    );
+  });
+
+  test('a comparison names a page and a width pictures come in', () => {
+    assert.deepEqual(checkJob(compare), compare);
+    for (const change of [
+      { page: -1 },
+      { page: 1.5 },
+      { page: '0' },
+      { width: 641 },
+      { width: '640' },
+      { preset: { dpi: 96, quality: 101 } },
+      { input: '/a/../b.pdf' },
+    ]) {
+      assert.equal(
+        checkJob({ ...compare, ...change }),
+        null,
+        JSON.stringify(change),
+      );
+    }
   });
 });

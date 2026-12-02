@@ -12,6 +12,7 @@
 // No Electron or engine import: tests and every process load it.
 import path from 'node:path';
 
+import type { PdfWeight } from '../../shared/pdf/compress';
 import {
   type JobSecrets,
   type PdfJob,
@@ -65,8 +66,16 @@ export type ToJob = {
 };
 
 /** What a job made: files in its own folder, and anything to tell the
- *  person about it. */
-export type PdfJobResult = { files: string[]; note?: string };
+ *  person about it. A job that only looks at a PDF, to say how it would
+ *  come out, makes no files and says what it found in `look`. */
+export type PdfJobResult = { files: string[]; note?: string; look?: PdfLook };
+
+/** What a look at a PDF found: the likely size after each preset asked
+ *  for, in their order, with what its bytes are spent on now; or one page
+ *  drawn as it is and as a preset would make it. */
+export type PdfLook =
+  | { kind: 'estimate'; weight: PdfWeight; sizes: number[] }
+  | { kind: 'compare'; before: Uint8Array; after: Uint8Array };
 
 /** A job worker to main, about its job. */
 export type FromJob =
@@ -212,17 +221,71 @@ export function checkToJob(raw: unknown): ToJob | null {
 export const MAX_JOB_FILES = MAX_JOB_PAGES;
 const outputExtensions = ['.pdf', '.png', '.jpg', '.webp'];
 
+/** The most a picture of a page compared may weigh: a wide page as PNG. */
+const MAX_COMPARE_BYTES = 64 * 1024 * 1024;
+
+/** A size in bytes a file may have. */
+const isBytes = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+const isPicture = (value: unknown): value is Uint8Array =>
+  value instanceof Uint8Array &&
+  value.length > 0 &&
+  value.length <= MAX_COMPARE_BYTES;
+
+/**
+ * What a job that only looks at a PDF found, if it is what `job` asked for,
+ * built afresh; undefined for nothing, which every other job says; null for
+ * anything else.
+ */
+function checkLook(raw: unknown, job: PdfJob | undefined) {
+  if (raw === undefined) {
+    return job?.kind === 'compress-estimate' || job?.kind === 'compress-compare'
+      ? null
+      : undefined;
+  }
+  const look = record(raw);
+  if (!look) return null;
+  if (job?.kind === 'compress-estimate' && look.kind === 'estimate') {
+    const weight = record(look.weight);
+    const { sizes } = look;
+    if (!weight || !Array.isArray(sizes)) return null;
+    const { total, pictures, fonts, other } = weight;
+    if (![total, pictures, fonts, other].every(isBytes)) return null;
+    if (sizes.length !== job.presets.length || !sizes.every(isBytes)) {
+      return null;
+    }
+    return {
+      kind: 'estimate' as const,
+      weight: {
+        total: total as number,
+        pictures: pictures as number,
+        fonts: fonts as number,
+        other: other as number,
+      },
+      sizes: [...(sizes as number[])],
+    };
+  }
+  if (job?.kind === 'compress-compare' && look.kind === 'compare') {
+    const { before, after } = look;
+    if (!isPicture(before) || !isPicture(after)) return null;
+    return { kind: 'compare' as const, before, after };
+  }
+  return null;
+}
+
 /**
  * What a job worker sent about the job `id` writing in `dir`, as main checks
  * it, or null. A file must be the job's own: directly in its folder, once,
- * with an extension a PDF job makes. Nothing that says one of `secrets`
- * gets through as it was.
+ * with an extension a PDF job makes. What a look found must be what `job`
+ * asked for. Nothing that says one of `secrets` gets through as it was.
  */
 export function checkFromJob(
   raw: unknown,
   id: string,
   dir: string,
   secrets: readonly string[] = [],
+  job?: PdfJob,
 ): FromJob | null {
   const message = record(raw);
   if (!message || message.id !== id) return null;
@@ -255,12 +318,15 @@ export function checkFromJob(
         files.push(file);
       }
       if (note !== undefined && !isWords(note, 1000)) return null;
+      const look = checkLook(result.look, job);
+      if (look === null) return null;
       return {
         type: 'done',
         id,
         result: {
           files,
           ...(note !== undefined && { note: unsaid(note, secrets) }),
+          ...(look && { look }),
         },
       };
     }

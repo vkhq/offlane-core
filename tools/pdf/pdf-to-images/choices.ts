@@ -67,3 +67,63 @@ export function choosePages(
  */
 export const oneSuffix = (page: number, count: number) =>
   count > 1 ? `-${partNumber(page + 1, count)}` : '';
+
+/** The longest side a picture may have, in pixels: a page over it at the
+ *  resolution chosen is left out, as the job leaves it. */
+export const LONGEST_SIDE = 12_000;
+
+/**
+ * The size in pixels of a page `width` by `height` points at `dpi`, as the
+ * job makes it: each side rounded up, never less than a pixel. Null for a
+ * page with no size.
+ */
+export function picturePixels(
+  width: number,
+  height: number,
+  dpi: number,
+): readonly [width: number, height: number] | null {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    !Number.isFinite(dpi) ||
+    width <= 0 ||
+    height <= 0 ||
+    dpi <= 0
+  ) {
+    return null;
+  }
+  const side = (points: number) =>
+    Math.max(1, Math.ceil((points * dpi) / 72 - 0.001));
+  return [side(width), side(height)];
+}
+
+/** About how many bytes a pixel of a page takes in each format, from pages
+ *  of text with a few pictures: a guess, said as "about". */
+const BYTES_PER_PIXEL: Record<'png' | 'jpeg' | 'webp', number> = {
+  png: 0.6,
+  jpeg: 0.15,
+  webp: 0.1,
+};
+
+/** What saving `pages` (each a size in points) as pictures likely makes:
+ *  how many, about how many bytes in all, and which are too big. */
+export function picturesOf(
+  pages: readonly (readonly [number, number])[],
+  dpi: number,
+  format: 'png' | 'jpeg' | 'webp',
+): { count: number; bytes: number; tooBig: number[] } {
+  let count = 0;
+  let pixels = 0;
+  const tooBig: number[] = [];
+  pages.forEach(([width, height], at) => {
+    const size = picturePixels(width, height, dpi);
+    if (!size) return;
+    if (size[0] > LONGEST_SIDE || size[1] > LONGEST_SIDE) {
+      tooBig.push(at);
+      return;
+    }
+    count += 1;
+    pixels += size[0] * size[1];
+  });
+  return { count, bytes: Math.round(pixels * BYTES_PER_PIXEL[format]), tooBig };
+}

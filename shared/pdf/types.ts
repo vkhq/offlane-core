@@ -2,6 +2,8 @@
 // never gets a path or the file's bytes.
 // No Electron, Node, React or engine imports, so the page and the unit tests
 // load it.
+import type { PresetName } from './compress';
+import type { CompressCompared, CompressEstimate } from './looks';
 import type { FormField, Hit, OutlineItem, PageText } from './text';
 
 /** A random id for one open PDF, which belongs to one window and dies with
@@ -67,6 +69,9 @@ export const PDF_IPC = {
   reveal: 'pdf:reveal',
   // One ticket for the passwords of a run's files.
   setSecrets: 'pdf:set-secrets',
+  // How making a PDF smaller would come out, before it is made.
+  estimate: 'pdf:estimate',
+  compare: 'pdf:compare',
 } as const;
 
 /** Whether an open PDF's file is as it was opened, changed, or gone. */
@@ -114,4 +119,19 @@ export interface PdfApi {
   reload(id: PdfId): Promise<PdfOpened>;
   /** Shows its file in the Finder. */
   reveal(id: PdfId): Promise<null>;
+  /** What each preset would likely make of it, and what its bytes are
+   *  spent on now. Asking again for the same version is free. */
+  estimate(id: PdfId): Promise<CompressEstimate>;
+  /**
+   * Its page `page`, from 0, drawn `width` pixels wide (one of the widths
+   * pictures come in) as it is and as `preset` would make it: two pictures'
+   * URLs, good until this window's next comparison. A comparison still
+   * being made when the next is asked for fails as "Cancelled".
+   */
+  compare(
+    id: PdfId,
+    page: number,
+    preset: PresetName,
+    width: number,
+  ): Promise<CompressCompared>;
 }

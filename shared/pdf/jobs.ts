@@ -11,6 +11,7 @@
 // No Electron, Node, React or engine imports, so the page, main, the worker
 // and the unit tests all load it.
 import { MAX_TARGET, MIN_TARGET } from './compress';
+import { type PageWidth, pageWidths } from './pageUrl';
 import { type PagePlan, parsePlan } from './plan';
 import type { Turn } from './types';
 
@@ -93,6 +94,21 @@ export type PdfJob =
       things: Placed[];
       fields: FieldValue[];
       flatten: boolean;
+    }
+  | {
+      /** What each preset would likely make of a PDF, without making it. */
+      kind: 'compress-estimate';
+      input: string;
+      presets: CompressPreset[];
+    }
+  | {
+      /** One page as it is and as a preset would make it, both drawn
+       *  `width` pixels wide, so the two can be set side by side. */
+      kind: 'compress-compare';
+      input: string;
+      page: number;
+      preset: CompressPreset;
+      width: PageWidth;
     };
 
 export type PdfJobKind = PdfJob['kind'];
@@ -106,6 +122,8 @@ export const JOB_KINDS: readonly PdfJobKind[] = [
   'lock',
   'unlock',
   'place',
+  'compress-estimate',
+  'compress-compare',
 ];
 
 /** The passwords a job needs, beside it: those that open its inputs, by
@@ -289,6 +307,18 @@ function sheets(raw: unknown, files: number): SheetPlan | null {
   };
 }
 
+/** The most presets one estimate may weigh. */
+export const MAX_ESTIMATE_PRESETS = 4;
+
+function presetOf(raw: unknown): CompressPreset | null {
+  const preset = record(raw);
+  if (!preset) return null;
+  const { dpi, quality } = preset;
+  return isWhole(dpi, 36, 600) && isWhole(quality, 1, 100)
+    ? { dpi, quality }
+    : null;
+}
+
 function pageList(raw: unknown): number[] | null {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_JOB_PAGES) {
     return null;
@@ -320,10 +350,9 @@ function parseJob(raw: unknown): PdfJob | null {
       };
     }
     case 'compress': {
-      const preset = record(job.preset);
+      const preset = presetOf(job.preset);
       if (!isJobPath(job.input) || !preset) return null;
       const { dpi, quality } = preset;
-      if (!isWhole(dpi, 36, 600) || !isWhole(quality, 1, 100)) return null;
       const { target } = job;
       if (target !== undefined && !isWhole(target, MIN_TARGET, MAX_TARGET)) {
         return null;
@@ -333,6 +362,25 @@ function parseJob(raw: unknown): PdfJob | null {
         input: job.input,
         preset: { dpi, quality },
         ...(target !== undefined && { target }),
+      };
+    }
+    case 'compress-estimate': {
+      if (!isJobPath(job.input)) return null;
+      const presets = list(job.presets, MAX_ESTIMATE_PRESETS, presetOf);
+      if (!presets || presets.length === 0) return null;
+      return { kind: 'compress-estimate', input: job.input, presets };
+    }
+    case 'compress-compare': {
+      const preset = presetOf(job.preset);
+      if (!isJobPath(job.input) || !preset) return null;
+      if (!isIndex(job.page, MAX_JOB_PAGES)) return null;
+      if (!(pageWidths as readonly unknown[]).includes(job.width)) return null;
+      return {
+        kind: 'compress-compare',
+        input: job.input,
+        page: job.page,
+        preset,
+        width: job.width as PageWidth,
       };
     }
     case 'pictures': {

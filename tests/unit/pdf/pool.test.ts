@@ -63,6 +63,61 @@ describe('messages to and from a job worker', () => {
     }
   });
 
+  test('what a look found is only taken from the look asked for', () => {
+    const estimate = {
+      kind: 'compress-estimate' as const,
+      input: '/a.pdf',
+      presets: [
+        { dpi: 96, quality: 60 },
+        { dpi: 150, quality: 75 },
+      ],
+    };
+    const compare = {
+      kind: 'compress-compare' as const,
+      input: '/a.pdf',
+      page: 0,
+      preset: { dpi: 96, quality: 60 },
+      width: 320 as const,
+    };
+    const weight = { total: 100, pictures: 80, fonts: 10, other: 10 };
+    const done = (look: unknown, job: Parameters<typeof checkFromJob>[4]) =>
+      checkFromJob(
+        { type: 'done', id: 'j', result: { files: [], look } },
+        'j',
+        dir,
+        [],
+        job,
+      );
+    const found = done(
+      { kind: 'estimate', weight, sizes: [40, 60], extra: 1 },
+      estimate,
+    );
+    assert.deepEqual(found?.type === 'done' && found.result.look, {
+      kind: 'estimate',
+      weight,
+      sizes: [40, 60],
+    });
+    const png = new Uint8Array([137, 80, 78, 71]);
+    assert.ok(done({ kind: 'compare', before: png, after: png }, compare));
+    for (const [look, job] of [
+      // A look nobody asked for.
+      [{ kind: 'estimate', weight, sizes: [40, 60] }, undefined],
+      [{ kind: 'compare', before: png, after: png }, estimate],
+      // Sizes that don't match the presets asked for.
+      [{ kind: 'estimate', weight, sizes: [40] }, estimate],
+      [{ kind: 'estimate', weight, sizes: [40, -1] }, estimate],
+      [{ kind: 'estimate', weight, sizes: [40, 1.5] }, estimate],
+      [{ kind: 'estimate', weight: { total: 1 }, sizes: [1, 1] }, estimate],
+      // Pictures that aren't.
+      [{ kind: 'compare', before: 'x', after: png }, compare],
+      [{ kind: 'compare', before: new Uint8Array(), after: png }, compare],
+      // Nothing, where a look was asked for.
+      [undefined, compare],
+    ] as const) {
+      assert.equal(done(look, job), null, JSON.stringify(look));
+    }
+  });
+
   test('progress, failures and notes are checked', () => {
     const from = (raw: unknown) => checkFromJob(raw, 'j', dir, ['s3cret']);
     assert.ok(from({ type: 'progress', id: 'j', percent: 50 }));
