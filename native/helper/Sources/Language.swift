@@ -74,11 +74,18 @@ enum LanguageCommands {
       let requests = indices.map {
         TranslationSession.Request(sourceText: texts[$0], clientIdentifier: String($0))
       }
-      let answers: [TranslationSession.Response]
-      do {
-        answers = try await session.translations(from: requests)
-      } catch {
-        FileHandle.standardError.write("translate: \(error)\n".data(using: .utf8)!)
+      // macOS's translation can fail its first request while it starts
+      // up: tried once more, a moment later, before saying so.
+      var answers: [TranslationSession.Response]? = nil
+      for attempt in 0..<2 where answers == nil {
+        do {
+          answers = try await session.translations(from: requests)
+        } catch {
+          FileHandle.standardError.write("translate: \(error)\n".data(using: .utf8)!)
+          if attempt == 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+        }
+      }
+      guard let answers else {
         throw HelperFailure(.failed, "macOS couldn't translate this right now. Try again in a few minutes.")
       }
       for answer in answers {
