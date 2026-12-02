@@ -4,6 +4,7 @@ export {
   defineOptions,
   editorList,
   editorValue,
+  engine,
   formatList,
   parseList,
   file,

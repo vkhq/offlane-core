@@ -3,6 +3,13 @@
 // its handler to validate what the page sent, so the two cannot drift.
 // No Electron or React import: both processes use this file.
 
+import {
+  type EngineArea,
+  type EngineKind,
+  type EngineOffer,
+  engineDefinition,
+  notWith,
+} from './engines';
 import { isLanguageCode } from './languages';
 import {
   languageLabel,
@@ -32,6 +39,9 @@ export type SelectSetting = {
    *  with Transcribe"): shown dimmed in the menu, never chosen, and
    *  refused from a page (see `notYet`). */
   later?: Record<string, string>;
+  /** Choices only some engines can make, with the kinds that can: on a
+   *  tool with an Engine option, the others show them greyed. */
+  only?: Partial<Record<string, readonly EngineKind[]>>;
 };
 export type ToggleSetting = { kind: 'toggle'; label: string; value: boolean };
 export type NumberSetting = {
@@ -71,6 +81,18 @@ export type MacChoiceSetting = {
   automatic?: string;
 };
 export type InfoSetting = { kind: 'info'; label: string; value: string };
+/**
+ * Which engine a tool runs on (see shared/engines.ts): the first in its
+ * bar. Its value is an engine's id, or '' for none chosen yet, which runs
+ * on the first engine that can. Main works out which engine a run uses,
+ * from what this Mac has and what is downloaded, never the page.
+ */
+export type EngineSetting = {
+  kind: 'engine';
+  label: string;
+  area: EngineArea;
+  value: string;
+};
 /**
  * A whole number a tool's editor sets on the file, in pixels of the
  * picture as it plays (a crop box's edge): sent to the handler, but never
@@ -136,6 +158,7 @@ export type Setting = (
   | PasswordSetting
   | FileSetting
   | MacChoiceSetting
+  | EngineSetting
   | InfoSetting
   | EditorSetting
   | EditorListSetting
@@ -248,6 +271,9 @@ function summarize(setting: Setting, value: SettingValue): string | null {
       return String(value) || null;
     case 'macChoice':
       return macChoiceName(setting, String(value));
+    case 'engine':
+      // Main puts the engine a run used here; none chosen says nothing.
+      return engineDefinition(setting.area, value)?.name ?? null;
     case 'plan':
       // The pages chosen are the work itself, not a choice to list.
       return null;
@@ -329,6 +355,13 @@ export function parseValues<O extends Options>(
         break;
       case 'macChoice':
         if (macChoiceTakes(setting, value, choices)) values[key] = value;
+        break;
+      case 'engine':
+        // One of the area's engines, or none chosen; whether it can run
+        // here is main's to say (see engineForRun).
+        if (value === '' || engineDefinition(setting.area, value)) {
+          values[key] = value as string;
+        }
         break;
       case 'info':
         // Fixed text, never chosen.
@@ -615,6 +648,58 @@ export function macChoiceProblem(
     const refused = Object.hasOwn(sent, key) && sent[key] !== values[key];
     if (refused || (values[key] === '' && !setting.automatic)) {
       return `This Mac can’t work in that language. Choose another under ${setting.label}.`;
+    }
+  }
+  return null;
+}
+
+// The Engine option.
+
+/** The Engine option, with its key, if `options` have one. */
+export function engineOption(options: Options): [string, EngineSetting] | null {
+  for (const [key, setting] of Object.entries(options)) {
+    if (setting.kind === 'engine') return [key, setting];
+  }
+  return null;
+}
+
+/** Which engine a tool runs on, as the first item of its bar. */
+export const engine = (area: EngineArea): EngineSetting => ({
+  kind: 'engine',
+  label: 'Engine',
+  area,
+  value: '',
+});
+
+/** Why `choice` of `setting` can't be made with `offer`'s engine, as said
+ *  greyed beside it; null if it can. */
+export function choiceUnavailable(
+  setting: Setting,
+  choice: string,
+  offer: Pick<EngineOffer, 'kind' | 'name'> | null,
+): string | null {
+  if (setting.kind !== 'select' || !offer) return null;
+  const kinds = setting.only?.[choice];
+  return kinds && !kinds.includes(offer.kind) ? notWith(offer) : null;
+}
+
+/**
+ * Why a run can't take `values` on `offer`'s engine, in words; null if it
+ * can. A choice the engine can't make is never changed for another: the
+ * person is told, and chooses.
+ */
+export function engineChoiceProblem(
+  options: Options,
+  values: Record<string, unknown>,
+  offer: Pick<EngineOffer, 'kind' | 'name'>,
+): string | null {
+  for (const [key, setting] of Object.entries(options)) {
+    if (!isShown(options, key, values)) continue;
+    const value = String(values[key]);
+    if (choiceUnavailable(setting, value, offer)) {
+      const engine =
+        offer.kind === 'macos' ? 'macOS’s engine' : `${offer.name}`;
+      return `${value} can’t be made with ${engine}. Choose another ${setting.label}.`;
     }
   }
   return null;

@@ -6,6 +6,7 @@
 // main, both pages, the tools and the unit tests all load it.
 import {
   defaultValues,
+  engineOption,
   type Options,
   parseValues,
   type SettingValue,
@@ -183,7 +184,12 @@ export function launchValues(
     throw new Error('That isn’t one of the tool’s choices');
   }
   const kept: Values = {};
-  for (const key of launch.remember ?? []) {
+  // The engine chosen is kept whatever else is (see ToolSettings).
+  const engineKey = engineOption(options)?.[0];
+  for (const key of [
+    ...(launch.remember ?? []),
+    ...(engineKey ? [engineKey] : []),
+  ]) {
     if (!rememberable(options, key)) continue;
     if (remembered && Object.hasOwn(remembered, key)) {
       kept[key] = remembered[key];

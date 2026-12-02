@@ -25,12 +25,15 @@ import {
   type OptionValues,
   type Options,
   type ToolJob,
+  engineChoiceProblem,
+  engineOption,
   isShown,
   macChoiceProblem,
   onlyTickets,
   parseValues,
 } from '../../shared/tools';
 import type { MacChoices, Reason } from '../../shared/helper/reasons';
+import { type EngineOffer, engineForRun } from '../../shared/engines';
 import { validateUrl } from '../engine/args';
 import { run } from '../engine/runner';
 import { isFile } from '../files';
@@ -136,6 +139,9 @@ export type QueueDeps = {
   /** This Mac's lists, which a language option's value must be one of.
    *  Without this, a value need only look like a language code. */
   macChoices?: () => MacChoices;
+  /** The engines a tool with an Engine option offers now (see
+   *  main/engines). Without this, such a tool can't run. */
+  engineOffers?: (toolId: string) => EngineOffer[];
 };
 
 /** A finished run as it is kept on disk. */
@@ -242,15 +248,37 @@ export class ToolQueue extends EventEmitter<{
     handler: ToolHandler,
     raw: unknown,
   ): Record<string, unknown> {
-    const reason = this.deps.macReason?.(toolId);
+    // A tool with an Engine option runs on the engine it resolves to, which
+    // must be able to run; macOS's reason holds back only that engine.
+    const withEngine = engineOption(handler.options);
+    const sent =
+      typeof raw === 'object' && raw !== null
+        ? (raw as Record<string, unknown>)
+        : {};
+    const chosen = withEngine
+      ? engineForRun(
+          withEngine[1].area,
+          this.deps.engineOffers?.(toolId) ?? [],
+          sent[withEngine[0]],
+        )
+      : null;
+    if (chosen && 'problem' in chosen) throw new Error(chosen.problem);
+    const reason = withEngine ? null : this.deps.macReason?.(toolId);
     if (reason) throw new Error(reason.words);
     const choices = this.deps.macChoices?.();
     const problem = choices && macChoiceProblem(handler.options, raw, choices);
     if (problem) throw new Error(problem);
-    return onlyTickets(
-      handler.options,
-      parseValues(handler.options, raw, choices) as Record<string, unknown>,
-    );
+    const values = parseValues(handler.options, raw, choices) as Record<
+      string,
+      unknown
+    >;
+    if (withEngine && chosen) {
+      // The handler, History and the summary get the engine that runs.
+      values[withEngine[0]] = chosen.offer.id;
+      const unfit = engineChoiceProblem(handler.options, values, chosen.offer);
+      if (unfit) throw new Error(unfit);
+    }
+    return onlyTickets(handler.options, values);
   }
 
   /** The ids of the tools that have a handler. */

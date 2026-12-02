@@ -8,7 +8,7 @@
 import type { Launch, Values } from '../../shared/launcher/launch';
 import { rememberable } from '../../shared/launcher/launch';
 import type { Options, SettingValue } from '../../shared/tools';
-import { parseValues } from '../../shared/tools';
+import { engineOption, parseValues } from '../../shared/tools';
 import { JsonFile } from './json-file';
 
 /** tool-settings.json, version 1. */
@@ -101,10 +101,17 @@ export class ToolSettings {
   private keep(toolId: string, raw: unknown): Values {
     const launch = this.deps.launchOf(toolId);
     const options = this.deps.optionsOf(toolId);
-    if (!launch?.remember || !options || !isObject(raw)) return {};
+    if (!options || !isObject(raw)) return {};
+    // The engine chosen is always kept, whatever else the tool keeps.
+    const engine = engineOption(options)?.[0];
+    const keys = [
+      ...(launch?.remember ?? []),
+      ...(engine && !launch?.remember?.includes(engine) ? [engine] : []),
+    ];
+    if (keys.length === 0) return {};
     const parsed = parseValues(options, raw) as Values;
     const kept: Values = {};
-    for (const key of launch.remember) {
+    for (const key of keys) {
       if (!rememberable(options, key) || !Object.hasOwn(raw, key)) continue;
       // A slider is a share, 0 to 100, whatever a page or the file says.
       const value = parsed[key];
