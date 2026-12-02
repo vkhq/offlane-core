@@ -35,6 +35,7 @@ import {
 } from '../../shared/tools';
 import type { MacChoices, Reason } from '../../shared/helper/reasons';
 import { type EngineOffer, engineForRun } from '../../shared/engines';
+import { type EngineFiles, offersForFiles } from '../../shared/media/engines';
 import { validateUrl } from '../engine/args';
 import { run } from '../engine/runner';
 import { isFile } from '../files';
@@ -291,11 +292,13 @@ export class ToolQueue extends EventEmitter<{
    * The page's values for `handler`, checked: refused if this Mac can't run
    * the tool or a language option names one it doesn't have, else as
    * parseValues takes them, with a password option holding only a ticket.
+   * `files` names what the run works on, which an engine may not read.
    */
   private checkedValues(
     toolId: string,
     handler: ToolHandler,
     raw: unknown,
+    files: EngineFiles,
   ): Record<string, unknown> {
     // A tool with an Engine option runs on the engine it resolves to, which
     // must be able to run; macOS's reason holds back only that engine.
@@ -307,7 +310,7 @@ export class ToolQueue extends EventEmitter<{
     const chosen = withEngine
       ? engineForRun(
           withEngine[1].area,
-          this.deps.engineOffers?.(toolId) ?? [],
+          offersForFiles(toolId, this.deps.engineOffers?.(toolId) ?? [], files),
           sent[withEngine[0]],
         )
       : null;
@@ -442,7 +445,12 @@ export class ToolQueue extends EventEmitter<{
     const inputs = [...files, ...links];
     if (inputs.length === 0) throw new Error('Nothing to work on.');
     // A password option holds a ticket, never the password itself.
-    const values = this.checkedValues(toolId, handler, request.values);
+    const values = this.checkedValues(
+      toolId,
+      handler,
+      request.values,
+      engineFiles(files, handler.options, request.attachments),
+    );
     for (const [key, setting] of Object.entries(handler.options)) {
       if (setting.kind !== 'file') continue;
       const attached = request.attachments?.[key];
@@ -533,7 +541,12 @@ export class ToolQueue extends EventEmitter<{
     };
     const file = checkFile(request.file);
     // A password option holds a ticket, never the password itself.
-    const values = this.checkedValues(toolId, handler, request.values);
+    const values = this.checkedValues(
+      toolId,
+      handler,
+      request.values,
+      engineFiles([file], handler.options, request.attachments),
+    );
     for (const [key, setting] of Object.entries(handler.options)) {
       if (setting.kind !== 'file') continue;
       const attached = request.attachments?.[key];
@@ -886,6 +899,29 @@ function stillThere(dir: string, saveDir: string): string {
   } catch {
     return saveDir;
   }
+}
+
+/**
+ * The names of a run's files, as an engine is asked whether it can read
+ * them: the files it runs on, and the file sent for each file option.
+ * Names only; the files themselves are checked where they are used.
+ */
+function engineFiles(
+  files: readonly string[],
+  options: Options,
+  attachments: Record<string, string> | undefined,
+): EngineFiles {
+  const named: Record<string, string> = {};
+  for (const [key, setting] of Object.entries(options)) {
+    const attached = attachments?.[key];
+    if (setting.kind === 'file' && typeof attached === 'string' && attached) {
+      named[key] = path.basename(attached);
+    }
+  }
+  return {
+    inputs: files.map((file) => path.basename(file)),
+    attachments: named,
+  };
 }
 
 /** A file's size in bytes, or undefined if it can't be read. */

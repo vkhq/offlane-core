@@ -854,6 +854,15 @@ export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
 export { EngineError, runEngine } from '../main/engines';
 export { HelperError } from '../main/helper/run';
 
+// Record Audio's conversion on macOS's engine: afconvert, on every Mac.
+export {
+  AFCONVERT_EXTENSIONS,
+  aacBitrate,
+  afconvertArgs,
+  isAfconvertFormat,
+  runAfconvert,
+} from '../main/media/afconvert';
+
 // PDFs, worked on in processes of their own (src/main/pdf): `pdf` runs a
 // job and saves what it made; `readPlan` checks the pages a screen chose;
 // `pdfPassword` gives the password a password option's ticket stands for;

@@ -174,8 +174,9 @@ export const engineDefinition = (area: EngineArea, id: unknown) =>
 
 /** The helper's commands each area's macOS engine answers. */
 export const AREA_COMMANDS: Record<EngineArea, readonly HelperCommand[]> = {
-  // The media commands come with the helper's media support.
-  media: [],
+  // Record Audio's conversion is afconvert's, which every Mac has, not
+  // the helper's.
+  media: ['replace-audio', 'burn-subtitles'],
   subject: ['lift-subject'],
   text: ['recognize-text'],
   speech: ['transcribe', 'speech-language'],
@@ -406,6 +407,8 @@ function shortReason(area: EngineArea, reason: Reason | null): string {
       return 'Needs Apple silicon';
     case 'model-not-ready':
       return 'Getting ready';
+    case 'unreadable-file':
+      return 'Can’t read this file';
     default:
       return 'Not on this Mac';
   }

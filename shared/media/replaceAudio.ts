@@ -9,7 +9,7 @@ export const volumes = ['Same', 'Louder', 'Quieter'] as const;
 export type Volume = (typeof volumes)[number];
 
 /** Each volume as a change in decibels: enough to hear, not to distort. */
-const volumeDecibels: Record<Volume, number> = {
+export const volumeDecibels: Record<Volume, number> = {
   Same: 0,
   Louder: 6,
   Quieter: -6,

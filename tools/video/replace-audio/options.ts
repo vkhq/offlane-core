@@ -1,9 +1,13 @@
+import { FFMPEG_ONLY } from '../../../shared/media/engines';
 import { volumes } from '../../../shared/media/replaceAudio';
-import { defineOptions, file, select, toggle } from '../../options';
+import { defineOptions, engine, file, select, toggle } from '../../options';
 
 export const options = defineOptions({
+  // macOS's own, or FFmpeg; first in the bar.
+  engine: engine('media'),
   audio: file('Audio', 'audio/*'),
   loopToFill: toggle('Loop to Fill'),
-  volume: select('Volume', [...volumes]),
+  // macOS's engine never makes the new sound louder than it is.
+  volume: { ...select('Volume', [...volumes]), only: { Louder: FFMPEG_ONLY } },
   keepOriginal: toggle('Keep Original Sound'),
 });

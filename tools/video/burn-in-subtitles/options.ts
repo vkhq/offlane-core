@@ -1,5 +1,6 @@
 import {
   defineOptions,
+  engine,
   file,
   macChoice,
   notYet,
@@ -11,8 +12,11 @@ import {
   SUBTITLE_STYLES,
   TEXT_SIZES,
 } from '../../../shared/media/subtitles';
+import { FFMPEG_ONLY } from '../../../shared/media/engines';
 
 export const options = defineOptions({
+  // macOS's own, or FFmpeg; first in the bar.
+  engine: engine('media'),
   // Transcribing is listed, so it is known to be coming, but can't be
   // chosen until it is built.
   subtitles: notYet(select('Subtitles', ['From File', 'Transcribe']), {
@@ -27,5 +31,9 @@ export const options = defineOptions({
     'Transcribe',
   ]),
   textSize: select('Text Size', Object.keys(TEXT_SIZES), 'Medium'),
-  style: select('Style', [...SUBTITLE_STYLES]),
+  // macOS's engine draws letters with a dark edge only.
+  style: {
+    ...select('Style', [...SUBTITLE_STYLES]),
+    only: { Box: FFMPEG_ONLY },
+  },
 });

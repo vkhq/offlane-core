@@ -5,17 +5,24 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  EngineError,
   type HandlerContext,
+  HelperError,
   type MediaInfo,
   defineHandler,
   fileInput,
   h264Args,
   probeMedia,
+  runEngine,
   runFfmpeg,
   sourceVideoBitrate,
+  writeOutput,
   writeSubtitleFonts,
 } from '../../backend';
 import type { OptionValues } from '../../options';
+import { MACOS } from '../../../shared/engines';
+import type { HelperErrorCode } from '../../../shared/helper/protocol';
+import { subtitleSize } from '../../../shared/media/engines';
 import {
   ASS_LOOK_KEPT,
   type CheckedSubtitles,
@@ -75,9 +82,68 @@ async function readSubtitles(file: string): Promise<Uint8Array> {
 type Prepared = {
   checked: CheckedSubtitles;
   media: MediaInfo;
+  /** The run's own copy of the subtitles, as UTF-8 text. */
+  file: string;
   /** The subtitles filter, drawing from the run's own copies. */
   filter: string;
 };
+
+/** What went wrong in macOS's engine, in words a person can act on. */
+function engineWords(code: HelperErrorCode, video: string) {
+  switch (code) {
+    case 'unreadable':
+      return `macOS couldn’t read ${video}. Choose FFmpeg under Engine.`;
+    case 'too-long':
+      return `${video} took too long to make.`;
+    case 'cancelled':
+      return 'Cancelled';
+    default:
+      return `macOS couldn’t put the subtitles on ${video}. Choose FFmpeg under Engine.`;
+  }
+}
+
+/**
+ * Has macOS's engine make the video: the helper draws the cues of the
+ * run's own copy of the subtitles (SRT or VTT, as UTF-8) onto every frame,
+ * in the system's font with a dark edge, and encodes H.264 into a folder of
+ * the run's own, from which the video is moved into place whole.
+ */
+async function onMacos(context: Context, { media, file }: Prepared) {
+  const { input, values, signal } = context;
+  const video = path.basename(input);
+  await writeOutput(context, '-subtitled', 'mp4', async (dir) => {
+    const made = path.join(dir, 'made.mp4');
+    try {
+      await runEngine(
+        'media',
+        values.engine,
+        {
+          command: 'burn-subtitles',
+          input: {
+            video: path.resolve(input),
+            subtitles: file,
+            out: made,
+            size: subtitleSize(values.textSize),
+          },
+        },
+        {
+          signal,
+          ...(media.duration !== null && { inputSeconds: media.duration }),
+          onProgress: (fraction) =>
+            context.progress(fraction === null ? null : 100 * fraction),
+        },
+      );
+    } catch (error) {
+      if (signal.aborted) throw new Error('Cancelled');
+      if (error instanceof HelperError) {
+        throw new Error(engineWords(error.code, video));
+      }
+      if (error instanceof EngineError) throw error;
+      throw new Error(`macOS couldn’t put the subtitles on ${video}.`);
+    }
+    return { file: made, ext: 'mp4' };
+  });
+}
 
 /**
  * Checks the subtitle file and the video, then writes what FFmpeg reads
@@ -126,10 +192,18 @@ async function withSubtitles(
             ),
             frame,
           );
-    if (checked.kind === 'ass') context.note(ASS_LOOK_KEPT);
+    if (checked.kind === 'ass') {
+      // The page and the queue keep an ASS file from macOS's engine; said
+      // here too, should one come.
+      if (values.engine === MACOS) {
+        throw new Error('macOS can’t read ASS: use FFmpeg.');
+      }
+      context.note(ASS_LOOK_KEPT);
+    }
     await work({
       checked,
       media,
+      file,
       filter: subtitlesFilter({ file, fontsDir, style }),
     });
   } finally {
@@ -142,13 +216,18 @@ async function withSubtitles(
  * and saves it as H.264 and AAC in MP4 at about the source's bitrate. SRT
  * and VTT lines are white Noto Sans at the chosen size, centred near the
  * foot, with a dark edge or on a dark box; an ASS file keeps its own look.
+ * On macOS's engine, SRT and VTT only, in the system's font with a dark
+ * edge. The preview is drawn by FFmpeg on either engine: the helper has no
+ * single frame to give.
  */
 export default defineHandler({
   options,
   // Its page shows a frame with its subtitles before it is run.
   previews: true,
   async run(context) {
-    await withSubtitles(context, async ({ media, filter }) => {
+    await withSubtitles(context, async (prepared) => {
+      if (context.values.engine === MACOS) return onMacos(context, prepared);
+      const { media, filter } = prepared;
       const output = context.outputPath('-subtitled', 'mp4');
       await runFfmpeg(
         context,

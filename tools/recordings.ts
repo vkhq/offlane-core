@@ -2,8 +2,9 @@
 // disk as it is made, a piece every second, so a crash or a closed window
 // loses at most the last moment of it; it is kept here until a tool has run
 // on it. Each is in a folder of its own, under a name a person reads
-// ("Recording 2026-11-20 at 10.15.32.webm"), as a tool names its output
-// after it.
+// ("Recording 2026-11-20 at 10.15.32.wav"), as a tool names its output
+// after it. A WAV's header is written as it starts, and its lengths put
+// right as it is finished: until then they can't be known.
 //
 // While a recording is being made, its folder holds a marker file. One
 // still marked when the app starts again was never finished: it is offered
@@ -17,24 +18,46 @@
 import { randomUUID } from 'node:crypto';
 import {
   appendFileSync,
+  closeSync,
+  constants,
+  fstatSync,
+  ftruncateSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import path from 'node:path';
 
-/** The kinds of recording the page makes, and their extensions. */
+import {
+  MAX_WAV_DATA_BYTES,
+  WAV_HEADER_BYTES,
+  type WavFormat,
+  blockBytes,
+  parseWavType,
+  wavDataBytes,
+  wavFormatOf,
+  wavHeader,
+} from '../../shared/media/wav';
+
+/** The kinds of recording the page makes, and their extensions. WAV is
+ *  what it makes now; the others are kept for takes from before. */
 const extensions: Record<string, string> = {
+  'audio/wav': 'wav',
   'audio/webm': 'webm',
   'audio/mp4': 'm4a',
   'audio/ogg': 'ogg',
 };
 
-/** The most one recording may be: about 9 hours of 256 kbps audio. */
+/** The most one compressed recording may be: about 9 hours of 256 kbps
+ *  audio. A WAV may hold as much as its header can say (see
+ *  MAX_WAV_DATA_BYTES): about 6 hours of stereo at 48 kHz. */
 export const maxRecordingBytes = 1024 * 1024 * 1024;
 
 /** The most one piece of a recording may be; the page sends one a second. */
@@ -86,6 +109,9 @@ type Take = {
   name: string;
   type: string;
   bytes: number;
+  /** A WAV's format, whose pieces come in whole samples; null for a
+   *  compressed take, and for one left from before. */
+  wav: WavFormat | null;
   /** Still being made, so it takes more pieces. One left from before, being
    *  offered, takes none. */
   open: boolean;
@@ -101,13 +127,17 @@ export class Recordings {
 
   /**
    * Starts a recording for the page `owner`; returns the id it sends each
-   * piece with. `type` is the MediaRecorder's MIME type, parameters and all
-   * ("audio/webm;codecs=opus").
+   * piece with. `type` names the kind of recording, parameters and all:
+   * "audio/wav;rate=48000;channels=2" (see wavType), or a type
+   * MediaRecorder gives ("audio/webm;codecs=opus").
    */
   begin(owner: number, type: string, when = new Date()): string {
     const mime = type.split(';')[0].trim().toLowerCase();
     const ext = extensions[mime];
-    if (!ext) throw new Error("Offlane can't save that kind of recording.");
+    const wav = mime === 'audio/wav' ? parseWavType(type) : null;
+    if (!ext || (mime === 'audio/wav' && !wav)) {
+      throw new Error("Offlane can't save that kind of recording.");
+    }
     const id = randomUUID();
     const folder = path.join(this.dir, id);
     const name = `${recordingName(when)}.${ext}`;
@@ -121,8 +151,11 @@ export class Recordings {
         String(when.getTime()),
         'utf8',
       );
-      // Made here, never one that was there before.
-      writeFileSync(file, new Uint8Array(), { flag: 'wx' });
+      // Made here, never one that was there before. A WAV starts with its
+      // header, its lengths put right when it is finished.
+      writeFileSync(file, wav ? wavHeader(wav) : new Uint8Array(), {
+        flag: 'wx',
+      });
     } catch (error) {
       rmSync(folder, { recursive: true, force: true });
       throw plainError(error);
@@ -134,6 +167,7 @@ export class Recordings {
       name,
       type: mime,
       bytes: 0,
+      wav,
       open: true,
     });
     return id;
@@ -144,7 +178,13 @@ export class Recordings {
     const take = this.own(owner, id);
     if (!take.open) throw new Error('That recording is already finished.');
     if (data.byteLength > maxPieceBytes) throw new Error('Invalid recording');
-    if (take.bytes + data.byteLength > maxRecordingBytes) {
+    // Samples come whole: part of one would put every later one out of
+    // step.
+    if (take.wav && data.byteLength % blockBytes(take.wav) !== 0) {
+      throw new Error('Invalid recording');
+    }
+    const most = take.wav ? MAX_WAV_DATA_BYTES : maxRecordingBytes;
+    if (take.bytes + data.byteLength > most) {
       throw new Error('The recording is too long to save.');
     }
     try {
@@ -164,7 +204,10 @@ export class Recordings {
     this.takes.delete(id);
     let size: number;
     try {
-      size = statSync(take.file).size;
+      size =
+        take.type === 'audio/wav'
+          ? finishWav(take.file)
+          : statSync(take.file).size;
     } catch {
       rmSync(take.folder, { recursive: true, force: true });
       throw new Error('The recording isn’t there any more.');
@@ -238,6 +281,7 @@ export class Recordings {
           name: found.name,
           type: found.type,
           bytes: 0,
+          wav: null,
           open: false,
         });
         return { id, when };
@@ -304,7 +348,33 @@ export class Recordings {
     const stats = lstatSync(path.join(folder, name), {
       throwIfNoEntry: false,
     });
-    if (!stats?.isFile() || stats.size === 0) return null;
+    // A WAV with nothing after its header has nothing in it either.
+    const least = type === 'audio/wav' ? WAV_HEADER_BYTES : 0;
+    if (!stats?.isFile() || stats.size <= least) return null;
     return { name, type };
+  }
+}
+
+/**
+ * Puts a WAV take's header right for the samples it holds, dropping a
+ * sample a crash cut short, and answers its size: 0 if it holds none, or
+ * its header isn't one this app wrote. Read and written through one handle
+ * that never follows a link put in the file's place.
+ */
+function finishWav(file: string): number {
+  const handle = openSync(file, constants.O_RDWR | constants.O_NOFOLLOW);
+  try {
+    if (!fstatSync(handle).isFile()) return 0;
+    const header = new Uint8Array(WAV_HEADER_BYTES);
+    const read = readSync(handle, header, 0, WAV_HEADER_BYTES, 0);
+    const format = read === WAV_HEADER_BYTES ? wavFormatOf(header) : null;
+    if (!format) return 0;
+    const data = wavDataBytes(format, fstatSync(handle).size);
+    if (data === 0) return 0;
+    ftruncateSync(handle, WAV_HEADER_BYTES + data);
+    writeSync(handle, wavHeader(format, data), 0, WAV_HEADER_BYTES, 0);
+    return WAV_HEADER_BYTES + data;
+  } finally {
+    closeSync(handle);
   }
 }

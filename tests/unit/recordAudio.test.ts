@@ -19,6 +19,7 @@ import {
   qualityKbps,
   recordingKbps,
 } from '../../tools/audio/record-audio/quality';
+import { ffmpegEngines } from '../fixtures/engines';
 import { ffmpeg, ffprobe, noFfmpeg, probe } from '../fixtures/media';
 import { freshDir } from '../fixtures/texts';
 
@@ -90,6 +91,7 @@ async function save(file: string, values: Record<string, unknown>) {
       version: null,
     }),
     getOutputDir: () => out,
+    engineOffers: ffmpegEngines,
   });
   const [job] = tools.run('record-audio', { files: [file], links: [], values });
   const ended = await new Promise<ToolJob>((resolve) => {

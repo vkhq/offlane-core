@@ -80,7 +80,9 @@ export type ReasonCode =
   | 'unavailable'
   | 'language-missing'
   | 'language-unsupported'
-  | 'translation-language-missing';
+  | 'translation-language-missing'
+  /** macOS's engine can't read a file the tool was given. */
+  | 'unreadable-file';
 
 /** Why a tool can't run now, in words, and the one thing to do about it. */
 export type Reason = {
