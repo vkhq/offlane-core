@@ -371,8 +371,10 @@ describe('running the core', () => {
     const given = options as ComposeOptions;
     assert.equal(given.dataRoot, data);
     assert.equal(given.isPackaged, true);
-    // The launcher's database has one owner: the app's, for now.
-    assert.equal(given.launcher, false);
+    // The launcher's service runs here from the start, with no screen: what
+    // it does by itself needs no face connected.
+    assert.equal(given.launcher, true);
+    assert.equal(given.launcherAlone, true);
     assert.equal(given.pageOpen, main.pageOpenInCore);
     assert.deepEqual(fake.exits, []);
   });

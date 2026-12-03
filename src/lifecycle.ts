@@ -18,6 +18,7 @@ import type { OwnerKey } from '../shared/core/owner';
 import type { Principal } from '../shared/core/principal';
 import type { ToolJob } from '../shared/tools';
 import type { Job } from '../shared/types';
+import type { LauncherActivity } from './launcher/life';
 
 /** How often the signed feed of newer toolkit builds is asked again. */
 export const FEED_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -63,6 +64,9 @@ export type CoreStatus = {
   downloads: number;
   /** Connections let in, by who they are. */
   connections: Count[];
+  /** What the launcher's service does on its own here, such as keeping
+   *  clipboard history; absent where it doesn't run in the core. */
+  launcher?: LauncherActivity;
 };
 
 /** Where a principal goes in a list: the app, a launcher, then grants by
@@ -332,6 +336,9 @@ export interface LifeDeps {
   ownRuns: OwnerKey;
   /** Who is connected now, each connection once. */
   clients: () => readonly Principal[];
+  /** What the launcher's service is doing on its own; null, or none given,
+   *  where it doesn't run here. */
+  launcher?: () => LauncherActivity | null;
   /** Asks the signed feed for newer toolkit builds. */
   checkFeed: () => Promise<unknown>;
   /** Asks this Mac again what it can do. */
@@ -420,6 +427,7 @@ export class CoreLife {
 
   status(): CoreStatus {
     const deps = this.#deps;
+    const launcher = this.#launcher();
     return {
       version: deps.version,
       since: this.since,
@@ -428,7 +436,21 @@ export class CoreLife {
       jobs: tally(this.running().map((job) => job.by)),
       downloads: downloadsUnderWay(deps.downloads.list()),
       connections: tally(deps.clients()),
+      ...(launcher && { launcher }),
     };
+  }
+
+  /** What the launcher is doing; a status is still given if that can't be
+   *  told, without it. */
+  #launcher(): LauncherActivity | null {
+    try {
+      return this.#deps.launcher?.() ?? null;
+    } catch (error) {
+      this.#deps.log(
+        `What the launcher is doing couldn’t be told: ${String(error)}`,
+      );
+      return null;
+    }
   }
 
   /**

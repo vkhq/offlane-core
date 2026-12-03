@@ -161,6 +161,9 @@ export class ScriptCommands {
   /** Scripts being checked just before they start: taken at once, so two
    *  asks at the same moment can't both start one. */
   private readonly starting = new Set<string>();
+  /** Rises each time everything running is stopped: a script still being
+   *  checked then never starts, so none slips past a quit or turning off. */
+  private stops = 0;
   private readonly confirm: Confirm;
 
   constructor(private readonly deps: ScriptDeps) {
@@ -445,6 +448,8 @@ export class ScriptCommands {
     const script = this.need(run.id);
     const { title } = script.meta;
     if (this.busy(script.id)) throw new Error(`${title} is still running`);
+    // Asked before everything is stopped (a quit), it never starts after.
+    const stops = this.stops;
     const now = await this.read(script);
     const before = this.deps.approved(script.file);
     if (before !== now.hash) {
@@ -462,7 +467,7 @@ export class ScriptCommands {
       this.deps.approve(script.file, now.hash);
     }
     if (script.meta.arguments.length === 0) {
-      return this.start(script, [], run.query);
+      return this.start(script, [], run.query, stops);
     }
     return this.ask(script, run.query);
   }
@@ -564,6 +569,7 @@ export class ScriptCommands {
     script: Script,
     args: string[],
     query: string,
+    stops = this.stops,
   ): Promise<RunResult> {
     const { title, mode } = script.meta;
     if (this.busy(script.id)) throw new Error(`${title} is still running`);
@@ -576,7 +582,7 @@ export class ScriptCommands {
     }
     this.deps.recordUse(scriptItemId(script.id), query);
     const folder = this.folderReal ?? '';
-    if (mode === 'full') return this.runInView(script, args, folder);
+    if (mode === 'full') return this.runInView(script, args, folder, stops);
     if (mode === 'silent') {
       await this.deps.hidePanel();
       // Turned off while the panel went.
@@ -589,6 +595,7 @@ export class ScriptCommands {
       script,
       args,
       folder,
+      stops,
     );
     const problem = this.whatWentWrong(script, ending, errors);
     const said = problem ?? (lastLine(output) || null);
@@ -631,7 +638,12 @@ export class ScriptCommands {
 
   /** Full output: a view, its text streamed into it. Leaving it doesn't stop
    *  the script, but nothing more is said. */
-  private runInView(script: Script, args: string[], folder: string): RunResult {
+  private runInView(
+    script: Script,
+    args: string[],
+    folder: string,
+    stops: number,
+  ): RunResult {
     const view: DetailView = {
       type: 'detail',
       title: script.meta.title,
@@ -655,7 +667,7 @@ export class ScriptCommands {
       });
       pending = '';
     };
-    this.launch(script, args, folder, (text) => {
+    this.launch(script, args, folder, stops, (text) => {
       if (!open) return;
       pending += text;
       timer ??= setTimeout(flush, STREAM_MS);
@@ -701,6 +713,7 @@ export class ScriptCommands {
     script: Script,
     args: string[],
     folder: string,
+    stops: number,
     onText?: (text: string) => void,
   ): Promise<{
     output: string;
@@ -776,6 +789,13 @@ export class ScriptCommands {
         timedOut = true;
         if (child) killGroup(child);
       }, this.deps.timeoutMs ?? SCRIPT_TIMEOUT_MS);
+      // Everything was stopped while it was being checked: it never starts.
+      if (stops !== this.stops) {
+        this.starting.delete(script.id);
+        ending = { kind: 'signal', signal: 'SIGKILL' };
+        finish();
+        return;
+      }
       try {
         child = spawn(script.file, args, {
           cwd: folder,
@@ -853,6 +873,7 @@ export class ScriptCommands {
   /** Stops everything running, and what each started: on quit, and when
    *  script commands are turned off. */
   killAll(): void {
+    this.stops += 1;
     for (const child of this.running.values()) killGroup(child);
   }
 

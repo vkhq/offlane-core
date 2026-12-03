@@ -318,6 +318,36 @@ describe('what the core says of itself', () => {
     finish();
     await waitFor(() => queue.underWay().length === 0, 'jobs end');
   });
+
+  test('says what the launcher does on its own, where it runs here', () => {
+    const activity = {
+      clipboardHistory: 'on' as const,
+      timers: 1,
+      lines: ['Clipboard history: on', '1 timer running'],
+    };
+    assert.deepEqual(
+      fakeLife(undefined, { launcher: () => activity }).life.status().launcher,
+      activity,
+    );
+    // Not where it doesn't run, or with nothing given.
+    assert.equal('launcher' in fakeLife().life.status(), false);
+    assert.equal(
+      'launcher' in fakeLife(undefined, { launcher: () => null }).life.status(),
+      false,
+    );
+  });
+
+  test('still answers when what the launcher does can’t be told', () => {
+    const fake = fakeLife(undefined, {
+      launcher: () => {
+        throw new Error('gone');
+      },
+    });
+    const status = fake.life.status();
+    assert.equal('launcher' in status, false);
+    assert.equal(status.version, '1.2.0');
+    assert.equal(fake.logged.length, 1);
+  });
 });
 
 describe('stopping', () => {

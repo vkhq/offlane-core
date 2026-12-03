@@ -67,6 +67,7 @@ import {
   type LauncherService,
 } from './launcher';
 import type { CarryOut } from './launcher/effects';
+import { LauncherLife, type LauncherActivity } from './launcher/life';
 import { addDownloadMethods } from './methods/downloads';
 import { addEngineMethods } from './methods/engines';
 import { addGrantMethods } from './methods/grants';
@@ -150,6 +151,10 @@ export interface ComposeOptions {
   tools: ToolModules;
   /** Whether to run the launcher's service (macOS only, for now). */
   launcher: boolean;
+  /** Whether the service starts with the core, with no screen in this
+   *  process, as in the core's own process, where faces reach it through
+   *  its methods. Otherwise it starts once a screen attaches. */
+  launcherAlone?: boolean;
   /** Whether `owner` names a page that is open now, for the app's own
    *  pages; one on another connection counts as open until it closes. */
   pageOpen: (owner: OwnerKey) => boolean;
@@ -174,6 +179,8 @@ export interface CoreLauncher {
    * given; until then it shows nothing and holds no hotkey.
    */
   attach(face: LauncherFace, carryOut: CarryOut): void;
+  /** What it is doing on its own, for the core's status. */
+  activity(): LauncherActivity;
 }
 
 /**
@@ -966,6 +973,7 @@ export function composeCore(options: ComposeOptions): Core {
   // joins it later (see CoreLauncher.attach); until then it shows nothing.
   let face: LauncherFace | null = null;
   let carryOut: CarryOut | null = null;
+  let launcherLife: LauncherLife | null = null;
   const coreLauncher = options.launcher
     ? makeLauncher({
         hidden: !isPackaged && env.OFFLANE_HIDDEN === '1',
@@ -1023,7 +1031,11 @@ export function composeCore(options: ComposeOptions): Core {
         face: faceSlot(() => face),
         carryOut: (effects) =>
           carryOut ? carryOut(effects) : Promise.resolve(false),
-        onWake: (fn) => electron.onWake(fn),
+        // Not once the core is stopping: its waits would start again.
+        onWake: (fn) =>
+          electron.onWake(() => {
+            if (!stopping) fn();
+          }),
         quit: () => electron.app.quit(),
       })
     : null;
@@ -1032,16 +1044,27 @@ export function composeCore(options: ComposeOptions): Core {
   ): CoreLauncher {
     const service = createLauncherService(deps);
     launcher = service;
-    addLauncherMethods(registry, { service });
+    launcherLife = new LauncherLife({
+      service,
+      jobs: () => tools.underWay().length,
+      toolkits: () => toolkits.list(),
+      engineDownloads: () => engineDownloads.view().downloads,
+    });
+    const life = launcherLife;
+    // The menu bar item's menu also says what the core does in the
+    // background, whichever face shows it.
+    addLauncherMethods(registry, {
+      service: { ...service, menu: (hotkey) => life.menu(hotkey) },
+    });
     return {
       service,
       attach(screen, carry) {
-        const first = face === null;
         face = screen;
         carryOut = carry;
         // Turned on, if it is, only now that a screen can answer it.
-        if (first) service.start();
+        life.start();
       },
+      activity: () => life.activity(),
     };
   }
 
@@ -1094,6 +1117,9 @@ export function composeCore(options: ComposeOptions): Core {
         .clearCache()
         .catch((error) => console.error('[player] clearing failed:', error));
       manager.start();
+      // With no screen in this process, the launcher's service starts now:
+      // what it does by itself runs whether or not a face is connected.
+      if (options.launcherAlone) launcherLife?.start();
       recordings.sweep();
       // Before any page can ask for a recording left unfinished.
       recordings.recover();
@@ -1178,11 +1204,10 @@ export function composeCore(options: ComposeOptions): Core {
       }
     };
     step('calls', () => registry.close());
-    // What the launcher learnt this session, written now rather than lost.
-    step('launcher', () => launcher?.store.flush());
-    // Scripts it ran, and what they started, are stopped, and so is what
-    // it runs on its own: the clipboard watcher, its database and waits.
-    step('scripts', () => launcher?.stop());
+    // Scripts the launcher ran, and what they started, are stopped, and so
+    // is what it runs on its own: the clipboard watcher, its database and
+    // waits. Then what it learnt this session is written rather than lost.
+    step('launcher', () => launcherLife?.stop());
     // Toolkit installs stop, and start again next time.
     step('toolkits', () => toolkits.suspendAll());
     // So do engine downloads, keeping what they had.
@@ -1245,7 +1270,8 @@ function faceSlot(screen: () => LauncherFace | null): LauncherFace {
     afterFirstPaint: (fn) => {
       const now = screen();
       if (now) now.afterFirstPaint(fn);
-      else setTimeout(fn, 1000);
+      // Never what keeps the process alive.
+      else setTimeout(fn, 1000).unref();
     },
     followRun: (runId) => screen()?.followRun(runId),
     runsChanged: () => screen()?.runsChanged(),

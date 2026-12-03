@@ -1,0 +1,518 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The launcher's service in the core's own life: what the core says it is
+// doing, the menu's background lines, and, put together for real with a
+// stand-in for Electron and no face at all, a timer that came due notifying
+// once, a copy made kept in clipboard history, and a script still running
+// stopped, with what it started, by the core's shutdown.
+
+import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+
+import { connectionOf, LOCAL_CONNECTION } from '../../../shared/core/owner';
+import type { Job } from '../../../shared/launcher/timers';
+import type { ToolkitStatus } from '../../../shared/toolkits';
+import { composeCore, type Core, type ToolModules } from '../../../src/compose';
+import type { CoreElectron } from '../../../src/electron/types';
+import { LauncherDatabase } from '../../../src/launcher/database';
+import { ClipHistory } from '../../../src/launcher/features/clipboard/history';
+import {
+  activityOf,
+  downloadLines,
+  jobsLine,
+  LauncherLife,
+  type LauncherLifeDeps,
+} from '../../../src/launcher/life';
+import type { LauncherService } from '../../../src/launcher';
+
+let home = '';
+before(async () => {
+  // As it really is: macOS's temporary folder is reached through a link.
+  home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'olc-life-')));
+});
+const cleanups: (() => unknown)[] = [];
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+  await rm(home, { recursive: true, force: true });
+});
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Waits up to `ms` for `ready`; whether it came. */
+async function until(ready: () => boolean, ms = 5000): Promise<boolean> {
+  for (let waited = 0; waited < ms; waited += 20) {
+    if (ready()) return true;
+    await wait(20);
+  }
+  return ready();
+}
+
+// --- In words ----------------------------------------------------------------
+
+describe('what the launcher is doing, in words', () => {
+  test('clipboard history on or paused, and timers running', () => {
+    assert.deepEqual(activityOf({ clipboard: 'on', timers: 0 }), {
+      clipboardHistory: 'on',
+      timers: 0,
+      lines: ['Clipboard history: on'],
+    });
+    assert.deepEqual(activityOf({ clipboard: 'paused', timers: 1 }).lines, [
+      'Clipboard history: paused',
+      '1 timer running',
+    ]);
+    assert.deepEqual(activityOf({ clipboard: 'off', timers: 3 }).lines, [
+      '3 timers running',
+    ]);
+    assert.deepEqual(activityOf({ clipboard: 'off', timers: 0 }).lines, []);
+  });
+
+  test('the menu’s jobs line, only with jobs', () => {
+    assert.equal(jobsLine(0), null);
+    assert.equal(jobsLine(1), 'Background: 1 Job');
+    assert.equal(jobsLine(2), 'Background: 2 Jobs');
+  });
+
+  test('downloads under way, each on a line; none that failed or is idle', () => {
+    const kit = (
+      name: string,
+      install: ToolkitStatus['install'],
+    ): ToolkitStatus => ({
+      id: 'media',
+      name,
+      description: '',
+      contents: [],
+      planned: false,
+      installed: null,
+      offers: [],
+      updateAvailable: false,
+      install,
+    });
+    assert.deepEqual(
+      downloadLines({
+        toolkits: [
+          kit('Media', { state: 'downloading', received: 40, total: 100 }),
+          kit('PDF', { state: 'downloading', received: 40, total: null }),
+          kit('OCR', { state: 'extracting' }),
+          kit('AI', { state: 'error', message: 'No room' }),
+          kit('Other', { state: 'idle' }),
+        ],
+        engines: {
+          'whisper-small': { state: 'downloading', received: 1, total: 8 },
+          'whisper-small/fr': { state: 'checking' },
+          tesseract: { state: 'error', message: 'Stopped' },
+          'not-an-engine': { state: 'checking' },
+        },
+      }),
+      [
+        'Media Toolkit: 40%',
+        'PDF Toolkit',
+        'OCR Toolkit: checking',
+        'Whisper Small: 12%',
+        'Whisper Small, French: checking',
+      ],
+    );
+  });
+});
+
+// --- Its life, with a stand-in service ---------------------------------------
+
+function fakeService() {
+  const calls: string[] = [];
+  let jobs: Job[] = [];
+  const service: LauncherLifeDeps['service'] = {
+    start: () => void calls.push('start'),
+    stop: () => void calls.push('stop'),
+    store: {
+      flush: () => void calls.push('flush'),
+      jobs: () => jobs,
+    } as unknown as LauncherService['store'],
+    menu: (hotkey) => ({
+      hotkey,
+      outputs: [],
+      downloads: [],
+      timers: [],
+      clipboard: 'on',
+    }),
+    clipboardState: () => 'paused',
+  };
+  return {
+    service,
+    calls,
+    setJobs: (list: Job[]) => (jobs = list),
+  };
+}
+
+describe('the launcher’s life in the core', () => {
+  test('starts the service once, and never once the core has stopped', () => {
+    const fake = fakeService();
+    const life = new LauncherLife({
+      service: fake.service,
+      jobs: () => 0,
+      toolkits: () => [],
+      engineDownloads: () => ({}),
+    });
+    life.start();
+    life.start();
+    life.stop();
+    life.stop();
+    life.start();
+    assert.deepEqual(fake.calls, ['start', 'stop', 'flush']);
+
+    const never = fakeService();
+    const unstarted = new LauncherLife({
+      service: never.service,
+      jobs: () => 0,
+      toolkits: () => [],
+      engineDownloads: () => ({}),
+    });
+    unstarted.stop();
+    unstarted.start();
+    assert.deepEqual(never.calls, ['stop', 'flush']);
+  });
+
+  test('writes what was learnt even if stopping fails', () => {
+    const fake = fakeService();
+    fake.service.stop = () => {
+      throw new Error('stuck');
+    };
+    const life = new LauncherLife({
+      service: fake.service,
+      jobs: () => 0,
+      toolkits: () => [],
+      engineDownloads: () => ({}),
+    });
+    assert.throws(() => life.stop(), /stuck/);
+    assert.deepEqual(fake.calls, ['flush']);
+  });
+
+  test('says what it does, counting only timers among what waits', () => {
+    const fake = fakeService();
+    fake.setJobs([
+      { id: 'a', at: 1, kind: 'timer', payload: {} },
+      { id: 'b', at: 2, kind: 'pomodoro-focus', payload: {} },
+      { id: 'c', at: 3, kind: 'clipboard-sweep', payload: {} },
+    ]);
+    const life = new LauncherLife({
+      service: fake.service,
+      jobs: () => 0,
+      toolkits: () => [],
+      engineDownloads: () => ({}),
+    });
+    assert.deepEqual(life.activity(), {
+      clipboardHistory: 'paused',
+      timers: 2,
+      lines: ['Clipboard history: paused', '2 timers running'],
+    });
+  });
+
+  test('the menu says what the core does in the background', () => {
+    const fake = fakeService();
+    const life = new LauncherLife({
+      service: fake.service,
+      jobs: () => 2,
+      toolkits: () => [],
+      engineDownloads: () => ({
+        'whisper-small': { state: 'downloading', received: 2, total: 5 },
+      }),
+    });
+    const menu = life.menu('Alt+Space');
+    assert.equal(menu.hotkey, 'Alt+Space');
+    assert.equal(menu.clipboard, 'on');
+    assert.deepEqual(menu.background, {
+      jobs: 2,
+      jobsLine: 'Background: 2 Jobs',
+      downloads: ['Whisper Small: 40%'],
+    });
+  });
+});
+
+// --- Put together, with no face ----------------------------------------------
+
+const unused = () => {
+  throw new Error('Not part of this test.');
+};
+
+/** A sealer that stands in for the Keychain's: what it seals, it opens. */
+const sealer = {
+  encrypt: async (text: string) => Buffer.from(text, 'utf8').reverse(),
+  decrypt: async (data: Buffer) => Buffer.from(data).reverse().toString('utf8'),
+};
+
+const noTools: ToolModules = {
+  handlers: new Map(),
+  options: new Map(),
+  names: new Map(),
+  groups: new Map(),
+  accepts: new Map(),
+  needs: new Map(),
+  requirements: new Map(),
+  readiness: [],
+  launches: new Map(),
+};
+
+type Headless = {
+  core: Core;
+  dir: string;
+  /** Notifications shown, by title and body. */
+  shown: string[];
+  /** What is on the clipboard now. */
+  clip: { text: string };
+  /** Wakes the Mac from sleep. */
+  wake: () => void;
+};
+
+let made = 0;
+
+/**
+ * The core as its own process puts it together: the launcher's service on,
+ * with no screen, starting with the core. `prepare` runs before that start.
+ */
+function headless(prepare: (core: Core, dir: string) => void): Headless {
+  const dir = path.join(home, `c${(made += 1)}`);
+  mkdirSync(path.join(dir, 'userData'), { recursive: true });
+  const shown: string[] = [];
+  const clip = { text: '' };
+  const wakes: (() => void)[] = [];
+  const electron: CoreElectron = {
+    app: {
+      version: () => '0.0.0',
+      home: dir,
+      downloads: path.join(dir, 'Downloads'),
+      logs: path.join(dir, 'logs'),
+      appPath: dir,
+      resourcesPath: dir,
+      locale: () => 'en-GB',
+      preferredLanguages: () => ['en-GB'],
+      systemVersion: () => '15.0.0',
+      appForLink: unused,
+      quit: () => {},
+    },
+    keychain: { available: async () => true, ...sealer },
+    fork: unused,
+    shell: { trashItem: unused },
+    notifier: {
+      show: (note) => void shown.push(`${note.title}: ${note.body}`),
+      make: unused,
+    },
+    clipboard: {
+      has: async () => false,
+      filePaths: () => [],
+      readPng: async () => null,
+      readText: async () => clip.text,
+      // Not told here, as where the native module doesn't load: what is on
+      // the clipboard is compared instead.
+      changeCount: () => null,
+      readImage: async () => null,
+    },
+    images: {
+      thumbnail: unused,
+      appIcon: unused,
+      clipThumbnail: unused,
+      aspectOf: () => null,
+    },
+    onWake: (fn) => void wakes.push(fn),
+  };
+  const core = composeCore({
+    dataRoot: path.join(dir, 'userData'),
+    isPackaged: true,
+    target: 'darwin-arm64',
+    electron,
+    tools: noTools,
+    launcher: true,
+    launcherAlone: true,
+    pageOpen: (owner) => connectionOf(owner) !== LOCAL_CONNECTION,
+    tempDir: dir,
+    feed: null,
+    env: {},
+  });
+  cleanups.push(() => core.shutdown());
+  prepare(core, dir);
+  core.start();
+  return { core, dir, shown, clip, wake: () => wakes.forEach((fn) => fn()) };
+}
+
+const launcherOf = (core: Core) => {
+  assert.ok(core.launcher);
+  return core.launcher;
+};
+
+describe(
+  'the launcher’s service with no face connected',
+  { timeout: 30_000 },
+  () => {
+    test('a timer that came due while nothing ran notifies once', async () => {
+      const { core, shown } = headless((made) => {
+        launcherOf(made).service.store.saveJobs([
+          {
+            id: 'tea',
+            at: Date.now() - 1000,
+            kind: 'timer',
+            payload: { name: 'Tea', duration: 60_000 },
+          },
+        ]);
+      });
+      assert.deepEqual(shown, ['Tea: 1 min is up.']);
+      // Gone once it has said so: nothing more is due, however often the
+      // waits are looked at again.
+      assert.equal(launcherOf(core).activity().timers, 0);
+      await wait(50);
+      assert.equal(shown.length, 1);
+    });
+
+    test('waking after the core has stopped starts no wait again', async () => {
+      const { core, shown, wake } = headless(() => {});
+      const { store } = launcherOf(core).service;
+      const due = {
+        id: 'late',
+        at: Date.now() - 1000,
+        kind: 'timer',
+        payload: { name: 'Late', duration: 60_000 },
+      };
+      // Due while it runs, it is said at the next wake.
+      store.saveJobs([due]);
+      wake();
+      assert.deepEqual(shown, ['Late: 1 min is up.']);
+      await core.shutdown();
+      store.saveJobs([{ ...due, id: 'later' }]);
+      wake();
+      assert.equal(shown.length, 1);
+    });
+
+    test('the core’s shutdown writes what the launcher learnt at once', async () => {
+      const { core, dir } = headless(() => {});
+      // Held a second before it is written, as each change is.
+      launcherOf(core).service.store.recordUse('calc:1+1', '1+');
+      await core.shutdown();
+      const kept = JSON.parse(
+        readFileSync(path.join(dir, 'userData', 'launcher.json'), 'utf8'),
+      ) as { frecency: Record<string, unknown> };
+      assert.ok(kept.frecency['calc:1+1']);
+    });
+
+    test('clipboard history keeps a copy made with no face connected', async () => {
+      const { core, dir, clip } = headless((made) => {
+        const { store } = launcherOf(made).service;
+        store.setSettings({
+          clipboardHistory: {
+            ...store.getSettings().clipboardHistory,
+            enabled: true,
+          },
+        });
+      });
+      clip.text = 'there before';
+      const launcher = launcherOf(core);
+      assert.ok(
+        await until(() => launcher.activity().clipboardHistory === 'on'),
+        'clipboard history is on',
+      );
+      assert.deepEqual(launcher.activity().lines, ['Clipboard history: on']);
+      // The first look only notes what was there; then something is copied.
+      await wait(300);
+      clip.text = 'copied with no face';
+      // Looked at once a second here, where changes aren't counted.
+      await wait(2500);
+      await core.shutdown();
+      // The core has let go of the database: it can be opened again.
+      const history = new ClipHistory({
+        database: new LauncherDatabase({
+          dir: path.join(dir, 'userData', 'launcher'),
+          sealer,
+        }),
+      });
+      assert.equal(await history.open(), true);
+      const texts = history
+        .list({ pinned: false, limit: 10 })
+        .map((row) => history.body(row.id)?.toString('utf8'));
+      history.close();
+      assert.deepEqual(texts, ['copied with no face']);
+    });
+
+    test('the core’s shutdown stops a script still running, and what it started', async () => {
+      const folder = path.join(home, 'scripts');
+      mkdirSync(folder, { mode: 0o700 });
+      chmodSync(folder, 0o700);
+      const file = path.join(folder, 'long.sh');
+      writeFileSync(
+        file,
+        '#!/bin/sh\n# @offlane.title Long Wait\n# @offlane.mode compact\n' +
+          'sleep 30 &\necho $! > child.pid\necho $$ > me.pid\nsleep 30\n',
+      );
+      chmodSync(file, 0o700);
+      const { core } = headless((made) =>
+        launcherOf(made).service.store.setSettings({ scriptsFolder: folder }),
+      );
+      const { service } = launcherOf(core);
+      const runIt = async () => {
+        const found = service
+          .search({ requestId: 1, query: 'Long Wait' })
+          .items.find(({ item }) => item.title === 'Long Wait');
+        assert.ok(found, 'the script is listed');
+        return service.run({
+          itemId: found.item.id,
+          action: 'run-script',
+          query: 'Long Wait',
+        });
+      };
+      let listed = false;
+      for (let tries = 0; tries < 100 && !listed; tries += 1) {
+        listed = service
+          .search({ requestId: 1, query: 'Long Wait' })
+          .items.some(({ item }) => item.title === 'Long Wait');
+        if (!listed) await wait(20);
+      }
+      assert.ok(listed, 'the script is listed');
+      // Approved first, as the person would, then run.
+      const first = await runIt();
+      assert.equal(first.value.kind === 'done' && first.value.confirm, true);
+      const running = runIt();
+      const pidFile = path.join(folder, 'me.pid');
+      const childFile = path.join(folder, 'child.pid');
+      assert.ok(
+        await until(() => {
+          try {
+            readFileSync(pidFile);
+            readFileSync(childFile);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+        'the script started',
+      );
+      const pids = [pidFile, childFile].map((one) =>
+        Number(readFileSync(one, 'utf8')),
+      );
+      const alive = (pid: number) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      assert.ok(pids.every(alive));
+      await core.shutdown();
+      const done = await running;
+      assert.equal(done.value.kind, 'done');
+      // Both the script and what it left running are gone.
+      assert.ok(
+        await until(() => pids.every((pid) => !alive(pid) || zombie(pid))),
+        'nothing of the script is left running',
+      );
+    });
+  },
+);
+
+/** Whether a process has ended but not been reaped yet, as one whose parent
+ *  was killed is where nothing reaps it. Only Linux can tell; elsewhere an
+ *  ended process is gone. */
+function zombie(pid: number): boolean {
+  try {
+    return /\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    return false;
+  }
+}

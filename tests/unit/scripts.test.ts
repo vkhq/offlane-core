@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -541,6 +542,28 @@ describe('running a script', () => {
     assert.equal(scripts.isRunning(), false);
     assert.ok(await endsSoon(pid));
     assert.equal(scripts.status().count, 0);
+  });
+
+  test('one still being checked when everything is stopped never starts', async () => {
+    const { scripts, write, run, folder } = await setUp();
+    write('late.sh', script('Late', 'echo started > ran\nsleep 30'));
+    write('wide.sh', script('Wide', 'echo started > ran\nsleep 30', 'full'));
+    await scripts.sync();
+    for (const title of ['Late', 'Wide']) {
+      // Approved first, as the person would.
+      const first = await run(title);
+      assert.equal(first.kind === 'done' && first.confirm, true);
+      // Asked to run, then everything stopped (a quit) while it is read and
+      // hashed again just before it would start.
+      const running = run(title);
+      scripts.killAll();
+      const result = await running;
+      if (title === 'Late') assert.match(toastOf(result), /Late was stopped/);
+      else assert.equal(result.kind, 'push');
+      await wait(300);
+      assert.equal(existsSync(path.join(folder, 'ran')), false);
+      assert.equal(scripts.isRunning(), false);
+    }
   });
 
   test('turned off, nothing is listed or run', async () => {

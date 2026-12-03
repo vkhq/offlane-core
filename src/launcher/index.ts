@@ -400,6 +400,8 @@ export interface LauncherService {
   /** The time the next timer ends, for the menu bar. */
   nextTimer(): number | null;
   cancelTimer(id: string): void;
+  /** Whether clipboard history is recording, paused, or neither. */
+  clipboardState(): 'off' | 'on' | 'paused';
   pauseClipboard(): void;
   resumeClipboard(): void;
   /** Opens a route of the main window's page. */
@@ -1782,6 +1784,7 @@ export function createLauncherService(
     }),
     nextTimer: () => timers.list()[0]?.at ?? null,
     cancelTimer: (id) => void timers.cancel(id),
+    clipboardState: () => clipboardFeature.menuState(),
     pauseClipboard: () => clipboardFeature.pause(),
     resumeClipboard: () => clipboardFeature.resume(),
     openPage: (route) =>

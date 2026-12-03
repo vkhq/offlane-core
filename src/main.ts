@@ -349,6 +349,7 @@ export function startLife(core: Core, given: LifeGiven): CoreLife {
     toolName: (id) => tools.names.get(id),
     ownRuns: APP_ITSELF,
     clients: given.clients,
+    launcher: () => core.launcher?.activity() ?? null,
     checkFeed: () => core.checkForUpdates(),
     refreshMac: () => core.local.macCapabilities.refresh(),
     onWake: (fn) => electron.onWake(fn),
@@ -581,10 +582,12 @@ export async function runCore(
       target: currentTarget(),
       electron,
       tools,
-      // The launcher's service runs in this process once the app reaches it
-      // here; until then the app runs its own, and one database never has
-      // two owners.
-      launcher: false,
+      // The launcher's service runs here, with no screen of its own, from
+      // the core's start: its faces reach it through its methods. An app
+      // that runs this core runs no launcher service of its own, so one
+      // database never has two owners.
+      launcher: true,
+      launcherAlone: true,
       pageOpen: pageOpenInCore,
     });
     running = { core, server: null, life: null };

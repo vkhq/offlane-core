@@ -49,6 +49,17 @@ export interface LauncherMenu {
   timers: readonly { id: string; name: string; ends: string }[];
   /** Whether clipboard history is recording, paused, or neither. */
   clipboard: 'off' | 'on' | 'paused';
+  /** What the core is doing in the background, each line as the menu
+   *  shows it. Absent where the service doesn't run in the core. */
+  background?: {
+    /** Tool jobs queued or running, whoever started them. */
+    jobs: number;
+    /** "Background: 2 Jobs", which opens Settings › Background; null
+     *  with none. */
+    jobsLine: string | null;
+    /** Toolkit and engine downloads under way: "Whisper Small: 40%". */
+    downloads: readonly string[];
+  };
 }
 
 /** Each method's params and result. A method with no params takes nothing
