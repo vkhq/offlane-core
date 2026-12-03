@@ -35,6 +35,7 @@ import { engineOption, type Options, secretKeys } from '../shared/tools';
 import type { JobStatus, SessionStatus } from '../shared/types';
 import { EventHub } from './api/events';
 import { Registry } from './api/registry';
+import { coreWorkers } from './electron/fork';
 import type { CoreElectron } from './electron/types';
 import { DownloadManager } from './downloads/manager';
 import { resolveBinaries, resolveFfmpeg } from './engine/binaries';
@@ -117,7 +118,6 @@ import { Recordings } from './tools/recordings';
 import { renameInfo } from './tools/renameInfo';
 import type { OwnerKey } from '../shared/core/owner';
 import { setAppProcesses } from './appProcesses';
-import { stoppable } from './utilityWorker';
 
 /** Every tool's modules, as whoever runs the core finds them in tools/, or
  *  as a test gives them. */
@@ -257,8 +257,12 @@ export function composeCore(options: ComposeOptions): Core {
   // once if it is first needed after that.
   const startedProcesses: (() => void)[] = [];
   let processesStopped = false;
+  // Every worker comes from the core's own files, through one wrapper that
+  // ends any still running when the core stops (./electron/fork.ts). This
+  // file's folder is the built core's, or src/ from source.
+  const workers = coreWorkers(electron.fork, { coreDir: __dirname });
   setAppProcesses({
-    fork: electron.fork,
+    fork: workers.fork,
     onShutdown: (stop) => {
       if (processesStopped) stop();
       else startedProcesses.push(stop);
@@ -401,11 +405,9 @@ export function composeCore(options: ComposeOptions): Core {
     }),
     installed: (id) => installedEngines.installed(id),
     start: () =>
-      stoppable(
-        electron.fork(path.join(__dirname, 'translation-worker.cjs'), [], {
-          serviceName: `${brand.productName} Translation`,
-        }),
-      ),
+      workers.fork(path.join(__dirname, 'translation-worker.cjs'), [], {
+        serviceName: `${brand.productName} Translation`,
+      }),
   });
   installedEngines.on('changed', () => mozillaTranslation.stopIfIdle());
   const subjectEngine = new SubjectEngine({
@@ -1139,6 +1141,9 @@ export function composeCore(options: ComposeOptions): Core {
     // were doing.
     processesStopped = true;
     for (const stop of startedProcesses.splice(0)) step('workers', stop);
+    // Any worker left, whoever started it, ends with the core, and none
+    // starts after.
+    step('workers', () => workers.stopAll());
     // Downloads stop before the process does: yt-dlp and ffmpeg run in
     // their own process group, so they would otherwise keep writing after
     // it's gone. Their .part files stay, and the jobs resume next time.

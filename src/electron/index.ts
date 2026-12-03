@@ -2,7 +2,7 @@
 // The core's Electron, put together from the wrappers beside this file:
 // the one place the core's work gets Electron's values, passed to
 // composeCore (see types.ts).
-import { powerMonitor } from 'electron';
+import { powerMonitor, utilityProcess } from 'electron';
 
 import { coreApp } from './app';
 import { pasteboard } from './clipboard';
@@ -11,14 +11,15 @@ import { notifier } from './notification';
 import { keychain } from './safeStorage';
 import { coreShell } from './shell';
 import type { CoreElectron } from './types';
-import { fork } from './utilityProcess';
 
 /** Electron's values for the core; called once the app is loaded. */
 export function electronForCore(): CoreElectron {
   return {
     app: coreApp(),
     keychain,
-    fork,
+    // Ended with the core, and kept to its own files, by fork.ts, which
+    // composeCore puts around it.
+    fork: (file, args, options) => utilityProcess.fork(file, args, options),
     shell: coreShell,
     notifier,
     clipboard: pasteboard,

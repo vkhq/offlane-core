@@ -5,10 +5,10 @@
 // At most two jobs run at once; the rest wait their turn. Cancelling a job
 // kills its process; one that takes too long is killed too. What a worker
 // says is checked against the job it was given, and a worker that says
-// anything else is killed and its job failed. Every one ends with the app.
+// anything else is killed and its job failed. Every one ends with the core.
 //
-// No Electron import: the app passes in how a worker is started
-// (`utilityProcess.fork`), and tests a fake.
+// No Electron import: the core passes in how a worker is started (its own
+// wrapper of `utilityProcess.fork`, ../electron/fork.ts), and tests a fake.
 import path from 'node:path';
 
 import { brand } from '../../shared/brand';
@@ -29,7 +29,6 @@ import {
   checkStarted,
 } from './messages';
 import { appProcesses } from '../appProcesses';
-import { stoppable } from '../utilityWorker';
 
 /** A started worker, as Electron's UtilityProcess is. */
 export type WorkerHandle = {
@@ -270,8 +269,8 @@ export class PdfJobs implements PdfJobRunner {
   }
 }
 
-/** How the app starts a PDF worker, or null outside it (see
- *  ../appProcesses.ts). */
+/** How the core starts a PDF worker, or null outside the app's binary
+ *  (see ../appProcesses.ts). */
 export function appFork(role: WorkerRole): (() => WorkerHandle) | null {
   const app = appProcesses();
   if (!app) return null;
@@ -281,7 +280,7 @@ export function appFork(role: WorkerRole): (() => WorkerHandle) | null {
     role === 'reader'
       ? `${brand.productName} PDF Reader`
       : `${brand.productName} PDF`;
-  return () => stoppable(app.fork(worker, [role], { serviceName }));
+  return () => app.fork(worker, [role], { serviceName });
 }
 
 /** Calls `stop` when the core shuts down. */
@@ -299,7 +298,7 @@ export function setPdfJobs(next: PdfJobRunner | null) {
 
 /**
  * The runner PDF tools use: one set in tests, or else, in the app, worker
- * processes started for each job and ended with the app.
+ * processes started for each job and ended with the core.
  */
 export function pdfJobs(): PdfJobRunner {
   if (runner) return runner;

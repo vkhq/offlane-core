@@ -4,17 +4,16 @@
 // A worker starts on first use, and runs one job at a time, so cancelling a
 // job can kill its worker without touching another job. A worker that
 // crashes fails its job alone; the next job starts a new one. One left idle
-// for a minute ends, and every one ends with the app. What a worker says is
+// for a minute ends, and every one ends with the core. What a worker says is
 // checked against the job it was given.
 //
-// No Electron import: the app passes in how a worker is started
-// (`utilityProcess.fork`), and tests a fake.
+// No Electron import: the core passes in how a worker is started (its own
+// wrapper of `utilityProcess.fork`, ../electron/fork.ts), and tests a fake.
 import path from 'node:path';
 
 import { brand } from '../../shared/brand';
 import { checkFromWorker, type ImageJob, type ImageResult } from './messages';
 import { appProcesses } from '../appProcesses';
-import { stoppable } from '../utilityWorker';
 import { ImageError } from './plan';
 
 /** A started worker, as Electron's UtilityProcess is. */
@@ -273,7 +272,7 @@ export function setImageRunner(next: ImageRunner | null) {
 
 /**
  * The runner image tools use: one set in tests, or else, in the app, a pool
- * of utility processes, started on first use and ended with the app.
+ * of utility processes, started on first use and ended with the core.
  */
 export function imageRunner(): ImageRunner {
   runner ??= appPool();
@@ -288,13 +287,11 @@ function appPool(): ImagePool {
   const worker = path.join(__dirname, 'image-worker.cjs');
   const pool = new ImagePool({
     fork: () =>
-      stoppable(
-        app.fork(worker, [], {
-          serviceName: `${brand.productName} Images`,
-          // libvips's warnings about a picture are its own business.
-          env: { ...process.env, VIPS_WARNING: '0' },
-        }),
-      ),
+      app.fork(worker, [], {
+        serviceName: `${brand.productName} Images`,
+        // libvips's warnings about a picture are its own business.
+        env: { ...process.env, VIPS_WARNING: '0' },
+      }),
   });
   app.onShutdown(() => pool.stop());
   return pool;

@@ -8,7 +8,8 @@
 import type { CoreFork } from './electron/types';
 
 export interface AppProcesses {
-  /** Starts a worker process of the app's own. */
+  /** Starts a worker from the core's own files, with the binary that runs
+   *  the core (./electron/fork.ts). */
   fork: CoreFork;
   /** Calls `stop` when the core shuts down, to end what was started. */
   onShutdown(stop: () => void): void;

@@ -646,7 +646,7 @@ export function setPdfReader(next: PdfReader | null) {
 }
 
 /** The reader PDF screens use: one set in tests, or else, in the app, a
- *  worker process started on first use and ended with the app. */
+ *  worker process started on first use and ended with the core. */
 export function pdfReader(): PdfReader {
   if (reader) return reader;
   const fork = appFork('reader');
