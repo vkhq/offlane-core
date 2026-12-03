@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build output: the bundled core and its native parts, and npm pack's tarball
+dist/
+*.tgz
+
+# Logs and caches
+logs
+*.log
+npm-debug.log*
+*.tsbuildinfo
+.oxlintcache
+.cache/
+
+# Environment files, which may hold secrets
+.env
+.env.*
+!.env.example
+
+# Private working notes, never part of the public repository
+docs
+CLAUDE.md
+
+# macOS Finder files
+.DS_Store

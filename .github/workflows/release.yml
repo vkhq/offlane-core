@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Cuts a release from a tag such as v1.4.0: runs the checks, then on a Mac
+# builds the native parts for Apple silicon and Intel, builds dist/, packs
+# the package and attaches the tarball and its SHA-256 to the GitHub release.
+# The app pins that tarball by version and its lockfile pins its hash. The
+# native parts are left unsigned: the app signs them with its own identity
+# when it is packaged.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
+  release:
+    needs: checks
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      # To create the release and attach its files.
+      contents: write
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: The tag matches the package's version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "v$version" ]; then
+            echo "The tag $TAG doesn't match the package's version $version." >&2
+            exit 1
+          fi
+      - run: npm ci
+      - name: Native parts, for arm64 and x86_64
+        run: |
+          # Nothing native is built yet. Each native part is built here for
+          # both architectures, joined with lipo, and left in native-out/.
+          mkdir -p native-out
+      - name: Build
+        run: |
+          npm run build
+          if [ -n "$(ls -A native-out)" ]; then
+            mkdir -p dist/native
+            cp -R native-out/. dist/native/
+          fi
+      - name: Pack
+        run: |
+          tarball="$(npm pack --silent)"
+          shasum -a 256 "$tarball" > "$tarball.sha256"
+          tar -tzf "$tarball"
+          echo "TARBALL=$tarball" >> "$GITHUB_ENV"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" "$TARBALL" "$TARBALL.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
+            --notes "offlane-core $TAG"

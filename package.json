@@ -1,0 +1,42 @@
+{
+  "name": "offlane-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The background process behind Offlane: its tools, jobs and data, served to the app and other clients on this Mac.",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vkhq/offlane-core.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    "./shared": "./shared/index.ts",
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "shared/",
+    "tools/",
+    "dist/"
+  ],
+  "scripts": {
+    "build": "tsx scripts/build.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint && oxfmt --check",
+    "lint:fix": "oxlint --fix && oxfmt --write",
+    "test": "node --import tsx --test \"tests/**/*.test.ts\"",
+    "secrets": "gitleaks dir . --redact --no-banner --verbose",
+    "secrets:history": "gitleaks git . --redact --no-banner --verbose",
+    "prepare": "git config core.hooksPath .githooks || exit 0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "esbuild": "0.28.2",
+    "oxfmt": "0.41.0",
+    "oxlint": "1.87.0",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3"
+  }
+}

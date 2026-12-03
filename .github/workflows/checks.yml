@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The checks every change must pass: types, lint, format, unit tests and a
+# build of dist/. They run on Linux, where none of macOS's own parts exist;
+# the release workflow builds and tests those on a Mac.
+name: Checks
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The checks never start Electron, so its binary isn't downloaded.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Types
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npx oxlint
+      - name: Format
+        run: npx oxfmt --check
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build

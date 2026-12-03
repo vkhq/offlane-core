@@ -1,0 +1,114 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["import", "typescript", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "warn"
+  },
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "electron",
+            "message": "Only src/electron imports Electron. Pass in what it gives, so the rest runs and is tested under plain Node."
+          }
+        ],
+        "patterns": [
+          {
+            "group": ["electron/*"],
+            "message": "Only src/electron imports Electron. Pass in what it gives, so the rest runs and is tested under plain Node."
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/electron/**"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": ["shared/**"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "shared is also loaded by the app's pages: no Electron, Node or React."
+              },
+              {
+                "name": "react",
+                "message": "shared is also loaded by the app's pages: no Electron, Node or React."
+              },
+              {
+                "name": "react-dom",
+                "message": "shared is also loaded by the app's pages: no Electron, Node or React."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["electron/*", "react/*", "react-dom/*"],
+                "message": "shared is also loaded by the app's pages: no Electron, Node or React."
+              },
+              {
+                "regex": "^\\.\\.?/(.*/)?src(/|$)",
+                "message": "shared never imports the core's own code, which may use Node or Electron."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["tools/*/*/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "A tool never imports Electron: it reaches the core through ../../backend."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["electron/*"],
+                "message": "A tool never imports Electron: it reaches the core through ../../backend."
+              },
+              {
+                "regex": "^\\.\\./[^.]",
+                "message": "A tool never imports from another tool's folder. Move what they share into the toolkit."
+              },
+              {
+                "regex": "^\\./(.*/)?\\.\\.(/|$)",
+                "message": "A tool never imports from another tool's folder. Move what they share into the toolkit."
+              },
+              {
+                "regex": "^(\\.\\./){3,}",
+                "message": "A tool reaches the core only through ../../backend, ../../options, ../../manifest or ../../launch."
+              },
+              {
+                "group": [
+                  "../../*",
+                  "../../**",
+                  "!../../backend",
+                  "!../../options",
+                  "!../../manifest",
+                  "!../../launch"
+                ],
+                "message": "A tool reaches the core only through ../../backend, ../../options, ../../manifest or ../../launch."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
