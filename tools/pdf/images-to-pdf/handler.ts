@@ -2,6 +2,12 @@ import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  TURNS_UNREADABLE,
+  facingOf,
+  marginOf,
+  paperOf,
+  readTurns,
+  type SheetPlan,
   type HandlerContext,
   defineHandler,
   imageRunner,
@@ -9,14 +15,6 @@ import {
   sniffImage,
   workFolderPrefix,
 } from '../../backend';
-import {
-  TURNS_UNREADABLE,
-  facingOf,
-  marginOf,
-  paperOf,
-  readTurns,
-} from '../../../shared/pdf/sheets';
-import type { SheetPlan } from '../../../shared/pdf/jobs';
 import { options } from './options';
 
 /** Said when a choice on the page isn't one the tool offers. */

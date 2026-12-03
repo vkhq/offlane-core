@@ -4,10 +4,10 @@
 // files, as they are moved and sorted; and the same for Pages, where every
 // page of every file is on one Board. Pure, so the page, the handler and
 // the tests all load it.
-import type { BoardPage } from '../../../shared/pdf/board';
-import { counted } from '../../../shared/pdf/desk';
-import { naturalCompare } from '../../../shared/pdf/names';
 import {
+  type BoardPage,
+  counted,
+  naturalCompare,
   MAX_PLAN_PAGES,
   MAX_SIDE,
   MIN_SIDE,
@@ -15,13 +15,11 @@ import {
   type PlanPage,
   parsePlan,
   planOf,
-} from '../../../shared/pdf/plan';
-import {
   MAX_RANGE_TEXT,
   parseRanges,
   rangeText,
-} from '../../../shared/pdf/ranges';
-import type { PdfId } from '../../../shared/pdf/types';
+  type PdfId,
+} from '../../options';
 
 /** Added to the first file's name when nothing else is typed. */
 export const SUFFIX = '-merged';

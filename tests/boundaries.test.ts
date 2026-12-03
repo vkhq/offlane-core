@@ -15,6 +15,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises';
+import { readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -122,3 +123,26 @@ for (const [index, { folder, from, refused: expected }] of CASES.entries()) {
     assert.equal(refused.has(path.normalize(fileOf(index))), expected);
   });
 }
+
+/** Every source file under a folder of the project, by its path from it. */
+function sourcesIn(folder: string): string[] {
+  return readdirSync(path.join(root, folder), {
+    recursive: true,
+    encoding: 'utf8',
+  })
+    .filter((file) => /\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(file))
+    .map((file) => path.join(folder, file));
+}
+
+// The lint rule sees import statements only; Electron can also be reached
+// with require() or import(), which are refused here instead.
+test('nothing outside src/electron requires or imports Electron at run time', () => {
+  const reached = /\b(require|import)\s*\(\s*['"]electron(\/[^'"]*)?['"]\s*\)/;
+  const offenders = ['src', 'shared', 'tools', 'scripts']
+    .flatMap(sourcesIn)
+    .filter((file) => !file.startsWith(path.join('src', 'electron') + path.sep))
+    .filter((file) =>
+      reached.test(readFileSync(path.join(root, file), 'utf8')),
+    );
+  assert.deepEqual(offenders, []);
+});

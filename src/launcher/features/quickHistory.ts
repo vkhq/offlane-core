@@ -10,13 +10,13 @@ import {
   type SettingValue,
   summarizeOptions,
   type ToolJob,
-} from '../../../../shared/tools';
+} from '../../../shared/tools';
 import type {
   FilePreview,
   SessionRecord,
   SessionStatus,
-} from '../../../../shared/types';
-import type { SessionStore } from '../../../storage/sessions';
+} from '../../../shared/types';
+import type { SessionStore } from '../../storage/sessions';
 
 export interface QuickHistoryDeps {
   sessions: Pick<

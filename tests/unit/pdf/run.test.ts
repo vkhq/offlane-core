@@ -16,13 +16,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, describe, test } from 'node:test';
 
-import { CANCELLED, type PdfJobResult } from '../../../main/pdf/messages';
+import { CANCELLED, type PdfJobResult } from '../../../src/pdf/messages';
 import {
   type JobOptions,
   PdfJobs,
   type WorkerHandle,
   setPdfJobs,
-} from '../../../main/pdf/pool';
+} from '../../../src/pdf/pool';
 import {
   PLAN_EMPTY,
   PLAN_TOO_BIG,
@@ -30,9 +30,9 @@ import {
   readPlan,
   resultNames,
   runPdf,
-} from '../../../main/pdf/run';
-import { workFolderPrefix } from '../../../main/tools/output';
-import { ToolQueue, type ToolHandler } from '../../../main/tools/queue';
+} from '../../../src/pdf/run';
+import { workFolderPrefix } from '../../../src/tools/output';
+import { ToolQueue, type ToolHandler } from '../../../src/tools/queue';
 import { rememberable } from '../../../shared/launcher/launch';
 import { type Fingerprint, undoPlan } from '../../../shared/launcher/undo';
 import type { PdfJob } from '../../../shared/pdf/jobs';
@@ -641,7 +641,7 @@ describe('saving through the queue', () => {
 });
 
 /** The worker's own entry, as the app starts it, run under plain Node. */
-const entry = path.resolve(__dirname, '../../../main/pdf/worker/index.ts');
+const entry = path.resolve(__dirname, '../../../src/pdf/worker/index.ts');
 const started: ChildProcess[] = [];
 after(() => {
   for (const child of started) child.kill();

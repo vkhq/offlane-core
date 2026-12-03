@@ -9,9 +9,9 @@ import { readFileSync, statSync, truncateSync } from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
-import type { ResolvedFfmpeg } from '../../main/engine/binaries';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
-import { Recordings } from '../../main/tools/recordings';
+import type { ResolvedFfmpeg } from '../../src/engine/binaries';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
+import { Recordings } from '../../src/tools/recordings';
 import { localOwner } from '../../shared/core/owner';
 import { type ToolJob, isShown } from '../../shared/tools';
 import handler from '../../tools/audio/record-audio/handler';

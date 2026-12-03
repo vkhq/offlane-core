@@ -13,6 +13,7 @@ import path from 'node:path';
 
 import { brand } from '../../shared/brand';
 import { checkFromWorker, type ImageJob, type ImageResult } from './messages';
+import { appProcesses } from '../appProcesses';
 import { stoppable } from '../utilityWorker';
 import { ImageError } from './plan';
 
@@ -279,25 +280,22 @@ export function imageRunner(): ImageRunner {
   return runner;
 }
 
-/** The app's own pool. Electron is loaded only here, when there is one. */
+/** The app's own pool (see ../appProcesses.ts). */
 function appPool(): ImagePool {
-  if (!process.versions.electron) {
-    throw new ImageError('Image tools only run in the app.');
-  }
-  const { app, utilityProcess } =
-    require('electron') as typeof import('electron');
-  // Built beside main's own bundle (webpack.main.config.ts).
+  const app = appProcesses();
+  if (!app) throw new ImageError('Image tools only run in the app.');
+  // Built beside the core's own bundle.
   const worker = path.join(__dirname, 'image-worker.cjs');
   const pool = new ImagePool({
     fork: () =>
       stoppable(
-        utilityProcess.fork(worker, [], {
+        app.fork(worker, [], {
           serviceName: `${brand.productName} Images`,
           // libvips's warnings about a picture are its own business.
           env: { ...process.env, VIPS_WARNING: '0' },
         }),
       ),
   });
-  app.on('will-quit', () => pool.stop());
+  app.onShutdown(() => pool.stop());
   return pool;
 }

@@ -17,10 +17,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { EngineError, Engines, setEngines } from '../../main/engines';
-import { Whisper, whisperTimeoutMs } from '../../main/engines/whisper';
-import type { HelperRun } from '../../main/helper/run';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import { EngineError, Engines, setEngines } from '../../src/engines';
+import { Whisper, whisperTimeoutMs } from '../../src/engines/whisper';
+import type { HelperRun } from '../../src/helper/run';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import {
   type EngineOffer,
   MACOS,

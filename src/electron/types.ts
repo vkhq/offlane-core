@@ -8,12 +8,12 @@
 // some other way.
 import type { UtilityProcess } from 'electron';
 
-import type { KeySealer } from '../launcher/service/db';
+import type { KeySealer } from '../launcher/db';
 import type {
   LauncherImages,
   LauncherNotifier,
   LauncherPasteboard,
-} from '../launcher/service';
+} from '../launcher';
 
 /** The app itself: where things are, what it is, and quitting it. */
 export interface CoreApp {
@@ -24,6 +24,8 @@ export interface CoreApp {
   logs: string;
   /** The app's own folder: its source tree while developing. */
   appPath: string;
+  /** The packaged app's Resources folder, where its programs are. */
+  resourcesPath: string;
   /** The system's locale, and the languages the person reads in order. */
   locale(): string;
   preferredLanguages(): readonly string[];
@@ -45,12 +47,12 @@ export interface CoreKeychain extends KeySealer {
   available(): Promise<boolean>;
 }
 
-/** A worker process of the app's own: its file, arguments and the name
- *  Activity Monitor shows. */
+/** A worker process of the app's own: its file, arguments, the name
+ *  Activity Monitor shows and, if not the core's own, its environment. */
 export type CoreFork = (
   file: string,
   args: string[],
-  options: { serviceName: string },
+  options: { serviceName: string; env?: NodeJS.ProcessEnv },
 ) => UtilityProcess;
 
 /** The Finder's and the system's part. */

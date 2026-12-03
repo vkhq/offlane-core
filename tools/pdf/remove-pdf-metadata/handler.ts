@@ -4,8 +4,10 @@ import {
   CLEAN_SUFFIX,
   type MetadataChoice,
   notCleaned,
-} from '../../../shared/pdf/metadata';
-import { defineHandler, pdf, pdfPasswords } from '../../backend';
+  defineHandler,
+  pdf,
+  pdfPasswords,
+} from '../../backend';
 import { options } from './options';
 
 /**

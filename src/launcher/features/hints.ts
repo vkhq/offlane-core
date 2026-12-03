@@ -8,8 +8,8 @@ import {
   type HintId,
   hintOf,
   hintsToShow,
-} from '../../../../shared/launcher/hints';
-import type { ActionId, RunResult } from '../../../../shared/launcher/types';
+} from '../../../shared/launcher/hints';
+import type { ActionId, RunResult } from '../../../shared/launcher/types';
 import type { LauncherStore } from '../store';
 
 export interface HintsDeps {

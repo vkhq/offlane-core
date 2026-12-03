@@ -4,28 +4,26 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  MACOS,
+  engineDefinition,
+  macosTakesSound,
+  type TranscriptFormat,
+  liveText,
+  transcriptExt,
+  writeTranscript,
   EngineError,
   HelperError,
   defineHandler,
   mediaFacts,
   writeOutput,
-} from '../../backend';
-import { MACOS, engineDefinition } from '../../../shared/engines';
-import { macosTakesSound } from '../../../shared/media/engines';
-import {
-  type TranscriptFormat,
-  liveText,
-  transcriptExt,
-  writeTranscript,
-} from '../../../shared/text/subtitles';
-import {
   NO_SOUND,
   NO_SPEECH,
   languageProblem,
   transcribeProblem,
-} from './problems';
+  speechLanguageStatus,
+  transcribeSpeech,
+} from '../../backend';
 import { options } from './options';
-import { speechLanguageStatus, transcribeSpeech } from './speech';
 
 /** The engine's own reason, in the person's words; anything else (a file
  *  that couldn't be written, FFmpeg's error) as it is. */

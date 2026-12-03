@@ -4,29 +4,22 @@ import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type {
-  HelperErrorCode,
-  RecognizedLine,
-} from '../../../shared/helper/protocol';
 import {
+  type HelperErrorCode,
+  type RecognizedLine,
   SIZE_BYTES,
   pictureSize,
   pictureTooLarge,
-} from '../../../shared/images/size';
-import { textPictureName } from '../../../shared/pdf/forText';
-import {
+  textPictureName,
   MAX_SEARCH_CHARS,
   type SearchPage,
   fitLines,
   searchableNote,
-} from '../../../shared/pdf/searchable';
-import {
   MAX_DOCUMENT_CHARS,
   capText,
   cutNote,
-} from '../../../shared/text/detect';
-import { type TextFormat, layoutText } from '../../../shared/text/layout';
-import {
+  type TextFormat,
+  layoutText,
   type PageFacts,
   RECOGNIZE_BATCH,
   inBatches,
@@ -35,8 +28,6 @@ import {
   pdfLines,
   readNote,
   readProgress,
-} from '../../../shared/text/pdfText';
-import {
   type HandlerContext,
   HelperError,
   defineHandler,

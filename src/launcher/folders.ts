@@ -8,14 +8,14 @@ import type { Dirent } from 'node:fs';
 import { lstat, opendir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { FileKind } from '../../../shared/fileKinds';
-import { kindOf } from '../../../shared/launcher/held';
+import type { FileKind } from '../../shared/fileKinds';
+import { kindOf } from '../../shared/launcher/held';
 import {
   type FolderEntry,
   filesInFolder,
   isHiddenName,
   isPackageName,
-} from '../../../shared/pageInput';
+} from '../../shared/pageInput';
 
 /** One file found inside. */
 export interface FolderFile {

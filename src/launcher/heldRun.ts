@@ -7,13 +7,13 @@
 // passed in.
 import path from 'node:path';
 
-import type { FileKind } from '../../../shared/fileKinds';
-import type { ToolInfo } from '../../../shared/launcher/fileTools';
+import type { FileKind } from '../../shared/fileKinds';
+import type { ToolInfo } from '../../shared/launcher/fileTools';
 import {
   type Confirm,
   heavyQuestion,
   isHeavy,
-} from '../../../shared/launcher/confirm';
+} from '../../shared/launcher/confirm';
 import {
   countOf,
   displayName,
@@ -22,11 +22,11 @@ import {
   heldFilesOf,
   type HeldRow,
   selectionLabel,
-} from '../../../shared/launcher/held';
-import { heldStep, kindTitle } from '../../../shared/launcher/heldRows';
-import type { Launch, Values } from '../../../shared/launcher/launch';
-import type { ActionId, RunResult } from '../../../shared/launcher/types';
-import type { SavePlace } from '../../tools/outputFolder';
+} from '../../shared/launcher/held';
+import { heldStep, kindTitle } from '../../shared/launcher/heldRows';
+import type { Launch, Values } from '../../shared/launcher/launch';
+import type { ActionId, RunResult } from '../../shared/launcher/types';
+import type { SavePlace } from '../tools/outputFolder';
 import type { QuickRuns } from './features/quickrun';
 import type { Held } from './held';
 

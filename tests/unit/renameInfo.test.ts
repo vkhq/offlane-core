@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
-import { renameInfo } from '../../main/tools/renameInfo';
+import { renameInfo } from '../../src/tools/renameInfo';
 
 describe('what Batch Rename’s list is told of its files', () => {
   let dir: string;

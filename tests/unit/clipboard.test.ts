@@ -4,18 +4,18 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { LauncherDatabase } from '../../main/launcher/service/database';
-import type { KeySealer } from '../../main/launcher/service/db';
+import { LauncherDatabase } from '../../src/launcher/database';
+import type { KeySealer } from '../../src/launcher/db';
 import {
   ClipboardFeature,
   SWEEP_JOB,
-} from '../../main/launcher/service/features/clipboard/feature';
-import { ClipHistory } from '../../main/launcher/service/features/clipboard/history';
+} from '../../src/launcher/features/clipboard/feature';
+import { ClipHistory } from '../../src/launcher/features/clipboard/history';
 import {
   type ClipboardSource,
   ClipboardWatcher,
-} from '../../main/launcher/service/features/clipboard/watcher';
-import { type Clock, Scheduler } from '../../main/launcher/service/scheduler';
+} from '../../src/launcher/features/clipboard/watcher';
+import { type Clock, Scheduler } from '../../src/launcher/scheduler';
 import {
   DEFAULT_CLIPBOARD,
   MAX_IMAGE_BYTES,

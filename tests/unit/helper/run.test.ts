@@ -16,7 +16,7 @@ import {
   HelperRunner,
   type HelperDeps,
   helperBinaryPath,
-} from '../../../main/helper/run';
+} from '../../../src/helper/run';
 import type { HelperSegment } from '../../../shared/helper/protocol';
 
 // The fake helper, run by this same Node, in a temporary folder of the
@@ -430,6 +430,6 @@ test('where the helper is, packaged and not', () => {
       resourcesPath: '/ignored',
       appPath: '/code/offlane',
     }),
-    '/code/offlane/src/main/helper/bin/offlane-helper',
+    '/code/offlane/src/helper/bin/offlane-helper',
   );
 });

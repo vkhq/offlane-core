@@ -1,6 +1,6 @@
 // Timers and the Pomodoro, on the scheduler. No Electron import: what tells
 // the person is passed in, so unit tests can load it.
-import { formatWall, wallTime } from '../../../../shared/launcher/clock';
+import { formatWall, wallTime } from '../../../shared/launcher/clock';
 import {
   type Job,
   MAX_TIMER,
@@ -14,15 +14,9 @@ import {
   type TimerRequest,
   writeLeft,
   writeLength,
-} from '../../../../shared/launcher/timers';
-import type {
-  LauncherItem,
-  RunResult,
-} from '../../../../shared/launcher/types';
-import type {
-  FormResult,
-  ViewSection,
-} from '../../../../shared/launcher/views';
+} from '../../../shared/launcher/timers';
+import type { LauncherItem, RunResult } from '../../../shared/launcher/types';
+import type { FormResult, ViewSection } from '../../../shared/launcher/views';
 import type { Scheduler } from '../scheduler';
 import type { Views } from '../views';
 

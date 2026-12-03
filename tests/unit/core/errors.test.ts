@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { hidePaths, safeMessage } from '../../../main/api/errors';
+import { hidePaths, safeMessage } from '../../../src/api/errors';
 import {
   type CallOutcome,
   errorCodes,

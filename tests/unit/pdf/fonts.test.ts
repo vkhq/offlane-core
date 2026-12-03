@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
-import { WorkFailure } from '../../../main/pdf/worker/context';
-import { loadEngine } from '../../../main/pdf/worker/engine';
+import { WorkFailure } from '../../../src/pdf/worker/context';
+import { loadEngine } from '../../../src/pdf/worker/engine';
 import {
   FONT_BROKEN,
   FONT_FILES,
@@ -14,7 +14,7 @@ import {
   letterName,
   noLetter,
   trueType,
-} from '../../../main/pdf/worker/fonts';
+} from '../../../src/pdf/worker/fonts';
 
 /** The bytes of one of the faces the app ships. */
 async function shipped(index: number): Promise<Uint8Array> {

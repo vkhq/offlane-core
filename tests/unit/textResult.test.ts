@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { readOutputText } from '../../main/tools/outputs';
+import { readOutputText } from '../../src/tools/outputs';
 import {
   MAX_TEXT_BYTES,
   SHOWN_CHARS,

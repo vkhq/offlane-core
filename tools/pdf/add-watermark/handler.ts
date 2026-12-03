@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  STAMP_UNREADABLE,
+  readStamp,
   type HandlerContext,
   defineHandler,
   imageRunner,
@@ -11,7 +13,6 @@ import {
   sniffImage,
   workFolderPrefix,
 } from '../../backend';
-import { STAMP_UNREADABLE, readStamp } from '../../../shared/pdf/stamp';
 import { options } from './options';
 import { NO_PICTURE, NOT_A_PICTURE, PICTURE_UNREADABLE, SUFFIX } from './work';
 

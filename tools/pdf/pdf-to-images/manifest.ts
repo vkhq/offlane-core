@@ -1,13 +1,11 @@
-import { Image, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'pdf-to-images',
   name: 'PDF to Images',
   description: 'Save the pages of a PDF as PNG, JPEG or WebP images.',
-  icon: Image,
+  icon: 'Image',
   accepts: ['pdf'],
-  banner,
   keywords: [
     'jpg',
     'png',

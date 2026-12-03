@@ -1,6 +1,12 @@
-import { FFMPEG_ONLY } from '../../../shared/media/engines';
-import { volumes } from '../../../shared/media/replaceAudio';
-import { defineOptions, engine, file, select, toggle } from '../../options';
+import {
+  FFMPEG_ONLY,
+  volumes,
+  defineOptions,
+  engine,
+  file,
+  select,
+  toggle,
+} from '../../options';
 
 export const options = defineOptions({
   // macOS's own, or FFmpeg; first in the bar.

@@ -2,6 +2,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  readFilled,
+  type Placed,
   SignatureGone,
   defineHandler,
   pdf,
@@ -9,8 +11,6 @@ import {
   signaturePng,
   workFolderPrefix,
 } from '../../backend';
-import { readFilled } from '../../../shared/pdf/fill';
-import type { Placed } from '../../../shared/pdf/jobs';
 import { options } from './options';
 import { SIGNATURE_GONE, SUFFIX, UNREADABLE, readWork } from './work';
 

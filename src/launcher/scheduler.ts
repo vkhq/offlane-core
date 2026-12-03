@@ -3,7 +3,7 @@
 // or as the Mac wakes. No Electron import, so unit tests can load it.
 import { randomUUID } from 'node:crypto';
 
-import type { Job } from '../../../shared/launcher/timers';
+import type { Job } from '../../shared/launcher/timers';
 
 /** The time, and a wait: passed in, so tests have their own. */
 export interface Clock {

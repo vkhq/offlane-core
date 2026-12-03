@@ -1,13 +1,11 @@
-import { SquareSplitHorizontal, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'split-pdf',
   name: 'Split PDF',
   description: 'Cut a PDF into several files: by page, bookmark or size.',
-  icon: SquareSplitHorizontal,
+  icon: 'SquareSplitHorizontal',
   accepts: ['pdf'],
-  banner,
   keywords: [
     'separate',
     'divide',

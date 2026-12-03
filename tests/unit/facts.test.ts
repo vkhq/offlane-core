@@ -11,7 +11,7 @@ import {
   type RunProgram,
   runProgram,
   Slots,
-} from '../../main/launcher/service/facts';
+} from '../../src/launcher/facts';
 import {
   durationText,
   factsDetails,

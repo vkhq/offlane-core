@@ -16,9 +16,9 @@ import {
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
-import { isJournal, renameAll } from '../../main/tools/journal';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
-import { renameInfo, stampOf } from '../../main/tools/renameInfo';
+import { isJournal, renameAll } from '../../src/tools/journal';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
+import { renameInfo, stampOf } from '../../src/tools/renameInfo';
 import { addAnswer, nothingKnown, renameFiles } from '../../shared/rename/info';
 import { orderFiles } from '../../shared/rename/order';
 import { planRenames } from '../../shared/rename/problems';

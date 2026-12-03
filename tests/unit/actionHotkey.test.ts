@@ -5,8 +5,8 @@ import { describe, test } from 'node:test';
 import {
   type ActionHotkeyDeps,
   ActionHotkeys,
-} from '../../main/launcher/service/actionHotkey';
-import type { QuickStart } from '../../main/launcher/service/features/quickrun';
+} from '../../src/launcher/actionHotkey';
+import type { QuickStart } from '../../src/launcher/features/quickrun';
 import type { FileKind } from '../../shared/fileKinds';
 import { actionItemId, actionOf } from '../../shared/launcher/actionHotkeys';
 import { readBindings } from '../../shared/launcher/bindings';

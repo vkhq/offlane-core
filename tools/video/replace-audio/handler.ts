@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import path from 'node:path';
 
-import { MACOS } from '../../../shared/engines';
-import type { HelperErrorCode } from '../../../shared/helper/protocol';
-import { replaceAudioGain } from '../../../shared/media/engines';
 import {
+  MACOS,
+  type HelperErrorCode,
+  replaceAudioGain,
   type Volume,
   replaceAudioArgs,
   replaceAudioOutput,
   volumes,
-} from '../../../shared/media/replaceAudio';
-import {
   EngineError,
   type HandlerContext,
   HelperError,

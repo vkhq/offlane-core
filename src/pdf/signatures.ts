@@ -29,7 +29,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { KeySealer } from '../launcher/service/db';
+import type { KeySealer } from '../launcher/db';
 import {
   checkEntry,
   checkNewSignature,

@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { Engines, setEngines } from '../../main/engines';
-import { HelperRunner, type HelperRun } from '../../main/helper/run';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import { Engines, setEngines } from '../../src/engines';
+import { HelperRunner, type HelperRun } from '../../src/helper/run';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import { MACOS } from '../../shared/engines';
 import type {
   Capabilities,
@@ -33,7 +33,7 @@ import {
   parseValues,
   type ToolJob,
 } from '../../shared/tools';
-import { languageProblem } from '../../tools/text/transcribe/problems';
+import { languageProblem } from '../../shared/text/speechProblems';
 import handler, {
   HEARD,
   NO_SOUND,

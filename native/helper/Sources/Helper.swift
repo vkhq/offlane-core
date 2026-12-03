@@ -3,7 +3,7 @@
 // lifting, speech, translation and on-device language model. Started once
 // per request as `offlane-helper <command>`; the request is one JSON line on
 // stdin, and the answers are JSON lines on stdout (see
-// src/shared/helper/protocol.ts): progress, segments, then one result or one
+// shared/helper/protocol.ts): progress, segments, then one result or one
 // error. Main ends it after that, or with SIGTERM to cancel.
 //
 // It never uses the network itself: macOS fetches its own language assets

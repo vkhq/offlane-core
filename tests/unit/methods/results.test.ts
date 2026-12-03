@@ -12,10 +12,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import type { CallContext } from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
-import { addResultMethods } from '../../../main/methods/results';
-import type { RunOwner } from '../../../main/tools/queue';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
+import { addResultMethods } from '../../../src/methods/results';
+import type { RunOwner } from '../../../src/tools/queue';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';

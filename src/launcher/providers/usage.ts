@@ -4,10 +4,7 @@
 // nothing is stored. No Electron import, so unit tests can load it.
 import { execFile } from 'node:child_process';
 
-import {
-  FRECENCY_HALF_LIFE,
-  valueAt,
-} from '../../../../shared/launcher/frecency';
+import { FRECENCY_HALF_LIFE, valueAt } from '../../../shared/launcher/frecency';
 
 /** One app's use: how many times it was opened, and when last (ms). */
 export interface AppUse {

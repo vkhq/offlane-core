@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { defineHandler, pdf, pdfPasswords } from '../../backend';
-import { STAMP_UNREADABLE, readStamp } from '../../../shared/pdf/stamp';
+import {
+  STAMP_UNREADABLE,
+  readStamp,
+  defineHandler,
+  pdf,
+  pdfPasswords,
+} from '../../backend';
 import { options } from './options';
 import { SUFFIX } from './work';
 

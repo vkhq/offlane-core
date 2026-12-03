@@ -28,6 +28,7 @@ import {
   checkFromJob,
   checkStarted,
 } from './messages';
+import { appProcesses } from '../appProcesses';
 import { stoppable } from '../utilityWorker';
 
 /** A started worker, as Electron's UtilityProcess is. */
@@ -269,24 +270,23 @@ export class PdfJobs implements PdfJobRunner {
   }
 }
 
-/** How the app starts a PDF worker, or null outside it. Electron is loaded
- *  only here, when there is one. */
+/** How the app starts a PDF worker, or null outside it (see
+ *  ../appProcesses.ts). */
 export function appFork(role: WorkerRole): (() => WorkerHandle) | null {
-  if (!process.versions.electron) return null;
-  const { utilityProcess } = require('electron') as typeof import('electron');
-  // Built beside main's own bundle (webpack.main.config.ts).
+  const app = appProcesses();
+  if (!app) return null;
+  // Built beside the core's own bundle.
   const worker = path.join(__dirname, 'pdf-worker.cjs');
   const serviceName =
     role === 'reader'
       ? `${brand.productName} PDF Reader`
       : `${brand.productName} PDF`;
-  return () => stoppable(utilityProcess.fork(worker, [role], { serviceName }));
+  return () => stoppable(app.fork(worker, [role], { serviceName }));
 }
 
-/** Ends `stop` when the app quits. */
+/** Calls `stop` when the core shuts down. */
 export function stopOnQuit(stop: () => void) {
-  const { app } = require('electron') as typeof import('electron');
-  app.on('will-quit', stop);
+  appProcesses()?.onShutdown(stop);
 }
 
 let runner: PdfJobRunner | null = null;

@@ -35,12 +35,12 @@ import {
 } from '../../shared/engineLanguages';
 import type { DownloadPart, EngineOffer } from '../../shared/engines';
 import type { MacState } from '../../shared/helper/reasons';
-import { EngineDownloads } from '../../main/engines/downloads';
-import { Engines } from '../../main/engines/index';
-import { InstalledEngines } from '../../main/engines/installed';
-import { Tesseract } from '../../main/engines/tesseract';
-import { MozillaTranslation } from '../../main/engines/translation';
-import type { PublishedPart } from '../../main/toolkits/parts';
+import { EngineDownloads } from '../../src/engines/downloads';
+import { Engines } from '../../src/engines/index';
+import { InstalledEngines } from '../../src/engines/installed';
+import { Tesseract } from '../../src/engines/tesseract';
+import { MozillaTranslation } from '../../src/engines/translation';
+import type { PublishedPart } from '../../src/toolkits/parts';
 
 const MB = 1024 * 1024;
 

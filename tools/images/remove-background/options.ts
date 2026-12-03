@@ -2,8 +2,6 @@ import {
   BACKGROUNDS,
   CUTOUT_FORMATS,
   FIRST_COLOUR,
-} from '../../../shared/images/cutout';
-import {
   colour,
   defineOptions,
   engine,

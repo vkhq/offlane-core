@@ -20,13 +20,10 @@ import {
 } from '../../shared/launcher/permissions';
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
-import type {
-  LauncherService,
-  LauncherSettingsService,
-} from '../launcher/service';
-import { checkPatch } from '../launcher/service';
-import { checkPaths } from '../launcher/service/intake';
-import { checkSearch } from '../launcher/service/search';
+import type { LauncherService, LauncherSettingsService } from '../launcher';
+import { checkPatch } from '../launcher';
+import { checkPaths } from '../launcher/intake';
+import { checkSearch } from '../launcher/search';
 
 /** What the methods call: the service's own answers, nothing of its store. */
 export type LauncherMethodsService = Pick<
@@ -176,7 +173,7 @@ export function launcherMethods({
         return request as unknown as Params<'launcher.run'>;
       },
       // Named only by item id and action; checked again before anything is
-      // done (see launcher/service/actions.ts).
+      // done (see src/launcher/actions.ts).
       (request) => service.run(request),
     ),
     launcherMethod('launcher.undo', none, () => service.undo()),

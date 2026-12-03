@@ -21,11 +21,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 
-import { EngineError, Engines, setEngines } from '../../main/engines';
-import { Tesseract } from '../../main/engines/tesseract';
-import { HelperError } from '../../main/helper/run';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
-import { publishedParts } from '../../main/toolkits/publishedParts';
+import { EngineError, Engines, setEngines } from '../../src/engines';
+import { Tesseract } from '../../src/engines/tesseract';
+import { HelperError } from '../../src/helper/run';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
+import { publishedParts } from '../../src/toolkits/publishedParts';
 import {
   type DownloadPart,
   MACOS,
@@ -616,7 +616,7 @@ describe('Tesseract, run', () => {
       parts: place.parts,
       tmp: place.tmp,
       run: (program, args, more) =>
-        import('../../main/engine/runner').then(({ run }) =>
+        import('../../src/engine/runner').then(({ run }) =>
           // A language file Tesseract can't load, though it was linked.
           run(
             program,

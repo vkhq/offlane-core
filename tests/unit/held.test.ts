@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { type Described, lookedKinds } from '../../main/launcher/service/facts';
-import { FinderSelection } from '../../main/launcher/service/providers/finder';
-import { Held, pathsToHold } from '../../main/launcher/service/held';
+import { type Described, lookedKinds } from '../../src/launcher/facts';
+import { FinderSelection } from '../../src/launcher/providers/finder';
+import { Held, pathsToHold } from '../../src/launcher/held';
 import {
   actionTitle,
   checkRunRequest,

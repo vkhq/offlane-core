@@ -13,8 +13,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { writeOutput, workFolderPrefix } from '../../main/tools/output';
-import { ToolQueue, type ToolHandler } from '../../main/tools/queue';
+import { writeOutput, workFolderPrefix } from '../../src/tools/output';
+import { ToolQueue, type ToolHandler } from '../../src/tools/queue';
 import { defineOptions } from '../../shared/tools';
 import type { ToolJob } from '../../shared/tools';
 

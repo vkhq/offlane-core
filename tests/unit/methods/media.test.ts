@@ -6,15 +6,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import type { CallContext } from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
 import {
   addMediaMethods,
   checkMediaRef,
   type MediaMethodsDeps,
   mediaSources,
-} from '../../../main/methods/media';
-import type { RunOwner } from '../../../main/tools/queue';
+} from '../../../src/methods/media';
+import type { RunOwner } from '../../../src/tools/queue';
 import type { AudioFileInfo } from '../../../shared/audioTracks';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';

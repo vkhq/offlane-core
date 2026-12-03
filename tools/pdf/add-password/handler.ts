@@ -1,5 +1,11 @@
-import { LOCKED_SUFFIX, NO_NEW_PASSWORD } from '../../../shared/pdf/lock';
-import { defineHandler, pdf, pdfPassword, pdfPasswords } from '../../backend';
+import {
+  LOCKED_SUFFIX,
+  NO_NEW_PASSWORD,
+  defineHandler,
+  pdf,
+  pdfPassword,
+  pdfPasswords,
+} from '../../backend';
 import { options } from './options';
 
 /**

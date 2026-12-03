@@ -2,9 +2,10 @@
 import { open } from 'node:fs/promises';
 import path from 'node:path';
 
-import { MACOS } from '../../../shared/engines';
-import { WAV_HEADER_BYTES, wavFormatOf } from '../../../shared/media/wav';
 import {
+  MACOS,
+  WAV_HEADER_BYTES,
+  wavFormatOf,
   AFCONVERT_EXTENSIONS,
   type HandlerContext,
   aacBitrate,

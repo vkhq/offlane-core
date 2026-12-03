@@ -17,28 +17,22 @@ import {
   MAX_JOB_PAGES,
   MAX_MARKS,
   type RedactMark,
-} from '../../../shared/pdf/jobs';
-import {
   type Carried,
   MAX_THINGS,
-  MIN_SIDE,
+  MIN_PLACED_SIDE as MIN_SIDE,
   type Size,
   type Thing,
-} from '../../../shared/pdf/place';
-import {
   type MarkedWord,
   overlaps,
   termsOf,
   wordsTaken,
-} from '../../../shared/pdf/redact';
-import {
   type Word,
   around,
   fold,
   joinWords,
   searchFor,
   told,
-} from '../../../shared/pdf/text';
+} from '../../options';
 
 /** Added to the file's name when nothing else is typed. */
 export const SUFFIX = '-redacted';

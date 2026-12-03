@@ -18,9 +18,9 @@ import {
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { Engines, setEngines } from '../../main/engines';
-import { HelperRunner, type HelperRun } from '../../main/helper/run';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import { Engines, setEngines } from '../../src/engines';
+import { HelperRunner, type HelperRun } from '../../src/helper/run';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import {
   HELPER_ERROR_CODES,
   type Capabilities,
@@ -37,7 +37,7 @@ import {
   unmask,
   unwrapped,
 } from '../../shared/text/translateJoin';
-import { readOriginalText } from '../../main/tools/outputs';
+import { readOriginalText } from '../../src/tools/outputs';
 import {
   MAX_TEXT_BYTES,
   parseCues,

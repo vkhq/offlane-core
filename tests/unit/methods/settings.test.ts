@@ -11,16 +11,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import type { CallContext } from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
 import {
   checkPatch,
   downloadDirProblem,
   type SettingsMethodsDeps,
   settingsMethods,
   toolSettingsMethods,
-} from '../../../main/methods/settings';
-import { SettingsStore } from '../../../main/storage/settings';
+} from '../../../src/methods/settings';
+import { SettingsStore } from '../../../src/storage/settings';
 import type { Settings } from '../../../shared/types';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';

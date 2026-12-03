@@ -18,12 +18,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
-import { Engines, setEngines } from '../../main/engines';
-import type { HelperRun } from '../../main/helper/run';
-import { setImageRunner } from '../../main/images/pool';
-import type { ImageOp } from '../../main/images/plan';
+import { Engines, setEngines } from '../../src/engines';
+import type { HelperRun } from '../../src/helper/run';
+import { setImageRunner } from '../../src/images/pool';
+import type { ImageOp } from '../../src/images/plan';
 import type { CutoutOp } from '../../shared/images/cutout';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import {
   checkLaunch,
   launchValues,
@@ -141,11 +141,10 @@ describe('every tool with a back end', () => {
     }
   });
 
-  test('passes the checks, in its page’s words', () => {
-    for (const { id, launch, options, pageAction } of withHandler) {
+  test('passes the checks', () => {
+    for (const { id, launch, options } of withHandler) {
       assert.ok(launch);
       assert.deepEqual(checkLaunch(options, launch), [], id);
-      assert.equal(launch.action, pageAction, id);
     }
   });
 

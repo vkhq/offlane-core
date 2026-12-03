@@ -4,9 +4,9 @@
 // import, so unit tests can load it.
 import path from 'node:path';
 
-import { type FileKind, fileKindOf } from '../../../../shared/fileKinds';
-import type { ToolInfo } from '../../../../shared/launcher/fileTools';
-import { FINDER_REFUSED_ID } from '../../../../shared/launcher/finder';
+import { type FileKind, fileKindOf } from '../../../shared/fileKinds';
+import type { ToolInfo } from '../../../shared/launcher/fileTools';
+import { FINDER_REFUSED_ID } from '../../../shared/launcher/finder';
 import { isRefusal, runOsascript, type RunScript } from '../applescript';
 
 /** More than this isn't offered: opening them would be slow, and is hardly

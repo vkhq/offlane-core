@@ -4,10 +4,10 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import type { CallContext } from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
-import { addSignatureMethods } from '../../../main/methods/signatures';
-import type { SignatureStore } from '../../../main/pdf/signatures';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
+import { addSignatureMethods } from '../../../src/methods/signatures';
+import type { SignatureStore } from '../../../src/pdf/signatures';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';

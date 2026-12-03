@@ -9,7 +9,7 @@ import {
   type ClipKind,
   MAX_CLIP_BYTES,
   MAX_CLIPS,
-} from '../../../../../shared/launcher/clipboard';
+} from '../../../../shared/launcher/clipboard';
 
 import type { LauncherDatabase } from '../../database';
 import { type LauncherDb, type SearchIndex, openSearchIndex } from '../../db';

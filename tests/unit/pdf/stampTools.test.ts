@@ -20,10 +20,10 @@ import { after, afterEach, describe, test } from 'node:test';
 
 import sharp from 'sharp';
 
-import { setImageRunner } from '../../../main/images/pool';
-import type { ImageOp } from '../../../main/images/plan';
-import { setPdfJobs } from '../../../main/pdf/pool';
-import { ToolQueue, type ToolHandler } from '../../../main/tools/queue';
+import { setImageRunner } from '../../../src/images/pool';
+import type { ImageOp } from '../../../src/images/plan';
+import { setPdfJobs } from '../../../src/pdf/pool';
+import { ToolQueue, type ToolHandler } from '../../../src/tools/queue';
 import { type PdfJob, checkJob } from '../../../shared/pdf/jobs';
 import {
   FIRST_NUMBERS,

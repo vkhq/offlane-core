@@ -1,7 +1,81 @@
-// What a tool's manifest.ts (and groups.ts) imports: icons and defineTool,
-// and nothing else. The tool registry loads every manifest as it starts, so
-// this must never reach the toolkit: ../ui re-exports components that import
-// the registry back, and that loop breaks hot reloading ("Cannot access
-// 'tools' before initialization").
-export * from '../renderer/components/icons';
-export { defineTool } from '../renderer/toolkit/types';
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a tool's manifest.ts (and groups.ts) imports: the manifest's shape and
+// defineTool, and nothing else. Manifests are read by the core and by the
+// app's pages alike, so this imports no Node, Electron or React, and names
+// each icon rather than drawing it: the app has the pictures, the core only
+// the words. A tool's banner, a picture too, is found by the app beside the
+// tool's page.
+
+import type { ExternalToolId } from '../shared/externalTools';
+import type { FileKind } from '../shared/fileKinds';
+import type { HelperNeed } from '../shared/helper/reasons';
+import type { ToolkitId } from '../shared/toolkits';
+
+/**
+ * What the rest of Offlane knows about a tool: its manifest.ts. The sidebar,
+ * Home, quick search, History and the tabs read only this; the tool's page
+ * is loaded when it is first opened.
+ */
+export type ToolManifest = {
+  /** Also the route path, e.g. `/compress-video`, and the folder's name. */
+  id: string;
+  name: string;
+  /** One sentence shown under the page title and on tool cards. */
+  description: string;
+  /** The name of the icon the app draws for it, such as `'Minimize2'`. */
+  icon: string;
+  /**
+   * The kinds of file it works on, as its page's input takes them. A run's
+   * outputs offer the tools that accept their kind as the next step. Left
+   * out by tools that take links or recordings.
+   */
+  accepts?: FileKind[];
+  /**
+   * It reads documents (text, Markdown, subtitles, Word and the rest that
+   * shared/text/detect.ts names), which have no kind of their own: a run's
+   * text outputs offer it as the next step, as a kind it accepts does.
+   */
+  readsText?: boolean;
+  /**
+   * Its page works on one file at a time (it has an editor), so it isn't
+   * offered several at once.
+   */
+  oneFile?: boolean;
+  /** Offered first: in the sidebar's Pinned list. */
+  featured?: boolean;
+  /** Other words quick search and Home's search find it by. */
+  keywords?: string[];
+  /**
+   * The toolkits it needs (see shared/toolkits.ts). Until they are installed
+   * its page offers to install them in place of its input, and the core
+   * refuses to run its jobs. A literal list: the build reads it from the
+   * source.
+   */
+  requires?: ToolkitId[];
+  /**
+   * What it needs of macOS (see shared/helper/reasons.ts). Where this Mac
+   * can't do one, its page says why in place of its button, with what to do
+   * about it, and the core refuses its runs. A literal list: the build reads
+   * it from the source.
+   */
+  needs?: HelperNeed[];
+  /**
+   * A program the person installs themselves, which Offlane never ships
+   * (see shared/externalTools.ts). The tool is hidden from the sidebar, Home
+   * and quick search until it is turned on in Settings › Toolkits, and its
+   * page says so if opened another way.
+   */
+  enabledBy?: ExternalToolId;
+};
+
+/** Declares a tool's manifest; only here for the type. */
+export const defineTool = (manifest: ToolManifest): ToolManifest => manifest;
+
+/** A group of tools, as groups.ts lists them. */
+export type ToolGroupInfo = {
+  /** The folder its tools sit in: `tools/<group id>/<tool id>/`. */
+  id: string;
+  name: string;
+  /** The name of the icon the app draws for it in the sidebar rail. */
+  icon: string;
+};

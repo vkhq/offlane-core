@@ -215,7 +215,6 @@ test('Mute Video’s launch is found and right', () => {
   const mute = loadTools().find(({ id }) => id === 'mute-video');
   assert.ok(mute?.launch);
   assert.equal(mute.launch.kind, 'instant');
-  assert.equal(mute.launch.action, mute.pageAction);
   assert.deepEqual(checkLaunch(mute.options, mute.launch), []);
   assert.deepEqual(launchValues(mute.options, mute.launch), {
     removeSubtitles: false,

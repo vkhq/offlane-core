@@ -29,8 +29,8 @@ import {
 import {
   SUBTITLE_FONT_BROKEN,
   writeSubtitleFonts,
-} from '../../main/media/fontsDir';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+} from '../../src/media/fontsDir';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import {
   defaultValues,
   defineOptions,

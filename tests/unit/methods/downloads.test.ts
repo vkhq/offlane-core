@@ -3,14 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 
-import type { CallContext } from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
-import { validateUrl } from '../../../main/engine/args';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
+import { validateUrl } from '../../../src/engine/args';
 import {
   addDownloadMethods,
   type DownloadMethodsDeps,
   mayTouchDownload,
-} from '../../../main/methods/downloads';
+} from '../../../src/methods/downloads';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';

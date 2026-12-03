@@ -1,0 +1,262 @@
+{
+  "about": "Golden cases for the launcher's ranking (src/shared/launcher/rank.ts). Each case lists the ids the query must put first, in order. `learnt` cases first replay uses: `times` uses of `id`, typed as `query`, `daysAgo` days before the ranking.",
+  "cases": [
+    {
+      "query": "comp",
+      "expectTop": [
+        "tool:compress-images",
+        "tool:compress-pdf",
+        "tool:compress-video"
+      ]
+    },
+    {
+      "query": "compress vid",
+      "expectTop": ["tool:compress-video"]
+    },
+    {
+      "query": "trim",
+      "expectTop": ["tool:trim-audio", "tool:trim-video"]
+    },
+    {
+      "query": "trim vid",
+      "expectTop": ["tool:trim-video"]
+    },
+    {
+      "query": "gif",
+      "expectTop": ["tool:video-to-gif"]
+    },
+    {
+      "query": "vtg",
+      "expectTop": ["tool:video-to-gif"]
+    },
+    {
+      "query": "cv",
+      "expectTop": [
+        "tool:compress-video",
+        "tool:convert-video",
+        "tool:crop-video"
+      ]
+    },
+    {
+      "query": "convert",
+      "expectTop": [
+        "tool:convert-audio",
+        "tool:convert-images",
+        "tool:convert-video"
+      ]
+    },
+    {
+      "query": "pdf to",
+      "expectTop": [
+        "tool:pdf-to-images",
+        "tool:extract-text",
+        "tool:images-to-pdf"
+      ]
+    },
+    {
+      "query": "merge",
+      "expectTop": ["tool:merge-pdfs", "tool:merge-videos"]
+    },
+    {
+      "query": "mrg",
+      "expectTop": ["tool:merge-pdfs", "tool:merge-videos"]
+    },
+    {
+      "query": "rotate",
+      "expectTop": ["tool:rotate-images", "tool:rotate-video"]
+    },
+    {
+      "query": "turn",
+      "expectTop": ["tool:rotate-video"]
+    },
+    {
+      "query": "flip",
+      "expectTop": ["tool:rotate-video"]
+    },
+    {
+      "query": "upscale",
+      "expectTop": ["tool:resize-video"]
+    },
+    {
+      "query": "9:16",
+      "expectTop": ["tool:change-aspect-ratio"]
+    },
+    {
+      "query": "reels",
+      "expectTop": ["tool:change-aspect-ratio"]
+    },
+    {
+      "query": "transcribe",
+      "expectTop": ["tool:transcribe"]
+    },
+    {
+      "query": "trnscribe",
+      "expectTop": ["tool:transcribe"]
+    },
+    {
+      "query": "background",
+      "expectTop": ["tool:remove-background"]
+    },
+    {
+      "query": "password",
+      "expectTop": ["tool:add-password", "tool:remove-password"]
+    },
+    {
+      "query": "extract",
+      "expectTop": [
+        "tool:extract-audio",
+        "tool:extract-pages",
+        "tool:extract-text"
+      ]
+    },
+    {
+      "query": "download",
+      "expectTop": ["tool:download-video", "command:pause-downloads"]
+    },
+    {
+      "query": "history",
+      "expectTop": ["command:history"]
+    },
+    {
+      "query": "hstory",
+      "expectTop": ["command:history"]
+    },
+    {
+      "query": "settings",
+      "expectTop": ["command:settings"]
+    },
+    {
+      "query": "save folder",
+      "expectTop": ["command:show-save-folder"]
+    },
+    {
+      "query": "home",
+      "expectTop": ["command:open-offlane"]
+    },
+    {
+      "query": "zzz",
+      "expectTop": [],
+      "expectNone": true
+    },
+    {
+      "query": "mail",
+      "expectTop": ["app:/System/Applications/Mail.app"]
+    },
+    {
+      "query": "notes",
+      "expectTop": ["app:/System/Applications/Notes.app"]
+    },
+    {
+      "query": "music",
+      "expectTop": ["app:/System/Applications/Music.app"]
+    },
+    {
+      "query": "photos",
+      "expectTop": ["app:/System/Applications/Photos.app"]
+    },
+    {
+      "query": "trash",
+      "expectTop": ["command:system-empty-trash"]
+    },
+    {
+      "query": "settings",
+      "expectTop": [
+        "command:settings",
+        "app:/System/Applications/System Settings.app"
+      ]
+    },
+    {
+      "query": "shrink",
+      "expectTop": ["tool:compress-images", "tool:compress-video"]
+    },
+    {
+      "query": "hiss",
+      "expectTop": ["tool:clean-up-audio"]
+    },
+    {
+      "query": "proportions",
+      "expectTop": ["tool:resize-images"]
+    },
+    {
+      "query": "soundtrack",
+      "expectTop": ["tool:extract-audio", "tool:replace-audio"]
+    }
+  ],
+  "learnt": [
+    {
+      "about": "Compress PDF used three times after typing comp: it goes first.",
+      "uses": [
+        {
+          "id": "tool:compress-pdf",
+          "query": "comp",
+          "times": 3,
+          "daysAgo": 0
+        }
+      ],
+      "query": "comp",
+      "expectTop": [
+        "tool:compress-pdf",
+        "tool:compress-images",
+        "tool:compress-video"
+      ]
+    },
+    {
+      "about": "Trim Video used most this week: trim means it.",
+      "uses": [
+        {
+          "id": "tool:trim-video",
+          "query": "trim",
+          "times": 5,
+          "daysAgo": 2
+        }
+      ],
+      "query": "trim",
+      "expectTop": ["tool:trim-video", "tool:trim-audio"]
+    },
+    {
+      "about": "cv picked Convert Video three times: affinity puts it first.",
+      "uses": [
+        {
+          "id": "tool:convert-video",
+          "query": "cv",
+          "times": 3,
+          "daysAgo": 1
+        }
+      ],
+      "query": "cv",
+      "expectTop": ["tool:convert-video"]
+    },
+    {
+      "about": "Heavy use can't lift a weak match above a much better one: Resume (0.6, via its keyword unpause) used 20 times stays under Pause (1.0).",
+      "uses": [
+        {
+          "id": "command:resume-downloads",
+          "query": "resume",
+          "times": 20,
+          "daysAgo": 0
+        }
+      ],
+      "query": "pause",
+      "expectTop": ["command:pause-downloads", "command:resume-downloads"]
+    },
+    {
+      "about": "Old use fades: 10 uses two months ago lose to 2 today.",
+      "uses": [
+        {
+          "id": "tool:compress-images",
+          "query": "compress",
+          "times": 10,
+          "daysAgo": 56
+        },
+        {
+          "id": "tool:compress-video",
+          "query": "compress",
+          "times": 2,
+          "daysAgo": 0
+        }
+      ],
+      "query": "compress",
+      "expectTop": ["tool:compress-video"]
+    }
+  ]
+}

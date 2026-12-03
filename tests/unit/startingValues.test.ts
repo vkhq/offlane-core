@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { ToolSettings } from '../../main/storage/tool-settings';
+import { ToolSettings } from '../../src/storage/tool-settings';
 import type { Launch } from '../../shared/launcher/launch';
 import {
   differsFromDefaults,

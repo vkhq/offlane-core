@@ -1,12 +1,10 @@
-import { Mic, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'record-audio',
   name: 'Record Audio',
   description: 'Capture audio from your microphone or the system.',
-  icon: Mic,
-  banner,
+  icon: 'Mic',
   // FFmpeg's engine only: macOS's needs no download.
   requires: ['media'],
   keywords: [

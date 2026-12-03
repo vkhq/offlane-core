@@ -15,7 +15,7 @@ import {
   MAX_KEYS,
   MAX_TOOLS,
   ToolSettings,
-} from '../../main/storage/tool-settings';
+} from '../../src/storage/tool-settings';
 import type { Launch } from '../../shared/launcher/launch';
 import {
   defineOptions,

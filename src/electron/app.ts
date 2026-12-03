@@ -11,6 +11,7 @@ export function coreApp(): CoreApp {
     downloads: app.getPath('downloads'),
     logs: app.getPath('logs'),
     appPath: app.getAppPath(),
+    resourcesPath: process.resourcesPath,
     locale: () => app.getSystemLocale(),
     preferredLanguages: () => app.getPreferredSystemLanguages(),
     systemVersion: () => process.getSystemVersion(),

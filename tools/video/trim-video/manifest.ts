@@ -1,14 +1,12 @@
-import { Scissors, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'trim-video',
   name: 'Trim Video',
   description: 'Cut a video down to just the part you need.',
-  icon: Scissors,
+  icon: 'Scissors',
   accepts: ['video'],
   oneFile: true,
-  banner,
   requires: ['media'],
   keywords: [
     'cut',

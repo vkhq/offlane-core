@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import { StorageInventory } from '../../main/storage/inventory';
+import { StorageInventory } from '../../src/storage/inventory';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'launcher-storage-'));
 after(() => rmSync(dir, { recursive: true, force: true }));

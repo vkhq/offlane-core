@@ -18,8 +18,8 @@ import { after, describe, test } from 'node:test';
 import {
   SCRIPT_PATH,
   ScriptCommands,
-} from '../../main/launcher/service/features/scripts';
-import { Views } from '../../main/launcher/service/views';
+} from '../../src/launcher/features/scripts';
+import { Views } from '../../src/launcher/views';
 import { checkRunRequest } from '../../shared/launcher/commands';
 import { scriptIdOf } from '../../shared/launcher/scripts';
 import type { RunResult } from '../../shared/launcher/types';

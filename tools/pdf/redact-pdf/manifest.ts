@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { EyeOff, defineTool } from '../../manifest';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'redact-pdf',
   name: 'Redact PDF',
   description:
     'Black out words and pictures in a PDF, and take them out for good.',
-  icon: EyeOff,
+  icon: 'EyeOff',
   accepts: ['pdf'],
   keywords: [
     'redact',

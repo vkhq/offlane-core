@@ -7,9 +7,9 @@ import { after, describe, test } from 'node:test';
 import {
   ItemBindings,
   ItemHotkeys,
-} from '../../main/launcher/service/features/bindings';
-import { LauncherStore } from '../../main/launcher/service/store';
-import { Views } from '../../main/launcher/service/views';
+} from '../../src/launcher/features/bindings';
+import { LauncherStore } from '../../src/launcher/store';
+import { Views } from '../../src/launcher/views';
 import { aliasProblem, hotkeyProblem } from '../../shared/launcher/bindings';
 import {
   checkRunRequest,

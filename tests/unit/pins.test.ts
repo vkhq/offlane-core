@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { Pins } from '../../main/launcher/service/features/pins';
+import { Pins } from '../../src/launcher/features/pins';
 import type { FileKind } from '../../shared/fileKinds';
-import { LauncherStore } from '../../main/launcher/service/store';
+import { LauncherStore } from '../../src/launcher/store';
 import { firstSelected } from '../../shared/launcher/finished';
 import type { HeldRow } from '../../shared/launcher/held';
 import {

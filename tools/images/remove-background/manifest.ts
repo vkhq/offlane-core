@@ -1,13 +1,11 @@
-import { Eraser, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'remove-background',
   name: 'Remove Background',
   description: 'Cut the subject out of a photo automatically.',
-  icon: Eraser,
+  icon: 'Eraser',
   accepts: ['image'],
-  banner,
   needs: ['subject'],
   featured: true,
   keywords: [

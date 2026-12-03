@@ -1,8 +1,7 @@
 // What PDF to Images makes of the choices on its page: the format and dots
 // an inch a job is given, which pages, and what a single picture is called.
 // Pure, so the page, the handler and the tests all load it.
-import { partNumber } from '../../../shared/pdf/names';
-import { parseRanges } from '../../../shared/pdf/ranges';
+import { partNumber, parseRanges } from '../../options';
 
 /** Each format offered, as a job names it. */
 export const FORMATS = {

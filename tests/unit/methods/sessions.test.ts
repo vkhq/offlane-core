@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import type { CallContext } from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
-import { checkMeta, sessionMethods } from '../../../main/methods/sessions';
-import { SessionStore } from '../../../main/storage/sessions';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
+import { checkMeta, sessionMethods } from '../../../src/methods/sessions';
+import { SessionStore } from '../../../src/storage/sessions';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';

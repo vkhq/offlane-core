@@ -11,8 +11,7 @@
 // by their top left corners. On a page smaller than the box, the part of
 // the box on the page is what is kept.
 
-import { type Box, MIN_CROP } from '../../../shared/pdf/jobs';
-import { MAX_PLAN_PAGES } from '../../../shared/pdf/plan';
+import { type Box, MIN_CROP, MAX_PLAN_PAGES } from '../../options';
 
 export { MIN_CROP };
 

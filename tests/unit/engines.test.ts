@@ -9,16 +9,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import {
-  Engines,
-  EngineError,
-  runEngine,
-  setEngines,
-} from '../../main/engines';
-import { HelperRunner } from '../../main/helper/run';
-import type { HelperRun } from '../../main/helper/run';
-import { ToolSettings } from '../../main/storage/tool-settings';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import { Engines, EngineError, runEngine, setEngines } from '../../src/engines';
+import { HelperRunner } from '../../src/helper/run';
+import type { HelperRun } from '../../src/helper/run';
+import { ToolSettings } from '../../src/storage/tool-settings';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import {
   type DownloadPart,
   type EngineArea,

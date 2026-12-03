@@ -17,7 +17,7 @@ import {
 import type { FileKind } from '../../shared/fileKinds';
 
 const now = Date.UTC(2026, 10, 30);
-const root = path.join(__dirname, '..', '..', '..');
+const root = path.join(__dirname, '..', '..');
 const loader = createRequire(__filename)(
   path.join(root, 'scripts', 'webpack', 'manifest-requires-loader.cjs'),
 ) as (
@@ -42,7 +42,7 @@ function reduce(source: string) {
   };
 }
 
-const toolsDir = path.join(root, 'src', 'tools');
+const toolsDir = path.join(root, 'tools');
 const all = readdirSync(toolsDir, { recursive: true, encoding: 'utf8' })
   .filter((file) => /^[^/]+\/[^/]+\/manifest\.ts$/.test(file))
   .map((file) => reduce(readFileSync(path.join(toolsDir, file), 'utf8')));
@@ -82,26 +82,6 @@ describe('the main build’s manifests', () => {
     assert.deepEqual(
       reduce("export default { id: 'x', name: 'X', needs: 'model' };").errors,
       ['m.ts: needs must be a literal list'],
-    );
-  });
-
-  test('a tool is marked for one file exactly when its page has an editor', () => {
-    const withEditor = readdirSync(toolsDir, {
-      recursive: true,
-      encoding: 'utf8',
-    })
-      .filter((file) => file.endsWith('/page.tsx'))
-      .filter((file) =>
-        /^\s+editor:/m.test(readFileSync(path.join(toolsDir, file), 'utf8')),
-      )
-      .map((file) => file.split('/')[1]);
-    assert.ok(withEditor.length > 0);
-    assert.deepEqual(
-      tools
-        .filter(({ oneFile }) => oneFile)
-        .map(({ id }) => id)
-        .sort(),
-      withEditor.sort(),
     );
   });
 

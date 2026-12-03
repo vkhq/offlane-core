@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { writeFile } from 'node:fs/promises';
 
-import { MACOS, engineDefinition } from '../../../shared/engines';
 import {
+  MACOS,
+  engineDefinition,
   type TranslatedKind,
   batchesOf,
   translateDocument,
-} from '../../../shared/text/translateJoin';
-import {
   DocumentError,
   EngineError,
   HelperError,

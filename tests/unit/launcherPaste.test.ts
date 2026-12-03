@@ -4,15 +4,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { Held } from '../../main/launcher/service/held';
-import { checkPaths, Intake } from '../../main/launcher/service/intake';
+import { Held } from '../../src/launcher/held';
+import { checkPaths, Intake } from '../../src/launcher/intake';
 import {
   COPIED_FILES,
   CopiedThings,
   type PasteClipboard,
   readPasted,
-} from '../../main/launcher/service/pasted';
-import { PastedImages } from '../../main/pageFiles';
+} from '../../src/launcher/pasted';
+import { PastedImages } from '../../src/pageFiles';
 import { SECRET_MARKERS } from '../../shared/launcher/clipboard';
 import { pathsInText } from '../../shared/launcher/clipboardForms';
 import { EMPTY_FOLDER_NOTE, type HeldState } from '../../shared/launcher/held';

@@ -6,12 +6,8 @@ import {
   describeActions,
 } from '../../shared/launcher/commands';
 import { byScore, rankScored } from '../../shared/launcher/rank';
-import type { AppEntry } from '../../main/launcher/service/providers/apps';
-import {
-  AppSearch,
-  appItem,
-  MAX_APPS,
-} from '../../main/launcher/service/search';
+import type { AppEntry } from '../../src/launcher/providers/apps';
+import { AppSearch, appItem, MAX_APPS } from '../../src/launcher/search';
 import { allItems } from './launcherItems';
 
 const now = Date.UTC(2026, 10, 1);

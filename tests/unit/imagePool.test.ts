@@ -7,8 +7,8 @@ import {
   checkOp,
   checkToWorker,
   type ImageJob,
-} from '../../main/images/messages';
-import { ImagePool, type WorkerHandle } from '../../main/images/pool';
+} from '../../src/images/messages';
+import { ImagePool, type WorkerHandle } from '../../src/images/pool';
 
 /** A worker that does what the test tells it, and remembers what it got. */
 class FakeWorker extends EventEmitter {

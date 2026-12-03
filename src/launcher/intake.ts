@@ -3,13 +3,13 @@
 import { stat as statFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { FileKind } from '../../../shared/fileKinds';
+import type { FileKind } from '../../shared/fileKinds';
 import {
   type HeldOrigin,
   type HeldState,
   isPackage,
   MAX_HELD,
-} from '../../../shared/launcher/held';
+} from '../../shared/launcher/held';
 import { lookedKinds } from './facts';
 import type { FolderScan } from './folders';
 import type { Held } from './held';

@@ -9,11 +9,11 @@ import { randomBytes } from 'node:crypto';
 import { stat as statFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { FileKind } from '../../../shared/fileKinds';
+import type { FileKind } from '../../shared/fileKinds';
 import {
   type FileRowsDeps,
   rowsForFiles,
-} from '../../../shared/launcher/fileRows';
+} from '../../shared/launcher/fileRows';
 import {
   displayName,
   type HeldFacts,
@@ -22,16 +22,16 @@ import {
   type HeldRow,
   selectionLabel,
   commonKind,
-} from '../../../shared/launcher/held';
-import { namedFacts } from '../../../shared/launcher/heldRows';
-import type { Launch, Values } from '../../../shared/launcher/launch';
-import type { OutputRef } from '../../../shared/tools';
+} from '../../shared/launcher/held';
+import { namedFacts } from '../../shared/launcher/heldRows';
+import type { Launch, Values } from '../../shared/launcher/launch';
+import type { OutputRef } from '../../shared/tools';
 import {
   type GivenFile,
   MAX_GIVEN,
   type WindowActions,
   type WindowRow,
-} from '../../../shared/launcher/window';
+} from '../../shared/launcher/window';
 import { lookedKinds } from './facts';
 
 export interface WindowActionsDeps {

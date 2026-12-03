@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import {
-  type CutoutValues,
-  cutoutProblem,
-} from '../../../shared/images/cutout';
+import { type CutoutValues, cutoutProblem } from '../../options';
 import { defineLaunch } from '../../launch';
 
 // A picture is enough: its subject is cut out onto the background and in

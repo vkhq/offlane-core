@@ -11,15 +11,15 @@ import {
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { ITEM_ACTIONS } from '../../../../shared/launcher/commands';
-import { kindOf } from '../../../../shared/launcher/held';
-import { matchQuality } from '../../../../shared/launcher/rank';
+import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
+import { kindOf } from '../../../shared/launcher/held';
+import { matchQuality } from '../../../shared/launcher/rank';
 import type {
   LauncherItem,
   ResultsChunk,
   ScoredItem,
   SearchRequest,
-} from '../../../../shared/launcher/types';
+} from '../../../shared/launcher/types';
 
 /** Shorter queries match too much of the disk to be of use. */
 const MIN_QUERY = 2;

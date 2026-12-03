@@ -1,6 +1,6 @@
-import { FFMPEG_ONLY } from '../../../shared/media/engines';
-import { RECORD_INPUTS } from '../../../shared/media/recordInputs';
 import {
+  FFMPEG_ONLY,
+  RECORD_INPUTS,
   defineOptions,
   engine,
   inList,

@@ -12,7 +12,7 @@
 // Nothing here is bundled into the app. FFmpeg is published as the Media
 // toolkit (`npm run publish-toolkits`). yt-dlp is for the tests and
 // OFFLANE_USE_VENDOR=1 only: the app never ships or downloads it, and uses
-// the person's own (see src/shared/externalTools.ts).
+// the person's own (see shared/externalTools.ts).
 //
 //   node scripts/fetch-binaries.mjs                  # this machine
 //   node scripts/fetch-binaries.mjs --target=win-x64 # one target

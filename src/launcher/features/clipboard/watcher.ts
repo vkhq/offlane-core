@@ -17,7 +17,7 @@ import {
   PAUSE_MS,
   POLL_MS,
   SECRET_MARKERS,
-} from '../../../../../shared/launcher/clipboard';
+} from '../../../../shared/launcher/clipboard';
 import type { Clock } from '../../scheduler';
 import type { ClipHistory, CopiedImage } from './history';
 

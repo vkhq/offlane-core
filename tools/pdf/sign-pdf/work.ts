@@ -9,20 +9,19 @@ import {
   type FieldValue,
   type TextColour,
   isTextColour,
-} from '../../../shared/pdf/jobs';
-import {
   type Carried,
   type Thing,
   MAX_THINGS,
-  TEXT_SIZES,
-} from '../../../shared/pdf/place';
-import {
+  PLACED_TEXT_SIZES as TEXT_SIZES,
   type SignatureInfo,
   isSignatureId,
-} from '../../../shared/pdf/signatures';
-import { MAX_TARGETS, type SnapTarget } from '../../../shared/pdf/snap';
-import { type FormField, type Word, fold } from '../../../shared/pdf/text';
-import { isBlank } from '../../../shared/pdf/typing';
+  MAX_TARGETS,
+  type SnapTarget,
+  type FormField,
+  type Word,
+  fold,
+  isBlank,
+} from '../../options';
 
 /** Added to the file's name when nothing else is typed. */
 export const SUFFIX = '-signed';

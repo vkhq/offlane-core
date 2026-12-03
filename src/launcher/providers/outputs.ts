@@ -4,9 +4,9 @@
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 
-import type { FileKind } from '../../../../shared/fileKinds';
-import { rankScored } from '../../../../shared/launcher/rank';
-import type { LauncherItem } from '../../../../shared/launcher/types';
+import type { FileKind } from '../../../shared/fileKinds';
+import { rankScored } from '../../../shared/launcher/rank';
+import type { LauncherItem } from '../../../shared/launcher/types';
 import { fileItem, type FoundFile } from './files';
 
 /** At most this many are listed… */

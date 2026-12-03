@@ -3,13 +3,13 @@
 // can't be pressed, and the plan a handler will accept. How a typed range
 // and clicks mark pages is shared with Delete Pages, in marking.ts. Pure,
 // so the page, the handler and the tests all load it.
-import type { Marked } from '../../../shared/pdf/marking';
-import { cleanName } from '../../../shared/pdf/names';
 import {
+  type Marked,
+  cleanName,
   MAX_PLAN_PARTS,
   type PagePlan,
   type PlanPage,
-} from '../../../shared/pdf/plan';
+} from '../../options';
 
 /** Added to the file's name for the one PDF made, when nothing is typed. */
 export const SUFFIX = '-extracted';

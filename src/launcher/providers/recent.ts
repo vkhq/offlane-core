@@ -9,9 +9,9 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
-import { ITEM_ACTIONS } from '../../../../shared/launcher/commands';
-import { kindOf } from '../../../../shared/launcher/held';
-import type { LauncherItem } from '../../../../shared/launcher/types';
+import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
+import { kindOf } from '../../../shared/launcher/held';
+import type { LauncherItem } from '../../../shared/launcher/types';
 import { type FoundFile, NulSplitter, parseRecord } from './files';
 
 /** How long Spotlight is given: past that, there is no row this show. */

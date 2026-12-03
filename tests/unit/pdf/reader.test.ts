@@ -7,8 +7,8 @@ import {
   checkAsk,
   checkFromReader,
   checkToReader,
-} from '../../../main/pdf/messages';
-import { PdfReader } from '../../../main/pdf/reader';
+} from '../../../src/pdf/messages';
+import { PdfReader } from '../../../src/pdf/reader';
 import type { PdfOpened } from '../../../shared/pdf/types';
 import { type FakeWorker, fakeClock, fakeForks, tick } from './fakeWorker';
 

@@ -9,7 +9,7 @@ import {
   recentArgs,
   type RunSpotlight,
   screenshotsFolder,
-} from '../../main/launcher/service/providers/recent';
+} from '../../src/launcher/providers/recent';
 
 const now = Date.UTC(2026, 11, 1, 11, 40, 30);
 /** mdfind's date, as it prints it. */

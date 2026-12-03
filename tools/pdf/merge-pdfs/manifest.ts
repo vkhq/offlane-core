@@ -1,13 +1,11 @@
-import { Files, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'merge-pdfs',
   name: 'Merge PDFs',
   description: 'Join several PDFs into one, whole files or page by page.',
-  icon: Files,
+  icon: 'Files',
   accepts: ['pdf'],
-  banner,
   featured: true,
   keywords: [
     'join',

@@ -9,7 +9,7 @@ import {
   turnOf,
   widthOf,
   worthKeeping,
-} from '../../main/images/plan';
+} from '../../src/images/plan';
 
 const photo: ImageFacts = {
   format: 'jpeg',

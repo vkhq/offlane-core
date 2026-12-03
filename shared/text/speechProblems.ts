@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What Transcribe says when its engine can't do what was asked: the
-// person's words for each of the engine's reasons, never its own message,
-// which is for logs. Pure, so tests read it as the handler does.
-import { languageLabel } from '../../../shared/helper/reasons';
-import type {
-  HelperErrorCode,
-  LanguageStatus,
-} from '../../../shared/helper/protocol';
+// What Transcribe, and Burn In Subtitles when it hears its subtitles, say
+// when the speech engine can't do what was asked: the person's words for
+// each of the engine's reasons, never its own message, which is for logs.
+// Pure, so tests read it as the handlers do.
+import type { HelperErrorCode, LanguageStatus } from '../helper/protocol';
+import { languageLabel } from '../helper/reasons';
 
 /** Why speech in `language` can't be transcribed yet, from what the engine
  *  says of it; null once it is on this Mac. */

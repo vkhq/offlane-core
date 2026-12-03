@@ -1,13 +1,11 @@
-import { FileMinus, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'delete-pages',
   name: 'Delete Pages',
   description: "Mark the pages you don't need and save a PDF without them.",
-  icon: FileMinus,
+  icon: 'FileMinus',
   accepts: ['pdf'],
-  banner,
   keywords: [
     'remove pages',
     'take out',

@@ -4,8 +4,8 @@ import {
   type Permission,
   PERMISSIONS,
   type PermissionRow,
-} from '../../../shared/launcher/permissions';
-import type { LauncherNative } from '../native';
+} from '../../shared/launcher/permissions';
+import type { LauncherNative } from '../native/launcher';
 
 const APPS = {
   finder: 'com.apple.finder',

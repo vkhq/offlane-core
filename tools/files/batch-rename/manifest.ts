@@ -1,13 +1,11 @@
-import { FilePenLine, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'batch-rename',
   name: 'Batch Rename',
   description: 'Rename many files at once with a pattern.',
-  icon: FilePenLine,
+  icon: 'FilePenLine',
   accepts: ['file'],
-  banner,
   keywords: [
     'rename',
     'number',

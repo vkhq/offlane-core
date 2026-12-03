@@ -7,13 +7,13 @@ import { randomBytes } from 'node:crypto';
 import { stat as statFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { type FileKind, fileKindOf } from '../../../shared/fileKinds';
-import type { ToolInfo } from '../../../shared/launcher/fileTools';
+import { type FileKind, fileKindOf } from '../../shared/fileKinds';
+import type { ToolInfo } from '../../shared/launcher/fileTools';
 import {
   countedRows,
   type FolderDeep,
   folderRows,
-} from '../../../shared/launcher/folderRows';
+} from '../../shared/launcher/folderRows';
 import {
   AGAIN_KEY,
   commonKind,
@@ -34,18 +34,18 @@ import {
   MAX_HELD,
   PERMISSION_NOTE,
   selectionLabel,
-} from '../../../shared/launcher/held';
+} from '../../shared/launcher/held';
 import {
   dimRows,
   macDim,
   namedFacts,
   typedRunsFor,
-} from '../../../shared/launcher/heldRows';
-import type { CantRun } from '../../../shared/launcher/cantRun';
-import { rowsForFiles } from '../../../shared/launcher/fileRows';
-import type { Launch, Values } from '../../../shared/launcher/launch';
-import { type Typed, typedKey } from '../../../shared/launcher/params';
-import { asWebLink, hostOf } from '../../../shared/launcher/urls';
+} from '../../shared/launcher/heldRows';
+import type { CantRun } from '../../shared/launcher/cantRun';
+import { rowsForFiles } from '../../shared/launcher/fileRows';
+import type { Launch, Values } from '../../shared/launcher/launch';
+import { type Typed, typedKey } from '../../shared/launcher/params';
+import { asWebLink, hostOf } from '../../shared/launcher/urls';
 import type { Described } from './facts';
 import type { FolderFile, FolderScan } from './folders';
 

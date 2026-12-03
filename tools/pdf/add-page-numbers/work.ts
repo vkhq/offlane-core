@@ -15,7 +15,7 @@ import {
   numberText,
   numberedCount,
   stampWork,
-} from '../../../shared/pdf/stamp';
+} from '../../options';
 
 /** Added to the file's name when nothing else is typed. */
 export const SUFFIX = '-numbered';

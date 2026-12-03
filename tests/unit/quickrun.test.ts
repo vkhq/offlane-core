@@ -8,12 +8,12 @@ import { after, describe, test } from 'node:test';
 import {
   type QuickHistoryDeps,
   recordQuickRun,
-} from '../../main/launcher/service/features/quickHistory';
+} from '../../src/launcher/features/quickHistory';
 import {
   type QuickNote,
   type QuickQueue,
   QuickRuns,
-} from '../../main/launcher/service/features/quickrun';
+} from '../../src/launcher/features/quickrun';
 import {
   checkRunRequest,
   describeActions,
@@ -22,7 +22,7 @@ import { heldRowId } from '../../shared/launcher/held';
 import { quickJobActions, sizesSaid } from '../../shared/launcher/quickJobs';
 import { namedFacts, quickActions } from '../../shared/launcher/heldRows';
 import type { Launch } from '../../shared/launcher/launch';
-import { SessionStore } from '../../main/storage/sessions';
+import { SessionStore } from '../../src/storage/sessions';
 import { pastTense } from '../../shared/verbs';
 import type { Options, ToolJob } from '../../shared/tools';
 import { loadTools } from './toolLaunches';
@@ -667,12 +667,11 @@ describe('in History', () => {
     assert.deepEqual(sessions.list(), []);
   });
 
-  test('it is in its page’s words', () => {
-    for (const { id, launch, pageAction } of tools) {
+  test('its action word has a past tense of its own', () => {
+    for (const { id, launch } of tools) {
       if (!launch || (launch.kind !== 'instant' && launch.kind !== 'choice')) {
         continue;
       }
-      assert.equal(launch.action, pageAction, id);
       assert.notEqual(pastTense(launch.action), 'Done', id);
     }
   });

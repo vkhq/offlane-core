@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the menu bar icon's menu lists, as the launcher's service says it;
 // the screen draws it (../screen/trayMenu.ts). Types only.
-import type { JobStatus } from '../../../shared/types';
+import type { JobStatus } from '../../shared/types';
 
 /** How many of the files Offlane made lately are listed. */
 export const TRAY_OUTPUTS = 5;

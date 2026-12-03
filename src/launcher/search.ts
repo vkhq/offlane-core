@@ -4,17 +4,17 @@
 // cache until the panel next hides; main acts only on items in it, so the
 // page names an app by id and never by a path. This is the pattern for
 // every later main-side source. No Electron import, so unit tests load it.
-import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
-import type { FrecencyTable } from '../../../shared/launcher/frecency';
-import { rankScored, suggestScored } from '../../../shared/launcher/rank';
-import { checkKinds } from '../../../shared/launcher/toolFirst';
+import { ITEM_ACTIONS } from '../../shared/launcher/commands';
+import type { FrecencyTable } from '../../shared/launcher/frecency';
+import { rankScored, suggestScored } from '../../shared/launcher/rank';
+import { checkKinds } from '../../shared/launcher/toolFirst';
 import type {
   LauncherItem,
   ScoredItem,
   SearchRequest,
   SearchResponse,
-} from '../../../shared/launcher/types';
-import type { PinState } from '../../../shared/launcher/pins';
+} from '../../shared/launcher/types';
+import type { PinState } from '../../shared/launcher/pins';
 import type { AppEntry } from './providers/apps';
 import { iconKey } from './providers/icons';
 import { type AppUses, baselineScores } from './providers/usage';

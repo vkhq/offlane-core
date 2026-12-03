@@ -20,8 +20,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
-import type { CallContext } from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
 import {
   externalMethods,
   inUseWords,
@@ -30,11 +30,11 @@ import {
   type RunNeeds,
   runNeeds,
   toolkitMethods,
-} from '../../../main/methods/toolkits';
-import type { ToolkitRelease } from '../../../main/toolkits/catalog';
-import { Toolkits } from '../../../main/toolkits/service';
-import { ToolkitStore } from '../../../main/toolkits/store';
-import { ToolQueue, type ToolHandler } from '../../../main/tools/queue';
+} from '../../../src/methods/toolkits';
+import type { ToolkitRelease } from '../../../src/toolkits/catalog';
+import { Toolkits } from '../../../src/toolkits/service';
+import { ToolkitStore } from '../../../src/toolkits/store';
+import { ToolQueue, type ToolHandler } from '../../../src/tools/queue';
 import type { ExternalToolsStatus } from '../../../shared/externalTools';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';

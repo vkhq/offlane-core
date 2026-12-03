@@ -18,10 +18,10 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, describe, test } from 'node:test';
 
-import { PdfSecrets } from '../../main/pdf/secrets';
-import { SessionStore, withoutPasswords } from '../../main/storage/sessions';
-import { ToolSettings } from '../../main/storage/tool-settings';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import { PdfSecrets } from '../../src/pdf/secrets';
+import { SessionStore, withoutPasswords } from '../../src/storage/sessions';
+import { ToolSettings } from '../../src/storage/tool-settings';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import { localOwner } from '../../shared/core/owner';
 import {
   type ToolJob,

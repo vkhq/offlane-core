@@ -18,11 +18,11 @@ import {
 import path from 'node:path';
 import { after, afterEach, describe, test } from 'node:test';
 
-import { Engines, setEngines } from '../../../main/engines';
-import { HelperRunner } from '../../../main/helper/run';
-import { setAfconvert } from '../../../main/media/afconvert';
-import { type ToolHandler, ToolQueue } from '../../../main/tools/queue';
-import { Recordings } from '../../../main/tools/recordings';
+import { Engines, setEngines } from '../../../src/engines';
+import { HelperRunner } from '../../../src/helper/run';
+import { setAfconvert } from '../../../src/media/afconvert';
+import { type ToolHandler, ToolQueue } from '../../../src/tools/queue';
+import { Recordings } from '../../../src/tools/recordings';
 import { localOwner } from '../../../shared/core/owner';
 import { MACOS } from '../../../shared/engines';
 import type { MacState } from '../../../shared/helper/reasons';

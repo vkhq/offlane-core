@@ -7,7 +7,7 @@ export interface FrontApp {
   name: string;
 }
 
-/** What launcher_native.node exports (see native_modules beside this). */
+/** What launcher_native.node exports (see launcher_native.mm beside this). */
 export interface LauncherNative {
   /** Rises each time something is put on the clipboard. */
   changeCount(): number;
@@ -46,9 +46,9 @@ export function launcherNative(): LauncherNative | null {
   if (process.platform !== 'darwin') return null;
   if (native === undefined) {
     try {
-      // Required here, not imported, so it loads only on macOS.
-      native =
-        require('./native_modules/launcher_native.node') as LauncherNative;
+      // Required here, not imported, so it loads only on macOS. It is built
+      // beside this file by scripts/build-launcher-native.sh.
+      native = require('./launcher_native.node') as LauncherNative;
     } catch (error) {
       console.warn('[launcher] Its native part didn’t load:', error);
       native = null;

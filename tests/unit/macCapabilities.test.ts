@@ -9,7 +9,7 @@ import {
   RECHECK_GAP_MS,
   SETTINGS_URLS,
   STALE_AFTER_MS,
-} from '../../main/helper/capabilities';
+} from '../../src/helper/capabilities';
 import type { Capabilities } from '../../shared/helper/protocol';
 import type { MacState } from '../../shared/helper/reasons';
 

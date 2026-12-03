@@ -2,7 +2,7 @@
 // import, so unit tests can load it.
 import { randomUUID } from 'node:crypto';
 
-import type { RunResult } from '../../../shared/launcher/types';
+import type { RunResult } from '../../shared/launcher/types';
 import {
   checkForm,
   type FormOption,
@@ -13,7 +13,7 @@ import {
   type LauncherView,
   type ViewPatch,
   type ViewSection,
-} from '../../../shared/launcher/views';
+} from '../../shared/launcher/views';
 
 /** The longest text a view is searched for. */
 const MAX_QUERY = 1000;

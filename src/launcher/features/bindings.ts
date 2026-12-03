@@ -9,13 +9,13 @@ import {
   MAX_BINDINGS,
   MAX_HOTKEYS,
   sameAlias,
-} from '../../../../shared/launcher/bindings';
+} from '../../../shared/launcher/bindings';
 import {
   quicklinkIdOf,
   quicklinkItemId,
-} from '../../../../shared/launcher/quicklinks';
-import type { RunDone, RunResult } from '../../../../shared/launcher/types';
-import type { FormResult } from '../../../../shared/launcher/views';
+} from '../../../shared/launcher/quicklinks';
+import type { RunDone, RunResult } from '../../../shared/launcher/types';
+import type { FormResult } from '../../../shared/launcher/views';
 import type { LauncherStore } from '../store';
 import type { Views } from '../views';
 

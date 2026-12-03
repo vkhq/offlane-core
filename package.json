@@ -23,6 +23,11 @@
   ],
   "scripts": {
     "build": "tsx scripts/build.ts",
+    "build:helper": "scripts/build-helper.sh",
+    "build:launcher-native": "scripts/build-launcher-native.sh",
+    "build:ffmpeg-mac": "scripts/build-ffmpeg-lgpl-mac.sh",
+    "fetch-binaries": "node scripts/fetch-binaries.mjs",
+    "publish-toolkits": "node scripts/publish-toolkits.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint && oxfmt --check",
     "lint:fix": "oxlint --fix && oxfmt --write",
@@ -33,10 +38,18 @@
   },
   "devDependencies": {
     "@types/node": "26.6.5",
+    "electron": "44.7.0",
     "esbuild": "0.28.2",
     "oxfmt": "0.41.0",
     "oxlint": "1.87.0",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "@fontsource-variable/noto-sans": "5.3.0",
+    "extract-zip": "2.0.1",
+    "fuzzysort": "4.0.2",
+    "mupdf": "1.28.6",
+    "sharp": "0.35.6"
   }
 }

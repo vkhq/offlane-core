@@ -11,13 +11,13 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 
-import { Engines, setEngines } from '../../main/engines';
+import { Engines, setEngines } from '../../src/engines';
 import {
   ENGINE_PART,
   MozillaTranslation,
   type TranslationWorkerHandle,
   modelFiles,
-} from '../../main/engines/translation';
+} from '../../src/engines/translation';
 import {
   type FileRef,
   type TranslateRequest,
@@ -25,10 +25,10 @@ import {
   directionLanguages,
   isTranslateRequest,
   sentenceLines,
-} from '../../main/engines/translationWorker';
-import { HelperError } from '../../main/helper/run';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
-import { publishedParts } from '../../main/toolkits/publishedParts';
+} from '../../src/engines/translationWorker';
+import { HelperError } from '../../src/helper/run';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
+import { publishedParts } from '../../src/toolkits/publishedParts';
 import { languageChoices } from '../../shared/engines';
 import type { MacState } from '../../shared/helper/reasons';
 import { macChoices } from '../../shared/helper/reasons';

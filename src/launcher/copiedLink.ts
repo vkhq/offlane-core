@@ -1,4 +1,4 @@
-import { asWebLink, COPIED_LINK_ID } from '../../../shared/launcher/urls';
+import { asWebLink, COPIED_LINK_ID } from '../../shared/launcher/urls';
 
 /**
  * The web link on the clipboard, looked for each time the launcher shows and

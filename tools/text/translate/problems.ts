@@ -2,11 +2,11 @@
 // What Translate says when it can't do what was asked: the person's words
 // for each of the engine's reasons, never its own message, which is for
 // logs. Pure, so tests read it as the handler does.
-import { languageLabel } from '../../../shared/helper/reasons';
-import type {
-  HelperErrorCode,
-  LanguageStatus,
-} from '../../../shared/helper/protocol';
+import {
+  languageLabel,
+  type HelperErrorCode,
+  type LanguageStatus,
+} from '../../options';
 
 /** Where macOS adds the languages it translates between. */
 const SETTINGS =

@@ -2,8 +2,8 @@
 // Notifications, which only the core posts (see types.ts).
 import { Notification } from 'electron';
 
-import type { NoteWindow } from '../launcher/service/notify';
-import type { LauncherNotifier } from '../launcher/service';
+import type { NoteWindow } from '../launcher/notify';
+import type { LauncherNotifier } from '../launcher';
 import { reveal } from './shell';
 
 /** Notifications that can still be clicked: one that is collected as garbage

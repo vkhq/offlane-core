@@ -5,12 +5,12 @@
 // for their kind of file. The page names items by id and held rows by the
 // ids main handed out; both are checked here. No Electron import, so unit
 // tests can load it.
-import type { FileKind } from '../../../../shared/fileKinds';
+import type { FileKind } from '../../../shared/fileKinds';
 import {
   commonKind,
   type HeldRow,
   heldKindOf,
-} from '../../../../shared/launcher/held';
+} from '../../../shared/launcher/held';
 import {
   actionKeyOf,
   MAX_HIDDEN,
@@ -18,8 +18,8 @@ import {
   pinnable,
   type PinRow,
   type PinState,
-} from '../../../../shared/launcher/pins';
-import type { ActionId, RunResult } from '../../../../shared/launcher/types';
+} from '../../../shared/launcher/pins';
+import type { ActionId, RunResult } from '../../../shared/launcher/types';
 import type { Hidden, LauncherStore, Pins as Kept } from '../store';
 
 export interface PinsDeps {

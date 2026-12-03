@@ -8,7 +8,7 @@
 // import: the screen carries effects out, passed in as `carryOut`.
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type { Acted, Effect } from '../../../shared/launcher/effects';
+import type { Acted, Effect } from '../../shared/launcher/effects';
 
 /** Carries effects out in order; answers what the last one did (false for
  *  a paste that couldn't be made). */

@@ -4,13 +4,11 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 
 // The launcher's service must run where there is no Electron and no
-// screen: it decides, and its screen shows. This reads the import graph
-// from the sources themselves, so a new import that breaks that fails here.
+// screen: it decides, and a face shows. This reads the import graph from
+// the sources themselves, so a new import that breaks that fails here.
 
 const src = path.resolve(__dirname, '../../..');
-const launcher = path.join(src, 'main/launcher');
-const service = path.join(launcher, 'service');
-const screen = path.join(launcher, 'screen');
+const service = path.join(src, 'src/launcher');
 
 /** Every .ts file under a folder. */
 function filesIn(dir: string): string[] {
@@ -86,12 +84,11 @@ function loaded(starts: string[]): Map<string, string[]> {
 
 const short = (file: string) => path.relative(src, file);
 
-describe('the launcher split into service and screen', () => {
+describe('the launcher’s service, apart from any screen', () => {
   const serviceFiles = filesIn(service);
 
-  test('the service has files, and so does the screen', () => {
+  test('the service has files', () => {
     assert.ok(serviceFiles.length > 30);
-    assert.ok(filesIn(screen).length > 5);
   });
 
   test('no service file imports Electron, even for its types', () => {
@@ -99,24 +96,6 @@ describe('the launcher split into service and screen', () => {
       importsOf(file).some(({ spec }) => spec === 'electron'),
     );
     assert.deepEqual(offenders.map(short), []);
-  });
-
-  test('no service file imports the screen, or the glue that holds both', () => {
-    const glue = [
-      path.join(launcher, 'index.ts'),
-      path.join(launcher, 'ipc.ts'),
-    ];
-    const offenders = serviceFiles.flatMap((file) =>
-      importsOf(file)
-        .map(({ spec }) => resolve(file, spec))
-        .filter(
-          (target): target is string =>
-            target !== null &&
-            (inside(screen, target) || glue.includes(target)),
-        )
-        .map((target) => `${short(file)} → ${short(target)}`),
-    );
-    assert.deepEqual(offenders, []);
   });
 
   test('nothing the service loads when it runs loads Electron', () => {
@@ -131,9 +110,10 @@ describe('the launcher split into service and screen', () => {
     assert.deepEqual(offenders, []);
   });
 
-  test('nothing the service loads is the screen, nor needs the bundler', () => {
+  test('nothing the service loads is Electron’s glue, nor needs the bundler', () => {
+    const glue = path.join(src, 'src/electron');
     const offenders = [...loaded(serviceFiles)].flatMap(([file, via]) =>
-      inside(screen, file) ||
+      inside(glue, file) ||
       readFileSync(file, 'utf8').includes('require.context')
         ? [via.map(short).join(' → ')]
         : [],
@@ -151,10 +131,10 @@ describe('the launcher split into service and screen', () => {
 
   test('a page-free check: the import reader sees the imports it should', () => {
     // So the tests above can't pass by reading nothing.
-    const own = importsOf(path.join(launcher, 'index.ts')).map(
+    const own = importsOf(path.join(src, 'src/electron/clipboard.ts')).map(
       ({ spec }) => spec,
     );
     assert.ok(own.includes('electron'));
-    assert.ok(own.includes('./service'));
+    assert.ok(own.includes('../launcher'));
   });
 });

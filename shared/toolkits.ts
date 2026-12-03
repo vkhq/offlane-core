@@ -1,7 +1,7 @@
 // Toolkits: the native programs and libraries tools depend on (FFmpeg, and
 // later PDF, OCR and AI ones). The app doesn't ship them; they are
 // downloaded on demand, in groups, from pinned sources (see
-// src/main/toolkits). yt-dlp is never one: the app neither ships nor
+// src/toolkits). yt-dlp is never one: the app neither ships nor
 // downloads it, and uses one only if the person installed it themselves
 // (see ./externalTools.ts). A tool's manifest lists the toolkits it needs in
 // `requires`, and the tool can't be used until they are installed.

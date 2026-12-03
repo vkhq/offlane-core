@@ -4,7 +4,7 @@
 // install along with it; the app knows only yt-dlp.
 // That tool is hidden until it is turned on in Settings › Toolkits, under
 // "Found on This Computer", and the main process refuses its jobs until
-// then (see src/main/engine/external.ts).
+// then (see src/engine/external.ts).
 //
 // No Electron, Node or React import: both processes use this file.
 

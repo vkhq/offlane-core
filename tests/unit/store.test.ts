@@ -5,7 +5,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 import { DEFAULT_EXCLUDED } from '../../shared/launcher/clipboard';
-import { LauncherStore } from '../../main/launcher/service/store';
+import { LauncherStore } from '../../src/launcher/store';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'launcher-store-'));
 after(() => rmSync(dir, { recursive: true, force: true }));

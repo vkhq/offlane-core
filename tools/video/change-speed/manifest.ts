@@ -1,14 +1,12 @@
-import { Gauge, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'change-speed',
   name: 'Change Speed',
   description: 'Speed up or slow down a video without changing pitch.',
-  icon: Gauge,
+  icon: 'Gauge',
   accepts: ['video'],
   oneFile: true,
-  banner,
   requires: ['media'],
   keywords: [
     'faster',

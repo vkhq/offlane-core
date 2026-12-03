@@ -22,7 +22,7 @@ import {
   reencodePng,
   type SignatureSealer,
   SignatureStore,
-} from '../../../main/pdf/signatures';
+} from '../../../src/pdf/signatures';
 import {
   checkLabel,
   checkNewSignature,

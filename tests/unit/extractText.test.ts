@@ -18,10 +18,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { Engines, setEngines } from '../../main/engines';
-import { HelperRunner } from '../../main/helper/run';
+import { Engines, setEngines } from '../../src/engines';
+import { HelperRunner } from '../../src/helper/run';
 import { LIMITS } from '../../shared/helper/checks';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import type {
   Capabilities,
   RecognizedLine,

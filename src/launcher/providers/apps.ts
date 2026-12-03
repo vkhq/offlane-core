@@ -9,7 +9,7 @@ import { readdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { JsonFile } from '../../../storage/json-file';
+import { JsonFile } from '../../storage/json-file';
 
 /** One installed app. */
 export interface AppEntry {

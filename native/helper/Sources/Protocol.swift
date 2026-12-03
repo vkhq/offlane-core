@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The lines the helper writes, and the errors it can end with, as
-// src/shared/helper/protocol.ts names them.
+// shared/helper/protocol.ts names them.
 
 import Foundation
 

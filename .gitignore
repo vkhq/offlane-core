@@ -1,9 +1,14 @@
 # Dependencies
 node_modules/
 
-# Build output: the bundled core and its native parts, and npm pack's tarball
+# Build output: the bundled core and its native parts, npm pack's tarball,
+# and the toolkits publish-toolkits makes
 dist/
 *.tgz
+out/
+
+# Programs fetched for development (scripts/fetch-binaries.mjs)
+vendor/
 
 # Logs and caches
 logs
@@ -27,3 +32,4 @@ CLAUDE.md
 
 # Native parts built on a Mac
 native-out/
+src/native/*.node

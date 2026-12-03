@@ -11,6 +11,7 @@ on:
     paths:
       - 'src/native/**'
       - 'scripts/build-peer-identity.sh'
+      - 'scripts/build-launcher-native.sh'
       - 'tests/peer-addon.test.ts'
       - 'tests/native-peer.test.ts'
       - 'src/transport/**'
@@ -37,9 +38,11 @@ jobs:
       - run: npm ci
       - name: Build the peer identity addon
         run: sh scripts/build-peer-identity.sh native-out
+      - name: Build the launcher's native part
+        run: bash scripts/build-launcher-native.sh native-out
       - name: What was built
         run: |
-          file native-out/peer_identity.node
+          file native-out/peer_identity.node native-out/launcher_native.node
           otool -l native-out/peer_identity.node | grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN' | head -20
           codesign -dv "$(node -p process.execPath)" 2>&1 | grep -E 'Identifier|TeamIdentifier' || true
       - name: Test it on this Mac

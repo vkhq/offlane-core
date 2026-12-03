@@ -3,9 +3,9 @@
 // passed in, so unit tests do all of it without doing any of it.
 import { execFile, spawn } from 'node:child_process';
 
-import { Confirm } from '../../../../shared/launcher/confirm';
-import type { SystemCommandId } from '../../../../shared/launcher/systemCommands';
-import type { RunDone } from '../../../../shared/launcher/types';
+import { Confirm } from '../../../shared/launcher/confirm';
+import type { SystemCommandId } from '../../../shared/launcher/systemCommands';
+import type { RunDone } from '../../../shared/launcher/types';
 import {
   runAppleScript,
   runOsascript,

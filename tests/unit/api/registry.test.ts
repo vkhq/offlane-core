@@ -5,10 +5,10 @@ import {
   type CallContext,
   defineMethod,
   type Method,
-} from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
-import { ProbeError } from '../../../main/engine/probe';
-import { ToolkitMissingError } from '../../../main/toolkits/store';
+} from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
+import { ProbeError } from '../../../src/engine/probe';
+import { ToolkitMissingError } from '../../../src/toolkits/store';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';

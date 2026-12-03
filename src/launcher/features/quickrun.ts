@@ -7,32 +7,32 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
-import type { FileKind } from '../../../../shared/fileKinds';
+import type { FileKind } from '../../../shared/fileKinds';
 import {
   displayName,
   type HeldFacts,
   kindOf,
-} from '../../../../shared/launcher/held';
+} from '../../../shared/launcher/held';
 import {
   type Launch,
   type LaunchMac,
   launchValues,
   runs,
   type Values,
-} from '../../../../shared/launcher/launch';
-import { Confirm } from '../../../../shared/launcher/confirm';
+} from '../../../shared/launcher/launch';
+import { Confirm } from '../../../shared/launcher/confirm';
 import {
   type Fingerprint,
   UNDO_KEY_MS,
   undoNote,
   undoPlan,
-} from '../../../../shared/launcher/undo';
+} from '../../../shared/launcher/undo';
 import {
   FINISHED_MS,
   finishedItem,
   finishedRuns,
   runItemId,
-} from '../../../../shared/launcher/finished';
+} from '../../../shared/launcher/finished';
 import {
   allText,
   CANCEL_ASKS_MS,
@@ -41,11 +41,11 @@ import {
   type QuickJobAction,
   quickJobAsks,
   sizesSaid,
-} from '../../../../shared/launcher/quickJobs';
-import type { LauncherItem } from '../../../../shared/launcher/types';
-import type { Options, ToolJob } from '../../../../shared/tools';
-import { pastTense, progressive } from '../../../../shared/verbs';
-import type { SavePlace } from '../../../tools/outputFolder';
+} from '../../../shared/launcher/quickJobs';
+import type { LauncherItem } from '../../../shared/launcher/types';
+import type { Options, ToolJob } from '../../../shared/tools';
+import { pastTense, progressive } from '../../../shared/verbs';
+import type { SavePlace } from '../../tools/outputFolder';
 import type { QuickRecord } from './quickHistory';
 
 /** What it needs of the tools' queue. */

@@ -11,54 +11,54 @@ import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { brand } from '../../../shared/brand';
-import { Throttle } from '../../../shared/throttle';
-import { sameAlias } from '../../../shared/launcher/bindings';
+import { brand } from '../../shared/brand';
+import { Throttle } from '../../shared/throttle';
+import { sameAlias } from '../../shared/launcher/bindings';
 import {
   CLIP_IMAGE_TOOLS,
   type ClipboardSettings,
   isBundleId,
   isRetention,
   MAX_EXCLUDED,
-} from '../../../shared/launcher/clipboard';
-import { scriptIdOf } from '../../../shared/launcher/scripts';
-import { snippetIdOf } from '../../../shared/launcher/snippets';
-import { hostOf } from '../../../shared/launcher/urls';
-import { handBackName } from '../../../shared/launcher/window';
+} from '../../shared/launcher/clipboard';
+import { scriptIdOf } from '../../shared/launcher/scripts';
+import { snippetIdOf } from '../../shared/launcher/snippets';
+import { hostOf } from '../../shared/launcher/urls';
+import { handBackName } from '../../shared/launcher/window';
 import {
   checkRelease,
   type HeldState,
   heldItem,
   MAX_HELD,
-} from '../../../shared/launcher/held';
+} from '../../shared/launcher/held';
 import {
   checkTypedRequest,
   readSettings,
   type TypedAnswer,
-} from '../../../shared/launcher/params';
+} from '../../shared/launcher/params';
 import {
   type CantRun,
   cantRun,
   launchEngine,
-} from '../../../shared/launcher/cantRun';
+} from '../../shared/launcher/cantRun';
 import {
   type Launch,
   type LaunchMac,
   withLanguages,
-} from '../../../shared/launcher/launch';
-import type { EngineArea, EngineOffer } from '../../../shared/engines';
+} from '../../shared/launcher/launch';
+import type { EngineArea, EngineOffer } from '../../shared/engines';
 import {
   macChoices,
   type MacState,
   type Reason,
-} from '../../../shared/helper/reasons';
-import { confirmTime, setConfirmTime } from '../../../shared/launcher/confirm';
-import { isValidAccelerator } from '../../../shared/launcher/hotkey';
-import { parseScope } from '../../../shared/launcher/query';
-import { byScore } from '../../../shared/launcher/rank';
-import { addSearch } from '../../../shared/launcher/pastSearches';
-import { pillView, type PillView } from '../../../shared/launcher/pill';
-import type { Acted } from '../../../shared/launcher/effects';
+} from '../../shared/helper/reasons';
+import { confirmTime, setConfirmTime } from '../../shared/launcher/confirm';
+import { isValidAccelerator } from '../../shared/launcher/hotkey';
+import { parseScope } from '../../shared/launcher/query';
+import { byScore } from '../../shared/launcher/rank';
+import { addSearch } from '../../shared/launcher/pastSearches';
+import { pillView, type PillView } from '../../shared/launcher/pill';
+import type { Acted } from '../../shared/launcher/effects';
 import {
   type ActionDescriptor,
   LAUNCHER_IPC,
@@ -71,18 +71,18 @@ import {
   type PasteAnswer,
   type RunResult,
   type SearchResponse,
-} from '../../../shared/launcher/types';
-import type { WindowActions } from '../../../shared/launcher/window';
-import type { FileKind } from '../../../shared/fileKinds';
-import type { FilePreview } from '../../../shared/types';
-import type { DownloadManager } from '../../downloads/manager';
-import type { ExternalTools } from '../../engine/external';
-import type { SessionStore } from '../../storage/sessions';
-import type { ToolSettings } from '../../storage/tool-settings';
-import type { ToolQueue } from '../../tools/queue';
-import { resolveOutputs } from '../../tools/outputs';
-import { PastedImages } from '../../pageFiles';
-import type { LauncherNative } from '../native';
+} from '../../shared/launcher/types';
+import type { WindowActions } from '../../shared/launcher/window';
+import type { FileKind } from '../../shared/fileKinds';
+import type { FilePreview } from '../../shared/types';
+import type { DownloadManager } from '../downloads/manager';
+import type { ExternalTools } from '../engine/external';
+import type { SessionStore } from '../storage/sessions';
+import type { ToolSettings } from '../storage/tool-settings';
+import type { ToolQueue } from '../tools/queue';
+import { resolveOutputs } from '../tools/outputs';
+import { PastedImages } from '../pageFiles';
+import type { LauncherNative } from '../native/launcher';
 import { TRAY_OUTPUTS, type TrayState } from './menu';
 import {
   type ActionDeps,

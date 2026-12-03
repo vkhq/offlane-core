@@ -1,14 +1,12 @@
-import { MoveDiagonal2, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'resize-video',
   name: 'Resize Video',
   description: 'Make a video bigger or smaller, keeping its shape.',
-  icon: MoveDiagonal2,
+  icon: 'MoveDiagonal2',
   accepts: ['video'],
   oneFile: true,
-  banner,
   requires: ['media'],
   keywords: [
     'upscale',

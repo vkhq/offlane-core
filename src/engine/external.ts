@@ -1,5 +1,5 @@
 // yt-dlp as the person installed it: the app never ships or downloads it
-// (see src/shared/externalTools.ts). This finds it, checks it runs, and
+// (see shared/externalTools.ts). This finds it, checks it runs, and
 // keeps whether Download Video is turned on, which is the person's choice
 // and off until they make it.
 //

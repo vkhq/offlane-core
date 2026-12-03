@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { Held } from '../../main/launcher/service/held';
-import { runHeldRow } from '../../main/launcher/service/heldRun';
+import { Held } from '../../src/launcher/held';
+import { runHeldRow } from '../../src/launcher/heldRun';
 import type { FileKind } from '../../shared/fileKinds';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import {

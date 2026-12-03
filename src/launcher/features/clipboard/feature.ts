@@ -1,7 +1,7 @@
 // Clipboard history as a whole: on and off with its setting, and its hourly
 // sweep of what has been kept too long, as one job on the scheduler however
 // often the app starts. No Electron import, so unit tests can load it.
-import type { ClipboardSettings } from '../../../../../shared/launcher/clipboard';
+import type { ClipboardSettings } from '../../../../shared/launcher/clipboard';
 import type { Scheduler } from '../../scheduler';
 import type { ClipHistory } from './history';
 import type { ClipboardWatcher } from './watcher';

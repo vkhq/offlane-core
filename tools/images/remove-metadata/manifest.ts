@@ -1,13 +1,11 @@
-import { Tag, defineTool } from '../../manifest';
-import banner from './banner.webp';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'remove-metadata',
   name: 'Remove Metadata',
   description: 'Strip location, camera and date details from images.',
-  icon: Tag,
+  icon: 'Tag',
   accepts: ['image'],
-  banner,
   keywords: [
     'exif',
     'gps',

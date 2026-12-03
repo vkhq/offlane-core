@@ -10,28 +10,28 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import type { CallContext } from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
 import {
   addJobMethods,
   holds,
   mayFollow,
   mayReadText,
-} from '../../../main/methods/jobs';
-import { addRecordingMethods } from '../../../main/methods/recordings';
+} from '../../../src/methods/jobs';
+import { addRecordingMethods } from '../../../src/methods/recordings';
 import {
   addToolMethods,
   checkFileRef,
   type CatalogEntry,
   fileFor,
-} from '../../../main/methods/tools';
+} from '../../../src/methods/tools';
 import {
   APP_ITSELF,
   type RunOwner,
   type ToolHandler,
   ToolQueue,
-} from '../../../main/tools/queue';
-import { Recordings } from '../../../main/tools/recordings';
+} from '../../../src/tools/queue';
+import { Recordings } from '../../../src/tools/recordings';
 import { type CallOutcome, errorCodes } from '../../../shared/core/errors';
 import {
   localOwner,

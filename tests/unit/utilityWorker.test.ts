@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { describe, test } from 'node:test';
 
-import { stoppable } from '../../main/utilityWorker';
+import { stoppable } from '../../src/utilityWorker';
 
 /** A process as Electron's is: stopping it before it starts does nothing. */
 class FakeProcess extends EventEmitter {

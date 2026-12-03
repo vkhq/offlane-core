@@ -1,21 +1,28 @@
 // Everything a tool's handler.ts uses, in one place. Main process only: no
 // React, and nothing a page imports.
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { MACOS } from '../shared/engines';
+import type { LanguageStatus } from '../shared/helper/protocol';
+import type { Segment } from '../shared/text/subtitles';
+import {
+  MAX_SPEECH_SECONDS,
+  speechTooLong,
+} from '../shared/text/speechProblems';
 import type { Options } from '../shared/tools';
 import { undecodableName } from '../shared/undecodable';
 import {
   pickAacEncoder,
   pickEncoder,
   pickH264Encoder,
-} from '../main/ffmpeg/encoders';
-import type { HandlerContext, ToolHandler } from '../main/tools/queue';
-import { EngineError, runEngine } from '../main/engines';
-import { HelperError } from '../main/helper/run';
-import { helperPaths } from '../main/helper/paths';
+} from '../src/ffmpeg/encoders';
+import type { HandlerContext, ToolHandler } from '../src/tools/queue';
+import { EngineError, runEngine } from '../src/engines';
+import { HelperError } from '../src/helper/run';
+import { checkHelperOutput, helperPaths } from '../src/helper/paths';
 
-export type { HandlerContext } from '../main/tools/queue';
+export type { HandlerContext } from '../src/tools/queue';
 
 /** Declares a tool's back end; only here so its values are typed. */
 export const defineHandler = <O extends Options>(handler: ToolHandler<O>) =>
@@ -888,7 +895,7 @@ export {
 } from '../shared/frameSize';
 
 // A video's audio tracks, as Extract Audio's track picker lists them too.
-export { audioTracks } from '../main/media';
+export { audioTracks } from '../src/media';
 export {
   type AudioTrack,
   codecName,
@@ -898,27 +905,27 @@ export {
 
 // Subtitles burnt in by libass, drawn in the app's own Noto Sans, written
 // as TrueType into a folder of the run's own.
-export { writeSubtitleFonts } from '../main/media/fontsDir';
+export { writeSubtitleFonts } from '../src/media/fontsDir';
 
 // Saving an output safely: made in a temporary folder beside it, moved into
 // place when whole, never over a file that is there.
-export { workFolderPrefix, writeOutput } from '../main/tools/output';
+export { workFolderPrefix, writeOutput } from '../src/tools/output';
 
-// Images, worked on in their own process (src/main/images). `imageRunner`
+// Images, worked on in their own process (src/images). `imageRunner`
 // is that process, for a handler that needs a picture made over before it
 // does its own work with it.
-export { runImage } from '../main/images/run';
-export { imageRunner } from '../main/images/pool';
-export { convertFormats, sniffImage } from '../main/images/formats';
-export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
+export { runImage } from '../src/images/run';
+export { imageRunner } from '../src/images/pool';
+export { convertFormats, sniffImage } from '../src/images/formats';
+export { turnOf, widthOf, type ImageOp } from '../src/images/plan';
 
 // macOS's own engines, or a downloaded one, for the tool's Engine option
-// (src/main/engines): a handler names the work, never a program.
-export { EngineError, firstEngineFor, runEngine } from '../main/engines';
-export { HelperError } from '../main/helper/run';
+// (src/engines): a handler names the work, never a program.
+export { EngineError, firstEngineFor, runEngine } from '../src/engines';
+export { HelperError } from '../src/helper/run';
 // A person's files as the helper takes them: a name with a line break in it
 // is given as a link with a plain name.
-export { checkHelperOutput, helperPaths } from '../main/helper/paths';
+export { checkHelperOutput, helperPaths } from '../src/helper/paths';
 
 // Record Audio's conversion on macOS's engine: afconvert, on every Mac.
 export {
@@ -927,35 +934,333 @@ export {
   afconvertArgs,
   isAfconvertFormat,
   runAfconvert,
-} from '../main/media/afconvert';
+} from '../src/media/afconvert';
 // Any document a text tool is given, as text: Markdown and subtitles as
 // they are, Word, RTF, HTML and PDF files through macOS and the PDF reader.
-export { DocumentError, readDocument } from '../main/text/read';
+export { DocumentError, readDocument } from '../src/text/read';
 
-// PDFs, worked on in processes of their own (src/main/pdf): `pdf` runs a
+// PDFs, worked on in processes of their own (src/pdf): `pdf` runs a
 // job and saves what it made; `readPlan` checks the pages a screen chose;
 // `pdfPassword` gives the password a password option's ticket stands for;
 // `pdfPasswords` gives those of a job's inputs, from the ticket a PDF
 // screen's run names all its files' passwords by.
-export { runPdf as pdf, readPlan } from '../main/pdf/run';
+export { runPdf as pdf, readPlan } from '../src/pdf/run';
 export {
   takeSecret as pdfPassword,
   takeFileSecrets as pdfPasswords,
-} from '../main/pdf/secrets';
+} from '../src/pdf/secrets';
 
 // How many pages a PDF has and their labels, read before a job is run on
 // it, so pages a person typed can be read as the ones they mean.
-export { pdfPages } from '../main/pdf/facts';
+export { pdfPages } from '../src/pdf/facts';
 
 // The words on every page of a PDF, and a job run for work that saves
 // nothing for the person (Extract Text draws scanned pages to read them).
-export { pdfText } from '../main/pdf/facts';
-export { pdfJobs } from '../main/pdf/pool';
+export { pdfText } from '../src/pdf/facts';
+export { pdfJobs } from '../src/pdf/pool';
 
 // A saved signature's picture as a PNG, by the id a screen placed it by.
-export { SignatureGone, signaturePng } from '../main/pdf/signatures';
+export { SignatureGone, signaturePng } from '../src/pdf/signatures';
 
 // Renaming files in place (Batch Rename): what the page's list was told of
 // them, and the renames themselves, all or none, kept for Undo.
-export { renameInfo, stampOf } from '../main/tools/renameInfo';
-export { renameAll } from '../main/tools/journal';
+export { renameInfo, stampOf } from '../src/tools/renameInfo';
+export { renameAll } from '../src/tools/journal';
+
+// What a tool's handler and the files only it uses take from shared/. A
+// tool reaches shared/ only through here or ./options, so what it depends
+// on is in one place.
+export { engineDefinition, MACOS } from '../shared/engines';
+export type {
+  HelperErrorCode,
+  LanguageStatus,
+  RecognizedLine,
+} from '../shared/helper/protocol';
+export { FIRST_MACOS, languageLabel } from '../shared/helper/reasons';
+export {
+  CUTOUT_EXTENSIONS,
+  cutoutChoice,
+  noSubject,
+  PREVIEW_SIDE,
+} from '../shared/images/cutout';
+export type { CutoutChoice } from '../shared/images/cutout';
+export {
+  pictureSize,
+  pictureTooLarge,
+  SIZE_BYTES,
+} from '../shared/images/size';
+export {
+  macosTakesSound,
+  replaceAudioGain,
+  subtitleSize,
+} from '../shared/media/engines';
+export {
+  replaceAudioArgs,
+  replaceAudioOutput,
+  volumes,
+} from '../shared/media/replaceAudio';
+export type { Volume } from '../shared/media/replaceAudio';
+export {
+  ASS_LOOK_KEPT,
+  ASS_TAMED,
+  checkSubtitles,
+  forceStyle,
+  heardSubtitles,
+  MAX_SUBTITLE_BYTES,
+  NONE_HEARD,
+  NONE_SHOWN,
+  previewTime,
+  SAMPLE_NOTE,
+  sampleSubtitles,
+  subtitleLook,
+  subtitlesFilter,
+} from '../shared/media/subtitles';
+export type {
+  CheckedSubtitles,
+  SubtitleStyle,
+  TextSize,
+} from '../shared/media/subtitles';
+export { WAV_HEADER_BYTES, wavFormatOf } from '../shared/media/wav';
+export { COMPRESS_PRESETS, sizeWords } from '../shared/pdf/compress';
+export { readFilled } from '../shared/pdf/fill';
+export { textPictureName } from '../shared/pdf/forText';
+export type { Placed, SheetPlan } from '../shared/pdf/jobs';
+export { LOCKED_SUFFIX, NO_NEW_PASSWORD } from '../shared/pdf/lock';
+export { CLEAN_SUFFIX, notCleaned } from '../shared/pdf/metadata';
+export type { MetadataChoice } from '../shared/pdf/metadata';
+export {
+  fitLines,
+  MAX_SEARCH_CHARS,
+  searchableNote,
+} from '../shared/pdf/searchable';
+export type { SearchPage } from '../shared/pdf/searchable';
+export {
+  facingOf,
+  marginOf,
+  paperOf,
+  readTurns,
+  TURNS_UNREADABLE,
+} from '../shared/pdf/sheets';
+export { readStamp, STAMP_UNREADABLE } from '../shared/pdf/stamp';
+export { notDone, UNLOCKED_SUFFIX } from '../shared/pdf/unlock';
+export { addAnswer, nothingKnown, renameFiles } from '../shared/rename/info';
+export { orderFiles } from '../shared/rename/order';
+export { planRenames } from '../shared/rename/problems';
+export { heldToShown, inputsProblem } from '../shared/rename/run';
+export {
+  estimateTokens,
+  paragraphsOf,
+  PART_GAP,
+  RoundsError,
+  summarizeInRounds,
+  textBudget,
+  tokensPerChar,
+} from '../shared/text/chunks';
+export type { PartAnswer } from '../shared/text/chunks';
+export { capText, cutNote, MAX_DOCUMENT_CHARS } from '../shared/text/detect';
+export { layoutText } from '../shared/text/layout';
+export type { TextFormat } from '../shared/text/layout';
+export {
+  inBatches,
+  joinPages,
+  pagesToRecognize,
+  pdfLines,
+  readNote,
+  readProgress,
+  RECOGNIZE_BATCH,
+} from '../shared/text/pdfText';
+export type { PageFacts } from '../shared/text/pdfText';
+export {
+  liveText,
+  transcriptExt,
+  writeTranscript,
+} from '../shared/text/subtitles';
+export type { Segment, TranscriptFormat } from '../shared/text/subtitles';
+export { batchesOf, translateDocument } from '../shared/text/translateJoin';
+export type { TranslatedKind } from '../shared/text/translateJoin';
+
+// Speech, heard as timed lines: Transcribe's job, which Burn In Subtitles
+// also runs when its subtitles are heard from the video. The engine's
+// reasons come out as they are, as HelperError, so each tool says them in
+// its own words (see shared/text/speechProblems.ts).
+export {
+  languageProblem,
+  MAX_SPEECH_SECONDS,
+  NO_SOUND,
+  NO_SPEECH,
+  speechTooLong,
+  transcribeProblem,
+} from '../shared/text/speechProblems';
+
+/**
+ * How speech in `language` stands on `engine`: on this Mac, to be
+ * downloaded, or not a language it can do. Asked before any work, so a
+ * language still to be downloaded costs nothing.
+ */
+export async function speechLanguageStatus(
+  context: HandlerContext<unknown>,
+  engine: string,
+  language: string,
+): Promise<LanguageStatus> {
+  const { status } = await runEngine(
+    'speech',
+    engine,
+    { command: 'speech-language', input: { language, install: false } },
+    { signal: context.signal },
+  );
+  return status;
+}
+
+/**
+ * Makes the run's input's sound into what speech engines read (16 kHz
+ * mono 16-bit WAV) at `sound`: by macOS (the helper's extract-audio) when
+ * `by` is its engine, else by FFmpeg, no more than a second past the most
+ * that can be heard, filling the bar through `span`.
+ */
+async function takeSound(
+  context: HandlerContext<unknown>,
+  {
+    by,
+    sound,
+    seconds,
+    span,
+  }: {
+    by: string;
+    sound: string;
+    seconds: number | null;
+    span: [number, number];
+  },
+): Promise<void> {
+  const [from, to] = span;
+  if (by !== MACOS) {
+    await runFfmpeg(
+      context,
+      [
+        '-i',
+        fileInput(context.input),
+        '-map',
+        '0:a:0',
+        '-vn',
+        '-ac',
+        '1',
+        '-ar',
+        '16000',
+        '-c:a',
+        'pcm_s16le',
+        '-map_metadata',
+        '-1',
+        // A second past the most heard, so a file whose length wasn't
+        // known is told from one that just fits.
+        '-t',
+        String(MAX_SPEECH_SECONDS + 1),
+        sound,
+      ],
+      seconds,
+      { span },
+    );
+    return;
+  }
+  // Made in the run's own folder, which is in the save folder: one whose
+  // name the helper can't be given is said, in words.
+  checkHelperOutput(sound);
+  const given = await helperPaths([context.input]);
+  try {
+    await runEngine(
+      'media',
+      MACOS,
+      {
+        command: 'extract-audio',
+        input: { media: given.paths[0], out: sound },
+      },
+      {
+        signal: context.signal,
+        ...(seconds !== null && { inputSeconds: seconds }),
+        onProgress: (fraction) =>
+          context.progress(
+            fraction === null ? null : from + fraction * (to - from),
+          ),
+      },
+    );
+  } catch (error) {
+    if (context.signal.aborted) throw new Error('Cancelled');
+    // Said in the tool's words, as any other of the engine's reasons.
+    if (error instanceof HelperError || error instanceof EngineError) {
+      throw error;
+    }
+    throw new Error('macOS couldn’t take the sound out of this file.');
+  } finally {
+    await given.done();
+  }
+}
+
+/**
+ * The speech in the run's input as timed lines, heard by `engine` in
+ * `language`. Its sound is first made into what speech engines read (16
+ * kHz mono WAV) in `dir`, a folder of the run's own, which the caller
+ * removes: by macOS where `soundBy` is its engine, so no FFmpeg is needed,
+ * else by FFmpeg. The bar moves through `span`: the sound takes its first
+ * tenth, as it takes seconds even for an hour. Each line is handed to
+ * `onSegment` as it is heard. Sound longer than can be heard in one go is
+ * refused, in words, before any work where its length is known (macOS
+ * always says it), and else once made, of which FFmpeg never writes more
+ * than that.
+ */
+export async function transcribeSpeech(
+  context: HandlerContext<unknown>,
+  {
+    engine,
+    language,
+    media,
+    dir,
+    soundBy,
+    span = [0, 100],
+    onSegment,
+  }: {
+    engine: string;
+    language: string;
+    media: MediaInfo;
+    dir: string;
+    /** The engine that takes the sound out: macOS's, or anything else
+     *  for FFmpeg. */
+    soundBy: string;
+    span?: [number, number];
+    onSegment?: (segment: Segment, all: readonly Segment[]) => void;
+  },
+): Promise<Segment[]> {
+  const [from, to] = span;
+  const longer = speechTooLong(media.duration);
+  if (longer) throw new Error(longer);
+  const prepared = from + (to - from) / 10;
+  const sound = path.join(dir, 'sound.wav');
+  await takeSound(context, {
+    by: soundBy,
+    sound,
+    seconds: media.duration,
+    span: [from, prepared],
+  });
+  context.progress(prepared);
+  // Its length, from its size: 16,000 samples of two bytes a second, after
+  // a header of a few dozen bytes.
+  const seconds = Math.max(0, ((await stat(sound)).size - 44) / 32_000);
+  const made = speechTooLong(seconds);
+  if (made) throw new Error(made);
+  const segments: Segment[] = [];
+  await runEngine(
+    'speech',
+    engine,
+    { command: 'transcribe', input: { audio: sound, language } },
+    {
+      signal: context.signal,
+      inputSeconds: media.duration ?? seconds,
+      onProgress: (fraction) =>
+        context.progress(
+          fraction === null ? null : prepared + fraction * (to - prepared),
+        ),
+      onSegment: (segment) => {
+        segments.push(segment);
+        onSegment?.(segment, segments);
+      },
+    },
+  );
+  return segments;
+}

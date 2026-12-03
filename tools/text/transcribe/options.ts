@@ -1,4 +1,5 @@
 import {
+  TRANSCRIPT_FORMATS,
   defineOptions,
   engine,
   macChoice,
@@ -6,7 +7,6 @@ import {
   shownWhen,
   toggle,
 } from '../../options';
-import { TRANSCRIPT_FORMATS } from '../../../shared/text/subtitles';
 
 export const options = defineOptions({
   // macOS's own, or one downloaded; first in the bar.

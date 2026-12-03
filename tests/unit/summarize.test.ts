@@ -9,9 +9,9 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { Engines, setEngines } from '../../main/engines';
-import { HelperRunner, type HelperRun } from '../../main/helper/run';
-import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import { Engines, setEngines } from '../../src/engines';
+import { HelperRunner, type HelperRun } from '../../src/helper/run';
+import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import type { Capabilities } from '../../shared/helper/protocol';
 import { type MacState, macChoices } from '../../shared/helper/reasons';
 import {

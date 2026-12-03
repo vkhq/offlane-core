@@ -13,9 +13,9 @@ import { describe, test } from 'node:test';
 
 import sharp from 'sharp';
 
-import { checkHelperOutput, helperPaths } from '../../main/helper/paths';
-import { readDocument } from '../../main/text/read';
-import { checkOutputIndex } from '../../main/tools/outputs';
+import { checkHelperOutput, helperPaths } from '../../src/helper/paths';
+import { readDocument } from '../../src/text/read';
+import { checkOutputIndex } from '../../src/tools/outputs';
 import {
   MAX_PICTURE_PIXELS,
   pictureSize,
@@ -37,7 +37,7 @@ import { macChoiceProblem } from '../../shared/tools';
 import {
   MAX_SPEECH_SECONDS,
   speechTooLong,
-} from '../../tools/text/transcribe/problems';
+} from '../../shared/text/speechProblems';
 import { options as burnInOptions } from '../../tools/video/burn-in-subtitles/options';
 import { options as extractOptions } from '../../tools/text/extract-text/options';
 import { options as transcribeOptions } from '../../tools/text/transcribe/options';

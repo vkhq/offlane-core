@@ -22,12 +22,12 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { ENGINES } from '../../shared/engines';
-import { InstalledEngines, NotEnoughSpace } from '../../main/engines/installed';
-import { InstallCanceled } from '../../main/toolkits/installer';
+import { InstalledEngines, NotEnoughSpace } from '../../src/engines/installed';
+import { InstallCanceled } from '../../src/toolkits/installer';
 import {
   DownloadInterrupted,
   hashFile,
-} from '../../main/toolkits/partInstaller';
+} from '../../src/toolkits/partInstaller';
 import {
   PIECE_BYTES,
   type PartFile,
@@ -41,8 +41,8 @@ import {
   releaseUrl,
   removedWith,
   spaceNeeded,
-} from '../../main/toolkits/parts';
-import { publishedParts } from '../../main/toolkits/publishedParts';
+} from '../../src/toolkits/parts';
+import { publishedParts } from '../../src/toolkits/publishedParts';
 
 const sha256 = (bytes: Buffer) =>
   createHash('sha256').update(bytes).digest('hex');

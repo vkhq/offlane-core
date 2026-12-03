@@ -1,5 +1,9 @@
-import { defineHandler, pdf, pdfPasswords } from '../../backend';
-import { COMPRESS_PRESETS } from '../../../shared/pdf/compress';
+import {
+  COMPRESS_PRESETS,
+  defineHandler,
+  pdf,
+  pdfPasswords,
+} from '../../backend';
 import { SUFFIX, parseTarget, presetOf } from './choices';
 import { options } from './options';
 

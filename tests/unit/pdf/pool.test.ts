@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import type { PdfJob } from '../../../shared/pdf/jobs';
-import { checkFromJob, checkToJob } from '../../../main/pdf/messages';
-import { PdfJobs } from '../../../main/pdf/pool';
+import { checkFromJob, checkToJob } from '../../../src/pdf/messages';
+import { PdfJobs } from '../../../src/pdf/pool';
 import { fakeClock, fakeForks, tick } from './fakeWorker';
 
 const dir = '/tmp/pdf-job';

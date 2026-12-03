@@ -10,13 +10,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { LauncherDatabase } from '../../main/launcher/service/database';
-import {
-  BLOBS_DIR,
-  DB_FILE,
-  type KeySealer,
-} from '../../main/launcher/service/db';
-import { ClipHistory } from '../../main/launcher/service/features/clipboard/history';
+import { LauncherDatabase } from '../../src/launcher/database';
+import { BLOBS_DIR, DB_FILE, type KeySealer } from '../../src/launcher/db';
+import { ClipHistory } from '../../src/launcher/features/clipboard/history';
 
 const root = mkdtempSync(path.join(tmpdir(), 'launcher-database-'));
 after(() => rmSync(root, { recursive: true, force: true }));

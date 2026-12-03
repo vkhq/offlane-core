@@ -5,28 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  EngineError,
-  type HandlerContext,
-  HelperError,
-  type MediaInfo,
-  checkHelperOutput,
-  defineHandler,
-  fileInput,
-  firstEngineFor,
-  h264Args,
-  helperPaths,
-  mediaFacts,
-  runEngine,
-  runFfmpeg,
-  sourceVideoBitrate,
-  writeOutput,
-  writeSubtitleFonts,
-} from '../../backend';
-import type { OptionValues } from '../../options';
-import { MACOS, engineDefinition } from '../../../shared/engines';
-import type { HelperErrorCode } from '../../../shared/helper/protocol';
-import { subtitleSize } from '../../../shared/media/engines';
-import {
+  MACOS,
+  engineDefinition,
+  type HelperErrorCode,
+  subtitleSize,
   ASS_LOOK_KEPT,
   ASS_TAMED,
   type CheckedSubtitles,
@@ -43,16 +25,29 @@ import {
   sampleSubtitles,
   subtitleLook,
   subtitlesFilter,
-} from '../../../shared/media/subtitles';
-import {
+  EngineError,
+  type HandlerContext,
+  HelperError,
+  type MediaInfo,
+  checkHelperOutput,
+  defineHandler,
+  fileInput,
+  firstEngineFor,
+  h264Args,
+  helperPaths,
+  mediaFacts,
+  runEngine,
+  runFfmpeg,
+  sourceVideoBitrate,
+  writeOutput,
+  writeSubtitleFonts,
   languageProblem,
   speechTooLong,
   transcribeProblem,
-} from '../../text/transcribe/problems';
-import {
   speechLanguageStatus,
   transcribeSpeech,
-} from '../../text/transcribe/speech';
+} from '../../backend';
+import type { OptionValues } from '../../options';
 import { options } from './options';
 
 type Context = HandlerContext<OptionValues<typeof options>>;

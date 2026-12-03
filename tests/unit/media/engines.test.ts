@@ -12,7 +12,7 @@ import {
   aacBitrate,
   afconvertArgs,
   isAfconvertFormat,
-} from '../../../main/media/afconvert';
+} from '../../../src/media/afconvert';
 import {
   MACOS,
   engineForRun,

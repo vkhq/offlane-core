@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { writeFile } from 'node:fs/promises';
 
-import { engineDefinition } from '../../../shared/engines';
 import {
+  engineDefinition,
   type PartAnswer,
   PART_GAP,
   RoundsError,
@@ -11,8 +11,6 @@ import {
   summarizeInRounds,
   textBudget,
   tokensPerChar,
-} from '../../../shared/text/chunks';
-import {
   DocumentError,
   HelperError,
   defineHandler,

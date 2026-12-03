@@ -11,7 +11,7 @@ import {
   type PresetName,
   savingOf,
   sizeWords,
-} from '../../../shared/pdf/compress';
+} from '../../options';
 
 /** Each preset offered, smallest file first, as the page lists them. */
 export const PRESET_CHOICES: readonly {

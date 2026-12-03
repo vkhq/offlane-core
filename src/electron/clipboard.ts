@@ -3,9 +3,9 @@
 // screen's work (see types.ts).
 import { clipboard } from 'electron';
 
-import { readClipboardPng } from '../clipboardPng';
-import { launcherNative } from '../launcher/native';
-import type { LauncherPasteboard } from '../launcher/service';
+import { readClipboardPng } from './clipboardPng';
+import { launcherNative } from '../native/launcher';
+import type { LauncherPasteboard } from '../launcher';
 
 /** The picture on the clipboard, as PNG; one too big isn't read. */
 async function readClipboardImage(

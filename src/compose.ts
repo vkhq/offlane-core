@@ -5,7 +5,7 @@
 // it (the app's main, for now in the same process) forwards what its pages
 // follow. It knows nothing of windows, menus, protocols or the launcher's
 // screen, and imports no Electron value: what it needs of Electron comes in
-// as `electron` (see coreElectron/), and each tool's modules as `tools`, as
+// as `electron` (see electron/), and each tool's modules as `tools`, as
 // finding them needs the bundler. That is what lets tests build it under
 // plain Node, and the line along which it can later run on its own.
 import path from 'node:path';
@@ -35,7 +35,7 @@ import { engineOption, type Options, secretKeys } from '../shared/tools';
 import type { JobStatus, SessionStatus } from '../shared/types';
 import { EventHub } from './api/events';
 import { Registry } from './api/registry';
-import type { CoreElectron } from './coreElectron/types';
+import type { CoreElectron } from './electron/types';
 import { DownloadManager } from './downloads/manager';
 import { resolveBinaries, resolveFfmpeg } from './engine/binaries';
 import { installedBrowsers } from './engine/browsers';
@@ -54,16 +54,16 @@ import {
 } from './engines/translation';
 import { Whisper } from './engines/whisper';
 import { MacCapabilities } from './helper/capabilities';
-import { runHelper } from './helper/run';
+import { helperBinaryPath, runHelper } from './helper/run';
 import { SpeechLanguages } from './helper/speechLanguages';
-import { launcherNative } from './launcher/native';
+import { launcherNative } from './native/launcher';
 import {
   type Choice,
   createLauncherService,
   type LauncherFace,
   type LauncherService,
-} from './launcher/service';
-import type { CarryOut } from './launcher/service/effects';
+} from './launcher';
+import type { CarryOut } from './launcher/effects';
 import { addDownloadMethods } from './methods/downloads';
 import { addEngineMethods } from './methods/engines';
 import { addJobMethods } from './methods/jobs';
@@ -114,10 +114,11 @@ import { type ToolHandler, ToolQueue } from './tools/queue';
 import { Recordings } from './tools/recordings';
 import { renameInfo } from './tools/renameInfo';
 import type { OwnerKey } from '../shared/core/owner';
+import { setAppProcesses } from './appProcesses';
 import { stoppable } from './utilityWorker';
 
-/** Every tool's modules, as the bundler finds them in src/tools (see
- *  tools/registry.ts), or as a test gives them. */
+/** Every tool's modules, as whoever runs the core finds them in tools/, or
+ *  as a test gives them. */
 export interface ToolModules {
   handlers: Map<string, ToolHandler>;
   options: Map<string, Options>;
@@ -244,6 +245,24 @@ export function composeCore(options: ComposeOptions): Core {
 
   /** The launcher's service, once made; tools ask it where to save. */
   let launcher: LauncherService | null = null;
+
+  // The workers and the Mac helper that engines start the first time they
+  // are needed, from the app's own binary; each is ended by stopAll, or at
+  // once if it is first needed after that.
+  const startedProcesses: (() => void)[] = [];
+  let processesStopped = false;
+  setAppProcesses({
+    fork: electron.fork,
+    onShutdown: (stop) => {
+      if (processesStopped) stop();
+      else startedProcesses.push(stop);
+    },
+    helper: helperBinaryPath({
+      packaged: isPackaged,
+      resourcesPath: electron.app.resourcesPath,
+      appPath: electron.app.appPath,
+    }),
+  });
 
   /**
    * The native programs tools use aren't part of the app: they come in
@@ -459,7 +478,7 @@ export function composeCore(options: ComposeOptions): Core {
     hub.emit(ENGINE_IPC.changed, view);
   }
 
-  // Every other tool's jobs, run by the handlers in src/tools.
+  // Every other tool's jobs, run by the handlers in tools/.
   const tools = new ToolQueue({
     handlers: toolModules.handlers,
     getFfmpeg: () => resolveFfmpeg(toolkitStore),
@@ -1101,6 +1120,10 @@ export function composeCore(options: ComposeOptions): Core {
     step('llama', () => llama.stop());
     // A translation under way stops with its worker.
     step('translation', () => mozillaTranslation.stop());
+    // So do the PDF and image workers and the Mac helper, and what they
+    // were doing.
+    processesStopped = true;
+    for (const stop of startedProcesses.splice(0)) step('workers', stop);
     // Downloads stop before the process does: yt-dlp and ffmpeg run in
     // their own process group, so they would otherwise keep writing after
     // it's gone. Their .part files stay, and the jobs resume next time.

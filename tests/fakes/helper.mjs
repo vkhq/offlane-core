@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for the Mac helper (offlane-helper), for tests on any machine:
-// it speaks the same protocol (src/shared/helper/protocol.ts) and answers
+// it speaks the same protocol (shared/helper/protocol.ts) and answers
 // from canned data, so main's side can be tested where macOS's frameworks
 // aren't. It is started as the helper is, with the command as its last
 // argument and the request as one JSON line on stdin.

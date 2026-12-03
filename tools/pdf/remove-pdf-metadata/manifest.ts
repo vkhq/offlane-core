@@ -1,11 +1,11 @@
-import { Eraser, defineTool } from '../../manifest';
+import { defineTool } from '../../manifest';
 
 export default defineTool({
   id: 'remove-pdf-metadata',
   name: 'Remove PDF Metadata',
   description:
     'Take the author, dates, comments and hidden details out of a PDF.',
-  icon: Eraser,
+  icon: 'Eraser',
   accepts: ['pdf'],
   keywords: [
     'metadata',

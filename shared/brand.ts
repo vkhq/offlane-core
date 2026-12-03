@@ -24,7 +24,7 @@ export const brand = {
   /** Where app updates come from. None until auto-update is built. */
   updateFeedUrl: null as string | null,
   /**
-   * The signed toolkit feed (see main/toolkits/feed.ts). None until one is
+   * The signed toolkit feed (see src/toolkits/feed.ts). None until one is
    * published.
    */
   toolkitFeedUrl: null as string | null,

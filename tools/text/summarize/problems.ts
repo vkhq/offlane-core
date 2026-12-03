@@ -2,7 +2,7 @@
 // What Summarize says when it can't do what was asked, or left something
 // out: the person's words for each of the engine's reasons, never its own
 // message, which is for logs. Pure, so tests read it as the handler does.
-import type { HelperErrorCode } from '../../../shared/helper/protocol';
+import type { HelperErrorCode } from '../../backend';
 
 /** What a document with no words in it is told. */
 export const NO_WORDS = 'There are no words in this document to summarize.';

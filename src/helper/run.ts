@@ -12,10 +12,11 @@
 // wait their turn.
 //
 // No Electron import: the app passes in where the helper is, and tests a
-// fake (src/tests/fakes/helper.mjs).
+// fake (tests/fakes/helper.mjs).
 import { type ChildProcess, spawn } from 'node:child_process';
 import path from 'node:path';
 
+import { appProcesses } from '../appProcesses';
 import {
   checkHelperRequest,
   parseHelperLine,
@@ -412,28 +413,13 @@ export function helperBinaryPath(where: {
 }): string {
   return where.packaged
     ? path.join(where.resourcesPath, 'offlane-helper')
-    : path.join(
-        where.appPath,
-        'src',
-        'main',
-        'helper',
-        'bin',
-        'offlane-helper',
-      );
+    : path.join(where.appPath, 'src', 'helper', 'bin', 'offlane-helper');
 }
 
-/** The helper in the app, or null outside it. Electron is loaded only here,
- *  when there is one. */
+/** The helper in the app, or null outside it (see ../appProcesses.ts). */
 function appHelperProgram(): HelperProgram | null {
-  if (!process.versions.electron) return null;
-  const { app } = require('electron') as typeof import('electron');
-  return {
-    file: helperBinaryPath({
-      packaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      appPath: app.getAppPath(),
-    }),
-  };
+  const app = appProcesses();
+  return app ? { file: app.helper } : null;
 }
 
 let runner: { run: HelperRun } | null = null;
@@ -447,10 +433,7 @@ export function setHelperRunner(next: { run: HelperRun } | null) {
 function helperRunner(): { run: HelperRun } {
   if (runner) return runner;
   const made = new HelperRunner({ program: appHelperProgram });
-  if (process.versions.electron) {
-    const { app } = require('electron') as typeof import('electron');
-    app.on('will-quit', () => made.stop());
-  }
+  appProcesses()?.onShutdown(() => made.stop());
   runner = made;
   return made;
 }

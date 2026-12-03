@@ -123,7 +123,7 @@ export async function checkBrowserAccess(id: string): Promise<JobError | null> {
   const browser = browsers.find((candidate) => candidate.id === id);
   if (!browser || process.platform !== 'darwin') return null;
   // The offline tests' fake yt-dlp reads no cookies, so there is nothing
-  // to check, unless a test asks (see src/main/mocks.ts).
+  // to check, unless a test asks (see src/mocks.ts).
   if (process.env.OFFLANE_MOCKS && process.env.MOCK_BROWSER_ACCESS !== 'real') {
     return null;
   }

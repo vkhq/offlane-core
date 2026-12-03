@@ -6,7 +6,7 @@ import {
   type EngineDocument,
   loadEngine,
   openPdf,
-} from '../../../main/pdf/worker/engine';
+} from '../../../src/pdf/worker/engine';
 import {
   attached,
   attachments,

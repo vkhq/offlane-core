@@ -6,8 +6,8 @@ import {
   openInMainWindow,
   runItem,
   runJobAction,
-} from '../../../main/launcher/service/actions';
-import { Effects } from '../../../main/launcher/service/effects';
+} from '../../../src/launcher/actions';
+import { Effects } from '../../../src/launcher/effects';
 import type { Effect } from '../../../shared/launcher/effects';
 import type { RunResult } from '../../../shared/launcher/types';
 

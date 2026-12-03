@@ -16,12 +16,12 @@ import { after, describe, test } from 'node:test';
 
 import sharp from 'sharp';
 
-import { HelperError, HelperRunner } from '../../../main/helper/run';
+import { HelperError, HelperRunner } from '../../../src/helper/run';
 import { checkCapabilities } from '../../../shared/helper/checks';
 
 const binary = path.resolve(
   __dirname,
-  '../../../main/helper/bin/offlane-helper',
+  '../../../src/helper/bin/offlane-helper',
 );
 const skip =
   process.platform !== 'darwin'
@@ -112,11 +112,11 @@ describe('the Mac helper', { skip }, () => {
   // FFmpeg and macOS's own H.264 encoder.
   const ffmpeg = path.resolve(
     __dirname,
-    '../../../../vendor/mac-arm64/bin/ffmpeg',
+    '../../../vendor/mac-arm64/bin/ffmpeg',
   );
   const ffprobe = path.resolve(
     __dirname,
-    '../../../../vendor/mac-arm64/bin/ffprobe',
+    '../../../vendor/mac-arm64/bin/ffprobe',
   );
   const noClips = existsSync(ffmpeg)
     ? false

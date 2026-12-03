@@ -1,12 +1,12 @@
 // ⌘V in the launcher: what is on the clipboard then, read only then, and
 // what the empty launcher offers of it, told without reading anything. No
 // Electron import, so unit tests can load it.
-import { MAX_PASTED_IMAGE_BYTES } from '../../../shared/pageInput';
-import { pathsInText } from '../../../shared/launcher/clipboardForms';
-import { SECRET_MARKERS } from '../../../shared/launcher/clipboard';
-import type { CopiedThing } from '../../../shared/launcher/types';
-import { asWebLink } from '../../../shared/launcher/urls';
-import type { PastedImages } from '../../pageFiles';
+import { MAX_PASTED_IMAGE_BYTES } from '../../shared/pageInput';
+import { pathsInText } from '../../shared/launcher/clipboardForms';
+import { SECRET_MARKERS } from '../../shared/launcher/clipboard';
+import type { CopiedThing } from '../../shared/launcher/types';
+import { asWebLink } from '../../shared/launcher/urls';
+import type { PastedImages } from '../pageFiles';
 
 export interface PasteClipboard {
   /** Whether it holds data of this type; reads nothing. */

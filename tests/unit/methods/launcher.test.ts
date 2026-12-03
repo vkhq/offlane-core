@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import type { CallContext } from '../../../main/api/method';
-import { Registry } from '../../../main/api/registry';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
 import {
   addLauncherMethods,
   launcherMethods,
-} from '../../../main/methods/launcher';
+} from '../../../src/methods/launcher';
 import { errorCodes } from '../../../shared/core/errors';
 import { launcherMethodNames } from '../../../shared/core/launcherApi';
 import { localOwner, ownerKey } from '../../../shared/core/owner';

@@ -7,8 +7,8 @@ import {
   finderSelection,
   MAX_SELECTED,
   selectionForTool,
-} from '../../main/launcher/service/providers/finder';
-import type { RunScript } from '../../main/launcher/service/applescript';
+} from '../../src/launcher/providers/finder';
+import type { RunScript } from '../../src/launcher/applescript';
 import { actionTitle, checkRunRequest } from '../../shared/launcher/commands';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import { FINDER_REFUSED_ID } from '../../shared/launcher/finder';

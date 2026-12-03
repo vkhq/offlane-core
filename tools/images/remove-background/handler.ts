@@ -3,6 +3,13 @@ import { mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  CUTOUT_EXTENSIONS,
+  type CutoutChoice,
+  PREVIEW_SIDE,
+  cutoutChoice,
+  noSubject,
+  type HelperErrorCode,
+  FIRST_MACOS,
   EngineError,
   type HandlerContext,
   HelperError,
@@ -12,15 +19,6 @@ import {
   writeOutput,
 } from '../../backend';
 import type { OptionValues } from '../../options';
-import {
-  CUTOUT_EXTENSIONS,
-  type CutoutChoice,
-  PREVIEW_SIDE,
-  cutoutChoice,
-  noSubject,
-} from '../../../shared/images/cutout';
-import type { HelperErrorCode } from '../../../shared/helper/protocol';
-import { FIRST_MACOS } from '../../../shared/helper/reasons';
 import { options } from './options';
 
 type Context = HandlerContext<OptionValues<typeof options>>;

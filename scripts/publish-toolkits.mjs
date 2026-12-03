@@ -2,7 +2,7 @@
 // Publishes toolkits: packs what `npm run fetch-binaries` put in
 // vendor/<os>-<arch>/bin into one archive per toolkit, and records where
 // they will be hosted, with their SHA-256 and size, for the app to
-// download (see src/main/toolkits).
+// download (see src/toolkits).
 //
 //   node scripts/publish-toolkits.mjs --base-url=https://example.com/toolkits/
 //   node scripts/publish-toolkits.mjs --base-url=… --target=mac-arm64
@@ -11,7 +11,7 @@
 // It writes, under out/toolkits/:
 //   <toolkit>-<variant>-<version>-<target>.zip   to upload to --base-url
 //   toolkits.json (+ .sig)                       the signed update feed
-// and rewrites src/main/toolkits/published.ts, which the next build of the
+// and rewrites src/toolkits/published.ts, which the next build of the
 // app pins. Uploading is left to you: copy out/toolkits/ to --base-url.
 //
 // Optional, from the environment:
@@ -40,7 +40,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VENDOR = path.join(ROOT, 'vendor');
 const OUT = path.join(ROOT, 'out', 'toolkits');
-const PUBLISHED = path.join(ROOT, 'src', 'main', 'toolkits', 'published.ts');
+const PUBLISHED = path.join(ROOT, 'src', 'toolkits', 'published.ts');
 
 const args = process.argv.slice(2);
 const option = (name) =>
@@ -60,7 +60,7 @@ if (args.includes('--keygen')) {
     { mode: 0o600 },
   );
   console.log(`Private key: ${file}  (keep it secret; not for the repo)`);
-  console.log('Public key, for feedPublicKeys in src/main/toolkits/trust.ts:');
+  console.log('Public key, for feedPublicKeys in src/toolkits/trust.ts:');
   console.log(publicKey.export({ type: 'spki', format: 'pem' }));
   process.exit(0);
 }
@@ -117,7 +117,7 @@ function codesign(dir, files) {
       '--options',
       'runtime',
       '--entitlements',
-      path.join(ROOT, 'build', 'entitlements.mac.inherit.plist'),
+      path.join(ROOT, 'scripts', 'toolkit-entitlements.plist'),
       '--sign',
       identity,
       path.join(dir, file),
@@ -198,7 +198,7 @@ async function publishTarget(target) {
   const releases = {};
 
   // yt-dlp in vendor/ is for tests only: the app never ships or downloads
-  // it (see src/shared/externalTools.ts), so it isn't published.
+  // it (see shared/externalTools.ts), so it isn't published.
 
   // Media: the LGPL FFmpeg and FFprobe, with their licence.
   if (existsSync(path.join(binDir, exe(target, 'ffmpeg')))) {

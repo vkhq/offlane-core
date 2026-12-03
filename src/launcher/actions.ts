@@ -20,24 +20,21 @@ import {
   APP_COMMANDS,
   orderActions,
   secondaryOf,
-} from '../../../shared/launcher/commands';
-import { runIdOf } from '../../../shared/launcher/finished';
-import type { ExternalToolId } from '../../../shared/externalTools';
-import type { FileKind } from '../../../shared/fileKinds';
-import { calcItemId } from '../../../shared/launcher/calc/types';
-import { Confirm } from '../../../shared/launcher/confirm';
-import { formatAccelerator } from '../../../shared/launcher/hotkey';
-import { fallbackUrl } from '../../../shared/launcher/fallbacks';
-import { quicklinkIdOf } from '../../../shared/launcher/quicklinks';
+} from '../../shared/launcher/commands';
+import { runIdOf } from '../../shared/launcher/finished';
+import type { ExternalToolId } from '../../shared/externalTools';
+import type { FileKind } from '../../shared/fileKinds';
+import { calcItemId } from '../../shared/launcher/calc/types';
+import { Confirm } from '../../shared/launcher/confirm';
+import { formatAccelerator } from '../../shared/launcher/hotkey';
+import { fallbackUrl } from '../../shared/launcher/fallbacks';
+import { quicklinkIdOf } from '../../shared/launcher/quicklinks';
 import {
   AUTOMATION_REFUSED_ID,
   isSystemCommand,
-} from '../../../shared/launcher/systemCommands';
-import {
-  settingItems,
-  settingUrl,
-} from '../../../shared/launcher/settingsPanes';
-import { FINDER_REFUSED_ID } from '../../../shared/launcher/finder';
+} from '../../shared/launcher/systemCommands';
+import { settingItems, settingUrl } from '../../shared/launcher/settingsPanes';
+import { FINDER_REFUSED_ID } from '../../shared/launcher/finder';
 import {
   checkHoldItems,
   commonKind,
@@ -47,45 +44,42 @@ import {
   type HeldRow,
   type HeldState,
   kindOf,
-} from '../../../shared/launcher/held';
+} from '../../shared/launcher/held';
 import {
   readyToolIds,
   type ToolInfo,
   toolsForKinds,
-} from '../../../shared/launcher/fileTools';
+} from '../../shared/launcher/fileTools';
 import type {
   ActionDescriptor,
   OpenRequest,
   RunResult,
-} from '../../../shared/launcher/types';
+} from '../../shared/launcher/types';
 import {
   namedFacts,
   type QuickAction,
   quickActions,
-} from '../../../shared/launcher/heldRows';
-import type { Launch, Values } from '../../../shared/launcher/launch';
-import type { CantRun } from '../../../shared/launcher/cantRun';
-import {
-  textToCopy,
-  TOO_MUCH_TO_COPY,
-} from '../../../shared/launcher/quickJobs';
-import { MAX_TEXT_BYTES, type OutputText } from '../../../shared/textResult';
-import { FRECENCY_HALF_LIFE, valueAt } from '../../../shared/launcher/frecency';
-import type { Options } from '../../../shared/tools';
-import type { JobStatus, SavedFile } from '../../../shared/types';
-import type { ToolReadiness } from '../../../shared/launcher/fileTools';
-import type { DownloadManager } from '../../downloads/manager';
-import { readOutputText } from '../../tools/outputs';
-import type { ExternalTools } from '../../engine/external';
-import type { SessionStore } from '../../storage/sessions';
+} from '../../shared/launcher/heldRows';
+import type { Launch, Values } from '../../shared/launcher/launch';
+import type { CantRun } from '../../shared/launcher/cantRun';
+import { textToCopy, TOO_MUCH_TO_COPY } from '../../shared/launcher/quickJobs';
+import { MAX_TEXT_BYTES, type OutputText } from '../../shared/textResult';
+import { FRECENCY_HALF_LIFE, valueAt } from '../../shared/launcher/frecency';
+import type { Options } from '../../shared/tools';
+import type { JobStatus, SavedFile } from '../../shared/types';
+import type { ToolReadiness } from '../../shared/launcher/fileTools';
+import type { DownloadManager } from '../downloads/manager';
+import { readOutputText } from '../tools/outputs';
+import type { ExternalTools } from '../engine/external';
+import type { SessionStore } from '../storage/sessions';
 import type { CopiedLink } from './copiedLink';
 import type { ItemBindings } from './features/bindings';
 import { PIN_ACTIONS, type Pins } from './features/pins';
 import type { Hints } from './features/hints';
 import type { RecentFiles } from './providers/recent';
-import { actionItemId, actionOf } from '../../../shared/launcher/actionHotkeys';
-import { actionKeyOf } from '../../../shared/launcher/pins';
-import type { SavePlace } from '../../tools/outputFolder';
+import { actionItemId, actionOf } from '../../shared/launcher/actionHotkeys';
+import { actionKeyOf } from '../../shared/launcher/pins';
+import type { SavePlace } from '../tools/outputFolder';
 import type { ClipboardView } from './features/clipboard/view';
 import type { QuickRuns } from './features/quickrun';
 import type { Quicklinks } from './features/quicklinks';

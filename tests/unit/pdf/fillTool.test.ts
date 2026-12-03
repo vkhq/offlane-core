@@ -14,8 +14,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { setPdfJobs } from '../../../main/pdf/pool';
-import { ToolQueue, type ToolHandler } from '../../../main/tools/queue';
+import { setPdfJobs } from '../../../src/pdf/pool';
+import { ToolQueue, type ToolHandler } from '../../../src/tools/queue';
 import {
   fillWork,
   filledCount,

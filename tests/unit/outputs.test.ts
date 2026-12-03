@@ -8,7 +8,7 @@ import {
   MAX_OUTPUTS,
   Outputs,
   SUGGESTED_OUTPUTS,
-} from '../../main/launcher/service/providers/outputs';
+} from '../../src/launcher/providers/outputs';
 import {
   checkRunRequest,
   describeActions,

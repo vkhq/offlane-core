@@ -48,10 +48,10 @@ import {
   resolveEngine,
 } from '../../shared/engines';
 import type { MacState } from '../../shared/helper/reasons';
-import { EngineDownloads, pageMessage } from '../../main/engines/downloads';
-import { Engines } from '../../main/engines/index';
-import { InstalledEngines } from '../../main/engines/installed';
-import type { PublishedPart } from '../../main/toolkits/parts';
+import { EngineDownloads, pageMessage } from '../../src/engines/downloads';
+import { Engines } from '../../src/engines/index';
+import { InstalledEngines } from '../../src/engines/installed';
+import type { PublishedPart } from '../../src/toolkits/parts';
 
 const MB = 1024 * 1024;
 

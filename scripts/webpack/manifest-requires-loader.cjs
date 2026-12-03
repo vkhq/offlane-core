@@ -2,9 +2,8 @@
 // toolkits it requires, so it can refuse to run a job whose toolkit is
 // missing; what it needs of macOS, so it can say why it can't run; and its name, the kinds of file it accepts (and whether only one) and
 // the program it waits for, so the launcher can offer it for a file. The manifest says so.
-// But a manifest also imports the tool's icon, which is React, and React has
-// no place in the main process. So, for the main build only, this loader
-// reduces each src/tools/<group>/<id>/manifest.ts to those:
+// The build reads only that from a manifest, so this loader reduces each
+// tools/<group>/<id>/manifest.ts to those:
 //
 //   export default { id: "compress-video", name: "Compress Video",
 //     requires: ["media"], accepts: ["video"] };

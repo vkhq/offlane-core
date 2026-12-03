@@ -1,7 +1,12 @@
 import { stat } from 'node:fs/promises';
 
-import { defineHandler, pdf, pdfPasswords, readPlan } from '../../backend';
-import { sizeWords } from '../../../shared/pdf/compress';
+import {
+  sizeWords,
+  defineHandler,
+  pdf,
+  pdfPasswords,
+  readPlan,
+} from '../../backend';
 import { options } from './options';
 import { FOLDER, overNote } from './work';
 

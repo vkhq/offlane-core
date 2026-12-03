@@ -4,7 +4,7 @@
 import { nativeImage } from 'electron';
 
 import { THUMBNAIL_PX } from '../../shared/launcher/clipboard';
-import type { LauncherImages } from '../launcher/service';
+import type { LauncherImages } from '../launcher';
 
 export const images: LauncherImages = {
   /** A file's Quick Look thumbnail, `px` high, as a data URL. */

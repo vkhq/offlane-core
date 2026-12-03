@@ -8,9 +8,13 @@ import {
   engineWarnings,
   loadEngine,
   openPdf,
-} from '../../main/pdf/worker/engine';
+} from '../../src/pdf/worker/engine';
 
 const src = path.resolve(__dirname, '../..');
+
+/** The folders of code that runs: the core's own, what it shares with the
+ *  app's pages, and the tools. */
+const CODE = ['src', 'shared', 'tools'];
 
 /** Every TypeScript file under a folder, with its path from `src`. */
 function sources(dir: string): string[] {
@@ -95,15 +99,16 @@ describe('the PDF engine', () => {
   test('is imported in one file only', () => {
     const importer =
       /(?:\bfrom\s*|\bimport\s*\(\s*(?:\/\*[^*]*\*\/\s*)?|\brequire\s*\(\s*)['"]mupdf['"]/;
-    const found = sources(src).filter((file) =>
-      importer.test(readFileSync(path.join(src, file), 'utf8')),
+    const found = CODE.flatMap((dir) => sources(path.join(src, dir))).filter(
+      (file) => importer.test(readFileSync(path.join(src, file), 'utf8')),
     );
-    assert.deepEqual(found, [path.join('main', 'pdf', 'worker', 'engine.ts')]);
+    assert.deepEqual(found, [path.join('src', 'pdf', 'worker', 'engine.ts')]);
   });
 
   test('nothing turns JavaScript in a PDF on', () => {
-    const found = sources(src).filter((file) =>
-      /\benableJS\s*\(/.test(readFileSync(path.join(src, file), 'utf8')),
+    const found = CODE.flatMap((dir) => sources(path.join(src, dir))).filter(
+      (file) =>
+        /\benableJS\s*\(/.test(readFileSync(path.join(src, file), 'utf8')),
     );
     assert.deepEqual(found, []);
   });

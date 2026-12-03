@@ -1,7 +1,13 @@
 import path from 'node:path';
 
-import { UNLOCKED_SUFFIX, notDone } from '../../../shared/pdf/unlock';
-import { defineHandler, pdf, pdfPassword, pdfPasswords } from '../../backend';
+import {
+  UNLOCKED_SUFFIX,
+  notDone,
+  defineHandler,
+  pdf,
+  pdfPassword,
+  pdfPasswords,
+} from '../../backend';
 import { options } from './options';
 
 /**

@@ -14,23 +14,23 @@ import {
   clipTitle,
   isClipKind,
   writeBytes,
-} from '../../../../../shared/launcher/clipboard';
-import { asWebLink } from '../../../../../shared/launcher/urls';
+} from '../../../../shared/launcher/clipboard';
+import { asWebLink } from '../../../../shared/launcher/urls';
 import {
   type CheckedItem,
   type CheckedRun,
   describeActions,
   orderActions,
-} from '../../../../../shared/launcher/commands';
-import { Confirm } from '../../../../../shared/launcher/confirm';
+} from '../../../../shared/launcher/commands';
+import { Confirm } from '../../../../shared/launcher/confirm';
 import type {
   ActionDescriptor,
   ActionId,
   LauncherItem,
   RunResult,
-} from '../../../../../shared/launcher/types';
-import type { ViewSection } from '../../../../../shared/launcher/views';
-import type { PasteContent } from '../../../../../shared/launcher/effects';
+} from '../../../../shared/launcher/types';
+import type { ViewSection } from '../../../../shared/launcher/views';
+import type { PasteContent } from '../../../../shared/launcher/effects';
 import type { Views } from '../../views';
 import type { ClipHistory, ClipRow } from './history';
 

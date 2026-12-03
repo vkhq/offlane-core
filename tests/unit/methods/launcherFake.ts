@@ -1,0 +1,84 @@
+// A stand-in for the launcher's service, for the tests of its methods and
+// of the channels that call them.
+import type { LauncherMethodsService } from '../../../src/methods/launcher';
+
+/** A service that answers each call with something plain, and keeps what
+ *  it was asked, in order. */
+export function fakeLauncherService() {
+  const calls: { name: string; args: unknown[] }[] = [];
+  const answer =
+    (name: string, value: unknown = undefined) =>
+    (...args: unknown[]) => {
+      calls.push({ name, args });
+      return typeof value === 'function' ? value(...args) : value;
+    };
+  const acted = (value: unknown) => ({
+    value,
+    effects: [{ kind: 'toast', text: 'Done' }],
+  });
+  const state = { enabled: true };
+  const service = {
+    state: answer('state', { ready: ['compress-video'] }),
+    search: answer('search', (request: { requestId: number }) => ({
+      requestId: request.requestId,
+      items: [],
+    })),
+    cancelSearch: answer('cancelSearch'),
+    searched: answer('searched'),
+    shown: answer('shown'),
+    hidden: answer('hidden'),
+    actions: answer('actions', []),
+    run: answer('run', async () => acted({ kind: 'done', hide: true })),
+    undo: answer('undo', async () => 'Moved 1 file to the Trash'),
+    icons: answer('icons', async () => ({ a: 'data:image/png;base64,AA==' })),
+    viewSearch: answer('viewSearch', async () => []),
+    formResolve: answer('formResolve', async () => ({})),
+    formSubmit: answer('formSubmit', async () => ({ kind: 'done' })),
+    formTool: answer('formTool', async () => ({ kind: 'done' })),
+    holdItems: answer('holdItems', async () => null),
+    holdFiles: answer('holdFiles', async () => null),
+    holdLink: answer('holdLink'),
+    paste: answer('paste', async () => ({ held: false })),
+    chooseFiles: answer('chooseFiles', async () => {}),
+    release: answer('release'),
+    dragOut: answer('dragOut', () => ({
+      value: undefined,
+      effects: [{ kind: 'dragOut', files: ['/Users/someone/a.mp4'] }],
+    })),
+    typed: answer('typed', (request: { requestId: number; text: string }) => ({
+      ...request,
+      holdId: null,
+      rows: [],
+    })),
+    jobAction: answer('jobAction', async () => acted({})),
+    menu: answer('menu', (hotkey: string | null) => ({
+      hotkey,
+      outputs: [],
+      downloads: [],
+      timers: [],
+      clipboard: 'off',
+    })),
+    settings: {
+      state: answer('settings.state', state),
+      set: answer('settings.set', async () => state),
+      resetLearning: answer('settings.resetLearning'),
+      resetDatabase: answer('settings.resetDatabase', async () => state),
+      removeBinding: answer('settings.removeBinding', state),
+      removePin: answer('settings.removePin', state),
+      addExcludedApp: answer('settings.addExcludedApp', async () => state),
+      removeExcludedApp: answer('settings.removeExcludedApp', state),
+      requestPermission: answer('settings.requestPermission', async () =>
+        acted(undefined),
+      ),
+      openScriptsFolder: answer('settings.openScriptsFolder', async () =>
+        acted(state),
+      ),
+      chooseScriptsFolder: answer(
+        'settings.chooseScriptsFolder',
+        async () => state,
+      ),
+      turnOffScripts: answer('settings.turnOffScripts', async () => state),
+    },
+  } as unknown as LauncherMethodsService;
+  return { service, calls };
+}

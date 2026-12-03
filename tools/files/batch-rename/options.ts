@@ -1,12 +1,10 @@
-import type {
-  RenameCase,
-  RenameMode,
-  RenameSettings,
-  Where,
-  FormatKind,
-} from '../../../shared/rename/modes';
-import type { RenameOrder } from '../../../shared/rename/order';
 import {
+  type RenameCase,
+  type RenameMode,
+  type RenameSettings,
+  type Where,
+  type FormatKind,
+  type RenameOrder,
   defineOptions,
   inList,
   number,

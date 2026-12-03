@@ -1,4 +1,8 @@
 import {
+  SUBTITLE_ACCEPT,
+  SUBTITLE_STYLES,
+  TEXT_SIZES,
+  FFMPEG_ONLY,
   defineOptions,
   engine,
   file,
@@ -6,12 +10,6 @@ import {
   select,
   shownWhen,
 } from '../../options';
-import {
-  SUBTITLE_ACCEPT,
-  SUBTITLE_STYLES,
-  TEXT_SIZES,
-} from '../../../shared/media/subtitles';
-import { FFMPEG_ONLY } from '../../../shared/media/engines';
 
 export const options = defineOptions({
   // macOS's own, or FFmpeg; first in the bar.

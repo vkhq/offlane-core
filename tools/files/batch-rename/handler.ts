@@ -5,11 +5,15 @@ import {
   addAnswer,
   nothingKnown,
   renameFiles,
-} from '../../../shared/rename/info';
-import { orderFiles } from '../../../shared/rename/order';
-import { planRenames } from '../../../shared/rename/problems';
-import { heldToShown, inputsProblem } from '../../../shared/rename/run';
-import { defineHandler, renameAll, renameInfo, stampOf } from '../../backend';
+  orderFiles,
+  planRenames,
+  heldToShown,
+  inputsProblem,
+  defineHandler,
+  renameAll,
+  renameInfo,
+  stampOf,
+} from '../../backend';
 import { options, renameOrder, renameSettings } from './options';
 
 /** A locale the page gave, if it is one; else this process's own. */

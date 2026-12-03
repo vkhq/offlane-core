@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { TRANSCRIPT_FORMATS } from '../../../shared/text/subtitles';
+import { TRANSCRIPT_FORMATS } from '../../options';
 import {
   choiceId,
   choicesFrom,

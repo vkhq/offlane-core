@@ -1,4 +1,4 @@
-// Offline test mode, for src/tests/e2e/download.mjs: with OFFLANE_MOCKS
+// Offline test mode, for the app's end-to-end download test: with OFFLANE_MOCKS
 // set to a folder (and never in a packaged app), yt-dlp is the fake one in
 // that folder (searched first, see engine/external.ts), and the main
 // process's fetch serves https://mock.test/<name>

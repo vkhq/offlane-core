@@ -9,7 +9,7 @@ import { spawn as spawnChild } from 'node:child_process';
 import { open as openFile, stat as statFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { FileKind } from '../../../shared/fileKinds';
+import type { FileKind } from '../../shared/fileKinds';
 import {
   factsDetails,
   type HeldFacts,
@@ -18,7 +18,7 @@ import {
   needsLook,
   selectionLabel,
   STREAM_HEAD,
-} from '../../../shared/launcher/held';
+} from '../../shared/launcher/held';
 
 /** How long one program may take. */
 export const LOOK_MS = 2000;

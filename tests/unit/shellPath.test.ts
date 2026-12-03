@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { readShellPath } from '../../main/engine/external';
+import { readShellPath } from '../../src/engine/external';
 
 describe('the PATH of the person’s shell', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'offlane-shell-'));

@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 
 import sharp from 'sharp';
 
-import { listExif, redactExif } from '../../main/images/exif';
+import { listExif, redactExif } from '../../src/images/exif';
 
 /** A photo's EXIF as a phone writes it: camera, dates and location. */
 async function phoneExif() {
