@@ -197,6 +197,23 @@ test('an exclusion that throws at once does not stop the core either', async () 
   assert.deepEqual(result, { made: true });
 });
 
+test('a slow exclusion does not hold up the core’s start', async () => {
+  const dir = path.join(await fresh(), 'run');
+  let finish = () => {};
+  const began = Date.now();
+  const result = await prepareRunFolder(dir, {
+    uid,
+    // Time Machine can take more than ten seconds to answer.
+    onMade: () =>
+      new Promise<void>((done) => {
+        finish = done;
+      }),
+  });
+  assert.deepEqual(result, { made: true });
+  assert.ok(Date.now() - began < 1000);
+  finish();
+});
+
 test('Time Machine is asked by argument, never through a shell', async () => {
   const calls: [string, readonly string[]][] = [];
   const dir = "/Users/some one's/Library/Application Support/Offlane/run";

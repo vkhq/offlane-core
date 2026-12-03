@@ -134,12 +134,14 @@ export async function prepareRunFolder(
     // The process's umask may have taken bits from the mode asked for.
     await chmod(dir, 0o700);
     const onMade = options.onMade;
-    await Promise.resolve()
+    // Not waited for: keeping the folder out of backups is a courtesy (the
+    // socket and the lock in it mean nothing after a restore), and asking
+    // Time Machine can take more than ten seconds, which on a first start
+    // would leave the app waiting longer than it waits for the core.
+    void Promise.resolve()
       .then(() => onMade?.(dir))
       .catch(() => {
-        // Keeping the folder out of backups is a courtesy: the socket and the
-        // lock in it mean nothing after a restore, but the core runs fine
-        // without the exclusion.
+        // The core runs fine without the exclusion.
       });
   }
   let stat;
