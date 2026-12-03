@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
-import { runAppleScript } from '../../main/launcher/applescript';
+import { runAppleScript } from '../../main/launcher/service/applescript';
 import {
   ALL_SCRIPTS,
   ejectable,
   SystemCommands,
-} from '../../main/launcher/features/system';
+} from '../../main/launcher/service/features/system';
 import { describeActions } from '../../shared/launcher/commands';
 import { Confirm } from '../../shared/launcher/confirm';
 import { SYSTEM_COMMANDS } from '../../shared/launcher/systemCommands';

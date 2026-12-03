@@ -17,10 +17,10 @@ import {
   type FolderFs,
   type FolderScan,
   scanFolder,
-} from '../../main/launcher/folders';
-import { Held } from '../../main/launcher/held';
-import { runHeldRow } from '../../main/launcher/heldRun';
-import { Intake } from '../../main/launcher/intake';
+} from '../../main/launcher/service/folders';
+import { Held } from '../../main/launcher/service/held';
+import { runHeldRow } from '../../main/launcher/service/heldRun';
+import { Intake } from '../../main/launcher/service/intake';
 import type { FileKind } from '../../shared/fileKinds';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import {

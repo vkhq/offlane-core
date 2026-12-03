@@ -4,9 +4,9 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { Quicklinks } from '../../main/launcher/features/quicklinks';
-import { LauncherStore } from '../../main/launcher/store';
-import { Views } from '../../main/launcher/views';
+import { Quicklinks } from '../../main/launcher/service/features/quicklinks';
+import { LauncherStore } from '../../main/launcher/service/store';
+import { Views } from '../../main/launcher/service/views';
 import {
   automaticIcon,
   matchAlias,

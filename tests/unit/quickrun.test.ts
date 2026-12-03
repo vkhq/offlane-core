@@ -8,12 +8,12 @@ import { after, describe, test } from 'node:test';
 import {
   type QuickHistoryDeps,
   recordQuickRun,
-} from '../../main/launcher/features/quickHistory';
+} from '../../main/launcher/service/features/quickHistory';
 import {
   type QuickNote,
   type QuickQueue,
   QuickRuns,
-} from '../../main/launcher/features/quickrun';
+} from '../../main/launcher/service/features/quickrun';
 import {
   checkRunRequest,
   describeActions,

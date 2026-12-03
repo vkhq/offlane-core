@@ -20,7 +20,7 @@ import {
   type ScanOptions,
   scanApps,
   topLevelPlistValues,
-} from '../../main/launcher/providers/apps';
+} from '../../main/launcher/service/providers/apps';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'launcher-apps-'));
 after(() => rmSync(dir, { recursive: true, force: true }));

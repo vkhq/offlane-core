@@ -21,7 +21,7 @@ import {
   matchQuery,
   openLauncherDb,
   openSearchIndex,
-} from '../../main/launcher/db';
+} from '../../main/launcher/service/db';
 
 const root = mkdtempSync(path.join(tmpdir(), 'launcher-db-'));
 after(() => rmSync(root, { recursive: true, force: true }));

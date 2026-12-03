@@ -1,0 +1,952 @@
+// Runs a tool on files straight from the launcher, with the values its
+// launch.ts says (the defaults, what was last used, the file's own, the
+// choice picked), worked out here and never taken from the page. The
+// launcher shows how it is going; if it isn't open by the end, a
+// notification says so. The jobs are the same ones the tool's page would
+// start. No Electron import, so unit tests can load it.
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+
+import type { FileKind } from '../../../../shared/fileKinds';
+import {
+  displayName,
+  type HeldFacts,
+  kindOf,
+} from '../../../../shared/launcher/held';
+import {
+  type Launch,
+  type LaunchMac,
+  launchValues,
+  runs,
+  type Values,
+} from '../../../../shared/launcher/launch';
+import { Confirm } from '../../../../shared/launcher/confirm';
+import {
+  type Fingerprint,
+  UNDO_KEY_MS,
+  undoNote,
+  undoPlan,
+} from '../../../../shared/launcher/undo';
+import {
+  FINISHED_MS,
+  finishedItem,
+  finishedRuns,
+  runItemId,
+} from '../../../../shared/launcher/finished';
+import {
+  allText,
+  CANCEL_ASKS_MS,
+  cancelQuestion,
+  type QuickJob,
+  type QuickJobAction,
+  quickJobAsks,
+  sizesSaid,
+} from '../../../../shared/launcher/quickJobs';
+import type { LauncherItem } from '../../../../shared/launcher/types';
+import type { Options, ToolJob } from '../../../../shared/tools';
+import { pastTense, progressive } from '../../../../shared/verbs';
+import type { SavePlace } from '../../../tools/outputFolder';
+import type { QuickRecord } from './quickHistory';
+
+/** What it needs of the tools' queue. */
+export interface QuickQueue {
+  run(
+    toolId: string,
+    request: {
+      files: string[];
+      links: string[];
+      values: unknown;
+      place?: SavePlace;
+    },
+  ): ToolJob[];
+  cancel(jobId: string): void;
+  optionsOf(toolId: string): Options | undefined;
+  outputsOf(jobId: string): string[];
+  /** Folders a finished job made for its outputs. */
+  foldersOf?(jobId: string): string[];
+  on(event: 'job-updated', listener: (job: ToolJob) => void): unknown;
+  on(event: 'job-removed', listener: (jobId: string) => void): unknown;
+}
+
+export interface QuickNote {
+  title: string;
+  body: string;
+  /** What it made, to show in Finder. */
+  outputs: string[];
+  /** How long it took. */
+  ms: number;
+}
+
+export interface QuickDeps {
+  queue: QuickQueue;
+  /** Whether a tool is ready, as everywhere else in the launcher. */
+  ready: (toolId: string) => boolean;
+  /** How each tool runs from the launcher (its launch.ts), by id. */
+  launchOf: (toolId: string) => Launch | undefined;
+  /** The values a tool last ran with, worth remembering; checked again. */
+  remembered?: (toolId: string) => Values | undefined;
+  /** Notes what a tool was run with, to remember. */
+  ran?: (toolId: string, values: Values) => void;
+  /** This Mac's languages, for a tool whose language only it can give. */
+  mac?: () => LaunchMac | undefined;
+  /** Whether the launcher is open, to show how it ended. */
+  visible: () => boolean;
+  /** What the launcher shows has changed. */
+  changed: () => void;
+  notify: (note: QuickNote) => void;
+  /** Puts it in History. */
+  record?: (run: QuickRecord) => void;
+  /** What a file is now, not following a link; null if it is gone. A fake
+   *  in tests. */
+  look?: (file: string) => Promise<Fingerprint | null>;
+  /** Moves a file to the Trash: Electron's, or a fake in tests. */
+  trash?: (file: string) => Promise<void>;
+  /** Whether a folder is there and holds nothing (but Finder's own
+   *  .DS_Store): a fake in tests. */
+  emptyFolder?: (dir: string) => Promise<boolean>;
+  /** The time, a fake in tests. */
+  now?: () => number;
+}
+
+/** What to start: a tool, on files main holds, with one of its choices. */
+export interface QuickStart {
+  toolId: string;
+  paths: readonly string[];
+  /** One of the tool's choices (launch.ts), for a choice tool. */
+  choice?: string;
+  /** Values typed for it; only main's own parsers give these. */
+  typed?: Values;
+  /** What is known of the file, for values only it can tell. */
+  facts?: HeldFacts;
+  /** What it runs on, as its card says: "demo.mov", "5 videos". */
+  label?: string;
+  /** Where it saves, this once, instead of where Settings says. */
+  place?: SavePlace;
+}
+
+/** The most runs kept to be shown: the oldest ended ones go first. */
+export const KEPT_RUNS = 20;
+
+/** The jobs started together, shown as one. */
+interface Batch {
+  id: string;
+  toolId: string;
+  label: string;
+  /** Its card's words, and its tool's action. */
+  words: { doing: string; done: string };
+  action: string;
+  /** Each as it last stood. */
+  jobs: Map<string, ToolJob>;
+  waiting: Set<string>;
+  outputs: string[];
+  /** Folders its jobs made for their outputs: Undo takes one once empty. */
+  folders: string[];
+  /** Every one has ended. */
+  ended: boolean;
+  endedAt?: number;
+  /** Its end has been shown in the launcher. */
+  seen: boolean;
+  /** Its card is shown under the search field: until the panel hides after
+   *  its end was seen. Then it is a row a while (finished.ts). */
+  carded: boolean;
+  /** It was offered as a row while the panel showed. */
+  rowShown: boolean;
+  /** And in an earlier show: it no longer takes the selection. */
+  rowSeen: boolean;
+  /** The files it was run on, in order. */
+  paths: string[];
+  /** Which of them each job ran on. */
+  jobFiles: Map<string, string[]>;
+  /** How it was started, to start what failed of it again. */
+  start: QuickStart;
+  /** The values it ran with, worked out here. */
+  values: Values;
+  /** What failed of it was tried again: it isn't offered twice. */
+  retried: boolean;
+  /** What it made, as each was when its job ended: what Undo checks. */
+  made: Map<string, Fingerprint | null>;
+  /** Those still being looked at. */
+  looking: Promise<void>[];
+  /** It was undone, or is being: never twice. */
+  undone: boolean;
+  /** A second step, started on what it made once it ends, if it made
+   *  anything. */
+  next?: Step;
+  /** It was cancelled: no second step follows, whatever it made. */
+  cancelled?: true;
+  startedAt: number;
+  /** Its session in History, if it is recorded there. */
+  session?: string;
+}
+
+/** One step of what was done: a tool, and how it was started. */
+export type Step = Omit<QuickStart, 'paths' | 'label' | 'facts'>;
+
+/** Two runs in a row, the second on what the first made: offered once on
+ *  the next files of the same kind. */
+interface Offer {
+  kind: FileKind;
+  first: Step;
+  second: Step;
+  /** The files the two were run on and made: not offered for those. */
+  files: Set<string>;
+}
+
+/** What came of something asked of a run from the page. */
+export interface QuickAct {
+  action: QuickJobAction;
+  /** What it made. */
+  files: string[];
+  /** Not done yet: asked again to be sure, with this. */
+  ask?: string;
+  /** Its session, to open: its tool's id and the session's. */
+  session?: { toolId: string; id: string };
+  /** Its tool, to open with its files and values, or what failed of it
+   *  to start again. */
+  settings?: { toolId: string; paths: string[]; values: Values };
+}
+
+/** Why a tool can't be run from here: it has to be opened. */
+const needsPage = () => new Error('That tool needs its own page');
+
+export class QuickRuns {
+  /** Those under way, and those whose end is to be seen; newest first. */
+  private batches: Batch[] = [];
+  /** What is said of jobs while they are being started, by id: some have
+   *  begun by the time the queue answers. */
+  private starting: Map<string, ToolJob> | null = null;
+  /** The second ⌘. a long run needs to be cancelled. */
+  private readonly confirm: Confirm;
+  /** The rows of ended runs handed to the page this show, by item id. */
+  private handed = new Set<string>();
+  /** Two runs done one after the other, to do again: one, in memory. */
+  private offer: Offer | null = null;
+
+  constructor(private readonly deps: QuickDeps) {
+    this.confirm = new Confirm(deps.now ?? Date.now);
+    deps.queue.on('job-updated', (job) => this.update(job));
+    // Taken off the list: told of no more.
+    deps.queue.on('job-removed', (id) => {
+      const batch = this.batchOf(id);
+      if (!batch) return;
+      batch.jobs.delete(id);
+      this.leave(batch, id);
+    });
+  }
+
+  /** Whether a tool can be run so: it runs as it is or with a choice
+   *  (launch.ts), and is ready. */
+  can(toolId: string): boolean {
+    const launch = this.deps.launchOf(toolId);
+    return !!launch && runs(launch.kind) && this.deps.ready(toolId);
+  }
+
+  /**
+   * The values a run of this tool would use: what ⌘↵ opens its page with.
+   * Null when it has to be opened to say (an editor, or a file only its
+   * page can tell about). Throws for a choice it doesn't offer.
+   */
+  valuesFor({
+    toolId,
+    choice,
+    typed,
+    facts,
+  }: Omit<QuickStart, 'paths'>): Values | null {
+    const launch = this.deps.launchOf(toolId);
+    const options = this.deps.queue.optionsOf(toolId);
+    if (!launch || !options) return null;
+    const mac = this.deps.mac?.();
+    return launchValues(options, launch, {
+      remembered: this.deps.remembered?.(toolId),
+      choice,
+      typed,
+      facts,
+      ...(mac && { mac }),
+    });
+  }
+
+  /**
+   * Starts it, a job to a file (or one for all, for a tool that joins
+   * them), and answers with its id here. Never for a tool without a
+   * launch.ts, one that must be opened unless values were typed for it, or
+   * one whose file must be looked at on its page. Throws what is wrong.
+   */
+  start(start: QuickStart): string {
+    const { toolId, paths, typed } = start;
+    const { queue, record, changed } = this.deps;
+    const launch = this.deps.launchOf(toolId);
+    const options = queue.optionsOf(toolId);
+    if (!launch || !options || !this.deps.ready(toolId)) throw needsPage();
+    if (!runs(launch.kind) && !typed) throw needsPage();
+    if (launch.kind === 'choice' && start.choice === undefined && !typed) {
+      throw needsPage();
+    }
+    const values = this.valuesFor(start);
+    if (!values) throw needsPage();
+    // Run on what the run before made: the two may be done again.
+    const before = this.batches[0];
+    const begun = new Map<string, ToolJob>();
+    this.starting = begun;
+    let jobs: ToolJob[];
+    try {
+      jobs = queue.run(toolId, {
+        files: [...paths],
+        links: [],
+        values,
+        ...(start.place && { place: start.place }),
+      });
+    } finally {
+      this.starting = null;
+    }
+    this.deps.ran?.(toolId, values);
+    const batch: Batch = {
+      id: randomUUID(),
+      startedAt: (this.deps.now ?? Date.now)(),
+      ...(record && { session: randomUUID() }),
+      toolId,
+      label:
+        start.label ??
+        (paths.length === 1
+          ? displayName(path.basename(paths[0]))
+          : filesOf(paths.length)),
+      words: launch.words ?? {
+        doing: doingOf(launch.action),
+        done: pastTense(launch.action),
+      },
+      action: launch.action,
+      jobs: new Map(jobs.map((job) => [job.id, begun.get(job.id) ?? job])),
+      waiting: new Set(jobs.map(({ id }) => id)),
+      outputs: [],
+      folders: [],
+      ended: false,
+      seen: false,
+      carded: true,
+      rowShown: false,
+      rowSeen: false,
+      paths: [...paths],
+      // One job a file, in order; one that joins them runs on them all.
+      jobFiles: new Map(
+        jobs.map((job, at) => [
+          job.id,
+          jobs.length === paths.length ? [paths[at]] : [...paths],
+        ]),
+      ),
+      start: { ...start, paths: [...paths] },
+      values,
+      retried: false,
+      made: new Map(),
+      looking: [],
+      undone: false,
+    };
+    this.batches = [batch, ...this.batches];
+    this.keepFew();
+    if (
+      before &&
+      before.outputs.length > 0 &&
+      paths.length > 0 &&
+      paths.every((file) => before.outputs.includes(file))
+    ) {
+      this.offer = {
+        kind: kindsOfFiles(before.paths),
+        first: stepOf(before.start),
+        second: stepOf(start),
+        files: new Set([...before.paths, ...paths]),
+      };
+    }
+    record?.({
+      toolId,
+      files: paths,
+      // As each stands now: some may have begun, or ended.
+      jobs: jobs.map((job) => batch.jobs.get(job.id) ?? job),
+      options,
+      values,
+      done: pastTense(launch.action),
+      session: batch.session,
+    });
+    changed();
+    return batch.id;
+  }
+
+  /** One run as its card shows it, by its id, whether or not the panel
+   *  shows it: for the pill a hotkey's run shows. Null once it is gone. */
+  job(id: string): QuickJob | null {
+    const batch = this.batches.find((one) => one.id === id);
+    return batch ? show(batch) : null;
+  }
+
+  /** Whether a run is still under way. */
+  running(id: string): boolean {
+    return this.batches.some((one) => one.id === id && !one.ended);
+  }
+
+  /** A run as its row shows it: Undo only where files can be trashed. */
+  private readonly finishedOf = (batch: Batch) =>
+    asFinished(batch, !!this.deps.look && !!this.deps.trash);
+
+  /** The cards the launcher shows now. An end shown is an end seen. */
+  list(): QuickJob[] {
+    const cards = this.batches.filter(({ carded }) => carded);
+    if (this.deps.visible()) {
+      for (const batch of cards) batch.seen ||= batch.ended;
+    }
+    return cards.map(show);
+  }
+
+  /**
+   * The rows of runs that ended lately, their cards gone: for ten minutes,
+   * the newest three. Those handed out while the panel shows are known by
+   * id until it hides, and are seen from the next show on.
+   */
+  finished(): LauncherItem[] {
+    const now = (this.deps.now ?? Date.now)();
+    const rows = finishedRuns(this.batches.map(this.finishedOf), now);
+    if (this.deps.visible()) {
+      for (const row of rows) {
+        const batch = this.batches.find(({ id }) => id === row.id);
+        if (batch) batch.rowShown = true;
+        this.handed.add(runItemId(row.id));
+      }
+    }
+    return rows.map(finishedItem);
+  }
+
+  /** The files these rows made, not also listed among Recent Outputs. */
+  finishedFiles(): Set<string> {
+    const now = (this.deps.now ?? Date.now)();
+    return new Set(
+      finishedRuns(this.batches.map(this.finishedOf), now).flatMap(
+        ({ id }) => this.batches.find((one) => one.id === id)?.outputs ?? [],
+      ),
+    );
+  }
+
+  /** Whether a row of an ended run was handed to the page this show, and
+   *  is still offered. */
+  offers(itemId: string): boolean {
+    return this.handed.has(itemId) && this.rowOf(itemId) !== null;
+  }
+
+  /** The ended run a row handed out stands for, if it is still offered:
+   *  what it made, and what it was run on. */
+  rowOf(
+    itemId: string,
+  ): { id: string; outputs: string[]; paths: string[] } | null {
+    if (!this.handed.has(itemId)) return null;
+    const now = (this.deps.now ?? Date.now)();
+    const batch = this.batches.find(
+      (one) =>
+        runItemId(one.id) === itemId &&
+        one.ended &&
+        !one.carded &&
+        one.endedAt !== undefined &&
+        now - one.endedAt <= FINISHED_MS,
+    );
+    return batch
+      ? { id: batch.id, outputs: [...batch.outputs], paths: [...batch.paths] }
+      : null;
+  }
+
+  /** The files of a run whose jobs failed, as main recorded them. */
+  private failedFiles(batch: Batch): string[] {
+    return [...batch.jobs.values()]
+      .filter(({ status }) => status === 'failed')
+      .flatMap(({ id }) => batch.jobFiles.get(id) ?? []);
+  }
+
+  /**
+   * Starts again what failed of an ended run, on those files alone, as it
+   * was started; answers with the new run's id. Not twice: the first, if
+   * nothing of it worked, gives way to the new one.
+   */
+  retry(id: string): string {
+    const batch = this.batches.find((one) => one.id === id);
+    if (!batch || !canRetry(batch)) throw new Error('That can’t be done now');
+    const paths = this.failedFiles(batch);
+    const again = this.start({
+      ...batch.start,
+      paths,
+      label:
+        paths.length === 1
+          ? displayName(path.basename(paths[0]))
+          : filesOf(paths.length),
+    });
+    batch.retried = true;
+    if (endedOf(batch).every(({ status }) => status === 'failed')) {
+      this.drop(batch);
+    } else this.deps.changed();
+    return again;
+  }
+
+  /**
+   * What a run's tool opens with to change its settings: the files it ran
+   * on (those that failed, if it failed), and the values it ran with, all
+   * as main recorded them.
+   */
+  settingsOf(id: string): { toolId: string; paths: string[]; values: Values } {
+    const batch = this.batches.find((one) => one.id === id);
+    if (!batch?.ended) throw new Error('That can’t be done now');
+    const failed = this.failedFiles(batch);
+    const worked = endedOf(batch).some(({ status }) => status === 'done');
+    return {
+      toolId: batch.toolId,
+      paths: !worked && failed.length > 0 ? failed : [...batch.paths],
+      values: { ...batch.values },
+    };
+  }
+
+  /** A row handed out, as the page has it, if it is still offered. */
+  itemOf(itemId: string): LauncherItem | null {
+    const row = this.rowOf(itemId);
+    const batch = row && this.batches.find(({ id }) => id === row.id);
+    return batch ? finishedItem(this.finishedOf(batch)) : null;
+  }
+
+  /** Puts a run's row away for good. */
+  dismiss(itemId: string): void {
+    const batch = this.batches.find((one) => runItemId(one.id) === itemId);
+    this.handed.delete(itemId);
+    if (batch) this.drop(batch);
+  }
+
+  /**
+   * The launcher has closed: the cards it showed the end of go, their runs
+   * staying a while as rows; rows it showed are seen; and what was handed
+   * out can't be named again. Those past their ten minutes go for good.
+   */
+  closed(): void {
+    const now = (this.deps.now ?? Date.now)();
+    this.handed.clear();
+    for (const batch of this.batches) {
+      if (batch.seen) batch.carded = false;
+      if (batch.rowShown) batch.rowSeen = true;
+    }
+    this.batches = this.batches.filter(
+      ({ carded, endedAt }) =>
+        carded || (endedAt !== undefined && now - endedAt <= FINISHED_MS),
+    );
+  }
+
+  /** Forgets every run that has ended, and what was handed out: the
+   *  launcher was turned off, or reset. Those under way go on, in History,
+   *  but are no longer shown. */
+  forget(): void {
+    this.handed.clear();
+    this.batches = [];
+    this.offer = null;
+  }
+
+  /**
+   * What two runs done one after the other, the second on what the first
+   * made, are offered as for these files: "Do the same again: Mute Video,
+   * then Compress". Only for files of the same kind that weren't among
+   * those two runs', and only while both tools still run as they did.
+   */
+  againFor(kind: FileKind, paths: readonly string[]): string | null {
+    const offer = this.offer;
+    if (!offer || offer.kind !== kind || paths.length === 0) return null;
+    if (paths.some((file) => offer.files.has(file))) return null;
+    const first = this.stepTitle(offer.first);
+    const second = this.stepTitle(offer.second);
+    if (!first || !second) return null;
+    return `Do the same again: ${first}, then ${second}`;
+  }
+
+  /** Starts the first of the two runs offered again on these files; the
+   *  second starts on what it made, if it made anything. */
+  startAgain(start: Omit<QuickStart, 'toolId'>, kind: FileKind): string {
+    const offer = this.offer;
+    if (!offer || this.againFor(kind, start.paths) === null) {
+      throw new Error('That isn’t offered any more');
+    }
+    const id = this.start({ ...offer.first, ...start });
+    const batch = this.batches.find((one) => one.id === id);
+    if (batch) batch.next = { ...offer.second };
+    return id;
+  }
+
+  /** A step's name: its choice's title, or its tool's action. */
+  private stepTitle({ toolId, choice }: Step): string | null {
+    const launch = this.deps.launchOf(toolId);
+    if (!launch || !this.can(toolId)) return null;
+    if (choice === undefined) return launch.action;
+    return launch.choices?.find(({ id }) => id === choice)?.title ?? null;
+  }
+
+  /** Does what was asked to one, by names from the page, which is untrusted.
+   *  Answers with the files it is about. A run that has gone on over a
+   *  minute is cancelled only when asked twice. */
+  act(id: unknown, action: unknown): QuickAct {
+    // Only a card the panel shows now: nothing named in an earlier show
+    // can be acted on once it has hidden.
+    const batch = this.deps.visible()
+      ? this.batches.find((one) => one.id === id && one.carded)
+      : undefined;
+    const shown = batch && show(batch);
+    const asked = shown && quickJobAsks(shown).find((one) => one === action);
+    if (!batch || !asked) throw new Error('That can’t be done now');
+    if (asked === 'session') {
+      if (!batch.session) throw new Error('That can’t be done now');
+      return {
+        action: asked,
+        files: [],
+        session: { toolId: batch.toolId, id: batch.session },
+      };
+    }
+    // Tried again by `retry`, or opened: the caller says which, as one
+    // whose toolkit is missing opens, where that is installed.
+    if (asked === 'retry' || asked === 'settings') {
+      return { action: asked, files: [], settings: this.settingsOf(batch.id) };
+    }
+    if (asked === 'cancel') {
+      const ran = (this.deps.now ?? Date.now)() - batch.startedAt;
+      if (ran > CANCEL_ASKS_MS && !this.confirm.ask(`cancel ${batch.id}`)) {
+        return {
+          action: asked,
+          files: [],
+          ask: cancelQuestion(shown.title, ran),
+        };
+      }
+      batch.cancelled = true;
+      batch.next = undefined;
+      for (const jobId of batch.waiting) this.deps.queue.cancel(jobId);
+    } else if (asked !== 'background' && asked !== 'copy') {
+      // Opened, shown or put away: no more to say of it. Its text copied,
+      // it stays, to be opened or shown too.
+      this.drop(batch);
+    }
+    return { action: asked, files: [...batch.outputs] };
+  }
+
+  /** At most KEPT_RUNS: the oldest that have ended go first. */
+  private keepFew(): void {
+    while (this.batches.length > KEPT_RUNS) {
+      const at = this.batches.findLastIndex(({ ended }) => ended);
+      if (at === -1) return;
+      this.batches.splice(at, 1);
+    }
+  }
+
+  private batchOf(jobId: string): Batch | undefined {
+    return this.batches.find(({ waiting }) => waiting.has(jobId));
+  }
+
+  private drop(batch: Batch): void {
+    this.batches = this.batches.filter((one) => one !== batch);
+    this.deps.changed();
+  }
+
+  private update(job: ToolJob): void {
+    this.starting?.set(job.id, job);
+    const batch = this.batchOf(job.id);
+    if (!batch) return;
+    batch.jobs.set(job.id, job);
+    if (job.status === 'queued' || job.status === 'running') {
+      this.deps.changed();
+      return;
+    }
+    const outputs = this.deps.queue.outputsOf(job.id);
+    batch.outputs.push(...outputs);
+    batch.folders.push(...(this.deps.queue.foldersOf?.(job.id) ?? []));
+    // What each is as it ends, so Undo can tell it is still the run's own.
+    const look = this.deps.look;
+    if (look) {
+      batch.looking.push(
+        Promise.all(
+          outputs.map(async (file) => {
+            const found = await look(file).catch(() => null);
+            batch.made.set(file, found);
+          }),
+        ).then(() => undefined),
+      );
+    }
+    this.leave(batch, job.id);
+  }
+
+  /**
+   * ⌘Z: undoes the newest run, if it ended within the last ten seconds;
+   * after that, only its row in ⌘K can. Says what was done.
+   */
+  undoLatest(): Promise<string> {
+    // Only for the person, with the panel there to say what was done.
+    if (!this.deps.visible()) return Promise.resolve(undoNote(0, 0));
+    const now = (this.deps.now ?? Date.now)();
+    const newest = this.batches
+      .filter(({ ended }) => ended)
+      .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];
+    if (
+      !newest ||
+      newest.endedAt === undefined ||
+      now - newest.endedAt > UNDO_KEY_MS
+    ) {
+      return Promise.resolve(undoNote(0, 0));
+    }
+    return this.undo(newest);
+  }
+
+  /** Undo from the row of a run that ended lately, handed out this show. */
+  undoRow(itemId: string): Promise<string> {
+    const row = this.rowOf(itemId);
+    const batch = row && this.batches.find(({ id }) => id === row.id);
+    if (!batch) throw new Error('That isn’t offered any more');
+    return this.undo(batch);
+  }
+
+  /**
+   * Moves to the Trash what a run made: only the files it recorded making,
+   * unchanged since, never a file a run was run on nor one another run
+   * made; the rest are left, and said. Once: a second Undo does nothing.
+   * The run is then put away.
+   */
+  private async undo(batch: Batch): Promise<string> {
+    const { look, trash } = this.deps;
+    if (batch.undone || !look || !trash) return undoNote(0, 0);
+    batch.undone = true;
+    await Promise.all(batch.looking);
+    const others = new Set(
+      this.batches
+        .filter((one) => one !== batch)
+        .flatMap(({ outputs }) => outputs),
+    );
+    const originals = new Set(this.batches.flatMap(({ paths }) => paths));
+    const now = new Map(
+      await Promise.all(
+        batch.outputs.map(
+          async (file) => [file, await look(file).catch(() => null)] as const,
+        ),
+      ),
+    );
+    const plan = undoPlan({
+      made: batch.outputs,
+      recorded: batch.made,
+      now,
+      originals,
+      others,
+    });
+    let moved = 0;
+    for (const file of plan.trash) {
+      try {
+        await trash(file);
+        moved += 1;
+      } catch (error) {
+        console.warn('[launcher] Couldn’t move a file to the Trash:', error);
+      }
+    }
+    // A folder the run made for its files goes too, once they have left it
+    // empty: never one that something else is in, nor any it didn't make.
+    if (moved > 0) await this.trashEmptied(batch.folders);
+    // Nothing could go (its files are being run on, say): it stays, to be
+    // undone later.
+    if (moved === 0) {
+      batch.undone = false;
+      return undoNote(0, batch.outputs.length);
+    }
+    this.drop(batch);
+    return undoNote(moved, batch.outputs.length - moved);
+  }
+
+  /** Moves to the Trash those of `folders` that are now empty. */
+  private async trashEmptied(folders: readonly string[]): Promise<void> {
+    const { emptyFolder, trash } = this.deps;
+    if (!emptyFolder || !trash) return;
+    for (const folder of new Set(folders)) {
+      try {
+        if (await emptyFolder(folder)) await trash(folder);
+      } catch (error) {
+        console.warn('[launcher] Couldn’t move a folder to the Trash:', error);
+      }
+    }
+  }
+
+  private leave(batch: Batch, jobId: string): void {
+    batch.waiting.delete(jobId);
+    if (batch.waiting.size > 0) return this.deps.changed();
+    // Nothing left but what was cancelled, on purpose.
+    if (endedOf(batch).length === 0) return this.drop(batch);
+    batch.ended = true;
+    batch.endedAt = (this.deps.now ?? Date.now)();
+    // The second of two steps, on what the first made: only if it made
+    // something.
+    if (batch.next && !batch.cancelled && batch.outputs.length > 0) {
+      const next = batch.next;
+      batch.next = undefined;
+      try {
+        this.start({ ...next, paths: [...batch.outputs] });
+      } catch (error) {
+        console.warn('[launcher] The second step couldn’t start:', error);
+      }
+    }
+    if (!this.deps.visible()) {
+      const { title, detail } = show(batch);
+      this.deps.notify({
+        title,
+        body: detail,
+        outputs: [...batch.outputs],
+        ms: batch.endedAt - batch.startedAt,
+      });
+    }
+    this.deps.changed();
+  }
+}
+
+/** A step as it was started, without its files. */
+const stepOf = ({ toolId, choice, typed }: QuickStart): Step => ({
+  toolId,
+  ...(choice !== undefined && { choice }),
+  ...(typed && { typed }),
+});
+
+/** The kind they all are, by their names, or "file". */
+function kindsOfFiles(paths: readonly string[]): FileKind {
+  const kinds = paths.map((file) => kindOf(path.basename(file)));
+  return kinds.every((kind) => kind === kinds[0])
+    ? (kinds[0] ?? 'file')
+    : 'file';
+}
+
+/** A run as its row needs it; what it made can be undone if `undoable`. */
+function asFinished(batch: Batch, undoable = false) {
+  const { state, title, detail, made } = show(batch);
+  return {
+    id: batch.id,
+    title,
+    detail,
+    state: state === 'failed' ? ('failed' as const) : ('done' as const),
+    made,
+    endedAt: batch.ended ? (batch.endedAt ?? 0) : Number.NEGATIVE_INFINITY,
+    carded: batch.carded || !batch.ended,
+    seen: batch.rowSeen,
+    retry: canRetry(batch),
+    undo: undoable && !batch.undone && batch.outputs.length > 0,
+  };
+}
+
+/** Whether what failed of a run can be tried again: once, after it ended. */
+const canRetry = (batch: Batch) =>
+  batch.ended &&
+  !batch.retried &&
+  [...batch.jobs.values()].some(({ status }) => status === 'failed');
+
+const endedOf = ({ jobs }: Batch) =>
+  [...jobs.values()].filter(
+    ({ status }) => status === 'done' || status === 'failed',
+  );
+
+/** What a run is doing, for a tool without words of its own: "Trimming". */
+function doingOf(action: string): string {
+  const doing = action.includes(' ') ? 'Working' : progressive(action);
+  return doing === 'Working' ? 'Working on' : doing;
+}
+
+const filesOf = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`;
+
+function show(batch: Batch): QuickJob {
+  const { id, toolId, label, outputs, ended, endedAt } = batch;
+  return {
+    id,
+    toolId,
+    label,
+    ...(ended ? showEnded(batch) : showRunning(batch)),
+    made: ended ? outputs.length : 0,
+    ...(endedAt !== undefined && { endedAt }),
+    ...(batch.session && { opens: true as const }),
+    ...(canRetry(batch) && { retry: true as const }),
+    ...(ended && allText(outputs) && { copies: true as const }),
+  };
+}
+
+type Shown = Omit<
+  QuickJob,
+  'id' | 'made' | 'toolId' | 'label' | 'endedAt' | 'retry' | 'opens' | 'copies'
+>;
+
+function showRunning({ words, jobs, waiting }: Batch): Shown {
+  const { doing } = words;
+  const all = [...jobs.values()];
+  const [only] = all;
+  // One unknown leaves the whole unknown only if it is all there is.
+  const known = all.some(
+    ({ status, progress }) => status !== 'running' || progress !== null,
+  );
+  const total = all.reduce(
+    (sum, { status, progress }) =>
+      sum +
+      (status === 'queued' || status === 'running' ? (progress ?? 0) : 100),
+    0,
+  );
+  const started = all.some(({ status }) => status !== 'queued');
+  const progress =
+    started && known && all.length > 0 ? Math.round(total / all.length) : null;
+  return {
+    title:
+      all.length === 1
+        ? `${doing} ${only.input}`
+        : `${doing} ${filesOf(all.length)}`,
+    detail: !started
+      ? 'Waiting for other work to finish'
+      : all.length > 1
+        ? `${all.length - waiting.size} of ${all.length} done`
+        : progress === null
+          ? 'Starting…'
+          : `${progress}%`,
+    state: 'running',
+    progress,
+  };
+}
+
+function showEnded(batch: Batch): Shown {
+  const { words, action } = batch;
+  const ended = endedOf(batch);
+  const failed = ended.filter(({ status }) => status === 'failed');
+  const worked = ended.length - failed.length;
+  const [first] = failed;
+  const why =
+    first && `${first.input}: ${first.error ?? 'Something went wrong.'}`;
+  if (worked === 0) {
+    return {
+      title: `${action} failed`,
+      detail: failed.length > 1 ? `${filesOf(failed.length)}. ${why}` : why,
+      state: 'failed',
+      progress: null,
+    };
+  }
+  // What was saved, in size: "61 MB, 75% smaller" for one that makes files
+  // smaller.
+  const saved = ended.filter(
+    ({ status, outputs }) => status === 'done' && outputs.length > 0,
+  );
+  const sizes =
+    batch.outputs.length > 0
+      ? sizesSaid(saved, { smaller: action === 'Compress' })
+      : null;
+  if (ended.length === 1) {
+    const [only] = ended;
+    return {
+      title: `${words.done} ${only.input}`,
+      detail: [
+        // A run can end with nothing to save (already as small as it gets),
+        // and its note says why.
+        batch.outputs.length > 0 &&
+          `Saved as ${batch.outputs.map((file) => path.basename(file)).join(', ')}${sizes ? ` (${sizes})` : ''}.`,
+        only.note,
+      ]
+        .filter(Boolean)
+        .join(' '),
+      state: 'done',
+      progress: null,
+    };
+  }
+  return {
+    title: first
+      ? `${words.done} ${filesOf(worked)}, ${failed.length} failed`
+      : `${words.done} ${filesOf(worked)}`,
+    detail: first
+      ? `${failed.length} failed. ${why}`
+      : batch.outputs.length > 0
+        ? sizes
+          ? `All saved: ${sizes}.`
+          : 'All saved.'
+        : 'Nothing needed saving.',
+    state: 'done',
+    progress: null,
+  };
+}

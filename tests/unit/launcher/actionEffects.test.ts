@@ -1,0 +1,435 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+
+import {
+  type ActionDeps,
+  openInMainWindow,
+  runItem,
+  runJobAction,
+} from '../../../main/launcher/service/actions';
+import { Effects } from '../../../main/launcher/service/effects';
+import type { Effect } from '../../../shared/launcher/effects';
+import type { RunResult } from '../../../shared/launcher/types';
+
+// Each action of the launcher used to call Electron itself: hide the panel,
+// open a file, write the clipboard. Now it lists effects, and the screen
+// carries them out. These pin each action's list to the calls the old code
+// made, in the order it made them.
+
+const APP = 'app:/Applications/Mail.app';
+const FILE = 'file:/Users/me/Movies/clip.mov';
+const OUTPUT = 'output:/Users/me/Offlane/clip.mp4';
+
+/** The launcher's deps, with only what these actions use, and a record of
+ *  what was learnt and trashed. */
+function fakeDeps(overrides: Partial<ActionDeps> = {}) {
+  const used: string[] = [];
+  const trashed: string[] = [];
+  const batches: Effect[][] = [];
+  const fx = new Effects(async (list) => {
+    batches.push([...list]);
+    if (
+      list.some(
+        (one) => one.kind === 'open' && 'path' in one && one.path === '/gone',
+      )
+    ) {
+      throw new Error('The file “gone” couldn’t be opened.');
+    }
+    return true;
+  });
+  const files = new Map([
+    [FILE, { path: '/Users/me/Movies/clip.mov', mtime: null, folder: false }],
+  ]);
+  const outputs = new Map([
+    [
+      OUTPUT,
+      { path: '/Users/me/Offlane/clip.mp4', mtime: null, folder: false },
+    ],
+  ]);
+  const none = { has: () => false, lookup: () => null };
+  const deps = {
+    fx,
+    visible: () => true,
+    catalog: {
+      ids: new Set(['compress-video']),
+      names: new Map([['compress-video', 'Compress Video']]),
+      accepts: new Map(),
+      readiness: [],
+      launches: () => new Map(),
+    },
+    version: '1.0.0',
+    trash: async (file: string) => void trashed.push(file),
+    externalTools: { status: () => ({ ytdlp: { enabled: false } }) },
+    manager: { list: () => [], pause: () => {}, resume: () => {} },
+    getSaveFolder: () => '/Users/me/Offlane',
+    store: {
+      recordUse: (itemId: string) => used.push(itemId),
+      forget: () => {},
+      calcEntry: () => undefined,
+      recordCalc: () => {},
+      getSettings: () => ({ useFinderSelection: false, saveResults: 'folder' }),
+      kindUse: () => ({}),
+      recordKind: () => {},
+    },
+    apps: {
+      has: (id: string) => id === APP,
+      lookup: (id: string) =>
+        id === APP ? { path: '/Applications/Mail.app' } : undefined,
+      find: () => undefined,
+      admit: () => {},
+    },
+    files: {
+      has: (id: string) => files.has(id),
+      lookup: (id: string) => files.get(id),
+      forget: () => {},
+    },
+    outputs: {
+      has: (id: string) => outputs.has(id),
+      lookup: (id: string) => outputs.get(id),
+      forget: () => {},
+    },
+    recent: { has: () => false, lookup: () => undefined },
+    copiedLink: { lookup: () => null },
+    finder: { lookup: () => null },
+    held: { ...none, state: () => null, paths: () => [] },
+    quickRuns: {
+      offers: () => false,
+      rowOf: () => undefined,
+      itemOf: () => undefined,
+    },
+    system: { refused: () => false },
+    timers: { has: () => false },
+    clipboard: { has: () => false },
+    snippets: { has: () => false },
+    scripts: { has: () => false, admit: () => {}, titleOf: () => null },
+    quicklinks: { get: () => undefined },
+    ready: new Set(['compress-video']),
+    launches: { get: () => undefined },
+    optionsOf: () => undefined,
+    chooseFiles: async () => {},
+    cameFrom: () => 'Safari',
+    ...overrides,
+  } as unknown as ActionDeps;
+  return { deps, used, trashed, batches };
+}
+
+/** Runs an action as the page asks it, collecting what it lists. */
+async function run(
+  request: Record<string, unknown>,
+  overrides: Partial<ActionDeps> = {},
+) {
+  const fake = fakeDeps(overrides);
+  const acted = await fake.deps.fx.collect(() =>
+    runItem({ query: '', ...request }, fake.deps),
+  );
+  return {
+    ...fake,
+    result: acted.value,
+    /** What was carried out during the call, then what came back. */
+    effects: [...fake.batches.flat(), ...acted.effects],
+  };
+}
+
+const hide: Effect = { kind: 'hide' };
+
+describe('each action lists what the old code did, in its order', () => {
+  test('an app: open, show in Finder, copy its path', async () => {
+    const open = await run({ itemId: APP, action: 'open' });
+    assert.deepEqual(open.effects, [
+      hide,
+      { kind: 'open', path: '/Applications/Mail.app' },
+    ]);
+    assert.deepEqual(open.result, { kind: 'done', hide: true });
+    // Learnt only once it was done.
+    assert.deepEqual(open.used, [APP]);
+
+    const reveal = await run({ itemId: APP, action: 'reveal' });
+    assert.deepEqual(reveal.effects, [
+      hide,
+      { kind: 'reveal', paths: ['/Applications/Mail.app'] },
+    ]);
+
+    // Written before the panel goes, as any copy is.
+    const copy = await run({ itemId: APP, action: 'copy-path' });
+    assert.deepEqual(copy.effects, [
+      { kind: 'copy', text: '/Applications/Mail.app' },
+      hide,
+    ]);
+  });
+
+  test('an app that can’t be opened isn’t learnt as used', async () => {
+    const fake = fakeDeps({
+      apps: {
+        has: (id: string) => id === APP,
+        lookup: () => ({ path: '/gone' }),
+      } as unknown as ActionDeps['apps'],
+    });
+    await assert.rejects(
+      fake.deps.fx.collect(() =>
+        runItem({ itemId: APP, action: 'open', query: '' }, fake.deps),
+      ),
+      /couldn’t be opened/,
+    );
+    assert.deepEqual(fake.used, []);
+  });
+
+  test('a file: open, reveal, preview, copy it, its path or its name', async () => {
+    const path = '/Users/me/Movies/clip.mov';
+    const cases: [string, Effect[], boolean][] = [
+      ['open', [hide, { kind: 'open', path }], true],
+      ['reveal', [hide, { kind: 'reveal', paths: [path] }], true],
+      // The panel stays, behind the preview.
+      ['quick-look', [{ kind: 'quickLook', path }], false],
+      ['copy-file', [{ kind: 'copy', files: [path] }, hide], true],
+      ['copy-path', [{ kind: 'copy', text: path }, hide], true],
+      ['copy-name', [{ kind: 'copy', text: 'clip.mov' }, hide], true],
+    ];
+    for (const [action, effects, hides] of cases) {
+      const done = await run({ itemId: FILE, action });
+      assert.deepEqual(done.effects, effects, action);
+      assert.equal((done.result as { hide: boolean }).hide, hides, action);
+      // A file's use is never learnt.
+      assert.deepEqual(done.used, [], action);
+    }
+  });
+
+  test('an output is a file, by the path the service recorded', async () => {
+    const done = await run({ itemId: OUTPUT, action: 'open' });
+    assert.deepEqual(done.effects, [
+      hide,
+      { kind: 'open', path: '/Users/me/Offlane/clip.mp4' },
+    ]);
+  });
+
+  test('Move to Trash asks again, then trashes it itself: no effect', async () => {
+    const fake = fakeDeps();
+    const once = await fake.deps.fx.collect(() =>
+      runItem({ itemId: FILE, action: 'trash', query: '' }, fake.deps),
+    );
+    assert.deepEqual(once.value, { kind: 'done', hide: false, confirm: true });
+    assert.deepEqual(fake.trashed, []);
+    const twice = await fake.deps.fx.collect(() =>
+      runItem({ itemId: FILE, action: 'trash', query: '' }, fake.deps),
+    );
+    assert.deepEqual(twice.value, {
+      kind: 'done',
+      hide: false,
+      toast: 'Moved to Trash',
+    });
+    assert.deepEqual(fake.trashed, ['/Users/me/Movies/clip.mov']);
+    assert.deepEqual([...fake.batches.flat(), ...twice.effects], []);
+  });
+
+  test('a search on the web opens what was typed, encoded whole', async () => {
+    const done = await run({
+      itemId: 'fallback:google',
+      action: 'open',
+      query: 'a&b=c',
+    });
+    assert.deepEqual(done.effects, [
+      hide,
+      { kind: 'open', url: 'https://www.google.com/search?q=a%26b%3Dc' },
+    ]);
+  });
+
+  test('a pane of System Settings opens by its own link', async () => {
+    const done = await run({
+      itemId: 'setting:com.apple.BluetoothSettings',
+      action: 'open',
+    });
+    assert.deepEqual(done.effects, [
+      hide,
+      {
+        kind: 'open',
+        url: 'x-apple.systempreferences:com.apple.BluetoothSettings',
+      },
+    ]);
+  });
+
+  test('a tool opens in the main window, going back to the app it came from', async () => {
+    const done = await run({ itemId: 'tool:compress-video', action: 'open' });
+    assert.deepEqual(done.effects, [
+      {
+        kind: 'openPage',
+        request: { path: '/compress-video', from: 'Safari' },
+      },
+    ]);
+    assert.deepEqual(done.used, ['tool:compress-video']);
+    // Behind what you were doing: nothing to go back to.
+    const behind = await run({
+      itemId: 'tool:compress-video',
+      action: 'open-background',
+    });
+    assert.deepEqual(behind.effects, [
+      {
+        kind: 'openPage',
+        request: { path: '/compress-video', background: true },
+      },
+    ]);
+  });
+
+  test('app commands: History, Show Save Folder, Keep Open, Choose Files', async () => {
+    const history = await run({ itemId: 'command:history', action: 'run' });
+    assert.deepEqual(history.effects, [
+      { kind: 'openPage', request: { path: '/history', from: 'Safari' } },
+    ]);
+    const folder = await run({
+      itemId: 'command:show-save-folder',
+      action: 'run',
+    });
+    assert.deepEqual(folder.effects, [
+      hide,
+      { kind: 'open', path: '/Users/me/Offlane' },
+    ]);
+    const keep = await run({ itemId: 'command:keep-open', action: 'run' });
+    assert.deepEqual(keep.effects, [{ kind: 'show' }, { kind: 'keepOpen' }]);
+    // The panel shows before the dialog, which is put up over it.
+    let shownFirst = false;
+    const fake = fakeDeps();
+    fake.deps.chooseFiles = async () => {
+      shownFirst = fake.batches.flat().some(({ kind }) => kind === 'show');
+    };
+    await fake.deps.fx.collect(() =>
+      runItem(
+        { itemId: 'command:choose-file', action: 'run', query: '' },
+        fake.deps,
+      ),
+    );
+    assert.equal(shownFirst, true);
+  });
+
+  test('Pause All Downloads says so, and asks nothing of the screen', async () => {
+    const done = await run({
+      itemId: 'command:pause-downloads',
+      action: 'run',
+    });
+    assert.deepEqual(done.effects, []);
+    assert.equal(
+      (done.result as { toast?: string }).toast,
+      'No downloads to pause',
+    );
+  });
+
+  test('a calculation’s answer is copied, then the panel goes', async () => {
+    const done = await run({
+      itemId: 'calc:answer',
+      action: 'copy-result',
+      calc: { expression: '2+2', result: '4', copy: '4' },
+    });
+    assert.deepEqual(done.effects, [{ kind: 'copy', text: '4' }, hide]);
+  });
+
+  test('anything not handed out this show is refused, asking nothing', async () => {
+    for (const request of [
+      { itemId: 'app:/bin/sh', action: 'open' },
+      { itemId: 'file:/etc/passwd', action: 'open' },
+      { itemId: APP, action: 'trash' },
+      { itemId: 'command:rm-rf', action: 'run' },
+      { itemId: 'tool:not-a-tool', action: 'open' },
+    ]) {
+      const fake = fakeDeps();
+      await assert.rejects(
+        fake.deps.fx.collect(() =>
+          runItem({ query: '', ...request }, fake.deps),
+        ),
+        /Unknown item or action/,
+        JSON.stringify(request),
+      );
+      assert.deepEqual(fake.batches, [], JSON.stringify(request));
+      assert.deepEqual(fake.used, [], JSON.stringify(request));
+    }
+  });
+});
+
+describe('a quick conversion’s card', () => {
+  /** A finished run that made one file, asked `action`. */
+  const card = (action: string, extra: Record<string, unknown> = {}) =>
+    fakeDeps({
+      quickRuns: {
+        act: () => ({
+          action,
+          files: ['/Users/me/Offlane/clip.mp4'],
+          ...extra,
+        }),
+      } as unknown as ActionDeps['quickRuns'],
+    });
+
+  test('open, show in Finder, or leave it running in the background', async () => {
+    const cases: [string, Effect[]][] = [
+      ['open', [hide, { kind: 'open', path: '/Users/me/Offlane/clip.mp4' }]],
+      [
+        'reveal',
+        [hide, { kind: 'reveal', paths: ['/Users/me/Offlane/clip.mp4'] }],
+      ],
+      ['background', [hide]],
+      ['cancel', []],
+      ['dismiss', []],
+    ];
+    for (const [action, effects] of cases) {
+      const fake = card(action);
+      const acted = await fake.deps.fx.collect(() =>
+        runJobAction('run-1', action, fake.deps),
+      );
+      assert.deepEqual(acted.effects, effects, action);
+    }
+  });
+
+  test('its session opens in History, by the ids the service made', async () => {
+    const fake = card('open', {
+      session: { toolId: 'compress-video', id: 's 1' },
+    });
+    const acted = await fake.deps.fx.collect(() =>
+      runJobAction('run-1', 'open', fake.deps),
+    );
+    assert.deepEqual(acted.effects, [
+      {
+        kind: 'openPage',
+        request: {
+          path: '/compress-video?session_id=s%201',
+          from: 'Safari',
+        },
+      },
+    ]);
+  });
+
+  test('asked again to be sure: nothing is done yet', async () => {
+    const fake = card('cancel', { ask: 'Cancel it? It has run 2 minutes.' });
+    const acted = await fake.deps.fx.collect(() =>
+      runJobAction('run-1', 'cancel', fake.deps),
+    );
+    assert.deepEqual(acted.value, { ask: 'Cancel it? It has run 2 minutes.' });
+    assert.deepEqual(acted.effects, []);
+  });
+});
+
+describe('opening a page in the main window', () => {
+  test('carries the files and values only together, and a link’s start', async () => {
+    const { deps } = fakeDeps();
+    const acted = await deps.fx.collect((): RunResult => {
+      openInMainWindow('/x', deps, {
+        values: { a: 1 },
+        start: true,
+      });
+      return openInMainWindow('/y', deps, {
+        items: [],
+        values: { a: 1 },
+        link: 'https://example.com/v',
+        start: true,
+      });
+    });
+    assert.deepEqual(acted.effects, [
+      { kind: 'openPage', request: { path: '/x', from: 'Safari' } },
+      {
+        kind: 'openPage',
+        request: {
+          path: '/y',
+          items: [],
+          values: { a: 1 },
+          link: 'https://example.com/v',
+          start: true,
+          from: 'Safari',
+        },
+      },
+    ]);
+  });
+});

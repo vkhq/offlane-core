@@ -1,0 +1,654 @@
+// What the launcher remembers between launches, in userData/launcher.json:
+// how often and how lately each item was used (frecency), which items each
+// query prefix led to (affinity), the last sums copied, the links saved, items'
+// aliases and hotkeys, what is to be done at a time (timers), and which
+// scripts were approved to run. Written debounced and atomically by
+// JsonFile; flushed on quit. No Electron import, so unit tests can load it.
+import {
+  type CalcAnswer,
+  type CalcEntry,
+  calcItemId,
+  checkAnswer,
+  MAX_CALC_HISTORY,
+} from '../../../shared/launcher/calc/types';
+import {
+  type Binding,
+  type Bindings,
+  readBindings,
+} from '../../../shared/launcher/bindings';
+import {
+  MAX_QUICKLINKS,
+  type Quicklink,
+  quicklinkItemId,
+  readQuicklink,
+} from '../../../shared/launcher/quicklinks';
+import {
+  affinityKeys,
+  AFFINITY_HALF_LIFE,
+  bump,
+  type FrecencyTable,
+  isEntry,
+  MAX_ENTRIES,
+  prune,
+} from '../../../shared/launcher/frecency';
+import {
+  DEFAULT_CLIPBOARD,
+  isRetention,
+  readExcluded,
+} from '../../../shared/launcher/clipboard';
+import {
+  DEFAULT_HOTKEY,
+  isValidAccelerator,
+} from '../../../shared/launcher/hotkey';
+import { type Job, readJobs } from '../../../shared/launcher/timers';
+import {
+  HINT_IDS,
+  type HintId,
+  HINT_OPENS,
+  isHintId,
+} from '../../../shared/launcher/hints';
+import {
+  isActionKey,
+  MAX_HIDDEN,
+  MAX_PINS,
+  readIds,
+  readItemIds,
+} from '../../../shared/launcher/pins';
+import type { LauncherSettings } from '../../../shared/launcher/types';
+import { JsonFile } from '../../storage/json-file';
+
+/** launcher.json, version 1. */
+export interface LauncherData {
+  v: 1;
+  /** Item id → [score, time]. */
+  frecency: FrecencyTable;
+  /** Query prefix (1–4 characters) → item id → [score, time]. */
+  affinity: Record<string, FrecencyTable>;
+  /** File kind → tool id, or a tool's id and one of its choices
+   *  ("convert-audio:wav") → [score, time]: what files of a kind are opened
+   *  in, or had done to them. Never which files. */
+  kindAffinity: Record<string, FrecencyTable>;
+  /** The last calculations whose answer was copied, the latest first. */
+  calcHistory: CalcEntry[];
+  /** The links the person saved, the oldest first. */
+  quicklinks: Quicklink[];
+  /** The aliases and hotkeys given to items. */
+  bindings: Bindings;
+  /** What is to be done at a time. */
+  jobs: Job[];
+  /** Scripts approved to run: by their real path, the SHA-256 of what was
+   *  approved. Anything else in the file isn't run without asking. */
+  scriptApprovals: Record<string, string>;
+  /** The key a script's id is a keyed hash of its path with, as base64:
+   *  made the first time it is needed. */
+  scriptKey?: string;
+  /** The launcher's settings, as changed from their defaults. */
+  settings: Partial<LauncherSettings>;
+  /** What is kept at the top: items of the empty launcher, and, by kind of
+   *  file, actions offered for it (a tool's id, or that and its choice's).
+   *  Never which files. */
+  pins: Pins;
+  /** What the launcher never lists: items, and actions offered for files. */
+  hidden: Hidden;
+  /** The first-run hints done or dismissed, and how often the launcher
+   *  has been opened, up to the number past which none shows. */
+  hints: { done: HintId[]; opens: number };
+}
+
+export interface Pins {
+  items: string[];
+  actions: Record<string, string[]>;
+}
+
+export interface Hidden {
+  items: string[];
+  actions: string[];
+}
+
+const empty = (): LauncherData => ({
+  v: 1,
+  frecency: {},
+  affinity: {},
+  kindAffinity: {},
+  calcHistory: [],
+  quicklinks: [],
+  bindings: {},
+  jobs: [],
+  scriptApprovals: {},
+  settings: {},
+  pins: { items: [], actions: {} },
+  hidden: { items: [], actions: [] },
+  hints: { done: [], opens: 0 },
+});
+
+/** The most scripts' approvals kept. */
+const MAX_APPROVALS = 500;
+const SHA256 = /^[0-9a-f]{64}$/;
+/** A folder's or a file's path, as kept: absolute, and of sane length. */
+const isPath = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.startsWith('/') &&
+  value.length <= 1024 &&
+  !value.includes('\0');
+
+/** The longest item id kept: anything longer isn't one of ours. */
+const MAX_ID = 512;
+
+/** What is learnt for a kind of file: a tool's id, or that and one of its
+ *  choices ("convert-audio:wav"). Never a file's name. */
+const KIND_KEY = /^[a-z0-9-]{1,64}(:[a-z0-9-]{1,32})?$/;
+
+/** The kinds of file what is done to them is learnt for. */
+const isKind = (kind: string) =>
+  ['video', 'audio', 'image', 'pdf', 'file'].includes(kind);
+
+export class LauncherStore {
+  private readonly file: JsonFile<LauncherData>;
+  private data: LauncherData;
+
+  constructor(
+    filePath: string,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.file = new JsonFile(filePath, 1000);
+    this.data = clean(this.file.read(empty()));
+  }
+
+  /**
+   * Notes a use of `itemId`, typed as `query`: its frecency goes up by
+   * `weight` (1 for the main action), and each prefix of the query learns
+   * that it led here.
+   */
+  recordUse(itemId: string, query: string, weight = 1): void {
+    if (!itemId || itemId.length > MAX_ID) return;
+    const now = this.now();
+    const { frecency, affinity } = this.data;
+    frecency[itemId] = bump(frecency[itemId], now, weight);
+    for (const key of affinityKeys(query)) {
+      const table = (affinity[key] ??= {});
+      table[itemId] = bump(table[itemId], now, weight, AFFINITY_HALF_LIFE);
+    }
+    this.data = {
+      ...this.data,
+      frecency: prune(frecency, now),
+      affinity: pruneAffinity(affinity, now),
+    };
+    this.file.write(this.data);
+  }
+
+  /** Notes that a file of this kind was opened in a tool, or had one of its
+   *  choices done to it: the whole action is learnt beside the tool. */
+  recordKind(kind: string, toolId: string, choice?: string): void {
+    if (!isKind(kind) || !KIND_KEY.test(toolId)) return;
+    const now = this.now();
+    const table = { ...this.data.kindAffinity[kind] };
+    table[toolId] = bump(table[toolId], now);
+    const action = choice === undefined ? null : `${toolId}:${choice}`;
+    if (action !== null && KIND_KEY.test(action)) {
+      table[action] = bump(table[action], now);
+    }
+    this.data = {
+      ...this.data,
+      kindAffinity: { ...this.data.kindAffinity, [kind]: prune(table, now) },
+    };
+    this.file.write(this.data);
+  }
+
+  /** What files of this kind are opened in. Read only. */
+  kindUse(kind: string): FrecencyTable {
+    return this.data.kindAffinity[kind] ?? {};
+  }
+
+  /** The action done last to a file of this kind: a tool's id, or a tool's
+   *  id and its choice, the latter when both were done at once. */
+  lastKind(kind: string): string | undefined {
+    let last: [string, number] | undefined;
+    for (const [key, [, time]] of Object.entries(this.kindUse(kind))) {
+      if (
+        !last ||
+        time > last[1] ||
+        (time === last[1] && key.includes(':') && !last[0].includes(':'))
+      ) {
+        last = [key, time];
+      }
+    }
+    return last?.[0];
+  }
+
+  /** Keeps a calculation; the same one again moves to the top. */
+  recordCalc(answer: CalcAnswer): void {
+    const { calcHistory } = this.data;
+    const others = calcHistory.filter(
+      ({ expression }) => expression !== answer.expression,
+    );
+    // Its time is its id, so no two are the same.
+    const at = Math.max(this.now(), (calcHistory[0]?.at ?? 0) + 1);
+    this.data = {
+      ...this.data,
+      calcHistory: [{ ...answer, at }, ...others].slice(0, MAX_CALC_HISTORY),
+    };
+    this.file.write(this.data);
+  }
+
+  /** The calculations kept, the latest first. Read only. */
+  calcHistory(): readonly CalcEntry[] {
+    return this.data.calcHistory;
+  }
+
+  /** The calculation kept as `itemId`, if it is still. */
+  calcEntry(itemId: string): CalcEntry | undefined {
+    return this.data.calcHistory.find((entry) => calcItemId(entry) === itemId);
+  }
+
+  /** The links saved. Read only. */
+  quicklinks(): readonly Quicklink[] {
+    return this.data.quicklinks;
+  }
+
+  /** Keeps a link: a new one, or in place of the one with its id. Written at
+   *  once, as it was made by hand. */
+  saveQuicklink(link: Quicklink): void {
+    const { quicklinks } = this.data;
+    const at = quicklinks.findIndex(({ id }) => id === link.id);
+    if (at < 0 && quicklinks.length >= MAX_QUICKLINKS) {
+      throw new Error(`There can be ${MAX_QUICKLINKS} quicklinks at most`);
+    }
+    this.data = {
+      ...this.data,
+      quicklinks: at < 0 ? [...quicklinks, link] : quicklinks.with(at, link),
+    };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** The aliases and hotkeys given to items. Read only. */
+  bindings(): Readonly<Bindings> {
+    return this.data.bindings;
+  }
+
+  /** Keeps an item's alias and hotkey, or forgets it if it has neither.
+   *  Written at once, as it was made by hand. */
+  saveBinding(itemId: string, { alias, hotkey }: Binding): void {
+    const { [itemId]: _before, ...rest } = this.data.bindings;
+    const binding = { ...(alias && { alias }), ...(hotkey && { hotkey }) };
+    this.data = {
+      ...this.data,
+      bindings: alias || hotkey ? { ...rest, [itemId]: binding } : rest,
+    };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** What is pinned. Read only. */
+  pins(): Readonly<Pins> {
+    return this.data.pins;
+  }
+
+  /** What is hidden. Read only. */
+  hidden(): Readonly<Hidden> {
+    return this.data.hidden;
+  }
+
+  /** Keeps these instead; the caller has checked them. Written at once, as
+   *  the person said so. */
+  savePins(pins: Pins, hidden: Hidden): void {
+    this.data = { ...this.data, pins, hidden };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** The first-run hints done, and the opens counted. Read only. */
+  hints(): Readonly<{ done: readonly HintId[]; opens: number }> {
+    return this.data.hints;
+  }
+
+  /** Keeps these instead; the caller has checked them. */
+  saveHints(hints: { done: HintId[]; opens: number }): void {
+    this.data = { ...this.data, hints };
+    this.file.write(this.data);
+  }
+
+  /** What is to be done at a time. Read only. */
+  jobs(): readonly Job[] {
+    return this.data.jobs;
+  }
+
+  /** Keeps these instead. Written at once, so a timer outlives a crash. */
+  saveJobs(jobs: Job[]): void {
+    this.data = { ...this.data, jobs };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** The SHA-256 of what was approved of the script at `file`, if any. */
+  scriptApproval(file: string): string | undefined {
+    return Object.hasOwn(this.data.scriptApprovals, file)
+      ? this.data.scriptApprovals[file]
+      : undefined;
+  }
+
+  /** Approves what has this SHA-256 to run, at `file`. Written at once, as
+   *  the person said so. The oldest goes past the most kept. */
+  approveScript(file: string, hash: string): void {
+    if (!isPath(file) || !SHA256.test(hash)) return;
+    const { [file]: _before, ...rest } = this.data.scriptApprovals;
+    const kept = Object.entries(rest).slice(-(MAX_APPROVALS - 1));
+    this.data = {
+      ...this.data,
+      scriptApprovals: { ...Object.fromEntries(kept), [file]: hash },
+    };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** Forgets every approval: script commands were turned off, or another
+   *  folder chosen. */
+  forgetApprovals(): void {
+    this.data = { ...this.data, scriptApprovals: {} };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** The key scripts' ids are keyed hashes with; made the first time. */
+  scriptKey(make: () => string): string {
+    if (!this.data.scriptKey) {
+      this.data = { ...this.data, scriptKey: make() };
+      this.file.write(this.data);
+    }
+    return this.data.scriptKey ?? '';
+  }
+
+  /** Deletes a link, and what use taught of it. */
+  removeQuicklink(id: string): void {
+    this.data = {
+      ...this.data,
+      quicklinks: this.data.quicklinks.filter((link) => link.id !== id),
+    };
+    this.saveBinding(quicklinkItemId(id), {});
+    this.forget(quicklinkItemId(id));
+    this.file.flush();
+  }
+
+  /** A copy of what is remembered now, for ranking. */
+  snapshot(): LauncherData {
+    return structuredClone(this.data);
+  }
+
+  /** What use has taught it, without a copy: for ranking in main, on
+   *  every keystroke. Read only. */
+  learnt(): Pick<LauncherData, 'frecency' | 'affinity'> {
+    return this.data;
+  }
+
+  /** Writes any change at once: on quit. */
+  flush(): void {
+    this.file.flush();
+  }
+
+  /** Forgets one item's ranking: its frecency, and every query prefix that
+   *  learnt to lead to it (Reset Ranking). */
+  forget(itemId: string): void {
+    const { [itemId]: _gone, ...frecency } = this.data.frecency;
+    const affinity: Record<string, FrecencyTable> = {};
+    for (const [key, table] of Object.entries(this.data.affinity)) {
+      const { [itemId]: _left, ...rest } = table;
+      if (Object.keys(rest).length > 0) affinity[key] = rest;
+    }
+    this.data = { ...this.data, frecency, affinity };
+    this.file.write(this.data);
+  }
+
+  /** Forgets the ranking of every item `which` picks: those gone. */
+  forgetWhere(which: (itemId: string) => boolean): void {
+    const gone = new Set(
+      [
+        ...Object.keys(this.data.frecency),
+        ...Object.values(this.data.affinity).flatMap(Object.keys),
+      ].filter(which),
+    );
+    for (const itemId of gone) this.forget(itemId);
+  }
+
+  /** The settings, with defaults for any never changed: on, ⌥Space,
+   *  Finder not asked, its icon in the menu bar, and no clipboard history. */
+  getSettings(): LauncherSettings {
+    const {
+      enabled = true,
+      hotkey = DEFAULT_HOTKEY,
+      useFinderSelection = false,
+      showInMenuBar = true,
+      showOn = 'cursor',
+      notifyRuns = true,
+      clipboardHistory = DEFAULT_CLIPBOARD,
+      scriptsFolder = null,
+      returnOnFile = 'open',
+      saveResults = 'folder',
+      confirmSeconds = 2,
+      justNow = false,
+    } = this.data.settings;
+    return {
+      enabled,
+      hotkey,
+      useFinderSelection,
+      showInMenuBar,
+      showOn,
+      notifyRuns,
+      clipboardHistory: { ...clipboardHistory },
+      scriptsFolder,
+      returnOnFile,
+      saveResults,
+      confirmSeconds,
+      justNow,
+    };
+  }
+
+  /** Changes settings; the caller has checked them. */
+  setSettings(patch: Partial<LauncherSettings>): void {
+    this.data = { ...this.data, settings: { ...this.data.settings, ...patch } };
+    this.file.write(this.data);
+  }
+
+  /** Forgets what use taught it, and the calculations kept (Settings ›
+   *  Launcher › Reset), keeping the settings. */
+  clearLearning(): void {
+    this.data = {
+      ...this.data,
+      frecency: {},
+      affinity: {},
+      kindAffinity: {},
+      calcHistory: [],
+    };
+    this.file.write(this.data);
+  }
+
+  /** Forgets everything (for Settings › Storage). */
+  reset(): void {
+    this.data = empty();
+    this.file.write(this.data);
+    this.file.flush();
+  }
+}
+
+/**
+ * Each prefix's table pruned, prefixes left empty dropped, and at most
+ * 2,000 prefixes kept: those used most lately.
+ */
+function pruneAffinity(
+  affinity: Record<string, FrecencyTable>,
+  now: number,
+): Record<string, FrecencyTable> {
+  const kept = Object.entries(affinity)
+    .map(
+      ([key, table]) => [key, prune(table, now, AFFINITY_HALF_LIFE)] as const,
+    )
+    .filter(([, table]) => Object.keys(table).length > 0)
+    .sort(([, a], [, b]) => latest(b) - latest(a))
+    .slice(0, MAX_ENTRIES);
+  return Object.fromEntries(kept);
+}
+
+const latest = (table: FrecencyTable) =>
+  Math.max(...Object.values(table).map(([, time]) => time));
+
+/**
+ * What was read from disk, made safe to use: a file of another version, or
+ * not an object at all, starts fresh; entries that aren't [score, time]
+ * pairs are dropped. Never throws, so a bad file can't stop the launcher.
+ */
+function clean(read: unknown): LauncherData {
+  if (!isObject(read) || read.v !== 1) return empty();
+  const data = empty();
+  data.frecency = cleanTable(read.frecency);
+  if (isObject(read.settings)) {
+    const {
+      enabled,
+      hotkey,
+      useFinderSelection,
+      showInMenuBar,
+      showOn,
+      notifyRuns,
+      clipboardHistory: clipboard,
+      scriptsFolder,
+      returnOnFile,
+      saveResults,
+      confirmSeconds,
+      justNow,
+    } = read.settings;
+    if (typeof justNow === 'boolean') data.settings.justNow = justNow;
+    if (returnOnFile === 'open' || returnOnFile === 'actions') {
+      data.settings.returnOnFile = returnOnFile;
+    }
+    if (saveResults === 'folder' || saveResults === 'beside') {
+      data.settings.saveResults = saveResults;
+    }
+    if (confirmSeconds === 2 || confirmSeconds === 5) {
+      data.settings.confirmSeconds = confirmSeconds;
+    }
+    if (isPath(scriptsFolder)) data.settings.scriptsFolder = scriptsFolder;
+    if (isObject(clipboard) && typeof clipboard.enabled === 'boolean') {
+      data.settings.clipboardHistory = {
+        enabled: clipboard.enabled,
+        retentionDays: isRetention(clipboard.retentionDays)
+          ? clipboard.retentionDays
+          : DEFAULT_CLIPBOARD.retentionDays,
+        // Those never changed are the ones there are to start with.
+        excludedApps: readExcluded(clipboard.excludedApps) ?? [
+          ...DEFAULT_CLIPBOARD.excludedApps,
+        ],
+      };
+    }
+    if (showOn === 'cursor' || showOn === 'key-window') {
+      data.settings.showOn = showOn;
+    }
+    if (typeof notifyRuns === 'boolean') {
+      data.settings.notifyRuns = notifyRuns;
+    }
+    if (typeof showInMenuBar === 'boolean') {
+      data.settings.showInMenuBar = showInMenuBar;
+    }
+    if (typeof useFinderSelection === 'boolean') {
+      data.settings.useFinderSelection = useFinderSelection;
+    }
+    if (typeof enabled === 'boolean') data.settings.enabled = enabled;
+    if (isValidAccelerator(hotkey)) data.settings.hotkey = hotkey;
+  }
+  if (isObject(read.kindAffinity)) {
+    for (const [kind, table] of Object.entries(read.kindAffinity)) {
+      // A tool's id, or a tool's id and its choice: nothing else.
+      const cleaned = Object.fromEntries(
+        Object.entries(cleanTable(table)).filter(([key]) => KIND_KEY.test(key)),
+      );
+      if (isKind(kind) && Object.keys(cleaned).length > 0) {
+        data.kindAffinity[kind] = cleaned;
+      }
+    }
+  }
+  if (Array.isArray(read.quicklinks)) {
+    for (const entry of read.quicklinks as unknown[]) {
+      if (data.quicklinks.length >= MAX_QUICKLINKS) break;
+      const link = readQuicklink(entry, data.quicklinks);
+      if (link) data.quicklinks.push(link);
+    }
+  }
+  data.bindings = readBindings(
+    read.bindings,
+    data.quicklinks.flatMap(({ alias }) => alias ?? []),
+  );
+  data.jobs = readJobs(read.jobs);
+  // Each part on its own: one that is wrong starts empty, the rest stay.
+  if (isObject(read.pins)) {
+    data.pins.items = readItemIds(read.pins.items, MAX_PINS);
+    if (isObject(read.pins.actions)) {
+      for (const [kind, keys] of Object.entries(read.pins.actions)) {
+        const kept = readIds(keys, isActionKey, MAX_PINS);
+        if (isKind(kind) && kind !== 'file' && kept.length > 0) {
+          data.pins.actions[kind] = kept;
+        }
+      }
+    }
+  }
+  if (isObject(read.hints)) {
+    const { done, opens } = read.hints;
+    data.hints = {
+      done: readIds(done, isHintId, HINT_IDS.length),
+      opens:
+        typeof opens === 'number' && Number.isSafeInteger(opens) && opens >= 0
+          ? Math.min(opens, HINT_OPENS)
+          : 0,
+    };
+  }
+  if (isObject(read.hidden)) {
+    data.hidden.items = readItemIds(read.hidden.items, MAX_HIDDEN);
+    data.hidden.actions = readIds(read.hidden.actions, isActionKey, MAX_HIDDEN);
+  }
+  if (isObject(read.scriptApprovals)) {
+    const approvals = Object.entries(read.scriptApprovals).filter(
+      ([file, hash]) =>
+        isPath(file) && typeof hash === 'string' && SHA256.test(hash),
+    );
+    data.scriptApprovals = Object.fromEntries(
+      approvals.slice(-MAX_APPROVALS),
+    ) as Record<string, string>;
+  }
+  if (
+    typeof read.scriptKey === 'string' &&
+    /^[A-Za-z0-9+/]{43}=$/.test(read.scriptKey)
+  ) {
+    data.scriptKey = read.scriptKey;
+  }
+  if (Array.isArray(read.calcHistory)) {
+    const seen = new Set<number>();
+    for (const entry of read.calcHistory as unknown[]) {
+      const answer = checkAnswer(entry);
+      const at = isObject(entry) ? entry.at : undefined;
+      if (!answer || typeof at !== 'number' || !Number.isSafeInteger(at)) {
+        continue;
+      }
+      if (seen.has(at) || data.calcHistory.length >= MAX_CALC_HISTORY) continue;
+      seen.add(at);
+      data.calcHistory.push({ ...answer, at });
+    }
+    data.calcHistory.sort((a, b) => b.at - a.at);
+  }
+  if (isObject(read.affinity)) {
+    for (const [key, table] of Object.entries(read.affinity)) {
+      const cleaned = cleanTable(table);
+      if (key.length <= 4 && Object.keys(cleaned).length > 0) {
+        data.affinity[key] = cleaned;
+      }
+    }
+  }
+  return data;
+}
+
+function cleanTable(value: unknown): FrecencyTable {
+  if (!isObject(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([id, entry]) => id.length <= MAX_ID && isEntry(entry),
+    ),
+  ) as FrecencyTable;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);

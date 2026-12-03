@@ -1,0 +1,54 @@
+// What the launcher's service asks its screen to do. The service decides
+// (what an action means, which file, which link); the screen only carries
+// out what is listed, in order. Effects never reach a page: they hold paths,
+// and only main's screen, which is trusted, reads them. Pure types and
+// checks: no Electron, Node or React.
+import type { LauncherView } from './views';
+import type { OpenRequest } from './types';
+
+/** What is pasted into the app in front. */
+export type PasteContent = { text: string } | { png: Uint8Array };
+
+/** Something only the screen can do. */
+export type Effect =
+  /** Hides the panel. */
+  | { kind: 'hide' }
+  /** Shows the panel, unless it shows already. */
+  | { kind: 'show' }
+  /** Keeps the panel open, whatever else is clicked. */
+  | { kind: 'keepOpen' }
+  /** A short note in the panel, if it shows. */
+  | { kind: 'toast'; text: string }
+  /** Shows the panel with a view in it, for a hotkey's item. */
+  | { kind: 'pushView'; viewId: string; view: LauncherView }
+  /** Opens a web link (or another app's), or a file or folder; with `app`,
+   *  in that app. A file that can't be opened fails the effect. */
+  | { kind: 'open'; url: string; app?: string }
+  | { kind: 'open'; path: string; app?: string }
+  /** Shows these in Finder, with Finder in front. */
+  | { kind: 'reveal'; paths: string[] }
+  /** Puts text, files or a picture on the clipboard. */
+  | { kind: 'copy'; text: string }
+  | { kind: 'copy'; files: string[] }
+  | { kind: 'copy'; png: Uint8Array }
+  /** Pastes into the app in front, once the panel is out of the way. It
+   *  answers whether it was pasted. */
+  | { kind: 'paste'; content: PasteContent; cursorBack?: number }
+  /** Previews a file over the panel, which stays. */
+  | { kind: 'quickLook'; path: string }
+  /** Opens a route of the main window's page (a tool, History, Settings),
+   *  bringing Offlane forward unless the request is for the background. */
+  | { kind: 'openPage'; request: OpenRequest }
+  /** Starts dragging these files out of the panel. */
+  | { kind: 'dragOut'; files: string[] }
+  /** A sound, for a timer nobody was told of. */
+  | { kind: 'beep' }
+  /** A note beside the menu bar icon, for a while. */
+  | { kind: 'menuBarNote'; text: string };
+
+/** What a call did, and what is left for the screen to do. */
+export interface Acted<T> {
+  value: T;
+  /** Carried out in this order, after the call answers. */
+  effects: Effect[];
+}

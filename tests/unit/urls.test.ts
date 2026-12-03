@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { CopiedLink } from '../../main/launcher/copiedLink';
+import { CopiedLink } from '../../main/launcher/service/copiedLink';
 import {
   checkRunRequest,
   describeActions,

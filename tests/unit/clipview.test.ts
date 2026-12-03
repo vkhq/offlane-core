@@ -10,15 +10,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { LauncherDatabase } from '../../main/launcher/database';
-import type { KeySealer } from '../../main/launcher/db';
+import { LauncherDatabase } from '../../main/launcher/service/database';
+import type { KeySealer } from '../../main/launcher/service/db';
 import {
   removeOldImageFiles,
   writeImageFile,
-} from '../../main/launcher/features/clipboard/exports';
-import { ClipHistory } from '../../main/launcher/features/clipboard/history';
-import { ClipboardView } from '../../main/launcher/features/clipboard/view';
-import { Views } from '../../main/launcher/views';
+} from '../../main/launcher/service/features/clipboard/exports';
+import { ClipHistory } from '../../main/launcher/service/features/clipboard/history';
+import { ClipboardView } from '../../main/launcher/service/features/clipboard/view';
+import { Views } from '../../main/launcher/service/views';
 import {
   type ClipKind,
   clipTitle,

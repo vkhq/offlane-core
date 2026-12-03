@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, describe, test } from 'node:test';
 
-import { Hints } from '../../main/launcher/features/hints';
-import { LauncherStore } from '../../main/launcher/store';
+import { Hints } from '../../main/launcher/service/features/hints';
+import { LauncherStore } from '../../main/launcher/service/store';
 import { checkItemId, checkRunRequest } from '../../shared/launcher/commands';
 import {
   HINT_OPENS,

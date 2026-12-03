@@ -3,15 +3,15 @@ import { describe, test } from 'node:test';
 
 import { byScore, suggestScored } from '../../shared/launcher/rank';
 import type { FrecencyTable } from '../../shared/launcher/frecency';
-import type { AppEntry } from '../../main/launcher/providers/apps';
+import type { AppEntry } from '../../main/launcher/service/providers/apps';
 import {
   AppUsage,
   type AppUses,
   baselineScores,
   MAX_BASELINE,
   parseAppUses,
-} from '../../main/launcher/providers/usage';
-import { AppSearch } from '../../main/launcher/search';
+} from '../../main/launcher/service/providers/usage';
+import { AppSearch } from '../../main/launcher/service/search';
 import { allItems } from './launcherItems';
 
 const DAY = 24 * 60 * 60 * 1000;

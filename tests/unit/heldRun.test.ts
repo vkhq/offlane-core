@@ -2,11 +2,14 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import type { Described } from '../../main/launcher/facts';
+import type { Described } from '../../main/launcher/service/facts';
 import { Confirm, CONFIRM_MS } from '../../shared/launcher/confirm';
-import type { QuickStart } from '../../main/launcher/features/quickrun';
-import { Held } from '../../main/launcher/held';
-import { type HeldRunDeps, runHeldRow } from '../../main/launcher/heldRun';
+import type { QuickStart } from '../../main/launcher/service/features/quickrun';
+import { Held } from '../../main/launcher/service/held';
+import {
+  type HeldRunDeps,
+  runHeldRow,
+} from '../../main/launcher/service/heldRun';
 import type { FileKind } from '../../shared/fileKinds';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import type { HeldState } from '../../shared/launcher/held';

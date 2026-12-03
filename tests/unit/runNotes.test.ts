@@ -6,7 +6,7 @@ import {
   NOTE_AFTER_MS,
   type NoteWindow,
   RunNotes,
-} from '../../main/launcher/notify';
+} from '../../main/launcher/service/notify';
 
 describe('notifications of runs', () => {
   function make(state = { wanted: true }) {

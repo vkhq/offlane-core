@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { MAX_TIMERS, Timers } from '../../main/launcher/features/timers';
-import { type Clock, Scheduler } from '../../main/launcher/scheduler';
-import { Views } from '../../main/launcher/views';
+import {
+  MAX_TIMERS,
+  Timers,
+} from '../../main/launcher/service/features/timers';
+import { type Clock, Scheduler } from '../../main/launcher/service/scheduler';
+import { Views } from '../../main/launcher/service/views';
 import { durationOf } from '../../shared/launcher/calc/time';
 import {
   checkRunRequest,

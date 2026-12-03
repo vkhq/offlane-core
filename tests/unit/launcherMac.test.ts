@@ -6,8 +6,8 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { Held } from '../../main/launcher/held';
-import { QuickRuns } from '../../main/launcher/features/quickrun';
+import { Held } from '../../main/launcher/service/held';
+import { QuickRuns } from '../../main/launcher/service/features/quickrun';
 import {
   type EngineOffer,
   type EngineSources,

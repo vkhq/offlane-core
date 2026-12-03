@@ -15,7 +15,7 @@ import {
   parseRecord,
   searchFiles,
   SPOTLIGHT_OFF,
-} from '../../main/launcher/providers/files';
+} from '../../main/launcher/service/providers/files';
 import type { ResultsChunk } from '../../shared/launcher/types';
 
 const home = '/Users/me';

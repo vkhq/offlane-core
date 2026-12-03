@@ -18,7 +18,7 @@ import {
   type RankContext,
   suggest,
 } from '../../shared/launcher/rank';
-import { LauncherStore } from '../../main/launcher/store';
+import { LauncherStore } from '../../main/launcher/service/store';
 import { allItems, appItems } from './launcherItems';
 import type { LauncherItem } from '../../shared/launcher/types';
 

@@ -12,12 +12,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { LauncherDatabase } from '../../main/launcher/database';
-import { DB_FILE, type KeySealer } from '../../main/launcher/db';
-import { ClipHistory } from '../../main/launcher/features/clipboard/history';
-import { Snippets } from '../../main/launcher/features/snippets';
-import { LauncherStore } from '../../main/launcher/store';
-import { Views } from '../../main/launcher/views';
+import { LauncherDatabase } from '../../main/launcher/service/database';
+import { DB_FILE, type KeySealer } from '../../main/launcher/service/db';
+import { ClipHistory } from '../../main/launcher/service/features/clipboard/history';
+import { Snippets } from '../../main/launcher/service/features/snippets';
+import { LauncherStore } from '../../main/launcher/service/store';
+import { Views } from '../../main/launcher/service/views';
 import { checkItemId, checkRunRequest } from '../../shared/launcher/commands';
 import { quicklinkErrors } from '../../shared/launcher/quicklinks';
 import {

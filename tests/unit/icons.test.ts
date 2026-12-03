@@ -15,8 +15,8 @@ import { after, describe, test } from 'node:test';
 import {
   drawWithScript,
   SystemIcons,
-} from '../../main/launcher/providers/systemIcons';
-import type { AppEntry } from '../../main/launcher/providers/apps';
+} from '../../main/launcher/service/providers/systemIcons';
+import type { AppEntry } from '../../main/launcher/service/providers/apps';
 import {
   checkIconKeys,
   iconFileName,
@@ -24,7 +24,7 @@ import {
   iconKey,
   makeAppIcon,
   MAX_ICON_KEYS,
-} from '../../main/launcher/providers/icons';
+} from '../../main/launcher/service/providers/icons';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'launcher-icons-'));
 after(() => rmSync(dir, { recursive: true, force: true }));

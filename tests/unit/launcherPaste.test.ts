@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { Held } from '../../main/launcher/held';
-import { checkPaths, Intake } from '../../main/launcher/intake';
+import { Held } from '../../main/launcher/service/held';
+import { checkPaths, Intake } from '../../main/launcher/service/intake';
 import {
   COPIED_FILES,
   CopiedThings,
   type PasteClipboard,
   readPasted,
-} from '../../main/launcher/pasted';
+} from '../../main/launcher/service/pasted';
 import { PastedImages } from '../../main/pageFiles';
 import { SECRET_MARKERS } from '../../shared/launcher/clipboard';
 import { pathsInText } from '../../shared/launcher/clipboardForms';
