@@ -25,6 +25,11 @@ const forbidden: CoreError = {
   message: 'Forbidden',
 };
 
+const closing: CoreError = {
+  code: errorCodes.failed,
+  message: 'Offlane is closing.',
+};
+
 export type RegistryOptions = {
   /** Folders whose paths never appear in a message: the person's home and
    *  temporary folder unless given. */
@@ -34,6 +39,7 @@ export type RegistryOptions = {
 export class Registry {
   private readonly methods = new Map<string, Method<unknown, unknown>>();
   private readonly hidden: readonly string[];
+  private closed = false;
 
   constructor(options: RegistryOptions = {}) {
     this.hidden = options.hidden ?? defaultHidden();
@@ -55,6 +61,12 @@ export class Registry {
     return this.methods.has(name);
   }
 
+  /** Answers no call from now on: the core is shutting down, and work
+   *  begun now would only be cut off. */
+  close(): void {
+    this.closed = true;
+  }
+
   /** Every method's name, sorted. */
   names(): string[] {
     return [...this.methods.keys()].sort();
@@ -73,6 +85,7 @@ export class Registry {
     const method =
       typeof name === 'string' ? this.methods.get(name) : undefined;
     if (!method) return { error: noMethod };
+    if (this.closed) return { error: closing };
     if (
       !ctx.scopes.has(method.scope) ||
       !mayHold(ctx.principal, method.scope)

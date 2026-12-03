@@ -1,0 +1,1150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The core, put together: every store, manager and engine that does
+// Offlane's work, the methods that reach them, and the launcher's service.
+// What it has to say goes to one EventHub, never to a window; whoever runs
+// it (the app's main, for now in the same process) forwards what its pages
+// follow. It knows nothing of windows, menus, protocols or the launcher's
+// screen, and imports no Electron value: what it needs of Electron comes in
+// as `electron` (see coreElectron/), and each tool's modules as `tools`, as
+// finding them needs the bundler. That is what lets tests build it under
+// plain Node, and the line along which it can later run on its own.
+import path from 'node:path';
+
+import { realpathSync, rmSync, statSync } from 'node:fs';
+import { tmpdir, totalmem } from 'node:os';
+
+import { brand } from '../shared/brand';
+import { ENGINE_DOWNLOADS_IPC } from '../shared/engineDownloads';
+import { ENGINE_IPC, MACOS } from '../shared/engines';
+import type { HelperNeed } from '../shared/helper/reasons';
+import {
+  MAC_IPC,
+  macChoices,
+  macView,
+  toolReason,
+} from '../shared/helper/reasons';
+import { IPC } from '../shared/ipc';
+import type { ToolInfo, ToolReadiness } from '../shared/launcher/fileTools';
+import type { Launch } from '../shared/launcher/launch';
+import { toolkitsForRun } from '../shared/media/engines';
+import { systemAudioReason } from '../shared/media/recordInputs';
+import type { StorageItemId } from '../shared/storage';
+import { partDirection } from '../shared/text/translationRoutes';
+import { type ToolkitId, toolkitNames } from '../shared/toolkits';
+import { engineOption, type Options, secretKeys } from '../shared/tools';
+import type { JobStatus, SessionStatus } from '../shared/types';
+import { EventHub } from './api/events';
+import { Registry } from './api/registry';
+import type { CoreElectron } from './coreElectron/types';
+import { DownloadManager } from './downloads/manager';
+import { resolveBinaries, resolveFfmpeg } from './engine/binaries';
+import { installedBrowsers } from './engine/browsers';
+import { setDemo } from './engine/demo';
+import { ExternalTools } from './engine/external';
+import { fetchThumbnail } from './engine/thumbnail';
+import { Engines, setEngines } from './engines';
+import { EngineDownloads } from './engines/downloads';
+import { InstalledEngines } from './engines/installed';
+import { LlamaEngine, QWEN } from './engines/llama';
+import { SubjectEngine } from './engines/subject';
+import { Tesseract } from './engines/tesseract';
+import {
+  ENGINE_PART as TRANSLATION_ENGINE,
+  MozillaTranslation,
+} from './engines/translation';
+import { Whisper } from './engines/whisper';
+import { MacCapabilities } from './helper/capabilities';
+import { runHelper } from './helper/run';
+import { SpeechLanguages } from './helper/speechLanguages';
+import { launcherNative } from './launcher/native';
+import {
+  type Choice,
+  createLauncherService,
+  type LauncherFace,
+  type LauncherService,
+} from './launcher/service';
+import type { CarryOut } from './launcher/service/effects';
+import { addDownloadMethods } from './methods/downloads';
+import { addEngineMethods } from './methods/engines';
+import { addJobMethods } from './methods/jobs';
+import { addLauncherMethods } from './methods/launcher';
+import { addMacMethods } from './methods/mac';
+import { addMediaMethods, mediaSources } from './methods/media';
+import { addPdfMethods, type PdfMethods } from './methods/pdf';
+import { addRecordingMethods } from './methods/recordings';
+import { addResultMethods } from './methods/results';
+import { addSessionMethods } from './methods/sessions';
+import { addSettingsMethods } from './methods/settings';
+import { addSignatureMethods } from './methods/signatures';
+import { addStorageMethods } from './methods/storage';
+import {
+  addToolkitMethods,
+  inUseWords,
+  type RunNeeds,
+  runNeeds,
+} from './methods/toolkits';
+import { addToolMethods } from './methods/tools';
+import { useMocks } from './mocks';
+import { PdfDocs } from './pdf/docs';
+import { pdfFound } from './pdf/facts';
+import { PdfLooks } from './pdf/looks';
+import { PdfOut } from './pdf/out';
+import { PdfPictures } from './pdf/pictures';
+import { pdfJobs } from './pdf/pool';
+import { pdfReader } from './pdf/reader';
+import { pdfSecrets } from './pdf/secrets';
+import { reencodePng, serveSignatures, SignatureStore } from './pdf/signatures';
+import { Player } from './player';
+import { fitPicture, previewFile } from './preview';
+import { StorageInventory } from './storage/inventory';
+import { SessionStore } from './storage/sessions';
+import { SettingsStore } from './storage/settings';
+import { ToolSettings } from './storage/tool-settings';
+import { refreshThumbnails } from './thumbnails';
+import { FEED, type FeedSource } from './toolkits/feed';
+import { publishedParts } from './toolkits/publishedParts';
+import { Toolkits } from './toolkits/service';
+import {
+  migrateLegacyFfmpeg,
+  ToolkitStore,
+  vendorToolkits,
+} from './toolkits/store';
+import { isInside } from './tools/outputFolder';
+import { type ToolHandler, ToolQueue } from './tools/queue';
+import { Recordings } from './tools/recordings';
+import { renameInfo } from './tools/renameInfo';
+import type { OwnerKey } from '../shared/core/owner';
+import { stoppable } from './utilityWorker';
+
+/** Every tool's modules, as the bundler finds them in src/tools (see
+ *  tools/registry.ts), or as a test gives them. */
+export interface ToolModules {
+  handlers: Map<string, ToolHandler>;
+  options: Map<string, Options>;
+  names: Map<string, string>;
+  groups: Map<string, string>;
+  accepts: Map<string, ToolInfo>;
+  needs: Map<string, readonly HelperNeed[]>;
+  requirements: Map<string, readonly ToolkitId[]>;
+  readiness: ToolReadiness[];
+  launches: Map<string, Launch>;
+}
+
+/** A Storage item's clearing, for the items only the app's window holds. */
+type StorageAction = () => Promise<void> | void;
+
+export interface ComposeOptions {
+  /** Where Offlane keeps everything: the app's userData folder. */
+  dataRoot: string;
+  /** A packaged build: no demo links, mocks or vendor toolkits. */
+  isPackaged: boolean;
+  /** The computer toolkits are built for, as "darwin-arm64". */
+  target: string;
+  electron: CoreElectron;
+  tools: ToolModules;
+  /** Whether to run the launcher's service (macOS only, for now). */
+  launcher: boolean;
+  /** Whether `owner` names a page that is open now, for the app's own
+   *  pages; one on another connection counts as open until it closes. */
+  pageOpen: (owner: OwnerKey) => boolean;
+  /** How the app clears what only its window holds (Chromium's caches and
+   *  the page's data), for Settings › Storage to list and clear in order. */
+  appStorage?: Partial<Record<StorageItemId, StorageAction>>;
+  /** The system's temporary folder: recordings and pages taken out of PDFs
+   *  are kept there. Tests give their own. */
+  tempDir?: string;
+  /** The signed feed of newer toolkit builds; none, none is asked for. */
+  feed?: FeedSource | null;
+  /** The process's environment, for the development switches. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/** The launcher's service, and how its screen joins it. */
+export interface CoreLauncher {
+  service: LauncherService;
+  /**
+   * The launcher's screen: what it shows, and how it carries out what the
+   * service decides. The service turns on, if it is, once the first is
+   * given; until then it shows nothing and holds no hotkey.
+   */
+  attach(face: LauncherFace, carryOut: CarryOut): void;
+}
+
+/**
+ * The core's parts the app's own screen work still reaches directly while
+ * both run in one process: the player and PDF pictures its protocols serve,
+ * the jobs its Dock bar and quit question count, and the files a dialog or
+ * the Finder is shown. Each goes once the app reaches the core by its
+ * methods alone.
+ */
+export interface CoreLocal {
+  manager: DownloadManager;
+  tools: ToolQueue;
+  settings: SettingsStore;
+  player: Player;
+  storage: StorageInventory;
+  pdfPictures: PdfPictures;
+  pdfLooks: PdfLooks;
+  macCapabilities: MacCapabilities;
+  /** An editor's file, from our own records (see methods/media.ts). */
+  mediaOf: ReturnType<typeof mediaSources>;
+}
+
+export interface Core {
+  registry: Registry;
+  hub: EventHub;
+  launcher: CoreLauncher | null;
+  local: CoreLocal;
+  /** Starts the work that runs on its own: downloads, the Mac's answer,
+   *  installs left unfinished, sweeps of old files. Once. */
+  start(): void;
+  /** Lets go of what every page on `connection` owned: PDFs, passwords,
+   *  which runs it started, recordings it was making (kept on disk). */
+  forgetConnection(connection: string): void;
+  /** Lets go of what one page owned: its page went. */
+  forgetOwner(owner: OwnerKey): void;
+  /** Stops it all, writing what is kept; resolves once done. Once. */
+  shutdown(): Promise<void>;
+}
+
+/** Every topic the core tells its hub, each a main window page's channel. */
+export const CORE_TOPICS = [
+  IPC.jobUpdated,
+  IPC.jobRemoved,
+  IPC.toolJobUpdated,
+  IPC.toolJobRemoved,
+  IPC.toolPreviewProgress,
+  IPC.playbackProgress,
+  IPC.toolkitsChanged,
+  IPC.externalToolsChanged,
+  IPC.sessionsChanged,
+  ENGINE_IPC.changed,
+  ENGINE_DOWNLOADS_IPC.changed,
+  MAC_IPC.changed,
+] as const;
+
+/** A download's status, as its session in History shows it. */
+export function downloadStatus(status: JobStatus): SessionStatus {
+  if (status === 'completed') return 'done';
+  if (status === 'canceled') return 'cancelled';
+  if (status === 'paused' || status === 'failed') return status;
+  return 'running';
+}
+
+/** How long shutdown may take before whoever runs the core stops waiting. */
+export const SHUTDOWN_MS = 8000;
+
+export function composeCore(options: ComposeOptions): Core {
+  const { dataRoot: userData, isPackaged, target, electron } = options;
+  const env = options.env ?? process.env;
+  const temp = options.tempDir ?? tmpdir();
+  const hub = new EventHub();
+  const registry = new Registry();
+  const toolModules = options.tools;
+
+  /** The launcher's service, once made; tools ask it where to save. */
+  let launcher: LauncherService | null = null;
+
+  /**
+   * The native programs tools use aren't part of the app: they come in
+   * toolkits, downloaded on demand into <userData>/toolkits (see
+   * ./toolkits). A development build starts like a production one, with no
+   * toolkit until it is installed, so the install prompts can be tried as a
+   * user meets them. OFFLANE_USE_VENDOR=1 counts vendor/<os>-<arch>/bin,
+   * from `npm run fetch-binaries`, as installed instead, so the tests need
+   * no downloads.
+   */
+  const useVendor = !isPackaged && env.OFFLANE_USE_VENDOR === '1';
+  const vendorBin = path.join(electron.app.appPath, 'vendor', target, 'bin');
+  const toolkitStore = new ToolkitStore(
+    path.join(userData, 'toolkits'),
+    useVendor ? vendorToolkits(vendorBin) : {},
+  );
+  // yt-dlp was once in a Downloader toolkit. The app no longer ships or
+  // downloads it, so a copy it downloaded earlier goes.
+  for (const leftover of ['downloader', '.resume-downloader']) {
+    rmSync(path.join(toolkitStore.root, leftover), {
+      recursive: true,
+      force: true,
+    });
+  }
+  // A GPL FFmpeg installed before toolkits existed becomes the Media toolkit.
+  migrateLegacyFfmpeg(path.join(userData, 'ffmpeg'), toolkitStore);
+  const toolkits = new Toolkits({
+    store: toolkitStore,
+    target,
+    feed: options.feed === undefined ? FEED : options.feed,
+    // Not removed, or switched for another variant, under a job using it.
+    inUse: (id) => toolkitInUse(id),
+  });
+
+  // Demo links (https://demo.test/…) run predefined flows offline; see
+  // ./engine/demo.ts. Development builds only.
+  setDemo(!isPackaged);
+
+  // Offline test mode (see ./mocks.ts); development builds only.
+  const mocksDir = isPackaged ? undefined : env.OFFLANE_MOCKS;
+  if (mocksDir) useMocks(mocksDir);
+
+  // yt-dlp as the person installed it, and whether Download Video is on
+  // (see ./engine/external.ts). The offline tests' fake yt-dlp, or with
+  // OFFLANE_USE_VENDOR a development checkout's, is found first.
+  const externalTools = new ExternalTools({
+    file: path.join(userData, 'external-tools.json'),
+    firstDirs: [
+      ...(mocksDir ? [mocksDir] : []),
+      ...(useVendor ? [path.join(vendorBin, 'yt-dlp'), vendorBin] : []),
+    ],
+  });
+
+  const settings = new SettingsStore(
+    path.join(userData, 'settings.json'),
+    electron.app.downloads,
+  );
+  const manager = new DownloadManager({
+    getBinaries: () => resolveBinaries(toolkitStore, externalTools),
+    getSettings: () => settings.get(),
+    workDir: path.join(userData, 'downloads'),
+  });
+
+  // The toolkits each tool needs, from its manifest.
+  const { requirements, names: toolNames } = toolModules;
+
+  // What this Mac can do, for the tools that use macOS itself: asked once as
+  // the core starts and again when the app is come back to after a while;
+  // their pages are told why one can't run, and their runs are refused.
+  const macTools = [...toolModules.needs].map(([id, needs]) => ({
+    id,
+    name: toolNames.get(id) ?? id,
+    needs,
+  }));
+  const macCapabilities = new MacCapabilities({
+    // Through the helper; where there is none yet, the ask fails and this
+    // Mac is unknown.
+    ask: (signal) => runHelper('capabilities', {}, { signal }),
+    onChange: (state) => {
+      hub.emit(MAC_IPC.changed, macView(state, macTools));
+      sendEngines();
+      launcher?.macChanged();
+    },
+  });
+  const macReason = (toolId: string) => {
+    const tool = macTools.find((one) => one.id === toolId);
+    return tool
+      ? toolReason(tool.name, tool.needs, macCapabilities.current())
+      : null;
+  };
+
+  // The downloaded engines' programs and models, each installed on its own.
+  const installedEngines = new InstalledEngines({
+    root: path.join(userData, 'engines'),
+    target,
+    // Not removed under a job using it.
+    inUse: (id) => partInUse(id),
+  });
+  installedEngines.on('changed', () => sendEngines());
+  // Whisper runs its installed program and model, each checked first.
+  const whisper = new Whisper({
+    file: (id, relative) => installedEngines.file(id, relative),
+  });
+  // Summarize's downloaded model, run through llama.cpp's programs, each
+  // file checked against its hash before it is used.
+  const llama = new LlamaEngine(QWEN, {
+    file: (part, relative) => installedEngines.file(part, relative),
+  });
+
+  // The engines each tool with an Engine option offers, from what this Mac
+  // can do and what is downloaded; handlers run their work through them.
+  const engineTools = [...toolModules.options].flatMap(([id, toolOptions]) => {
+    const found = engineOption(toolOptions);
+    return found
+      ? [{ id, name: toolNames.get(id) ?? id, area: found[1].area }]
+      : [];
+  });
+  // Extract Text's downloaded engine, reading with the language files
+  // downloaded, each checked against its hash before it is used.
+  const tesseract = new Tesseract({ parts: installedEngines });
+  // Translate's downloaded engine: Mozilla's, in a worker of its own, with
+  // the directions published for it. A worker with nothing to do lets go
+  // of its models when downloads change, so none removed stays loaded.
+  const mozillaTranslation = new MozillaTranslation({
+    published: publishedParts.flatMap((part) => {
+      const direction =
+        part.program === TRANSLATION_ENGINE ? partDirection(part.id) : null;
+      return direction ? [direction] : [];
+    }),
+    installed: (id) => installedEngines.installed(id),
+    start: () =>
+      stoppable(
+        electron.fork(path.join(__dirname, 'translation-worker.cjs'), [], {
+          serviceName: `${brand.productName} Translation`,
+        }),
+      ),
+  });
+  installedEngines.on('changed', () => mozillaTranslation.stopIfIdle());
+  const subjectEngine = new SubjectEngine({
+    file: (id, relative) => installedEngines.file(id, relative),
+    verify: (id) => installedEngines.verify(id),
+  });
+  const engines = new Engines({
+    tools: engineTools,
+    mac: () => macCapabilities.current(),
+    run: runHelper,
+    // What is downloaded, and what could be, through the download sheet.
+    part: (id) => installedEngines.part(id),
+    // Qwen needs more memory than some Macs have.
+    memory: () => totalmem(),
+    installed: (id) => installedEngines.installedBytes(id),
+    // The downloaded engines that can run, each on its installed files.
+    downloaded: (id) =>
+      id === 'birefnet-lite'
+        ? subjectEngine.run
+        : id === QWEN.model.part
+          ? llama.run
+          : id === 'tesseract'
+            ? tesseract.run
+            : id === 'mozilla-translation'
+              ? mozillaTranslation.run
+              : whisper.runner(id),
+    // Tesseract reads the languages whose files are downloaded, and
+    // Mozilla's engine translates between those of its models downloaded;
+    // Whisper's are those it is defined with.
+    languages: (id) =>
+      id === 'tesseract'
+        ? tesseract.languages()
+        : id === 'mozilla-translation'
+          ? mozillaTranslation.languages()
+          : null,
+    // FFmpeg comes in the Media toolkit, which Settings installs whole.
+    toolkit: (id) => {
+      const status = toolkits.list().find((one) => one.id === id);
+      const offer =
+        status?.offers.find((one) => one.default) ?? status?.offers[0];
+      if (!status || (!status.installed && !offer)) return null;
+      return {
+        installed: status.installed ? (status.installed.size ?? 0) : null,
+        offered: offer?.size ?? null,
+      };
+    },
+  });
+  setEngines(engines);
+  // What the download sheet and Settings › Engines ask for, checked against
+  // what the app knows before anything is fetched.
+  const engineDownloads = new EngineDownloads({
+    parts: installedEngines,
+    catalog: publishedParts,
+    tools: engineTools,
+    offers: (toolId) => engines.offersFor(toolId),
+  });
+  engineDownloads.on('changed', () => sendEngineDownloads());
+  // Told only when it has changed, as the engines are.
+  let engineDownloadsSent = '';
+  function sendEngineDownloads() {
+    const view = engineDownloads.view();
+    const said = JSON.stringify(view);
+    if (said === engineDownloadsSent) return;
+    engineDownloadsSent = said;
+    hub.emit(ENGINE_DOWNLOADS_IPC.changed, view);
+  }
+  // Told only when it has changed: a toolkit's download says how it is
+  // going many times a second, which changes no engine until it is done.
+  let enginesSent = '';
+  function sendEngines() {
+    // Settings › Engines follows the same changes: downloads, and the Mac.
+    sendEngineDownloads();
+    const view = engines.view();
+    const said = JSON.stringify(view);
+    if (said === enginesSent) return;
+    enginesSent = said;
+    hub.emit(ENGINE_IPC.changed, view);
+  }
+
+  // Every other tool's jobs, run by the handlers in src/tools.
+  const tools = new ToolQueue({
+    handlers: toolModules.handlers,
+    getFfmpeg: () => resolveFfmpeg(toolkitStore),
+    requirements,
+    assertToolkits: (ids) => toolkits.assertInstalled(ids),
+    getOutputDir: () => settings.get().downloadDir,
+    // Beside the file run on, if the person chose that in Settings ›
+    // Launcher.
+    savePlace: () => launcher?.store.getSettings().saveResults ?? 'folder',
+    // What is pasted or recorded is kept in the temporary folder a while:
+    // never saved beside.
+    temporary: (dir) =>
+      isInside(dir, tmpdir()) || isInside(dir, realpathSync(tmpdir())),
+    // Finished runs, still listed after a restart, as downloads are.
+    file: path.join(userData, 'tools', 'jobs.json'),
+    // Refused where this Mac can't run the tool, or hasn't the language.
+    macReason,
+    macChoices: () => macChoices(macCapabilities.current()),
+    // Refused unless the engine chosen can run.
+    engineOffers: (toolId) => engines.offersFor(toolId),
+    // What hears Burn In Subtitles' speech, whose languages it is checked
+    // against.
+    areaEngine: (toolId, area) =>
+      engines.first(area, toolNames.get(toolId) ?? toolId),
+  });
+
+  // What each queued or running job needs, so that no toolkit or engine
+  // part it uses is removed, or switched for another variant, under it; an
+  // update keeps the old build until no job needs it (see
+  // methods/toolkits.ts).
+  function runsInUse(): RunNeeds[] {
+    return runNeeds(tools.underWay(), {
+      nameOf: (toolId) => toolNames.get(toolId),
+      requires: (toolId) => requirements.get(toolId) ?? [],
+      catalog: publishedParts,
+    });
+  }
+  function toolkitInUse(id: ToolkitId): string | null {
+    return inUseWords(runsInUse().filter((run) => run.toolkits.includes(id)));
+  }
+  function partInUse(id: string): string | null {
+    return inUseWords(runsInUse().filter((run) => run.parts.includes(id)));
+  }
+  const sweepOldBuilds = () => {
+    toolkits
+      .sweep()
+      .catch((error) => console.error('[toolkits] sweeping failed:', error));
+    installedEngines
+      .sweep()
+      .catch((error) => console.error('[engines] sweeping failed:', error));
+  };
+  tools.on('job-updated', (job) => {
+    if (job.status !== 'queued' && job.status !== 'running') sweepOldBuilds();
+  });
+
+  // The settings each tool was last run with, of those it says are worth
+  // remembering: run again from the launcher with them.
+  const toolSettings = new ToolSettings(
+    path.join(userData, 'tool-settings.json'),
+    {
+      launchOf: (toolId) => toolModules.launches.get(toolId),
+      optionsOf: (toolId) => tools.optionsOf(toolId),
+    },
+  );
+
+  // Tool sessions, listed in History and opened again from there. A
+  // password typed in a tool is never saved with one.
+  const sessions = new SessionStore(path.join(userData, 'sessions.db'), {
+    secretKeys: (toolId) => secretKeys(toolModules.options.get(toolId) ?? {}),
+  });
+  const sessionsChanged = () => hub.emit(IPC.sessionsChanged, null);
+
+  // Saved signatures, sealed with a key the Keychain wraps.
+  const signatures = new SignatureStore({
+    dir: path.join(userData, 'signatures'),
+    sealer: electron.keychain,
+    reencode: reencodePng,
+  });
+  // Tools' runs read signatures' pictures from it too, as Sign PDF does.
+  serveSignatures(signatures);
+
+  // Plays finished downloads in the app, rewrapping or re-encoding what
+  // Chromium can't play as it is.
+  const ffmpegTools = () => {
+    const found = resolveFfmpeg(toolkitStore);
+    return found ? { ffmpeg: found.ffmpeg, ffprobe: found.ffprobe } : null;
+  };
+  const preview = (file: string) => previewFile(ffmpegTools(), file);
+  const player = new Player({
+    getFfmpeg: ffmpegTools,
+    cacheDir: path.join(userData, 'playback'),
+    onProgress: (progress) => hub.emit(IPC.playbackProgress, progress),
+  });
+
+  // Every change to a toolkit (progress, install, removal) is told.
+  toolkits.on('changed', (list) => {
+    hub.emit(IPC.toolkitsChanged, list);
+    sendEngines();
+    // An engine downloaded or removed: what the launcher holds may run now.
+    launcher?.macChanged();
+  });
+  externalTools.on('changed', (status) =>
+    hub.emit(IPC.externalToolsChanged, status),
+  );
+
+  // How each run last stood, so its session in History is only updated
+  // when that changes, not on every tick of progress.
+  const runStatuses = new Map<string, SessionStatus>();
+  const recordRun = (id: string, status: SessionStatus) => {
+    if (runStatuses.get(id) === status) return;
+    runStatuses.set(id, status);
+    try {
+      if (sessions.setJobStatus(id, status)) sessionsChanged();
+    } catch (error) {
+      console.error('[sessions] status update failed:', error);
+    }
+  };
+
+  // Downloads' and tools' progress is told as it happens.
+  manager.on('job-updated', (job) => {
+    hub.emit(IPC.jobUpdated, job);
+    recordRun(job.id, downloadStatus(job.status));
+  });
+  manager.on('job-removed', (id) => hub.emit(IPC.jobRemoved, id));
+  tools.on('job-updated', (job) => {
+    hub.emit(IPC.toolJobUpdated, job);
+    recordRun(
+      job.id,
+      job.status === 'queued' ? 'running' : (job.status as SessionStatus),
+    );
+  });
+  tools.on('job-removed', (id) => hub.emit(IPC.toolJobRemoved, id));
+
+  /** Finished downloads' files, and what tools saved since launch. */
+  function savedFiles(): string[] {
+    const downloads = manager
+      .list()
+      .flatMap((job) =>
+        job.status === 'completed' && job.outputPath ? [job.outputPath] : [],
+      );
+    const outputs = tools.list().flatMap((job) => tools.outputsOf(job.id));
+    return [...new Set([...downloads, ...outputs])].filter((file) => {
+      try {
+        return statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  // Everything Offlane keeps on this computer, for Settings › Storage, and
+  // how each kind is cleared: always by the part that owns it. The packaged
+  // app's bundle id (see shared/brand.ts).
+  const { home } = electron.app;
+  const inventory = new StorageInventory({
+    userData,
+    home,
+    saveFolder: () => settings.get().downloadDir,
+    savedFiles,
+    systemFiles:
+      process.platform === 'darwin'
+        ? [
+            path.join(
+              home,
+              'Library',
+              'Preferences',
+              `${brand.appBundleId}.plist`,
+            ),
+            path.join(
+              home,
+              'Library',
+              'Saved Application State',
+              `${brand.appBundleId}.savedState`,
+            ),
+            electron.app.logs,
+          ]
+        : [electron.app.logs],
+    actions: {
+      // The person's own files go to the Trash, never straight to
+      // deletion, and their downloads come off the list with them.
+      'saved-files': async () => {
+        const files = savedFiles();
+        for (const file of files) await electron.shell.trashItem(file);
+        for (const job of manager.list()) {
+          if (job.outputPath && files.includes(job.outputPath)) {
+            manager.remove(job.id);
+          }
+        }
+      },
+      toolkits: async () => {
+        for (const toolkit of toolkits.list()) {
+          if (toolkit.installed?.source === 'user') {
+            await toolkits.remove(toolkit.id);
+          }
+        }
+      },
+      history: () => {
+        sessions.clear();
+        sessionsChanged();
+      },
+      'download-list': () => manager.clearFinished(),
+      'tool-results': () => tools.clearFinished(),
+      'unfinished-downloads': () => manager.discardUnfinished(),
+      ...(options.launcher && {
+        launcher: () => launcher?.reset(),
+        'clipboard-history': () => launcher?.clearClipboard(),
+      }),
+      settings: () => {
+        settings.reset();
+        externalTools.reset();
+        toolSettings.clear();
+      },
+      signatures: () => signatures.erase(),
+      lookups: () => manager.clearProbeCache(),
+      playback: () => player.clearCache(),
+      // Chromium's caches and the page's data are the app's, cleared by it.
+      ...options.appStorage,
+    },
+  });
+
+  /** Recordings made in the page, kept in the system's temporary folder
+   *  until a tool has run on them (see tools/recordings.ts). */
+  const recordings = new Recordings(path.join(temp, 'offlane-recordings'));
+
+  /** Tools' previews (see ToolQueue.preview), each deleted once the page
+   *  has it; anything left from before is cleared at launch. */
+  const previewDir = path.join(userData, 'previews');
+  rmSync(previewDir, { recursive: true, force: true });
+
+  // PDFs open on the main window's pages, named there by id (see
+  // pdf/docs.ts). The reader that opens them starts on first use. Their
+  // pages' pictures are served over pdf:// (see pdf/pictures.ts), and
+  // dropped with them.
+  const pdfDocs: PdfDocs = new PdfDocs({
+    reader: pdfReader,
+    resolve: (token) => sessions.filePath(token),
+    changed: (id) => {
+      pdfPictures.forget(id);
+      pdfLooks.forget(id);
+    },
+    secrets: pdfSecrets(),
+  });
+  const pdfPictures = new PdfPictures({
+    docs: () => pdfDocs,
+    reader: pdfReader,
+  });
+  // How making one smaller would come out, looked at in a job of its own.
+  const pdfLooks = new PdfLooks({
+    docs: () => pdfDocs,
+    passwordOf: (owner, id) => pdfSecrets().forDoc(owner, id),
+    jobs: pdfJobs,
+  });
+  // Pages dragged or copied out of a PDF screen, as a PDF made first in
+  // the temporary folder and kept there a day.
+  const pdfOut = new PdfOut({
+    docs: () => pdfDocs,
+    passwordOf: (owner, id) => pdfSecrets().forDoc(owner, id),
+    jobs: pdfJobs,
+    dir: path.join(temp, 'offlane-pages'),
+  });
+
+  // The methods: one table, which the app's pages and, later, every other
+  // client reach, each limited to what it may do.
+
+  // Downloads.
+  // A video's own picture from the site it came from, fetched and inlined
+  // here (the page may only show inline images), once per address.
+  const thumbnails = new Map<string, Promise<string | null>>();
+  const siteThumbnail = (url: string) => {
+    let image = thumbnails.get(url);
+    if (!image) {
+      image = fetchThumbnail(url, settings.get().proxy).catch(() => null);
+      thumbnails.set(url, image);
+    }
+    return image;
+  };
+  /**
+   * The site's picture for a file, if it was downloaded, or made by a tool
+   * (or several, one after another) from a file that was: so a muted or
+   * compressed download shows the video's own thumbnail, not a frame.
+   */
+  const sourceThumbnail = async (
+    file: string,
+    depth = 0,
+  ): Promise<string | null> => {
+    const download = manager
+      .list()
+      .find((job) => job.status === 'completed' && job.outputPath === file);
+    if (download?.thumbnail) return siteThumbnail(download.thumbnail);
+    const input = tools.inputOf(file);
+    return input && depth < 10 ? sourceThumbnail(input, depth + 1) : null;
+  };
+  addDownloadMethods(registry, {
+    manager,
+    ytdlpReady: () => void externalTools.forJob(),
+    siteThumbnail,
+    previewFile: preview,
+  });
+
+  // Settings, and what each tool was last run with.
+  addSettingsMethods(registry, {
+    settings,
+    browsers: () => installedBrowsers(),
+    toolSettings,
+  });
+
+  // Tools, their jobs and recordings: a page names its files by tokens or
+  // as the person dropped or picked them.
+  const saveFile = (
+    file: string,
+    info: { name: string; size: number; type: string },
+  ) => sessions.addFile(file, info);
+  const fileOfToken = (token: string) => sessions.filePath(token);
+  const mediaFrom = {
+    fileOfToken,
+    queue: tools,
+    download: (id: string) => manager.get(id),
+  };
+  const mediaOf = mediaSources(mediaFrom);
+  const toolCatalog = {
+    about: (toolId: string) => {
+      const name = toolNames.get(toolId);
+      return name
+        ? {
+            name,
+            group: toolModules.groups.get(toolId) ?? '',
+            accepts: toolModules.accepts.get(toolId)?.accepts ?? [],
+          }
+        : undefined;
+    },
+    macReason: (toolId: string) => macReason(toolId)?.words ?? null,
+    missingToolkit: (toolId: string) => {
+      const missing = (requirements.get(toolId) ?? []).find(
+        (id) => !toolkits.isInstalled(id),
+      );
+      return missing ? toolkitNames[missing] : null;
+    },
+  };
+  addToolMethods(registry, {
+    queue: tools,
+    catalog: toolCatalog,
+    fileOfToken,
+    download: (id) => manager.get(id),
+    secrets: pdfSecrets(),
+    noteSettings: (toolId, values) => toolSettings.note(toolId, values),
+    renameInfo,
+  });
+  addJobMethods(registry, {
+    queue: tools,
+    pageOpen: options.pageOpen,
+    saveFile,
+    fileOfToken,
+    mediaFile: (ref) => mediaOf(ref).file,
+    previewFile: preview,
+    sourceThumbnail,
+    previewProgress: (_owner, progress) =>
+      hub.emit(IPC.toolPreviewProgress, progress),
+    previewDir,
+  });
+  addRecordingMethods(registry, {
+    recordings,
+    saveFile,
+    systemAudioReason: () => systemAudioReason(electron.app.systemVersion()),
+  });
+
+  // Sessions in History, and the files the page was given, named by tokens
+  // from then on.
+  addSessionMethods(registry, {
+    sessions,
+    previewFile: preview,
+    changed: sessionsChanged,
+  });
+
+  // An editor's frames, waveform and audio tracks.
+  addMediaMethods(registry, {
+    ...mediaFrom,
+    ffmpeg: () => ffmpegTools()?.ffmpeg ?? null,
+    ffprobe: () => ffmpegTools()?.ffprobe ?? null,
+  });
+
+  // A result's files, and moving them to the Trash.
+  addResultMethods(registry, {
+    queue: tools,
+    downloadFile: (id) => {
+      const job = manager.get(id);
+      return job?.status === 'completed' ? job.outputPath : undefined;
+    },
+    trash: (file) => electron.shell.trashItem(file),
+    forget: (source, id) =>
+      source === 'tool' ? tools.remove(id) : void manager.remove(id),
+  });
+
+  // Toolkits and yt-dlp: a toolkit is named by id, and a variant from its
+  // offers; where it is downloaded from is the catalog's business.
+  addToolkitMethods(registry, { toolkits, externalTools });
+
+  // Settings › Storage.
+  addStorageMethods(registry, { storage: inventory });
+
+  // What tools' pages are told of this Mac. A speech language from Apple,
+  // through macOS's engine, only when a person presses Download for it;
+  // then this Mac is asked again.
+  addMacMethods(registry, {
+    capabilities: macCapabilities,
+    tools: macTools,
+    speechLanguages: new SpeechLanguages({
+      languages: () =>
+        macChoices(macCapabilities.current())['speech-languages'] ?? [],
+      install: (language) =>
+        engines
+          .run('speech', MACOS, {
+            command: 'speech-language',
+            input: { language, install: true },
+          })
+          .then((answer) => answer.status),
+      ended: () => macCapabilities.refresh(),
+    }),
+  });
+
+  // The engines each tool offers, for its Engine option.
+  addEngineMethods(registry, { engines, downloads: engineDownloads });
+
+  // Saved signatures, for signing PDFs.
+  addSignatureMethods(registry, { store: signatures });
+
+  // Open PDFs, named by id, each its owner's.
+  const pdfMethods: PdfMethods = addPdfMethods(registry, {
+    docs: pdfDocs,
+    secrets: pdfSecrets(),
+    pictures: pdfPictures,
+    looks: pdfLooks,
+    out: pdfOut,
+    locale: () => electron.app.locale(),
+  });
+
+  // The launcher's service: what it finds, keeps and decides. Its screen
+  // joins it later (see CoreLauncher.attach); until then it shows nothing.
+  let face: LauncherFace | null = null;
+  let carryOut: CarryOut | null = null;
+  const coreLauncher = options.launcher
+    ? makeLauncher({
+        hidden: !isPackaged && env.OFFLANE_HIDDEN === '1',
+        externalTools,
+        manager,
+        tools,
+        catalog: {
+          ids: new Set(requirements.keys()),
+          names: toolNames,
+          accepts: toolModules.accepts,
+          readiness: toolModules.readiness,
+          launches: () => toolModules.launches,
+        },
+        getSaveFolder: () => settings.get().downloadDir,
+        savedFiles,
+        sessions,
+        previewFile: preview,
+        ffmpegTools,
+        // A held PDF's pages, or that it is locked, from the PDF reader.
+        readPdf: pdfFound,
+        sessionsChanged,
+        // Only those the engine a run would use needs: none of FFmpeg's on
+        // macOS's media engine.
+        missingToolkit: (toolId, engine, names) => {
+          const missing = toolkitsForRun(
+            requirements.get(toolId) ?? [],
+            engine,
+            { inputs: names, attachments: {} },
+            engines.offersFor(toolId),
+          ).find((id) => !toolkits.isInstalled(id));
+          return missing ? toolkitNames[missing] : null;
+        },
+        // Rows of tools this Mac can't run are dimmed with why; a language
+        // only it can give is the person's own, from its lists.
+        mac: {
+          state: () => macCapabilities.current(),
+          offers: (toolId) => engines.offersFor(toolId),
+          first: (toolId, area) =>
+            engines.first(area, toolNames.get(toolId) ?? toolId),
+          reason: macReason,
+          preferred: () => electron.app.preferredLanguages(),
+        },
+        toolSettings,
+        storeFile: path.join(userData, 'launcher.json'),
+        version: electron.app.version(),
+        home,
+        locale: () => electron.app.locale(),
+        keys: electron.keychain,
+        trash: (file) => electron.shell.trashItem(file),
+        pasteboard: electron.clipboard,
+        native: launcherNative,
+        appForLink: (url) => electron.app.appForLink(url),
+        images: electron.images,
+        notifier: electron.notifier,
+        face: faceSlot(() => face),
+        carryOut: (effects) =>
+          carryOut ? carryOut(effects) : Promise.resolve(false),
+        onWake: (fn) => electron.onWake(fn),
+        quit: () => electron.app.quit(),
+      })
+    : null;
+  function makeLauncher(
+    deps: Parameters<typeof createLauncherService>[0],
+  ): CoreLauncher {
+    const service = createLauncherService(deps);
+    launcher = service;
+    addLauncherMethods(registry, { service });
+    return {
+      service,
+      attach(screen, carry) {
+        const first = face === null;
+        face = screen;
+        carryOut = carry;
+        // Turned on, if it is, only now that a screen can answer it.
+        if (first) service.start();
+      },
+    };
+  }
+
+  let started = false;
+  let stopping: Promise<void> | null = null;
+
+  return {
+    registry,
+    hub,
+    launcher: coreLauncher,
+    local: {
+      manager,
+      tools,
+      settings,
+      player,
+      storage: inventory,
+      pdfPictures,
+      pdfLooks,
+      macCapabilities,
+      mediaOf,
+    },
+
+    start() {
+      if (started) return;
+      started = true;
+      // Asked once now, and again on coming back to the app after a
+      // while, as its settings may have changed meanwhile.
+      macCapabilities.refresh();
+      // Installs and engine downloads the core stopped in the middle of
+      // carry on from where they were.
+      toolkits
+        .resumeInterrupted()
+        .catch((error) => console.error('[toolkits] resuming failed:', error));
+      installedEngines
+        .resumeInterrupted()
+        .catch((error) => console.error('[engines] resuming failed:', error));
+      externalTools
+        .scan()
+        .catch((error) => console.error('[external] scan failed:', error));
+      llama
+        .clearLeftovers()
+        .catch((error) =>
+          console.error('[engines] clearing old prompts failed:', error),
+        );
+      sweepOldBuilds();
+      pdfOut.sweep().catch(() => {});
+      player
+        .clearCache()
+        .catch((error) => console.error('[player] clearing failed:', error));
+      manager.start();
+      recordings.sweep();
+      // Before any page can ask for a recording left unfinished.
+      recordings.recover();
+      // Older sessions' History pictures, made again once at the larger
+      // size.
+      refreshThumbnails({
+        sessions,
+        preview: async (token) => {
+          const file = sessions.filePath(token);
+          if (!file) return null;
+          const made = await preview(file);
+          sessions.setPreview(token, made);
+          return made;
+        },
+        fit: async (dataUrl) => {
+          const found = ffmpegTools();
+          return found ? fitPicture(found.ffmpeg, dataUrl) : null;
+        },
+        changed: sessionsChanged,
+      }).catch((error) => console.error('[thumbnails] refresh failed:', error));
+      // Newer toolkit builds, when there is a signed feed of them.
+      toolkits
+        .checkForUpdates()
+        .catch((error) =>
+          console.error('[toolkits] update check failed:', error),
+        );
+    },
+
+    forgetConnection(connection) {
+      tools.releaseConnection(connection);
+      recordings.forgetConnection(connection);
+      pdfMethods.forgetConnection(connection);
+    },
+
+    forgetOwner(owner) {
+      pdfMethods.dropOwner(owner);
+    },
+
+    shutdown() {
+      stopping ??= stopAll();
+      return stopping;
+    },
+  };
+
+  /**
+   * The core's own shutdown: calls are refused, the launcher's service
+   * writes what it learnt and stops its scripts, installs and engine
+   * downloads are suspended to resume next time, tool jobs stop (their
+   * unfinished outputs deleted), engines in workers stop, downloads stop
+   * keeping their .part files, and what is kept is written and closed. A
+   * step that fails is logged, and the rest carry on.
+   */
+  async function stopAll(): Promise<void> {
+    const step = (name: string, run: () => void) => {
+      try {
+        run();
+      } catch (error) {
+        console.error(`[quit] ${name} failed:`, error);
+      }
+    };
+    step('calls', () => registry.close());
+    // What the launcher learnt this session, written now rather than lost.
+    step('launcher', () => launcher?.store.flush());
+    // Scripts it ran, and what they started, are stopped, and so is what
+    // it runs on its own: the clipboard watcher, its database and waits.
+    step('scripts', () => launcher?.stop());
+    // Toolkit installs stop, and start again next time.
+    step('toolkits', () => toolkits.suspendAll());
+    // So do engine downloads, keeping what they had.
+    step('engines', () => installedEngines.suspendAll());
+    // Tool jobs are cancelled outright; their unfinished outputs deleted.
+    step('tools', () => tools.stopAll());
+    // A model still writing is ended outright: it would hold 4 GB.
+    step('llama', () => llama.stop());
+    // A translation under way stops with its worker.
+    step('translation', () => mozillaTranslation.stop());
+    // Downloads stop before the process does: yt-dlp and ffmpeg run in
+    // their own process group, so they would otherwise keep writing after
+    // it's gone. Their .part files stay, and the jobs resume next time.
+    await manager
+      .shutdown()
+      .catch((error) => console.error('[quit] downloads failed:', error));
+    step('settings', () => settings.flush());
+    step('tool settings', () => toolSettings.flush());
+    step('sessions', () => sessions.close());
+  }
+}
+
+/**
+ * The launcher's screen as the service asks it, before and after one is
+ * there: with none, it shows nothing, holds no hotkey and is given no
+ * choice, and work that waits for the first paint waits a second, as it
+ * would after one.
+ */
+function faceSlot(screen: () => LauncherFace | null): LauncherFace {
+  return {
+    publish: (channel, data) => screen()?.publish(channel, data),
+    visible: () => screen()?.visible() ?? false,
+    turnOn: () => screen()?.turnOn(),
+    turnOff: () => screen()?.turnOff(),
+    holdHotkey: (accelerator) => screen()?.holdHotkey(accelerator) ?? false,
+    hotkey: () => screen()?.hotkey() ?? null,
+    registerHotkey: (accelerator, onPress) =>
+      screen()?.registerHotkey(accelerator, onPress) ?? { ok: false },
+    unregisterHotkey: (accelerator) => screen()?.unregisterHotkey(accelerator),
+    syncMenuBar: () => screen()?.syncMenuBar(),
+    menuBarShown: () => screen()?.menuBarShown() ?? false,
+    choose: (choice: Choice) => screen()?.choose(choice) ?? Promise.resolve([]),
+    canPaste: () => screen()?.canPaste() ?? false,
+    pasteReady: () => screen()?.pasteReady() ?? false,
+    selectedText: () => screen()?.selectedText() ?? Promise.resolve(null),
+    trusted: (ask) => screen()?.trusted(ask) ?? false,
+    openAtLogin: () => screen()?.openAtLogin() ?? null,
+    setOpenAtLogin: (on) => screen()?.setOpenAtLogin(on),
+    afterFirstPaint: (fn) => {
+      const now = screen();
+      if (now) now.afterFirstPaint(fn);
+      else setTimeout(fn, 1000);
+    },
+    followRun: (runId) => screen()?.followRun(runId),
+    runsChanged: () => screen()?.runsChanged(),
+  };
+}

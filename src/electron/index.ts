@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The core's Electron, put together from the wrappers beside this file:
+// the one place the core's work gets Electron's values, passed to
+// composeCore (see types.ts).
+import { powerMonitor } from 'electron';
+
+import { coreApp } from './app';
+import { pasteboard } from './clipboard';
+import { images } from './images';
+import { notifier } from './notification';
+import { keychain } from './safeStorage';
+import { coreShell } from './shell';
+import type { CoreElectron } from './types';
+import { fork } from './utilityProcess';
+
+/** Electron's values for the core; called once the app is loaded. */
+export function electronForCore(): CoreElectron {
+  return {
+    app: coreApp(),
+    keychain,
+    fork,
+    shell: coreShell,
+    notifier,
+    clipboard: pasteboard,
+    images,
+    onWake: (fn) => powerMonitor.on('resume', fn),
+  };
+}

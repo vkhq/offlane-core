@@ -423,3 +423,24 @@ test('a defined method can’t be changed afterwards', () => {
   });
   assert.equal(method.scope, 'catalog.read');
 });
+
+test('once closed, no method runs, whoever calls', async () => {
+  let ran = 0;
+  const calls = registry(
+    echo('test.echo', 'catalog.read', (_ctx, text) => {
+      ran += 1;
+      return text;
+    }),
+  );
+  assert.deepEqual(await calls.call('test.echo', app, 'hi'), { result: 'hi' });
+  calls.close();
+  const outcome = await calls.call('test.echo', app, 'hi');
+  assert.ok('error' in outcome);
+  assert.equal(outcome.error.code, errorCodes.failed);
+  assert.equal(outcome.error.message, 'Offlane is closing.');
+  // An unknown method is still just that.
+  const unknown = await calls.call('test.nothing', app, 'hi');
+  assert.ok('error' in unknown);
+  assert.equal(unknown.error.code, errorCodes.noMethod);
+  assert.equal(ran, 1);
+});

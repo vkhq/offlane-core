@@ -413,6 +413,10 @@ export interface LauncherService {
   clearClipboard(): Promise<void>;
   /** Stops every script running, and what each started: on quit. */
   stopScripts(): void;
+  /** Stops what it runs on its own, as the core shuts down: scheduled
+   *  waits, the clipboard watcher and the database it writes to, the app
+   *  index's watchers, and scripts. What it keeps stays as it is. */
+  stop(): void;
   /** What this Mac can do, or what is downloaded, has changed. */
   macChanged(): void;
   /** A note for the page, now or when it next shows. */
@@ -1789,6 +1793,19 @@ export function createLauncherService(
     reset,
     clearClipboard,
     stopScripts: () => scripts.killAll(),
+    stop: () => {
+      scheduler.stop();
+      intake.stop();
+      apps?.close();
+      apps = null;
+      snippets.stop();
+      scripts.killAll();
+      clipboardFeature
+        .sync(false)
+        .catch((error) =>
+          console.error('[launcher] stopping the clipboard failed:', error),
+        );
+    },
     macChanged: () => holding.redim(),
     say,
   };
