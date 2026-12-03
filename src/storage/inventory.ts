@@ -521,12 +521,13 @@ export class StorageInventory {
     await action();
   }
 
-  /** Clears every item that can be, except the person's own files. Each
-   *  is tried even if an earlier one fails; the first failure is thrown. */
-  async eraseAll(): Promise<void> {
+  /** Clears every item that can be, except the person's own files and
+   *  those in `except`. Each is tried even if an earlier one fails; the
+   *  first failure is thrown. */
+  async eraseAll(except: readonly StorageItemId[] = []): Promise<void> {
     let failure: unknown = null;
     for (const id of Object.keys(this.deps.actions) as StorageItemId[]) {
-      if (id === 'saved-files') continue;
+      if (id === 'saved-files' || except.includes(id)) continue;
       try {
         await this.clear(id);
       } catch (error) {
