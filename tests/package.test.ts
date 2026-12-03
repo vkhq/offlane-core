@@ -35,7 +35,7 @@ test('the package is offlane-core, under the GPL', () => {
   assert.equal(pkg.license, 'GPL-3.0-or-later');
 });
 
-test('it exports shared, tools’ pure files, the client and dist, and nothing else', () => {
+test('it exports shared, tools’ pure files, the client, the core’s process and dist, and nothing else', () => {
   assert.deepEqual(pkg.exports, {
     './shared': './shared/index.ts',
     './shared/*': './shared/*.ts',
@@ -43,6 +43,7 @@ test('it exports shared, tools’ pure files, the client and dist, and nothing e
     './tools/*/handler': null,
     './tools/*': './tools/*.ts',
     './client': './dist/client.js',
+    './dist/main': './dist/main.js',
     './dist/*': './dist/*',
     './package.json': './package.json',
   });
@@ -116,6 +117,7 @@ test('the core and every worker it starts are built, by the names it uses', () =
     ENTRIES.map((entry) => entry.to),
     [
       'core.js',
+      'main.js',
       'client.js',
       'pdf-worker.cjs',
       'image-worker.cjs',
@@ -126,6 +128,13 @@ test('the core and every worker it starts are built, by the names it uses', () =
     const options = bundleOptions(root, entry);
     assert.ok(options.external?.includes('sharp'));
     assert.ok(options.external?.includes('mupdf'));
+  }
+});
+
+test('only the core’s own process loads the core beside it; the rest carry what they use', () => {
+  for (const entry of ENTRIES) {
+    const plugins = bundleOptions(root, entry).plugins ?? [];
+    assert.equal(plugins.length, entry.to === 'main.js' ? 1 : 0, entry.to);
   }
 });
 

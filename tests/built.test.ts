@@ -25,6 +25,8 @@ import {
   EXTERNALS,
 } from '../scripts/build';
 import type * as CoreModule from '../src/index';
+import type * as MainModule from '../src/main';
+import type { CoreHost } from '../src/electron/process';
 import type { CoreElectron } from '../src/electron/types';
 import { builtEngine } from '../src/pdf/worker/engine';
 import { fontFolder } from '../src/pdf/worker/fonts';
@@ -187,6 +189,81 @@ describe('the built core', { timeout: 120_000 }, () => {
       helperBinaryPath({ packaged: false, resourcesPath: '/x', coreDir: dist }),
       path.join(dist, 'native', 'offlane-helper'),
     );
+  });
+
+  test('runs as its own process from main.js, with the core beside it, not a copy', () => {
+    const code = readFileSync(path.join(dist, 'main.js'), 'utf8');
+    assert.match(code, /require\("\.\/core\.js"\)/);
+    assert.doesNotMatch(code, /function composeCore\b/);
+    assert.ok(existsSync(path.join(dist, 'main.d.ts')));
+  });
+
+  test('main.js and the core it loads reach no Electron value that opens a window', () => {
+    // What the core's process may use of Electron (see src/electron):
+    // nothing that makes a window, a menu, a dialog, a tray or a hotkey.
+    const allowed = new Set([
+      'app',
+      'clipboard',
+      'nativeImage',
+      'Notification',
+      'powerMonitor',
+      'safeStorage',
+      'shell',
+      'utilityProcess',
+    ]);
+    for (const file of ['main.js', 'core.js']) {
+      const code = readFileSync(path.join(dist, file), 'utf8');
+      // Every reach for Electron is a named variable, so each use is seen.
+      const loads = code.match(/require\("electron"\)/g) ?? [];
+      const named =
+        code.match(/var import_electron\d* = require\("electron"\)/g) ?? [];
+      assert.ok(loads.length > 0, file);
+      assert.equal(named.length, loads.length, file);
+      const used = new Set(
+        [...code.matchAll(/import_electron\d*\.(\w+)/g)].map((m) => m[1]),
+      );
+      for (const name of used) assert.ok(allowed.has(name), `${file}: ${name}`);
+      assert.doesNotMatch(
+        code,
+        /\b(BrowserWindow|BaseWindow|WebContentsView|BrowserView|globalShortcut|Tray)\b/,
+        file,
+      );
+    }
+  });
+
+  test('main.js puts the core together after ready, and stops it on quit', async () => {
+    const main = require(path.join(dist, 'main.js')) as typeof MainModule;
+    const data = path.join(home, 'core-userData');
+    const exits: number[] = [];
+    let quit: ((hold: () => void) => void) | null = null;
+    const moved: string[] = [];
+    const host: CoreHost = {
+      packaged: false,
+      getPath: (name) => (name === 'userData' ? data : path.join(home, 'logs')),
+      moveProfile: (folder) => void moved.push(folder),
+      stayOutOfDock: () => {},
+      whenReady: async () => {},
+      onWillQuit: (listener) => void (quit = listener),
+      exit: (code) => void exits.push(code),
+    };
+    const running = await main.runCore({
+      host,
+      electron: () => fakeElectron(home),
+      route: () => {},
+    });
+    assert.deepEqual(moved, [path.join(data, 'core-profile')]);
+    // The registry it serves is the core's own, from core.js.
+    assert.ok(running.core.registry instanceof core.Registry);
+    let held = false;
+    quit!(() => (held = true));
+    assert.ok(held);
+    const deadline = Date.now() + 20_000;
+    while (exits.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.deepEqual(exits, [0]);
+    const log = readFileSync(path.join(home, 'logs', 'core.log'), 'utf8');
+    assert.match(log, /Stopped\./);
   });
 
   test('starts its PDF worker, which loads the engine beside it', async () => {

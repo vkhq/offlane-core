@@ -1,0 +1,527 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The core as its own process: the order Electron's settings are made in,
+// the real data folder kept apart from the core's own profile, the core put
+// together after `ready` and stopped only when Electron quits, with a hard
+// stop; and its log, which rotates, never follows a link, never holds a key
+// and takes everything the process would have written to its streams.
+
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { mkdtemp, realpath } from 'node:fs/promises';
+import Module from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+
+import { ownerKey } from '../../shared/core/owner';
+import type { CoreHost } from '../../src/electron/process';
+import type { CoreElectron } from '../../src/electron/types';
+import type { ComposeOptions, Core } from '../../src/index';
+import type * as MainModule from '../../src/main';
+
+let main: typeof MainModule;
+let dir: string;
+
+before(async () => {
+  // The core's entry reaches Electron's values through src/electron; under
+  // plain Node they are stand-ins nothing here calls.
+  const load = (Module as unknown as { _load: Function })._load;
+  (Module as unknown as { _load: Function })._load = function (
+    request: string,
+    ...rest: unknown[]
+  ) {
+    if (request === 'electron') return { app: {}, powerMonitor: { on() {} } };
+    return load.call(this, request, ...rest);
+  };
+  main = require('../../src/main') as typeof MainModule;
+  dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'core-main-')));
+});
+
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+let made = 0;
+const fresh = () => {
+  const folder = path.join(dir, `case-${(made += 1)}`);
+  mkdirSync(folder, { recursive: true });
+  return folder;
+};
+
+/** Waits for whatever is already queued to run. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+describe('started as the core', () => {
+  test('only --core, exactly, makes the binary the core', () => {
+    assert.equal(main.wantsCore(['/Offlane', '--core']), true);
+    assert.equal(main.wantsCore(['/Electron', '/app', '--core', '--x']), true);
+    for (const argv of [
+      ['/Offlane'],
+      ['/Offlane', '--core=1'],
+      ['/Offlane', '--cores'],
+      ['/Offlane', '-core'],
+      ['/Offlane', 'core'],
+    ]) {
+      assert.equal(main.wantsCore(argv), false, argv.join(' '));
+    }
+  });
+
+  test('its Chromium profile is a folder of its own inside the data folder', () => {
+    const data = '/Users/a/Library/Application Support/Offlane';
+    const profile = main.coreProfile(data);
+    assert.equal(path.dirname(profile), data);
+    assert.notEqual(profile, data);
+  });
+
+  test('no page of the app is open in it; a client’s is while it is connected', () => {
+    assert.equal(main.pageOpenInCore(ownerKey('local', 3)), false);
+    assert.equal(main.pageOpenInCore(ownerKey('c0ffee', 3)), true);
+    assert.equal(main.pageOpenInCore(ownerKey('c0ffee', 'launcher')), true);
+  });
+});
+
+describe('the core’s log', () => {
+  test('files are put aside oldest first, keeping five', () => {
+    assert.deepEqual(main.rotationMoves('/l/core.log', 5), [
+      ['/l/core.log.3', '/l/core.log.4'],
+      ['/l/core.log.2', '/l/core.log.3'],
+      ['/l/core.log.1', '/l/core.log.2'],
+      ['/l/core.log', '/l/core.log.1'],
+    ]);
+    assert.deepEqual(main.rotationMoves('/l/core.log', 1), []);
+    assert.equal(main.LOG_FILES, 5);
+    assert.equal(main.LOG_BYTES, 1024 * 1024);
+  });
+
+  test('an entry is one line, with its time, and never holds an access key', () => {
+    const key = `olk_${'A'.repeat(43)}`;
+    const entry = main.logEntry(
+      new Date('2026-12-03T10:00:00Z'),
+      'warn',
+      `bad key ${key}\nsecond line`,
+    );
+    assert.equal(
+      entry,
+      '2026-12-03T10:00:00.000Z warn  bad key olk_…\n    second line\n',
+    );
+    assert.doesNotMatch(entry, /A{20}/);
+    assert.equal(main.redact('no key here'), 'no key here');
+  });
+
+  test('a very long entry is cut', () => {
+    const entry = main.logEntry(new Date(0), 'info', 'x'.repeat(100_000));
+    assert.ok(entry.length < main.LONGEST_ENTRY + 100);
+  });
+
+  test('is written in a folder and file only the person can read', () => {
+    const logs = path.join(fresh(), 'logs');
+    const log = main.openCoreLog(logs);
+    log.write('info', 'hello');
+    log.close();
+    assert.equal(statSync(logs).mode & 0o777, 0o700);
+    const file = path.join(logs, main.LOG_FILE);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.match(readFileSync(file, 'utf8'), /info  hello\n$/);
+  });
+
+  test('a full file is put aside, and no more than five are kept', () => {
+    const logs = fresh();
+    const log = main.openCoreLog(logs, { bytes: 200 });
+    for (let n = 0; n < 60; n += 1)
+      log.write('info', `entry ${n} ${'.'.repeat(40)}`);
+    log.close();
+    const files = readdirSync(logs).sort();
+    assert.deepEqual(files, [
+      'core.log',
+      'core.log.1',
+      'core.log.2',
+      'core.log.3',
+      'core.log.4',
+    ]);
+    for (const file of files) {
+      assert.ok(statSync(path.join(logs, file)).size <= 200, file);
+    }
+    // The newest is in the file being written; the oldest are gone.
+    assert.match(readFileSync(path.join(logs, 'core.log'), 'utf8'), /entry 59/);
+    const all = files
+      .map((file) => readFileSync(path.join(logs, file), 'utf8'))
+      .join('');
+    assert.doesNotMatch(all, /entry 0 /);
+  });
+
+  test('a file cleared away is started again', () => {
+    const logs = fresh();
+    let time = 0;
+    const log = main.openCoreLog(logs, { now: () => new Date(time) });
+    log.write('info', 'before');
+    unlinkSync(path.join(logs, main.LOG_FILE));
+    time += 61_000;
+    log.write('info', 'after');
+    log.close();
+    const text = readFileSync(path.join(logs, main.LOG_FILE), 'utf8');
+    assert.doesNotMatch(text, /before/);
+    assert.match(text, /after/);
+  });
+
+  test('never writes through a link put in its place', () => {
+    const logs = fresh();
+    const elsewhere = path.join(fresh(), 'someone-elses-file');
+    writeFileSync(elsewhere, 'untouched');
+    symlinkSync(elsewhere, path.join(logs, main.LOG_FILE));
+    const log = main.openCoreLog(logs);
+    log.write('error', 'should not land anywhere');
+    log.close();
+    assert.equal(readFileSync(elsewhere, 'utf8'), 'untouched');
+    assert.ok(lstatSync(path.join(logs, main.LOG_FILE)).isSymbolicLink());
+  });
+
+  test('a folder that can’t be made loses entries without throwing', () => {
+    const file = path.join(fresh(), 'a-file');
+    writeFileSync(file, '');
+    const log = main.openCoreLog(path.join(file, 'logs'));
+    assert.doesNotThrow(() => log.write('info', 'lost'));
+    log.close();
+    assert.doesNotThrow(() => log.write('info', 'after close'));
+  });
+});
+
+describe('what the process writes', () => {
+  /** A process with nothing of the real one's. */
+  function fakeTarget() {
+    const listeners = new Map<string, ((...args: unknown[]) => void)[]>();
+    const add = (event: string, listener: (...args: unknown[]) => void) => {
+      listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+    };
+    const target = {
+      console: {} as Record<string, unknown>,
+      stdout: {
+        on: (event: string, l: () => void) => add(`stdout:${event}`, l),
+      },
+      stderr: {
+        on: (event: string, l: () => void) => add(`stderr:${event}`, l),
+      },
+      on: add,
+    };
+    return { target, listeners };
+  }
+
+  test('the console goes to the log, at its level, and never to a stream', () => {
+    const written: [string, string][] = [];
+    const log = {
+      write: (level: string, text: string) => written.push([level, text]),
+      close: () => {},
+    };
+    const { target, listeners } = fakeTarget();
+    main.routeOutput(log, target);
+    (target.console.log as Function)('a %s', 'thing', { n: 1 });
+    (target.console.warn as Function)('careful');
+    (target.console.error as Function)(new Error('broke'));
+    assert.deepEqual(written[0], ['info', 'a thing { n: 1 }']);
+    assert.deepEqual(written[1], ['warn', 'careful']);
+    assert.equal(written[2][0], 'error');
+    assert.match(written[2][1], /broke/);
+    // A reader that went away fails nothing.
+    assert.equal(listeners.get('stdout:error')?.length, 1);
+    assert.equal(listeners.get('stderr:error')?.length, 1);
+  });
+
+  test('an error nothing caught is written down, not shown in a window', () => {
+    const written: string[] = [];
+    const log = {
+      write: (_: string, text: string) => written.push(text),
+      close() {},
+    };
+    const { target, listeners } = fakeTarget();
+    main.routeOutput(log, target);
+    // Electron shows its error window only when nothing listens for these.
+    for (const event of ['uncaughtException', 'unhandledRejection']) {
+      assert.equal(listeners.get(event)?.length, 1, event);
+    }
+    listeners.get('uncaughtException')![0](new Error('thrown'));
+    listeners.get('unhandledRejection')![0](new Error('rejected'));
+    assert.match(written[0], /^Uncaught: .*thrown/);
+    assert.match(written[1], /^Unhandled rejection: .*rejected/);
+  });
+});
+
+describe('running the core', () => {
+  /** Electron's app as the core uses it, recording what was asked. */
+  function fakeHost(data: string) {
+    const calls: string[] = [];
+    let ready!: () => void;
+    const readied = new Promise<void>((resolve) => (ready = resolve));
+    let willQuit: ((hold: () => void) => void) | null = null;
+    const exits: number[] = [];
+    let held = 0;
+    const host: CoreHost = {
+      packaged: true,
+      getPath: (name) => {
+        calls.push(`getPath ${name}`);
+        return name === 'userData' ? data : path.join(data, 'Logs');
+      },
+      moveProfile: (folder) => calls.push(`moveProfile ${folder}`),
+      stayOutOfDock: () => calls.push('stayOutOfDock'),
+      whenReady: () => {
+        calls.push('whenReady');
+        return readied;
+      },
+      onWillQuit: (listener) => {
+        calls.push('onWillQuit');
+        willQuit = listener;
+      },
+      exit: (code) => {
+        calls.push(`exit ${code}`);
+        exits.push(code);
+      },
+    };
+    return {
+      host,
+      calls,
+      exits,
+      ready,
+      held: () => held,
+      /** What Electron does as it quits: asks, and is held or not. */
+      quit: () => willQuit?.(() => (held += 1)),
+    };
+  }
+
+  /** A core that records starting and stopping. */
+  function fakeCore(calls: string[], stopping?: Promise<void>): Core {
+    return {
+      start: () => calls.push('core.start'),
+      shutdown: async () => {
+        calls.push('core.shutdown');
+        await stopping;
+        calls.push('core.stopped');
+      },
+    } as unknown as Core;
+  }
+
+  const noLog = { write() {}, close() {} };
+
+  function deps(
+    fake: ReturnType<typeof fakeHost>,
+    more: Partial<MainModule.RunCoreDeps> = {},
+  ): Partial<MainModule.RunCoreDeps> {
+    return {
+      host: fake.host,
+      electron: () => ({}) as CoreElectron,
+      tools: () => ({}) as never,
+      compose: () => {
+        fake.calls.push('compose');
+        return fakeCore(fake.calls);
+      },
+      openLog: () => {
+        fake.calls.push('openLog');
+        return noLog;
+      },
+      route: () => fake.calls.push('route'),
+      ...more,
+    };
+  }
+
+  test('keeps the real data folder, then moves its profile and stays out of the Dock, all before ready', async () => {
+    const data = fresh();
+    const fake = fakeHost(data);
+    let options: ComposeOptions | null = null;
+    const running = main.runCore(
+      deps(fake, {
+        compose: (given) => {
+          options = given;
+          fake.calls.push('compose');
+          return fakeCore(fake.calls);
+        },
+      }),
+    );
+    await settle();
+    // Nothing is put together before ready.
+    assert.ok(!fake.calls.includes('compose'));
+    fake.ready();
+    await running;
+    assert.deepEqual(fake.calls.slice(0, 7), [
+      'getPath userData',
+      'getPath logs',
+      `moveProfile ${path.join(data, 'core-profile')}`,
+      'stayOutOfDock',
+      'openLog',
+      'route',
+      'onWillQuit',
+    ]);
+    assert.deepEqual(fake.calls.slice(7), [
+      'whenReady',
+      'compose',
+      'core.start',
+    ]);
+    assert.ok(options);
+    const given = options as ComposeOptions;
+    assert.equal(given.dataRoot, data);
+    assert.equal(given.isPackaged, true);
+    // The launcher's database has one owner: the app's, for now.
+    assert.equal(given.launcher, false);
+    assert.equal(given.pageOpen, main.pageOpenInCore);
+    assert.deepEqual(fake.exits, []);
+  });
+
+  test('serves the core once it is put together, and closes that first when stopping', async () => {
+    const fake = fakeHost(fresh());
+    fake.ready();
+    const running = await main.runCore(
+      deps(fake, {
+        serve: async (core) => {
+          assert.ok(core);
+          fake.calls.push('serve');
+          return { close: async () => void fake.calls.push('server.close') };
+        },
+      }),
+    );
+    assert.ok(running.server);
+    assert.deepEqual(fake.calls.slice(-3), ['compose', 'core.start', 'serve']);
+    fake.quit();
+    await settle();
+    await settle();
+    assert.deepEqual(fake.calls.slice(-4), [
+      'server.close',
+      'core.shutdown',
+      'core.stopped',
+      'exit 0',
+    ]);
+  });
+
+  test('a quit is held until the core has stopped, and a second quit stops nothing twice', async () => {
+    const fake = fakeHost(fresh());
+    fake.ready();
+    let finish!: () => void;
+    const slow = new Promise<void>((resolve) => (finish = resolve));
+    await main.runCore(
+      deps(fake, {
+        compose: () => {
+          fake.calls.push('compose');
+          return fakeCore(fake.calls, slow);
+        },
+      }),
+    );
+    fake.quit();
+    fake.quit();
+    await settle();
+    assert.equal(fake.held(), 2);
+    assert.deepEqual(fake.exits, []);
+    assert.equal(
+      fake.calls.filter((call) => call === 'core.shutdown').length,
+      1,
+    );
+    finish();
+    await settle();
+    await settle();
+    assert.deepEqual(fake.exits, [0]);
+  });
+
+  test('a quit while it starts waits for it, then stops what started', async () => {
+    const fake = fakeHost(fresh());
+    const running = main.runCore(deps(fake));
+    await settle();
+    fake.quit();
+    await settle();
+    assert.deepEqual(fake.exits, []);
+    fake.ready();
+    await running;
+    await settle();
+    await settle();
+    assert.deepEqual(fake.calls.slice(-4), [
+      'core.start',
+      'core.shutdown',
+      'core.stopped',
+      'exit 0',
+    ]);
+  });
+
+  test('a shutdown that never ends is cut off after its time', async () => {
+    const fake = fakeHost(fresh());
+    fake.ready();
+    await main.runCore(
+      deps(fake, {
+        stopMs: 20,
+        compose: () => fakeCore(fake.calls, new Promise(() => {})),
+      }),
+    );
+    fake.quit();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepEqual(fake.exits, [0]);
+    assert.ok(!fake.calls.includes('core.stopped'));
+  });
+
+  test('a core that can’t be put together ends the process with 1', async () => {
+    const fake = fakeHost(fresh());
+    fake.ready();
+    await assert.rejects(
+      main.runCore(
+        deps(fake, {
+          compose: () => {
+            throw new Error('no data folder');
+          },
+        }),
+      ),
+      /no data folder/,
+    );
+    assert.deepEqual(fake.exits, [1]);
+  });
+
+  test('a server that can’t start stops the core it was given, then ends with 1', async () => {
+    const fake = fakeHost(fresh());
+    fake.ready();
+    await assert.rejects(
+      main.runCore(
+        deps(fake, {
+          serve: async () => {
+            throw new Error('already running');
+          },
+        }),
+      ),
+    );
+    assert.deepEqual(fake.calls.slice(-3), [
+      'core.shutdown',
+      'core.stopped',
+      'exit 1',
+    ]);
+  });
+
+  test('a server that can’t start, over a core that won’t stop, still ends the process', async () => {
+    const fake = fakeHost(fresh());
+    fake.ready();
+    await assert.rejects(
+      main.runCore(
+        deps(fake, {
+          stopMs: 20,
+          compose: () => fakeCore(fake.calls, new Promise(() => {})),
+          serve: async () => {
+            throw new Error('already running');
+          },
+        }),
+      ),
+    );
+    assert.deepEqual(fake.exits, [1]);
+  });
+
+  test('its start and stop are written in its log', async () => {
+    const data = fresh();
+    const fake = fakeHost(data);
+    fake.ready();
+    await main.runCore(deps(fake, { openLog: main.openCoreLog }));
+    fake.quit();
+    await settle();
+    await settle();
+    const text = readFileSync(path.join(data, 'Logs', main.LOG_FILE), 'utf8');
+    assert.match(text, /starting/);
+    assert.match(text, /Running\./);
+    assert.match(text, /Stopped\./);
+    assert.ok(existsSync(path.join(data, 'Logs')));
+  });
+});

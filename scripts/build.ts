@@ -11,14 +11,19 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { build, type BuildOptions } from 'esbuild';
+import { build, type BuildOptions, type Plugin } from 'esbuild';
 import ts from 'typescript';
 
 import { BUILT_ENGINE } from '../src/pdf/worker/engine';
 import { BUILT_FONTS, FONT_FILES } from '../src/pdf/worker/fonts';
 
-/** One file the app loads, and the source it is bundled from. */
-export type Entry = { from: string; to: string };
+/** One file the app loads, and the source it is bundled from. `coreBeside`:
+ *  the core it uses is core.js beside it, loaded at run time, rather than a
+ *  copy bundled into it. */
+export type Entry = { from: string; to: string; coreBeside?: true };
+
+/** The source of core.js. */
+export const CORE_SOURCE = 'src/index.ts';
 
 /**
  * What dist/ is made of: the core, and each worker it starts by its file
@@ -27,7 +32,9 @@ export type Entry = { from: string; to: string };
  * whatever the package around them says.
  */
 export const ENTRIES: readonly Entry[] = [
-  { from: 'src/index.ts', to: 'core.js' },
+  { from: CORE_SOURCE, to: 'core.js' },
+  // The core as its own process, what the app's binary runs with --core.
+  { from: 'src/main.ts', to: 'main.js', coreBeside: true },
   // What a TypeScript client connects to the core with, as offlane-core/client.
   { from: 'src/client/client.ts', to: 'client.js' },
   { from: 'src/pdf/worker/index.ts', to: 'pdf-worker.cjs' },
@@ -78,6 +85,9 @@ export const CORE_TYPES = 'core.d.ts';
 /** The file beside client.js that names its types. */
 export const CLIENT_TYPES = 'client.d.ts';
 
+/** The file beside main.js that names its types. */
+export const MAIN_TYPES = 'main.d.ts';
+
 /** `to` inside `dist`, or a throw: the build writes nowhere else, and dist/
  *  is all the package ships and all this script ever deletes. */
 export function insideDist(dist: string, to: string): string {
@@ -95,6 +105,25 @@ export function insideDist(dist: string, to: string): string {
  */
 export const officialBuild = (env: NodeJS.ProcessEnv): boolean =>
   env.OFFLANE_OFFICIAL_BUILD === '1';
+
+/**
+ * Leaves every import of the core's own entry to core.js beside the bundle,
+ * so an entry that runs the core doesn't carry a second copy of it: twice
+ * the size, and two of every part the core keeps once.
+ */
+export function coreBesidePlugin(root: string): Plugin {
+  const core = path.join(root, CORE_SOURCE).replace(/\.ts$/, '');
+  return {
+    name: 'core-beside',
+    setup(build) {
+      build.onResolve({ filter: /^\.\.?\/(.*\/)?index(\.ts)?$/ }, (args) =>
+        path.resolve(args.resolveDir, args.path).replace(/\.ts$/, '') === core
+          ? { path: './core.js', external: true }
+          : undefined,
+      );
+    },
+  };
+}
 
 /** The esbuild settings for one entry, kept apart so a test can read them. */
 export function bundleOptions(
@@ -118,12 +147,14 @@ export function bundleOptions(
     },
     sourcemap: 'linked',
     logLevel: 'warning',
+    plugins: entry.coreBeside ? [coreBesidePlugin(root)] : [],
   };
 }
 
-/** Writes the declarations of src/index.ts, src/client/client.ts and all
- *  they reach into dist/types; dist/core.d.ts and dist/client.d.ts give them
- *  to core.js and client.js. */
+/** Writes the declarations of src/index.ts, src/client/client.ts,
+ *  src/main.ts and all they reach into dist/types; dist/core.d.ts,
+ *  dist/client.d.ts and dist/main.d.ts give them to core.js, client.js and
+ *  main.js. */
 function writeTypes(root: string, dist: string): void {
   const config = ts.getParsedCommandLineOfConfigFile(
     path.join(root, 'tsconfig.json'),
@@ -132,7 +163,12 @@ function writeTypes(root: string, dist: string): void {
   );
   if (!config) throw new Error('tsconfig.json could not be read.');
   // The constant the bundler fills in is declared on its own, beside shared/.
-  const roots = ['src/index.ts', 'src/client/client.ts', 'shared/env.d.ts'];
+  const roots = [
+    'src/index.ts',
+    'src/client/client.ts',
+    'src/main.ts',
+    'shared/env.d.ts',
+  ];
   const program = ts.createProgram(
     roots.map((file) => path.join(root, file)),
     {
@@ -155,6 +191,7 @@ function writeTypes(root: string, dist: string): void {
   const written = [
     ['src', 'index.d.ts'],
     ['src', 'client', 'client.d.ts'],
+    ['src', 'main.d.ts'],
   ].every((parts) =>
     existsSync(insideDist(dist, path.join(TYPES_DIR, ...parts))),
   );
@@ -197,6 +234,10 @@ export async function buildCore(
   await writeFile(
     insideDist(dist, CLIENT_TYPES),
     `export * from './${TYPES_DIR}/src/client/client';\n`,
+  );
+  await writeFile(
+    insideDist(dist, MAIN_TYPES),
+    `export * from './${TYPES_DIR}/src/main';\n`,
   );
 }
 

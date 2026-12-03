@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The core as its own process: what the app's binary runs, started with
+// --core, instead of the app. It has no window, no Dock icon and no menu;
+// it puts the core together, keeps it running whoever comes and goes, and
+// stops it only when Electron quits (asked to, sent SIGTERM, or at logout),
+// writing what is kept before it exits.
+//
+// Built to dist/main.js, which loads the core itself from core.js beside it
+// (see scripts/build.ts), so the package carries one copy of the core. The
+// app's entry calls runCore() first thing when --core is in its arguments,
+// before anything of the app's own loads.
+//
+// What it writes goes to its own log, never to the streams it was started
+// with: whoever started it has usually gone, and a write to a pipe nobody
+// reads any more fails.
+
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  statSync,
+  writeSync,
+} from 'node:fs';
+import path from 'node:path';
+import { formatWithOptions } from 'node:util';
+
+import { connectionOf, LOCAL_CONNECTION } from '../shared/core/owner';
+import type { OwnerKey } from '../shared/core/owner';
+import { electronHost, type CoreHost } from './electron/process';
+import type { CoreElectron } from './electron/types';
+import {
+  bundledTools,
+  composeCore,
+  coreVersion,
+  currentTarget,
+  electronForCore,
+  SHUTDOWN_MS,
+  type ComposeOptions,
+  type Core,
+  type ToolModules,
+} from './index';
+
+/** The argument that makes the app's binary the core. */
+export const CORE_ARG = '--core';
+
+/** Whether the binary was started as the core: `--core`, exactly, among
+ *  its arguments. */
+export function wantsCore(argv: readonly string[]): boolean {
+  return argv.includes(CORE_ARG);
+}
+
+/**
+ * Where the core's own Chromium profile goes, inside the person's data
+ * folder. The app's binary keeps its profile, caches and singleton lock in
+ * that folder itself; the core's go here instead, so the two processes never
+ * share them and neither stops the other from starting. Everything the core
+ * keeps of its own is still found from the real folder.
+ */
+export function coreProfile(userData: string): string {
+  return path.join(userData, 'core-profile');
+}
+
+/**
+ * Whether the page `owner` names is open, for the core's job methods. No
+ * page of the app lives in this process, so none named on the app's own
+ * connection is. A page on a client's connection counts as open while the
+ * connection is: the queue lets go of a connection's runs when it closes.
+ */
+export function pageOpenInCore(owner: OwnerKey): boolean {
+  return connectionOf(owner) !== LOCAL_CONNECTION;
+}
+
+// --- The log ---------------------------------------------------------------
+
+/** The core's log file, in the app's logs folder (~/Library/Logs/Offlane),
+ *  which Settings › Storage already lists and clears with the app's own. */
+export const LOG_FILE = 'core.log';
+/** A log file grows to about this before it is put aside for a new one. */
+export const LOG_BYTES = 1024 * 1024;
+/** How many files are kept: the one being written, and those put aside. */
+export const LOG_FILES = 5;
+/** A longer entry is cut, so one can never fill a file on its own. */
+export const LONGEST_ENTRY = 16 * 1024;
+/** How often the file is looked for on disk, in case it was cleared away. */
+const LOOK_AGAIN_MS = 60_000;
+
+/**
+ * The renames that put `file` aside, oldest first so none is overwritten:
+ * core.log.3 → core.log.4, …, core.log → core.log.1. The oldest of `keep`
+ * files is replaced by the one before it.
+ */
+export function rotationMoves(
+  file: string,
+  keep: number = LOG_FILES,
+): [from: string, to: string][] {
+  const moves: [string, string][] = [];
+  for (let n = keep - 2; n >= 1; n -= 1) {
+    moves.push([`${file}.${n}`, `${file}.${n + 1}`]);
+  }
+  if (keep > 1) moves.push([file, `${file}.1`]);
+  return moves;
+}
+
+/** An access key's shape (see grants/keys.ts): never written down whole,
+ *  even when something logs one by mistake. */
+const ACCESS_KEY = /olk_[A-Za-z0-9_-]{8,}/g;
+
+/** `text` with any access key in it hidden. */
+export function redact(text: string): string {
+  return text.replace(ACCESS_KEY, 'olk_…');
+}
+
+export type LogLevel = 'info' | 'warn' | 'error';
+
+/** One entry of the log: its time, level and words, on one line. */
+export function logEntry(now: Date, level: LogLevel, text: string): string {
+  let body = redact(text).replace(/\r?\n/g, '\n    ');
+  if (body.length > LONGEST_ENTRY) body = `${body.slice(0, LONGEST_ENTRY)}…`;
+  return `${now.toISOString()} ${level.padEnd(5)} ${body}\n`;
+}
+
+/** Where the core writes what it has to say. */
+export interface CoreLog {
+  write(level: LogLevel, text: string): void;
+  close(): void;
+}
+
+/** Opens `file` to add to, never through a link, readable by the person
+ *  alone. */
+function openLogFile(file: string): number {
+  return openSync(
+    file,
+    constants.O_WRONLY |
+      constants.O_APPEND |
+      constants.O_CREAT |
+      constants.O_NOFOLLOW,
+    0o600,
+  );
+}
+
+/**
+ * The core's log in `dir`: `LOG_FILE`, put aside as it reaches `bytes`,
+ * keeping `keep` files. If the file goes from under it (Settings › Storage
+ * clears the logs folder), a new one is started. A log that can't be
+ * written loses its entries rather than stopping the core.
+ */
+export function openCoreLog(
+  dir: string,
+  {
+    bytes = LOG_BYTES,
+    keep = LOG_FILES,
+    now = () => new Date(),
+  }: { bytes?: number; keep?: number; now?: () => Date } = {},
+): CoreLog {
+  const file = path.join(dir, LOG_FILE);
+  let fd: number | null = null;
+  let size = 0;
+  let inode = 0;
+  let lookedAt = 0;
+  let closed = false;
+
+  const open = () => {
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      fd = openLogFile(file);
+      const stats = fstatSync(fd);
+      size = stats.size;
+      inode = stats.ino;
+    } catch {
+      fd = null;
+    }
+    lookedAt = now().getTime();
+  };
+
+  const shut = () => {
+    if (fd === null) return;
+    try {
+      closeSync(fd);
+    } catch {
+      // Already gone; nothing more to write to it.
+    }
+    fd = null;
+  };
+
+  const putAside = () => {
+    shut();
+    for (const [from, to] of rotationMoves(file, keep)) {
+      try {
+        renameSync(from, to);
+      } catch {
+        // One not there yet, as in the first days: nothing to move.
+      }
+    }
+    open();
+  };
+
+  /** Starts a new file if this one was removed or replaced. */
+  const stillThere = () => {
+    if (now().getTime() - lookedAt < LOOK_AGAIN_MS) return;
+    lookedAt = now().getTime();
+    try {
+      if (statSync(file).ino === inode) return;
+    } catch {
+      // Gone: start again below.
+    }
+    shut();
+    open();
+  };
+
+  open();
+  return {
+    write(level, text) {
+      if (closed) return;
+      stillThere();
+      if (fd === null) open();
+      if (fd === null) return;
+      const entry = Buffer.from(logEntry(now(), level, text));
+      if (size > 0 && size + entry.length > bytes) putAside();
+      if (fd === null) return;
+      try {
+        writeSync(fd, entry);
+        size += entry.length;
+      } catch {
+        // A full disk, say: the entry is lost, the core carries on.
+      }
+    },
+    close() {
+      closed = true;
+      shut();
+    },
+  };
+}
+
+/** The console's ways of writing, by the level each goes to the log at. */
+const CONSOLE_LEVELS: Record<string, LogLevel> = {
+  log: 'info',
+  info: 'info',
+  debug: 'info',
+  warn: 'warn',
+  error: 'error',
+  trace: 'error',
+};
+
+/** The parts of the process `routeOutput` changes; tests give their own. */
+export interface OutputTarget {
+  console: Record<string, unknown>;
+  stdout: { on(event: 'error', listener: () => void): unknown };
+  stderr: { on(event: 'error', listener: () => void): unknown };
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
+}
+
+/**
+ * Sends everything the core's code writes to the console to `log`, and
+ * notes errors nothing caught. Electron would show a window for an error
+ * nothing caught in its main process; a core has no window to show, so it
+ * writes the error down and carries on, as Electron does once that window
+ * is closed. A stream whose reader has gone is ignored rather than allowed to
+ * fail the process.
+ */
+export function routeOutput(
+  log: CoreLog,
+  target: OutputTarget = process as unknown as OutputTarget,
+): void {
+  for (const [name, level] of Object.entries(CONSOLE_LEVELS)) {
+    target.console[name] = (...args: unknown[]) =>
+      log.write(level, formatWithOptions({ colors: false }, ...args));
+  }
+  const ignore = () => {};
+  target.stdout.on('error', ignore);
+  target.stderr.on('error', ignore);
+  target.on('uncaughtException', (error) =>
+    log.write('error', `Uncaught: ${formatWithOptions({}, error)}`),
+  );
+  target.on('unhandledRejection', (reason) =>
+    log.write('error', `Unhandled rejection: ${formatWithOptions({}, reason)}`),
+  );
+  target.on('warning', (warning) =>
+    log.write('warn', formatWithOptions({}, warning)),
+  );
+}
+
+// --- Running ---------------------------------------------------------------
+
+/** What the core serves its clients through, once listening (the socket's
+ *  server); closed before the core stops. */
+export interface CoreServer {
+  close(): Promise<void>;
+}
+
+/** What runCore uses; each has the real one by default, and tests give
+ *  their own. */
+export interface RunCoreDeps {
+  host: CoreHost;
+  compose: (options: ComposeOptions) => Core;
+  electron: () => CoreElectron;
+  tools: () => ToolModules;
+  /** Starts serving the core to clients, once it is put together. */
+  serve: ((core: Core) => Promise<CoreServer>) | null;
+  /** Opens the log in the app's logs folder. */
+  openLog: (dir: string) => CoreLog;
+  /** Sends the process's own output to the log. */
+  route: (log: CoreLog) => void;
+  /** How long the core's shutdown may take before the process ends anyway. */
+  stopMs: number;
+}
+
+/** The core, running. */
+export interface RunningCore {
+  core: Core;
+  server: CoreServer | null;
+}
+
+/**
+ * Runs the core in this process. Called before anything else of the app's
+ * loads: Electron's paths and Dock settings must be made before `ready`.
+ * Resolves once the core is running; the process then lives until Electron
+ * quits, when the core's shutdown runs (at most `stopMs`) and the process
+ * exits. If the core can't be put together, the process exits with 1.
+ */
+export async function runCore(
+  given: Partial<RunCoreDeps> = {},
+): Promise<RunningCore> {
+  const deps: RunCoreDeps = {
+    host: given.host ?? electronHost(),
+    compose: given.compose ?? composeCore,
+    electron: given.electron ?? electronForCore,
+    tools: given.tools ?? bundledTools,
+    // The socket's server joins here once there is one.
+    serve: given.serve ?? null,
+    openLog: given.openLog ?? ((dir) => openCoreLog(dir)),
+    route: given.route ?? ((log) => routeOutput(log)),
+    stopMs: given.stopMs ?? SHUTDOWN_MS,
+  };
+  const { host } = deps;
+
+  // The person's data folder, as Electron names it before the profile is
+  // moved: everything the core keeps is found from here.
+  const userData = host.getPath('userData');
+  const logs = host.getPath('logs');
+  host.moveProfile(coreProfile(userData));
+  host.stayOutOfDock();
+
+  const log = deps.openLog(logs);
+  deps.route(log);
+  log.write('info', `Offlane's core ${coreVersion} starting (${process.pid}).`);
+
+  let running = null as RunningCore | null;
+  let stopping = false;
+  const exit = (code: number) => {
+    log.close();
+    host.exit(code);
+  };
+
+  /** The core's own shutdown, then exit; the process ends after `stopMs`
+   *  whatever is still waiting. */
+  const stop = async () => {
+    const late = setTimeout(() => {
+      log.write('warn', 'Stopping took too long; ending now.');
+      exit(0);
+    }, deps.stopMs);
+    try {
+      await running?.server?.close();
+    } catch (error) {
+      log.write('error', `Closing the socket: ${formatWithOptions({}, error)}`);
+    }
+    try {
+      await running?.core.shutdown();
+      log.write('info', 'Stopped.');
+    } catch (error) {
+      log.write('error', `Stopping: ${formatWithOptions({}, error)}`);
+    }
+    clearTimeout(late);
+    // An ended process can't be asked to quit again, so exiting here is
+    // final: Electron's quit was held for this, and app.quit() would be
+    // ignored inside it.
+    exit(0);
+  };
+
+  // Hooked before `ready`, so a quit that comes while the core starts up
+  // still waits for what it has done so far to be written.
+  let started: Promise<unknown> = Promise.resolve();
+  host.onWillQuit((hold) => {
+    hold();
+    if (stopping) return;
+    stopping = true;
+    started.then(stop, stop).catch(() => exit(0));
+  });
+
+  const start = async (): Promise<RunningCore> => {
+    await host.whenReady();
+    const core = deps.compose({
+      dataRoot: userData,
+      isPackaged: host.packaged,
+      target: currentTarget(),
+      electron: deps.electron(),
+      tools: deps.tools(),
+      // The launcher's service runs in this process once the app reaches it
+      // here; until then the app runs its own, and one database never has
+      // two owners.
+      launcher: false,
+      pageOpen: pageOpenInCore,
+    });
+    running = { core, server: null };
+    core.start();
+    if (deps.serve) running.server = await deps.serve(core);
+    log.write('info', 'Running.');
+    return running;
+  };
+
+  const starting = start();
+  started = starting;
+  try {
+    return await starting;
+  } catch (error) {
+    log.write('error', `Could not start: ${formatWithOptions({}, error)}`);
+    if (!stopping) {
+      stopping = true;
+      // What did start is stopped as at any quit, then the process ends
+      // with 1, so whoever started it can tell, however long that takes.
+      let late: NodeJS.Timeout | undefined;
+      await Promise.race([
+        running?.core.shutdown().catch(() => {}),
+        new Promise((resolve) => (late = setTimeout(resolve, deps.stopMs))),
+      ]);
+      clearTimeout(late);
+      exit(1);
+    }
+    throw error;
+  }
+}
