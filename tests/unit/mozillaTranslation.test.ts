@@ -22,6 +22,7 @@ import {
   type FileRef,
   type TranslateRequest,
   TranslationService,
+  directionLanguages,
   isTranslateRequest,
   sentenceLines,
 } from '../../main/engines/translationWorker';
@@ -453,6 +454,14 @@ describe('the worker', () => {
     // The engine loaded once; each model once.
     assert.equal(stats().loads, 1);
     assert.equal(stats().models, 2);
+  });
+
+  test('a direction’s languages, English always one side', () => {
+    assert.deepEqual(directionLanguages('en-fr'), ['en', 'fr']);
+    assert.deepEqual(directionLanguages('fr-en'), ['fr', 'en']);
+    assert.deepEqual(directionLanguages('en-zh-Hans'), ['en', 'zh-Hans']);
+    assert.deepEqual(directionLanguages('zh-Hans-en'), ['zh-Hans', 'en']);
+    assert.throws(() => directionLanguages('fr-de'));
   });
 
   test('a model with a vocabulary for each language', async () => {

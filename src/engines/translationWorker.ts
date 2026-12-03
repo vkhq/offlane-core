@@ -68,6 +68,8 @@ export type Bergamot = {
   VectorString: new () => Vector<string>;
   VectorResponseOptions: new () => Vector<ResponseOptions>;
   TranslationModel: new (
+    source: string,
+    target: string,
     config: string,
     model: AlignedMemory,
     lex: AlignedMemory,
@@ -141,38 +143,14 @@ export async function readChecked(ref: FileRef): Promise<Buffer> {
  * Loads the engine from its checked code and WebAssembly. Its code is run
  * as a CommonJS module of its own, with Node's own require (the worker is
  * bundled, and its require isn't Node's), and given the WebAssembly's
- * bytes, so it reads no file itself.
+ * bytes, so it reads no file itself. A build made to be called (a
+ * loadBergamot function, or the module's export) is called with the
+ * options; a plain one (Emscripten's default, as downloaded) fills in the
+ * `Module` it finds when it runs, so it is given the options as that.
  */
 async function loadEngine(code: Buffer, wasm: Buffer, file: string) {
-  const module: { exports: unknown } = { exports: {} };
-  // The engine names itself either way: a function of the file, or the
-  // module's export.
-  const body = `${code.toString('utf8')}\n;return typeof loadBergamot === 'function' ? loadBergamot : undefined;`;
-  const wrapped = vm.compileFunction(
-    body,
-    ['exports', 'require', 'module', '__filename', '__dirname'],
-    { filename: file },
-  );
-  const declared = wrapped(
-    module.exports,
-    createRequire(file),
-    module,
-    file,
-    path.dirname(file),
-  ) as unknown;
-  const exported = module.exports as
-    | ((options: object) => unknown)
-    | { loadBergamot?: (options: object) => unknown };
-  const load =
-    typeof declared === 'function'
-      ? declared
-      : typeof exported === 'function'
-        ? exported
-        : exported.loadBergamot;
-  if (typeof load !== 'function') {
-    throw new Error('The translation engine didn’t load.');
-  }
   return new Promise<Bergamot>((resolve, reject) => {
+    let returned: unknown;
     const options: Record<string, unknown> = {
       INITIAL_MEMORY,
       wasmBinary: wasm,
@@ -187,8 +165,50 @@ async function loadEngine(code: Buffer, wasm: Buffer, file: string) {
         void Promise.resolve().then(() => resolve(ready as Bergamot));
       },
     };
-    const returned = load(options);
+    const given = new Set(Object.keys(options));
+    const module: { exports: unknown } = { exports: {} };
+    const body = `${code.toString('utf8')}\n;return typeof loadBergamot === 'function' ? loadBergamot : undefined;`;
+    try {
+      const wrapped = vm.compileFunction(
+        body,
+        ['exports', 'require', 'module', '__filename', '__dirname', 'Module'],
+        { filename: file },
+      );
+      const declared = wrapped(
+        module.exports,
+        createRequire(file),
+        module,
+        file,
+        path.dirname(file),
+        options,
+      ) as unknown;
+      const exported = module.exports as
+        | ((options: object) => unknown)
+        | { loadBergamot?: (options: object) => unknown };
+      const load =
+        typeof declared === 'function'
+          ? declared
+          : typeof exported === 'function'
+            ? exported
+            : exported.loadBergamot;
+      if (typeof load === 'function') {
+        returned = load(options);
+      } else if (Object.keys(options).every((key) => given.has(key))) {
+        // Neither called nor run on the options: not an engine.
+        reject(new Error('The translation engine didn’t load.'));
+      }
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
   });
+}
+
+/** The source and target languages of a direction, "en-zh-Hans" or
+ *  "zh-Hans-en": every model goes to or from English. */
+export function directionLanguages(direction: string): [string, string] {
+  if (direction.startsWith('en-')) return ['en', direction.slice(3)];
+  if (direction.endsWith('-en')) return [direction.slice(0, -3), 'en'];
+  throw new Unreadable('A translation model’s direction isn’t known.');
 }
 
 /** What a line that ends a sentence ends with. */
@@ -363,7 +383,12 @@ export class TranslationService {
     const vocabs = new bergamot.AlignedMemoryList();
     for (const vocab of files.vocabs)
       vocabs.push_back(await aligned(vocab, 64));
+    // The languages first, as the engine's bindings take them: the
+    // direction's, "en-fr" or "zh-Hans-en", English always one side.
+    const [source, target] = directionLanguages(direction);
     const loaded = new bergamot.TranslationModel(
+      source,
+      target,
       engineConfig(path.basename(files.model.path)),
       model,
       lex,

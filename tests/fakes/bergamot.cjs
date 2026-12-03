@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A stand-in for Mozilla's translation engine as WebAssembly, for tests:
-// it names itself as the real one does (a function of the file called
-// loadBergamot), has the same classes, and "translates" by putting the
-// target language before each text, so a test can see which models ran:
-// "Hello." through French → English, then English → German, comes back as
-// "[de] [en] Hello.". Its models are tiny text files: "FAKE-MODEL fr en".
+// built as the real one is (Emscripten's plain output, which fills in the
+// `Module` it finds when it runs, and calls its onRuntimeInitialized), has
+// the same classes, and "translates" by putting the target language before
+// each text, so a test can see which models ran: "Hello." through French →
+// English, then English → German, comes back as "[de] [en] Hello.". Its
+// models are tiny text files: "FAKE-MODEL fr en".
 //
 // A text that is exactly "FAIL" makes it throw, as the engine does when
 // it aborts. What it made and deleted is counted on
 // globalThis.fakeBergamot, so tests can see models let go of.
 
-// Found by its name, as the real one is, by the code that runs it.
-// oxlint-disable-next-line no-unused-vars
-function loadBergamot(Module) {
+// As Emscripten writes it: the options given, if any, are filled in.
+// oxlint-disable-next-line no-var
+var Module = typeof Module != 'undefined' ? Module : {};
+
+(function start() {
   const stats = (globalThis.fakeBergamot ??= {
     loads: 0,
     models: 0,
@@ -49,7 +52,7 @@ function loadBergamot(Module) {
   }
 
   class TranslationModel {
-    constructor(config, model, lex, vocabs, quality) {
+    constructor(source, target, config, model, lex, vocabs, quality) {
       if (!/gemm-precision: int8shiftAlphaAll/.test(config)) {
         throw new Error('config');
       }
@@ -57,6 +60,9 @@ function loadBergamot(Module) {
       const said = new TextDecoder().decode(model.getByteArrayView());
       const found = /^FAKE-MODEL (\S+) (\S+)$/.exec(said.trim());
       if (!found) throw new Error('not a model');
+      if (found[1] !== source || found[2] !== target) {
+        throw new Error('languages');
+      }
       this.to = found[2];
       stats.models += 1;
     }
@@ -99,8 +105,7 @@ function loadBergamot(Module) {
   });
   if (!(Module.wasmBinary instanceof Uint8Array)) {
     Module.onAbort?.();
-    return Module;
+    return;
   }
   setTimeout(() => Module.onRuntimeInitialized?.(), 0);
-  return Module;
-}
+})();
