@@ -14,6 +14,11 @@ import {
   ENGINES,
   engineSize,
 } from './engines';
+import {
+  type EngineLanguage,
+  addWords,
+  needsLanguage,
+} from './engineLanguages';
 import type { Reason } from './helper/reasons';
 import type { ToolkitInstallState } from './toolkits';
 
@@ -87,6 +92,9 @@ export function partsToFetch(
  *  and what it needs. */
 export interface EngineSheet {
   engine: { id: string; area: EngineArea; name: string };
+  /** The language it is for, by its code, when one language of the
+   *  engine is being added. */
+  language?: string;
   /** What will be downloaded, program first; empty if all is there. */
   parts: DownloadPart[];
   /** All of it, in bytes. */
@@ -251,6 +259,11 @@ export function secondEngineLabel(offer: EngineOffer): {
     const shown = `Use ${offer.name}`;
     return { shown, spoken: shown };
   }
+  // What it comes to isn't known until a language is chosen.
+  if (needsLanguage(offer.area, offer.id)) {
+    const shown = `Download ${offer.name}…`;
+    return { shown, spoken: shown };
+  }
   return {
     shown: `Download ${offer.name} · ${engineSize(offer.download.bytes)}`,
     spoken: `Download ${offer.name}, ${spokenSize(offer.download.bytes)}`,
@@ -297,6 +310,9 @@ export interface EngineFamily {
   items: { name: string; downloaded: boolean }[];
   /** The engines it offers, to download from here. */
   engines: { id: string; area: EngineArea; name: string; ready: boolean }[];
+  /** Its engine whose languages are downloaded one by one, with the
+   *  words that open their sheet; null for a family without one. */
+  adds: { id: string; area: EngineArea; words: string } | null;
   /** Every part installed, program first. */
   parts: InstalledPartRow[];
   /** Bytes it keeps on disk. */
@@ -315,7 +331,8 @@ export interface MacosEngineRow {
 }
 
 /** What Settings › Engines shows, and how each engine's download is
- *  going, by engine id, for tool pages. */
+ *  going, for tool pages: by engine id, and a language's by its
+ *  languageKey. */
 export interface EngineDownloadsView {
   macos: MacosEngineRow;
   families: EngineFamily[];
@@ -383,6 +400,7 @@ export function engineFamilies(sources: FamilySources): EngineFamily[] {
       items.push({ name: shortName(part.name, short), downloaded: true });
     }
     const areas = [...new Set(engines.map((engine) => engine.area))];
+    const adder = engines.find((engine) => engine.addsLanguages);
     // A download counts the parts under way, or those that failed.
     const download = downloadProgress(
       ids
@@ -400,6 +418,9 @@ export function engineFamilies(sources: FamilySources): EngineFamily[] {
         name: engine.name,
         ready: (engine.parts ?? []).every(has),
       })),
+      adds: adder
+        ? { id: adder.id, area: adder.area, words: addWords(adder.id) }
+        : null,
       parts,
       bytes: parts.reduce((sum, part) => sum + part.onDisk, 0),
       offered: sources.part(program) !== null,
@@ -439,6 +460,52 @@ export function familyUpdate(family: EngineFamily): {
   };
 }
 
+/**
+ * What a family's row offers beside Remove, when no update is: its
+ * language sheet, for a family whose languages come one by one once its
+ * program is here (or at once, for one with no language of its own, as
+ * its program alone does nothing); else the first of its engines not on
+ * this Mac, to download; else nothing.
+ */
+export function familyAction(
+  family: EngineFamily,
+):
+  | { kind: 'languages'; id: string; area: EngineArea; words: string }
+  | { kind: 'download'; id: string; area: EngineArea }
+  | null {
+  if (!family.offered) return null;
+  const installed = family.parts.some((part) => part.id === family.id);
+  if (
+    family.adds &&
+    (installed || needsLanguage(family.adds.area, family.adds.id))
+  ) {
+    return { kind: 'languages', ...family.adds };
+  }
+  const next = family.engines.find((engine) => !engine.ready);
+  return next ? { kind: 'download', id: next.id, area: next.area } : null;
+}
+
+/**
+ * The download of `family` under way, to stop from its row: one of its
+ * engines', else one of its languages' started here (by languageKey);
+ * null when none is going.
+ */
+export function familyDownload(
+  family: Pick<EngineFamily, 'engines' | 'adds'>,
+  downloads: Readonly<Record<string, EngineDownload>>,
+): { area: EngineArea; id: string; language?: string } | null {
+  const engine = family.engines.find((one) => isGoing(downloads[one.id]));
+  if (engine) return { area: engine.area, id: engine.id };
+  const adds = family.adds;
+  if (!adds) return null;
+  const key = Object.keys(downloads).find(
+    (one) => one.startsWith(`${adds.id}/`) && isGoing(downloads[one]),
+  );
+  return key
+    ? { area: adds.area, id: adds.id, language: key.slice(adds.id.length + 1) }
+    : null;
+}
+
 /** Everything downloaded engines keep on disk. */
 export const enginesOnDisk = (families: readonly EngineFamily[]) =>
   families.reduce((sum, family) => sum + family.bytes, 0);
@@ -448,11 +515,14 @@ export const enginesOnDisk = (families: readonly EngineFamily[]) =>
 export const ENGINE_DOWNLOADS_IPC = {
   /** page → main: the EngineDownloadsView now. */
   view: 'engine-downloads:view',
-  /** page → main: the sheet for an engine (area, id). */
+  /** page → main: the languages an engine offers (area, id). */
+  languages: 'engine-downloads:languages',
+  /** page → main: the sheet for an engine (area, id), or for one of its
+   *  languages (area, id, language). */
   sheet: 'engine-downloads:sheet',
-  /** page → main: download what the sheet listed (area, id). */
+  /** page → main: download what the sheet listed (area, id, language?). */
   start: 'engine-downloads:start',
-  /** page → main: stop an engine's download (area, id). */
+  /** page → main: stop an engine's download (area, id, language?). */
   cancel: 'engine-downloads:cancel',
   /** page → main: remove a part, and for a program what it runs (id). */
   remove: 'engine-downloads:remove',
@@ -466,12 +536,19 @@ export const ENGINE_DOWNLOADS_IPC = {
 /** What the main window's preload exposes as `window.engineDownloads`. */
 export interface EngineDownloadsApi {
   view(): Promise<EngineDownloadsView>;
-  sheet(area: EngineArea, id: string): Promise<EngineSheet>;
-  start(area: EngineArea, id: string): Promise<void>;
-  cancel(area: EngineArea, id: string): Promise<void>;
+  languages(area: EngineArea, id: string): Promise<EngineLanguages>;
+  sheet(area: EngineArea, id: string, language?: string): Promise<EngineSheet>;
+  start(area: EngineArea, id: string, language?: string): Promise<void>;
+  cancel(area: EngineArea, id: string, language?: string): Promise<void>;
   remove(id: string): Promise<void>;
   update(program: string): Promise<void>;
   onChanged(listener: (view: EngineDownloadsView) => void): () => void;
+}
+
+/** What the language sheet lists for an engine. */
+export interface EngineLanguages {
+  engine: { id: string; area: EngineArea; name: string };
+  languages: EngineLanguage[];
 }
 
 /** The longest part or program id a page may send. */
