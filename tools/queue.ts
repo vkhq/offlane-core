@@ -444,6 +444,31 @@ export class ToolQueue extends EventEmitter<{
     return [...this.entries.values()].map((entry) => entry.job);
   }
 
+  /**
+   * The runs queued or running, each with the engine its Engine option
+   * resolved to (none for a tool without one), so what they use isn't
+   * removed under them.
+   */
+  underWay(): {
+    job: ToolJob;
+    engine: { area: EngineArea; id: string } | null;
+  }[] {
+    return [...this.entries.values()].flatMap((entry) => {
+      if (finished(entry.job.status)) return [];
+      const option = engineOption(entry.handler.options);
+      const id = option && entry.values[option[0]];
+      return [
+        {
+          job: entry.job,
+          engine:
+            option && typeof id === 'string'
+              ? { area: option[1].area, id }
+              : null,
+        },
+      ];
+    });
+  }
+
   /** Whom a run belongs to, or undefined for one not listed. */
   ownerOf(id: string): RunOwner | undefined {
     const owner = this.entries.get(id)?.owner;

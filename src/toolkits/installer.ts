@@ -94,7 +94,12 @@ export class ToolkitInstaller extends EventEmitter<{
   /** Set while the app quits: stopped installs keep their resume marker. */
   private suspending = false;
 
-  constructor(private readonly store: ToolkitStore) {
+  constructor(
+    private readonly store: ToolkitStore,
+    /** Whether a queued or running job needs toolkit `id`: its old build
+     *  then stays on disk after an update, for the job to finish with. */
+    private readonly inUse: (id: ToolkitId) => boolean = () => false,
+  ) {
     super();
   }
 
@@ -342,7 +347,9 @@ export class ToolkitInstaller extends EventEmitter<{
       binaries: release.binaries,
       size,
     });
-    await this.removeBuilds(id, folder);
+    // A job under way may still be using the old build: it is deleted by
+    // sweep once none is.
+    if (!this.inUse(id)) await this.removeBuilds(id, folder);
     const installed = this.store.installed(id);
     if (installed?.source !== 'user') {
       throw new Error('The toolkit was installed but can’t be found.');
@@ -350,8 +357,29 @@ export class ToolkitInstaller extends EventEmitter<{
     return installed;
   }
 
-  /** Deletes build folders other than `keep`. A running job may still hold
-   *  one open on Windows; it is then left for the next removal. */
+  /**
+   * Deletes the builds of a toolkit other than `keep`, the one in use, that
+   * an update left for jobs then under way. Stops at once if an install of
+   * it starts meanwhile, as that install's new build isn't in use yet.
+   */
+  async sweep(id: ToolkitId, keep: string): Promise<void> {
+    const dir = this.store.dirOf(id);
+    for (const entry of await fs.readdir(dir).catch(() => [])) {
+      if (this.controllers.has(id)) return;
+      if (
+        entry === keep ||
+        entry === 'current.json' ||
+        entry.startsWith('.staging-')
+      ) {
+        continue;
+      }
+      await fs
+        .rm(path.join(dir, entry), { recursive: true, force: true })
+        .catch(() => {});
+    }
+  }
+
+  /** Deletes build folders other than `keep`. */
   private async removeBuilds(id: ToolkitId, keep: string | null) {
     const dir = this.store.dirOf(id);
     const entries = await fs.readdir(dir).catch(() => []);

@@ -31,6 +31,7 @@ import {
   PartPlaces,
   hashFile,
   installPart,
+  sweepBuilds,
 } from '../toolkits/partInstaller';
 import {
   type PublishedPart,
@@ -80,6 +81,9 @@ export type InstalledEnginesDeps = {
   url?: (release: string, name: string) => string;
   /** Bytes free on the disk holding `dir`; tests give their own. */
   freeBytes?: (dir: string) => Promise<number>;
+  /** Why part `id` can't be removed now, naming the queued or running
+   *  jobs that need it; null when none does. */
+  inUse?: (id: string) => string | null;
 };
 
 /** Bytes free to this user on the disk holding `dir`. */
@@ -268,6 +272,7 @@ export class InstalledEngines extends EventEmitter<{ changed: [] }> {
               places: this.places,
               url: this.deps.url,
               onState: (state) => this.setState(part.id, state),
+              inUse: () => !!this.deps.inUse?.(part.id),
             },
             () => this.suspending,
           );
@@ -332,6 +337,11 @@ export class InstalledEngines extends EventEmitter<{ changed: [] }> {
     const part = this.published(id);
     if (!part) throw new Error('That isn’t a part of an engine.');
     const ids = removedWith(this.catalog, id);
+    // Refused while a job needs it, or anything going with it.
+    for (const one of ids) {
+      const busy = this.deps.inUse?.(one);
+      if (busy) throw new Error(busy);
+    }
     for (const one of ids) this.removing.add(one);
     try {
       for (const one of ids) this.cancel(one);
@@ -352,6 +362,24 @@ export class InstalledEngines extends EventEmitter<{ changed: [] }> {
     } finally {
       for (const one of ids) this.removing.delete(one);
       this.emit('changed');
+    }
+  }
+
+  /**
+   * Deletes the builds updates left for jobs that were using them, once no
+   * job needs that part. Call as jobs end.
+   */
+  async sweep(): Promise<void> {
+    for (const part of this.catalog) {
+      const busy = () =>
+        this.running.has(part.id) || this.removing.has(part.id);
+      const installed = this.installed(part.id);
+      if (!installed || busy() || this.deps.inUse?.(part.id)) continue;
+      await sweepBuilds(
+        this.places.dirOf(part),
+        path.basename(installed.dir),
+        busy,
+      );
     }
   }
 

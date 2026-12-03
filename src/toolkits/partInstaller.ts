@@ -141,6 +141,9 @@ export type PartInstallDeps = {
    *  point it at a local server. */
   url?: (release: string, name: string) => string;
   onState: (state: ToolkitInstallState) => void;
+  /** Whether a queued or running job needs this part: its old build then
+   *  stays on disk after an update, for the job to finish with. */
+  inUse?: () => boolean;
 };
 
 /**
@@ -257,7 +260,8 @@ export async function installPart(
       bytes,
     };
     await writePointer(places.pointerFile(part), pointer);
-    await removeOtherBuilds(dir, folder);
+    // Deleted by sweepBuilds once no job uses it.
+    if (!deps.inUse?.()) await removeOtherBuilds(dir, folder);
     return pointer;
   } catch (error) {
     if (signal.aborted) {
@@ -403,6 +407,32 @@ async function writePointer(file: string, pointer: PartPointer) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   await fs.writeFile(temporary, JSON.stringify(pointer));
   await fs.rename(temporary, file);
+}
+
+/**
+ * Deletes the builds of a part, in `dir`, other than `keep`, the one in
+ * use, that an update left for jobs then under way. Its pointer, downloads
+ * and staging stay; it stops at once if `busy` says an install started.
+ */
+export async function sweepBuilds(
+  dir: string,
+  keep: string,
+  busy: () => boolean,
+): Promise<void> {
+  for (const entry of await fs.readdir(dir).catch(() => [])) {
+    if (busy()) return;
+    if (
+      entry === keep ||
+      entry === 'current.json' ||
+      entry.startsWith('.download-') ||
+      entry.startsWith('.staging-')
+    ) {
+      continue;
+    }
+    await fs
+      .rm(path.join(dir, entry), { recursive: true, force: true })
+      .catch(() => {});
+  }
 }
 
 /** Deletes the part's builds other than `keep`; its pointer and any

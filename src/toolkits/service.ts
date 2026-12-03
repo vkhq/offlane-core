@@ -4,6 +4,7 @@
 //
 // No Electron import.
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 
 import type {
   ToolkitId,
@@ -29,6 +30,9 @@ export type ToolkitsDeps = {
   feed?: FeedSource | null;
   /** Releases besides the pinned ones (./published.ts); for tests. */
   overlays?: ReleaseOverlay[];
+  /** Why toolkit `id` can't be removed or change variant now, naming the
+   *  queued or running jobs that need it; null when none does. */
+  inUse?: (id: ToolkitId) => string | null;
 };
 
 export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
@@ -36,11 +40,20 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
   private readonly installer: ToolkitInstaller;
   private catalog: ToolkitDefinition[];
   private feedOverlay: ReleaseOverlay | null = null;
+  /** The install under way of each toolkit, with its variant: whoever
+   *  asks for the same again is given it rather than an error. */
+  private readonly installing = new Map<
+    ToolkitId,
+    { variant: string; done: Promise<void> }
+  >();
 
   constructor(private readonly deps: ToolkitsDeps) {
     super();
     this.store = deps.store;
-    this.installer = new ToolkitInstaller(deps.store);
+    this.installer = new ToolkitInstaller(
+      deps.store,
+      (id) => !!deps.inUse?.(id),
+    );
     this.catalog = this.build();
     this.installer.on('state', () => this.changed());
   }
@@ -133,9 +146,40 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
     return variant;
   }
 
-  /** Installs, updates or switches the variant of a toolkit. */
+  /**
+   * Installs, updates or switches the variant of a toolkit. Asked again
+   * while it installs, the same variant is answered with the install under
+   * way, and another refused. A switch of variant is refused while a job
+   * needs the toolkit; an update isn't, as the job keeps the build it has.
+   */
   async install(id: ToolkitId, variantId?: string): Promise<void> {
+    // Nothing is awaited before the install is noted, so a second ask in
+    // the same moment finds it.
     const variant = this.variantOf(id, variantId);
+    const going = this.installing.get(id);
+    if (going) {
+      if (going.variant !== variant.id) {
+        throw new Error('This toolkit is already being installed.');
+      }
+      return going.done;
+    }
+    const installed = this.store.installed(id);
+    const busy =
+      installed && installed.variant !== variant.id
+        ? this.deps.inUse?.(id)
+        : null;
+    if (busy) throw new Error(busy);
+    const done = this.installVariant(id, variant).finally(() =>
+      this.installing.delete(id),
+    );
+    this.installing.set(id, { variant: variant.id, done });
+    return done;
+  }
+
+  private async installVariant(
+    id: ToolkitId,
+    variant: ToolkitVariant,
+  ): Promise<void> {
     try {
       await this.installer.install(
         id,
@@ -182,11 +226,32 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
     }
   }
 
+  /** Deletes a toolkit; refused while a job needs it, or it installs. */
   async remove(id: ToolkitId): Promise<void> {
+    const busy = this.deps.inUse?.(id);
+    if (busy) throw new Error(busy);
     try {
       await this.installer.remove(id);
     } finally {
       this.changed();
+    }
+  }
+
+  /**
+   * Deletes the builds updates left for jobs that were using them, once no
+   * job needs that toolkit. Call as jobs end.
+   */
+  async sweep(): Promise<void> {
+    for (const { id } of this.catalog) {
+      const installed = this.store.installed(id);
+      if (
+        installed?.source !== 'user' ||
+        this.installer.busy(id) ||
+        this.deps.inUse?.(id)
+      ) {
+        continue;
+      }
+      await this.installer.sweep(id, path.basename(installed.dir));
     }
   }
 
