@@ -14,6 +14,7 @@ import {
   toolReason,
 } from './helper/reasons';
 import type { MacChoiceSource, MacChoices } from './helper/reasons';
+import { LLAMA_CONTEXT, LLAMA_LEAST_MEMORY } from './llama';
 import type { ToolkitId } from './toolkits';
 import {
   WHISPER_AUTOMATIC,
@@ -95,6 +96,12 @@ export type EngineDefinition = {
   /** The words for leaving the language to the engine ("Automatic"),
    *  offered before its list; none if one must be chosen. */
   automatic?: string;
+  /** A language model's: how many tokens it reads and writes in one
+   *  request. */
+  window?: number;
+  /** The least memory, in bytes, a Mac needs to run it: on one with less
+   *  it isn't offered, and its row says why. */
+  memory?: number;
 };
 
 /** What the Engine option holds for macOS's own engine, in every area. */
@@ -170,13 +177,16 @@ export const ENGINES: readonly EngineDefinition[] = [
     name: 'Mozilla Translation',
     parts: ['translation-engine'],
   },
-  macos('model'),
+  // macOS's on-device model says 4,096 tokens.
+  { ...macos('model'), window: 4096 },
   {
     id: 'qwen3.5-4b',
     kind: 'download',
     area: 'model',
     name: 'Qwen3.5 4B',
     parts: ['llama-cpp', 'qwen3.5-4b'],
+    window: LLAMA_CONTEXT,
+    memory: LLAMA_LEAST_MEMORY,
   },
 ];
 
@@ -266,7 +276,28 @@ export type EngineSources = {
   /** A toolkit an engine comes in; null if it is neither offered here nor
    *  installed. */
   toolkit: (id: ToolkitId) => ToolkitSource | null;
+  /** This Mac's memory in bytes, where known. */
+  memory?: number;
 };
+
+/** Memory in whole gigabytes, as Macs are sold: "8 GB". */
+const memorySize = (bytes: number) => `${Math.round(bytes / 1024 ** 3)} GB`;
+
+/** Why the engine can't run on this Mac at all, whatever is downloaded:
+ *  null if it can, or this Mac's memory isn't known. */
+function downloadReason(
+  engine: EngineDefinition,
+  sources: EngineSources,
+): Reason | null {
+  if (engine.memory && sources.memory && sources.memory < engine.memory) {
+    return {
+      code: 'not-enough-memory',
+      words: `${engine.name} needs a Mac with at least ${memorySize(engine.memory)} of memory. This Mac has ${memorySize(sources.memory)}.`,
+      action: null,
+    };
+  }
+  return null;
+}
 
 /** Why macOS's engine can't do `area`'s work for the tool `name`. */
 function macosReason(
@@ -295,6 +326,12 @@ function downloadOffer(
     name: engine.name,
     reason: null,
   };
+  // Shown, greyed with its reason, so the person knows why it can't be
+  // had; never offered to download, nor run if it was downloaded before.
+  const reason = downloadReason(engine, sources);
+  if (reason) {
+    return { ...base, ready: false, reason, download: null, onDisk: null };
+  }
   if (engine.toolkit) {
     const toolkit = sources.toolkit(engine.toolkit);
     if (!toolkit) return null;
@@ -453,9 +490,17 @@ export function engineSize(bytes: number): string {
   return `${Math.max(1, Math.round(mb))} MB`;
 }
 
-/** The short words for why macOS's engine can't run, beside its row. */
-export function shortReason(area: EngineArea, reason: Reason | null): string {
+/** The short words for why an engine can't run, beside its row. */
+export function shortReason(
+  area: EngineArea,
+  reason: Reason | null,
+  engine?: EngineDefinition,
+): string {
   switch (reason?.code) {
+    case 'not-enough-memory':
+      return engine?.memory
+        ? `Needs ${memorySize(engine.memory)} of memory`
+        : 'Needs more memory';
     case 'checking':
       return 'Checking…';
     case 'unknown':
@@ -486,6 +531,13 @@ export function offerState(offer: EngineOffer): string {
     return offer.ready
       ? 'On this Mac · no download'
       : shortReason(offer.area, offer.reason);
+  }
+  if (!offer.ready && offer.reason) {
+    return shortReason(
+      offer.area,
+      offer.reason,
+      engineDefinition(offer.area, offer.id),
+    );
   }
   if (offer.ready) {
     return offer.onDisk

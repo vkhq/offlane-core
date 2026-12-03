@@ -48,6 +48,8 @@ export type EnginesDeps = {
   /** What runs a downloaded engine's requests, as the helper runs
    *  macOS's; null for one that can't be run from here. */
   downloaded?: (engineId: string) => HelperRun | null;
+  /** This Mac's memory in bytes: an engine needing more isn't offered. */
+  memory?: () => number;
 };
 
 /** A request for an engine: one of the helper's commands for its area,
@@ -87,6 +89,7 @@ export class Engines {
       part: this.deps.part ?? (() => null),
       installed: this.deps.installed ?? (() => null),
       toolkit: this.deps.toolkit ?? (() => null),
+      memory: this.deps.memory?.(),
     });
   }
 

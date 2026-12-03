@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { writeFile } from 'node:fs/promises';
 
+import { engineDefinition } from '../../../shared/engines';
 import {
   type PartAnswer,
   PART_GAP,
@@ -41,9 +42,8 @@ import {
  *  PDF takes a while. */
 const READ = 5;
 
-/** How many tokens each engine's model reads and writes in one request.
- *  macOS's on-device model says 4,096. */
-const WINDOWS: Record<string, number> = { macos: 4096 };
+/** How many tokens a model reads and writes in one request, for an engine
+ *  that doesn't say: the smallest any has. */
 const DEFAULT_WINDOW = 4096;
 
 /** How much of the document is counted in tokens, to know how many
@@ -67,10 +67,11 @@ function sampleOf(text: string, most: number): string {
 }
 
 /**
- * Summarizes a document, on the engine chosen (macOS's own on-device model
- * on its own Mac), and saves the summary beside it as a new Markdown file.
- * Short documents take one request; long ones are summarized in parts and
- * the summaries summarized, as the model reads only so much at once. A part
+ * Summarizes a document, on the engine chosen (macOS's own on-device model,
+ * or Qwen3.5 4B downloaded), and saves the summary beside it as a new
+ * Markdown file. Short documents take one request; long ones are
+ * summarized in parts and the summaries summarized, as the model reads
+ * only so much at once (Qwen far more than macOS's). A part
  * the model declines is left out and said in the note. What the model is
  * told is fixed here, by Length and Style, never sent by the page.
  */
@@ -122,7 +123,7 @@ export default defineHandler({
 
     // What each kind of request may carry, once the longest of its
     // instructions and answer are in.
-    const window = WINDOWS[engine] ?? DEFAULT_WINDOW;
+    const window = engineDefinition('model', engine)?.window ?? DEFAULT_WINDOW;
     const told = (final: boolean) =>
       estimateTokens(
         instructionsFor(length, style, { final, notes: true }),

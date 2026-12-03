@@ -82,7 +82,9 @@ export type ReasonCode =
   | 'language-unsupported'
   | 'translation-language-missing'
   /** macOS's engine can't read a file the tool was given. */
-  | 'unreadable-file';
+  | 'unreadable-file'
+  /** A downloaded engine needs more memory than this Mac has. */
+  | 'not-enough-memory';
 
 /** Why a tool can't run now, in words, and the one thing to do about it. */
 export type Reason = {
