@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a client can be told without asking, by topic, and what each topic
+// needs. A client subscribes to the topics it wants, and is told of each only
+// while it holds that topic's scope, the same scope as the method that would
+// answer the same question. Job topics go further: a caller that may only see
+// its own jobs is told only of those. Each topic is named as the page's
+// channel for it always was, so the pages see no change. Names and rules
+// only: no Electron, Node or React.
+
+import { ENGINE_DOWNLOADS_IPC } from '../engineDownloads';
+import { ENGINE_IPC } from '../engines';
+import { MAC_IPC } from '../helper/reasons';
+import { IPC } from '../ipc';
+import { launcherTopicNames, type LauncherTopic } from './launcherApi';
+import type { Scope } from './scopes';
+
+/** The notification every event is sent as: `event { topic, data }`. */
+export const EVENT_METHOD = 'event';
+
+/** Asks to be told of topics: `subscribe { topics }`. */
+export const SUBSCRIBE_METHOD = 'subscribe';
+
+/** Asks to be told of them no more: `unsubscribe { topics }`. */
+export const UNSUBSCRIBE_METHOD = 'unsubscribe';
+
+/**
+ * Sent instead of events a client was too slow to take. Whatever it follows
+ * may have moved on without it hearing, so it should ask again for all of
+ * it. Never subscribed to: every connection with a subscription may get it.
+ */
+export const LAGGED_TOPIC = 'lagged';
+
+/**
+ * How a topic is sent.
+ * - `job`: one job moved on or went; told only to callers that may see it.
+ * - `state`: the whole of something as it is now. The same state twice in a
+ *   row is told once, and a slow client is told only the latest.
+ * - `ping`: "this changed, ask again". A slow client is told once.
+ * - `stream`: a step of something under way; a slow client misses steps and
+ *   is told it lagged.
+ */
+export type TopicKind = 'job' | 'state' | 'ping' | 'stream';
+
+/** Which jobs a job topic is about. */
+export type JobFamily = 'tools' | 'downloads';
+
+export type TopicRule =
+  | { scope: Scope; kind: 'state' | 'ping' | 'stream' }
+  | {
+      scope: Scope;
+      kind: 'job';
+      jobs: JobFamily;
+      /** `updated` carries the job, `removed` only its id. */
+      change: 'updated' | 'removed';
+    };
+
+const launcherRules = Object.fromEntries(
+  launcherTopicNames.map((topic): [LauncherTopic, TopicRule] => [
+    topic,
+    {
+      scope: 'launcher',
+      kind:
+        topic === 'launcher:results' ||
+        topic === 'launcher:view-patch' ||
+        topic === 'launcher:push-view'
+          ? 'stream'
+          : 'state',
+    },
+  ]),
+) as Record<LauncherTopic, TopicRule>;
+
+/**
+ * Every topic, with the scope it needs. A topic's scope is that of the
+ * method a client would otherwise call for the same thing, so being told
+ * never shows more than asking would.
+ */
+export const topicRules = Object.freeze({
+  [IPC.toolJobUpdated]: {
+    scope: 'jobs.own',
+    kind: 'job',
+    jobs: 'tools',
+    change: 'updated',
+  },
+  [IPC.toolJobRemoved]: {
+    scope: 'jobs.own',
+    kind: 'job',
+    jobs: 'tools',
+    change: 'removed',
+  },
+  [IPC.jobUpdated]: {
+    scope: 'downloads',
+    kind: 'job',
+    jobs: 'downloads',
+    change: 'updated',
+  },
+  [IPC.jobRemoved]: {
+    scope: 'downloads',
+    kind: 'job',
+    jobs: 'downloads',
+    change: 'removed',
+  },
+  // A preview and the player belong to a page, which names its files by
+  // tokens; their progress is sent only to the connection it is for.
+  [IPC.toolPreviewProgress]: { scope: 'files.tokens', kind: 'stream' },
+  [IPC.playbackProgress]: { scope: 'files.tokens', kind: 'stream' },
+  // Statuses of toolkits, engines and the Mac hold names, sizes and states.
+  [IPC.toolkitsChanged]: { scope: 'catalog.read', kind: 'state' },
+  [ENGINE_IPC.changed]: { scope: 'catalog.read', kind: 'state' },
+  [ENGINE_DOWNLOADS_IPC.changed]: { scope: 'catalog.read', kind: 'state' },
+  [MAC_IPC.changed]: { scope: 'catalog.read', kind: 'state' },
+  // Holds where yt-dlp is, so only for those who may change it.
+  [IPC.externalToolsChanged]: { scope: 'toolkits', kind: 'state' },
+  [IPC.sessionsChanged]: { scope: 'history', kind: 'ping' },
+  ...launcherRules,
+} satisfies Record<string, TopicRule>) as Readonly<Record<Topic, TopicRule>>;
+
+export type Topic =
+  | (typeof IPC)[
+      | 'toolJobUpdated'
+      | 'toolJobRemoved'
+      | 'jobUpdated'
+      | 'jobRemoved'
+      | 'toolPreviewProgress'
+      | 'playbackProgress'
+      | 'toolkitsChanged'
+      | 'externalToolsChanged'
+      | 'sessionsChanged']
+  | typeof ENGINE_IPC.changed
+  | typeof ENGINE_DOWNLOADS_IPC.changed
+  | typeof MAC_IPC.changed
+  | LauncherTopic;
+
+export const topicNames: readonly Topic[] = Object.freeze(
+  Object.keys(topicRules) as Topic[],
+);
+
+export const isTopic = (value: unknown): value is Topic =>
+  typeof value === 'string' && Object.hasOwn(topicRules, value);
+
+/** What `event` carries. */
+export type EventParams = { topic: Topic; data: unknown };
+
+/** What `event { topic: 'lagged' }` carries: how many events were missed. */
+export type LaggedParams = { topic: typeof LAGGED_TOPIC; data: LaggedData };
+export type LaggedData = { dropped: number };
+
+/** What `subscribe` and `unsubscribe` answer: every topic now followed. */
+export type SubscribeResult = { topics: Topic[] };
+
+/** Why a list of topics was refused. */
+export class TopicsRefused extends Error {
+  constructor(
+    readonly why: 'invalid' | 'forbidden',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The topics `subscribe` or `unsubscribe` names, checked as untrusted: a
+ * list of known topics, each once at most. Anything else is refused whole,
+ * so nothing changes on a list that is partly wrong.
+ */
+export function topicsParam(raw: unknown): Topic[] {
+  const topics =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? (raw as { topics?: unknown }).topics
+      : undefined;
+  if (
+    !Array.isArray(topics) ||
+    topics.length === 0 ||
+    topics.length > topicNames.length ||
+    !topics.every(isTopic)
+  ) {
+    throw new TopicsRefused('invalid', 'Name the topics to follow.');
+  }
+  return [...new Set(topics)];
+}
+
+/** The id of the job a job topic's `data` is about, or null if it has none. */
+export function jobIdOf(rule: TopicRule, data: unknown): string | null {
+  if (rule.kind !== 'job') return null;
+  const id =
+    rule.change === 'removed'
+      ? data
+      : typeof data === 'object' && data !== null
+        ? (data as { id?: unknown }).id
+        : undefined;
+  return typeof id === 'string' && id.length > 0 && id.length <= 64 ? id : null;
+}

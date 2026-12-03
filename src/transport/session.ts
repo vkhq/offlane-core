@@ -3,9 +3,9 @@
 // `hello` within its deadline, then calls to the method table as the
 // principal the handshake found, each with its own way to be cancelled. A
 // refused handshake is answered once and the connection closed. Closing a
-// connection cancels its calls still under way and lets go of what it held
-// (open PDFs, tickets), never the jobs it started: those belong to the
-// person and outlive every client.
+// connection cancels its calls still under way, ends what it followed and
+// lets go of what it held (open PDFs, tickets), never the jobs it started:
+// those belong to the person and outlive every client.
 
 import { randomBytes } from 'node:crypto';
 
@@ -21,6 +21,7 @@ import {
   type Response,
 } from '../../shared/core/wire';
 import type { AuditEntry, CallContext } from '../api/method';
+import type { ConnectionEvents, EventSink, Follower } from './events';
 import type { Incoming } from './frames';
 import {
   type Challenge,
@@ -54,6 +55,9 @@ export type SessionOptions = {
   handshake: HandshakeEnv;
   /** Lets go of everything a closed connection held. */
   forgetConnection: (connection: string) => void;
+  /** Keeps what a connection follows once it is let in: the event router's
+   *  `attach`. Without it, `subscribe` is a method like any other. */
+  events?: (follower: Follower, sink: EventSink) => ConnectionEvents;
   /** Writes what a grant did to the audit log. Never told of the app. */
   audit?: (principal: Principal, entry: AuditEntry) => void;
   /** For the core's log. Never told a key, a proof or a secret. */
@@ -178,6 +182,7 @@ class Session {
   readonly #deadline: NodeJS.Timeout;
   #phase: Phase = 'waiting';
   #info: SessionInfo | null = null;
+  #events: ConnectionEvents | null = null;
 
   readonly handler: ConnectionHandler;
 
@@ -343,6 +348,7 @@ class Session {
       scopes: admitted.scopes,
     };
     this.#phase = 'ready';
+    this.#events = this.#options.events?.(this.#info, this.#connection) ?? null;
     this.#answer(id, { result: admitted.welcome });
   }
 
@@ -359,6 +365,12 @@ class Session {
     const { id, method } = request;
     if (this.#inFlight.has(id)) {
       this.#answer(id, { error: SAME_ID });
+      return;
+    }
+    // Following topics is this connection's own state, answered at once.
+    const followed = this.#events?.call(method, request.params) ?? null;
+    if (followed) {
+      this.#answer(id, followed);
       return;
     }
     if (this.#inFlight.size >= (this.#options.maxInFlight ?? MAX_IN_FLIGHT)) {
@@ -408,6 +420,8 @@ class Session {
     // (a job, a download) is not theirs to stop, and goes on.
     for (const { controller } of this.#inFlight.values()) controller.abort();
     this.#inFlight.clear();
+    this.#events?.close();
+    this.#events = null;
     try {
       this.#options.forgetConnection(this.#id);
     } catch {
