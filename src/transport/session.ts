@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// One connection's life after the socket has let its peer in: the challenge,
+// `hello` within its deadline, then calls to the method table as the
+// principal the handshake found, each with its own way to be cancelled. A
+// refused handshake is answered once and the connection closed. Closing a
+// connection cancels its calls still under way and lets go of what it held
+// (open PDFs, tickets), never the jobs it started: those belong to the
+// person and outlive every client.
+
+import { randomBytes } from 'node:crypto';
+
+import type { CallOutcome, CoreError } from '../../shared/core/errors';
+import { ownerKey, type OwnerKey } from '../../shared/core/owner';
+import type { Principal } from '../../shared/core/principal';
+import type { Scope } from '../../shared/core/scopes';
+import {
+  announcesBinary,
+  ErrorCode,
+  type Notification,
+  type Request,
+  type Response,
+} from '../../shared/core/wire';
+import type { AuditEntry, CallContext } from '../api/method';
+import type { Incoming } from './frames';
+import {
+  type Challenge,
+  handshake,
+  HandshakeRefused,
+  type HandshakeEnv,
+  HELLO_WITHIN_MS,
+  SECRET_BYTES,
+} from './handshake';
+import type { Connection, ConnectionHandler } from './server';
+
+/** Calls one connection may have under way at once. */
+export const MAX_IN_FLIGHT = 64;
+
+/**
+ * The page a call is owned by, for clients that don't name one. The wire has
+ * no field for a page yet, so every call on a connection is this page's.
+ */
+export const DEFAULT_PAGE = '0';
+
+/** The method table, as a session calls it. */
+export type CallMethod = (
+  name: string,
+  ctx: CallContext,
+  params: unknown,
+) => Promise<CallOutcome>;
+
+export type SessionOptions = {
+  /** Calls a method: the registry's `call`. */
+  call: CallMethod;
+  handshake: HandshakeEnv;
+  /** Lets go of everything a closed connection held. */
+  forgetConnection: (connection: string) => void;
+  /** Writes what a grant did to the audit log. Never told of the app. */
+  audit?: (principal: Principal, entry: AuditEntry) => void;
+  /** For the core's log. Never told a key, a proof or a secret. */
+  log?: (line: string) => void;
+  helloWithinMs?: number;
+  maxInFlight?: number;
+  /** For tests: where random bytes come from. */
+  random?: (size: number) => Buffer;
+};
+
+/** A connection that was let in, as anything outside a session sees it. */
+export type SessionInfo = {
+  readonly connection: string;
+  readonly principal: Principal;
+  readonly scopes: ReadonlySet<Scope>;
+};
+
+type Phase = 'waiting' | 'checking' | 'ready' | 'closed';
+
+const unauthenticated = (message: string): CoreError => ({
+  code: ErrorCode.unauthenticated,
+  message,
+});
+
+const SAY_HELLO_FIRST = unauthenticated('Say hello first.');
+const ALREADY_INTRODUCED = unauthenticated(
+  'This connection has already said hello.',
+);
+const COULD_NOT_CHECK = unauthenticated(
+  "Offlane's background process couldn't check this client. Try again.",
+);
+const TOO_MANY: CoreError = {
+  code: ErrorCode.rateLimited,
+  message: 'Too many calls at once.',
+};
+const SAME_ID: CoreError = {
+  code: ErrorCode.invalid,
+  message: 'A call with this id is already under way.',
+};
+const TOO_LARGE: CoreError = {
+  code: ErrorCode.failed,
+  message: 'The answer was too large to send.',
+};
+const NO_BYTES: CoreError = {
+  code: ErrorCode.failed,
+  message: 'The answer had no data to send.',
+};
+
+/** A fresh connection id: 16 letters and digits a key can be made from. */
+const newConnectionId = (random: (size: number) => Buffer) =>
+  random(12).toString('base64url');
+
+/**
+ * Serves connections and keeps track of those let in, so a revoked grant's
+ * connections can be cut at once. Give `serve` to the server as its
+ * `onConnection`.
+ */
+export class Sessions {
+  readonly #options: SessionOptions;
+  readonly #live = new Set<Session>();
+
+  constructor(options: SessionOptions) {
+    this.#options = options;
+  }
+
+  /** Starts serving a connection the socket has let in. */
+  serve = (connection: Connection): ConnectionHandler => {
+    const session = new Session(connection, this.#options, (s) =>
+      this.#live.delete(s),
+    );
+    this.#live.add(session);
+    return session.handler;
+  };
+
+  /** Connections being served, let in or still saying hello. */
+  get size(): number {
+    return this.#live.size;
+  }
+
+  /** The connections let in so far, for status and tests. */
+  list(): SessionInfo[] {
+    const out: SessionInfo[] = [];
+    for (const session of this.#live) {
+      const info = session.info;
+      if (info) out.push(info);
+    }
+    return out;
+  }
+
+  /**
+   * Closes every connection of one grant, as soon as it is revoked. Its calls
+   * under way are cancelled; its jobs are not. Gives how many were closed.
+   */
+  closeGrant(grant: string): number {
+    let closed = 0;
+    for (const session of this.#live) {
+      const principal = session.info?.principal;
+      if (principal?.kind === 'grant' && principal.grant === grant) {
+        session.close();
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
+  /** Closes every connection, for the core's shutdown. */
+  closeAll(): void {
+    for (const session of this.#live) session.close();
+  }
+}
+
+type InFlight = { controller: AbortController };
+
+class Session {
+  readonly #connection: Connection;
+  readonly #options: SessionOptions;
+  readonly #gone: (session: Session) => void;
+  readonly #id: string;
+  readonly #nonce: Buffer;
+  readonly #owner: OwnerKey;
+  readonly #inFlight = new Map<number, InFlight>();
+  readonly #deadline: NodeJS.Timeout;
+  #phase: Phase = 'waiting';
+  #info: SessionInfo | null = null;
+
+  readonly handler: ConnectionHandler;
+
+  constructor(
+    connection: Connection,
+    options: SessionOptions,
+    gone: (session: Session) => void,
+  ) {
+    this.#connection = connection;
+    this.#options = options;
+    this.#gone = gone;
+    const random = options.random ?? randomBytes;
+    this.#id = newConnectionId(random);
+    this.#nonce = random(SECRET_BYTES);
+    this.#owner = ownerKey(this.#id, DEFAULT_PAGE);
+    this.handler = {
+      message: (incoming) => this.#message(incoming),
+      closed: () => this.#closed(),
+    };
+    // The deadline covers the check of `hello` too, so a key lookup that
+    // never ends can't hold a connection open.
+    this.#deadline = setTimeout(() => {
+      if (this.#phase === 'waiting' || this.#phase === 'checking') {
+        this.#log('A connection said no hello in time.');
+        this.close();
+      }
+    }, options.helloWithinMs ?? HELLO_WITHIN_MS);
+    this.#deadline.unref();
+
+    const challenge: Challenge = {
+      nonce: this.#nonce.toString('hex'),
+      connection: this.#id,
+    };
+    this.#notify('challenge', challenge);
+  }
+
+  get info(): SessionInfo | null {
+    return this.#info;
+  }
+
+  close(): void {
+    if (this.#phase === 'closed') return;
+    this.#connection.close();
+    // The server tells the handler too, but a connection closed from here
+    // stops serving at once, not once its socket has finished.
+    this.#closed();
+  }
+
+  #log(line: string) {
+    try {
+      this.#options.log?.(line);
+    } catch {
+      // A log that fails must not take the connection with it.
+    }
+  }
+
+  #notify(method: string, params: unknown) {
+    const message: Notification = { jsonrpc: '2.0', method, params };
+    this.#connection.send(message);
+  }
+
+  #answer(id: number, outcome: CallOutcome, bytes: Uint8Array | null = null) {
+    if (this.#connection.closed) return;
+    let response: Response =
+      'result' in outcome
+        ? { jsonrpc: '2.0', id, result: outcome.result }
+        : { jsonrpc: '2.0', id, error: outcome.error };
+    const binary = announcesBinary(response);
+    if (binary && bytes === null) {
+      // The client would wait for bytes that never come, and read the next
+      // message as them.
+      response = { jsonrpc: '2.0', id, error: NO_BYTES };
+    }
+    try {
+      this.#connection.send(response);
+    } catch {
+      // The answer can't be written: too large, or not JSON. The client is
+      // still told, so its call doesn't hang.
+      this.#connection.send({ jsonrpc: '2.0', id, error: TOO_LARGE });
+      return;
+    }
+    if (binary && bytes !== null) {
+      try {
+        this.#connection.sendBinary(bytes);
+      } catch {
+        // Bytes over the frame's limit: the answer that announced them has
+        // gone already, so the connection can't be kept in step.
+        this.#log('A binary answer was too large; the connection is closed.');
+        this.close();
+      }
+    }
+  }
+
+  /** Answers once, then closes: how every refused handshake ends. */
+  #refuse(id: number | null, error: CoreError) {
+    if (id !== null) this.#answer(id, { error });
+    this.close();
+  }
+
+  #message(incoming: Incoming) {
+    if (this.#phase === 'closed') return;
+    if (incoming.type !== 'request' && incoming.type !== 'notification') {
+      this.close();
+      return;
+    }
+    const message = incoming.message;
+    const id = incoming.type === 'request' ? incoming.message.id : null;
+
+    if (this.#phase === 'waiting') {
+      if (message.method !== 'hello' || id === null) {
+        this.#log('A connection called before it said hello.');
+        this.#refuse(id, SAY_HELLO_FIRST);
+        return;
+      }
+      this.#phase = 'checking';
+      void this.#hello(id, message.params).catch(() => this.close());
+      return;
+    }
+    if (this.#phase === 'checking') {
+      // Nothing is read until the client has its answer to `hello`.
+      this.#log('A connection called before it was let in.');
+      this.#refuse(id, SAY_HELLO_FIRST);
+      return;
+    }
+
+    if (message.method === 'hello') {
+      this.#refuse(id, ALREADY_INTRODUCED);
+      return;
+    }
+    if (incoming.type === 'notification') {
+      if (message.method === 'cancel') this.#cancel(message.params);
+      // Other notifications ask for nothing back, and are let go.
+      return;
+    }
+    this.#call(incoming.message);
+  }
+
+  async #hello(id: number, params: unknown) {
+    const info = this.#connection.peer;
+    let admitted;
+    try {
+      admitted = await handshake(
+        params,
+        { peer: info, nonce: this.#nonce, connection: this.#id },
+        this.#options.handshake,
+      );
+    } catch (error) {
+      if (this.#phase !== 'checking') return;
+      if (error instanceof HandshakeRefused) {
+        this.#log(`A hello from pid ${info.pid} was refused: ${error.why}.`);
+        this.#refuse(id, unauthenticated(error.message));
+      } else {
+        this.#log(`A hello from pid ${info.pid} couldn't be checked.`);
+        this.#refuse(id, COULD_NOT_CHECK);
+      }
+      return;
+    }
+    if (this.#phase !== 'checking') return;
+    clearTimeout(this.#deadline);
+    this.#info = {
+      connection: this.#id,
+      principal: admitted.principal,
+      scopes: admitted.scopes,
+    };
+    this.#phase = 'ready';
+    this.#answer(id, { result: admitted.welcome });
+  }
+
+  #cancel(params: unknown) {
+    if (typeof params !== 'object' || params === null) return;
+    const id = (params as { id?: unknown }).id;
+    if (typeof id !== 'number') return;
+    this.#inFlight.get(id)?.controller.abort();
+  }
+
+  #call(request: Request) {
+    const info = this.#info;
+    if (!info) return;
+    const { id, method } = request;
+    if (this.#inFlight.has(id)) {
+      this.#answer(id, { error: SAME_ID });
+      return;
+    }
+    if (this.#inFlight.size >= (this.#options.maxInFlight ?? MAX_IN_FLIGHT)) {
+      this.#answer(id, { error: TOO_MANY });
+      return;
+    }
+    const controller = new AbortController();
+    this.#inFlight.set(id, { controller });
+    let bytes: Uint8Array | null = null;
+    const ctx: CallContext = {
+      principal: info.principal,
+      scopes: info.scopes,
+      owner: this.#owner,
+      signal: controller.signal,
+      binary: (data) => {
+        bytes = data;
+      },
+      audit: (entry) => {
+        if (info.principal.kind !== 'grant') return;
+        try {
+          this.#options.audit?.(info.principal, entry);
+        } catch {
+          this.#log('An audit entry could not be written.');
+        }
+      },
+    };
+    void this.#options
+      .call(method, ctx, request.params)
+      .catch(
+        (): CallOutcome => ({
+          error: { code: ErrorCode.failed, message: 'Something went wrong.' },
+        }),
+      )
+      .then((outcome) => {
+        this.#inFlight.delete(id);
+        if (this.#phase !== 'ready') return;
+        this.#answer(id, outcome, bytes);
+      })
+      .catch(() => this.close());
+  }
+
+  #closed() {
+    if (this.#phase === 'closed') return;
+    this.#phase = 'closed';
+    clearTimeout(this.#deadline);
+    // Calls under way are told to stop; whatever they started for the person
+    // (a job, a download) is not theirs to stop, and goes on.
+    for (const { controller } of this.#inFlight.values()) controller.abort();
+    this.#inFlight.clear();
+    try {
+      this.#options.forgetConnection(this.#id);
+    } catch {
+      this.#log("A closed connection's things couldn't all be let go.");
+    }
+    this.#gone(this);
+  }
+}
