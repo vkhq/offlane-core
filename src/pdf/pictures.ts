@@ -40,6 +40,10 @@ import {
 } from './messages';
 import type { PdfReader } from './reader';
 
+/** Said when a picture is asked for that the caller can't have: of a PDF
+ *  it doesn't have open, at another version, or of a page past its end. */
+export const NO_PICTURE = 'That page isn’t open any more.';
+
 /** How much picture data is kept, in bytes. */
 export const PICTURE_CACHE_BYTES = 64 * 1024 * 1024;
 
@@ -175,27 +179,54 @@ export class PdfPictures {
       return noPicture(405);
     const asked = readPageUrl(request.url);
     if (!asked || owner === null) return noPicture(404);
-    const doc = this.current(owner, asked);
-    if (!doc) return noPicture(404);
-    const { signal } = request;
-    if (signal?.aborted) return noPicture(503);
+    const found = await this.find(owner, asked, request.signal);
+    return 'bytes' in found ? answer(found) : noPicture(found.status);
+  }
+
+  /**
+   * The picture `asked` names, for the caller `owner`, as a method gives
+   * it. Anything that isn't one of that caller's open PDFs, at the version
+   * asked for, with that page, is refused in the same words.
+   */
+  async picture(
+    owner: OwnerKey,
+    asked: AskedPicture,
+    signal?: AbortSignal,
+  ): Promise<PagePicture> {
+    const found = await this.find(owner, asked, signal);
+    if ('bytes' in found) return found;
+    if (found.status === 404) throw new PdfError(NO_PICTURE);
+    throw found.error instanceof PdfError
+      ? found.error
+      : new PdfError(CANCELLED);
+  }
+
+  /** The picture `asked`, or the status that says why there is none and
+   *  what stopped it. */
+  private async find(
+    owner: OwnerKey,
+    asked: AskedPicture,
+    signal: AbortSignal | undefined,
+  ): Promise<PagePicture | { status: 404 | 500 | 503; error?: unknown }> {
+    if (!this.current(owner, asked)) return { status: 404 };
+    if (signal?.aborted) return { status: 503 };
 
     const key = pictureKey(asked);
     const kept = this.cache.get(key);
-    if (kept) return answer(kept);
+    if (kept) return kept;
 
     let picture: PagePicture;
     try {
       picture = await this.draw(key, asked, priorityOf(asked.priority), signal);
     } catch (error) {
       // Stopped because the PDF went: not found, as it would be now.
-      if (!this.current(owner, asked)) return noPicture(404);
-      return noPicture(statusOf(error));
+      if (!this.current(owner, asked)) return { status: 404 };
+      return { status: statusOf(error), error };
     }
     // Closed, or opened again as a new version, while it was drawn: the
     // picture is of something the page no longer has.
-    if (!this.current(owner, asked)) return noPicture(404);
-    return answer(picture);
+    if (!this.current(owner, asked)) return { status: 404 };
+    return picture;
   }
 
   /** Drops every picture of the PDF `id`, and stops drawing any: it was

@@ -12,13 +12,17 @@
 // holds for those PDFs beside the job, and checked before it is used. The
 // person's own files are only read.
 //
+// Making the file is all that is done here. Dragging it or putting it on
+// the clipboard is the app's, which asks for the file once it is made, by
+// the name it was given then, and only for the window that made it.
+//
 // A file taken out has to stay a while after: a drop or a paste may still
 // read it. Files are kept a day, as pasted pictures are, and the oldest go
 // whenever more are taken out and as the app starts. One window takes out
 // one thing at a time: asking again stops what was being made.
 //
-// No Electron import: the app passes in its documents, passwords, job
-// runner, and how a file is dragged and copied; tests pass fakes.
+// No Electron import: the app passes in its documents, passwords and job
+// runner; tests pass fakes.
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -29,7 +33,6 @@ import {
   OUT_MAX_BYTES,
   OUT_MAX_PAGES,
   type OutPage,
-  type PagesOut,
   TOO_BIG_OUT,
   TOO_MANY_OUT,
   outName,
@@ -60,11 +63,6 @@ export type OutDeps = {
   jobs: () => PdfJobRunner;
   /** The folder files taken out are kept in, each in a folder of its own. */
   dir: string;
-  /** Drags `file` out of the window `owner`, if a button is still held;
-   *  whether it did. */
-  drag: (owner: OwnerKey, file: string) => Promise<boolean>;
-  /** Puts `file` on the clipboard, as the Finder copies a file. */
-  copy: (file: string) => Promise<void>;
   /** The time now, in milliseconds; tests give their own. */
   now?: () => number;
 };
@@ -119,8 +117,17 @@ export function readOutPages(raw: unknown): OutPage[] | 'too-many' | null {
 /** A PDF's name without its folder or ".pdf". */
 const stemOf = (file: string) => path.basename(file).replace(/\.pdf$/i, '');
 
+/** A file a window took out, kept until it is dragged or copied. */
+type Taken = { made: string; folder: string; file: string };
+
+/** The name a file taken out is asked for by: its folder's, a random id. */
+const madePattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 export class PdfOut {
   private making = new Map<OwnerKey, AbortController>();
+  /** The last file each window took out, until it is let go of. */
+  private taken = new Map<OwnerKey, Taken>();
 
   constructor(private deps: OutDeps) {}
 
@@ -130,12 +137,11 @@ export class PdfOut {
   }
 
   /**
-   * Makes a PDF of `pages` from the window `owner`'s open PDFs, and drags
-   * it out of that window or copies it, as `how` says. What that window
-   * was still making is stopped first.
+   * Makes a PDF of `pages` from the window `owner`'s open PDFs, to be
+   * dragged out of that window or copied, and gives the name it is asked
+   * for by. What that window was still making is stopped first.
    */
-  async out(owner: OwnerKey, raw: unknown, how: unknown): Promise<PagesOut> {
-    if (how !== 'drag' && how !== 'copy') throw new PdfError(OUT_REFUSED);
+  async make(owner: OwnerKey, raw: unknown): Promise<string> {
     const pages = readOutPages(raw);
     if (pages === 'too-many') throw new PdfError(TOO_MANY_OUT);
     if (!pages) throw new PdfError(OUT_REFUSED);
@@ -171,7 +177,8 @@ export class PdfOut {
     const stop = new AbortController();
     this.making.set(owner, stop);
     await this.sweep();
-    const folder = path.join(this.deps.dir, randomUUID());
+    const made = randomUUID();
+    const folder = path.join(this.deps.dir, made);
     try {
       // The person's only: the pages may be of anything.
       await mkdir(folder, { recursive: true, mode: 0o700 });
@@ -199,14 +206,8 @@ export class PdfOut {
       if ((await stat(file)).size > OUT_MAX_BYTES) {
         throw new PdfError(TOO_BIG_OUT);
       }
-      if (how === 'copy') {
-        await this.deps.copy(file);
-        return 'copied';
-      }
-      if (await this.deps.drag(owner, file)) return 'started';
-      // Let go of before the file was ready: nothing will read it.
-      await rm(folder, { recursive: true, force: true });
-      return 'let-go';
+      this.taken.set(owner, { made, folder, file });
+      return made;
     } catch (error) {
       await rm(folder, { recursive: true, force: true }).catch(() => {});
       throw error;
@@ -215,10 +216,29 @@ export class PdfOut {
     }
   }
 
-  /** Stops what the window `owner` was making: it went. */
+  /** The file the window `owner` took out last, asked for by the name
+   *  `make` gave it; null for any other name or window. */
+  file(owner: OwnerKey, made: unknown): string | null {
+    const taken = this.taken.get(owner);
+    return taken && taken.made === made ? taken.file : null;
+  }
+
+  /** Removes a file taken out that nothing will read: it was let go of
+   *  before it could be dragged, or couldn't be copied. */
+  async discard(owner: OwnerKey, made: unknown): Promise<void> {
+    if (typeof made !== 'string' || !madePattern.test(made)) return;
+    const taken = this.taken.get(owner);
+    if (!taken || taken.made !== made) return;
+    this.taken.delete(owner);
+    await rm(taken.folder, { recursive: true, force: true });
+  }
+
+  /** Stops what the window `owner` was making: it went. What it took out
+   *  already stays on disk for a drop or paste still under way. */
   dropOwner(owner: OwnerKey) {
     this.making.get(owner)?.abort();
     this.making.delete(owner);
+    this.taken.delete(owner);
   }
 
   /** Stops what any page on `connection` was making: it closed. */
@@ -227,6 +247,9 @@ export class PdfOut {
       if (!onConnection(owner, connection)) continue;
       stop.abort();
       this.making.delete(owner);
+    }
+    for (const owner of this.taken.keys()) {
+      if (onConnection(owner, connection)) this.taken.delete(owner);
     }
   }
 

@@ -25,6 +25,7 @@ import {
   type CompressCompared,
   type CompressEstimate,
   appLookBase,
+  type LookSide,
   lookUrl,
   readLookUrl,
 } from '../../shared/pdf/looks';
@@ -202,10 +203,11 @@ export class PdfLooks {
     if (request.method !== undefined && request.method !== 'GET')
       return noPicture(405);
     const asked = readLookUrl(request.url);
-    const shown = owner === null ? undefined : this.shown.get(owner);
-    if (!asked || !shown || shown.ticket !== asked.ticket)
-      return noPicture(404);
-    const bytes = asked.side === 'before' ? shown.before : shown.after;
+    const bytes =
+      asked && owner !== null
+        ? this.picture(owner, asked.ticket, asked.side)
+        : null;
+    if (!bytes) return noPicture(404);
     return new Response(bytes as Uint8Array<ArrayBuffer>, {
       status: 200,
       headers: {
@@ -215,6 +217,14 @@ export class PdfLooks {
         'Content-Length': String(bytes.length),
       },
     });
+  }
+
+  /** The picture compared last for the window `owner`, by the ticket it
+   *  was given then; null for any other ticket or window. */
+  picture(owner: OwnerKey, ticket: string, side: LookSide): Uint8Array | null {
+    const shown = this.shown.get(owner);
+    if (!shown || shown.ticket !== ticket) return null;
+    return side === 'before' ? shown.before : shown.after;
   }
 
   /** Drops and stops everything about the PDF `id`: it closed, or was
