@@ -1,4 +1,5 @@
-// A document translated without moving anything but its words. The text is
+// A document translated without moving anything but its words (and, in
+// plain text, the line breaks inside a paragraph: see `unwrapped`). The text is
 // split into parts (see split.ts); only the words are sent to be translated,
 // and the translations are put back in their places, so a Markdown file
 // keeps its headings, lists, code and links' targets, and a subtitle file
@@ -171,6 +172,24 @@ export function piecesOf(text: string, max = MAX_PIECE_CHARS): string[] {
   return pieces;
 }
 
+/**
+ * A paragraph of plain text as one run of words: a line break inside it
+ * becomes a space, as a translator reads each line as a sentence of its
+ * own and a paragraph wrapped to a width comes back in fragments. A break
+ * after a line that ends a sentence, before one that starts with a
+ * capital (a poem, an address), is kept. The translation is as long as it
+ * is, so the old width couldn't be kept anyway.
+ */
+export function unwrapped(text: string): string {
+  return text.replace(/[ \t]*\r?\n[ \t]*/g, (found, at: number) => {
+    const before = text.slice(0, at);
+    const after = text.slice(at + found.length);
+    const ends = /[.!?:;。！？…][”"’')\]]*$/.test(before);
+    const starts = /^[“"‘'([]*\p{Lu}/u.test(after);
+    return ends && starts ? found : ' ';
+  });
+}
+
 /** Kept text, or the index of a text sent to be translated. */
 type Slot = string | number;
 
@@ -235,7 +254,8 @@ function plan(parts: readonly TextPart[], kind: TranslatedKind): Plan {
       ? keptSpans(part.text, protectedSpans(part.text))
       : [];
     if (spans.length === 0) {
-      made.parts.push({ kind: 'slots', slots: made.slotsOf(part.text) });
+      const words = kind === 'plain' ? unwrapped(part.text) : part.text;
+      made.parts.push({ kind: 'slots', slots: made.slotsOf(words) });
     } else if (
       part.text.length <= MAX_PIECE_CHARS &&
       !part.text.includes(OPEN) &&

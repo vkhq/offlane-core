@@ -35,6 +35,7 @@ import {
   piecesOf,
   translateDocument,
   unmask,
+  unwrapped,
 } from '../../shared/text/translateJoin';
 import { readOriginalText } from '../../main/tools/outputs';
 import {
@@ -267,17 +268,32 @@ describe('subtitles, translated', () => {
 });
 
 describe('plain text, and long texts', () => {
-  test('each paragraph is sent once, the blank lines between kept', async () => {
+  test('each paragraph is sent once, as one line, the blank lines between kept', async () => {
     const { sent, translate } = recording();
     const text = 'First line\nsecond line.\n\n\nNext <one> & `this`.\n';
     assert.equal(
       await translateDocument(text, 'plain', translate),
-      'FIRST LINE\nSECOND LINE.\n\n\nNEXT <ONE> & `THIS`.\n',
+      'FIRST LINE SECOND LINE.\n\n\nNEXT <ONE> & `THIS`.\n',
     );
     // Plain text has no markup: angle brackets and backticks are words.
     assert.deepEqual(sent, [
-      ['First line\nsecond line.', 'Next <one> & `this`.'],
+      ['First line second line.', 'Next <one> & `this`.'],
     ]);
+  });
+
+  test('a paragraph wrapped to a width is unwrapped; lines that end sentences stay', () => {
+    assert.equal(
+      unwrapped(
+        'a single man in possession\nof a good fortune, “have you\n  heard that',
+      ),
+      'a single man in possession of a good fortune, “have you heard that',
+    );
+    assert.equal(
+      unwrapped('Roses are red.\nViolets are blue.\n“Quoted.”\n“And on.”'),
+      'Roses are red.\nViolets are blue.\n“Quoted.”\n“And on.”',
+    );
+    assert.equal(unwrapped('Mr.\nsmith'), 'Mr. smith');
+    assert.equal(unwrapped('Done.\r\nNext'), 'Done.\r\nNext');
   });
 
   test('a paragraph too long to send at once goes in pieces, cut at sentences', async () => {
