@@ -838,6 +838,9 @@ export function composeCore(options: ComposeOptions): Core {
     secrets: pdfSecrets(),
     noteSettings: (toolId, values) => toolSettings.note(toolId, values),
     renameInfo,
+    // Looked up as each run is asked for, by which time the grants below
+    // are loaded.
+    grantOf: (id) => grants.active(id),
   });
   addJobMethods(registry, {
     queue: tools,

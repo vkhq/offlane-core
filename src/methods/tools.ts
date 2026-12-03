@@ -4,6 +4,8 @@
 // the app's alone), or a path (`files.granted`, for an AI app, refused until
 // the folders it was granted can be checked). Earlier outputs are named by
 // job, and only jobs the caller may see count. Paths never go back out.
+// An AI app may run only a tool it was granted, with no password and no
+// saved signature (see grants/tools.ts).
 //
 // No Electron import: what needs the app is passed in.
 import path from 'node:path';
@@ -20,8 +22,11 @@ import {
   type ToolJob,
 } from '../../shared/tools';
 import type { Job } from '../../shared/types';
+import type { ToolExposure } from '../../shared/core/exposure';
+import type { Grant } from '../../shared/core/grants';
 import type { CallContext } from '../api/method';
 import type { Registry } from '../api/registry';
+import { checkGrantRun } from '../grants/tools';
 import { TICKET_GONE } from '../pdf/secrets';
 import { resolveOutputs } from '../tools/outputs';
 import type { ToolHandler, ToolQueue } from '../tools/queue';
@@ -78,6 +83,12 @@ export type ToolMethodsDeps = {
   noteSettings?: (toolId: string, values: unknown) => void;
   /** What Batch Rename's list needs to know of files (tools/renameInfo.ts). */
   renameInfo: (files: readonly (string | null)[]) => Promise<RenameInfo>;
+  /** A grant as it stands now, or null once it has ended, looked up on each
+   *  run a grant asks for. Without it, no grant may run a tool. */
+  grantOf?: (grant: string) => Pick<Grant, 'tools'> | null;
+  /** How a tool is classed for AI apps; the shared table unless a test
+   *  says otherwise. */
+  exposureOf?: (toolId: string) => ToolExposure;
 };
 
 /** The most files one run, or one Batch Rename list, may name. */
@@ -220,6 +231,22 @@ export function addToolMethods(registry: Registry, deps: ToolMethodsDeps) {
     scope: 'tools.run',
     params: runParams,
     run: (ctx, request): ToolJob[] => {
+      // An AI app's run is checked against its grant before anything it
+      // names is looked at. A first-party face other than the app has no
+      // tools yet.
+      if (ctx.principal.kind === 'grant') {
+        checkGrantRun({
+          grant: deps.grantOf?.(ctx.principal.grant) ?? null,
+          // Only scopes a grant may ever hold count, as everywhere else.
+          scopes: new Set([...ctx.scopes].filter((scope) => holds(ctx, scope))),
+          toolId: request.toolId,
+          options: queue.optionsOf(request.toolId) ?? {},
+          values: request.values,
+          ...(deps.exposureOf && { exposure: deps.exposureOf(request.toolId) }),
+        });
+      } else if (ctx.principal.kind !== 'app') {
+        throw new Error('Forbidden');
+      }
       const pathOf = (ref: FileRef) => {
         const found = fileFor(ctx, ref, deps.fileOfToken);
         if (!found) throw new Error('A saved file is no longer known.');

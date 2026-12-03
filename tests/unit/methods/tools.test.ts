@@ -170,6 +170,10 @@ function world({ file }: { file?: string } = {}) {
     },
     noteSettings: (toolId) => noted.push(toolId),
     renameInfo: async (files) => ({ files, folders: [] }) as never,
+    // The test tools aren't real ones: grants hold them, and AI apps may
+    // use them, so these tests see only what the files and jobs allow.
+    grantOf: () => ({ tools: ['echo', 'gif'] }),
+    exposureOf: () => ({ exposure: 'on' }),
   });
   addJobMethods(registry, {
     queue,
