@@ -53,6 +53,7 @@ import {
   MozillaTranslation,
 } from './engines/translation';
 import { Whisper } from './engines/whisper';
+import { GrantStore } from './grants/store';
 import { MacCapabilities } from './helper/capabilities';
 import { helperBinaryPath, runHelper } from './helper/run';
 import { SpeechLanguages } from './helper/speechLanguages';
@@ -66,6 +67,7 @@ import {
 import type { CarryOut } from './launcher/effects';
 import { addDownloadMethods } from './methods/downloads';
 import { addEngineMethods } from './methods/engines';
+import { addGrantMethods } from './methods/grants';
 import { addJobMethods } from './methods/jobs';
 import { addLauncherMethods } from './methods/launcher';
 import { addMacMethods } from './methods/mac';
@@ -194,6 +196,10 @@ export interface CoreLocal {
 export interface Core {
   registry: Registry;
   hub: EventHub;
+  /** The grants AI apps and the command line connect by: their keys are
+   *  checked here, and a revoked grant's connections are ended by
+   *  whoever holds them (`onCut`). */
+  grants: GrantStore;
   launcher: CoreLauncher | null;
   local: CoreLocal;
   /** Starts the work that runs on its own: downloads, the Mac's answer,
@@ -905,6 +911,13 @@ export function composeCore(options: ComposeOptions): Core {
   // Saved signatures, for signing PDFs.
   addSignatureMethods(registry, { store: signatures });
 
+  // The grants the person made for AI apps, managed from the app alone.
+  const grants = new GrantStore({
+    file: path.join(userData, 'core', 'grants.json'),
+    knownTool: (id) => toolModules.names.has(id),
+  });
+  addGrantMethods(registry, { store: grants });
+
   // Open PDFs, named by id, each its owner's.
   const pdfMethods: PdfMethods = addPdfMethods(registry, {
     docs: pdfDocs,
@@ -1004,6 +1017,7 @@ export function composeCore(options: ComposeOptions): Core {
   return {
     registry,
     hub,
+    grants,
     launcher: coreLauncher,
     local: {
       manager,
@@ -1134,6 +1148,9 @@ export function composeCore(options: ComposeOptions): Core {
     step('settings', () => settings.flush());
     step('tool settings', () => toolSettings.flush());
     step('sessions', () => sessions.close());
+    // Grants are written as they change; only the wait for ones that run
+    // out is left to stop.
+    step('grants', () => grants.close());
   }
 }
 
