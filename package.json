@@ -28,7 +28,8 @@
     "dist/"
   ],
   "scripts": {
-    "build": "tsx scripts/build.ts",
+    "build": "tsx scripts/build.ts && tsx scripts/api-schema.ts",
+    "api-schema": "tsx scripts/api-schema.ts",
     "catalog": "tsx scripts/catalog.ts",
     "new-tool": "tsx scripts/new-tool.ts",
     "build:helper": "scripts/build-helper.sh",

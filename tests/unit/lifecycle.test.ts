@@ -741,6 +741,8 @@ describe('stopped and restarted through Electron’s quit', () => {
       tools: () => ({}) as never,
       openLog: () => ({ write() {}, close() {} }),
       route: () => {},
+      // No socket: the methods are called here directly.
+      serve: null,
       life: (made) => {
         const fake = fakeLife(queue, {
           quit: () => willQuit?.(() => calls.push('held')),

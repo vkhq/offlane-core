@@ -28,7 +28,9 @@ import { ownerKey } from '../../shared/core/owner';
 import type { CoreHost } from '../../src/electron/process';
 import type { CoreElectron } from '../../src/electron/types';
 import type { ComposeOptions, Core } from '../../src/index';
+import type { CoreLife } from '../../src/lifecycle';
 import type * as MainModule from '../../src/main';
+import type { ServeContext } from '../../src/serve';
 
 let main: typeof MainModule;
 let dir: string;
@@ -327,6 +329,8 @@ describe('running the core', () => {
       route: () => fake.calls.push('route'),
       // The core's own life is tested on its own (lifecycle.test.ts).
       life: null,
+      // No socket unless a test gives its own.
+      serve: null,
       ...more,
     };
   }
@@ -373,6 +377,37 @@ describe('running the core', () => {
     assert.deepEqual(fake.exits, []);
   });
 
+  test('gives the socket its data folder, build and version, and stops once when another core takes it', async () => {
+    const data = fresh();
+    const fake = fakeHost(data);
+    fake.ready();
+    let given: ServeContext | null = null;
+    await main.runCore(
+      deps(fake, {
+        serve: async (_core, context) => {
+          given = context;
+          return { close: async () => void fake.calls.push('server.close') };
+        },
+      }),
+    );
+    const context = given as ServeContext | null;
+    assert.ok(context);
+    assert.equal(context.userData, data);
+    assert.equal(context.packaged, true);
+    assert.match(context.version, /^\d+\.\d+\.\d+/);
+    context.lost();
+    context.lost();
+    await settle();
+    await settle();
+    assert.deepEqual(fake.calls.slice(-4), [
+      'server.close',
+      'core.shutdown',
+      'core.stopped',
+      'exit 0',
+    ]);
+    assert.deepEqual(fake.exits, [0]);
+  });
+
   test('serves the core once it is put together, and closes that first when stopping', async () => {
     const fake = fakeHost(fresh());
     fake.ready();
@@ -386,7 +421,7 @@ describe('running the core', () => {
       }),
     );
     assert.ok(running.server);
-    assert.deepEqual(fake.calls.slice(-3), ['compose', 'core.start', 'serve']);
+    assert.deepEqual(fake.calls.slice(-3), ['compose', 'serve', 'core.start']);
     fake.quit();
     await settle();
     await settle();
@@ -396,6 +431,45 @@ describe('running the core', () => {
       'core.stopped',
       'exit 0',
     ]);
+  });
+
+  test('makes its own life before serving, serves before the work starts, and tells the life who joins', async () => {
+    const fake = fakeHost(fresh());
+    fake.ready();
+    const joined: string[] = [];
+    let join!: (principal: { kind: 'app' }) => void;
+    let clients: () => readonly unknown[] = () => [];
+    await main.runCore(
+      deps(fake, {
+        life: (_core, given) => {
+          fake.calls.push('life');
+          clients = given.clients;
+          return {
+            joined: (principal: { kind: string }) =>
+              joined.push(principal.kind),
+            ended: () => {},
+          } as unknown as CoreLife;
+        },
+        serve: async () => {
+          fake.calls.push('serve');
+          return {
+            close: async () => {},
+            clients: () => [{ kind: 'app' }],
+            onJoin: (listener) => void (join = listener),
+          };
+        },
+      }),
+    );
+    assert.deepEqual(fake.calls.slice(-4), [
+      'compose',
+      'life',
+      'serve',
+      'core.start',
+    ]);
+    // Who is connected comes from the socket, once it serves.
+    assert.deepEqual(clients(), [{ kind: 'app' }]);
+    join({ kind: 'app' });
+    assert.deepEqual(joined, ['app']);
   });
 
   test('a quit is held until the core has stopped, and a second quit stops nothing twice', async () => {
@@ -426,7 +500,7 @@ describe('running the core', () => {
     assert.deepEqual(fake.exits, [0]);
   });
 
-  test('a quit while it starts waits for it, then stops what started', async () => {
+  test('a quit while it starts waits for it, then stops it before its work starts', async () => {
     const fake = fakeHost(fresh());
     const running = main.runCore(deps(fake));
     await settle();
@@ -438,11 +512,13 @@ describe('running the core', () => {
     await settle();
     await settle();
     assert.deepEqual(fake.calls.slice(-4), [
-      'core.start',
+      'compose',
       'core.shutdown',
       'core.stopped',
       'exit 0',
     ]);
+    // Nothing was resumed only to be suspended again at once.
+    assert.ok(!fake.calls.includes('core.start'));
   });
 
   test('a shutdown that never ends is cut off after its time', async () => {
@@ -493,6 +569,8 @@ describe('running the core', () => {
       'core.stopped',
       'exit 1',
     ]);
+    // Another core runs: this one never started its own work.
+    assert.ok(!fake.calls.includes('core.start'));
   });
 
   test('a server that can’t start, over a core that won’t stop, still ends the process', async () => {

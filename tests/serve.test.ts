@@ -1,0 +1,1021 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The core served on a real Unix socket, put together for real with a fake
+// tool and a stand-in for Electron: the app lists tools, runs one, follows
+// its job, goes away and comes back to find it finished; a client written
+// without the client library, framing by hand, says hello and makes calls;
+// an AI app's key lets it do only what its grant says, until it is revoked;
+// a face holding only the launcher and the tool list reaches the launcher's
+// service and nothing else. Every message these tests see is held to the
+// generated schema of the API, and the schema is held to the method table.
+// The peer check and the app's secret are fakes; on a core run from a
+// checkout, the development secret is the real one, read from its file.
+
+import assert from 'node:assert/strict';
+import { createHmac, randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  type Dirent,
+} from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { connect as dial, type Socket } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+
+import {
+  apiSchema,
+  type ApiSchema,
+  conversation,
+  messageProblems,
+  SCHEMA_FILE,
+  validate,
+  writeApiSchema,
+} from '../scripts/api-schema';
+import { launcherMethodNames } from '../shared/core/launcherApi';
+import { connectionOf, LOCAL_CONNECTION, ownerKey } from '../shared/core/owner';
+import { type Principal, scopesFor } from '../shared/core/principal';
+import { type Scope, scopes as allScopes } from '../shared/core/scopes';
+import { LAGGED_TOPIC, topicNames } from '../shared/core/topics';
+import type { CallContext } from '../src/api/method';
+import {
+  type ClientHello,
+  connect,
+  CoreCallError,
+  type CoreClient,
+  type CoreEvent,
+} from '../src/client/client';
+import { composeCore, type Core, type ToolModules } from '../src/compose';
+import type { CoreElectron } from '../src/electron/types';
+import { addCoreMethods } from '../src/methods/core';
+import { addLauncherMethods } from '../src/methods/launcher';
+import {
+  chooseVerifyPeer,
+  DEV_SECRET_FILE,
+  developmentVerifyPeer,
+  peerIdsFrom,
+  serveCore,
+  type Serving,
+  writeDevSecret,
+} from '../src/serve';
+import type { ToolHandler } from '../src/tools/queue';
+import { proofFor } from '../src/transport/handshake';
+import type { PeerCode, VerifyPeer } from '../src/transport/peer';
+import { fakeLauncherService } from './unit/methods/launcherFake';
+
+const root = path.resolve(__dirname, '..');
+const uid = process.getuid?.() ?? 0;
+let home = '';
+let schema: ApiSchema;
+const cleanups: (() => unknown)[] = [];
+
+before(async () => {
+  home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'olc-srv-')));
+  schema = apiSchema(root);
+});
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+  await rm(home, { recursive: true, force: true });
+});
+
+// --- A core to serve ---------------------------------------------------------
+
+const unused = () => {
+  throw new Error('Not part of this test.');
+};
+
+const fakeElectron = (dir: string): CoreElectron => ({
+  app: {
+    version: () => '0.0.0',
+    home: dir,
+    downloads: path.join(dir, 'Downloads'),
+    logs: path.join(dir, 'logs'),
+    appPath: dir,
+    resourcesPath: dir,
+    locale: () => 'en-GB',
+    preferredLanguages: () => ['en-GB'],
+    systemVersion: () => '15.0.0',
+    appForLink: unused,
+    quit: () => {},
+  },
+  keychain: { available: async () => false, encrypt: unused, decrypt: unused },
+  fork: unused,
+  shell: { trashItem: unused },
+  notifier: {} as CoreElectron['notifier'],
+  clipboard: {} as CoreElectron['clipboard'],
+  images: {} as CoreElectron['images'],
+  onWake: () => {},
+});
+
+const TOOL = 'test-links';
+
+/** One tool, working on links, that waits until it is let finish. */
+function fakeTool() {
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => (finish = resolve));
+  const handler: ToolHandler = {
+    options: {},
+    accepts: 'links',
+    inPlace: true,
+    run: () => finished,
+  };
+  const tools: ToolModules = {
+    handlers: new Map([[TOOL, handler]]),
+    options: new Map([[TOOL, {}]]),
+    names: new Map([[TOOL, 'Test Links']]),
+    groups: new Map([[TOOL, 'video']]),
+    accepts: new Map([[TOOL, { id: TOOL, name: 'Test Links', accepts: [] }]]),
+    needs: new Map([[TOOL, []]]),
+    requirements: new Map([[TOOL, []]]),
+    readiness: [{ id: TOOL }],
+    launches: new Map(),
+  };
+  return { tools, finish };
+}
+
+const appSecret = randomBytes(32);
+let made = 0;
+
+type Served = {
+  core: Core;
+  serving: Serving;
+  finish: () => void;
+  lines: string[];
+  /** What the fake peer check takes the next connection for. */
+  next: (code: PeerCode) => void;
+};
+
+async function serve(
+  options: { packaged?: boolean; verify?: boolean } = {},
+): Promise<Served> {
+  const packaged = options.packaged ?? true;
+  const dir = path.join(home, `c${(made += 1)}`);
+  await mkdir(dir);
+  const { tools, finish } = fakeTool();
+  const core = composeCore({
+    dataRoot: path.join(dir, 'userData'),
+    isPackaged: packaged,
+    target: 'darwin-arm64',
+    electron: fakeElectron(dir),
+    tools,
+    launcher: false,
+    // As the core's own process counts them: no page of the app lives here.
+    pageOpen: (owner) => connectionOf(owner) !== LOCAL_CONNECTION,
+    tempDir: dir,
+    feed: null,
+    env: {},
+  });
+  await mkdir(path.join(dir, 'userData'), { recursive: true });
+  let code: PeerCode = 'own';
+  const verifyPeer: VerifyPeer = () => {
+    const now = code;
+    code = 'own';
+    return { uid, pid: 4321, code: now };
+  };
+  const lines: string[] = [];
+  const serving = await serveCore({
+    core,
+    userData: path.join(dir, 'userData'),
+    packaged,
+    version: '1.2.0',
+    keychain: { encrypt: unused, decrypt: unused },
+    log: (line) => lines.push(line),
+    onLost: () => {},
+    tmpdir: dir,
+    ...(options.verify !== false && { verifyPeer }),
+    appSecret: async () => appSecret,
+  });
+  cleanups.push(async () => {
+    finish();
+    await serving.close();
+    await core.shutdown();
+  });
+  return {
+    core,
+    serving,
+    finish,
+    lines,
+    next: (given) => {
+      code = given;
+    },
+  };
+}
+
+// --- Holding messages to the schema ------------------------------------------
+
+/** Fails the test when a message doesn't fit the schema. */
+function fits(
+  from: 'client' | 'core',
+  message: unknown,
+  seen = conversation(),
+) {
+  const problems = messageProblems(schema, from, message, seen);
+  assert.deepEqual(problems, [], JSON.stringify(message).slice(0, 400));
+}
+
+/** A call made through the client library, its params and answer held to
+ *  the schema as the messages that carried them. */
+async function call<R = unknown>(
+  client: CoreClient,
+  method: string,
+  params?: unknown,
+): Promise<R> {
+  const seen = conversation();
+  fits('client', { jsonrpc: '2.0', id: 1, method, params }, seen);
+  try {
+    const result = await client.call(method, params);
+    fits('core', { jsonrpc: '2.0', id: 1, result: result ?? null }, seen);
+    return result as R;
+  } catch (error) {
+    if (error instanceof CoreCallError) {
+      fits('core', { jsonrpc: '2.0', id: 1, error: error.toCoreError() }, seen);
+    }
+    throw error;
+  }
+}
+
+const appHello = (challenge: { nonce: string; connection: string }) => ({
+  client: 'app',
+  version: '1.0.0',
+  build: 'packaged' as const,
+  proof: proofFor(
+    appSecret,
+    Buffer.from(challenge.nonce, 'hex'),
+    challenge.connection,
+  ).toString('hex'),
+});
+
+async function appClient(file: string): Promise<CoreClient> {
+  const client = await connect(
+    file,
+    (challenge) => {
+      fits('core', { jsonrpc: '2.0', method: 'challenge', params: challenge });
+      const hello = appHello(challenge);
+      // As the library sends it, with the versions it speaks.
+      fits('client', {
+        jsonrpc: '2.0',
+        id: 0,
+        method: 'hello',
+        params: { protocol: [1, 1], ...hello },
+      });
+      return hello;
+    },
+    { verifyServer: () => true, reconnect: false },
+  );
+  cleanups.push(() => client.close());
+  fits('core', { jsonrpc: '2.0', id: 0, result: client.welcome }, helloSeen());
+  return client;
+}
+
+/** A conversation in which `hello` was asked, for holding its answer. */
+const helloSeen = () => {
+  const seen = conversation();
+  seen.calls.set(0, 'hello');
+  return seen;
+};
+
+const until = async (check: () => boolean, ms = 5_000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('Waited too long.');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
+type Job = { id: string; status: string; toolId: string };
+
+// --- The app -----------------------------------------------------------------
+
+describe('the core served on its socket', { timeout: 60_000 }, () => {
+  test('lets the app list tools, run one and follow it; the job outlives the app and is there when it comes back', async () => {
+    const { core, serving, finish } = await serve();
+    const joined: string[] = [];
+    serving.onJoin((principal) => joined.push(principal.kind));
+    const app = await appClient(serving.file);
+    assert.equal(app.welcome?.principal.kind, 'app');
+    // The core's status and its life hear of the app as it is let in.
+    await until(() => joined.length === 1);
+    assert.deepEqual(joined, ['app']);
+    assert.deepEqual(serving.clients(), [{ kind: 'app' }]);
+
+    const listed = await call<{ id: string }[]>(app, 'catalog.list');
+    assert.ok(listed.some((entry) => entry.id === TOOL));
+
+    const events: CoreEvent[] = [];
+    app.on('event', (event) => {
+      fits('core', { jsonrpc: '2.0', method: 'event', params: event });
+      events.push(event);
+    });
+    fits('client', {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'subscribe',
+      params: { topics: ['tools:job-updated'] },
+    });
+    await app.subscribe(['tools:job-updated']);
+
+    const [job] = await call<Job[]>(app, 'tools.run', {
+      toolId: TOOL,
+      links: ['https://example.com/a'],
+      values: {},
+    });
+    assert.equal(job.toolId, TOOL);
+    await until(() =>
+      events.some(
+        (event) =>
+          (event.data as Job).id === job.id &&
+          (event.data as Job).status === 'running',
+      ),
+    );
+
+    // The app goes; its job doesn't.
+    app.close();
+    await until(() => serving.sessions.size === 0);
+    const after = core.local.tools.list().find((each) => each.id === job.id);
+    assert.equal(after?.status, 'running');
+    finish();
+    await until(
+      () =>
+        core.local.tools.list().find((each) => each.id === job.id)?.status ===
+        'done',
+    );
+
+    const back = await appClient(serving.file);
+    const jobs = await call<Job[]>(back, 'jobs.list');
+    assert.equal(jobs.find((each) => each.id === job.id)?.status, 'done');
+  });
+
+  test('serves a client written without the client library, framing by hand', async () => {
+    const { serving } = await serve();
+    const raw = await handClient(serving.file);
+    const challenge = (await raw.next()) as {
+      method: string;
+      params: { nonce: string; connection: string };
+    };
+    assert.equal(challenge.method, 'challenge');
+    // The proof, worked out here with nothing of the core's.
+    const proof = createHmac('sha256', appSecret)
+      .update(
+        Buffer.concat([
+          Buffer.from(challenge.params.nonce, 'hex'),
+          Buffer.from(challenge.params.connection, 'utf8'),
+        ]),
+      )
+      .digest('hex');
+    raw.send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'hello',
+      params: {
+        protocol: [1, 1],
+        client: 'app',
+        version: '0.1.0',
+        build: 'packaged',
+        proof,
+      },
+    });
+    const welcome = (await raw.next()) as {
+      id: number;
+      result: { scopes: string[] };
+    };
+    assert.equal(welcome.id, 1);
+    assert.ok(welcome.result.scopes.includes('catalog.read'));
+
+    raw.send({ jsonrpc: '2.0', id: 2, method: 'catalog.list' });
+    const listed = (await raw.next()) as { id: number; result: unknown[] };
+    assert.equal(listed.id, 2);
+    assert.ok(listed.result.length > 0);
+
+    raw.send({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'subscribe',
+      params: { topics: ['toolkits:changed'] },
+    });
+    assert.deepEqual(((await raw.next()) as { result: unknown }).result, {
+      topics: ['toolkits:changed'],
+    });
+
+    raw.send({ jsonrpc: '2.0', id: 4, method: 'no.such' });
+    assert.equal(
+      ((await raw.next()) as { error: { code: number } }).error.code,
+      -32601,
+    );
+    raw.send({ jsonrpc: '2.0', method: 'cancel', params: { id: 99 } });
+    raw.send({ jsonrpc: '2.0', id: 5, method: 'toolkits.list' });
+    assert.equal(((await raw.next()) as { id: number }).id, 5);
+    raw.socket.destroy();
+  });
+
+  test('lets an AI app do only what its grant says, and cuts it off when revoked', async () => {
+    const { core, serving, next } = await serve();
+    const { grant, key } = core.grants.create(
+      core.grants.parseDraft({ name: 'Claude' }),
+    );
+    // The bridge carries the key; the peer check finds the bridge.
+    next('bridge');
+    const hello: ClientHello = {
+      client: 'mcp',
+      version: '1.0.0',
+      build: 'packaged',
+      key,
+    };
+    fits('client', {
+      jsonrpc: '2.0',
+      id: 0,
+      method: 'hello',
+      params: { protocol: [1, 1], ...hello },
+    });
+    const states: string[] = [];
+    const client = await connect(serving.file, hello, {
+      verifyServer: () => true,
+      reconnect: false,
+    });
+    cleanups.push(() => client.close());
+    client.on('state', (state) => states.push(state));
+    assert.equal(client.welcome?.principal.kind, 'grant');
+    assert.equal(client.welcome?.principal.grant, grant.id);
+    fits(
+      'core',
+      { jsonrpc: '2.0', id: 0, result: client.welcome },
+      helloSeen(),
+    );
+
+    await call(client, 'catalog.list');
+    for (const [method, params] of [
+      ['sessions.list', undefined],
+      ['settings.get', undefined],
+      ['grants.list', undefined],
+      ['toolkits.install', { id: 'media' }],
+      ['storage.report', undefined],
+    ] as const) {
+      await assert.rejects(call(client, method, params), (error) => {
+        assert.ok(error instanceof CoreCallError);
+        assert.equal(error.code, -32003);
+        return true;
+      });
+    }
+    await assert.rejects(client.subscribe(['sessions:changed']));
+
+    core.grants.revoke(grant.id);
+    await until(() => states.includes('gone'));
+    assert.equal(serving.sessions.size, 0);
+  });
+
+  test('turns away a client that says it is a launcher of its own, for now', async () => {
+    const { serving } = await serve();
+    const raw = await handClient(serving.file);
+    const challenge = (await raw.next()) as {
+      params: { nonce: string; connection: string };
+    };
+    raw.send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'hello',
+      params: {
+        ...appHello(challenge.params),
+        client: 'launcher',
+        protocol: [1, 1],
+      },
+    });
+    const refused = (await raw.next()) as { error: { code: number } };
+    assert.equal(refused.error.code, -32001);
+    await raw.closed;
+  });
+});
+
+// --- A face with only the launcher and the tool list --------------------------
+
+describe(
+  'a face holding only the launcher and the tool list',
+  { timeout: 60_000 },
+  () => {
+    test('searches and runs a launcher action, and is refused everything else', async () => {
+      const { core, serving } = await serve();
+      const { service, calls } = fakeLauncherService();
+      addLauncherMethods(core.registry, { service });
+      const principal: Principal = { kind: 'launcher' };
+      const held = scopesFor(principal);
+      assert.deepEqual([...held].sort(), ['catalog.read', 'launcher']);
+      const ctx: CallContext = {
+        principal,
+        scopes: held,
+        owner: ownerKey('face', '0'),
+        signal: new AbortController().signal,
+        audit: () => {},
+      };
+      const reach = async (method: string, params?: unknown) => {
+        const seen = conversation();
+        fits('client', { jsonrpc: '2.0', id: 1, method, params }, seen);
+        const outcome = await core.registry.call(method, ctx, params);
+        fits('core', { jsonrpc: '2.0', id: 1, ...withNull(outcome) }, seen);
+        return outcome;
+      };
+
+      const searched = await reach('launcher.search', {
+        requestId: 1,
+        query: 'comp',
+      });
+      assert.ok('result' in searched, JSON.stringify(searched));
+      const ran = await reach('launcher.run', {
+        itemId: 'tool:compress-video',
+        action: 'open',
+        query: '',
+      });
+      assert.ok('result' in ran, JSON.stringify(ran));
+      assert.deepEqual(
+        calls.map((each) => each.name),
+        ['search', 'run'],
+      );
+      assert.ok('result' in (await reach('catalog.list')));
+
+      // Everything outside its two scopes, whatever the method.
+      let refused = 0;
+      for (const name of core.registry.names()) {
+        const scope = schema.methods[name].scope as Scope;
+        if (scope === 'launcher' || scope === 'catalog.read') continue;
+        const outcome = await core.registry.call(name, ctx, {});
+        assert.ok('error' in outcome && outcome.error.code === -32003, name);
+        refused += 1;
+      }
+      assert.ok(refused > 50);
+
+      // And it follows the launcher's topics, never the person's jobs.
+      const sent: unknown[] = [];
+      const events = serving.router.attach(
+        { connection: 'face', principal, scopes: held },
+        {
+          closed: false,
+          unsent: 0,
+          send: (message) => (sent.push(message), true),
+        },
+      );
+      assert.ok(
+        'result' in events.call('subscribe', { topics: ['launcher:results'] })!,
+      );
+      for (const topic of [
+        'tools:job-updated',
+        'sessions:changed',
+        'dl:job-updated',
+      ]) {
+        const outcome = events.call('subscribe', { topics: [topic] })!;
+        assert.ok('error' in outcome && outcome.error.code === -32003, topic);
+      }
+      serving.router.publish({
+        topic: 'launcher:results',
+        data: { requestId: 1, source: 'file', items: [], done: true },
+      });
+      events.close();
+      for (const message of sent) fits('core', message);
+      assert.equal(sent.length, 1);
+    });
+  },
+);
+
+const withNull = (outcome: { result: unknown } | { error: unknown }) =>
+  'result' in outcome ? { result: outcome.result ?? null } : outcome;
+
+// --- Choosing how peers are checked, and the development secret --------------
+
+describe('how peers are checked', () => {
+  test('a packaged core with no check of code serves no one', () => {
+    assert.throws(
+      () =>
+        chooseVerifyPeer({ packaged: true, native: null, addon: null, uid }),
+      /can't check which programs connect/,
+    );
+    const native: VerifyPeer = () => null;
+    assert.equal(
+      chooseVerifyPeer({ packaged: true, native, addon: null, uid }),
+      native,
+    );
+    assert.equal(
+      chooseVerifyPeer({ packaged: false, native, addon: null, uid }),
+      native,
+    );
+  });
+
+  test('a core from a checkout never takes a peer for a signed program', async () => {
+    const verify = developmentVerifyPeer(null, uid);
+    assert.deepEqual(await verify({} as Socket), {
+      uid,
+      pid: 0,
+      code: 'unknown',
+    });
+    const asked: number[] = [];
+    const addon = {
+      peerOf: async (fd: number) => {
+        asked.push(fd);
+        return { uid: 501, pid: 77, valid: true, passes: [] };
+      },
+      check: unused,
+      self: unused,
+      checkSelf: unused,
+    };
+    const socket = { _handle: { fd: 9 } } as unknown as Socket;
+    assert.deepEqual(await developmentVerifyPeer(addon, uid)(socket), {
+      uid: 501,
+      pid: 77,
+      code: 'unknown',
+    });
+    assert.deepEqual(asked, [9]);
+    // No descriptor, or an answer that can't be read, lets no one in.
+    assert.equal(await developmentVerifyPeer(addon, uid)({} as Socket), null);
+    assert.equal(peerIdsFrom({ uid: -1, pid: 2 }), null);
+    assert.equal(peerIdsFrom({ uid: 1, pid: '2' }), null);
+    assert.equal(peerIdsFrom(null), null);
+  });
+
+  test('a packaged core that can’t check its peers doesn’t listen at all', async () => {
+    const dir = path.join(home, 'no-check');
+    await mkdir(path.join(dir, 'userData'), { recursive: true });
+    const { tools } = fakeTool();
+    const core = composeCore({
+      dataRoot: path.join(dir, 'userData'),
+      isPackaged: true,
+      target: 'darwin-arm64',
+      electron: fakeElectron(dir),
+      tools,
+      launcher: false,
+      pageOpen: () => true,
+      tempDir: dir,
+      feed: null,
+      env: {},
+    });
+    cleanups.push(() => core.shutdown());
+    await assert.rejects(
+      serveCore({
+        core,
+        userData: path.join(dir, 'userData'),
+        packaged: true,
+        version: '1.2.0',
+        keychain: { encrypt: unused, decrypt: unused },
+        log: () => {},
+        onLost: () => {},
+        tmpdir: dir,
+        // Not a Mac: the native check never loads.
+        platform: 'linux',
+      }),
+      /can't check which programs connect/,
+    );
+    assert.equal(
+      existsSync(path.join(dir, 'userData', 'run', 'core.sock')),
+      false,
+    );
+  });
+
+  test('a development secret is written whole, for the person alone', async () => {
+    const dir = await mkdtemp(path.join(home, 'secret-'));
+    const secret = await writeDevSecret(dir);
+    const file = path.join(dir, DEV_SECRET_FILE);
+    assert.deepEqual(await readFile(file), secret);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    const again = await writeDevSecret(dir);
+    assert.notDeepEqual(again, secret);
+    assert.deepEqual(readdirSync(dir), [DEV_SECRET_FILE]);
+  });
+
+  test('a core from a checkout lets in only a client with its development secret, and takes the secret away when it closes', async () => {
+    const { serving, lines } = await serve({ packaged: false, verify: false });
+    const secretFile = path.join(path.dirname(serving.file), DEV_SECRET_FILE);
+    const secret = await readFile(secretFile);
+    assert.equal(secret.length, 32);
+    assert.equal(statSync(secretFile).mode & 0o777, 0o600);
+
+    const devHello = {
+      client: 'app',
+      version: '1.0.0',
+      build: 'development' as const,
+      dev: secret.toString('hex'),
+    };
+    const app = await connect(serving.file, devHello, {
+      verifyServer: () => true,
+      reconnect: false,
+    });
+    cleanups.push(() => app.close());
+    assert.equal(app.welcome?.principal.kind, 'app');
+    await call(app, 'catalog.list');
+
+    await assert.rejects(
+      connect(
+        serving.file,
+        { ...devHello, dev: randomBytes(32).toString('hex') },
+        { verifyServer: () => true, reconnect: false },
+      ),
+    );
+    await assert.rejects(
+      connect(
+        serving.file,
+        { ...devHello, build: 'packaged' },
+        { verifyServer: () => true, reconnect: false },
+      ),
+    );
+    assert.ok(lines.some((line) => /refused: dev-secret/.test(line)));
+
+    await serving.close();
+    assert.equal(existsSync(secretFile), false);
+    assert.equal(existsSync(serving.file), false);
+  });
+
+  test('a second core finds the first running, and leaves its secret alone', async () => {
+    const { serving, core } = await serve({ packaged: false, verify: false });
+    const secretFile = path.join(path.dirname(serving.file), DEV_SECRET_FILE);
+    const before = await readFile(secretFile);
+    const userData = path.join(path.dirname(path.dirname(serving.file)));
+    await assert.rejects(
+      serveCore({
+        core,
+        userData,
+        packaged: false,
+        version: '1.2.0',
+        keychain: { encrypt: unused, decrypt: unused },
+        log: () => {},
+        onLost: () => {},
+        tmpdir: home,
+        verifyPeer: () => ({ uid, pid: 1, code: 'unknown' }),
+      }),
+      /already running/,
+    );
+    assert.deepEqual(await readFile(secretFile), before);
+  });
+});
+
+// --- The schema --------------------------------------------------------------
+
+describe('the API schema', { timeout: 60_000 }, () => {
+  test('names every method in the method table, each with its scope, and no others', async () => {
+    const { core } = await serve();
+    const { service } = fakeLauncherService();
+    // The launcher's service runs in the core once it moves there; its
+    // methods are part of the API already.
+    addLauncherMethods(core.registry, { service });
+    // So are the core's own, which its process adds with its life.
+    addCoreMethods(core.registry, {
+      life: {
+        status: () => assert.fail('never run'),
+        stop: () => assert.fail('never run'),
+      },
+    });
+    const names = core.registry.names();
+    assert.deepEqual(Object.keys(schema.methods).sort(), [...names].sort());
+    for (const name of launcherMethodNames)
+      assert.ok(schema.methods[name], name);
+
+    // The scope each states: refused when every scope but that one is held,
+    // which is checked before params, so nothing runs.
+    const app: Principal = { kind: 'app' };
+    const grant: Principal = { kind: 'grant', grant: 'g', name: 'G' };
+    for (const name of names) {
+      const scope = schema.methods[name].scope as Scope;
+      assert.ok(allScopes.includes(scope), name);
+      const ctx = (held: Scope[]): CallContext => ({
+        principal: scope === 'files.granted' ? grant : app,
+        scopes: new Set(held),
+        owner: ownerKey('schema', '0'),
+        signal: AbortSignal.abort(),
+        audit: () => {},
+      });
+      const outcome = await core.registry.call(
+        name,
+        ctx(allScopes.filter((each) => each !== scope)),
+        Symbol('never read'),
+      );
+      assert.ok('error' in outcome && outcome.error.code === -32003, name);
+      // With only that one, the scope passes: what fails is the params.
+      const allowed = await core.registry.call(
+        name,
+        ctx([scope]),
+        Symbol('never read'),
+      );
+      assert.ok(
+        !('error' in allowed) || allowed.error.code !== -32003,
+        `${name} needs more than ${scope}`,
+      );
+    }
+  });
+
+  test('gives every topic its scope and payload, and the hello exchange', () => {
+    assert.deepEqual(
+      Object.keys(schema.topics).sort(),
+      [...topicNames, LAGGED_TOPIC].sort(),
+    );
+    for (const topic of topicNames)
+      assert.ok(schema.topics[topic].scope, topic);
+    assert.ok(schema.connection.hello.params);
+    assert.deepEqual(
+      Object.values(schema.errors).sort(),
+      [-32600, -32602, -32601, -32004, -32003, -32001, -32000].sort(),
+    );
+    // Every reference it makes is to a type it holds.
+    const text = JSON.stringify(schema);
+    for (const [, name] of text.matchAll(/"#\/\$defs\/([^"]+)"/g)) {
+      assert.ok(schema.$defs[name], name);
+    }
+  });
+
+  test('holds a message to its method, both ways', () => {
+    const seen = conversation();
+    assert.deepEqual(
+      messageProblems(
+        schema,
+        'client',
+        { jsonrpc: '2.0', id: 7, method: 'jobs.cancel', params: { id: 'x' } },
+        seen,
+      ),
+      [],
+    );
+    assert.notDeepEqual(
+      messageProblems(
+        schema,
+        'core',
+        { jsonrpc: '2.0', id: 7, result: 'no' },
+        seen,
+      ),
+      [],
+    );
+    assert.notDeepEqual(
+      messageProblems(
+        schema,
+        'client',
+        { jsonrpc: '2.0', id: 8, method: 'jobs.cancel', params: { id: 3 } },
+        conversation(),
+      ),
+      [],
+    );
+    assert.notDeepEqual(
+      messageProblems(
+        schema,
+        'client',
+        {
+          jsonrpc: '2.0',
+          id: 9,
+          method: 'pdf.close',
+          params: { id: 'a', path: '/' },
+        },
+        conversation(),
+      ),
+      [],
+    );
+    assert.notDeepEqual(
+      messageProblems(
+        schema,
+        'core',
+        {
+          jsonrpc: '2.0',
+          method: 'event',
+          params: { topic: 'tools:job-removed', data: 4 },
+        },
+        conversation(),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      validate(schema, schema.connection.hello.params, {
+        protocol: [1, 1],
+        client: 'mcp',
+        version: '1',
+        build: 'packaged',
+        key: 'k',
+      }),
+      [],
+    );
+  });
+
+  test('is written into dist as the release ships it, the same every time', async () => {
+    const dir = await mkdtemp(path.join(home, 'dist-'));
+    const file = await writeApiSchema(root, dir);
+    assert.equal(path.basename(file), SCHEMA_FILE);
+    const written = JSON.parse(readFileSync(file, 'utf8'));
+    assert.deepEqual(written, JSON.parse(JSON.stringify(schema)));
+    // Nothing of this machine's in it: no folder of the person's.
+    assert.ok(!readFileSync(file, 'utf8').includes(os.homedir()));
+    assert.ok(!readFileSync(file, 'utf8').includes(root));
+  });
+});
+
+// --- No network port anywhere ------------------------------------------------
+
+describe('the core', () => {
+  test('listens on nothing but its Unix socket', () => {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, {
+        withFileTypes: true,
+      }) as Dirent[]) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(ts|mts|cts|js|cjs|mjs)$/.test(entry.name))
+          files.push(full);
+      }
+    };
+    walk(path.join(root, 'src'));
+    assert.ok(files.length > 100);
+    const listens: string[] = [];
+    for (const file of files) {
+      const text = readFileSync(file, 'utf8');
+      const where = path.relative(root, file);
+      // No server of any network kind is made.
+      assert.doesNotMatch(
+        text,
+        /from ['"](node:)?(http|https|http2|dgram|tls)['"]/,
+        `${where} imports a network server's module`,
+      );
+      assert.doesNotMatch(text, /\bcreateSocket\(/, where);
+      for (const match of text.matchAll(/\.listen\(([^)]*)/g)) {
+        const args = match[1];
+        // A port, a host, or an options object naming either.
+        assert.doesNotMatch(args, /^\s*\d/, `${where}: listen(${args})`);
+        assert.doesNotMatch(
+          args,
+          /\b(port|host)\b/,
+          `${where}: listen(${args})`,
+        );
+        assert.doesNotMatch(args, /^\s*\{/, `${where}: listen(${args})`);
+        listens.push(`${where}: ${args.trim()}`);
+      }
+      if (/\bcreateServer\(/.test(text)) {
+        assert.equal(where, path.join('src', 'transport', 'server.ts'));
+        assert.match(text, /from 'node:net'/);
+      }
+    }
+    // The socket's own: a path, in the person's folder.
+    assert.ok(
+      listens.some((each) => /server\.ts: file/.test(each)),
+      listens.join('\n'),
+    );
+  });
+});
+
+// --- A client by hand --------------------------------------------------------
+
+type HandClient = {
+  socket: Socket;
+  send: (message: unknown) => void;
+  next: () => Promise<unknown>;
+  closed: Promise<void>;
+};
+
+/**
+ * A client with nothing of the core's: frames are written and read here, a
+ * 4-byte big-endian length, a byte of kind and the JSON, and every message
+ * either way is held to the schema.
+ */
+async function handClient(file: string): Promise<HandClient> {
+  const socket = dial(file);
+  await new Promise<void>((resolve, reject) => {
+    socket.once('connect', resolve);
+    socket.once('error', reject);
+  });
+  cleanups.push(() => socket.destroy());
+  const seen = conversation();
+  const read: unknown[] = [];
+  const waiting: ((message: unknown) => void)[] = [];
+  let buffer = Buffer.alloc(0);
+  socket.on('data', (chunk: Buffer) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    while (buffer.length >= 5) {
+      const length = buffer.readUInt32BE(0);
+      if (buffer.length < 5 + length) break;
+      assert.equal(buffer[4], 0, 'the core sent bytes no one asked for');
+      const message = JSON.parse(
+        buffer.subarray(5, 5 + length).toString('utf8'),
+      );
+      buffer = buffer.subarray(5 + length);
+      fits('core', message, seen);
+      const wake = waiting.shift();
+      if (wake) wake(message);
+      else read.push(message);
+    }
+  });
+  socket.on('error', () => {});
+  const closed = new Promise<void>((resolve) =>
+    socket.once('close', () => resolve()),
+  );
+  return {
+    socket,
+    closed,
+    send: (message) => {
+      fits('client', message, seen);
+      const body = Buffer.from(JSON.stringify(message), 'utf8');
+      const header = Buffer.alloc(5);
+      header.writeUInt32BE(body.length, 0);
+      header[4] = 0;
+      socket.write(Buffer.concat([header, body]));
+    },
+    next: () =>
+      read.length > 0
+        ? Promise.resolve(read.shift())
+        : new Promise((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error('No answer.')),
+              5_000,
+            );
+            waiting.push((message) => {
+              clearTimeout(timer);
+              resolve(message);
+            });
+          }),
+  };
+}

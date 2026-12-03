@@ -33,6 +33,7 @@ import type { Principal } from '../shared/core/principal';
 import { APP_SHOW_TOPIC } from '../shared/core/topics';
 import { electronHost, type CoreHost } from './electron/process';
 import type { CoreElectron } from './electron/types';
+import { serveSocket, type ServeContext } from './serve';
 import {
   CoreLife,
   restartCommand,
@@ -371,8 +372,9 @@ export interface RunCoreDeps {
   compose: (options: ComposeOptions) => Core;
   electron: () => CoreElectron;
   tools: () => ToolModules;
-  /** Starts serving the core to clients, once it is put together. */
-  serve: ((core: Core) => Promise<CoreServer>) | null;
+  /** Starts serving the core to clients on its socket, once it is put
+   *  together; null serves nothing, as some tests ask. */
+  serve: ((core: Core, context: ServeContext) => Promise<CoreServer>) | null;
   /** Opens the log in the app's logs folder. */
   openLog: (dir: string) => CoreLog;
   /** Sends the process's own output to the log. */
@@ -405,8 +407,7 @@ export async function runCore(
     compose: given.compose ?? composeCore,
     electron: given.electron ?? electronForCore,
     tools: given.tools ?? bundledTools,
-    // The socket's server joins here once there is one.
-    serve: given.serve ?? null,
+    serve: given.serve === undefined ? serveSocket : given.serve,
     openLog: given.openLog ?? ((dir) => openCoreLog(dir)),
     route: given.route ?? ((log) => routeOutput(log)),
     stopMs: given.stopMs ?? SHUTDOWN_MS,
@@ -488,8 +489,9 @@ export async function runCore(
       pageOpen: pageOpenInCore,
     });
     running = { core, server: null, life: null };
-    core.start();
-    // The core's own life, before any client can call core.*.
+    // The core's own life, before any client can call core.*. It only
+    // listens and waits until there is work, so it can come before the work
+    // starts.
     if (deps.life) {
       const now = running;
       now.life = deps.life(core, {
@@ -500,7 +502,31 @@ export async function runCore(
         log,
       });
     }
-    if (deps.serve) running.server = await deps.serve(core);
+    // Served before the core's work starts. The socket is what makes this
+    // the one core: a core that finds another already answering there stops
+    // here, before it resumes a download or an install, sweeps a folder or
+    // asks the feed, all of which are the running one's to do. No call can
+    // reach the work before it starts: a client must say hello first, which
+    // takes a turn of the event loop that start() comes before.
+    if (deps.serve) {
+      running.server = await deps.serve(core, {
+        userData,
+        packaged: host.packaged,
+        version: coreVersion,
+        keychain: electron.keychain,
+        log: (line) => log.write('info', line),
+        // Another core took the socket: this one can't be reached any more,
+        // so it stops as at any quit.
+        lost: () => {
+          if (stopping) return;
+          stopping = true;
+          started.then(stop, stop).catch(() => exit(0));
+        },
+      });
+    }
+    // A quit that came while the socket was being taken stops the core
+    // before its work starts, rather than straight after.
+    if (!stopping) core.start();
     const { life } = running;
     if (life) running.server?.onJoin?.((principal) => life.joined(principal));
     log.write('info', 'Running.');

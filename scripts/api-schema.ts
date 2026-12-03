@@ -1,0 +1,1129 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Writes dist/core-api.schema.json: the whole of what a client can say to the
+// core and hear back, as one JSON Schema, so a client in any language can
+// make its types from it rather than copy them by hand. It is read from the
+// code itself with the TypeScript compiler: every method added to the core's
+// method table (its name, the one scope it needs, what its params check gives
+// and what it answers), every topic's payload, the challenge and `hello`, the
+// calls the connection answers itself, the messages and the error codes.
+//
+// What a method is checked to have is described, which for nearly every
+// method is what a client sends. The few whose check turns what was sent into
+// something else are named in WIRE_PARAMS, with the shape actually sent.
+//
+// The same file checks a message against the schema (`messageProblems`), so
+// tests can hold every message they see to it, and so can any client.
+
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import ts from 'typescript';
+
+import { version } from '../package.json';
+import { errorCodes } from '../shared/core/errors';
+import { scopes } from '../shared/core/scopes';
+import { LAGGED_TOPIC, topicNames, topicRules } from '../shared/core/topics';
+import { PROTOCOL } from '../src/transport/handshake';
+
+/** Where the schema goes, under dist/. */
+export const SCHEMA_FILE = 'core-api.schema.json';
+
+/** A JSON Schema, as far as this file writes and reads one. */
+export type Schema = {
+  $ref?: string;
+  type?:
+    | 'string'
+    | 'number'
+    | 'integer'
+    | 'boolean'
+    | 'null'
+    | 'object'
+    | 'array';
+  const?: unknown;
+  enum?: unknown[];
+  anyOf?: Schema[];
+  properties?: Record<string, Schema>;
+  required?: string[];
+  additionalProperties?: Schema | boolean;
+  maxProperties?: number;
+  items?: Schema | false;
+  prefixItems?: Schema[];
+  minItems?: number;
+  maxItems?: number;
+  not?: Schema;
+  description?: string;
+};
+
+/** One method, as the schema tells it. `params` is absent for a method
+ *  that takes none, which a client calls with no params or `{}`. */
+export type MethodSchema = { scope: string; params?: Schema; result: Schema };
+
+/** One topic: the scope it needs (none for `lagged`, which any connection
+ *  that follows something may be told), how it is sent and what it carries. */
+export type TopicSchema = { scope?: string; kind: string; data: Schema };
+
+export type ApiSchema = {
+  $schema: string;
+  $id: string;
+  title: string;
+  description: string;
+  version: string;
+  protocol: { lowest: number; highest: number };
+  framing: Record<string, unknown>;
+  errors: Record<string, number>;
+  scopes: string[];
+  connection: {
+    challenge: Schema;
+    hello: { params: Schema; result: Schema };
+    subscribe: { params: Schema; result: Schema };
+    unsubscribe: { params: Schema; result: Schema };
+    cancel: { params: Schema };
+    event: { params: Schema };
+  };
+  methods: Record<string, MethodSchema>;
+  topics: Record<string, TopicSchema>;
+  $defs: Record<string, Schema>;
+};
+
+/**
+ * The methods whose params check gives something other than what the client
+ * sends, with a type that says what is sent. Each is written against the
+ * types its check reads, so it changes with them.
+ */
+export const WIRE_PARAMS: Readonly<Record<string, string>> = {
+  'tools.run': `{
+    toolId: string;
+    files?: FileRef[];
+    links?: string[];
+    outputs?: unknown;
+    values?: unknown;
+    attachments?: Record<string, FileRef>;
+    shown?: unknown;
+  }`,
+  'tools.renameInfo': '{ files: FileRef[] }',
+  'jobs.makePreview': `{
+    id: string;
+    toolId: string;
+    media: unknown;
+    values?: unknown;
+    attachments?: Record<string, string>;
+  }`,
+  // Every field but the name may be left out, and is filled in by the check.
+  'grants.create': 'Partial<GrantDraft> & { name: string }',
+  'grants.update': '{ id: string } & Partial<GrantDraft>',
+  'grants.revoke': '{ id: string }',
+  'grants.rotate': '{ id: string }',
+  'recordings.begin': '{ type: string }',
+  'dl.entryThumbnail': '{ token: string; index: number }',
+  // Not forcing is what nothing at all says.
+  'core.stop': '{ force?: boolean }',
+  'core.restart': '{ force?: boolean }',
+};
+
+// --- Reading the code --------------------------------------------------------
+
+/** What is found of one method in the code. */
+type FoundMethod = {
+  name: string;
+  /** The fields its params may hold, when its check is made by naming them
+   *  (`fields('id', 'page')`), as the PDF and signature methods' are. */
+  fields: string[] | null;
+  scope: string;
+  params: ts.Type | null;
+  result: ts.Type;
+  where: string;
+};
+
+const SOURCE_DIRS = ['src', 'shared', 'tools'];
+
+const inSource = (root: string, file: string) => {
+  const relative = path.relative(root, file);
+  return (
+    !relative.startsWith('..') &&
+    SOURCE_DIRS.some((dir) => relative.startsWith(dir + path.sep))
+  );
+};
+
+/** The text of a string literal, or null for anything else. */
+const literalText = (node: ts.Node | undefined): string | null =>
+  node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
+    ? node.text
+    : null;
+
+/** A property of an object literal, by name. */
+const propertyOf = (
+  object: ts.ObjectLiteralExpression,
+  name: string,
+): ts.Expression | undefined => {
+  for (const property of object.properties) {
+    if (property.name?.getText() !== name) continue;
+    if (ts.isPropertyAssignment(property)) return property.initializer;
+    if (ts.isShorthandPropertyAssignment(property)) return property.name;
+  }
+  return undefined;
+};
+
+/**
+ * The fields a params check takes, when it is made by naming them, as
+ * `fields('id', 'page')` or `field('id')`: whatever else it then checks, a
+ * client sends an object of those fields and no others.
+ */
+const namedFields = (
+  checker: ts.TypeChecker,
+  given: ts.Expression | undefined,
+): string[] | null => {
+  let node = given;
+  // A check made once and named, as `const none = fields()`.
+  if (node && ts.isIdentifier(node)) {
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    node =
+      declaration && ts.isVariableDeclaration(declaration)
+        ? declaration.initializer
+        : undefined;
+  }
+  if (
+    !node ||
+    !ts.isCallExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    !/^fields?$/.test(node.expression.text)
+  ) {
+    return null;
+  }
+  const names = node.arguments.map((argument) => literalText(argument));
+  return names.every((name) => name !== null) ? (names as string[]) : null;
+};
+
+/** The function a call calls, when it is one declared in our code. */
+const calledFunction = (
+  checker: ts.TypeChecker,
+  call: ts.CallExpression,
+): ts.SignatureDeclaration | null => {
+  const declaration = checker.getResolvedSignature(call)?.getDeclaration();
+  return declaration && !ts.isJSDocSignature(declaration) ? declaration : null;
+};
+
+/** Whether a declaration is `defineMethod` in src/api/method.ts. */
+const isDefineMethod = (declaration: ts.SignatureDeclaration | null) =>
+  !!declaration &&
+  ts.isFunctionDeclaration(declaration) &&
+  declaration.name?.text === 'defineMethod' &&
+  declaration.getSourceFile().fileName.endsWith('/src/api/method.ts');
+
+/** Whether a declaration is `Registry.add` in src/api/registry.ts. */
+const isRegistryAdd = (declaration: ts.SignatureDeclaration | null) =>
+  !!declaration &&
+  ts.isMethodDeclaration(declaration) &&
+  declaration.name.getText() === 'add' &&
+  declaration.getSourceFile().fileName.endsWith('/src/api/registry.ts');
+
+/** What a function's `params` gives, from the function's type. */
+const returnOf = (checker: ts.TypeChecker, type: ts.Type): ts.Type | null => {
+  const signature = type.getCallSignatures()[0];
+  return signature ? checker.getReturnTypeOfSignature(signature) : null;
+};
+
+/** The type of a property of `type`, at `at`. */
+const propertyType = (
+  checker: ts.TypeChecker,
+  type: ts.Type,
+  name: string,
+  at: ts.Node,
+): ts.Type | null => {
+  const symbol = checker.getPropertyOfType(type, name);
+  return symbol ? checker.getTypeOfSymbolAtLocation(symbol, at) : null;
+};
+
+const isUnknown = (type: ts.Type | null) =>
+  !type || (type.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) !== 0;
+
+/** P and R of something shaped as a method: its `params` and `run`. */
+const methodTypes = (
+  checker: ts.TypeChecker,
+  type: ts.Type,
+  at: ts.Node,
+): { params: ts.Type | null; result: ts.Type | null } => {
+  const params = propertyType(checker, type, 'params', at);
+  const run = propertyType(checker, type, 'run', at);
+  const ran = run && returnOf(checker, run);
+  return {
+    params: params && returnOf(checker, params),
+    result: (ran && checker.getAwaitedType(ran)) || ran,
+  };
+};
+
+const NOTHING = ts.TypeFlags.Undefined | ts.TypeFlags.Void;
+
+/** A method's params, or null when it takes none. */
+const paramsOrNone = (type: ts.Type | null): ts.Type | null =>
+  type && (type.flags & NOTHING) !== 0 ? null : type;
+
+/**
+ * Every method in the code: each `defineMethod({...})` or `registry.add({...})`
+ * whose name is written in it, and each call of a helper of ours that makes a
+ * method from a name it is given (as `launcherMethod('launcher.state', …)`).
+ */
+function findMethods(program: ts.Program, root: string): FoundMethod[] {
+  const checker = program.getTypeChecker();
+  const found: FoundMethod[] = [];
+  /** Helpers that make a method from a name: their declaration → the
+   *  index of that argument, and the scope they give. */
+  const helpers = new Map<ts.Node, { index: number; scope: string }>();
+
+  const sources = program
+    .getSourceFiles()
+    .filter((file) => inSource(root, file.fileName));
+
+  const where = (node: ts.Node) => {
+    const file = node.getSourceFile();
+    const { line } = file.getLineAndCharacterOfPosition(node.getStart());
+    return `${path.relative(root, file.fileName)}:${line + 1}`;
+  };
+
+  // First the helpers: a defineMethod whose name is a parameter of the
+  // function around it.
+  const findHelpers = (node: ts.Node) => {
+    if (
+      ts.isCallExpression(node) &&
+      isDefineMethod(calledFunction(checker, node))
+    ) {
+      const object = node.arguments[0];
+      if (object && ts.isObjectLiteralExpression(object)) {
+        const name = propertyOf(object, 'name');
+        const scope = literalText(propertyOf(object, 'scope'));
+        let around: ts.Node | undefined = node.parent;
+        while (around && !ts.isFunctionLike(around)) around = around.parent;
+        if (
+          name &&
+          ts.isIdentifier(name) &&
+          around &&
+          ts.isFunctionLike(around)
+        ) {
+          const index = around.parameters.findIndex(
+            (parameter) => parameter.name.getText() === name.text,
+          );
+          if (index >= 0 && scope) helpers.set(around, { index, scope });
+        }
+      }
+    }
+    ts.forEachChild(node, findHelpers);
+  };
+  for (const source of sources) findHelpers(source);
+
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      const callee = calledFunction(checker, node);
+      const first = node.arguments[0];
+      if (
+        (isDefineMethod(callee) || isRegistryAdd(callee)) &&
+        first &&
+        ts.isObjectLiteralExpression(first)
+      ) {
+        const name = literalText(propertyOf(first, 'name'));
+        const scope = literalText(propertyOf(first, 'scope'));
+        if (name !== null) {
+          if (scope === null) {
+            throw new Error(`${where(node)}: ${name} names no scope in place.`);
+          }
+          const types = methodTypes(
+            checker,
+            checker.getTypeAtLocation(first),
+            first,
+          );
+          if (!types.result)
+            throw new Error(`${where(node)}: ${name} has no run.`);
+          found.push({
+            name,
+            fields: namedFields(checker, propertyOf(first, 'params')),
+            scope,
+            params: paramsOrNone(types.params),
+            result: types.result,
+            where: where(node),
+          });
+        }
+      } else if (callee && helpers.has(callee)) {
+        const helper = helpers.get(callee)!;
+        const name = literalText(node.arguments[helper.index]);
+        if (name === null) {
+          throw new Error(
+            `${where(node)}: a method's name must be written here.`,
+          );
+        }
+        const signature = checker.getResolvedSignature(node)!;
+        let types = methodTypes(
+          checker,
+          checker.getReturnTypeOfSignature(signature),
+          node,
+        );
+        if (isUnknown(types.params) || isUnknown(types.result)) {
+          // The helper hands back a method typed loosely; its arguments,
+          // as this call fills them in, say what the method takes.
+          const byName = (wanted: string) => {
+            const parameter = signature.parameters.find(
+              (each) => each.name === wanted,
+            );
+            return parameter ? checker.getTypeOfSymbol(parameter) : null;
+          };
+          const params = byName('params');
+          const run = byName('run');
+          const ran = run && returnOf(checker, run);
+          types = {
+            params: params && returnOf(checker, params),
+            result: (ran && checker.getAwaitedType(ran)) || ran,
+          };
+        }
+        if (!types.result)
+          throw new Error(`${where(node)}: ${name} has no run.`);
+        found.push({
+          name,
+          fields: null,
+          scope: helper.scope,
+          params: paramsOrNone(types.params),
+          result: types.result,
+          where: where(node),
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const source of sources) visit(source);
+
+  const seen = new Map<string, string>();
+  for (const method of found) {
+    const before = seen.get(method.name);
+    if (before) {
+      throw new Error(
+        `${method.name} is made twice: ${before} and ${method.where}.`,
+      );
+    }
+    seen.set(method.name, method.where);
+  }
+  return found;
+}
+
+/** What `hub.emit(topic, data)` is called with across the core: each
+ *  topic's payload types. */
+function findEmits(program: ts.Program, root: string): Map<string, ts.Type[]> {
+  const checker = program.getTypeChecker();
+  const emits = new Map<string, ts.Type[]>();
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'emit' &&
+      node.arguments.length === 2
+    ) {
+      const declaration = calledFunction(checker, node);
+      if (
+        declaration &&
+        declaration.getSourceFile().fileName.endsWith('/src/api/events.ts')
+      ) {
+        const topic = checker.getTypeAtLocation(node.arguments[0]);
+        if (!topic.isStringLiteral()) {
+          throw new Error(
+            'An event is emitted with a topic not written in place.',
+          );
+        }
+        const list = emits.get(topic.value) ?? [];
+        list.push(checker.getTypeAtLocation(node.arguments[1]));
+        emits.set(topic.value, list);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const source of program.getSourceFiles()) {
+    if (inSource(root, source.fileName)) visit(source);
+  }
+  return emits;
+}
+
+// --- Types to schemas --------------------------------------------------------
+
+/** Turns TypeScript types into schemas, naming the types that have names so
+ *  each is written once, in $defs. */
+class Converter {
+  readonly defs: Record<string, Schema> = {};
+  readonly #checker: ts.TypeChecker;
+  readonly #names = new Map<ts.Type, string>();
+  readonly #taken = new Set<string>();
+  readonly #inline = new Set<ts.Type>();
+
+  constructor(checker: ts.TypeChecker) {
+    this.#checker = checker;
+  }
+
+  /** The schema of a type, with `undefined` taken out of it. */
+  schema(type: ts.Type, depth = 0): Schema {
+    if (depth > 64) return {};
+    const named = this.#nameOf(type);
+    if (named) {
+      if (!this.#names.has(type)) {
+        this.#names.set(type, named);
+        this.defs[named] = {};
+        this.defs[named] = this.#plain(type, depth + 1);
+      }
+      return { $ref: `#/$defs/${this.#names.get(type)}` };
+    }
+    // A type with no name of its own that contains itself is cut short, so
+    // the schema stays finite.
+    if (this.#inline.has(type)) return {};
+    this.#inline.add(type);
+    try {
+      return this.#plain(type, depth + 1);
+    } finally {
+      this.#inline.delete(type);
+    }
+  }
+
+  /** Whether a type may be left out: undefined, void or unions with them. */
+  optional(type: ts.Type): boolean {
+    if (type.flags & NOTHING) return true;
+    return (
+      type.isUnion() && type.types.some((part) => (part.flags & NOTHING) !== 0)
+    );
+  }
+
+  /** The name a type is kept under in $defs, or null to write it in place. */
+  #nameOf(type: ts.Type): string | null {
+    const known = this.#names.get(type);
+    if (known) return known;
+    let symbol: ts.Symbol | undefined;
+    if (type.aliasSymbol && !type.aliasTypeArguments?.length) {
+      symbol = type.aliasSymbol;
+    } else if (
+      !type.aliasSymbol &&
+      type.flags & ts.TypeFlags.Object &&
+      (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Interface &&
+      !(type as ts.InterfaceType).typeParameters?.length
+    ) {
+      symbol = type.getSymbol();
+    }
+    if (!symbol) return null;
+    const declaration = symbol.declarations?.[0];
+    // Only our own types are named; the language's are written in place.
+    if (!declaration || declaration.getSourceFile().isDeclarationFile)
+      return null;
+    let name = symbol.name.replace(/[^A-Za-z0-9_]/g, '');
+    if (!name) return null;
+    const base = name;
+    for (let n = 2; this.#taken.has(name); n += 1) name = `${base}${n}`;
+    this.#taken.add(name);
+    return name;
+  }
+
+  #plain(type: ts.Type, depth: number): Schema {
+    const checker = this.#checker;
+    const flags = type.flags;
+    if (flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return {};
+    if (flags & ts.TypeFlags.Never) return { not: {} };
+    if (flags & ts.TypeFlags.Null) return { type: 'null' };
+    // Undefined alone is what JSON writes as null, in an answer.
+    if (flags & NOTHING) return { type: 'null' };
+    if (flags & ts.TypeFlags.Boolean) return { type: 'boolean' };
+    if (flags & ts.TypeFlags.BooleanLiteral) {
+      return { const: checker.typeToString(type) === 'true' };
+    }
+    if (type.isStringLiteral()) return { const: type.value };
+    if (type.isNumberLiteral()) return { const: type.value };
+    if (flags & (ts.TypeFlags.String | ts.TypeFlags.TemplateLiteral)) {
+      return { type: 'string' };
+    }
+    if (flags & ts.TypeFlags.StringMapping) return { type: 'string' };
+    if (flags & ts.TypeFlags.Number) return { type: 'number' };
+    if (flags & (ts.TypeFlags.BigInt | ts.TypeFlags.ESSymbolLike)) {
+      return { not: {} };
+    }
+    if (flags & ts.TypeFlags.TypeParameter) {
+      const constraint = checker.getBaseConstraintOfType(type);
+      return constraint && constraint !== type
+        ? this.schema(constraint, depth)
+        : {};
+    }
+    if (type.isUnion()) return this.#union(type.types, depth);
+    if (type.isIntersection()) {
+      // A primitive with a brand on it is that primitive on the wire.
+      const primitive = type.types.find(
+        (part) => !(part.flags & ts.TypeFlags.Object),
+      );
+      if (primitive) return this.schema(primitive, depth);
+      return this.#object(type, depth);
+    }
+    if (flags & ts.TypeFlags.Object) return this.#object(type, depth);
+    return {};
+  }
+
+  #union(parts: readonly ts.Type[], depth: number): Schema {
+    const kept = parts.filter((part) => !(part.flags & NOTHING));
+    if (kept.length === 0) return { type: 'null' };
+    // true | false is how TypeScript holds `boolean`.
+    const trues = kept.filter(
+      (part) => part.flags & ts.TypeFlags.BooleanLiteral,
+    );
+    const rest = kept.filter(
+      (part) => !(part.flags & ts.TypeFlags.BooleanLiteral),
+    );
+    const schemas: Schema[] = [];
+    if (trues.length === 2) schemas.push({ type: 'boolean' });
+    else for (const part of trues) schemas.push(this.schema(part, depth));
+    for (const part of rest) schemas.push(this.schema(part, depth));
+    if (schemas.length === 1) return schemas[0];
+    if (
+      schemas.every(
+        (schema) => 'const' in schema && Object.keys(schema).length === 1,
+      )
+    ) {
+      return { enum: schemas.map((schema) => schema.const) };
+    }
+    return { anyOf: schemas };
+  }
+
+  #object(type: ts.Type, depth: number): Schema {
+    const checker = this.#checker;
+    if (checker.isTupleType(type)) {
+      const target = (type as ts.TupleTypeReference).target;
+      const elements = checker.getTypeArguments(type as ts.TypeReference);
+      const fixed = target.elementFlags.filter(
+        (flag) => !(flag & ts.ElementFlags.Variable),
+      ).length;
+      const required = target.elementFlags.filter(
+        (flag) => flag & ts.ElementFlags.Required,
+      ).length;
+      const prefixItems = elements
+        .slice(0, fixed)
+        .map((element) => this.schema(element, depth));
+      const schema: Schema = { type: 'array', prefixItems, minItems: required };
+      if (target.hasRestElement) {
+        schema.items = this.schema(
+          elements[fixed] ?? checker.getAnyType(),
+          depth,
+        );
+      } else {
+        schema.items = false;
+        schema.maxItems = fixed;
+      }
+      return schema;
+    }
+    if (
+      checker.isArrayType(type) ||
+      (checker.isArrayLikeType(type) && isArrayish(type))
+    ) {
+      const [element] = checker.getTypeArguments(type as ts.TypeReference);
+      return {
+        type: 'array',
+        items: element ? this.schema(element, depth) : {},
+      };
+    }
+    const symbolName = type.getSymbol()?.name;
+    if (symbolName === 'Date') return { type: 'string' };
+    if (
+      symbolName &&
+      /^(Uint8Array|Buffer|ArrayBuffer|Uint8ClampedArray)$/.test(symbolName)
+    ) {
+      return { not: {}, description: 'Bytes never go in a JSON message.' };
+    }
+    if (symbolName === 'Map' || symbolName === 'Set') return { type: 'object' };
+
+    const schema: Schema = { type: 'object', properties: {} };
+    const required: string[] = [];
+    for (const property of checker.getPropertiesOfType(type)) {
+      const declaration =
+        property.valueDeclaration ?? property.declarations?.[0];
+      const at = declaration ?? property.declarations?.[0];
+      const propertyType = at
+        ? checker.getTypeOfSymbolAtLocation(property, at)
+        : checker.getAnyType();
+      // Functions never cross the wire; JSON drops them.
+      if (
+        propertyType.getCallSignatures().length > 0 &&
+        checker.getPropertiesOfType(propertyType).length === 0
+      ) {
+        continue;
+      }
+      schema.properties![property.name] = this.schema(propertyType, depth);
+      const optional =
+        (property.flags & ts.SymbolFlags.Optional) !== 0 ||
+        this.optional(propertyType);
+      if (!optional) required.push(property.name);
+    }
+    if (required.length > 0) schema.required = required;
+    const index =
+      checker.getIndexTypeOfType(type, ts.IndexKind.String) ??
+      checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+    if (index) schema.additionalProperties = this.schema(index, depth);
+    if (Object.keys(schema.properties!).length === 0) delete schema.properties;
+    return schema;
+  }
+}
+
+const isArrayish = (type: ts.Type) => {
+  const name = type.getSymbol()?.name;
+  return name === 'Array' || name === 'ReadonlyArray';
+};
+
+// --- The schema --------------------------------------------------------------
+
+/** An object of these fields, each optional, and no others. */
+const fieldsOnly = (names: readonly string[]): Schema => ({
+  type: 'object',
+  properties: Object.fromEntries(names.map((name) => [name, {}])),
+  additionalProperties: false,
+});
+
+/** Whether a schema is of an object, as params on the wire must be. */
+const isObjectSchema = (
+  schema: Schema,
+  defs: Record<string, Schema>,
+): boolean => {
+  const target = schema.$ref
+    ? defs[schema.$ref.replace(/^#\/\$defs\//, '')]
+    : schema;
+  return target?.type === 'object';
+};
+
+/** The program the schema is read from: the project's own settings. */
+export function apiProgram(root: string, extra: string[] = []): ts.Program {
+  const config = ts.getParsedCommandLineOfConfigFile(
+    path.join(root, 'tsconfig.json'),
+    {},
+    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
+  );
+  if (!config) throw new Error('tsconfig.json could not be read.');
+  const roots = [
+    path.join(root, 'src/compose.ts'),
+    // The core's own process: its methods (core.*) and what it tells the
+    // app as a notification is clicked.
+    path.join(root, 'src/main.ts'),
+    path.join(root, 'src/methods/launcher.ts'),
+    path.join(root, 'shared/core/launcherApi.ts'),
+    path.join(root, 'shared/core/wire.ts'),
+    path.join(root, 'shared/core/topics.ts'),
+    path.join(root, 'shared/core/errors.ts'),
+    path.join(root, 'src/transport/handshake.ts'),
+    ...extra,
+  ];
+  return ts.createProgram(roots, { ...config.options, noEmit: true });
+}
+
+/** A type named in a file of ours, by its export name. */
+const exported = (
+  program: ts.Program,
+  root: string,
+  file: string,
+  name: string,
+): ts.Type => {
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(path.join(root, file));
+  const module = source && checker.getSymbolAtLocation(source);
+  const symbol =
+    module &&
+    checker.getExportsOfModule(module).find((each) => each.name === name);
+  if (!symbol) throw new Error(`${file} exports no ${name}.`);
+  const target =
+    symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
+  return checker.getDeclaredTypeOfSymbol(target);
+};
+
+/** The name of a method's params as WIRE_PARAMS gives them, as
+ *  `ToolsRunParams` for tools.run. */
+const wireTypeName = (method: string) =>
+  `${method
+    .split('.')
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join('')}Params`;
+
+/** The file that gives the types of WIRE_PARAMS, beside the methods. */
+const WIRE_FILE = 'src/__wire_params__.ts';
+
+const wireSource = () =>
+  [
+    "import type { GrantDraft } from '../shared/core/grants';",
+    "import type { FileRef } from './methods/tools';",
+    ...Object.entries(WIRE_PARAMS).map(
+      ([name, text]) => `export type ${wireTypeName(name)} = ${text};`,
+    ),
+  ].join('\n');
+
+/**
+ * Reads the schema from the project at `root`. Throws when the code can't be
+ * described: a method whose name or scope isn't written where it is made, a
+ * method made twice, or a topic with no payload anywhere.
+ */
+export function apiSchema(root: string): ApiSchema {
+  const wireFile = path.join(root, WIRE_FILE);
+  const host = ts.sys;
+  const original = { readFile: host.readFile, fileExists: host.fileExists };
+  // The wire types of WIRE_PARAMS are read as a file of their own beside the
+  // methods, never written to disk.
+  const program = (() => {
+    host.readFile = (file, encoding) =>
+      file === wireFile ? wireSource() : original.readFile(file, encoding);
+    host.fileExists = (file) => file === wireFile || original.fileExists(file);
+    try {
+      return apiProgram(root, [wireFile]);
+    } finally {
+      host.readFile = original.readFile;
+      host.fileExists = original.fileExists;
+    }
+  })();
+  const checker = program.getTypeChecker();
+  const convert = new Converter(checker);
+  const typeOf = (file: string, name: string) =>
+    convert.schema(exported(program, root, file, name));
+
+  const methods: Record<string, MethodSchema> = {};
+  const wireNames = Object.keys(WIRE_PARAMS);
+  for (const method of findMethods(program, root).sort((a, b) =>
+    a.name < b.name ? -1 : 1,
+  )) {
+    const entry: MethodSchema = { scope: method.scope } as MethodSchema;
+    const wire = wireNames.indexOf(method.name);
+    if (wire >= 0) {
+      entry.params = typeOf(WIRE_FILE, wireTypeName(method.name));
+    } else if (method.fields) {
+      if (method.fields.length > 0) entry.params = fieldsOnly(method.fields);
+    } else if (method.params) {
+      entry.params = convert.schema(method.params);
+      if (!isObjectSchema(entry.params, convert.defs)) {
+        throw new Error(
+          `${method.where}: ${method.name}'s check gives something a client can't send; say what is sent in WIRE_PARAMS.`,
+        );
+      }
+    }
+    entry.result = convert.schema(method.result);
+    methods[method.name] = entry;
+  }
+  for (const name of wireNames) {
+    if (!methods[name])
+      throw new Error(`WIRE_PARAMS names ${name}, which no method is.`);
+  }
+
+  const emits = findEmits(program, root);
+  const launcherTopics = exported(
+    program,
+    root,
+    'shared/core/launcherApi.ts',
+    'LauncherTopics',
+  );
+  const topics: Record<string, TopicSchema> = {};
+  for (const topic of [...topicNames].sort()) {
+    const rule = topicRules[topic];
+    let data: Schema;
+    const fromLauncher = checker.getPropertyOfType(launcherTopics, topic);
+    if (fromLauncher) {
+      data = convert.schema(checker.getTypeOfSymbol(fromLauncher));
+    } else {
+      const types = emits.get(topic);
+      if (!types) throw new Error(`Nothing in the core says ${topic}.`);
+      const schemas = types.map((type) => convert.schema(type));
+      const unique = [
+        ...new Map(schemas.map((s) => [JSON.stringify(s), s])).values(),
+      ];
+      data = unique.length === 1 ? unique[0] : { anyOf: unique };
+    }
+    topics[topic] = { scope: rule.scope, kind: rule.kind, data };
+  }
+  topics[LAGGED_TOPIC] = {
+    kind: 'notice',
+    data: typeOf('shared/core/topics.ts', 'LaggedData'),
+  };
+
+  const topicName: Schema = { enum: [...topicNames].sort() };
+  const following: Schema = {
+    type: 'object',
+    properties: { topics: { type: 'array', items: topicName, minItems: 1 } },
+    required: ['topics'],
+  };
+  const followed: Schema = {
+    type: 'object',
+    properties: { topics: { type: 'array', items: topicName } },
+    required: ['topics'],
+  };
+
+  const schema: ApiSchema = {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    $id: 'https://github.com/vkhq/offlane-core/core-api.schema.json',
+    title: "Offlane's core API",
+    description:
+      'Every method, topic and message of the socket protocol, generated from the code. Messages are JSON-RPC 2.0 without batches; a client says hello before anything else.',
+    version,
+    protocol: { lowest: PROTOCOL.lowest, highest: PROTOCOL.highest },
+    framing: {
+      header:
+        '4-byte big-endian length of the body, then 1 byte of kind: 0 JSON (UTF-8), 1 binary.',
+      jsonMaxBytes: 1024 * 1024,
+      binaryMaxBytes: 16 * 1024 * 1024,
+      binary:
+        'A binary frame follows, at once, only the response whose result says { binary: true }. A client never sends one.',
+    },
+    errors: { ...errorCodes },
+    scopes: [...scopes],
+    connection: {
+      challenge: typeOf('src/transport/handshake.ts', 'Challenge'),
+      hello: {
+        params: typeOf('src/transport/handshake.ts', 'Hello'),
+        result: typeOf('src/transport/handshake.ts', 'Welcome'),
+      },
+      subscribe: { params: following, result: followed },
+      unsubscribe: { params: following, result: followed },
+      cancel: {
+        params: {
+          type: 'object',
+          properties: { id: { type: 'integer' } },
+          required: ['id'],
+        },
+      },
+      event: {
+        params: {
+          type: 'object',
+          properties: {
+            topic: { enum: Object.keys(topics).sort() },
+            data: {},
+          },
+          required: ['topic', 'data'],
+        },
+      },
+    },
+    methods,
+    topics,
+    $defs: {},
+  };
+  // Every error a call can answer with, kept among the types by its name.
+  if (
+    !typeOf('shared/core/errors.ts', 'CoreError').$ref?.endsWith('/CoreError')
+  ) {
+    throw new Error('CoreError must be a named type.');
+  }
+  schema.$defs = Object.fromEntries(
+    Object.entries(convert.defs).sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+  return schema;
+}
+
+// --- Checking against it -----------------------------------------------------
+
+/** What is wrong with `value` as `schema` describes it; none when it fits. */
+export function validate(
+  root: ApiSchema,
+  schema: Schema | undefined,
+  value: unknown,
+  at = '',
+): string[] {
+  if (!schema) return [];
+  const problems: string[] = [];
+  const wrong = (what: string) => problems.push(`${at || 'value'}: ${what}`);
+  if (schema.$ref) {
+    const name = schema.$ref.replace(/^#\/\$defs\//, '');
+    const target = root.$defs[name];
+    if (!target) return [`${at}: no such type ${name}`];
+    return validate(root, target, value, at);
+  }
+  if (schema.not) {
+    if (validate(root, schema.not, value, at).length === 0)
+      wrong('not allowed');
+  }
+  if ('const' in schema && !sameJson(value, schema.const)) {
+    wrong(`must be ${JSON.stringify(schema.const)}`);
+  }
+  if (schema.enum && !schema.enum.some((each) => sameJson(each, value))) {
+    wrong(`must be one of ${JSON.stringify(schema.enum)}`);
+  }
+  if (schema.anyOf) {
+    const fits = schema.anyOf.some(
+      (each) => validate(root, each, value, at).length === 0,
+    );
+    if (!fits) wrong('fits none of the choices');
+  }
+  if (schema.type) {
+    const kind = jsonType(value);
+    const ok =
+      kind === schema.type ||
+      (schema.type === 'number' && kind === 'integer') ||
+      (schema.type === 'integer' && kind === 'integer');
+    if (!ok) {
+      wrong(`must be ${schema.type}, not ${kind}`);
+      return problems;
+    }
+  }
+  if (isObject(value)) {
+    const properties = schema.properties ?? {};
+    for (const name of schema.required ?? []) {
+      if (!Object.hasOwn(value, name)) wrong(`needs ${name}`);
+    }
+    for (const [name, item] of Object.entries(value)) {
+      const known = properties[name];
+      if (known) {
+        problems.push(...validate(root, known, item, `${at}.${name}`));
+      } else if (schema.additionalProperties === false) {
+        wrong(`has no ${name}`);
+      } else if (typeof schema.additionalProperties === 'object') {
+        problems.push(
+          ...validate(root, schema.additionalProperties, item, `${at}.${name}`),
+        );
+      }
+    }
+    if (
+      schema.maxProperties !== undefined &&
+      Object.keys(value).length > schema.maxProperties
+    ) {
+      wrong('has too many fields');
+    }
+  }
+  if (Array.isArray(value)) {
+    if (schema.minItems !== undefined && value.length < schema.minItems) {
+      wrong('is too short');
+    }
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) {
+      wrong('is too long');
+    }
+    const prefix = schema.prefixItems ?? [];
+    value.forEach((item, index) => {
+      const each = index < prefix.length ? prefix[index] : schema.items;
+      if (each === false) wrong(`has no item ${index}`);
+      else problems.push(...validate(root, each, item, `${at}[${index}]`));
+    });
+  }
+  return problems;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const jsonType = (value: unknown) => {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? 'integer' : 'number';
+  }
+  return typeof value;
+};
+
+const sameJson = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** What a client knows while it reads: the method of each call it made. */
+export type Conversation = { calls: Map<number, string> };
+
+export const conversation = (): Conversation => ({ calls: new Map() });
+
+const NO_PARAMS: Schema = { type: 'object', maxProperties: 0 };
+
+/**
+ * What is wrong with one message, as the schema describes it, in either
+ * direction. Requests are remembered in `seen`, so each response is held to
+ * the result of the method it answers.
+ */
+export function messageProblems(
+  schema: ApiSchema,
+  from: 'client' | 'core',
+  message: unknown,
+  seen: Conversation,
+): string[] {
+  if (!isObject(message) || message.jsonrpc !== '2.0') {
+    return ['not a JSON-RPC 2.0 message'];
+  }
+  const { id, method, params } = message;
+  const paramsOf = (wanted: Schema | undefined, name: string) =>
+    params === undefined
+      ? wanted && wanted !== NO_PARAMS
+        ? validate(schema, wanted, {}, name).length === 0
+          ? []
+          : [`${name}: needs params`]
+        : []
+      : validate(schema, wanted ?? NO_PARAMS, params, name);
+
+  if (typeof method === 'string') {
+    if (from === 'client') {
+      if (id === undefined) {
+        if (method === 'cancel')
+          return paramsOf(schema.connection.cancel.params, method);
+        return [`${method}: a client sends no such notification`];
+      }
+      if (typeof id !== 'number' || !Number.isSafeInteger(id))
+        return ['bad id'];
+      seen.calls.set(id, method);
+      if (
+        method === 'hello' ||
+        method === 'subscribe' ||
+        method === 'unsubscribe'
+      ) {
+        return paramsOf(schema.connection[method].params, method);
+      }
+      const known = schema.methods[method];
+      // A method the core doesn't have is answered with -32601; asking is
+      // allowed, so nothing more is known of it here.
+      return known ? paramsOf(known.params, method) : [];
+    }
+    if (id !== undefined) return ['the core makes no calls'];
+    if (method === 'challenge') {
+      return validate(schema, schema.connection.challenge, params, 'challenge');
+    }
+    if (method === 'event') {
+      const problems = validate(
+        schema,
+        schema.connection.event.params,
+        params,
+        'event',
+      );
+      if (problems.length > 0) return problems;
+      const { topic, data } = params as { topic: string; data: unknown };
+      return validate(
+        schema,
+        schema.topics[topic].data,
+        data,
+        `event ${topic}`,
+      );
+    }
+    return [`${method}: the core sends no such notification`];
+  }
+  if (from !== 'core') return ['a client answers nothing'];
+  if (typeof id !== 'number') return ['an answer needs its id'];
+  const called = seen.calls.get(id);
+  seen.calls.delete(id);
+  if (called === undefined)
+    return [`an answer to ${id}, which was never asked`];
+  if (Object.hasOwn(message, 'error')) {
+    return validate(
+      schema,
+      schema.$defs.CoreError,
+      message.error,
+      `${called} error`,
+    );
+  }
+  const result = message.result;
+  if (
+    called === 'hello' ||
+    called === 'subscribe' ||
+    called === 'unsubscribe'
+  ) {
+    return validate(schema, schema.connection[called].result, result, called);
+  }
+  const known = schema.methods[called];
+  if (!known) return [`${called}: answered, but the schema has no such method`];
+  return validate(schema, known.result, result, called);
+}
+
+// --- Writing it --------------------------------------------------------------
+
+/** Writes the schema of the project at `root` into `dist`. */
+export async function writeApiSchema(
+  root: string,
+  dist: string,
+): Promise<string> {
+  const schema = apiSchema(root);
+  await mkdir(dist, { recursive: true });
+  const file = path.join(dist, SCHEMA_FILE);
+  await writeFile(file, `${JSON.stringify(schema, null, 2)}\n`);
+  return file;
+}
+
+if (require.main === module) {
+  const root = path.resolve(__dirname, '..');
+  writeApiSchema(root, path.join(root, 'dist')).then(
+    (file) => console.log(`Wrote ${path.relative(root, file)}.`),
+    (error: unknown) => {
+      console.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    },
+  );
+}

@@ -63,6 +63,8 @@ export type SessionOptions = {
   audit?: (principal: Principal, entry: AuditEntry) => void;
   /** For the core's log. Never told a key, a proof or a secret. */
   log?: (line: string) => void;
+  /** Told of each connection as it is let in, after its welcome is sent. */
+  onJoin?: (info: SessionInfo) => void;
   helloWithinMs?: number;
   maxInFlight?: number;
   /**
@@ -406,6 +408,13 @@ class Session {
     this.#phase = 'ready';
     this.#events = this.#options.events?.(this.#info, this.#connection) ?? null;
     this.#answer(id, { result: admitted.welcome });
+    try {
+      this.#options.onJoin?.(this.#info);
+    } catch (error) {
+      // Whoever listens is told of joins only; a failure of theirs never
+      // costs the client its connection.
+      this.#log(`Telling of a connection let in failed: ${String(error)}`);
+    }
   }
 
   #cancel(params: unknown) {
