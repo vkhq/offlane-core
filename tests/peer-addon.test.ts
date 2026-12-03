@@ -242,7 +242,9 @@ test(
   { skip },
   async (t: TestContext) => {
     assert.ok(addon);
-    const signer = signerFrom(await addon.self());
+    const own = await addon.self();
+    t.diagnostic(`this process's code: ${JSON.stringify(own)}`);
+    const signer = signerFrom(own);
     const verify = await nativeVerifyPeer(addon);
     if (!signer) {
       // Node signed without a team: the core would be in development mode.
