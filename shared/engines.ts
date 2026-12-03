@@ -79,8 +79,8 @@ export interface EngineOffer {
   onDisk: number | null;
   /** The languages a downloaded engine works in, in place of the Mac's
    *  list, for its area's Language option: those it has now (Tesseract's
-   *  are those downloaded), else those it is defined with (Whisper's).
-   *  Absent where the Mac's list holds. */
+   *  and Mozilla's are those downloaded), else those it is defined with
+   *  (Whisper's). Absent where the Mac's list holds. */
   languages?: readonly string[];
 }
 
@@ -187,6 +187,7 @@ export const ENGINES: readonly EngineDefinition[] = [
     area: 'translation',
     name: 'Mozilla Translation',
     parts: ['translation-engine'],
+    addsLanguages: true,
   },
   // macOS's on-device model says 4,096 tokens.
   { ...macos('model'), window: 4096 },

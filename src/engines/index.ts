@@ -3,7 +3,7 @@
 // engine chosen", never a program or a model's path. macOS's engine goes
 // to the Mac helper; a downloaded one goes to its own runner, which runs
 // its program (Whisper: engines/whisper.ts; BiRefNet: engines/subject.ts;
-// Tesseract: engines/tesseract.ts).
+// Tesseract: engines/tesseract.ts; Mozilla's: engines/translation.ts).
 // This is also the one place that says which engines a tool
 // offers on this Mac, from what the Mac can do and what is downloaded, so
 // the page, a run's check and the handler agree. No Electron import: tests

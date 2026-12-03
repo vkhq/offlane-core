@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { writeFile } from 'node:fs/promises';
 
+import { MACOS, engineDefinition } from '../../../shared/engines';
 import {
   type TranslatedKind,
   batchesOf,
@@ -44,12 +45,13 @@ const keptAsIs = /\.(?:txt|text|md|markdown|srt|vtt)$/i;
 
 /**
  * Translates a document into the language under To, on the engine chosen
- * (macOS's own Translation on its own Mac), and saves it beside as a new
- * file named with the language's code. Only the words are translated: a
- * Markdown file keeps its markup, code and links' targets, a subtitle file
- * its times. Word, RTF, HTML, OpenDocument and PDF files are saved as plain
- * text, which is said. A pair of languages not on this Mac stops it before
- * any work, saying where macOS adds them.
+ * (macOS's own Translation, or Mozilla's models where downloaded), and
+ * saves it beside as a new file named with the language's code. Only the
+ * words are translated: a Markdown file keeps its markup, code and links'
+ * targets, a subtitle file its times. Word, RTF, HTML, OpenDocument and
+ * PDF files are saved as plain text, which is said. A pair of languages
+ * not on this Mac stops it before any work, saying where its engine adds
+ * them.
  */
 export default defineHandler({
   options,
@@ -61,10 +63,15 @@ export default defineHandler({
     const chosen = values.from || null;
     if (chosen && chosen === to) throw new Error(sameLanguage(to));
     const engine = values.engine;
+    // A downloaded engine's name, for its own words; null for macOS's.
+    const downloaded =
+      engine === MACOS
+        ? null
+        : (engineDefinition('translation', engine)?.name ?? null);
 
     const engineSaid = (error: unknown, from: string | null) => {
       if (error instanceof HelperError && !signal.aborted) {
-        return new Error(translateProblem(error.code, from, to));
+        return new Error(translateProblem(error.code, from, to, downloaded));
       }
       return error;
     };
@@ -86,7 +93,7 @@ export default defineHandler({
         if (error instanceof EngineError) throw error;
         throw engineSaid(error, chosen);
       }
-      const missing = pairProblem(chosen, to, status);
+      const missing = pairProblem(chosen, to, status, downloaded);
       if (missing) throw new Error(missing);
     }
 

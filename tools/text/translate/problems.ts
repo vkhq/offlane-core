@@ -17,29 +17,39 @@ const SETTINGS =
 export const baseLanguage = (code: string) => code.split('-')[0].toLowerCase();
 
 /** Why text can't be translated from `from` to `to` yet, from what the
- *  engine says of the pair; null once both are on this Mac. */
+ *  engine says of the pair; null once both are on this Mac. `downloaded`
+ *  names the downloaded engine it runs on (its languages are its models,
+ *  added under To), or is null for macOS's (added in System Settings). */
 export function pairProblem(
   from: string,
   to: string,
   status: LanguageStatus,
+  downloaded: string | null = null,
 ): string | null {
   switch (status) {
     case 'installed':
       return null;
     case 'downloadable':
-      return `Add ${languageLabel(from)} and ${languageLabel(to)} in ${SETTINGS}.`;
+      return downloaded
+        ? `Download the models to translate from ${languageLabel(from)} to ${languageLabel(to)} first: choose Add Language… under To.`
+        : `Add ${languageLabel(from)} and ${languageLabel(to)} in ${SETTINGS}.`;
     default:
-      return `This Mac can’t translate from ${languageLabel(from)} to ${languageLabel(to)}.`;
+      return downloaded
+        ? `${downloaded} can’t translate from ${languageLabel(from)} to ${languageLabel(to)}. Choose another engine under Engine.`
+        : `This Mac can’t translate from ${languageLabel(from)} to ${languageLabel(to)}.`;
   }
 }
 
 /** What to say when the engine stopped with `code` while translating into
- *  `to`, from `from` (null while it was still to be detected). */
+ *  `to`, from `from` (null while it was still to be detected), on the
+ *  downloaded engine `downloaded` names, or macOS's for null. */
 export function translateProblem(
   code: HelperErrorCode,
   from: string | null,
   to: string,
+  downloaded: string | null = null,
 ): string {
+  if (downloaded) return downloadedProblem(code, from, to, downloaded);
   switch (code) {
     case 'language-missing':
       return from
@@ -60,6 +70,32 @@ export function translateProblem(
       return 'Cancelled.';
     default:
       return 'macOS couldn’t translate this document. Try again, or choose another engine under Engine.';
+  }
+}
+
+/** translateProblem's words on a downloaded engine called `name`. */
+function downloadedProblem(
+  code: HelperErrorCode,
+  from: string | null,
+  to: string,
+  name: string,
+): string {
+  switch (code) {
+    case 'language-missing':
+      return from
+        ? pairProblem(from, to, 'downloadable', name)!
+        : `Download the models for this document’s language and ${languageLabel(to)} first (Add Language… under To), or choose its language under From.`;
+    case 'language-unsupported':
+      return from
+        ? pairProblem(from, to, 'unsupported', name)!
+        : `${name} couldn’t tell this document’s language, or can’t translate it to ${languageLabel(to)}. Choose its language under From.`;
+    case 'unreadable':
+    case 'model-not-ready':
+      return `${name}’s files aren’t as they were downloaded. Remove them in Settings and download them again.`;
+    case 'cancelled':
+      return 'Cancelled.';
+    default:
+      return `${name} couldn’t translate this document. Try again, or choose another engine under Engine.`;
   }
 }
 
