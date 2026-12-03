@@ -9,7 +9,11 @@ import { describe, test } from 'node:test';
 import type { CallContext } from '../../../src/api/method';
 import { Registry } from '../../../src/api/registry';
 import type { CoreStatus, StopAnswer } from '../../../src/lifecycle';
-import { addCoreMethods, forceParams } from '../../../src/methods/core';
+import {
+  addCoreMethods,
+  forceParams,
+  restartParams,
+} from '../../../src/methods/core';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
@@ -40,7 +44,7 @@ const status: CoreStatus = {
 };
 
 function made(running = 0) {
-  const asked: { force: boolean; restart?: boolean }[] = [];
+  const asked: { force: boolean; restart?: boolean; whenIdle?: boolean }[] = [];
   const registry = new Registry({ hidden: [] });
   addCoreMethods(registry, {
     life: {
@@ -51,6 +55,10 @@ function made(running = 0) {
           ? { stopping: false, message: 'x', jobs: [] }
           : { stopping: true };
       },
+    },
+    restartWhenIdle: () => {
+      asked.push({ force: false, whenIdle: true });
+      return { stopping: true, whenIdle: true };
     },
   });
   return { registry, asked };
@@ -91,6 +99,16 @@ describe('the core as methods', () => {
     assert.deepEqual(asked, [{ force: false }, { force: true, restart: true }]);
   });
 
+  test('let the app restart the core once the work under way has ended', async () => {
+    const { registry, asked } = made(2);
+    assert.deepEqual(
+      await registry.call('core.restart', app, { whenIdle: true }),
+      { result: { stopping: true, whenIdle: true } },
+    );
+    // Not the restart that is refused while jobs run.
+    assert.deepEqual(asked, [{ force: false, whenIdle: true }]);
+  });
+
   test('stopping while jobs run is refused unless forced', async () => {
     const { registry } = made(2);
     const outcome = await registry.call('core.stop', app, {});
@@ -111,7 +129,7 @@ describe('the core as methods', () => {
     for (const caller of callers) {
       for (const name of registry.names()) {
         // Even with params that would be refused, the scope comes first.
-        for (const params of [{}, { force: 'yes' }]) {
+        for (const params of [{}, { force: 'yes' }, { whenIdle: true }]) {
           const outcome = await registry.call(name, caller, params);
           assert.ok('error' in outcome, name);
           assert.equal(outcome.error.code, errorCodes.forbidden, name);
@@ -131,6 +149,7 @@ describe('the core as methods', () => {
       'stop',
       7,
       new Date(),
+      { whenIdle: 'yes' },
     ]) {
       for (const name of ['core.stop', 'core.restart']) {
         const outcome = await registry.call(name, app, params);
@@ -139,6 +158,16 @@ describe('the core as methods', () => {
         assert.equal(outcome.error.message, 'Invalid request.');
       }
     }
+    // Waiting for the jobs, and stopping them, can't both be meant; nor does
+    // a stop wait.
+    for (const [name, params] of [
+      ['core.restart', { force: true, whenIdle: true }],
+      ['core.stop', { whenIdle: true }],
+    ] as const) {
+      const outcome = await registry.call(name, app, params);
+      assert.ok('error' in outcome, name);
+      assert.equal(outcome.error.code, errorCodes.badParams);
+    }
     const extra = await registry.call('core.status', app, { all: true });
     assert.ok('error' in extra);
     assert.equal(extra.error.code, errorCodes.badParams);
@@ -146,5 +175,13 @@ describe('the core as methods', () => {
     assert.deepEqual(forceParams(undefined), { force: false });
     assert.deepEqual(forceParams(null), { force: false });
     assert.deepEqual(forceParams({ force: true }), { force: true });
+    assert.deepEqual(restartParams(undefined), {
+      force: false,
+      whenIdle: false,
+    });
+    assert.deepEqual(restartParams({ whenIdle: true }), {
+      force: false,
+      whenIdle: true,
+    });
   });
 });

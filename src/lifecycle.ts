@@ -114,6 +114,9 @@ export function downloadsUnderWay(jobs: readonly Job[]): number {
 export type StopAnswer =
   /** The core is stopping (and, for a restart, starting again). */
   | { stopping: true }
+  /** The core will restart once the work under way has ended, taking no
+   *  new work meanwhile (a restart asked for `whenIdle`). */
+  | { stopping: true; whenIdle: true }
   /** Jobs are running: nothing was done. Asked again with `force`, they
    *  are stopped and their unfinished files deleted. */
   | { stopping: false; message: string; jobs: RunningJob[] };

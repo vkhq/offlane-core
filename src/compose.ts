@@ -119,6 +119,8 @@ import { Recordings } from './tools/recordings';
 import { renameInfo } from './tools/renameInfo';
 import type { OwnerKey } from '../shared/core/owner';
 import { setAppProcesses } from './appProcesses';
+import { downloadsUnderWay } from './lifecycle';
+import type { WorkUnderWay } from './lifecycle/bundle';
 
 /** Every tool's modules, as whoever runs the core finds them in tools/, or
  *  as a test gives them. */
@@ -219,6 +221,19 @@ export interface Core {
   /** Asks the signed feed for newer toolkit builds again, as the core's own
    *  process does each day and when the app connects. */
   checkForUpdates(): Promise<void>;
+  /** Work under way, and suspending what can carry on after a restart,
+   *  for a restart onto a new version (see lifecycle/bundle.ts). */
+  work: CoreWork;
+}
+
+/** Work under way, as a restart onto a new version waits for it. */
+export interface CoreWork {
+  /** Tool runs queued or running, which end with the process; and
+   *  downloads, toolkit installs and engine downloads, which resume. */
+  underWay(): WorkUnderWay;
+  /** Suspends downloads and installs as shutdown does, each to resume at
+   *  the next start. */
+  suspendResumable(): Promise<void>;
 }
 
 /** Every topic the core tells its hub, each a main window page's channel. */
@@ -1123,6 +1138,27 @@ export function composeCore(options: ComposeOptions): Core {
     },
 
     checkForUpdates: () => toolkits.checkForUpdates(),
+
+    work: {
+      underWay: () => ({
+        runs: tools.underWay().length,
+        resumable:
+          downloadsUnderWay(manager.list()) +
+          toolkits
+            .list()
+            .filter(
+              (kit) =>
+                kit.install.state !== 'idle' && kit.install.state !== 'error',
+            ).length +
+          installedEngines.installing(),
+      }),
+      async suspendResumable() {
+        toolkits.suspendAll();
+        installedEngines.suspendAll();
+        // Downloads stop keeping their .part files, and resume next time.
+        await manager.shutdown();
+      },
+    },
   };
 
   /**

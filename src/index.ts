@@ -20,6 +20,7 @@ export {
   type Core,
   type CoreLauncher,
   type CoreLocal,
+  type CoreWork,
   type ToolModules,
 } from './compose';
 export { bundledTools } from './tools/registry';

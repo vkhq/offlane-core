@@ -757,6 +757,7 @@ describe('the API schema', { timeout: 60_000 }, () => {
         status: () => assert.fail('never run'),
         stop: () => assert.fail('never run'),
       },
+      restartWhenIdle: () => assert.fail('never run'),
     });
     const names = core.registry.names();
     assert.deepEqual(Object.keys(schema.methods).sort(), [...names].sort());

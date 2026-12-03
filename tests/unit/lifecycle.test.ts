@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
+import { errorCodes } from '../../shared/core/errors';
 import { localOwner, ownerKey } from '../../shared/core/owner';
 import type { Principal } from '../../shared/core/principal';
 import { defineOptions, type ToolJob } from '../../shared/tools';
@@ -54,6 +55,13 @@ import {
   toolNote,
 } from '../../src/lifecycle';
 import type * as MainModule from '../../src/main';
+import { defineMethod } from '../../src/api/method';
+import {
+  COUNT_EVERY_MS,
+  UPDATING,
+  watchBundle,
+  type BundleClock,
+} from '../../src/lifecycle/bundle';
 import { addCoreMethods } from '../../src/methods/core';
 import { writeOutput } from '../../src/tools/output';
 import { APP_ITSELF, ToolQueue, type ToolHandler } from '../../src/tools/queue';
@@ -732,8 +740,35 @@ describe('stopped and restarted through Electron’s quit', () => {
         queue.stopAll();
         await waitFor(() => queue.underWay().length === 0, 'jobs stop');
       },
+      work: {
+        underWay: () => ({ runs: queue.underWay().length, resumable: 0 }),
+        suspendResumable: async () => {},
+      },
     } as unknown as Core;
     let life: CoreLife | null = null;
+    // The bundle's watch, on a clock the test moves on; the bundle itself
+    // never changes here.
+    const timers: { at: number; fn: () => void }[] = [];
+    let now = 0;
+    const clock: BundleClock = {
+      now: () => now,
+      setTimeout: (fn, ms) => {
+        const timer = { at: now + ms, fn };
+        timers.push(timer);
+        return timer;
+      },
+      clearTimeout: (timer) => {
+        const at = timers.indexOf(timer as (typeof timers)[number]);
+        if (at >= 0) timers.splice(at, 1);
+      },
+    };
+    const advance = (ms: number) => {
+      now += ms;
+      for (const due of timers.filter((timer) => timer.at <= now)) {
+        timers.splice(timers.indexOf(due), 1);
+        due.fn();
+      }
+    };
     await main.runCore({
       host,
       compose: () => core,
@@ -743,13 +778,22 @@ describe('stopped and restarted through Electron’s quit', () => {
       route: () => {},
       // No socket: the methods are called here directly.
       serve: null,
-      life: (made) => {
+      bundle: (hooks) =>
+        watchBundle({
+          ...hooks,
+          look: () => ({ kind: 'unsure' }),
+          clock,
+        }),
+      life: (made, given) => {
         const fake = fakeLife(queue, {
           quit: () => willQuit?.(() => calls.push('held')),
           relaunch: () => void calls.push('relaunch'),
         });
         life = fake.life;
-        addCoreMethods(made.registry, { life });
+        addCoreMethods(made.registry, {
+          life,
+          restartWhenIdle: given.restartWhenIdle,
+        });
         return life;
       },
     });
@@ -765,7 +809,7 @@ describe('stopped and restarted through Electron’s quit', () => {
       assert.ok('result' in outcome, JSON.stringify(outcome));
       return outcome.result as StopAnswer;
     };
-    return { calls, call, life: () => life! };
+    return { calls, call, life: () => life!, advance, registry };
   }
 
   test('forced, a running job is stopped and its unfinished file deleted', async () => {
@@ -808,6 +852,78 @@ describe('stopped and restarted through Electron’s quit', () => {
     assert.equal(core.life().restarting, true);
     await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
     assert.deepEqual(core.calls, ['held', 'shutdown', 'relaunch', 'exit 0']);
+  });
+
+  test('a newer app’s restart waits for the job under way, taking no new work, then restarts as Restart does', async () => {
+    const dir = fresh();
+    const { queue, input, writing, finish } = runningQueue(dir);
+    const [job] = queue.run('compress-images', {
+      files: [input],
+      links: [],
+      values: {},
+    });
+    await waitFor(() => writing.length === 1, 'the job is writing');
+    const core = await running(dir, queue);
+    // New work is refused while it waits: a stand-in for tools.run.
+    core.registry.add(
+      defineMethod({
+        name: 'tools.run',
+        scope: 'core.control',
+        params: () => ({}),
+        run: () => assert.fail('no new work while a restart waits'),
+      }),
+    );
+    assert.deepEqual(await core.call('core.restart', { whenIdle: true }), {
+      stopping: true,
+      whenIdle: true,
+    });
+    const held = await core.registry.call(
+      'tools.run',
+      {
+        principal: app,
+        scopes: new Set(['core.control']),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      },
+      {},
+    );
+    assert.ok('error' in held);
+    assert.equal(held.error.message, UPDATING.message);
+    core.advance(COUNT_EVERY_MS * 4);
+    await settle();
+    assert.deepEqual(core.calls, []);
+    finish();
+    await waitFor(
+      () => queue.list().find((one) => one.id === job.id)?.status === 'done',
+      'the job finishes',
+    );
+    core.advance(COUNT_EVERY_MS);
+    await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
+    // The job was let finish, and the core started again only once stopped.
+    assert.deepEqual(core.calls, ['held', 'shutdown', 'relaunch', 'exit 0']);
+    assert.equal(queue.outputsOf(job.id).length, 1);
+  });
+
+  test('a restart both forced and when idle is refused as it can’t be meant', async () => {
+    const dir = fresh();
+    const { queue } = runningQueue(dir);
+    const core = await running(dir, queue);
+    const outcome = await core.registry.call(
+      'core.restart',
+      {
+        principal: app,
+        scopes: new Set(['core.control']),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      },
+      { force: true, whenIdle: true },
+    );
+    assert.ok('error' in outcome);
+    assert.equal(outcome.error.code, errorCodes.badParams);
+    await settle();
+    assert.deepEqual(core.calls, []);
   });
 
   test('a plain stop starts nothing again', async () => {

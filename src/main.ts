@@ -33,12 +33,21 @@ import type { Principal } from '../shared/core/principal';
 import { APP_SHOW_TOPIC } from '../shared/core/topics';
 import { electronHost, type CoreHost } from './electron/process';
 import type { CoreElectron } from './electron/types';
+import {
+  appBundle,
+  heldWork,
+  watchBundle,
+  workersFromOwnBundle,
+  type BundleWatch,
+  type BundleWatchDeps,
+} from './lifecycle/bundle';
 import { serveSocket, type ServeContext } from './serve';
 import {
   CoreLife,
   restartCommand,
   showJobCommand,
   startDetached,
+  type StopAnswer,
 } from './lifecycle';
 import {
   addCoreMethods,
@@ -314,6 +323,9 @@ export interface LifeGiven {
   packaged: boolean;
   /** Who is connected now: the socket's server says, once there is one. */
   clients: () => readonly Principal[];
+  /** Restarts once the work under way has ended (`core.restart` with
+   *  `whenIdle`), as a new version of the app put in place does. */
+  restartWhenIdle: () => StopAnswer;
   log: CoreLog;
 }
 
@@ -361,7 +373,10 @@ export function startLife(core: Core, given: LifeGiven): CoreLife {
     },
     log: write,
   });
-  addCoreMethods(core.registry, { life });
+  addCoreMethods(core.registry, {
+    life,
+    restartWhenIdle: given.restartWhenIdle,
+  });
   return life;
 }
 
@@ -383,6 +398,33 @@ export interface RunCoreDeps {
   stopMs: number;
   /** Starts the core's own life once it is put together; null, none. */
   life: ((core: Core, given: LifeGiven) => CoreLife) | null;
+  /** Watches the app's bundle beneath the core for a new version, or none
+   *  (see lifecycle/bundle.ts), doing what `hooks` say; null, none. */
+  bundle: ((hooks: BundleHooks) => BundleWatch) | null;
+}
+
+/** What the bundle's watch is given by the core's process. */
+export type BundleHooks = Omit<BundleWatchDeps, 'look' | 'clock'>;
+
+/**
+ * The watch of the bundle the core runs from. A packaged core finds it from
+ * Electron's Resources folder and its own binary; a core run from a checkout
+ * has no bundle to note, so it never acts on a look, but a newer client can
+ * still ask it to restart once idle.
+ */
+export function watchOwnBundle(
+  packaged: boolean,
+  hooks: BundleHooks,
+): BundleWatch {
+  const { resourcesPath } = process as { resourcesPath?: string };
+  const bundle =
+    packaged && resourcesPath
+      ? appBundle({ resourcesPath, execPath: process.execPath })
+      : null;
+  return watchBundle({
+    ...hooks,
+    look: () => bundle?.look() ?? { kind: 'unsure' },
+  });
 }
 
 /** The core, running. */
@@ -412,8 +454,13 @@ export async function runCore(
     route: given.route ?? ((log) => routeOutput(log)),
     stopMs: given.stopMs ?? SHUTDOWN_MS,
     life: given.life === undefined ? startLife : given.life,
+    bundle: null,
   };
   const { host } = deps;
+  deps.bundle =
+    given.bundle === undefined
+      ? (hooks) => watchOwnBundle(host.packaged, hooks)
+      : given.bundle;
 
   // The person's data folder, as Electron names it before the profile is
   // moved: everything the core keeps is found from here.
@@ -428,7 +475,9 @@ export async function runCore(
 
   let running = null as RunningCore | null;
   let stopping = false;
+  let bundle: BundleWatch | null = null;
   const exit = (code: number) => {
+    bundle?.close();
     log.close();
     host.exit(code);
   };
@@ -465,16 +514,66 @@ export async function runCore(
   // Hooked before `ready`, so a quit that comes while the core starts up
   // still waits for what it has done so far to be written.
   let started: Promise<unknown> = Promise.resolve();
-  host.onWillQuit((hold) => {
-    hold();
+  /** Stops as at any quit, once, after what started has. */
+  const stopOnce = () => {
     if (stopping) return;
     stopping = true;
     started.then(stop, stop).catch(() => exit(0));
+  };
+  host.onWillQuit((hold) => {
+    hold();
+    stopOnce();
   });
+
+  // A new version of the app put in place beneath the core, or the app gone
+  // (see lifecycle/bundle.ts). Both end through the core's own life, so a
+  // restart onto the new version is the same restart the person's Restart
+  // makes, starting the binary again only once the socket is let go of.
+  const bundleHooks: BundleHooks = {
+    underWay: () => running?.core.work.underWay() ?? { runs: 0, resumable: 0 },
+    holdNewWork: () => running?.core.registry.hold(heldWork),
+    suspendResumable: async () => running?.core.work.suspendResumable(),
+    restart: () => {
+      const life = running?.life;
+      if (!life) {
+        // Nothing here could start it again: it stops, and the next client
+        // that finds no core starts one.
+        stopOnce();
+        return true;
+      }
+      return life.stop({ force: false, restart: true }).stopping;
+    },
+    // The app is gone: whatever runs can't be shown or kept by it, and
+    // nothing could start the core again.
+    stop: () => {
+      const life = running?.life;
+      if (life) life.stop({ force: true });
+      else stopOnce();
+    },
+    log: (line) => log.write('info', line),
+  };
+  const restartWhenIdle = (): StopAnswer => {
+    if (!bundle) {
+      return (
+        running?.life?.stop({ force: false, restart: true }) ?? {
+          stopping: true,
+        }
+      );
+    }
+    bundle.restart();
+    return { stopping: true, whenIdle: true };
+  };
 
   const start = async (): Promise<RunningCore> => {
     await host.whenReady();
-    const electron = deps.electron();
+    // The bundle is noted first, before anything is loaded from it.
+    bundle = deps.bundle?.(bundleHooks) ?? null;
+    // No worker is started from a bundle that is no longer the core's own:
+    // it would load the new version's files into this version's work.
+    const electron = workersFromOwnBundle(
+      deps.electron(),
+      () => bundle?.changed() ?? false,
+    );
     const tools = deps.tools();
     const core = deps.compose({
       dataRoot: userData,
@@ -499,6 +598,7 @@ export async function runCore(
         tools,
         packaged: host.packaged,
         clients: () => now.server?.clients?.() ?? [],
+        restartWhenIdle,
         log,
       });
     }
@@ -517,18 +617,19 @@ export async function runCore(
         log: (line) => log.write('info', line),
         // Another core took the socket: this one can't be reached any more,
         // so it stops as at any quit.
-        lost: () => {
-          if (stopping) return;
-          stopping = true;
-          started.then(stop, stop).catch(() => exit(0));
-        },
+        lost: stopOnce,
       });
     }
     // A quit that came while the socket was being taken stops the core
     // before its work starts, rather than straight after.
     if (!stopping) core.start();
     const { life } = running;
-    if (life) running.server?.onJoin?.((principal) => life.joined(principal));
+    running.server?.onJoin?.((principal) => {
+      life?.joined(principal);
+      // A client connecting is a moment to look at the bundle again: it
+      // may have been started from a new version.
+      bundle?.check();
+    });
     log.write('info', 'Running.');
     return running;
   };

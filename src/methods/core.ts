@@ -11,6 +11,9 @@ import type { CoreLife, CoreStatus, StopAnswer } from '../lifecycle';
 
 export type CoreMethodsDeps = {
   life: Pick<CoreLife, 'status' | 'stop'>;
+  /** Restarts the core once the work under way has ended, as when a new
+   *  version of the app is put in place (see lifecycle/bundle.ts). */
+  restartWhenIdle: () => StopAnswer;
 };
 
 /** A request the core methods can't read; it says nothing of what was sent. */
@@ -47,6 +50,22 @@ export function forceParams(raw: unknown): { force: boolean } {
   return { force };
 }
 
+/**
+ * `{ force?, whenIdle? }`, each a boolean, and nothing else. Both at once
+ * can't be meant: one stops the jobs, the other waits for them.
+ */
+export function restartParams(raw: unknown): {
+  force: boolean;
+  whenIdle: boolean;
+} {
+  const { whenIdle = false, ...rest } = object(raw);
+  const { force } = forceParams(rest);
+  if (typeof whenIdle !== 'boolean' || (force && whenIdle)) {
+    throw new CoreParamsError();
+  }
+  return { force, whenIdle };
+}
+
 export function coreMethods(deps: CoreMethodsDeps): Method<unknown, unknown>[] {
   const { life } = deps;
   const methods = [
@@ -64,11 +83,15 @@ export function coreMethods(deps: CoreMethodsDeps): Method<unknown, unknown>[] {
       params: forceParams,
       run: (_ctx, { force }) => life.stop({ force }),
     }),
-    defineMethod<{ force: boolean }, StopAnswer>({
+    // The same for a restart; or, `whenIdle`, once the jobs under way have
+    // ended, which is what an app newer than the core asks for: nothing the
+    // person started is cut off for an update.
+    defineMethod<{ force: boolean; whenIdle: boolean }, StopAnswer>({
       name: 'core.restart',
       scope: 'core.control',
-      params: forceParams,
-      run: (_ctx, { force }) => life.stop({ force, restart: true }),
+      params: restartParams,
+      run: (_ctx, { force, whenIdle }) =>
+        whenIdle ? deps.restartWhenIdle() : life.stop({ force, restart: true }),
     }),
   ];
   return methods as Method<unknown, unknown>[];

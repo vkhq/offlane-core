@@ -203,6 +203,11 @@ export class InstalledEngines extends EventEmitter<{ changed: [] }> {
     return this.running.has(id);
   }
 
+  /** How many parts are being installed now. */
+  installing(): number {
+    return this.running.size;
+  }
+
   /**
    * What downloading `ids` needs free, and what the disk has: the bytes
    * still to come (less what an interrupted download already holds),

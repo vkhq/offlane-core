@@ -117,7 +117,7 @@ export const WIRE_PARAMS: Readonly<Record<string, string>> = {
   'dl.entryThumbnail': '{ token: string; index: number }',
   // Not forcing is what nothing at all says.
   'core.stop': '{ force?: boolean }',
-  'core.restart': '{ force?: boolean }',
+  'core.restart': '{ force?: boolean; whenIdle?: boolean }',
 };
 
 // --- Reading the code --------------------------------------------------------

@@ -40,6 +40,7 @@ export class Registry {
   private readonly methods = new Map<string, Method<unknown, unknown>>();
   private readonly hidden: readonly string[];
   private closed = false;
+  private held: ((name: string) => CoreError | null) | null = null;
 
   constructor(options: RegistryOptions = {}) {
     this.hidden = options.hidden ?? defaultHidden();
@@ -67,6 +68,14 @@ export class Registry {
     this.closed = true;
   }
 
+  /** Refuses, from now on, each call `refuse` gives an error for, by its
+   *  method's name: the core is about to restart, and work begun now would
+   *  only be cut off. Checked once the caller is known to hold the scope,
+   *  so a caller learns nothing of it that it couldn't call anyway. */
+  hold(refuse: (name: string) => CoreError | null): void {
+    this.held = refuse;
+  }
+
   /** Every method's name, sorted. */
   names(): string[] {
     return [...this.methods.keys()].sort();
@@ -92,6 +101,8 @@ export class Registry {
     ) {
       return { error: forbidden };
     }
+    const refused = this.held?.(method.name);
+    if (refused) return { error: refused };
     let params: unknown;
     try {
       params = method.params(raw);
