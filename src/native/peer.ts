@@ -95,11 +95,12 @@ const callNow = (fn: unknown, args: unknown[]): Promise<unknown> => {
 /** Who signed a piece of code: an Apple team and the code's identifier. */
 export type Signer = { team: string; id: string };
 
-// A team id is ten capitals and digits. An identifier is a reverse-DNS name.
+// A team id is ten capitals and digits. An identifier is a reverse-DNS name,
+// or a single word, as a tool signed on its own may have.
 // Both end up inside a requirement's text, so nothing else may get in: a
 // quote there could change what the requirement asks for.
 const TEAM = /^[A-Z0-9]{10}$/;
-const IDENTIFIER = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+const IDENTIFIER = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*$/;
 const MAX_IDENTIFIER = 200;
 
 /**

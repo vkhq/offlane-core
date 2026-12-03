@@ -104,7 +104,7 @@ test('nothing that could change a requirement’s meaning gets into one', () => 
     assert.throws(() => requirementsFor({ team, id: ID }));
   }
   const badIds = [
-    'offlane',
+    '',
     'app.offlane.desktop" or identifier "x',
     'app.offlane.desktop or anchor apple',
     'app.offlane..desktop',
