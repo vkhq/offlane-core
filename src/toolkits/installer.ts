@@ -74,7 +74,7 @@ async function sizeOf(dir: string): Promise<number> {
 }
 
 /** `relative` under `root`, refusing any path that climbs out of it. */
-function inside(root: string, relative: string) {
+export function inside(root: string, relative: string) {
   const full = path.resolve(root, relative);
   if (
     full !== path.resolve(root) &&
@@ -320,7 +320,7 @@ export class ToolkitInstaller extends EventEmitter<{
     this.setState(id, { state: 'checking' });
     for (const check of release.checks) {
       if (signal.aborted) throw new InstallCanceled();
-      await runCheck(check, release, out, signal);
+      await runCheck(check, release.binaries, out, signal);
     }
   }
 
@@ -423,7 +423,7 @@ export class ToolkitInstaller extends EventEmitter<{
 
 /** Unpacks a .zip with extract-zip, anything else with the system tar
  *  (Node can't read xz; tar can on macOS, Linux and Windows 10+). */
-async function unpack(file: string, into: string) {
+export async function unpack(file: string, into: string) {
   if (file.endsWith('.zip')) {
     await extractZip(file, { dir: into });
     return;
@@ -457,13 +457,15 @@ async function place(archive: ToolkitArchive, unpacked: string, out: string) {
   }
 }
 
-async function runCheck(
+/** Runs one program of a build in `out` as `check` says; throws, in
+ *  words, if it doesn't start or doesn't answer as expected. */
+export async function runCheck(
   check: ToolkitCheck,
-  release: ToolkitRelease,
+  binaries: Record<string, string>,
   out: string,
   signal: AbortSignal,
 ) {
-  const relative = release.binaries[check.binary];
+  const relative = binaries[check.binary];
   if (!relative) throw new Error(`The toolkit has no ${check.binary}.`);
   const program = inside(out, relative);
   const output: string[] = [];
