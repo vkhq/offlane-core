@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The core itself as methods: how it is, stopping it and restarting it. Each
+// needs `core.control`, which only Offlane's own app may hold, so no AI app
+// can stop the core under the person or learn who else is connected. What a
+// caller sends is untrusted and checked here first.
+//
+// No Electron import.
+import { defineMethod, type Method } from '../api/method';
+import type { Registry } from '../api/registry';
+import type { CoreLife, CoreStatus, StopAnswer } from '../lifecycle';
+
+export type CoreMethodsDeps = {
+  life: Pick<CoreLife, 'status' | 'stop'>;
+};
+
+/** A request the core methods can't read; it says nothing of what was sent. */
+class CoreParamsError extends Error {
+  constructor() {
+    super('Invalid request.');
+    this.name = 'CoreParamsError';
+  }
+}
+
+/** A plain object's own fields, or a refusal. Nothing at all reads as `{}`. */
+function object(raw: unknown): Record<string, unknown> {
+  const given = raw ?? {};
+  const proto =
+    typeof given === 'object' ? Object.getPrototypeOf(given) : undefined;
+  if (proto !== Object.prototype && proto !== null) {
+    throw new CoreParamsError();
+  }
+  return given as Record<string, unknown>;
+}
+
+/** Nothing at all, or an empty object. */
+function none(raw: unknown): undefined {
+  if (Object.keys(object(raw)).length > 0) throw new CoreParamsError();
+  return undefined;
+}
+
+/** `{ force? }`, `force` a boolean, and nothing else. */
+export function forceParams(raw: unknown): { force: boolean } {
+  const { force = false, ...rest } = object(raw);
+  if (Object.keys(rest).length > 0 || typeof force !== 'boolean') {
+    throw new CoreParamsError();
+  }
+  return { force };
+}
+
+export function coreMethods(deps: CoreMethodsDeps): Method<unknown, unknown>[] {
+  const { life } = deps;
+  const methods = [
+    defineMethod<undefined, CoreStatus>({
+      name: 'core.status',
+      scope: 'core.control',
+      params: none,
+      run: () => life.status(),
+    }),
+    // Refused while jobs run, naming them, unless forced: Settings asks the
+    // person first ("2 jobs will be stopped"), as quitting always has.
+    defineMethod<{ force: boolean }, StopAnswer>({
+      name: 'core.stop',
+      scope: 'core.control',
+      params: forceParams,
+      run: (_ctx, { force }) => life.stop({ force }),
+    }),
+    defineMethod<{ force: boolean }, StopAnswer>({
+      name: 'core.restart',
+      scope: 'core.control',
+      params: forceParams,
+      run: (_ctx, { force }) => life.stop({ force, restart: true }),
+    }),
+  ];
+  return methods as Method<unknown, unknown>[];
+}
+
+/** Adds the core's own methods to the table. */
+export function addCoreMethods(
+  registry: Registry,
+  deps: CoreMethodsDeps,
+): void {
+  for (const method of coreMethods(deps)) registry.add(method);
+}

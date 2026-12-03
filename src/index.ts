@@ -23,6 +23,8 @@ export {
   type ToolModules,
 } from './compose';
 export { bundledTools } from './tools/registry';
+export { APP_ITSELF } from './tools/queue';
+export { addCoreMethods } from './methods/core';
 export { currentTarget } from './toolkits/catalog';
 export { electronForCore } from './electron';
 export type {

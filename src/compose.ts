@@ -216,6 +216,9 @@ export interface Core {
   forgetOwner(owner: OwnerKey): void;
   /** Stops it all, writing what is kept; resolves once done. Once. */
   shutdown(): Promise<void>;
+  /** Asks the signed feed for newer toolkit builds again, as the core's own
+   *  process does each day and when the app connects. */
+  checkForUpdates(): Promise<void>;
 }
 
 /** Every topic the core tells its hub, each a main window page's channel. */
@@ -1118,6 +1121,8 @@ export function composeCore(options: ComposeOptions): Core {
       stopping ??= stopAll();
       return stopping;
     },
+
+    checkForUpdates: () => toolkits.checkForUpdates(),
   };
 
   /**

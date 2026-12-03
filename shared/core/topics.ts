@@ -31,6 +31,13 @@ export const UNSUBSCRIBE_METHOD = 'unsubscribe';
 export const LAGGED_TOPIC = 'lagged';
 
 /**
+ * Asks the desktop app to show a job's result: the person clicked the
+ * notification the core posted as it ended. Carries `{ job }`, the job's id,
+ * which the app checks with the core before showing anything.
+ */
+export const APP_SHOW_TOPIC = 'app:show';
+
+/**
  * How a topic is sent.
  * - `job`: one job moved on or went; told only to callers that may see it.
  * - `state`: the whole of something as it is now. The same state twice in a
@@ -111,6 +118,8 @@ export const topicRules = Object.freeze({
   // Holds where yt-dlp is, so only for those who may change it.
   [IPC.externalToolsChanged]: { scope: 'toolkits', kind: 'state' },
   [IPC.sessionsChanged]: { scope: 'history', kind: 'ping' },
+  // Only for the app, which alone holds what stops and starts the core.
+  [APP_SHOW_TOPIC]: { scope: 'core.control', kind: 'stream' },
   ...launcherRules,
 } satisfies Record<string, TopicRule>) as Readonly<Record<Topic, TopicRule>>;
 
@@ -128,6 +137,7 @@ export type Topic =
   | typeof ENGINE_IPC.changed
   | typeof ENGINE_DOWNLOADS_IPC.changed
   | typeof MAC_IPC.changed
+  | typeof APP_SHOW_TOPIC
   | LauncherTopic;
 
 export const topicNames: readonly Topic[] = Object.freeze(

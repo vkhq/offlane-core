@@ -325,6 +325,8 @@ describe('running the core', () => {
         return noLog;
       },
       route: () => fake.calls.push('route'),
+      // The core's own life is tested on its own (lifecycle.test.ts).
+      life: null,
       ...more,
     };
   }

@@ -29,9 +29,19 @@ import { formatWithOptions } from 'node:util';
 
 import { connectionOf, LOCAL_CONNECTION } from '../shared/core/owner';
 import type { OwnerKey } from '../shared/core/owner';
+import type { Principal } from '../shared/core/principal';
+import { APP_SHOW_TOPIC } from '../shared/core/topics';
 import { electronHost, type CoreHost } from './electron/process';
 import type { CoreElectron } from './electron/types';
 import {
+  CoreLife,
+  restartCommand,
+  showJobCommand,
+  startDetached,
+} from './lifecycle';
+import {
+  addCoreMethods,
+  APP_ITSELF,
   bundledTools,
   composeCore,
   coreVersion,
@@ -288,6 +298,70 @@ export function routeOutput(
  *  server); closed before the core stops. */
 export interface CoreServer {
   close(): Promise<void>;
+  /** Who is connected now, each connection let in once. */
+  clients?(): readonly Principal[];
+  /** Calls `listener` as each client is let in. */
+  onJoin?(listener: (principal: Principal) => void): void;
+}
+
+// --- The core's own life ---------------------------------------------------
+
+/** What the core's own life is given besides the core. */
+export interface LifeGiven {
+  electron: CoreElectron;
+  tools: ToolModules;
+  packaged: boolean;
+  /** Who is connected now: the socket's server says, once there is one. */
+  clients: () => readonly Principal[];
+  log: CoreLog;
+}
+
+/**
+ * The core's own life in this process (see lifecycle.ts): `core.status`,
+ * `core.stop` and `core.restart`, the feed asked daily and this Mac every
+ * half hour and on waking, SIGTERM and SIGINT stopping it and SIGHUP
+ * ignored, and a notification as each job ends, which, clicked, shows the
+ * job in the app.
+ */
+export function startLife(core: Core, given: LifeGiven): CoreLife {
+  const { electron, tools, log } = given;
+  const write = (line: string) => log.write('info', line);
+  const life = new CoreLife({
+    version: coreVersion,
+    pid: process.pid,
+    now: Date.now,
+    memory: () => process.memoryUsage.rss(),
+    queue: core.local.tools,
+    downloads: core.local.manager,
+    toolName: (id) => tools.names.get(id),
+    ownRuns: APP_ITSELF,
+    clients: given.clients,
+    checkFeed: () => core.checkForUpdates(),
+    refreshMac: () => core.local.macCapabilities.refresh(),
+    onWake: (fn) => electron.onWake(fn),
+    every: (ms, fn) => {
+      const timer = setInterval(fn, ms);
+      timer.unref();
+      return () => clearInterval(timer);
+    },
+    signals: process,
+    quit: () => electron.app.quit(),
+    relaunch: () =>
+      startDetached(restartCommand(process.execPath, process.argv), write),
+    note: (note) => electron.notifier.make({ ...note, buttons: [] }),
+    showInApp: (job) => core.hub.emit(APP_SHOW_TOPIC, { job }),
+    openApp: (job) => {
+      const command = showJobCommand(job, {
+        execPath: process.execPath,
+        argv: process.argv,
+        packaged: given.packaged,
+      });
+      if (command) startDetached(command, write);
+    },
+    log: write,
+  });
+  addCoreMethods(core.registry, { life });
+  return life;
 }
 
 /** What runCore uses; each has the real one by default, and tests give
@@ -305,12 +379,15 @@ export interface RunCoreDeps {
   route: (log: CoreLog) => void;
   /** How long the core's shutdown may take before the process ends anyway. */
   stopMs: number;
+  /** Starts the core's own life once it is put together; null, none. */
+  life: ((core: Core, given: LifeGiven) => CoreLife) | null;
 }
 
 /** The core, running. */
 export interface RunningCore {
   core: Core;
   server: CoreServer | null;
+  life: CoreLife | null;
 }
 
 /**
@@ -333,6 +410,7 @@ export async function runCore(
     openLog: given.openLog ?? ((dir) => openCoreLog(dir)),
     route: given.route ?? ((log) => routeOutput(log)),
     stopMs: given.stopMs ?? SHUTDOWN_MS,
+    life: given.life === undefined ? startLife : given.life,
   };
   const { host } = deps;
 
@@ -359,6 +437,7 @@ export async function runCore(
   const stop = async () => {
     const late = setTimeout(() => {
       log.write('warn', 'Stopping took too long; ending now.');
+      running?.life?.ended();
       exit(0);
     }, deps.stopMs);
     try {
@@ -373,6 +452,9 @@ export async function runCore(
       log.write('error', `Stopping: ${formatWithOptions({}, error)}`);
     }
     clearTimeout(late);
+    // A restart starts the new core only now, with the socket and what was
+    // kept let go of.
+    running?.life?.ended();
     // An ended process can't be asked to quit again, so exiting here is
     // final: Electron's quit was held for this, and app.quit() would be
     // ignored inside it.
@@ -391,21 +473,36 @@ export async function runCore(
 
   const start = async (): Promise<RunningCore> => {
     await host.whenReady();
+    const electron = deps.electron();
+    const tools = deps.tools();
     const core = deps.compose({
       dataRoot: userData,
       isPackaged: host.packaged,
       target: currentTarget(),
-      electron: deps.electron(),
-      tools: deps.tools(),
+      electron,
+      tools,
       // The launcher's service runs in this process once the app reaches it
       // here; until then the app runs its own, and one database never has
       // two owners.
       launcher: false,
       pageOpen: pageOpenInCore,
     });
-    running = { core, server: null };
+    running = { core, server: null, life: null };
     core.start();
+    // The core's own life, before any client can call core.*.
+    if (deps.life) {
+      const now = running;
+      now.life = deps.life(core, {
+        electron,
+        tools,
+        packaged: host.packaged,
+        clients: () => now.server?.clients?.() ?? [],
+        log,
+      });
+    }
     if (deps.serve) running.server = await deps.serve(core);
+    const { life } = running;
+    if (life) running.server?.onJoin?.((principal) => life.joined(principal));
     log.write('info', 'Running.');
     return running;
   };
