@@ -180,7 +180,8 @@ describe('what Tesseract is run with', () => {
         '/run/tessdata',
         '-l',
         'eng+fra',
-        'tsv',
+        '-c',
+        'tessedit_create_tsv=1',
       ],
     );
   });
@@ -432,7 +433,12 @@ describe('Tesseract, run', () => {
       assert.equal(path.basename(run.args[0]), `picture-${index}.png`);
       assert.ok(run.args[0].startsWith(place.tmp + path.sep));
       assert.deepEqual(run.args.slice(1, 2), ['stdout']);
-      assert.deepEqual(run.args.slice(4), ['-l', 'eng', 'tsv']);
+      assert.deepEqual(run.args.slice(4), [
+        '-l',
+        'eng',
+        '-c',
+        'tessedit_create_tsv=1',
+      ]);
       assert.deepEqual(run.files, {
         'eng.traineddata': place.files('tessdata-fast-eng', 'eng.traineddata'),
       });
@@ -456,7 +462,12 @@ describe('Tesseract, run', () => {
     });
     assert.equal(pages[0].language, null);
     const [run] = place.runs();
-    assert.deepEqual(run.args.slice(4), ['-l', 'eng+fra', 'tsv']);
+    assert.deepEqual(run.args.slice(4), [
+      '-l',
+      'eng+fra',
+      '-c',
+      'tessedit_create_tsv=1',
+    ]);
     assert.equal(
       run.files['eng.traineddata'],
       place.files('tessdata-best-eng', 'eng.traineddata'),
@@ -473,7 +484,12 @@ describe('Tesseract, run', () => {
       languages: ['fr'],
     });
     assert.equal(pages[0].language, 'fr');
-    assert.deepEqual(place.runs()[0].args.slice(4), ['-l', 'fra', 'tsv']);
+    assert.deepEqual(place.runs()[0].args.slice(4), [
+      '-l',
+      'fra',
+      '-c',
+      'tessedit_create_tsv=1',
+    ]);
     assert.deepEqual(Object.keys(place.runs()[0].files), ['fra.traineddata']);
   });
 

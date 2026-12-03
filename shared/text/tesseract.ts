@@ -234,7 +234,10 @@ export function runLanguages(
 /**
  * What Tesseract is run with to read the PNG `image`: its words as TSV on
  * stdout, read with the language files of `codes` from `tessdata`. Both
- * paths are absolute, so neither can be read as an option.
+ * paths are absolute, so neither can be read as an option. TSV is asked
+ * for as a setting, not by the `tsv` config's name: that file lives in a
+ * tessdata folder's configs, and the run's own folder holds only the
+ * language files, so Tesseract would print plain text instead.
  */
 export function tesseractArgs(
   image: string,
@@ -251,7 +254,8 @@ export function tesseractArgs(
     tessdata,
     '-l',
     codes.join('+'),
-    'tsv',
+    '-c',
+    'tessedit_create_tsv=1',
   ];
 }
 
