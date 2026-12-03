@@ -44,6 +44,7 @@ import type {
 import type { HelperRun, HelperRunOptions } from '../helper/run';
 import { maxPixels } from '../images/plan';
 import { EngineError } from './index';
+import { stopChild } from '../signal';
 
 /** The parts BiRefNet Lite is made of, and the files of theirs it uses,
  *  as the releases publish them. */
@@ -154,14 +155,14 @@ function runModel(
       signal?.removeEventListener('abort', onAbort);
       if (child.exitCode === null && child.signalCode === null) {
         try {
-          child.kill('SIGTERM');
+          stopChild(child, 'SIGTERM');
         } catch {
           // Already gone.
         }
         // One that won't stop when asked is made to.
         const force = setTimeout(() => {
           try {
-            child.kill('SIGKILL');
+            stopChild(child, 'SIGKILL');
           } catch {
             // Already gone.
           }

@@ -40,6 +40,7 @@ import {
 } from '../../shared/llama';
 import { HelperError, type HelperRunOptions } from '../helper/run';
 import { EngineError } from './index';
+import { stopChild } from '../signal';
 
 /** Where a model's files are among the installed parts. */
 export type LlamaModel = {
@@ -167,7 +168,7 @@ export class LlamaEngine {
   /** Ends every program running now, as the app quits; their requests
    *  fail. */
   stop() {
-    for (const child of this.children) child.kill('SIGKILL');
+    for (const child of this.children) stopChild(child, 'SIGKILL');
     // Deleted now, as the app may be gone before their requests end: a
     // document's words are never left in the temporary folder.
     for (const dir of this.folders) {
@@ -322,9 +323,9 @@ export class LlamaEngine {
       const stop = (why: HelperError) => {
         if (stopped) return;
         stopped = why;
-        child.kill('SIGTERM');
+        stopChild(child, 'SIGTERM');
         killer = setTimeout(
-          () => child.kill('SIGKILL'),
+          () => stopChild(child, 'SIGKILL'),
           this.deps.graceMs ?? 3000,
         );
       };

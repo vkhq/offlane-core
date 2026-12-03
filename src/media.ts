@@ -11,6 +11,7 @@ import {
   type ProbedAudioStream,
   audioTracksFrom,
 } from '../shared/audioTracks';
+import { stopChild } from './signal';
 
 /** Frames made at once; the track asks for several together. */
 const framesAtOnce = 3;
@@ -43,7 +44,7 @@ function ffmpegOut(
   return new Promise<{ code: number | null; stderr: string }>((resolve) => {
     const child = spawn(ffmpeg, ['-hide_banner', '-nostdin', ...args]);
     let stderr = '';
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    const timer = setTimeout(() => stopChild(child, 'SIGKILL'), timeoutMs);
     child.stdout.on('data', onData);
     child.stderr.on('data', (chunk: Buffer) => {
       // Only its last lines say why it failed.
@@ -202,7 +203,7 @@ export function audioFileInfo(
       `file:${file}`,
     ]);
     const out: Buffer[] = [];
-    const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+    const timer = setTimeout(() => stopChild(child, 'SIGKILL'), 30_000);
     child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
     child.on('error', (error) => {
       clearTimeout(timer);

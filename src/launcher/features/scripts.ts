@@ -53,6 +53,7 @@ import type {
 import type { DetailView, FormField } from '../../../shared/launcher/views';
 import type { Learnt } from '../search';
 import type { Views } from '../views';
+import { stopChild } from '../../signal';
 
 /** The only programs a script finds by name, wherever it is run from. */
 export const SCRIPT_PATH =
@@ -874,7 +875,7 @@ function killGroup(child: ChildProcess, self = true): void {
     process.kill(-child.pid, 'SIGKILL');
   } catch {
     // The group is gone: nothing of it is left but, perhaps, the script.
-    if (self && child.exitCode === null) child.kill('SIGKILL');
+    if (self && child.exitCode === null) stopChild(child, 'SIGKILL');
   }
 }
 

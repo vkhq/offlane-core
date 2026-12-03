@@ -19,6 +19,7 @@ import {
   selectionLabel,
   STREAM_HEAD,
 } from '../../shared/launcher/held';
+import { stopChild } from '../signal';
 
 /** How long one program may take. */
 export const LOOK_MS = 2000;
@@ -51,7 +52,7 @@ export const runProgram: RunProgram = (program, args, signal) =>
     let failed = false;
     const stop = () => {
       failed = true;
-      child.kill('SIGKILL');
+      stopChild(child, 'SIGKILL');
     };
     const timer = setTimeout(stop, LOOK_MS);
     signal.addEventListener('abort', stop);

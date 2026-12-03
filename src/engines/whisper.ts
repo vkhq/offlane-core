@@ -42,6 +42,7 @@ import type { PublishedPart } from '../toolkits/parts';
 import { publishedParts } from '../toolkits/publishedParts';
 import type { HelperRun, HelperRunOptions } from '../helper/run';
 import { EngineError } from './index';
+import { stopChild } from '../signal';
 
 export type WhisperDeps = {
   /** An installed part's file, once checked against its hash; null when
@@ -305,13 +306,13 @@ export class Whisper {
       const stop = () => {
         if (child.exitCode !== null || child.signalCode !== null) return;
         try {
-          child.kill('SIGTERM');
+          stopChild(child, 'SIGTERM');
         } catch {
           // Already gone.
         }
         const force = setTimeout(() => {
           try {
-            child.kill('SIGKILL');
+            stopChild(child, 'SIGKILL');
           } catch {
             // Already gone.
           }

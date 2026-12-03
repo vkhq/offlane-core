@@ -62,7 +62,17 @@ jobs:
           if [ -n "$(ls -A native-out)" ]; then
             mkdir -p dist/native
             cp -R native-out/. dist/native/
+            # An artifact comes back without its files' modes, so the
+            # helper is made runnable again; a check stops the release if
+            # any program in it isn't.
+            chmod 755 dist/native/offlane-helper
           fi
+          for program in dist/native/offlane-helper; do
+            if [ -e "$program" ] && [ ! -x "$program" ]; then
+              echo "$program isn't runnable" >&2
+              exit 1
+            fi
+          done
       - name: Pack
         run: |
           tarball="$(npm pack --silent)"

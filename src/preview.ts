@@ -6,6 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import type { FilePreview } from '../shared/types';
+import { stopChild } from './signal';
 
 const execFileAsync = promisify(execFile);
 
@@ -41,7 +42,7 @@ export function fitPicture(ffmpeg: string, dataUrl: string) {
   return new Promise<string | null>((resolve) => {
     const child = spawn(ffmpeg, ['-v', 'error', '-i', 'pipe:0', ...fitted]);
     const out: Buffer[] = [];
-    const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
+    const timer = setTimeout(() => stopChild(child, 'SIGKILL'), 20_000);
     child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
     child.on('error', () => resolve(null));
     child.on('close', (code) => {

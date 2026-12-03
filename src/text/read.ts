@@ -28,6 +28,7 @@ import {
   documentKindOf,
 } from '../../shared/text/detect';
 import { type PdfReader, pdfReader } from '../pdf/reader';
+import { stopChild } from '../signal';
 
 /** macOS's converter between document formats, on every Mac. */
 export const TEXTUTIL = '/usr/bin/textutil';
@@ -253,7 +254,7 @@ function convert(
     // Its output is let go of too: a process it started may hold it open
     // after it has gone, and the reading would wait on that.
     const stop = () => {
-      child.kill('SIGTERM');
+      stopChild(child, 'SIGTERM');
       child.stdout.destroy();
     };
     const timer = setTimeout(() => {

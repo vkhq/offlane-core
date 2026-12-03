@@ -20,6 +20,7 @@ import type {
   ScoredItem,
   SearchRequest,
 } from '../../../shared/launcher/types';
+import { stopChild } from '../../signal';
 
 /** Shorter queries match too much of the disk to be of use. */
 const MIN_QUERY = 2;
@@ -255,7 +256,7 @@ export async function searchFiles(
       emitted = found.length;
       emit(best(), false);
     };
-    const stop = () => child.kill();
+    const stop = () => stopChild(child);
     const limit = setTimeout(stop, TIMEOUT_MS);
     const end = () => {
       clearTimeout(limit);

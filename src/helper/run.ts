@@ -32,6 +32,7 @@ import {
   type TimeoutHints,
   helperTimeoutMs,
 } from '../../shared/helper/protocol';
+import { stopChild } from '../signal';
 
 /** Why a request to the helper didn't give a result. `message` is for logs
  *  and debug info; what the person is told comes from `code`. */
@@ -359,14 +360,14 @@ export class HelperRunner {
     const { child } = task;
     if (child && child.exitCode === null && child.signalCode === null) {
       try {
-        child.kill('SIGTERM');
+        stopChild(child, 'SIGTERM');
       } catch {
         // Already gone.
       }
       // One that won't stop when asked is made to.
       const force = setTimeout(() => {
         try {
-          child.kill('SIGKILL');
+          stopChild(child, 'SIGKILL');
         } catch {
           // Already gone.
         }
