@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds the core's native parts on a Mac, for Apple silicon and Intel, and
+# tests them there with real sockets and real signatures. It runs on every
+# push that touches them, and as part of each release, which ships what this
+# job built. Linux can't build or run any of it, so this is their only check.
+name: Native
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'src/native/**'
+      - 'scripts/build-peer-identity.sh'
+      - 'tests/peer-addon.test.ts'
+      - 'tests/native-peer.test.ts'
+      - 'src/transport/**'
+      - '.github/workflows/native.yml'
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the peer identity addon
+        run: sh scripts/build-peer-identity.sh native-out
+      - name: What was built
+        run: |
+          file native-out/peer_identity.node
+          otool -l native-out/peer_identity.node | grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN' | head -20
+          codesign -dv "$(node -p process.execPath)" 2>&1 | grep -E 'Identifier|TeamIdentifier' || true
+      - name: Test it on this Mac
+        env:
+          OFFLANE_PEER_ADDON: ${{ github.workspace }}/native-out/peer_identity.node
+        run: node --import tsx --test tests/peer-addon.test.ts tests/native-peer.test.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native
+          path: native-out/
+          if-no-files-found: error
+          retention-days: 7

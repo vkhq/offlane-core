@@ -24,3 +24,6 @@ CLAUDE.md
 
 # macOS Finder files
 .DS_Store
+
+# Native parts built on a Mac
+native-out/

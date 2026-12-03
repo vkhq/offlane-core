@@ -18,8 +18,12 @@ jobs:
   checks:
     uses: ./.github/workflows/checks.yml
 
+  # Builds and tests the native parts on a Mac; the release ships those files.
+  native:
+    uses: ./.github/workflows/native.yml
+
   release:
-    needs: checks
+    needs: [checks, native]
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:
@@ -44,11 +48,11 @@ jobs:
             exit 1
           fi
       - run: npm ci
-      - name: Native parts, for arm64 and x86_64
-        run: |
-          # Nothing native is built yet. Each native part is built here for
-          # both architectures, joined with lipo, and left in native-out/.
-          mkdir -p native-out
+      - name: Native parts, for arm64 and x86_64, as tested
+        uses: actions/download-artifact@v4
+        with:
+          name: native
+          path: native-out
       - name: Build
         run: |
           npm run build
