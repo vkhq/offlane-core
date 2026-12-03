@@ -43,6 +43,11 @@ export class FrameDecoder {
     this.#kinds = new Set(kinds);
   }
 
+  /** Whether part of a frame has come and the rest not yet. */
+  get partial(): boolean {
+    return this.#headerFill > 0;
+  }
+
   /**
    * Takes the next chunk and gives every frame it completes. Throws a
    * WireError at the first bad frame, and on every call after it: a chunk
@@ -176,6 +181,11 @@ export class MessageReader {
     this.#frames = new FrameDecoder(
       side === 'core' ? [FrameKind.json] : [FrameKind.json, FrameKind.binary],
     );
+  }
+
+  /** Whether part of a message has come and the rest not yet. */
+  get partial(): boolean {
+    return this.#frames.partial;
   }
 
   push(chunk: Uint8Array): Incoming[] {

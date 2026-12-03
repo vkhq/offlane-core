@@ -83,6 +83,16 @@ export interface Connection {
   send(message: Message): boolean;
   /** Sends the binary frame that follows an answer announcing it. */
   sendBinary(bytes: Uint8Array): boolean;
+  /**
+   * Stops reading frames: every byte the peer sends from now on goes to
+   * `onData` as it comes, for a client whose kind speaks another protocol
+   * once it is let in. False, with nothing changed, when part of a frame has
+   * already come: the peer spoke before it was let in. Frames can't be sent
+   * after it; `write` sends bytes as they are.
+   */
+  switchToBytes(onData: (chunk: Buffer) => void): boolean;
+  /** Sends text as it is, once the connection has left frames behind. */
+  write(text: string): boolean;
   /** Stops reading, sends what is queued, then closes. */
   close(): void;
 }
@@ -419,6 +429,9 @@ class SocketConnection implements Connection {
   readonly #socket: Socket;
   #peer: PeerInfo | null = null;
   #handler: ConnectionHandler | null = null;
+  #reader: MessageReader | null = null;
+  /** Where bytes go once the connection has left frames behind. */
+  #bytes: ((chunk: Buffer) => void) | null = null;
   #closed = false;
   #why: CloseReason | null = null;
   #fault: WireFault | undefined;
@@ -467,7 +480,17 @@ class SocketConnection implements Connection {
     }
     if (this.#closed) return;
     const reader = new MessageReader('core');
+    this.#reader = reader;
     this.#socket.on('data', (chunk: Buffer) => {
+      if (this.#bytes) {
+        try {
+          this.#bytes(chunk);
+        } catch (error) {
+          log(`Bytes couldn't be handled: ${describe(error)}`);
+          this.destroy('error');
+        }
+        return;
+      }
       let incoming: Incoming[];
       try {
         incoming = reader.push(chunk);
@@ -493,14 +516,26 @@ class SocketConnection implements Connection {
   }
 
   send(message: Message): boolean {
-    if (this.#closed) return false;
+    if (this.#closed || this.#bytes) return false;
     this.#socket.write(encodeMessage(message));
     return true;
   }
 
   sendBinary(bytes: Uint8Array): boolean {
-    if (this.#closed) return false;
+    if (this.#closed || this.#bytes) return false;
     this.#socket.write(encodeBinary(bytes));
+    return true;
+  }
+
+  switchToBytes(onData: (chunk: Buffer) => void): boolean {
+    if (this.#closed || !this.#reader || this.#reader.partial) return false;
+    this.#bytes = onData;
+    return true;
+  }
+
+  write(text: string): boolean {
+    if (this.#closed || !this.#bytes) return false;
+    this.#socket.write(text);
     return true;
   }
 

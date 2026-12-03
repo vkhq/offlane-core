@@ -414,10 +414,12 @@ describe('the core served on its socket', { timeout: 60_000 }, () => {
     const { grant, key } = core.grants.create(
       core.grants.parseDraft({ name: 'Claude' }),
     );
-    // The bridge carries the key; the peer check finds the bridge.
+    // The bridge carries the key; the peer check finds the bridge. An AI
+    // app's MCP connection leaves frames behind once let in, so the same
+    // grant is held here by the kind that stays on them.
     next('bridge');
     const hello: ClientHello = {
-      client: 'mcp',
+      client: 'cli',
       version: '1.0.0',
       build: 'packaged',
       key,

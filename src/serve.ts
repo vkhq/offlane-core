@@ -20,6 +20,7 @@ import path from 'node:path';
 import type { Principal } from '../shared/core/principal';
 import type { Core } from './compose';
 import type { CoreKeychain } from './electron/types';
+import { mcpEndpoint } from './mcp/endpoint';
 import {
   fdOf,
   loadPeerAddon,
@@ -232,6 +233,12 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
     audit: (principal, entry) => core.audit.record(principal, entry),
     limits: new Limits(),
     log,
+    // An AI app speaks MCP once it is let in. Its tools are added beside the
+    // endpoint; until then it lists none.
+    takeover: (client) =>
+      client === 'mcp'
+        ? mcpEndpoint({ version: options.version, tools: () => [] })
+        : null,
     onJoin: (info) => {
       for (const listener of joined) {
         try {

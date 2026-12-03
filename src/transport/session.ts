@@ -75,7 +75,47 @@ export type SessionOptions = {
   limits?: Limits;
   /** For tests: where random bytes come from. */
   random?: (size: number) => Buffer;
+  /**
+   * For a kind of client that speaks something other than frames once it is
+   * let in (an AI app's MCP lines), what serves it. Null for kinds that stay
+   * on frames.
+   */
+  takeover?: (client: string) => ServeTaken | null;
 };
+
+/**
+ * A connection that has left frames behind, as whatever serves it sees it.
+ * Who it is was settled by `hello`, and every call it makes still goes
+ * through the method table as that principal, with its scopes and audit:
+ * there is no second way to be allowed anything.
+ */
+export type Takeover = {
+  readonly info: SessionInfo;
+  /**
+   * Calls a method as this connection. Not counted against the grant's
+   * limit: the caller counts each request it reads with `allow`, however
+   * many calls answering it takes.
+   */
+  call(
+    name: string,
+    params: unknown,
+    signal: AbortSignal,
+  ): Promise<CallOutcome>;
+  /** Counts one request against the grant's limit; false when over it. */
+  allow(): boolean;
+  /** Sends text as it is. False once the connection is closing. */
+  write(text: string): boolean;
+  close(): void;
+  log(line: string): void;
+};
+
+/** What serves a taken connection: told its bytes, then that it closed. */
+export type TakenHandler = {
+  data(chunk: Buffer): void;
+  closed(): void;
+};
+
+export type ServeTaken = (taken: Takeover) => TakenHandler;
 
 /** A connection that was let in, as anything outside a session sees it. */
 export type SessionInfo = {
@@ -209,6 +249,8 @@ class Session {
   #events: ConnectionEvents | null = null;
   /** The grant whose connection this is, once it holds one of its places. */
   #joined: string | null = null;
+  /** What serves this connection once it has left frames behind. */
+  #taken: TakenHandler | null = null;
 
   readonly handler: ConnectionHandler;
 
@@ -406,8 +448,20 @@ class Session {
       scopes: admitted.scopes,
     };
     this.#phase = 'ready';
-    this.#events = this.#options.events?.(this.#info, this.#connection) ?? null;
-    this.#answer(id, { result: admitted.welcome });
+    // The handshake has checked `client` is a kind it knows.
+    const serve = this.#options.takeover?.(
+      (params as { client: string }).client,
+    );
+    if (serve) {
+      // The welcome is the last frame; what follows is the other protocol.
+      this.#answer(id, { result: admitted.welcome });
+      this.#take(serve, this.#info);
+    } else {
+      this.#events =
+        this.#options.events?.(this.#info, this.#connection) ?? null;
+      this.#answer(id, { result: admitted.welcome });
+    }
+    if (this.#phase !== 'ready') return;
     try {
       this.#options.onJoin?.(this.#info);
     } catch (error) {
@@ -455,13 +509,27 @@ class Session {
     this.#inFlight.set(id, { controller });
     let bytes: Uint8Array | null = null;
     const ctx: CallContext = {
-      principal: info.principal,
-      scopes: info.scopes,
-      owner: this.#owner,
-      signal: controller.signal,
+      ...this.#context(info, controller.signal),
       binary: (data) => {
         bytes = data;
       },
+    };
+    void this.#run(method, ctx, request.params)
+      .then((outcome) => {
+        this.#inFlight.delete(id);
+        if (this.#phase !== 'ready') return;
+        this.#answer(id, outcome, bytes);
+      })
+      .catch(() => this.close());
+  }
+
+  /** A call's context, as this connection's principal, for any call it makes. */
+  #context(info: SessionInfo, signal: AbortSignal): CallContext {
+    return {
+      principal: info.principal,
+      scopes: info.scopes,
+      owner: this.#owner,
+      signal,
       audit: (entry) => {
         if (info.principal.kind !== 'grant') return;
         try {
@@ -471,19 +539,52 @@ class Session {
         }
       },
     };
-    void this.#options
-      .call(method, ctx, request.params)
-      .catch(
-        (): CallOutcome => ({
-          error: { code: ErrorCode.failed, message: 'Something went wrong.' },
-        }),
-      )
-      .then((outcome) => {
-        this.#inFlight.delete(id);
-        if (this.#phase !== 'ready') return;
-        this.#answer(id, outcome, bytes);
-      })
-      .catch(() => this.close());
+  }
+
+  /** Calls the method table; a method that throws is a failed call. */
+  #run(method: string, ctx: CallContext, params: unknown) {
+    return this.#options.call(method, ctx, params).catch(
+      (): CallOutcome => ({
+        error: { code: ErrorCode.failed, message: 'Something went wrong.' },
+      }),
+    );
+  }
+
+  /**
+   * Hands a connection that was just let in to what serves its kind's own
+   * protocol. Its calls still reach the method table only through `#run`,
+   * as this connection's principal.
+   */
+  #take(serve: ServeTaken, info: SessionInfo) {
+    const taken: Takeover = {
+      info,
+      call: (name, params, signal) =>
+        this.#phase === 'ready'
+          ? this.#run(name, this.#context(info, signal), params)
+          : Promise.resolve({
+              error: { code: ErrorCode.failed, message: 'Disconnected.' },
+            }),
+      allow: () =>
+        info.principal.kind !== 'grant' ||
+        this.#options.limits.takeCall(info.principal.grant),
+      write: (text) => this.#phase === 'ready' && this.#connection.write(text),
+      close: () => this.close(),
+      log: (line) => this.#log(line),
+    };
+    try {
+      this.#taken = serve(taken);
+    } catch (error) {
+      this.#log(`A connection couldn't be served: ${String(error)}`);
+      this.close();
+      return;
+    }
+    const handler = this.#taken;
+    if (!this.#connection.switchToBytes((chunk) => handler.data(chunk))) {
+      // Bytes came before the client had its welcome: it didn't wait to be
+      // let in, so nothing it sent can be read as either protocol.
+      this.#log('A connection spoke before it was let in.');
+      this.close();
+    }
   }
 
   #closed() {
@@ -496,6 +597,13 @@ class Session {
     this.#inFlight.clear();
     this.#events?.close();
     this.#events = null;
+    const taken = this.#taken;
+    this.#taken = null;
+    try {
+      taken?.closed();
+    } catch {
+      this.#log('A closed connection could not stop all it was doing.');
+    }
     if (this.#joined !== null) {
       this.#options.limits.leaveGrant(this.#joined, this.#id);
       this.#joined = null;
