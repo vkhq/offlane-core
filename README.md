@@ -15,13 +15,15 @@ npm install
 npm test
 ```
 
-| Command             | What it does                                                  |
-| ------------------- | ------------------------------------------------------------- |
-| `npm run typecheck` | Checks the types                                              |
-| `npm run lint`      | Lints and checks the formatting (`npm run lint:fix` to fix)   |
-| `npm test`          | Runs the unit tests, under plain Node                         |
-| `npm run build`     | Bundles the core into `dist/`                                 |
-| `npm run secrets`   | Looks for secrets in the files (`secrets:history` in history) |
+| Command                                | What it does                                                  |
+| -------------------------------------- | ------------------------------------------------------------- |
+| `npm run typecheck`                    | Checks the types                                              |
+| `npm run lint`                         | Lints and checks the formatting (`npm run lint:fix` to fix)   |
+| `npm test`                             | Runs the unit tests, under plain Node                         |
+| `npm run build`                        | Bundles the core into `dist/`                                 |
+| `npm run new-tool -- video loop-video` | Starts a tool: its manifest, options and handler              |
+| `npm run catalog`                      | Lists the tools again after one is added, moved or removed    |
+| `npm run secrets`                      | Looks for secrets in the files (`secrets:history` in history) |
 
 ## Layout
 

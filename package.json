@@ -1,6 +1,6 @@
 {
   "name": "offlane-core",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "description": "The background process behind Offlane: its tools, jobs and data, served to the app and other clients on this Mac.",
   "license": "GPL-3.0-or-later",
@@ -13,6 +13,10 @@
   },
   "exports": {
     "./shared": "./shared/index.ts",
+    "./shared/*": "./shared/*.ts",
+    "./tools/backend": null,
+    "./tools/*/handler": null,
+    "./tools/*": "./tools/*.ts",
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },
@@ -23,6 +27,8 @@
   ],
   "scripts": {
     "build": "tsx scripts/build.ts",
+    "catalog": "tsx scripts/catalog.ts",
+    "new-tool": "tsx scripts/new-tool.ts",
     "build:helper": "scripts/build-helper.sh",
     "build:launcher-native": "scripts/build-launcher-native.sh",
     "build:ffmpeg-mac": "scripts/build-ffmpeg-lgpl-mac.sh",

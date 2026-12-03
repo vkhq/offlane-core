@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
@@ -15,38 +12,12 @@ import {
   toolsForKinds,
 } from '../../shared/launcher/fileTools';
 import type { FileKind } from '../../shared/fileKinds';
+import { catalog } from '../../shared/tools/catalog';
+import { bundledTools } from '../../src/tools/registry';
 
 const now = Date.UTC(2026, 10, 30);
-const root = path.join(__dirname, '..', '..');
-const loader = createRequire(__filename)(
-  path.join(root, 'scripts', 'webpack', 'manifest-requires-loader.cjs'),
-) as (
-  this: { resourcePath: string; emitError: (error: Error) => void },
-  source: string,
-) => string;
-
-/** A manifest's source, through the main build's loader. */
-function reduce(source: string) {
-  const errors: string[] = [];
-  const out = loader.call(
-    { resourcePath: 'm.ts', emitError: ({ message }) => errors.push(message) },
-    source,
-  );
-  return {
-    errors,
-    value: JSON.parse(
-      out.slice('export default '.length).replace(/;\s*$/, ''),
-    ) as ToolInfo & {
-      requires: string[];
-    },
-  };
-}
-
-const toolsDir = path.join(root, 'tools');
-const all = readdirSync(toolsDir, { recursive: true, encoding: 'utf8' })
-  .filter((file) => /^[^/]+\/[^/]+\/manifest\.ts$/.test(file))
-  .map((file) => reduce(readFileSync(path.join(toolsDir, file), 'utf8')));
-const tools = all.map(({ value }) => value);
+// Every tool, as the core gives them to the launcher.
+const tools = [...bundledTools().accepts.values()];
 const toolsForKind = (
   kind: FileKind,
   ...rest: Parameters<typeof toolsForKinds> extends [unknown, ...infer Rest]
@@ -55,13 +26,10 @@ const toolsForKind = (
 ) => toolsForKinds([kind], ...rest);
 const ids = (list: ToolInfo[]) => list.map(({ id }) => id);
 
-describe('the main build’s manifests', () => {
-  test('every tool’s reduces without an error', () => {
-    assert.ok(all.length > 30);
-    assert.deepEqual(
-      all.flatMap(({ errors }) => errors),
-      [],
-    );
+describe('the catalogue’s manifests', () => {
+  test('every tool reaches the core, with what it takes', () => {
+    assert.equal(tools.length, catalog.length);
+    assert.ok(tools.length > 30);
     const download = tools.find(({ id }) => id === 'download-video');
     assert.equal(download?.enabledBy, 'ytdlp');
     assert.deepEqual(tools.find(({ id }) => id === 'transcribe')?.accepts, [
@@ -70,37 +38,14 @@ describe('the main build’s manifests', () => {
     ]);
   });
 
-  test('what each tool needs of macOS reaches main', () => {
-    const needs = (id: string) =>
-      (tools.find((tool) => tool.id === id) as { needs?: string[] }).needs;
-    assert.deepEqual(needs('summarize'), ['model']);
-    assert.deepEqual(needs('transcribe'), ['speech']);
-    assert.deepEqual(needs('translate'), ['translation']);
-    assert.deepEqual(needs('extract-text'), ['text']);
-    assert.deepEqual(needs('remove-background'), ['subject']);
-    assert.deepEqual(needs('trim-video'), []);
-    assert.deepEqual(
-      reduce("export default { id: 'x', name: 'X', needs: 'model' };").errors,
-      ['m.ts: needs must be a literal list'],
-    );
-  });
-
-  test('anything but literals stops the build', () => {
-    for (const body of [
-      "id: 'x', name: 'X', accepts: kinds",
-      "id: 'x', name: 'X', accepts: ['video', kind]",
-      "id: 'x', name: 'X', requires: needs",
-      "id: 'x', name: title",
-      "name: 'X'",
-    ]) {
-      assert.ok(reduce(`defineTool({ ${body} })`).errors.length > 0, body);
-    }
-    const fine = reduce(
-      "defineTool({ id: 'x', name: 'It\\'s', accepts: ['pdf', // all\n 'image'] })",
-    );
-    assert.deepEqual(fine.errors, []);
-    assert.equal(fine.value.name, "It's");
-    assert.deepEqual(fine.value.accepts, ['pdf', 'image']);
+  test('what each tool needs of macOS reaches the core', () => {
+    const { needs } = bundledTools();
+    assert.deepEqual(needs.get('summarize'), ['model']);
+    assert.deepEqual(needs.get('transcribe'), ['speech']);
+    assert.deepEqual(needs.get('translate'), ['translation']);
+    assert.deepEqual(needs.get('extract-text'), ['text']);
+    assert.deepEqual(needs.get('remove-background'), ['subject']);
+    assert.deepEqual(needs.get('trim-video'), []);
   });
 });
 

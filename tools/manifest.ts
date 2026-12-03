@@ -48,15 +48,15 @@ export type ToolManifest = {
   /**
    * The toolkits it needs (see shared/toolkits.ts). Until they are installed
    * its page offers to install them in place of its input, and the core
-   * refuses to run its jobs. A literal list: the build reads it from the
-   * source.
+   * refuses to run its jobs. The build checks each is a toolkit Offlane
+   * knows.
    */
   requires?: ToolkitId[];
   /**
    * What it needs of macOS (see shared/helper/reasons.ts). Where this Mac
    * can't do one, its page says why in place of its button, with what to do
-   * about it, and the core refuses its runs. A literal list: the build reads
-   * it from the source.
+   * about it, and the core refuses its runs. The build checks each is one
+   * Offlane knows.
    */
   needs?: HelperNeed[];
   /**

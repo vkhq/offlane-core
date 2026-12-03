@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 
@@ -16,7 +17,8 @@ const pkg = JSON.parse(
 ) as {
   name: string;
   license: string;
-  exports: Record<string, string>;
+  version: string;
+  exports: Record<string, string | null>;
   files: string[];
   dependencies?: Record<string, string>;
   devDependencies: Record<string, string>;
@@ -27,12 +29,42 @@ test('the package is offlane-core, under the GPL', () => {
   assert.equal(pkg.license, 'GPL-3.0-or-later');
 });
 
-test('it exports shared and dist, and nothing else of its own', () => {
-  assert.deepEqual(Object.keys(pkg.exports).sort(), [
-    './dist/*',
-    './package.json',
-    './shared',
-  ]);
+test('it exports shared, tools’ pure files and dist, and nothing else', () => {
+  assert.deepEqual(pkg.exports, {
+    './shared': './shared/index.ts',
+    './shared/*': './shared/*.ts',
+    './tools/backend': null,
+    './tools/*/handler': null,
+    './tools/*': './tools/*.ts',
+    './dist/*': './dist/*',
+    './package.json': './package.json',
+  });
+});
+
+test('a client reaches the catalogue and shared/, never a handler or the core’s source', () => {
+  // The package's own name resolves through its exports from inside it.
+  const resolve = (name: string) =>
+    path.relative(root, createRequire(__filename).resolve(name));
+  assert.equal(resolve('offlane-core/shared'), 'shared/index.ts');
+  assert.equal(resolve('offlane-core/shared/pdf/types'), 'shared/pdf/types.ts');
+  assert.equal(
+    resolve('offlane-core/tools/video/trim-video/options'),
+    'tools/video/trim-video/options.ts',
+  );
+  for (const name of [
+    'offlane-core/tools/backend',
+    'offlane-core/tools/video/trim-video/handler',
+    'offlane-core/src/compose',
+    'offlane-core/shared/../src/compose',
+    'offlane-core/tools/../src/compose',
+    'offlane-core/scripts/catalog',
+  ]) {
+    assert.throws(() => resolve(name), name);
+  }
+});
+
+test('the first release, with the shared types and the catalogue', () => {
+  assert.match(pkg.version, /^[1-9]\d*\.\d+\.\d+$/);
 });
 
 test('it publishes only shared, tools and dist', () => {
