@@ -493,7 +493,7 @@ describe('Tesseract, run', () => {
     assert.deepEqual(Object.keys(place.runs()[0].files), ['fra.traineddata']);
   });
 
-  test('a language not downloaded, or not as downloaded, is missing, and nothing runs', async () => {
+  test('a language not downloaded is missing; one not as downloaded is said so; nothing runs', async () => {
     const place = setUp(['tessdata-fast-eng']);
     after(place.cleanUp);
     logTo(place);
@@ -508,7 +508,8 @@ describe('Tesseract, run', () => {
     await assert.rejects(
       tesseract.recognize({ images: [picture], languages: 'auto' }),
       (error: unknown) =>
-        error instanceof HelperError && error.code === 'language-missing',
+        error instanceof EngineError &&
+        /as it was downloaded\. Download it again/.test(error.message),
     );
     assert.deepEqual(place.runs(), []);
     assert.deepEqual(readdirSync(place.tmp), []);
@@ -921,9 +922,11 @@ describe('Extract Text on Tesseract', () => {
     const changed = new Tesseract({
       parts: {
         ...place.parts,
-        // The file changed after the run was checked.
+        // Removed after the languages were listed.
         file: async (id: string, relative: string) =>
           id === 'tessdata-fast-eng' ? null : place.parts.file(id, relative),
+        installed: (id: string) =>
+          id === 'tessdata-fast-eng' ? null : place.parts.installed(id),
       },
       tmp: place.tmp,
     });

@@ -198,10 +198,17 @@ export class Tesseract {
       for (const code of codes) {
         const id = languages.get(code) ?? '';
         const file = await this.deps.parts.file(id, `${code}.traineddata`);
-        if (!file) {
+        if (!file && !this.deps.parts.installed(id)) {
           throw new HelperError(
             'language-missing',
-            `The file for ${code} isn’t as it was downloaded.`,
+            `The file for ${code} was removed.`,
+          );
+        }
+        if (!file) {
+          // Damaged or changed since: the person's to fix, not the
+          // language's, so said in words rather than by code.
+          throw new EngineError(
+            'A Tesseract language file isn’t on this Mac as it was downloaded. Download it again in Settings › Engines.',
           );
         }
         await symlink(file, path.join(tessdata, `${code}.traineddata`));
