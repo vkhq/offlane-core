@@ -33,3 +33,4 @@ CLAUDE.md
 # Native parts built on a Mac
 native-out/
 src/native/*.node
+src/native/offlane-helper

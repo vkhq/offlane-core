@@ -4,12 +4,16 @@
 // takes only that process with it, never the app.
 //
 // The package is ESM and waits for its WebAssembly at the top level, so it
-// is loaded with a dynamic import, once, the first time it is asked for.
-// Webpack is told to leave that import to Node, so the engine stays out of
-// the bundle: it reads its .wasm file from disk beside its own .js, in
-// node_modules (unpacked from the app's archive, see forge.config.mts).
+// is loaded with a dynamic import, once, the first time it is asked for,
+// and never bundled: it reads its .wasm file from disk beside its own .js.
+// The build copies both into a folder beside the built worker, so the core
+// loads its own copy, never one from whoever runs it; running from source,
+// as tests do, it comes from node_modules.
 //
 // No Electron import, so tests load it under plain Node.
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export type Engine = typeof import('mupdf');
 export type EngineDocument = InstanceType<Engine['Document']>;
@@ -43,6 +47,17 @@ export function clearEngineWarnings() {
   recent.length = 0;
 }
 
+/** The folder beside the built core that the build copies the engine into,
+ *  and the file in it that is loaded. */
+export const BUILT_ENGINE = 'mupdf';
+export const BUILT_ENGINE_FILE = 'mupdf.js';
+
+/** The engine's copy beside the built core, or null running from source. */
+export function builtEngine(from: string = __dirname): string | null {
+  const file = path.join(from, BUILT_ENGINE, BUILT_ENGINE_FILE);
+  return existsSync(file) ? file : null;
+}
+
 let loading: Promise<Engine> | null = null;
 
 /**
@@ -65,7 +80,10 @@ async function load(): Promise<Engine> {
     print: keep,
     printErr: keep,
   };
-  const engine = (await import(/* webpackIgnore: true */ 'mupdf')) as Engine;
+  const built = builtEngine();
+  const engine = (await (built
+    ? import(pathToFileURL(built).href)
+    : import('mupdf'))) as Engine;
   engine.setLog({ warning: keep, error: keep });
   return engine;
 }

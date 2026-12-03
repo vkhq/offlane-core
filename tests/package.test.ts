@@ -9,7 +9,13 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { bundleOptions, ENTRIES } from '../scripts/build';
+import {
+  ASSETS,
+  bundleOptions,
+  ENTRIES,
+  insideDist,
+  officialBuild,
+} from '../scripts/build';
 
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(
@@ -63,7 +69,7 @@ test('a client reaches the catalogue and shared/, never a handler or the core’
   }
 });
 
-test('the first release, with the shared types and the catalogue', () => {
+test('a release, with the built core in dist', () => {
   assert.match(pkg.version, /^[1-9]\d*\.\d+\.\d+$/);
 });
 
@@ -92,4 +98,42 @@ test('an entry may not write outside dist', () => {
   for (const to of ['../core.js', '../../x.js', '/tmp/core.js', '.']) {
     assert.throws(() => bundleOptions(root, { from: 'src/index.ts', to }));
   }
+});
+
+test('an asset may not be copied outside dist', () => {
+  const dist = path.join(root, 'dist');
+  for (const to of ['../x', '../../package.json', '/tmp/x', '.', 'a/../../x']) {
+    assert.throws(() => insideDist(dist, to), to);
+  }
+  for (const asset of ASSETS) {
+    assert.ok(insideDist(dist, asset.to).startsWith(dist + path.sep));
+  }
+});
+
+test('the core and every worker it starts are built, by the names it uses', () => {
+  assert.deepEqual(
+    ENTRIES.map((entry) => entry.to),
+    ['core.js', 'pdf-worker.cjs', 'image-worker.cjs', 'translation-worker.cjs'],
+  );
+  for (const entry of ENTRIES) {
+    const options = bundleOptions(root, entry);
+    assert.ok(options.external?.includes('sharp'));
+    assert.ok(options.external?.includes('mupdf'));
+  }
+});
+
+test('only a build the release asks for is official', () => {
+  assert.equal(officialBuild({ OFFLANE_OFFICIAL_BUILD: '1' }), true);
+  for (const value of [undefined, '', '0', 'true', 'yes', ' 1']) {
+    assert.equal(officialBuild({ OFFLANE_OFFICIAL_BUILD: value }), false);
+  }
+  const [core] = ENTRIES;
+  assert.deepEqual(bundleOptions(root, core, undefined, {}).define, {
+    __OFFLANE_OFFICIAL_BUILD__: 'false',
+  });
+  assert.deepEqual(
+    bundleOptions(root, core, undefined, { OFFLANE_OFFICIAL_BUILD: '1' })
+      .define,
+    { __OFFLANE_OFFICIAL_BUILD__: 'true' },
+  );
 });

@@ -618,18 +618,24 @@ export const FONT_FILES: readonly string[] = [
   'cyrillic-ext',
 ].map((script) => `noto-sans-${script}-wght-normal.woff2`);
 
-/** How many folders above the code the faces are looked for: the built
- *  worker is two below the app's node_modules, and this file four below
- *  the project's. Never further, so a folder far outside the app, which
- *  anyone could write to, is never read from. */
+/** The folder beside the built core that the build copies the faces into,
+ *  so the core never reads them from whoever runs it. */
+export const BUILT_FONTS = 'fonts';
+
+/** How many folders above the code the faces are looked for while it runs
+ *  from source: this file is four below the project's node_modules. Never
+ *  further, so a folder far outside the project, which anyone could write
+ *  to, is never read from. */
 const LEVELS_UP = 4;
 
 /**
- * The folder the faces are in: in node_modules beside the app's code, or
- * a few folders above it, found as Node finds a package. Null if it isn't
- * there.
+ * The folder the faces are in: beside the built core, or, running from
+ * source, in node_modules a few folders above the code, found as Node finds
+ * a package. Null if it isn't there.
  */
 export function fontFolder(from: string = __dirname): string | null {
+  const built = path.join(from, BUILT_FONTS);
+  if (existsSync(path.join(built, FONT_FILES[0]))) return built;
   let at = from;
   for (let level = 0; level <= LEVELS_UP; level++) {
     const folder = path.join(at, 'node_modules', PACKAGE);

@@ -4,15 +4,19 @@
 # on-device model, as one binary for Apple silicon and Intel that starts on
 # macOS 12. Frameworks newer than that are linked weakly, and every use of
 # them is behind an availability check. Needs Xcode (for the macOS 26 SDK
-# and its Swift). The binary is committed, as the launcher's native parts
-# are; the packaged app signs it with the rest.
+# and its Swift). The release builds it on a Mac and ships it in dist/native;
+# the packaged app signs it with the rest.
+#
+# Usage: scripts/build-helper.sh [output folder]   (default: src/native, where
+# the core looks for it while it runs from source)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 src="$root/native/helper/Sources"
-out="$root/src/helper/bin"
+out="${1:-$root/src/native}"
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$out"
 for arch in arm64 x86_64; do
   xcrun swiftc -O -parse-as-library -target "$arch-apple-macos12.0" \
     -Xlinker -weak_framework -Xlinker FoundationModels \

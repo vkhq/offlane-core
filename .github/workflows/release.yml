@@ -54,6 +54,9 @@ jobs:
           name: native
           path: native-out
       - name: Build
+        env:
+          # Only this workflow's builds are official (see shared/brand.ts).
+          OFFLANE_OFFICIAL_BUILD: '1'
         run: |
           npm run build
           if [ -n "$(ls -A native-out)" ]; then

@@ -1,3 +1,7 @@
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
 /** Everything on the clipboard: for each item, its content by macOS type. */
 export type PasteboardItems = [type: string, data: Buffer][][];
 
@@ -38,6 +42,20 @@ export interface LauncherNative {
   automation(bundleId: string): 'granted' | 'denied' | 'unasked' | 'unknown';
 }
 
+/** The file's name, in `native/` beside the built core, or beside this file
+ *  while it runs from source. */
+export const LAUNCHER_NATIVE_FILE = 'launcher_native.node';
+
+/** Where the native part is: the release puts it in `native/` beside the
+ *  built core; scripts/build-launcher-native.sh, beside this source file. */
+export function launcherNativePath(
+  from: string = __dirname,
+  exists: (file: string) => boolean = existsSync,
+): string {
+  const built = path.join(from, 'native', LAUNCHER_NATIVE_FILE);
+  return exists(built) ? built : path.join(from, LAUNCHER_NATIVE_FILE);
+}
+
 let native: LauncherNative | null | undefined;
 
 /** The launcher's own native part; null if it doesn't load, and then what
@@ -46,9 +64,11 @@ export function launcherNative(): LauncherNative | null {
   if (process.platform !== 'darwin') return null;
   if (native === undefined) {
     try {
-      // Required here, not imported, so it loads only on macOS. It is built
-      // beside this file by scripts/build-launcher-native.sh.
-      native = require('./launcher_native.node') as LauncherNative;
+      // Required here, not imported, so it loads only on macOS, and by a
+      // path the bundler leaves alone.
+      native = createRequire(__filename)(
+        launcherNativePath(),
+      ) as LauncherNative;
     } catch (error) {
       console.warn('[launcher] Its native part didn’t load:', error);
       native = null;

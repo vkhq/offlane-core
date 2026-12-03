@@ -260,7 +260,8 @@ export function composeCore(options: ComposeOptions): Core {
     helper: helperBinaryPath({
       packaged: isPackaged,
       resourcesPath: electron.app.resourcesPath,
-      appPath: electron.app.appPath,
+      // This file's folder: the built core's, or src/ from source.
+      coreDir: __dirname,
     }),
   });
 

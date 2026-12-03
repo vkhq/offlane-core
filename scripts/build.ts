@@ -1,72 +1,205 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Builds dist/, the part of the package the app runs: the core bundled into
-// CommonJS files that the app's own Electron binary loads from inside its
-// signed archive. Native parts are not built here; the macOS job of the
-// release workflow builds them and puts them in dist/native/ afterwards.
+// Builds dist/, the part of the package the app runs: the core and its
+// workers bundled into CommonJS files that the app's own Electron binary
+// loads from inside its signed archive, the files they read beside them
+// (the PDF engine and its WebAssembly, the fonts PDF text and subtitles are
+// written in), and the types a program loading the core is written against.
+// Native parts are not built here; the macOS job of the release workflow
+// builds them and puts them in dist/native/ afterwards.
 
 import { existsSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { build, type BuildOptions } from 'esbuild';
+import ts from 'typescript';
+
+import { BUILT_ENGINE } from '../src/pdf/worker/engine';
+import { BUILT_FONTS, FONT_FILES } from '../src/pdf/worker/fonts';
 
 /** One file the app loads, and the source it is bundled from. */
 export type Entry = { from: string; to: string };
 
 /**
- * What dist/ is made of. An entry whose source doesn't exist yet is left out,
- * so the package can be built before all of the core is in this repository.
+ * What dist/ is made of: the core, and each worker it starts by its file
+ * name beside it (pdf/pool.ts, images/pool.ts, compose.ts), so those names
+ * must not change here alone. Workers end in .cjs, so they load as CommonJS
+ * whatever the package around them says.
  */
 export const ENTRIES: readonly Entry[] = [
   { from: 'src/index.ts', to: 'core.js' },
+  { from: 'src/pdf/worker/index.ts', to: 'pdf-worker.cjs' },
+  { from: 'src/images/worker.ts', to: 'image-worker.cjs' },
+  {
+    from: 'src/engines/translationWorkerMain.ts',
+    to: 'translation-worker.cjs',
+  },
 ];
 
 /**
- * Electron is supplied at run time by the binary that loads the core, so it
- * is never bundled: a copy inside dist/ would not be the running Electron.
+ * What is never bundled. Electron is supplied at run time by the binary
+ * that loads the core: a copy inside dist/ would not be the running
+ * Electron. sharp is native and built for each Mac, so it is loaded from
+ * the package's own dependency where it is installed. The PDF engine is
+ * ESM that waits for its WebAssembly at load, so it is copied whole beside
+ * the bundle instead (see ASSETS) and loaded from there.
  */
-export const EXTERNALS: readonly string[] = ['electron'];
+export const EXTERNALS: readonly string[] = ['electron', 'sharp', 'mupdf'];
+
+/** A file copied into dist/: from a path under the project's root, to a
+ *  path under dist/. */
+export type Asset = { from: string; to: string };
+
+const fontPackage = 'node_modules/@fontsource-variable/noto-sans';
+
+/** The files the bundles read from beside themselves, with their licences. */
+export const ASSETS: readonly Asset[] = [
+  ...['mupdf.js', 'mupdf-wasm.js', 'mupdf-wasm.wasm'].map((file) => ({
+    from: `node_modules/mupdf/dist/${file}`,
+    to: `${BUILT_ENGINE}/${file}`,
+  })),
+  { from: 'node_modules/mupdf/LICENSE', to: `${BUILT_ENGINE}/LICENSE` },
+  ...FONT_FILES.map((file) => ({
+    from: `${fontPackage}/files/${file}`,
+    to: `${BUILT_FONTS}/${file}`,
+  })),
+  { from: `${fontPackage}/LICENSE`, to: `${BUILT_FONTS}/LICENSE` },
+];
+
+/** The engine's files are ESM; this, beside them, tells Node so. */
+const ENGINE_PACKAGE = { type: 'module' };
+
+/** Where the types of core.js go, and the file beside it that names them. */
+export const TYPES_DIR = 'types';
+export const CORE_TYPES = 'core.d.ts';
+
+/** `to` inside `dist`, or a throw: the build writes nowhere else, and dist/
+ *  is all the package ships and all this script ever deletes. */
+export function insideDist(dist: string, to: string): string {
+  const file = path.resolve(dist, to);
+  if (!file.startsWith(dist + path.sep)) {
+    throw new Error(`Output outside dist: ${to}`);
+  }
+  return file;
+}
+
+/**
+ * Whether the bundles are an official build (see shared/brand.ts): only when
+ * the release workflow sets OFFLANE_OFFICIAL_BUILD=1. Fixed in the bundle,
+ * so setting the variable where the core runs changes nothing.
+ */
+export const officialBuild = (env: NodeJS.ProcessEnv): boolean =>
+  env.OFFLANE_OFFICIAL_BUILD === '1';
 
 /** The esbuild settings for one entry, kept apart so a test can read them. */
-export function bundleOptions(root: string, entry: Entry): BuildOptions {
-  const dist = path.join(root, 'dist');
-  const outfile = path.resolve(dist, entry.to);
-  // An entry's output must stay in dist/, which is all the package ships and
-  // all this script ever deletes.
-  if (!outfile.startsWith(dist + path.sep)) {
-    throw new Error(`Output outside dist: ${entry.to}`);
-  }
+export function bundleOptions(
+  root: string,
+  entry: Entry,
+  dist: string = path.join(root, 'dist'),
+  env: NodeJS.ProcessEnv = process.env,
+): BuildOptions {
   return {
     absWorkingDir: root,
     entryPoints: [path.join(root, entry.from)],
-    outfile,
+    outfile: insideDist(dist, entry.to),
     bundle: true,
     platform: 'node',
     // The Node inside the oldest Electron the app ships with.
     target: 'node22',
     format: 'cjs',
     external: [...EXTERNALS],
+    define: {
+      __OFFLANE_OFFICIAL_BUILD__: officialBuild(env) ? 'true' : 'false',
+    },
     sourcemap: 'linked',
     logLevel: 'warning',
   };
 }
 
-async function main(): Promise<void> {
-  const root = path.resolve(__dirname, '..');
-  const dist = path.join(root, 'dist');
+/** Writes the declarations of src/index.ts and all it reaches into
+ *  dist/types, and dist/core.d.ts, which gives them to core.js. */
+function writeTypes(root: string, dist: string): void {
+  const config = ts.getParsedCommandLineOfConfigFile(
+    path.join(root, 'tsconfig.json'),
+    {},
+    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
+  );
+  if (!config) throw new Error('tsconfig.json could not be read.');
+  // The constant the bundler fills in is declared on its own, beside shared/.
+  const roots = ['src/index.ts', 'shared/env.d.ts'];
+  const program = ts.createProgram(
+    roots.map((file) => path.join(root, file)),
+    {
+      ...config.options,
+      noEmit: false,
+      declaration: true,
+      emitDeclarationOnly: true,
+      rootDir: root,
+      outDir: insideDist(dist, TYPES_DIR),
+    },
+  );
+  const emitted = program.emit();
+  const problems = [
+    ...ts.getPreEmitDiagnostics(program),
+    ...emitted.diagnostics,
+  ].filter((problem) => problem.category === ts.DiagnosticCategory.Error);
+  // TypeScript says it skipped the emit whenever a JSON file (the version,
+  // from package.json) has no declaration to write, so what was meant to be
+  // written is looked for instead.
+  const written = existsSync(
+    insideDist(dist, path.join(TYPES_DIR, 'src', 'index.d.ts')),
+  );
+  if (problems.length > 0 || !written) {
+    throw new Error(
+      ts.formatDiagnostics(problems, {
+        getCanonicalFileName: (name) => name,
+        getCurrentDirectory: () => root,
+        getNewLine: () => '\n',
+      }) || 'The types were not written.',
+    );
+  }
+}
+
+/** Builds the whole of dist/ for the project at `root`, into `dist`. */
+export async function buildCore(
+  root: string,
+  dist: string = path.join(root, 'dist'),
+): Promise<void> {
   // Start empty, so nothing from an older build ends up in the package.
   await rm(dist, { recursive: true, force: true });
   await mkdir(dist, { recursive: true });
-  const present = ENTRIES.filter((entry) =>
-    existsSync(path.join(root, entry.from)),
-  );
-  for (const entry of present) {
-    await build(bundleOptions(root, entry));
+  for (const entry of ENTRIES) {
+    await build(bundleOptions(root, entry, dist));
   }
+  for (const asset of ASSETS) {
+    const to = insideDist(dist, asset.to);
+    await mkdir(path.dirname(to), { recursive: true });
+    await copyFile(path.join(root, asset.from), to);
+  }
+  await writeFile(
+    insideDist(dist, path.join(BUILT_ENGINE, 'package.json')),
+    `${JSON.stringify(ENGINE_PACKAGE)}\n`,
+  );
+  writeTypes(root, dist);
+  await writeFile(
+    insideDist(dist, CORE_TYPES),
+    `export * from './${TYPES_DIR}/src/index';\n`,
+  );
+}
+
+async function main(): Promise<void> {
+  const root = path.resolve(__dirname, '..');
+  const missing = ENTRIES.filter(
+    (entry) => !existsSync(path.join(root, entry.from)),
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing: ${missing.map((entry) => entry.from).join(', ')}`,
+    );
+  }
+  await buildCore(root);
   console.log(
-    present.length > 0
-      ? `Built ${present.map((entry) => entry.to).join(', ')} in dist.`
-      : 'Nothing to bundle yet: dist is empty.',
+    `Built ${ENTRIES.map((entry) => entry.to).join(', ')} and their files in dist.`,
   );
 }
 

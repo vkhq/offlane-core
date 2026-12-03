@@ -404,16 +404,21 @@ export class HelperRunner {
   }
 }
 
-/** Where the helper is: inside the app's Resources once packaged, and in
- *  the source tree while developing. */
+/** The helper's file name. */
+export const HELPER_FILE = 'offlane-helper';
+
+/** Where the helper is: inside the app's Resources once packaged, where it
+ *  is signed with the app; while developing, in `native/` beside the core's
+ *  own code (the built core's folder, or src/ running from source), never
+ *  in the app's. */
 export function helperBinaryPath(where: {
   packaged: boolean;
   resourcesPath: string;
-  appPath: string;
+  coreDir: string;
 }): string {
   return where.packaged
-    ? path.join(where.resourcesPath, 'offlane-helper')
-    : path.join(where.appPath, 'src', 'helper', 'bin', 'offlane-helper');
+    ? path.join(where.resourcesPath, HELPER_FILE)
+    : path.join(where.coreDir, 'native', HELPER_FILE);
 }
 
 /** The helper in the app, or null outside it (see ../appProcesses.ts). */

@@ -19,10 +19,7 @@ import sharp from 'sharp';
 import { HelperError, HelperRunner } from '../../../src/helper/run';
 import { checkCapabilities } from '../../../shared/helper/checks';
 
-const binary = path.resolve(
-  __dirname,
-  '../../../src/helper/bin/offlane-helper',
-);
+const binary = path.resolve(__dirname, '../../../src/native/offlane-helper');
 const skip =
   process.platform !== 'darwin'
     ? 'the helper runs only on macOS'

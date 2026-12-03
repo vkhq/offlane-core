@@ -420,7 +420,7 @@ test('where the helper is, packaged and not', () => {
     helperBinaryPath({
       packaged: true,
       resourcesPath: '/Applications/Offlane.app/Contents/Resources',
-      appPath: '/ignored',
+      coreDir: '/ignored',
     }),
     '/Applications/Offlane.app/Contents/Resources/offlane-helper',
   );
@@ -428,8 +428,8 @@ test('where the helper is, packaged and not', () => {
     helperBinaryPath({
       packaged: false,
       resourcesPath: '/ignored',
-      appPath: '/code/offlane',
+      coreDir: '/code/offlane/.webpack/core',
     }),
-    '/code/offlane/src/helper/bin/offlane-helper',
+    '/code/offlane/.webpack/core/native/offlane-helper',
   );
 });
