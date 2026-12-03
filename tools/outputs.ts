@@ -6,7 +6,6 @@
 import { constants } from 'node:fs';
 import { lstat, open, stat } from 'node:fs/promises';
 
-import { onConnection, type OwnerKey } from '../../shared/core/owner';
 import {
   MAX_TEXT_BYTES,
   type OutputText,
@@ -77,42 +76,6 @@ export function resolveOutputs(raw: unknown, sources: OutputSources): string[] {
     }
     return job.outputPath;
   });
-}
-
-/**
- * Which page ran each run, so a run's text reaches only the page that ran
- * it: a page never gets text from a file it didn't run a tool on. A run from
- * before the app started, or whose page has gone (the window was closed
- * and opened again), belongs to no page, and the main window's page may
- * read it, as History shows it there.
- */
-export class RunOwners {
-  private owners = new Map<string, OwnerKey>();
-
-  /** Notes that the page `owner` started the runs `ids`. */
-  claim(ids: readonly string[], owner: OwnerKey) {
-    for (const id of ids) this.owners.set(id, owner);
-  }
-
-  /** Forgets a run that was taken off the list. */
-  forget(id: string) {
-    this.owners.delete(id);
-  }
-
-  /** Forgets which runs pages on `connection` started: it closed, so they
-   *  belong to no page now, as a run whose window closed does. */
-  forgetConnection(connection: string) {
-    for (const [id, owner] of this.owners) {
-      if (onConnection(owner, connection)) this.owners.delete(id);
-    }
-  }
-
-  /** Whether the page `reader` may read the run `id`'s text: one it ran,
-   *  or one whose page is no longer open (`open` says which are). */
-  mayRead(id: string, reader: OwnerKey, open: (owner: OwnerKey) => boolean) {
-    const owner = this.owners.get(id);
-    return owner === undefined || owner === reader || !open(owner);
-  }
 }
 
 /**

@@ -12,8 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { RunOwners, readOutputText } from '../../main/tools/outputs';
-import { localOwner, type OwnerKey, ownerKey } from '../../shared/core/owner';
+import { readOutputText } from '../../main/tools/outputs';
 import {
   MAX_TEXT_BYTES,
   SHOWN_CHARS,
@@ -305,59 +304,5 @@ describe('readOutputText', () => {
     const folder = path.join(dir, 'folder.txt');
     mkdirSync(folder);
     await assert.rejects(readOutputText(folder));
-  });
-});
-
-describe('RunOwners', () => {
-  const run = '11111111-1111-1111-1111-111111111111';
-  const open = (pages: number[]) => (owner: OwnerKey) =>
-    pages.some((page) => localOwner(page) === owner);
-
-  test('a run is read by the page that ran it', () => {
-    const owners = new RunOwners();
-    owners.claim([run], localOwner(1));
-    assert.equal(owners.mayRead(run, localOwner(1), open([1, 2])), true);
-  });
-
-  test('another open window’s run is refused', () => {
-    const owners = new RunOwners();
-    owners.claim([run], localOwner(1));
-    assert.equal(owners.mayRead(run, localOwner(2), open([1, 2])), false);
-  });
-
-  test('a run whose page has gone, or from before, is anyone’s', () => {
-    const owners = new RunOwners();
-    owners.claim([run], localOwner(1));
-    assert.equal(owners.mayRead(run, localOwner(2), open([2])), true);
-    const kept = '22222222-2222-2222-2222-222222222222';
-    assert.equal(owners.mayRead(kept, localOwner(2), open([1, 2])), true);
-  });
-
-  test('a run from the same page number on another connection is refused', () => {
-    const owners = new RunOwners();
-    owners.claim([run], ownerKey('c7', 1));
-    const live = () => true;
-    assert.equal(owners.mayRead(run, localOwner(1), live), false);
-    assert.equal(owners.mayRead(run, ownerKey('c7', 1), live), true);
-  });
-
-  test('a connection closing lets go of the runs its pages started', () => {
-    const owners = new RunOwners();
-    const kept = '22222222-2222-2222-2222-222222222222';
-    owners.claim([run], ownerKey('c7', 1));
-    owners.claim([kept], localOwner(1));
-    const live = () => true;
-    owners.forgetConnection('c');
-    assert.equal(owners.mayRead(run, localOwner(2), live), false);
-    owners.forgetConnection('c7');
-    assert.equal(owners.mayRead(run, localOwner(2), live), true);
-    assert.equal(owners.mayRead(kept, localOwner(2), live), false);
-  });
-
-  test('a run taken off the list is forgotten', () => {
-    const owners = new RunOwners();
-    owners.claim([run], localOwner(1));
-    owners.forget(run);
-    assert.equal(owners.mayRead(run, localOwner(2), open([1, 2])), true);
   });
 });

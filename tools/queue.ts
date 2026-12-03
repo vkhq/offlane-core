@@ -22,6 +22,14 @@ import {
 import path from 'node:path';
 
 import {
+  LOCAL_CONNECTION,
+  isOwnerKey,
+  onConnection,
+  type OwnerKey,
+  ownerKey,
+} from '../../shared/core/owner';
+import type { Principal } from '../../shared/core/principal';
+import {
   type ListShown,
   type OptionValues,
   type Options,
@@ -190,7 +198,42 @@ type SavedRun = {
   inputs: string[];
   outputs: string[];
   journal?: KeptJournal;
+  /** Whom it belongs to, and who started it; a run kept before these were
+   *  noted has neither, and is read as the app's. */
+  owner?: OwnerKey;
+  by?: Principal;
 };
+
+/** The owner of a run that no page or connection started: one the app
+ *  started itself, or one kept from before runs had owners. */
+export const APP_ITSELF: OwnerKey = ownerKey(LOCAL_CONNECTION, 'app');
+
+/** Who started a run, and whom it belongs to. */
+export type RunBy = { owner: OwnerKey; by: Principal };
+
+/** Whom a run belongs to, as the queue knows it. */
+export type RunOwner = RunBy & {
+  /** Whether the connection it was started on is still open. Every
+   *  connection from before a restart is closed, so a kept run is held by
+   *  none, and a connection's runs are let go of when it closes. */
+  held: boolean;
+};
+
+/** A principal read back from disk; anything not well formed is the app. */
+function keptPrincipal(value: unknown): Principal {
+  const { kind, grant, name } = (value ?? {}) as Record<string, unknown>;
+  if (kind === 'launcher') return { kind };
+  if (
+    kind === 'grant' &&
+    typeof grant === 'string' &&
+    grant.length <= 128 &&
+    typeof name === 'string' &&
+    name.length <= 256
+  ) {
+    return { kind, grant, name };
+  }
+  return { kind: 'app' };
+}
 
 /** What a run renamed in place, and whether Undo has renamed it back. */
 type KeptJournal = { entries: JournalEntry[]; undone: boolean };
@@ -218,6 +261,8 @@ type Entry = {
   shown?: ListShown;
   /** What it renamed in place, once done. */
   journal?: KeptJournal;
+  /** Whom it belongs to and who started it (see RunOwner). */
+  owner: RunOwner;
 };
 
 export class ToolQueue extends EventEmitter<{
@@ -247,7 +292,7 @@ export class ToolQueue extends EventEmitter<{
     }
     if (!Array.isArray(saved)) return;
     for (const run of saved) {
-      const { job, inputs, outputs, journal } = run ?? {};
+      const { job, inputs, outputs, journal, owner, by } = run ?? {};
       if (!job?.id || !finished(job.status) || !Array.isArray(outputs)) {
         continue;
       }
@@ -275,6 +320,11 @@ export class ToolQueue extends EventEmitter<{
         controller: new AbortController(),
         outputs,
         folders: [],
+        owner: {
+          owner: isOwnerKey(owner) ? owner : APP_ITSELF,
+          by: keptPrincipal(by),
+          held: false,
+        },
       });
     }
   }
@@ -288,11 +338,13 @@ export class ToolQueue extends EventEmitter<{
       .filter((entry) => finished(entry.job.status))
       .sort((a, b) => b.job.createdAt - a.job.createdAt)
       .slice(0, keptRuns)
-      .map(({ job, inputs, outputs, journal }) => ({
+      .map(({ job, inputs, outputs, journal, owner }) => ({
         job,
         inputs,
         outputs,
         ...(journal && { journal }),
+        owner: owner.owner,
+        by: owner.by,
       }));
     try {
       mkdirSync(path.dirname(file), { recursive: true });
@@ -378,6 +430,11 @@ export class ToolQueue extends EventEmitter<{
     return [...this.deps.handlers.keys()];
   }
 
+  /** Whether a tool's runs take files, links or both. */
+  takes(toolId: string): NonNullable<ToolHandler['accepts']> {
+    return this.deps.handlers.get(toolId)?.accepts ?? 'files';
+  }
+
   /** A tool's options; none, if it has no handler. */
   optionsOf(toolId: string): Options | undefined {
     return this.deps.handlers.get(toolId)?.options;
@@ -385,6 +442,25 @@ export class ToolQueue extends EventEmitter<{
 
   list(): ToolJob[] {
     return [...this.entries.values()].map((entry) => entry.job);
+  }
+
+  /** Whom a run belongs to, or undefined for one not listed. */
+  ownerOf(id: string): RunOwner | undefined {
+    const owner = this.entries.get(id)?.owner;
+    return owner && { ...owner };
+  }
+
+  /**
+   * Lets go of the runs started on `connection`, which has closed. They
+   * carry on, as work the person started does, but belong to no page now,
+   * as a run whose window closed does.
+   */
+  releaseConnection(connection: string) {
+    for (const entry of this.entries.values()) {
+      if (onConnection(entry.owner.owner, connection)) {
+        entry.owner.held = false;
+      }
+    }
   }
 
   /** Full paths of a finished job's outputs. */
@@ -477,6 +553,8 @@ export class ToolQueue extends EventEmitter<{
       /** What the tool's list showed (see ListShown), already checked. */
       shown?: ListShown;
     },
+    /** Whom its jobs belong to: the app itself unless said. */
+    who: RunBy = { owner: APP_ITSELF, by: { kind: 'app' } },
   ): ToolJob[] {
     const handler = this.deps.handlers.get(toolId);
     if (!handler) throw new Error(`This tool isn't connected yet.`);
@@ -560,6 +638,8 @@ export class ToolQueue extends EventEmitter<{
         folders: [],
         ...(isSavePlace(request.place) && { place: request.place }),
         ...(request.shown && { shown: request.shown }),
+        // A run the app started itself is held by no page.
+        owner: { ...who, held: who.owner !== APP_ITSELF },
       });
       this.emit('job-updated', job);
       return job;
