@@ -117,6 +117,29 @@ describe('paragraphs from boxes', () => {
     assert.equal(layoutText(lines, plain), 'Total £12.50\n');
   });
 
+  test('a line with a box taller than it reaches down past the next, and still comes first', () => {
+    // Read from a page: the first line's box runs into the second's.
+    const lines = [
+      line(
+        'It is a truth universally acknowledged,',
+        0.029,
+        0.068,
+        0.832,
+        0.031,
+      ),
+      line('of a good fortune.', 0.028, 0.085, 0.513, 0.016),
+      line('However little known', 0.028, 0.115, 0.82, 0.017),
+    ];
+    assert.deepEqual(
+      layoutParagraphs(lines).flatMap((one) => one.lines),
+      [
+        'It is a truth universally acknowledged,',
+        'of a good fortune.',
+        'However little known',
+      ],
+    );
+  });
+
   test('a word broken over two lines with a hyphen is made whole', () => {
     assert.equal(
       joinLines(['a beauti-', 'ful day', 'and well-', 'Known names']),

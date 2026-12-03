@@ -89,10 +89,17 @@ function boxesOf(lines: readonly RecognizedLine[]): Box[] {
   return boxes;
 }
 
+/** Whether two boxes share some of the picture's width: one is over the
+ *  other, so they are never pieces of one line. */
+const stacked = (a: Box, b: Box) =>
+  Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0;
+
 /**
  * The boxes in rows, top to bottom: a box joins a row when it shares at
  * least a third of the smaller height with the stretch of the picture's
- * height the row covers. Each row's boxes are left to right. Taken in
+ * height the row covers, and is beside every box in it, not over or under
+ * one (recognition can give a line a box much taller than its text, that
+ * reaches down into the next). Each row's boxes are left to right. Taken in
  * order from the top, a row that ends above a box can take no later box,
  * so only the rows still open are looked at: this stays quick for the
  * many thousands of lines a dense page can have.
@@ -106,7 +113,8 @@ function rowsOf(boxes: Box[]): Box[][] {
     const row = open.find(
       (one) =>
         Math.min(one.bottom, box.bottom) - Math.max(one.top, box.top) >
-        Math.min(height(box), one.least) / 3,
+          Math.min(height(box), one.least) / 3 &&
+        !one.boxes.some((other) => stacked(other, box)),
     );
     if (row) {
       row.boxes.push(box);
