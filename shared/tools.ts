@@ -700,7 +700,9 @@ export function onEngines(
   options: Options,
   choices: MacChoices,
   raw: unknown,
-  engineFor: (area: EngineArea) => Pick<EngineOffer, 'id' | 'area'> | null,
+  engineFor: (
+    area: EngineArea,
+  ) => Pick<EngineOffer, 'id' | 'area' | 'languages'> | null,
 ): { options: Options; choices: MacChoices; raw: unknown } {
   const nextOptions: Options = { ...options };
   const nextChoices: MacChoices = { ...choices };
@@ -711,7 +713,7 @@ export function onEngines(
   for (const [key, setting] of Object.entries(options)) {
     if (setting.kind !== 'macChoice') continue;
     const engine = engineFor(SOURCE_AREA[setting.source]);
-    const own = engine && engineDefinition(engine.area, engine.id)?.languages;
+    const own = engine?.languages;
     if (!own) continue;
     const { list, automatic } = languageChoices(
       setting.source,

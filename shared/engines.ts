@@ -77,6 +77,11 @@ export interface EngineOffer {
   /** What a downloaded engine keeps on this Mac, in bytes, once it is
    *  downloaded; null for macOS's, or when it isn't known. */
   onDisk: number | null;
+  /** The languages a downloaded engine works in, in place of the Mac's
+   *  list, for its area's Language option: those it has now (Tesseract's
+   *  are those downloaded), else those it is defined with (Whisper's).
+   *  Absent where the Mac's list holds. */
+  languages?: readonly string[];
 }
 
 /** An engine the app knows of: the same for every Mac. */
@@ -90,9 +95,14 @@ export type EngineDefinition = {
   parts?: readonly string[];
   /** Or the toolkit it comes in, which Settings installs as a whole. */
   toolkit?: ToolkitId;
-  /** The languages a downloaded engine works in, in place of the Mac's
-   *  list, for its area's Language option; none for macOS's own. */
+  /** The languages a downloaded engine always works in, whatever is
+   *  downloaded, for its area's Language option; none for macOS's own, or
+   *  for one whose languages are downloaded one by one (see
+   *  EngineSources.languages). */
   languages?: readonly string[];
+  /** Its languages are downloaded one by one, so its Language option ends
+   *  with "Add Language…", which opens where they are downloaded. */
+  addsLanguages?: boolean;
   /** The words for leaving the language to the engine ("Automatic"),
    *  offered before its list; none if one must be chosen. */
   automatic?: string;
@@ -140,6 +150,7 @@ export const ENGINES: readonly EngineDefinition[] = [
     area: 'text',
     name: 'Tesseract',
     parts: ['tesseract', 'tessdata-fast-eng'],
+    addsLanguages: true,
   },
   macos('speech'),
   {
@@ -227,31 +238,37 @@ export type LanguageChoices = {
   /** Undefined while the Mac's list isn't known. */
   list: readonly string[] | undefined;
   automatic?: string;
+  /** More languages can be downloaded for the engine: the option ends
+   *  with "Add Language…". */
+  adds?: true;
 };
 
 /**
  * What a Language option whose choices come from `source` offers when
- * `engine` does the work: a downloaded engine's own languages, with
- * Automatic where it hears the language itself; else this Mac's list
- * (`choices`) and the option's own automatic choice, if any. An engine of
- * another area changes nothing.
+ * `engine` does the work: a downloaded engine's own languages (see
+ * EngineOffer.languages), with its own Automatic where it hears the
+ * language itself, else the option's; else this Mac's list (`choices`)
+ * and the option's own automatic choice, if any. An engine of another
+ * area changes nothing. `engine` is undefined while the tool's engine
+ * isn't known yet: no list then, so a language only a downloaded engine
+ * has isn't let go of for the Mac's list in the meantime.
  */
 export function languageChoices(
   source: MacChoiceSource,
   choices: MacChoices,
-  engine: Pick<EngineOffer, 'id' | 'area'> | null,
+  engine: Pick<EngineOffer, 'id' | 'area' | 'languages'> | null | undefined,
   automatic?: string,
 ): LanguageChoices {
-  const definition =
-    engine && engine.area === SOURCE_AREA[source]
-      ? engineDefinition(engine.area, engine.id)
-      : undefined;
-  if (definition?.languages) {
+  if (engine === undefined) {
+    return { list: undefined, ...(automatic && { automatic }) };
+  }
+  if (engine && engine.area === SOURCE_AREA[source] && engine.languages) {
+    const definition = engineDefinition(engine.area, engine.id);
+    const words = definition?.automatic ?? automatic;
     return {
-      list: definition.languages,
-      ...((definition.automatic ?? automatic) && {
-        automatic: definition.automatic ?? automatic,
-      }),
+      list: engine.languages,
+      ...(words && { automatic: words }),
+      ...(definition?.addsLanguages && { adds: true as const }),
     };
   }
   return { list: choices[source], ...(automatic && { automatic }) };
@@ -278,6 +295,10 @@ export type EngineSources = {
   toolkit: (id: ToolkitId) => ToolkitSource | null;
   /** This Mac's memory in bytes, where known. */
   memory?: number;
+  /** The languages a downloaded engine, by id, works in now, as what is
+   *  downloaded for it says; null where that is the list it is defined
+   *  with, or it isn't downloaded. */
+  languages?: (id: string) => readonly string[] | null;
 };
 
 /** Memory in whole gigabytes, as Macs are sold: "8 GB". */
@@ -369,7 +390,14 @@ function downloadOffer(
     missing.push(part);
   }
   if (missing.length === 0) {
-    return { ...base, ready: true, download: null, onDisk };
+    const languages = sources.languages?.(engine.id) ?? engine.languages;
+    return {
+      ...base,
+      ready: true,
+      download: null,
+      onDisk,
+      ...(languages && { languages }),
+    };
   }
   return {
     ...base,

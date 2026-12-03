@@ -299,7 +299,12 @@ describe('the Language option on Whisper', () => {
       model: { availability: 'available', contextSize: 4096 },
     },
   };
-  const whisper = { id: 'whisper-small', area: 'speech' as const };
+  // As its offer has it once downloaded: the languages it works in.
+  const whisper = {
+    id: 'whisper-small',
+    area: 'speech' as const,
+    languages: WHISPER_LANGUAGES,
+  };
   const macos = { id: MACOS, area: 'speech' as const };
 
   test('lists Whisper’s languages with Automatic; on macOS, the Mac’s', () => {
