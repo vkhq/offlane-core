@@ -54,6 +54,7 @@ import {
   MozillaTranslation,
 } from './engines/translation';
 import { Whisper } from './engines/whisper';
+import { addAuditMethods, AuditLog } from './grants/audit';
 import { GrantStore } from './grants/store';
 import { MacCapabilities } from './helper/capabilities';
 import { helperBinaryPath, runHelper } from './helper/run';
@@ -200,6 +201,9 @@ export interface Core {
    *  checked here, and a revoked grant's connections are ended by
    *  whoever holds them (`onCut`). */
   grants: GrantStore;
+  /** What AI apps did: give `record` to the socket's sessions as their
+   *  `audit`, so each grant's calls are written down. */
+  audit: AuditLog;
   launcher: CoreLauncher | null;
   local: CoreLocal;
   /** Starts the work that runs on its own: downloads, the Mac's answer,
@@ -920,6 +924,13 @@ export function composeCore(options: ComposeOptions): Core {
   });
   addGrantMethods(registry, { store: grants });
 
+  // What each AI app did, a month of it, read by the app alone.
+  const audit = new AuditLog({
+    file: path.join(userData, 'core', 'audit.db'),
+    log: (message) => console.error(`[audit] ${message}`),
+  });
+  addAuditMethods(registry, { log: audit });
+
   // Open PDFs, named by id, each its owner's.
   const pdfMethods: PdfMethods = addPdfMethods(registry, {
     docs: pdfDocs,
@@ -1020,6 +1031,7 @@ export function composeCore(options: ComposeOptions): Core {
     registry,
     hub,
     grants,
+    audit,
     launcher: coreLauncher,
     local: {
       manager,
@@ -1156,6 +1168,7 @@ export function composeCore(options: ComposeOptions): Core {
     // Grants are written as they change; only the wait for ones that run
     // out is left to stop.
     step('grants', () => grants.close());
+    step('audit', () => audit.close());
   }
 }
 
