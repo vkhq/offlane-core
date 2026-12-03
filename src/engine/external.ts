@@ -11,7 +11,7 @@
 // into as a fallback. The person can also pick the file themselves.
 //
 // No Electron import, so the integration tests can use it with plain Node.
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { accessSync, constants, readdirSync } from 'node:fs';
 import os from 'node:os';
@@ -111,19 +111,40 @@ export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
   return new Promise((resolve) => {
     // Marked, so whatever the shell's start-up files print is ignored.
     const mark = '__OFFLANE_PATH__';
-    execFile(
-      shell,
-      ['-ilc', `printf '${mark}%s${mark}' "$PATH"`],
-      // Killed outright: an interactive shell ignores being asked to stop.
-      { timeout: ms, killSignal: 'SIGKILL', encoding: 'utf8' },
-      (_error, stdout) => {
-        clearTimeout(late);
-        const found = new RegExp(`${mark}(.*)${mark}`).exec(stdout ?? '')?.[1];
-        resolve((found ?? '').split(':').filter((dir) => path.isAbsolute(dir)));
-      },
-    );
-    // Something it started may hold its output open once it is gone.
-    const late = setTimeout(() => resolve([]), ms + 500);
+    let out = '';
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(late);
+      const found = new RegExp(`${mark}(.*)${mark}`).exec(out)?.[1];
+      resolve((found ?? '').split(':').filter((dir) => path.isAbsolute(dir)));
+    };
+    // In a session of its own (spawn, as execFile ignores `detached`), so
+    // nothing its start-up files or its own ending send to its process
+    // group reaches this process, which lives for days.
+    const child = spawn(shell, ['-ilc', `printf '${mark}%s${mark}' "$PATH"`], {
+      detached: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      // A shell has no reason to say much; more is cut off, not kept.
+      if (out.length < 64 * 1024) out += chunk;
+    });
+    child.on('error', finish);
+    child.on('close', finish);
+    // Killed outright, with whatever it started: an interactive shell
+    // ignores being asked to stop, and something it started may hold its
+    // output open once it is gone.
+    const late = setTimeout(() => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // Gone already.
+      }
+      finish();
+    }, ms);
   });
 }
 
