@@ -29,6 +29,7 @@ import {
   type FoundGrant,
   type HandshakeEnv,
 } from '../src/transport/handshake';
+import { Limits } from '../src/transport/limits';
 import type { PeerInfo } from '../src/transport/peer';
 import { listen, type CoreServer } from '../src/transport/server';
 import { Sessions, type SessionOptions } from '../src/transport/session';
@@ -191,6 +192,9 @@ const start = async (
     audit: (principal, entry) => partial.audits.push({ principal, entry }),
     log: (line) => partial.log.push(line),
     helloWithinMs: 300,
+    // These tests refuse many hellos from one fake pid; the limit on that is
+    // tested on its own.
+    limits: new Limits({ maxFailedHellos: 1_000 }),
     ...over.session,
   });
   const server = await listen(file, {

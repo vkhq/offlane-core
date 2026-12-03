@@ -31,6 +31,7 @@ import {
   HELLO_WITHIN_MS,
   SECRET_BYTES,
 } from './handshake';
+import { Limits } from './limits';
 import type { Connection, ConnectionHandler } from './server';
 
 /** Calls one connection may have under way at once. */
@@ -64,6 +65,12 @@ export type SessionOptions = {
   log?: (line: string) => void;
   helloWithinMs?: number;
   maxInFlight?: number;
+  /**
+   * The limits shared by every connection: a grant's connections and calls,
+   * and processes that keep failing to say hello. Made here when not given,
+   * so they always apply.
+   */
+  limits?: Limits;
   /** For tests: where random bytes come from. */
   random?: (size: number) => Buffer;
 };
@@ -105,6 +112,18 @@ const NO_BYTES: CoreError = {
   code: ErrorCode.failed,
   message: 'The answer had no data to send.',
 };
+const TOO_FAST: CoreError = {
+  code: ErrorCode.rateLimited,
+  message: 'Too many calls. Try again in a moment.',
+};
+const TOO_MANY_FAILED: CoreError = {
+  code: ErrorCode.rateLimited,
+  message: 'Too many failed attempts to connect. Try again in a minute.',
+};
+const TOO_MANY_CONNECTIONS: CoreError = {
+  code: ErrorCode.rateLimited,
+  message: 'This app has too many connections open.',
+};
 
 /** A fresh connection id: 16 letters and digits a key can be made from. */
 const newConnectionId = (random: (size: number) => Buffer) =>
@@ -115,12 +134,15 @@ const newConnectionId = (random: (size: number) => Buffer) =>
  * connections can be cut at once. Give `serve` to the server as its
  * `onConnection`.
  */
+/** What each session is given: the options, with the limits always there. */
+type SessionSettings = SessionOptions & { limits: Limits };
+
 export class Sessions {
-  readonly #options: SessionOptions;
+  readonly #options: SessionSettings;
   readonly #live = new Set<Session>();
 
   constructor(options: SessionOptions) {
-    this.#options = options;
+    this.#options = { ...options, limits: options.limits ?? new Limits() };
   }
 
   /** Starts serving a connection the socket has let in. */
@@ -173,7 +195,7 @@ type InFlight = { controller: AbortController };
 
 class Session {
   readonly #connection: Connection;
-  readonly #options: SessionOptions;
+  readonly #options: SessionSettings;
   readonly #gone: (session: Session) => void;
   readonly #id: string;
   readonly #nonce: Buffer;
@@ -183,12 +205,14 @@ class Session {
   #phase: Phase = 'waiting';
   #info: SessionInfo | null = null;
   #events: ConnectionEvents | null = null;
+  /** The grant whose connection this is, once it holds one of its places. */
+  #joined: string | null = null;
 
   readonly handler: ConnectionHandler;
 
   constructor(
     connection: Connection,
-    options: SessionOptions,
+    options: SessionSettings,
     gone: (session: Session) => void,
   ) {
     this.#connection = connection;
@@ -207,6 +231,9 @@ class Session {
     this.#deadline = setTimeout(() => {
       if (this.#phase === 'waiting' || this.#phase === 'checking') {
         this.#log('A connection said no hello in time.');
+        // Only silence counts against the client: a hello still being
+        // checked is late because of the core, not because of it.
+        if (this.#phase === 'waiting') this.#helloFailed();
         this.close();
       }
     }, options.helloWithinMs ?? HELLO_WITHIN_MS);
@@ -276,6 +303,11 @@ class Session {
     }
   }
 
+  /** Counts a failed hello against the process on the other end. */
+  #helloFailed() {
+    this.#options.limits.helloFailed(this.#connection.peer.pid);
+  }
+
   /** Answers once, then closes: how every refused handshake ends. */
   #refuse(id: number | null, error: CoreError) {
     if (id !== null) this.#answer(id, { error });
@@ -285,6 +317,7 @@ class Session {
   #message(incoming: Incoming) {
     if (this.#phase === 'closed') return;
     if (incoming.type !== 'request' && incoming.type !== 'notification') {
+      if (this.#phase !== 'ready') this.#helloFailed();
       this.close();
       return;
     }
@@ -294,7 +327,17 @@ class Session {
     if (this.#phase === 'waiting') {
       if (message.method !== 'hello' || id === null) {
         this.#log('A connection called before it said hello.');
+        this.#helloFailed();
         this.#refuse(id, SAY_HELLO_FIRST);
+        return;
+      }
+      // A process that keeps failing is turned away before anything it
+      // sends is checked, so it can't make the core look up keys for it.
+      if (this.#options.limits.helloRefused(this.#connection.peer.pid)) {
+        this.#log(
+          `A hello from pid ${this.#connection.peer.pid} was turned away for now.`,
+        );
+        this.#refuse(id, TOO_MANY_FAILED);
         return;
       }
       this.#phase = 'checking';
@@ -304,6 +347,7 @@ class Session {
     if (this.#phase === 'checking') {
       // Nothing is read until the client has its answer to `hello`.
       this.#log('A connection called before it was let in.');
+      this.#helloFailed();
       this.#refuse(id, SAY_HELLO_FIRST);
       return;
     }
@@ -333,6 +377,7 @@ class Session {
       if (this.#phase !== 'checking') return;
       if (error instanceof HandshakeRefused) {
         this.#log(`A hello from pid ${info.pid} was refused: ${error.why}.`);
+        this.#helloFailed();
         this.#refuse(id, unauthenticated(error.message));
       } else {
         this.#log(`A hello from pid ${info.pid} couldn't be checked.`);
@@ -341,6 +386,17 @@ class Session {
       return;
     }
     if (this.#phase !== 'checking') return;
+    const principal = admitted.principal;
+    if (principal.kind === 'grant') {
+      if (!this.#options.limits.joinGrant(principal.grant, this.#id)) {
+        this.#log(
+          `A connection for grant ${principal.grant} was one too many.`,
+        );
+        this.#refuse(id, TOO_MANY_CONNECTIONS);
+        return;
+      }
+      this.#joined = principal.grant;
+    }
     clearTimeout(this.#deadline);
     this.#info = {
       connection: this.#id,
@@ -363,6 +419,15 @@ class Session {
     const info = this.#info;
     if (!info) return;
     const { id, method } = request;
+    // Every call a grant makes counts, whatever becomes of it, so asking for
+    // methods that don't exist is no way round the limit.
+    if (
+      info.principal.kind === 'grant' &&
+      !this.#options.limits.takeCall(info.principal.grant)
+    ) {
+      this.#answer(id, { error: TOO_FAST });
+      return;
+    }
     if (this.#inFlight.has(id)) {
       this.#answer(id, { error: SAME_ID });
       return;
@@ -422,6 +487,10 @@ class Session {
     this.#inFlight.clear();
     this.#events?.close();
     this.#events = null;
+    if (this.#joined !== null) {
+      this.#options.limits.leaveGrant(this.#joined, this.#id);
+      this.#joined = null;
+    }
     try {
       this.#options.forgetConnection(this.#id);
     } catch {
