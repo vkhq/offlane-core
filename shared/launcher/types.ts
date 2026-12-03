@@ -1,0 +1,507 @@
+// The launcher's shared types, used by the main process and the launcher page.
+// No Electron, Node or React imports, since both sides load this.
+import type { ExternalToolId } from '../externalTools';
+import type { FileKind } from '../fileKinds';
+import type { SettingValue } from '../tools';
+import type { SavedFile } from '../types';
+import type { CantRun } from './cantRun';
+import type { CalcAnswer } from './calc/types';
+import type { ClipboardSettings, ClipKind } from './clipboard';
+import type { BindingRow } from './bindings';
+import type { FinderContext } from './finder';
+import type { FrecencyTable } from './frecency';
+import type { Permission, PermissionRow } from './permissions';
+import type { QuicklinkSummary } from './quicklinks';
+import type { LauncherView } from './views';
+import type { PinRow, PinState } from './pins';
+import type { HintId } from './hints';
+
+/** Where an item came from. */
+export type Source =
+  | 'tool'
+  | 'command'
+  | 'app'
+  | 'file'
+  | 'output'
+  | 'setting'
+  | 'fallback'
+  | 'context'
+  | 'calc'
+  | 'quicklink'
+  | 'library'
+  | 'timer'
+  | 'new-timer'
+  | 'clip'
+  | 'snippet'
+  | 'script'
+  | 'held'
+  | 'run'
+  | 'hint';
+
+/** What can be done to an item: a tool opens (now, or in a background
+ *  tab), a command runs, an app opens, shows in Finder or has its path
+ *  copied, a file those and more, an answer and what it answers are copied,
+ *  a quicklink is filled in, changed or deleted, or added from the library,
+ *  a timer is started or cancelled, a copy kept in clipboard history is
+ *  pinned or deleted, a snippet inserted, copied, changed or deleted, a
+ *  row offered for held files done or opened to adjust, and any but a file
+ *  can have its ranking reset. Main
+ *  runs each by id, and refuses one the item doesn't have. */
+export type ActionId =
+  | 'open'
+  | 'open-background'
+  | 'run'
+  | 'reveal'
+  | 'copy-file'
+  | 'copy-path'
+  | 'copy-name'
+  | 'quick-look'
+  | 'open-in-tool'
+  | 'quick-run'
+  | 'trash'
+  | 'copy-result'
+  | 'copy-expression'
+  | 'fill'
+  | 'edit'
+  | 'delete'
+  | 'add'
+  | 'start-timer'
+  | 'cancel-timer'
+  | 'set-alias'
+  | 'set-hotkey'
+  | 'reset-ranking'
+  | 'paste-clip'
+  | 'copy-clip'
+  | 'open-link'
+  | 'download-video'
+  | 'pin'
+  | 'unpin'
+  | 'hide-item'
+  | 'save-elsewhere'
+  | 'delete-clip'
+  | 'delete-all-clips'
+  | 'insert-snippet'
+  | 'copy-snippet'
+  | 'edit-snippet'
+  | 'delete-snippet'
+  | 'run-script'
+  | 'do'
+  | 'adjust'
+  | 'hold'
+  | 'dismiss'
+  | 'try-again'
+  | 'change-settings'
+  | 'undo'
+  | 'repeat';
+
+/** Where an action is in the ⌘K panel, in this order: what is done to the
+ *  item itself, to its file, the tools it can go to, and what can't be
+ *  undone. */
+export type ActionGroup = 'main' | 'file' | 'tools' | 'danger';
+
+/** One action as the ⌘K panel lists it (`launcher:actions`). */
+export interface ActionDescriptor {
+  id: ActionId;
+  title: string;
+  group: ActionGroup;
+  /** Other words it is found by in the panel. */
+  keywords?: string[];
+  /** Its key in the launcher: "↵", "⌘↵". */
+  shortcut?: string;
+  /** Shown in red, and asked for twice. */
+  destructive?: boolean;
+  /** For actions that open a tool: which. */
+  toolId?: string;
+  /** For a quick run: which of the tool's choices, by its id. */
+  choice?: string;
+  /** For one of a run's files: which, in the order it made them. */
+  index?: number;
+}
+
+/** One row in the results. */
+export interface LauncherItem {
+  /** Stable across launches: `${source}:${key}`, e.g. "tool:video-to-gif". */
+  id: string;
+  source: Source;
+  title: string;
+  /** A second line: the tool's group, an app's folder… */
+  subtitle?: string;
+  keywords?: string[];
+  /** What it does, in a sentence: a tool's. Its words find it too, after
+   *  its name and keywords. */
+  description?: string;
+  /** For quicklinks: one of their icons, by name (quicklinkIcons.ts). */
+  symbol?: string;
+  /** For files: which tools can take it. */
+  kind?: FileKind;
+  /** It is asked for twice. */
+  confirm?: boolean;
+  /** For a copy in clipboard history: what it is. */
+  clip?: ClipKind;
+  /** The short name it goes by of its own, shown beside it: a snippet's
+   *  keyword. Typed alone, it puts the item first. */
+  alias?: string;
+  /** What a list view's side pane shows of it. */
+  detail?: ItemDetail;
+  /** For files: it is a folder (and has no kind). */
+  folder?: boolean;
+  /** For a tool's row offered for held files: what ↵ does with it, said
+   *  at its right. */
+  does?: 'run' | 'open';
+  /** Why it can't be done now, for a row shown dimmed: "Already MP3". */
+  dimmed?: string;
+  /** A run just ended, not yet seen in a show: it is selected first. */
+  fresh?: true;
+  /** An icon main makes and caches (an app's), asked for by key with
+   *  `launcher:icons` once its row shows. */
+  icon?: { type: 'cached'; key: string };
+  /** What can be done to it, the first being what ↵ does. */
+  actions: ActionId[];
+}
+
+/** What a side pane shows of an item: only what is seen, never more. */
+export interface ItemDetail {
+  /** The start of its text. */
+  text?: string;
+  /** A picture of it, as a data: URL. */
+  image?: string;
+  /** A colour to show, one main has checked is a colour. */
+  colour?: string;
+  metadata: { label: string; value: string }[];
+}
+
+/** The page asks main to do something to an item (`launcher:run`). */
+export interface RunRequest {
+  itemId: string;
+  action: ActionId;
+  /** What was typed when it ran. */
+  query: string;
+  /** For open-in-tool and quick-run: which. */
+  toolId?: string;
+  /** For quick-run: which of the tool's choices, by its id. Main checks
+   *  it is one it offered. */
+  choice?: string;
+  /** For a run's row: which of the files it made, if not the first. */
+  index?: number;
+  /** For the calculator's answer, which only the page knows. */
+  calc?: CalcAnswer;
+  /** For a quicklink: what it is filled with, by name. */
+  args?: Record<string, string>;
+}
+
+/** An item with the score it ranked by, so results ranked in main and in
+ *  the page can be merged into one list. */
+export interface ScoredItem {
+  item: LauncherItem;
+  score: number;
+}
+
+/** The page asks main for the items only it knows (apps) that match what
+ *  was typed (`launcher:search`); an empty query asks for the ones used
+ *  most. */
+export interface SearchRequest {
+  /** Rises with each request: an answer to an older one is dropped. */
+  requestId: number;
+  query: string;
+  /** Only files of these kinds, for a tool picked first: no apps, and no
+   *  folders. Checked in main. */
+  kinds?: FileKind[];
+}
+
+/** Main's answer: its apps, scored as rank() and suggest() score. */
+export interface SearchResponse {
+  requestId: number;
+  items: ScoredItem[];
+  /** Files Offlane made lately, in order: when only they are searched, or
+   *  nothing is typed. */
+  outputs?: LauncherItem[];
+  /** Copies kept in clipboard history, newest first: when only they are
+   *  searched. */
+  clips?: LauncherItem[];
+}
+
+/** Results that take main a while to find (files), sent as they come with
+ *  `launcher:results`. Each replaces the one before for its request. */
+export interface ResultsChunk {
+  requestId: number;
+  source: 'file';
+  /** Best first, ranked among themselves only. */
+  items: ScoredItem[];
+  /** Whether that is all. */
+  done: boolean;
+  /** Why there are none, if there is something to say. */
+  note?: string;
+}
+
+/** Main's answer to a run request: it is done, or a view to push. */
+export type RunResult =
+  | RunDone
+  | { kind: 'push'; viewId: string; view: LauncherView };
+
+export interface RunDone {
+  kind: 'done';
+  /** Whether the panel was hidden for it. */
+  hide: boolean;
+  /** Not done yet: a destructive action, to be asked for again at once. */
+  confirm?: boolean;
+  /** Not done: macOS won't let Offlane, and this is how to say so. */
+  refused?: string;
+  /** The quick conversion it started, shown under the search field. */
+  job?: string;
+  /** Goes back from the view it was done in. */
+  pop?: boolean;
+  /** A short note of what happened, e.g. "Paused 2 downloads". */
+  toast?: string;
+  /** The panel shows the note a moment, then hides, unless a key is
+   *  pressed or the pointer moved meanwhile (laterHide.ts). */
+  thenHide?: boolean;
+  /** The note takes reading: it is seen a little longer first. */
+  slow?: boolean;
+}
+
+/** Channel names for the launcher's IPC. */
+export const LAUNCHER_IPC = {
+  actions: 'launcher:actions',
+  cancel: 'launcher:cancel',
+  context: 'launcher:context',
+  formResolve: 'launcher:form-resolve',
+  formSubmit: 'launcher:form-submit',
+  formTool: 'launcher:form-tool',
+  choose: 'launcher:choose',
+  held: 'launcher:held',
+  hide: 'launcher:hide',
+  dragOut: 'launcher:drag-out',
+  holdFiles: 'launcher:hold-files',
+  holdLink: 'launcher:hold-link',
+  keepOpen: 'launcher:keep-open',
+  keptOpen: 'launcher:kept-open',
+  paste: 'launcher:paste',
+  holdItems: 'launcher:hold-items',
+  icons: 'launcher:icons',
+  jobAction: 'launcher:job-action',
+  jobs: 'launcher:jobs',
+  finished: 'launcher:finished',
+  undo: 'launcher:undo',
+  typed: 'launcher:typed',
+  menuHeight: 'launcher:menu-height',
+  menuReady: 'launcher:menu-ready',
+  painted: 'launcher:painted',
+  pill: 'launcher:pill',
+  searched: 'launcher:searched',
+  pushView: 'launcher:push-view',
+  recordHotkey: 'launcher:record-hotkey',
+  release: 'launcher:release',
+  ready: 'launcher:ready',
+  results: 'launcher:results',
+  run: 'launcher:run',
+  search: 'launcher:search',
+  shown: 'launcher:shown',
+  state: 'launcher:state',
+  viewPatch: 'launcher:view-patch',
+  viewSearch: 'launcher:view-search',
+  willHide: 'launcher:will-hide',
+} as const;
+
+/** What the empty launcher offers to paste. */
+export type CopiedThing = 'files' | 'image';
+
+/** What ⌘V did: held something, or nothing, and then the text goes in the
+ *  field, or why there is none. */
+export type PasteAnswer = { held: true } | { held: false; note?: string };
+
+/** What main noticed as the panel showed (`launcher:context`), sent after
+ *  `launcher:shown`, each part as it is known. */
+export interface LauncherContext {
+  /** The site of a web link on the clipboard. The link stays in main. */
+  clipboardHost?: string;
+  /** What couldn't be said meanwhile: macOS refused the notification. */
+  note?: string;
+  /** Files or a picture on the clipboard, not read: only that they are. */
+  copied?: CopiedThing;
+  /** The app in front, by name. */
+  frontApp?: string;
+  /** That macOS won't let Offlane ask Finder what is selected. What is
+   *  selected, when it can be asked, is held (`launcher:held`). */
+  finder?: FinderContext;
+  /** The screenshot or download made just now, as a row, if Just Now is
+   *  on and there is one. Its id names no path. */
+  justNow?: LauncherItem;
+}
+
+/** What the page asks main for each time it shows (`launcher:state`). */
+export interface LauncherState {
+  /** Programs turned on in Settings › Toolkits: their tools are listed. */
+  enabledExternal: ExternalToolId[];
+  /** The tools that can do their work: only these are listed. It doesn't
+   *  change while the app runs. */
+  ready: string[];
+  /** Why this Mac can't run each of them that it can't now, by tool id:
+   *  its row is dimmed, saying so. */
+  cantRun: Record<string, CantRun>;
+  /** What use has taught the launcher, for ranking (launcher.json). */
+  frecency: FrecencyTable;
+  affinity: Record<string, FrecencyTable>;
+  /** The short names the person gave items, by id. */
+  aliases: Record<string, string>;
+  /** The links the person saved. */
+  quicklinks: QuicklinkSummary[];
+  /** How numbers are written, as macOS is set: "de-DE". */
+  locale: string;
+  /** Whether clipboard history is on: its command and its scope are. */
+  clipboardHistory: boolean;
+  /** What is pinned to the empty launcher, and what is never listed. */
+  pins: PinState;
+  /** What ↵ does on a file found (Settings › Launcher). */
+  returnOnFile: LauncherSettings['returnOnFile'];
+  /** How long the second ↵ may take, in milliseconds. */
+  confirmMs: number;
+  /** What was searched lately, the newest first, for ↑; memory only. */
+  past: string[];
+  /** The first-run hints still to show at the end of the empty launcher. */
+  hints: HintId[];
+}
+
+/** The launcher's settings, kept in launcher.json (Settings › Launcher). */
+export interface LauncherSettings {
+  /** Off: no hotkey and no panel. */
+  enabled: boolean;
+  /** Its hotkey, as accelerator text ("Alt+Space"). */
+  hotkey: string;
+  /** Whether it asks Finder what is selected, on each show. */
+  useFinderSelection: boolean;
+  /** Whether its icon is in the menu bar, while it is on. */
+  showInMenuBar: boolean;
+  /** The display it shows on: the pointer's, or the front window's. */
+  showOn: 'cursor' | 'key-window';
+  /** Whether a notification says a run has ended, while it is hidden. */
+  notifyRuns: boolean;
+  /** Whether what is copied is kept, and for how long. */
+  clipboardHistory: ClipboardSettings;
+  /** The folder whose scripts are commands; null while that is off. */
+  scriptsFolder: string | null;
+  /** What ↵ does on a file found: opens it, or shows what can be done
+   *  with it, as ⇥ does. */
+  returnOnFile: 'open' | 'actions';
+  /** Where every tool run saves: the save folder, or beside the file it
+   *  ran on where it can. */
+  saveResults: 'folder' | 'beside';
+  /** How long the second ↵ (or ⌘.) may take, in seconds. */
+  confirmSeconds: 2 | 5;
+  /** Whether a screenshot or download made in the last two minutes is
+   *  offered as the launcher shows (Just Now). */
+  justNow: boolean;
+}
+
+/** Whether Offlane opens at login: macOS keeps it, and may want the person to
+ *  allow it in System Settings first. */
+export type OpenAtLogin = 'on' | 'off' | 'needs-approval';
+
+/** A change to the settings. */
+export type LauncherSettingsPatch = Partial<
+  Omit<LauncherSettings, 'clipboardHistory' | 'scriptsFolder'> & {
+    openAtLogin: boolean;
+    clipboardHistory: Partial<Omit<ClipboardSettings, 'excludedApps'>>;
+  }
+>;
+
+/** The settings, and how they stand now, for Settings › Launcher. */
+export interface LauncherSettingsState extends LauncherSettings {
+  /** Whether macOS gave the launcher its hotkey; false when another app
+   *  holds it. True while the launcher is off. */
+  hotkeyOk: boolean;
+  /** Null where it can't be had: in development. */
+  openAtLogin: OpenAtLogin | null;
+  /** The aliases and hotkeys given to items. */
+  bindings: BindingRow[];
+  /** What is pinned, and what is hidden from the launcher. */
+  pins: PinRow[];
+  /** A hotkey just asked for that couldn't be had: the one before stays. */
+  rejected?: string;
+  /** Why the launcher's encrypted database can't be opened, if it can't,
+   *  and what resetting it deletes: all of it, or only clipboard history. */
+  databaseProblem?: { message: string; resets: 'all' | 'clipboard' };
+  /** What macOS lets it do. */
+  permissions: PermissionRow[];
+  /** Script commands: how many are listed, and why none can be, if so. */
+  scripts: { count: number; problem?: string };
+}
+
+/** Channels for Settings › Launcher, sent by the main window only. */
+export const LAUNCHER_SETTINGS_IPC = {
+  get: 'launcher-settings:get',
+  set: 'launcher-settings:set',
+  startRecording: 'launcher-settings:start-recording',
+  stopRecording: 'launcher-settings:stop-recording',
+  resetLearning: 'launcher-settings:reset-learning',
+  removeBinding: 'launcher-settings:remove-binding',
+  openLoginItems: 'launcher-settings:open-login-items',
+  resetDatabase: 'launcher-settings:reset-database',
+  addExcludedApp: 'launcher-settings:add-excluded-app',
+  removeExcludedApp: 'launcher-settings:remove-excluded-app',
+  requestPermission: 'launcher-settings:request-permission',
+  openScriptsFolder: 'launcher-settings:open-scripts-folder',
+  chooseScriptsFolder: 'launcher-settings:choose-scripts-folder',
+  turnOffScripts: 'launcher-settings:turn-off-scripts',
+  removePin: 'launcher-settings:remove-pin',
+} as const;
+
+/** What the main window's preload exposes as `window.launcherSettings`. */
+export interface LauncherSettingsApi {
+  get(): Promise<LauncherSettingsState>;
+  /** Changes settings; a new hotkey is tried at once (see `rejected`). */
+  set(patch: LauncherSettingsPatch): Promise<LauncherSettingsState>;
+  /** While a new hotkey is being pressed, the current one doesn't fire. */
+  startRecording(): Promise<void>;
+  stopRecording(): Promise<void>;
+  /** Deletes an item's alias and hotkey. */
+  removeBinding(itemId: string): Promise<LauncherSettingsState>;
+  /** Shows System Settings › Login Items. */
+  openLoginItems(): Promise<void>;
+  /** Forgets frecency, affinity and Calculator History; settings stay. */
+  resetLearning(): Promise<void>;
+  /** Deletes what in the launcher's database can't be read, and starts it
+   *  afresh: all of it, with its key, or only clipboard history. */
+  resetDatabase(): Promise<LauncherSettingsState>;
+  /** Has the person choose an app clipboard history is to leave alone. */
+  addExcludedApp(): Promise<LauncherSettingsState>;
+  removeExcludedApp(bundleId: string): Promise<LauncherSettingsState>;
+  /** Asks macOS for one, or shows where it can be changed. */
+  requestPermission(name: Permission): Promise<void>;
+  /** Shows the scripts folder in Finder: Offlane's own, made now, if there
+   *  is none yet, which turns script commands on. */
+  openScriptsFolder(): Promise<LauncherSettingsState>;
+  /** Has the person choose the scripts folder. */
+  chooseScriptsFolder(): Promise<LauncherSettingsState>;
+  /** Turns script commands off, forgetting which were approved. */
+  turnOffScripts(): Promise<LauncherSettingsState>;
+  /** Unpins one, or brings one hidden back to the launcher. */
+  removePin(id: string): Promise<LauncherSettingsState>;
+}
+
+/** main → main window: open a page (a tool, History, Settings…). */
+export const APP_OPEN = 'app:open';
+
+/**
+ * What main sends the main window with APP_OPEN: the route to open, such as
+ * "/trim-video" (in a new tab), "/history" or "/settings" (its modal). Main
+ * builds it from a checked item, never from the launcher page's text.
+ */
+export interface OpenRequest {
+  path: string;
+  /** Open it in a tab behind the current one (⌘↵ in the launcher). */
+  background?: boolean;
+  /** Files to open it with, as if added there. The page never learns their
+   *  paths. */
+  items?: SavedFile[];
+  /** The option values to open it with, as main worked them out for the
+   *  files (a choice offered for them). */
+  values?: Record<string, SettingValue>;
+  /** A link to open it with, as if pasted there. */
+  link?: string;
+  /** Start at once with what it was opened with: look the link up. The
+   *  page does so once, when it first shows. */
+  start?: true;
+  /** The app it was opened from, which it offers to go back to once it
+   *  has run: by name, or "" where that isn't known. */
+  from?: string;
+}

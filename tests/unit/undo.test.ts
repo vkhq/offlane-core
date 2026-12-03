@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+
+import {
+  type Fingerprint,
+  undoNote,
+  undoPlan,
+} from '../../shared/launcher/undo';
+import { runs } from './quickRunsFake';
+
+const print = (more: Partial<Fingerprint> = {}): Fingerprint => ({
+  size: 10,
+  mtimeMs: 5,
+  ino: 1,
+  file: true,
+  ...more,
+});
+
+describe('what Undo may move to the Trash', () => {
+  const plan = (more: Partial<Parameters<typeof undoPlan>[0]> = {}) =>
+    undoPlan({
+      made: ['/out/a.mov'],
+      recorded: new Map([['/out/a.mov', print()]]),
+      now: new Map([['/out/a.mov', print()]]),
+      originals: new Set(['/in/a.mov']),
+      others: new Set(),
+      ...more,
+    });
+
+  test('a file the run recorded, unchanged', () => {
+    assert.deepEqual(plan(), { trash: ['/out/a.mov'], left: [] });
+  });
+
+  test('one changed, replaced, made a link, or gone since, is left', () => {
+    for (const now of [
+      print({ size: 11 }),
+      print({ mtimeMs: 6 }),
+      print({ ino: 2 }),
+      print({ file: false }),
+      null,
+    ]) {
+      assert.deepEqual(plan({ now: new Map([['/out/a.mov', now]]) }).trash, []);
+    }
+  });
+
+  test('never an original, nor what another run made, nor one never recorded', () => {
+    assert.deepEqual(plan({ originals: new Set(['/out/a.mov']) }).trash, []);
+    assert.deepEqual(plan({ others: new Set(['/out/a.mov']) }).trash, []);
+    assert.deepEqual(plan({ recorded: new Map() }).trash, []);
+    assert.deepEqual(
+      plan({ recorded: new Map([['/out/a.mov', null]]) }).trash,
+      [],
+    );
+  });
+
+  test('what it says', () => {
+    assert.equal(undoNote(5, 0), 'Moved 5 files to the Trash');
+    assert.equal(undoNote(1, 0), 'Moved 1 file to the Trash');
+    assert.equal(
+      undoNote(4, 1),
+      'Moved 4 files to the Trash. Left 1 file changed since',
+    );
+    assert.equal(undoNote(0, 0), 'Nothing to undo');
+  });
+});
+
+describe('Undo', () => {
+  /** Runs over a file system in memory, where what is trashed goes. */
+  function undoable() {
+    const files = new Map<string, Fingerprint>();
+    const trashed: string[] = [];
+    const setup = runs({
+      look: async (file) => files.get(file) ?? null,
+      trash: async (file) => {
+        trashed.push(file);
+        files.delete(file);
+      },
+    });
+    /** Runs `inputs` to their end, each making "<name>-muted.mov". */
+    const run = (inputs: string[], first: number) => {
+      const id = setup.quick.start({ toolId: 'mute-video', paths: inputs });
+      inputs.forEach((input, at) => {
+        const name = input.split('/').pop()!.replace('.mov', '');
+        files.set(`/out/${name}-muted.mov`, print({ ino: first + at }));
+        setup.end(`${first + at}`, { status: 'done' });
+      });
+      return id;
+    };
+    return { ...setup, files, trashed, run };
+  }
+
+  test('⌘Z within ten seconds moves the run’s files; a second does nothing', async () => {
+    const { quick, trashed, run, clock } = undoable();
+    run(['/in/a.mov', '/in/b.mov'], 0);
+    clock.now += 9000;
+    assert.equal(await quick.undoLatest(), 'Moved 2 files to the Trash');
+    assert.deepEqual(trashed, ['/out/a-muted.mov', '/out/b-muted.mov']);
+    assert.equal(await quick.undoLatest(), 'Nothing to undo');
+    assert.equal(trashed.length, 2);
+    assert.deepEqual(quick.list(), []);
+  });
+
+  test('two ⌘Z at once: once', async () => {
+    const { quick, trashed, run } = undoable();
+    run(['/in/a.mov'], 0);
+    const [first, second] = await Promise.all([
+      quick.undoLatest(),
+      quick.undoLatest(),
+    ]);
+    assert.equal(first, 'Moved 1 file to the Trash');
+    assert.equal(second, 'Nothing to undo');
+    assert.equal(trashed.length, 1);
+  });
+
+  test('after ten seconds the key does nothing', async () => {
+    const { quick, trashed, run, clock } = undoable();
+    run(['/in/a.mov'], 0);
+    clock.now += 10_001;
+    assert.equal(await quick.undoLatest(), 'Nothing to undo');
+    assert.deepEqual(trashed, []);
+  });
+
+  test('a file edited since is left alone, and said', async () => {
+    const { quick, trashed, run, files } = undoable();
+    run(['/in/a.mov', '/in/b.mov'], 0);
+    files.set('/out/a-muted.mov', print({ ino: 0, size: 99 }));
+    assert.equal(
+      await quick.undoLatest(),
+      'Moved 1 file to the Trash. Left 1 file changed since',
+    );
+    assert.deepEqual(trashed, ['/out/b-muted.mov']);
+  });
+
+  test('its row, for its ten minutes, from ⌘K', async () => {
+    const { quick, trashed, run, clock } = undoable();
+    const id = run(['/in/a.mov'], 0);
+    quick.list();
+    quick.closed();
+    const [row] = quick.finished();
+    assert.ok(row.actions.includes('undo'));
+    clock.now += 9 * 60_000;
+    assert.equal(await quick.undoRow(`run:${id}`), 'Moved 1 file to the Trash');
+    assert.deepEqual(trashed, ['/out/a-muted.mov']);
+    assert.deepEqual(quick.finished(), []);
+    assert.throws(() => quick.undoRow(`run:${id}`), /offered/);
+  });
+
+  test('a folder the run made for its files goes once they leave it empty', async () => {
+    const files = new Map<string, Fingerprint>();
+    const trashed: string[] = [];
+    // What is in each folder, as the disk would say.
+    const inside = new Map<string, string[]>();
+    const setup = runs({
+      look: async (file) => files.get(file) ?? null,
+      trash: async (file) => {
+        trashed.push(file);
+        files.delete(file);
+        for (const [dir, names] of inside) {
+          inside.set(
+            dir,
+            names.filter((name) => `${dir}/${name}` !== file),
+          );
+        }
+      },
+      emptyFolder: async (dir) =>
+        (inside.get(dir) ?? ['not known']).every(
+          (name) => name === '.DS_Store',
+        ),
+    });
+    const { quick, folders, end } = setup;
+    // Two runs: one whose folder holds only its file, one whose folder
+    // the person put a file of their own in. The save folder itself is
+    // never one a run made.
+    quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+    folders.set('0', ['/out']);
+    inside.set('/out', ['a-muted.mov', '.DS_Store']);
+    files.set('/out/a-muted.mov', print({ ino: 0 }));
+    end('0', { status: 'done' });
+    assert.equal(await quick.undoLatest(), 'Moved 1 file to the Trash');
+    assert.deepEqual(trashed, ['/out/a-muted.mov', '/out']);
+
+    trashed.length = 0;
+    quick.start({ toolId: 'mute-video', paths: ['/in/b.mov'] });
+    folders.set('1', ['/out']);
+    inside.set('/out', ['b-muted.mov', 'mine.txt']);
+    files.set('/out/b-muted.mov', print({ ino: 1 }));
+    end('1', { status: 'done' });
+    assert.equal(await quick.undoLatest(), 'Moved 1 file to the Trash');
+    assert.deepEqual(trashed, ['/out/b-muted.mov']);
+  });
+
+  test('a folder is left when none of the run’s files could go', async () => {
+    const trashed: string[] = [];
+    const setup = runs({
+      look: async () => null,
+      trash: async (file) => void trashed.push(file),
+      emptyFolder: async () => true,
+    });
+    setup.quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+    setup.folders.set('0', ['/out']);
+    setup.end('0', { status: 'done' });
+    await setup.quick.undoLatest();
+    assert.deepEqual(trashed, []);
+  });
+
+  test('never a file another run made', async () => {
+    const { quick, trashed, run } = undoable();
+    // Both made a file of the same name.
+    run(['/in/a.mov'], 0);
+    run(['/elsewhere/a.mov'], 1);
+    assert.equal(
+      await quick.undoLatest(),
+      'Left 1 file: changed since, or not the run’s',
+    );
+    assert.deepEqual(trashed, []);
+  });
+
+  test('never a file another run was run on', async () => {
+    const { quick, trashed, run } = undoable();
+    const first = run(['/in/a.mov'], 0);
+    quick.list();
+    quick.closed();
+    quick.finished();
+    // What the first made, run on again: it is an original now.
+    run(['/out/a-muted.mov'], 1);
+    assert.equal(
+      await quick.undoRow(`run:${first}`),
+      'Left 1 file: changed since, or not the run’s',
+    );
+    assert.deepEqual(trashed, []);
+  });
+});

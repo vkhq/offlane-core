@@ -1,0 +1,545 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+
+import { DEFAULT_EXCLUDED } from '../../shared/launcher/clipboard';
+import { LauncherStore } from '../../main/launcher/service/store';
+
+const dir = mkdtempSync(path.join(tmpdir(), 'launcher-store-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+const t0 = Date.UTC(2026, 10, 1);
+let file = 0;
+const newFile = () => path.join(dir, `launcher-${++file}.json`);
+
+test('records a use, and writes launcher.json on flush', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.recordUse('tool:compress-video', 'Comp', 1);
+  store.flush();
+  const written = JSON.parse(readFileSync(filePath, 'utf8'));
+  assert.equal(written.v, 1);
+  assert.deepEqual(written.frecency, { 'tool:compress-video': [1, t0] });
+  assert.deepEqual(Object.keys(written.affinity), ['c', 'co', 'com', 'comp']);
+  assert.deepEqual(written.affinity.c, { 'tool:compress-video': [1, t0] });
+  assert.deepEqual(written.settings, {});
+});
+
+test('what was written is read back by the next launch', () => {
+  const filePath = newFile();
+  const first = new LauncherStore(filePath, () => t0);
+  first.recordUse('command:history', '', 1);
+  first.recordUse('command:history', '', 1);
+  first.flush();
+  const second = new LauncherStore(filePath, () => t0);
+  assert.deepEqual(second.snapshot().frecency, {
+    'command:history': [2, t0],
+  });
+});
+
+test('a file of another version, or a corrupt one, starts fresh', () => {
+  for (const contents of [
+    JSON.stringify({ v: 2, frecency: { 'tool:a': [5, t0] } }),
+    '{ not json',
+    '[]',
+  ]) {
+    const filePath = newFile();
+    writeFileSync(filePath, contents);
+    const store = new LauncherStore(filePath, () => t0);
+    assert.deepEqual(store.snapshot().frecency, {}, contents);
+  }
+});
+
+test('entries that are not [score, time] are dropped on read', () => {
+  const filePath = newFile();
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      frecency: { 'tool:good': [1, t0], 'tool:bad': 'x', 'tool:neg': [-1, t0] },
+      affinity: {
+        t: { 'tool:good': [1, t0] },
+        toolong: { 'tool:good': [1, t0] },
+      },
+      settings: {},
+    }),
+  );
+  const data = new LauncherStore(filePath, () => t0).snapshot();
+  assert.deepEqual(Object.keys(data.frecency), ['tool:good']);
+  assert.deepEqual(Object.keys(data.affinity), ['t']);
+});
+
+test('reset forgets everything', () => {
+  const store = new LauncherStore(newFile(), () => t0);
+  store.recordUse('tool:a', 'a', 1);
+  store.reset();
+  assert.deepEqual(store.snapshot().frecency, {});
+  assert.deepEqual(store.snapshot().affinity, {});
+  // Writes now, rather than a second later after the folder is gone.
+  store.flush();
+});
+
+test('snapshot is a copy', () => {
+  const store = new LauncherStore(newFile(), () => t0);
+  store.recordUse('tool:a', '', 1);
+  store.snapshot().frecency['tool:a'] = [99, t0];
+  assert.deepEqual(store.snapshot().frecency['tool:a'], [1, t0]);
+  store.flush();
+});
+
+test('forget drops one item from frecency and every prefix', () => {
+  const store = new LauncherStore(newFile(), () => t0);
+  store.recordUse('tool:trim-video', 'trim', 1);
+  store.recordUse('tool:trim-audio', 'tri', 1);
+  store.forget('tool:trim-video');
+  const { frecency, affinity } = store.snapshot();
+  assert.deepEqual(Object.keys(frecency), ['tool:trim-audio']);
+  // "t", "tr", "tri" still lead to Trim Audio; "trim" led only to Trim
+  // Video, so it goes.
+  assert.deepEqual(Object.keys(affinity).sort(), ['t', 'tr', 'tri']);
+  for (const table of Object.values(affinity)) {
+    assert.deepEqual(Object.keys(table), ['tool:trim-audio']);
+  }
+  store.flush();
+});
+
+test('settings default to on and ⌥Space, and keep what is changed', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  assert.deepEqual(store.getSettings(), {
+    enabled: true,
+    hotkey: 'Alt+Space',
+    useFinderSelection: false,
+    showInMenuBar: true,
+    showOn: 'cursor',
+    notifyRuns: true,
+    clipboardHistory: {
+      enabled: false,
+      retentionDays: 30,
+      excludedApps: [...DEFAULT_EXCLUDED],
+    },
+    scriptsFolder: null,
+    returnOnFile: 'open',
+    saveResults: 'folder',
+    confirmSeconds: 2,
+    justNow: false,
+  });
+  store.setSettings({ hotkey: 'Control+Alt+L' });
+  store.setSettings({ enabled: false });
+  store.setSettings({ useFinderSelection: true });
+  store.setSettings({ showInMenuBar: false });
+  store.setSettings({ showOn: 'key-window' });
+  const excludedApps = [{ bundleId: 'com.example.vault', name: 'Vault' }];
+  store.setSettings({
+    clipboardHistory: { enabled: true, retentionDays: 7, excludedApps },
+  });
+  store.flush();
+  // As the next launch reads them.
+  assert.deepEqual(new LauncherStore(filePath, () => t0).getSettings(), {
+    enabled: false,
+    hotkey: 'Control+Alt+L',
+    useFinderSelection: true,
+    showInMenuBar: false,
+    showOn: 'key-window',
+    notifyRuns: true,
+    clipboardHistory: { enabled: true, retentionDays: 7, excludedApps },
+    scriptsFolder: null,
+    returnOnFile: 'open',
+    saveResults: 'folder',
+    confirmSeconds: 2,
+    justNow: false,
+  });
+});
+
+test('bad settings on disk fall back to the defaults', () => {
+  const filePath = newFile();
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      frecency: {},
+      affinity: {},
+      settings: {
+        enabled: 'yes',
+        hotkey: 'Shift+L',
+        useFinderSelection: 1,
+        showInMenuBar: 'no',
+        clipboardHistory: { enabled: 'yes', retentionDays: 7 },
+      },
+    }),
+  );
+  assert.deepEqual(new LauncherStore(filePath, () => t0).getSettings(), {
+    enabled: true,
+    hotkey: 'Alt+Space',
+    useFinderSelection: false,
+    showInMenuBar: true,
+    showOn: 'cursor',
+    notifyRuns: true,
+    clipboardHistory: {
+      enabled: false,
+      retentionDays: 30,
+      excludedApps: [...DEFAULT_EXCLUDED],
+    },
+    scriptsFolder: null,
+    returnOnFile: 'open',
+    saveResults: 'folder',
+    confirmSeconds: 2,
+    justNow: false,
+  });
+});
+
+test('clearLearning forgets use but keeps the settings', () => {
+  const store = new LauncherStore(newFile(), () => t0);
+  store.setSettings({ hotkey: 'Control+Alt+L' });
+  store.recordUse('tool:a', 'a', 1);
+  store.clearLearning();
+  const data = store.snapshot();
+  assert.deepEqual(data.frecency, {});
+  assert.deepEqual(data.affinity, {});
+  assert.equal(store.getSettings().hotkey, 'Control+Alt+L');
+  store.flush();
+});
+
+test('which tools a kind of file is opened in is kept, and forgotten on Reset', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.recordKind('video', 'trim-video');
+  store.recordKind('video', 'trim-video');
+  store.recordKind('pdf', 'merge-pdfs');
+  store.flush();
+  const again = new LauncherStore(filePath, () => t0);
+  assert.deepEqual(again.kindUse('video'), { 'trim-video': [2, t0] });
+  assert.deepEqual(again.kindUse('image'), {});
+  again.clearLearning();
+  assert.deepEqual(again.kindUse('video'), {});
+  again.flush();
+});
+
+test('a whole action is learnt beside its tool, and done last is known', () => {
+  let now = t0;
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => now);
+  store.recordKind('audio', 'convert-audio', 'wav');
+  now += 1000;
+  store.recordKind('audio', 'trim-audio');
+  assert.deepEqual(store.kindUse('audio'), {
+    'convert-audio': [1, t0],
+    'convert-audio:wav': [1, t0],
+    'trim-audio': [1, t0 + 1000],
+  });
+  assert.equal(store.lastKind('audio'), 'trim-audio');
+  now += 1000;
+  store.recordKind('audio', 'convert-audio', 'mp3');
+  // Both at once: the choice, the more of what was done.
+  assert.equal(store.lastKind('audio'), 'convert-audio:mp3');
+  assert.equal(store.lastKind('video'), undefined);
+  // Never a file's name, nor a kind there isn't.
+  store.recordKind('audio', 'convert-audio', '/Users/me/a.wav');
+  store.recordKind('files', 'trim-audio');
+  assert.ok(
+    Object.keys(store.kindUse('audio')).every((key) => !key.includes('/')),
+  );
+  assert.deepEqual(store.kindUse('files'), {});
+  store.flush();
+});
+
+test('what was learnt of kinds is checked as it is read', () => {
+  const filePath = newFile();
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      frecency: {},
+      affinity: {},
+      kindAffinity: {
+        audio: {
+          'convert-audio:wav': [1, t0],
+          'convert-audio:/Users/me/song.wav': [1, t0],
+          'Convert Audio': [1, t0],
+          'trim-audio': 'often',
+        },
+        nonsense: { 'trim-audio': [1, t0] },
+      },
+      settings: {},
+    }),
+  );
+  const store = new LauncherStore(filePath, () => t0);
+  assert.deepEqual(store.kindUse('audio'), { 'convert-audio:wav': [1, t0] });
+  assert.deepEqual(store.kindUse('nonsense'), {});
+});
+
+test('a launcher.json from before kinds were kept still loads', () => {
+  const filePath = newFile();
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      frecency: { 'tool:a': [1, t0] },
+      affinity: {},
+      settings: {},
+    }),
+  );
+  const store = new LauncherStore(filePath, () => t0);
+  assert.deepEqual(store.kindUse('video'), {});
+  assert.deepEqual(store.snapshot().frecency, { 'tool:a': [1, t0] });
+});
+
+test('reset forgets everything, settings too, at once', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.setSettings({ hotkey: 'Control+Alt+L', useFinderSelection: true });
+  store.recordUse('tool:a', 'a', 1);
+  store.recordKind('video', 'trim-video');
+  store.savePins(
+    { items: ['tool:a'], actions: { video: ['mute-video'] } },
+    { items: ['command:history'], actions: ['trim-video'] },
+  );
+  store.reset();
+  assert.deepEqual(JSON.parse(readFileSync(filePath, 'utf8')), {
+    v: 1,
+    frecency: {},
+    affinity: {},
+    kindAffinity: {},
+    calcHistory: [],
+    quicklinks: [],
+    bindings: {},
+    jobs: [],
+    scriptApprovals: {},
+    settings: {},
+    pins: { items: [], actions: {} },
+    hidden: { items: [], actions: [] },
+    hints: { done: [], opens: 0 },
+  });
+  assert.deepEqual(store.getSettings(), {
+    enabled: true,
+    hotkey: 'Alt+Space',
+    useFinderSelection: false,
+    showInMenuBar: true,
+    showOn: 'cursor',
+    notifyRuns: true,
+    clipboardHistory: {
+      enabled: false,
+      retentionDays: 30,
+      excludedApps: [...DEFAULT_EXCLUDED],
+    },
+    scriptsFolder: null,
+    returnOnFile: 'open',
+    saveResults: 'folder',
+    confirmSeconds: 2,
+    justNow: false,
+  });
+});
+
+const sum = (n: number) => ({
+  result: `${n}`,
+  copy: `${n}`,
+  expression: `${n} + 0`,
+});
+
+test('keeps the last 50 calculations, the latest first, each once', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  for (let n = 1; n <= 60; n += 1) store.recordCalc(sum(n));
+  store.recordCalc(sum(30));
+  const kept = store.calcHistory();
+  assert.equal(kept.length, 50);
+  assert.deepEqual(
+    kept.slice(0, 3).map(({ result }) => result),
+    ['30', '60', '59'],
+  );
+  assert.equal(kept.filter(({ result }) => result === '30').length, 1);
+  assert.equal(new Set(kept.map(({ at }) => at)).size, 50);
+  assert.equal(store.calcEntry(`calc:${kept[1].at}`)?.result, '60');
+  assert.equal(store.calcEntry('calc:1'), undefined);
+  store.flush();
+  assert.deepEqual(new LauncherStore(filePath).calcHistory(), kept);
+  store.clearLearning();
+  assert.deepEqual(store.calcHistory(), []);
+  store.flush();
+});
+
+test('kept calculations that aren’t are dropped', () => {
+  const filePath = newFile();
+  const good = { ...sum(4), at: 5 };
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      calcHistory: [
+        'x',
+        null,
+        good,
+        good,
+        { ...sum(5) },
+        { ...sum(6), at: 'now' },
+        { ...sum(7), copy: 'a\nb', at: 7 },
+      ],
+    }),
+  );
+  assert.deepEqual(new LauncherStore(filePath).calcHistory(), [good]);
+});
+
+test('quicklinks are written at once, read back, and kept by Reset Learning', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  const yt = {
+    id: 'a',
+    name: 'YouTube',
+    template: 'https://e.com/{query}',
+    alias: 'yt',
+  };
+  store.saveQuicklink(yt);
+  store.saveQuicklink({ id: 'b', name: 'Home', template: '~/' });
+  store.saveQuicklink({ ...yt, name: 'Tube' });
+  store.recordUse('quicklink:b', '', 1);
+  const kept = new LauncherStore(filePath).quicklinks();
+  assert.deepEqual(
+    kept.map(({ name }) => name),
+    ['Tube', 'Home'],
+  );
+  store.clearLearning();
+  assert.equal(store.quicklinks().length, 2);
+  store.recordUse('quicklink:b', 'h', 1);
+  store.removeQuicklink('b');
+  assert.deepEqual(store.snapshot().frecency, {});
+  assert.deepEqual(new LauncherStore(filePath).quicklinks().length, 1);
+});
+
+test('quicklinks that aren’t sound are dropped, and a taken alias', () => {
+  const filePath = newFile();
+  const good = { id: 'a', name: 'A', template: 'https://e.com', alias: 'x' };
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      quicklinks: [
+        null,
+        'x',
+        good,
+        { ...good, name: 'same id' },
+        { ...good, id: 'b' },
+        { ...good, id: 'c', template: 'javascript:alert(1)' },
+        { ...good, id: '../d' },
+        { id: 'e', name: 'E', template: '/tmp', openWith: 'relative.app' },
+      ],
+    }),
+  );
+  assert.deepEqual(new LauncherStore(filePath).quicklinks(), [
+    good,
+    { id: 'b', name: 'A', template: 'https://e.com' },
+    { id: 'e', name: 'E', template: '/tmp' },
+  ]);
+});
+
+test('aliases and hotkeys are written at once, read back and made sound', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.saveBinding('tool:a', { alias: 'dl', hotkey: 'Control+Alt+G' });
+  store.saveBinding('tool:b', { alias: 'x' });
+  store.saveBinding('tool:b', {});
+  store.clearLearning();
+  store.flush();
+  assert.deepEqual(new LauncherStore(filePath).bindings(), {
+    'tool:a': { alias: 'dl', hotkey: 'Control+Alt+G' },
+  });
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      quicklinks: [
+        { id: 'q', name: 'Q', template: 'https://e.com', alias: 'yt' },
+      ],
+      bindings: {
+        'tool:a': { alias: 'ok', hotkey: 'Control+Alt+G' },
+        'tool:b': { alias: 'OK', hotkey: 'Control+Alt+G' },
+        'tool:c': { alias: 'YT', hotkey: 'Shift+G' },
+        'tool:d': { alias: 'f', hotkey: 'Command+C' },
+        'tool:e': null,
+        'tool:f': { alias: 5, hotkey: 'Alt+1' },
+      },
+    }),
+  );
+  assert.deepEqual(new LauncherStore(filePath).bindings(), {
+    'tool:a': { alias: 'ok', hotkey: 'Control+Alt+G' },
+    'tool:f': { hotkey: 'Alt+1' },
+  });
+});
+
+test('deleting a quicklink deletes its hotkey', () => {
+  const store = new LauncherStore(newFile(), () => t0);
+  store.saveQuicklink({ id: 'q', name: 'Q', template: 'https://e.com' });
+  store.saveBinding('quicklink:q', { hotkey: 'Alt+1' });
+  store.removeQuicklink('q');
+  assert.deepEqual(store.bindings(), {});
+});
+
+test('a kept time clipboard history doesn’t offer falls back to its default', () => {
+  const filePath = newFile();
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      settings: { clipboardHistory: { enabled: true, retentionDays: 12 } },
+    }),
+  );
+  assert.deepEqual(
+    new LauncherStore(filePath, () => t0).getSettings().clipboardHistory,
+    {
+      enabled: true,
+      retentionDays: 30,
+      excludedApps: [...DEFAULT_EXCLUDED],
+    },
+  );
+});
+
+test('scripts’ approvals and folder are read back only if sound, and reset forgets them', () => {
+  const filePath = newFile();
+  const hash = 'a'.repeat(64);
+  writeFileSync(
+    filePath,
+    JSON.stringify({
+      v: 1,
+      settings: { scriptsFolder: '/Users/someone/Scripts' },
+      scriptApprovals: {
+        '/Users/someone/Scripts/a.sh': hash,
+        'relative.sh': hash,
+        '/Users/someone/Scripts/b.sh': 'not a hash',
+      },
+      scriptKey: 'not a key',
+    }),
+  );
+  const store = new LauncherStore(filePath, () => t0);
+  assert.equal(store.getSettings().scriptsFolder, '/Users/someone/Scripts');
+  assert.equal(store.scriptApproval('/Users/someone/Scripts/a.sh'), hash);
+  assert.equal(store.scriptApproval('relative.sh'), undefined);
+  assert.equal(store.scriptApproval('/Users/someone/Scripts/b.sh'), undefined);
+  assert.equal(store.scriptApproval('__proto__'), undefined);
+  const key = store.scriptKey(() => 'k'.repeat(43) + '=');
+  assert.equal(
+    store.scriptKey(() => 'other'),
+    key,
+  );
+  store.approveScript('/Users/someone/Scripts/c.sh', 'b'.repeat(64));
+  store.reset();
+  assert.equal(store.getSettings().scriptsFolder, null);
+  assert.equal(store.scriptApproval('/Users/someone/Scripts/a.sh'), undefined);
+  assert.equal(store.scriptApproval('/Users/someone/Scripts/c.sh'), undefined);
+  assert.notEqual(
+    store.scriptKey(() => 'n'.repeat(43) + '='),
+    key,
+  );
+  store.flush();
+});
+
+test('forgets the ranking of every item picked, wherever it was learnt', () => {
+  const store = new LauncherStore(newFile(), () => t0);
+  store.recordUse('snippet:' + 'a'.repeat(32), 'sig', 1);
+  store.recordUse('tool:trim-video', 'tr', 1);
+  store.forgetWhere((itemId) => itemId.startsWith('snippet:'));
+  const { frecency, affinity } = store.snapshot();
+  assert.deepEqual(Object.keys(frecency), ['tool:trim-video']);
+  assert.equal(JSON.stringify(affinity).includes('snippet:'), false);
+  store.flush();
+});

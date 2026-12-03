@@ -1,0 +1,736 @@
+// The launcher's app commands, as data, and the check every run request
+// passes before main acts on it. No Electron, Node or React imports, so the
+// launcher page, main and the unit tests all load it.
+import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
+import { CLIP_IMAGE_TOOLS, clipIdOf } from './clipboard';
+import { isFallbackLink } from './fallbacks';
+import { PASTE_COPIED_ID } from './pasteRow';
+import { FINDER_REFUSED_ID } from './finder';
+import {
+  heldFileOf,
+  heldFileTitle,
+  heldInsideOf,
+  heldOnlyDone,
+  parseHeldRowId,
+} from './held';
+import { runIdOf } from './finished';
+import { CHOICE_ID } from './launch';
+import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
+import { isLibraryId } from './quicklinks-library';
+import { NEW_TIMER_ID } from './timers';
+import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
+import { isSettingId } from './settingsPanes';
+import { SCRIPT_ACTIONS, scriptIdOf } from './scripts';
+import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
+import type {
+  ActionDescriptor,
+  ActionGroup,
+  ActionId,
+  RunRequest,
+  Source,
+} from './types';
+
+/** App commands: items that do something in Offlane, or to the Mac, rather
+ *  than open a tool. */
+export const APP_COMMANDS = [
+  {
+    id: 'command:open-offlane',
+    title: 'Open Offlane',
+    keywords: ['home', 'main window', 'show'],
+  },
+  { id: 'command:history', title: 'History', keywords: ['recent', 'past'] },
+  {
+    id: 'command:settings',
+    title: 'Settings',
+    keywords: ['preferences', 'options'],
+  },
+  {
+    id: 'command:show-save-folder',
+    title: 'Show Save Folder',
+    keywords: ['downloads', 'output', 'finder', 'reveal'],
+  },
+  {
+    id: 'command:pause-downloads',
+    title: 'Pause All Downloads',
+    keywords: ['stop', 'hold'],
+  },
+  {
+    id: 'command:resume-downloads',
+    title: 'Resume All Downloads',
+    keywords: ['continue', 'start', 'unpause'],
+  },
+  {
+    id: 'command:calc-history',
+    title: 'Calculator History',
+    keywords: ['sums', 'maths', 'answers', 'results'],
+  },
+  {
+    id: 'command:create-quicklink',
+    title: 'Create Quicklink',
+    keywords: ['new link', 'bookmark', 'url', 'website'],
+  },
+  {
+    id: 'command:edit-quicklinks',
+    title: 'Edit Quicklinks',
+    keywords: ['delete', 'change', 'manage', 'links', 'alias'],
+  },
+  {
+    id: 'command:quicklink-library',
+    title: 'Add Quicklink from Library',
+    keywords: ['google', 'youtube', 'wikipedia', 'search engines'],
+  },
+  {
+    id: 'command:start-timer',
+    title: 'Start Timer',
+    keywords: ['countdown', 'alarm', 'remind', 'stopwatch'],
+  },
+  {
+    id: 'command:pomodoro',
+    title: 'Start Pomodoro',
+    keywords: ['focus', 'timer', 'break', 'work'],
+  },
+  {
+    id: 'command:timers',
+    title: 'Timers',
+    keywords: ['running', 'cancel timer', 'stop timer', 'countdown'],
+  },
+  {
+    id: 'command:clipboard-history',
+    title: 'Clipboard History',
+    keywords: ['copied', 'copy', 'paste', 'pasteboard'],
+  },
+  {
+    id: 'command:search-snippets',
+    title: 'Search Snippets',
+    keywords: ['text', 'insert', 'paste', 'saved text', 'templates'],
+  },
+  {
+    id: 'command:create-snippet',
+    title: 'Create Snippet',
+    keywords: ['new snippet', 'save text', 'template'],
+  },
+  {
+    id: 'command:import-snippets',
+    title: 'Import Snippets',
+    keywords: ['json', 'load', 'snippets file'],
+  },
+  {
+    id: 'command:choose-file',
+    title: 'Choose a File…',
+    keywords: ['open', 'pick', 'browse', 'hold', 'file'],
+  },
+  {
+    id: 'command:keep-open',
+    title: 'Keep Launcher Open',
+    keywords: ['pin', 'stay', 'lock', 'on top'],
+  },
+  {
+    id: 'command:about-launcher',
+    title: 'About Launcher',
+    keywords: ['help', 'shortcuts', 'keys', 'version'],
+  },
+  // Reached by ⌘, alone, and not listed: a search for "settings" finds
+  // what it always has.
+  {
+    id: 'command:launcher-settings',
+    title: 'Launcher Settings',
+    keywords: [],
+    unlisted: true,
+  },
+  ...SYSTEM_COMMANDS,
+] as const;
+
+export type CommandId = (typeof APP_COMMANDS)[number]['id'];
+
+/** What can be done to each kind of item, the first being what ↵ does. */
+export const ITEM_ACTIONS = {
+  tool: [
+    'open',
+    'open-background',
+    'set-alias',
+    'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
+    'reset-ranking',
+  ],
+  command: [
+    'run',
+    'set-alias',
+    'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
+    'reset-ranking',
+  ],
+  app: [
+    'open',
+    'reveal',
+    'copy-path',
+    'set-alias',
+    'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
+    'reset-ranking',
+  ],
+  file: [
+    'open',
+    'reveal',
+    'quick-look',
+    'copy-file',
+    'copy-path',
+    'copy-name',
+    'trash',
+  ],
+  output: [
+    'open',
+    'reveal',
+    'quick-look',
+    'copy-file',
+    'copy-path',
+    'copy-name',
+    'trash',
+  ],
+  setting: ['open', 'set-alias', 'set-hotkey', 'reset-ranking'],
+  fallback: ['open'],
+  context: ['open'],
+  calc: ['copy-result', 'copy-expression'],
+  quicklink: QUICKLINK_ACTIONS,
+  library: ['add'],
+  timer: ['cancel-timer'],
+  'new-timer': ['start-timer'],
+  // Each copy offers only what fits it: Pin or Unpin, as it is, and the
+  // link's actions only for a link (see the clipboard view).
+  clip: [
+    'paste-clip',
+    'copy-clip',
+    'open-link',
+    'download-video',
+    'pin',
+    'unpin',
+    'delete-clip',
+    'delete-all-clips',
+  ],
+  snippet: SNIPPET_ACTIONS,
+  script: SCRIPT_ACTIONS,
+  // What ↵ does with what is held, opening the tool to adjust it, and
+  // keeping a tool's row at the top for files of its kind, or never.
+  // A row that runs can also save, this once, where Settings doesn't say.
+  held: [
+    'do',
+    'adjust',
+    'save-elsewhere',
+    'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
+  ],
+  // A run that ended lately: each offers those that fit it (finished.ts).
+  run: [
+    'open',
+    'reveal',
+    'quick-look',
+    'copy-file',
+    'hold',
+    'try-again',
+    'change-settings',
+    'undo',
+    'repeat',
+    'dismiss',
+  ],
+  // A first-run hint: the Finder one turns it on; each can be put away.
+  hint: ['open', 'dismiss'],
+} as const satisfies Record<Source, readonly ActionId[]>;
+
+/**
+ * What ⌘↵ does to each kind of item, if anything. Not simply the second
+ * action: for a command that would be Reset Ranking, which a shortcut
+ * shouldn't do by surprise.
+ */
+export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
+  tool: 'open-background',
+  command: null,
+  app: 'reveal',
+  file: 'reveal',
+  output: 'reveal',
+  setting: null,
+  fallback: null,
+  context: null,
+  calc: 'copy-expression',
+  quicklink: null,
+  library: null,
+  timer: null,
+  'new-timer': null,
+  clip: 'copy-clip',
+  snippet: 'copy-snippet',
+  script: null,
+  held: 'adjust',
+  run: 'reveal',
+  hint: null,
+};
+
+/** What ⌘↵ does to an item, if it has that action: a run's row offers only
+ *  what fits it. */
+export function secondaryOf(item: {
+  source: Source;
+  actions: readonly ActionId[];
+}): ActionId | null {
+  // A run that failed: open its tool to change its settings.
+  const secondary =
+    item.source === 'run' && !item.actions.includes('reveal')
+      ? 'change-settings'
+      : SECONDARY_ACTION[item.source];
+  if (!secondary || !item.actions.includes(secondary)) return null;
+  // What ↵ already does isn't offered again.
+  return item.actions[0] === secondary ? null : secondary;
+}
+
+const ACTION_TITLES: Record<ActionId, string> = {
+  open: 'Open Tool',
+  'open-background': 'Open in Background Tab',
+  run: 'Run Command',
+  reveal: 'Reveal in Finder',
+  'copy-file': 'Copy File',
+  'copy-path': 'Copy Path',
+  'copy-name': 'Copy Name',
+  'quick-look': 'Quick Look',
+  'open-in-tool': 'Open in Tool',
+  'quick-run': 'Run with Defaults',
+  trash: 'Move to Trash',
+  'copy-result': 'Copy Answer',
+  'copy-expression': 'Copy Calculation',
+  fill: 'Fill In…',
+  edit: 'Edit Quicklink',
+  delete: 'Delete Quicklink',
+  add: 'Add Quicklink',
+  'start-timer': 'Start Timer',
+  'cancel-timer': 'Cancel Timer',
+  'set-alias': 'Set Alias…',
+  'set-hotkey': 'Set Hotkey…',
+  'reset-ranking': 'Reset Ranking',
+  'paste-clip': 'Paste',
+  'copy-clip': 'Copy to Clipboard',
+  'open-link': 'Open in Browser',
+  'download-video': 'Download Video',
+  pin: 'Pin',
+  unpin: 'Unpin',
+  'hide-item': 'Hide from Launcher',
+  // Main names it for where it saves (see listActions).
+  'save-elsewhere': 'Run and Save Elsewhere',
+  'delete-clip': 'Delete',
+  'delete-all-clips': 'Delete All',
+  'insert-snippet': 'Paste Snippet',
+  'copy-snippet': 'Copy to Clipboard',
+  'edit-snippet': 'Edit Snippet',
+  'delete-snippet': 'Delete Snippet',
+  'run-script': 'Run Script',
+  do: 'Open in Tool',
+  adjust: 'Adjust',
+  hold: 'Hold Its Files',
+  dismiss: 'Dismiss',
+  'try-again': 'Try Again',
+  'change-settings': 'Change Settings',
+  undo: 'Undo: Move to Trash',
+  repeat: 'Choose Again',
+};
+
+/** Keys that do an action from a list, without the ⌘K panel. */
+export const ACTION_KEYS: Partial<Record<ActionId, string>> = {
+  pin: '⌘⇧P',
+  unpin: '⌘⇧P',
+  'delete-clip': '⌃X',
+  'copy-file': '⌘C',
+};
+
+/** Other words an action is found by in the ⌘K panel. */
+const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
+  reveal: ['finder', 'show', 'folder', 'where'],
+  'quick-look': ['preview', 'look', 'see'],
+  'copy-file': ['clipboard', 'paste'],
+  'copy-path': ['location', 'folder'],
+  'copy-name': ['file name', 'title'],
+  trash: ['delete', 'remove', 'bin'],
+  'set-alias': ['nickname', 'abbreviation', 'shortcut'],
+  'set-hotkey': ['shortcut', 'keyboard', 'key'],
+  'reset-ranking': ['forget', 'order'],
+  'open-background': ['tab', 'behind'],
+  'copy-clip': ['clipboard'],
+  'copy-snippet': ['clipboard'],
+  'paste-clip': ['insert'],
+  'insert-snippet': ['paste'],
+  'delete-clip': ['remove', 'forget'],
+  'delete-all-clips': ['remove', 'clear', 'forget'],
+  delete: ['remove'],
+  'delete-snippet': ['remove'],
+  'open-link': ['browser', 'web'],
+  pin: ['keep', 'favourite', 'top'],
+  'hide-item': ['remove', 'never'],
+  'save-elsewhere': ['folder', 'beside', 'original', 'save'],
+  'cancel-timer': ['stop'],
+  undo: ['trash', 'delete', 'remove'],
+};
+
+/** The order of the ⌘K panel's groups. */
+const GROUP_ORDER: Record<ActionGroup, number> = {
+  main: 0,
+  file: 1,
+  tools: 2,
+  danger: 3,
+};
+
+/** Actions put in the panel's order, by group; within one, as given. */
+export const orderActions = (
+  actions: readonly ActionDescriptor[],
+): ActionDescriptor[] =>
+  actions
+    .map((action, place) => ({ action, place }))
+    .sort(
+      (a, b) =>
+        GROUP_ORDER[a.action.group] - GROUP_ORDER[b.action.group] ||
+        a.place - b.place,
+    )
+    .map(({ action }) => action);
+
+/** Actions on the item's file, rather than the item itself. */
+const FILE_ACTIONS: readonly ActionId[] = [
+  'reveal',
+  'quick-look',
+  'copy-file',
+  'copy-path',
+  'copy-name',
+];
+
+/** The group of an action: what ↵ and ⌘↵ do stay at the top whatever they
+ *  are; something that can't be undone goes last. */
+function groupOf(
+  id: ActionId,
+  keyed: boolean,
+  destructive: boolean,
+): ActionGroup {
+  if (keyed) return 'main';
+  if (destructive) return 'danger';
+  if (id === 'open-in-tool' || id === 'quick-run') return 'tools';
+  return FILE_ACTIONS.includes(id) ? 'file' : 'main';
+}
+
+/** An action's name, as the footer and the ⌘K panel show it: Open is
+ *  "Open Application" on an app, just that on a file, and what it opens on a
+ *  row offered for what was noticed. */
+export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
+  if (action === 'open' && source === 'app') return 'Open Application';
+  if (action === 'open' && (source === 'file' || source === 'output')) {
+    return 'Open';
+  }
+  if (action === 'open' && source === 'quicklink') return 'Open Quicklink';
+  if (action === 'open' && source === 'setting') return 'Open Settings';
+  if (action === 'open' && source === 'fallback') return 'Open';
+  if (action === 'open' && source === 'run') return 'Open';
+  if (action === 'open' && source === 'hint') return 'Turn On';
+  if (action === 'reveal' && source === 'run') return 'Show in Finder';
+  if (action === 'open' && source === 'context') {
+    if (itemId === PASTE_COPIED_ID) return 'Paste';
+    if (itemId === FINDER_REFUSED_ID || itemId === AUTOMATION_REFUSED_ID) {
+      return 'Open System Settings';
+    }
+    return 'Open in Download Video';
+  }
+  // A row of the File section, for held files: what it does.
+  const file = source === 'held' ? heldFileOf(itemId) : null;
+  if (action === 'do' && file) return heldFileTitle(file);
+  if (action === 'do' && source === 'held' && heldInsideOf(itemId)) {
+    return 'Use These Files';
+  }
+  return ACTION_TITLES[action];
+};
+
+/** The longest query a run request may carry. */
+const MAX_QUERY = 1000;
+
+/** An item id that passed the checks, with what it names. */
+export type CheckedItem =
+  | { kind: 'tool'; itemId: string; toolId: string }
+  | { kind: 'command'; itemId: CommandId; id: CommandId }
+  | { kind: 'app'; itemId: string }
+  | { kind: 'file'; itemId: string }
+  | { kind: 'setting'; itemId: string }
+  | { kind: 'fallback'; itemId: string }
+  | { kind: 'context'; itemId: string }
+  | { kind: 'calc'; itemId: string }
+  | { kind: 'quicklink'; itemId: string; id: string }
+  | { kind: 'library'; itemId: string }
+  | { kind: 'timer'; itemId: string }
+  | { kind: 'new-timer'; itemId: string }
+  | { kind: 'clip'; itemId: string; id: number }
+  | { kind: 'snippet'; itemId: string; id: string }
+  | { kind: 'script'; itemId: string; id: string }
+  | { kind: 'held'; itemId: string }
+  | { kind: 'run'; itemId: string; id: string }
+  | { kind: 'hint'; itemId: string };
+
+/** A run request that passed the checks. */
+export type CheckedRun = CheckedItem & {
+  action: ActionId;
+  query: string;
+  /** For open-in-tool and quick-run: the tool, one main knows. */
+  inTool?: string;
+  /** For quick-run: one of the tool's choices, by its id; main checks it
+   *  is one it offered. */
+  inChoice?: string;
+  /** For the calculator's answer: what it is. */
+  calc?: CalcAnswer;
+  /** For a quicklink or a snippet: what it is filled with. */
+  args?: Record<string, string>;
+  /** For a run's row: which of the files it made. */
+  index?: number;
+};
+
+const TOOL_ID = /^tool:([a-z0-9-]{1,64})$/;
+const commandIds = new Set<string>(APP_COMMANDS.map((command) => command.id));
+
+/** Which app, file and other items main has handed the page (its item
+ *  cache). */
+export type KnownIds = Pick<ReadonlySet<string>, 'has'>;
+
+const nothing: KnownIds = { has: () => false };
+
+/**
+ * Checks an item id from the launcher page, which is untrusted: it must
+ * name a tool main knows (`toolIds`), a known command, or an app or file
+ * main itself returned to the page this show (`known`). Anything else, such as
+ * a forged "command:rm-rf" or "app:/bin/sh", gives null.
+ */
+export function checkItemId(
+  itemId: unknown,
+  toolIds: ReadonlySet<string>,
+  known: KnownIds = nothing,
+): CheckedItem | null {
+  if (typeof itemId !== 'string') return null;
+  if (itemId.startsWith('app:')) {
+    return known.has(itemId) ? { kind: 'app', itemId } : null;
+  }
+  // An output of Offlane's is a file in every way that matters here.
+  if (itemId.startsWith('file:') || itemId.startsWith('output:')) {
+    return known.has(itemId) ? { kind: 'file', itemId } : null;
+  }
+  if (isSettingId(itemId)) return { kind: 'setting', itemId };
+  if (isFallbackLink(itemId)) return { kind: 'fallback', itemId };
+  // A row offered for what is held: one of the hold main has now.
+  if (itemId.startsWith('held:')) {
+    return parseHeldRowId(itemId) && known.has(itemId)
+      ? { kind: 'held', itemId }
+      : null;
+  }
+  if (itemId.startsWith('context:')) {
+    return known.has(itemId) ? { kind: 'context', itemId } : null;
+  }
+  // A first-run hint, one main offers now.
+  if (itemId.startsWith('hint:')) {
+    return known.has(itemId) ? { kind: 'hint', itemId } : null;
+  }
+  // A run that ended lately, one main offered this show.
+  const run = runIdOf(itemId);
+  if (run !== null) {
+    return known.has(itemId) ? { kind: 'run', itemId, id: run } : null;
+  }
+  // The answer to what is typed, which the page itself works out, or one
+  // that was kept.
+  if (itemId === CALC_ANSWER_ID) return { kind: 'calc', itemId };
+  if (itemId.startsWith('calc:')) {
+    return known.has(itemId) ? { kind: 'calc', itemId } : null;
+  }
+  const quicklink = quicklinkIdOf(itemId);
+  if (quicklink !== null) {
+    return known.has(itemId)
+      ? { kind: 'quicklink', itemId, id: quicklink }
+      : null;
+  }
+  // What is typed, which main reads again.
+  if (itemId === NEW_TIMER_ID) return { kind: 'new-timer', itemId };
+  if (itemId.startsWith('timer:')) {
+    return known.has(itemId) ? { kind: 'timer', itemId } : null;
+  }
+  if (isLibraryId(itemId)) return { kind: 'library', itemId };
+  // A copy in clipboard history, by its number: one main listed this show.
+  const clip = clipIdOf(itemId);
+  if (clip !== null) {
+    return known.has(itemId) ? { kind: 'clip', itemId, id: clip } : null;
+  }
+  // A snippet, by its random id: one main listed this show.
+  const snippet = snippetIdOf(itemId);
+  if (snippet !== null) {
+    return known.has(itemId) ? { kind: 'snippet', itemId, id: snippet } : null;
+  }
+  // One of the person's scripts, by a keyed hash of where it is: one main
+  // listed this show. Never by its path or name.
+  const script = scriptIdOf(itemId);
+  if (script !== null) {
+    return known.has(itemId) ? { kind: 'script', itemId, id: script } : null;
+  }
+  const tool = TOOL_ID.exec(itemId);
+  if (tool) {
+    return toolIds.has(tool[1])
+      ? { kind: 'tool', itemId, toolId: tool[1] }
+      : null;
+  }
+  if (commandIds.has(itemId)) {
+    const id = itemId as CommandId;
+    return { kind: 'command', itemId: id, id };
+  }
+  return null;
+}
+
+/**
+ * Checks a run request from the launcher page: a known item (checkItemId),
+ * an action that kind of item has, and a query that is a string of sane
+ * length. Anything else gives null and is refused.
+ */
+export function checkRunRequest(
+  request: unknown,
+  toolIds: ReadonlySet<string>,
+  known: KnownIds = nothing,
+): CheckedRun | null {
+  if (!request || typeof request !== 'object') return null;
+  const { itemId, action, query, toolId, choice, calc, args, index } =
+    request as Partial<Record<keyof RunRequest, unknown>>;
+  if (typeof query !== 'string' || query.length > MAX_QUERY) return null;
+  const item = checkItemId(itemId, toolIds, known);
+  if (!item) return null;
+  // Not among a file's fixed actions: there is one per tool that takes it.
+  if (
+    item.kind === 'file' &&
+    (action === 'open-in-tool' || action === 'quick-run')
+  ) {
+    if (typeof toolId !== 'string' || !toolIds.has(toolId)) return null;
+    if (action === 'quick-run' && choice !== undefined) {
+      if (typeof choice !== 'string' || !CHOICE_ID.test(choice)) return null;
+      return { ...item, action, query, inTool: toolId, inChoice: choice };
+    }
+    return { ...item, action, query, inTool: toolId };
+  }
+  // A copied picture, in one of the tools for pictures.
+  if (item.kind === 'clip' && action === 'open-in-tool') {
+    const tools: readonly string[] = CLIP_IMAGE_TOOLS;
+    if (typeof toolId !== 'string' || !tools.includes(toolId)) return null;
+    if (!toolIds.has(toolId)) return null;
+    return { ...item, action, query, inTool: toolId };
+  }
+  // A row of the File section, or a folder's, is only done.
+  if (item.kind === 'held' && heldOnlyDone(item.itemId) && action !== 'do') {
+    return null;
+  }
+  if (action === 'set-hotkey' && !mayHaveHotkey(item.itemId)) return null;
+  const allowed: readonly string[] = ITEM_ACTIONS[item.kind];
+  if (typeof action !== 'string' || !allowed.includes(action)) return null;
+  const checked = { ...item, action: action as ActionId, query };
+  // One of a run's files, by its place: main checks it has that many.
+  if (index !== undefined) {
+    if (
+      item.kind !== 'run' ||
+      (action !== 'open' && action !== 'quick-look') ||
+      !Number.isSafeInteger(index) ||
+      (index as number) < 0 ||
+      (index as number) >= 1000
+    ) {
+      return null;
+    }
+    return { ...checked, index: index as number };
+  }
+  if (
+    (item.kind === 'quicklink' || item.kind === 'snippet') &&
+    args !== undefined
+  ) {
+    const given = checkArgs(args);
+    return given && { ...checked, args: given };
+  }
+  if (item.itemId !== CALC_ANSWER_ID) return checked;
+  const answer = checkAnswer(calc);
+  return answer && { ...checked, calc: answer };
+}
+
+/** The commands that are asked for twice. */
+const asksTwice = new Set<string>(
+  SYSTEM_COMMANDS.filter((command) => 'confirm' in command).map(({ id }) => id),
+);
+
+/** Whether an item may have a hotkey: not one that is asked for twice, as
+ *  there would be nowhere to ask. */
+export const mayHaveHotkey = (itemId: string) => !asksTwice.has(itemId);
+
+/** Every action for a checked item, as the ⌘K panel lists them, in its
+ *  groups (orderActions); for files, with what can be run on them at once
+ *  (`quick`: a tool, and its choice) and the tools a file can be opened
+ *  in. */
+export function describeActions(
+  item: CheckedItem,
+  tools: readonly { id: string; name: string }[] = [],
+  quick: readonly { toolId: string; choice?: string; title: string }[] = [],
+): ActionDescriptor[] {
+  const secondary = SECONDARY_ACTION[item.kind];
+  const all: readonly ActionId[] = ITEM_ACTIONS[item.kind];
+  const offered = all.filter(
+    (id) =>
+      (id !== 'set-hotkey' || mayHaveHotkey(item.itemId)) &&
+      // A row of the File section for what is held, or a folder's, is
+      // only done.
+      (id === 'do' || item.kind !== 'held' || !heldOnlyDone(item.itemId)),
+  );
+  const actions = offered.map((id, index): ActionDescriptor => {
+    const destructive =
+      id === 'trash' ||
+      id === 'delete' ||
+      id === 'delete-clip' ||
+      id === 'delete-all-clips' ||
+      id === 'delete-snippet' ||
+      (id === 'run' && asksTwice.has(item.itemId));
+    return {
+      id,
+      title: actionTitle(id, item.kind, item.itemId),
+      group: groupOf(id, index === 0 || id === secondary, destructive),
+      ...(ACTION_KEYWORDS[id] && { keywords: ACTION_KEYWORDS[id] }),
+      shortcut:
+        index === 0
+          ? '↵'
+          : id === secondary
+            ? '⌘↵'
+            : id === 'quick-look'
+              ? '⌘Y'
+              : id === 'fill'
+                ? '⇥'
+                : // A held row has no keys of its own in the list.
+                  item.kind === 'held'
+                  ? undefined
+                  : ACTION_KEYS[id],
+      ...(destructive && { destructive: true }),
+      ...(item.kind === 'tool' &&
+        (id === 'open' || id === 'open-background') && {
+          toolId: item.toolId,
+        }),
+    };
+  });
+  if (item.kind === 'file') {
+    const inTools = tools.map(
+      ({ id, name }): ActionDescriptor => ({
+        id: 'open-in-tool',
+        title: `Open in ${name}`,
+        group: 'tools',
+        toolId: id,
+      }),
+    );
+    actions.splice(1, 0, ...inTools);
+  }
+  actions.splice(
+    1,
+    0,
+    ...quick.map(
+      ({ toolId, choice, title }): ActionDescriptor => ({
+        id: 'quick-run',
+        title,
+        group: 'tools',
+        toolId,
+        ...(choice && { choice }),
+      }),
+    ),
+  );
+  return orderActions(actions);
+}

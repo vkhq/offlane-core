@@ -1,0 +1,1955 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The launcher's service: everything that finds, ranks, keeps and decides,
+// with no screen of its own. It never shows a window or touches the
+// clipboard, Finder or the main window itself: what it decides the screen
+// must do comes back as effects, and what only the screen can know (what
+// shows, what is selected in the app in front) it asks through `face`.
+// No Electron import: what it needs of Electron is passed in.
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { brand } from '../../../shared/brand';
+import { Throttle } from '../../../shared/throttle';
+import { sameAlias } from '../../../shared/launcher/bindings';
+import {
+  CLIP_IMAGE_TOOLS,
+  type ClipboardSettings,
+  isBundleId,
+  isRetention,
+  MAX_EXCLUDED,
+} from '../../../shared/launcher/clipboard';
+import { scriptIdOf } from '../../../shared/launcher/scripts';
+import { snippetIdOf } from '../../../shared/launcher/snippets';
+import { hostOf } from '../../../shared/launcher/urls';
+import { handBackName } from '../../../shared/launcher/window';
+import {
+  checkRelease,
+  type HeldState,
+  heldItem,
+  MAX_HELD,
+} from '../../../shared/launcher/held';
+import {
+  checkTypedRequest,
+  readSettings,
+  type TypedAnswer,
+} from '../../../shared/launcher/params';
+import {
+  type CantRun,
+  cantRun,
+  launchEngine,
+} from '../../../shared/launcher/cantRun';
+import {
+  type Launch,
+  type LaunchMac,
+  withLanguages,
+} from '../../../shared/launcher/launch';
+import type { EngineArea, EngineOffer } from '../../../shared/engines';
+import {
+  macChoices,
+  type MacState,
+  type Reason,
+} from '../../../shared/helper/reasons';
+import { confirmTime, setConfirmTime } from '../../../shared/launcher/confirm';
+import { isValidAccelerator } from '../../../shared/launcher/hotkey';
+import { parseScope } from '../../../shared/launcher/query';
+import { byScore } from '../../../shared/launcher/rank';
+import { addSearch } from '../../../shared/launcher/pastSearches';
+import { pillView, type PillView } from '../../../shared/launcher/pill';
+import type { Acted } from '../../../shared/launcher/effects';
+import {
+  type ActionDescriptor,
+  LAUNCHER_IPC,
+  type LauncherContext,
+  type LauncherSettings,
+  type LauncherSettingsPatch,
+  type LauncherSettingsState,
+  type LauncherState,
+  type OpenAtLogin,
+  type PasteAnswer,
+  type RunResult,
+  type SearchResponse,
+} from '../../../shared/launcher/types';
+import type { WindowActions } from '../../../shared/launcher/window';
+import type { FileKind } from '../../../shared/fileKinds';
+import type { FilePreview } from '../../../shared/types';
+import type { DownloadManager } from '../../downloads/manager';
+import type { ExternalTools } from '../../engine/external';
+import type { SessionStore } from '../../storage/sessions';
+import type { ToolSettings } from '../../storage/tool-settings';
+import type { ToolQueue } from '../../tools/queue';
+import { resolveOutputs } from '../../tools/outputs';
+import { PastedImages } from '../../pageFiles';
+import type { LauncherNative } from '../native';
+import { TRAY_OUTPUTS, type TrayState } from './menu';
+import {
+  type ActionDeps,
+  enabledExternal,
+  filesToDrag,
+  holdItems,
+  listActions,
+  nameOfItem,
+  openFilesInTool,
+  openInMainWindow,
+  readyTools,
+  runHotkey,
+  runItem,
+  runJobAction,
+  type ToolCatalog,
+  toolsForFiles,
+  usedFor,
+} from './actions';
+import { ActionHotkeys } from './actionHotkey';
+import { CopiedLink } from './copiedLink';
+import { LauncherDatabase } from './database';
+import type { KeySealer } from './db';
+import { type CarryOut, Effects } from './effects';
+import {
+  describeHeld,
+  Facts,
+  LOOKED_AT,
+  lookedKinds,
+  type ReadPdf,
+} from './facts';
+import { ItemBindings, ItemHotkeys } from './features/bindings';
+import {
+  removeOldImageFiles,
+  writeImageFile,
+} from './features/clipboard/exports';
+import { ClipboardFeature, SWEEP_JOB } from './features/clipboard/feature';
+import { ClipHistory } from './features/clipboard/history';
+import { ClipboardView } from './features/clipboard/view';
+import { ClipboardWatcher } from './features/clipboard/watcher';
+import { Hints } from './features/hints';
+import { Pins } from './features/pins';
+import { recordQuickRun } from './features/quickHistory';
+import { QuickRuns } from './features/quickrun';
+import { Quicklinks } from './features/quicklinks';
+import { ScriptCommands } from './features/scripts';
+import { Snippets } from './features/snippets';
+import { SystemCommands } from './features/system';
+import { Timers } from './features/timers';
+import { FOLDER_LEVELS, FOLDER_MS, scanFolder } from './folders';
+import { Held } from './held';
+import { valuesOf } from './heldRun';
+import { Intake } from './intake';
+import { type NoteWindow, RunNotes } from './notify';
+import { CopiedThings, type PasteClipboard, readPasted } from './pasted';
+import { Permissions } from './permissions';
+import {
+  AppIndex,
+  DEFAULT_EXTRA_APPS,
+  defaultRoots,
+  scanApps,
+} from './providers/apps';
+import { FileSearch } from './providers/files';
+import {
+  askForFinder,
+  FinderSelection,
+  finderSelection,
+} from './providers/finder';
+import { ICON_PX, IconCache, makeAppIcon } from './providers/icons';
+import { newestFiles, Outputs } from './providers/outputs';
+import { RecentFiles, screenshotsFolder } from './providers/recent';
+import { drawWithScript, SystemIcons } from './providers/systemIcons';
+import { AppUsage } from './providers/usage';
+import { AppSearch, checkSearch } from './search';
+import { Scheduler } from './scheduler';
+import { LauncherStore } from './store';
+import { Views } from './views';
+import { actionsFor, LEARN_MS, launcherPaths } from './windowActions';
+
+/** What the launcher is told of this Mac, by main, which keeps it. */
+export interface LauncherMac {
+  state(): MacState;
+  /** The engines a tool's Engine option offers here; none without one. */
+  offers(toolId: string): EngineOffer[];
+  /** The engine `area`'s work runs on for a tool whose Engine option is
+   *  for other work (what hears Burn In Subtitles' speech). */
+  first?(toolId: string, area: EngineArea): EngineOffer | null;
+  /** Why macOS can't run a tool that has no Engine option, if it can't. */
+  reason(toolId: string): Reason | null;
+  /** The languages the person reads, in the system's order. */
+  preferred(): readonly string[];
+}
+
+/** The clipboard, as the service reads it: it never writes it (that is
+ *  the screen's, as an effect). */
+export interface LauncherPasteboard extends PasteClipboard {
+  /** The picture on it as PNG; one over `max` bytes isn't read. */
+  readImage(max: number): Promise<Buffer | 'too-big' | null>;
+}
+
+/** Pictures the service makes: macOS draws them. */
+export interface LauncherImages {
+  /** A file's thumbnail, `px` high, as a data URL. */
+  thumbnail(file: string, px: number): Promise<string>;
+  /** An app's icon as Quick Look draws it, `px` a side, as PNG. */
+  appIcon(appPath: string, px: number): Promise<Buffer>;
+  /** A copied picture's size, and its thumbnail as PNG. */
+  clipThumbnail(
+    png: Buffer,
+  ): Promise<{ width: number; height: number; thumbnail: Buffer }>;
+  /** Width over height of a picture given as a data URL, or null. */
+  aspectOf(picture: string): number | null;
+}
+
+/** Notifications, which only the service posts. */
+export interface LauncherNotifier {
+  /** Shows one; clicked, shows `file` in Finder. `refused` is called if
+   *  macOS won't show it. */
+  show(
+    note: { title: string; body: string; file?: string },
+    refused: () => void,
+  ): void;
+  /** One for a run that ended, with buttons (notify.ts). */
+  make(options: {
+    title: string;
+    body: string;
+    buttons: readonly string[];
+  }): NoteWindow;
+}
+
+/** What the person is asked to choose in a dialog. */
+export type Choice =
+  /** Files to hold, over the panel. */
+  | 'files'
+  /** One file or folder for a quicklink, over the panel. */
+  | 'file-or-folder'
+  /** A JSON file of snippets to import, over the panel. */
+  | 'snippets-file'
+  /** The folder of script commands, over the main window. */
+  | 'scripts-folder'
+  /** An app whose copies clipboard history skips, over the main window. */
+  | 'app';
+
+/**
+ * What only the launcher's screen knows or does, asked by the service. A
+ * face answers for itself: what shows, its hotkey, the dialogs it puts up.
+ */
+export interface LauncherFace {
+  /** Tells the launcher page something, by its channel. Nothing if there
+   *  is no page. */
+  publish(channel: string, data: unknown): void;
+  /** Whether the panel shows now. */
+  visible(): boolean;
+  /** The launcher has been turned on or off: its panel, hotkey and pill
+   *  are made, or let go of. */
+  turnOn(): void;
+  turnOff(): void;
+  /** Takes `accelerator` as the panel's hotkey; whether macOS gave it. */
+  holdHotkey(accelerator: string): boolean;
+  /** The panel's hotkey now, and whether macOS gave it. */
+  hotkey(): { accelerator: string; ok: boolean } | null;
+  /** Registers an item's hotkey, or lets go of one. */
+  registerHotkey(accelerator: string, onPress: () => void): { ok: boolean };
+  unregisterHotkey(accelerator: string): void;
+  /** The menu bar icon is to be put in, taken out or redrawn. */
+  syncMenuBar(): void;
+  /** Whether the menu bar icon shows (a timer there needs no panel). */
+  menuBarShown(): boolean;
+  /** Has the person choose; nothing if they don't. */
+  choose(choice: Choice): Promise<string[]>;
+  /** Whether pasting can be done on this Mac, and now. */
+  canPaste(): boolean;
+  pasteReady(): boolean;
+  /** What is selected in the app in front, once the panel is out of the
+   *  way; null for nothing. */
+  selectedText(): Promise<string | null>;
+  /** Whether Offlane has Accessibility; macOS asks, if `ask`. */
+  trusted(ask: boolean): boolean;
+  /** Whether Offlane opens at login, and turns that on or off. */
+  openAtLogin(): OpenAtLogin | null;
+  setOpenAtLogin(on: boolean): void;
+  /** Runs `fn` once the main window's page has drawn its first frame. */
+  afterFirstPaint(fn: () => void): void;
+  /** A hotkey's run, followed near the pointer while there is no panel. */
+  followRun(runId: string): void;
+  /** How the run followed there goes. */
+  runsChanged(): void;
+}
+
+/** What the launcher's service needs from the rest of main. */
+export interface LauncherServiceDeps {
+  /** The tests' hidden mode: it never shows, but Settings still works. */
+  hidden: boolean;
+  /** Programs the person installed: Download Video is listed only when
+   *  yt-dlp is turned on. */
+  externalTools: ExternalTools;
+  /** Downloads, for the Pause and Resume All Downloads commands. */
+  manager: DownloadManager;
+  /** The tools' jobs, for quick conversions. */
+  tools: ToolQueue;
+  /** The tools there are, from their folders. */
+  catalog: ToolCatalog;
+  /** Where downloads and tools save, for Show Save Folder. */
+  getSaveFolder: () => string;
+  /** Every file downloads and tools made that is still there. */
+  savedFiles: () => string[];
+  /** Keeps a file's path by a token, for opening it in a tool. */
+  sessions: SessionStore;
+  /** A file's picture and length, for History. */
+  previewFile: (file: string) => Promise<FilePreview>;
+  /** The toolkit's ffmpeg and ffprobe, or null while it isn't installed:
+   *  what is held is looked at with them. Without, only sizes are known. */
+  ffmpegTools?: () => { ffmpeg: string; ffprobe: string } | null;
+  /** Opens a held PDF to say its pages, or that it is locked. Without, only
+   *  a PDF's size is known. */
+  readPdf?: ReadPdf;
+  /** History has changed. */
+  sessionsChanged: () => void;
+  /** The toolkit a tool needs that isn't installed, by name ("Media"), or
+   *  null: its rows say so, and open the tool, where it is installed. For
+   *  a run on `engine` (null for a tool with no Engine option) and the
+   *  files called `names`, as macOS's engine may need none. */
+  missingToolkit?: (
+    toolId: string,
+    engine: EngineOffer | null,
+    names: readonly string[],
+  ) => string | null;
+  /** What this Mac can do, for the tools that use macOS itself: their rows
+   *  are dimmed with why one can't run, and a language only the Mac can
+   *  give is chosen from its lists. */
+  mac?: LauncherMac;
+  /** The settings each tool was last run with, to run with again. */
+  toolSettings?: Pick<ToolSettings, 'get' | 'note'>;
+  /** Where the launcher keeps what it remembers: userData/launcher.json.
+   *  Its caches go beside it, in userData/launcher/. */
+  storeFile: string;
+  /** The app's version, the person's home folder and the system's locale. */
+  version: string;
+  home: string;
+  locale: () => string;
+  /** Wraps the database's keys with one macOS keeps in the Keychain. */
+  keys: KeySealer;
+  /** Moves a file to the Trash. */
+  trash: (file: string) => Promise<void>;
+  /** Reads the clipboard. */
+  pasteboard: LauncherPasteboard;
+  /** The launcher's native module: the app in front, Automation. */
+  native: () => LauncherNative | null;
+  /** The app that opens a link, by its scheme. */
+  appForLink: (
+    url: string,
+  ) => Promise<{ name: string; path: string; icon: () => string }>;
+  images: LauncherImages;
+  notifier: LauncherNotifier;
+  face: LauncherFace;
+  /** Carries out effects in order (the screen's executor). */
+  carryOut: CarryOut;
+  /** Calls `fn` each time the Mac wakes. */
+  onWake: (fn: () => void) => void;
+  /** Quits Offlane (Restart, Shut Down and Log Out ask it first). */
+  quit: () => void;
+}
+
+/** The launcher's service, as its screen and main use it. */
+export interface LauncherService {
+  /** Turns it on, if it is, once its screen can answer what it asks. */
+  start(): void;
+  /** What it remembers of use (frecency) and its settings; flushed on quit. */
+  store: LauncherStore;
+  /** The installed apps, while the launcher is on. */
+  apps(): AppIndex | null;
+  /** Whether it is turned on. */
+  isOn(): boolean;
+  /** What the page asks on every show. */
+  state(): LauncherState;
+  /** The panel has shown, or has hidden and cleared itself. */
+  shown(): void;
+  hidden(): void;
+  run(request: unknown): Promise<Acted<RunResult>>;
+  actions(request: unknown): ActionDescriptor[];
+  search(request: unknown): SearchResponse;
+  cancelSearch(): void;
+  searched(text: unknown): void;
+  holdItems(request: unknown): Promise<HeldState | null>;
+  release(request: unknown): void;
+  /** Holds files or a link given by the screen (dropped, the Dock's, the
+   *  main window's); `paths` and `url` are untrusted. */
+  holdFiles(
+    paths: unknown,
+    add: boolean,
+    via: 'drop' | 'dock' | 'app',
+  ): Promise<HeldState | null>;
+  holdLink(url: unknown): void;
+  paste(): Promise<PasteAnswer>;
+  chooseFiles(): Promise<void>;
+  dragOut(id: unknown): Acted<void>;
+  viewSearch(viewId: unknown, query: unknown, filter: unknown): unknown;
+  formSubmit(viewId: unknown, values: unknown): unknown;
+  formResolve(viewId: unknown, text: unknown): unknown;
+  formTool(viewId: unknown, tool: unknown): unknown;
+  typed(request: unknown): TypedAnswer;
+  undo(): Promise<string>;
+  jobAction(
+    id: unknown,
+    action: unknown,
+  ): Promise<Acted<{ ask?: string; job?: string }>>;
+  icons(keys: unknown): Promise<Record<string, string>>;
+  /** A run being followed by the pill, as it shows it. */
+  pillOf(runId: string): PillView | null;
+  /** The files given to the main window, and the rows for them. */
+  windowActions(given: unknown): Promise<WindowActions>;
+  /** The files the main window's ⌘⇧K hands the launcher. */
+  launcherPaths(request: unknown): Promise<string[]>;
+  /** The menu bar's menu as it is now, given the panel's hotkey. */
+  menu(hotkey: string | null): TrayState;
+  /** The time the next timer ends, for the menu bar. */
+  nextTimer(): number | null;
+  cancelTimer(id: string): void;
+  pauseClipboard(): void;
+  resumeClipboard(): void;
+  /** Opens a route of the main window's page. */
+  openPage(route: string): Promise<Acted<void>>;
+  /** Watches the clipboard while it is turned on and the launcher is. */
+  holdHistory(on: boolean): void;
+  settings: LauncherSettingsService;
+  /** Forgets everything it keeps, settings too, and starts afresh. */
+  reset(): Promise<void>;
+  /** Deletes clipboard history, and starts it afresh if it is on. */
+  clearClipboard(): Promise<void>;
+  /** Stops every script running, and what each started: on quit. */
+  stopScripts(): void;
+  /** Stops what it runs on its own, as the core shuts down: scheduled
+   *  waits, the clipboard watcher and the database it writes to, the app
+   *  index's watchers, and scripts. What it keeps stays as it is. */
+  stop(): void;
+  /** What this Mac can do, or what is downloaded, has changed. */
+  macChanged(): void;
+  /** A note for the page, now or when it next shows. */
+  say(note: string): void;
+}
+
+/** What Settings › Launcher can do. Every argument is untrusted. */
+export interface LauncherSettingsService {
+  get(): LauncherSettings;
+  state(): LauncherSettingsState;
+  set(patch: unknown): Promise<LauncherSettingsState>;
+  resetLearning(): void;
+  removeBinding(itemId: unknown): LauncherSettingsState;
+  removePin(id: unknown): LauncherSettingsState;
+  addExcludedApp(): Promise<LauncherSettingsState>;
+  removeExcludedApp(bundleId: unknown): LauncherSettingsState;
+  requestPermission(name: unknown): Promise<Acted<void>>;
+  openScriptsFolder(): Promise<Acted<LauncherSettingsState>>;
+  chooseScriptsFolder(): Promise<LauncherSettingsState>;
+  turnOffScripts(): Promise<LauncherSettingsState>;
+  resetDatabase(): Promise<LauncherSettingsState>;
+}
+
+/** The least time between two updates of the runs shown in the panel. */
+const JOBS_MS = 250;
+
+/** The most files read directly inside a folder given, of every kind
+ *  together: past that only the first of each kind are offered. */
+const TOP_FILES = 10_000;
+
+/** What to do about something macOS won't let Offlane do. */
+const OPEN_SETTINGS_HINT =
+  'System Settings › Privacy & Security › Automation lists what Offlane may control.';
+
+/** Where a copied picture is written for a tool to open: the system's
+ *  temporary folder, which on macOS is the person's own. */
+const clipboardImages = path.join(tmpdir(), 'offlane-clipboard');
+
+/**
+ * Starts the launcher's service: what it remembers and its settings, and,
+ * while it is turned on, the apps, clipboard history, snippets and scripts.
+ * The screen is told to turn on through `face`.
+ */
+export function createLauncherService(
+  deps: LauncherServiceDeps,
+): LauncherService {
+  const { face } = deps;
+  const fx = new Effects(deps.carryOut);
+  const store = new LauncherStore(deps.storeFile);
+  // The second ↵ takes as long as the person chose.
+  setConfirmTime(store.getSettings().confirmSeconds * 1000);
+
+  /** Whether the launcher is on: its panel and hotkey are the screen's. */
+  let on = false;
+  /** What a notification couldn't say. */
+  let unsaid: string | null = null;
+  /** The installed apps, while the launcher is on. */
+  let apps: AppIndex | null = null;
+  /** Where its caches and its database are. */
+  const launcherDir = path.join(path.dirname(deps.storeFile), 'launcher');
+  const appsFile = path.join(launcherDir, 'apps-index.json');
+  const roots = defaultRoots();
+  // How much macOS says each app is used, to order those suggested.
+  const usage = new AppUsage();
+  // The apps found for the page this show: forgotten each time it hides.
+  const appSearch: AppSearch = new AppSearch(
+    () => apps?.list() ?? [],
+    () => ({ ...store.learnt(), aliases: bindings.aliases() }),
+    Date.now,
+    () => usage.current(),
+    () => pins.state(),
+  );
+  const publish = (channel: string, data: unknown) => {
+    if (on) face.publish(channel, data);
+  };
+  // Files by name, sent to the page as Spotlight finds them.
+  const files = new FileSearch((chunk) => publish(LAUNCHER_IPC.results, chunk));
+  // The views open in the panel.
+  const views = new Views((patch) => publish(LAUNCHER_IPC.viewPatch, patch));
+  // The files Offlane made lately.
+  const outputs = new Outputs(deps.savedFiles);
+  const sendContext = (context: LauncherContext) =>
+    publish(LAUNCHER_IPC.context, context);
+  // The tools that can do their work: the only ones offered anywhere in
+  // the launcher. Known at start, so its lists never change as it shows.
+  const ready = readyTools(deps.catalog, deps.tools.connected());
+  // How each tool is offered for held files.
+  const loaded = deps.catalog.launches();
+  const optionsOf = (toolId: string) => deps.tools.optionsOf(toolId);
+  // This Mac's languages, for a language only it can give.
+  const launchMac = (): LaunchMac | undefined =>
+    deps.mac && {
+      choices: macChoices(deps.mac.state()),
+      preferred: deps.mac.preferred(),
+    };
+  // Each tool's launch, with its choices of language as this Mac has them
+  // now (Translate's "Translate to French"). Made once for each answer of
+  // the Mac and order of the person's languages: naming and sorting dozens
+  // of languages for every row of every hold would be slow.
+  let made: { key: unknown; preferred: string; launches: Map<string, Launch> } =
+    { key: null, preferred: '', launches: new Map() };
+  const launches = {
+    get: (toolId: string): Launch | undefined => {
+      const launch = loaded.get(toolId);
+      const options = launch?.languages && optionsOf(toolId);
+      if (!launch || !options || !deps.mac) return launch;
+      const key = deps.mac.state();
+      const preferred = deps.mac.preferred().join(',');
+      if (made.key !== key || made.preferred !== preferred) {
+        made = { key, preferred, launches: new Map() };
+      }
+      let one = made.launches.get(toolId);
+      if (!one) {
+        const mac = launchMac();
+        one = mac ? withLanguages(launch, options, mac) : launch;
+        made.launches.set(toolId, one);
+      }
+      return one;
+    },
+  };
+  // Why this Mac can't run a tool now: its rows are dimmed with it.
+  const cantRunOf = (toolId: string): CantRun | null => {
+    const mac = deps.mac;
+    const options = optionsOf(toolId);
+    if (!mac || !options) return null;
+    return cantRun({
+      options,
+      offers: mac.offers(toolId),
+      macReason: mac.reason(toolId),
+      values: quickRuns.valuesFor({ toolId }),
+      mac: mac.state(),
+      ...(mac.first && { speech: mac.first(toolId, 'speech') }),
+    });
+  };
+  // The toolkit a run from here would need and hasn't, on the engine it
+  // would use for these files (see launchEngine).
+  const missingToolkitOf = (
+    toolId: string,
+    names: readonly string[] = [],
+  ): string | null => {
+    const options = optionsOf(toolId);
+    const engine =
+      options && deps.mac
+        ? launchEngine({
+            toolId,
+            options,
+            offers: deps.mac.offers(toolId),
+            values: quickRuns.valuesFor({ toolId }),
+            names,
+          })
+        : null;
+    return deps.missingToolkit?.(toolId, engine, names) ?? null;
+  };
+  const toolsFor = (kinds: FileKind[]) =>
+    toolsForFiles(kinds, {
+      externalTools: deps.externalTools,
+      store,
+      ready,
+      catalog: deps.catalog,
+    });
+  // What is known of held files: their size, length and picture size.
+  const facts = new Facts({
+    ffmpeg: deps.ffmpegTools ?? (() => null),
+    pdf: deps.readPdf,
+  });
+  // What the rows for files are worked out from, wherever they were given:
+  // held here, or dropped on the main window.
+  const rowDeps = {
+    toolsFor,
+    launchOf: (toolId: string) => launches.get(toolId),
+    usedFor: (kind: FileKind) => usedFor(kind, { store }),
+    lastFor: (kind: FileKind) => store.lastKind(kind),
+    // What a run would use: what was remembered of the last.
+    detailOf: (toolId: string) => {
+      const launch = launches.get(toolId);
+      const values = launch?.detail && quickRuns.valuesFor({ toolId });
+      return (values && launch?.detail?.(values)) || undefined;
+    },
+    missingToolkit: missingToolkitOf,
+    cantRun: cantRunOf,
+    // What the person pinned for a kind of file comes first; what they hid
+    // isn't offered.
+    pinnedFor: (kind: FileKind) => pins.pinnedFor(kind),
+    hiddenActions: () => pins.hiddenActions(),
+  };
+  // What the launcher holds, and the rows offered for it. The page is told
+  // names and rows; the paths stay here.
+  const holding = new Held({
+    ...rowDeps,
+    push: (state) => publish(LAUNCHER_IPC.held, state),
+    look: (given, signal, tell) =>
+      void describeHeld(given, {
+        facts,
+        signal,
+        tell,
+        picture: (image) => deps.images.thumbnail(image, 64),
+      }).catch((error) =>
+        console.warn('[launcher] Couldn’t look at what is held:', error),
+      ),
+    released: () => facts.clear(),
+    // Everything in a folder's subfolders, five levels down, as much as
+    // can be held at once.
+    scanDeep: (folder, signal) =>
+      scanFolder(folder, {
+        levels: FOLDER_LEVELS,
+        limit: MAX_HELD,
+        ms: FOLDER_MS,
+        signal,
+      }),
+    againFor: (kind, paths) => quickRuns.againFor(kind, paths),
+    readTyped: (text, kind, known, count) =>
+      readSettings(text, {
+        kind,
+        facts: known,
+        count,
+        optionsOf,
+        launchOf: (toolId) => launches.get(toolId),
+      }),
+    linkTool: () =>
+      enabledExternal(deps.externalTools).includes('ytdlp')
+        ? { id: 'download-video', name: 'Download Video' }
+        : null,
+  });
+  // What is selected in Finder, asked on each show if that is turned on, and
+  // held as it is found.
+  const finder = new FinderSelection(
+    () => store.getSettings().useFinderSelection,
+    // Never in place of what is held already: a file held with ⇥ while
+    // Finder was still answering stays.
+    (paths, kinds) => {
+      if (holding.asksFinder()) holding.hold(paths, 'finder', { kinds });
+    },
+    () => sendContext({ finder: 'refused' }),
+    undefined,
+    (paths) => lookedKinds(paths),
+  );
+  // A web link on the clipboard, looked for on each show.
+  const copiedLink = new CopiedLink(
+    () => deps.pasteboard.readText(),
+    () => enabledExternal(deps.externalTools).includes('ytdlp'),
+    (link) => sendContext({ clipboardHost: hostOf(link) }),
+  );
+  // Files or a picture on the clipboard, which are only looked for on each
+  // show, and read when they are pasted.
+  const copied = new CopiedThings(deps.pasteboard, (thing) =>
+    sendContext({ copied: thing }),
+  );
+  const pastedImages = new PastedImages(path.join(tmpdir(), 'offlane-pasted'));
+  const intake = new Intake({
+    held: holding,
+    visible: () => face.visible(),
+    // Finder's selection, should it answer late, isn't held over it.
+    taken: () => finder.drop(),
+    // What is directly inside a folder given on its own; reading a very
+    // full one stops in time.
+    scanTop: (folder, signal) =>
+      scanFolder(folder, {
+        levels: 0,
+        limit: TOP_FILES,
+        ms: FOLDER_MS,
+        signal,
+      }),
+  });
+  // Icons as macOS draws them. Failing that, from the app's .icns, or a Quick
+  // Look thumbnail, which macOS makes 256px whatever is asked, so it's made 64px.
+  const iconsDir = path.join(launcherDir, 'icons');
+  const systemIcons = new SystemIcons(iconsDir, drawWithScript(ICON_PX));
+  const icons = new IconCache(
+    iconsDir,
+    () => apps?.list() ?? [],
+    (entry) =>
+      makeAppIcon(
+        entry,
+        iconsDir,
+        (appPath) => systemIcons.get(appPath),
+        (appPath) => deps.images.appIcon(appPath, 64),
+      ),
+  );
+
+  /** Has the person choose files, which are held, or added to those held. */
+  const chooseFiles = async () => {
+    const chosen = await face.choose('files');
+    if (chosen.length === 0) return;
+    await intake.files(chosen, 'choose', holding.paths().length > 0);
+  };
+  /** The one thing chosen, or null. */
+  const chooseOne = async (choice: Choice) =>
+    (await face.choose(choice))[0] ?? null;
+  // The links the person saved.
+  const quicklinks = new Quicklinks({
+    store,
+    views,
+    apps: () => apps?.list() ?? [],
+    aliasTaken: (alias) =>
+      Object.values(store.bindings()).some((binding) =>
+        sameAlias(binding.alias, alias),
+      ) || snippetOwner(alias),
+    home: deps.home,
+    saveFolder: deps.getSaveFolder,
+    locale: deps.locale,
+    readClipboard: () => deps.pasteboard.readText(),
+    hidePanel: () => hidePanel(),
+    openLink: async (url) => {
+      await fx.now({ kind: 'open', url });
+    },
+    // A file that can't be opened fails the effect, with why.
+    openPath: async (target) => {
+      await fx.now({ kind: 'open', path: target });
+      return '';
+    },
+    openIn: async (appPath, target) => {
+      await fx.now(
+        /^[a-z][a-z0-9+.-]*:/i.test(target)
+          ? { kind: 'open', url: target, app: appPath }
+          : { kind: 'open', path: target, app: appPath },
+      );
+    },
+    defaultApp: deps.appForLink,
+    chooseFile: () => chooseOne('file-or-folder'),
+    hasHandler: (url) =>
+      deps.appForLink(url).then(
+        () => true,
+        () => false,
+      ),
+  });
+  /** The panel goes, now: what is asked next needs it out of the way. */
+  const hidePanel = async () => {
+    await fx.now({ kind: 'hide' });
+  };
+  /** The snippet with this keyword, as what has an alias is said. */
+  const snippetOwner = (alias: string) => {
+    const name = snippets.keywordOwner(alias);
+    return name === null ? null : `The snippet “${name}”`;
+  };
+  // The commands for the Mac itself.
+  const system = new SystemCommands({ hidePanel, quit: deps.quit });
+  // What is to be done at a time.
+  const scheduler: Scheduler = new Scheduler({
+    load: () => store.jobs(),
+    save: (jobs) => store.saveJobs(jobs),
+    run: (job) =>
+      job.kind === SWEEP_JOB ? void sweepClipboard() : timers.ended(job),
+    changed: () => face.syncMenuBar(),
+  });
+  /** Every hour: what has been kept too long, and the pictures written out. */
+  const sweepClipboard = async () => {
+    await clipboardFeature.sweepDue();
+    await removeOldImageFiles(clipboardImages);
+  };
+  // The launcher's encrypted database, with a key in the Keychain: opened
+  // once for every feature that keeps something in it.
+  const database = new LauncherDatabase({
+    dir: launcherDir,
+    sealer: deps.keys,
+  });
+  // What was copied.
+  const history = new ClipHistory({ database });
+  const watcher = new ClipboardWatcher({
+    source: {
+      has: (format) => deps.pasteboard.has(format),
+      readText: () => deps.pasteboard.readText(),
+      readImage: (max) => deps.pasteboard.readImage(max),
+      changeCount: () => deps.pasteboard.changeCount(),
+    },
+    history,
+    thumbnail: (png) => deps.images.clipThumbnail(png),
+    frontApp: () => deps.native()?.frontmostApp() ?? null,
+    excluded: (bundleId) =>
+      store
+        .getSettings()
+        .clipboardHistory.excludedApps.some((one) => one.bundleId === bundleId),
+  });
+  const permissions = new Permissions({
+    native: deps.native,
+    trusted: (ask) => face.trusted(ask),
+    askFinder: () => askForFinder(),
+    openUrl: async (url) => {
+      await fx.now({ kind: 'open', url });
+    },
+  });
+  const clipboardFeature: ClipboardFeature = new ClipboardFeature({
+    history,
+    watcher,
+    scheduler,
+    settings: () => store.getSettings().clipboardHistory,
+  });
+  /** The tools a copied picture can be opened in, as they are now. */
+  const imageTools = () => {
+    const tools = toolsFor(['image']);
+    return CLIP_IMAGE_TOOLS.flatMap(
+      (id) => tools.find((tool) => tool.id === id) ?? [],
+    );
+  };
+  // Clipboard History in the panel.
+  const clipboardView = new ClipboardView({
+    history,
+    views,
+    enabled: () => store.getSettings().clipboardHistory.enabled,
+    locale: deps.locale,
+    use: {
+      writeText: async (text) => {
+        await fx.now({ kind: 'copy', text });
+      },
+      writeImage: async (png) => {
+        await fx.now({ kind: 'copy', png });
+      },
+      ownCopy: (hash, kind) => watcher.ownCopy(hash, kind),
+      canPaste: () => face.canPaste(),
+      pasteReady: () => face.pasteReady(),
+      paste: (content) => fx.now({ kind: 'paste', content }),
+      tell: (title, body) => notify(title, body),
+      hidePanel,
+      openLink: async (link) => {
+        await fx.now({ kind: 'open', url: link });
+      },
+      canDownload: () => enabledExternal(deps.externalTools).includes('ytdlp'),
+      downloadVideo: async (link) =>
+        openInMainWindow('/download-video', actionDeps, { link }),
+      imageTools,
+      openImageIn: async (toolId, png) => {
+        const tool = imageTools().find(({ id }) => id === toolId);
+        if (!tool) throw new Error('That tool isn’t there');
+        const file = await writeImageFile(clipboardImages, png);
+        return openFilesInTool(tool, [file], actionDeps);
+      },
+    },
+  });
+  /** Watches the clipboard while it is turned on and the launcher is. */
+  const syncClipboard = () =>
+    clipboardFeature.sync(
+      !deps.hidden && on && store.getSettings().clipboardHistory.enabled,
+    );
+  // Text the person saved, to insert.
+  const snippets: Snippets = new Snippets({
+    database,
+    views,
+    learnt: () => store.learnt(),
+    recordUse: (itemId) => store.recordUse(itemId, '', 1),
+    forget: (itemId) => store.forget(itemId),
+    aliasOwner: (alias) => {
+      const owner = Object.entries(bindings.aliases()).find(([, other]) =>
+        sameAlias(other, alias),
+      );
+      if (!owner) return null;
+      const name = bindings.nameOf(owner[0]);
+      return name ? `“${name}”` : 'Something else';
+    },
+    locale: deps.locale,
+    use: {
+      pasteReady: () => face.pasteReady(),
+      paste: (content, back) =>
+        fx.now({ kind: 'paste', content, cursorBack: back }),
+      selectedText: () => face.selectedText(),
+      readClipboard: () => deps.pasteboard.readText(),
+      writeText: async (text) => {
+        await fx.now({ kind: 'copy', text });
+      },
+      hidePanel,
+      tell: (title, body) => notify(title, body),
+      chooseImport: () => chooseOne('snippets-file'),
+    },
+  });
+  // The person's own scripts, as commands.
+  const scripts: ScriptCommands = new ScriptCommands({
+    folder: () => store.getSettings().scriptsFolder,
+    key: () => store.scriptKey(() => randomBytes(32).toString('base64')),
+    approved: (file) => store.scriptApproval(file),
+    approve: (file, hash) => store.approveScript(file, hash),
+    views,
+    learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
+    recordUse: (itemId, query) => store.recordUse(itemId, query, 1),
+    hidePanel,
+    visible: () => face.visible(),
+    tell: (title, body) => notify(title, body),
+  });
+  /** Turns script commands on with this folder, or off with none. What was
+   *  approved in another folder, and learnt of its scripts, is forgotten. */
+  const useScriptsFolder = async (folder: string | null) => {
+    if (folder !== store.getSettings().scriptsFolder) {
+      store.forgetApprovals();
+      store.forgetWhere((itemId) => scriptIdOf(itemId) !== null);
+      store.setSettings({ scriptsFolder: folder });
+    }
+    if (on && folder) await scripts.sync();
+    else scripts.stop();
+  };
+  const timers: Timers = new Timers({
+    scheduler,
+    views,
+    hidePanel,
+    seen: () => face.menuBarShown(),
+    tell: (title, body) =>
+      deps.notifier.show({ title, body }, () => {
+        // A timer nobody notices is none: it is said every other way.
+        fx.add(
+          { kind: 'beep' },
+          { kind: 'menuBarNote', text: `Time’s up: ${title}` },
+        );
+        say(`${title}: ${body}`);
+      }),
+    locale: deps.locale,
+  });
+  // Items' own aliases and hotkeys.
+  const bindings: ItemBindings = new ItemBindings({
+    store,
+    views,
+    hotkeys: new ItemHotkeys({
+      register: (accelerator, onPress) =>
+        face.registerHotkey(accelerator, onPress),
+      unregister: (accelerator) => face.unregisterHotkey(accelerator),
+      onPress: (itemId) => void pressed(itemId),
+    }),
+    on: () => on,
+    nameOf: (itemId) => nameOf(itemId),
+    keywordOwner: snippetOwner,
+  });
+  const nameOf = (itemId: string) =>
+    nameOfItem(itemId, {
+      apps: appSearch,
+      quicklinks,
+      scripts,
+      catalog: deps.catalog,
+    });
+  // Just Now: a screenshot or download made in the last two minutes, asked
+  // of Spotlight as the panel shows, only while it is turned on.
+  let recentDirs: Promise<string[]> | null = null;
+  const recent = new RecentFiles({
+    on: () => store.getSettings().justNow,
+    dirs: () =>
+      (recentDirs ??= readScreenshotsFolder().then((said) => [
+        path.join(deps.home, 'Downloads'),
+        screenshotsFolder(said, deps.home),
+      ])),
+  });
+  // The first-run hints at the end of the empty launcher.
+  const hints = new Hints({
+    store,
+    useFinder: () => {
+      store.setSettings({ useFinderSelection: true });
+      // macOS asks now, with the launcher there to say why.
+      void askForFinder();
+    },
+  });
+
+  /** An item's name for Pins: undefined for an app before the apps are
+   *  read, as it can't be told yet whether it is still there. */
+  const pinName = (itemId: string) =>
+    itemId.startsWith('app:') && (apps?.list().length ?? 0) === 0
+      ? undefined
+      : nameOf(itemId);
+  // What is pinned to the top, and what is never listed.
+  const pins: Pins = new Pins({
+    store,
+    nameOf: pinName,
+    actionName: (key) => {
+      const [toolId, choice] = key.split(':');
+      const name = deps.catalog.names.get(toolId);
+      if (!name) return null;
+      if (choice === undefined) return name;
+      return (
+        launches.get(toolId)?.choices?.find(({ id }) => id === choice)?.title ??
+        null
+      );
+    },
+    heldRow: (itemId) => {
+      const row = holding.lookup(itemId);
+      return row && { row, kinds: holding.kinds() };
+    },
+  });
+  // Quick conversions, shown under the panel's search field: at most four
+  // times a second, and only while it shows.
+  const pushJobs = () => {
+    if (!on || !face.visible()) return;
+    face.publish(LAUNCHER_IPC.jobs, quickRuns.list());
+    face.publish(LAUNCHER_IPC.finished, quickRuns.finished());
+  };
+  const jobsThrottle = new Throttle(pushJobs, JOBS_MS);
+  const runNotes = new RunNotes({
+    wanted: () => store.getSettings().notifyRuns,
+    make: (options) => deps.notifier.make(options),
+    open: () => fx.add({ kind: 'show' }),
+    reveal: (madeFiles) => fx.add({ kind: 'reveal', paths: madeFiles }),
+    copy: (madeFiles) =>
+      void fx
+        .now({ kind: 'copy', files: madeFiles })
+        .catch((error) =>
+          notify(null, error instanceof Error ? error.message : String(error)),
+        ),
+    log: (message, error) => console.warn(message, error),
+  });
+  const quickRuns: QuickRuns = new QuickRuns({
+    queue: deps.tools,
+    ready: (toolId) => ready.has(toolId),
+    launchOf: (toolId) => launches.get(toolId),
+    remembered: (toolId) => deps.toolSettings?.get(toolId),
+    ran: (toolId, values) => deps.toolSettings?.note(toolId, values),
+    mac: launchMac,
+    visible: () => face.visible(),
+    changed: () => {
+      jobsThrottle.call();
+      face.runsChanged();
+    },
+    notify: (note) => runNotes.ended(note),
+    // What a run made is looked at as it ends, and again on Undo, which
+    // moves it to the Trash.
+    look: async (file) => {
+      const info = await lstat(file).catch(() => null);
+      return info
+        ? {
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+            ino: info.ino,
+            file: info.isFile(),
+          }
+        : null;
+    },
+    trash: deps.trash,
+    // A folder a run made, once Undo has taken its files: only a real
+    // folder, not a link to one, holding nothing but Finder's own file.
+    emptyFolder: async (dir) => {
+      const info = await lstat(dir).catch(() => null);
+      if (!info?.isDirectory()) return false;
+      const names = await readdir(dir).catch(() => null);
+      return names !== null && names.every((name) => name === '.DS_Store');
+    },
+    // The conversion goes on, whether or not it can be listed.
+    record: (run) =>
+      void recordQuickRun(run, {
+        sessions: deps.sessions,
+        preview: deps.previewFile,
+        aspectOf: (picture) => deps.images.aspectOf(picture),
+        changed: deps.sessionsChanged,
+      }).catch((error) =>
+        console.error('[launcher] History missed a run:', error),
+      ),
+  });
+  const actionDeps: ActionDeps = {
+    fx,
+    visible: () => face.visible(),
+    catalog: deps.catalog,
+    version: deps.version,
+    trash: deps.trash,
+    externalTools: deps.externalTools,
+    manager: deps.manager,
+    getSaveFolder: deps.getSaveFolder,
+    store,
+    apps: appSearch,
+    sessions: deps.sessions,
+    files,
+    outputs,
+    copiedLink,
+    finder,
+    held: holding,
+    chooseFiles,
+    views,
+    quicklinks,
+    system,
+    bindings,
+    timers,
+    quickRuns,
+    clipboard: clipboardView,
+    snippets,
+    scripts,
+    ready,
+    launches,
+    optionsOf,
+    missingToolkit: missingToolkitOf,
+    cantRun: cantRunOf,
+    pins,
+    hints,
+    recent,
+    actionHotkey: (itemId) => actionHotkeys.press(itemId),
+    // The app in front, which a tool opened now goes back to; the panel
+    // never makes Offlane the active app, so it is still that one.
+    cameFrom: () =>
+      handBackName(deps.native()?.frontmostApp(), brand.appBundleId),
+  };
+
+  // What is learnt of files an action's hotkey is pressed on.
+  const hotkeyFacts = new Facts({
+    ffmpeg: deps.ffmpegTools ?? (() => null),
+    pdf: deps.readPdf,
+  });
+  /** The files' sizes, added up; one that can't be read counts nothing. */
+  const sizeOf = async (paths: readonly string[]) =>
+    (
+      await Promise.all(
+        paths.map((file) =>
+          stat(file).then(
+            (info) => info.size,
+            () => 0,
+          ),
+        ),
+      )
+    ).reduce((sum, size) => sum + size, 0);
+  // Hotkeys on actions: run on Finder's selection, with no panel.
+  const actionHotkeys = new ActionHotkeys({
+    finderOn: () => store.getSettings().useFinderSelection,
+    selected: async () => {
+      const found = await finderSelection().catch(() => null);
+      return Array.isArray(found) ? found : [];
+    },
+    kindsOf: lookedKinds,
+    learn: (given) => {
+      const signal = AbortSignal.timeout(LEARN_MS);
+      return Promise.all(
+        given.map((file, at) =>
+          at < LOOKED_AT ? hotkeyFacts.of(file, signal) : undefined,
+        ),
+      ).finally(() => hotkeyFacts.clear());
+    },
+    rows: rowDeps,
+    sizeOf,
+    start: (start) => quickRuns.start(start),
+    running: (id) => quickRuns.running(id),
+    recordKind: (kind, toolId, choice) =>
+      store.recordKind(kind, toolId, choice),
+    openTool: async (toolId, paths, kinds) => {
+      const tool = toolsFor(kinds).find(({ id }) => id === toolId);
+      return tool && paths.length > 0
+        ? openFilesInTool(tool, paths, actionDeps, kinds)
+        : openInMainWindow(`/${toolId}`, actionDeps);
+    },
+    ask: async (paths, kinds) => {
+      await fx.now({ kind: 'show' });
+      holding.hold(paths, 'finder', { kinds });
+      return { kind: 'done', hide: false };
+    },
+    pill: (runId) => face.followRun(runId),
+  });
+
+  /** Says something when the panel isn't there to; clicked, shows `file`. If
+   *  macOS won't show it, the panel says it when next opened. */
+  const notify = (title: string | null, body: string, file?: string) =>
+    deps.notifier.show(
+      { title: title ?? brand.productName, body, ...(file && { file }) },
+      () => {
+        unsaid = title ?? body;
+      },
+    );
+
+  /** A note for the panel: now, if it shows, or when it next does. */
+  const say = (note: string) => {
+    if (face.visible()) sendContext({ note });
+    else unsaid = note;
+  };
+
+  /** What was searched lately, the newest first: memory only, and gone
+   *  when the launcher is turned off or reset. */
+  let pastSearches: string[] = [];
+
+  /** Items whose hotkey was pressed, and which are still at it. */
+  const running = new Set<string>();
+  /** An item's hotkey was pressed. What it has to show, if anything, is the
+   *  panel's; what went wrong, a notification's. */
+  const pressed = async (itemId: string) => {
+    if (running.has(itemId)) return;
+    running.add(itemId);
+    try {
+      const { value: result, effects } = await fx.collect(() =>
+        runHotkey(itemId, actionDeps),
+      );
+      if (result.kind === 'push') {
+        const { viewId, view } = result;
+        if (on) effects.push({ kind: 'pushView', viewId, view });
+      } else if (result.refused) notify(result.refused, OPEN_SETTINGS_HINT);
+      // A note for the panel to show before hiding: with a hotkey there is
+      // none to show it in, so the panel, if open, goes as it did.
+      else if (result.thenHide) effects.push({ kind: 'hide' });
+      await deps.carryOut(effects);
+    } catch (error) {
+      console.error(`[launcher] hotkey of ${itemId} failed:`, error);
+      notify(
+        bindings.nameOf(itemId),
+        error instanceof Error ? error.message : String(error),
+      );
+    } finally {
+      running.delete(itemId);
+    }
+  };
+
+  // Files dropped or pasted on the main window's Home or History: the
+  // rows the launcher would offer for them, to open a tool with.
+  const windowFacts = new Facts({
+    ffmpeg: deps.ffmpegTools ?? (() => null),
+    pdf: deps.readPdf,
+  });
+
+  /** The app list: the cached one at once, scanned again in the
+   *  background, and again whenever an app folder changes. */
+  const startApps = () => {
+    const index = new AppIndex(appsFile, {
+      roots,
+      scan: (scanRoots) =>
+        scanApps(scanRoots, {
+          extraApps: DEFAULT_EXTRA_APPS,
+          excludeBundleIds: [brand.appBundleId],
+        }),
+    });
+    face.afterFirstPaint(() => {
+      void index.refresh();
+      void usage.refresh();
+      index.watch();
+    });
+    return index;
+  };
+
+  const turnOn = () => {
+    if (deps.hidden || on) return;
+    on = true;
+    face.turnOn();
+    face.holdHotkey(store.getSettings().hotkey);
+    bindings.sync();
+    apps = startApps();
+    face.syncMenuBar();
+    void syncClipboard();
+    snippets
+      .start()
+      .catch((error) =>
+        console.error('[launcher] Snippets couldn’t be read:', error),
+      );
+    scripts
+      .sync()
+      .catch((error) =>
+        console.error('[launcher] The scripts folder couldn’t be read:', error),
+      );
+  };
+
+  const turnOff = () => {
+    apps?.close();
+    apps = null;
+    files.clear();
+    outputs.clear();
+    copiedLink.clear();
+    finder.clear();
+    intake.stop();
+    holding.release();
+    pastSearches = [];
+    // What ended lately, and what it made, isn't offered once it is off.
+    quickRuns.forget();
+    views.clear();
+    system.clear();
+    clipboardView.clear();
+    snippets.stop();
+    scripts.stop();
+    // Its panel, hotkey and pill go for good, not just hidden.
+    face.turnOff();
+    on = false;
+    bindings.sync();
+    face.syncMenuBar();
+    void syncClipboard();
+  };
+
+  /** What can't be read, if anything, and what resetting it deletes: the
+   *  whole database, or only the copies in it that can't be decrypted. */
+  const databaseProblem = (): LauncherSettingsState['databaseProblem'] => {
+    const whole = database.state();
+    if (whole.state === 'failed') {
+      return { message: whole.message, resets: 'all' };
+    }
+    const copies = history.state();
+    return copies.state === 'failed'
+      ? { message: copies.message, resets: 'clipboard' }
+      : undefined;
+  };
+
+  const settingsState = (rejected?: string): LauncherSettingsState => {
+    const problem = databaseProblem();
+    return {
+      ...store.getSettings(),
+      hotkeyOk: face.hotkey()?.ok ?? true,
+      openAtLogin: face.openAtLogin(),
+      bindings: bindings.rows(),
+      pins: pins.rows(),
+      permissions: permissions.list(),
+      scripts: scripts.status(),
+      ...(rejected && { rejected }),
+      ...(problem && { databaseProblem: problem }),
+    };
+  };
+
+  /** Takes `hotkey` as the panel's, if it can be had; the hotkey refused,
+   *  if not. */
+  const changeHotkey = (hotkey: string): string | undefined => {
+    if (hotkey === store.getSettings().hotkey) return undefined;
+    // While the launcher is on, a new hotkey is tried at once; one that
+    // can't be had is refused, and the one before is held again.
+    if (bindings.hotkeyTaken(hotkey)) return hotkey;
+    const held = face.hotkey();
+    if (on && held) {
+      if (face.holdHotkey(hotkey)) store.setSettings({ hotkey });
+      else {
+        face.holdHotkey(held.accelerator);
+        return hotkey;
+      }
+    } else store.setSettings({ hotkey });
+    return undefined;
+  };
+
+  const set = async (patch: unknown): Promise<LauncherSettingsState> => {
+    const {
+      enabled,
+      hotkey,
+      useFinderSelection,
+      showInMenuBar,
+      showOn,
+      notifyRuns,
+      clipboardHistory: clip,
+      returnOnFile,
+      saveResults,
+      confirmSeconds,
+      justNow,
+      ...rest
+    } = checkPatch(patch);
+    if (justNow !== undefined) {
+      store.setSettings({ justNow });
+      // Where screenshots go is read again, should it have moved.
+      recentDirs = null;
+    }
+    // Each as asked: the next ↵, run and second ↵ follow them.
+    if (returnOnFile !== undefined) store.setSettings({ returnOnFile });
+    if (saveResults !== undefined) store.setSettings({ saveResults });
+    if (confirmSeconds !== undefined) {
+      store.setSettings({ confirmSeconds });
+      setConfirmTime(confirmSeconds * 1000);
+    }
+    const rejected = hotkey === undefined ? undefined : changeHotkey(hotkey);
+    if (enabled !== undefined && enabled !== store.getSettings().enabled) {
+      store.setSettings({ enabled });
+      if (enabled) turnOn();
+      else turnOff();
+    }
+    if (
+      useFinderSelection !== undefined &&
+      useFinderSelection !== store.getSettings().useFinderSelection
+    ) {
+      store.setSettings({ useFinderSelection });
+      // Turned on: macOS asks now, with Settings there to say why.
+      if (useFinderSelection) {
+        void askForFinder();
+        hints.done('finder');
+      }
+    }
+    if (showInMenuBar !== undefined) {
+      store.setSettings({ showInMenuBar });
+      face.syncMenuBar();
+    }
+    if (showOn !== undefined) store.setSettings({ showOn });
+    if (notifyRuns !== undefined) store.setSettings({ notifyRuns });
+    if (rest.openAtLogin !== undefined) face.setOpenAtLogin(rest.openAtLogin);
+    if (clip) {
+      const before = store.getSettings().clipboardHistory;
+      store.setSettings({ clipboardHistory: { ...before, ...clip } });
+      // On, its database is opened before Settings hears back, so a
+      // problem with it is said at once.
+      await syncClipboard();
+    }
+    return settingsState(rejected);
+  };
+
+  /** Deletes every copy clipboard history kept, and the pictures written out
+   *  for tools, and starts afresh if it is on. The rest of the database, and
+   *  its key, stay. */
+  const clearClipboard = async () => {
+    await clipboardFeature.sync(false);
+    try {
+      await history.clear();
+      await removeOldImageFiles(clipboardImages, Date.now(), true);
+    } finally {
+      await syncClipboard();
+    }
+  };
+
+  /** Deletes the whole database, its key too, with everything any feature
+   *  kept in it, and starts clipboard history afresh if it is on: for a
+   *  database that can't be read, and resetting the launcher. */
+  const eraseDatabase = async () => {
+    await clipboardFeature.sync(false);
+    try {
+      await database.erase();
+      // What the launcher learnt of snippets that are gone.
+      store.forgetWhere((itemId) => snippetIdOf(itemId) !== null);
+      await removeOldImageFiles(clipboardImages, Date.now(), true);
+    } finally {
+      await syncClipboard();
+    }
+  };
+
+  const reset = async () => {
+    // Nothing held is kept through a reset, nor runs that ended, nor a
+    // folder still being looked in.
+    intake.stop();
+    holding.release();
+    quickRuns.forget();
+    pastSearches = [];
+    store.reset();
+    setConfirmTime(store.getSettings().confirmSeconds * 1000);
+    // The settings are the defaults now, so they are put into effect.
+    const { enabled, hotkey } = store.getSettings();
+    bindings.sync();
+    scheduler.arm();
+    if (!deps.hidden) clipboardFeature.keepSweep();
+    // Script commands are off again, and nothing of theirs is left running.
+    scripts.stop();
+    // Clipboard history is off again, and the database is deleted with all
+    // that was kept in it.
+    await eraseDatabase();
+    if (!enabled) turnOff();
+    else if (on) {
+      if (face.hotkey()?.accelerator !== hotkey) face.holdHotkey(hotkey);
+    } else turnOn();
+    face.syncMenuBar();
+    await icons.clear();
+    if (apps) await apps.rebuild();
+    else await rm(appsFile, { force: true });
+    if (face.openAtLogin() === 'on') face.setOpenAtLogin(false);
+  };
+
+  const settings: LauncherSettingsService = {
+    get: () => store.getSettings(),
+    state: () => settingsState(),
+    set,
+    resetLearning: () => store.clearLearning(),
+    removeBinding: (itemId) => {
+      bindings.remove(itemId);
+      return settingsState();
+    },
+    removePin: (id) => {
+      pins.remove(id);
+      return settingsState();
+    },
+    addExcludedApp: async () => {
+      const chosen = await chooseApp(await face.choose('app'));
+      if (chosen) {
+        const clip = store.getSettings().clipboardHistory;
+        const others = clip.excludedApps.filter(
+          ({ bundleId }) => bundleId !== chosen.bundleId,
+        );
+        if (others.length >= MAX_EXCLUDED) {
+          throw new Error(`There can be ${MAX_EXCLUDED} apps at most`);
+        }
+        store.setSettings({
+          clipboardHistory: { ...clip, excludedApps: [...others, chosen] },
+        });
+      }
+      return settingsState();
+    },
+    removeExcludedApp: (bundleId) => {
+      const clip = store.getSettings().clipboardHistory;
+      store.setSettings({
+        clipboardHistory: {
+          ...clip,
+          excludedApps: clip.excludedApps.filter(
+            (one) => one.bundleId !== bundleId,
+          ),
+        },
+      });
+      return settingsState();
+    },
+    requestPermission: (name) => fx.collect(() => permissions.request(name)),
+    openScriptsFolder: () =>
+      fx.collect(async () => {
+        let folder = store.getSettings().scriptsFolder;
+        if (!folder) {
+          // Offlane's own, made now that it is asked for: only the person
+          // may read it or change what is in it.
+          folder = path.join(path.dirname(deps.storeFile), 'Scripts');
+          await mkdir(folder, { recursive: true, mode: 0o700 });
+          await useScriptsFolder(folder);
+        }
+        await fx.now({ kind: 'open', path: folder });
+        return settingsState();
+      }),
+    chooseScriptsFolder: async () => {
+      const chosen = await chooseOne('scripts-folder');
+      if (chosen) await useScriptsFolder(chosen);
+      return settingsState();
+    },
+    turnOffScripts: async () => {
+      await useScriptsFolder(null);
+      return settingsState();
+    },
+    resetDatabase: async () => {
+      // Only what can't be read goes, and only while it can't be.
+      const problem = databaseProblem();
+      if (!problem) throw new Error('There is nothing to reset');
+      if (problem.resets === 'clipboard') await clearClipboard();
+      else await eraseDatabase();
+      return settingsState();
+    },
+  };
+
+  /** Turns on, if it is, and starts what is to be done at a time. */
+  const start = () => {
+    if (store.getSettings().enabled) turnOn();
+    // What was pinned or hidden that is no longer there is let go of.
+    pins.prune((itemId) => {
+      const name = pinName(itemId);
+      return name === undefined ? undefined : name !== null;
+    });
+    if (!deps.hidden) {
+      scheduler.arm();
+      clipboardFeature.keepSweep();
+      // Pictures written out for tools a day or more ago.
+      void removeOldImageFiles(clipboardImages);
+      // Its wait stands still while the Mac sleeps.
+      deps.onWake(() => scheduler.arm());
+    }
+  };
+
+  return {
+    start,
+    store,
+    apps: () => apps,
+    isOn: () => on,
+    // Asked on every show: which hidden-until-enabled tools to list, what
+    // use has taught the launcher, for ranking, and how to write numbers.
+    state: (): LauncherState => {
+      // The page has asked how things stand: it listens by now.
+      holding.retell();
+      const { frecency, affinity } = store.snapshot();
+      return {
+        enabledExternal: enabledExternal(deps.externalTools),
+        ready: [...ready],
+        cantRun: Object.fromEntries(
+          [...ready].flatMap((id) => {
+            const why = cantRunOf(id);
+            return why ? [[id, why]] : [];
+          }),
+        ),
+        frecency,
+        affinity,
+        aliases: bindings.aliases(),
+        quicklinks: quicklinks.summaries(),
+        locale: deps.locale(),
+        clipboardHistory: store.getSettings().clipboardHistory.enabled,
+        pins: pins.state(),
+        returnOnFile: store.getSettings().returnOnFile,
+        confirmMs: confirmTime(),
+        past: [...pastSearches],
+        hints: hints.state(),
+      };
+    },
+    shown: () => {
+      const front = deps.native()?.frontmostApp()?.name;
+      if (front) sendContext({ frontApp: front });
+      // Counted towards the hints' going.
+      hints.opened();
+      // Never waited for: a row that comes in time is said.
+      void recent.look().then((item) => item && sendContext({ justNow: item }));
+      outputs.refresh();
+      scripts.refresh();
+      void copiedLink.look();
+      // What was kept from a moment ago comes back, and wins over what is
+      // selected in Finder now.
+      holding.resume();
+      if (holding.asksFinder()) void finder.look();
+      void copied.look();
+      if (unsaid) sendContext({ note: unsaid });
+      unsaid = null;
+      jobsThrottle.flush();
+    },
+    // The page has cleared itself after hiding: what was found for it this
+    // show is forgotten, so an old id can't be run.
+    hidden: () => {
+      appSearch.clear();
+      files.clear();
+      outputs.clear();
+      copiedLink.clear();
+      copied.clear();
+      finder.clear();
+      recent.clear();
+      // A folder being looked in is held with what was found so far.
+      intake.hurry();
+      // Kept a minute, but nothing handed out for it can be run meanwhile.
+      holding.suspend();
+      views.clear();
+      system.clear();
+      clipboardView.clear();
+      snippets.clear();
+      scripts.clear();
+      jobsThrottle.cancel();
+      quickRuns.closed();
+      // For the next show, if it's been a while.
+      if (on) void usage.refresh();
+    },
+    // Runs what the page picked, named only by item id and action; checked
+    // before anything is done (see actions.ts).
+    run: (request) => fx.collect(() => runItem(request, actionDeps)),
+    // Every action for the selected item, for the ⌘K panel; checked the
+    // same.
+    actions: (request) => listActions(request, actionDeps),
+    // Apps matching what was typed (or, for nothing typed, those used
+    // most), ranked as the page ranks its tools; each is kept in the item
+    // cache. Files take longer, and follow with `launcher:results`.
+    search: (request) => {
+      const { requestId, query, kinds } = checkSearch(request);
+      // For a tool picked first: its files only, those Offlane made lately
+      // first, and no apps.
+      if (kinds) {
+        files.search({ requestId, query, kinds });
+        return { requestId, items: [], outputs: outputs.search(query, kinds) };
+      }
+      const { scope, text } = parseScope(query, {
+        clipboard: store.getSettings().clipboardHistory.enabled,
+      });
+      const only = (one: typeof scope) => scope === null || scope === one;
+      // An empty search, if not asked for, still ends the one before.
+      files.search({ requestId, query: only('files') ? text : '' });
+      // Not those a run that ended lately made: its own row offers them.
+      const madeFiles = query.trim()
+        ? new Set<string>()
+        : quickRuns.finishedFiles();
+      const found =
+        scope === 'outputs'
+          ? outputs.search(text)
+          : query.trim()
+            ? []
+            : outputs
+                .suggested()
+                .filter(({ id }) => !madeFiles.has(id.slice('output:'.length)));
+      if (scope === 'clipboard') {
+        return { requestId, items: [], clips: clipboardView.search(text) };
+      }
+      if (!only('apps')) return { requestId, items: [], outputs: found };
+      const appsFound = appSearch.search({ requestId, query: text });
+      // Snippets and scripts too, ranked as the rest; not under "a ".
+      const more =
+        scope === null
+          ? [...snippets.search(text), ...scripts.search(text)]
+          : [];
+      return {
+        ...appsFound,
+        items: [...appsFound.items, ...more].sort(byScore),
+        outputs: found,
+      };
+    },
+    cancelSearch: () => files.cancel(),
+    // What was searched lately, for ↑ in the empty field: memory only.
+    searched: (text) => {
+      pastSearches = addSearch(pastSearches, text);
+    },
+    // Holds the files behind rows listed this show (⇥), by their ids.
+    holdItems: (request) => holdItems(request, actionDeps),
+    // Lets go of what is held: all of it, or the file added last.
+    release: (request) => {
+      if (checkRelease(request)) holding.dropLast();
+      else {
+        // Nor is what was still being looked at held after all.
+        intake.stop();
+        holding.release();
+      }
+      // Let go of entirely: Finder's selection, should it answer late,
+      // isn't held again this show.
+      if (!holding.state()) finder.drop();
+    },
+    holdFiles: async (paths, add, via) => {
+      const state = await intake.files(paths, via, add);
+      // Learnt: its hint goes.
+      if (via === 'drop') hints.done('drop');
+      return state;
+    },
+    holdLink: (url) => {
+      intake.link(url, 'drop');
+      hints.done('drop');
+    },
+    paste: async () => {
+      const pasted = await readPasted(deps.pasteboard, pastedImages, {
+        home: deps.home,
+        exists: (file) =>
+          stat(file).then(
+            () => true,
+            () => false,
+          ),
+      });
+      if (pasted.kind === 'text') return { held: false };
+      if (pasted.kind === 'none') return { held: false, note: pasted.note };
+      if (pasted.kind === 'link') intake.link(pasted.url, 'paste');
+      else await intake.files(pasted.paths, 'paste', true);
+      copied.pasted();
+      hints.done('paste');
+      return { held: true };
+    },
+    chooseFiles,
+    dragOut: (id) => ({
+      value: undefined,
+      effects: [{ kind: 'dragOut', files: filesToDrag(id, actionDeps) }],
+    }),
+    // Rows for a view the service searches; only one opened this show.
+    viewSearch: (viewId, query, filter) => views.search(viewId, query, filter),
+    // A form filled in; only one opened this show.
+    formSubmit: (viewId, values) => views.submit(viewId, values),
+    formResolve: (viewId, text) => views.resolveForm(viewId, text),
+    formTool: (viewId, tool) => views.formTool(viewId, tool),
+    // What is typed while files are held, read as settings: rows for this
+    // hold and this text alone, whose values the service keeps.
+    typed: (request) => {
+      const { requestId, text } = checkTypedRequest(request);
+      const holdId = holding.state()?.id ?? null;
+      const { rows, note } = holding.typed(text);
+      return {
+        requestId,
+        holdId,
+        text,
+        rows: rows.map(({ row, replaces }) => ({
+          item: heldItem(row),
+          ...(replaces && { replaces }),
+        })),
+        ...(note && { note }),
+      };
+    },
+    // ⌘Z with nothing typed: the newest run, if it has just ended.
+    undo: () => quickRuns.undoLatest(),
+    // A button of a quick conversion's card.
+    jobAction: (id, action) =>
+      fx.collect(() => runJobAction(id, action, actionDeps)),
+    // Icons for the rows on screen, at most 30 a call, each an app in the
+    // index (see providers/icons.ts).
+    icons: (keys) => icons.get(keys),
+    pillOf: (runId) => {
+      const job = quickRuns.job(runId);
+      return job ? pillView(job) : null;
+    },
+    windowActions: (given) =>
+      actionsFor(given, {
+        rows: rowDeps,
+        filePath: (token) => deps.sessions.filePath(token),
+        // What a run or a download made, by main's own records.
+        outputPath: (ref) =>
+          resolveOutputs([ref], {
+            toolOutputs: (id) => deps.tools.outputsOf(id),
+            download: (id) => deps.manager.get(id),
+          })[0],
+        valuesOf: (row, known) => valuesOf(row, known, { quickRuns, launches }),
+        learn: (given2, signal) =>
+          Promise.all(
+            given2.map((file, at) =>
+              at < LOOKED_AT ? windowFacts.of(file, signal) : undefined,
+            ),
+          ),
+      }).finally(() => windowFacts.clear()),
+    launcherPaths: (request) =>
+      launcherPaths(request, {
+        filePath: (token) => deps.sessions.filePath(token),
+        jobOutputs: (id) => deps.tools.outputsOf(id),
+      }),
+    menu: (hotkey) => ({
+      hotkey,
+      outputs: newestFiles(deps.savedFiles(), TRAY_OUTPUTS).map(
+        (file) => file.path,
+      ),
+      downloads: deps.manager.list(),
+      runs: quickRuns
+        .list()
+        .filter(({ state }) => state === 'running')
+        .map(({ title, detail }) => ({ title, detail })),
+      timers: timers.list().map((timer) => ({
+        id: timer.id,
+        name: timer.name,
+        ends: timers.endsAt(timer),
+      })),
+      clipboard: clipboardFeature.menuState(),
+    }),
+    nextTimer: () => timers.list()[0]?.at ?? null,
+    cancelTimer: (id) => void timers.cancel(id),
+    pauseClipboard: () => clipboardFeature.pause(),
+    resumeClipboard: () => clipboardFeature.resume(),
+    openPage: (route) =>
+      fx.collect(() => {
+        openInMainWindow(route, actionDeps);
+      }),
+    holdHistory: (holdOn) => watcher.hold(holdOn),
+    settings,
+    reset,
+    clearClipboard,
+    stopScripts: () => scripts.killAll(),
+    stop: () => {
+      scheduler.stop();
+      intake.stop();
+      apps?.close();
+      apps = null;
+      snippets.stop();
+      scripts.killAll();
+      clipboardFeature
+        .sync(false)
+        .catch((error) =>
+          console.error('[launcher] stopping the clipboard failed:', error),
+        );
+    },
+    macChanged: () => holding.redim(),
+    say,
+  };
+}
+
+/** An app chosen, by its bundle id and name; null if none was chosen. */
+async function chooseApp(
+  chosen: readonly string[],
+): Promise<{ bundleId: string; name: string } | null> {
+  const [appPath] = chosen;
+  if (!appPath) return null;
+  const bundleId = await new Promise<string>((resolve) =>
+    execFile(
+      '/usr/bin/plutil',
+      [
+        '-extract',
+        'CFBundleIdentifier',
+        'raw',
+        '-o',
+        '-',
+        path.join(appPath, 'Contents', 'Info.plist'),
+      ],
+      { timeout: 5000 },
+      (error, stdout) => resolve(error ? '' : stdout.trim()),
+    ),
+  );
+  if (!isBundleId(bundleId)) throw new Error('That isn’t an app');
+  return { bundleId, name: path.basename(appPath, '.app') };
+}
+
+/** Where macOS is set to save screenshots, as `defaults` says; null where
+ *  it says nothing (the Desktop). Reads a preference, never a folder. */
+function readScreenshotsFolder(): Promise<string | null> {
+  return new Promise((resolve) =>
+    execFile(
+      '/usr/bin/defaults',
+      ['read', 'com.apple.screencapture', 'location'],
+      { timeout: 400 },
+      (error, stdout) => resolve(error ? null : String(stdout)),
+    ),
+  );
+}
+
+/** A settings change from the Settings page, which is untrusted: only
+ *  known fields, of the right type, are taken. */
+export function checkPatch(patch: unknown): LauncherSettingsPatch {
+  if (!patch || typeof patch !== 'object')
+    throw new Error('Not a settings change');
+  const {
+    enabled,
+    hotkey,
+    useFinderSelection,
+    showInMenuBar,
+    openAtLogin: login,
+    showOn,
+    notifyRuns,
+    clipboardHistory,
+    returnOnFile,
+    saveResults,
+    confirmSeconds,
+    justNow,
+  } = patch as Record<string, unknown>;
+  const checked: LauncherSettingsPatch = {};
+  if (justNow !== undefined) {
+    if (typeof justNow !== 'boolean')
+      throw new Error('justNow is not on or off');
+    checked.justNow = justNow;
+  }
+  if (returnOnFile !== undefined) {
+    if (returnOnFile !== 'open' && returnOnFile !== 'actions')
+      throw new Error('Not something ↵ can do on a file');
+    checked.returnOnFile = returnOnFile;
+  }
+  if (saveResults !== undefined) {
+    if (saveResults !== 'folder' && saveResults !== 'beside')
+      throw new Error('Not a place to save results');
+    checked.saveResults = saveResults;
+  }
+  if (confirmSeconds !== undefined) {
+    if (confirmSeconds !== 2 && confirmSeconds !== 5)
+      throw new Error('Not a time to confirm in');
+    checked.confirmSeconds = confirmSeconds;
+  }
+  if (enabled !== undefined) {
+    if (typeof enabled !== 'boolean')
+      throw new Error('enabled is not on or off');
+    checked.enabled = enabled;
+  }
+  if (useFinderSelection !== undefined) {
+    if (typeof useFinderSelection !== 'boolean')
+      throw new Error('useFinderSelection is not on or off');
+    checked.useFinderSelection = useFinderSelection;
+  }
+  if (showOn !== undefined) {
+    if (showOn !== 'cursor' && showOn !== 'key-window')
+      throw new Error('Not a display to show on');
+    checked.showOn = showOn;
+  }
+  if (notifyRuns !== undefined) {
+    if (typeof notifyRuns !== 'boolean')
+      throw new Error('notifyRuns is not on or off');
+    checked.notifyRuns = notifyRuns;
+  }
+  if (login !== undefined) {
+    if (typeof login !== 'boolean')
+      throw new Error('openAtLogin is not on or off');
+    checked.openAtLogin = login;
+  }
+  if (showInMenuBar !== undefined) {
+    if (typeof showInMenuBar !== 'boolean')
+      throw new Error('showInMenuBar is not on or off');
+    checked.showInMenuBar = showInMenuBar;
+  }
+  if (hotkey !== undefined) {
+    if (!isValidAccelerator(hotkey))
+      throw new Error('Not a hotkey the launcher can use');
+    checked.hotkey = hotkey;
+  }
+  if (clipboardHistory !== undefined) {
+    checked.clipboardHistory = checkClipboard(clipboardHistory);
+  }
+  return checked;
+}
+
+/** A change to clipboard history's settings: on or off, and for how long. */
+function checkClipboard(
+  value: unknown,
+): Partial<Omit<ClipboardSettings, 'excludedApps'>> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Not a clipboard history setting');
+  }
+  const { enabled, retentionDays } = value as Record<string, unknown>;
+  const checked: Partial<ClipboardSettings> = {};
+  if (enabled !== undefined) {
+    if (typeof enabled !== 'boolean') {
+      throw new Error('clipboardHistory.enabled is not on or off');
+    }
+    checked.enabled = enabled;
+  }
+  if (retentionDays !== undefined) {
+    if (!isRetention(retentionDays)) {
+      throw new Error('Not a time clipboard history can be kept for');
+    }
+    checked.retentionDays = retentionDays;
+  }
+  return checked;
+}

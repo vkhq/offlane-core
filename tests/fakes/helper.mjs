@@ -1,0 +1,401 @@
+#!/usr/bin/env node
+// A stand-in for the Mac helper (offlane-helper), for tests on any machine:
+// it speaks the same protocol (src/shared/helper/protocol.ts) and answers
+// from canned data, so main's side can be tested where macOS's frameworks
+// aren't. It is started as the helper is, with the command as its last
+// argument and the request as one JSON line on stdin.
+//
+// FAKE_HELPER picks what happens:
+//   ok (the default) answers each command as a Mac with everything would
+//   error        answers with the error named by FAKE_HELPER_ERROR
+//                (default "failed")
+//   crash        writes to stderr and ends without answering
+//   hang         never answers
+//   stubborn     never answers and ignores SIGTERM
+//   bad-json     writes a line that isn't JSON
+//   long-line    writes one line longer than the protocol allows
+//   flood        writes more than the protocol allows for one request
+//   wrong-shape  answers with a result of the wrong shape
+//   slow         as ok, with ten progress lines first, FAKE_HELPER_STEP_MS
+//                apart (default 50)
+//
+// FAKE_HELPER_MODEL sets the language model's availability (default
+// "available"); FAKE_HELPER_SUBJECTS, how many subjects lift-subject finds
+// (default 1: a box in the middle of the picture, half its width and
+// height); FAKE_HELPER_CAPABILITIES, a JSON object, replaces the
+// capabilities outright. FAKE_HELPER_LINES, a JSON list of recognized
+// lines, is what recognize-text finds on every picture ([] for none).
+// FAKE_HELPER_LOG names a file each request is
+// added to, as "<command> <request JSON>", so tests can see what was sent.
+// FAKE_HELPER_TRANSLATION_MISSING, a JSON list, names translation languages
+// this Mac lists but hasn't added yet; FAKE_HELPER_DETECTED is the language
+// translate finds when it isn't told one (default "en"). FAKE_HELPER_DECLINE
+// is a text generate declines any prompt holding (as the model's safety
+// rules do); FAKE_HELPER_PROMPT_MAX, the most characters of prompt it
+// takes before answering that it is too long. FAKE_HELPER_MEDIA, a JSON
+// object, is what probe-media finds in any file (default: 4 seconds of a
+// 640 × 360 picture, with sound).
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
+
+const command = process.argv[process.argv.length - 1];
+const mode = process.env.FAKE_HELPER ?? 'ok';
+const step = Number(process.env.FAKE_HELPER_STEP_MS ?? 50);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const say = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
+const fail = (code, message) => say({ type: 'error', code, message });
+
+/** Everything, as a recent Mac with Apple Intelligence on has it. */
+function capabilities() {
+  if (process.env.FAKE_HELPER_CAPABILITIES) {
+    return JSON.parse(process.env.FAKE_HELPER_CAPABILITIES);
+  }
+  return {
+    macos: '27.0.1',
+    text: { available: true, languages: ['en-US', 'fr-FR', 'de-DE'] },
+    subject: { available: true },
+    speech: {
+      available: true,
+      languages: ['en-US', 'en-GB', 'fr-FR', 'de-DE'],
+      installed: ['en-US', 'en-GB'],
+    },
+    translation: { available: true, languages: ['en', 'fr', 'de'] },
+    model: {
+      availability: process.env.FAKE_HELPER_MODEL ?? 'available',
+      contextSize: 4096,
+    },
+  };
+}
+
+/** One chunk of a PNG: its length, type, data and checksum. */
+function chunk(type, data) {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, 'latin1');
+  const sum = Buffer.alloc(4);
+  sum.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+  return Buffer.concat([head, data, sum]);
+}
+
+/** A PNG of `width` × `height` RGBA pixels, `pixel(x, y)` giving each. */
+function png(width, height, pixel) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 6, 0, 0, 0], 8);
+  const rows = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const at = y * (width * 4 + 1);
+    for (let x = 0; x < width; x++) rows.set(pixel(x, y), at + 1 + x * 4);
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** A PNG's size from its header; one of 64 × 48 for anything else. */
+function sizeOf(file) {
+  const bytes = readFileSync(file);
+  if (bytes.length >= 24 && bytes.toString('latin1', 12, 16) === 'IHDR') {
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  }
+  return { width: 64, height: 48 };
+}
+
+/** The colour of the made-up subject. */
+const SUBJECT = [200, 40, 40, 255];
+const CLEAR = [0, 0, 0, 0];
+
+/** The error the model's availability gives, if it can't be used. */
+const MODEL_ERRORS = {
+  'not-enabled': 'not-enabled',
+  'not-eligible': 'not-eligible',
+  'not-ready': 'model-not-ready',
+  'unsupported-os': 'unsupported-os',
+};
+
+/** Whether this Mac can translate from `from` to `to`: both listed, and
+ *  neither still to be added. */
+function translationStatus(caps, from, to) {
+  const known = caps.translation.languages;
+  if (!known.includes(from) || !known.includes(to)) return 'unsupported';
+  const missing = JSON.parse(
+    process.env.FAKE_HELPER_TRANSLATION_MISSING ?? '[]',
+  );
+  return missing.includes(from) || missing.includes(to)
+    ? 'downloadable'
+    : 'installed';
+}
+
+async function answer(request) {
+  const caps = capabilities();
+  switch (command) {
+    case 'capabilities':
+      return say({ type: 'result', value: caps });
+
+    case 'recognize-text': {
+      const pages = [];
+      for (const image of request.images) {
+        if (!existsSync(image)) {
+          return fail('unreadable', `Can't open ${path.basename(image)}.`);
+        }
+        pages.push({
+          lines: process.env.FAKE_HELPER_LINES
+            ? JSON.parse(process.env.FAKE_HELPER_LINES)
+            : [
+                {
+                  text: 'Offlane',
+                  box: [0.1, 0.1, 0.5, 0.1],
+                  confidence: 0.98,
+                },
+                {
+                  text: 'on this Mac',
+                  box: [0.1, 0.25, 0.6, 0.1],
+                  confidence: 0.9,
+                },
+              ],
+          language: 'en-US',
+        });
+        say({
+          type: 'progress',
+          fraction: pages.length / request.images.length,
+        });
+      }
+      return say({ type: 'result', value: { pages } });
+    }
+
+    case 'lift-subject': {
+      if (!existsSync(request.image)) {
+        return fail('unreadable', "Can't open the picture.");
+      }
+      const subjects = Number(process.env.FAKE_HELPER_SUBJECTS ?? 1);
+      const { width, height } = sizeOf(request.image);
+      if (subjects === 0) {
+        return say({ type: 'result', value: { width, height, subjects } });
+      }
+      // The subject: the middle half of the picture each way.
+      const box = {
+        left: Math.floor(width / 4),
+        top: Math.floor(height / 4),
+        width: Math.max(1, Math.floor(width / 2)),
+        height: Math.max(1, Math.floor(height / 2)),
+      };
+      say({ type: 'progress', fraction: 0.5 });
+      if (request.crop) {
+        writeFileSync(
+          request.out,
+          png(box.width, box.height, () => SUBJECT),
+        );
+      } else {
+        writeFileSync(
+          request.out,
+          png(width, height, (x, y) =>
+            x >= box.left &&
+            x < box.left + box.width &&
+            y >= box.top &&
+            y < box.top + box.height
+              ? SUBJECT
+              : CLEAR,
+          ),
+        );
+      }
+      return say({
+        type: 'result',
+        value: request.crop
+          ? { width: box.width, height: box.height, subjects }
+          : { width, height, subjects },
+      });
+    }
+
+    case 'transcribe': {
+      if (!existsSync(request.audio)) {
+        return fail('unreadable', "Can't open the audio.");
+      }
+      if (!caps.speech.installed.includes(request.language)) {
+        return fail('language-missing', `${request.language} isn't installed.`);
+      }
+      say({ type: 'progress', fraction: null });
+      const lines = ['Hello.', 'This is a test.', 'Goodbye.'];
+      for (const [i, text] of lines.entries()) {
+        say({ type: 'segment', start: i * 2, end: i * 2 + 1.5, text });
+        say({ type: 'progress', fraction: (i + 1) / lines.length });
+      }
+      return say({
+        type: 'result',
+        value: { language: request.language, seconds: 6 },
+      });
+    }
+
+    case 'speech-language': {
+      const { language, install } = request;
+      if (caps.speech.installed.includes(language)) {
+        return say({ type: 'result', value: { status: 'installed' } });
+      }
+      if (!caps.speech.languages.includes(language)) {
+        return say({ type: 'result', value: { status: 'unsupported' } });
+      }
+      if (install) say({ type: 'progress', fraction: 0.5 });
+      return say({
+        type: 'result',
+        value: { status: install ? 'installed' : 'downloadable' },
+      });
+    }
+
+    case 'translate': {
+      const from = request.from ?? process.env.FAKE_HELPER_DETECTED ?? 'en';
+      const status = translationStatus(caps, from, request.to);
+      if (status === 'downloadable') {
+        return fail(
+          'language-missing',
+          `${from} or ${request.to} isn't added.`,
+        );
+      }
+      if (status === 'unsupported') {
+        return fail('language-unsupported', `${from} to ${request.to}.`);
+      }
+      return say({
+        type: 'result',
+        value: {
+          from,
+          texts: request.texts.map((text) => `[${request.to}] ${text}`),
+        },
+      });
+    }
+
+    case 'translation-language':
+      return say({
+        type: 'result',
+        value: { status: translationStatus(caps, request.from, request.to) },
+      });
+
+    case 'generate': {
+      const code = MODEL_ERRORS[caps.model.availability];
+      if (code) return fail(code, 'The model can’t be used.');
+      const decline = process.env.FAKE_HELPER_DECLINE;
+      if (decline && request.prompt.includes(decline)) {
+        return fail('refused-by-model', 'The model declined.');
+      }
+      const most = Number(process.env.FAKE_HELPER_PROMPT_MAX ?? Infinity);
+      if (request.prompt.length > most) {
+        return fail('too-long', 'The prompt is too long.');
+      }
+      return say({
+        type: 'result',
+        value: { text: `Summary: ${request.prompt.slice(0, 40)}` },
+      });
+    }
+
+    case 'count-tokens':
+      return say({
+        type: 'result',
+        value: { tokens: Math.ceil(request.text.length / 3.5) },
+      });
+
+    case 'probe-media':
+      if (!existsSync(request.file)) {
+        return fail('unreadable', "macOS can't read this file.");
+      }
+      return say({
+        type: 'result',
+        value: process.env.FAKE_HELPER_MEDIA
+          ? JSON.parse(process.env.FAKE_HELPER_MEDIA)
+          : { seconds: 4, video: { width: 640, height: 360 }, audio: true },
+      });
+
+    case 'extract-audio':
+      if (!existsSync(request.media)) {
+        return fail('unreadable', "macOS can't read this file.");
+      }
+      writeFileSync(request.out, 'RIFF');
+      return say({ type: 'result', value: { seconds: 4 } });
+
+    case 'replace-audio':
+    case 'burn-subtitles': {
+      const inputs =
+        command === 'replace-audio'
+          ? [request.video, request.audio]
+          : [request.video, request.subtitles];
+      if (!inputs.every((file) => existsSync(file))) {
+        return fail('unreadable', "Can't open the video.");
+      }
+      say({ type: 'progress', fraction: 0.5 });
+      writeFileSync(request.out, 'video');
+      return say({ type: 'result', value: { seconds: 4 } });
+    }
+
+    default:
+      fail('failed', `Unknown command ${command}.`);
+      process.exitCode = 64;
+  }
+}
+
+async function main() {
+  let input = '';
+  for await (const chunk of process.stdin) input += chunk;
+  const request = JSON.parse(input);
+  if (process.env.FAKE_HELPER_LOG) {
+    appendFileSync(
+      process.env.FAKE_HELPER_LOG,
+      `${command} ${JSON.stringify(request)}\n`,
+    );
+  }
+
+  switch (mode) {
+    case 'error':
+      return fail(process.env.FAKE_HELPER_ERROR ?? 'failed', 'As asked.');
+    case 'crash':
+      // Ends once stderr is written, as nothing else is left to do.
+      process.stderr.write('fake helper: something broke\n');
+      process.exitCode = 6;
+      return;
+    case 'stubborn':
+      process.on('SIGTERM', () => {});
+    // falls through
+    case 'hang':
+      say({ type: 'progress', fraction: null });
+      setInterval(() => {}, 60_000);
+      return;
+    case 'bad-json':
+      process.stdout.write('this is not JSON\n');
+      return;
+    case 'long-line':
+      process.stdout.write(`"${'x'.repeat(2 * 1024 * 1024)}"\n`);
+      return;
+    case 'flood': {
+      // Each line is a valid progress line padded with spaces to just under
+      // the limit of one line, so only the total is too much.
+      const line = `{"type":"progress","fraction":0.5}${' '.repeat(1000 * 1000)}\n`;
+      for (let i = 0; i < 70; i++) {
+        if (!process.stdout.write(line)) {
+          await new Promise((resolve) => process.stdout.once('drain', resolve));
+        }
+      }
+      setInterval(() => {}, 60_000);
+      return;
+    }
+    case 'wrong-shape':
+      return say({ type: 'result', value: { surprise: true } });
+    case 'slow':
+      for (let i = 1; i <= 10; i++) {
+        await sleep(step);
+        say({ type: 'progress', fraction: i / 10 });
+      }
+      return answer(request);
+    default:
+      return answer(request);
+  }
+}
+
+main().catch((error) => {
+  process.stderr.write(`fake helper: ${error.message}\n`);
+  process.exitCode = 1;
+});

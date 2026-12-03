@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+
+import type { CallContext } from '../../../main/api/method';
+import { Registry } from '../../../main/api/registry';
+import {
+  addLauncherMethods,
+  launcherMethods,
+} from '../../../main/methods/launcher';
+import { errorCodes } from '../../../shared/core/errors';
+import { launcherMethodNames } from '../../../shared/core/launcherApi';
+import { localOwner, ownerKey } from '../../../shared/core/owner';
+import { type Principal, scopesFor } from '../../../shared/core/principal';
+import {
+  grantableScopes,
+  type Scope,
+  scopes,
+} from '../../../shared/core/scopes';
+import { fakeLauncherService } from './launcherFake';
+
+const context = (
+  principal: Principal,
+  held: ReadonlySet<Scope> = scopesFor(principal),
+): CallContext => ({
+  principal,
+  scopes: held,
+  owner:
+    principal.kind === 'app' ? localOwner(1) : ownerKey('c1', principal.kind),
+  signal: new AbortController().signal,
+  audit: () => {},
+});
+
+const app = context({ kind: 'app' });
+const grantPrincipal: Principal = {
+  kind: 'grant',
+  grant: 'g1',
+  name: 'An AI App',
+};
+
+function made() {
+  const fake = fakeLauncherService();
+  const registry = new Registry({ hidden: ['/Users/someone'] });
+  addLauncherMethods(registry, { service: fake.service });
+  return { registry, ...fake };
+}
+
+/** Params each method accepts, for calling every one. */
+const goodParams: Record<string, unknown> = {
+  'launcher.search': { requestId: 1, query: 'comp' },
+  'launcher.searched': { text: 'comp' },
+  'launcher.actions': { itemId: 'tool:compress-video' },
+  'launcher.run': { itemId: 'tool:compress-video', action: 'open', query: '' },
+  'launcher.icons': { keys: ['a'] },
+  'launcher.viewSearch': { viewId: 'v1', query: '' },
+  'launcher.resolveForm': { viewId: 'v1', text: 'x' },
+  'launcher.submitForm': { viewId: 'v1', values: { name: 'x' } },
+  'launcher.formTool': { viewId: 'v1', tool: 'paste' },
+  'launcher.hold': { ids: ['file:/Users/someone/a.mp4'] },
+  'launcher.holdFiles': { paths: ['/Users/someone/a.mp4'], add: false },
+  'launcher.holdLink': { url: 'https://example.com/' },
+  'launcher.release': {},
+  'launcher.dragOut': { id: 'run:1' },
+  'launcher.typed': { requestId: 1, text: '720p' },
+  'launcher.jobAction': { id: 'r1', action: 'cancel' },
+  'launcher.menu': { hotkey: 'Alt+Space' },
+  'launcher.settings.set': { enabled: true },
+  'launcher.bindings.remove': { itemId: 'tool:compress-video' },
+  'launcher.pins.remove': { id: 'tool:compress-video' },
+  'launcher.excludedApps.remove': { bundleId: 'com.example.app' },
+  'launcher.permissions.request': { name: 'accessibility' },
+};
+
+describe('the launcher as methods', () => {
+  test('every method of the contract is made, and nothing else', () => {
+    const { service } = fakeLauncherService();
+    const names = launcherMethods({ service }).map(({ name }) => name);
+    assert.deepEqual([...names].sort(), [...launcherMethodNames].sort());
+  });
+
+  test('every one needs the launcher scope', () => {
+    const { service } = fakeLauncherService();
+    for (const method of launcherMethods({ service })) {
+      assert.equal(method.scope, 'launcher', method.name);
+    }
+  });
+
+  test('the app may call each one, with params it sends', async () => {
+    const { registry } = made();
+    for (const name of launcherMethodNames) {
+      const outcome = await registry.call(name, app, goodParams[name]);
+      assert.ok('result' in outcome, `${name}: ${JSON.stringify(outcome)}`);
+    }
+  });
+
+  test('a launcher face of its own may search and run', async () => {
+    const { registry, calls } = made();
+    const face = context({ kind: 'launcher' });
+    const searched = await registry.call(
+      'launcher.search',
+      face,
+      goodParams['launcher.search'],
+    );
+    assert.deepEqual(searched, { result: { requestId: 1, items: [] } });
+    const ran = await registry.call(
+      'launcher.run',
+      face,
+      goodParams['launcher.run'],
+    );
+    assert.ok('result' in ran);
+    assert.deepEqual(
+      calls.map(({ name }) => name),
+      ['search', 'run'],
+    );
+  });
+
+  describe('refused to whoever lacks the launcher scope', () => {
+    const callers: [string, CallContext][] = [
+      [
+        'a grant with what grants may hold',
+        context(grantPrincipal, new Set(grantableScopes)),
+      ],
+      // Handed every scope by mistake: a grant still may never hold it.
+      ['a grant handed every scope', context(grantPrincipal, new Set(scopes))],
+      [
+        'the app, without it',
+        context(
+          { kind: 'app' },
+          new Set(scopes.filter((scope) => scope !== 'launcher')),
+        ),
+      ],
+      [
+        'a launcher face without it',
+        context({ kind: 'launcher' }, new Set(['catalog.read'])),
+      ],
+    ];
+    for (const [who, ctx] of callers) {
+      test(who, async () => {
+        const { registry, calls } = made();
+        for (const name of launcherMethodNames) {
+          const outcome = await registry.call(name, ctx, goodParams[name]);
+          assert.ok('error' in outcome, name);
+          assert.equal(outcome.error.code, errorCodes.forbidden, name);
+        }
+        assert.deepEqual(calls, []);
+      });
+    }
+  });
+
+  describe('a page’s arguments are checked before the service sees them', () => {
+    const refused: [string, unknown][] = [
+      ['launcher.state', { more: 1 }],
+      ['launcher.undo', 'now'],
+      ['launcher.search', { requestId: 'one', query: '' }],
+      ['launcher.search', { requestId: 1, query: 'x'.repeat(1001) }],
+      ['launcher.searched', { text: 5 }],
+      ['launcher.searched', { text: 'x', more: 1 }],
+      ['launcher.actions', null],
+      ['launcher.actions', { itemId: 7 }],
+      ['launcher.run', ['tool:compress-video']],
+      ['launcher.run', { itemId: 'tool:x', query: 'x'.repeat(5000) }],
+      ['launcher.icons', { keys: 'a' }],
+      ['launcher.viewSearch', { viewId: 'v1', query: 1 }],
+      ['launcher.viewSearch', { viewId: 'v1', query: '', filter: 3 }],
+      ['launcher.submitForm', { viewId: 'v1', values: 'all' }],
+      ['launcher.formTool', { viewId: {}, tool: 'paste' }],
+      ['launcher.hold', { ids: [] }],
+      ['launcher.hold', { ids: ['a'], add: false }],
+      ['launcher.holdFiles', { paths: ['relative/a.mp4'], add: false }],
+      ['launcher.holdFiles', { paths: ['/a\0b'], add: false }],
+      ['launcher.holdFiles', { paths: ['/a'], add: 'yes' }],
+      [
+        'launcher.holdFiles',
+        {
+          paths: Array.from({ length: 1001 }, (_, at) => `/f${at}`),
+          add: false,
+        },
+      ],
+      ['launcher.holdLink', { url: 42 }],
+      ['launcher.release', { last: false }],
+      ['launcher.release', []],
+      ['launcher.dragOut', { id: ['run:1'] }],
+      ['launcher.typed', { requestId: 1.5, text: '' }],
+      ['launcher.jobAction', { id: 'r1', action: { kind: 'cancel' } }],
+      ['launcher.menu', { hotkey: 'rm -rf' }],
+      ['launcher.settings.set', { hotkey: 'Space' }],
+      ['launcher.settings.set', 'enabled'],
+      ['launcher.bindings.remove', { itemId: null }],
+      ['launcher.pins.remove', { id: 'x'.repeat(2000) }],
+      ['launcher.excludedApps.remove', { bundleId: 3 }],
+      ['launcher.permissions.request', { name: 'camera' }],
+      ['launcher.scripts.turnOff', { folder: '/tmp' }],
+    ];
+    for (const [name, params] of refused) {
+      test(`${name} ${JSON.stringify(params).slice(0, 60)}`, async () => {
+        const { registry, calls } = made();
+        const outcome = await registry.call(name, app, params);
+        assert.ok('error' in outcome);
+        assert.equal(outcome.error.code, errorCodes.badParams);
+        assert.deepEqual(calls, []);
+      });
+    }
+  });
+
+  test('a run answers what was done and what the face must do', async () => {
+    const { registry, calls } = made();
+    const outcome = await registry.call(
+      'launcher.run',
+      app,
+      goodParams['launcher.run'],
+    );
+    assert.deepEqual(outcome, {
+      result: {
+        value: { kind: 'done', hide: true },
+        effects: [{ kind: 'toast', text: 'Done' }],
+      },
+    });
+    assert.deepEqual(calls, [
+      { name: 'run', args: [goodParams['launcher.run']] },
+    ]);
+  });
+
+  test('dropped files are held as dropped', async () => {
+    const { registry, calls } = made();
+    await registry.call('launcher.holdFiles', app, {
+      paths: ['/Users/someone/a.mp4'],
+      add: true,
+    });
+    assert.deepEqual(calls, [
+      { name: 'holdFiles', args: [['/Users/someone/a.mp4'], true, 'drop'] },
+    ]);
+  });
+
+  test('a failure says its words without a path', async () => {
+    const { registry, service } = made();
+    service.undo = async () => {
+      throw new Error('Couldn’t trash /Users/someone/Movies/clip.mp4');
+    };
+    const outcome = await registry.call('launcher.undo', app, undefined);
+    assert.ok('error' in outcome);
+    assert.equal(outcome.error.code, errorCodes.failed);
+    assert.equal(outcome.error.message, 'Couldn’t trash clip.mp4');
+  });
+});

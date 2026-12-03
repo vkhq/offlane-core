@@ -1,0 +1,1123 @@
+// Runs tools' handlers: one job per input file or link (or one for all of
+// them, for a tool that combines its inputs), a few at a time.
+// Each job gets a context with what it needs (its input, its checked option
+// values, FFmpeg, a place for its output and a way to report progress), so a
+// handler is only the work itself. A job that fails or is cancelled has its
+// unfinished outputs deleted.
+//
+// No Electron import, so it can be driven by plain Node in tests.
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+
+import {
+  LOCAL_CONNECTION,
+  isOwnerKey,
+  onConnection,
+  type OwnerKey,
+  ownerKey,
+} from '../../shared/core/owner';
+import type { Principal } from '../../shared/core/principal';
+import {
+  type ListShown,
+  type OptionValues,
+  type Options,
+  type ToolJob,
+  engineChoiceProblem,
+  engineOption,
+  isShown,
+  macChoiceProblem,
+  onEngines,
+  onlyTickets,
+  parseValues,
+} from '../../shared/tools';
+import type { MacChoices, Reason } from '../../shared/helper/reasons';
+import {
+  type EngineArea,
+  type EngineOffer,
+  engineForRun,
+} from '../../shared/engines';
+import {
+  type EngineFiles,
+  offersForFiles,
+  runToolkits,
+} from '../../shared/media/engines';
+import { isTimed, playsSource, textKindOf } from '../../shared/textResult';
+import { validateUrl } from '../engine/args';
+import { run } from '../engine/runner';
+import { isFile } from '../files';
+import {
+  isJournal,
+  journalFiles,
+  type JournalEntry,
+  undoRenames,
+} from './journal';
+import { undoWords } from '../../shared/rename/run';
+import type { ToolkitId } from '../../shared/toolkits';
+import type { ResolvedFfmpeg } from '../engine/binaries';
+import { ToolkitMissingError } from '../toolkits/store';
+import { plainFileError } from './output';
+import {
+  canWrite,
+  isSavePlace,
+  outputFolder,
+  realFolder,
+  type SavePlace,
+} from './outputFolder';
+
+export type HandlerContext<V> = {
+  /** An absolute file path, or an http(s) link: the first of `inputs`. */
+  input: string;
+  /** Every input of this job, in the order given: just `input`, unless the
+   *  handler `combines` its inputs. */
+  inputs: string[];
+  values: V;
+  /** Aborted when the job is cancelled; pass it to `run`. */
+  signal: AbortSignal;
+  /** Reports 0–100, or null while it cannot tell. */
+  progress: (percent: number | null) => void;
+  /** A short line shown with the finished job, for something the person
+   *  should know about it ("This video had no sound."). The last one wins. */
+  note: (text: string) => void;
+  /** What the job has made so far, shown on its card while it runs (a
+   *  transcript's words as they are heard). The last one wins; it goes
+   *  when the job ends. A preview has none. */
+  partial?: (text: string) => void;
+  /**
+   * A new path in the output folder, named after the input with `suffix`
+   * and the extension `ext`, never one that exists or that another job is
+   * to write. It counts as the job's output once the job succeeds, and is
+   * deleted if it does not.
+   */
+  outputPath: (suffix: string, ext: string) => string;
+  /** A path `outputPath` gave won't be used: whatever is there is not the
+   *  job's, so it is neither listed nor deleted. */
+  unusedPath?: (file: string) => void;
+  /**
+   * As `outputPath`, but named `name` rather than after the input: a name
+   * the person chose, which the handler has already made safe. In `folder`
+   * if given, which must be one `outputFolder` made for this job.
+   */
+  namedPath?: (name: string, ext: string, folder?: string) => string;
+  /**
+   * A new, empty folder in the output folder, named `name` ("Lease pages",
+   * or "Lease pages (2)" if that is there), for a job that makes several
+   * files. If the job fails or is cancelled, it is deleted with the job's
+   * outputs, unless something else was put in it meanwhile.
+   */
+  outputFolder?: (name: string) => string;
+  /** The FFmpeg in use; throws if there is none. */
+  ffmpeg: () => { ffmpeg: string; ffprobe: string };
+  /** Runs a program with an argv array, never a shell (engine/runner.ts). */
+  run: typeof run;
+  /** What the tool's list showed of its inputs, in their order, when it was
+   *  run from its page (see ListShown); none otherwise. */
+  shown?: ListShown;
+  /** Keeps what the job renamed in place, for Undo (see journal.ts): for
+   *  a handler that changes its inputs rather than making files. */
+  journal?: (entries: JournalEntry[]) => void;
+};
+
+/** A tool's back end: its handler.ts exports one as its default. */
+export type ToolHandler<O extends Options = Options> = {
+  /** The tool's options.ts, which the page's values are checked against. */
+  options: O;
+  /** What the tool works on. Files by default. */
+  accepts?: 'files' | 'links' | 'both';
+  /** Takes all its inputs in one job, in order (as Merge does), instead of
+   *  one job each. */
+  combines?: boolean;
+  /** Takes folders as well as files (Batch Rename renames them). */
+  folders?: boolean;
+  /** Changes its inputs where they are and saves nothing: no save folder
+   *  is looked for, so nothing is said of one. */
+  inPlace?: boolean;
+  /** Can be run as a preview (see ToolQueue.preview): its page shows what
+   *  it will make before it is run, as Video to GIF does. */
+  previews?: boolean;
+  /** What its preview makes, where that is less than a run: one frame of
+   *  the video with its subtitles, not the whole video. A run's own work
+   *  if none. */
+  preview?: (context: HandlerContext<OptionValues<O>>) => Promise<void>;
+  run: (context: HandlerContext<OptionValues<O>>) => Promise<void>;
+};
+
+export type QueueDeps = {
+  handlers: Map<string, ToolHandler>;
+  getFfmpeg: () => ResolvedFfmpeg | null;
+  /** The toolkits each tool needs, from its manifest's `requires`. A tool
+   *  with an Engine option needs them only on an engine that uses them
+   *  (see runToolkits): macOS's media engine needs no FFmpeg. */
+  requirements?: Map<string, readonly ToolkitId[]>;
+  /** Throws ToolkitMissingError for the first of `ids` not installed. */
+  assertToolkits?: (ids: readonly ToolkitId[]) => void;
+  /** Where outputs are saved: the app's save folder. */
+  getOutputDir: () => string;
+  /** Where results go unless a run says: the save folder, or beside the
+   *  file run on, as the person chose. The save folder without this. */
+  savePlace?: () => SavePlace;
+  /** Whether a folder is one of Offlane's own for the moment (pasted,
+   *  recorded): never saved beside. */
+  temporary?: (dir: string) => boolean;
+  /** Whether results can be written in a folder; a fake in tests. */
+  canWrite?: (dir: string) => boolean;
+  /** How many jobs run at once. */
+  concurrency?: number;
+  /** Where finished runs are kept, so they are still listed after the app
+   *  restarts (as downloads are). None keeps them in memory only. */
+  file?: string;
+  /** Why this Mac can't run a tool now (see shared/helper/reasons.ts);
+   *  null when it can. */
+  macReason?: (toolId: string) => Reason | null;
+  /** This Mac's lists, which a language option's value must be one of.
+   *  Without this, a value need only look like a language code. */
+  macChoices?: () => MacChoices;
+  /** The engines a tool with an Engine option offers now (see
+   *  main/engines). Without this, such a tool can't run. */
+  engineOffers?: (toolId: string) => EngineOffer[];
+  /** The engine `area`'s work runs on for a tool whose Engine option is
+   *  for other work, or that has none (see firstEngineFor): what hears
+   *  Burn In Subtitles' speech. */
+  areaEngine?: (toolId: string, area: EngineArea) => EngineOffer | null;
+};
+
+/** A finished run as it is kept on disk. */
+type SavedRun = {
+  job: ToolJob;
+  inputs: string[];
+  outputs: string[];
+  journal?: KeptJournal;
+  /** Whom it belongs to, and who started it; a run kept before these were
+   *  noted has neither, and is read as the app's. */
+  owner?: OwnerKey;
+  by?: Principal;
+};
+
+/** The owner of a run that no page or connection started: one the app
+ *  started itself, or one kept from before runs had owners. */
+export const APP_ITSELF: OwnerKey = ownerKey(LOCAL_CONNECTION, 'app');
+
+/** Who started a run, and whom it belongs to. */
+export type RunBy = { owner: OwnerKey; by: Principal };
+
+/** Whom a run belongs to, as the queue knows it. */
+export type RunOwner = RunBy & {
+  /** Whether the connection it was started on is still open. Every
+   *  connection from before a restart is closed, so a kept run is held by
+   *  none, and a connection's runs are let go of when it closes. */
+  held: boolean;
+};
+
+/** A principal read back from disk; anything not well formed is the app. */
+function keptPrincipal(value: unknown): Principal {
+  const { kind, grant, name } = (value ?? {}) as Record<string, unknown>;
+  if (kind === 'launcher') return { kind };
+  if (
+    kind === 'grant' &&
+    typeof grant === 'string' &&
+    grant.length <= 128 &&
+    typeof name === 'string' &&
+    name.length <= 256
+  ) {
+    return { kind, grant, name };
+  }
+  return { kind: 'app' };
+}
+
+/** What a run renamed in place, and whether Undo has renamed it back. */
+type KeptJournal = { entries: JournalEntry[]; undone: boolean };
+
+/** How many finished runs are kept; the oldest go first. */
+const keptRuns = 500;
+
+const finished = (status: ToolJob['status']) =>
+  status === 'done' || status === 'failed' || status === 'cancelled';
+
+type Entry = {
+  job: ToolJob;
+  /** The full paths or links, which the page never sees. */
+  inputs: string[];
+  handler: ToolHandler;
+  values: OptionValues<Options>;
+  controller: AbortController;
+  /** Full paths of what it wrote, or is writing. */
+  outputs: string[];
+  /** Folders it made for its outputs. */
+  folders: string[];
+  /** Where it was asked to save, for this run alone. */
+  place?: SavePlace;
+  /** What its tool's list showed when it was run. */
+  shown?: ListShown;
+  /** What it renamed in place, once done. */
+  journal?: KeptJournal;
+  /** Whom it belongs to and who started it (see RunOwner). */
+  owner: RunOwner;
+};
+
+export class ToolQueue extends EventEmitter<{
+  'job-updated': [ToolJob];
+  'job-removed': [string];
+}> {
+  private entries = new Map<string, Entry>();
+  private running = 0;
+
+  constructor(private deps: QueueDeps) {
+    super();
+    this.load();
+  }
+
+  /**
+   * Takes back the runs kept from before: finished ones whose outputs are
+   * all still there, and failed or cancelled ones. A run that was under way
+   * when the app quit was stopped then, so none is kept.
+   */
+  private load() {
+    if (!this.deps.file) return;
+    let saved: SavedRun[];
+    try {
+      saved = JSON.parse(readFileSync(this.deps.file, 'utf8'));
+    } catch {
+      return;
+    }
+    if (!Array.isArray(saved)) return;
+    for (const run of saved) {
+      const { job, inputs, outputs, journal, owner, by } = run ?? {};
+      if (!job?.id || !finished(job.status) || !Array.isArray(outputs)) {
+        continue;
+      }
+      if (job.status === 'done' && !outputs.every((file) => existsSync(file))) {
+        continue;
+      }
+      // A journal that doesn't read back can't be undone, and says so.
+      const kept =
+        job.status === 'done' &&
+        journal &&
+        isJournal(journal.entries) &&
+        typeof journal.undone === 'boolean'
+          ? { entries: journal.entries, undone: journal.undone }
+          : undefined;
+      this.entries.set(job.id, {
+        job: { ...job, canUndo: !!kept && !kept.undone },
+        ...(kept && { journal: kept }),
+        inputs: Array.isArray(inputs) ? inputs : [],
+        // It won't run again; only its record and outputs are used.
+        handler: this.deps.handlers.get(job.toolId) ?? {
+          options: {},
+          run: async () => {},
+        },
+        values: {} as OptionValues<Options>,
+        controller: new AbortController(),
+        outputs,
+        folders: [],
+        owner: {
+          owner: isOwnerKey(owner) ? owner : APP_ITSELF,
+          by: keptPrincipal(by),
+          held: false,
+        },
+      });
+    }
+  }
+
+  /** Writes the finished runs down, newest first, by way of a temporary
+   *  file, so a crash mid-write never leaves half a list. */
+  private save() {
+    const { file } = this.deps;
+    if (!file) return;
+    const runs: SavedRun[] = [...this.entries.values()]
+      .filter((entry) => finished(entry.job.status))
+      .sort((a, b) => b.job.createdAt - a.job.createdAt)
+      .slice(0, keptRuns)
+      .map(({ job, inputs, outputs, journal, owner }) => ({
+        job,
+        inputs,
+        outputs,
+        ...(journal && { journal }),
+        owner: owner.owner,
+        by: owner.by,
+      }));
+    try {
+      mkdirSync(path.dirname(file), { recursive: true });
+      const partial = `${file}.${process.pid}.tmp`;
+      writeFileSync(partial, JSON.stringify(runs));
+      renameSync(partial, file);
+    } catch (error) {
+      console.error('Could not keep the tool runs:', error);
+    }
+  }
+
+  /**
+   * The page's values for `handler`, checked: refused if this Mac can't run
+   * the tool or a language option names one it doesn't have, else as
+   * parseValues takes them, with a password option holding only a ticket.
+   * `files` names what the run works on, which an engine may not read.
+   * For a tool with an Engine option, refused too, in the words it always
+   * was, when a toolkit the engine it runs on uses isn't installed. Where
+   * no engine can run and another is offered, its toolkit comes first, as
+   * installing it is the way on.
+   */
+  private checkedValues(
+    toolId: string,
+    handler: ToolHandler,
+    raw: unknown,
+    files: EngineFiles,
+  ): Record<string, unknown> {
+    // A tool with an Engine option runs on the engine it resolves to, which
+    // must be able to run; macOS's reason holds back only that engine.
+    const withEngine = engineOption(handler.options);
+    const requires = this.deps.requirements?.get(toolId) ?? [];
+    const sent =
+      typeof raw === 'object' && raw !== null
+        ? (raw as Record<string, unknown>)
+        : {};
+    const offers = withEngine
+      ? offersForFiles(toolId, this.deps.engineOffers?.(toolId) ?? [], files)
+      : [];
+    const chosen = withEngine
+      ? engineForRun(withEngine[1].area, offers, sent[withEngine[0]])
+      : null;
+    if (chosen && 'problem' in chosen) {
+      // Another engine is the way on: its toolkit first, if it has one.
+      if (offers.length > 1) this.deps.assertToolkits?.(requires);
+      throw new Error(chosen.problem);
+    }
+    // A tool with no Engine option has had its toolkits checked already.
+    if (chosen) {
+      this.deps.assertToolkits?.(runToolkits(requires, chosen.offer, files));
+    }
+    const reason = withEngine ? null : this.deps.macReason?.(toolId);
+    if (reason) throw new Error(reason.words);
+    const mac = this.deps.macChoices?.();
+    // Each language option is checked against the languages of the engine
+    // that does its work: a downloaded one has its own.
+    const seen = mac
+      ? onEngines(handler.options, mac, raw, (area) =>
+          chosen && chosen.offer.area === area
+            ? chosen.offer
+            : (this.deps.areaEngine?.(toolId, area) ?? null),
+        )
+      : null;
+    const options = seen?.options ?? handler.options;
+    const choices = seen?.choices;
+    const given = seen ? seen.raw : raw;
+    const problem = choices && macChoiceProblem(options, given, choices);
+    if (problem) throw new Error(problem);
+    const values = parseValues(options, given, choices) as Record<
+      string,
+      unknown
+    >;
+    if (withEngine && chosen) {
+      // The handler, History and the summary get the engine that runs.
+      values[withEngine[0]] = chosen.offer.id;
+      const unfit = engineChoiceProblem(handler.options, values, chosen.offer);
+      if (unfit) throw new Error(unfit);
+    }
+    return onlyTickets(handler.options, values);
+  }
+
+  /** The ids of the tools that have a handler. */
+  connected(): string[] {
+    return [...this.deps.handlers.keys()];
+  }
+
+  /** Whether a tool's runs take files, links or both. */
+  takes(toolId: string): NonNullable<ToolHandler['accepts']> {
+    return this.deps.handlers.get(toolId)?.accepts ?? 'files';
+  }
+
+  /** A tool's options; none, if it has no handler. */
+  optionsOf(toolId: string): Options | undefined {
+    return this.deps.handlers.get(toolId)?.options;
+  }
+
+  list(): ToolJob[] {
+    return [...this.entries.values()].map((entry) => entry.job);
+  }
+
+  /**
+   * The runs queued or running, each with the engine its Engine option
+   * resolved to (none for a tool without one), so what they use isn't
+   * removed under them.
+   */
+  underWay(): {
+    job: ToolJob;
+    engine: { area: EngineArea; id: string } | null;
+  }[] {
+    return [...this.entries.values()].flatMap((entry) => {
+      if (finished(entry.job.status)) return [];
+      const option = engineOption(entry.handler.options);
+      const id = option && entry.values[option[0]];
+      return [
+        {
+          job: entry.job,
+          engine:
+            option && typeof id === 'string'
+              ? { area: option[1].area, id }
+              : null,
+        },
+      ];
+    });
+  }
+
+  /** Whom a run belongs to, or undefined for one not listed. */
+  ownerOf(id: string): RunOwner | undefined {
+    const owner = this.entries.get(id)?.owner;
+    return owner && { ...owner };
+  }
+
+  /**
+   * Lets go of the runs started on `connection`, which has closed. They
+   * carry on, as work the person started does, but belong to no page now,
+   * as a run whose window closed does.
+   */
+  releaseConnection(connection: string) {
+    for (const entry of this.entries.values()) {
+      if (onConnection(entry.owner.owner, connection)) {
+        entry.owner.held = false;
+      }
+    }
+  }
+
+  /** Full paths of a finished job's outputs. */
+  outputsOf(id: string): string[] {
+    const entry = this.entries.get(id);
+    return entry?.job.status === 'done' ? entry.outputs : [];
+  }
+
+  /** What Show in Finder shows of a finished job: its outputs, or for one
+   *  that renamed in place, the files it renamed, where they are now. */
+  shownFiles(id: string): string[] {
+    const entry = this.entries.get(id);
+    if (entry?.job.status !== 'done') return [];
+    if (!entry.journal) return entry.outputs;
+    return journalFiles(entry.journal.entries, entry.journal.undone);
+  }
+
+  /**
+   * Renames back what a finished run renamed in place, as far as it can,
+   * and says what it did: once, so a second Undo, however quick, finds
+   * nothing to do. What it did is the run's note from then on.
+   */
+  undo(id: string): string {
+    const entry = this.entries.get(id);
+    const journal = entry?.job.status === 'done' ? entry.journal : undefined;
+    if (!entry || !journal || journal.undone)
+      return undoWords({ back: 0, moved: [], taken: [], failed: [] });
+    journal.undone = true;
+    const words = undoWords(
+      undoRenames(journal.entries, randomUUID().slice(0, 4)),
+    );
+    this.update(entry, { canUndo: false, note: words });
+    this.save();
+    return words;
+  }
+
+  /** Folders a finished job made for its outputs, as `outputFolder` gave
+   *  them: none for one that saved its files directly. */
+  foldersOf(id: string): string[] {
+    const entry = this.entries.get(id);
+    return entry?.job.status === 'done' ? [...entry.folders] : [];
+  }
+
+  /** What a finished job's output `file` was made from: its first input. */
+  inputOf(file: string): string | undefined {
+    for (const entry of this.entries.values()) {
+      if (entry.job.status === 'done' && entry.outputs.includes(file)) {
+        return entry.inputs[0];
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * The file a finished transcript was made from, to play from its times:
+   * only for a run of a tool whose times are its source's (see
+   * playsSource), that made one subtitle file, from a file rather than a
+   * link. Undefined for anything else.
+   */
+  sourceOf(id: string): string | undefined {
+    const entry = this.entries.get(id);
+    if (entry?.job.status !== 'done' || !playsSource(entry.job.toolId)) {
+      return undefined;
+    }
+    const [output] = entry.outputs;
+    const kind = entry.outputs.length === 1 ? textKindOf(output) : null;
+    const [source] = entry.inputs;
+    if (!kind || !isTimed(kind) || !source || !path.isAbsolute(source)) {
+      return undefined;
+    }
+    return source;
+  }
+
+  /**
+   * Starts one job per input. Everything is checked first, so a bad input
+   * starts nothing: files must exist, links must be http(s), and the tool
+   * must take that kind of input. A file option's value is the path of the
+   * file sent for it in `attachments` (checked the same way), or '' if none
+   * was: never what the page put in `values`.
+   */
+  run(
+    toolId: string,
+    request: {
+      files: string[];
+      links: string[];
+      values: unknown;
+      attachments?: Record<string, string>;
+      /** Where to save, this once, instead of where Settings says. */
+      place?: SavePlace;
+      /** What the tool's list showed (see ListShown), already checked. */
+      shown?: ListShown;
+    },
+    /** Whom its jobs belong to: the app itself unless said. */
+    who: RunBy = { owner: APP_ITSELF, by: { kind: 'app' } },
+  ): ToolJob[] {
+    const handler = this.deps.handlers.get(toolId);
+    if (!handler) throw new Error(`This tool isn't connected yet.`);
+    // Checked here as well as on the page, so a page can't skip it: first,
+    // for a tool with no Engine option; for one with, once the engine its
+    // files resolve to is known (see checkedValues).
+    if (!engineOption(handler.options)) {
+      this.deps.assertToolkits?.(this.deps.requirements?.get(toolId) ?? []);
+    }
+    const accepts = handler.accepts ?? 'files';
+    if (request.files.length > 0 && accepts === 'links') {
+      throw new Error('This tool works on links, not files.');
+    }
+    if (request.links.length > 0 && accepts === 'files') {
+      throw new Error('This tool works on files, not links.');
+    }
+    const checkFile = (file: string) => {
+      if (!path.isAbsolute(file) || !isFile(file)) {
+        throw new Error(`Can't read ${path.basename(file) || 'that file'}.`);
+      }
+      return file;
+    };
+    // A tool that takes folders takes anything that is there.
+    const checkInput = (file: string) =>
+      handler.folders && path.isAbsolute(file) && existsSync(file)
+        ? file
+        : checkFile(file);
+    const files = request.files.map(checkInput);
+    const links = request.links.map(validateUrl);
+    const inputs = [...files, ...links];
+    if (inputs.length === 0) throw new Error('Nothing to work on.');
+    // A password option holds a ticket, never the password itself.
+    const values = this.checkedValues(
+      toolId,
+      handler,
+      request.values,
+      engineFiles(files, handler.options, request.attachments, request.values),
+    );
+    for (const [key, setting] of Object.entries(handler.options)) {
+      if (setting.kind !== 'file') continue;
+      const attached = request.attachments?.[key];
+      values[key] =
+        attached && isShown(handler.options, key, values)
+          ? checkFile(attached)
+          : '';
+    }
+
+    const groups = handler.combines ? [inputs] : inputs.map((one) => [one]);
+    const jobs = groups.map((group): ToolJob => {
+      const names = group.map((input) =>
+        files.includes(input) ? path.basename(input) : input,
+      );
+      const sizes = group.map((input) =>
+        files.includes(input) ? sizeOf(input) : undefined,
+      );
+      const job: ToolJob = {
+        id: randomUUID(),
+        toolId,
+        input:
+          names.length > 1
+            ? `${names[0]} and ${names.length - 1} more`
+            : names[0],
+        ...(sizes.every((size) => size !== undefined) && {
+          inputSize: sizes.reduce<number>(
+            (total, size) => total + (size ?? 0),
+            0,
+          ),
+        }),
+        status: 'queued',
+        progress: null,
+        outputs: [],
+        createdAt: Date.now(),
+      };
+      this.entries.set(job.id, {
+        job,
+        inputs: group,
+        handler,
+        values: values as OptionValues<Options>,
+        controller: new AbortController(),
+        outputs: [],
+        folders: [],
+        ...(isSavePlace(request.place) && { place: request.place }),
+        ...(request.shown && { shown: request.shown }),
+        // A run the app started itself is held by no page.
+        owner: { ...who, held: who.owner !== APP_ITSELF },
+      });
+      this.emit('job-updated', job);
+      return job;
+    });
+    this.pump();
+    return jobs;
+  }
+
+  /**
+   * Runs a tool's handler on one file just as `run` would, as a preview:
+   * no job is listed or kept, and what it writes goes in `dir` (under a
+   * name of its own), for the caller to show and then delete. Only a tool
+   * whose handler `previews` can. Stopped by `signal`; anything written is
+   * deleted if it fails or is stopped, and every output but the first once
+   * it is done. A file option's value is the path sent for it in
+   * `attachments`, checked as `run` checks it, or '' if none was.
+   */
+  async preview(
+    toolId: string,
+    request: {
+      file: string;
+      values: unknown;
+      attachments?: Record<string, string>;
+    },
+    {
+      dir,
+      signal,
+      onProgress,
+    }: {
+      dir: string;
+      signal: AbortSignal;
+      onProgress?: (percent: number | null) => void;
+    },
+  ): Promise<{ output: string; note?: string }> {
+    const handler = this.deps.handlers.get(toolId);
+    if (!handler?.previews) throw new Error("This tool can't be previewed.");
+    // A preview is FFmpeg's on any engine (one frame, which macOS's engine
+    // has no way to give), so it needs every toolkit the tool names.
+    this.deps.assertToolkits?.(this.deps.requirements?.get(toolId) ?? []);
+    const checkFile = (file: string) => {
+      if (!path.isAbsolute(file) || !isFile(file)) {
+        throw new Error(`Can't read ${path.basename(file) || 'that file'}.`);
+      }
+      return file;
+    };
+    const file = checkFile(request.file);
+    // A password option holds a ticket, never the password itself.
+    const values = this.checkedValues(
+      toolId,
+      handler,
+      request.values,
+      engineFiles([file], handler.options, request.attachments, request.values),
+    );
+    for (const [key, setting] of Object.entries(handler.options)) {
+      if (setting.kind !== 'file') continue;
+      const attached = request.attachments?.[key];
+      values[key] =
+        attached && isShown(handler.options, key, values)
+          ? checkFile(attached)
+          : '';
+    }
+    mkdirSync(dir, { recursive: true });
+    const outputs: string[] = [];
+    const name = baseName(file);
+    const prefix = randomUUID().slice(0, 8);
+    let note: string | undefined;
+    let lastProgress = 0;
+    const context: HandlerContext<OptionValues<Options>> = {
+      input: file,
+      inputs: [file],
+      values: values as OptionValues<Options>,
+      signal,
+      progress: (percent) => {
+        const now = Date.now();
+        if (percent !== null && now - lastProgress < 250) return;
+        lastProgress = now;
+        onProgress?.(
+          percent === null ? null : Math.min(Math.max(percent, 0), 100),
+        );
+      },
+      note: (text) => {
+        note = text;
+      },
+      outputPath: (suffix, ext) => {
+        const output = path.join(
+          dir,
+          `${prefix}-${name}${suffix}${outputs.length || ''}.${ext}`,
+        );
+        outputs.push(output);
+        return output;
+      },
+      unusedPath: (file) => {
+        const at = outputs.indexOf(file);
+        if (at !== -1) outputs.splice(at, 1);
+      },
+      ffmpeg: () => {
+        const found = this.deps.getFfmpeg();
+        if (!found) throw new ToolkitMissingError('media');
+        return { ffmpeg: found.ffmpeg, ffprobe: found.ffprobe };
+      },
+      run,
+    };
+    try {
+      await (handler.preview ?? handler.run)(context);
+      if (signal.aborted) throw new Error('Cancelled');
+      const [output, ...rest] = outputs;
+      if (!output || !existsSync(output)) {
+        throw new Error('The preview made nothing.');
+      }
+      for (const extra of rest) rmSync(extra, { force: true });
+      return { output, ...(note && { note }) };
+    } catch (error) {
+      for (const output of outputs) rmSync(output, { force: true });
+      throw signal.aborted ? new Error('Cancelled') : error;
+    }
+  }
+
+  cancel(id: string) {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    if (entry.job.status === 'queued')
+      this.update(entry, { status: 'cancelled' });
+    else if (entry.job.status === 'running') entry.controller.abort();
+  }
+
+  /** Takes a finished, failed or cancelled job off the list. */
+  remove(id: string) {
+    const entry = this.entries.get(id);
+    if (
+      !entry ||
+      entry.job.status === 'queued' ||
+      entry.job.status === 'running'
+    )
+      return;
+    this.entries.delete(id);
+    this.emit('job-removed', id);
+    this.save();
+  }
+
+  /** Takes every finished, failed and cancelled run off the list (their
+   *  files stay), for Settings › Storage. */
+  clearFinished() {
+    for (const [id, entry] of this.entries) {
+      if (!finished(entry.job.status)) continue;
+      this.entries.delete(id);
+      this.emit('job-removed', id);
+    }
+    this.save();
+  }
+
+  /** Cancels everything, for quitting. */
+  stopAll() {
+    for (const entry of this.entries.values()) this.cancel(entry.job.id);
+  }
+
+  private update(entry: Entry, patch: Partial<ToolJob>) {
+    entry.job = { ...entry.job, ...patch };
+    // What it had made so far is only for while it runs.
+    if (patch.status && finished(patch.status)) delete entry.job.partial;
+    this.emit('job-updated', entry.job);
+    // Kept once it has finished, one way or another.
+    if (patch.status && finished(patch.status)) this.save();
+  }
+
+  private pump() {
+    const limit = this.deps.concurrency ?? 2;
+    for (const entry of this.entries.values()) {
+      if (this.running >= limit) return;
+      if (entry.job.status !== 'queued') continue;
+      this.running += 1;
+      void this.start(entry).finally(() => {
+        this.running -= 1;
+        this.pump();
+      });
+    }
+  }
+
+  /** A new path for one of `entry`'s outputs in `dir`, named `stem` with
+   *  `ext`, never one that exists or that another job is to write. */
+  private claim(entry: Entry, dir: string, stem: string, ext: string) {
+    let candidate = path.join(dir, `${stem}.${ext}`);
+    for (let n = 2; existsSync(candidate) || this.taken(candidate); n += 1) {
+      candidate = path.join(dir, `${stem} (${n}).${ext}`);
+    }
+    entry.outputs.push(candidate);
+    return candidate;
+  }
+
+  /** Whether a job under way is to write this file. Names that differ only
+   *  in case are one file on most disks. */
+  private taken(file: string) {
+    const same = (a: string) => a.normalize().toLowerCase();
+    const wanted = same(file);
+    for (const { job, outputs } of this.entries.values()) {
+      if (
+        job.status === 'running' &&
+        outputs.some((output) => same(output) === wanted)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async start(entry: Entry) {
+    this.update(entry, { status: 'running', progress: null });
+    const [input] = entry.inputs;
+    const name = baseName(input);
+    let lastProgress = 0;
+    let lastPartial = 0;
+    let note: string | undefined;
+    // Decided once, as it starts: every output of the job goes there.
+    const where = entry.handler.inPlace
+      ? { dir: this.deps.getOutputDir() }
+      : outputFolder({
+          inputs: entry.inputs,
+          isFile: (one) => path.isAbsolute(one),
+          place: entry.place ?? this.deps.savePlace?.() ?? 'folder',
+          saveDir: this.deps.getOutputDir(),
+          temporary: this.deps.temporary ?? (() => false),
+          writable: this.deps.canWrite ?? canWrite,
+          real: realFolder,
+        });
+    const context: HandlerContext<OptionValues<Options>> = {
+      input,
+      inputs: [...entry.inputs],
+      values: entry.values,
+      signal: entry.controller.signal,
+      progress: (percent) => {
+        // At most a few updates a second reach the page.
+        const now = Date.now();
+        if (percent !== null && now - lastProgress < 250) return;
+        lastProgress = now;
+        this.update(entry, {
+          progress:
+            percent === null ? null : Math.min(Math.max(percent, 0), 100),
+        });
+      },
+      note: (text) => {
+        note = text;
+      },
+      // As progress, at most a few times a second, and only while it runs.
+      partial: (text) => {
+        const now = Date.now();
+        if (now - lastPartial < 250 || entry.job.status !== 'running') return;
+        lastPartial = now;
+        this.update(entry, { partial: text });
+      },
+      // Beside the original, the folder is looked at again: one swapped
+      // for a link since the job started isn't followed.
+      outputPath: (suffix, ext) =>
+        this.claim(
+          entry,
+          stillThere(where.dir, this.deps.getOutputDir()),
+          `${name}${suffix}`,
+          ext,
+        ),
+      unusedPath: (file) => {
+        entry.outputs = entry.outputs.filter((output) => output !== file);
+      },
+      namedPath: (named, ext, folder) => {
+        if (!plainName(named) || !plainName(`x.${ext}`)) {
+          throw new Error('That name can’t be used for a file.');
+        }
+        if (folder === undefined) {
+          return this.claim(
+            entry,
+            stillThere(where.dir, this.deps.getOutputDir()),
+            named,
+            ext,
+          );
+        }
+        // Only a folder this job made, and still a folder, not a link put
+        // in its place.
+        if (!entry.folders.includes(folder) || !isFolder(folder)) {
+          throw new Error('The folder for the results isn’t there any more.');
+        }
+        return this.claim(entry, folder, named, ext);
+      },
+      outputFolder: (named) => {
+        if (!plainName(named)) {
+          throw new Error('That name can’t be used for a folder.');
+        }
+        const dir = stillThere(where.dir, this.deps.getOutputDir());
+        for (let n = 1; ; n += 1) {
+          const candidate = path.join(dir, n === 1 ? named : `${named} (${n})`);
+          try {
+            // Made, not found: one that is there already is someone else's.
+            mkdirSync(candidate);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === 'EEXIST' && n < 1000) continue;
+            throw plainFileError(error);
+          }
+          entry.folders.push(candidate);
+          return candidate;
+        }
+      },
+      ffmpeg: () => {
+        const found = this.deps.getFfmpeg();
+        if (!found) throw new ToolkitMissingError('media');
+        return { ffmpeg: found.ffmpeg, ffprobe: found.ffprobe };
+      },
+      run,
+      ...(entry.shown && { shown: entry.shown }),
+      ...(entry.handler.inPlace && {
+        journal: (entries: JournalEntry[]) => {
+          journal = entries;
+        },
+      }),
+    };
+    // Its handler has it now: not kept for as long as the run is listed.
+    entry.shown = undefined;
+
+    let journal: JournalEntry[] | undefined;
+    try {
+      await entry.handler.run(context);
+      if (entry.controller.signal.aborted) throw new Error('Cancelled');
+      // A name asked for but never written isn't an output: a job can end
+      // done with none, as a picture already as small as it gets does.
+      entry.outputs = entry.outputs.filter((output) => existsSync(output));
+      // A folder made for files that never came isn't kept; one that holds
+      // them is remembered, so undoing the run can take it too once empty.
+      for (const folder of entry.folders) removeMadeFolder(folder);
+      entry.folders = entry.folders.filter((folder) => isFolder(folder));
+      // Why it isn't beside its file, if it was to be, before the tool's own.
+      const said = [where.note, note].filter(Boolean).join(' ');
+      if (journal && journal.length > 0) {
+        entry.journal = { entries: journal, undone: false };
+      }
+      this.update(entry, {
+        ...(entry.journal && {
+          renamed: entry.journal.entries.length,
+          canUndo: true,
+        }),
+        status: 'done',
+        progress: 100,
+        ...(said && { note: said }),
+        outputs: entry.outputs.map((output) => path.basename(output)),
+        ...(entry.outputs.length > 0 && {
+          outputSize: entry.outputs.reduce(
+            (total, output) => total + (sizeOf(output) ?? 0),
+            0,
+          ),
+        }),
+      });
+    } catch (error) {
+      for (const output of entry.outputs) rmSync(output, { force: true });
+      entry.outputs = [];
+      for (const folder of entry.folders) removeMadeFolder(folder);
+      entry.folders = [];
+      if (entry.controller.signal.aborted) {
+        this.update(entry, { status: 'cancelled' });
+      } else {
+        this.update(entry, {
+          status: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+}
+
+/** Whether `name` is one file's name: no folder parts, nothing hidden at
+ *  its start, nothing a disk refuses, and short enough for one. */
+const plainName = (name: string) =>
+  name.length > 0 &&
+  !/[/\0]/.test(name) &&
+  !name.startsWith('.') &&
+  Buffer.byteLength(name) <= 255;
+
+/** Whether `dir` is a folder itself, not a link to one. */
+function isFolder(dir: string) {
+  try {
+    return lstatSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deletes a folder a job made, once its outputs are gone or were never
+ * there: only if nothing is left in it but what Finder puts in any folder
+ * it shows, so nothing the person put there meanwhile goes with it.
+ */
+function removeMadeFolder(dir: string) {
+  try {
+    if (!isFolder(dir)) return;
+    if (readdirSync(dir).every((name) => name === '.DS_Store')) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  } catch {
+    // Left as it is: it is only an empty folder.
+  }
+}
+
+/** `dir` if it is still the folder it was, not a link to another: else the
+ *  save folder. The save folder itself is used as it is. */
+function stillThere(dir: string, saveDir: string): string {
+  if (dir === saveDir) return dir;
+  try {
+    return realFolder(dir) === dir ? dir : saveDir;
+  } catch {
+    return saveDir;
+  }
+}
+
+/**
+ * The names of a run's files, as an engine is asked whether it can read
+ * them: the files it runs on, and the file sent for each file option shown
+ * with the page's `values` (one hidden isn't used, so it can't hold an
+ * engine back). Names only; the files themselves are checked where they
+ * are used.
+ */
+function engineFiles(
+  files: readonly string[],
+  options: Options,
+  attachments: Record<string, string> | undefined,
+  values: unknown,
+): EngineFiles {
+  const named: Record<string, string> = {};
+  const parsed = parseValues(options, values) as Record<string, unknown>;
+  for (const [key, setting] of Object.entries(options)) {
+    const attached = attachments?.[key];
+    if (
+      setting.kind === 'file' &&
+      typeof attached === 'string' &&
+      attached &&
+      isShown(options, key, parsed)
+    ) {
+      named[key] = path.basename(attached);
+    }
+  }
+  return {
+    inputs: files.map((file) => path.basename(file)),
+    attachments: named,
+  };
+}
+
+/** A file's size in bytes, or undefined if it can't be read. */
+function sizeOf(file: string) {
+  try {
+    return statSync(file).size;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The input's name without its folder or extension, for naming outputs. */
+function baseName(input: string) {
+  if (/^https?:\/\//.test(input)) {
+    const last = new URL(input).pathname.split('/').filter(Boolean).pop();
+    return last?.replace(/\.[^.]+$/, '') || 'download';
+  }
+  return path.basename(input, path.extname(input));
+}

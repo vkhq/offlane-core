@@ -1,0 +1,75 @@
+// What Undo may move to the Trash of what a run made: only files the run
+// itself recorded making, unchanged since it ended, never a file it was run
+// on nor one another run made. Decided apart from the file system, so it
+// can be tested. No Electron, Node or React imports.
+
+/** How long after a run ends ⌘Z undoes it; later, only its ⌘K row can. */
+export const UNDO_KEY_MS = 10_000;
+
+/** What a file was when a run ended: enough to tell it was changed or
+ *  replaced since. */
+export interface Fingerprint {
+  size: number;
+  mtimeMs: number;
+  ino: number;
+  /** It was a plain file, not a link or a folder. */
+  file: boolean;
+}
+
+/** Whether a file is still what it was: the same file, its size and its
+ *  time unchanged. */
+export const unchanged = (was: Fingerprint, now: Fingerprint | null) =>
+  now !== null &&
+  was.file &&
+  now.file &&
+  now.size === was.size &&
+  now.mtimeMs === was.mtimeMs &&
+  now.ino === was.ino;
+
+/**
+ * Which of what a run made Undo moves to the Trash, and which it leaves:
+ * one never recorded, one that is a file some run was run on, one another
+ * run also made, and one changed or gone since are left.
+ */
+export function undoPlan({
+  made,
+  recorded,
+  now,
+  originals,
+  others,
+}: {
+  /** What the run made, as main recorded it. */
+  made: readonly string[];
+  /** Each as it was when the run ended. */
+  recorded: ReadonlyMap<string, Fingerprint | null>;
+  /** Each as it is now; null if it is gone. */
+  now: ReadonlyMap<string, Fingerprint | null>;
+  /** Every file any run was run on. */
+  originals: ReadonlySet<string>;
+  /** What other runs made. */
+  others: ReadonlySet<string>;
+}): { trash: string[]; left: string[] } {
+  const trash: string[] = [];
+  const left: string[] = [];
+  for (const file of new Set(made)) {
+    const was = recorded.get(file);
+    const ok =
+      was !== undefined &&
+      was !== null &&
+      !originals.has(file) &&
+      !others.has(file) &&
+      unchanged(was, now.get(file) ?? null);
+    (ok ? trash : left).push(file);
+  }
+  return { trash, left };
+}
+
+/** What Undo says it did: "Moved 5 files to the Trash", and what it left. */
+export function undoNote(moved: number, left: number): string {
+  const files = (count: number) => (count === 1 ? '1 file' : `${count} files`);
+  if (moved === 0 && left === 0) return 'Nothing to undo';
+  if (moved === 0)
+    return `Left ${files(left)}: changed since, or not the run’s`;
+  const said = `Moved ${files(moved)} to the Trash`;
+  return left > 0 ? `${said}. Left ${files(left)} changed since` : said;
+}

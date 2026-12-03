@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Extract Text on pictures: the lines recognition finds become paragraphs
+// in reading order (columns one after the other, headings by size), saved
+// as plain text or Markdown; and the tool, run through the queue on the
+// fake helper, saves what it read, says plainly when a picture has no
+// text, and never shows the helper's own words.
+import assert from 'node:assert/strict';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+
+import { Engines, setEngines } from '../../main/engines';
+import { HelperRunner } from '../../main/helper/run';
+import { LIMITS } from '../../shared/helper/checks';
+import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import type {
+  Capabilities,
+  RecognizedLine,
+} from '../../shared/helper/protocol';
+import type { MacState } from '../../shared/helper/reasons';
+import {
+  escapeMarkdown,
+  joinLines,
+  layoutParagraphs,
+  layoutText,
+} from '../../shared/text/layout';
+import { type ToolJob, defaultValues } from '../../shared/tools';
+import handler, {
+  recognitionProblem,
+} from '../../tools/text/extract-text/handler';
+import launch from '../../tools/text/extract-text/launch';
+import { options } from '../../tools/text/extract-text/options';
+
+/** A line of `text` with its box: left, top, width, and a height that
+ *  stands for the size of its text. */
+const line = (
+  text: string,
+  x: number,
+  y: number,
+  w = 0.8,
+  h = 0.03,
+): RecognizedLine => ({ text, box: [x, y, w, h], confidence: 1 });
+
+/** Lines of one column, `step` apart from top to bottom, from `y`. */
+const column = (
+  texts: string[],
+  x: number,
+  y: number,
+  { w = 0.8, h = 0.03, step = 0.04 } = {},
+) => texts.map((text, i) => line(text, x, y + i * step, w, h));
+
+const plain = { format: 'Plain Text', keepLineBreaks: true } as const;
+const joined = { format: 'Plain Text', keepLineBreaks: false } as const;
+const markdown = { format: 'Markdown', keepLineBreaks: false } as const;
+
+describe('paragraphs from boxes', () => {
+  test('lines close together are one paragraph; a larger space starts the next', () => {
+    const lines = [
+      ...column(['The first paragraph', 'carries on here.'], 0.1, 0.1),
+      ...column(['A second one', 'after a gap.'], 0.1, 0.25),
+    ];
+    assert.deepEqual(layoutParagraphs(lines), [
+      { lines: ['The first paragraph', 'carries on here.'], heading: 0 },
+      { lines: ['A second one', 'after a gap.'], heading: 0 },
+    ]);
+    assert.equal(
+      layoutText(lines, plain),
+      'The first paragraph\ncarries on here.\n\nA second one\nafter a gap.\n',
+    );
+    assert.equal(
+      layoutText(lines, joined),
+      'The first paragraph carries on here.\n\nA second one after a gap.\n',
+    );
+  });
+
+  test('lines are read top to bottom, whatever order they come in', () => {
+    const lines = column(['one', 'two', 'three'], 0.1, 0.1).reverse();
+    assert.equal(layoutText(lines, joined), 'one two three\n');
+  });
+
+  test('an indented line starts a paragraph in flush-left text', () => {
+    const lines = [
+      line('It was a bright cold day in April,', 0.1, 0.1),
+      line('and the clocks were striking.', 0.1, 0.14),
+      line('Outside, even through the', 0.15, 0.18, 0.75),
+      line('shut window, the world looked cold.', 0.1, 0.22),
+    ];
+    assert.deepEqual(
+      layoutParagraphs(lines).map((one) => one.lines.length),
+      [2, 2],
+    );
+  });
+
+  test('centred lines of different widths stay one paragraph', () => {
+    const lines = [
+      line('A short line', 0.35, 0.1, 0.3),
+      line('and a much longer line under it', 0.15, 0.14, 0.7),
+      line('then short', 0.38, 0.18, 0.24),
+    ];
+    assert.equal(layoutParagraphs(lines).length, 1);
+  });
+
+  test('a line split in two by recognition is put back as one', () => {
+    const lines = [
+      line('Total', 0.1, 0.1, 0.2),
+      line('£12.50', 0.31, 0.1, 0.1),
+    ];
+    assert.equal(layoutText(lines, plain), 'Total £12.50\n');
+  });
+
+  test('a line with a box taller than it reaches down past the next, and still comes first', () => {
+    // Read from a page: the first line's box runs into the second's.
+    const lines = [
+      line(
+        'It is a truth universally acknowledged,',
+        0.029,
+        0.068,
+        0.832,
+        0.031,
+      ),
+      line('of a good fortune.', 0.028, 0.085, 0.513, 0.016),
+      line('However little known', 0.028, 0.115, 0.82, 0.017),
+    ];
+    assert.deepEqual(
+      layoutParagraphs(lines).flatMap((one) => one.lines),
+      [
+        'It is a truth universally acknowledged,',
+        'of a good fortune.',
+        'However little known',
+      ],
+    );
+  });
+
+  test('a word broken over two lines with a hyphen is made whole', () => {
+    assert.equal(
+      joinLines(['a beauti-', 'ful day', 'and well-', 'Known names']),
+      'a beautiful day and well- Known names',
+    );
+  });
+
+  test('Chinese and Japanese lines are joined without spaces', () => {
+    assert.equal(joinLines(['東京は', '晴れです']), '東京は晴れです');
+  });
+
+  test('line breaks and stray spaces inside a line become one space', () => {
+    assert.equal(
+      layoutText([line('  two\nwords\t here ', 0.1, 0.1)], plain),
+      'two words here\n',
+    );
+  });
+});
+
+describe('two columns', () => {
+  const left = ['Left one', 'left two', 'left three', 'left four'];
+  const right = ['Right one', 'right two', 'right three', 'right four'];
+  const columns = [
+    ...column(left, 0.05, 0.3, { w: 0.4 }),
+    ...column(right, 0.55, 0.3, { w: 0.4 }),
+  ];
+
+  test('are read one after the other, left first', () => {
+    // Given in rows across the page, as they are found.
+    const across = left.flatMap((_, i) => [columns[i], columns[i + 4]]);
+    assert.equal(
+      layoutText(across, joined),
+      'Left one left two left three left four\n\nRight one right two right three right four\n',
+    );
+  });
+
+  test('with a title across both above and a line across both below', () => {
+    const lines = [
+      line('A Title Over Both', 0.05, 0.1, 0.9, 0.06),
+      ...columns,
+      line('A footnote across the whole page.', 0.05, 0.6, 0.9),
+    ];
+    assert.deepEqual(
+      layoutParagraphs(lines).map((one) => one.lines[0]),
+      [
+        'A Title Over Both',
+        'Left one',
+        'Right one',
+        'A footnote across the whole page.',
+      ],
+    );
+  });
+
+  test('a shorter right column still follows the whole left one', () => {
+    const lines = [
+      ...column(left, 0.05, 0.3, { w: 0.4 }),
+      ...column(right.slice(0, 2), 0.55, 0.3, { w: 0.4 }),
+    ];
+    assert.equal(
+      layoutText(lines, joined),
+      'Left one left two left three left four\n\nRight one right two\n',
+    );
+  });
+
+  test('a one-column page with a short last line isn’t split', () => {
+    const lines = [
+      line('A full line of text across the page', 0.1, 0.1),
+      line('and another full line under it', 0.1, 0.14),
+      line('end.', 0.1, 0.18, 0.08),
+    ];
+    assert.equal(layoutParagraphs(lines).length, 1);
+  });
+});
+
+describe('Markdown', () => {
+  test('larger text becomes a heading: # at about twice the size, else ##', () => {
+    const lines = [
+      line('Big Title', 0.1, 0.05, 0.5, 0.06),
+      ...column(['Some body text', 'that goes on.'], 0.1, 0.16),
+      line('Smaller Heading', 0.1, 0.3, 0.5, 0.042),
+      ...column(['More body text.'], 0.1, 0.38),
+    ];
+    assert.equal(
+      layoutText(lines, markdown),
+      '# Big Title\n\nSome body text that goes on.\n\n## Smaller Heading\n\nMore body text.\n',
+    );
+    // Plain text has no headings: the same paragraphs, as they are.
+    assert.equal(
+      layoutText(lines, joined),
+      'Big Title\n\nSome body text that goes on.\n\nSmaller Heading\n\nMore body text.\n',
+    );
+  });
+
+  test('a page all of one size has no headings', () => {
+    const lines = column(['ONE', 'TWO'], 0.1, 0.1, { h: 0.1, step: 0.3 });
+    assert.equal(layoutText(lines, markdown), 'ONE\n\nTWO\n');
+  });
+
+  test('kept line breaks show as breaks', () => {
+    const lines = column(['first line', 'second line'], 0.1, 0.1);
+    assert.equal(
+      layoutText(lines, { format: 'Markdown', keepLineBreaks: true }),
+      'first line  \nsecond line\n',
+    );
+  });
+
+  test('what would be markup is escaped, so the text reads as written', () => {
+    assert.equal(escapeMarkdown('# not a heading'), '\\# not a heading');
+    assert.equal(escapeMarkdown('- not a list'), '\\- not a list');
+    assert.equal(escapeMarkdown('1. not a list'), '1\\. not a list');
+    assert.equal(escapeMarkdown('> not a quote'), '\\> not a quote');
+    assert.equal(
+      escapeMarkdown('*bold* _it_ `code` [link] <b> a\\b ~x~'),
+      '\\*bold\\* \\_it\\_ \\`code\\` \\[link\\] \\<b> a\\\\b \\~x\\~',
+    );
+    assert.equal(escapeMarkdown('Price: 12.50'), 'Price: 12.50');
+  });
+});
+
+describe('a page as full as the helper may send', () => {
+  test('is laid out in well under the time a person waits', () => {
+    // Scattered small lines chain into rows as wide as the page: the case
+    // that once took minutes. The best of three, with room to spare.
+    const lines = Array.from({ length: LIMITS.lines }, (_, i) =>
+      line(
+        `w${i}`,
+        ((i * 7919) % 900) / 1000,
+        ((i * 104729) % 990) / 1000,
+        0.05,
+        0.005,
+      ),
+    );
+    let best = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const started = performance.now();
+      layoutText(lines, markdown);
+      best = Math.min(best, performance.now() - started);
+    }
+    assert.ok(best < 3000, `${Math.round(best)} ms`);
+  });
+});
+
+describe('an empty picture', () => {
+  test('gives no text at all', () => {
+    assert.deepEqual(layoutParagraphs([]), []);
+    assert.equal(layoutText([], plain), '');
+    assert.equal(layoutText([line('   ', 0.1, 0.1)], markdown), '');
+  });
+});
+
+describe('Extract Text, run on the fake helper', () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'extract-text-')));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const fake = path.resolve(__dirname, '../fakes/helper.mjs');
+  const capabilities: Capabilities = {
+    macos: '27.0.1',
+    text: { available: true, languages: ['en-US', 'fr-FR'] },
+    subject: { available: true },
+    speech: { available: false, languages: [], installed: [] },
+    translation: { available: false, languages: [] },
+    model: { availability: 'unsupported-os', contextSize: null },
+  };
+  const mac: MacState = { status: 'known', capabilities };
+
+  let made = 0;
+  /** Runs Extract Text on `file` with `values`, the fake helper set by
+   *  `env`, and waits for it to end; with what the helper was sent. */
+  async function extract(
+    file: string,
+    values: Record<string, unknown> = {},
+    env: Record<string, string> = {},
+  ) {
+    made += 1;
+    const out = path.join(root, `out-${made}`);
+    const log = path.join(root, `log-${made}`);
+    mkdirSync(out);
+    const runner = new HelperRunner({
+      program: () => ({ file: process.execPath, args: [fake] }),
+      env: { FAKE_HELPER_LOG: log, ...env },
+    });
+    const engines = new Engines({
+      tools: [{ id: 'extract-text', name: 'Extract Text', area: 'text' }],
+      mac: () => mac,
+      run: (command, request, more) => runner.run(command, request, more),
+    });
+    setEngines(engines);
+    try {
+      const tools = new ToolQueue({
+        handlers: new Map([
+          ['extract-text', handler as unknown as ToolHandler],
+        ]),
+        getFfmpeg: () => null,
+        getOutputDir: () => out,
+        macChoices: () => ({
+          'text-languages': capabilities.text.languages,
+          'speech-languages': [],
+          'translation-languages': [],
+        }),
+        engineOffers: (id) => engines.offersFor(id),
+      });
+      const [job] = tools.run('extract-text', {
+        files: [file],
+        links: [],
+        values: { ...defaultValues(options), ...values },
+      });
+      const ended = await new Promise<ToolJob>((resolve) => {
+        const check = () => {
+          const now = tools.list().find((one) => one.id === job.id)!;
+          if (now.status !== 'queued' && now.status !== 'running') {
+            tools.off('job-updated', check);
+            resolve(now);
+          }
+        };
+        tools.on('job-updated', check);
+        check();
+      });
+      let sent: { command: string; request: Record<string, unknown> }[] = [];
+      try {
+        sent = readFileSync(log, 'utf8')
+          .trim()
+          .split('\n')
+          .map((entry) => {
+            const at = entry.indexOf(' ');
+            return {
+              command: entry.slice(0, at),
+              request: JSON.parse(entry.slice(at + 1)),
+            };
+          });
+      } catch {
+        // Nothing was sent.
+      }
+      return { job: ended, outputs: tools.outputsOf(job.id), out, sent };
+    } finally {
+      setEngines(null);
+      runner.stop();
+    }
+  }
+
+  const picture = path.join(root, 'Receipt.png');
+  writeFileSync(picture, 'a picture');
+
+  test('saves the text it read beside nothing else, as <name>.txt', async () => {
+    const { job, outputs, sent } = await extract(picture);
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.deepEqual(
+      outputs.map((one) => path.basename(one)),
+      ['Receipt.txt'],
+    );
+    assert.equal(readFileSync(outputs[0], 'utf8'), 'Offlane\non this Mac\n');
+    assert.deepEqual(sent, [
+      {
+        command: 'recognize-text',
+        request: { images: [picture], languages: 'auto' },
+      },
+    ]);
+  });
+
+  test('Markdown, in the language chosen', async () => {
+    const lines = [
+      line('Menu', 0.1, 0.05, 0.3, 0.07),
+      ...column(['Soup of the day', 'with bread'], 0.1, 0.2),
+    ];
+    const { job, outputs, sent } = await extract(
+      picture,
+      { format: 'Markdown', language: 'fr-FR', keepLineBreaks: false },
+      { FAKE_HELPER_LINES: JSON.stringify(lines) },
+    );
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(path.basename(outputs[0]), 'Receipt.md');
+    assert.equal(
+      readFileSync(outputs[0], 'utf8'),
+      '# Menu\n\nSoup of the day with bread\n',
+    );
+    assert.deepEqual(sent[0].request.languages, ['fr-FR']);
+  });
+
+  test('a language this Mac can’t read is refused before anything runs', async () => {
+    await assert.rejects(
+      extract(picture, { language: 'xx-YY' }),
+      /This Mac can’t work in that language/,
+    );
+  });
+
+  test('a picture with no text is said plainly, and nothing is saved', async () => {
+    const { job, outputs, out } = await extract(
+      picture,
+      {},
+      { FAKE_HELPER_LINES: '[]' },
+    );
+    assert.equal(job.status, 'failed');
+    assert.equal(job.error, 'No text was found in Receipt.png.');
+    assert.deepEqual(outputs, []);
+    assert.deepEqual(readdirSync(out), []);
+  });
+
+  test('the helper’s own words are never shown; the reason is', async () => {
+    const { job } = await extract(
+      picture,
+      {},
+      { FAKE_HELPER: 'error', FAKE_HELPER_ERROR: 'unreadable' },
+    );
+    assert.equal(job.status, 'failed');
+    assert.equal(job.error, 'Receipt.png can’t be read as a picture.');
+  });
+
+  test('a name the helper can’t be sent is read through a plain link', async () => {
+    const odd = path.join(root, 'line\nbreak.png');
+    writeFileSync(odd, 'a picture');
+    const { job, sent } = await extract(odd);
+    assert.equal(job.status, 'done', job.error ?? '');
+    const [image] = sent[0].request.images as string[];
+    assert.notEqual(image, odd);
+    assert.match(path.basename(image), /^file-0\.png$/);
+    // The link is gone once it has been read, and the picture is still there.
+    assert.throws(() => readFileSync(image));
+    assert.equal(readFileSync(odd, 'utf8'), 'a picture');
+  });
+});
+
+describe('Extract Text’s words and launch', () => {
+  test('each reason in words, naming the picture', () => {
+    assert.match(
+      recognitionProblem('language-missing', 'a.png'),
+      /Choose another under Language/,
+    );
+    assert.match(
+      recognitionProblem('too-long', 'a.png'),
+      /a\.png is too large/,
+    );
+    assert.equal(
+      recognitionProblem('failed', 'a.png'),
+      'The text in a.png couldn’t be read. Try again.',
+    );
+  });
+
+  test('runs on a held picture or PDF; a locked PDF opens it', () => {
+    const facts = { name: 'a', ext: 'png', count: 1 } as const;
+    assert.equal(launch.refuses?.({ ...facts, kind: 'image' }) ?? null, null);
+    assert.equal(
+      launch.refuses?.({ ...facts, ext: 'pdf', kind: 'pdf' }) ?? null,
+      null,
+    );
+    assert.ok(
+      launch.needsPage?.({ ...facts, ext: 'pdf', kind: 'pdf', locked: true }),
+    );
+  });
+
+  test('keeps line breaks unless told not to', () => {
+    assert.equal(defaultValues(options).keepLineBreaks, true);
+  });
+});

@@ -1,0 +1,280 @@
+// Aliases and hotkeys of items' own: the forms that set them, and holding
+// the hotkeys. No Electron import: registering is passed in, so unit tests
+// can load it.
+import {
+  aliasProblem,
+  type Binding,
+  type BindingRow,
+  hotkeyProblem,
+  MAX_BINDINGS,
+  MAX_HOTKEYS,
+  sameAlias,
+} from '../../../../shared/launcher/bindings';
+import {
+  quicklinkIdOf,
+  quicklinkItemId,
+} from '../../../../shared/launcher/quicklinks';
+import type { RunDone, RunResult } from '../../../../shared/launcher/types';
+import type { FormResult } from '../../../../shared/launcher/views';
+import type { LauncherStore } from '../store';
+import type { Views } from '../views';
+
+export interface HotkeyDeps {
+  register: (accelerator: string, onPress: () => void) => { ok: boolean };
+  unregister: (accelerator: string) => void;
+  onPress: (itemId: string) => void;
+}
+
+/** The hotkeys held for items, and which of them macOS gave. */
+export class ItemHotkeys {
+  private readonly held = new Map<
+    string,
+    { accelerator: string; ok: boolean }
+  >();
+
+  constructor(private readonly deps: HotkeyDeps) {}
+
+  /** Holds these, by item id, and no others. */
+  sync(wanted: ReadonlyMap<string, string>): void {
+    for (const [itemId, { accelerator }] of this.held) {
+      if (wanted.get(itemId) !== accelerator) this.drop(itemId);
+    }
+    for (const [itemId, accelerator] of wanted) {
+      if (!this.held.has(itemId)) this.take(itemId, accelerator);
+    }
+  }
+
+  /** Whether macOS gave an item its hotkey. */
+  ok(itemId: string): boolean {
+    return this.held.get(itemId)?.ok ?? false;
+  }
+
+  private take(itemId: string, accelerator: string): void {
+    const { ok } = this.deps.register(accelerator, () =>
+      this.deps.onPress(itemId),
+    );
+    if (!ok) {
+      console.warn(`[launcher] Couldn't register ${accelerator} for ${itemId}`);
+    }
+    this.held.set(itemId, { accelerator, ok });
+  }
+
+  private drop(itemId: string): void {
+    const held = this.held.get(itemId);
+    // One that wasn't given may be another's: the launcher's own, even.
+    if (held?.ok) this.deps.unregister(held.accelerator);
+    this.held.delete(itemId);
+  }
+}
+
+export interface BindingsDeps {
+  store: LauncherStore;
+  views: Views;
+  hotkeys: ItemHotkeys;
+  /** Whether hotkeys are held now: the launcher is on. */
+  on: () => boolean;
+  /** An item's name, if it is still there. */
+  nameOf: (itemId: string) => string | null;
+  /** What has this as a snippet's keyword, which shares aliases' names. */
+  keywordOwner?: (alias: string) => string | null;
+}
+
+export class ItemBindings {
+  constructor(private readonly deps: BindingsDeps) {}
+
+  nameOf(itemId: string): string | null {
+    return this.deps.nameOf(itemId);
+  }
+
+  /** Every alias, by item id, for ranking: quicklinks' among them. */
+  aliases(): Record<string, string> {
+    const { store } = this.deps;
+    const all = new Map<string, string>();
+    for (const [itemId, { alias }] of Object.entries(store.bindings())) {
+      if (alias) all.set(itemId, alias);
+    }
+    for (const { id, alias } of store.quicklinks()) {
+      if (alias) all.set(quicklinkItemId(id), alias);
+    }
+    return Object.fromEntries(all);
+  }
+
+  /** Whether something other than `itemId` has this alias. */
+  aliasTaken(alias: string, itemId: string): boolean {
+    return Object.entries(this.aliases()).some(
+      ([id, other]) => id !== itemId && sameAlias(other, alias),
+    );
+  }
+
+  /** Whether an item has this hotkey. */
+  hotkeyTaken(hotkey: string, except?: string): boolean {
+    return Object.entries(this.deps.store.bindings()).some(
+      ([itemId, binding]) => itemId !== except && binding.hotkey === hotkey,
+    );
+  }
+
+  /** Holds the hotkeys that are wanted now. */
+  sync(): void {
+    const { store, hotkeys, on } = this.deps;
+    hotkeys.sync(
+      new Map(
+        on()
+          ? Object.entries(store.bindings()).flatMap(
+              ([itemId, { hotkey }]): [string, string][] =>
+                hotkey ? [[itemId, hotkey]] : [],
+            )
+          : [],
+      ),
+    );
+  }
+
+  // ---- Forms
+
+  aliasForm(itemId: string): RunResult {
+    return this.deps.views.pushForm(
+      {
+        type: 'form',
+        title: `Alias for ${this.need(itemId)}`,
+        submit: 'Save Alias',
+        fields: [
+          {
+            id: 'alias',
+            kind: 'text',
+            label: 'Alias',
+            value: this.aliases()[itemId] ?? '',
+            placeholder: 'dl',
+            hint: 'Type just this to put it first. Leave it empty for none.',
+          },
+        ],
+      },
+      (values) => this.saveAlias(itemId, String(values.alias).trim()),
+    );
+  }
+
+  private saveAlias(itemId: string, alias: string): FormResult {
+    this.need(itemId);
+    const { store } = this.deps;
+    if (alias) {
+      const keyword = this.deps.keywordOwner?.(alias);
+      const wrong =
+        aliasProblem(alias) ??
+        (this.aliasTaken(alias, itemId)
+          ? 'Something else has that alias'
+          : keyword
+            ? `${keyword} has that as its keyword`
+            : null);
+      if (wrong) return { kind: 'errors', errors: { alias: wrong } };
+    }
+    const id = quicklinkIdOf(itemId);
+    if (id === null) this.change(itemId, { alias: alias || undefined });
+    else {
+      const link = store.quicklinks().find((one) => one.id === id);
+      if (!link) throw new Error('That quicklink isn’t there any more');
+      const { alias: before, ...rest } = link;
+      // A name that was only its alias goes with it.
+      const name = alias && rest.name === before ? alias : rest.name;
+      store.saveQuicklink({ ...rest, name, ...(alias && { alias }) });
+    }
+    return saved(alias ? `Alias set to “${alias}”` : 'Alias removed');
+  }
+
+  hotkeyForm(itemId: string): RunResult {
+    return this.deps.views.pushForm(
+      {
+        type: 'form',
+        title: `Hotkey for ${this.need(itemId)}`,
+        submit: 'Save Hotkey',
+        fields: [
+          {
+            id: 'hotkey',
+            kind: 'hotkey',
+            label: 'Hotkey',
+            value: this.deps.store.bindings()[itemId]?.hotkey ?? '',
+            hint: 'Press it, with ⌘, ⌃ or ⌥. It works in every app, without opening the launcher. ⌫ clears it.',
+          },
+        ],
+      },
+      (values) => this.saveHotkey(itemId, String(values.hotkey)),
+    );
+  }
+
+  private saveHotkey(itemId: string, hotkey: string): FormResult {
+    this.need(itemId);
+    const { store, hotkeys, on } = this.deps;
+    const refuse = (error: string): FormResult => ({
+      kind: 'errors',
+      errors: { hotkey: error },
+    });
+    const before = store.bindings()[itemId]?.hotkey;
+    if (hotkey && hotkey !== before) {
+      const problem = hotkeyProblem(hotkey);
+      if (problem) return refuse(problem);
+      if (hotkey === store.getSettings().hotkey) {
+        return refuse('The launcher itself has that one');
+      }
+      if (this.hotkeyTaken(hotkey, itemId)) {
+        return refuse('Another item has that one');
+      }
+      const others = Object.entries(store.bindings()).filter(
+        ([id, binding]) => id !== itemId && binding.hotkey,
+      );
+      if (others.length >= MAX_HOTKEYS) {
+        return refuse(`${MAX_HOTKEYS} items can have a hotkey at most`);
+      }
+    }
+    this.change(itemId, { hotkey: hotkey || undefined });
+    if (hotkey && hotkey !== before && on() && !hotkeys.ok(itemId)) {
+      // Not to be had: as it was.
+      this.change(itemId, { hotkey: before });
+      return refuse('Another app is using it, or macOS refused it');
+    }
+    return saved(hotkey ? 'Hotkey set' : 'Hotkey removed');
+  }
+
+  private need(itemId: string): string {
+    const name = this.deps.nameOf(itemId);
+    if (name === null) throw new Error('That isn’t there any more');
+    return name;
+  }
+
+  private change(itemId: string, change: Binding): void {
+    const { store } = this.deps;
+    const all = store.bindings();
+    if (!(itemId in all) && Object.keys(all).length >= MAX_BINDINGS) {
+      throw new Error('There are too many aliases and hotkeys');
+    }
+    store.saveBinding(itemId, { ...all[itemId], ...change });
+    this.sync();
+  }
+
+  // ---- Settings
+
+  /** Those set, for Settings › Launcher. */
+  rows(): BindingRow[] {
+    const { store, hotkeys, nameOf, on } = this.deps;
+    return Object.entries(store.bindings())
+      .map(
+        ([itemId, binding]): BindingRow => ({
+          itemId,
+          title: nameOf(itemId) ?? `${itemId} (not found)`,
+          ...binding,
+          ...(binding.hotkey && { hotkeyOk: !on() || hotkeys.ok(itemId) }),
+        }),
+      )
+      .sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  /** Deletes one's alias and hotkey; `itemId` is untrusted. */
+  remove(itemId: unknown): void {
+    if (typeof itemId !== 'string') throw new Error('Not an item');
+    this.deps.store.saveBinding(itemId, {});
+    this.sync();
+  }
+}
+
+const saved = (toast: string): RunDone => ({
+  kind: 'done',
+  hide: false,
+  pop: true,
+  toast,
+});

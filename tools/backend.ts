@@ -1,0 +1,961 @@
+// Everything a tool's handler.ts uses, in one place. Main process only: no
+// React, and nothing a page imports.
+import path from 'node:path';
+
+import { MACOS } from '../shared/engines';
+import type { Options } from '../shared/tools';
+import { undecodableName } from '../shared/undecodable';
+import {
+  pickAacEncoder,
+  pickEncoder,
+  pickH264Encoder,
+} from '../main/ffmpeg/encoders';
+import type { HandlerContext, ToolHandler } from '../main/tools/queue';
+import { EngineError, runEngine } from '../main/engines';
+import { HelperError } from '../main/helper/run';
+import { helperPaths } from '../main/helper/paths';
+
+export type { HandlerContext } from '../main/tools/queue';
+
+/** Declares a tool's back end; only here so its values are typed. */
+export const defineHandler = <O extends Options>(handler: ToolHandler<O>) =>
+  handler as unknown as ToolHandler;
+
+/** An input path as FFmpeg should read it: always as a file, never as one of
+ *  its protocols (`concat:`, `http:` and so on). */
+export const fileInput = (input: string) => `file:${input}`;
+
+/** What to tell the person when FFmpeg fails: why, for a video it has no
+ *  decoder for, or otherwise its last error line, without the
+ *  `file:<path>: ` it starts with. */
+const lastError = (stderr: string[], fallback: string) => {
+  for (const line of stderr) {
+    const codec = /no decoder found for: (\w+)/.exec(line)?.[1];
+    const name = codec && undecodableName(codec);
+    if (name) {
+      return `This video is in ${name}, which Offlane can’t convert yet.`;
+    }
+  }
+  return stderr.at(-1)?.replace(/^file:.+?\.\w+: /, '') || fallback;
+};
+
+export type VideoStream = {
+  codec: string;
+  /** As the picture is seen: after a phone's rotation tag, so a portrait
+   *  phone video stored as 1920×1080 with a 90° tag is 1080×1920. */
+  width: number;
+  height: number;
+  /** The rotation tag in degrees (0, 90, 180 or 270), already applied to
+   *  width and height above. FFmpeg applies it when decoding. */
+  rotation: number;
+  /** Frames per second, or null if unknown. */
+  fps: number | null;
+  /** Bits per second, or null if unknown. */
+  bitrate: number | null;
+};
+
+export type AudioStream = {
+  codec: string;
+  /** Bits per second, or null if unknown. */
+  bitrate: number | null;
+  sampleRate: number | null;
+  channels: number | null;
+  /** Bits a sample, for lossless sound (16, 24…); null for lossy sound,
+   *  which has none of its own. */
+  bits: number | null;
+};
+
+export type MediaInfo = {
+  /** Seconds, or null if unknown. */
+  duration: number | null;
+  /** Bits per second over the whole file, or null if unknown. */
+  bitrate: number | null;
+  /** The first video stream (cover art doesn't count), or null. */
+  video: VideoStream | null;
+  /** The first audio stream, or null. */
+  audio: AudioStream | null;
+  /** The codec of the first cover art picture (mjpeg, png…), or null. */
+  cover: string | null;
+};
+
+/** A positive number from ffprobe's text, or null. */
+const positive = (value: unknown) => {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+};
+
+/** "30000/1001" as 29.97…, or null. */
+const rate = (value: unknown) => {
+  const [top, bottom] = String(value ?? '')
+    .split('/')
+    .map(Number);
+  return bottom ? positive(top / bottom) : null;
+};
+
+type ProbedStream = Record<string, unknown> & {
+  disposition?: { attached_pic?: number };
+  side_data_list?: { rotation?: number }[];
+};
+
+/** Reads a media file's length, bitrate and streams with ffprobe. */
+export async function probeMedia(
+  context: HandlerContext<unknown>,
+  input: string,
+): Promise<MediaInfo> {
+  const { ffprobe } = context.ffmpeg();
+  const lines: string[] = [];
+  const result = await context.run(
+    ffprobe,
+    [
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration,bit_rate:stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate,sample_rate,channels,bits_per_raw_sample,bits_per_sample:stream_side_data=rotation:stream_disposition=attached_pic',
+      '-of',
+      'json',
+      fileInput(input),
+    ],
+    {
+      signal: context.signal,
+      timeoutMs: 30_000,
+      onStdout: (line) => void lines.push(line),
+    },
+  );
+  if (result.code !== 0 && !result.killed) {
+    throw new Error(
+      lastError(result.stderrTail, "Can't read this file's media details."),
+    );
+  }
+  let probed: { format?: Record<string, unknown>; streams?: ProbedStream[] };
+  try {
+    probed = JSON.parse(lines.join('\n') || '{}');
+  } catch {
+    throw new Error("Can't read this file's media details.");
+  }
+  const streams = probed.streams ?? [];
+  const video = streams.find(
+    (stream) =>
+      stream.codec_type === 'video' && !stream.disposition?.attached_pic,
+  );
+  const audio = streams.find((stream) => stream.codec_type === 'audio');
+  const cover = streams.find(
+    (stream) =>
+      stream.codec_type === 'video' && stream.disposition?.attached_pic,
+  );
+  let videoStream: VideoStream | null = null;
+  if (video && positive(video.width) && positive(video.height)) {
+    // ffprobe gives it as -90, 90, 180…; kept here as 0–359.
+    const tag = Math.round(Number(video.side_data_list?.[0]?.rotation ?? 0));
+    const rotation = ((tag % 360) + 360) % 360;
+    const turned = rotation === 90 || rotation === 270;
+    videoStream = {
+      codec: String(video.codec_name ?? ''),
+      width: Number(turned ? video.height : video.width),
+      height: Number(turned ? video.width : video.height),
+      rotation,
+      fps: rate(video.avg_frame_rate),
+      bitrate: positive(video.bit_rate),
+    };
+  }
+  return {
+    duration: positive(probed.format?.duration),
+    bitrate: positive(probed.format?.bit_rate),
+    video: videoStream,
+    audio: audio
+      ? {
+          codec: String(audio.codec_name ?? ''),
+          bitrate: positive(audio.bit_rate),
+          sampleRate: positive(audio.sample_rate),
+          channels: positive(audio.channels),
+          // FLAC and ALAC give their depth as raw bits; PCM as bits a sample.
+          bits:
+            positive(audio.bits_per_raw_sample) ??
+            positive(audio.bits_per_sample),
+        }
+      : null,
+    cover: cover ? String(cover.codec_name ?? '') : null,
+  };
+}
+
+/**
+ * A media file's length and whether it has a picture and sound, measured
+ * as the run's `engine` works: by macOS (the helper's probe-media) on
+ * macOS's engine, so no FFmpeg is needed, else by FFprobe. Both give the
+ * same shape; macOS says only the length, the picture's size as shown,
+ * and whether there is sound, so the rest is unknown (null, or '' for a
+ * codec). A file macOS can't read is said in words.
+ */
+export async function mediaFacts(
+  context: HandlerContext<unknown>,
+  file: string,
+  engine: string,
+): Promise<MediaInfo> {
+  if (engine !== MACOS) return probeMedia(context, file);
+  const given = await helperPaths([file]);
+  let found;
+  try {
+    found = await runEngine(
+      'media',
+      MACOS,
+      { command: 'probe-media', input: { file: given.paths[0] } },
+      { signal: context.signal },
+    );
+  } catch (error) {
+    if (context.signal.aborted) throw new Error('Cancelled');
+    if (error instanceof HelperError && error.code === 'unreadable') {
+      throw new Error(`macOS can’t read ${path.basename(file)}.`);
+    }
+    if (error instanceof EngineError) throw error;
+    throw new Error("Can't read this file's media details.");
+  } finally {
+    await given.done();
+  }
+  return {
+    duration: found.seconds > 0 ? found.seconds : null,
+    bitrate: null,
+    video: found.video && {
+      codec: '',
+      ...found.video,
+      // macOS gives the size as the picture is shown, already turned.
+      rotation: 0,
+      fps: null,
+      bitrate: null,
+    },
+    audio: found.audio
+      ? {
+          codec: '',
+          bitrate: null,
+          sampleRate: null,
+          channels: null,
+          bits: null,
+        }
+      : null,
+    cover: null,
+  };
+}
+
+/** One stream of a media file, as a tool that keeps every stream sees it. */
+export type MediaStream = {
+  /** Its index in the file, for `-map 0:<index>`. */
+  index: number;
+  type: 'video' | 'audio' | 'subtitle' | 'data' | 'attachment' | 'other';
+  codec: string;
+  /** A picture attached as cover art, not a video track. */
+  cover: boolean;
+  /** Video: as the picture is seen (after a rotation tag); 0 if unknown. */
+  width: number;
+  height: number;
+  /** Video: the rotation tag, 0, 90, 180 or 270. */
+  rotation: number;
+  /** Video: frames per second, or null. */
+  fps: number | null;
+  /** Video: the pixel format ("yuv420p"), or ''. */
+  pixelFormat: string;
+  /** Audio: channels, sample rate and bits per second, or null. */
+  channels: number | null;
+  sampleRate: number | null;
+  bitrate: number | null;
+};
+
+/** Every stream of a media file, in order, with its length in seconds and
+ *  its bits per second over the whole file (null where unknown). */
+export async function probeStreams(
+  context: HandlerContext<unknown>,
+  input: string,
+): Promise<{
+  duration: number | null;
+  bitrate: number | null;
+  streams: MediaStream[];
+}> {
+  const { ffprobe } = context.ffmpeg();
+  const lines: string[] = [];
+  const result = await context.run(
+    ffprobe,
+    [
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration,bit_rate:stream=index,codec_type,codec_name,width,height,avg_frame_rate,pix_fmt,channels,sample_rate,bit_rate:stream_side_data=rotation:stream_disposition=attached_pic',
+      '-of',
+      'json',
+      fileInput(input),
+    ],
+    {
+      signal: context.signal,
+      timeoutMs: 30_000,
+      onStdout: (line) => void lines.push(line),
+    },
+  );
+  if (result.code !== 0 && !result.killed) {
+    throw new Error(
+      lastError(result.stderrTail, "Can't read this file's media details."),
+    );
+  }
+  let probed: { format?: Record<string, unknown>; streams?: ProbedStream[] };
+  try {
+    probed = JSON.parse(lines.join('\n') || '{}');
+  } catch {
+    throw new Error("Can't read this file's media details.");
+  }
+  const types = ['video', 'audio', 'subtitle', 'data', 'attachment'];
+  return {
+    duration: positive(probed.format?.duration),
+    bitrate: positive(probed.format?.bit_rate),
+    streams: (probed.streams ?? []).map((stream): MediaStream => {
+      const tag = Math.round(Number(stream.side_data_list?.[0]?.rotation ?? 0));
+      const rotation = ((tag % 360) + 360) % 360 || 0;
+      const turned = rotation === 90 || rotation === 270;
+      const width = positive(stream.width) ?? 0;
+      const height = positive(stream.height) ?? 0;
+      const type = String(stream.codec_type ?? '');
+      return {
+        index: Number(stream.index),
+        type: (types.includes(type) ? type : 'other') as MediaStream['type'],
+        codec: String(stream.codec_name ?? ''),
+        cover: Boolean(stream.disposition?.attached_pic),
+        width: turned ? height : width,
+        height: turned ? width : height,
+        rotation,
+        fps: rate(stream.avg_frame_rate),
+        pixelFormat: String(stream.pix_fmt ?? ''),
+        channels: positive(stream.channels),
+        sampleRate: positive(stream.sample_rate),
+        bitrate: positive(stream.bit_rate),
+      };
+    }),
+  };
+}
+
+// Why a video can't be decoded here, or null if it can: Offlane ships no
+// decoder for formats whose patents are pooled.
+export { undecodableName } from '../shared/undecodable';
+
+/** More of what `runFfmpeg` can do, for a tool that runs FFmpeg more than
+ *  once or reads what it prints. */
+export type FfmpegRunOptions = {
+  /** The part of the job's progress bar this run fills, in percent:
+   *  [0, 50] for the first of two equal passes. The whole bar by default. */
+  span?: [number, number];
+  /** Every line FFmpeg writes to stdout (after its own progress lines are
+   *  read), such as a filter's `file=-` output. */
+  onStdout?: (line: string) => void;
+  /** Every line FFmpeg writes to stderr, such as a filter's measurements. */
+  onStderr?: (line: string) => void;
+};
+
+/**
+ * Runs FFmpeg with `args` (which should not include -progress), reporting
+ * progress against `duration` seconds. Throws with FFmpeg's last error line
+ * if it fails.
+ */
+export async function runFfmpeg(
+  context: HandlerContext<unknown>,
+  args: string[],
+  duration: number | null,
+  { span = [0, 100], onStdout, onStderr }: FfmpegRunOptions = {},
+) {
+  const [from, to] = span;
+  const { ffmpeg } = context.ffmpeg();
+  const result = await context.run(
+    ffmpeg,
+    [
+      '-hide_banner',
+      '-nostdin',
+      '-y',
+      '-nostats',
+      '-progress',
+      'pipe:1',
+      ...args,
+    ],
+    {
+      signal: context.signal,
+      onStdout: (line) => {
+        const match = /^out_time_us=(\d+)/.exec(line);
+        if (match && duration) {
+          const done = Math.min(1, Number(match[1]) / 1e6 / duration);
+          context.progress(from + done * (to - from));
+        }
+        onStdout?.(line);
+      },
+      onStderr,
+    },
+  );
+  if (result.killed) return;
+  if (result.code !== 0) {
+    throw new Error(
+      lastError(result.stderrTail, 'FFmpeg stopped with an error.'),
+    );
+  }
+}
+
+/**
+ * The best H.264 encoder this FFmpeg has: x264 in the full (GPL) build,
+ * otherwise the system's own (VideoToolbox on macOS, Media Foundation on
+ * Windows) or OpenH264.
+ */
+export const h264Encoder = (context: HandlerContext<unknown>) =>
+  pickH264Encoder(context.ffmpeg().ffmpeg);
+
+/** Bits per second for a re-encoded video when the source's is unknown. */
+const fallbackVideoBitrate = 4_000_000;
+
+/**
+ * What a source's video bitrate is, for re-encoding it at about the same
+ * quality: its video stream's, else the file's less 128 kbps of audio,
+ * else 4 Mbps.
+ */
+export const sourceVideoBitrate = (media: MediaInfo) =>
+  media.video?.bitrate ??
+  (media.bitrate ? Math.max(200_000, media.bitrate - 128_000) : null) ??
+  fallbackVideoBitrate;
+
+/**
+ * The output arguments every video tool that re-encodes uses: H.264 (the
+ * best encoder this FFmpeg has) at `bitrate` bits per second, in 4:2:0 for
+ * players everywhere, with AAC audio at 128 kbps, and the index at the
+ * front so it plays while it loads. Add the maps, filters and output path.
+ */
+export async function h264Args(
+  context: HandlerContext<unknown>,
+  bitrate: number,
+): Promise<string[]> {
+  const { ffmpeg } = context.ffmpeg();
+  const [video, audio] = await Promise.all([
+    pickH264Encoder(ffmpeg),
+    pickAacEncoder(ffmpeg),
+  ]);
+  return [
+    '-c:v',
+    video,
+    '-b:v',
+    String(Math.max(100_000, Math.round(bitrate))),
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    audio,
+    '-b:a',
+    '128k',
+    '-movflags',
+    '+faststart',
+  ];
+}
+
+/** The audio formats the audio tools offer, as their options name them.
+ *  ALAC is Apple Lossless, in an .m4a file. */
+export const audioFormats = [
+  'MP3',
+  'M4A',
+  'WAV',
+  'FLAC',
+  'OGG',
+  'Opus',
+  'AIFF',
+  'ALAC',
+] as const;
+export type AudioFormat = (typeof audioFormats)[number];
+
+/** The formats that are lossless, so a bitrate means nothing for them. */
+export const losslessFormats = ['WAV', 'FLAC', 'AIFF', 'ALAC'] as const;
+
+/** Whether a format is lossless, so a bitrate means nothing for it. */
+export const lossless = (format: string) =>
+  (losslessFormats as readonly string[]).includes(format);
+
+/** Codecs that keep every sample as it was recorded. Everything else
+ *  (MP3, AAC, Vorbis, Opus, WMA…) left some of the sound out. */
+export const losslessCodec = (codec: string) =>
+  codec.startsWith('pcm_') ||
+  [
+    'flac',
+    'alac',
+    'wavpack',
+    'ape',
+    'tta',
+    'wmalossless',
+    'mlp',
+    'truehd',
+    'als',
+  ].includes(codec);
+
+/** What `audioArgs` needs to know of the sound it encodes, to keep within
+ *  what the format holds and to keep its bit depth. */
+export type AudioSource = Pick<AudioStream, 'sampleRate' | 'channels'> &
+  Partial<Pick<AudioStream, 'codec' | 'bits'>>;
+
+/** What a format can hold, where it holds less than a source may have. */
+const formatLimits: Partial<
+  Record<string, { sampleRate?: number; channels?: number }>
+> = {
+  MP3: { sampleRate: 48_000, channels: 2 },
+  // Apple's AAC encoder refuses anything over 48 kHz.
+  M4A: { sampleRate: 48_000, channels: 8 },
+  FLAC: { channels: 8 },
+  ALAC: { channels: 8 },
+  OGG: { channels: 8 },
+  Opus: { channels: 8 },
+};
+
+/**
+ * Vorbis's quality (0–10) for about `kbps` in stereo. libvorbis refuses a
+ * bitrate it can't make at the source's rate and channels (320 kbps in
+ * mono, or at 96 kHz), so it is given a quality, which it always takes.
+ */
+export function vorbisQuality(kbps: number) {
+  const steps: [number, number][] = [
+    [64, 0],
+    [80, 1],
+    [96, 2],
+    [112, 3],
+    [128, 4],
+    [160, 5],
+    [192, 6],
+    [224, 7],
+    [256, 8],
+    [320, 9],
+  ];
+  if (kbps <= steps[0][0]) return 0;
+  for (let i = 1; i < steps.length; i++) {
+    const [hiKbps, hiQ] = steps[i];
+    const [loKbps, loQ] = steps[i - 1];
+    if (kbps <= hiKbps) {
+      const q = loQ + ((kbps - loKbps) / (hiKbps - loKbps)) * (hiQ - loQ);
+      return Math.round(q * 10) / 10;
+    }
+  }
+  return 9;
+}
+
+/** The uncompressed sample format that keeps a source's bit depth: float
+ *  stays float, 17–24 bits stay 24, more stay 32, and the rest (and every
+ *  lossy source, which has no bit depth of its own) are 16. */
+function pcmFor(source: AudioSource | null, endian: 'le' | 'be') {
+  const codec = source?.codec ?? '';
+  if (/^pcm_f(32|64)/.test(codec)) return `pcm_f32${endian}`;
+  const bits = codec && losslessCodec(codec) ? (source?.bits ?? 16) : 16;
+  const depth = bits > 24 ? 32 : bits > 16 ? 24 : 16;
+  return `pcm_s${depth}${endian}`;
+}
+
+/**
+ * The encoder arguments and file extension for one of `audioFormats`, at
+ * `kbps` where the format takes a bitrate (MP3, M4A, OGG, Opus). Throws a
+ * message a person can act on for an unknown format or a missing encoder.
+ *
+ * Given the `source` sound, it also keeps within what the format holds
+ * (MP3: stereo at up to 48 kHz; M4A: up to 48 kHz; most: up to 8
+ * channels), saying what it lowered in `fitted`, and WAV and AIFF keep its
+ * bit depth (FLAC and ALAC keep it on their own). Without one, WAV and
+ * AIFF are 16-bit.
+ */
+export async function audioArgs(
+  context: HandlerContext<unknown>,
+  format: string,
+  kbps = 192,
+  source: AudioSource | null = null,
+): Promise<{
+  ext: string;
+  args: string[];
+  fitted: { sampleRate?: number; channels?: number };
+}> {
+  const { ffmpeg } = context.ffmpeg();
+  const bitrate = ['-b:a', `${Math.round(kbps)}k`];
+  const limit = formatLimits[format] ?? {};
+  const fitted: { sampleRate?: number; channels?: number } = {};
+  if (limit.sampleRate && (source?.sampleRate ?? 0) > limit.sampleRate) {
+    fitted.sampleRate = limit.sampleRate;
+  }
+  if (limit.channels && (source?.channels ?? 0) > limit.channels) {
+    fitted.channels = limit.channels;
+  }
+  const fit = [
+    ...(fitted.sampleRate ? ['-ar', String(fitted.sampleRate)] : []),
+    ...(fitted.channels ? ['-ac', String(fitted.channels)] : []),
+  ];
+  const made = (ext: string, args: string[]) => ({
+    ext,
+    args: [...args, ...fit],
+    fitted,
+  });
+  switch (format) {
+    case 'MP3':
+      return made('mp3', [
+        '-c:a',
+        await pickEncoder(
+          ffmpeg,
+          ['libmp3lame'],
+          "This FFmpeg can't make MP3 files.",
+        ),
+        ...bitrate,
+      ]);
+    case 'M4A':
+      return made('m4a', ['-c:a', await pickAacEncoder(ffmpeg), ...bitrate]);
+    case 'ALAC':
+      return made('m4a', ['-c:a', 'alac']);
+    case 'WAV':
+      return made('wav', ['-c:a', pcmFor(source, 'le')]);
+    case 'AIFF':
+      // AIFF keeps its tags and cover art only as ID3.
+      return made('aiff', ['-c:a', pcmFor(source, 'be'), '-write_id3v2', '1']);
+    case 'FLAC':
+      return made('flac', ['-c:a', 'flac']);
+    case 'OGG':
+      return made('ogg', [
+        '-c:a',
+        await pickEncoder(
+          ffmpeg,
+          ['libvorbis'],
+          "This FFmpeg can't make OGG files.",
+        ),
+        '-q:a',
+        String(vorbisQuality(kbps)),
+      ]);
+    case 'Opus': {
+      // Opus takes up to 256 kbps a channel, and is always 48 kHz inside.
+      const channels = Math.min(8, source?.channels ?? 2);
+      return made('opus', [
+        '-c:a',
+        await pickEncoder(
+          ffmpeg,
+          ['libopus'],
+          "This FFmpeg can't make Opus files.",
+        ),
+        '-b:a',
+        `${Math.min(Math.round(kbps), 256 * channels)}k`,
+        '-ar',
+        '48000',
+      ]);
+    }
+    default:
+      throw new Error(
+        `Offlane can't make ${format || 'that kind of'} audio files.`,
+      );
+  }
+}
+
+/** Bits per second a lossy re-encode keeps from its source: the audio
+ *  stream's, else the file's, within 64–320 kbps; 192 kbps if unknown. */
+export const sourceAudioKbps = (media: MediaInfo) =>
+  Math.min(
+    320,
+    Math.max(
+      64,
+      Math.round((media.audio?.bitrate ?? media.bitrate ?? 192_000) / 1000),
+    ),
+  );
+
+/** Uncompressed sample formats kept as they are, by container. */
+const keptPcm = {
+  wav: ['pcm_s16le', 'pcm_s24le', 'pcm_s32le', 'pcm_f32le', 'pcm_u8'],
+  aiff: ['pcm_s16be', 'pcm_s24be', 'pcm_s32be', 'pcm_f32be'],
+};
+
+/**
+ * The output arguments that re-encode a file's sound in the format it came
+ * in, for a tool that changes the sound and should hand back the same kind
+ * of file (Clean Up Audio, Trim Audio): the same container (by `input`'s
+ * extension) and codec, at the source's bitrate and sample rate, with any
+ * cover art and tags. A format Offlane can't make (WMA) comes out as M4A,
+ * and `note` says so.
+ *
+ * `args` holds the maps (the first audio stream, and cover art where the
+ * container keeps it), so add only the filters and the output path, which
+ * ends in `ext`.
+ */
+export async function sameAudioFormat(
+  context: HandlerContext<unknown>,
+  input: string,
+  media: MediaInfo,
+): Promise<{ ext: string; args: string[]; note: string | null }> {
+  const { ffmpeg } = context.ffmpeg();
+  const from = /\.([^./\\]+)$/.exec(input)?.[1]?.toLowerCase() ?? '';
+  const codec = media.audio?.codec ?? '';
+  const kbps = sourceAudioKbps(media);
+  // Filters such as loudnorm change the rate, so it is always set.
+  const rate = (hz = media.audio?.sampleRate ?? 48_000) => ['-ar', String(hz)];
+  const sound = ['-map', '0:a:0'];
+  // An audio file's only pictures are its cover art (probeMedia leaves
+  // them out of `video`); a real video track isn't kept.
+  const cover = media.video
+    ? []
+    : ['-map', '0:v?', '-c:v', 'copy', '-disposition:v', 'attached_pic'];
+  const made = (ext: string, args: string[], withCover = false) => ({
+    ext,
+    args: [...sound, ...(withCover ? cover : []), ...args],
+    note: null,
+  });
+  const pcm = (kept: string[], fallback: string) =>
+    kept.includes(codec) ? codec : fallback;
+  const opus = async () =>
+    pickEncoder(ffmpeg, ['libopus'], "This FFmpeg can't make Opus files.");
+
+  switch (from) {
+    case 'mp3':
+      return made(
+        'mp3',
+        [...(await audioArgs(context, 'MP3', kbps)).args, ...rate()],
+        true,
+      );
+    case 'm4a':
+      return made(
+        'm4a',
+        codec === 'alac'
+          ? ['-c:a', 'alac', ...rate()]
+          : [...(await audioArgs(context, 'M4A', kbps)).args, ...rate()],
+        true,
+      );
+    case 'aac':
+      return made('aac', [
+        '-c:a',
+        await pickAacEncoder(ffmpeg),
+        '-b:a',
+        `${kbps}k`,
+        ...rate(),
+      ]);
+    case 'wav':
+      return made('wav', ['-c:a', pcm(keptPcm.wav, 'pcm_s16le'), ...rate()]);
+    case 'aiff':
+    case 'aif':
+      return made(from, ['-c:a', pcm(keptPcm.aiff, 'pcm_s16be'), ...rate()]);
+    case 'flac':
+      return made('flac', ['-c:a', 'flac', ...rate()], true);
+    case 'ogg':
+      return made(
+        'ogg',
+        codec === 'opus'
+          ? ['-c:a', await opus(), '-b:a', `${kbps}k`, ...rate(48_000)]
+          : [...(await audioArgs(context, 'OGG', kbps)).args, ...rate()],
+      );
+    case 'opus':
+      // Opus is always 48 kHz inside.
+      return made('opus', [
+        '-c:a',
+        await opus(),
+        '-b:a',
+        `${kbps}k`,
+        ...rate(48_000),
+      ]);
+    default: {
+      const m4a = made(
+        'm4a',
+        [...(await audioArgs(context, 'M4A', kbps)).args, ...rate()],
+        true,
+      );
+      const name = from ? from.toUpperCase() : 'this kind of';
+      return {
+        ...m4a,
+        note: `Saved as M4A, as Offlane can’t make ${name} files.`,
+      };
+    }
+  }
+}
+
+/** The video formats Convert Video offers, as its options name them. */
+export const videoFormats = ['MP4', 'MOV', 'WebM', 'MKV', 'AVI'] as const;
+
+/**
+ * The encoder arguments and file extension for one of `videoFormats`:
+ * MP4 and MOV as H.264 and AAC (see `h264Args`), WebM as VP9 and Opus, MKV
+ * as a copy of every stream (Matroska holds almost anything), AVI as
+ * MPEG-4 Part 2 and MP3. Add the maps and output path.
+ */
+export async function videoArgs(
+  context: HandlerContext<unknown>,
+  format: string,
+  bitrate: number,
+): Promise<{ ext: string; args: string[] }> {
+  const { ffmpeg } = context.ffmpeg();
+  switch (format) {
+    case 'MP4':
+    case 'MOV':
+      return {
+        ext: format.toLowerCase(),
+        args: await h264Args(context, bitrate),
+      };
+    case 'WebM':
+      return {
+        ext: 'webm',
+        args: [
+          '-c:v',
+          await pickEncoder(
+            ffmpeg,
+            ['libvpx-vp9'],
+            "This FFmpeg can't make WebM video.",
+          ),
+          '-crf',
+          '32',
+          '-b:v',
+          '0',
+          '-row-mt',
+          '1',
+          '-deadline',
+          'good',
+          '-cpu-used',
+          '4',
+          '-c:a',
+          await pickEncoder(
+            ffmpeg,
+            ['libopus'],
+            "This FFmpeg can't make WebM audio.",
+          ),
+          '-b:a',
+          '128k',
+        ],
+      };
+    case 'MKV':
+      return { ext: 'mkv', args: ['-c', 'copy'] };
+    case 'AVI':
+      return {
+        ext: 'avi',
+        args: [
+          '-c:v',
+          'mpeg4',
+          '-q:v',
+          '4',
+          '-c:a',
+          await pickEncoder(
+            ffmpeg,
+            ['libmp3lame'],
+            "This FFmpeg can't make AVI audio.",
+          ),
+          '-b:a',
+          '192k',
+        ],
+      };
+    default:
+      throw new Error(
+        `Offlane can't make ${format || 'that kind of'} video files.`,
+      );
+  }
+}
+
+/** Seconds as the messages show them: "12.5 s". */
+const seconds = (value: number) => `${Math.round(value * 10) / 10} s`;
+
+/**
+ * Checks a Start and End (in seconds) against a file's length and returns
+ * the part to keep: `start` and `length`, and `inputArgs` to put before the
+ * file's `-i` (reading only that part, cut on the exact frame when the
+ * output is re-encoded). End is capped at the length. Throws a message a
+ * person can act on.
+ */
+export function timeRange(
+  range: { start: number; end: number },
+  duration: number | null,
+): { start: number; length: number; inputArgs: string[] } {
+  const { start } = range;
+  if (!Number.isFinite(start) || start < 0) {
+    throw new Error("Start can't be before the beginning.");
+  }
+  if (!Number.isFinite(range.end) || range.end <= start) {
+    throw new Error('End must be after Start.');
+  }
+  if (duration !== null && start >= duration) {
+    throw new Error(
+      `Start is after the end of the file, which is ${seconds(duration)} long.`,
+    );
+  }
+  const end = duration === null ? range.end : Math.min(range.end, duration);
+  const length = end - start;
+  return {
+    start,
+    length,
+    inputArgs: ['-ss', String(start), '-t', String(length)],
+  };
+}
+
+// Speeds, as Change Speed's editor works them out too.
+export { lengthAt, parseSpeed, tempoSteps } from '../shared/speed';
+
+// The box Crop Video keeps, as its editor works it out too.
+export { boxOf, isWhole, minCrop } from '../shared/cropBox';
+
+// Picture shapes, as Change Aspect Ratio's editor works them out too.
+export {
+  aspectPlan,
+  parseRatio,
+  type AspectFit,
+  type AspectPlan,
+} from '../shared/aspectFrame';
+
+// Picture sizes, as Resize Video's editor works them out too.
+export {
+  fitInside,
+  maxSide,
+  minSide,
+  parseSize,
+  sizeLabel,
+  type FrameSize,
+} from '../shared/frameSize';
+
+// A video's audio tracks, as Extract Audio's track picker lists them too.
+export { audioTracks } from '../main/media';
+export {
+  type AudioTrack,
+  codecName,
+  channelsName,
+  originalFile,
+} from '../shared/audioTracks';
+
+// Subtitles burnt in by libass, drawn in the app's own Noto Sans, written
+// as TrueType into a folder of the run's own.
+export { writeSubtitleFonts } from '../main/media/fontsDir';
+
+// Saving an output safely: made in a temporary folder beside it, moved into
+// place when whole, never over a file that is there.
+export { workFolderPrefix, writeOutput } from '../main/tools/output';
+
+// Images, worked on in their own process (src/main/images). `imageRunner`
+// is that process, for a handler that needs a picture made over before it
+// does its own work with it.
+export { runImage } from '../main/images/run';
+export { imageRunner } from '../main/images/pool';
+export { convertFormats, sniffImage } from '../main/images/formats';
+export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
+
+// macOS's own engines, or a downloaded one, for the tool's Engine option
+// (src/main/engines): a handler names the work, never a program.
+export { EngineError, firstEngineFor, runEngine } from '../main/engines';
+export { HelperError } from '../main/helper/run';
+// A person's files as the helper takes them: a name with a line break in it
+// is given as a link with a plain name.
+export { checkHelperOutput, helperPaths } from '../main/helper/paths';
+
+// Record Audio's conversion on macOS's engine: afconvert, on every Mac.
+export {
+  AFCONVERT_EXTENSIONS,
+  aacBitrate,
+  afconvertArgs,
+  isAfconvertFormat,
+  runAfconvert,
+} from '../main/media/afconvert';
+// Any document a text tool is given, as text: Markdown and subtitles as
+// they are, Word, RTF, HTML and PDF files through macOS and the PDF reader.
+export { DocumentError, readDocument } from '../main/text/read';
+
+// PDFs, worked on in processes of their own (src/main/pdf): `pdf` runs a
+// job and saves what it made; `readPlan` checks the pages a screen chose;
+// `pdfPassword` gives the password a password option's ticket stands for;
+// `pdfPasswords` gives those of a job's inputs, from the ticket a PDF
+// screen's run names all its files' passwords by.
+export { runPdf as pdf, readPlan } from '../main/pdf/run';
+export {
+  takeSecret as pdfPassword,
+  takeFileSecrets as pdfPasswords,
+} from '../main/pdf/secrets';
+
+// How many pages a PDF has and their labels, read before a job is run on
+// it, so pages a person typed can be read as the ones they mean.
+export { pdfPages } from '../main/pdf/facts';
+
+// The words on every page of a PDF, and a job run for work that saves
+// nothing for the person (Extract Text draws scanned pages to read them).
+export { pdfText } from '../main/pdf/facts';
+export { pdfJobs } from '../main/pdf/pool';
+
+// A saved signature's picture as a PNG, by the id a screen placed it by.
+export { SignatureGone, signaturePng } from '../main/pdf/signatures';
+
+// Renaming files in place (Batch Rename): what the page's list was told of
+// them, and the renames themselves, all or none, kept for Undo.
+export { renameInfo, stampOf } from '../main/tools/renameInfo';
+export { renameAll } from '../main/tools/journal';

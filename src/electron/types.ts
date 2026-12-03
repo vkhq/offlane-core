@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the core's work needs of Electron, as plain shapes: the app's paths
+// and version, the Keychain, worker processes, the Trash, notifications,
+// and, for the launcher's service, the clipboard, pictures macOS draws and
+// waking from sleep. The files beside this one fill them from Electron;
+// compose.ts takes them as an argument and imports no Electron value, so
+// tests give their own and the core can later run where these are filled
+// some other way.
+import type { UtilityProcess } from 'electron';
+
+import type { KeySealer } from '../launcher/service/db';
+import type {
+  LauncherImages,
+  LauncherNotifier,
+  LauncherPasteboard,
+} from '../launcher/service';
+
+/** The app itself: where things are, what it is, and quitting it. */
+export interface CoreApp {
+  version(): string;
+  /** The person's home folder, Downloads and the app's logs folder. */
+  home: string;
+  downloads: string;
+  logs: string;
+  /** The app's own folder: its source tree while developing. */
+  appPath: string;
+  /** The system's locale, and the languages the person reads in order. */
+  locale(): string;
+  preferredLanguages(): readonly string[];
+  /** macOS's version, as "15.4.1". */
+  systemVersion(): string;
+  /** The app that opens a link, by its scheme. */
+  appForLink(url: string): Promise<{
+    name: string;
+    path: string;
+    icon: () => string;
+  }>;
+  /** Quits (Restart, Shut Down and Log Out ask it first). */
+  quit(): void;
+}
+
+/** Sealing with a key macOS keeps in the Keychain. */
+export interface CoreKeychain extends KeySealer {
+  /** Whether sealing can be done now. */
+  available(): Promise<boolean>;
+}
+
+/** A worker process of the app's own: its file, arguments and the name
+ *  Activity Monitor shows. */
+export type CoreFork = (
+  file: string,
+  args: string[],
+  options: { serviceName: string },
+) => UtilityProcess;
+
+/** The Finder's and the system's part. */
+export interface CoreShell {
+  /** Moves a file to the Trash. */
+  trashItem(file: string): Promise<void>;
+}
+
+/** Everything the core's work needs of Electron. */
+export interface CoreElectron {
+  app: CoreApp;
+  keychain: CoreKeychain;
+  fork: CoreFork;
+  shell: CoreShell;
+  notifier: LauncherNotifier;
+  clipboard: LauncherPasteboard;
+  images: LauncherImages;
+  /** Calls `fn` each time the Mac wakes. */
+  onWake(fn: () => void): void;
+}
