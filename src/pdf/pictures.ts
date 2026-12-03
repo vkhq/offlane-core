@@ -23,6 +23,7 @@
 //
 // No Electron import: the app passes in its documents and reader, and turns
 // the request it is given into a `Response` here, which Electron serves.
+import type { OwnerKey } from '../../shared/core/owner';
 import {
   type PagePicture as AskedPicture,
   readPageUrl,
@@ -56,7 +57,7 @@ export interface PictureRequest {
 
 export type PicturesDeps = {
   /** The open PDFs, by window. */
-  docs: () => { find(owner: number, id: unknown): OpenDoc | null };
+  docs: () => { find(owner: OwnerKey, id: unknown): OpenDoc | null };
   /** The reader that draws them. */
   reader: () => Pick<PdfReader, 'ask'>;
   /** How much to keep, in bytes; tests pass less. */
@@ -168,7 +169,7 @@ export class PdfPictures {
    */
   async serve(
     request: PictureRequest,
-    owner: number | null,
+    owner: OwnerKey | null,
   ): Promise<Response> {
     if (request.method !== undefined && request.method !== 'GET')
       return noPicture(405);
@@ -210,7 +211,7 @@ export class PdfPictures {
 
   /** The open PDF `asked` names, if `owner` has it open, ready, at the
    *  version asked for, with that page. */
-  private current(owner: number, asked: AskedPicture): OpenDoc | null {
+  private current(owner: OwnerKey, asked: AskedPicture): OpenDoc | null {
     const doc = this.deps.docs().find(owner, asked.id);
     if (
       !doc ||

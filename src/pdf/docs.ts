@@ -1,8 +1,10 @@
 // The PDFs open on the main window's pages. A page opens a file it was given
 // by its saved-file token and gets back a random id for it; from then on it
 // names the PDF only by that id, and never sees where the file is. An id
-// belongs to the window that opened it: another window naming it is told
-// nothing, and every id a window holds is let go of when its page goes.
+// belongs to the window that opened it, by its owner key: another window, or
+// the same page number on another connection, naming it is told nothing, and
+// every id a window holds is let go of when its page goes, or its
+// connection closes.
 //
 // The file's size and time are kept as it is opened, so a change on disk is
 // noticed; reloading opens it again under the same id, its version one up,
@@ -19,6 +21,7 @@ import { randomBytes } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { onConnection, type OwnerKey } from '../../shared/core/owner';
 import { shownName } from '../../shared/pdf/names';
 import {
   MAX_PDF_BYTES,
@@ -65,8 +68,8 @@ interface Identity {
 }
 
 interface Doc {
-  /** The window that opened it, by its page's id. */
-  owner: number;
+  /** The window that opened it, by its owner key. */
+  owner: OwnerKey;
   token: string;
   /** The file itself, links followed. Never sent to a page. */
   path: string;
@@ -133,7 +136,7 @@ export class PdfDocs {
    * about the file that keeps it from opening is one of the fixed reasons;
    * a token that isn't one, or stands for nothing, is refused.
    */
-  async open(owner: number, token: unknown): Promise<PdfOpened> {
+  async open(owner: OwnerKey, token: unknown): Promise<PdfOpened> {
     if (!isToken(token)) throw new PdfError('That file can’t be opened.');
     const given = this.deps.resolve(token);
     if (!given) {
@@ -167,7 +170,7 @@ export class PdfDocs {
    * Opens the PDF `id` again from its file, as after it changed on disk:
    * the same id, the next version. Its pages may now be different.
    */
-  async reload(owner: number, id: unknown): Promise<PdfOpened> {
+  async reload(owner: OwnerKey, id: unknown): Promise<PdfOpened> {
     const doc = this.mine(owner, id);
     if (!doc || doc.state === 'opening') {
       throw new PdfError('That PDF isn’t open any more.');
@@ -210,7 +213,7 @@ export class PdfDocs {
    * as the PDF is open. A PDF already unlocked is told as it is.
    */
   async unlock(
-    owner: number,
+    owner: OwnerKey,
     id: unknown,
     password: string,
   ): Promise<PdfOpened> {
@@ -232,21 +235,30 @@ export class PdfDocs {
   }
 
   /** Lets go of the PDF `id`, if the window `owner` has it open. */
-  close(owner: number, id: unknown) {
+  close(owner: OwnerKey, id: unknown) {
     if (!this.mine(owner, id)) return;
     this.forget(id as PdfId);
   }
 
   /** Lets go of every PDF the window `owner` has open: its page went. */
-  closeAll(owner: number) {
+  closeAll(owner: OwnerKey) {
+    this.closeWhere((held) => held === owner);
+  }
+
+  /** Lets go of every PDF any page on `connection` has open: it closed. */
+  forgetConnection(connection: string) {
+    this.closeWhere((held) => onConnection(held, connection));
+  }
+
+  private closeWhere(owned: (owner: OwnerKey) => boolean) {
     // Deleting while going through a Map is safe: each is seen once.
     for (const [id, doc] of this.docs) {
-      if (doc.owner === owner) this.forget(id);
+      if (owned(doc.owner)) this.forget(id);
     }
   }
 
   /** How many PDFs the window `owner` has open. */
-  count(owner: number): number {
+  count(owner: OwnerKey): number {
     let count = 0;
     for (const doc of this.docs.values()) if (doc.owner === owner) count += 1;
     return count;
@@ -254,7 +266,7 @@ export class PdfDocs {
 
   /** The open PDF `id`, if the window `owner` opened it and it has opened.
    *  For main's own use: the path never goes to a page. */
-  find(owner: number, id: unknown): OpenDoc | null {
+  find(owner: OwnerKey, id: unknown): OpenDoc | null {
     const doc = this.mine(owner, id);
     if (!doc || doc.state === 'opening') return null;
     return {
@@ -271,7 +283,7 @@ export class PdfDocs {
    * have open, and unlocked. The answer is the reader's, as main checked it.
    */
   async read<A extends Exclude<ReaderAsk, { path: string }>>(
-    owner: number,
+    owner: OwnerKey,
     ask: A,
     options: AskOptions = {},
   ): Promise<ReaderAnswers[A['do']]> {
@@ -287,7 +299,7 @@ export class PdfDocs {
 
   /** Whether the file of the open PDF `id` is as it was when it opened;
    *  null if the window `owner` has no such PDF. */
-  onDisk(owner: number, id: unknown): OnDisk | null {
+  onDisk(owner: OwnerKey, id: unknown): OnDisk | null {
     const doc = this.mine(owner, id);
     if (!doc) return null;
     let stats;
@@ -301,7 +313,7 @@ export class PdfDocs {
   }
 
   /** The PDF `id`, only if the window `owner` opened it. */
-  private mine(owner: number, id: unknown): Doc | null {
+  private mine(owner: OwnerKey, id: unknown): Doc | null {
     if (!isPdfId(id)) return null;
     const doc = this.docs.get(id);
     return doc && doc.owner === owner ? doc : null;

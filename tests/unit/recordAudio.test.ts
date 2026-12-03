@@ -12,6 +12,7 @@ import { describe, test } from 'node:test';
 import type { ResolvedFfmpeg } from '../../main/engine/binaries';
 import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
 import { Recordings } from '../../main/tools/recordings';
+import { localOwner } from '../../shared/core/owner';
 import { type ToolJob, isShown } from '../../shared/tools';
 import handler from '../../tools/audio/record-audio/handler';
 import { options } from '../../tools/audio/record-audio/options';
@@ -70,12 +71,12 @@ function takeBytes(): Uint8Array {
 
 /** Sends `bytes` as the page does: a piece at a time, then finishes it. */
 function record(recordings: Recordings, bytes: Uint8Array, when: Date) {
-  const id = recordings.begin(1, 'audio/webm;codecs=opus', when);
+  const id = recordings.begin(localOwner(1), 'audio/webm;codecs=opus', when);
   const piece = Math.ceil(bytes.byteLength / 4);
   for (let at = 0; at < bytes.byteLength; at += piece) {
-    recordings.append(1, id, bytes.subarray(at, at + piece));
+    recordings.append(localOwner(1), id, bytes.subarray(at, at + piece));
   }
-  return recordings.finish(1, id);
+  return recordings.finish(localOwner(1), id);
 }
 
 /** Runs Record Audio on `file` and waits for it to end. */

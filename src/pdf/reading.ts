@@ -10,6 +10,7 @@
 // the PDF.
 //
 // No Electron import: tests call it with a fake of the documents.
+import { onConnection, type OwnerKey } from '../../shared/core/owner';
 import {
   type FormField,
   type Hit,
@@ -48,14 +49,21 @@ const NEAR = 1;
 /** How soon sizes are wanted: after every picture asked for. */
 const LAST = 2;
 
+/** One search's place: the owner and the PDF it is in. A PDF's id never
+ *  holds a space, so two places can't be mistaken for each other. */
+const searchKey = (owner: OwnerKey, id: unknown) => `${owner} ${String(id)}`;
+
 export class PdfReading {
   /** The search going for each window and PDF, so a new one stops it. */
-  private searches = new Map<string, AbortController>();
+  private searches = new Map<
+    string,
+    { owner: OwnerKey; controller: AbortController }
+  >();
 
   constructor(private docs: Pick<PdfDocs, 'read'>) {}
 
   /** The bookmarks of the PDF `id`. */
-  outline(owner: number, id: unknown): Promise<OutlineItem[]> {
+  outline(owner: OwnerKey, id: unknown): Promise<OutlineItem[]> {
     if (!isPdfId(id)) return Promise.reject(new PdfError(REFUSED));
     return this.docs.read(
       owner,
@@ -65,7 +73,7 @@ export class PdfReading {
   }
 
   /** The words on page `page` of the PDF `id`, from 0. */
-  text(owner: number, id: unknown, page: unknown): Promise<PageText> {
+  text(owner: OwnerKey, id: unknown, page: unknown): Promise<PageText> {
     if (!isPdfId(id) || !isPage(page)) {
       return Promise.reject(new PdfError(REFUSED));
     }
@@ -77,7 +85,7 @@ export class PdfReading {
   }
 
   /** The links on page `page` of the PDF `id`, from 0. */
-  links(owner: number, id: unknown, page: unknown): Promise<PageLink[]> {
+  links(owner: OwnerKey, id: unknown, page: unknown): Promise<PageLink[]> {
     if (!isPdfId(id) || !isPage(page)) {
       return Promise.reject(new PdfError(REFUSED));
     }
@@ -91,7 +99,7 @@ export class PdfReading {
   /** Where page `page` of the PDF `id`, from 0, has anything drawn on
    *  it, in points as seen; null if nothing is. After the pictures on
    *  screen, as each page is drawn to find it. */
-  ink(owner: number, id: unknown, page: unknown): Promise<Box | null> {
+  ink(owner: OwnerKey, id: unknown, page: unknown): Promise<Box | null> {
     if (!isPdfId(id) || !isPage(page)) {
       return Promise.reject(new PdfError(REFUSED));
     }
@@ -103,7 +111,7 @@ export class PdfReading {
   }
 
   /** The form fields of the PDF `id`. */
-  fields(owner: number, id: unknown): Promise<FormField[]> {
+  fields(owner: OwnerKey, id: unknown): Promise<FormField[]> {
     if (!isPdfId(id)) return Promise.reject(new PdfError(REFUSED));
     return this.docs.read(owner, { do: 'fields', doc: id }, { priority: NEAR });
   }
@@ -115,7 +123,7 @@ export class PdfReading {
    * window takes its place.
    */
   async search(
-    owner: number,
+    owner: OwnerKey,
     id: unknown,
     query: unknown,
     from: unknown = 0,
@@ -128,10 +136,10 @@ export class PdfReading {
     ) {
       throw new PdfError(REFUSED);
     }
-    const key = `${owner}:${id}`;
-    this.searches.get(key)?.abort();
+    const key = searchKey(owner, id);
+    this.searches.get(key)?.controller.abort();
     const controller = new AbortController();
-    this.searches.set(key, controller);
+    this.searches.set(key, { owner, controller });
     const { signal } = controller;
     try {
       const hits: Hit[] = [];
@@ -149,7 +157,9 @@ export class PdfReading {
       }
       return inPageOrder(hits);
     } finally {
-      if (this.searches.get(key) === controller) this.searches.delete(key);
+      if (this.searches.get(key)?.controller === controller) {
+        this.searches.delete(key);
+      }
     }
   }
 
@@ -158,7 +168,7 @@ export class PdfReading {
    * part cut from it would be. Asked of the reader in parts, as a search
    * is, each after the pictures waiting, so pages on screen come first.
    */
-  async weights(owner: number, id: unknown): Promise<PageWeights> {
+  async weights(owner: OwnerKey, id: unknown): Promise<PageWeights> {
     if (!isPdfId(id)) throw new PdfError(REFUSED);
     const parts: WeightsPart[] = [];
     let from: number | null = 0;
@@ -183,7 +193,7 @@ export class PdfReading {
 
   /** What the PDF `id` says about itself beside its pages: its author,
    *  dates, attachments, comments and the rest. */
-  metadata(owner: number, id: unknown): Promise<MetadataFound> {
+  metadata(owner: OwnerKey, id: unknown): Promise<MetadataFound> {
     if (!isPdfId(id)) return Promise.reject(new PdfError(REFUSED));
     return this.docs.read(
       owner,
@@ -194,19 +204,27 @@ export class PdfReading {
 
   /** Stops the search the window `owner` has going in the PDF `id`, if
    *  any: the PDF is being closed. */
-  stop(owner: number, id: unknown) {
-    const key = `${owner}:${String(id)}`;
-    this.searches.get(key)?.abort();
+  stop(owner: OwnerKey, id: unknown) {
+    const key = searchKey(owner, id);
+    this.searches.get(key)?.controller.abort();
     this.searches.delete(key);
   }
 
   /** Stops every search the window `owner` has going: its page went. */
-  stopAll(owner: number) {
-    for (const [key, controller] of this.searches) {
-      if (key.startsWith(`${owner}:`)) {
-        controller.abort();
-        this.searches.delete(key);
-      }
+  stopAll(owner: OwnerKey) {
+    this.stopWhere((held) => held === owner);
+  }
+
+  /** Stops every search any page on `connection` has going: it closed. */
+  forgetConnection(connection: string) {
+    this.stopWhere((held) => onConnection(held, connection));
+  }
+
+  private stopWhere(owned: (owner: OwnerKey) => boolean) {
+    for (const [key, search] of this.searches) {
+      if (!owned(search.owner)) continue;
+      search.controller.abort();
+      this.searches.delete(key);
     }
   }
 }

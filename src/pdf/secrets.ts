@@ -16,10 +16,14 @@
 // Trying passwords is slowed: one try at a time per window, at most one
 // every 300 ms, so a page can't guess its way in quickly.
 //
+// Everything is held by owner key, which names a connection and a page on
+// it, so a page on one connection never reaches what another opened.
+//
 // No Electron import, so unit tests load it.
 import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 
+import { onConnection, type OwnerKey } from '../../shared/core/owner';
 import type { PdfId } from '../../shared/pdf/types';
 import { isSecretTicket } from '../../shared/tools';
 import { PdfError } from './messages';
@@ -38,13 +42,13 @@ export const MAX_TICKETS = 50;
 export const TOO_FAST = 'One moment: the last password is still being tried.';
 
 interface Kept {
-  owner: number;
+  owner: OwnerKey;
   token: string;
   password: string;
 }
 
 interface Ticket {
-  owner: number;
+  owner: OwnerKey;
   password: string;
   /**
    * For a ticket that stands for the passwords of a run's files: each file,
@@ -71,7 +75,7 @@ const randomTicket = () => `secret:${randomBytes(24).toString('base64url')}`;
 export class PdfSecrets {
   private kept = new Map<PdfId, Kept>();
   private tickets = new Map<string, Ticket>();
-  private tries = new Map<number, { next: number; waiting: boolean }>();
+  private tries = new Map<OwnerKey, { next: number; waiting: boolean }>();
 
   constructor(private deps: SecretsDeps = {}) {}
 
@@ -83,20 +87,20 @@ export class PdfSecrets {
 
   /** Keeps the password that opened the PDF `id`, of the file `token`, in
    *  the window `owner`. */
-  keep(owner: number, id: PdfId, token: string, password: string) {
+  keep(owner: OwnerKey, id: PdfId, token: string, password: string) {
     this.kept.set(id, { owner, token, password });
   }
 
   /** The password that opened the PDF `id`, if the window `owner` has it
    *  open; else null. */
-  forDoc(owner: number, id: PdfId): string | null {
+  forDoc(owner: OwnerKey, id: PdfId): string | null {
     const kept = this.kept.get(id);
     return kept && kept.owner === owner ? kept.password : null;
   }
 
   /** A password that opened the file `token` in the window `owner`, under
    *  any id; else null. */
-  forToken(owner: number, token: string): string | null {
+  forToken(owner: OwnerKey, token: string): string | null {
     for (const kept of this.kept.values()) {
       if (kept.owner === owner && kept.token === token) return kept.password;
     }
@@ -113,20 +117,32 @@ export class PdfSecrets {
    * ticket already claimed by a run stays, as the run carries on without
    * its page.
    */
-  dropWindow(owner: number) {
+  dropOwner(owner: OwnerKey) {
+    this.dropWhere((held) => held === owner);
+  }
+
+  /** Lets go of everything any page on `connection` was holding: the
+   *  connection closed. Claimed tickets stay, as above. */
+  forgetConnection(connection: string) {
+    this.dropWhere((held) => onConnection(held, connection));
+  }
+
+  private dropWhere(owned: (owner: OwnerKey) => boolean) {
     for (const [id, kept] of this.kept) {
-      if (kept.owner === owner) this.kept.delete(id);
+      if (owned(kept.owner)) this.kept.delete(id);
     }
     for (const [name, ticket] of this.tickets) {
-      if (ticket.owner === owner && !ticket.claimed) this.tickets.delete(name);
+      if (owned(ticket.owner) && !ticket.claimed) this.tickets.delete(name);
     }
-    this.tries.delete(owner);
+    for (const owner of this.tries.keys()) {
+      if (owned(owner)) this.tries.delete(owner);
+    }
   }
 
   // Tickets.
 
   /** A ticket for `password`, for one run in the window `owner`. */
-  ticket(owner: number, password: string): string {
+  ticket(owner: OwnerKey, password: string): string {
     return this.add(owner, { password });
   }
 
@@ -137,7 +153,7 @@ export class PdfSecrets {
    * of its own files (see `takeFiles`).
    */
   ticketForFiles(
-    owner: number,
+    owner: OwnerKey,
     files: readonly { path: string; password: string }[],
   ): string {
     return this.add(owner, {
@@ -147,7 +163,7 @@ export class PdfSecrets {
   }
 
   private add(
-    owner: number,
+    owner: OwnerKey,
     secret: Pick<Ticket, 'password' | 'files'>,
   ): string {
     this.sweep();
@@ -176,7 +192,7 @@ export class PdfSecrets {
    * Claims `ticket` for a run the window `owner` is starting: it must be
    * that window's, good, and not claimed before. Whether it was.
    */
-  claim(owner: number, ticket: unknown): boolean {
+  claim(owner: OwnerKey, ticket: unknown): boolean {
     this.sweep();
     if (!isSecretTicket(ticket)) return false;
     const held = this.tickets.get(ticket);
@@ -237,7 +253,7 @@ export class PdfSecrets {
    * tried lately, else 300 ms after the last. A try asked for while one is
    * already waiting is refused, so a page can't pile them up.
    */
-  async pace(owner: number): Promise<void> {
+  async pace(owner: OwnerKey): Promise<void> {
     const now = this.now();
     let state = this.tries.get(owner);
     if (!state) {

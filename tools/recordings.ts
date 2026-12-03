@@ -35,6 +35,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 
+import { onConnection, type OwnerKey } from '../../shared/core/owner';
 import {
   MAX_WAV_DATA_BYTES,
   WAV_HEADER_BYTES,
@@ -102,8 +103,8 @@ export type SavedRecording = {
 export type LeftoverRecording = { id: string; when: number };
 
 type Take = {
-  /** The page it belongs to (its web contents' id): no other may touch it. */
-  owner: number;
+  /** The page it belongs to, by its owner key: no other may touch it. */
+  owner: OwnerKey;
   folder: string;
   file: string;
   name: string;
@@ -131,7 +132,7 @@ export class Recordings {
    * "audio/wav;rate=48000;channels=2" (see wavType), or a type
    * MediaRecorder gives ("audio/webm;codecs=opus").
    */
-  begin(owner: number, type: string, when = new Date()): string {
+  begin(owner: OwnerKey, type: string, when = new Date()): string {
     const mime = type.split(';')[0].trim().toLowerCase();
     const ext = extensions[mime];
     const wav = mime === 'audio/wav' ? parseWavType(type) : null;
@@ -174,7 +175,7 @@ export class Recordings {
   }
 
   /** Adds the next piece to a recording the page `owner` is making. */
-  append(owner: number, id: string, data: Uint8Array) {
+  append(owner: OwnerKey, id: string, data: Uint8Array) {
     const take = this.own(owner, id);
     if (!take.open) throw new Error('That recording is already finished.');
     if (data.byteLength > maxPieceBytes) throw new Error('Invalid recording');
@@ -199,7 +200,7 @@ export class Recordings {
    * Finishes a recording, or keeps one left from before that was offered:
    * from now on it is an ordinary file a tool can run on.
    */
-  finish(owner: number, id: string): SavedRecording {
+  finish(owner: OwnerKey, id: string): SavedRecording {
     const take = this.own(owner, id);
     this.takes.delete(id);
     let size: number;
@@ -221,7 +222,7 @@ export class Recordings {
   }
 
   /** Throws a recording away: one being made, or one offered from before. */
-  discard(owner: number, id: string) {
+  discard(owner: OwnerKey, id: string) {
     const take = this.own(owner, id);
     this.takes.delete(id);
     rmSync(take.folder, { recursive: true, force: true });
@@ -263,7 +264,7 @@ export class Recordings {
    * no longer marked unfinished, so it isn't offered again after a restart
    * either, and goes with the day's sweep if it is never answered.
    */
-  leftover(owner: number): LeftoverRecording | null {
+  leftover(owner: OwnerKey): LeftoverRecording | null {
     for (;;) {
       const id = this.leftovers.shift();
       if (id === undefined) return null;
@@ -316,8 +317,25 @@ export class Recordings {
     }
   }
 
+  /**
+   * Lets go of every recording any page on `connection` had: it closed. A
+   * recording still being made is kept on disk, marked unfinished, and
+   * offered to the next page that asks, as one cut short by a crash would
+   * be, so the person's recording isn't lost; it is no longer anyone's to
+   * add to.
+   */
+  forgetConnection(connection: string) {
+    const cut: string[] = [];
+    for (const [id, take] of this.takes) {
+      if (!onConnection(take.owner, connection)) continue;
+      this.takes.delete(id);
+      if (take.open) cut.push(id);
+    }
+    this.leftovers.unshift(...cut.reverse());
+  }
+
   /** A recording of this page's, by its id; anything else is refused. */
-  private own(owner: number, id: string): Take {
+  private own(owner: OwnerKey, id: string): Take {
     const take = this.takes.get(id);
     if (!take || take.owner !== owner) throw new Error('Invalid recording');
     return take;

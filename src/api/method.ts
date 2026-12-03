@@ -3,13 +3,11 @@
 // (a page through the app, or a client on its own connection): they see only
 // who is calling, what that caller may do and whom things it makes belong to.
 // This folder imports no Electron, so the core can carry it as it is.
+import type { OwnerKey } from '../../shared/core/owner';
 import type { Principal } from '../../shared/core/principal';
 import { isScope, type Scope } from '../../shared/core/scopes';
 
-export type { Principal };
-
-/** Names a caller for the things it owns: "<connection>:<page>". */
-export type OwnerKey = string;
+export type { OwnerKey, Principal };
 
 /** One thing a grant did, for the audit log. */
 export type AuditEntry = {

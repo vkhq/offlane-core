@@ -6,6 +6,7 @@
 import { constants } from 'node:fs';
 import { lstat, open, stat } from 'node:fs/promises';
 
+import { onConnection, type OwnerKey } from '../../shared/core/owner';
 import {
   MAX_TEXT_BYTES,
   type OutputText,
@@ -86,10 +87,10 @@ export function resolveOutputs(raw: unknown, sources: OutputSources): string[] {
  * read it, as History shows it there.
  */
 export class RunOwners {
-  private owners = new Map<string, number>();
+  private owners = new Map<string, OwnerKey>();
 
   /** Notes that the page `owner` started the runs `ids`. */
-  claim(ids: readonly string[], owner: number) {
+  claim(ids: readonly string[], owner: OwnerKey) {
     for (const id of ids) this.owners.set(id, owner);
   }
 
@@ -98,9 +99,17 @@ export class RunOwners {
     this.owners.delete(id);
   }
 
+  /** Forgets which runs pages on `connection` started: it closed, so they
+   *  belong to no page now, as a run whose window closed does. */
+  forgetConnection(connection: string) {
+    for (const [id, owner] of this.owners) {
+      if (onConnection(owner, connection)) this.owners.delete(id);
+    }
+  }
+
   /** Whether the page `reader` may read the run `id`'s text: one it ran,
    *  or one whose page is no longer open (`open` says which are). */
-  mayRead(id: string, reader: number, open: (page: number) => boolean) {
+  mayRead(id: string, reader: OwnerKey, open: (owner: OwnerKey) => boolean) {
     const owner = this.owners.get(id);
     return owner === undefined || owner === reader || !open(owner);
   }

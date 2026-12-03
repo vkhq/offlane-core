@@ -22,6 +22,7 @@ import { PdfSecrets } from '../../main/pdf/secrets';
 import { SessionStore, withoutPasswords } from '../../main/storage/sessions';
 import { ToolSettings } from '../../main/storage/tool-settings';
 import { type ToolHandler, ToolQueue } from '../../main/tools/queue';
+import { localOwner } from '../../shared/core/owner';
 import {
   type ToolJob,
   defineOptions,
@@ -259,8 +260,8 @@ describe('a run with a password', () => {
     // As main does for a page: the ticket is claimed for the window that
     // asked, then the run starts with it in place of the password.
     const window = 7;
-    const ticket = secrets.ticket(window, secret);
-    assert.ok(secrets.claim(window, ticket));
+    const ticket = secrets.ticket(localOwner(window), secret);
+    assert.ok(secrets.claim(localOwner(window), ticket));
     const values = { password: ticket, confirm: secret, level: 'High' };
     const [job] = queue.run('add-password', {
       files: [input],

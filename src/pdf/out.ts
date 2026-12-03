@@ -23,6 +23,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
+import { onConnection, type OwnerKey } from '../../shared/core/owner';
 import { cleanName } from '../../shared/pdf/names';
 import {
   OUT_MAX_BYTES,
@@ -53,15 +54,15 @@ export const OUT_KEPT_MS = 24 * 60 * 60 * 1000;
 const TURNS: readonly unknown[] = [0, 90, 180, 270];
 
 export type OutDeps = {
-  docs: () => { find(owner: number, id: unknown): OpenDoc | null };
+  docs: () => { find(owner: OwnerKey, id: unknown): OpenDoc | null };
   /** The password the window `owner` opened `id` with, if any. */
-  passwordOf: (owner: number, id: PdfId) => string | null;
+  passwordOf: (owner: OwnerKey, id: PdfId) => string | null;
   jobs: () => PdfJobRunner;
   /** The folder files taken out are kept in, each in a folder of its own. */
   dir: string;
   /** Drags `file` out of the window `owner`, if a button is still held;
    *  whether it did. */
-  drag: (owner: number, file: string) => Promise<boolean>;
+  drag: (owner: OwnerKey, file: string) => Promise<boolean>;
   /** Puts `file` on the clipboard, as the Finder copies a file. */
   copy: (file: string) => Promise<void>;
   /** The time now, in milliseconds; tests give their own. */
@@ -119,7 +120,7 @@ export function readOutPages(raw: unknown): OutPage[] | 'too-many' | null {
 const stemOf = (file: string) => path.basename(file).replace(/\.pdf$/i, '');
 
 export class PdfOut {
-  private making = new Map<number, AbortController>();
+  private making = new Map<OwnerKey, AbortController>();
 
   constructor(private deps: OutDeps) {}
 
@@ -133,7 +134,7 @@ export class PdfOut {
    * it out of that window or copies it, as `how` says. What that window
    * was still making is stopped first.
    */
-  async out(owner: number, raw: unknown, how: unknown): Promise<PagesOut> {
+  async out(owner: OwnerKey, raw: unknown, how: unknown): Promise<PagesOut> {
     if (how !== 'drag' && how !== 'copy') throw new PdfError(OUT_REFUSED);
     const pages = readOutPages(raw);
     if (pages === 'too-many') throw new PdfError(TOO_MANY_OUT);
@@ -215,9 +216,18 @@ export class PdfOut {
   }
 
   /** Stops what the window `owner` was making: it went. */
-  dropWindow(owner: number) {
+  dropOwner(owner: OwnerKey) {
     this.making.get(owner)?.abort();
     this.making.delete(owner);
+  }
+
+  /** Stops what any page on `connection` was making: it closed. */
+  forgetConnection(connection: string) {
+    for (const [owner, stop] of this.making) {
+      if (!onConnection(owner, connection)) continue;
+      stop.abort();
+      this.making.delete(owner);
+    }
   }
 
   /** Removes what was taken out more than OUT_KEPT_MS ago. */

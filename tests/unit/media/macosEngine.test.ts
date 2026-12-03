@@ -23,6 +23,7 @@ import { HelperRunner } from '../../../main/helper/run';
 import { setAfconvert } from '../../../main/media/afconvert';
 import { type ToolHandler, ToolQueue } from '../../../main/tools/queue';
 import { Recordings } from '../../../main/tools/recordings';
+import { localOwner } from '../../../shared/core/owner';
 import { MACOS } from '../../../shared/engines';
 import type { MacState } from '../../../shared/helper/reasons';
 import {
@@ -423,14 +424,18 @@ describe('Record Audio on macOS’s engine', () => {
 
   /** A second of a 440 Hz tone, as the page sends it: a piece at a time. */
   function take(recordings = new Recordings(freshDir('recordings'))) {
-    const id = recordings.begin(1, wavType(mono), when);
+    const id = recordings.begin(localOwner(1), wavType(mono), when);
     const samples = new Float32Array(48_000).map((_, i) =>
       Math.sin((2 * Math.PI * 440 * i) / 48_000),
     );
     for (let at = 0; at < samples.length; at += 4800) {
-      recordings.append(1, id, pcm16([samples.subarray(at, at + 4800)]));
+      recordings.append(
+        localOwner(1),
+        id,
+        pcm16([samples.subarray(at, at + 4800)]),
+      );
     }
-    return recordings.finish(1, id);
+    return recordings.finish(localOwner(1), id);
   }
 
   /** A fake afconvert that writes its arguments into a log and copies its
@@ -600,32 +605,35 @@ describe('a WAV take on disk', () => {
 
   test('pieces come in whole samples', () => {
     const recordings = new Recordings(freshDir('recordings'));
-    const id = recordings.begin(1, wavType(stereo));
+    const id = recordings.begin(localOwner(1), wavType(stereo));
     assert.throws(
-      () => recordings.append(1, id, new Uint8Array(6)),
+      () => recordings.append(localOwner(1), id, new Uint8Array(6)),
       /Invalid recording/,
     );
-    recordings.append(1, id, new Uint8Array(8));
+    recordings.append(localOwner(1), id, new Uint8Array(8));
   });
 
   test('a WAV type with no format, or an odd one, is refused', () => {
     const recordings = new Recordings(freshDir('recordings'));
     for (const type of ['audio/wav', 'audio/wav;rate=48000;channels=6']) {
-      assert.throws(() => recordings.begin(1, type), /can't save that kind/);
+      assert.throws(
+        () => recordings.begin(localOwner(1), type),
+        /can't save that kind/,
+      );
     }
   });
 
   test('one with nothing after its header is empty', () => {
     const recordings = new Recordings(freshDir('recordings'));
-    const id = recordings.begin(1, wavType(stereo));
-    assert.throws(() => recordings.finish(1, id), /empty/);
+    const id = recordings.begin(localOwner(1), wavType(stereo));
+    assert.throws(() => recordings.finish(localOwner(1), id), /empty/);
   });
 
   test('one a crash cut off mid-sample is kept, put right', () => {
     const dir = freshDir('recordings');
     const before = new Recordings(dir);
-    const id = before.begin(1, wavType(stereo));
-    before.append(1, id, new Uint8Array(400).fill(1));
+    const id = before.begin(localOwner(1), wavType(stereo));
+    before.append(localOwner(1), id, new Uint8Array(400).fill(1));
     // The crash: a piece half written, and the app gone.
     const folder = path.join(dir, id);
     const [name] = readdirSync(folder).filter((one) => one.endsWith('.wav'));
@@ -633,9 +641,9 @@ describe('a WAV take on disk', () => {
 
     const after = new Recordings(dir);
     after.recover();
-    const left = after.leftover(2);
+    const left = after.leftover(localOwner(2));
     assert.ok(left);
-    const saved = after.finish(2, left.id);
+    const saved = after.finish(localOwner(2), left.id);
     const bytes = readFileSync(saved.path);
     assert.equal(bytes.byteLength, WAV_HEADER_BYTES + 400);
     assert.ok(
@@ -647,10 +655,10 @@ describe('a WAV take on disk', () => {
 
   test('one left with nothing in it isn’t offered', () => {
     const dir = freshDir('recordings');
-    new Recordings(dir).begin(1, wavType(stereo));
+    new Recordings(dir).begin(localOwner(1), wavType(stereo));
     const after = new Recordings(dir);
     after.recover();
-    assert.equal(after.leftover(1), null);
+    assert.equal(after.leftover(localOwner(1)), null);
     assert.deepEqual(readdirSync(dir), []);
   });
 });

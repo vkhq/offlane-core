@@ -10,6 +10,7 @@ import { Registry } from '../../../main/api/registry';
 import { ProbeError } from '../../../main/engine/probe';
 import { ToolkitMissingError } from '../../../main/toolkits/store';
 import { errorCodes } from '../../../shared/core/errors';
+import { localOwner } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
 import type { Scope } from '../../../shared/core/scopes';
 
@@ -21,7 +22,7 @@ const context = (
 ): CallContext => ({
   principal,
   scopes,
-  owner: 'local:1',
+  owner: localOwner(1),
   signal: new AbortController().signal,
   audit: () => {},
 });

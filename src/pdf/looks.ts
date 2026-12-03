@@ -18,6 +18,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { onConnection, type OwnerKey } from '../../shared/core/owner';
 import { COMPRESS_PRESETS, type PresetName } from '../../shared/pdf/compress';
 import type { PdfJob } from '../../shared/pdf/jobs';
 import {
@@ -48,16 +49,16 @@ const PRESET_NAMES = Object.keys(COMPRESS_PRESETS) as PresetName[];
 const KEPT_ESTIMATES = 32;
 
 export type LooksDeps = {
-  docs: () => { find(owner: number, id: unknown): OpenDoc | null };
+  docs: () => { find(owner: OwnerKey, id: unknown): OpenDoc | null };
   /** The password the window `owner` opened `id` with, if any. */
-  passwordOf: (owner: number, id: PdfId) => string | null;
+  passwordOf: (owner: OwnerKey, id: PdfId) => string | null;
   jobs: () => PdfJobRunner;
   /** Where a look's job gets a folder of its own; the system's by default. */
   tempDir?: string;
 };
 
 interface Estimating {
-  owner: number;
+  owner: OwnerKey;
   id: PdfId;
   stop: AbortController;
   value: Promise<CompressEstimate>;
@@ -77,8 +78,8 @@ interface Shown {
 
 export class PdfLooks {
   private estimates = new Map<string, Estimating>();
-  private comparing = new Map<number, Comparing>();
-  private shown = new Map<number, Shown>();
+  private comparing = new Map<OwnerKey, Comparing>();
+  private shown = new Map<OwnerKey, Shown>();
 
   constructor(private deps: LooksDeps) {}
 
@@ -92,7 +93,7 @@ export class PdfLooks {
   }
 
   /** What each preset would likely make of the PDF `id`. */
-  estimate(owner: number, id: unknown): Promise<CompressEstimate> {
+  estimate(owner: OwnerKey, id: unknown): Promise<CompressEstimate> {
     const doc = this.open(owner, id);
     const key = `${owner}/${id as PdfId}/${doc.version}`;
     const kept = this.estimates.get(key);
@@ -140,7 +141,7 @@ export class PdfLooks {
    * The window's comparison still being made, if any, is stopped.
    */
   async compare(
-    owner: number,
+    owner: OwnerKey,
     id: unknown,
     page: unknown,
     preset: unknown,
@@ -197,7 +198,7 @@ export class PdfLooks {
 
   /** Answers a request for a picture compared, from the window whose page
    *  is `owner` (null if none may have pictures now). */
-  serve(request: { url: string; method?: string }, owner: number | null) {
+  serve(request: { url: string; method?: string }, owner: OwnerKey | null) {
     if (request.method !== undefined && request.method !== 'GET')
       return noPicture(405);
     const asked = readLookUrl(request.url);
@@ -235,19 +236,34 @@ export class PdfLooks {
   }
 
   /** Drops and stops everything the window `owner` asked for: it went. */
-  dropWindow(owner: number) {
+  dropOwner(owner: OwnerKey) {
+    this.dropWhere((held) => held === owner);
+  }
+
+  /** Drops and stops everything any page on `connection` asked for: the
+   *  connection closed. */
+  forgetConnection(connection: string) {
+    this.dropWhere((held) => onConnection(held, connection));
+  }
+
+  private dropWhere(owned: (owner: OwnerKey) => boolean) {
     for (const [key, estimating] of this.estimates) {
-      if (estimating.owner !== owner) continue;
+      if (!owned(estimating.owner)) continue;
       this.estimates.delete(key);
       estimating.stop.abort();
     }
-    this.comparing.get(owner)?.stop.abort();
-    this.comparing.delete(owner);
-    this.shown.delete(owner);
+    for (const [owner, comparing] of this.comparing) {
+      if (!owned(owner)) continue;
+      this.comparing.delete(owner);
+      comparing.stop.abort();
+    }
+    for (const owner of this.shown.keys()) {
+      if (owned(owner)) this.shown.delete(owner);
+    }
   }
 
   /** The PDF `id`, if `owner` has it open and unlocked. */
-  private open(owner: number, id: unknown): OpenDoc {
+  private open(owner: OwnerKey, id: unknown): OpenDoc {
     const doc = isPdfId(id) ? this.deps.docs().find(owner, id) : null;
     if (!doc || doc.locked) throw new PdfError(LOOK_NOT_OPEN);
     return doc;
@@ -256,7 +272,7 @@ export class PdfLooks {
   /** Runs the look `make` gives for the PDF `doc`, in a folder of its own
    *  that is deleted however it ends. */
   private async look(
-    owner: number,
+    owner: OwnerKey,
     id: PdfId,
     doc: OpenDoc,
     make: (input: string) => PdfJob,
