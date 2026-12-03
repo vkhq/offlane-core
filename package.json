@@ -17,6 +17,7 @@
     "./tools/backend": null,
     "./tools/*/handler": null,
     "./tools/*": "./tools/*.ts",
+    "./client": "./dist/client.js",
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },

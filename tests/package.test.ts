@@ -35,13 +35,14 @@ test('the package is offlane-core, under the GPL', () => {
   assert.equal(pkg.license, 'GPL-3.0-or-later');
 });
 
-test('it exports shared, tools’ pure files and dist, and nothing else', () => {
+test('it exports shared, tools’ pure files, the client and dist, and nothing else', () => {
   assert.deepEqual(pkg.exports, {
     './shared': './shared/index.ts',
     './shared/*': './shared/*.ts',
     './tools/backend': null,
     './tools/*/handler': null,
     './tools/*': './tools/*.ts',
+    './client': './dist/client.js',
     './dist/*': './dist/*',
     './package.json': './package.json',
   });
@@ -113,7 +114,13 @@ test('an asset may not be copied outside dist', () => {
 test('the core and every worker it starts are built, by the names it uses', () => {
   assert.deepEqual(
     ENTRIES.map((entry) => entry.to),
-    ['core.js', 'pdf-worker.cjs', 'image-worker.cjs', 'translation-worker.cjs'],
+    [
+      'core.js',
+      'client.js',
+      'pdf-worker.cjs',
+      'image-worker.cjs',
+      'translation-worker.cjs',
+    ],
   );
   for (const entry of ENTRIES) {
     const options = bundleOptions(root, entry);

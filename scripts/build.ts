@@ -28,6 +28,8 @@ export type Entry = { from: string; to: string };
  */
 export const ENTRIES: readonly Entry[] = [
   { from: 'src/index.ts', to: 'core.js' },
+  // What a TypeScript client connects to the core with, as offlane-core/client.
+  { from: 'src/client/client.ts', to: 'client.js' },
   { from: 'src/pdf/worker/index.ts', to: 'pdf-worker.cjs' },
   { from: 'src/images/worker.ts', to: 'image-worker.cjs' },
   {
@@ -73,6 +75,9 @@ const ENGINE_PACKAGE = { type: 'module' };
 export const TYPES_DIR = 'types';
 export const CORE_TYPES = 'core.d.ts';
 
+/** The file beside client.js that names its types. */
+export const CLIENT_TYPES = 'client.d.ts';
+
 /** `to` inside `dist`, or a throw: the build writes nowhere else, and dist/
  *  is all the package ships and all this script ever deletes. */
 export function insideDist(dist: string, to: string): string {
@@ -116,8 +121,9 @@ export function bundleOptions(
   };
 }
 
-/** Writes the declarations of src/index.ts and all it reaches into
- *  dist/types, and dist/core.d.ts, which gives them to core.js. */
+/** Writes the declarations of src/index.ts, src/client/client.ts and all
+ *  they reach into dist/types; dist/core.d.ts and dist/client.d.ts give them
+ *  to core.js and client.js. */
 function writeTypes(root: string, dist: string): void {
   const config = ts.getParsedCommandLineOfConfigFile(
     path.join(root, 'tsconfig.json'),
@@ -126,7 +132,7 @@ function writeTypes(root: string, dist: string): void {
   );
   if (!config) throw new Error('tsconfig.json could not be read.');
   // The constant the bundler fills in is declared on its own, beside shared/.
-  const roots = ['src/index.ts', 'shared/env.d.ts'];
+  const roots = ['src/index.ts', 'src/client/client.ts', 'shared/env.d.ts'];
   const program = ts.createProgram(
     roots.map((file) => path.join(root, file)),
     {
@@ -146,8 +152,11 @@ function writeTypes(root: string, dist: string): void {
   // TypeScript says it skipped the emit whenever a JSON file (the version,
   // from package.json) has no declaration to write, so what was meant to be
   // written is looked for instead.
-  const written = existsSync(
-    insideDist(dist, path.join(TYPES_DIR, 'src', 'index.d.ts')),
+  const written = [
+    ['src', 'index.d.ts'],
+    ['src', 'client', 'client.d.ts'],
+  ].every((parts) =>
+    existsSync(insideDist(dist, path.join(TYPES_DIR, ...parts))),
   );
   if (problems.length > 0 || !written) {
     throw new Error(
@@ -184,6 +193,10 @@ export async function buildCore(
   await writeFile(
     insideDist(dist, CORE_TYPES),
     `export * from './${TYPES_DIR}/src/index';\n`,
+  );
+  await writeFile(
+    insideDist(dist, CLIENT_TYPES),
+    `export * from './${TYPES_DIR}/src/client/client';\n`,
   );
 }
 
