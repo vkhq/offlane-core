@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Where a tool's handler goes to have work done: "recognize text with the
 // engine chosen", never a program or a model's path. macOS's engine goes
-// to the Mac helper; a downloaded one goes to its program, once there are
-// downloads. This is also the one place that says which engines a tool
+// to the Mac helper; a downloaded one goes to its program, which answers
+// the same requests the same way (Whisper: engines/whisper.ts). This is also the one place that says which engines a tool
 // offers on this Mac, from what the Mac can do and what is downloaded, so
 // the page, a run's check and the handler agree. No Electron import: tests
 // drive it with fakes.
@@ -16,6 +16,7 @@ import {
   type ToolkitSource,
   engineDefinition,
   engineOffers,
+  firstEngine,
   MACOS,
 } from '../../shared/engines';
 import type {
@@ -43,6 +44,9 @@ export type EnginesDeps = {
   installed?: (id: string) => number | null;
   /** A toolkit an engine comes in (FFmpeg: the Media toolkit). */
   toolkit?: (id: ToolkitId) => ToolkitSource | null;
+  /** What runs a downloaded engine's requests, as the helper runs
+   *  macOS's; null for one that can't be run from here. */
+  downloaded?: (engineId: string) => HelperRun | null;
 };
 
 /** A request for an engine: one of the helper's commands for its area,
@@ -54,7 +58,12 @@ export type EngineRequest<C extends HelperCommand> = {
 
 /** Why an engine couldn't take work: its words are the person's. */
 export class EngineError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** What the engine's program said of it, for debug info; never the
+     *  person's words. */
+    readonly detail = '',
+  ) {
     super(message);
     this.name = 'EngineError';
   }
@@ -80,6 +89,13 @@ export class Engines {
     });
   }
 
+  /** The engine `area`'s work runs on for the tool called `name` when it
+   *  has no Engine option for that work (see firstEngine); null if there
+   *  is none. */
+  first(area: EngineArea, name: string): EngineOffer | null {
+    return firstEngine(this.offers(area, name));
+  }
+
   /** What every tool with an Engine option offers, for the page. */
   view(): EngineView {
     return Object.fromEntries(
@@ -89,8 +105,8 @@ export class Engines {
 
   /**
    * Has `area`'s engine `choice` (the id a run's checked values hold) do
-   * `request`. macOS's goes to the helper; a downloaded one isn't there
-   * to run yet. Anything else is refused, as is a command not of the area.
+   * `request`. macOS's goes to the helper; a downloaded one to what runs
+   * it. Anything else is refused, as is a command not of the area.
    */
   run<C extends HelperCommand>(
     area: EngineArea,
@@ -108,9 +124,13 @@ export class Engines {
       );
     }
     if (engine.id !== MACOS) {
-      return Promise.reject(
-        new EngineError(`${engine.name} isn’t downloaded yet.`),
-      );
+      const run = this.deps.downloaded?.(engine.id);
+      if (!run) {
+        return Promise.reject(
+          new EngineError(`${engine.name} isn’t downloaded yet.`),
+        );
+      }
+      return run(request.command, request.input, options);
     }
     return this.deps.run(request.command, request.input, options);
   }
@@ -139,4 +159,17 @@ export function runEngine<C extends HelperCommand>(
     return Promise.reject(new EngineError('Engines aren’t ready yet.'));
   }
   return current.run(area, choice, request, options);
+}
+
+/**
+ * The engine `area`'s work runs on for the tool called `name`, where the
+ * tool has no Engine option for it (Burn In Subtitles hears speech on the
+ * speech engine that comes first: macOS's where it can, else one
+ * downloaded); macOS's while engines aren't ready.
+ */
+export function firstEngineFor(
+  area: EngineArea,
+  name: string,
+): EngineOffer | null {
+  return current ? current.first(area, name) : null;
 }

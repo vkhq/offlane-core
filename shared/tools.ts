@@ -7,7 +7,9 @@ import {
   type EngineArea,
   type EngineKind,
   type EngineOffer,
+  SOURCE_AREA,
   engineDefinition,
+  languageChoices,
   notWith,
 } from './engines';
 import { isLanguageCode } from './languages';
@@ -672,6 +674,60 @@ export function macChoiceProblem(
     }
   }
   return null;
+}
+
+/**
+ * A language the Language option `list` offers in place of `value`, where
+ * the list is a downloaded engine's: `value` itself if the list has it,
+ * else its language without its region ("fr-FR" is "fr") if that is
+ * there; else `value`, to be refused as it is.
+ */
+export function fitLanguage(list: readonly string[], value: string): string {
+  if (list.includes(value)) return value;
+  const base = value.split('-')[0].toLowerCase();
+  return list.includes(base) ? base : value;
+}
+
+/**
+ * `options`, this Mac's lists and the values `raw` as a run sees them once
+ * `engineFor` says which engine does each area's work: each Language
+ * option takes the languages, and Automatic, of the engine that hears or
+ * reads it (see languageChoices), and a language sent with its region
+ * ("fr-FR", from the launcher) takes the one that engine lists ("fr").
+ * Options of other kinds are as they were.
+ */
+export function onEngines(
+  options: Options,
+  choices: MacChoices,
+  raw: unknown,
+  engineFor: (area: EngineArea) => Pick<EngineOffer, 'id' | 'area'> | null,
+): { options: Options; choices: MacChoices; raw: unknown } {
+  const nextOptions: Options = { ...options };
+  const nextChoices: MacChoices = { ...choices };
+  const sent =
+    typeof raw === 'object' && raw !== null
+      ? { ...(raw as Record<string, unknown>) }
+      : null;
+  for (const [key, setting] of Object.entries(options)) {
+    if (setting.kind !== 'macChoice') continue;
+    const engine = engineFor(SOURCE_AREA[setting.source]);
+    const own = engine && engineDefinition(engine.area, engine.id)?.languages;
+    if (!own) continue;
+    const { list, automatic } = languageChoices(
+      setting.source,
+      choices,
+      engine,
+      setting.automatic,
+    );
+    nextChoices[setting.source] = list;
+    const { automatic: _was, ...rest } = setting;
+    nextOptions[key] = { ...rest, ...(automatic && { automatic }) };
+    const value = sent?.[key];
+    if (sent && typeof value === 'string' && value !== '') {
+      sent[key] = fitLanguage(own, value);
+    }
+  }
+  return { options: nextOptions, choices: nextChoices, raw: sent ?? raw };
 }
 
 // The Engine option.

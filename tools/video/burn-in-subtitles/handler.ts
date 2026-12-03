@@ -12,6 +12,7 @@ import {
   checkHelperOutput,
   defineHandler,
   fileInput,
+  firstEngineFor,
   h264Args,
   helperPaths,
   mediaFacts,
@@ -22,7 +23,7 @@ import {
   writeSubtitleFonts,
 } from '../../backend';
 import type { OptionValues } from '../../options';
-import { MACOS } from '../../../shared/engines';
+import { MACOS, engineDefinition } from '../../../shared/engines';
 import type { HelperErrorCode } from '../../../shared/helper/protocol';
 import { subtitleSize } from '../../../shared/media/engines';
 import {
@@ -112,9 +113,11 @@ type Prepared = {
  *  every frame is most of the run. */
 export const HEARD = 30;
 
-/** Speech is heard by macOS's own engine, the one this tool has, whatever
- *  engine burns the subtitles in. */
-const SPEECH = MACOS;
+/** The engine that hears the speech, whatever engine burns the subtitles
+ *  in: macOS's where it can, else a Whisper model downloaded (see
+ *  firstEngineFor), as main checked the run's language against. */
+const speechEngine = () =>
+  firstEngineFor('speech', 'Burn In Subtitles')?.id ?? MACOS;
 
 /** What to say when the speech engine stopped with `code` while hearing
  *  `language` in a video: Transcribe's words, but where those name the
@@ -237,11 +240,12 @@ async function heard(
   context: Context,
   media: MediaInfo,
   folder: string,
+  engine: string,
 ): Promise<CheckedSubtitles> {
   const { language } = context.values;
   try {
     const segments = await transcribeSpeech(context, {
-      engine: SPEECH,
+      engine,
       language,
       media,
       dir: folder,
@@ -261,15 +265,19 @@ async function heard(
 }
 
 /**
- * Before any work on subtitles heard from the video: a language chosen,
- * and on this Mac, so one still to be downloaded costs nothing.
+ * Before any work on subtitles heard from the video: a language chosen
+ * (unless `engine` hears it itself), and on this Mac, so one still to be
+ * downloaded costs nothing.
  */
-async function checkLanguage(context: Context) {
+async function checkLanguage(context: Context, engine: string) {
   const { language } = context.values;
-  if (!language) throw new Error('Choose a language under Language first.');
+  // '' leaves the language to an engine that hears it itself.
+  if (!language && !engineDefinition('speech', engine)?.automatic) {
+    throw new Error('Choose a language under Language first.');
+  }
   let status;
   try {
-    status = await speechLanguageStatus(context, SPEECH, language);
+    status = await speechLanguageStatus(context, engine, language);
   } catch (error) {
     if (context.signal.aborted) throw new Error('Cancelled');
     if (error instanceof EngineError) throw error;
@@ -301,7 +309,9 @@ async function withSubtitles(
     throw new Error('Choose where the subtitles come from under Subtitles.');
   }
   let checked = transcribed ? null : await fromFile(context);
-  if (transcribed && !preview) await checkLanguage(context);
+  // Chosen once, so the language is checked on the engine that hears it.
+  const hearing = speechEngine();
+  if (transcribed && !preview) await checkLanguage(context, hearing);
   // The preview is FFmpeg's on either engine, and measures as it does.
   const media = await videoOf(context, preview ? 'ffmpeg' : values.engine);
   if (transcribed && !media.audio) throw new Error(NO_SOUND);
@@ -318,7 +328,7 @@ async function withSubtitles(
       if (preview) context.note(SAMPLE_NOTE);
       checked = preview
         ? sampleSubtitles()
-        : await heard(context, media, folder);
+        : await heard(context, media, folder, hearing);
     }
     const file = path.join(folder, `subtitles.${checked.kind}`);
     await writeFile(file, checked.text);

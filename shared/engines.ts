@@ -13,7 +13,13 @@ import {
   type Reason,
   toolReason,
 } from './helper/reasons';
+import type { MacChoiceSource, MacChoices } from './helper/reasons';
 import type { ToolkitId } from './toolkits';
+import {
+  WHISPER_AUTOMATIC,
+  WHISPER_LANGUAGES,
+  WHISPER_V3_LANGUAGES,
+} from './whisper';
 
 export type EngineKind = 'macos' | 'download';
 
@@ -83,6 +89,12 @@ export type EngineDefinition = {
   parts?: readonly string[];
   /** Or the toolkit it comes in, which Settings installs as a whole. */
   toolkit?: ToolkitId;
+  /** The languages a downloaded engine works in, in place of the Mac's
+   *  list, for its area's Language option; none for macOS's own. */
+  languages?: readonly string[];
+  /** The words for leaving the language to the engine ("Automatic"),
+   *  offered before its list; none if one must be chosen. */
+  automatic?: string;
 };
 
 /** What the Engine option holds for macOS's own engine, in every area. */
@@ -129,6 +141,8 @@ export const ENGINES: readonly EngineDefinition[] = [
     area: 'speech',
     name: 'Whisper Small',
     parts: ['whisper-cpp', 'whisper-small'],
+    languages: WHISPER_LANGUAGES,
+    automatic: WHISPER_AUTOMATIC,
   },
   {
     id: 'whisper-large-v3-turbo',
@@ -136,6 +150,8 @@ export const ENGINES: readonly EngineDefinition[] = [
     area: 'speech',
     name: 'Whisper Large v3 Turbo',
     parts: ['whisper-cpp', 'whisper-large-v3-turbo'],
+    languages: WHISPER_V3_LANGUAGES,
+    automatic: WHISPER_AUTOMATIC,
   },
   {
     id: 'whisper-base',
@@ -143,6 +159,8 @@ export const ENGINES: readonly EngineDefinition[] = [
     area: 'speech',
     name: 'Whisper Base',
     parts: ['whisper-cpp', 'whisper-base'],
+    languages: WHISPER_LANGUAGES,
+    automatic: WHISPER_AUTOMATIC,
   },
   macos('translation'),
   {
@@ -184,6 +202,50 @@ export const AREA_COMMANDS: Record<EngineArea, readonly HelperCommand[]> = {
   translation: ['translate', 'translation-language'],
   model: ['generate', 'count-tokens'],
 };
+
+/** The area whose engines work in the languages of each list a Language
+ *  option takes its choices from. */
+export const SOURCE_AREA: Record<MacChoiceSource, EngineArea> = {
+  'text-languages': 'text',
+  'speech-languages': 'speech',
+  'translation-languages': 'translation',
+};
+
+/** A Language option's choices: the languages, and the words for leaving
+ *  it to the engine, if it can be. */
+export type LanguageChoices = {
+  /** Undefined while the Mac's list isn't known. */
+  list: readonly string[] | undefined;
+  automatic?: string;
+};
+
+/**
+ * What a Language option whose choices come from `source` offers when
+ * `engine` does the work: a downloaded engine's own languages, with
+ * Automatic where it hears the language itself; else this Mac's list
+ * (`choices`) and the option's own automatic choice, if any. An engine of
+ * another area changes nothing.
+ */
+export function languageChoices(
+  source: MacChoiceSource,
+  choices: MacChoices,
+  engine: Pick<EngineOffer, 'id' | 'area'> | null,
+  automatic?: string,
+): LanguageChoices {
+  const definition =
+    engine && engine.area === SOURCE_AREA[source]
+      ? engineDefinition(engine.area, engine.id)
+      : undefined;
+  if (definition?.languages) {
+    return {
+      list: definition.languages,
+      ...((definition.automatic ?? automatic) && {
+        automatic: definition.automatic ?? automatic,
+      }),
+    };
+  }
+  return { list: choices[source], ...(automatic && { automatic }) };
+}
 
 /** What main knows of a toolkit an engine comes in. */
 export type ToolkitSource = {

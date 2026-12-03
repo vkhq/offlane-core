@@ -259,6 +259,13 @@ export function macChoices(state: MacState): MacChoices {
   };
 }
 
+/** Names the language data of Chromium, and so of the app's pages, leaves
+ *  out, for languages a downloaded engine lists (Whisper's). */
+const UNNAMED: Readonly<Record<string, string>> = {
+  ba: 'Bashkir',
+  bo: 'Tibetan',
+};
+
 const names = new Intl.DisplayNames(['en-GB'], {
   type: 'language',
   style: 'short',
@@ -269,7 +276,8 @@ const names = new Intl.DisplayNames(['en-GB'], {
  *  "English (US)"; the code itself when it has no name. */
 export function languageLabel(code: string): string {
   try {
-    return names.of(code) ?? code;
+    const name = names.of(code);
+    return name && name !== code ? name : (UNNAMED[code] ?? code);
   } catch {
     return code;
   }

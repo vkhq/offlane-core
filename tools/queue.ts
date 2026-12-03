@@ -30,11 +30,16 @@ import {
   engineOption,
   isShown,
   macChoiceProblem,
+  onEngines,
   onlyTickets,
   parseValues,
 } from '../../shared/tools';
 import type { MacChoices, Reason } from '../../shared/helper/reasons';
-import { type EngineOffer, engineForRun } from '../../shared/engines';
+import {
+  type EngineArea,
+  type EngineOffer,
+  engineForRun,
+} from '../../shared/engines';
 import {
   type EngineFiles,
   offersForFiles,
@@ -173,6 +178,10 @@ export type QueueDeps = {
   /** The engines a tool with an Engine option offers now (see
    *  main/engines). Without this, such a tool can't run. */
   engineOffers?: (toolId: string) => EngineOffer[];
+  /** The engine `area`'s work runs on for a tool whose Engine option is
+   *  for other work, or that has none (see firstEngineFor): what hears
+   *  Burn In Subtitles' speech. */
+  areaEngine?: (toolId: string, area: EngineArea) => EngineOffer | null;
 };
 
 /** A finished run as it is kept on disk. */
@@ -336,10 +345,22 @@ export class ToolQueue extends EventEmitter<{
     }
     const reason = withEngine ? null : this.deps.macReason?.(toolId);
     if (reason) throw new Error(reason.words);
-    const choices = this.deps.macChoices?.();
-    const problem = choices && macChoiceProblem(handler.options, raw, choices);
+    const mac = this.deps.macChoices?.();
+    // Each language option is checked against the languages of the engine
+    // that does its work: a downloaded one has its own.
+    const seen = mac
+      ? onEngines(handler.options, mac, raw, (area) =>
+          chosen && chosen.offer.area === area
+            ? chosen.offer
+            : (this.deps.areaEngine?.(toolId, area) ?? null),
+        )
+      : null;
+    const options = seen?.options ?? handler.options;
+    const choices = seen?.choices;
+    const given = seen ? seen.raw : raw;
+    const problem = choices && macChoiceProblem(options, given, choices);
     if (problem) throw new Error(problem);
-    const values = parseValues(handler.options, raw, choices) as Record<
+    const values = parseValues(options, given, choices) as Record<
       string,
       unknown
     >;

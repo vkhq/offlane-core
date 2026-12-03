@@ -914,7 +914,7 @@ export { turnOf, widthOf, type ImageOp } from '../main/images/plan';
 
 // macOS's own engines, or a downloaded one, for the tool's Engine option
 // (src/main/engines): a handler names the work, never a program.
-export { EngineError, runEngine } from '../main/engines';
+export { EngineError, firstEngineFor, runEngine } from '../main/engines';
 export { HelperError } from '../main/helper/run';
 // A person's files as the helper takes them: a name with a line break in it
 // is given as a link with a plain name.

@@ -10,7 +10,7 @@ import {
   mediaFacts,
   writeOutput,
 } from '../../backend';
-import { MACOS } from '../../../shared/engines';
+import { MACOS, engineDefinition } from '../../../shared/engines';
 import { macosTakesSound } from '../../../shared/media/engines';
 import {
   type TranscriptFormat,
@@ -42,16 +42,20 @@ function said(error: unknown, language: string): unknown {
  * SRT or VTT subtitles. The file's sound is first made into what speech
  * engines read (16 kHz mono WAV) in the job's own folder: by macOS, when
  * its engine hears it and it reads the file, so no FFmpeg is needed; else
- * by FFmpeg. The engine's lines show on the card as they are heard. A language not yet on this Mac stops
- * it before any work, saying how to get it.
+ * by FFmpeg. The engine's lines show on the card as they are heard. A
+ * language not yet on this Mac stops it before any work, saying how to get
+ * it. Whisper, downloaded, hears the language itself where none is chosen.
  */
 export default defineHandler({
   options,
   async run(context) {
     const { values } = context;
     const language = values.language;
-    if (!language) throw new Error('Choose a language under Language first.');
     const engine = values.engine;
+    // '' leaves the language to an engine that hears it itself.
+    if (!language && !engineDefinition('speech', engine)?.automatic) {
+      throw new Error('Choose a language under Language first.');
+    }
 
     // Asked first, so a language still to be downloaded costs nothing.
     let status;

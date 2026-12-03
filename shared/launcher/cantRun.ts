@@ -30,6 +30,9 @@ export interface CantRunInput {
    *  out; null when only the tool's page can say. */
   values: Values | null;
   mac: MacState;
+  /** What hears speech for a tool whose Engine option is for other work
+   *  (Burn In Subtitles); without it, the tool's own engine. */
+  speech?: Pick<EngineOffer, 'kind'> | null;
 }
 
 /** The few words for a reason, beside a row. */
@@ -68,6 +71,7 @@ export function cantRun({
   macReason,
   values,
   mac,
+  speech,
 }: CantRunInput): CantRun | null {
   const found = engineOption(options);
   if (!found) return macReason ? said(macReason) : null;
@@ -89,8 +93,13 @@ export function cantRun({
       short: 'Not downloaded',
     };
   }
-  // Only macOS's own speech needs each language downloaded.
-  if (offer.kind !== 'macos' || mac.status !== 'known' || !values) return null;
+  // Only macOS's own speech needs each language downloaded: a downloaded
+  // engine has every language it lists.
+  const hearing =
+    offer.area === 'speech' || speech === undefined ? offer : speech;
+  if (hearing?.kind !== 'macos' || mac.status !== 'known' || !values) {
+    return null;
+  }
   for (const [name, one] of Object.entries(options)) {
     if (
       one.kind !== 'macChoice' ||
