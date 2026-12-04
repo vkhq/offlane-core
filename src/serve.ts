@@ -21,6 +21,7 @@ import type { Principal } from '../shared/core/principal';
 import type { Core } from './compose';
 import type { CoreKeychain } from './electron/types';
 import { mcpEndpoint } from './mcp/endpoint';
+import { mcpTools } from './mcp/tools';
 import {
   fdOf,
   loadPeerAddon,
@@ -47,7 +48,11 @@ export const DEV_SECRET_FILE = 'dev-secret';
 export type ServedCore = Pick<
   Core,
   'registry' | 'hub' | 'grants' | 'audit' | 'forgetConnection'
-> & { local: { tools: Pick<Core['local']['tools'], 'ownerOf'> } };
+> & {
+  local: {
+    tools: Pick<Core['local']['tools'], 'ownerOf' | 'optionsOf' | 'takes'>;
+  };
+};
 
 export type ServeOptions = {
   core: ServedCore;
@@ -233,11 +238,18 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
     audit: (principal, entry) => core.audit.record(principal, entry),
     limits: new Limits(),
     log,
-    // An AI app speaks MCP once it is let in. Its tools are added beside the
-    // endpoint; until then it lists none.
+    // An AI app speaks MCP once it is let in, and is shown the tools its
+    // grant allows, as the grant is at each request.
     takeover: (client) =>
       client === 'mcp'
-        ? mcpEndpoint({ version: options.version, tools: () => [] })
+        ? mcpEndpoint({
+            version: options.version,
+            tools: mcpTools({
+              grantOf: (grant) => core.grants.active(grant),
+              optionsOf: (toolId) => core.local.tools.optionsOf(toolId),
+              takes: (toolId) => core.local.tools.takes(toolId),
+            }),
+          })
         : null,
     onJoin: (info) => {
       for (const listener of joined) {

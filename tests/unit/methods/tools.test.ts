@@ -288,10 +288,15 @@ describe('jobs belong to who started them', () => {
       result(await w.call(mine, 'jobs.outputText', { id: done.id })),
       { kind: 'plain', text: 'x' },
     );
+    // An AI app names files by path, so it is told where its own are.
+    const outputs = result<{ name: string; size: number; path?: string }[]>(
+      await w.call(mine, 'jobs.outputs', { id: done.id }),
+    );
     assert.deepEqual(
-      result(await w.call(mine, 'jobs.outputs', { id: done.id })),
+      outputs.map(({ name, size }) => ({ name, size })),
       [{ name: 'x words.txt', size: 1 }],
     );
+    assert.equal(outputs[0].path, w.queue.outputsOf(done.id)[0]);
     result(await w.call(mine, 'jobs.cancel', { id: waiting.id }));
     assert.equal((await finished(w.queue, waiting.id)).status, 'cancelled');
   });

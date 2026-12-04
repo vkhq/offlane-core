@@ -243,7 +243,12 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     scope: 'jobs.own',
     params: byId,
     run: (ctx, { id }) => {
-      if (seen(ctx, id)) queue.cancel(id);
+      const own = seen(ctx, id);
+      if (own) queue.cancel(id);
+      // An AI app's cancel is written down, as its runs are.
+      if (ctx.principal.kind === 'grant') {
+        ctx.audit({ method: 'jobs.cancel', outcome: own ? 'done' : 'refused' });
+      }
     },
   });
   registry.add({
@@ -264,21 +269,30 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
       // One it can't see has nothing to undo, as one never run hasn't.
       queue.undo(seen(ctx, id) ? id : ''),
   });
-  // What a finished job made: names and sizes, never where they are.
+  // What a finished job made: names and sizes. Where they are is told only
+  // to an AI app, which names its files by path and sees only its own
+  // jobs, whose results are in its own folder or beside files it was given;
+  // the app names files by token and asks for a path when it needs one.
   registry.add({
     name: 'jobs.outputs',
     scope: 'jobs.own',
     params: byId,
-    run: (ctx, { id }) =>
-      (seen(ctx, id) ? queue.outputsOf(id) : []).map((file) => {
+    run: (ctx, { id }) => {
+      const byPath = holds(ctx, 'files.granted');
+      return (seen(ctx, id) ? queue.outputsOf(id) : []).map((file) => {
         let size: number | null = null;
         try {
           size = statSync(file).size;
         } catch {
           // Gone since: listed without a size.
         }
-        return { name: path.basename(file), size };
-      }),
+        return {
+          name: path.basename(file),
+          size,
+          ...(byPath && { path: file }),
+        };
+      });
+    },
   });
   // A text result's words, for its card: only for a run the caller may
   // read (see mayReadText), and only a text file of a run that finished;

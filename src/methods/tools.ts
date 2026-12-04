@@ -1,11 +1,11 @@
 // The tool list and running a tool, as methods. Whoever calls, a run's files
 // are named in one of the ways its caller may use: a saved file's token or a
 // file the person dropped or picked in the app's own window (`files.tokens`,
-// the app's alone), or a path (`files.granted`, for an AI app, refused until
-// the folders it was granted can be checked). Earlier outputs are named by
-// job, and only jobs the caller may see count. Paths never go back out.
-// An AI app may run only a tool it was granted, with no password and no
-// saved signature (see grants/tools.ts).
+// the app's alone), or a path (`files.granted`, for an AI app, inside the
+// folders it was given and checked as grants/paths.ts says). Earlier outputs
+// are named by job, and only jobs the caller may see count. An AI app may
+// run only a tool it was granted, with no password and no saved signature
+// (see grants/tools.ts), and its results go in its own folder.
 //
 // No Electron import: what needs the app is passed in.
 import path from 'node:path';
@@ -26,7 +26,14 @@ import type { ToolExposure } from '../../shared/core/exposure';
 import type { Grant } from '../../shared/core/grants';
 import type { CallContext } from '../api/method';
 import type { Registry } from '../api/registry';
-import { checkGrantRun } from '../grants/tools';
+import {
+  closeAll,
+  grantOutputFolder,
+  type HeldInput,
+  openGrantedInputs,
+  PathError,
+} from '../grants/paths';
+import { checkGrantRun, ToolRefusedError } from '../grants/tools';
 import { TICKET_GONE } from '../pdf/secrets';
 import { resolveOutputs } from '../tools/outputs';
 import type { ToolHandler, ToolQueue } from '../tools/queue';
@@ -89,6 +96,27 @@ export type ToolMethodsDeps = {
   /** How a tool is classed for AI apps; the shared table unless a test
    *  says otherwise. */
   exposureOf?: (toolId: string) => ToolExposure;
+  /** What an AI app's paths are checked against, and where its results
+   *  go. Without it, no caller may name a file by path. */
+  grantFiles?: GrantFiles;
+};
+
+/** What a grant's files are checked against (see grants/paths.ts). */
+export type GrantFiles = {
+  /** The grant as it is now, or null once it has ended. */
+  grantOf: (
+    grant: string,
+  ) => Pick<Grant, 'id' | 'name' | 'scopes' | 'folders' | 'outputs'> | null;
+  /** The person's home folder. */
+  home: string;
+  /** Offlane's own data folder, which no grant reads from. */
+  userData: string;
+  /** More folders no grant reads from. */
+  alsoRefused?: readonly string[];
+  /** The person's save folder, as it is now. */
+  saveDir: () => string;
+  /** Whether results can be written in a folder. */
+  writable: (dir: string) => boolean;
 };
 
 /** The most files one run, or one Batch Rename list, may name. */
@@ -137,11 +165,52 @@ export function fileFor(
   ref: FileRef,
   fileOfToken: (token: string) => string | null,
 ): string | null {
-  if ('path' in ref) {
-    throw new Error('Files can’t be named by path here yet.');
-  }
+  // A path is checked, and opened, only as a whole run's files are (see
+  // grantedFiles), never one at a time here.
+  if ('path' in ref) throw new Error('Files can’t be named by path here.');
   if (!holds(ctx, 'files.tokens')) throw new Error('Forbidden');
   return 'token' in ref ? fileOfToken(ref.token) : ref.picked;
+}
+
+/**
+ * An AI app's files for one run, named by path: each checked to lie in a
+ * folder it was given and opened, so the file the queue is given is the
+ * one that was checked; and the folder its results go in. Refused for a
+ * caller that isn't a grant holding `files.granted`, whatever it holds
+ * besides. Close what is held once the run is queued.
+ */
+export async function grantedFiles(
+  ctx: Pick<CallContext, 'principal' | 'scopes'>,
+  paths: readonly string[],
+  rules: GrantFiles | undefined,
+): Promise<{ held: HeldInput[]; saveDir: string }> {
+  if (
+    ctx.principal.kind !== 'grant' ||
+    !holds(ctx, 'files.granted') ||
+    !rules
+  ) {
+    throw new Error('Files can’t be named by path here.');
+  }
+  const grant = rules.grantOf(ctx.principal.grant);
+  if (!grant) throw new Error('This app’s access has ended.');
+  const held = await openGrantedInputs(paths, {
+    grant,
+    home: rules.home,
+    userData: rules.userData,
+    ...(rules.alsoRefused && { alsoRefused: rules.alsoRefused }),
+  });
+  try {
+    const { dir } = await grantOutputFolder({
+      grant,
+      saveDir: rules.saveDir(),
+      inputs: held,
+      writable: rules.writable,
+    });
+    return { held, saveDir: dir };
+  } catch (error) {
+    await closeAll(held);
+    throw error;
+  }
 }
 
 /** Checks a run's request: its shape only; what it names is looked up as it
@@ -230,81 +299,159 @@ export function addToolMethods(registry: Registry, deps: ToolMethodsDeps) {
     name: 'tools.run',
     scope: 'tools.run',
     params: runParams,
-    run: (ctx, request): ToolJob[] => {
-      // An AI app's run is checked against its grant before anything it
-      // names is looked at. A first-party face other than the app has no
-      // tools yet.
-      if (ctx.principal.kind === 'grant') {
-        checkGrantRun({
-          grant: deps.grantOf?.(ctx.principal.grant) ?? null,
-          // Only scopes a grant may ever hold count, as everywhere else.
-          scopes: new Set([...ctx.scopes].filter((scope) => holds(ctx, scope))),
-          toolId: request.toolId,
-          options: queue.optionsOf(request.toolId) ?? {},
-          values: request.values,
-          ...(deps.exposureOf && { exposure: deps.exposureOf(request.toolId) }),
-        });
-      } else if (ctx.principal.kind !== 'app') {
-        throw new Error('Forbidden');
-      }
-      const pathOf = (ref: FileRef) => {
-        const found = fileFor(ctx, ref, deps.fileOfToken);
-        if (!found) throw new Error('A saved file is no longer known.');
-        return found;
+    run: async (ctx, request): Promise<ToolJob[]> => {
+      if (ctx.principal.kind !== 'grant') return run(ctx, request);
+      // What an AI app asked to run is written down, whether it ran or not:
+      // the tool, and the paths and links it named (never a value it sent).
+      const entry = {
+        method: 'tools.run',
+        tool: request.toolId,
+        inputs: [
+          ...request.files.flatMap((ref) => ('path' in ref ? [ref.path] : [])),
+          ...request.links,
+        ],
       };
-      const files = request.files.map(pathOf);
-      // The file chosen for each file option, the same way.
-      const attachments = Object.fromEntries(
-        request.attachments.map(([key, ref]) => [key, pathOf(ref)]),
-      );
-      // Earlier outputs, as in a chain of steps, come as references to the
-      // jobs that wrote them; their paths come from our own records, and a
-      // job the caller can't see is as gone as one taken off the list. What
-      // a download saved is the app's to name.
-      const earlier = resolveOutputs(request.outputs, {
-        toolOutputs: (id) =>
-          mayFollow(ctx, queue.ownerOf(id)) ? queue.outputsOf(id) : [],
-        download: (id) =>
-          holds(ctx, 'files.tokens') ? deps.download(id) : undefined,
-      });
-      // A password is named by a ticket this caller was given, good for this
-      // one run; any other value there is let go of in the queue.
-      for (const key of secretKeys(queue.optionsOf(request.toolId) ?? {})) {
-        const ticket = fields(request.values)[key];
-        if (isSecretTicket(ticket) && !deps.secrets?.claim(ctx.owner, ticket)) {
-          throw new Error(TICKET_GONE);
-        }
+      try {
+        const jobs = await run(ctx, request);
+        ctx.audit({ ...entry, outcome: 'done' });
+        return jobs;
+      } catch (error) {
+        ctx.audit({
+          ...entry,
+          outcome:
+            error instanceof ToolRefusedError ||
+            error instanceof PathError ||
+            (error as Error | null)?.message === 'Forbidden'
+              ? 'refused'
+              : 'failed',
+        });
+        throw error;
       }
-      // What a tool's list showed of the files it was given: its shape is
-      // checked here, and what it says is held to by the tool's handler.
-      const shown =
-        request.shown === undefined
-          ? undefined
-          : checkListShown(request.shown, files.length);
-      if (shown === null || (shown && earlier.length > 0)) {
-        throw new Error('Invalid request');
-      }
-      // The queue checks each file exists and each link is http(s), and
-      // checks the values against the tool's own options.
-      const jobs = queue.run(
-        request.toolId,
-        {
-          files: [...files, ...earlier],
-          links: request.links,
-          values: request.values,
-          attachments,
-          ...(shown && { shown }),
-        },
-        { owner: ctx.owner, by: ctx.principal },
-      );
-      // Started: what it was run with is remembered, of what it keeps, by a
-      // caller that may change what tools start from.
-      if (holds(ctx, 'settings')) {
-        deps.noteSettings?.(request.toolId, request.values);
-      }
-      return jobs;
     },
   });
+
+  /** A run, checked as its caller may make it, its files found, queued. */
+  const run = async (
+    ctx: CallContext,
+    request: ReturnType<typeof runParams>,
+  ): Promise<ToolJob[]> => {
+    // An AI app's run is checked against its grant before anything it
+    // names is looked at. A first-party face other than the app has no
+    // tools yet.
+    if (ctx.principal.kind === 'grant') {
+      checkGrantRun({
+        grant: deps.grantOf?.(ctx.principal.grant) ?? null,
+        // Only scopes a grant may ever hold count, as everywhere else.
+        scopes: new Set([...ctx.scopes].filter((scope) => holds(ctx, scope))),
+        toolId: request.toolId,
+        options: queue.optionsOf(request.toolId) ?? {},
+        values: request.values,
+        ...(deps.exposureOf && { exposure: deps.exposureOf(request.toolId) }),
+      });
+    } else if (ctx.principal.kind !== 'app') {
+      throw new Error('Forbidden');
+    }
+    // A run names its files by path or by the app's own references, never
+    // both; a file option's file is never named by path.
+    const byPath = request.files.flatMap((ref) =>
+      'path' in ref ? [ref.path] : [],
+    );
+    if (
+      (byPath.length > 0 && byPath.length !== request.files.length) ||
+      request.attachments.some(([, ref]) => 'path' in ref)
+    ) {
+      throw new Error('Files can’t be named by path here.');
+    }
+    const granted =
+      byPath.length > 0
+        ? await grantedFiles(ctx, byPath, deps.grantFiles)
+        : null;
+    try {
+      return await start(ctx, request, granted);
+    } finally {
+      // Held only while the run is checked and queued: the queue looks
+      // each file up again as it does.
+      if (granted) await closeAll(granted.held);
+    }
+  };
+
+  /** Queues a run that has passed its caller's checks, its files found. */
+  const start = async (
+    ctx: CallContext,
+    request: ReturnType<typeof runParams>,
+    granted: { held: HeldInput[]; saveDir: string } | null,
+  ): Promise<ToolJob[]> => {
+    const pathOf = (ref: FileRef) => {
+      const found = fileFor(ctx, ref, deps.fileOfToken);
+      if (!found) throw new Error('A saved file is no longer known.');
+      return found;
+    };
+    let files: string[];
+    if (granted) {
+      // Asked again just before the queue is given them: a file swapped
+      // since it was opened is refused.
+      const same = await Promise.all(
+        granted.held.map((one) => one.stillSame()),
+      );
+      if (same.some((ok) => !ok)) {
+        throw new Error('That file changed while Offlane was opening it.');
+      }
+      files = granted.held.map((one) => one.path);
+    } else {
+      files = request.files.map(pathOf);
+    }
+    // The file chosen for each file option, the same way.
+    const attachments = Object.fromEntries(
+      request.attachments.map(([key, ref]) => [key, pathOf(ref)]),
+    );
+    // Earlier outputs, as in a chain of steps, come as references to the
+    // jobs that wrote them; their paths come from our own records, and a
+    // job the caller can't see is as gone as one taken off the list. What
+    // a download saved is the app's to name.
+    const earlier = resolveOutputs(request.outputs, {
+      toolOutputs: (id) =>
+        mayFollow(ctx, queue.ownerOf(id)) ? queue.outputsOf(id) : [],
+      download: (id) =>
+        holds(ctx, 'files.tokens') ? deps.download(id) : undefined,
+    });
+    // A password is named by a ticket this caller was given, good for this
+    // one run; any other value there is let go of in the queue.
+    for (const key of secretKeys(queue.optionsOf(request.toolId) ?? {})) {
+      const ticket = fields(request.values)[key];
+      if (isSecretTicket(ticket) && !deps.secrets?.claim(ctx.owner, ticket)) {
+        throw new Error(TICKET_GONE);
+      }
+    }
+    // What a tool's list showed of the files it was given: its shape is
+    // checked here, and what it says is held to by the tool's handler.
+    const shown =
+      request.shown === undefined
+        ? undefined
+        : checkListShown(request.shown, files.length);
+    if (shown === null || (shown && earlier.length > 0)) {
+      throw new Error('Invalid request');
+    }
+    // The queue checks each file exists and each link is http(s), and
+    // checks the values against the tool's own options.
+    const jobs = queue.run(
+      request.toolId,
+      {
+        files: [...files, ...earlier],
+        links: request.links,
+        values: request.values,
+        attachments,
+        ...(shown && { shown }),
+        ...(granted && { saveDir: granted.saveDir }),
+      },
+      { owner: ctx.owner, by: ctx.principal },
+    );
+    // Started: what it was run with is remembered, of what it keeps, by a
+    // caller that may change what tools start from.
+    if (holds(ctx, 'settings')) {
+      deps.noteSettings?.(request.toolId, request.values);
+    }
+    return jobs;
+  };
 
   // Batch Rename's list: what is known of the caller's files and the names
   // in their folders, by keys in place of paths (see tools/renameInfo.ts).

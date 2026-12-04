@@ -257,6 +257,9 @@ type Entry = {
   folders: string[];
   /** Where it was asked to save, for this run alone. */
   place?: SavePlace;
+  /** The folder its outputs go in, already chosen, in place of the save
+   *  folder and `place`: an AI app's own results folder. */
+  saveDir?: string;
   /** What its tool's list showed when it was run. */
   shown?: ListShown;
   /** What it renamed in place, once done. */
@@ -575,6 +578,9 @@ export class ToolQueue extends EventEmitter<{
       attachments?: Record<string, string>;
       /** Where to save, this once, instead of where Settings says. */
       place?: SavePlace;
+      /** The folder to save in, already chosen and made, in place of the
+       *  save folder and `place`. */
+      saveDir?: string;
       /** What the tool's list showed (see ListShown), already checked. */
       shown?: ListShown;
     },
@@ -662,6 +668,8 @@ export class ToolQueue extends EventEmitter<{
         outputs: [],
         folders: [],
         ...(isSavePlace(request.place) && { place: request.place }),
+        ...(request.saveDir !== undefined &&
+          path.isAbsolute(request.saveDir) && { saveDir: request.saveDir }),
         ...(request.shown && { shown: request.shown }),
         // A run the app started itself is held by no page.
         owner: { ...who, held: who.owner !== APP_ITSELF },
@@ -876,14 +884,19 @@ export class ToolQueue extends EventEmitter<{
     let lastProgress = 0;
     let lastPartial = 0;
     let note: string | undefined;
+    // The folder chosen for this run, or the save folder; never both, so
+    // an AI app's results never fall back to the person's own folder.
+    const saveDir = entry.saveDir ?? this.deps.getOutputDir();
     // Decided once, as it starts: every output of the job goes there.
     const where = entry.handler.inPlace
-      ? { dir: this.deps.getOutputDir() }
+      ? { dir: saveDir }
       : outputFolder({
           inputs: entry.inputs,
           isFile: (one) => path.isAbsolute(one),
-          place: entry.place ?? this.deps.savePlace?.() ?? 'folder',
-          saveDir: this.deps.getOutputDir(),
+          place: entry.saveDir
+            ? 'folder'
+            : (entry.place ?? this.deps.savePlace?.() ?? 'folder'),
+          saveDir,
           temporary: this.deps.temporary ?? (() => false),
           writable: this.deps.canWrite ?? canWrite,
           real: realFolder,
@@ -918,7 +931,7 @@ export class ToolQueue extends EventEmitter<{
       outputPath: (suffix, ext) =>
         this.claim(
           entry,
-          stillThere(where.dir, this.deps.getOutputDir()),
+          stillThere(where.dir, saveDir),
           `${name}${suffix}`,
           ext,
         ),
@@ -930,12 +943,7 @@ export class ToolQueue extends EventEmitter<{
           throw new Error('That name can’t be used for a file.');
         }
         if (folder === undefined) {
-          return this.claim(
-            entry,
-            stillThere(where.dir, this.deps.getOutputDir()),
-            named,
-            ext,
-          );
+          return this.claim(entry, stillThere(where.dir, saveDir), named, ext);
         }
         // Only a folder this job made, and still a folder, not a link put
         // in its place.
@@ -948,7 +956,7 @@ export class ToolQueue extends EventEmitter<{
         if (!plainName(named)) {
           throw new Error('That name can’t be used for a folder.');
         }
-        const dir = stillThere(where.dir, this.deps.getOutputDir());
+        const dir = stillThere(where.dir, saveDir);
         for (let n = 1; ; n += 1) {
           const candidate = path.join(dir, n === 1 ? named : `${named} (${n})`);
           try {

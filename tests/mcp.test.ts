@@ -623,11 +623,19 @@ describe('the served core', () => {
       hub: { on: () => () => {} },
       grants: {
         verifyKey: (key: unknown) => (key === KEY ? grants[KEY] : null),
+        // A grant with no tools ticked.
+        active: () => ({ tools: [] }),
         onCut: () => () => {},
       },
       audit: { record: () => {} },
       forgetConnection: () => {},
-      local: { tools: { ownerOf: () => undefined } },
+      local: {
+        tools: {
+          ownerOf: () => undefined,
+          optionsOf: () => undefined,
+          takes: () => 'files',
+        },
+      },
     } as unknown as ServedCore;
     const serving = await serveCore({
       core,
@@ -649,9 +657,13 @@ describe('the served core', () => {
     const ai = await mcpClient(serving.file);
     const found = await ai.request(1, 'server/discover', meta());
     assert.deepEqual(found.result?.supportedVersions, [MODERN]);
-    // Its tools come later; for now it lists none, and calls none.
+    // With no tools ticked, it is offered only what follows its own jobs
+    // and lists the tools, and nothing that runs one.
     const listed = await ai.request(2, 'tools/list', meta());
-    assert.deepEqual(listed.result?.tools, []);
+    assert.deepEqual(
+      (listed.result!.tools as { name: string }[]).map((tool) => tool.name),
+      ['offlane_list_tools', 'offlane_job', 'offlane_cancel'],
+    );
     const called = await ai.request(3, 'tools/call', {
       name: 'echo',
       ...meta(),

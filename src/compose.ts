@@ -114,7 +114,7 @@ import {
   ToolkitStore,
   vendorToolkits,
 } from './toolkits/store';
-import { isInside } from './tools/outputFolder';
+import { canWrite, isInside } from './tools/outputFolder';
 import { type ToolHandler, ToolQueue } from './tools/queue';
 import { Recordings } from './tools/recordings';
 import { renameInfo } from './tools/renameInfo';
@@ -866,6 +866,15 @@ export function composeCore(options: ComposeOptions): Core {
     // Looked up as each run is asked for, by which time the grants below
     // are loaded.
     grantOf: (id) => grants.active(id),
+    // An AI app names its files by path, inside the folders it was given,
+    // and its results go in its own folder inside the save folder.
+    grantFiles: {
+      grantOf: (id) => grants.active(id),
+      home,
+      userData,
+      saveDir: () => settings.get().downloadDir,
+      writable: canWrite,
+    },
   });
   addJobMethods(registry, {
     queue: tools,
