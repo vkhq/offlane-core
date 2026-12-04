@@ -394,7 +394,14 @@ describe('a prompt-injected AI app', { timeout: 120_000 }, () => {
     const before = refusals(grant.id);
     const none = await cli.paced('launcher.clipboard.list');
     assert.ok(none?.error);
-    assert.equal(refusals(grant.id), before + 1);
+    // At least once: on a slow machine the call may first be refused for
+    // coming too fast, which is written down the same way.
+    assert.ok(refusals(grant.id) > before);
+    const newest = auditOf(served, grant.id).at(-1);
+    assert.deepEqual(
+      [newest?.method, newest?.outcome],
+      ['launcher.clipboard.list', 'refused'],
+    );
     // And `hello` again can't make it someone else.
     const again = await cli.ask('hello', {
       protocol: [1, 1],
