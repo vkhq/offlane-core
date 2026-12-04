@@ -61,12 +61,12 @@ import { helperBinaryPath, runHelper } from './helper/run';
 import { SpeechLanguages } from './helper/speechLanguages';
 import { launcherNative } from './native/launcher';
 import {
-  type Choice,
   createLauncherService,
   type LauncherFace,
   type LauncherService,
 } from './launcher';
 import type { CarryOut } from './launcher/effects';
+import { LauncherScreens } from './launcher/screen';
 import { LauncherLife, type LauncherActivity } from './launcher/life';
 import { addDownloadMethods } from './methods/downloads';
 import { addEngineMethods } from './methods/engines';
@@ -980,9 +980,24 @@ export function composeCore(options: ComposeOptions): Core {
 
   // The launcher's service: what it finds, keeps and decides. Its screen
   // joins it later (see CoreLauncher.attach); until then it shows nothing.
-  let face: LauncherFace | null = null;
-  let carryOut: CarryOut | null = null;
   let launcherLife: LauncherLife | null = null;
+  // Whichever screen is attached: one in this process, or a connection
+  // that said it is the launcher's screen. Made before the service, which
+  // asks it; it reaches the service only once the service is made.
+  const screens = new LauncherScreens({
+    emit: (topic, data, owner) => hub.emit(topic, data, owner),
+    joined: () => launcherLife?.screenJoined(),
+    hidden: () => launcher?.hidden(),
+    menu: (hotkey) => {
+      const life = launcherLife;
+      if (!life || !launcher) throw new Error('The launcher isn’t ready');
+      return { ...life.menu(hotkey), nextTimer: launcher.nextTimer() };
+    },
+    settings: () => {
+      if (!launcher) throw new Error('The launcher isn’t ready');
+      return launcher.settings.state();
+    },
+  });
   const coreLauncher = options.launcher
     ? makeLauncher({
         hidden: !isPackaged && env.OFFLANE_HIDDEN === '1',
@@ -1037,9 +1052,8 @@ export function composeCore(options: ComposeOptions): Core {
         appForLink: (url) => electron.app.appForLink(url),
         images: electron.images,
         notifier: electron.notifier,
-        face: faceSlot(() => face),
-        carryOut: (effects) =>
-          carryOut ? carryOut(effects) : Promise.resolve(false),
+        face: screens.face,
+        carryOut: screens.carryOut,
         // Not once the core is stopping: its waits would start again.
         onWake: (fn) =>
           electron.onWake(() => {
@@ -1066,15 +1080,11 @@ export function composeCore(options: ComposeOptions): Core {
     // copied now, so the methods always answer with the service as it is.
     const served: LauncherService = Object.create(service);
     served.menu = (hotkey) => life.menu(hotkey);
-    addLauncherMethods(registry, { service: served });
+    addLauncherMethods(registry, { service: served, screens });
     return {
       service,
-      attach(screen, carry) {
-        face = screen;
-        carryOut = carry;
-        // Turned on, if it is, only now that a screen can answer it.
-        life.start();
-      },
+      // Turned on, if it is, only once a screen can answer it.
+      attach: (screen, carry) => screens.attach(screen, carry),
       activity: () => life.activity(),
     };
   }
@@ -1160,6 +1170,8 @@ export function composeCore(options: ComposeOptions): Core {
     },
 
     forgetConnection(connection) {
+      // The launcher's screen, if it was this connection's, goes with it.
+      screens.forgetConnection(connection);
       tools.releaseConnection(connection);
       recordings.forgetConnection(connection);
       pdfMethods.forgetConnection(connection);
@@ -1218,6 +1230,9 @@ export function composeCore(options: ComposeOptions): Core {
     // Scripts the launcher ran, and what they started, are stopped, and so
     // is what it runs on its own: the clipboard watcher, its database and
     // waits. Then what it learnt this session is written rather than lost.
+    // The launcher's screen first: nothing waits on it any more, and none
+    // attaches while the service stops.
+    step('launcher screen', () => screens.close());
     step('launcher', () => launcherLife?.stop());
     // Toolkit installs stop, and start again next time.
     step('toolkits', () => toolkits.suspendAll());
@@ -1250,41 +1265,4 @@ export function composeCore(options: ComposeOptions): Core {
     step('grants', () => grants.close());
     step('audit', () => audit.close());
   }
-}
-
-/**
- * The launcher's screen as the service asks it, before and after one is
- * there: with none, it shows nothing, holds no hotkey and is given no
- * choice, and work that waits for the first paint waits a second, as it
- * would after one.
- */
-function faceSlot(screen: () => LauncherFace | null): LauncherFace {
-  return {
-    publish: (channel, data) => screen()?.publish(channel, data),
-    visible: () => screen()?.visible() ?? false,
-    turnOn: () => screen()?.turnOn(),
-    turnOff: () => screen()?.turnOff(),
-    holdHotkey: (accelerator) => screen()?.holdHotkey(accelerator) ?? false,
-    hotkey: () => screen()?.hotkey() ?? null,
-    registerHotkey: (accelerator, onPress) =>
-      screen()?.registerHotkey(accelerator, onPress) ?? { ok: false },
-    unregisterHotkey: (accelerator) => screen()?.unregisterHotkey(accelerator),
-    syncMenuBar: () => screen()?.syncMenuBar(),
-    menuBarShown: () => screen()?.menuBarShown() ?? false,
-    choose: (choice: Choice) => screen()?.choose(choice) ?? Promise.resolve([]),
-    canPaste: () => screen()?.canPaste() ?? false,
-    pasteReady: () => screen()?.pasteReady() ?? false,
-    selectedText: () => screen()?.selectedText() ?? Promise.resolve(null),
-    trusted: (ask) => screen()?.trusted(ask) ?? false,
-    openAtLogin: () => screen()?.openAtLogin() ?? null,
-    setOpenAtLogin: (on) => screen()?.setOpenAtLogin(on),
-    afterFirstPaint: (fn) => {
-      const now = screen();
-      if (now) now.afterFirstPaint(fn);
-      // Never what keeps the process alive.
-      else setTimeout(fn, 1000).unref();
-    },
-    followRun: (runId) => screen()?.followRun(runId),
-    runsChanged: () => screen()?.runsChanged(),
-  };
 }

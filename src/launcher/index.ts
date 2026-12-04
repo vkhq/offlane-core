@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { brand } from '../../shared/brand';
+import type { LauncherChoice } from '../../shared/core/launcherApi';
 import { Throttle } from '../../shared/throttle';
 import { sameAlias } from '../../shared/launcher/bindings';
 import {
@@ -213,17 +214,7 @@ export interface LauncherNotifier {
 }
 
 /** What the person is asked to choose in a dialog. */
-export type Choice =
-  /** Files to hold, over the panel. */
-  | 'files'
-  /** One file or folder for a quicklink, over the panel. */
-  | 'file-or-folder'
-  /** A JSON file of snippets to import, over the panel. */
-  | 'snippets-file'
-  /** The folder of script commands, over the main window. */
-  | 'scripts-folder'
-  /** An app whose copies clipboard history skips, over the main window. */
-  | 'app';
+export type Choice = LauncherChoice;
 
 /**
  * What only the launcher's screen knows or does, asked by the service. A
@@ -239,12 +230,18 @@ export interface LauncherFace {
    *  are made, or let go of. */
   turnOn(): void;
   turnOff(): void;
-  /** Takes `accelerator` as the panel's hotkey; whether macOS gave it. */
-  holdHotkey(accelerator: string): boolean;
+  /** Takes `accelerator` as the panel's hotkey; whether macOS gave it. A
+   *  screen in another process answers once it has asked. */
+  holdHotkey(accelerator: string): boolean | Promise<boolean>;
   /** The panel's hotkey now, and whether macOS gave it. */
   hotkey(): { accelerator: string; ok: boolean } | null;
-  /** Registers an item's hotkey, or lets go of one. */
-  registerHotkey(accelerator: string, onPress: () => void): { ok: boolean };
+  /** Registers an item's hotkey, or lets go of one. A screen in another
+   *  process can't say at once whether macOS gave it: `settled` says so
+   *  once it knows, and `ok` is its guess meanwhile. */
+  registerHotkey(
+    accelerator: string,
+    onPress: () => void,
+  ): { ok: boolean; settled?: Promise<boolean> };
   unregisterHotkey(accelerator: string): void;
   /** The menu bar icon is to be put in, taken out or redrawn. */
   syncMenuBar(): void;
@@ -349,6 +346,10 @@ export interface LauncherServiceDeps {
 export interface LauncherService {
   /** Turns it on, if it is, once its screen can answer what it asks. */
   start(): void;
+  /** A screen has joined, in place of any before: while it is on, it is
+   *  told to turn on, given the hotkeys and has its menu bar icon drawn,
+   *  as the first screen was when it started. */
+  screenJoined(): void;
   /** What it remembers of use (frecency) and its settings; flushed on quit. */
   store: LauncherStore;
   /** The installed apps, while the launcher is on. */
@@ -1229,11 +1230,22 @@ export function createLauncherService(
     return index;
   };
 
+  /** Has the screen take the panel's hotkey; whether it was given. A screen
+   *  that couldn't be asked gave nothing. */
+  const holdHotkey = async (accelerator: string): Promise<boolean> => {
+    try {
+      return await face.holdHotkey(accelerator);
+    } catch (error) {
+      console.error('[launcher] the hotkey couldn’t be asked for:', error);
+      return false;
+    }
+  };
+
   const turnOn = () => {
     if (deps.hidden || on) return;
     on = true;
     face.turnOn();
-    face.holdHotkey(store.getSettings().hotkey);
+    void holdHotkey(store.getSettings().hotkey);
     bindings.sync();
     apps = startApps();
     face.syncMenuBar();
@@ -1305,16 +1317,16 @@ export function createLauncherService(
 
   /** Takes `hotkey` as the panel's, if it can be had; the hotkey refused,
    *  if not. */
-  const changeHotkey = (hotkey: string): string | undefined => {
+  const changeHotkey = async (hotkey: string): Promise<string | undefined> => {
     if (hotkey === store.getSettings().hotkey) return undefined;
     // While the launcher is on, a new hotkey is tried at once; one that
     // can't be had is refused, and the one before is held again.
     if (bindings.hotkeyTaken(hotkey)) return hotkey;
     const held = face.hotkey();
     if (on && held) {
-      if (face.holdHotkey(hotkey)) store.setSettings({ hotkey });
+      if (await holdHotkey(hotkey)) store.setSettings({ hotkey });
       else {
-        face.holdHotkey(held.accelerator);
+        await holdHotkey(held.accelerator);
         return hotkey;
       }
     } else store.setSettings({ hotkey });
@@ -1348,7 +1360,8 @@ export function createLauncherService(
       store.setSettings({ confirmSeconds });
       setConfirmTime(confirmSeconds * 1000);
     }
-    const rejected = hotkey === undefined ? undefined : changeHotkey(hotkey);
+    const rejected =
+      hotkey === undefined ? undefined : await changeHotkey(hotkey);
     if (enabled !== undefined && enabled !== store.getSettings().enabled) {
       store.setSettings({ enabled });
       if (enabled) turnOn();
@@ -1431,7 +1444,7 @@ export function createLauncherService(
     await eraseDatabase();
     if (!enabled) turnOff();
     else if (on) {
-      if (face.hotkey()?.accelerator !== hotkey) face.holdHotkey(hotkey);
+      if (face.hotkey()?.accelerator !== hotkey) void holdHotkey(hotkey);
     } else turnOn();
     face.syncMenuBar();
     await icons.clear();
@@ -1532,8 +1545,20 @@ export function createLauncherService(
     }
   };
 
+  /** A screen joined: what the first was told as the launcher turned on,
+   *  this one is told now. */
+  const screenJoined = () => {
+    if (on) {
+      face.turnOn();
+      void holdHotkey(store.getSettings().hotkey);
+      bindings.retake();
+    }
+    face.syncMenuBar();
+  };
+
   return {
     start,
+    screenJoined,
     store,
     apps: () => apps,
     isOn: () => on,

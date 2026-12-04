@@ -7,10 +7,20 @@
 // is checked here for its shape, with the checks the service already had,
 // and checked again by the service, which alone knows what was listed this
 // show. This file imports no Electron, so the core can carry it as it is.
+//
+// The launcher's screen is a connection that called `launcher.attach`. What
+// the core asks of it goes out as events to it alone (see
+// src/launcher/screen.ts), and it answers here, by method: only the screen
+// may, and only to what was asked of it.
+import path from 'node:path';
+
 import type {
   LauncherMethodName,
   LauncherMethods,
+  LauncherScreenContext,
 } from '../../shared/core/launcherApi';
+import { connectionOf, LOCAL_CONNECTION } from '../../shared/core/owner';
+import type { LauncherSettingsState } from '../../shared/launcher/types';
 import { checkHoldItems, checkRelease } from '../../shared/launcher/held';
 import { isValidAccelerator } from '../../shared/launcher/hotkey';
 import { checkTypedRequest } from '../../shared/launcher/params';
@@ -18,11 +28,12 @@ import {
   PERMISSIONS,
   type Permission,
 } from '../../shared/launcher/permissions';
-import { defineMethod, type Method } from '../api/method';
+import { type CallContext, defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { LauncherService, LauncherSettingsService } from '../launcher';
 import { checkPatch } from '../launcher';
 import { checkPaths } from '../launcher/intake';
+import type { LauncherScreens } from '../launcher/screen';
 import { checkSearch } from '../launcher/search';
 
 /** What the methods call: the service's own answers, nothing of its store. */
@@ -52,6 +63,16 @@ export type LauncherMethodsService = Pick<
   | 'typed'
   | 'jobAction'
   | 'menu'
+  | 'nextTimer'
+  | 'cancelTimer'
+  | 'pauseClipboard'
+  | 'resumeClipboard'
+  | 'holdHistory'
+  | 'pillOf'
+  | 'windowActions'
+  | 'launcherPaths'
+  | 'say'
+  | 'openPage'
 > & {
   settings: Pick<
     LauncherSettingsService,
@@ -70,12 +91,48 @@ export type LauncherMethodsService = Pick<
   >;
 };
 
-export type LauncherMethodsDeps = { service: LauncherMethodsService };
+/** What the methods tell, and ask, of the launcher's screen. */
+export type LauncherScreenMethods = Pick<
+  LauncherScreens,
+  | 'attachConnection'
+  | 'shown'
+  | 'hotkeyResult'
+  | 'hotkeyPressed'
+  | 'chosen'
+  | 'context'
+  | 'carriedOut'
+  | 'settingsChanged'
+>;
+
+export type LauncherMethodsDeps = {
+  service: LauncherMethodsService;
+  screens: LauncherScreenMethods;
+};
 
 /** The longest of a page's short ids (a view's, a run's, a pin's), and of
  *  anything else it sends as text: an item id may hold a file's path. */
 const MAX_ID = 1100;
 const MAX_TEXT = 4000;
+
+/** The longest id of something the core asked its screen. */
+const MAX_REQUEST_ID = 64;
+
+/** The most text a screen may say is selected: a long selection is taken
+ *  whole, well inside what one frame may carry. */
+const MAX_SELECTION = 200_000;
+
+/** The longest note the panel is asked to show. */
+const MAX_NOTE = 500;
+
+/** A route of the main window's page: a path, with a query perhaps, and no
+ *  scheme, host or anything that could be taken for one. */
+const ROUTE = /^\/(?!\/)[A-Za-z0-9._~\-/?=&%+]{0,500}$/;
+
+/** What a screen may say opens at login. */
+const OPEN_AT_LOGIN: readonly unknown[] = ['on', 'off', 'needs-approval', null];
+
+/** Where files given to the launcher came from. */
+const VIAS: readonly unknown[] = ['drop', 'dock', 'app'];
 
 /** Methods that take nothing still refuse anything but nothing or `{}`,
  *  so a caller can't hide data in a call that ignores it. */
@@ -119,6 +176,81 @@ function text(value: unknown, max = MAX_TEXT): string {
 /** A view's or form's id; the service knows whether one is open. */
 const viewIdOf = (value: unknown) => text(value, MAX_ID);
 
+/** A yes or no; anything else is refused. */
+function yes(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new Error('Invalid request');
+  return value;
+}
+
+/** The id of something the core asked its screen. */
+const requestIdOf = (value: unknown) => text(value, MAX_REQUEST_ID);
+
+/** The connection a call came on. */
+const connection = (ctx: CallContext) => connectionOf(ctx.owner);
+
+/** What a screen chose: the paths, or null for nothing. One answer only. */
+function checkChosen(raw: unknown): Params<'launcher.chosen'> {
+  const given = only(raw, ['id', 'paths', 'app', 'cancelled']);
+  const id = requestIdOf(given.id);
+  const answers = ['paths', 'app', 'cancelled'].filter(
+    (name) => given[name] !== undefined,
+  );
+  if (answers.length !== 1) throw new Error('Invalid request');
+  if (given.cancelled !== undefined) {
+    if (given.cancelled !== true) throw new Error('Invalid request');
+    return { id, cancelled: true };
+  }
+  if (given.app !== undefined) {
+    const [app] = checkPaths([given.app]);
+    if (path.extname(app) !== '.app') throw new Error('That isn’t an app');
+    return { id, app };
+  }
+  return { id, paths: checkPaths(given.paths) };
+}
+
+/** What a screen says of itself: only these, each of its own type. */
+function checkContext(raw: unknown): LauncherScreenContext {
+  const given = only(raw, [
+    'visible',
+    'canPaste',
+    'pasteReady',
+    'trusted',
+    'openAtLogin',
+    'menuBar',
+    'firstPaint',
+    'selection',
+  ]);
+  const context: LauncherScreenContext = {};
+  for (const name of [
+    'visible',
+    'canPaste',
+    'pasteReady',
+    'trusted',
+    'menuBar',
+  ] as const) {
+    if (given[name] !== undefined) context[name] = yes(given[name]);
+  }
+  if (given.openAtLogin !== undefined) {
+    if (!OPEN_AT_LOGIN.includes(given.openAtLogin)) {
+      throw new Error('Invalid request');
+    }
+    context.openAtLogin =
+      given.openAtLogin as LauncherScreenContext['openAtLogin'];
+  }
+  if (given.firstPaint !== undefined) {
+    if (given.firstPaint !== true) throw new Error('Invalid request');
+    context.firstPaint = true;
+  }
+  if (given.selection !== undefined) {
+    const { id, text: selected } = only(given.selection, ['id', 'text']);
+    context.selection = {
+      id: requestIdOf(id),
+      text: selected === null ? null : text(selected, MAX_SELECTION),
+    };
+  }
+  return context;
+}
+
 type Params<N extends LauncherMethodName> = LauncherMethods[N]['params'];
 type Result<N extends LauncherMethodName> = LauncherMethods[N]['result'];
 
@@ -126,21 +258,30 @@ type Result<N extends LauncherMethodName> = LauncherMethods[N]['result'];
 function launcherMethod<N extends LauncherMethodName>(
   name: N,
   params: (raw: unknown) => Params<N>,
-  run: (params: Params<N>) => Result<N> | Promise<Result<N>>,
+  run: (params: Params<N>, ctx: CallContext) => Result<N> | Promise<Result<N>>,
 ): Method<unknown, unknown> {
   return defineMethod({
     name,
     scope: 'launcher',
     params,
-    run: (_ctx, checked) => run(checked),
+    run: (ctx, checked) => run(checked, ctx),
   }) as Method<unknown, unknown>;
 }
 
 /** Every method of the launcher's service. */
 export function launcherMethods({
   service,
+  screens,
 }: LauncherMethodsDeps): Method<unknown, unknown>[] {
   const { settings } = service;
+  /** Settings › Launcher as a change left it, told to the screen too. */
+  const told = <T extends LauncherSettingsState>(state: T): T => {
+    screens.settingsChanged(state);
+    return state;
+  };
+  const toldAsync = async <T extends LauncherSettingsState>(
+    state: Promise<T>,
+  ): Promise<T> => told(await state);
   return [
     launcherMethod('launcher.state', none, () => service.state()),
     launcherMethod('launcher.search', checkSearch, (request) =>
@@ -152,8 +293,15 @@ export function launcherMethods({
       (raw) => ({ text: text(only(raw, ['text']).text) }),
       ({ text: searched }) => service.searched(searched),
     ),
-    launcherMethod('launcher.shown', none, () => service.shown()),
-    launcherMethod('launcher.hidden', none, () => service.hidden()),
+    // Said by the screen, whose panel it is: it shows or hides.
+    launcherMethod('launcher.shown', none, (_, ctx) => {
+      screens.shown(connection(ctx), true);
+      service.shown();
+    }),
+    launcherMethod('launcher.hidden', none, (_, ctx) => {
+      screens.shown(connection(ctx), false);
+      service.hidden();
+    }),
     launcherMethod(
       'launcher.actions',
       (raw) => {
@@ -255,11 +403,19 @@ export function launcherMethods({
     launcherMethod(
       'launcher.holdFiles',
       (raw) => {
-        const { paths, add } = only(raw, ['paths', 'add']);
-        if (typeof add !== 'boolean') throw new Error('Invalid request');
-        return { paths: checkPaths(paths), add };
+        const { paths, add, via } = only(raw, ['paths', 'add', 'via']);
+        if (via !== undefined && !VIAS.includes(via)) {
+          throw new Error('Invalid request');
+        }
+        return {
+          paths: checkPaths(paths),
+          add: yes(add),
+          ...(via !== undefined && {
+            via: via as NonNullable<Params<'launcher.holdFiles'>['via']>,
+          }),
+        };
       },
-      ({ paths, add }) => service.holdFiles(paths, add, 'drop'),
+      ({ paths, add, via }) => service.holdFiles(paths, add, via ?? 'drop'),
     ),
     launcherMethod(
       'launcher.holdLink',
@@ -312,34 +468,138 @@ export function launcherMethods({
       },
       ({ hotkey }) => service.menu(hotkey),
     ),
+    launcherMethod('launcher.nextTimer', none, () => service.nextTimer()),
+    launcherMethod(
+      'launcher.cancelTimer',
+      (raw) => ({ id: text(only(raw, ['id']).id, MAX_ID) }),
+      // Only a timer the scheduler has is cancelled.
+      ({ id }) => service.cancelTimer(id),
+    ),
+    launcherMethod('launcher.pauseClipboard', none, () =>
+      service.pauseClipboard(),
+    ),
+    launcherMethod('launcher.resumeClipboard', none, () =>
+      service.resumeClipboard(),
+    ),
+    launcherMethod(
+      'launcher.holdHistory',
+      (raw) => ({ on: yes(only(raw, ['on']).on) }),
+      ({ on }) => service.holdHistory(on),
+    ),
+
+    // The launcher's screen: it says it is one, and answers what it is asked.
+    launcherMethod('launcher.attach', none, (_, ctx) => {
+      const from = connection(ctx);
+      // The app's own screen in its process attaches directly, and is told
+      // by its face, never by events the hub would hand to the app whole.
+      if (from === LOCAL_CONNECTION) {
+        throw new Error('This screen attaches in its own process.');
+      }
+      screens.attachConnection(from);
+    }),
+    launcherMethod(
+      'launcher.hotkeyResult',
+      (raw) => {
+        const { id, ok } = only(raw, ['id', 'ok']);
+        return { id: requestIdOf(id), ok: yes(ok) };
+      },
+      ({ id, ok }, ctx) => screens.hotkeyResult(connection(ctx), id, ok),
+    ),
+    launcherMethod(
+      'launcher.hotkeyPressed',
+      (raw) => {
+        const { accelerator } = only(raw, ['accelerator']);
+        if (!isValidAccelerator(accelerator)) throw new Error('Not a hotkey');
+        return { accelerator };
+      },
+      // Only one the screen was asked to take, and was given, runs.
+      ({ accelerator }, ctx) =>
+        screens.hotkeyPressed(connection(ctx), accelerator),
+    ),
+    launcherMethod('launcher.chosen', checkChosen, (chosen, ctx) =>
+      screens.chosen(
+        connection(ctx),
+        chosen.id,
+        chosen.paths ?? (chosen.app !== undefined ? [chosen.app] : null),
+      ),
+    ),
+    launcherMethod('launcher.context', checkContext, (context, ctx) =>
+      screens.context(connection(ctx), context),
+    ),
+    launcherMethod(
+      'launcher.carriedOut',
+      (raw) => {
+        const { id, ok } = only(raw, ['id', 'ok']);
+        return { id: requestIdOf(id), ok: yes(ok) };
+      },
+      ({ id, ok }, ctx) => screens.carriedOut(connection(ctx), id, ok),
+    ),
+    launcherMethod(
+      'launcher.pillOf',
+      (raw) => ({ runId: text(only(raw, ['runId']).runId, MAX_ID) }),
+      ({ runId }) => service.pillOf(runId),
+    ),
+    launcherMethod(
+      'launcher.windowActions',
+      (raw) => {
+        const { given } = only(raw, ['given']);
+        if (!Array.isArray(given)) throw new Error('Nothing was given');
+        return { given };
+      },
+      // Each file is checked by the service: a path, a token it handed
+      // out, or a run's output by its own records.
+      ({ given }) => service.windowActions(given),
+    ),
+    launcherMethod(
+      'launcher.launcherPaths',
+      (raw) => only(raw, ['files', 'jobs']) as Params<'launcher.launcherPaths'>,
+      // Checked as windowActions' files are, and runs by their ids.
+      (request) => service.launcherPaths(request),
+    ),
+    launcherMethod(
+      'launcher.say',
+      (raw) => ({ note: text(only(raw, ['note']).note, MAX_NOTE) }),
+      ({ note }) => service.say(note),
+    ),
+    launcherMethod(
+      'launcher.openPage',
+      (raw) => {
+        const { route } = only(raw, ['route']);
+        if (typeof route !== 'string' || !ROUTE.test(route)) {
+          throw new Error('Not a page of Offlane');
+        }
+        return { route };
+      },
+      ({ route }) => service.openPage(route),
+    ),
 
     launcherMethod('launcher.settings.get', none, () => settings.state()),
     launcherMethod('launcher.settings.set', checkPatch, (patch) =>
-      settings.set(patch),
+      toldAsync(settings.set(patch)),
     ),
     launcherMethod('launcher.settings.resetLearning', none, () =>
       settings.resetLearning(),
     ),
     launcherMethod('launcher.settings.resetDatabase', none, () =>
-      settings.resetDatabase(),
+      toldAsync(settings.resetDatabase()),
     ),
     launcherMethod(
       'launcher.bindings.remove',
       (raw) => ({ itemId: text(only(raw, ['itemId']).itemId) }),
-      ({ itemId }) => settings.removeBinding(itemId),
+      ({ itemId }) => told(settings.removeBinding(itemId)),
     ),
     launcherMethod(
       'launcher.pins.remove',
       (raw) => ({ id: text(only(raw, ['id']).id, MAX_ID) }),
-      ({ id }) => settings.removePin(id),
+      ({ id }) => told(settings.removePin(id)),
     ),
     launcherMethod('launcher.excludedApps.add', none, () =>
-      settings.addExcludedApp(),
+      toldAsync(settings.addExcludedApp()),
     ),
     launcherMethod(
       'launcher.excludedApps.remove',
       (raw) => ({ bundleId: text(only(raw, ['bundleId']).bundleId, 255) }),
-      ({ bundleId }) => settings.removeExcludedApp(bundleId),
+      ({ bundleId }) => told(settings.removeExcludedApp(bundleId)),
     ),
     launcherMethod(
       'launcher.permissions.request',
@@ -351,14 +611,16 @@ export function launcherMethods({
       },
       ({ name }) => settings.requestPermission(name),
     ),
-    launcherMethod('launcher.scripts.openFolder', none, () =>
-      settings.openScriptsFolder(),
-    ),
+    launcherMethod('launcher.scripts.openFolder', none, async () => {
+      const opened = await settings.openScriptsFolder();
+      told(opened.value);
+      return opened;
+    }),
     launcherMethod('launcher.scripts.chooseFolder', none, () =>
-      settings.chooseScriptsFolder(),
+      toldAsync(settings.chooseScriptsFolder()),
     ),
     launcherMethod('launcher.scripts.turnOff', none, () =>
-      settings.turnOffScripts(),
+      toldAsync(settings.turnOffScripts()),
     ),
   ];
 }

@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The launcher's screen as the service reaches it: the safe answers with
+// none, a screen on a connection told by events addressed to it alone, its
+// answers taken only from it and only to what was asked, what it is asked
+// ending in time if it never answers, and everything it held going with it.
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+
+import type {
+  LauncherScreenRequest,
+  LauncherTopic,
+} from '../../../shared/core/launcherApi';
+import {
+  connectionOf,
+  type OwnerKey,
+  pageOf,
+} from '../../../shared/core/owner';
+import type { Principal } from '../../../shared/core/principal';
+import { type Scope, scopes } from '../../../shared/core/scopes';
+import { launcherTopicNames } from '../../../shared/core/launcherApi';
+import { topicRules } from '../../../shared/core/topics';
+import type { LauncherSettingsState } from '../../../shared/launcher/types';
+import type { LauncherFace } from '../../../src/launcher';
+import { LauncherScreens, MAX_PENDING } from '../../../src/launcher/screen';
+import { EventRouter } from '../../../src/transport/events';
+
+type Told = { topic: LauncherTopic; data: unknown; owner: OwnerKey };
+
+function made(waits: Record<string, number> = {}) {
+  const told: Told[] = [];
+  const calls: string[] = [];
+  const screens = new LauncherScreens({
+    emit: (topic, data, owner) => void told.push({ topic, data, owner }),
+    joined: () => void calls.push('joined'),
+    hidden: () => void calls.push('hidden'),
+    menu: (hotkey) => ({
+      hotkey,
+      outputs: [],
+      downloads: [],
+      timers: [],
+      clipboard: 'off',
+      nextTimer: null,
+    }),
+    settings: () => ({ enabled: true }) as LauncherSettingsState,
+    log: () => {},
+    waits,
+    firstPaintMs: 50,
+  });
+  /** The requests made of `connection`'s screen, in order. */
+  const asked = (connection: string) =>
+    told
+      .filter(
+        (one) =>
+          one.topic === 'launcher:screen' &&
+          connectionOf(one.owner) === connection,
+      )
+      .map((one) => one.data as LauncherScreenRequest);
+  const last = (connection: string) => asked(connection).at(-1);
+  return { screens, told, calls, asked, last, face: screens.face };
+}
+
+const idOf = (request: LauncherScreenRequest | undefined) => {
+  assert.ok(request && 'id' in request);
+  return request.id;
+};
+
+describe('with no screen', () => {
+  test('the service gets the safe answers, and nothing is told', async () => {
+    const { face, screens, told } = made();
+    assert.equal(face.visible(), false);
+    assert.equal(face.canPaste(), false);
+    assert.equal(face.trusted(true), false);
+    assert.equal(face.hotkey(), null);
+    assert.deepEqual(
+      face.registerHotkey('Alt+K', () => {}),
+      { ok: false },
+    );
+    assert.equal(await face.holdHotkey('Alt+Space'), false);
+    assert.deepEqual(await face.choose('files'), []);
+    assert.equal(await face.selectedText(), null);
+    assert.equal(await screens.carryOut([{ kind: 'hide' }]), false);
+    face.publish('launcher:held', null);
+    assert.deepEqual(told, []);
+  });
+});
+
+describe('a screen on a connection', () => {
+  test('is told what the service says, addressed to its connection alone', () => {
+    const { screens, told, calls, face } = made();
+    screens.attachConnection('c1');
+    assert.deepEqual(calls, ['joined']);
+    face.publish('launcher:held', null);
+    const held = told.find((one) => one.topic === 'launcher:held');
+    assert.ok(held);
+    assert.equal(connectionOf(held.owner), 'c1');
+    assert.equal(pageOf(held.owner), 'launcher');
+    // Settings are told as it attaches.
+    assert.ok(told.some((one) => one.topic === 'launcher:settings'));
+  });
+
+  test('its hotkey is held only once it says macOS gave it', async () => {
+    const { screens, face, last } = made();
+    screens.attachConnection('c1');
+    const holding = face.holdHotkey('Alt+Space');
+    screens.hotkeyResult('c1', idOf(last('c1')), true);
+    assert.equal(await holding, true);
+    assert.deepEqual(face.hotkey(), { accelerator: 'Alt+Space', ok: true });
+    const refused = face.holdHotkey('Alt+K');
+    screens.hotkeyResult('c1', idOf(last('c1')), false);
+    assert.equal(await refused, false);
+    assert.deepEqual(face.hotkey(), { accelerator: 'Alt+K', ok: false });
+  });
+
+  test('a request never answered ends as refused, in time', async () => {
+    const { screens, face } = made({ hotkey: 20, selection: 20, effects: 20 });
+    // The waits never keep a process alive by themselves; this one is kept
+    // alive while they run out.
+    const alive = setTimeout(() => {}, 5_000);
+    try {
+      screens.attachConnection('c1');
+      assert.equal(await face.holdHotkey('Alt+Space'), false);
+      assert.equal(await face.selectedText(), null);
+      assert.equal(await screens.carryOut([{ kind: 'hide' }]), false);
+    } finally {
+      clearTimeout(alive);
+    }
+  });
+
+  test('answers are taken only from the screen, only to what was asked, and once', async () => {
+    const { screens, face, last } = made();
+    screens.attachConnection('c1');
+    const choosing = face.choose('files');
+    const id = idOf(last('c1'));
+    assert.throws(
+      () => screens.chosen('c2', id, ['/a']),
+      /isn't the launcher's screen/,
+    );
+    assert.throws(() => screens.chosen('c1', 'nope', ['/a']), /Nothing/);
+    // Asked as a dialog, not answered as a hotkey.
+    assert.throws(() => screens.hotkeyResult('c1', id, true), /Nothing/);
+    screens.chosen('c1', id, ['/Users/someone/a.mp4']);
+    assert.deepEqual(await choosing, ['/Users/someone/a.mp4']);
+    assert.throws(() => screens.chosen('c1', id, ['/b']), /Nothing/);
+  });
+
+  test('what is selected comes back with its request’s id, and only then', async () => {
+    const { screens, face, last } = made();
+    screens.attachConnection('c1');
+    const selecting = face.selectedText();
+    const id = idOf(last('c1'));
+    assert.throws(
+      () => screens.context('c1', { selection: { id: '77', text: 'x' } }),
+      /Nothing/,
+    );
+    screens.context('c1', { selection: { id, text: 'hello' } });
+    assert.equal(await selecting, 'hello');
+  });
+
+  test('an item’s hotkey runs only once given, and is let go of only if it was', async () => {
+    const { screens, face, last, asked } = made();
+    screens.attachConnection('c1');
+    let pressed = 0;
+    const given = face.registerHotkey('Alt+K', () => (pressed += 1));
+    screens.hotkeyResult('c1', idOf(last('c1')), true);
+    assert.equal(await given.settled, true);
+    screens.hotkeyPressed('c1', 'Alt+K');
+    assert.equal(pressed, 1);
+    assert.throws(() => screens.hotkeyPressed('c1', 'Alt+J'), /No item/);
+    assert.throws(
+      () => screens.hotkeyPressed('c2', 'Alt+K'),
+      /isn't the launcher's screen/,
+    );
+
+    const refused = face.registerHotkey('Alt+Space', () => (pressed += 1));
+    screens.hotkeyResult('c1', idOf(last('c1')), false);
+    assert.equal(await refused.settled, false);
+    assert.throws(() => screens.hotkeyPressed('c1', 'Alt+Space'), /No item/);
+    // Not given, it may be another's (the panel's own): never let go of.
+    const before = asked('c1').length;
+    face.unregisterHotkey('Alt+Space');
+    assert.equal(asked('c1').length, before);
+    face.unregisterHotkey('Alt+K');
+    assert.deepEqual(last('c1'), {
+      request: 'unregisterHotkey',
+      accelerator: 'Alt+K',
+    });
+    assert.throws(() => screens.hotkeyPressed('c1', 'Alt+K'), /No item/);
+  });
+
+  test('says what it knows, and until then the safe answers stand', () => {
+    const { screens, face } = made();
+    screens.attachConnection('c1');
+    assert.equal(face.trusted(false), false);
+    assert.equal(face.canPaste(), false);
+    assert.equal(face.openAtLogin(), null);
+    screens.context('c1', {
+      trusted: true,
+      canPaste: true,
+      pasteReady: true,
+      openAtLogin: 'on',
+      menuBar: true,
+    });
+    assert.equal(face.trusted(false), true);
+    assert.equal(face.canPaste(), true);
+    assert.equal(face.pasteReady(), true);
+    assert.equal(face.openAtLogin(), 'on');
+    assert.equal(face.menuBarShown(), true);
+    // Another connection's say is refused, and changes nothing.
+    assert.throws(() => screens.context('c2', { trusted: false }));
+    assert.equal(face.trusted(false), true);
+  });
+
+  test('its panel shows and hides as it says, never as another connection says', () => {
+    const { screens, face } = made();
+    screens.attachConnection('c1');
+    screens.shown('c2', true);
+    assert.equal(face.visible(), false);
+    screens.shown('c1', true);
+    assert.equal(face.visible(), true);
+    screens.shown('c1', false);
+    assert.equal(face.visible(), false);
+  });
+
+  test('work waiting for the first frame goes once it is drawn, or after a while', async () => {
+    const { screens, face } = made();
+    screens.attachConnection('c1');
+    const ran: string[] = [];
+    face.afterFirstPaint(() => ran.push('first'));
+    assert.equal(ran.length, 0);
+    screens.context('c1', { firstPaint: true });
+    assert.deepEqual(ran, ['first']);
+    face.afterFirstPaint(() => ran.push('after'));
+    assert.deepEqual(ran, ['first', 'after']);
+
+    const other = made();
+    other.screens.attachConnection('c2');
+    let late = false;
+    other.face.afterFirstPaint(() => (late = true));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(late, true);
+  });
+
+  test('a screen that never answers holds only so much', async () => {
+    const { screens } = made();
+    screens.attachConnection('c1');
+    const waiting = Array.from({ length: MAX_PENDING + 1 }, () =>
+      screens.carryOut([{ kind: 'beep' }]),
+    );
+    // The oldest goes first, as refused.
+    assert.equal(await waiting[0], false);
+  });
+
+  test('the menu is told with the hotkey macOS gave', async () => {
+    const { screens, face, told, last } = made();
+    screens.attachConnection('c1');
+    const holding = face.holdHotkey('Alt+Space');
+    screens.hotkeyResult('c1', idOf(last('c1')), true);
+    await holding;
+    face.syncMenuBar();
+    const menu = told.filter((one) => one.topic === 'launcher:menu').at(-1);
+    assert.ok(menu);
+    assert.equal((menu.data as { hotkey: string }).hotkey, 'Alt+Space');
+  });
+});
+
+describe('a screen going', () => {
+  test('a second replaces the first, which is told it is detached', () => {
+    const { screens, told, calls } = made();
+    screens.attachConnection('c1');
+    screens.attachConnection('c2');
+    const detached = told.filter((one) => one.topic === 'launcher:detached');
+    assert.equal(detached.length, 1);
+    assert.equal(connectionOf(detached[0].owner), 'c1');
+    assert.deepEqual(calls, ['joined', 'joined']);
+    assert.equal(screens.isScreen('c1'), false);
+    assert.equal(screens.isScreen('c2'), true);
+  });
+
+  test('one that attaches again starts afresh, and isn’t told it is detached', () => {
+    const { screens, told, face } = made();
+    screens.attachConnection('c1');
+    screens.context('c1', { trusted: true });
+    screens.attachConnection('c1');
+    assert.equal(
+      told.some((one) => one.topic === 'launcher:detached'),
+      false,
+    );
+    assert.equal(face.trusted(false), false);
+    assert.equal(screens.isScreen('c1'), true);
+  });
+
+  test('its connection closing lets go of all it held, and ends what it was asked', async () => {
+    const { screens, face, calls, last } = made();
+    screens.attachConnection('c1');
+    screens.shown('c1', true);
+    screens.context('c1', { trusted: true, canPaste: true });
+    const given = face.registerHotkey('Alt+K', () => {});
+    screens.hotkeyResult('c1', idOf(last('c1')), true);
+    await given.settled;
+    const choosing = face.choose('app');
+    const selecting = face.selectedText();
+    const pasting = screens.carryOut([
+      { kind: 'paste', content: { text: 'x' } },
+    ]);
+
+    screens.forgetConnection('c2');
+    assert.equal(screens.isScreen('c1'), true);
+    screens.forgetConnection('c1');
+    assert.deepEqual(await choosing, []);
+    assert.equal(await selecting, null);
+    assert.equal(await pasting, false);
+    assert.equal(face.trusted(false), false);
+    assert.equal(face.canPaste(), false);
+    assert.equal(face.visible(), false);
+    assert.equal(face.hotkey(), null);
+    // It showed, so what was found for that show is forgotten.
+    assert.deepEqual(calls, ['joined', 'hidden']);
+    assert.throws(
+      () => screens.hotkeyPressed('c1', 'Alt+K'),
+      /isn't the launcher's screen/,
+    );
+  });
+
+  test('the core stopping lets the screen go first, and none attaches after', async () => {
+    const { screens, face, calls } = made();
+    screens.attachConnection('c1');
+    screens.shown('c1', true);
+    const choosing = face.choose('scripts-folder');
+    screens.close();
+    assert.deepEqual(await choosing, []);
+    assert.equal(screens.isScreen('c1'), false);
+    // The service clears its own panel as it stops.
+    assert.deepEqual(calls, ['joined']);
+    assert.throws(() => screens.attachConnection('c2'), /closing/);
+    screens.attach({} as LauncherFace, async () => true);
+    assert.deepEqual(calls, ['joined']);
+  });
+
+  test('the screen in this process is told it was replaced, as its own face hears', () => {
+    const { screens } = made();
+    const told: string[] = [];
+    const face = {
+      publish: (channel: string) => void told.push(channel),
+      visible: () => false,
+    } as unknown as LauncherFace;
+    screens.attach(face, async () => true);
+    screens.attachConnection('c1');
+    assert.ok(told.includes('launcher:detached'));
+  });
+});
+
+describe('the launcher’s topics', () => {
+  const holder = (principal: Principal, held: Scope[]) => ({
+    connection: 'c1',
+    principal,
+    scopes: new Set(held),
+  });
+  const sink = { closed: false, unsent: 0, send: () => true };
+
+  test('every one needs the launcher scope, and the screen’s requests are never merged', () => {
+    for (const topic of launcherTopicNames) {
+      assert.equal(topicRules[topic].scope, 'launcher', topic);
+    }
+    assert.equal(topicRules['launcher:screen'].kind, 'stream');
+    assert.equal(topicRules['launcher:detached'].kind, 'stream');
+  });
+
+  const refused: [string, ReturnType<typeof holder>][] = [
+    [
+      'the app without it',
+      holder(
+        { kind: 'app' },
+        scopes.filter((scope) => scope !== 'launcher'),
+      ),
+    ],
+    [
+      'a grant handed every scope',
+      holder({ kind: 'grant', grant: 'g', name: 'G' }, [...scopes]),
+    ],
+  ];
+  for (const [who, follower] of refused) {
+    test(`are refused to ${who}`, () => {
+      const router = new EventRouter();
+      const events = router.attach(follower, sink);
+      for (const topic of [
+        'launcher:screen',
+        'launcher:detached',
+        'launcher:settings',
+        'launcher:menu',
+      ]) {
+        const outcome = events.call('subscribe', { topics: [topic] });
+        assert.ok(outcome && 'error' in outcome, topic);
+        assert.equal(outcome.error.code, -32003, topic);
+      }
+    });
+  }
+
+  test('an event addressed to the screen reaches it, and no other follower', () => {
+    const router = new EventRouter();
+    const heard: Record<string, unknown[]> = { c1: [], c2: [] };
+    for (const connection of ['c1', 'c2']) {
+      const events = router.attach(
+        { connection, principal: { kind: 'app' }, scopes: new Set(scopes) },
+        {
+          closed: false,
+          unsent: 0,
+          send: (message: unknown) => {
+            heard[connection].push(message);
+            return true;
+          },
+        },
+      );
+      events.call('subscribe', { topics: ['launcher:screen'] });
+    }
+    router.publish({
+      topic: 'launcher:screen',
+      data: { request: 'turnOn' },
+      owner: 'c2:launcher' as OwnerKey,
+    });
+    assert.equal(heard.c1.length, 0);
+    assert.equal(heard.c2.length, 1);
+  });
+});

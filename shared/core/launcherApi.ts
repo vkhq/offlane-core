@@ -6,10 +6,11 @@
 // which it shows or carries out. Every method and topic here needs the
 // `launcher` scope, which no grant may hold. Types and names only: no
 // Electron, Node or React.
-import type { Acted } from '../launcher/effects';
+import type { Acted, Effect } from '../launcher/effects';
 import type { HeldState } from '../launcher/held';
 import type { TypedAnswer, TypedRequest } from '../launcher/params';
 import type { Permission } from '../launcher/permissions';
+import type { PillView } from '../launcher/pill';
 import type { QuickJob, QuickJobAction } from '../launcher/quickJobs';
 import type {
   ActionDescriptor,
@@ -18,6 +19,7 @@ import type {
   LauncherSettingsPatch,
   LauncherSettingsState,
   LauncherState,
+  OpenAtLogin,
   PasteAnswer,
   ResultsChunk,
   RunRequest,
@@ -34,6 +36,7 @@ import type {
   ViewPatch,
   ViewSection,
 } from '../launcher/views';
+import type { WindowActions } from '../launcher/window';
 import type { JobStatus } from '../types';
 
 /** What the menu bar item's menu lists, as the service says it. */
@@ -60,6 +63,80 @@ export interface LauncherMenu {
     /** Toolkit and engine downloads under way: "Whisper Small: 40%". */
     downloads: readonly string[];
   };
+}
+
+/** The menu bar item's menu as the launcher's screen is told it, with when
+ *  the next timer ends (milliseconds since 1970), for the icon's title. */
+export type LauncherMenuState = LauncherMenu & { nextTimer: number | null };
+
+/** What the person is asked to choose in a dialog. */
+export type LauncherChoice =
+  /** Files to hold, over the panel. */
+  | 'files'
+  /** One file or folder for a quicklink, over the panel. */
+  | 'file-or-folder'
+  /** A JSON file of snippets to import, over the panel. */
+  | 'snippets-file'
+  /** The folder of script commands, over the main window. */
+  | 'scripts-folder'
+  /** An app whose copies clipboard history skips, over the main window. */
+  | 'app';
+
+/**
+ * What the core asks of the launcher's screen, on `launcher:screen`. Those
+ * with an `id` wait for an answer, by method, naming that id: a hotkey's by
+ * `launcher.hotkeyResult`, a dialog's by `launcher.chosen`, the selection's
+ * by `launcher.context`, effects' by `launcher.carriedOut`. One not
+ * answered in time, or whose screen goes, ends as refused or cancelled.
+ */
+export type LauncherScreenRequest =
+  /** The launcher was turned on or off: its panel, hotkey and pill are
+   *  made, or let go of for good. */
+  | { request: 'turnOn' }
+  | { request: 'turnOff' }
+  /** Takes this as the panel's hotkey, in place of any before. */
+  | { request: 'holdHotkey'; id: string; accelerator: string }
+  /** Takes an item's hotkey; each press is told by `launcher.hotkeyPressed`. */
+  | { request: 'registerHotkey'; id: string; accelerator: string }
+  /** Lets go of an item's hotkey it was given. */
+  | { request: 'unregisterHotkey'; accelerator: string }
+  /** Has the person choose, in a dialog. */
+  | { request: 'choose'; id: string; choice: LauncherChoice }
+  /** What is selected in the app in front, once the panel is out of the
+   *  way: answered by `launcher.context { selection: { id, text } }`. */
+  | { request: 'selection'; id: string }
+  /** macOS is to ask the person for Accessibility. */
+  | { request: 'askAccessibility' }
+  /** Offlane is to open at login, or not. */
+  | { request: 'openAtLogin'; on: boolean }
+  /** Follows a hotkey's run near the pointer while there is no panel:
+   *  `launcher.pillOf` says how it goes. */
+  | { request: 'followRun'; runId: string }
+  /** The run followed has moved on: ask `launcher.pillOf` again. */
+  | { request: 'runsChanged' }
+  /** Carries out effects the core started itself (an item's hotkey, a
+   *  timer, a menu bar action), in order, as `launcher.run` returns them. */
+  | { request: 'effects'; id: string; effects: Effect[] };
+
+/** What the launcher's screen alone knows, as it tells the core. Each is
+ *  given when it changes; until one is, the core takes the safe answer
+ *  (hidden, can't paste, not trusted, no menu bar icon). */
+export interface LauncherScreenContext {
+  /** Whether the panel shows now. */
+  visible?: boolean;
+  /** Whether pasting can be done on this Mac, and now. */
+  canPaste?: boolean;
+  pasteReady?: boolean;
+  /** Whether Offlane has Accessibility. */
+  trusted?: boolean;
+  /** Whether Offlane opens at login. */
+  openAtLogin?: OpenAtLogin | null;
+  /** Whether the menu bar icon shows. */
+  menuBar?: boolean;
+  /** The main window's page has drawn its first frame. */
+  firstPaint?: true;
+  /** The answer to a `selection` request: null for nothing selected. */
+  selection?: { id: string; text: string | null };
 }
 
 /** Each method's params and result. A method with no params takes nothing
@@ -115,9 +192,10 @@ export interface LauncherMethods {
     params: { ids: string[]; add?: true };
     result: HeldState | null;
   };
-  /** Holds files dropped on the face, by where they are. */
+  /** Holds files dropped on the face, by where they are; or given to it
+   *  from the Dock or the main window. */
   'launcher.holdFiles': {
-    params: { paths: string[]; add: boolean };
+    params: { paths: string[]; add: boolean; via?: 'drop' | 'dock' | 'app' };
     result: HeldState | null;
   };
   /** Holds a dropped link. */
@@ -140,6 +218,54 @@ export interface LauncherMethods {
 
   // The menu bar item's menu.
   'launcher.menu': { params: { hotkey: string | null }; result: LauncherMenu };
+  /** When the next timer ends, for the menu bar; null with none. */
+  'launcher.nextTimer': { params: undefined; result: number | null };
+  'launcher.cancelTimer': { params: { id: string }; result: void };
+  /** Clipboard history stops keeping copies for a while, or starts again. */
+  'launcher.pauseClipboard': { params: undefined; result: void };
+  'launcher.resumeClipboard': { params: undefined; result: void };
+  /** Copies are left alone while `on`: Offlane itself is writing them. */
+  'launcher.holdHistory': { params: { on: boolean }; result: void };
+
+  // The launcher's screen.
+  /** This connection is the launcher's screen from now on, in place of
+   *  any other, which is told `launcher:detached`. */
+  'launcher.attach': { params: undefined; result: void };
+  /** Whether macOS gave the hotkey a request asked for. */
+  'launcher.hotkeyResult': {
+    params: { id: string; ok: boolean };
+    result: void;
+  };
+  /** An item's hotkey was pressed. */
+  'launcher.hotkeyPressed': { params: { accelerator: string }; result: void };
+  /** What the person chose in a dialog the core asked for: files or
+   *  folders, an app, or nothing. */
+  'launcher.chosen': {
+    /** Exactly one of `paths`, `app` (the app's path) or `cancelled`. */
+    params: { id: string; paths?: string[]; app?: string; cancelled?: true };
+    result: void;
+  };
+  /** What the screen alone knows, as it changes. */
+  'launcher.context': { params: LauncherScreenContext; result: void };
+  /** Whether effects the core asked for were carried out: false for a
+   *  paste that couldn't be made. */
+  'launcher.carriedOut': { params: { id: string; ok: boolean }; result: void };
+  /** A hotkey's run, as the pill shows it; null once it has gone. */
+  'launcher.pillOf': { params: { runId: string }; result: PillView | null };
+  /** The rows the launcher offers for files given to the main window. */
+  'launcher.windowActions': {
+    params: { given: unknown[] };
+    result: WindowActions;
+  };
+  /** The files ⌘⇧K in the main window hands the launcher to hold. */
+  'launcher.launcherPaths': {
+    params: { files?: unknown[]; jobs?: string[] };
+    result: string[];
+  };
+  /** A note for the panel, now or when it next shows. */
+  'launcher.say': { params: { note: string }; result: void };
+  /** Opens a route of the main window's page. */
+  'launcher.openPage': { params: { route: string }; result: Acted<void> };
 
   // Settings › Launcher.
   'launcher.settings.get': { params: undefined; result: LauncherSettingsState };
@@ -221,6 +347,22 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.typed': true,
   'launcher.jobAction': true,
   'launcher.menu': true,
+  'launcher.nextTimer': true,
+  'launcher.cancelTimer': true,
+  'launcher.pauseClipboard': true,
+  'launcher.resumeClipboard': true,
+  'launcher.holdHistory': true,
+  'launcher.attach': true,
+  'launcher.hotkeyResult': true,
+  'launcher.hotkeyPressed': true,
+  'launcher.chosen': true,
+  'launcher.context': true,
+  'launcher.carriedOut': true,
+  'launcher.pillOf': true,
+  'launcher.windowActions': true,
+  'launcher.launcherPaths': true,
+  'launcher.say': true,
+  'launcher.openPage': true,
   'launcher.settings.get': true,
   'launcher.settings.set': true,
   'launcher.settings.resetLearning': true,
@@ -255,6 +397,15 @@ export interface LauncherTopics {
   'launcher:finished': LauncherItem[];
   /** What was noticed as the panel showed (a copied link, the front app). */
   'launcher:context': LauncherContext;
+  /** Settings › Launcher as it is now, after any change made through the
+   *  core, and as a screen attaches. */
+  'launcher:settings': LauncherSettingsState;
+  /** The menu bar item's menu, each time it is to be drawn again. */
+  'launcher:menu': LauncherMenuState;
+  /** What the core asks of its screen. */
+  'launcher:screen': LauncherScreenRequest;
+  /** Another connection is the launcher's screen now; this one is not. */
+  'launcher:detached': null;
 }
 
 export type LauncherTopic = keyof LauncherTopics;
@@ -267,6 +418,10 @@ const topicSet: Record<LauncherTopic, true> = {
   'launcher:jobs': true,
   'launcher:finished': true,
   'launcher:context': true,
+  'launcher:settings': true,
+  'launcher:menu': true,
+  'launcher:screen': true,
+  'launcher:detached': true,
 };
 
 export const launcherTopicNames = Object.freeze(

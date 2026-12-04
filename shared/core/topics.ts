@@ -61,17 +61,23 @@ export type TopicRule =
       change: 'updated' | 'removed';
     };
 
+/** Launcher topics each of whose steps counts: none is ever left out for a
+ *  newer one, and a slow screen is told it lagged. What the core asks of
+ *  its screen is among them, as each request is its own. */
+const launcherSteps: ReadonlySet<LauncherTopic> = new Set([
+  'launcher:results',
+  'launcher:view-patch',
+  'launcher:push-view',
+  'launcher:screen',
+  'launcher:detached',
+]);
+
 const launcherRules = Object.fromEntries(
   launcherTopicNames.map((topic): [LauncherTopic, TopicRule] => [
     topic,
     {
       scope: 'launcher',
-      kind:
-        topic === 'launcher:results' ||
-        topic === 'launcher:view-patch' ||
-        topic === 'launcher:push-view'
-          ? 'stream'
-          : 'state',
+      kind: launcherSteps.has(topic) ? 'stream' : 'state',
     },
   ]),
 ) as Record<LauncherTopic, TopicRule>;

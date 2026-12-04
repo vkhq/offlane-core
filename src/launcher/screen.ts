@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The launcher's screen, as the service reaches it: whichever one is
+// attached now, in this process or on a connection of the socket. The
+// service asks one `LauncherFace` and hands effects to one `CarryOut`; here
+// they go to the screen of the moment, or, with none, get the safe answers
+// (nothing shows, no hotkey is held, nothing can be pasted, no dialog is
+// shown). At most one screen at a time: one that attaches replaces the one
+// before, which is told `launcher:detached`.
+//
+// A screen on a connection is told what the service says, and what the core
+// asks of it, as events addressed to that connection alone: never to another
+// that follows the same topics. What the core needs back (whether a hotkey
+// was given, what was chosen in a dialog, what is selected, whether a paste
+// was made) it answers by method, naming the request's id. Everything else
+// the service asks without waiting (can it paste, is it trusted, does the
+// panel show) is what the screen last reported, the safe answer until it
+// has. When its connection closes, all of that goes: its hotkeys count as
+// let go of, its dialogs as cancelled, what it reported as never said. The
+// service keeps running.
+//
+// No Electron import: the hub and the service come in as functions, so the
+// tests run under plain Node.
+
+import { randomBytes } from 'node:crypto';
+
+import {
+  type LauncherChoice,
+  type LauncherMenuState,
+  type LauncherScreenContext,
+  type LauncherScreenRequest,
+  type LauncherTopic,
+} from '../../shared/core/launcherApi';
+import { ownerKey, type OwnerKey } from '../../shared/core/owner';
+import type { Effect } from '../../shared/launcher/effects';
+import type {
+  LauncherSettingsState,
+  OpenAtLogin,
+} from '../../shared/launcher/types';
+import type { CarryOut } from './effects';
+import type { LauncherFace } from './index';
+
+/** How long the core waits for its screen to answer, by what it asked.
+ *  One not answered by then ends as refused or cancelled. */
+export const SCREEN_WAITS_MS = {
+  /** Whether macOS gave a hotkey. */
+  hotkey: 5_000,
+  /** What is selected in the app in front. */
+  selection: 3_000,
+  /** Effects carried out, a paste among them. */
+  effects: 30_000,
+  /** A dialog, which the person may take a while over. */
+  choose: 15 * 60_000,
+};
+
+/** How long work waiting for the main window's first frame waits at most:
+ *  a screen that never says it was drawn doesn't hold it up for good. */
+export const FIRST_PAINT_MS = 10_000;
+
+/** Requests one screen may have unanswered at once; past that the oldest
+ *  ends as if refused, so a screen that never answers holds nothing up. */
+export const MAX_PENDING = 256;
+
+/** The page part of the owner key the screen's events are addressed by.
+ *  Only the connection decides who hears them. */
+const SCREEN_PAGE = 'launcher';
+
+type Waits = typeof SCREEN_WAITS_MS;
+type Kind = keyof Waits;
+
+/** A request waiting for its answer. */
+interface Pending {
+  kind: Kind;
+  settle: (value: unknown) => void;
+  fallback: unknown;
+  timer: NodeJS.Timeout;
+}
+
+export interface LauncherScreensDeps {
+  /** Tells one connection an event on a launcher topic: the core's hub,
+   *  addressed to that connection alone. */
+  emit: (topic: LauncherTopic, data: unknown, owner: OwnerKey) => void;
+  /** A screen joined, in place of any before: the service is told, and
+   *  tells it what it needs to know (see LauncherLife.screenJoined). */
+  joined: () => void;
+  /** The panel went with its screen while it showed: what was found for
+   *  that show is forgotten, as if it had hidden. */
+  hidden: () => void;
+  /** The menu bar's menu as it is now, given the panel's hotkey. */
+  menu: (hotkey: string | null) => LauncherMenuState;
+  /** Settings › Launcher as it is now. */
+  settings: () => LauncherSettingsState;
+  /** For the core's log. */
+  log?: (line: string) => void;
+  /** For tests: shorter waits. */
+  waits?: Partial<Waits>;
+  firstPaintMs?: number;
+}
+
+/** One screen, as the slot uses it: what the service asks, how effects are
+ *  carried out, and how it is let go of. */
+interface Screen {
+  readonly face: LauncherFace;
+  readonly carryOut: CarryOut;
+  /** It is replaced by another (`replaced`) or its connection closed. */
+  leave(replaced: boolean): void;
+}
+
+/** Why an answer from a connection is refused. */
+const NOT_THE_SCREEN = "This connection isn't the launcher's screen.";
+const NOT_ASKED = 'Nothing was asked by that id.';
+
+/**
+ * The launcher's screen of the moment, and the one face and executor the
+ * service is given, which reach it. Make one before the service, give it
+ * `face` and `carryOut`, and give the screen's methods to the method table.
+ */
+export class LauncherScreens {
+  readonly #deps: LauncherScreensDeps;
+  #current: Screen | null = null;
+  #closed = false;
+
+  /** What the service asks: the screen of the moment, or the safe answer. */
+  readonly face: LauncherFace;
+  /** Carries effects out on the screen of the moment; with none, nothing is
+   *  carried out, and a paste wasn't made. */
+  readonly carryOut: CarryOut = (effects) =>
+    this.#current ? this.#current.carryOut(effects) : Promise.resolve(false);
+
+  constructor(deps: LauncherScreensDeps) {
+    this.#deps = deps;
+    this.face = faceSlot(() => this.#current?.face ?? null);
+  }
+
+  /** The screen in this process, which answers the service itself. */
+  attach(face: LauncherFace, carryOut: CarryOut): void {
+    if (this.#closed) return;
+    this.#join(new LocalScreen(face, carryOut));
+  }
+
+  /**
+   * The core is stopping: the screen is let go of before the service stops,
+   * so nothing it was asked waits on, and nothing attaches after. Its panel
+   * isn't cleared: the service clears all of it as it stops.
+   */
+  close(): void {
+    this.#closed = true;
+    const now = this.#current;
+    this.#current = null;
+    now?.leave(false);
+  }
+
+  /** A connection is the launcher's screen from now on. One already that
+   *  attaches again starts afresh, and is told nothing of being replaced. */
+  attachConnection(connection: string): void {
+    if (this.#closed) throw new Error('Offlane is closing.');
+    const owner = ownerKey(connection, SCREEN_PAGE);
+    const now = this.#current;
+    if (now instanceof ConnectedScreen && now.connection === connection) {
+      this.#current = null;
+      this.#leave(now, false);
+    }
+    this.#join(new ConnectedScreen(connection, owner, this.#deps));
+  }
+
+  /** Whether this connection is the launcher's screen now. */
+  isScreen(connection: string): boolean {
+    const now = this.#current;
+    return now instanceof ConnectedScreen && now.connection === connection;
+  }
+
+  /** A connection closed: if it was the screen, there is none now. */
+  forgetConnection(connection: string): void {
+    const now = this.#current;
+    if (now instanceof ConnectedScreen && now.connection === connection) {
+      this.#current = null;
+      this.#leave(now, false);
+    }
+  }
+
+  /** Settings › Launcher changed through the core: the screen is told. */
+  settingsChanged(state: LauncherSettingsState): void {
+    this.#current?.face.publish('launcher:settings', state);
+  }
+
+  // --- What the screen answers, each from its own connection alone --------
+
+  /** The panel showed (`launcher.shown`) or hid (`launcher.hidden`), as
+   *  told on `connection`. Another connection's say changes nothing. */
+  shown(connection: string, visible: boolean): void {
+    this.#screenOf(connection, false)?.report({ visible });
+  }
+
+  hotkeyResult(connection: string, id: string, ok: boolean): void {
+    this.#screen(connection).answer(id, 'hotkey', ok);
+  }
+
+  hotkeyPressed(connection: string, accelerator: string): void {
+    this.#screen(connection).pressed(accelerator);
+  }
+
+  /** What was chosen: the paths, or null for nothing. */
+  chosen(connection: string, id: string, paths: string[] | null): void {
+    this.#screen(connection).answer(id, 'choose', paths ?? []);
+  }
+
+  context(connection: string, context: LauncherScreenContext): void {
+    const screen = this.#screen(connection);
+    // The answer is checked before anything it says is taken.
+    const { selection } = context;
+    if (selection) screen.check(selection.id, 'selection');
+    screen.report(context);
+    if (selection) screen.answer(selection.id, 'selection', selection.text);
+  }
+
+  carriedOut(connection: string, id: string, ok: boolean): void {
+    this.#screen(connection).answer(id, 'effects', ok);
+  }
+
+  // ------------------------------------------------------------------------
+
+  #join(screen: Screen) {
+    const before = this.#current;
+    this.#current = screen;
+    if (before) this.#leave(before, true);
+    try {
+      this.#deps.joined();
+      screen.face.publish('launcher:settings', this.#deps.settings());
+    } catch (error) {
+      this.#log(`The launcher's screen couldn't be got ready: ${error}`);
+    }
+  }
+
+  /** Lets a screen go: what it showed for a show is forgotten. */
+  #leave(screen: Screen, replaced: boolean) {
+    const showed = screen.face.visible();
+    try {
+      screen.leave(replaced);
+    } catch (error) {
+      this.#log(`The launcher's screen couldn't be let go of: ${error}`);
+    }
+    if (!showed) return;
+    try {
+      this.#deps.hidden();
+    } catch (error) {
+      this.#log(`The launcher's panel couldn't be cleared: ${error}`);
+    }
+  }
+
+  #screenOf(connection: string, refuse: boolean): ConnectedScreen | null {
+    const now = this.#current;
+    if (now instanceof ConnectedScreen && now.connection === connection) {
+      return now;
+    }
+    if (refuse) throw new Error(NOT_THE_SCREEN);
+    return null;
+  }
+
+  #screen(connection: string): ConnectedScreen {
+    return this.#screenOf(connection, true) as ConnectedScreen;
+  }
+
+  #log(line: string) {
+    try {
+      (this.#deps.log ?? console.error)(`[launcher] ${line}`);
+    } catch {
+      // A log that fails tells no one less.
+    }
+  }
+}
+
+/** The screen in this process: the face and executor it was given. */
+class LocalScreen implements Screen {
+  constructor(
+    readonly face: LauncherFace,
+    readonly carryOut: CarryOut,
+  ) {}
+
+  leave(replaced: boolean): void {
+    if (replaced) this.face.publish('launcher:detached', null);
+  }
+}
+
+/**
+ * A screen on a connection of the socket. What the service tells it, and
+ * asks of it, goes as events to that connection; what it last said of
+ * itself is kept here, and goes with it.
+ */
+class ConnectedScreen implements Screen {
+  readonly face: LauncherFace;
+  readonly carryOut: CarryOut;
+  readonly #owner: OwnerKey;
+  readonly #deps: LauncherScreensDeps;
+  readonly #waits: Waits;
+  readonly #pending = new Map<string, Pending>();
+  /** Items' hotkeys asked for, by accelerator, and what each does. */
+  readonly #items = new Map<string, { onPress: () => void; ok: boolean }>();
+  /** Work waiting for the main window's first frame. */
+  #painting: (() => void)[] = [];
+  #paintTimer: NodeJS.Timeout | null = null;
+  #hotkey: { accelerator: string; ok: boolean } | null = null;
+  #context: Required<Omit<LauncherScreenContext, 'selection' | 'firstPaint'>> =
+    {
+      visible: false,
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+      openAtLogin: null,
+      menuBar: false,
+    };
+  #painted = false;
+  #gone = false;
+
+  constructor(
+    readonly connection: string,
+    owner: OwnerKey,
+    deps: LauncherScreensDeps,
+  ) {
+    this.#owner = owner;
+    this.#deps = deps;
+    this.#waits = { ...SCREEN_WAITS_MS, ...deps.waits };
+    this.carryOut = (effects: Effect[]) =>
+      this.#ask<boolean>('effects', false, (id) => ({
+        request: 'effects',
+        id,
+        effects,
+      }));
+    this.face = {
+      publish: (channel, data) => this.#emit(channel as LauncherTopic, data),
+      visible: () => this.#context.visible,
+      turnOn: () => this.#request({ request: 'turnOn' }),
+      turnOff: () => {
+        // Its hotkeys go with its panel.
+        this.#hotkey = null;
+        this.#request({ request: 'turnOff' });
+      },
+      holdHotkey: (accelerator) =>
+        this.#ask<boolean>('hotkey', false, (id) => ({
+          request: 'holdHotkey',
+          id,
+          accelerator,
+        })).then((ok) => {
+          if (!this.#gone) this.#hotkey = { accelerator, ok };
+          return ok;
+        }),
+      hotkey: () => this.#hotkey,
+      registerHotkey: (accelerator, onPress) => {
+        const entry = { onPress, ok: true };
+        this.#items.set(accelerator, entry);
+        const settled = this.#ask<boolean>('hotkey', false, (id) => ({
+          request: 'registerHotkey',
+          id,
+          accelerator,
+        })).then((ok) => {
+          if (this.#items.get(accelerator) === entry) entry.ok = ok;
+          return ok;
+        });
+        return { ok: true, settled };
+      },
+      unregisterHotkey: (accelerator) => {
+        // One it wasn't given may be another's: the panel's own, even.
+        const entry = this.#items.get(accelerator);
+        if (!entry) return;
+        this.#items.delete(accelerator);
+        if (entry.ok) {
+          this.#request({ request: 'unregisterHotkey', accelerator });
+        }
+      },
+      syncMenuBar: () => {
+        const hotkey = this.#hotkey?.ok ? this.#hotkey.accelerator : null;
+        this.#emit('launcher:menu', this.#deps.menu(hotkey));
+      },
+      menuBarShown: () => this.#context.menuBar,
+      choose: (choice: LauncherChoice) =>
+        this.#ask<string[]>('choose', [], (id) => ({
+          request: 'choose',
+          id,
+          choice,
+        })),
+      canPaste: () => this.#context.canPaste,
+      pasteReady: () => this.#context.pasteReady,
+      selectedText: () =>
+        this.#ask<string | null>('selection', null, (id) => ({
+          request: 'selection',
+          id,
+        })),
+      trusted: (ask) => {
+        if (ask) this.#request({ request: 'askAccessibility' });
+        return this.#context.trusted;
+      },
+      openAtLogin: () => this.#context.openAtLogin,
+      setOpenAtLogin: (on) => this.#request({ request: 'openAtLogin', on }),
+      afterFirstPaint: (fn) => {
+        if (this.#painted || this.#gone) {
+          fn();
+          return;
+        }
+        this.#painting.push(fn);
+        this.#paintTimer ??= setTimeout(
+          () => this.#paint(),
+          this.#deps.firstPaintMs ?? FIRST_PAINT_MS,
+        );
+        // Never what keeps the process alive.
+        this.#paintTimer.unref();
+      },
+      followRun: (runId) => this.#request({ request: 'followRun', runId }),
+      runsChanged: () => this.#request({ request: 'runsChanged' }),
+    };
+  }
+
+  /** What the screen said of itself; the rest stays as it was. */
+  report(context: LauncherScreenContext): void {
+    if (this.#gone) return;
+    const now = this.#context;
+    if (context.visible !== undefined) now.visible = context.visible;
+    if (context.canPaste !== undefined) now.canPaste = context.canPaste;
+    if (context.pasteReady !== undefined) now.pasteReady = context.pasteReady;
+    if (context.trusted !== undefined) now.trusted = context.trusted;
+    if (context.openAtLogin !== undefined) {
+      now.openAtLogin = context.openAtLogin;
+    }
+    if (context.menuBar !== undefined) now.menuBar = context.menuBar;
+    if (context.firstPaint) this.#paint();
+  }
+
+  /** Refuses an answer to something not asked, or asked as another kind. */
+  check(id: string, kind: Kind): void {
+    if (this.#pending.get(id)?.kind !== kind) throw new Error(NOT_ASKED);
+  }
+
+  /** The answer to request `id`, which must be one of `kind` still
+   *  waiting; anything else is refused, and changes nothing. */
+  answer(id: string, kind: Kind, value: unknown): void {
+    this.check(id, kind);
+    this.#settle(id, value);
+  }
+
+  /** An item's hotkey was pressed: only one asked for and given runs. */
+  pressed(accelerator: string): void {
+    const entry = this.#items.get(accelerator);
+    if (!entry?.ok) throw new Error('No item has that hotkey.');
+    entry.onPress();
+  }
+
+  leave(replaced: boolean): void {
+    if (this.#gone) return;
+    // Told while it is still the one addressed, before all is let go of.
+    if (replaced) this.#emit('launcher:detached', null);
+    this.#gone = true;
+    // A map goes on past an entry deleted as it is reached.
+    for (const id of this.#pending.keys()) this.#settle(id, undefined);
+    this.#items.clear();
+    this.#hotkey = null;
+    this.#context = {
+      visible: false,
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+      openAtLogin: null,
+      menuBar: false,
+    };
+    // What waited for its first frame needs no screen: it goes ahead.
+    this.#paint();
+  }
+
+  #paint() {
+    this.#painted = true;
+    if (this.#paintTimer) clearTimeout(this.#paintTimer);
+    this.#paintTimer = null;
+    for (const fn of this.#painting.splice(0)) {
+      try {
+        fn();
+      } catch (error) {
+        this.#log(`Work after the first frame failed: ${error}`);
+      }
+    }
+  }
+
+  #emit(topic: LauncherTopic, data: unknown) {
+    if (this.#gone) return;
+    try {
+      this.#deps.emit(topic, data, this.#owner);
+    } catch (error) {
+      this.#log(`The launcher's screen couldn't be told ${topic}: ${error}`);
+    }
+  }
+
+  #request(request: LauncherScreenRequest) {
+    this.#emit('launcher:screen', request);
+  }
+
+  /**
+   * Asks the screen, and waits for its answer: `fallback` if it doesn't
+   * answer in time, or goes first. A screen already gone is not asked.
+   */
+  #ask<T>(
+    kind: Kind,
+    fallback: T,
+    request: (id: string) => LauncherScreenRequest,
+  ): Promise<T> {
+    if (this.#gone) return Promise.resolve(fallback);
+    // Not to be guessed: only the screen that was asked may answer, and an
+    // answer to a dialog can choose the folder scripts run from.
+    const id = randomBytes(9).toString('base64url');
+    const answered = new Promise<T>((resolve) => {
+      const timer = setTimeout(
+        () => this.#settle(id, undefined),
+        this.#waits[kind],
+      );
+      timer.unref();
+      this.#pending.set(id, {
+        kind,
+        settle: (value) => resolve(value as T),
+        fallback,
+        timer,
+      });
+    });
+    // The oldest still waiting goes first.
+    while (this.#pending.size > MAX_PENDING) {
+      const oldest = this.#pending.keys().next().value;
+      if (oldest === undefined) break;
+      this.#settle(oldest, undefined);
+    }
+    this.#request(request(id));
+    return answered;
+  }
+
+  /** Ends request `id` with `value`, or its fallback for undefined. */
+  #settle(id: string, value: unknown) {
+    const pending = this.#pending.get(id);
+    if (!pending) return;
+    this.#pending.delete(id);
+    clearTimeout(pending.timer);
+    pending.settle(value === undefined ? pending.fallback : value);
+  }
+
+  #log(line: string) {
+    try {
+      (this.#deps.log ?? console.error)(`[launcher] ${line}`);
+    } catch {
+      // A log that fails tells no one less.
+    }
+  }
+}
+
+/**
+ * The launcher's screen as the service asks it, before and after one is
+ * there: with none, it shows nothing, holds no hotkey and is given no
+ * choice, and work that waits for the first paint waits a second, as it
+ * would after one.
+ */
+function faceSlot(screen: () => LauncherFace | null): LauncherFace {
+  return {
+    publish: (channel, data) => screen()?.publish(channel, data),
+    visible: () => screen()?.visible() ?? false,
+    turnOn: () => screen()?.turnOn(),
+    turnOff: () => screen()?.turnOff(),
+    holdHotkey: (accelerator) => screen()?.holdHotkey(accelerator) ?? false,
+    hotkey: () => screen()?.hotkey() ?? null,
+    registerHotkey: (accelerator, onPress) =>
+      screen()?.registerHotkey(accelerator, onPress) ?? { ok: false },
+    unregisterHotkey: (accelerator) => screen()?.unregisterHotkey(accelerator),
+    syncMenuBar: () => screen()?.syncMenuBar(),
+    menuBarShown: () => screen()?.menuBarShown() ?? false,
+    choose: (choice) => screen()?.choose(choice) ?? Promise.resolve([]),
+    canPaste: () => screen()?.canPaste() ?? false,
+    pasteReady: () => screen()?.pasteReady() ?? false,
+    selectedText: () => screen()?.selectedText() ?? Promise.resolve(null),
+    trusted: (ask) => screen()?.trusted(ask) ?? false,
+    openAtLogin: (): OpenAtLogin | null => screen()?.openAtLogin() ?? null,
+    setOpenAtLogin: (on) => screen()?.setOpenAtLogin(on),
+    afterFirstPaint: (fn) => {
+      const now = screen();
+      if (now) now.afterFirstPaint(fn);
+      // Never what keeps the process alive.
+      else setTimeout(fn, 1000).unref();
+    },
+    followRun: (runId) => screen()?.followRun(runId),
+    runsChanged: () => screen()?.runsChanged(),
+  };
+}

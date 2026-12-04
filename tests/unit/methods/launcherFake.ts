@@ -1,6 +1,9 @@
 // A stand-in for the launcher's service, for the tests of its methods and
 // of the channels that call them.
-import type { LauncherMethodsService } from '../../../src/methods/launcher';
+import type {
+  LauncherMethodsService,
+  LauncherScreenMethods,
+} from '../../../src/methods/launcher';
 
 /** A service that answers each call with something plain, and keeps what
  *  it was asked, in order. */
@@ -58,6 +61,16 @@ export function fakeLauncherService() {
       timers: [],
       clipboard: 'off',
     })),
+    nextTimer: answer('nextTimer', null),
+    cancelTimer: answer('cancelTimer'),
+    pauseClipboard: answer('pauseClipboard'),
+    resumeClipboard: answer('resumeClipboard'),
+    holdHistory: answer('holdHistory'),
+    pillOf: answer('pillOf', null),
+    windowActions: answer('windowActions', async () => ({ rows: [] })),
+    launcherPaths: answer('launcherPaths', async () => []),
+    say: answer('say'),
+    openPage: answer('openPage', async () => acted(undefined)),
     settings: {
       state: answer('settings.state', state),
       set: answer('settings.set', async () => state),
@@ -80,5 +93,15 @@ export function fakeLauncherService() {
       turnOffScripts: answer('settings.turnOffScripts', async () => state),
     },
   } as unknown as LauncherMethodsService;
-  return { service, calls };
+  const screens: LauncherScreenMethods = {
+    attachConnection: answer('screens.attachConnection'),
+    shown: answer('screens.shown'),
+    hotkeyResult: answer('screens.hotkeyResult'),
+    hotkeyPressed: answer('screens.hotkeyPressed'),
+    chosen: answer('screens.chosen'),
+    context: answer('screens.context'),
+    carriedOut: answer('screens.carriedOut'),
+    settingsChanged: answer('screens.settingsChanged'),
+  };
+  return { service, screens, calls };
 }

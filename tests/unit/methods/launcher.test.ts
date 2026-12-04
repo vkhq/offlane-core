@@ -24,8 +24,11 @@ const context = (
 ): CallContext => ({
   principal,
   scopes: held,
+  // The app on a connection of its own, as the launcher's screen comes.
   owner:
-    principal.kind === 'app' ? localOwner(1) : ownerKey('c1', principal.kind),
+    principal.kind === 'app'
+      ? ownerKey('app1', 1)
+      : ownerKey('c1', principal.kind),
   signal: new AbortController().signal,
   audit: () => {},
 });
@@ -40,7 +43,10 @@ const grantPrincipal: Principal = {
 function made() {
   const fake = fakeLauncherService();
   const registry = new Registry({ hidden: ['/Users/someone'] });
-  addLauncherMethods(registry, { service: fake.service });
+  addLauncherMethods(registry, {
+    service: fake.service,
+    screens: fake.screens,
+  });
   return { registry, ...fake };
 }
 
@@ -68,18 +74,30 @@ const goodParams: Record<string, unknown> = {
   'launcher.pins.remove': { id: 'tool:compress-video' },
   'launcher.excludedApps.remove': { bundleId: 'com.example.app' },
   'launcher.permissions.request': { name: 'accessibility' },
+  'launcher.cancelTimer': { id: 't1' },
+  'launcher.holdHistory': { on: true },
+  'launcher.hotkeyResult': { id: '1', ok: true },
+  'launcher.hotkeyPressed': { accelerator: 'Alt+Space' },
+  'launcher.chosen': { id: '1', paths: ['/Users/someone/a.mp4'] },
+  'launcher.context': { canPaste: true },
+  'launcher.carriedOut': { id: '1', ok: true },
+  'launcher.pillOf': { runId: 'r1' },
+  'launcher.windowActions': { given: [{ token: 'abc' }] },
+  'launcher.launcherPaths': { files: [{ token: 'abc' }] },
+  'launcher.say': { note: 'Copied' },
+  'launcher.openPage': { route: '/history' },
 };
 
 describe('the launcher as methods', () => {
   test('every method of the contract is made, and nothing else', () => {
-    const { service } = fakeLauncherService();
-    const names = launcherMethods({ service }).map(({ name }) => name);
+    const { service, screens } = fakeLauncherService();
+    const names = launcherMethods({ service, screens }).map(({ name }) => name);
     assert.deepEqual([...names].sort(), [...launcherMethodNames].sort());
   });
 
   test('every one needs the launcher scope', () => {
-    const { service } = fakeLauncherService();
-    for (const method of launcherMethods({ service })) {
+    const { service, screens } = fakeLauncherService();
+    for (const method of launcherMethods({ service, screens })) {
       assert.equal(method.scope, 'launcher', method.name);
     }
   });
@@ -111,6 +129,15 @@ describe('the launcher as methods', () => {
       calls.map(({ name }) => name),
       ['search', 'run'],
     );
+  });
+
+  test('the screen in the app’s own process can’t attach by method', async () => {
+    const { registry, calls } = made();
+    const inProcess = { ...app, owner: localOwner(1) };
+    const outcome = await registry.call('launcher.attach', inProcess, {});
+    assert.ok('error' in outcome);
+    assert.equal(outcome.error.code, errorCodes.failed);
+    assert.deepEqual(calls, []);
   });
 
   describe('refused to whoever lacks the launcher scope', () => {
@@ -189,6 +216,37 @@ describe('the launcher as methods', () => {
       ['launcher.excludedApps.remove', { bundleId: 3 }],
       ['launcher.permissions.request', { name: 'camera' }],
       ['launcher.scripts.turnOff', { folder: '/tmp' }],
+      ['launcher.nextTimer', { id: 't1' }],
+      ['launcher.cancelTimer', { id: 5 }],
+      ['launcher.holdHistory', { on: 'yes' }],
+      ['launcher.attach', { as: 'screen' }],
+      ['launcher.hotkeyResult', { id: '1', ok: 1 }],
+      ['launcher.hotkeyResult', { id: 'x'.repeat(65), ok: true }],
+      ['launcher.hotkeyPressed', { accelerator: 'rm -rf' }],
+      ['launcher.chosen', { id: '1' }],
+      ['launcher.chosen', { id: '1', paths: ['/a'], cancelled: true }],
+      ['launcher.chosen', { id: '1', paths: ['relative/a'] }],
+      ['launcher.chosen', { id: '1', paths: [] }],
+      ['launcher.chosen', { id: '1', app: '/Applications/Tool' }],
+      ['launcher.chosen', { id: '1', cancelled: false }],
+      ['launcher.context', { canPaste: 'yes' }],
+      ['launcher.context', { openAtLogin: 'always' }],
+      ['launcher.context', { firstPaint: false }],
+      ['launcher.context', { frontApp: 'Finder' }],
+      ['launcher.context', { selection: { id: '1', text: 5 } }],
+      [
+        'launcher.context',
+        { selection: { id: '1', text: 'x'.repeat(200_001) } },
+      ],
+      ['launcher.carriedOut', { id: '1' }],
+      ['launcher.pillOf', { runId: null }],
+      ['launcher.windowActions', { given: 'all' }],
+      ['launcher.launcherPaths', { files: [], more: 1 }],
+      ['launcher.say', { note: 'x'.repeat(501) }],
+      ['launcher.openPage', { route: 'https://example.com/' }],
+      ['launcher.openPage', { route: '//example.com/' }],
+      ['launcher.openPage', { route: '/history\n' }],
+      ['launcher.holdFiles', { paths: ['/a'], add: true, via: 'net' }],
     ];
     for (const [name, params] of refused) {
       test(`${name} ${JSON.stringify(params).slice(0, 60)}`, async () => {

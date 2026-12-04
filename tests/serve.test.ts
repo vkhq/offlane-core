@@ -496,8 +496,8 @@ describe(
   () => {
     test('searches and runs a launcher action, and is refused everything else', async () => {
       const { core, serving } = await serve();
-      const { service, calls } = fakeLauncherService();
-      addLauncherMethods(core.registry, { service });
+      const { service, screens, calls } = fakeLauncherService();
+      addLauncherMethods(core.registry, { service, screens });
       const principal: Principal = { kind: 'launcher' };
       const held = scopesFor(principal);
       assert.deepEqual([...held].sort(), ['catalog.read', 'launcher']);
@@ -749,10 +749,10 @@ describe('how peers are checked', () => {
 describe('the API schema', { timeout: 60_000 }, () => {
   test('names every method in the method table, each with its scope, and no others', async () => {
     const { core } = await serve();
-    const { service } = fakeLauncherService();
+    const { service, screens } = fakeLauncherService();
     // The launcher's service runs in the core once it moves there; its
     // methods are part of the API already.
-    addLauncherMethods(core.registry, { service });
+    addLauncherMethods(core.registry, { service, screens });
     // So are the core's own, which its process adds with its life.
     addCoreMethods(core.registry, {
       life: {

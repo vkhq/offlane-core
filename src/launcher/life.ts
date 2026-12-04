@@ -124,7 +124,10 @@ export function downloadLines({
 }
 
 export interface LauncherLifeDeps {
-  service: Pick<LauncherService, 'start' | 'stop' | 'store' | 'menu'> & {
+  service: Pick<
+    LauncherService,
+    'start' | 'screenJoined' | 'stop' | 'store' | 'menu'
+  > & {
     /** Whether clipboard history is recording, paused, or neither. */
     clipboardState(): ClipboardState;
   };
@@ -155,6 +158,17 @@ export class LauncherLife {
     if (this.#started || this.#stopped) return;
     this.#started = true;
     this.#deps.service.start();
+  }
+
+  /**
+   * A screen has joined, in place of any before. The service starts with
+   * the first, where it doesn't start with the core; a screen that joins
+   * later is told what the first was. Nothing once the core has stopped.
+   */
+  screenJoined(): void {
+    if (this.#stopped) return;
+    if (!this.#started) this.start();
+    else this.#deps.service.screenJoined();
   }
 
   /**

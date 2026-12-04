@@ -129,6 +129,7 @@ function fakeService() {
   let jobs: Job[] = [];
   const service: LauncherLifeDeps['service'] = {
     start: () => void calls.push('start'),
+    screenJoined: () => void calls.push('screenJoined'),
     stop: () => void calls.push('stop'),
     store: {
       flush: () => void calls.push('flush'),
@@ -176,6 +177,21 @@ describe('the launcher’s life in the core', () => {
     unstarted.stop();
     unstarted.start();
     assert.deepEqual(never.calls, ['stop', 'flush']);
+  });
+
+  test('a screen joining starts the service, then tells it of each later one', () => {
+    const fake = fakeService();
+    const life = new LauncherLife({
+      service: fake.service,
+      jobs: () => 0,
+      toolkits: () => [],
+      engineDownloads: () => ({}),
+    });
+    life.screenJoined();
+    life.screenJoined();
+    life.stop();
+    life.screenJoined();
+    assert.deepEqual(fake.calls, ['start', 'screenJoined', 'stop', 'flush']);
   });
 
   test('writes what was learnt even if stopping fails', () => {

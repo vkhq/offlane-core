@@ -20,7 +20,11 @@ import type { LauncherStore } from '../store';
 import type { Views } from '../views';
 
 export interface HotkeyDeps {
-  register: (accelerator: string, onPress: () => void) => { ok: boolean };
+  /** Whether macOS gave it; `settled`, when given, says so later. */
+  register: (
+    accelerator: string,
+    onPress: () => void,
+  ) => { ok: boolean; settled?: Promise<boolean> };
   unregister: (accelerator: string) => void;
   onPress: (itemId: string) => void;
 }
@@ -49,14 +53,42 @@ export class ItemHotkeys {
     return this.held.get(itemId)?.ok ?? false;
   }
 
+  /** Holds every one held again, for a screen that has just joined and
+   *  holds none of them yet. */
+  retake(): void {
+    const held = [...this.held];
+    this.held.clear();
+    for (const [itemId, { accelerator }] of held) {
+      this.take(itemId, accelerator);
+    }
+  }
+
   private take(itemId: string, accelerator: string): void {
-    const { ok } = this.deps.register(accelerator, () =>
+    const given = this.deps.register(accelerator, () =>
       this.deps.onPress(itemId),
     );
-    if (!ok) {
-      console.warn(`[launcher] Couldn't register ${accelerator} for ${itemId}`);
+    const entry = { accelerator, ok: given.ok };
+    this.held.set(itemId, entry);
+    if (!given.settled) {
+      if (!given.ok) this.refused(itemId, accelerator);
+      return;
     }
-    this.held.set(itemId, { accelerator, ok });
+    // A screen in another process says later whether macOS gave it. Only
+    // the same hold is told: one let go of or taken again meanwhile isn't.
+    given.settled.then(
+      (ok) => {
+        if (this.held.get(itemId) !== entry) return;
+        entry.ok = ok;
+        if (!ok) this.refused(itemId, accelerator);
+      },
+      () => {
+        if (this.held.get(itemId) === entry) entry.ok = false;
+      },
+    );
+  }
+
+  private refused(itemId: string, accelerator: string): void {
+    console.warn(`[launcher] Couldn't register ${accelerator} for ${itemId}`);
   }
 
   private drop(itemId: string): void {
@@ -111,6 +143,11 @@ export class ItemBindings {
     return Object.entries(this.deps.store.bindings()).some(
       ([itemId, binding]) => itemId !== except && binding.hotkey === hotkey,
     );
+  }
+
+  /** Holds the hotkeys held now again, for a screen that has just joined. */
+  retake(): void {
+    if (this.deps.on()) this.deps.hotkeys.retake();
   }
 
   /** Holds the hotkeys that are wanted now. */

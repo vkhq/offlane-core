@@ -5,8 +5,12 @@
 // gets what its scopes allow. Each topic is named as the page's channel for
 // it always was, so the pages see no change.
 
-/** One thing the core says: its topic and what goes with it. */
-export type CoreEvent = { topic: string; data: unknown };
+import type { OwnerKey } from '../../shared/core/owner';
+
+/** One thing the core says: its topic and what goes with it. `owner`, when
+ *  given, addresses it to that caller's connection alone, such as what the
+ *  launcher's service tells the one connection that is its screen. */
+export type CoreEvent = { topic: string; data: unknown; owner?: OwnerKey };
 
 export type CoreListener = (event: CoreEvent) => void;
 
@@ -21,10 +25,12 @@ export class EventHub {
 
   /** Tells every listener. One that throws is logged, and the others are
    *  still told: a face that fails never stops the core's work. */
-  emit(topic: string, data: unknown): void {
+  emit(topic: string, data: unknown, owner?: OwnerKey): void {
+    const event: CoreEvent =
+      owner === undefined ? { topic, data } : { topic, data, owner };
     for (const listener of this.listeners) {
       try {
-        listener({ topic, data });
+        listener(event);
       } catch (error) {
         console.error(`[events] a listener to ${topic} failed:`, error);
       }
