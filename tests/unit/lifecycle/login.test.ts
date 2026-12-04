@@ -118,7 +118,7 @@ describe('opening the app', () => {
   const bundle = '/Applications/Offlane.app';
   const binary = `${bundle}/Contents/MacOS/Offlane`;
 
-  test('a packaged app is opened through Launch Services, behind, hidden, in the background', () => {
+  test('a packaged app is opened through Launch Services as a new instance, behind, hidden, in the background', () => {
     assert.deepEqual(
       backgroundAppCommand({
         execPath: binary,
@@ -127,7 +127,7 @@ describe('opening the app', () => {
       }),
       {
         file: '/usr/bin/open',
-        args: ['-g', '-j', '-a', bundle, '--args', '--background'],
+        args: ['-n', '-g', '-j', '-a', bundle, '--args', '--background'],
       },
     );
   });

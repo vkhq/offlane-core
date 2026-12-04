@@ -136,9 +136,11 @@ export function backgroundAppCommand({
   if (packaged) {
     const bundle = bundleOf(execPath);
     if (!bundle) return null;
+    // A new instance (-n): the core is itself a process of this bundle, so
+    // without it macOS takes the app as running already and starts nothing.
     return {
       file: '/usr/bin/open',
-      args: ['-g', '-j', '-a', bundle, '--args', BACKGROUND_ARG],
+      args: ['-n', '-g', '-j', '-a', bundle, '--args', BACKGROUND_ARG],
     };
   }
   return {
