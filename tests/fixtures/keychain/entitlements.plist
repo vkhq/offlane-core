@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- For the macOS job only: a copy of Node signed ad hoc with this runs the
-     Keychain item addon's test, so it may keep an item in a shared group as
-     Offlane's signed programs do. The group is a made-up team's: the real
-     one is the team that signs Offlane, which the app's packaging gives Offlane
-     and its launcher. -->
+     Keychain item addon's test of a shared group, which the core keeps for a
+     later provisioning profile, and checks that the Keychain refuses it. The
+     group is a made-up team's: the real one would be the team that signs
+     Offlane. -->
 <plist version="1.0">
 <dict>
   <key>com.apple.security.application-groups</key>

@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The launcher's own secret: made once by a packaged core and kept in one
-// Keychain item, read back across restarts, replaced when Offlane's data is
-// erased, and never looked for by a core run from a checkout. The Keychain
-// is faked here; the real item is made and read by the macOS job's test of
-// the addon (keychain-addon.test.ts).
+// item of the login keychain trusting the core and the launcher inside the
+// app, read back across restarts, made again when the launcher comes later,
+// replaced when Offlane's data is erased, and never looked for by a core run
+// from a checkout. The Keychain is faked here; the real item is made and
+// read by the macOS job's test of the addon (keychain-addon.test.ts).
 
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
 import {
+  KEEP_IN_SHARED_GROUP,
   LAUNCHER_SECRET_ACCOUNT,
   LAUNCHER_SECRET_SERVICE,
+  launcherInApp,
   launcherSecretStore,
   openLauncherSecret,
+  placeFor,
+  TRUSTS_CORE,
+  TRUSTS_CORE_AND_LAUNCHER,
 } from '../src/lifecycle/launcherSecret';
 import {
   KEYCHAIN_ADDON_FILE,
@@ -22,8 +28,9 @@ import {
   type KeychainItem,
   loadKeychainAddon,
   sharedGroupFor,
+  type TrustedApp,
 } from '../src/native/keychain';
-import { PEER_ADDON_FILE } from '../src/native/peer';
+import { PEER_ADDON_FILE, requirementsFor } from '../src/native/peer';
 
 /** A Keychain of one item, kept between stores as the real one is between
  *  starts of the core, which counts what it is asked. */
@@ -32,6 +39,8 @@ function fakeKeychain() {
   const keychain = {
     asked,
     item: null as Buffer | null,
+    /** Whether the item there was made for the programs it must trust now. */
+    fitting: true,
     fail: null as Error | null,
     /** Something else makes the item between looking and making. */
     raceWith: null as Buffer | null,
@@ -58,7 +67,12 @@ function fakeKeychain() {
           if (keychain.fail) throw keychain.fail;
           const had = keychain.item !== null;
           keychain.item = null;
+          keychain.fitting = true;
           return had;
+        },
+        fits: async () => {
+          if (keychain.fail) throw keychain.fail;
+          return keychain.item === null || keychain.fitting;
         },
       };
     },
@@ -130,6 +144,29 @@ test('an item that isn’t 32 bytes is replaced, and the launcher’s secret is 
   }
 });
 
+test('an item kept for other programs is made again, and the log holds no secret', async () => {
+  const keychain = fakeKeychain();
+  const old = randomBytes(32);
+  keychain.item = old;
+  keychain.fitting = false;
+  const lines: string[] = [];
+  const store = launcherSecretStore(keychain.open(), (line) =>
+    lines.push(line),
+  );
+  const secret = Buffer.from(await store.get());
+  assert.equal(secret.length, 32);
+  assert.notDeepEqual(secret, old);
+  assert.deepEqual(keychain.item, secret);
+  assert.equal(keychain.asked.remove, 1);
+  assert.equal(lines.length, 1);
+  assert.ok(!lines[0].includes(old.toString('hex')));
+  assert.ok(!lines[0].includes(secret.toString('hex')));
+  // It fits from then on, so a core started again keeps it.
+  const again = launcherSecretStore(keychain.open());
+  assert.deepEqual(Buffer.from(await again.get()), secret);
+  assert.equal(keychain.asked.remove, 1);
+});
+
 test('a Keychain that can’t be reached makes nothing, and is asked again next time', async () => {
   const keychain = fakeKeychain();
   const kept = randomBytes(32);
@@ -191,23 +228,29 @@ test('a replacement that fails is forgotten, and the Keychain is asked again', a
 
 // --- Finding the item -------------------------------------------------------
 
-/** An addon that keeps items by their three names, as the Keychain does. */
+/** An addon that keeps items by their place and names, as the Keychain
+ *  does, with the programs and tag each login item was made with. */
 function fakeAddon() {
-  const items = new Map<string, Buffer>();
-  const seen: string[][] = [];
-  const key = (...names: string[]) => {
+  type Kept = { bytes: Buffer; trusted?: TrustedApp[]; tag?: string };
+  const items = new Map<string, Kept>();
+  const seen: (string | null)[][] = [];
+  const key = (...names: (string | null)[]) => {
     seen.push(names);
-    return names.join('\n');
+    return names.map((name) => name ?? '<login>').join('\n');
   };
   const addon: KeychainAddon = {
-    read: async (g, s, a) => items.get(key(g, s, a)) ?? null,
-    add: async (g, s, a, bytes) => {
+    read: async (g, s, a) => items.get(key(g, s, a))?.bytes ?? null,
+    add: async (g, s, a, bytes, trusted, tag) => {
       const k = key(g, s, a);
       if (items.has(k)) return false;
-      items.set(k, Buffer.from(bytes));
+      items.set(k, { bytes: Buffer.from(bytes), trusted, tag });
       return true;
     },
     remove: async (g, s, a) => items.delete(key(g, s, a)),
+    tagOf: async (s, a) => {
+      const kept = items.get(key(null, s, a));
+      return kept ? (kept.tag ?? '') : null;
+    },
   };
   return { addon, items, seen };
 }
@@ -244,40 +287,128 @@ const peerAddon = (self: unknown) => ({
   checkSelf: async () => true,
 });
 
-test('a packaged core keeps the secret in the group named after its own team', async () => {
-  const { addon, items, seen } = fakeAddon();
-  const { load } = loader({ keychain: addon, peer: peerAddon(SIGNED) });
-  const store = await openLauncherSecret({
+const APP = '/Applications/Offlane.app';
+const LAUNCHER = `${APP}/Contents/Library/LoginItems/Offlane Launcher.app`;
+
+/** Opens the secret as a packaged core run by Offlane's binary would. */
+const openPackaged = (
+  load: (file: string) => unknown,
+  more: { launcher?: boolean; sharedGroup?: boolean; log?: string[] } = {},
+) =>
+  openLauncherSecret({
     packaged: true,
     coreDir: '/core',
     platform: 'darwin',
     load,
+    execPath: `${APP}/Contents/MacOS/Offlane`,
+    isDirectory: (folder) => more.launcher !== false && folder === LAUNCHER,
+    sharedGroup: more.sharedGroup,
+    log: more.log && ((line) => more.log?.push(line)),
   });
+
+test('a packaged core keeps the secret in the login keychain, trusting the launcher in the app', async () => {
+  const { addon, items, seen } = fakeAddon();
+  const { load } = loader({ keychain: addon, peer: peerAddon(SIGNED) });
+  const store = await openPackaged(load);
   assert.ok(store);
   await store.ensure();
   assert.deepEqual(seen[0], [
-    'TEAMID0001.app.offlane',
+    null,
     LAUNCHER_SECRET_SERVICE,
     LAUNCHER_SECRET_ACCOUNT,
   ]);
   assert.equal(items.size, 1);
-  assert.equal([...items.values()][0].length, 32);
+  const [kept] = items.values();
+  assert.equal(kept.bytes.length, 32);
+  assert.equal(kept.tag, TRUSTS_CORE_AND_LAUNCHER);
+  // The launcher is trusted only once its code passes the launcher's own
+  // requirement, made from the core's team; the core itself is the caller.
+  assert.deepEqual(kept.trusted, [
+    { path: LAUNCHER, requirement: requirementsFor(SIGNED).launcher },
+  ]);
+  assert.match(kept.trusted?.[0].requirement ?? '', /"TEAMID0001"/);
+  assert.match(
+    kept.trusted?.[0].requirement ?? '',
+    /identifier "app\.offlane\.launcher"/,
+  );
 });
 
-test('another team’s build keeps its own item, in its own group', async () => {
-  const { addon, seen } = fakeAddon();
-  const { load } = loader({
-    keychain: addon,
-    peer: peerAddon({ ...SIGNED, team: 'ABCDE12345' }),
-  });
-  const store = await openLauncherSecret({
-    packaged: true,
-    coreDir: '/core',
-    platform: 'darwin',
-    load,
-  });
+test('another team’s build trusts only a launcher signed by that team', async () => {
+  const { addon, items } = fakeAddon();
+  const other = { ...SIGNED, team: 'ABCDE12345' };
+  const { load } = loader({ keychain: addon, peer: peerAddon(other) });
+  await (await openPackaged(load))?.ensure();
+  const [kept] = items.values();
+  assert.match(kept.trusted?.[0].requirement ?? '', /"ABCDE12345"/);
+  assert.doesNotMatch(kept.trusted?.[0].requirement ?? '', /TEAMID0001/);
+});
+
+test('without the launcher in the app, the item trusts the core alone, and is made again once it comes', async () => {
+  const { addon, items } = fakeAddon();
+  const { load } = loader({ keychain: addon, peer: peerAddon(SIGNED) });
+  const lines: string[] = [];
+  const before = await openPackaged(load, { launcher: false, log: lines });
+  assert.ok(before);
+  const alone = Buffer.from(await before.get());
+  let [kept] = items.values();
+  assert.deepEqual(kept.trusted, []);
+  assert.equal(kept.tag, TRUSTS_CORE);
+  assert.equal(lines.length, 1);
+  // Started again without it, the same item is kept.
+  const still = await openPackaged(load, { launcher: false });
+  assert.deepEqual(Buffer.from((await still?.get()) ?? []), alone);
+  // An update brings the launcher: the item is made again to trust it.
+  const after = await openPackaged(load);
+  const both = Buffer.from((await after?.get()) ?? []);
+  assert.equal(both.length, 32);
+  assert.notDeepEqual(both, alone);
+  assert.equal(items.size, 1);
+  [kept] = items.values();
+  assert.equal(kept.tag, TRUSTS_CORE_AND_LAUNCHER);
+  assert.equal(kept.trusted?.length, 1);
+});
+
+test('the shared group is off, and when turned on keeps the item in the core’s team’s group', async () => {
+  assert.equal(KEEP_IN_SHARED_GROUP, false);
+  const { addon, items, seen } = fakeAddon();
+  const { load } = loader({ keychain: addon, peer: peerAddon(SIGNED) });
+  const store = await openPackaged(load, { sharedGroup: true });
   await store?.ensure();
-  assert.equal(seen[0][0], 'ABCDE12345.app.offlane');
+  assert.equal(seen[0][0], 'TEAMID0001.app.offlane');
+  const [kept] = items.values();
+  // A group names no programs, so none are listed and nothing is tagged.
+  assert.equal(kept.trusted, undefined);
+  assert.equal(kept.tag, undefined);
+  assert.deepEqual(placeFor(SIGNED, LAUNCHER, true), {
+    group: 'TEAMID0001.app.offlane',
+  });
+});
+
+test('the launcher is looked for only inside the app that runs the core', () => {
+  const seen: string[] = [];
+  const there = (folder: string) => {
+    seen.push(folder);
+    return true;
+  };
+  assert.equal(launcherInApp(`${APP}/Contents/MacOS/Offlane`, there), LAUNCHER);
+  assert.deepEqual(seen, [LAUNCHER]);
+  // Not in the app: nothing is trusted but the core.
+  assert.equal(
+    launcherInApp(`${APP}/Contents/MacOS/Offlane`, () => false),
+    null,
+  );
+  // A core not run from an app's bundle never looks anywhere.
+  seen.length = 0;
+  for (const execPath of [
+    '/usr/local/bin/node',
+    'Offlane.app/Contents/MacOS/Offlane',
+    '/Applications/Offlane/Contents/MacOS/Offlane',
+    `${APP}/Contents/Resources/Offlane`,
+    `${APP}/MacOS/Offlane`,
+  ]) {
+    assert.equal(launcherInApp(execPath, there), null, execPath);
+  }
+  assert.deepEqual(seen, []);
 });
 
 test('on Linux, unpackaged or unsigned, no Keychain is looked for and the launcher has no secret', async () => {
@@ -351,7 +482,12 @@ test('on Linux, unpackaged or unsigned, no Keychain is looked for and the launch
 });
 
 test('the addon is loaded only on a Mac, and only if it is the addon', () => {
-  const addon = { read: () => null, add: () => true, remove: () => true };
+  const addon = {
+    read: () => null,
+    add: () => true,
+    remove: () => true,
+    tagOf: () => null,
+  };
   assert.equal(
     loadKeychainAddon('x.node', { platform: 'linux', load: () => addon }),
     null,
@@ -359,7 +495,8 @@ test('the addon is loaded only on a Mac, and only if it is the addon', () => {
   assert.ok(
     loadKeychainAddon('x.node', { platform: 'darwin', load: () => addon }),
   );
-  for (const loaded of [null, 3, {}, { ...addon, remove: 1 }]) {
+  const { tagOf: _, ...withoutTag } = addon;
+  for (const loaded of [null, 3, {}, { ...addon, remove: 1 }, withoutTag]) {
     assert.equal(
       loadKeychainAddon('x.node', { platform: 'darwin', load: () => loaded }),
       null,
@@ -391,29 +528,60 @@ test('the group is only ever a team id and the shared name', () => {
 });
 
 test('an answer from the addon of the wrong kind is never read as no item', async () => {
-  const names = { group: 'G', service: 'S', account: 'A' };
+  const names = {
+    place: { login: { trusted: [], tag: TRUSTS_CORE } },
+    service: 'S',
+    account: 'A',
+  };
   const odd = keychainItem(
     {
       read: async () => 'secret',
       add: async () => 1,
       remove: async () => undefined,
+      tagOf: async () => 7,
     },
     names,
   );
   await assert.rejects(odd.read());
   await assert.rejects(odd.add(randomBytes(32)));
   await assert.rejects(odd.remove());
+  await assert.rejects(odd.fits());
   // A throw on the calling thread comes back as a rejection.
   const throwing = loadKeychainAddon('x.node', {
     platform: 'darwin',
     load: () => ({
       read: () => {
-        throw new TypeError('Expected a group, a service and an account.');
+        throw new TypeError('Expected a place, a service and an account.');
       },
       add: () => true,
       remove: () => true,
+      tagOf: () => null,
     }),
   });
   assert.ok(throwing);
-  await assert.rejects(throwing.read('G', 'S', 'A'), TypeError);
+  await assert.rejects(throwing.read(null, 'S', 'A'), TypeError);
+});
+
+test('an item says it fits only by the tag it was made with', async () => {
+  const { addon } = fakeAddon();
+  const place = (tag: string) => ({
+    place: { login: { trusted: [], tag } },
+    service: 'S',
+    account: 'A',
+  });
+  const core = keychainItem(addon, place(TRUSTS_CORE));
+  // No item: nothing to make again.
+  assert.equal(await core.fits(), true);
+  await core.add(randomBytes(32));
+  assert.equal(await core.fits(), true);
+  assert.equal(
+    await keychainItem(addon, place(TRUSTS_CORE_AND_LAUNCHER)).fits(),
+    false,
+  );
+  // An item in a group is never asked for a tag.
+  const grouped = keychainItem(
+    { ...addon, tagOf: async () => assert.fail('asked for a tag') },
+    { place: { group: 'G' }, service: 'S', account: 'A' },
+  );
+  assert.equal(await grouped.fits(), true);
 });

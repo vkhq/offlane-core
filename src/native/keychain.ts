@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Loads the Keychain item addon and gives one item of it, named once, with
-// every answer checked before it is used. The item lives in the access group
-// Offlane's own programs share: an App Group named after the team that
-// signed the core, read from its signature at run time, so a build signed by
-// another team keeps its item in its own group and never reaches ours.
+// every answer checked before it is used. The item is kept in one of two
+// places. The person's login keychain, with an access list naming the
+// programs that may read it without being asked: the core itself and, when
+// it is in the app, Offlane's launcher, each by its code signature, so an
+// update signed the same way keeps access. Or an access group Offlane's
+// programs share, an App Group named after the team that signed the core;
+// macOS lets a Developer ID program use one only with a provisioning
+// profile, which Offlane doesn't have yet, so that place is kept for later.
 // Where the addon doesn't load (anywhere but a Mac, or a checkout that
 // hasn't built it), the caller is told so with null.
 
@@ -20,21 +24,42 @@ export const keychainAddonPath = (coreDir: string): string =>
   path.join(coreDir, 'native', KEYCHAIN_ADDON_FILE);
 
 /**
+ * A program an item in the login keychain trusts besides the core: the path
+ * of its code, and the requirement that code must pass before it is trusted,
+ * so whatever else is found at that path never is.
+ */
+export type TrustedApp = { path: string; requirement: string };
+
+/**
  * The addon's functions. Each answers with a promise, as the Keychain can be
  * slow; what they resolve with is checked here, so it is typed as unknown.
+ * Each takes the access group first, or null for the login keychain; an item
+ * made in the login keychain also takes the programs it trusts and a tag
+ * saying which they were, which `tagOf` reads back.
  */
 export type KeychainAddon = {
-  read(group: string, service: string, account: string): Promise<unknown>;
+  read(
+    group: string | null,
+    service: string,
+    account: string,
+  ): Promise<unknown>;
   add(
-    group: string,
+    group: string | null,
     service: string,
     account: string,
     bytes: Buffer,
+    trusted?: TrustedApp[],
+    tag?: string,
   ): Promise<unknown>;
-  remove(group: string, service: string, account: string): Promise<unknown>;
+  remove(
+    group: string | null,
+    service: string,
+    account: string,
+  ): Promise<unknown>;
+  tagOf(service: string, account: string): Promise<unknown>;
 };
 
-const ADDON_FUNCTIONS = ['read', 'add', 'remove'] as const;
+const ADDON_FUNCTIONS = ['read', 'add', 'remove', 'tagOf'] as const;
 
 /**
  * Loads the addon, or gives null where it doesn't load: on any system but
@@ -62,6 +87,7 @@ export function loadKeychainAddon(
     read: (...args) => callNow(found.read, args),
     add: (...args) => callNow(found.add, args),
     remove: (...args) => callNow(found.remove, args),
+    tagOf: (...args) => callNow(found.tagOf, args),
   };
 }
 
@@ -81,19 +107,26 @@ export const SHARED_GROUP_SUFFIX = '.app.offlane';
 const TEAM = /^[A-Z0-9]{10}$/;
 
 /**
- * The access group Offlane's programs share, for the team that signed the
- * core. macOS lets a program signed with Developer ID use an App Group
- * without a provisioning profile only when the group starts with its own
- * team id, so the team is never taken from anywhere but the core's own
- * signature.
+ * The access group Offlane's programs would share, for the team that signed
+ * the core. An App Group starts with the team id of the programs that use
+ * it, so the team is never taken from anywhere but the core's own signature.
  */
 export function sharedGroupFor(team: string): string {
   if (!TEAM.test(team)) throw new Error('Not a team an access group is for.');
   return team + SHARED_GROUP_SUFFIX;
 }
 
-/** One item's names: its access group, its service and its account. */
-export type ItemNames = { group: string; service: string; account: string };
+/**
+ * Where an item is kept: in the login keychain, trusting the core and the
+ * programs listed (with a tag naming that list, so an item made for another
+ * list is known), or in a shared access group.
+ */
+export type ItemPlace =
+  | { login: { trusted: readonly TrustedApp[]; tag: string } }
+  | { group: string };
+
+/** One item's names: where it is kept, its service and its account. */
+export type ItemNames = { place: ItemPlace; service: string; account: string };
 
 /** One Keychain item, as the rest of the core uses it. */
 export interface KeychainItem {
@@ -103,6 +136,13 @@ export interface KeychainItem {
   add(bytes: Buffer): Promise<boolean>;
   /** Removes the item; false when there was none. */
   remove(): Promise<boolean>;
+  /**
+   * Whether the item there was made to trust the programs it must trust
+   * now. True when there is no item, or nothing to compare (a shared group
+   * names no programs); false for one made when the launcher wasn't in the
+   * app, which it could never read.
+   */
+  fits(): Promise<boolean>;
 }
 
 const answered = (what: string): Error =>
@@ -117,7 +157,8 @@ export function keychainItem(
   addon: KeychainAddon,
   names: ItemNames,
 ): KeychainItem {
-  const { group, service, account } = names;
+  const { place, service, account } = names;
+  const group = 'group' in place ? place.group : null;
   return {
     async read() {
       const found = await addon.read(group, service, account);
@@ -126,7 +167,17 @@ export function keychainItem(
       return found;
     },
     async add(bytes) {
-      const added = await addon.add(group, service, account, bytes);
+      const added =
+        'login' in place
+          ? await addon.add(
+              null,
+              service,
+              account,
+              bytes,
+              place.login.trusted.map((app) => ({ ...app })),
+              place.login.tag,
+            )
+          : await addon.add(place.group, service, account, bytes);
       if (typeof added !== 'boolean') throw answered('make the item');
       return added;
     },
@@ -134,6 +185,13 @@ export function keychainItem(
       const removed = await addon.remove(group, service, account);
       if (typeof removed !== 'boolean') throw answered('remove the item');
       return removed;
+    },
+    async fits() {
+      if (!('login' in place)) return true;
+      const tag = await addon.tagOf(service, account);
+      if (tag === null) return true;
+      if (typeof tag !== 'string') throw answered('read the item');
+      return tag === place.login.tag;
     },
   };
 }

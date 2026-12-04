@@ -59,11 +59,35 @@ jobs:
         env:
           OFFLANE_PEER_ADDON: ${{ github.workspace }}/native-out/peer_identity.node
         run: node --import tsx --test tests/peer-addon.test.ts tests/native-peer.test.ts
-      # A program reaches only the Keychain groups its entitlements list, and
-      # only when a team signed it. This runner has no team to sign with, so
-      # the test runs under a copy of Node signed ad hoc with a test group,
-      # and checks that the Keychain refuses it the group; making and reading
-      # the item is checked on a Mac with a build signed by the team.
+      # The launcher's secret is kept in the login keychain, trusting the
+      # core and the launcher by their code. This runner has no team to sign
+      # with, so three copies of Node are signed ad hoc under their own
+      # identifiers: one makes the item listing the second, and the third
+      # isn't listed. They use a throwaway keychain made the default, so the
+      # runner's own is never touched, and every read fails rather than ask.
+      - name: The Keychain item in the login keychain, on this Mac
+        env:
+          OFFLANE_KEYCHAIN_ADDON: ${{ github.workspace }}/native-out/keychain_item.node
+          OFFLANE_KEYCHAIN_LOGIN: '1'
+          OFFLANE_KEYCHAIN_READER: ${{ runner.temp }}/node-reader
+          OFFLANE_KEYCHAIN_READER_REQUIREMENT: identifier "app.offlane.test.reader"
+          OFFLANE_KEYCHAIN_STRANGER: ${{ runner.temp }}/node-stranger
+        run: |
+          keychain="$RUNNER_TEMP/offlane-test.keychain-db"
+          security create-keychain -p offlane-test "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p offlane-test "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -d user -s "$keychain"
+          for who in maker reader stranger; do
+            cp "$(node -p process.execPath)" "$RUNNER_TEMP/node-$who"
+            codesign --force --sign - --identifier "app.offlane.test.$who" "$RUNNER_TEMP/node-$who"
+          done
+          "$RUNNER_TEMP/node-maker" --import tsx --test tests/keychain-addon.test.ts
+      # The shared group is kept for a later provisioning profile. A program
+      # reaches only the groups its entitlements list, and only when a team
+      # signed it, so a copy of Node signed ad hoc with a test group checks
+      # that the Keychain refuses it the group.
       - name: The Keychain item in a shared group, on this Mac
         env:
           OFFLANE_KEYCHAIN_ADDON: ${{ github.workspace }}/native-out/keychain_item.node

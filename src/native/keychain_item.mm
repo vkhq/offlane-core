@@ -1,23 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// One generic-password item in the data-protection keychain, shared with
-// other programs signed by the same team through an access group: the
-// group is an App Group the programs' entitlements list, which macOS lets a
-// Developer ID program use without a provisioning profile when it starts
-// with the team's id. The core keeps the launcher's secret in such an item,
-// and Offlane's launcher reads it from there with the same entitlement.
+// One generic-password item, kept in one of two places.
 //
-// Which group, service and account are named by the caller each time; this
-// file only refuses text that isn't short and plain. The item is kept on
-// this Mac only (never synced, never moved to another Mac by a backup) and
-// is readable once the Mac has been unlocked after starting, as the core may
-// start at login before anyone types a password again. The Keychain can be
-// slow or wait on securityd, so each call runs on a worker thread and
-// answers with a promise.
+// The person's login keychain (the file-based keychain), with an access list
+// naming the programs that may read the item without being asked: the
+// calling program, which is Offlane's own binary running the core, and the
+// programs the caller lists, each only once its code passes the requirement
+// given with it. macOS keeps each program in the list by its designated
+// requirement, so an update signed the same way keeps access. This is how
+// the core keeps the launcher's secret, which Offlane's launcher reads. The
+// item also carries a short tag the caller chooses, saying which programs it
+// was made for, which can be read without reading the item.
 //
-// Exports, each returning a promise:
+// Or the data-protection keychain, in an access group the programs'
+// entitlements list. macOS lets a Developer ID program use such a group only
+// with a provisioning profile, which Offlane doesn't have yet, so this place
+// is kept for when it does.
+//
+// Which place, service and account are named by the caller each time; this
+// file only refuses text that isn't short and plain. The item is never
+// synced to another Mac. Nothing here ever asks the person anything: every
+// read and removal fails rather than show a dialog, as the core runs in the
+// background, often at login, where a dialog no one asked for would be
+// alarming. The Keychain can be slow or wait on securityd, so each call runs
+// on a worker thread and answers with a promise.
+//
+// Exports, each returning a promise; group is an access group, or null for
+// the login keychain:
 //   read(group, service, account)         -> Buffer | null (null: no item)
-//   add(group, service, account, bytes)   -> true, or false if one is there
+//   add(group, service, account, bytes[, trusted, tag])
+//                                         -> true, or false if one is there
+//       trusted ([{ path, requirement }]) and tag are given exactly when
+//       group is null
 //   remove(group, service, account)       -> true, or false if none was there
+//   tagOf(service, account)               -> the login item's tag ('' when it
+//                                            has none), or null: no item
 // Any other answer from the Keychain rejects with an error that carries the
 // Keychain's status as `status` and never the item's bytes.
 
@@ -37,8 +53,18 @@ namespace {
 constexpr size_t kMaxNameBytes = 256;
 // The secret is 32 bytes; nothing kept here is ever more than this.
 constexpr size_t kMaxDataBytes = 1024;
+// A path or a code requirement is longer than a name, but still bounded.
+constexpr size_t kMaxTextBytes = 1024;
+// The core trusts at most its launcher; a few more is already a mistake.
+constexpr uint32_t kMaxTrusted = 4;
 
-enum class Kind { Read, Add, Remove };
+enum class Kind { Read, Add, Remove, Tag };
+
+// A program an item in the login keychain trusts, besides the caller.
+struct Trusted {
+  std::string path;
+  std::string requirement;
+};
 
 // One call, handed from the calling thread to a worker and back. The worker
 // touches only this and the Security framework, never Node-API.
@@ -52,14 +78,21 @@ struct Call {
   Kind kind;
   napi_async_work work = nullptr;
   napi_deferred deferred = nullptr;
+  // True for the login keychain, when no group is named.
+  bool login = false;
   std::string group;
   std::string service;
   std::string account;
   // What add puts in the item, or what read found there.
   std::vector<uint8_t> data;
+  // For add in the login keychain: whom the item trusts, and its tag.
+  std::vector<Trusted> trusted;
+  std::string tag;
 
   // Filled in by the worker.
   OSStatus status = errSecSuccess;
+  // For tagOf: the tag found on the item.
+  std::string foundTag;
 };
 
 CFStringRef cfString(const std::string &text) {
@@ -68,16 +101,27 @@ CFStringRef cfString(const std::string &text) {
                                  kCFStringEncodingUTF8, false);
 }
 
-// The attributes that name the item: its class, group, service and account,
-// always in the data-protection keychain, never the old file-based one.
+// The Keychain's way of saying "don't ask the person, fail instead". It is
+// deprecated in favour of an authentication context, which the file-based
+// keychain doesn't read, so it is used knowingly.
+void neverAsk(CFMutableDictionaryRef query) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  CFDictionarySetValue(query, kSecUseAuthenticationUI, kSecUseAuthenticationUIFail);
+#pragma clang diagnostic pop
+}
+
+// The attributes that name the item: its class, service and account, and
+// either its access group in the data-protection keychain or, for the login
+// keychain, neither, which keeps the query to the file-based keychains.
 CFMutableDictionaryRef queryOf(const Call *call) {
   CFMutableDictionaryRef query = CFDictionaryCreateMutable(
       nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
   if (!query) return nullptr;
-  CFStringRef group = cfString(call->group);
   CFStringRef service = cfString(call->service);
   CFStringRef account = cfString(call->account);
-  if (!group || !service || !account) {
+  CFStringRef group = call->login ? nullptr : cfString(call->group);
+  if (!service || !account || (!call->login && !group)) {
     if (group) CFRelease(group);
     if (service) CFRelease(service);
     if (account) CFRelease(account);
@@ -85,11 +129,16 @@ CFMutableDictionaryRef queryOf(const Call *call) {
     return nullptr;
   }
   CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
-  CFDictionarySetValue(query, kSecAttrAccessGroup, group);
   CFDictionarySetValue(query, kSecAttrService, service);
   CFDictionarySetValue(query, kSecAttrAccount, account);
-  CFDictionarySetValue(query, kSecUseDataProtectionKeychain, kCFBooleanTrue);
-  CFRelease(group);
+  if (call->login) {
+    // Making an item asks nothing; finding one may, so that is refused.
+    if (call->kind != Kind::Add) neverAsk(query);
+  } else {
+    CFDictionarySetValue(query, kSecAttrAccessGroup, group);
+    CFDictionarySetValue(query, kSecUseDataProtectionKeychain, kCFBooleanTrue);
+    CFRelease(group);
+  }
   CFRelease(service);
   CFRelease(account);
   return query;
@@ -117,17 +166,110 @@ void readItem(Call *call, CFMutableDictionaryRef query) {
   CFRelease(found);
 }
 
+// Whether the code at a path passes a requirement. Asked before a program
+// is put in an item's access list, so that only Offlane's own launcher is,
+// never whatever else is found where it should be.
+OSStatus checkCode(const Trusted &app) {
+  CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+      nullptr, reinterpret_cast<const UInt8 *>(app.path.data()),
+      static_cast<CFIndex>(app.path.size()), false);
+  CFStringRef text = cfString(app.requirement);
+  if (!url || !text) {
+    if (url) CFRelease(url);
+    if (text) CFRelease(text);
+    return errSecAllocate;
+  }
+  SecStaticCodeRef code = nullptr;
+  SecRequirementRef requirement = nullptr;
+  OSStatus status = SecStaticCodeCreateWithPath(url, kSecCSDefaultFlags, &code);
+  if (status == errSecSuccess) {
+    status = SecRequirementCreateWithString(text, kSecCSDefaultFlags, &requirement);
+  }
+  if (status == errSecSuccess) {
+    status = SecStaticCodeCheckValidity(code, kSecCSCheckAllArchitectures, requirement);
+  }
+  if (requirement) CFRelease(requirement);
+  if (code) CFRelease(code);
+  CFRelease(text);
+  CFRelease(url);
+  return status;
+}
+
+// The file-based keychain's access lists are made with SecAccess and
+// SecTrustedApplication, which are deprecated with no replacement for that
+// keychain; the data-protection keychain, which replaces them, needs a
+// provisioning profile to share an item. They are used knowingly.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+// An access list trusting the calling program and each program listed,
+// after its code has passed its requirement.
+OSStatus accessFor(const Call *call, SecAccessRef *out) {
+  CFMutableArrayRef apps = CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
+  if (!apps) return errSecAllocate;
+  // A null path is the calling program itself.
+  SecTrustedApplicationRef self = nullptr;
+  OSStatus status = SecTrustedApplicationCreateFromPath(nullptr, &self);
+  if (status == errSecSuccess) {
+    CFArrayAppendValue(apps, self);
+    CFRelease(self);
+  }
+  for (const Trusted &app : call->trusted) {
+    if (status != errSecSuccess) break;
+    status = checkCode(app);
+    if (status != errSecSuccess) break;
+    SecTrustedApplicationRef trusted = nullptr;
+    status = SecTrustedApplicationCreateFromPath(app.path.c_str(), &trusted);
+    if (status == errSecSuccess) {
+      CFArrayAppendValue(apps, trusted);
+      CFRelease(trusted);
+    }
+  }
+  if (status == errSecSuccess) {
+    CFStringRef label = cfString(call->service);
+    if (!label) {
+      status = errSecAllocate;
+    } else {
+      status = SecAccessCreate(label, apps, out);
+      CFRelease(label);
+    }
+  }
+  CFRelease(apps);
+  return status;
+}
+
 void addItem(Call *call, CFMutableDictionaryRef query) {
+  SecAccessRef access = nullptr;
+  if (call->login) {
+    call->status = accessFor(call, &access);
+    if (call->status != errSecSuccess) return;
+    CFDictionarySetValue(query, kSecAttrAccess, access);
+    CFDataRef tag = CFDataCreate(nullptr, reinterpret_cast<const UInt8 *>(call->tag.data()),
+                                 static_cast<CFIndex>(call->tag.size()));
+    if (!tag) {
+      CFRelease(access);
+      call->status = errSecAllocate;
+      return;
+    }
+    CFDictionarySetValue(query, kSecAttrGeneric, tag);
+    CFRelease(tag);
+  } else {
+    // Kept on this Mac only, and readable once the Mac has been unlocked
+    // after starting, as the core may start at login before anyone types a
+    // password again. The login keychain has no such setting: it is open
+    // while the person is logged in.
+    CFDictionarySetValue(query, kSecAttrAccessible,
+                         kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
+    CFDictionarySetValue(query, kSecAttrSynchronizable, kCFBooleanFalse);
+  }
   CFDataRef data = CFDataCreate(nullptr, call->data.data(),
                                 static_cast<CFIndex>(call->data.size()));
   if (!data) {
+    if (access) CFRelease(access);
     call->status = errSecAllocate;
     return;
   }
   CFDictionarySetValue(query, kSecValueData, data);
-  CFDictionarySetValue(query, kSecAttrAccessible,
-                       kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly);
-  CFDictionarySetValue(query, kSecAttrSynchronizable, kCFBooleanFalse);
   CFStringRef label = cfString(call->service);
   if (label) {
     CFDictionarySetValue(query, kSecAttrLabel, label);
@@ -135,6 +277,38 @@ void addItem(Call *call, CFMutableDictionaryRef query) {
   }
   call->status = SecItemAdd(query, nullptr);
   CFRelease(data);
+  if (access) CFRelease(access);
+}
+
+#pragma clang diagnostic pop
+
+// The tag of an item in the login keychain. Its attributes are read, never
+// its bytes, so this needs no place in the item's access list.
+void tagOfItem(Call *call, CFMutableDictionaryRef query) {
+  CFDictionarySetValue(query, kSecReturnAttributes, kCFBooleanTrue);
+  CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
+  CFTypeRef found = nullptr;
+  call->status = SecItemCopyMatching(query, &found);
+  if (call->status != errSecSuccess) return;
+  if (!found || CFGetTypeID(found) != CFDictionaryGetTypeID()) {
+    if (found) CFRelease(found);
+    call->status = errSecDecode;
+    return;
+  }
+  const void *value =
+      CFDictionaryGetValue(static_cast<CFDictionaryRef>(found), kSecAttrGeneric);
+  if (value && CFGetTypeID(value) == CFDataGetTypeID()) {
+    CFDataRef tag = static_cast<CFDataRef>(value);
+    CFIndex length = CFDataGetLength(tag);
+    if (length < 0 || static_cast<size_t>(length) > kMaxNameBytes) {
+      call->status = errSecDecode;
+    } else {
+      const UInt8 *bytes = CFDataGetBytePtr(tag);
+      call->foundTag.assign(reinterpret_cast<const char *>(bytes),
+                            static_cast<size_t>(length));
+    }
+  }
+  CFRelease(found);
 }
 
 void execute(napi_env, void *raw) {
@@ -153,6 +327,9 @@ void execute(napi_env, void *raw) {
       break;
     case Kind::Remove:
       call->status = SecItemDelete(query);
+      break;
+    case Kind::Tag:
+      tagOfItem(call, query);
       break;
   }
   CFRelease(query);
@@ -193,6 +370,24 @@ napi_value answerOf(napi_env env, const Call *call) {
       if (call->status == errSecItemNotFound) return boolean(env, false);
       if (call->status != errSecSuccess) return nullptr;
       return boolean(env, true);
+    case Kind::Tag: {
+      if (call->status == errSecItemNotFound) return null(env);
+      if (call->status != errSecSuccess) return nullptr;
+      // A tag that isn't plain text is given as one that matches nothing.
+      for (char c : call->foundTag) {
+        if (c < 0x21 || c > 0x7e) {
+          napi_value odd;
+          napi_create_string_utf8(env, "?", NAPI_AUTO_LENGTH, &odd);
+          return odd;
+        }
+      }
+      napi_value tag;
+      if (napi_create_string_utf8(env, call->foundTag.data(), call->foundTag.size(),
+                                  &tag) != napi_ok) {
+        return nullptr;
+      }
+      return tag;
+    }
   }
   return nullptr;
 }
@@ -268,6 +463,79 @@ bool nameArg(napi_env env, napi_value value, std::string *out) {
   return true;
 }
 
+// Reads a longer text: a path or a code requirement. It must be a string
+// and bounded, with no control characters; a path must be absolute.
+bool textArg(napi_env env, napi_value value, bool isPath, std::string *out) {
+  napi_valuetype type;
+  if (napi_typeof(env, value, &type) != napi_ok || type != napi_string) return false;
+  size_t length = 0;
+  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok ||
+      length == 0 || length > kMaxTextBytes) {
+    return false;
+  }
+  std::string text(length + 1, '\0');
+  size_t copied = 0;
+  if (napi_get_value_string_utf8(env, value, text.data(), text.size(), &copied) !=
+          napi_ok ||
+      copied != length) {
+    return false;
+  }
+  text.resize(length);
+  for (char c : text) {
+    unsigned char u = static_cast<unsigned char>(c);
+    if (u < 0x20 || u == 0x7f) return false;
+    // A requirement is plain ASCII; a path may hold any other character.
+    if (!isPath && u > 0x7e) return false;
+  }
+  if (isPath && text[0] != '/') return false;
+  *out = std::move(text);
+  return true;
+}
+
+bool isUndefined(napi_env env, napi_value value) {
+  napi_valuetype type;
+  return napi_typeof(env, value, &type) == napi_ok && type == napi_undefined;
+}
+
+// Reads the place: null for the login keychain, or an access group's name.
+bool placeArg(napi_env env, napi_value value, Call *call) {
+  napi_valuetype type;
+  if (napi_typeof(env, value, &type) != napi_ok) return false;
+  if (type == napi_null) {
+    call->login = true;
+    return true;
+  }
+  return nameArg(env, value, &call->group);
+}
+
+// Reads the programs an item in the login keychain trusts: a short array of
+// { path, requirement }.
+bool trustedArg(napi_env env, napi_value value, std::vector<Trusted> *out) {
+  bool isArray = false;
+  if (napi_is_array(env, value, &isArray) != napi_ok || !isArray) return false;
+  uint32_t length = 0;
+  if (napi_get_array_length(env, value, &length) != napi_ok || length > kMaxTrusted) {
+    return false;
+  }
+  for (uint32_t i = 0; i < length; i++) {
+    napi_value entry, path, requirement;
+    napi_valuetype type;
+    if (napi_get_element(env, value, i, &entry) != napi_ok ||
+        napi_typeof(env, entry, &type) != napi_ok || type != napi_object ||
+        napi_get_named_property(env, entry, "path", &path) != napi_ok ||
+        napi_get_named_property(env, entry, "requirement", &requirement) != napi_ok) {
+      return false;
+    }
+    Trusted app;
+    if (!textArg(env, path, true, &app.path) ||
+        !textArg(env, requirement, false, &app.requirement)) {
+      return false;
+    }
+    out->push_back(std::move(app));
+  }
+  return true;
+}
+
 bool dataArg(napi_env env, napi_value value, std::vector<uint8_t> *out) {
   bool isBuffer = false;
   if (napi_is_buffer(env, value, &isBuffer) != napi_ok || !isBuffer) return false;
@@ -287,9 +555,10 @@ napi_value refuse(napi_env env, const char *message) {
   return nullptr;
 }
 
-// The three names every export takes first, read into the call.
+// The place and the two names every export but tagOf takes first, read into
+// the call.
 bool namesArg(napi_env env, size_t argc, napi_value *args, Call *call) {
-  return argc >= 3 && nameArg(env, args[0], &call->group) &&
+  return argc >= 3 && placeArg(env, args[0], call) &&
          nameArg(env, args[1], &call->service) && nameArg(env, args[2], &call->account);
 }
 
@@ -300,19 +569,34 @@ napi_value Read(napi_env env, napi_callback_info info) {
   Call *call = new Call(Kind::Read);
   if (!namesArg(env, argc, args, call)) {
     delete call;
-    return refuse(env, "Expected a group, a service and an account.");
+    return refuse(env, "Expected a place, a service and an account.");
   }
   return start(env, call);
 }
 
+// In the login keychain an item must say whom it trusts and carry its tag;
+// in an access group it can't, as the group decides that.
+bool addArgs(napi_env env, size_t argc, napi_value *args, Call *call) {
+  if (!namesArg(env, argc, args, call) || argc < 4 || !dataArg(env, args[3], &call->data)) {
+    return false;
+  }
+  if (!call->login) {
+    return (argc < 5 || isUndefined(env, args[4])) && (argc < 6 || isUndefined(env, args[5]));
+  }
+  return argc >= 6 && trustedArg(env, args[4], &call->trusted) &&
+         nameArg(env, args[5], &call->tag);
+}
+
 napi_value Add(napi_env env, napi_callback_info info) {
-  size_t argc = 4;
-  napi_value args[4];
+  size_t argc = 6;
+  napi_value args[6];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
   Call *call = new Call(Kind::Add);
-  if (!namesArg(env, argc, args, call) || argc < 4 || !dataArg(env, args[3], &call->data)) {
+  if (!addArgs(env, argc, args, call)) {
     delete call;
-    return refuse(env, "Expected a group, a service, an account and the bytes to keep.");
+    return refuse(env,
+                  "Expected a place, a service, an account, the bytes to keep and, in the "
+                  "login keychain, whom it trusts and a tag.");
   }
   return start(env, call);
 }
@@ -324,7 +608,21 @@ napi_value Remove(napi_env env, napi_callback_info info) {
   Call *call = new Call(Kind::Remove);
   if (!namesArg(env, argc, args, call)) {
     delete call;
-    return refuse(env, "Expected a group, a service and an account.");
+    return refuse(env, "Expected a place, a service and an account.");
+  }
+  return start(env, call);
+}
+
+napi_value TagOf(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  Call *call = new Call(Kind::Tag);
+  call->login = true;
+  if (argc < 2 || !nameArg(env, args[0], &call->service) ||
+      !nameArg(env, args[1], &call->account)) {
+    delete call;
+    return refuse(env, "Expected a service and an account.");
   }
   return start(env, call);
 }
@@ -342,5 +640,6 @@ NAPI_MODULE_INIT() {
   exportFunction(env, exports, "read", Read);
   exportFunction(env, exports, "add", Add);
   exportFunction(env, exports, "remove", Remove);
+  exportFunction(env, exports, "tagOf", TagOf);
   return exports;
 }

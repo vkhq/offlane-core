@@ -5,15 +5,20 @@
 // app, and the app's secret is never shared with another program.
 //
 // A packaged core makes it once, the first time it runs, and keeps it in one
-// Keychain item in the access group Offlane's signed programs share, where
-// the launcher reads it with the same entitlement. It is never written
-// anywhere else and never sent: the core only checks answers made with it.
-// A core run from a checkout never makes or reads it; its clients prove
-// themselves with the development secret instead.
+// item of the person's login keychain whose access list names the core and
+// Offlane's launcher inside the app, each by its code signature: both read
+// it without the person being asked, updates signed the same way keep
+// access, and any other program would have to be allowed by the person. It
+// is never written anywhere else and never sent: the core only checks
+// answers made with it. A core run from a checkout never makes or reads it;
+// its clients prove themselves with the development secret instead.
 
 import { randomBytes } from 'node:crypto';
+import { statSync } from 'node:fs';
+import path from 'node:path';
 
 import {
+  type ItemPlace,
   keychainAddonPath,
   keychainItem,
   type KeychainItem,
@@ -24,6 +29,8 @@ import {
   loadPeerAddon,
   type LoadOptions,
   peerAddonPath,
+  requirementsFor,
+  type Signer,
   signerFrom,
 } from '../native/peer';
 import { SECRET_BYTES } from '../transport/handshake';
@@ -52,7 +59,9 @@ export interface LauncherSecret {
  * The secret kept in `item`. It is read once and kept; a failure is not
  * kept, so the next connection tries again. An item that holds anything but
  * 32 bytes is replaced, since a secret of the wrong length passes no proof
- * and would shut the launcher out for good. If the item is made elsewhere
+ * and would shut the launcher out for good; so is one made to trust other
+ * programs, such as one made before the launcher was in the app, which the
+ * launcher could never read. If the item is made elsewhere
  * between looking and making (only one core runs, but its item outlives
  * it), the one made first is kept and read.
  */
@@ -73,11 +82,17 @@ export function launcherSecretStore(
 
   const load = async (): Promise<Uint8Array> => {
     const found = await item.read();
-    if (found?.length === SECRET_BYTES) return found;
-    if (found) {
+    if (found === null) return make();
+    if (found.length !== SECRET_BYTES) {
       log("The launcher's secret wasn't whole, so a new one is made.");
-      await item.remove();
+    } else if (await item.fits()) {
+      return found;
+    } else {
+      log(
+        "The launcher's secret was kept for other programs, so a new one is made.",
+      );
     }
+    await item.remove();
     return make();
   };
 
@@ -109,6 +124,84 @@ export function launcherSecretStore(
   };
 }
 
+/**
+ * Whether the item is kept in an access group Offlane's programs share
+ * instead of the login keychain. Such a group needs a provisioning profile
+ * for a Developer ID program, which Offlane doesn't have, so it is off; it
+ * can be turned on once there is one, with the group in both programs'
+ * entitlements.
+ */
+export const KEEP_IN_SHARED_GROUP = false;
+
+/** Where Offlane's launcher is, inside the app's bundle. */
+export const LAUNCHER_IN_APP = path.join(
+  'Contents',
+  'Library',
+  'LoginItems',
+  'Offlane Launcher.app',
+);
+
+/** The item's tag, naming the programs it was made to trust. */
+export const TRUSTS_CORE = 'core';
+export const TRUSTS_CORE_AND_LAUNCHER = 'core+launcher';
+
+/**
+ * Offlane's launcher inside the app whose binary runs the core
+ * (`<Offlane.app>/Contents/MacOS/<binary>`), or null when the core isn't
+ * run from an app's bundle or the launcher isn't in it.
+ */
+export function launcherInApp(
+  execPath: string,
+  isDirectory: (folder: string) => boolean,
+): string | null {
+  const macos = path.dirname(execPath);
+  const contents = path.dirname(macos);
+  const bundle = path.dirname(contents);
+  if (
+    !path.isAbsolute(execPath) ||
+    path.basename(macos) !== 'MacOS' ||
+    path.basename(contents) !== 'Contents' ||
+    !bundle.endsWith('.app')
+  ) {
+    return null;
+  }
+  const launcher = path.join(bundle, LAUNCHER_IN_APP);
+  return isDirectory(launcher) ? launcher : null;
+}
+
+const isDirectoryNow = (folder: string): boolean => {
+  try {
+    return statSync(folder).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Where the item is kept for a core signed by `signer`: in the login
+ * keychain, trusting the core and, when it is in the app, the launcher,
+ * which must pass the launcher's requirement to be trusted. Without it the
+ * item trusts the core alone and the launcher can't connect, as when the
+ * item can't be reached; once a later version brings the launcher, the tag
+ * no longer fits and the item is made again for both.
+ */
+export function placeFor(
+  signer: Signer,
+  launcher: string | null,
+  sharedGroup = KEEP_IN_SHARED_GROUP,
+): ItemPlace {
+  if (sharedGroup) return { group: sharedGroupFor(signer.team) };
+  if (!launcher) return { login: { trusted: [], tag: TRUSTS_CORE } };
+  return {
+    login: {
+      trusted: [
+        { path: launcher, requirement: requirementsFor(signer).launcher },
+      ],
+      tag: TRUSTS_CORE_AND_LAUNCHER,
+    },
+  };
+}
+
 /** What `openLauncherSecret` needs to find the item. */
 export type OpenOptions = LoadOptions & {
   /** Whether this core is a packaged, signed build. */
@@ -116,6 +209,11 @@ export type OpenOptions = LoadOptions & {
   /** The folder the built core runs from, where its native parts are. */
   coreDir: string;
   log?: (line: string) => void;
+  /** For tests: the binary running the core, how a folder is looked for,
+   *  and the switch for the shared group. */
+  execPath?: string;
+  isDirectory?: (folder: string) => boolean;
+  sharedGroup?: boolean;
 };
 
 /**
@@ -136,19 +234,27 @@ export async function openLauncherSecret(
     return null;
   }
   const peer = loadPeerAddon(peerAddonPath(options.coreDir), load);
-  let team: string | null = null;
+  let signer: Signer | null = null;
   try {
-    team = signerFrom(await peer?.self())?.team ?? null;
+    signer = signerFrom(await peer?.self());
   } catch {
-    team = null;
+    signer = null;
   }
-  if (!team) {
+  if (!signer) {
     log("The core isn't signed by a team, so the launcher can't connect.");
     return null;
   }
+  const launcher = launcherInApp(
+    options.execPath ?? process.execPath,
+    options.isDirectory ?? isDirectoryNow,
+  );
+  const sharedGroup = options.sharedGroup ?? KEEP_IN_SHARED_GROUP;
+  if (!launcher && !sharedGroup) {
+    log("Offlane's launcher isn't in the app, so it can't connect.");
+  }
   return launcherSecretStore(
     keychainItem(addon, {
-      group: sharedGroupFor(team),
+      place: placeFor(signer, launcher, sharedGroup),
       service: LAUNCHER_SECRET_SERVICE,
       account: LAUNCHER_SECRET_ACCOUNT,
     }),

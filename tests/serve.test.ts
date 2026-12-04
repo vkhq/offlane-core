@@ -1015,13 +1015,19 @@ describe('the API schema', { timeout: 60_000 }, () => {
     }
     assert.equal(development.variable, 'OFFLANE_DEV_SECRET');
     assert.equal(development.file, DEV_SECRET_FILE);
-    // Where a packaged launcher finds its own secret, named exactly, with
-    // the group left to the team that signs it.
+    // Where a packaged launcher finds its own secret, named exactly: in the
+    // login keychain, never in a group it would need a profile for.
     const { launcherSecret } = schema.connection;
     assert.equal(launcherSecret.service, 'app.offlane.launcher-secret');
     assert.equal(launcherSecret.account, 'launcher');
-    assert.equal(launcherSecret.group, '<team>.app.offlane');
+    assert.equal(launcherSecret.keychain, 'login');
+    assert.equal(
+      launcherSecret.launcher,
+      'Contents/Library/LoginItems/Offlane Launcher.app',
+    );
+    assert.ok(!('group' in launcherSecret));
     assert.match(launcherSecret.description, /never the app's/);
+    assert.match(launcherSecret.description, /kSecUseAuthenticationUIFail/);
   });
 
   test('holds a message to its method, both ways', () => {

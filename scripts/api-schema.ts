@@ -31,10 +31,10 @@ import {
 import { grantableScopes, scopes } from '../shared/core/scopes';
 import { LAGGED_TOPIC, topicNames, topicRules } from '../shared/core/topics';
 import {
+  LAUNCHER_IN_APP,
   LAUNCHER_SECRET_ACCOUNT,
   LAUNCHER_SECRET_SERVICE,
 } from '../src/lifecycle/launcherSecret';
-import { SHARED_GROUP_SUFFIX } from '../src/native/keychain';
 import { LAUNCHER_ID } from '../src/native/peer';
 import { DEV_SECRET_FILE } from '../src/serve';
 import { DEV_SECRET_ENV, PROTOCOL } from '../src/transport/handshake';
@@ -133,7 +133,10 @@ export type ApiSchema = {
     launcherSecret: {
       service: string;
       account: string;
-      group: string;
+      /** Which keychain: the person's login keychain. */
+      keychain: 'login';
+      /** Where the launcher the item trusts is, inside Offlane.app. */
+      launcher: string;
       description: string;
     };
   };
@@ -1032,8 +1035,9 @@ export function apiSchema(root: string): ApiSchema {
       launcherSecret: {
         service: LAUNCHER_SECRET_SERVICE,
         account: LAUNCHER_SECRET_ACCOUNT,
-        group: `<team>${SHARED_GROUP_SUFFIX}`,
-        description: `A packaged launcher answers the challenge with its own secret, never the app's: hello.proof is HMAC-SHA256 under it of the nonce's 32 bytes then the connection id's UTF-8 bytes, as 64 lowercase hex digits. The secret is 32 bytes, made by a packaged core the first time it runs and kept in one generic-password item of the data-protection keychain (kSecUseDataProtectionKeychain), with service ${LAUNCHER_SECRET_SERVICE}, account ${LAUNCHER_SECRET_ACCOUNT} and access group <team>${SHARED_GROUP_SUFFIX}, where <team> is the Team ID that signed Offlane. The launcher reads it there, with the same App Group in its com.apple.security.application-groups entitlement; it never makes, changes or removes it. The item stays on this Mac and is readable once the Mac has been unlocked after starting. Erasing Offlane's data replaces it with a new one, so a launcher whose proof is refused reads it again before it tries again. A core run from a checkout never makes or reads it.`,
+        keychain: 'login',
+        launcher: LAUNCHER_IN_APP,
+        description: `A packaged launcher answers the challenge with its own secret, never the app's: hello.proof is HMAC-SHA256 under it of the nonce's 32 bytes then the connection id's UTF-8 bytes, as 64 lowercase hex digits. The secret is 32 bytes, made by a packaged core the first time it runs and kept in one generic-password item of the person's login keychain (the file-based keychain: no access group, no kSecUseDataProtectionKeychain), with service ${LAUNCHER_SECRET_SERVICE} and account ${LAUNCHER_SECRET_ACCOUNT}. Its access list trusts the core and the launcher at ${LAUNCHER_IN_APP} inside Offlane.app, by designated requirement, so both read it without the person being asked and keep doing so across updates signed the same way; the core trusts the launcher only once its code passes the launcher's requirement. The launcher reads it with kSecUseAuthenticationUI set to kSecUseAuthenticationUIFail, so a refusal is an error and never a dialog; it never makes, changes or removes it. Where the launcher isn't in the app, the item trusts the core alone, and it is made again for both once an update brings the launcher. Erasing Offlane's data replaces it with a new one, so a launcher whose proof is refused reads it again before it tries again. A core run from a checkout never makes or reads it.`,
       },
     },
     methods,
