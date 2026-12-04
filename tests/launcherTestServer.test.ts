@@ -33,6 +33,7 @@ import type { Message } from '../shared/core/wire';
 import type { NativeSearchAnswer } from '../shared/core/launcherApi';
 import type { RunResult } from '../shared/launcher/types';
 import type { LauncherView } from '../shared/launcher/views';
+import { version } from '../package.json';
 import { mdfindArgs } from '../src/launcher/providers/files';
 import {
   FixturePasteboard,
@@ -43,10 +44,18 @@ import {
   type TestServer,
 } from '../src/launcher/testServer';
 import {
+  nativeVerifyPeer,
+  type PeerAddon,
+  requirementsFor,
+  verifyPeerWith,
+} from '../src/native/peer';
+import { serveCore } from '../src/serve';
+import {
   encodeBinary,
   encodeMessage,
   MessageReader,
 } from '../src/transport/frames';
+import { peerMayClaim, proofFor } from '../src/transport/handshake';
 
 const root = path.resolve(__dirname, '..');
 const FIXTURES = path.join(root, 'tests', 'fixtures', 'launcher');
@@ -69,7 +78,7 @@ const newSecret = () => randomBytes(32).toString('hex');
 let made = 0;
 
 /** A server on a socket of this test's own, with a clipboard it copies to. */
-async function served(): Promise<{
+async function served(peerAddon?: PeerAddon | null): Promise<{
   server: TestServer;
   secret: string;
   pasteboard: FixturePasteboard;
@@ -81,6 +90,7 @@ async function served(): Promise<{
     env: { OFFLANE_DEV_SECRET: secret },
     pasteboard,
     tmpdir: home,
+    ...(peerAddon !== undefined && { peerAddon }),
   });
   cleanups.push(() => server.stop());
   return { server, secret, pasteboard };
@@ -218,8 +228,15 @@ class HandClient {
     return found.params!.data as T;
   }
 
-  /** Says hello as a launcher, with `dev` as its development secret. */
-  async hello(dev: string | undefined): Promise<Received> {
+  /** Says hello as a launcher, with `dev` as its development secret, and
+   *  anything else given in place of what a development launcher sends;
+   *  `answer` makes a field from the challenge (a packaged launcher's
+   *  proof). */
+  async hello(
+    dev: string | undefined,
+    over: Record<string, unknown> = {},
+    answer?: (challenge: { nonce: string; connection: string }) => object,
+  ): Promise<Received> {
     const challenge = await this.next(
       (message) => message.method === 'challenge',
     );
@@ -230,6 +247,8 @@ class HandClient {
       version: '0.0.0-e2e',
       build: 'development',
       ...(dev !== undefined && { dev }),
+      ...over,
+      ...answer?.(challenge.params as { nonce: string; connection: string }),
     });
   }
 
@@ -635,6 +654,215 @@ describe('the launcher’s test server', { timeout: 120_000 }, () => {
     child.kill('SIGTERM');
     assert.equal(await exited, 0);
     assert.ok(!existsSync(socket));
+  });
+});
+
+/** The signer of a `node` its publisher signed, as GitHub's Mac runners
+ *  have: a team, and the program's own identifier. */
+const SIGNED_NODE = { team: 'ABCDE12345', id: 'node' };
+
+/**
+ * The peer addon as it loads on a Mac whose `node` is signed by a team:
+ * the core's own code is that team's, and a peer on the same `node` (the
+ * test itself) passes the requirement made for the core's own binary, and
+ * `launcher` too when `asLauncher` says so. What it was asked is kept.
+ */
+function signedRuntime(asLauncher = false) {
+  const asked = { self: 0, checkSelf: 0, requirements: [] as unknown[] };
+  const addon: PeerAddon = {
+    peerOf: async (_fd, requirements) => {
+      asked.requirements.push(requirements);
+      return {
+        uid: process.getuid?.() ?? 0,
+        pid: process.pid,
+        valid: true,
+        ...(requirements && {
+          passes: requirements.map((_, i) => (asLauncher ? i === 2 : i === 0)),
+        }),
+      };
+    },
+    check: async () => true,
+    self: async () => {
+      asked.self += 1;
+      return { valid: true, ...SIGNED_NODE };
+    },
+    checkSelf: async () => {
+      asked.checkSelf += 1;
+      return true;
+    },
+  };
+  return { addon, asked };
+}
+
+describe(
+  'the test server on a runtime signed by a team',
+  { timeout: 60_000 },
+  () => {
+    test('a core that read that signature would take the test’s own peer for the core’s binary, not a launcher', async () => {
+      const { addon } = signedRuntime();
+      const verify = await nativeVerifyPeer(addon);
+      assert.ok(verify);
+      const socket = { _handle: { fd: 9 } } as unknown as Socket;
+      const peer = await verify(socket);
+      assert.equal(peer?.code, 'own');
+      assert.equal(peerMayClaim(peer.code, 'launcher', false), false);
+    });
+
+    test('still lets a launcher in by the development secret alone, and refuses one without it', async () => {
+      const { addon, asked } = signedRuntime();
+      const { server, secret } = await served(addon);
+      const launcher = await HandClient.open(server.socket);
+      cleanups.push(() => launcher.close());
+      const welcome = await launcher.hello(secret);
+      assert.equal(welcome.error?.message, undefined);
+      assert.equal(
+        (welcome.result as { principal: { kind: string } }).principal.kind,
+        'launcher',
+      );
+      for (const dev of [undefined, newSecret()]) {
+        const refused = await HandClient.open(server.socket);
+        cleanups.push(() => refused.close());
+        assert.equal((await refused.hello(dev)).error?.code, -32001);
+        await until(() => refused.closed);
+      }
+      // Its peers' ids were read, and never their code: no requirement was
+      // asked for, nor the server's own signature.
+      assert.ok(asked.requirements.length >= 3);
+      assert.ok(asked.requirements.every((each) => each === undefined));
+      assert.equal(asked.self, 0);
+      assert.equal(asked.checkSelf, 0);
+    });
+
+    test('a packaged core on it still refuses the development secret', async () => {
+      const { server, secret } = await served();
+      const { addon } = signedRuntime(true);
+      const appSecret = randomBytes(32);
+      const dir = await mkdtemp(path.join(home, 'p-'));
+      const packaged = await serveCore({
+        core: server.core,
+        userData: dir,
+        packaged: true,
+        version,
+        keychain: {
+          encrypt: async () => Buffer.alloc(0),
+          decrypt: async () => '',
+        },
+        log: () => {},
+        onLost: () => {},
+        tmpdir: dir,
+        env: { OFFLANE_DEV_SECRET: secret },
+        verifyPeer: verifyPeerWith(addon, requirementsFor(SIGNED_NODE)),
+        appSecret: async () => appSecret,
+      });
+      cleanups.push(() => packaged.close());
+      const asked = [
+        // As a development launcher would: refused as a development client.
+        {},
+        // Claiming to be packaged, with the secret in place of the proof.
+        { build: 'packaged' },
+      ];
+      for (const over of asked) {
+        const launcher = await HandClient.open(packaged.file);
+        cleanups.push(() => launcher.close());
+        const refused = await launcher.hello(secret, over);
+        assert.equal(refused.error?.code, -32001, JSON.stringify(over));
+        await until(() => launcher.closed);
+      }
+      // The same peer with the app's proof is let in, so it was the secret
+      // that was refused and nothing else.
+      const proved = await HandClient.open(packaged.file);
+      cleanups.push(() => proved.close());
+      const welcome = await proved.hello(
+        undefined,
+        { build: 'packaged' },
+        ({ nonce, connection }) => ({
+          proof: proofFor(
+            appSecret,
+            Buffer.from(nonce, 'hex'),
+            connection,
+          ).toString('hex'),
+        }),
+      );
+      assert.equal(welcome.error?.message, undefined);
+    });
+  },
+);
+
+describe('the launcher’s contract', () => {
+  test('a search’s seq and part are whole numbers, never below 0', () => {
+    const count = { type: 'integer', minimum: 0 };
+    const answer = schema.$defs.NativeSearchAnswer;
+    assert.deepEqual(answer.properties?.seq, count);
+    assert.deepEqual(answer.properties?.part, count);
+    const params = schema.methods['launcher.native.search'].params;
+    assert.deepEqual(params?.properties?.seq, count);
+    // Held to it both ways.
+    for (const seq of [1.5, -1]) {
+      assert.notDeepEqual(
+        messageProblems(
+          schema,
+          'client',
+          {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'launcher.native.search',
+            params: { text: 'a', seq },
+          },
+          conversation(),
+        ),
+        [],
+        String(seq),
+      );
+    }
+    const part = (value: number) =>
+      messageProblems(
+        schema,
+        'core',
+        {
+          jsonrpc: '2.0',
+          method: 'event',
+          params: {
+            topic: 'launcher:native-results',
+            data: {
+              seq: 2,
+              part: value,
+              done: true,
+              sections: [],
+              notes: [],
+              aliases: {},
+              footers: {},
+              secondary: {},
+            },
+          },
+        },
+        conversation(),
+      );
+    assert.deepEqual(part(1), []);
+    assert.notDeepEqual(part(0.5), []);
+    assert.notDeepEqual(part(-1), []);
+  });
+
+  test('a view’s rows carry footers, as the search’s do', () => {
+    const footers = schema.$defs.ViewSection.properties?.footers;
+    assert.ok(footers);
+    assert.deepEqual(
+      footers.additionalProperties,
+      schema.$defs.NativeSearchAnswer.properties?.footers?.additionalProperties,
+    );
+  });
+
+  test('the recorded session’s welcome names this package’s version', () => {
+    const welcome = launcherMessages(root).find(
+      ({ from, message }) =>
+        from === 'core' &&
+        (message as { result?: { core?: unknown } }).result?.core !== undefined,
+    );
+    assert.ok(welcome, 'the recorded session has a welcome');
+    assert.equal(
+      (welcome.message as { result: { core: string } }).result.core,
+      version,
+      'Record the session again: OFFLANE_RECORD_LAUNCHER_FIXTURES=1 node --import tsx --test tests/launcherTestServer.test.ts',
+    );
   });
 });
 

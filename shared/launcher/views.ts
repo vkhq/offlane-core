@@ -4,6 +4,13 @@
 import { MIN_MATCH, matchQuality } from './rank';
 import type { ActionId, LauncherItem, RunResult } from './types';
 
+/** One of the footer's labels for a row, with the keys that do it: what ↵
+ *  does (`["↵"]`), what ⌘↵ does (`["⌘", "↵"]`), ⇥ for a file, and ⌘K. */
+export interface NativeFooterEntry {
+  label: string;
+  keys: string[];
+}
+
 /** A group of rows in a list view; one with no rows isn't shown. */
 export interface ViewSection {
   title?: string;
@@ -11,6 +18,9 @@ export interface ViewSection {
   /** What ⌘↵ runs on each row that has something for it, by row id, for a
    *  face that decides nothing itself. */
   secondary?: Record<string, ActionId>;
+  /** What the footer says for each row that has something to do, by row
+   *  id, as the search's rows have it: what ↵, ⌘↵, ⇥ and ⌘K do. */
+  footers?: Record<string, NativeFooterEntry[]>;
 }
 
 /** A list view's choice of what to show (⌘P), such as one kind of thing. */

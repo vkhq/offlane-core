@@ -9,10 +9,15 @@
 //   OFFLANE_DEV_SECRET=<64 hex digits> node launcher-test-server.js --socket <path>
 //
 // It answers only clients that give the development secret: the launcher, or
-// a test acting as the app. The socket is made only once everything is ready,
-// so a script can wait for it to appear, and it goes on SIGTERM or SIGINT,
-// with everything the server kept. Nothing of the person's own is read or
-// written: the data folder and the home folder are new, temporary ones.
+// a test acting as the app. That secret is its only proof, whatever signs the
+// runtime it is started with: a `node` signed by its publisher would otherwise
+// have a development core hold its peers to that publisher's requirements,
+// and turn a development launcher away. The fixtures are put in place
+// through the core itself before the socket listens, and the socket is made
+// only once everything is ready, so a script can wait for it to appear. It
+// goes on SIGTERM or SIGINT, with everything the server kept. Nothing of the
+// person's own is read or written: the data folder and the home folder are
+// new, temporary ones.
 //
 // On a Mac, the clipboard is the real one, read through the launcher's own
 // native part when it is beside the server, so text copied during a test is
@@ -37,17 +42,24 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { version } from '../../package.json';
-import { connectionOf, LOCAL_CONNECTION } from '../../shared/core/owner';
+import {
+  connectionOf,
+  LOCAL_CONNECTION,
+  ownerKey,
+} from '../../shared/core/owner';
+import { scopesFor } from '../../shared/core/principal';
 import type { Acted } from '../../shared/launcher/effects';
 import type { RunResult } from '../../shared/launcher/types';
 import type { FormResult, FormValues } from '../../shared/launcher/views';
-import { connect, type CoreClient } from '../client/client';
+import type { CallContext } from '../api/method';
 import { composeCore, type Core, type ToolModules } from '../compose';
 import type { CoreElectron } from '../electron/types';
 import { launcherNative, type LauncherNative } from '../native/launcher';
-import { serveCore, type Serving } from '../serve';
+import { loadPeerAddon, type PeerAddon, peerAddonPath } from '../native/peer';
+import { developmentVerifyPeer, serveCore, type Serving } from '../serve';
 import { MAX_SOCKET_PATH_BYTES } from '../transport/folder';
 import { DEV_SECRET_ENV, devSecretFrom } from '../transport/handshake';
+import type { VerifyPeer } from '../transport/peer';
 import type { LauncherFinders, LauncherPasteboard } from '.';
 import type { AppEntry } from './providers/apps';
 import type { AppUse } from './providers/usage';
@@ -400,6 +412,10 @@ export type TestServerOptions = {
   log?: (line: string) => void;
   /** Where its temporary folders go; the system's by default. */
   tmpdir?: string;
+  /** For tests: the peer addon as it loads (a signed Mac's, faked), in
+   *  place of the one beside the server, and the person's user id. */
+  peerAddon?: PeerAddon | null;
+  uid?: number;
 };
 
 /** The server, running. */
@@ -437,16 +453,60 @@ async function makeFiles(home: string, files: readonly FixtureFile[]) {
   }
 }
 
+/**
+ * The peer check the server's socket uses: a peer's user and process, read
+ * through the addon where it loads, and never its code. Whatever signs the
+ * runtime, no peer is placed as one of Offlane's programs, so the
+ * development secret alone decides who is let in, as a launcher's tests
+ * expect on any Mac.
+ */
+export function testServerVerifyPeer(
+  addon: PeerAddon | null,
+  uid: number,
+): VerifyPeer {
+  return developmentVerifyPeer(addon, uid);
+}
+
+/** The connection name the fixtures are put in place under. Never one a
+ *  socket's connection is given: those are random and longer. */
+const SETUP_CONNECTION = 'setup';
+
+/** Calls the core's method table as a launcher would, on no connection. */
+type Caller = <R>(method: string, params: unknown) => Promise<R>;
+
+/** A caller of the core's own method table, as a `launcher` principal holds
+ *  it: the same checks of scope and params as a call from the socket. */
+function setupCaller(core: Core): Caller {
+  const principal = { kind: 'launcher' } as const;
+  const ctx: CallContext = {
+    principal,
+    scopes: scopesFor(principal),
+    owner: ownerKey(SETUP_CONNECTION, 0),
+    signal: new AbortController().signal,
+    audit: () => {},
+  };
+  return async <R>(method: string, params: unknown): Promise<R> => {
+    const outcome = await core.registry.call(method, ctx, params);
+    if ('error' in outcome) {
+      throw new Error(
+        `The fixtures couldn’t be made: ${method} failed: ${outcome.error.message}`,
+      );
+    }
+    return outcome.result as R;
+  };
+}
+
 /** Fills in a form the item `itemId` opens, as a person would. */
 async function fillForm(
-  client: CoreClient,
+  call: Caller,
   itemId: string,
   values: Record<string, string>,
 ): Promise<void> {
-  const { value: opened } = await client.call<Acted<RunResult>>(
-    'launcher.run',
-    { itemId, action: 'run', query: '' },
-  );
+  const { value: opened } = await call<Acted<RunResult>>('launcher.run', {
+    itemId,
+    action: 'run',
+    query: '',
+  });
   if (opened.kind !== 'push' || opened.view.type !== 'form') {
     throw fixtureFailed(itemId, opened);
   }
@@ -454,7 +514,7 @@ async function fillForm(
   const given: FormValues = Object.fromEntries(
     opened.view.fields.map((field) => [field.id, field.value]),
   );
-  const done = await client.call<FormResult>('launcher.submitForm', {
+  const done = await call<FormResult>('launcher.submitForm', {
     viewId: opened.viewId,
     values: { ...given, ...values },
   });
@@ -465,44 +525,33 @@ async function fillForm(
  * Puts the world in place through the core's own methods, as a launcher
  * would: clipboard history on, the quicklinks and snippets made with their
  * forms, and the timer started as typed. So what a test finds is what the
- * core itself made, not something written beside it.
+ * core itself made, not something written beside it. It is done before the
+ * socket listens, through the method table, so starting the server needs
+ * no connection at all; the views it opened go with its name after.
  */
-async function putInPlace(
-  file: string,
-  secret: Buffer,
-  world: LauncherWorld,
-): Promise<void> {
-  const client = await connect(
-    file,
-    {
-      client: 'launcher',
-      version,
-      build: 'development',
-      dev: secret.toString('hex'),
-    },
-    // The server's own socket, just made: nothing else can be there.
-    { verifyServer: () => true, reconnect: false },
-  );
+async function putInPlace(core: Core, world: LauncherWorld): Promise<void> {
+  const call = setupCaller(core);
   try {
-    await client.call('launcher.settings.set', {
+    await call('launcher.settings.set', {
       clipboardHistory: { enabled: true },
     });
     for (const link of world.quicklinks) {
-      await fillForm(client, 'command:create-quicklink', {
+      await fillForm(call, 'command:create-quicklink', {
         template: link.template,
         alias: link.alias,
       });
     }
     for (const snippet of world.snippets) {
-      await fillForm(client, 'command:create-snippet', { ...snippet });
+      await fillForm(call, 'command:create-snippet', { ...snippet });
     }
-    const { value: started } = await client.call<Acted<RunResult>>(
-      'launcher.run',
-      { itemId: 'timer:new', action: 'start-timer', query: world.timer.typed },
-    );
+    const { value: started } = await call<Acted<RunResult>>('launcher.run', {
+      itemId: 'timer:new',
+      action: 'start-timer',
+      query: world.timer.typed,
+    });
     if (started.kind !== 'done') throw fixtureFailed('timer', started);
   } finally {
-    client.close();
+    core.forgetConnection(SETUP_CONNECTION);
   }
 }
 
@@ -595,8 +644,15 @@ export async function startLauncherTestServer(
       launcherFinders: fixtureFinders(home),
     });
     core.start();
-    // Ready to answer at once: the apps found, the database open.
+    // Ready to answer at once: the apps found, the database open, and the
+    // fixtures made.
     await core.launcher?.service.warm();
+    await putInPlace(core, LAUNCHER_WORLD);
+    const addon =
+      options.peerAddon !== undefined
+        ? options.peerAddon
+        : loadPeerAddon(peerAddonPath(__dirname));
+    const uid = options.uid ?? process.getuid?.() ?? 0;
     serving = await serveCore({
       core,
       userData,
@@ -606,11 +662,13 @@ export async function startLauncherTestServer(
       log,
       onLost: () => void stop(),
       env: { [DEV_SECRET_ENV]: secret.toString('hex') },
+      uid,
+      // Only ever the development secret, never a signature (see above).
+      verifyPeer: testServerVerifyPeer(addon, uid),
       // Its fallback, should the socket's usual path be too long, is inside
       // the server's own folder too.
       tmpdir: folder,
     });
-    await putInPlace(serving.file, secret, LAUNCHER_WORLD);
     try {
       await symlink(serving.file, options.socket);
     } catch {

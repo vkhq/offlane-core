@@ -78,8 +78,8 @@ export type ServeOptions = {
    *  its development secret from it when one is given there (see
    *  DEV_SECRET_ENV); a packaged core never looks. */
   env?: Readonly<Record<string, string | undefined>>;
-  /** For tests: the check of each peer, in place of the native one or the
-   *  development one. */
+  /** For tests, and the launcher's test server: the check of each peer, in
+   *  place of the native one or the development one. */
   verifyPeer?: VerifyPeer;
   /** For tests: the app's secret, in place of the one the Keychain seals. */
   appSecret?: () => Promise<Uint8Array>;

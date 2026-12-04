@@ -398,19 +398,19 @@ function footerTitle(
   return actionTitle(action, item.source, item.id);
 }
 
+/** What a row's footer is worked out with beside the row: the app the panel
+ *  was opened over, what ↵ does on a file, and a held tool's own word. */
+export interface FooterContext {
+  frontApp: string | null;
+  returnOnFile: LauncherSettings['returnOnFile'];
+  toolAction?: OrderedInput['toolAction'];
+}
+
 /** The footer's entries for a row: what ↵ and ⌘↵ do, ⇥ for a file, and
  *  ⌘K. None for a row with nothing to do. */
 export function footerOf(
   item: LauncherItem,
-  {
-    frontApp,
-    returnOnFile,
-    toolAction,
-  }: {
-    frontApp: string | null;
-    returnOnFile: LauncherSettings['returnOnFile'];
-    toolAction?: OrderedInput['toolAction'];
-  },
+  { frontApp, returnOnFile, toolAction }: FooterContext,
 ): NativeFooterEntry[] {
   const action = item.actions[0];
   if (!action) return [];
@@ -740,18 +740,30 @@ export function orderedAnswer(
   };
 }
 
-/** What ⌘↵ runs on each row of a view's sections, by row id, beside its
- *  rows. A view's own rows are left as they are. */
-export function withSecondary(sections: readonly ViewSection[]): ViewSection[] {
+/**
+ * A view's sections with, beside their rows, what ⌘↵ runs on each row and
+ * what the footer says for it (↵, ⌘↵, ⇥ and ⌘K), by row id, as the search's
+ * rows have them. A view's own rows are left as they are, and a section with
+ * nothing to say for any row gets neither.
+ */
+export function withRowKeys(
+  sections: readonly ViewSection[],
+  context: FooterContext,
+): ViewSection[] {
   return sections.map((section) => {
     const secondary: Record<string, ActionId> = {};
+    const footers: Record<string, NativeFooterEntry[]> = {};
     for (const item of section.items) {
       const second = secondaryOf(item);
       if (second) secondary[item.id] = second;
+      const footer = footerOf(item, context);
+      if (footer.length > 0) footers[item.id] = footer;
     }
-    return Object.keys(secondary).length > 0
-      ? { ...section, secondary }
-      : section;
+    return {
+      ...section,
+      ...(Object.keys(secondary).length > 0 && { secondary }),
+      ...(Object.keys(footers).length > 0 && { footers }),
+    };
   });
 }
 

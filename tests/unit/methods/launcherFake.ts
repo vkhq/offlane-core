@@ -126,6 +126,8 @@ export function fakeLauncherService() {
     })),
     forgetShow: answer('screens.forgetShow'),
     refused: answer('screens.refused'),
+    // Read, not told: kept out of the calls, as it changes nothing.
+    rowContext: () => ({ frontApp: null, returnOnFile: 'open' as const }),
     ordered: answer(
       'screens.ordered',
       (

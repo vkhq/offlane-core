@@ -47,6 +47,7 @@ import type { HeldState } from '../../shared/launcher/held';
 import type {
   LauncherContext,
   LauncherItem,
+  LauncherSettings,
   LauncherSettingsState,
   OpenAtLogin,
   ResultsChunk,
@@ -56,9 +57,10 @@ import type { CarryOut } from './effects';
 import type { LauncherFace } from './index';
 import {
   type FilesFound,
+  type FooterContext,
   NO_CONTEXT,
   type ShowContext,
-  withSecondary,
+  withRowKeys,
 } from './ordered';
 
 /** How long the core waits for its screen to answer, by what it asked.
@@ -114,6 +116,9 @@ export interface LauncherScreensDeps {
   menu: (hotkey: string | null) => LauncherMenuState;
   /** Settings › Launcher as it is now. */
   settings: () => LauncherSettingsState;
+  /** What ↵ does on a file found, as Settings › Launcher says now; what a
+   *  view's rows say in the footer for ↵ follows it. Opening, if not given. */
+  returnOnFile?: () => LauncherSettings['returnOnFile'];
   /** For the core's log. */
   log?: (line: string) => void;
   /** For tests: shorter waits. */
@@ -184,6 +189,7 @@ export class LauncherScreens {
     this.face = faceSlot(
       () => this.#current?.face ?? null,
       (channel, data) => this.#told(channel, data),
+      () => this.rowContext(),
     );
   }
 
@@ -230,6 +236,20 @@ export class LauncherScreens {
       shown: { ...this.#shown, finished: [...this.#shown.finished] },
       held: this.#held,
     };
+  }
+
+  /** What a view's rows say in the footer is worked out with: the app the
+   *  panel was opened over this show, and what ↵ does on a file. */
+  rowContext(): FooterContext {
+    let returnOnFile: LauncherSettings['returnOnFile'] = 'open';
+    try {
+      returnOnFile = this.#deps.returnOnFile?.() ?? 'open';
+    } catch (error) {
+      // Before the service is ready there is no setting to read; the
+      // footer then says what ↵ does by default.
+      this.#log(`What ↵ does on a file couldn't be read: ${error}`);
+    }
+    return { frontApp: this.#shown.frontApp, returnOnFile };
   }
 
   /** The panel is about to show, or has hidden: what it was told is
@@ -757,6 +777,7 @@ class ConnectedScreen implements Screen {
 function faceSlot(
   screen: () => LauncherFace | null,
   told: (channel: string, data: unknown) => void,
+  rowContext: () => FooterContext,
 ): LauncherFace {
   return {
     publish: (channel, data) => {
@@ -768,7 +789,7 @@ function faceSlot(
           `[launcher] What the screen was told wasn't kept: ${error}`,
         );
       }
-      screen()?.publish(channel, withViewSecondary(channel, data));
+      screen()?.publish(channel, withViewRowKeys(channel, data, rowContext));
     },
     visible: () => screen()?.visible() ?? false,
     turnOn: () => screen()?.turnOn(),
@@ -798,27 +819,39 @@ function faceSlot(
   };
 }
 
-/** A view's list rows told to the screen, each section saying what ⌘↵ runs
- *  on its rows; anything else as it is. */
-function withViewSecondary(channel: string, data: unknown): unknown {
+/** A view's list rows told to the screen, each section saying what ⌘↵
+ *  runs on its rows and what the footer says for each; anything else as it
+ *  is. The context is asked only for a view's rows. */
+function withViewRowKeys(
+  channel: string,
+  data: unknown,
+  rowContext: () => FooterContext,
+): unknown {
   if (channel === 'launcher:push-view') {
     const pushed = data as { viewId: string; view: LauncherView };
-    return { ...pushed, view: viewWithSecondary(pushed.view) };
+    return { ...pushed, view: viewWithRowKeys(pushed.view, rowContext()) };
   }
   if (channel === 'launcher:view-patch') {
     const patch = data as ViewPatch;
     if (patch.op === 'set-items') {
-      return { ...patch, payload: withSecondary(patch.payload) };
+      return { ...patch, payload: withRowKeys(patch.payload, rowContext()) };
     }
     if (patch.op === 'replace') {
-      return { ...patch, payload: viewWithSecondary(patch.payload) };
+      return {
+        ...patch,
+        payload: viewWithRowKeys(patch.payload, rowContext()),
+      };
     }
   }
   return data;
 }
 
-/** A list view with what ⌘↵ runs on its rows; any other view as it is. */
-export const viewWithSecondary = (view: LauncherView): LauncherView =>
+/** A list view with what ⌘↵ runs on its rows and their footers; any other
+ *  view as it is. */
+export const viewWithRowKeys = (
+  view: LauncherView,
+  context: FooterContext,
+): LauncherView =>
   view.type === 'list'
-    ? { ...view, sections: withSecondary(view.sections) }
+    ? { ...view, sections: withRowKeys(view.sections, context) }
     : view;

@@ -44,10 +44,11 @@ import { checkPaths } from '../launcher/intake';
 import {
   filterActions,
   orderedAnswer,
+  type FooterContext,
   type ToolRow,
-  withSecondary,
+  withRowKeys,
 } from '../launcher/ordered';
-import { type LauncherScreens, viewWithSecondary } from '../launcher/screen';
+import { type LauncherScreens, viewWithRowKeys } from '../launcher/screen';
 import { checkSearch } from '../launcher/search';
 
 /** What the methods call: the service's own answers, nothing of its store. */
@@ -121,6 +122,7 @@ export type LauncherScreenMethods = Pick<
   | 'forgetShow'
   | 'refused'
   | 'ordered'
+  | 'rowContext'
 >;
 
 /** What the search answered in order needs beside the service: the tools
@@ -230,12 +232,14 @@ function checkNativeSearch(raw: unknown): Params<'launcher.native.search'> {
   return { text: query, seq };
 }
 
-/** What comes of a run, with what ⌘↵ runs on a pushed list's rows. */
+/** What comes of a run, with what ⌘↵ runs on a pushed list's rows and what
+ *  their footers say. */
 function withViewRows<T extends RunResult | null | { kind: string }>(
   result: T,
+  context: FooterContext,
 ): T {
   if (result && result.kind === 'push' && 'view' in result) {
-    return { ...result, view: viewWithSecondary(result.view) };
+    return { ...result, view: viewWithRowKeys(result.view, context) };
   }
   return result;
 }
@@ -438,7 +442,10 @@ export function launcherMethods({
         if (result.kind === 'done' && result.refused) {
           screens.refused(result.refused);
         }
-        return { ...acted, value: withViewRows(result) };
+        return {
+          ...acted,
+          value: withViewRows(result, screens.rowContext()),
+        };
       },
     ),
     launcherMethod('launcher.undo', none, () => service.undo()),
@@ -468,10 +475,11 @@ export function launcherMethods({
       },
       async ({ viewId, query, filter }, ctx) => {
         views(ctx);
-        return withSecondary(
+        return withRowKeys(
           await (service.viewSearch(viewId, query, filter) as
             | Result<'launcher.viewSearch'>
             | Promise<Result<'launcher.viewSearch'>>),
+          screens.rowContext(),
         );
       },
     ),
@@ -504,6 +512,7 @@ export function launcherMethods({
           await (service.formSubmit(viewId, values) as Promise<
             Result<'launcher.submitForm'>
           >),
+          screens.rowContext(),
         );
       },
     ),
@@ -519,6 +528,7 @@ export function launcherMethods({
           await (service.formTool(viewId, tool) as Promise<
             Result<'launcher.formTool'>
           >),
+          screens.rowContext(),
         );
       },
     ),

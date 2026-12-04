@@ -1018,6 +1018,7 @@ export function composeCore(options: ComposeOptions): Core {
       if (!launcher) throw new Error('The launcher isn’t ready');
       return launcher.settings.state();
     },
+    returnOnFile: () => launcher?.settings.get().returnOnFile ?? 'open',
   });
   const coreLauncher = options.launcher
     ? makeLauncher({

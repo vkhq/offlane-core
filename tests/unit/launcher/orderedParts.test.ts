@@ -29,6 +29,7 @@ import type {
   LauncherItem,
   LauncherSettingsState,
 } from '../../../shared/launcher/types';
+import type { LauncherView } from '../../../shared/launcher/views';
 import { LauncherScreens } from '../../../src/launcher/screen';
 import { addLauncherMethods } from '../../../src/methods/launcher';
 import { EventRouter } from '../../../src/transport/events';
@@ -109,7 +110,7 @@ function made() {
       .map((one) => one.data as NativeSearchAnswer);
   const allParts = () =>
     told.filter((one) => one.topic === 'launcher:native-results');
-  return { ...fake, screens, registry, found, search, parts, allParts };
+  return { ...fake, told, screens, registry, found, search, parts, allParts };
 }
 
 const filesOf = (answer: NativeSearchAnswer) =>
@@ -297,6 +298,116 @@ describe('a search answered in order', () => {
     assert.deepEqual(searched.at(-1)?.args[0], { requestId: 9, query: '' });
     // What is typed is read as settings for what is held.
     assert.ok(calls.some(({ name }) => name === 'typed'));
+  });
+});
+
+describe('a view’s rows', () => {
+  const clip: LauncherItem = {
+    id: 'clip:c1',
+    source: 'clip',
+    title: 'hello there',
+    clip: 'text',
+    actions: ['paste-clip', 'copy-clip', 'pin', 'delete-clip'],
+  };
+  const pasteInto = [
+    { label: 'Paste into Notes', keys: ['↵'] },
+    { label: 'Copy to Clipboard', keys: ['⌘', '↵'] },
+    { label: 'Actions', keys: ['⌘', 'K'] },
+  ];
+  const list: LauncherView = {
+    type: 'list',
+    title: 'Clipboard History',
+    sections: [{ items: [clip] }],
+  };
+  /** The footers of a list view's first section. */
+  const footersOf = (view: LauncherView) =>
+    view.type === 'list' ? view.sections[0].footers : undefined;
+
+  test('carry footers wherever a list is given: a run, its search, and a view the service pushes', async () => {
+    const { screens, registry, service, told } = made();
+    Object.assign(service, {
+      run: async () => ({
+        value: { kind: 'push', viewId: 'v1', view: list },
+        effects: [],
+      }),
+      viewSearch: async () => [{ items: [clip] }],
+    });
+    screens.attachConnection('c1');
+    const ctx = on('c1');
+    await registry.call('launcher.shown', ctx, {});
+    screens.face.publish('launcher:context', { frontApp: 'Notes' });
+
+    const ran = await registry.call('launcher.run', ctx, {
+      itemId: 'command:clipboard-history',
+      action: 'run',
+      query: '',
+    });
+    assert.ok('result' in ran, JSON.stringify(ran));
+    const pushed = (ran.result as { value: { view: LauncherView } }).value.view;
+    assert.deepEqual(footersOf(pushed)?.['clip:c1'], pasteInto);
+
+    const searched = await registry.call('launcher.viewSearch', ctx, {
+      viewId: 'v1',
+      query: 'hello',
+    });
+    assert.ok('result' in searched, JSON.stringify(searched));
+    const [section] = searched.result as {
+      footers?: Record<string, unknown>;
+    }[];
+    assert.deepEqual(section.footers?.['clip:c1'], pasteInto);
+
+    screens.face.publish('launcher:push-view', { viewId: 'v2', view: list });
+    screens.face.publish('launcher:view-patch', {
+      viewId: 'v2',
+      op: 'set-items',
+      payload: [{ items: [clip] }],
+    });
+    const shownTo = (topic: LauncherTopic) =>
+      told.filter(
+        (one) => one.topic === topic && connectionOf(one.owner) === 'c1',
+      );
+    const [pushedView] = shownTo('launcher:push-view');
+    assert.deepEqual(
+      footersOf((pushedView.data as { view: LauncherView }).view)?.['clip:c1'],
+      pasteInto,
+    );
+    const [patch] = shownTo('launcher:view-patch');
+    assert.deepEqual(
+      (patch.data as { payload: { footers?: Record<string, unknown> }[] })
+        .payload[0].footers?.['clip:c1'],
+      pasteInto,
+    );
+  });
+});
+
+describe('what a view’s footers are worked out with', () => {
+  const screensWith = (returnOnFile?: () => 'open' | 'actions') =>
+    new LauncherScreens({
+      emit: () => {},
+      joined: () => {},
+      hidden: () => {},
+      dropViews: () => {},
+      menu: () => {
+        throw new Error('Not part of this test.');
+      },
+      settings: () => ({ enabled: true }) as LauncherSettingsState,
+      ...(returnOnFile && { returnOnFile }),
+      log: () => {},
+    });
+
+  test('what ↵ does on a file follows Settings › Launcher, opening while it can’t be read', () => {
+    assert.equal(
+      screensWith(() => 'actions').rowContext().returnOnFile,
+      'actions',
+    );
+    assert.equal(screensWith().rowContext().returnOnFile, 'open');
+    const unready = screensWith(() => {
+      throw new Error('The launcher isn’t ready');
+    });
+    assert.deepEqual(unready.rowContext(), {
+      frontApp: null,
+      returnOnFile: 'open',
+    });
   });
 });
 

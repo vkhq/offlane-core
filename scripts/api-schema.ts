@@ -59,6 +59,7 @@ export type Schema = {
   prefixItems?: Schema[];
   minItems?: number;
   maxItems?: number;
+  minimum?: number;
   not?: Schema;
   description?: string;
 };
@@ -171,6 +172,38 @@ function clientsSchema(): Record<string, ClientSchema> {
     };
   }
   return out;
+}
+
+/**
+ * Numbers that are counts on the wire: whole, and never below 0, as the
+ * core checks them. TypeScript has one type for every number, so they are
+ * named here, by the type or the method's params they are in; one that is
+ * no longer there stops the schema being written, so this never goes stale.
+ */
+export const COUNTS: Readonly<{
+  types: Readonly<Record<string, readonly string[]>>;
+  params: Readonly<Record<string, readonly string[]>>;
+}> = {
+  types: { NativeSearchAnswer: ['seq', 'part'] },
+  params: { 'launcher.native.search': ['seq'] },
+};
+
+/** A whole number, 0 or more. */
+const COUNT: Schema = { type: 'integer', minimum: 0 };
+
+/** Makes each of `fields` of an object's schema a count. */
+function countsIn(
+  object: Schema | undefined,
+  fields: readonly string[],
+  where: string,
+): void {
+  for (const field of fields) {
+    const property = object?.properties?.[field];
+    if (property?.type !== 'number' && property?.type !== 'integer') {
+      throw new Error(`${where} has no number ${field} to make a count.`);
+    }
+    object!.properties![field] = { ...COUNT };
+  }
 }
 
 /**
@@ -982,7 +1015,7 @@ export function apiSchema(root: string): ApiSchema {
       development: {
         variable: DEV_SECRET_ENV,
         file: DEV_SECRET_FILE,
-        description: `A core run from a checkout (build "development") checks no signatures and asks no proof: every client proves itself with the development secret instead, 32 bytes sent as 64 lowercase hex digits in hello.dev. The core takes it from ${DEV_SECRET_ENV} when it is started with one, or else makes one; either way it writes the 32 bytes to ${DEV_SECRET_FILE} in the socket's folder, readable by the person alone, and removes it when it stops. A development client, such as a launcher, takes the same from ${DEV_SECRET_ENV} or reads that file. A packaged core never reads or takes it.`,
+        description: `A core run from a checkout (build "development") asks no proof: every client proves itself with the development secret instead, 32 bytes sent as 64 lowercase hex digits in hello.dev. Where the runtime it runs on is signed by a team, it still turns away a peer it can tell is one of Offlane's other programs; the launcher's test server never reads a signature at all, so the secret is its only check on any Mac. The core takes it from ${DEV_SECRET_ENV} when it is started with one, or else makes one; either way it writes the 32 bytes to ${DEV_SECRET_FILE} in the socket's folder, readable by the person alone, and removes it when it stops. A development client, such as a launcher, takes the same from ${DEV_SECRET_ENV} or reads that file. A packaged core never reads or takes it.`,
       },
     },
     methods,
@@ -1005,6 +1038,16 @@ export function apiSchema(root: string): ApiSchema {
   schema.$defs = Object.fromEntries(
     Object.entries(convert.defs).sort(([a], [b]) => (a < b ? -1 : 1)),
   );
+  for (const [name, fields] of Object.entries(COUNTS.types)) {
+    countsIn(schema.$defs[name], fields, name);
+  }
+  for (const [name, fields] of Object.entries(COUNTS.params)) {
+    const params = methods[name]?.params;
+    const object = params?.$ref
+      ? schema.$defs[params.$ref.replace(/^#\/\$defs\//, '')]
+      : params;
+    countsIn(object, fields, `${name}'s params`);
+  }
   return schema;
 }
 
@@ -1052,6 +1095,13 @@ export function validate(
       wrong(`must be ${schema.type}, not ${kind}`);
       return problems;
     }
+  }
+  if (
+    schema.minimum !== undefined &&
+    typeof value === 'number' &&
+    value < schema.minimum
+  ) {
+    wrong(`must be at least ${schema.minimum}`);
   }
   if (isObject(value)) {
     const properties = schema.properties ?? {};

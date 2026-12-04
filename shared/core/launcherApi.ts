@@ -34,11 +34,16 @@ import type {
   FormToolResult,
   FormValues,
   LauncherView,
+  NativeFooterEntry,
   ViewPatch,
   ViewSection,
 } from '../launcher/views';
 import type { WindowActions } from '../launcher/window';
 import type { JobStatus } from '../types';
+
+// Kept beside the view's rows, which carry it too, and named here as part of
+// the search's answer.
+export type { NativeFooterEntry } from '../launcher/views';
 
 /** What the menu bar item's menu lists, as the service says it. */
 export interface LauncherMenu {
@@ -138,13 +143,6 @@ export interface LauncherScreenContext {
   firstPaint?: true;
   /** The answer to a `selection` request: null for nothing selected. */
   selection?: { id: string; text: string | null };
-}
-
-/** One of the footer's labels for a row, with the keys that do it: what ↵
- *  does (`["↵"]`), what ⌘↵ does (`["⌘", "↵"]`), ⇥ for a file, and ⌘K. */
-export interface NativeFooterEntry {
-  label: string;
-  keys: string[];
 }
 
 /** Words under the rows: a note of the search, or (`empty`) what is said

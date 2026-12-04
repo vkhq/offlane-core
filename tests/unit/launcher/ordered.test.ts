@@ -18,13 +18,14 @@ import type {
 } from '../../../shared/launcher/types';
 import {
   filterActions,
+  footerOf,
   NO_CONTEXT,
   type OrderedInput,
   orderedAnswer,
   type ShowContext,
   type ToolFacts,
   toolRows,
-  withSecondary,
+  withRowKeys,
 } from '../../../src/launcher/ordered';
 import { type PageInput, type PageTool, pageSearch } from './pageSearch';
 
@@ -599,16 +600,63 @@ describe('the ⌘K panel’s filter', () => {
 });
 
 describe('a view’s rows', () => {
+  const opened = { frontApp: null, returnOnFile: 'open' } as const;
+
   test('say what ⌘↵ runs on each that has something for it', () => {
-    const sections = withSecondary([
-      { title: 'Apps', items: [app('Safari', 1).item] },
-      { items: [clip, { ...clip, id: 'clip:c2', actions: ['paste-clip'] }] },
-      { items: [{ id: 'x', source: 'command', title: 'X', actions: ['run'] }] },
-    ]);
+    const sections = withRowKeys(
+      [
+        { title: 'Apps', items: [app('Safari', 1).item] },
+        { items: [clip, { ...clip, id: 'clip:c2', actions: ['paste-clip'] }] },
+        {
+          items: [{ id: 'x', source: 'command', title: 'X', actions: ['run'] }],
+        },
+      ],
+      opened,
+    );
     assert.deepEqual(sections[0].secondary, {
       'app:/Applications/Safari.app': 'reveal',
     });
     assert.deepEqual(sections[1].secondary, { 'clip:c1': 'copy-clip' });
     assert.equal('secondary' in sections[2], false);
+  });
+
+  test('say in the footer what ↵, ⌘↵, ⇥ and ⌘K do, as the search’s rows do', () => {
+    const rows = [clip, file('report.pdf'), file('Reports', true)];
+    const context = { frontApp: 'Notes', returnOnFile: 'actions' } as const;
+    const [section] = withRowKeys([{ items: rows }], context);
+    // The same entries as the search's rows get for the same row.
+    for (const row of rows) {
+      assert.deepEqual(section.footers?.[row.id], footerOf(row, context));
+    }
+    assert.deepEqual(section.footers?.['clip:c1'], [
+      { label: 'Paste into Notes', keys: ['↵'] },
+      { label: 'Copy to Clipboard', keys: ['⌘', '↵'] },
+      { label: 'Actions', keys: ['⌘', 'K'] },
+    ]);
+    assert.deepEqual(
+      section.footers?.['file:/Users/someone/Documents/report.pdf'],
+      [
+        { label: 'Show What Can Be Done', keys: ['↵'] },
+        { label: 'Reveal in Finder', keys: ['⌘', '↵'] },
+        { label: 'Hold', keys: ['⇥'] },
+        { label: 'Actions', keys: ['⌘', 'K'] },
+      ],
+    );
+    // With no app in front, ↵ on a copy says what it does without one.
+    const [alone] = withRowKeys([{ items: [clip] }], opened);
+    assert.notEqual(alone.footers?.['clip:c1'][0].label, 'Paste into Notes');
+  });
+
+  test('a row with nothing to do has no footer, and a section with none says nothing', () => {
+    const idle: LauncherItem = {
+      id: 'note',
+      source: 'command',
+      title: 'Nothing',
+      actions: [],
+    };
+    const [section] = withRowKeys([{ items: [idle] }], opened);
+    assert.equal('footers' in section, false);
+    assert.equal('secondary' in section, false);
+    assert.deepEqual(section.items, [idle]);
   });
 });
