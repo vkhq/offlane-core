@@ -285,6 +285,10 @@ export function downloadStatus(status: JobStatus): SessionStatus {
 /** How long shutdown may take before whoever runs the core stops waiting. */
 export const SHUTDOWN_MS = 8000;
 
+/** How long shutdown waits for cancelled runs to delete what they had half
+ *  made, leaving time for what is kept to be written within SHUTDOWN_MS. */
+export const TOOLS_STOP_MS = 4000;
+
 export function composeCore(options: ComposeOptions): Core {
   const { dataRoot: userData, isPackaged, target, electron } = options;
   const env = options.env ?? process.env;
@@ -1182,6 +1186,9 @@ export function composeCore(options: ComposeOptions): Core {
         .clearCache()
         .catch((error) => console.error('[player] clearing failed:', error));
       manager.start();
+      // Results half made by runs under way when an earlier core was killed
+      // are deleted, now that this is the one core.
+      tools.clearLeftovers();
       // With no screen in this process, the launcher's service starts now:
       // what it does by itself runs whether or not a face is connected.
       if (options.launcherAlone) launcherLife?.start();
@@ -1285,7 +1292,11 @@ export function composeCore(options: ComposeOptions): Core {
     // So do engine downloads, keeping what they had.
     step('engines', () => installedEngines.suspendAll());
     // Tool jobs are cancelled outright; their unfinished outputs deleted.
-    step('tools', () => tools.stopAll());
+    let toolsStopped: Promise<void> = Promise.resolve();
+    const toolsBy = Date.now() + TOOLS_STOP_MS;
+    step('tools', () => {
+      toolsStopped = tools.stopAll();
+    });
     // A file being made playable is no use once no one can play it.
     step('playing', () => prepares.stopAll());
     // A model still writing is ended outright: it would hold 4 GB.
@@ -1305,6 +1316,19 @@ export function composeCore(options: ComposeOptions): Core {
     await manager
       .shutdown()
       .catch((error) => console.error('[quit] downloads failed:', error));
+    // Each cancelled run deletes what it had half made once its program has
+    // stopped, which the workers stopping above hastens: waited for, so the
+    // process doesn't end with half a file left in the person's folder, but
+    // never longer than TOOLS_STOP_MS from when they were cancelled, while
+    // the downloads stopped too.
+    let late: NodeJS.Timeout | undefined;
+    await Promise.race([
+      toolsStopped,
+      new Promise<void>((resolve) => {
+        late = setTimeout(resolve, Math.max(0, toolsBy - Date.now()));
+      }),
+    ]);
+    clearTimeout(late);
     step('settings', () => settings.flush());
     step('tool settings', () => toolSettings.flush());
     step('sessions', () => sessions.close());

@@ -36,6 +36,8 @@ import {
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+import { openSqlite, useWal } from '../storage/sqlite';
+
 /** Wraps and unwraps the database's keys. In the app, safeStorage. */
 export interface KeySealer {
   encrypt(text: string): Promise<Buffer>;
@@ -108,11 +110,11 @@ export async function openLauncherDb(
   let sql: DatabaseSync | null = null;
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    sql = new DatabaseSync(path.join(dir, DB_FILE));
+    sql = openSqlite(path.join(dir, DB_FILE));
     // Readers never wait on the writer, and a crash never half-writes.
     // Deleted rows are overwritten, not just let go of.
+    useWal(sql);
     sql.exec(`
-      PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
       PRAGMA secure_delete = ON;
     `);

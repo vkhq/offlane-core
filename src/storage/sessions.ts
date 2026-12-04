@@ -18,7 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 
 import type {
   FilePreview,
@@ -29,6 +29,7 @@ import type {
   SessionRecord,
   SessionSummary,
 } from '../../shared/types';
+import { openSqlite, useWal } from './sqlite';
 
 /** Bumped with each change to the tables; see `migrate`. */
 const version = 4;
@@ -107,17 +108,49 @@ export class SessionStore {
     private deps: SessionStoreDeps = {},
   ) {
     mkdirSync(path.dirname(file), { recursive: true });
-    this.db = new DatabaseSync(file);
+    this.db = openSqlite(file);
     // Readers never wait on the writer, and a crash never half-writes.
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    useWal(this.db);
+    this.db.exec('PRAGMA synchronous = NORMAL;');
     this.migrate();
   }
 
+  /** The tables' version, as written in the file. */
+  private versionNow(): number {
+    return (
+      this.db.prepare('PRAGMA user_version').get() as { user_version: number }
+    ).user_version;
+  }
+
+  /**
+   * Brings the tables up to this version. The changes are one transaction,
+   * taken before the version is read again: a core killed part way leaves
+   * the file as it was, to be brought up next time, and of two cores
+   * opening it at once (two apps starting together) the second waits and
+   * finds it done, rather than making the same change twice and failing.
+   */
   private migrate() {
-    const { user_version: current } = this.db
-      .prepare('PRAGMA user_version')
-      .get() as { user_version: number };
-    if (current >= version) return;
+    if (this.versionNow() >= version) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    let current: number;
+    try {
+      current = this.versionNow();
+      this.upgrade(current);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    // The file written anew can't be inside a transaction, so version 4 is
+    // noted only after it: a core killed between the two does it again.
+    if (current < 4) {
+      this.leaveNoCopies();
+      this.db.exec(`PRAGMA user_version = ${version}`);
+    }
+  }
+
+  /** The changes from version `current`, inside migrate's transaction. */
+  private upgrade(current: number) {
     if (current < 1) this.createTables();
     if (current < 2) {
       // What History shows of each session (see SessionMeta), and each
@@ -139,14 +172,17 @@ export class SessionStore {
         UPDATE files SET preview = NULL;
       `);
     }
-    if (current < 4) this.forgetPasswords();
-    this.db.exec(`PRAGMA user_version = ${version}`);
+    if (current < 4) {
+      this.forgetPasswords();
+      this.db.exec('PRAGMA user_version = 3');
+    } else {
+      this.db.exec(`PRAGMA user_version = ${version}`);
+    }
   }
 
   /**
    * Takes the passwords out of every session saved before they were
-   * checked for, and leaves no copy behind: the database is written anew,
-   * without the pages it no longer uses, and its journal emptied.
+   * checked for; leaveNoCopies then leaves no copy behind.
    */
   private forgetPasswords() {
     const rows = this.db
@@ -159,8 +195,14 @@ export class SessionStore {
       const state = this.clean(row.tool_id, row.state);
       if (state !== row.state) update.run(state, row.id);
     }
-    // Always, as an earlier version of a session that is clean now may
-    // still be on a page the database no longer uses.
+  }
+
+  /**
+   * Writes the database anew, without the pages it no longer uses, and
+   * empties its journal. Always after forgetPasswords, as an earlier
+   * version of a session that is clean now may still be on such a page.
+   */
+  private leaveNoCopies() {
     this.db.exec(
       'PRAGMA secure_delete = ON; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);',
     );

@@ -28,6 +28,7 @@ import extractZip from 'extract-zip';
 
 import type { ToolkitId, ToolkitInstallState } from '../../shared/toolkits';
 import { run } from '../engine/runner';
+import { writeTextAtomic } from '../files';
 import type { ToolkitArchive, ToolkitCheck, ToolkitRelease } from './catalog';
 import type { InstalledToolkit, ToolkitStore } from './store';
 
@@ -187,8 +188,9 @@ export class ToolkitInstaller extends EventEmitter<{
     const staging = path.join(this.store.dirOf(id), `.staging-${randomUUID()}`);
     try {
       await fs.mkdir(staging, { recursive: true });
-      // Removed again however this ends, unless the app is quitting.
-      await fs.writeFile(this.resumeFile(id), variant);
+      // Removed again however this ends, unless the app is quitting. Written
+      // whole, so a core killed as it writes it still resumes the variant.
+      await writeTextAtomic(this.resumeFile(id), variant);
       const installed = await this.installFrom(
         id,
         variant,

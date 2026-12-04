@@ -1,7 +1,7 @@
 // A JSON file with debounced, atomic writes (temp file, then rename), so a
 // crash never leaves half-written JSON. During a download the job list
 // changes many times a second, but the disk is written at most once per
-// `debounceMs`.
+// `debounceMs`. A write the disk refuses is kept and tried again.
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -35,12 +35,29 @@ export class JsonFile<T> {
     }
   }
 
-  /** Writes now; call on quit so the last state isn't lost. */
+  /**
+   * Writes now; call on quit so the last state isn't lost. A write that
+   * fails (the disk full) never throws, as it may run from a timer: the
+   * file keeps what it had, the state stays pending, and it is tried again
+   * after the debounce, or at the next write or flush.
+   */
   flush(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     if (this.pending === null) return;
-    writeJsonAtomic(this.file, this.pending);
-    this.pending = null;
+    try {
+      writeJsonAtomic(this.file, this.pending);
+      this.pending = null;
+    } catch (error) {
+      console.error(
+        `Couldn't save ${path.basename(this.file)} (${(error as NodeJS.ErrnoException).code ?? 'error'}).`,
+      );
+      this.timer = setTimeout(
+        () => this.flush(),
+        Math.max(this.debounceMs, 1000),
+      );
+      // A try that waits for space must not keep a stopping process alive.
+      this.timer.unref();
+    }
   }
 }

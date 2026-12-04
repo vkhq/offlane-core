@@ -5,15 +5,21 @@
 // handler is only the work itself. A job that fails or is cancelled has its
 // unfinished outputs deleted.
 //
+// What a run under way is writing is noted on disk as it is claimed (see
+// UNDER_WAY_FILE), so a core that was killed mid-run, and so never deleted
+// them, deletes those half-made files when it next starts.
+//
 // No Electron import, so it can be driven by plain Node in tests.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import {
+  appendFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -238,6 +244,87 @@ function keptPrincipal(value: unknown): Principal {
 /** What a run renamed in place, and whether Undo has renamed it back. */
 type KeptJournal = { entries: JournalEntry[]; undone: boolean };
 
+/** The file beside the kept runs that names what runs under way are
+ *  writing, their outputs and the folders made for them, one JSON line
+ *  each: a claim is added at its end, so a run claiming thousands of pages
+ *  doesn't write the whole list each time. */
+export const UNDER_WAY_FILE = 'under-way.json';
+
+/** One output or folder of a run under way, when it was claimed, and the
+ *  real path of the folder it is in then. */
+type UnderWay = { path: string; since: number; in: string; folder?: true };
+
+/** The real path of the folder `file` is in, or null if it can't be found. */
+function realParent(file: string): string | null {
+  try {
+    return realpathSync(path.dirname(file));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `item` names a path in the very folder it was claimed in: not
+ *  one reached now through a link put in that folder's place. */
+const stillIn = (item: Partial<UnderWay>): item is UnderWay =>
+  typeof item.path === 'string' &&
+  path.isAbsolute(item.path) &&
+  typeof item.since === 'number' &&
+  typeof item.in === 'string' &&
+  realParent(item.path) === item.in;
+
+/** How far a file's time may be before its claim and still be the run's:
+ *  some disks keep times to the second only. */
+const clockSlackMs = 2000;
+
+/**
+ * Deletes what runs under way had made when the core was stopped without
+ * deleting it (killed, or the Mac lost power), as `file` lists it, then
+ * the list. Only a file, never a link, and only one changed since it was
+ * claimed: a file put there later with an older time, as a copy keeps, is
+ * the person's. A folder goes only once nothing is left in it. What
+ * `ours` names is a run's under way in this process, and stays.
+ */
+export function clearUnderWay(
+  file: string,
+  ours: (file: string) => boolean = () => false,
+): void {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return;
+  }
+  // A line cut short by the kill was a claim nothing was written to yet.
+  const items: Partial<UnderWay>[] = [];
+  for (const line of text.split('\n')) {
+    try {
+      const item: unknown = JSON.parse(line);
+      if (typeof item === 'object' && item !== null) items.push(item);
+    } catch {
+      // Not a whole line.
+    }
+  }
+  const files = items.filter((item) => !item?.folder);
+  const folders = items.filter((item) => item?.folder);
+  for (const item of files) {
+    if (!stillIn(item) || ours(item.path)) continue;
+    try {
+      const stat = lstatSync(item.path);
+      if (stat.isFile() && stat.mtimeMs >= item.since - clockSlackMs) {
+        rmSync(item.path, { force: true });
+      }
+    } catch {
+      // Gone already.
+    }
+  }
+  for (const item of folders) {
+    if (stillIn(item) && !ours(item.path)) {
+      removeMadeFolder(item.path);
+    }
+  }
+  rmSync(file, { force: true });
+}
+
 /** How many finished runs are kept; the oldest go first. */
 const keptRuns = 500;
 
@@ -255,6 +342,10 @@ type Entry = {
   outputs: string[];
   /** Folders it made for its outputs. */
   folders: string[];
+  /** Each of its outputs and folders as claimed, by path. */
+  claimed?: Map<string, UnderWay>;
+  /** Its work has ended: what it made is no longer under way. */
+  settled?: boolean;
   /** Where it was asked to save, for this run alone. */
   place?: SavePlace;
   /** The folder its outputs go in, already chosen, in place of the save
@@ -274,9 +365,18 @@ export class ToolQueue extends EventEmitter<{
 }> {
   private entries = new Map<string, Entry>();
   private running = 0;
+  /** Whether what an earlier core left under way has been cleared. */
+  private cleared = false;
+  /** Each run under way, until it has ended and cleaned up after itself. */
+  private starts = new Set<Promise<void>>();
+  /** Where what runs under way are writing is noted, if runs are kept. */
+  private readonly underWayFile: string | null;
 
   constructor(private deps: QueueDeps) {
     super();
+    this.underWayFile = deps.file
+      ? path.join(path.dirname(deps.file), UNDER_WAY_FILE)
+      : null;
     this.load();
   }
 
@@ -349,12 +449,15 @@ export class ToolQueue extends EventEmitter<{
         owner: owner.owner,
         by: owner.by,
       }));
+    const partial = `${file}.${process.pid}.tmp`;
     try {
       mkdirSync(path.dirname(file), { recursive: true });
-      const partial = `${file}.${process.pid}.tmp`;
       writeFileSync(partial, JSON.stringify(runs));
       renameSync(partial, file);
     } catch (error) {
+      // A disk too full for the whole list leaves the last one, and not
+      // half of this one beside it.
+      rmSync(partial, { force: true });
       console.error('Could not keep the tool runs:', error);
     }
   }
@@ -823,9 +926,75 @@ export class ToolQueue extends EventEmitter<{
     this.save();
   }
 
-  /** Cancels everything, for quitting. */
-  stopAll() {
+  /**
+   * Deletes what runs under way in an earlier core had half made when it
+   * was killed. Called as the core's work starts, once it is the one core:
+   * not when it is put together, as a second core that then finds another
+   * running would delete what the running one is writing. Runs already
+   * under way here keep theirs.
+   */
+  clearLeftovers() {
+    const file = this.underWayFile;
+    if (!file || this.cleared) return;
+    this.cleared = true;
+    const ours = new Set<string>();
+    for (const entry of this.entries.values()) {
+      if (entry.job.status !== 'running' || entry.settled) continue;
+      for (const claimed of entry.claimed?.keys() ?? []) ours.add(claimed);
+    }
+    try {
+      clearUnderWay(file, (one) => ours.has(one));
+    } catch (error) {
+      console.error('Could not clear unfinished results:', error);
+    }
+    if (ours.size > 0) this.noteUnderWay();
+  }
+
+  /** Cancels everything, for quitting; resolves once every run that was
+   *  under way has ended and deleted what it had half made. */
+  stopAll(): Promise<void> {
     for (const entry of this.entries.values()) this.cancel(entry.job.id);
+    return Promise.allSettled(this.starts).then(() => {});
+  }
+
+  /**
+   * Writes down anew what runs under way are writing, whole, so a core
+   * killed before they end can delete it next time; when a run ends or lets
+   * go of a path. A disk too full to say so is logged; the run goes on.
+   */
+  private noteUnderWay() {
+    const file = this.underWayFile;
+    if (!file) return;
+    const items: UnderWay[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.job.status !== 'running' || entry.settled || !entry.claimed) {
+        continue;
+      }
+      for (const made of [...entry.outputs, ...entry.folders]) {
+        const item = entry.claimed.get(made);
+        if (item) items.push(item);
+      }
+    }
+    try {
+      if (items.length === 0) {
+        rmSync(file, { force: true });
+        return;
+      }
+      mkdirSync(path.dirname(file), { recursive: true });
+      const partial = `${file}.${process.pid}.tmp`;
+      try {
+        writeFileSync(
+          partial,
+          items.map((item) => `${JSON.stringify(item)}\n`).join(''),
+        );
+        renameSync(partial, file);
+      } catch (error) {
+        rmSync(partial, { force: true });
+        throw error;
+      }
+    } catch (error) {
+      console.error('Could not note the results under way:', error);
+    }
   }
 
   private update(entry: Entry, patch: Partial<ToolJob>) {
@@ -843,10 +1012,12 @@ export class ToolQueue extends EventEmitter<{
       if (this.running >= limit) return;
       if (entry.job.status !== 'queued') continue;
       this.running += 1;
-      void this.start(entry).finally(() => {
+      const started: Promise<void> = this.start(entry).finally(() => {
+        this.starts.delete(started);
         this.running -= 1;
         this.pump();
       });
+      this.starts.add(started);
     }
   }
 
@@ -858,7 +1029,28 @@ export class ToolQueue extends EventEmitter<{
       candidate = path.join(dir, `${stem} (${n}).${ext}`);
     }
     entry.outputs.push(candidate);
+    this.markClaimed(entry, candidate);
     return candidate;
+  }
+
+  /** Notes `file` as claimed by `entry` now, and writes that down before
+   *  the handler can write to it. */
+  private markClaimed(entry: Entry, file: string, folder = false) {
+    const item: UnderWay = {
+      path: file,
+      since: Date.now(),
+      in: realParent(file) ?? '',
+      ...(folder && { folder }),
+    };
+    entry.claimed ??= new Map();
+    entry.claimed.set(file, item);
+    if (!this.underWayFile) return;
+    try {
+      mkdirSync(path.dirname(this.underWayFile), { recursive: true });
+      appendFileSync(this.underWayFile, `${JSON.stringify(item)}\n`);
+    } catch (error) {
+      console.error('Could not note a result under way:', error);
+    }
   }
 
   /** Whether a job under way is to write this file. Names that differ only
@@ -937,6 +1129,8 @@ export class ToolQueue extends EventEmitter<{
         ),
       unusedPath: (file) => {
         entry.outputs = entry.outputs.filter((output) => output !== file);
+        entry.claimed?.delete(file);
+        this.noteUnderWay();
       },
       namedPath: (named, ext, folder) => {
         if (!plainName(named) || !plainName(`x.${ext}`)) {
@@ -968,6 +1162,7 @@ export class ToolQueue extends EventEmitter<{
             throw plainFileError(error);
           }
           entry.folders.push(candidate);
+          this.markClaimed(entry, candidate, true);
           return candidate;
         }
       },
@@ -1003,6 +1198,11 @@ export class ToolQueue extends EventEmitter<{
       if (journal && journal.length > 0) {
         entry.journal = { entries: journal, undone: false };
       }
+      // Whole now: no longer listed as under way, before it is kept as
+      // done, so a core killed between the two never deletes a result it
+      // was about to keep.
+      entry.settled = true;
+      this.noteUnderWay();
       this.update(entry, {
         ...(entry.journal && {
           renamed: entry.journal.entries.length,
@@ -1024,6 +1224,8 @@ export class ToolQueue extends EventEmitter<{
       entry.outputs = [];
       for (const folder of entry.folders) removeMadeFolder(folder);
       entry.folders = [];
+      entry.settled = true;
+      this.noteUnderWay();
       if (entry.controller.signal.aborted) {
         this.update(entry, { status: 'cancelled' });
       } else {

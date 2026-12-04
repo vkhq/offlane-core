@@ -28,6 +28,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import type { ToolkitInstallState } from '../../shared/toolkits';
+import { writeTextAtomic } from '../files';
 import { InstallCanceled, inside, runCheck, unpack } from './installer';
 import {
   type PartFile,
@@ -161,7 +162,8 @@ export async function installPart(
   const url = deps.url ?? releaseUrl;
   const dir = places.dirOf(part);
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(places.resumeFile(part.id), part.release);
+  // Whole, so a core killed as it writes it still resumes this release.
+  await writeTextAtomic(places.resumeFile(part.id), part.release);
   let keep = false;
   const staging = path.join(dir, `.staging-${randomUUID()}`);
   try {
@@ -402,11 +404,10 @@ async function sizeOf(dir: string): Promise<number> {
   return total;
 }
 
-/** Writes a pointer whole, so a crash never leaves half of one. */
+/** Writes a pointer whole, so a crash never leaves half of one, and a
+ *  disk too full for it leaves no part of one beside it. */
 async function writePointer(file: string, pointer: PartPointer) {
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  await fs.writeFile(temporary, JSON.stringify(pointer));
-  await fs.rename(temporary, file);
+  await writeTextAtomic(file, JSON.stringify(pointer));
 }
 
 /**

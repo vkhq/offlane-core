@@ -18,11 +18,12 @@
 // Uses Node's own node:sqlite, as History does. No Electron import.
 import { chmodSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import { GrantError, isGrantId } from '../../shared/core/grants';
 import { defineMethod, type AuditEntry, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
+import { openSqlite, useWal } from '../storage/sqlite';
 import type { Principal } from '../../shared/core/principal';
 
 /** How long entries are kept: a month, give or take its length. */
@@ -284,14 +285,14 @@ export class AuditLog {
 
   /** The log's file, opened and made ready; throws if it is damaged. */
   static #open(file: string): DatabaseSync {
-    const db = new DatabaseSync(file);
+    const db = openSqlite(file);
     try {
       // The person's alone, as the grants are; SQLite gives its journal the
       // same mode as the file.
       chmodSync(file, 0o600);
+      useWal(db);
       // What is taken out (old entries) leaves no copy on the disk's pages.
       db.exec(`
-        PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
         PRAGMA secure_delete = ON;
         CREATE TABLE IF NOT EXISTS entries (

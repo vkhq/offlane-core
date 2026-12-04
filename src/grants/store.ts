@@ -474,9 +474,20 @@ export class GrantStore {
     }
   }
 
-  /** Stops looking for grants that run out. */
+  /**
+   * Stops looking for grants that run out. A revoke that couldn't be saved
+   * (the disk was full) is tried once more first: else the next start would
+   * let the revoked key in again.
+   */
   close(): void {
     if (this.timer) clearInterval(this.timer);
     this.listeners.clear();
+    if (this.unsaved) {
+      try {
+        this.write(this.grants);
+      } catch {
+        // Logged by write; nothing more can be done as the core stops.
+      }
+    }
   }
 }
