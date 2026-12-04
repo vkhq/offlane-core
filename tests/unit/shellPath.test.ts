@@ -185,4 +185,24 @@ describe('the PATH of the person’s shell', () => {
     }
     assert.equal(alive, false, 'the shell is gone with the process');
   });
+
+  test('the shell isn’t given the terminal’s session to save', async () => {
+    const seen = path.join(dir, 'seen');
+    const file = shell(
+      'session',
+      `echo "[$TERM_PROGRAM][$TERM_SESSION_ID]" > '${seen}'; PATH=/one; eval "$2"`,
+    );
+    const was = [process.env.TERM_PROGRAM, process.env.TERM_SESSION_ID];
+    process.env.TERM_PROGRAM = 'Apple_Terminal';
+    process.env.TERM_SESSION_ID = 'w0t0p0:1';
+    try {
+      assert.deepEqual(await readShellPath(file), ['/one']);
+    } finally {
+      if (was[0] === undefined) delete process.env.TERM_PROGRAM;
+      else process.env.TERM_PROGRAM = was[0];
+      if (was[1] === undefined) delete process.env.TERM_SESSION_ID;
+      else process.env.TERM_SESSION_ID = was[1];
+    }
+    assert.equal(readFileSync(seen, 'utf8').trim(), '[][]');
+  });
 });

@@ -203,8 +203,16 @@ export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
     // In a session of its own (spawn, as execFile ignores `detached`), so
     // nothing its start-up files or its own ending send to its process
     // group reaches this process, which lives for days.
+    // Without the terminal's session variables: started from Terminal,
+    // macOS's own zsh start-up adds an exit hook that saves the session,
+    // and if this process is gone while the shell answers (killed, or
+    // crashed), that hook can wait forever on what the write was holding.
+    const env = { ...process.env };
+    delete env.TERM_PROGRAM;
+    delete env.TERM_SESSION_ID;
     const child = spawn(shell, ['-ilc', `printf '${mark}%s${mark}' "$PATH"`], {
       detached: true,
+      env,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     if (child.pid !== undefined) {
