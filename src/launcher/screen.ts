@@ -134,6 +134,10 @@ export class LauncherScreens {
   /** The screen in this process, which answers the service itself. */
   attach(face: LauncherFace, carryOut: CarryOut): void {
     if (this.#closed) return;
+    // The same screen attaching again is already the screen: starting it
+    // afresh would turn its panel on a second time.
+    const now = this.#current;
+    if (now instanceof LocalScreen && now.face === face) return;
     this.#join(new LocalScreen(face, carryOut));
   }
 

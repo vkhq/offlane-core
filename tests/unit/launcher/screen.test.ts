@@ -337,6 +337,20 @@ describe('a screen going', () => {
     assert.deepEqual(calls, ['joined']);
   });
 
+  test('the screen in this process attaching again is not started again', () => {
+    const { screens, calls } = made();
+    const face = {
+      publish: () => {},
+      visible: () => false,
+    } as unknown as LauncherFace;
+    screens.attach(face, async () => true);
+    screens.attach(face, async () => true);
+    assert.deepEqual(calls, ['joined']);
+    // Another screen in this process still replaces it.
+    screens.attach({ ...face }, async () => true);
+    assert.deepEqual(calls, ['joined', 'joined']);
+  });
+
   test('the screen in this process is told it was replaced, as its own face hears', () => {
     const { screens } = made();
     const told: string[] = [];
