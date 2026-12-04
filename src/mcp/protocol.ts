@@ -34,6 +34,9 @@ export const META = {
   serverInfo: 'io.modelcontextprotocol/serverInfo',
 } as const;
 
+/** The extension that lets a long call go on as a task the client polls. */
+export const TASKS_EXTENSION = 'io.modelcontextprotocol/tasks';
+
 /**
  * Error codes. The JSON-RPC ones and the protocol's own are used only with
  * their meanings. `busy` is Offlane's own, outside the ranges either
@@ -255,6 +258,26 @@ export function eraOf(params: Record<string, unknown>): Era {
   return { era: 'modern', version };
 }
 
+/**
+ * Whether a request of the current revision says its client takes tasks:
+ * the extension named among the capabilities in its own `_meta`. A request
+ * of the revision before never does, as that revision's tasks were another
+ * shape, which this server doesn't speak.
+ */
+export function tasksDeclared(params: Record<string, unknown>): boolean {
+  const meta = params._meta;
+  if (!isRecord(meta)) return false;
+  const capabilities = meta[META.clientCapabilities];
+  if (!isRecord(capabilities)) return false;
+  const extensions = capabilities.extensions;
+  return isRecord(extensions) && isRecord(extensions[TASKS_EXTENSION]);
+}
+
+/** A task request's task id, checked. */
+export function readTaskId(params: Record<string, unknown>): string | McpError {
+  return isShortText(params.taskId) ? params.taskId : badParams('Name a task.');
+}
+
 /** The progress token a request asked for, if any. */
 export function progressTokenOf(params: Record<string, unknown>): McpId | null {
   const meta = params._meta;
@@ -306,7 +329,7 @@ export function discoverResult(server: ServerInfo): Record<string, unknown> {
   return modernResult(
     {
       supportedVersions: [...MODERN_VERSIONS],
-      capabilities: { tools: {} },
+      capabilities: { tools: {}, extensions: { [TASKS_EXTENSION]: {} } },
       instructions: INSTRUCTIONS,
       // Nothing in it is the person's, but it changes with each version.
       ttlMs: 0,

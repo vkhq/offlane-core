@@ -299,7 +299,10 @@ describe('an AI app over MCP', () => {
     const found = await ai.request('d', 'server/discover', meta());
     assert.equal(found.id, 'd');
     assert.deepEqual(found.result?.supportedVersions, [MODERN]);
-    assert.deepEqual(found.result?.capabilities, { tools: {} });
+    assert.deepEqual(found.result?.capabilities, {
+      tools: {},
+      extensions: { 'io.modelcontextprotocol/tasks': {} },
+    });
     assert.equal(found.result?.resultType, 'complete');
     assert.deepEqual(
       (found.result?._meta as Record<string, unknown> | undefined)?.[

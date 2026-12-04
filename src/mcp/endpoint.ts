@@ -4,7 +4,9 @@
 // bridge relays byte for byte from the app's standard streams. This answers
 // discovery, the older `initialize` handshake, `ping`, the tool list and tool
 // calls, sends a call's progress while it is open, and stops a call the app
-// cancels.
+// cancels. A call that goes on longer than the app should wait can be left
+// as a task, which the app asks about with `tasks/get` and may cancel; tasks
+// belong to the connection that started them and go with it.
 //
 // Nothing here decides what the app may do. Each tool reaches the core only
 // through the connection's own `call`, which goes to the method table as the
@@ -12,6 +14,8 @@
 // A line the app sends that can't be read is answered and the connection
 // kept; a line too long to hold closes it. Closing the connection stops the
 // calls under way, never the jobs they started: those are the person's.
+
+import { randomBytes } from 'node:crypto';
 
 import type { CallOutcome } from '../../shared/core/errors';
 import type {
@@ -39,16 +43,24 @@ import {
   notice,
   progressTokenOf,
   readLine,
+  readTaskId,
   readToolCall,
   refusal,
   type ServerInfo,
+  tasksDeclared,
 } from './protocol';
 
 /** Tool calls one connection may have under way at once. */
 export const MAX_CALLS = 64;
 
-/** The longest progress message sent. */
+/** The longest progress or task status message sent. */
 const MAX_PROGRESS_TEXT = 200;
+
+/** Tasks one connection keeps; past it, the oldest is forgotten. */
+export const MAX_TASKS = 64;
+
+/** How often the AI app is told to ask about a task. */
+export const TASK_POLL_MS = 2_000;
 
 /** A piece of a tool's answer. Only text, for now. */
 export type ContentBlock = { type: 'text'; text: string };
@@ -69,12 +81,45 @@ export type ToolAnnotations = {
   openWorldHint?: boolean;
 };
 
+/** Where a task has got, as its work tells it. */
+export type TaskPoll =
+  | { status: 'working'; message?: string }
+  | { status: 'completed'; result: ToolResult }
+  | { status: 'cancelled'; message?: string };
+
+/** What a task's work is given each time it is asked about or cancelled. */
+export type TaskContext = {
+  readonly info: SessionInfo;
+  /** Fires when the connection goes. */
+  readonly signal: AbortSignal;
+  /** Calls a core method as this connection's grant. */
+  call(method: string, params?: unknown): Promise<CallOutcome>;
+};
+
+/**
+ * Work a tool call left going, for the AI app to follow as a task. Each
+ * question goes back to the core as the grant, so a task id is never more
+ * than a name for what the connection may see anyway.
+ */
+export type TaskWork = {
+  poll(ctx: TaskContext): Promise<TaskPoll>;
+  cancel(ctx: TaskContext): Promise<void>;
+};
+
+/** A tool's answer: its result, or, where the call allows it, a task. */
+export type ToolAnswer = ToolResult | { task: TaskWork };
+
 /** What a tool's call is given. */
 export type ToolContext = {
   /** Who is calling: the grant, and its scopes. */
   readonly info: SessionInfo;
-  /** Fires when the AI app cancels the call or goes. */
+  /**
+   * Fires when the AI app cancels the call or goes; `cancelledByApp` tells
+   * the two apart.
+   */
   readonly signal: AbortSignal;
+  /** Whether the call may be answered with a task. */
+  readonly tasks: boolean;
   /** Calls a core method as this connection's grant. */
   call(method: string, params?: unknown): Promise<CallOutcome>;
   /**
@@ -95,7 +140,7 @@ export type McpTool = {
   description: string;
   inputSchema: { type: 'object'; [key: string]: unknown };
   annotations?: ToolAnnotations;
-  call(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
+  call(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolAnswer>;
 };
 
 export type McpEndpointOptions = {
@@ -131,6 +176,8 @@ const NO_VERSION = badParams(
   'Each request must name its protocol version, or the connection must start with initialize.',
 );
 const NO_PAGES = badParams('This list has no more pages.');
+const NO_TASK = badParams('No task has this id.');
+const TASK_OVER = badParams('This task has already ended.');
 const WENT_WRONG: McpError = {
   code: McpCode.internal,
   message: 'Something went wrong.',
@@ -142,6 +189,28 @@ const TOO_LARGE: McpError = {
 
 /** Ids are matched by type as well as value: `1` and `"1"` are two calls. */
 const keyOf = (id: McpId) => `${typeof id}:${id}`;
+
+/** Why a call's signal fires when the AI app cancelled it. */
+const BY_APP = Symbol('cancelled by the AI app');
+
+/**
+ * Whether a call's signal fired because the AI app cancelled the call, not
+ * because its connection went. Work the person may want is stopped only
+ * for the first: an app that quits leaves its jobs going.
+ */
+export const cancelledByApp = (signal: AbortSignal) =>
+  signal.aborted && signal.reason === BY_APP;
+
+type Task = {
+  work: TaskWork;
+  createdAt: string;
+  updatedAt: string;
+  state: TaskPoll;
+  /** A question about it under way, which others asked meanwhile share. */
+  asking: Promise<TaskPoll> | null;
+};
+
+const over = (state: TaskPoll) => state.status !== 'working';
 
 type Call = {
   controller: AbortController;
@@ -174,6 +243,10 @@ class Endpoint {
   readonly #calls = new Map<string, Call>();
   /** Calls the app cancelled that are still stopping: they still count. */
   #stopping = 0;
+  /** Tasks this connection started, oldest first, by id. */
+  readonly #tasks = new Map<string, Task>();
+  /** Fires when the connection goes, for questions about tasks. */
+  readonly #taskSignal = new AbortController();
   /** Whether the connection opened with `initialize`, and is served so. */
   #legacy = false;
   #closed = false;
@@ -309,6 +382,12 @@ class Endpoint {
       case 'tools/call':
         this.#call(id, modern, params);
         return;
+      case 'tasks/get':
+        this.#getTask(id, modern, params);
+        return;
+      case 'tasks/cancel':
+        this.#cancelTask(id, modern, params);
+        return;
       default:
         this.#fail(id, NO_METHOD);
     }
@@ -374,6 +453,9 @@ class Endpoint {
     }
 
     const controller = new AbortController();
+    // Only a client of the current revision that says it takes tasks is
+    // given one.
+    const tasks = modern && tasksDeclared(params);
     const call: Call = {
       controller,
       token: progressTokenOf(params),
@@ -385,13 +467,14 @@ class Endpoint {
     const ctx: ToolContext = {
       info: this.#taken.info,
       signal: controller.signal,
+      tasks,
       call: (method, callParams) =>
         this.#taken.call(method, callParams, controller.signal),
       progress: (progress, total, message) =>
         this.#progress(call, progress, total, message),
     };
 
-    let running: Promise<ToolResult>;
+    let running: Promise<ToolAnswer>;
     try {
       running = tool.call(asked.args, ctx);
     } catch (error) {
@@ -415,7 +498,19 @@ class Endpoint {
           this.#fail(id, WENT_WRONG);
           return;
         }
-        this.#succeed(id, modern, resultOf(outcome.result));
+        const answered = outcome.result;
+        if ('task' in answered) {
+          if (!tasks) {
+            this.#taken.log(
+              'An MCP tool gave a task to a call that takes none.',
+            );
+            this.#fail(id, WENT_WRONG);
+            return;
+          }
+          this.#startTask(id, answered.task);
+          return;
+        }
+        this.#succeed(id, modern, resultOf(answered));
       })
       .catch(() => this.#taken.close());
   }
@@ -454,7 +549,133 @@ class Endpoint {
     // Still counted until it has stopped, so cancelling is no way to run
     // more at once than the limit.
     this.#stopping += 1;
-    call.controller.abort();
+    call.controller.abort(BY_APP);
+  }
+
+  #taskContext(): TaskContext {
+    const signal = this.#taskSignal.signal;
+    return {
+      info: this.#taken.info,
+      signal,
+      call: (method, params) => this.#taken.call(method, params, signal),
+    };
+  }
+
+  /** Keeps a call's work as a task, and tells the app its id. */
+  #startTask(id: McpId, work: TaskWork) {
+    if (this.#closed) return;
+    // Past the limit the oldest task that has ended is forgotten, or the
+    // oldest of all: its work goes on, only its id is let go of.
+    if (this.#tasks.size >= MAX_TASKS) {
+      let oldest: string | undefined;
+      for (const [taskId, task] of this.#tasks) {
+        oldest ??= taskId;
+        if (over(task.state)) {
+          oldest = taskId;
+          break;
+        }
+      }
+      if (oldest !== undefined) this.#tasks.delete(oldest);
+    }
+    const taskId = `tsk_${randomBytes(16).toString('base64url')}`;
+    const now = new Date().toISOString();
+    const task: Task = {
+      work,
+      createdAt: now,
+      updatedAt: now,
+      state: { status: 'working' },
+      asking: null,
+    };
+    this.#tasks.set(taskId, task);
+    this.#write(
+      answer(id, {
+        ...modernResult(taskFields(taskId, task), this.#server),
+        resultType: 'task',
+      }),
+    );
+  }
+
+  /** Asks a task's work where it has got; an ended task is never asked again. */
+  #ask(task: Task): Promise<TaskPoll> {
+    if (over(task.state)) return Promise.resolve(task.state);
+    task.asking ??= task.work
+      .poll(this.#taskContext())
+      .then((state) => {
+        if (!over(task.state)) {
+          if (
+            state.status !== task.state.status ||
+            messageOf(state) !== messageOf(task.state)
+          ) {
+            task.updatedAt = new Date().toISOString();
+          }
+          task.state = state;
+        }
+        return task.state;
+      })
+      .finally(() => {
+        task.asking = null;
+      });
+    return task.asking;
+  }
+
+  #getTask(id: McpId, modern: boolean, params: Record<string, unknown>) {
+    const taskId = readTaskId(params);
+    if (typeof taskId !== 'string') {
+      this.#fail(id, taskId);
+      return;
+    }
+    const task = this.#tasks.get(taskId);
+    if (!task || !modern) {
+      this.#fail(id, NO_TASK);
+      return;
+    }
+    this.#ask(task)
+      .then(
+        () => this.#succeed(id, true, taskFields(taskId, task)),
+        (error: unknown) => {
+          this.#taken.log(`An MCP task couldn't be asked: ${describe(error)}`);
+          this.#fail(id, WENT_WRONG);
+        },
+      )
+      .catch(() => this.#taken.close());
+  }
+
+  /**
+   * Stops a task's work. It is told to stop at once; whether it has, the app
+   * learns as it asks.
+   */
+  #cancelTask(id: McpId, modern: boolean, params: Record<string, unknown>) {
+    const taskId = readTaskId(params);
+    if (typeof taskId !== 'string') {
+      this.#fail(id, taskId);
+      return;
+    }
+    const task = this.#tasks.get(taskId);
+    if (!task || !modern) {
+      this.#fail(id, NO_TASK);
+      return;
+    }
+    if (over(task.state)) {
+      this.#fail(id, TASK_OVER);
+      return;
+    }
+    let stopping: Promise<void>;
+    try {
+      stopping = task.work.cancel(this.#taskContext());
+    } catch (error) {
+      stopping = Promise.reject(error);
+    }
+    stopping
+      .then(
+        () => this.#succeed(id, true, {}),
+        (error: unknown) => {
+          this.#taken.log(
+            `An MCP task couldn't be stopped: ${describe(error)}`,
+          );
+          this.#fail(id, WENT_WRONG);
+        },
+      )
+      .catch(() => this.#taken.close());
   }
 
   #close() {
@@ -465,7 +686,36 @@ class Endpoint {
       call.controller.abort();
     }
     this.#calls.clear();
+    // Tasks go with the connection; the work they named goes on.
+    this.#tasks.clear();
+    this.#taskSignal.abort();
   }
+}
+
+const messageOf = (state: TaskPoll) =>
+  'message' in state ? state.message : undefined;
+
+/** What the app is told of a task: where it has got, and its result once
+ *  it has one. */
+function taskFields(taskId: string, task: Task): Record<string, unknown> {
+  const { state } = task;
+  const message = messageOf(state);
+  return {
+    taskId,
+    status: state.status,
+    ...(typeof message === 'string' &&
+      message.length > 0 && {
+        statusMessage: message.slice(0, MAX_PROGRESS_TEXT),
+      }),
+    createdAt: task.createdAt,
+    lastUpdatedAt: task.updatedAt,
+    // Kept while the connection lasts, not for a set time.
+    ttlMs: null,
+    pollIntervalMs: TASK_POLL_MS,
+    ...(state.status === 'completed' && {
+      result: { ...resultOf(state.result), resultType: 'complete' },
+    }),
+  };
 }
 
 const describe = (error: unknown) =>
