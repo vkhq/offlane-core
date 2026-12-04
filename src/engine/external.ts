@@ -111,17 +111,39 @@ export function loginShellPath(): Promise<string[]> {
 const reading = new Set<number>();
 let stopsOnExit = false;
 
-/** Kills every shell still being read: the core is ending. Without it, a
- *  shell whose reader is gone can be left waiting forever on its own exit
- *  hooks, long after the core. */
-function killReading(): void {
-  for (const pid of reading) {
+/** How long a shell asked to end may take before it is killed outright. */
+const HANG_UP_MS = 1000;
+
+/**
+ * Ends a shell's process group: first hung up, as when a terminal closes,
+ * which an interactive shell obeys and after which what it started can
+ * clean up (a tool its start-up files run may hold a lock file that other
+ * shells, the person's own included, would then wait on); then, a moment
+ * later, killed outright, for anything that ignored it.
+ */
+function endShell(pid: number, wait = true): void {
+  try {
+    process.kill(-pid, 'SIGHUP');
+  } catch {
+    return;
+  }
+  if (!wait) return;
+  setTimeout(() => {
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {
       // Gone already.
     }
-  }
+  }, HANG_UP_MS).unref();
+}
+
+/**
+ * Ends every shell still being read: the core is stopping, or its process
+ * is ending. Without it, a shell whose reader is gone can be left waiting
+ * forever on its own exit hooks, long after the core.
+ */
+export function stopShellReads(): void {
+  for (const pid of reading) endShell(pid, false);
   reading.clear();
 }
 
@@ -150,7 +172,7 @@ export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
       reading.add(child.pid);
       if (!stopsOnExit) {
         stopsOnExit = true;
-        process.on('exit', killReading);
+        process.on('exit', stopShellReads);
       }
     }
     child.stdout.setEncoding('utf8');
@@ -160,15 +182,10 @@ export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
     });
     child.on('error', finish);
     child.on('close', finish);
-    // Killed outright, with whatever it started: an interactive shell
-    // ignores being asked to stop, and something it started may hold its
-    // output open once it is gone.
+    // Ended with whatever it started (see endShell): something it started
+    // may hold its output open once it is gone.
     const late = setTimeout(() => {
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        // Gone already.
-      }
+      if (child.pid !== undefined) endShell(child.pid);
       finish();
     }, ms);
   });

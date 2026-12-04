@@ -43,7 +43,7 @@ import { DownloadManager } from './downloads/manager';
 import { resolveBinaries, resolveFfmpeg } from './engine/binaries';
 import { installedBrowsers } from './engine/browsers';
 import { setDemo } from './engine/demo';
-import { ExternalTools } from './engine/external';
+import { ExternalTools, stopShellReads } from './engine/external';
 import { fetchThumbnail } from './engine/thumbnail';
 import { Engines, setEngines } from './engines';
 import { EngineDownloads } from './engines/downloads';
@@ -1310,6 +1310,9 @@ export function composeCore(options: ComposeOptions): Core {
     // Any worker left, whoever started it, ends with the core, and none
     // starts after.
     step('workers', () => workers.stopAll());
+    // A shell still being read for the person's PATH ends too: the process
+    // may end without its exit handlers (an app's own exit skips them).
+    step('shells', () => stopShellReads());
     // Downloads stop before the process does: yt-dlp and ffmpeg run in
     // their own process group, so they would otherwise keep writing after
     // it's gone. Their .part files stay, and the jobs resume next time.

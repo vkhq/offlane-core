@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -11,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { readShellPath } from '../../src/engine/external';
+import { readShellPath, stopShellReads } from '../../src/engine/external';
 
 describe('the PATH of the person’s shell', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'offlane-shell-'));
@@ -80,5 +81,58 @@ describe('the PATH of the person’s shell', () => {
       }
     }
     assert.equal(alive, false, 'the shell is gone with the process');
+  });
+
+  const gone = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const until = async (check: () => boolean, ms: number) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (check()) return true;
+      await new Promise((done) => setTimeout(done, 25));
+    }
+    return check();
+  };
+
+  test('a shell too slow is hung up first, so what it started can clean up', async () => {
+    const lock = path.join(dir, 'lock');
+    const file = shell(
+      'locks',
+      `touch '${lock}'; trap "rm -f '${lock}'; exit 0" HUP; sleep 20 & wait`,
+    );
+    const read = readShellPath(file, 1500);
+    assert.ok(await until(() => existsSync(lock), 1400), 'it took its lock');
+    assert.deepEqual(await read, []);
+    assert.ok(await until(() => !existsSync(lock), 3000), 'its lock is gone');
+  });
+
+  test('a shell that ignores being hung up is killed a moment later', async () => {
+    const pidFile = path.join(dir, 'stubborn-pid');
+    const file = shell(
+      'stubborn',
+      `trap '' HUP TERM; echo $$ > '${pidFile}'; while :; do sleep 0.05; done`,
+    );
+    const read = readShellPath(file, 1500);
+    assert.ok(await until(() => existsSync(pidFile), 1400), 'it started');
+    assert.deepEqual(await read, []);
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    assert.ok(await until(() => gone(pid), 4000), 'it is gone');
+  });
+
+  test('stopping ends a shell still being read', async () => {
+    const pidFile = path.join(dir, 'reading-pid');
+    const file = shell('reading', `echo $$ > '${pidFile}'; exec sleep 30`);
+    const reading = readShellPath(file, 20_000);
+    assert.ok(await until(() => existsSync(pidFile), 3000));
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    stopShellReads();
+    assert.ok(await until(() => gone(pid), 3000), 'it is gone');
+    assert.deepEqual(await reading, []);
   });
 });
