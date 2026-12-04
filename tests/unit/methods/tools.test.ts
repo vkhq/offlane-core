@@ -754,6 +754,45 @@ describe('the app’s file methods', () => {
     assert.deepEqual(other.sent, []);
   });
 
+  test('a GIF is sent in pieces from where it is asked for', async () => {
+    const w = world();
+    const gif = path.join(freshDir('gif'), 'a.gif');
+    writeFileSync(gif, 'x');
+    const [job] = result<ToolJob[]>(
+      await w.call(page(1), 'tools.run', {
+        toolId: 'gif',
+        files: [{ picked: gif }],
+      }),
+    );
+    await finished(w.queue, job.id);
+    const ctx = page(1);
+    assert.deepEqual(
+      result(await w.call(ctx, 'jobs.gifBytes', { id: job.id, start: 2 })),
+      { binary: true, size: 6, start: 2, length: 4 },
+    );
+    assert.equal(Buffer.from(ctx.sent[0]).toString(), 'F89a');
+    // Past the end there is nothing more.
+    assert.deepEqual(
+      result(await w.call(ctx, 'jobs.gifBytes', { id: job.id, start: 6 })),
+      { binary: true, size: 6, start: 6, length: 0 },
+    );
+    assert.equal(ctx.sent[1].byteLength, 0);
+    for (const start of [-1, 0.5, '0', null]) {
+      assert.equal(
+        refusal(await w.call(ctx, 'jobs.gifBytes', { id: job.id, start })).code,
+        errorCodes.badParams,
+      );
+    }
+    // Not to another caller's job.
+    const other = ownOnly(2);
+    assert.equal(
+      refusal(await w.call(other, 'jobs.gifBytes', { id: job.id, start: 0 }))
+        .message,
+      'This isn’t a GIF.',
+    );
+    assert.deepEqual(other.sent, []);
+  });
+
   test('one caller can’t stop another’s preview', async () => {
     const w = world();
     w.tokens.set('t1', w.input);

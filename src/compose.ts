@@ -74,7 +74,12 @@ import { addGrantMethods } from './methods/grants';
 import { addJobMethods } from './methods/jobs';
 import { addLauncherMethods } from './methods/launcher';
 import { addMacMethods } from './methods/mac';
-import { addMediaMethods, mediaSources } from './methods/media';
+import {
+  addMediaMethods,
+  addPlayMethods,
+  MediaPrepares,
+  mediaSources,
+} from './methods/media';
 import { addPdfMethods, type PdfMethods } from './methods/pdf';
 import { addRecordingMethods } from './methods/recordings';
 import { addResultMethods } from './methods/results';
@@ -908,6 +913,14 @@ export function composeCore(options: ComposeOptions): Core {
     ffmpeg: () => ffmpegTools()?.ffmpeg ?? null,
     ffprobe: () => ffmpegTools()?.ffprobe ?? null,
   });
+  // Playing a file: made playable here, served by whoever shows it. What a
+  // page or connection waited for stops when it goes, unless another waits.
+  const prepares = new MediaPrepares(player);
+  addPlayMethods(registry, {
+    ...mediaFrom,
+    pageOpen: options.pageOpen,
+    prepares,
+  });
 
   // A result's files, and moving them to the Trash.
   addResultMethods(registry, {
@@ -1176,10 +1189,12 @@ export function composeCore(options: ComposeOptions): Core {
       tools.releaseConnection(connection);
       recordings.forgetConnection(connection);
       pdfMethods.forgetConnection(connection);
+      prepares.forgetConnection(connection);
     },
 
     forgetOwner(owner) {
       pdfMethods.dropOwner(owner);
+      prepares.forgetOwner(owner);
     },
 
     shutdown() {
@@ -1241,6 +1256,8 @@ export function composeCore(options: ComposeOptions): Core {
     step('engines', () => installedEngines.suspendAll());
     // Tool jobs are cancelled outright; their unfinished outputs deleted.
     step('tools', () => tools.stopAll());
+    // A file being made playable is no use once no one can play it.
+    step('playing', () => prepares.stopAll());
     // A model still writing is ended outright: it would hold 4 GB.
     step('llama', () => llama.stop());
     // A translation under way stops with its worker.

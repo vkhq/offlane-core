@@ -108,12 +108,21 @@ export class Player {
   /** Each prepared job's file, the only files media:// serves: the copy
    *  with the audio track last asked for. */
   private served = new Map<string, string>();
+  /** The file each answer plays, for a caller in another process that
+   *  serves it itself (see methods/media.ts). One answer is given to every
+   *  caller that asked at once, so it names its own file. */
+  private files = new WeakMap<PlaybackSource, string>();
   private pending = new Map<
     string,
     { promise: Promise<PlaybackSource>; abort: AbortController }
   >();
 
   constructor(private deps: PlayerDeps) {}
+
+  /** The file `source`, one of this player's answers, plays. */
+  fileOf(source: PlaybackSource): string | undefined {
+    return this.files.get(source);
+  }
 
   /** Empties the cache; its copies are only for this session's playback. */
   async clearCache() {
@@ -341,12 +350,14 @@ export class Player {
     // The file's name in the URL changes when the copy does, so the page
     // never plays a stale one from its cache.
     const version = encodeURIComponent(path.basename(file));
-    return {
+    const source: PlaybackSource = {
       url: `media://job/${id}?v=${version}`,
       prepared,
       ...shape,
       ...tracks,
     };
+    this.files.set(source, file);
+    return source;
   }
 
   /**

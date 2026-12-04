@@ -8,7 +8,7 @@
 //
 // No Electron import: what needs a window is passed in.
 import { existsSync, statSync } from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
+import { open, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { type OwnerKey } from '../../shared/core/owner';
@@ -87,6 +87,41 @@ const fields = (raw: unknown): Record<string, unknown> =>
     : {};
 
 const byId = (raw: unknown) => ({ id: checkJobId(fields(raw).id) });
+
+/** The most of a GIF sent in one piece: well inside a binary frame. */
+export const GIF_PIECE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Up to `most` bytes of `file` from `start`, and the file's whole size, read
+ * through one opened file, so the size and the bytes are of the same file.
+ * A start past the end gives no bytes.
+ */
+async function readPiece(
+  file: string,
+  start: number,
+  most: number,
+): Promise<{ bytes: Uint8Array; size: number }> {
+  const handle = await open(file, 'r');
+  try {
+    const { size } = await handle.stat();
+    const length = Math.max(0, Math.min(most, size - start));
+    const bytes = new Uint8Array(length);
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await handle.read(
+        bytes,
+        read,
+        length - read,
+        start + read,
+      );
+      if (bytesRead === 0) break;
+      read += bytesRead;
+    }
+    return { bytes: bytes.subarray(0, read), size };
+  } finally {
+    await handle.close();
+  }
+}
 
 const byOutput = (raw: unknown) => {
   const { id, index } = fields(raw);
@@ -480,11 +515,34 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
   });
   // A finished GIF, for the app's GIF player, which draws its frames
   // itself: sent as binary after the answer, which says only its size.
+  // Asked from `start`, it is one piece of at most GIF_PIECE_BYTES, which
+  // fits in one binary frame over the socket, and the answer says the whole
+  // file's size, so a client asks piece after piece until it has it all.
   registry.add({
     name: 'jobs.gifBytes',
     scope: 'jobs.own',
-    params: byId,
-    run: async (ctx, { id }) => {
+    params: (raw: unknown) => {
+      const { start } = fields(raw);
+      if (
+        start !== undefined &&
+        (!Number.isSafeInteger(start) || (start as number) < 0)
+      ) {
+        throw new Error('Invalid request');
+      }
+      return { ...byId(raw), start: start as number | undefined };
+    },
+    // One object, `binary` at its top, which is how a client reading the
+    // API's description knows bytes follow: the whole file's size, and, for
+    // a piece, where it starts and how long it is.
+    run: async (
+      ctx,
+      { id, start },
+    ): Promise<{
+      binary: true;
+      size: number;
+      start?: number;
+      length?: number;
+    }> => {
       if (!ctx.binary) throw new Error('This needs a binary answer.');
       const file = output(ctx, id, 0);
       if (!file || path.extname(file).toLowerCase() !== '.gif') {
@@ -496,9 +554,19 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
       if (statSync(file).size > 1024 * 1024 * 1024) {
         throw new Error('This GIF is too large to play in the app.');
       }
-      const bytes = new Uint8Array(await readFile(file));
-      ctx.binary(bytes);
-      return { binary: true as const, size: bytes.byteLength };
+      if (start === undefined) {
+        const bytes = new Uint8Array(await readFile(file));
+        ctx.binary(bytes);
+        return { binary: true as const, size: bytes.byteLength };
+      }
+      const piece = await readPiece(file, start, GIF_PIECE_BYTES);
+      ctx.binary(piece.bytes);
+      return {
+        binary: true as const,
+        size: piece.size,
+        start,
+        length: piece.bytes.byteLength,
+      };
     },
   });
 }

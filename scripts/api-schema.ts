@@ -179,6 +179,12 @@ export const WIRE_PARAMS: Readonly<Record<string, string>> = {
   'grants.revoke': '{ id: string }',
   'grants.rotate': '{ id: string }',
   'recordings.begin': '{ type: string }',
+  // A piece's bytes, as base64: a client sends only JSON.
+  'recordings.append': '{ id: string; data: string }',
+  // The first track, with its picture, is what nothing says.
+  'media.prepare': '{ media: PlayRef; track?: number; alone?: boolean }',
+  // The whole GIF is what no start says.
+  'jobs.gifBytes': '{ id: string; start?: number }',
   'dl.entryThumbnail': '{ token: string; index: number }',
   // Not forcing is what nothing at all says.
   'core.stop': '{ force?: boolean }',
@@ -804,6 +810,7 @@ const wireSource = () =>
   [
     "import type { GrantDraft } from '../shared/core/grants';",
     "import type { FileRef } from './methods/tools';",
+    "import type { PlayRef } from './methods/media';",
     ...Object.entries(WIRE_PARAMS).map(
       ([name, text]) => `export type ${wireTypeName(name)} = ${text};`,
     ),

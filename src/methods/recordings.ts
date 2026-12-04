@@ -5,6 +5,11 @@
 // named by a token from then on. Recording is the app's alone: a grant holds
 // none of these scopes, so an AI app can never start a silent recorder.
 //
+// In the app's own process a piece is its bytes. Over the socket, where a
+// client sends only JSON, it is the same bytes written as base64, at most
+// RECORDING_PIECE_BYTES of them to a call, so a piece always fits in one
+// message.
+//
 // No Electron import: what needs the app is passed in.
 import type { SavedFile } from '../../shared/types';
 import type { Registry } from '../api/registry';
@@ -33,10 +38,31 @@ const fields = (raw: unknown): Record<string, unknown> =>
 
 const byId = (raw: unknown) => ({ id: checkJobId(fields(raw).id) });
 
-/** A piece's bytes, as the page sends them; anything else is refused. */
+/**
+ * The most bytes one piece may carry over the socket: half a megabyte,
+ * whose base64 fits well inside a message. A whole number of samples, so a
+ * client that cuts a longer piece at this size never splits one.
+ */
+export const RECORDING_PIECE_BYTES = 512 * 1024;
+
+/** The longest base64 a piece of RECORDING_PIECE_BYTES is written as. */
+const MAX_PIECE_TEXT = Math.ceil(RECORDING_PIECE_BYTES / 3) * 4;
+
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** A piece's bytes, as the page sends them, or as base64 over the socket;
+ *  anything else is refused. */
 export function pieceBytes(data: unknown): Uint8Array {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (data instanceof Uint8Array) return data;
+  if (
+    typeof data === 'string' &&
+    data.length <= MAX_PIECE_TEXT &&
+    data.length % 4 === 0 &&
+    BASE64.test(data)
+  ) {
+    return new Uint8Array(Buffer.from(data, 'base64'));
+  }
   throw new Error('Invalid recording');
 }
 
