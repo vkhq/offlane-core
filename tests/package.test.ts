@@ -26,6 +26,7 @@ const pkg = JSON.parse(
   version: string;
   exports: Record<string, string | null>;
   files: string[];
+  bin: Record<string, string>;
   dependencies?: Record<string, string>;
   devDependencies: Record<string, string>;
 };
@@ -75,8 +76,32 @@ test('a release, with the built core in dist', () => {
   assert.match(pkg.version, /^[1-9]\d*\.\d+\.\d+$/);
 });
 
-test('it publishes only shared, tools and dist', () => {
-  assert.deepEqual([...pkg.files].sort(), ['dist/', 'shared/', 'tools/']);
+test('it publishes only shared, tools, dist and the launcher’s fixtures', () => {
+  assert.deepEqual([...pkg.files].sort(), [
+    'dist/',
+    'shared/',
+    'tests/fixtures/launcher/',
+    'tools/',
+  ]);
+});
+
+test('its one program is the launcher’s test server, built into dist', () => {
+  assert.deepEqual(pkg.bin, {
+    'launcher-test-server': 'dist/launcher-test-server.js',
+  });
+  const programs = ENTRIES.filter((entry) => entry.program);
+  assert.deepEqual(
+    programs.map((entry) => `dist/${entry.to}`),
+    Object.values(pkg.bin),
+  );
+  for (const entry of ENTRIES) {
+    const banner = bundleOptions(root, entry).banner;
+    assert.deepEqual(
+      banner,
+      entry.program ? { js: '#!/usr/bin/env node' } : undefined,
+      entry.to,
+    );
+  }
 });
 
 test('every package version is pinned exactly', () => {
@@ -122,6 +147,7 @@ test('the core and every worker it starts are built, by the names it uses', () =
       'pdf-worker.cjs',
       'image-worker.cjs',
       'translation-worker.cjs',
+      'launcher-test-server.js',
     ],
   );
   for (const entry of ENTRIES) {

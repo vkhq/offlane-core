@@ -14,6 +14,7 @@
 // The same file checks a message against the schema (`messageProblems`), so
 // tests can hold every message they see to it, and so can any client.
 
+import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -85,6 +86,24 @@ export type ClientSchema = {
   description: string;
 };
 
+/** One message of a recorded conversation, and which end sent it. */
+export type FixtureMessage = { from: 'client' | 'core'; message: unknown };
+
+/** The launcher's fixture messages: a session with the launcher's test
+ *  server, recorded from the socket, in order. */
+export const LAUNCHER_MESSAGES = 'tests/fixtures/launcher/messages.json';
+
+/** The fixture messages of the project at `root`. */
+export function launcherMessages(root: string): FixtureMessage[] {
+  const read = JSON.parse(
+    readFileSync(path.join(root, LAUNCHER_MESSAGES), 'utf8'),
+  ) as { messages?: unknown };
+  if (!Array.isArray(read.messages)) {
+    throw new Error(`${LAUNCHER_MESSAGES} holds no messages.`);
+  }
+  return read.messages as FixtureMessage[];
+}
+
 export type ApiSchema = {
   $schema: string;
   $id: string;
@@ -107,6 +126,10 @@ export type ApiSchema = {
   };
   methods: Record<string, MethodSchema>;
   topics: Record<string, TopicSchema>;
+  /** Whole conversations, as examples of what is said and in what order. */
+  examples: {
+    launcher: { description: string; messages: FixtureMessage[] };
+  };
   $defs: Record<string, Schema>;
 };
 
@@ -964,6 +987,13 @@ export function apiSchema(root: string): ApiSchema {
     },
     methods,
     topics,
+    examples: {
+      launcher: {
+        description:
+          "A launcher's session with the launcher's test server (the package's launcher-test-server), recorded from the socket in the order sent: the challenge and hello with the development secret (shown as zeros), following the launcher's topics, attaching as its screen, searching, running a command, a form filled in and sent, a timer started, a dialog answered as cancelled and copied text kept. Every message fits this schema.",
+        messages: launcherMessages(root),
+      },
+    },
     $defs: {},
   };
   // Every error a call can answer with, kept among the types by its name.

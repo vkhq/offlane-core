@@ -140,12 +140,13 @@ import { type NoteWindow, RunNotes } from './notify';
 import { CopiedThings, type PasteClipboard, readPasted } from './pasted';
 import { Permissions } from './permissions';
 import {
+  type AppEntry,
   AppIndex,
   DEFAULT_EXTRA_APPS,
   defaultRoots,
   scanApps,
 } from './providers/apps';
-import { FileSearch } from './providers/files';
+import { FileSearch, type FileSearchOptions } from './providers/files';
 import {
   askForFinder,
   FinderSelection,
@@ -155,7 +156,7 @@ import { ICON_PX, IconCache, makeAppIcon } from './providers/icons';
 import { newestFiles, Outputs } from './providers/outputs';
 import { RecentFiles, screenshotsFolder } from './providers/recent';
 import { drawWithScript, SystemIcons } from './providers/systemIcons';
-import { AppUsage } from './providers/usage';
+import { AppUsage, type AppUses } from './providers/usage';
 import { AppSearch, checkSearch } from './search';
 import { Scheduler } from './scheduler';
 import { LauncherStore } from './store';
@@ -340,6 +341,23 @@ export interface LauncherServiceDeps {
   onWake: (fn: () => void) => void;
   /** Quits Offlane (Restart, Shut Down and Log Out ask it first). */
   quit: () => void;
+  /** Where apps and files are found, in place of this Mac's own; none
+   *  outside a test server. */
+  finders?: LauncherFinders;
+}
+
+/**
+ * Apps, how much each is used and files, found some other way than by
+ * looking at this Mac's app folders and asking Spotlight: a test server's
+ * fixtures, so what a client sees is the same on any machine.
+ */
+export interface LauncherFinders {
+  /** Every installed app, in place of a scan of the app folders. */
+  apps?: () => Promise<AppEntry[]>;
+  /** How much each app is used, by bundle id. */
+  appUses?: () => Promise<AppUses>;
+  /** How files are found by name: `spawn` stands in for mdfind. */
+  files?: FileSearchOptions;
 }
 
 /** The launcher's service, as its screen and main use it. */
@@ -489,7 +507,7 @@ export function createLauncherService(
   const appsFile = path.join(launcherDir, 'apps-index.json');
   const roots = defaultRoots();
   // How much macOS says each app is used, to order those suggested.
-  const usage = new AppUsage();
+  const usage = new AppUsage(deps.finders?.appUses);
   // The apps found for the page this show: forgotten each time it hides.
   const appSearch: AppSearch = new AppSearch(
     () => apps?.list() ?? [],
@@ -502,7 +520,10 @@ export function createLauncherService(
     if (on) face.publish(channel, data);
   };
   // Files by name, sent to the page as Spotlight finds them.
-  const files = new FileSearch((chunk) => publish(LAUNCHER_IPC.results, chunk));
+  const files = new FileSearch(
+    (chunk) => publish(LAUNCHER_IPC.results, chunk),
+    deps.finders?.files,
+  );
   // The views open in the panel.
   const views = new Views((patch) => publish(LAUNCHER_IPC.viewPatch, patch));
   // The files Offlane made lately.
@@ -1219,11 +1240,13 @@ export function createLauncherService(
   const startApps = () => {
     const index = new AppIndex(appsFile, {
       roots,
-      scan: (scanRoots) =>
-        scanApps(scanRoots, {
-          extraApps: DEFAULT_EXTRA_APPS,
-          excludeBundleIds: [brand.appBundleId],
-        }),
+      scan:
+        deps.finders?.apps ??
+        ((scanRoots) =>
+          scanApps(scanRoots, {
+            extraApps: DEFAULT_EXTRA_APPS,
+            excludeBundleIds: [brand.appBundleId],
+          })),
     });
     face.afterFirstPaint(() => {
       void index.refresh();

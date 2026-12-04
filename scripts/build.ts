@@ -19,8 +19,14 @@ import { BUILT_FONTS, FONT_FILES } from '../src/pdf/worker/fonts';
 
 /** One file the app loads, and the source it is bundled from. `coreBeside`:
  *  the core it uses is core.js beside it, loaded at run time, rather than a
- *  copy bundled into it. */
-export type Entry = { from: string; to: string; coreBeside?: true };
+ *  copy bundled into it. `program`: run by name as one of the package's
+ *  `bin`, so it starts with the line that says Node runs it. */
+export type Entry = {
+  from: string;
+  to: string;
+  coreBeside?: true;
+  program?: true;
+};
 
 /** The source of core.js. */
 export const CORE_SOURCE = 'src/index.ts';
@@ -42,6 +48,13 @@ export const ENTRIES: readonly Entry[] = [
   {
     from: 'src/engines/translationWorkerMain.ts',
     to: 'translation-worker.cjs',
+  },
+  // The launcher's test server, for launchers to be tested against: plain
+  // Node, with the core and its fixtures bundled in and no Electron.
+  {
+    from: 'src/launcher/testServer.ts',
+    to: 'launcher-test-server.js',
+    program: true,
   },
 ];
 
@@ -148,6 +161,7 @@ export function bundleOptions(
     sourcemap: 'linked',
     logLevel: 'warning',
     plugins: entry.coreBeside ? [coreBesidePlugin(root)] : [],
+    ...(entry.program && { banner: { js: '#!/usr/bin/env node' } }),
   };
 }
 

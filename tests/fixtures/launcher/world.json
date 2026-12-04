@@ -1,0 +1,81 @@
+{
+  "apps": [
+    {
+      "name": "Safari",
+      "bundleId": "com.apple.Safari",
+      "path": "/Applications/Safari.app"
+    },
+    {
+      "name": "Calendar",
+      "bundleId": "com.apple.iCal",
+      "path": "/System/Applications/Calendar.app"
+    },
+    {
+      "name": "Notes",
+      "bundleId": "com.apple.Notes",
+      "path": "/System/Applications/Notes.app"
+    },
+    {
+      "name": "Preview",
+      "bundleId": "com.apple.Preview",
+      "path": "/System/Applications/Preview.app"
+    },
+    {
+      "name": "Terminal",
+      "bundleId": "com.apple.Terminal",
+      "path": "/System/Applications/Utilities/Terminal.app"
+    }
+  ],
+  "files": [
+    {
+      "path": "Documents/Budget Report.pdf",
+      "changed": "2026-11-30 09:00:00"
+    },
+    {
+      "path": "Documents/Holiday Plans.txt",
+      "changed": "2026-11-28 18:30:00"
+    },
+    {
+      "path": "Documents/Projects/",
+      "changed": "2026-11-20 12:00:00"
+    },
+    {
+      "path": "Downloads/Invoice 2026.pdf",
+      "changed": "2026-11-25 08:15:00"
+    },
+    {
+      "path": "Pictures/Beach.jpg",
+      "changed": "2026-08-14 16:45:00"
+    },
+    {
+      "path": "Movies/Holiday.mov",
+      "changed": "2026-08-15 10:20:00"
+    }
+  ],
+  "quicklinks": [
+    {
+      "template": "https://en.wikipedia.org/w/index.php?search={query}",
+      "alias": "wiki"
+    },
+    {
+      "template": "https://example.com/docs",
+      "alias": "docs"
+    }
+  ],
+  "snippets": [
+    {
+      "name": "Greeting",
+      "keyword": "hi!",
+      "text": "Hello, and thank you for writing."
+    },
+    {
+      "name": "Address",
+      "keyword": "addr!",
+      "text": "1 Example Street, London"
+    }
+  ],
+  "timer": {
+    "typed": "timer 12h bread",
+    "name": "bread"
+  }
+}

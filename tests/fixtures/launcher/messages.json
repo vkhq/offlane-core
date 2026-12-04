@@ -1,0 +1,2010 @@
+{
+  "description": "A launcher’s session with the launcher test server, recorded from the socket in order (see the schema’s examples.launcher).",
+  "messages": [
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "challenge",
+        "params": {
+          "nonce": "0000000000000000000000000000000000000000000000000000000000000000",
+          "connection": "WVEwGKEmoxsfKwNq"
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "hello",
+        "params": {
+          "protocol": [1, 1],
+          "client": "launcher",
+          "version": "0.0.0-e2e",
+          "build": "development",
+          "dev": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocol": 1,
+          "core": "1.4.1",
+          "principal": {
+            "kind": "launcher",
+            "name": "Offlane Launcher"
+          },
+          "scopes": ["catalog.read", "launcher"],
+          "connection": "WVEwGKEmoxsfKwNq"
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "subscribe",
+        "params": {
+          "topics": [
+            "launcher:screen",
+            "launcher:menu",
+            "launcher:settings",
+            "launcher:native-results",
+            "launcher:view-patch"
+          ]
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "topics": [
+            "launcher:screen",
+            "launcher:menu",
+            "launcher:settings",
+            "launcher:native-results",
+            "launcher:view-patch"
+          ]
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "launcher.attach"
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:screen",
+          "data": {
+            "request": "turnOn"
+          }
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:screen",
+          "data": {
+            "request": "holdHotkey",
+            "id": "haPna3hBAfuH",
+            "accelerator": "Alt+Space"
+          }
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:menu",
+          "data": {
+            "hotkey": null,
+            "outputs": [],
+            "downloads": [],
+            "runs": [],
+            "timers": [
+              {
+                "id": "421cd760-4ab0-4ed2-96a5-8b1b2637ae6b",
+                "name": "bread",
+                "ends": "21:44"
+              }
+            ],
+            "clipboard": "on",
+            "background": {
+              "jobs": 0,
+              "jobsLine": null,
+              "downloads": []
+            },
+            "nextTimer": 1796420650442
+          }
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:settings",
+          "data": {
+            "enabled": true,
+            "hotkey": "Alt+Space",
+            "useFinderSelection": false,
+            "showInMenuBar": true,
+            "showOn": "cursor",
+            "notifyRuns": true,
+            "clipboardHistory": {
+              "enabled": true,
+              "retentionDays": 30,
+              "excludedApps": [
+                {
+                  "bundleId": "com.1password.1password",
+                  "name": "1Password"
+                },
+                {
+                  "bundleId": "com.agilebits.onepassword7",
+                  "name": "1Password 7"
+                },
+                {
+                  "bundleId": "com.bitwarden.desktop",
+                  "name": "Bitwarden"
+                },
+                {
+                  "bundleId": "com.apple.keychainaccess",
+                  "name": "Keychain Access"
+                },
+                {
+                  "bundleId": "com.apple.Passwords",
+                  "name": "Passwords"
+                }
+              ]
+            },
+            "scriptsFolder": null,
+            "returnOnFile": "open",
+            "saveResults": "folder",
+            "confirmSeconds": 2,
+            "justNow": false,
+            "hotkeyOk": true,
+            "openAtLogin": null,
+            "bindings": [],
+            "pins": [],
+            "permissions": [
+              {
+                "name": "accessibility",
+                "state": "denied"
+              },
+              {
+                "name": "finder",
+                "state": "unknown"
+              },
+              {
+                "name": "system-events",
+                "state": "unknown"
+              }
+            ],
+            "scripts": {
+              "count": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": null
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "launcher.hotkeyResult",
+        "params": {
+          "id": "haPna3hBAfuH",
+          "ok": true
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": null
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "launcher.context",
+        "params": {
+          "visible": true,
+          "canPaste": false,
+          "trusted": false,
+          "menuBar": true,
+          "firstPaint": true
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": null
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "launcher.native.search",
+        "params": {
+          "text": "saf",
+          "seq": 1
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "result": {
+          "seq": 1,
+          "part": 0,
+          "done": false,
+          "sections": [
+            {
+              "heading": "Results",
+              "items": [
+                {
+                  "id": "app:com.apple.Safari",
+                  "source": "app",
+                  "title": "Safari",
+                  "keywords": [],
+                  "icon": {
+                    "type": "cached",
+                    "key": "com.apple.Safari-0"
+                  },
+                  "actions": [
+                    "open",
+                    "reveal",
+                    "copy-path",
+                    "set-alias",
+                    "set-hotkey",
+                    "pin",
+                    "unpin",
+                    "hide-item",
+                    "reset-ranking"
+                  ]
+                },
+                {
+                  "id": "command:show-save-folder",
+                  "source": "command",
+                  "title": "Show Save Folder",
+                  "subtitle": "Offlane",
+                  "keywords": ["downloads", "output", "finder", "reveal"],
+                  "actions": [
+                    "run",
+                    "set-alias",
+                    "set-hotkey",
+                    "pin",
+                    "unpin",
+                    "hide-item",
+                    "reset-ranking"
+                  ]
+                },
+                {
+                  "id": "command:choose-file",
+                  "source": "command",
+                  "title": "Choose a File…",
+                  "subtitle": "Offlane",
+                  "keywords": ["open", "pick", "browse", "hold", "file"],
+                  "actions": [
+                    "run",
+                    "set-alias",
+                    "set-hotkey",
+                    "pin",
+                    "unpin",
+                    "hide-item",
+                    "reset-ranking"
+                  ]
+                },
+                {
+                  "id": "command:system-lock",
+                  "source": "command",
+                  "title": "Lock Screen",
+                  "subtitle": "System",
+                  "keywords": ["away", "display off", "turn off screen"],
+                  "actions": [
+                    "run",
+                    "set-alias",
+                    "set-hotkey",
+                    "pin",
+                    "unpin",
+                    "hide-item",
+                    "reset-ranking"
+                  ]
+                }
+              ]
+            },
+            {
+              "heading": "Use “saf” with…",
+              "items": [
+                {
+                  "id": "fallback:files",
+                  "source": "fallback",
+                  "title": "Search Files",
+                  "subtitle": "File Search",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:google",
+                  "source": "fallback",
+                  "title": "Search Google",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:define",
+                  "source": "fallback",
+                  "title": "Define Word",
+                  "subtitle": "Dictionary",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:duckduckgo",
+                  "source": "fallback",
+                  "title": "Search DuckDuckGo",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:youtube",
+                  "source": "fallback",
+                  "title": "Search YouTube",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:wikipedia",
+                  "source": "fallback",
+                  "title": "Search Wikipedia",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:maps",
+                  "source": "fallback",
+                  "title": "Search Maps",
+                  "actions": ["open"]
+                }
+              ]
+            }
+          ],
+          "notes": [],
+          "aliases": {},
+          "footers": {
+            "app:com.apple.Safari": [
+              {
+                "label": "Open Application",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Reveal in Finder",
+                "keys": ["⌘", "↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "command:show-save-folder": [
+              {
+                "label": "Run Command",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "command:choose-file": [
+              {
+                "label": "Run Command",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "command:system-lock": [
+              {
+                "label": "Run Command",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:files": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:google": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:define": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:duckduckgo": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:youtube": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:wikipedia": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:maps": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ]
+          },
+          "secondary": {
+            "app:com.apple.Safari": "reveal"
+          }
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "launcher.native.search",
+        "params": {
+          "text": "holiday",
+          "seq": 2
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "result": {
+          "seq": 2,
+          "part": 0,
+          "done": false,
+          "sections": [],
+          "notes": [],
+          "aliases": {},
+          "footers": {},
+          "secondary": {}
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:native-results",
+          "data": {
+            "seq": 2,
+            "part": 1,
+            "done": true,
+            "sections": [
+              {
+                "heading": "Files",
+                "items": [
+                  {
+                    "id": "file:/Users/test/Documents/Holiday Plans.txt",
+                    "source": "file",
+                    "title": "Holiday Plans.txt",
+                    "subtitle": "~/Documents",
+                    "kind": "file",
+                    "actions": [
+                      "open",
+                      "reveal",
+                      "quick-look",
+                      "copy-file",
+                      "copy-path",
+                      "copy-name",
+                      "trash"
+                    ]
+                  },
+                  {
+                    "id": "file:/Users/test/Movies/Holiday.mov",
+                    "source": "file",
+                    "title": "Holiday.mov",
+                    "subtitle": "~/Movies",
+                    "kind": "video",
+                    "actions": [
+                      "open",
+                      "reveal",
+                      "quick-look",
+                      "copy-file",
+                      "copy-path",
+                      "copy-name",
+                      "trash"
+                    ]
+                  }
+                ]
+              },
+              {
+                "heading": "Use “holiday” with…",
+                "items": [
+                  {
+                    "id": "fallback:files",
+                    "source": "fallback",
+                    "title": "Search Files",
+                    "subtitle": "File Search",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:google",
+                    "source": "fallback",
+                    "title": "Search Google",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:define",
+                    "source": "fallback",
+                    "title": "Define Word",
+                    "subtitle": "Dictionary",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:duckduckgo",
+                    "source": "fallback",
+                    "title": "Search DuckDuckGo",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:youtube",
+                    "source": "fallback",
+                    "title": "Search YouTube",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:wikipedia",
+                    "source": "fallback",
+                    "title": "Search Wikipedia",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:maps",
+                    "source": "fallback",
+                    "title": "Search Maps",
+                    "actions": ["open"]
+                  }
+                ]
+              }
+            ],
+            "notes": [],
+            "aliases": {},
+            "footers": {
+              "file:/Users/test/Documents/Holiday Plans.txt": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Reveal in Finder",
+                  "keys": ["⌘", "↵"]
+                },
+                {
+                  "label": "Hold",
+                  "keys": ["⇥"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "file:/Users/test/Movies/Holiday.mov": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Reveal in Finder",
+                  "keys": ["⌘", "↵"]
+                },
+                {
+                  "label": "Hold",
+                  "keys": ["⇥"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:files": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:google": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:define": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:duckduckgo": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:youtube": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:wikipedia": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:maps": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ]
+            },
+            "secondary": {
+              "file:/Users/test/Documents/Holiday Plans.txt": "reveal",
+              "file:/Users/test/Movies/Holiday.mov": "reveal"
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "launcher.native.search",
+        "params": {
+          "text": "clipboard history",
+          "seq": 3
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "result": {
+          "seq": 3,
+          "part": 0,
+          "done": false,
+          "sections": [
+            {
+              "heading": "Results",
+              "items": [
+                {
+                  "id": "command:clipboard-history",
+                  "source": "command",
+                  "title": "Clipboard History",
+                  "subtitle": "Offlane",
+                  "keywords": ["copied", "copy", "paste", "pasteboard"],
+                  "actions": [
+                    "run",
+                    "set-alias",
+                    "set-hotkey",
+                    "pin",
+                    "unpin",
+                    "hide-item",
+                    "reset-ranking"
+                  ]
+                }
+              ]
+            },
+            {
+              "heading": "Use “clipboard history” with…",
+              "items": [
+                {
+                  "id": "fallback:files",
+                  "source": "fallback",
+                  "title": "Search Files",
+                  "subtitle": "File Search",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:google",
+                  "source": "fallback",
+                  "title": "Search Google",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:define",
+                  "source": "fallback",
+                  "title": "Define Word",
+                  "subtitle": "Dictionary",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:duckduckgo",
+                  "source": "fallback",
+                  "title": "Search DuckDuckGo",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:youtube",
+                  "source": "fallback",
+                  "title": "Search YouTube",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:wikipedia",
+                  "source": "fallback",
+                  "title": "Search Wikipedia",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:maps",
+                  "source": "fallback",
+                  "title": "Search Maps",
+                  "actions": ["open"]
+                }
+              ]
+            }
+          ],
+          "notes": [],
+          "aliases": {},
+          "footers": {
+            "command:clipboard-history": [
+              {
+                "label": "Run Command",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:files": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:google": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:define": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:duckduckgo": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:youtube": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:wikipedia": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:maps": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ]
+          },
+          "secondary": {}
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "launcher.run",
+        "params": {
+          "itemId": "command:clipboard-history",
+          "action": "run",
+          "query": "clipboard history"
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "result": {
+          "value": {
+            "kind": "push",
+            "viewId": "e0ddc933-68f2-4cd7-974a-a9745bf12cba",
+            "view": {
+              "type": "list",
+              "title": "Clipboard History",
+              "searchPlaceholder": "Search Clipboard History…",
+              "search": "main",
+              "detail": "side",
+              "filter": {
+                "label": "Type",
+                "options": [
+                  {
+                    "value": "all",
+                    "label": "All Types"
+                  },
+                  {
+                    "value": "text",
+                    "label": "Text"
+                  },
+                  {
+                    "value": "link",
+                    "label": "Links"
+                  },
+                  {
+                    "value": "colour",
+                    "label": "Colours"
+                  },
+                  {
+                    "value": "image",
+                    "label": "Images"
+                  }
+                ],
+                "value": "all"
+              },
+              "sections": [
+                {
+                  "title": "Pinned",
+                  "items": []
+                },
+                {
+                  "title": "Recent",
+                  "items": []
+                }
+              ]
+            }
+          },
+          "effects": []
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "launcher.run",
+        "params": {
+          "itemId": "command:create-quicklink",
+          "action": "run",
+          "query": "create quicklink"
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "result": {
+          "value": {
+            "kind": "push",
+            "viewId": "f1585f60-ba21-49e1-b16a-754fa18a4ac0",
+            "view": {
+              "type": "form",
+              "title": "Create Quicklink",
+              "submit": "Save Quicklink",
+              "untitled": true,
+              "aside": "Quicklinks Guide",
+              "resolvesFrom": "template",
+              "fields": [
+                {
+                  "id": "template",
+                  "kind": "text",
+                  "link": true,
+                  "label": "Link",
+                  "value": "",
+                  "placeholder": "https://www.youtube.com/results?search_query={query}",
+                  "hint": "Include {Dynamic Placeholders} to add arguments or context like the copied text in the link",
+                  "required": true
+                },
+                {
+                  "id": "alias",
+                  "kind": "text",
+                  "label": "Alias & Icon",
+                  "value": "",
+                  "placeholder": "yt",
+                  "hint": "With yt, “yt cats” opens it with cats filled in.",
+                  "required": true
+                },
+                {
+                  "id": "icon",
+                  "kind": "icon",
+                  "label": "Icon",
+                  "value": "",
+                  "from": "template"
+                },
+                {
+                  "id": "openWith",
+                  "kind": "dropdown",
+                  "label": "Open With",
+                  "value": "",
+                  "options": [
+                    {
+                      "value": "",
+                      "label": "Finder",
+                      "note": "Default"
+                    },
+                    {
+                      "value": "com.apple.iCal",
+                      "label": "Calendar",
+                      "iconKey": "com.apple.iCal-0"
+                    },
+                    {
+                      "value": "com.apple.Notes",
+                      "label": "Notes",
+                      "iconKey": "com.apple.Notes-0"
+                    },
+                    {
+                      "value": "com.apple.Preview",
+                      "label": "Preview",
+                      "iconKey": "com.apple.Preview-0"
+                    },
+                    {
+                      "value": "com.apple.Safari",
+                      "label": "Safari",
+                      "iconKey": "com.apple.Safari-0"
+                    },
+                    {
+                      "value": "com.apple.Terminal",
+                      "label": "Terminal",
+                      "iconKey": "com.apple.Terminal-0"
+                    }
+                  ]
+                },
+                {
+                  "id": "tags",
+                  "kind": "tags",
+                  "label": "Tags",
+                  "value": "",
+                  "placeholder": "Words to find it by"
+                }
+              ]
+            }
+          },
+          "effects": []
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "launcher.submitForm",
+        "params": {
+          "viewId": "f1585f60-ba21-49e1-b16a-754fa18a4ac0",
+          "values": {
+            "template": "https://example.com/?q={query}",
+            "alias": "e2e6d2074",
+            "icon": "",
+            "openWith": "",
+            "tags": ""
+          }
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "result": {
+          "kind": "done",
+          "hide": false,
+          "pop": true,
+          "toast": "Quicklink created"
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "launcher.native.search",
+        "params": {
+          "text": "e2e6d2074",
+          "seq": 4
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "result": {
+          "seq": 4,
+          "part": 0,
+          "done": false,
+          "sections": [
+            {
+              "heading": "Results",
+              "items": [
+                {
+                  "id": "quicklink:ce08d50e-1f13-426d-8ff8-161577567216",
+                  "source": "quicklink",
+                  "title": "e2e6d2074",
+                  "keywords": ["e2e6d2074"],
+                  "symbol": "globe",
+                  "actions": [
+                    "open",
+                    "fill",
+                    "edit",
+                    "delete",
+                    "set-alias",
+                    "set-hotkey",
+                    "reset-ranking"
+                  ]
+                }
+              ]
+            },
+            {
+              "heading": "Use “e2e6d2074” with…",
+              "items": [
+                {
+                  "id": "fallback:files",
+                  "source": "fallback",
+                  "title": "Search Files",
+                  "subtitle": "File Search",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:google",
+                  "source": "fallback",
+                  "title": "Search Google",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:define",
+                  "source": "fallback",
+                  "title": "Define Word",
+                  "subtitle": "Dictionary",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:duckduckgo",
+                  "source": "fallback",
+                  "title": "Search DuckDuckGo",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:youtube",
+                  "source": "fallback",
+                  "title": "Search YouTube",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:wikipedia",
+                  "source": "fallback",
+                  "title": "Search Wikipedia",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:maps",
+                  "source": "fallback",
+                  "title": "Search Maps",
+                  "actions": ["open"]
+                }
+              ]
+            }
+          ],
+          "notes": [],
+          "aliases": {
+            "quicklink:ce08d50e-1f13-426d-8ff8-161577567216": "e2e6d2074"
+          },
+          "footers": {
+            "quicklink:ce08d50e-1f13-426d-8ff8-161577567216": [
+              {
+                "label": "Open Quicklink",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:files": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:google": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:define": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:duckduckgo": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:youtube": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:wikipedia": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:maps": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ]
+          },
+          "secondary": {}
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 13,
+        "method": "launcher.native.search",
+        "params": {
+          "text": "timer 5m e2e tea",
+          "seq": 5
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 13,
+        "result": {
+          "seq": 5,
+          "part": 0,
+          "done": false,
+          "sections": [
+            {
+              "heading": "Timer",
+              "items": [
+                {
+                  "id": "timer:new",
+                  "source": "new-timer",
+                  "title": "Start Timer for 5 min",
+                  "subtitle": "e2e tea",
+                  "actions": ["start-timer"]
+                }
+              ]
+            },
+            {
+              "heading": "Use “timer 5m e2e tea” with…",
+              "items": [
+                {
+                  "id": "fallback:files",
+                  "source": "fallback",
+                  "title": "Search Files",
+                  "subtitle": "File Search",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:google",
+                  "source": "fallback",
+                  "title": "Search Google",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:define",
+                  "source": "fallback",
+                  "title": "Define Word",
+                  "subtitle": "Dictionary",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:duckduckgo",
+                  "source": "fallback",
+                  "title": "Search DuckDuckGo",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:youtube",
+                  "source": "fallback",
+                  "title": "Search YouTube",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:wikipedia",
+                  "source": "fallback",
+                  "title": "Search Wikipedia",
+                  "actions": ["open"]
+                },
+                {
+                  "id": "fallback:maps",
+                  "source": "fallback",
+                  "title": "Search Maps",
+                  "actions": ["open"]
+                }
+              ]
+            }
+          ],
+          "notes": [],
+          "aliases": {},
+          "footers": {
+            "timer:new": [
+              {
+                "label": "Start Timer",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:files": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:google": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:define": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:duckduckgo": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:youtube": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:wikipedia": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "fallback:maps": [
+              {
+                "label": "Open",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ]
+          },
+          "secondary": {}
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 14,
+        "method": "launcher.run",
+        "params": {
+          "itemId": "timer:new",
+          "action": "start-timer",
+          "query": "timer 5m e2e tea"
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:menu",
+          "data": {
+            "hotkey": "Alt+Space",
+            "outputs": [],
+            "downloads": [],
+            "runs": [],
+            "timers": [
+              {
+                "id": "cc13f578-6866-435a-894b-427f62d9ea1b",
+                "name": "e2e tea",
+                "ends": "9:49"
+              },
+              {
+                "id": "421cd760-4ab0-4ed2-96a5-8b1b2637ae6b",
+                "name": "bread",
+                "ends": "21:44"
+              }
+            ],
+            "clipboard": "on",
+            "background": {
+              "jobs": 0,
+              "jobsLine": null,
+              "downloads": []
+            },
+            "nextTimer": 1796377750625
+          }
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:screen",
+          "data": {
+            "request": "effects",
+            "id": "r4n9BYjrHU9R",
+            "effects": [
+              {
+                "kind": "hide"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 15,
+        "method": "launcher.carriedOut",
+        "params": {
+          "id": "r4n9BYjrHU9R",
+          "ok": true
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 15,
+        "result": null
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 14,
+        "result": {
+          "value": {
+            "kind": "done",
+            "hide": true
+          },
+          "effects": []
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 16,
+        "method": "launcher.run",
+        "params": {
+          "itemId": "command:choose-file",
+          "action": "run",
+          "query": "choose"
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:screen",
+          "data": {
+            "request": "effects",
+            "id": "0X0ARdQ32JJV",
+            "effects": [
+              {
+                "kind": "show"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 17,
+        "method": "launcher.carriedOut",
+        "params": {
+          "id": "0X0ARdQ32JJV",
+          "ok": true
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:screen",
+          "data": {
+            "request": "choose",
+            "id": "XVmP-UmoChF2",
+            "choice": "files"
+          }
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 17,
+        "result": null
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 18,
+        "method": "launcher.chosen",
+        "params": {
+          "id": "XVmP-UmoChF2",
+          "cancelled": true
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 18,
+        "result": null
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 16,
+        "result": {
+          "value": {
+            "kind": "done",
+            "hide": false
+          },
+          "effects": []
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:native-results",
+          "data": {
+            "seq": 5,
+            "part": 1,
+            "done": true,
+            "sections": [
+              {
+                "heading": "Timer",
+                "items": [
+                  {
+                    "id": "timer:new",
+                    "source": "new-timer",
+                    "title": "Start Timer for 5 min",
+                    "subtitle": "e2e tea",
+                    "actions": ["start-timer"]
+                  }
+                ]
+              },
+              {
+                "heading": "Use “timer 5m e2e tea” with…",
+                "items": [
+                  {
+                    "id": "fallback:files",
+                    "source": "fallback",
+                    "title": "Search Files",
+                    "subtitle": "File Search",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:google",
+                    "source": "fallback",
+                    "title": "Search Google",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:define",
+                    "source": "fallback",
+                    "title": "Define Word",
+                    "subtitle": "Dictionary",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:duckduckgo",
+                    "source": "fallback",
+                    "title": "Search DuckDuckGo",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:youtube",
+                    "source": "fallback",
+                    "title": "Search YouTube",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:wikipedia",
+                    "source": "fallback",
+                    "title": "Search Wikipedia",
+                    "actions": ["open"]
+                  },
+                  {
+                    "id": "fallback:maps",
+                    "source": "fallback",
+                    "title": "Search Maps",
+                    "actions": ["open"]
+                  }
+                ]
+              }
+            ],
+            "notes": [],
+            "aliases": {},
+            "footers": {
+              "timer:new": [
+                {
+                  "label": "Start Timer",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:files": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:google": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:define": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:duckduckgo": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:youtube": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:wikipedia": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ],
+              "fallback:maps": [
+                {
+                  "label": "Open",
+                  "keys": ["↵"]
+                },
+                {
+                  "label": "Actions",
+                  "keys": ["⌘", "K"]
+                }
+              ]
+            },
+            "secondary": {}
+          }
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 19,
+        "method": "launcher.run",
+        "params": {
+          "itemId": "command:clipboard-history",
+          "action": "run",
+          "query": ""
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 19,
+        "result": {
+          "value": {
+            "kind": "push",
+            "viewId": "73ee79a4-5519-422c-86c0-b5495e28a632",
+            "view": {
+              "type": "list",
+              "title": "Clipboard History",
+              "searchPlaceholder": "Search Clipboard History…",
+              "search": "main",
+              "detail": "side",
+              "filter": {
+                "label": "Type",
+                "options": [
+                  {
+                    "value": "all",
+                    "label": "All Types"
+                  },
+                  {
+                    "value": "text",
+                    "label": "Text"
+                  },
+                  {
+                    "value": "link",
+                    "label": "Links"
+                  },
+                  {
+                    "value": "colour",
+                    "label": "Colours"
+                  },
+                  {
+                    "value": "image",
+                    "label": "Images"
+                  }
+                ],
+                "value": "all"
+              },
+              "sections": [
+                {
+                  "title": "Pinned",
+                  "items": []
+                },
+                {
+                  "title": "Recent",
+                  "items": [
+                    {
+                      "id": "clip:1",
+                      "source": "clip",
+                      "clip": "text",
+                      "title": "offlane e2e a7a3d95e",
+                      "actions": [
+                        "copy-clip",
+                        "pin",
+                        "delete-clip",
+                        "delete-all-clips"
+                      ],
+                      "detail": {
+                        "text": "offlane e2e a7a3d95e",
+                        "metadata": [
+                          {
+                            "label": "Type",
+                            "value": "Text"
+                          },
+                          {
+                            "label": "Copied",
+                            "value": "Today at 09:44"
+                          },
+                          {
+                            "label": "Size",
+                            "value": "20 characters"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "effects": []
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 20,
+        "method": "launcher.hidden"
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 20,
+        "result": null
+      }
+    }
+  ]
+}

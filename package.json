@@ -22,10 +22,14 @@
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },
+  "bin": {
+    "launcher-test-server": "dist/launcher-test-server.js"
+  },
   "files": [
     "shared/",
     "tools/",
-    "dist/"
+    "dist/",
+    "tests/fixtures/launcher/"
   ],
   "scripts": {
     "build": "tsx scripts/build.ts && tsx scripts/api-schema.ts",

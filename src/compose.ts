@@ -65,6 +65,7 @@ import { launcherNative } from './native/launcher';
 import {
   createLauncherService,
   type LauncherFace,
+  type LauncherFinders,
   type LauncherService,
 } from './launcher';
 import type { CarryOut } from './launcher/effects';
@@ -176,6 +177,9 @@ export interface ComposeOptions {
   feed?: FeedSource | null;
   /** The process's environment, for the development switches. */
   env?: NodeJS.ProcessEnv;
+  /** Where the launcher finds apps and files, in place of this Mac's own:
+   *  a test server's fixtures. */
+  launcherFinders?: LauncherFinders;
 }
 
 /** The launcher's service, and how its screen joins it. */
@@ -1077,6 +1081,7 @@ export function composeCore(options: ComposeOptions): Core {
             if (!stopping) fn();
           }),
         quit: () => electron.app.quit(),
+        finders: options.launcherFinders,
       })
     : null;
   const launcherTools = toolRows(

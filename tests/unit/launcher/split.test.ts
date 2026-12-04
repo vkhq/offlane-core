@@ -84,8 +84,18 @@ function loaded(starts: string[]): Map<string, string[]> {
 
 const short = (file: string) => path.relative(src, file);
 
+/** The launcher's test server: a program that puts the whole core
+ *  together around the service, with stand-ins for Electron's part. It sits
+ *  beside the service, but the service never loads it. */
+const testServer = path.join(service, 'testServer.ts');
+
 describe('the launcher’s service, apart from any screen', () => {
-  const serviceFiles = filesIn(service);
+  const serviceFiles = filesIn(service).filter((file) => file !== testServer);
+
+  test('the service never loads the test server put together around it', () => {
+    assert.ok(existsSync(testServer));
+    assert.ok(!loaded(serviceFiles).has(testServer));
+  });
 
   test('the service has files', () => {
     assert.ok(serviceFiles.length > 30);

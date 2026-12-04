@@ -6,8 +6,8 @@
 // gets wrong shows here, not in the app.
 
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { fork, spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import Module from 'node:module';
@@ -16,6 +16,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { scopesFor } from '../shared/core/principal';
+import { connect } from '../src/client/client';
 import { ownerKey } from '../shared/core/owner';
 import {
   ASSETS,
@@ -229,6 +230,52 @@ describe('the built core', { timeout: 120_000 }, () => {
         file,
       );
     }
+  });
+
+  test('runs the launcher’s test server under plain Node, with nothing of Electron', async () => {
+    const program = path.join(dist, 'launcher-test-server.js');
+    const code = readFileSync(program, 'utf8');
+    assert.ok(code.startsWith('#!/usr/bin/env node\n'));
+    assert.doesNotMatch(code, /require\("electron"\)/);
+    const socket = path.join(home, 'launcher-test.sock');
+    const secret = randomBytes(32).toString('hex');
+    // Electron isn't there to be found: only what the package installs is.
+    const child = spawn(process.execPath, [program, '--socket', socket], {
+      env: { PATH: process.env.PATH, OFFLANE_DEV_SECRET: secret, TMPDIR: home },
+      stdio: 'ignore',
+    });
+    const exited = new Promise<number | null>((resolve) =>
+      child.once('exit', (exitCode) => resolve(exitCode)),
+    );
+    try {
+      const end = Date.now() + 60_000;
+      while (!existsSync(socket) && Date.now() < end) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const client = await connect(
+        socket,
+        {
+          client: 'launcher',
+          version: '0.0.0',
+          build: 'development',
+          dev: secret,
+        },
+        { verifyServer: () => true, reconnect: false },
+      );
+      try {
+        assert.equal(client.welcome?.principal.kind, 'launcher');
+        const answer = await client.call<{
+          sections: { items: { title: string }[] }[];
+        }>('launcher.native.search', { text: 'saf', seq: 1 });
+        assert.equal(answer.sections[0].items[0].title, 'Safari');
+      } finally {
+        client.close();
+      }
+    } finally {
+      child.kill('SIGTERM');
+    }
+    assert.equal(await exited, 0);
+    assert.ok(!existsSync(socket));
   });
 
   test('main.js puts the core together after ready, and stops it on quit', async () => {
