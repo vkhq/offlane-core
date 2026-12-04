@@ -59,9 +59,11 @@ jobs:
         env:
           OFFLANE_PEER_ADDON: ${{ github.workspace }}/native-out/peer_identity.node
         run: node --import tsx --test tests/peer-addon.test.ts tests/native-peer.test.ts
-      # A program reaches only the Keychain groups its entitlements list, so
+      # A program reaches only the Keychain groups its entitlements list, and
+      # only when a team signed it. This runner has no team to sign with, so
       # the test runs under a copy of Node signed ad hoc with a test group,
-      # as Offlane's own binary is signed with the real one.
+      # and checks that the Keychain refuses it the group; making and reading
+      # the item is checked on a Mac with a build signed by the team.
       - name: The Keychain item in a shared group, on this Mac
         env:
           OFFLANE_KEYCHAIN_ADDON: ${{ github.workspace }}/native-out/keychain_item.node
