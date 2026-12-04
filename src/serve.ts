@@ -20,7 +20,7 @@ import path from 'node:path';
 import type { Principal } from '../shared/core/principal';
 import type { Core } from './compose';
 import type { CoreKeychain } from './electron/types';
-import { mcpEndpoint } from './mcp/endpoint';
+import { mcpEndpoint, type McpEndpointOptions } from './mcp/endpoint';
 import { mcpTools } from './mcp/tools';
 import {
   fdOf,
@@ -71,6 +71,8 @@ export type ServeOptions = {
   onLost: () => void;
   /** The folder the built core runs from, where its native parts are. */
   coreDir?: string;
+  /** The MCP tools each AI app's grant may see and call. None if not given. */
+  mcpTools?: McpEndpointOptions['tools'];
   /** For tests: the check of each peer, in place of the native one or the
    *  development one. */
   verifyPeer?: VerifyPeer;
@@ -244,11 +246,13 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
       client === 'mcp'
         ? mcpEndpoint({
             version: options.version,
-            tools: mcpTools({
-              grantOf: (grant) => core.grants.active(grant),
-              optionsOf: (toolId) => core.local.tools.optionsOf(toolId),
-              takes: (toolId) => core.local.tools.takes(toolId),
-            }),
+            tools:
+              options.mcpTools ??
+              mcpTools({
+                grantOf: (grant) => core.grants.active(grant),
+                optionsOf: (toolId) => core.local.tools.optionsOf(toolId),
+                takes: (toolId) => core.local.tools.takes(toolId),
+              }),
           })
         : null,
     onJoin: (info) => {
