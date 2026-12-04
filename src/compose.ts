@@ -1310,9 +1310,12 @@ export function composeCore(options: ComposeOptions): Core {
     // Any worker left, whoever started it, ends with the core, and none
     // starts after.
     step('workers', () => workers.stopAll());
-    // A shell still being read for the person's PATH ends too: the process
-    // may end without its exit handlers (an app's own exit skips them).
-    step('shells', () => stopShellReads());
+    // A shell still being read for the person's PATH ends too, waited for
+    // below: the process may end without its exit handlers (an app's own
+    // exit skips them).
+    const shellsStopped = stopShellReads().catch((error: unknown) =>
+      console.error('[quit] shells failed:', error),
+    );
     // Downloads stop before the process does: yt-dlp and ffmpeg run in
     // their own process group, so they would otherwise keep writing after
     // it's gone. Their .part files stay, and the jobs resume next time.
@@ -1332,6 +1335,7 @@ export function composeCore(options: ComposeOptions): Core {
       }),
     ]);
     clearTimeout(late);
+    await shellsStopped;
     step('settings', () => settings.flush());
     step('tool settings', () => toolSettings.flush());
     step('sessions', () => sessions.close());

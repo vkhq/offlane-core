@@ -137,13 +137,48 @@ function endShell(pid: number, wait = true): void {
   }, HANG_UP_MS).unref();
 }
 
+const groupGone = (pid: number) => {
+  try {
+    process.kill(-pid, 0);
+    return false;
+  } catch {
+    return true;
+  }
+};
+
 /**
- * Ends every shell still being read: the core is stopping, or its process
- * is ending. Without it, a shell whose reader is gone can be left waiting
- * forever on its own exit hooks, long after the core.
+ * Ends every shell still being read, as the core stops: each hung up (see
+ * endShell), waited for a moment, then killed if it is still there. A shell
+ * hung up while it writes can itself be left waiting on its own exit
+ * hooks, so it is never only hung up.
  */
-export function stopShellReads(): void {
-  for (const pid of reading) endShell(pid, false);
+export async function stopShellReads(): Promise<void> {
+  const pids = [...reading];
+  reading.clear();
+  for (const pid of pids) endShell(pid, false);
+  const until = Date.now() + HANG_UP_MS;
+  while (Date.now() < until && !pids.every(groupGone)) {
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  for (const pid of pids) {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      // Gone already.
+    }
+  }
+}
+
+/** Kills every shell still being read at once: the process is ending, and
+ *  there is no later to kill them in. */
+function killShellReads(): void {
+  for (const pid of reading) {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      // Gone already.
+    }
+  }
   reading.clear();
 }
 
@@ -172,7 +207,7 @@ export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
       reading.add(child.pid);
       if (!stopsOnExit) {
         stopsOnExit = true;
-        process.on('exit', stopShellReads);
+        process.on('exit', killShellReads);
       }
     }
     child.stdout.setEncoding('utf8');

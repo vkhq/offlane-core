@@ -131,8 +131,24 @@ describe('the PATH of the person’s shell', () => {
     const reading = readShellPath(file, 20_000);
     assert.ok(await until(() => existsSync(pidFile), 3000));
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
-    stopShellReads();
+    await stopShellReads();
     assert.ok(await until(() => gone(pid), 3000), 'it is gone');
+    assert.deepEqual(await reading, []);
+  });
+
+  test('stopping kills a shell that ignores being hung up', async () => {
+    const pidFile = path.join(dir, 'deaf-pid');
+    const file = shell(
+      'deaf',
+      `trap '' HUP TERM; echo $$ > '${pidFile}'; while :; do sleep 0.05; done`,
+    );
+    const reading = readShellPath(file, 20_000);
+    assert.ok(await until(() => existsSync(pidFile), 3000));
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    const began = Date.now();
+    await stopShellReads();
+    assert.ok(Date.now() - began < 3000);
+    assert.ok(await until(() => gone(pid), 2000), 'it is gone');
     assert.deepEqual(await reading, []);
   });
 });
