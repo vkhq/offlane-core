@@ -107,6 +107,24 @@ export function loginShellPath(): Promise<string[]> {
 }
 
 /** The PATH a shell says it has; empty if it doesn't answer within `ms`. */
+/** The process groups of shells being read now, by their leader's pid. */
+const reading = new Set<number>();
+let stopsOnExit = false;
+
+/** Kills every shell still being read: the core is ending. Without it, a
+ *  shell whose reader is gone can be left waiting forever on its own exit
+ *  hooks, long after the core. */
+function killReading(): void {
+  for (const pid of reading) {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      // Gone already.
+    }
+  }
+  reading.clear();
+}
+
 export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
   return new Promise((resolve) => {
     // Marked, so whatever the shell's start-up files print is ignored.
@@ -117,6 +135,7 @@ export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
       if (done) return;
       done = true;
       clearTimeout(late);
+      if (child.pid !== undefined) reading.delete(child.pid);
       const found = new RegExp(`${mark}(.*)${mark}`).exec(out)?.[1];
       resolve((found ?? '').split(':').filter((dir) => path.isAbsolute(dir)));
     };
@@ -127,6 +146,13 @@ export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
       detached: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
+    if (child.pid !== undefined) {
+      reading.add(child.pid);
+      if (!stopsOnExit) {
+        stopsOnExit = true;
+        process.on('exit', killReading);
+      }
+    }
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
       // A shell has no reason to say much; more is cut off, not kept.

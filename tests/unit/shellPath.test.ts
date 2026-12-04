@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -36,5 +43,42 @@ describe('the PATH of the person’s shell', () => {
     const began = Date.now();
     assert.deepEqual(await readShellPath(file, 300), []);
     assert.ok(Date.now() - began < 5000);
+  });
+
+  test('a shell still being read is killed when the process ends', () => {
+    const pidFile = path.join(dir, 'pid');
+    const file = shell('waits', `echo $$ > '${pidFile}'; exec sleep 30`);
+    const source = path.resolve(__dirname, '../../src/engine/external.ts');
+    // A process that starts reading, then ends before the shell answers.
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '-e',
+        `import(${JSON.stringify(source)}).then((m) => {
+          const readShellPath = m.readShellPath ?? m.default.readShellPath;
+          void readShellPath(${JSON.stringify(file)}, 20000);
+          const wait = () => {
+            try { require('node:fs').readFileSync(${JSON.stringify(pidFile)}); process.exit(0); }
+            catch { setTimeout(wait, 20); }
+          };
+          wait();
+        })`,
+      ],
+      { timeout: 10_000 },
+    );
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    assert.ok(pid > 0);
+    let alive = true;
+    for (let tries = 0; tries < 50 && alive; tries += 1) {
+      try {
+        process.kill(pid, 0);
+        execFileSync('sleep', ['0.05']);
+      } catch {
+        alive = false;
+      }
+    }
+    assert.equal(alive, false, 'the shell is gone with the process');
   });
 });
