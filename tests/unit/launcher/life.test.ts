@@ -12,9 +12,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
-import { connectionOf, LOCAL_CONNECTION } from '../../../shared/core/owner';
+import {
+  connectionOf,
+  LOCAL_CONNECTION,
+  localOwner,
+} from '../../../shared/core/owner';
 import type { Job } from '../../../shared/launcher/timers';
 import type { ToolkitStatus } from '../../../shared/toolkits';
+import type { CallContext } from '../../../src/api/method';
 import { composeCore, type Core, type ToolModules } from '../../../src/compose';
 import type { CoreElectron } from '../../../src/electron/types';
 import { LauncherDatabase } from '../../../src/launcher/database';
@@ -502,6 +507,29 @@ describe(
         await until(() => pids.every((pid) => !alive(pid) || zombie(pid))),
         'nothing of the script is left running',
       );
+    });
+
+    test('the launcher’s methods answer with the service as it is now', async () => {
+      const { core } = headless(() => {});
+      const { service } = launcherOf(core);
+      // A method replaced on the service after the core is made is the one
+      // a caller reaches, while the menu still comes from the core itself.
+      const replaced = { replaced: true };
+      service.state = () =>
+        replaced as unknown as ReturnType<typeof service.state>;
+      const ctx: CallContext = {
+        principal: { kind: 'app' },
+        scopes: new Set(['launcher']),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      };
+      const state = await core.registry.call('launcher.state', ctx, {});
+      assert.deepEqual(state, { result: replaced });
+      const menu = await core.registry.call('launcher.menu', ctx, {
+        hotkey: null,
+      });
+      assert.ok('result' in menu, 'the menu answers');
     });
   },
 );

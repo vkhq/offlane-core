@@ -1053,9 +1053,11 @@ export function composeCore(options: ComposeOptions): Core {
     const life = launcherLife;
     // The menu bar item's menu also says what the core does in the
     // background, whichever face shows it.
-    addLauncherMethods(registry, {
-      service: { ...service, menu: (hotkey) => life.menu(hotkey) },
-    });
+    // Every other method is looked up on the service itself when called, not
+    // copied now, so the methods always answer with the service as it is.
+    const served: LauncherService = Object.create(service);
+    served.menu = (hotkey) => life.menu(hotkey);
+    addLauncherMethods(registry, { service: served });
     return {
       service,
       attach(screen, carry) {
