@@ -18,6 +18,7 @@
 import { randomBytes } from 'node:crypto';
 
 import type { CallOutcome } from '../../shared/core/errors';
+import type { AuditEntry } from '../api/method';
 import type {
   SessionInfo,
   ServeTaken,
@@ -122,6 +123,11 @@ export type ToolContext = {
   readonly tasks: boolean;
   /** Calls a core method as this connection's grant. */
   call(method: string, params?: unknown): Promise<CallOutcome>;
+  /**
+   * Writes to the audit log what the tool refused itself, before asking the
+   * core anything: the core's own refusals are written where they are made.
+   */
+  audit(entry: AuditEntry): void;
   /**
    * Tells the AI app how far the call has got, if it asked to be told. Each
    * value must be more than the last; one that isn't is not sent.
@@ -316,7 +322,11 @@ class Endpoint {
     // Every line counts, whatever becomes of it, so asking for methods that
     // don't exist, or sending what can't be read, is no way round the limit.
     // Over it, a request is told; anything else is dropped unanswered.
-    if (!this.#taken.allow()) {
+    if (
+      !this.#taken.allow(
+        read.type === 'request' ? read.request.method : undefined,
+      )
+    ) {
       if (read.type === 'request') this.#fail(read.request.id, TOO_FAST);
       return;
     }
@@ -441,6 +451,13 @@ class Endpoint {
       return;
     }
     if (!tool) {
+      // An AI app asking for a tool it wasn't shown is refused like any
+      // other call it may not make, and written down so.
+      this.#taken.audit({
+        method: 'tools/call',
+        tool: asked.name,
+        outcome: 'refused',
+      });
       this.#fail(id, NO_TOOL);
       return;
     }
@@ -470,6 +487,7 @@ class Endpoint {
       tasks,
       call: (method, callParams) =>
         this.#taken.call(method, callParams, controller.signal),
+      audit: (entry) => this.#taken.audit(entry),
       progress: (progress, total, message) =>
         this.#progress(call, progress, total, message),
     };

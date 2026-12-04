@@ -93,26 +93,79 @@ export class Registry {
   ): Promise<CallOutcome> {
     const method =
       typeof name === 'string' ? this.methods.get(name) : undefined;
-    if (!method) return { error: noMethod };
+    if (!method) return refuse(ctx, name, noMethod);
     if (this.closed) return { error: closing };
     if (
       !ctx.scopes.has(method.scope) ||
       !mayHold(ctx.principal, method.scope)
     ) {
-      return { error: forbidden };
+      return refuse(ctx, method.name, forbidden);
     }
+    // Held back while the core restarts: not the caller's doing, so it is
+    // written down as failed rather than refused.
     const refused = this.held?.(method.name);
-    if (refused) return { error: refused };
+    if (refused) {
+      note(ctx, method.name, 'failed');
+      return { error: refused };
+    }
     let params: unknown;
     try {
       params = method.params(raw);
     } catch (error) {
-      return { error: badParams(error, this.hidden) };
+      return refuse(ctx, method.name, badParams(error, this.hidden));
     }
+    // Whether the method wrote down what it did itself, as those that run
+    // tools or stop jobs do, so a failure is never written twice.
+    let noted = false;
+    const run: CallContext = {
+      ...ctx,
+      audit: (entry) => {
+        noted = true;
+        ctx.audit(entry);
+      },
+    };
     try {
-      return { result: await method.run(ctx, params) };
+      return { result: await method.run(run, params) };
     } catch (error) {
+      if (!noted) {
+        note(ctx, method.name, isRefusal(error) ? 'refused' : 'failed');
+      }
       return { error: failed(error, this.hidden) };
     }
   }
+}
+
+/** Whether a method threw because the caller may not have what it asked
+ *  for, rather than because something went wrong. */
+const isRefusal = (error: unknown) =>
+  error instanceof Error && error.message === 'Forbidden';
+
+/**
+ * Writes down how a call ended for the audit log, which keeps only an AI
+ * app's calls (the context's `audit` lets the rest go). A log that can't be
+ * written never changes the answer.
+ */
+function note(
+  ctx: CallContext,
+  method: unknown,
+  outcome: 'failed' | 'refused',
+): void {
+  try {
+    ctx.audit({
+      method: typeof method === 'string' ? method : 'unknown',
+      outcome,
+    });
+  } catch {
+    // The caller is answered all the same.
+  }
+}
+
+/** A call turned away before it ran: written down, then answered. */
+function refuse(
+  ctx: CallContext,
+  method: unknown,
+  error: CoreError,
+): CallOutcome {
+  note(ctx, method, 'refused');
+  return { error };
 }

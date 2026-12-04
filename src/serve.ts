@@ -94,6 +94,8 @@ export type ServeOptions = {
   platform?: NodeJS.Platform;
   /** For tests: how often the socket is checked. */
   watchEveryMs?: number;
+  /** For tests: how much a connection may leave unread before it is closed. */
+  maxUnsentBytes?: number;
 };
 
 /** The core, being served. */
@@ -327,6 +329,9 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
       log,
       ...(options.watchEveryMs !== undefined && {
         watchEveryMs: options.watchEveryMs,
+      }),
+      ...(options.maxUnsentBytes !== undefined && {
+        maxUnsentBytes: options.maxUnsentBytes,
       }),
     });
   } catch (error) {

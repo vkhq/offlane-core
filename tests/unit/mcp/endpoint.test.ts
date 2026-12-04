@@ -49,6 +49,7 @@ function endpoint(
       return { result: null };
     },
     allow: options.allow ?? (() => true),
+    audit: () => {},
     write: (text) => {
       assert.ok(text.endsWith('\n'));
       assert.equal(text.indexOf('\n'), text.length - 1);

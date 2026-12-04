@@ -47,6 +47,15 @@ export const VERIFY_PEER_MS = 2_000;
 /** How long a closing connection has to send what it still holds. */
 const FLUSH_MS = 1_000;
 
+/**
+ * The most a connection may leave unread before it is closed: a client that
+ * keeps asking and never reads its answers would otherwise have the core
+ * hold them all. Far above what a client that reads has waiting, even with
+ * the largest binary answer on its way; events stop long before this (see
+ * transport/events.ts).
+ */
+export const MAX_UNSENT_BYTES = 64 * 1024 * 1024;
+
 export type ListenFault = 'already-running' | 'starting' | 'occupied';
 
 const LISTEN_WORDS: Readonly<Record<ListenFault, string>> = {
@@ -125,6 +134,8 @@ export type ListenOptions = {
   watchEveryMs?: number;
   startWaitMs?: number;
   verifyPeerMs?: number;
+  /** For tests: how much a connection may leave unread. */
+  maxUnsentBytes?: number;
   /** For tests: this process's id, and whether another process lives. */
   pid?: number;
   alive?: (pid: number) => boolean;
@@ -269,7 +280,11 @@ export async function listen(
       socket.destroy();
       return;
     }
-    const connection = new SocketConnection(socket);
+    const connection = new SocketConnection(
+      socket,
+      options.maxUnsentBytes ?? MAX_UNSENT_BYTES,
+      log,
+    );
     live.add(connection);
     socket.once('close', () => live.delete(connection));
     void admit(connection, socket).catch(() => connection.destroy('error'));
@@ -427,6 +442,8 @@ const verifyWithin = async (
 
 class SocketConnection implements Connection {
   readonly #socket: Socket;
+  readonly #maxUnsent: number;
+  readonly #log: (line: string) => void;
   #peer: PeerInfo | null = null;
   #handler: ConnectionHandler | null = null;
   #reader: MessageReader | null = null;
@@ -436,8 +453,10 @@ class SocketConnection implements Connection {
   #why: CloseReason | null = null;
   #fault: WireFault | undefined;
 
-  constructor(socket: Socket) {
+  constructor(socket: Socket, maxUnsent: number, log: (line: string) => void) {
     this.#socket = socket;
+    this.#maxUnsent = maxUnsent;
+    this.#log = log;
     socket.once('close', (hadError) => {
       this.#closed = true;
       const why = this.#why ?? (hadError ? 'error' : 'peer');
@@ -518,13 +537,24 @@ class SocketConnection implements Connection {
   send(message: Message): boolean {
     if (this.#closed || this.#bytes) return false;
     this.#socket.write(encodeMessage(message));
-    return true;
+    return this.#within();
   }
 
   sendBinary(bytes: Uint8Array): boolean {
     if (this.#closed || this.#bytes) return false;
     this.#socket.write(encodeBinary(bytes));
-    return true;
+    return this.#within();
+  }
+
+  /**
+   * Whether the peer is still reading. One that has left too much unread is
+   * cut off at once, dropping what waits: it isn't reading it anyway.
+   */
+  #within(): boolean {
+    if (this.#socket.writableLength <= this.#maxUnsent) return true;
+    this.#log('A connection left too much unread; it is closed.');
+    this.destroy('server');
+    return false;
   }
 
   switchToBytes(onData: (chunk: Buffer) => void): boolean {
@@ -536,7 +566,7 @@ class SocketConnection implements Connection {
   write(text: string): boolean {
     if (this.#closed || !this.#bytes) return false;
     this.#socket.write(text);
-    return true;
+    return this.#within();
   }
 
   close() {

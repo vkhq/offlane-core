@@ -101,8 +101,15 @@ export type Takeover = {
     params: unknown,
     signal: AbortSignal,
   ): Promise<CallOutcome>;
-  /** Counts one request against the grant's limit; false when over it. */
-  allow(): boolean;
+  /**
+   * Counts one request against the grant's limit; false when over it, and
+   * the refusal is written down as `audit` says. `method` is what was asked,
+   * when it could be read.
+   */
+  allow(method?: string): boolean;
+  /** Writes what the connection's grant did, or was refused, to the audit
+   *  log, as a method's own entry is. Nothing for a first-party client. */
+  audit(entry: AuditEntry): void;
   /** Sends text as it is. False once the connection is closing. */
   write(text: string): boolean;
   close(): void;
@@ -484,10 +491,7 @@ class Session {
     const { id, method } = request;
     // Every call a grant makes counts, whatever becomes of it, so asking for
     // methods that don't exist is no way round the limit.
-    if (
-      info.principal.kind === 'grant' &&
-      !this.#options.limits.takeCall(info.principal.grant)
-    ) {
+    if (!this.#allow(info, method)) {
       this.#answer(id, { error: TOO_FAST });
       return;
     }
@@ -523,6 +527,32 @@ class Session {
       .catch(() => this.close());
   }
 
+  /**
+   * Takes one call from a grant's allowance. A call over it is refused, and
+   * written down as refused, though only now and then (see
+   * Limits.noteTooFast). First-party clients have no allowance.
+   */
+  #allow(info: SessionInfo, method: string | undefined): boolean {
+    const { principal } = info;
+    if (principal.kind !== 'grant') return true;
+    const limits = this.#options.limits;
+    if (limits.takeCall(principal.grant)) return true;
+    if (limits.noteTooFast(principal.grant)) {
+      this.#audit(info, { method: method ?? 'unknown', outcome: 'refused' });
+    }
+    return false;
+  }
+
+  /** Writes what a grant did to the audit log; the app's calls are not. */
+  #audit(info: SessionInfo, entry: AuditEntry) {
+    if (info.principal.kind !== 'grant') return;
+    try {
+      this.#options.audit?.(info.principal, entry);
+    } catch {
+      this.#log('An audit entry could not be written.');
+    }
+  }
+
   /** A call's context, as this connection's principal, for any call it makes. */
   #context(info: SessionInfo, signal: AbortSignal): CallContext {
     return {
@@ -530,14 +560,7 @@ class Session {
       scopes: info.scopes,
       owner: this.#owner,
       signal,
-      audit: (entry) => {
-        if (info.principal.kind !== 'grant') return;
-        try {
-          this.#options.audit?.(info.principal, entry);
-        } catch {
-          this.#log('An audit entry could not be written.');
-        }
-      },
+      audit: (entry) => this.#audit(info, entry),
     };
   }
 
@@ -564,9 +587,8 @@ class Session {
           : Promise.resolve({
               error: { code: ErrorCode.failed, message: 'Disconnected.' },
             }),
-      allow: () =>
-        info.principal.kind !== 'grant' ||
-        this.#options.limits.takeCall(info.principal.grant),
+      allow: (method) => this.#allow(info, method),
+      audit: (entry) => this.#audit(info, entry),
       write: (text) => this.#phase === 'ready' && this.#connection.write(text),
       close: () => this.close(),
       log: (line) => this.#log(line),

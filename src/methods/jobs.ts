@@ -220,6 +220,17 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
   /** The job `id`, if the caller may see it. */
   const seen = (ctx: CallContext, id: string) =>
     mayFollow(ctx, queue.ownerOf(id));
+  /**
+   * As `seen`, for a method that answers a job it can't see as if the job
+   * weren't there: an AI app asking after another's job is written down as
+   * refused all the same, as every refusal of one is. The audit log keeps
+   * only an AI app's calls.
+   */
+  const seenFor = (ctx: CallContext, id: string, method: string) => {
+    if (seen(ctx, id)) return true;
+    ctx.audit({ method, outcome: 'refused' });
+    return false;
+  };
   /** Refused unless the caller may read the job's words. */
   const readable = (ctx: CallContext, id: string) => {
     if (!mayReadText(ctx, queue.ownerOf(id), deps.pageOpen)) {
@@ -227,8 +238,12 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     }
   };
   /** A seen job's `index`th output, or undefined. */
-  const output = (ctx: CallContext, id: string, index: number) =>
-    seen(ctx, id) ? queue.outputsOf(id)[index] : undefined;
+  const output = (
+    ctx: CallContext,
+    id: string,
+    index: number,
+    method: string,
+  ) => (seenFor(ctx, id, method) ? queue.outputsOf(id)[index] : undefined);
 
   // A frame of a finished output, for its card: made once per file.
   const outputPreviews = new Map<string, Promise<FilePreview>>();
@@ -291,7 +306,7 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     scope: 'jobs.own',
     params: byId,
     run: (ctx, { id }) => {
-      if (seen(ctx, id)) queue.remove(id);
+      if (seenFor(ctx, id, 'jobs.remove')) queue.remove(id);
     },
   });
   // Batch Rename's Undo: what it renamed is renamed back, by the queue's
@@ -302,7 +317,7 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     params: byId,
     run: (ctx, { id }): string =>
       // One it can't see has nothing to undo, as one never run hasn't.
-      queue.undo(seen(ctx, id) ? id : ''),
+      queue.undo(seenFor(ctx, id, 'jobs.undo') ? id : ''),
   });
   // What a finished job made: names and sizes. Where they are is told only
   // to an AI app, which names its files by path and sees only its own
@@ -314,19 +329,21 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     params: byId,
     run: (ctx, { id }) => {
       const byPath = holds(ctx, 'files.granted');
-      return (seen(ctx, id) ? queue.outputsOf(id) : []).map((file) => {
-        let size: number | null = null;
-        try {
-          size = statSync(file).size;
-        } catch {
-          // Gone since: listed without a size.
-        }
-        return {
-          name: path.basename(file),
-          size,
-          ...(byPath && { path: file }),
-        };
-      });
+      return (seenFor(ctx, id, 'jobs.outputs') ? queue.outputsOf(id) : []).map(
+        (file) => {
+          let size: number | null = null;
+          try {
+            size = statSync(file).size;
+          } catch {
+            // Gone since: listed without a size.
+          }
+          return {
+            name: path.basename(file),
+            size,
+            ...(byPath && { path: file }),
+          };
+        },
+      );
     },
   });
   // A text result's words, for its card: only for a run the caller may
@@ -416,7 +433,7 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     scope: 'files.tokens',
     params: byOutput,
     run: (ctx, { id, index }): SavedFile => {
-      const file = output(ctx, id, index);
+      const file = output(ctx, id, index, 'jobs.outputFile');
       if (!file || !existsSync(file)) {
         throw new Error('That result is no longer there.');
       }
@@ -433,7 +450,8 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     name: 'jobs.outputPath',
     scope: 'files.tokens',
     params: byOutput,
-    run: (ctx, { id, index }): string | null => output(ctx, id, index) ?? null,
+    run: (ctx, { id, index }): string | null =>
+      output(ctx, id, index, 'jobs.outputPath') ?? null,
   });
   // What Show in Finder shows of a finished job: its outputs, or for one
   // that renamed in place, the files it renamed, where they are now.
@@ -450,7 +468,7 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
     scope: 'jobs.own',
     params: byId,
     run: (ctx, { id }): FilePreview | Promise<FilePreview> => {
-      const file = output(ctx, id, 0);
+      const file = output(ctx, id, 0, 'jobs.preview');
       return file && existsSync(file) ? previewOf(file) : none;
     },
   });
@@ -544,7 +562,7 @@ export function addJobMethods(registry: Registry, deps: JobMethodsDeps) {
       length?: number;
     }> => {
       if (!ctx.binary) throw new Error('This needs a binary answer.');
-      const file = output(ctx, id, 0);
+      const file = output(ctx, id, 0, 'jobs.gifBytes');
       if (!file || path.extname(file).toLowerCase() !== '.gif') {
         throw new Error('This isn’t a GIF.');
       }

@@ -561,8 +561,15 @@ test('a bridge with a valid key is its grant, and only that', async () => {
   assert.equal(answerOf(await client.next()).error?.code, ErrorCode.forbidden);
   client.send(request(3, 'jobs.start'));
   assert.ok(answerOf(await client.next()).result);
-  assert.equal(world.audits.length, 1, 'what a grant does is audited');
-  assert.deepEqual(world.audits[0].principal, {
+  // What a grant does is audited, what it was refused as well.
+  assert.deepEqual(
+    world.audits.map((audit) => [audit.entry.method, audit.entry.outcome]),
+    [
+      ['history.list', 'refused'],
+      ['jobs.start', 'done'],
+    ],
+  );
+  assert.deepEqual(world.audits[1].principal, {
     kind: 'grant',
     grant: 'g1',
     name: 'Claude',

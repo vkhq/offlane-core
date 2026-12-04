@@ -407,6 +407,7 @@ describe('the same, through its MCP tools', () => {
       signal: ctx.signal,
       tasks,
       call,
+      audit: () => {},
       progress: () => {},
     };
     const taskContext: TaskContext = { info, signal: ctx.signal, call };

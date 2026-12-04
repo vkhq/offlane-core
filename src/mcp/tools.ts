@@ -213,6 +213,10 @@ const refuse = (message: string): never => {
   throw new ArgumentError(message);
 };
 
+/** The core refused or failed a call, and said why. The core has already
+ *  written that down where an AI app's calls are recorded. */
+class CoreAnswerError extends ArgumentError {}
+
 /** One value checked against the subset of JSON Schema `optionSchema`
  *  makes; the words name the option by its key. */
 function checkValue(key: string, schema: JsonSchema, value: unknown) {
@@ -382,19 +386,31 @@ async function ask<T>(
   params?: unknown,
 ): Promise<T> {
   const outcome: CallOutcome = await call(method, params);
-  if ('error' in outcome) throw new ArgumentError(outcome.error.message);
+  if ('error' in outcome) throw new CoreAnswerError(outcome.error.message);
   return outcome.result as T;
 }
 
-/** Runs a tool's body, turning a refusal into a failure the app is shown. */
+/** Where a tool's own refusals are written down, and as which call. */
+type Noted = { ctx: Pick<ToolContext, 'audit'>; method: string };
+
+/**
+ * Runs a tool's body, turning a refusal into a failure the app is shown.
+ * One the tool made itself, from the arguments alone, is written to the
+ * audit log as the core's own refusals are, so every refusal of an AI app
+ * is there for the person to see.
+ */
 async function answering<T extends ToolAnswer>(
+  noted: Noted | null,
   body: () => Promise<T>,
 ): Promise<T | ToolResult> {
   try {
     return await body();
   } catch (error) {
-    if (error instanceof ArgumentError) return failed(error.message);
-    throw error;
+    if (!(error instanceof ArgumentError)) throw error;
+    if (noted && !(error instanceof CoreAnswerError)) {
+      noted.ctx.audit({ method: noted.method, outcome: 'refused' });
+    }
+    return failed(error.message);
   }
 }
 
@@ -516,7 +532,7 @@ const stillRunning: Pending = (states) => {
  * whether the call is still open or the app is following it as a task.
  */
 const finished: Finish = (states, call) =>
-  answering(async () => {
+  answering(null, async () => {
     const listed = await ask<ToolJob[]>(call, 'jobs.list');
     const reports = await Promise.all(
       states.map((state): Promise<JobReport> | JobReport => {
@@ -635,7 +651,7 @@ const listTool = (deps: McpToolsDeps): McpTool => ({
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: READS,
   call: (_args, ctx) =>
-    answering(async () => {
+    answering({ ctx, method: 'offlane_list_tools' }, async () => {
       const usable = new Set(usableTools(ctx.info, deps));
       const catalog = await ask<
         {
@@ -697,7 +713,7 @@ const runTool = (deps: McpToolsDeps, usable: readonly string[]): McpTool => ({
   },
   annotations: RUNS(usable.some((id) => exposureOf(id).needs === 'downloads')),
   call: (args, ctx) =>
-    answering(async () => {
+    answering({ ctx, method: 'offlane_run' }, async () => {
       const toolId = args.tool;
       if (typeof toolId !== 'string' || !usable.includes(toolId)) {
         return refuse(
@@ -729,7 +745,7 @@ const jobTool = (): McpTool => ({
   },
   annotations: READS,
   call: (args, ctx) =>
-    answering(async () => {
+    answering({ ctx, method: 'offlane_job' }, async () => {
       const id = checkJob(args.job);
       const job = await findJob(ctx.call, id);
       if (!job) return failed('This app has no job with that id.');
@@ -756,7 +772,7 @@ const cancelTool = (): McpTool => ({
     openWorldHint: false,
   },
   call: (args, ctx) =>
-    answering(async () => {
+    answering({ ctx, method: 'offlane_cancel' }, async () => {
       const id = checkJob(args.job);
       const job = await findJob(ctx.call, id);
       if (!job) return failed('This app has no job with that id.');
@@ -793,7 +809,7 @@ const readTextTool = (): McpTool => ({
   },
   annotations: READS,
   call: (args, ctx) =>
-    answering(async () => {
+    answering({ ctx, method: 'offlane_read_text' }, async () => {
       const id = checkJob(args.job);
       const index = args.index ?? 0;
       if (
@@ -840,7 +856,7 @@ function directTool(
     },
     annotations: RUNS(false),
     call: (args, ctx) =>
-      answering(async () => {
+      answering({ ctx, method: about.name }, async () => {
         const { inputs: raw, ...rest } = args;
         const inputs = checkInputs(raw);
         const values = checkOptions(properties, rest);
@@ -895,7 +911,7 @@ function convertTool(
     },
     annotations: RUNS(false),
     call: (args, ctx) =>
-      answering(async () => {
+      answering({ ctx, method: 'offlane_convert' }, async () => {
         const { inputs: raw, format, ...rest } = args;
         const inputs = checkInputs(raw);
         const toolId = typeof format === 'string' && formats.get(format);

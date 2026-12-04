@@ -488,6 +488,7 @@ function context(
     signal: controller.signal,
     tasks,
     call,
+    audit: () => {},
     progress: (value) => progress.push(value),
   };
   // What a task is given when the app asks about it later.

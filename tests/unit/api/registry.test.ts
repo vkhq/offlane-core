@@ -68,7 +68,12 @@ test('the context reaches the method', async () => {
     }),
   );
   await calls.call('test.who', app, 'x');
-  assert.equal(seen, app);
+  // The caller's own, with its audit watched so a failure is written once.
+  const got = seen as CallContext | null;
+  assert.equal(got?.principal, app.principal);
+  assert.equal(got?.scopes, app.scopes);
+  assert.equal(got?.owner, app.owner);
+  assert.equal(got?.signal, app.signal);
 });
 
 test('an unknown method is answered with no method', async () => {

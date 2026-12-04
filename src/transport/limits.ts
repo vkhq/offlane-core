@@ -44,6 +44,9 @@ const MAX_TRACKED_PEERS = 1_024;
 /** Grants whose call allowance is remembered while they have no connection. */
 const MAX_IDLE_BUCKETS = 256;
 
+/** How often a grant calling too fast is written to the audit log. */
+export const TOO_FAST_NOTED_EVERY_MS = 1_000;
+
 /** The time, in milliseconds, from a clock that never goes back. */
 export type Clock = () => number;
 
@@ -127,6 +130,8 @@ export class Limits {
   readonly #peers = new Map<number, FailedHellos>();
   readonly #connections = new Map<string, Set<string>>();
   readonly #buckets = new Map<string, TokenBucket>();
+  /** When each grant's calling too fast was last written down. */
+  readonly #tooFastNoted = new Map<string, number>();
 
   constructor(options: LimitsOptions = {}) {
     this.#maxGrantConnections =
@@ -246,10 +251,28 @@ export class Limits {
   }
 
   /**
+   * Whether a call a grant made too fast is to be written to the audit log:
+   * the first of each second is, so a flood is there for the person to see
+   * without the log becoming the flood's way to fill the disk.
+   */
+  noteTooFast(grant: string): boolean {
+    const now = this.#now();
+    const last = this.#tooFastNoted.get(grant);
+    if (last !== undefined && now - last < TOO_FAST_NOTED_EVERY_MS) {
+      return false;
+    }
+    this.#tooFastNoted.set(grant, now);
+    return true;
+  }
+
+  /**
    * Lets go of allowances that have filled up again for grants with nothing
    * open: forgetting them changes nothing, and a revoked grant's goes.
    */
   #forgetBuckets() {
+    for (const grant of this.#tooFastNoted.keys()) {
+      if (!this.#connections.has(grant)) this.#tooFastNoted.delete(grant);
+    }
     if (this.#buckets.size <= MAX_IDLE_BUCKETS) return;
     for (const [grant, bucket] of this.#buckets) {
       if (!this.#connections.has(grant) && bucket.full) {
