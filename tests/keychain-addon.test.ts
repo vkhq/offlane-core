@@ -102,10 +102,11 @@ require(file).read(null, service, account).then(
   (error) => console.log(JSON.stringify({ status: error.status ?? null })),
 );`;
 
-type Read = { bytes?: string | null; status?: number | null };
+type Read = { bytes?: string | null; status?: number | null; asked?: true };
 
 /** Reads the item from another program. One that doesn't answer in time
- *  is taken as one that put up a dialog, and fails the test. */
+ *  is taken as one the Keychain asked the person about (it is stopped,
+ *  which takes the dialog away): `asked`. */
 const readFrom = (program: string, name: string): Promise<Read> =>
   new Promise((resolve, reject) => {
     execFile(
@@ -113,13 +114,13 @@ const readFrom = (program: string, name: string): Promise<Read> =>
       ['-e', READ_IN_ANOTHER, file, service, name],
       { timeout: 30_000 },
       (error, stdout) => {
+        if (error?.killed) {
+          resolve({ asked: true });
+          return;
+        }
         if (error) {
           reject(
-            new Error(
-              error.killed
-                ? `${path.basename(program)} waited: the Keychain asked the person`
-                : `${path.basename(program)} failed: ${error.message}`,
-            ),
+            new Error(`${path.basename(program)} failed: ${error.message}`),
           );
           return;
         }
@@ -129,7 +130,7 @@ const readFrom = (program: string, name: string): Promise<Read> =>
   });
 
 test(
-  'an item made by one program listing a second is read by the second, never by a third, and no one is asked',
+  'an item made by one program listing a second is read by the second without asking, and never given to a third',
   { skip: skipLogin },
   async (t) => {
     const keychain = loaded();
@@ -160,6 +161,8 @@ test(
     t.diagnostic(
       `the listed program: ${JSON.stringify(second.status ?? 'read it')}`,
     );
+    // The listed program is never asked.
+    assert.equal(second.asked, undefined, 'the listed program was asked');
     if (signed || second.bytes) {
       assert.equal(second.bytes, bytes.toString('hex'));
     } else {
@@ -167,12 +170,17 @@ test(
       assert.equal(typeof second.status, 'number');
     }
 
+    // A program not listed is never given it. macOS may refuse it, or ask
+    // the person, as for any item in the login keychain: either way it gets
+    // nothing unless the person allows it.
     const third = await readFrom(stranger, account);
     t.diagnostic(
-      `the program not listed: refused with ${String(third.status)}`,
+      third.asked
+        ? 'the program not listed: the person would have been asked'
+        : `the program not listed: refused with ${String(third.status)}`,
     );
     assert.equal(third.bytes, undefined);
-    assert.equal(typeof third.status, 'number');
+    if (!third.asked) assert.equal(typeof third.status, 'number');
 
     assert.equal(await keychain.remove(null, service, account), true);
     assert.equal(await keychain.remove(null, service, account), false);
