@@ -216,6 +216,16 @@ describe('what the process writes', () => {
     return { target, listeners };
   }
 
+  test('the real target is the process’s own console and streams', () => {
+    // Node's console is the global one: process has no console of its own,
+    // which a fake target could hide.
+    const target = main.processOutput();
+    assert.equal(target.console, console);
+    assert.equal(target.stdout, process.stdout);
+    assert.equal(target.stderr, process.stderr);
+    assert.equal(typeof target.on, 'function');
+  });
+
   test('the console goes to the log, at its level, and never to a stream', () => {
     const written: [string, string][] = [];
     const log = {

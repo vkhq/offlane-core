@@ -273,6 +273,20 @@ export interface OutputTarget {
 }
 
 /**
+ * The real process's parts: Node's console is the global `console`, not a
+ * property of `process`, so the target is put together from both.
+ */
+export function processOutput(): OutputTarget {
+  return {
+    console: console as unknown as Record<string, unknown>,
+    stdout: process.stdout,
+    stderr: process.stderr,
+    on: (event, listener) =>
+      process.on(event as 'warning', listener as (warning: Error) => void),
+  };
+}
+
+/**
  * Sends everything the core's code writes to the console to `log`, and
  * notes errors nothing caught. Electron would show a window for an error
  * nothing caught in its main process; a core has no window to show, so it
@@ -282,7 +296,7 @@ export interface OutputTarget {
  */
 export function routeOutput(
   log: CoreLog,
-  target: OutputTarget = process as unknown as OutputTarget,
+  target: OutputTarget = processOutput(),
 ): void {
   for (const [name, level] of Object.entries(CONSOLE_LEVELS)) {
     target.console[name] = (...args: unknown[]) =>
