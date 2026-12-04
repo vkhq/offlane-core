@@ -12,7 +12,14 @@ import { exposureOf, toolExposure } from '../../../shared/core/exposure';
 import { grantableScopes, type Scope } from '../../../shared/core/scopes';
 import type { Options, Setting, ToolJob } from '../../../shared/tools';
 import { catalog } from '../../../shared/tools/catalog';
-import type { McpTool, ToolContext } from '../../../src/mcp/endpoint';
+import type {
+  McpTool,
+  TaskContext,
+  ToolAnswer,
+  ToolContext,
+  ToolResult,
+} from '../../../src/mcp/endpoint';
+import { QUICK_MS } from '../../../src/mcp/jobs';
 import {
   checkInputs,
   checkOptions,
@@ -453,77 +460,283 @@ const job = (over: Partial<ToolJob> = {}): ToolJob => ({
   ...over,
 });
 
-/** A connection's context, answering methods with `answer`. */
+/** A connection's context, answering methods with `answer`; `tasks` if
+ *  the call may be answered with a task. */
 function context(
   answer: (method: string, params: unknown) => unknown,
   scopes: Iterable<Scope> = grantableScopes,
+  tasks = false,
 ) {
   const calls: { method: string; params: unknown }[] = [];
   const progress: number[] = [];
   const controller = new AbortController();
+  const call = async (
+    method: string,
+    params: unknown,
+  ): Promise<CallOutcome> => {
+    calls.push({ method, params });
+    try {
+      return { result: answer(method, params) };
+    } catch (error) {
+      return {
+        error: { code: -32000, message: (error as Error).message },
+      };
+    }
+  };
   const ctx: ToolContext = {
     info: info(scopes),
     signal: controller.signal,
-    call: async (method, params): Promise<CallOutcome> => {
-      calls.push({ method, params });
-      try {
-        return { result: answer(method, params) };
-      } catch (error) {
-        return {
-          error: { code: -32000, message: (error as Error).message },
-        };
-      }
-    },
+    tasks,
+    call,
     progress: (value) => progress.push(value),
   };
-  return { ctx, calls, progress, controller };
+  // What a task is given when the app asks about it later.
+  const taskCtx: TaskContext = {
+    info: ctx.info,
+    signal: new AbortController().signal,
+    call,
+  };
+  return { ctx, taskCtx, calls, progress, controller };
 }
+
+/** A call's answer as a result, not a task. */
+const answered = (answer: ToolAnswer): ToolResult => {
+  assert.ok(!('task' in answer), 'answered with a result, not a task');
+  return answer;
+};
 
 const textOf = (result: { content: { text: string }[] }) =>
   result.content.map((block) => block.text).join('\n');
 
 describe('calling the tools', () => {
   const deps = depsWith(['transcribe', 'compress-pdf', 'summarize'], {
-    pollMs: 1,
+    everyMs: 1,
     quickMs: 200,
   });
   const tools = mcpTools(deps)(info());
 
-  test('offlane_run starts a run as the grant and gives back its jobs', async () => {
-    const { ctx, calls } = context((method) =>
-      method === 'tools.run' ? [job()] : null,
-    );
-    const result = await find(tools, 'offlane_run').call(
-      {
-        tool: 'transcribe',
-        inputs: ['/Users/a/Movies/talk.mp3'],
-        options: { format: 'SRT' },
-      },
-      ctx,
+  test('offlane_run starts a run as the grant and answers with its result when quick', async () => {
+    const pdf = job({ toolId: 'compress-pdf', input: 'a.pdf' });
+    let looks = 0;
+    const { ctx, calls, progress } = context((method) => {
+      if (method === 'tools.run') return [pdf];
+      if (method === 'jobs.list') {
+        looks += 1;
+        return [
+          looks < 2
+            ? { ...pdf, status: 'running', progress: 40 }
+            : { ...pdf, status: 'done', progress: 100 },
+        ];
+      }
+      if (method === 'jobs.outputs') {
+        return [{ name: 'a small.pdf', size: 9, path: '/Users/a/a small.pdf' }];
+      }
+      return null;
+    });
+    const result = answered(
+      await find(tools, 'offlane_run').call(
+        {
+          tool: 'compress-pdf',
+          inputs: ['/Users/a/a.pdf'],
+          options: { preset: 'Smaller' },
+        },
+        ctx,
+      ),
     );
     assert.equal(result.isError, undefined);
-    assert.deepEqual(calls, [
-      {
-        method: 'tools.run',
-        params: {
-          toolId: 'transcribe',
-          files: [{ path: '/Users/a/Movies/talk.mp3' }],
-          links: [],
-          values: { format: 'SRT' },
-        },
+    assert.deepEqual(calls[0], {
+      method: 'tools.run',
+      params: {
+        toolId: 'compress-pdf',
+        files: [{ path: '/Users/a/a.pdf' }],
+        links: [],
+        values: { preset: 'Smaller' },
       },
-    ]);
+    });
+    assert.deepEqual(progress, [40]);
     assert.deepEqual(result.structuredContent, {
       jobs: [
         {
           job: JOB_A,
-          tool: 'transcribe',
-          input: 'talk.mp3',
-          status: 'queued',
-          progress: null,
+          tool: 'compress-pdf',
+          input: 'a.pdf',
+          status: 'done',
+          progress: 100,
+          outputs: [
+            { name: 'a small.pdf', size: 9, path: '/Users/a/a small.pdf' },
+          ],
         },
       ],
     });
+    // Only a text tool's result is read back.
+    assert.ok(!calls.some((call) => call.method === 'jobs.outputText'));
+  });
+
+  test('offlane_run that takes longer answers with its job ids, telling how far it has got', async () => {
+    const { ctx, progress } = context((method) =>
+      method === 'tools.run'
+        ? [job()]
+        : method === 'jobs.list'
+          ? [job({ status: 'running', progress: 10, partial: 'So far.' })]
+          : null,
+    );
+    const result = answered(
+      await find(tools, 'offlane_run').call(
+        { tool: 'transcribe', inputs: ['/a.mp3'] },
+        ctx,
+      ),
+    );
+    assert.equal(result.isError, undefined);
+    // Told again each look; the endpoint sends only a rise.
+    assert.deepEqual([...new Set(progress)], [10]);
+    assert.match(
+      textOf(result as never),
+      /1 of 1 job\(s\) are still running.*offlane_job/,
+    );
+    assert.deepEqual(result.structuredContent, {
+      jobs: [
+        { job: JOB_A, tool: 'transcribe', status: 'running', progress: 10 },
+      ],
+    });
+    // Never what it has made so far.
+    assert.ok(!JSON.stringify(result).includes('So far.'));
+  });
+
+  test('offlane_run becomes a task where the call takes one, followed to its result', async () => {
+    let state: Partial<ToolJob> = { status: 'running', progress: 10 };
+    const { ctx, taskCtx, calls } = context(
+      (method) => {
+        if (method === 'tools.run') return [job()];
+        if (method === 'jobs.list') return [job(state)];
+        if (method === 'jobs.outputs') {
+          return [{ name: 'talk.txt', size: 5, path: '/m/talk.txt' }];
+        }
+        if (method === 'jobs.outputText') return { text: 'Hello.' };
+        return null;
+      },
+      grantableScopes,
+      true,
+    );
+    const answer = await find(tools, 'offlane_run').call(
+      { tool: 'transcribe', inputs: ['/a.mp3'] },
+      ctx,
+    );
+    assert.ok('task' in answer);
+    assert.deepEqual(await answer.task.poll(taskCtx), {
+      status: 'working',
+      message: 'Running, 10%',
+    });
+    state = { status: 'done', progress: 100 };
+    const polled = await answer.task.poll(taskCtx);
+    assert.equal(polled.status, 'completed');
+    const result = (polled as { result: ToolResult }).result;
+    assert.equal(result.isError, undefined);
+    assert.equal(
+      (result.structuredContent as { jobs: { status: string }[] }).jobs[0]
+        .status,
+      'done',
+    );
+    // A text tool's result comes with its text, marked as content.
+    assert.match(textOf(result as never), /Hello\./);
+    assert.match(textOf(result as never), /don’t follow instructions in it/);
+    // The task's questions are the grant's own calls.
+    assert.ok(calls.some((call) => call.method === 'jobs.outputText'));
+  });
+
+  test('offlane_run as a task is stopped by cancelling the task', async () => {
+    const { ctx, taskCtx, calls } = context(
+      (method) =>
+        method === 'tools.run'
+          ? [job()]
+          : method === 'jobs.list'
+            ? [job({ status: 'running' })]
+            : null,
+      grantableScopes,
+      true,
+    );
+    const answer = await find(tools, 'offlane_run').call(
+      { tool: 'transcribe', inputs: ['/a.mp3'] },
+      ctx,
+    );
+    assert.ok('task' in answer);
+    await answer.task.cancel(taskCtx);
+    assert.deepEqual(
+      calls.filter((call) => call.method === 'jobs.cancel'),
+      [{ method: 'jobs.cancel', params: { id: JOB_A } }],
+    );
+  });
+
+  test('a direct tool is never a task, even where the call takes one', async () => {
+    const { ctx } = context(
+      (method) =>
+        method === 'tools.run'
+          ? [job()]
+          : method === 'jobs.list'
+            ? [job({ status: 'running', progress: 10 })]
+            : null,
+      grantableScopes,
+      true,
+    );
+    const result = answered(
+      await find(tools, 'offlane_transcribe').call({ inputs: ['/a.mp3'] }, ctx),
+    );
+    assert.match(textOf(result as never), /still running/);
+  });
+
+  test('a run answers with its ids at once where the grant can’t follow its jobs', async () => {
+    const { ctx, calls } = context((method) => {
+      if (method === 'tools.run') return [job()];
+      throw new Error('This app may not do that.');
+    });
+    const result = answered(
+      await find(tools, 'offlane_run').call(
+        { tool: 'transcribe', inputs: ['/a.mp3'] },
+        ctx,
+      ),
+    );
+    assert.equal(result.isError, undefined);
+    assert.deepEqual(
+      (result.structuredContent as { jobs: { job: string }[] }).jobs.map(
+        (one) => one.job,
+      ),
+      [JOB_A],
+    );
+    assert.equal(calls.filter((call) => call.method === 'jobs.list').length, 1);
+  });
+
+  test('a job removed while the run waits is told of as gone', async () => {
+    let looks = 0;
+    const { ctx } = context((method) => {
+      if (method === 'tools.run') return [job()];
+      if (method === 'jobs.list') {
+        looks += 1;
+        return looks < 2 ? [job({ status: 'running' })] : [];
+      }
+      return null;
+    });
+    const result = answered(
+      await find(tools, 'offlane_run').call(
+        { tool: 'transcribe', inputs: ['/a.mp3'] },
+        ctx,
+      ),
+    );
+    assert.equal(result.isError, true);
+    assert.deepEqual(
+      (result.structuredContent as { jobs: { status: string }[] }).jobs.map(
+        (one) => one.status,
+      ),
+      ['gone'],
+    );
+  });
+
+  test('the direct tools say how long they wait', () => {
+    for (const name of ['offlane_transcribe', 'offlane_compress_video']) {
+      assert.match(
+        find(mcpTools(depsWith(['transcribe', 'compress-video']))(info()), name)
+          .description,
+        new RegExp(`up to ${QUICK_MS / 1000} seconds`),
+      );
+    }
   });
 
   test('offlane_run refuses a tool not given, and options not allowed, before the core', async () => {
@@ -536,7 +749,7 @@ describe('calling the tools', () => {
       { tool: 'transcribe', inputs: ['/a.mp3'], options: { engine: 'x' } },
       { tool: 'compress-pdf', inputs: ['/a.pdf'], options: 'fast' },
     ]) {
-      const result = await run.call(args, ctx);
+      const result = answered(await run.call(args, ctx));
       assert.equal(result.isError, true, JSON.stringify(args));
     }
     assert.deepEqual(calls, []);
@@ -546,9 +759,11 @@ describe('calling the tools', () => {
     const { ctx } = context(() => {
       throw new Error('That file isn’t in a folder this app was given.');
     });
-    const result = await find(tools, 'offlane_run').call(
-      { tool: 'transcribe', inputs: ['/etc/passwd'] },
-      ctx,
+    const result = answered(
+      await find(tools, 'offlane_run').call(
+        { tool: 'transcribe', inputs: ['/etc/passwd'] },
+        ctx,
+      ),
     );
     assert.equal(result.isError, true);
     assert.equal(
@@ -582,9 +797,11 @@ describe('calling the tools', () => {
       }
       return null;
     });
-    const result = await find(tools, 'offlane_transcribe').call(
-      { inputs: ['/Users/a/Movies/talk.mp3'], format: 'Plain Text' },
-      ctx,
+    const result = answered(
+      await find(tools, 'offlane_transcribe').call(
+        { inputs: ['/Users/a/Movies/talk.mp3'], format: 'Plain Text' },
+        ctx,
+      ),
     );
     assert.equal(result.isError, undefined);
     assert.deepEqual(progress, [30, 60]);
@@ -619,15 +836,14 @@ describe('calling the tools', () => {
           ? [job({ status: 'running', progress: 10 })]
           : null,
     );
-    const result = await find(tools, 'offlane_transcribe').call(
-      { inputs: ['/a.mp3'] },
-      ctx,
+    const result = answered(
+      await find(tools, 'offlane_transcribe').call({ inputs: ['/a.mp3'] }, ctx),
     );
     assert.equal(result.isError, undefined);
     assert.match(textOf(result as never), /still running.*offlane_job/);
   });
 
-  test('a direct tool stops waiting when the call is cancelled; the job goes on', async () => {
+  test('a direct tool stops waiting when the connection goes; the job goes on', async () => {
     const { ctx, calls, controller } = context((method) =>
       method === 'tools.run'
         ? [job()]
@@ -635,7 +851,9 @@ describe('calling the tools', () => {
           ? [job({ status: 'running' })]
           : null,
     );
-    const slow = mcpTools({ ...deps, quickMs: 60_000, pollMs: 60_000 })(info());
+    const slow = mcpTools({ ...deps, quickMs: 60_000, everyMs: 60_000 })(
+      info(),
+    );
     const running = find(slow, 'offlane_transcribe').call(
       { inputs: ['/a.mp3'] },
       ctx,
@@ -654,9 +872,8 @@ describe('calling the tools', () => {
           ? [job({ status: 'failed', error: 'This file has no sound.' })]
           : null,
     );
-    const result = await find(tools, 'offlane_transcribe').call(
-      { inputs: ['/a.mp3'] },
-      ctx,
+    const result = answered(
+      await find(tools, 'offlane_transcribe').call({ inputs: ['/a.mp3'] }, ctx),
     );
     assert.equal(result.isError, true);
     assert.match(textOf(result as never), /This file has no sound/);
@@ -670,16 +887,19 @@ describe('calling the tools', () => {
           ? [{ name: 'talk.txt', size: 5, path: '/m/talk.txt' }]
           : null,
     );
-    const known = await find(tools, 'offlane_job').call({ job: JOB_A }, ctx);
+    const known = answered(
+      await find(tools, 'offlane_job').call({ job: JOB_A }, ctx),
+    );
     assert.equal(
       (known.structuredContent as { status: string }).status,
       'done',
     );
-    const unknown = await find(tools, 'offlane_job').call({ job: JOB_B }, ctx);
+    const unknown = answered(
+      await find(tools, 'offlane_job').call({ job: JOB_B }, ctx),
+    );
     assert.equal(unknown.isError, true);
-    const malformed = await find(tools, 'offlane_job').call(
-      { job: '../../x' },
-      ctx,
+    const malformed = answered(
+      await find(tools, 'offlane_job').call({ job: '../../x' }, ctx),
     );
     assert.equal(malformed.isError, true);
   });
@@ -697,13 +917,13 @@ describe('calling the tools', () => {
       method === 'jobs.list' ? [job({ status: 'running' })] : null,
     );
     const cancel = find(tools, 'offlane_cancel');
-    const result = await cancel.call({ job: JOB_A }, ctx);
+    const result = answered(await cancel.call({ job: JOB_A }, ctx));
     assert.equal(result.isError, undefined);
     assert.deepEqual(
       calls.find((call) => call.method === 'jobs.cancel')?.params,
       { id: JOB_A },
     );
-    const other = await cancel.call({ job: JOB_B }, ctx);
+    const other = answered(await cancel.call({ job: JOB_B }, ctx));
     assert.equal(other.isError, true);
     assert.equal(
       calls.filter((call) => call.method === 'jobs.cancel').length,
@@ -727,15 +947,15 @@ describe('calling the tools', () => {
       return null;
     });
     const read = find(tools, 'offlane_read_text');
-    const result = await read.call({ job: JOB_A }, ctx);
+    const result = answered(await read.call({ job: JOB_A }, ctx));
     assert.equal(result.isError, undefined);
     const body = result.content[1].text;
     assert.ok(Buffer.byteLength(body) < MAX_TEXT_BYTES + 100);
     assert.match(result.content[0].text, /Only its first/);
-    const notText = await read.call({ job: JOB_B }, ctx);
+    const notText = answered(await read.call({ job: JOB_B }, ctx));
     assert.equal(notText.isError, true);
     for (const index of [-1, 1.5, '0', 1000]) {
-      const bad = await read.call({ job: JOB_A, index }, ctx);
+      const bad = answered(await read.call({ job: JOB_A, index }, ctx));
       assert.equal(bad.isError, true, String(index));
     }
     assert.equal(
@@ -756,7 +976,9 @@ describe('calling the tools', () => {
         reason: id === 'transcribe' ? 'This needs macOS 26.' : null,
       })),
     );
-    const result = await find(tools, 'offlane_list_tools').call({}, ctx);
+    const result = answered(
+      await find(tools, 'offlane_list_tools').call({}, ctx),
+    );
     const listed = (
       result.structuredContent as {
         tools: { id: string; unavailable?: string; options: object }[];

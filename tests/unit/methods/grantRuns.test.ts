@@ -26,7 +26,12 @@ import { grantableScopes, type Scope } from '../../../shared/core/scopes';
 import type { ToolJob } from '../../../shared/tools';
 import type { AuditEntry, CallContext } from '../../../src/api/method';
 import { Registry } from '../../../src/api/registry';
-import type { ToolContext } from '../../../src/mcp/endpoint';
+import type {
+  TaskContext,
+  ToolAnswer,
+  ToolContext,
+  ToolResult,
+} from '../../../src/mcp/endpoint';
 import { mcpTools } from '../../../src/mcp/tools';
 import { addJobMethods } from '../../../src/methods/jobs';
 import { addToolMethods } from '../../../src/methods/tools';
@@ -39,10 +44,14 @@ after(() => rmSync(root, { recursive: true, force: true }));
 
 let made = 0;
 
+/** While set, runs wait for it before they write. */
+let hold: Promise<void> | null = null;
+
 /** Writes its input's text, upper-cased, to a text file beside its name. */
 const shout: ToolHandler = {
   options: {},
   run: async ({ input, outputPath }) => {
+    await hold;
     writeFileSync(
       outputPath(' loud', 'txt'),
       readFileSync(input, 'utf8').toUpperCase(),
@@ -376,36 +385,114 @@ describe('what an AI app did is written down', () => {
 });
 
 describe('the same, through its MCP tools', () => {
-  test('offlane_run, then offlane_job, as the grant', async () => {
-    const w = world();
+  /** The MCP tools and a call's context for world `w`, as the grant. */
+  const mcp = (
+    w: ReturnType<typeof world>,
+    tasks = false,
+    quickMs?: number,
+  ) => {
     const ctx = caller();
+    const info = { connection: 'c1', principal, scopes: ctx.scopes };
+    const call = (method: string, params?: unknown) =>
+      w.registry.call(method, ctx, params);
     const tools = mcpTools({
       grantOf: () => ({ tools: ['compress-pdf'] }),
       optionsOf: (id) => w.queue.optionsOf(id),
       takes: () => 'files',
-    })({ connection: 'c1', principal, scopes: ctx.scopes });
+      everyMs: 5,
+      ...(quickMs !== undefined && { quickMs }),
+    })(info);
     const toolContext: ToolContext = {
-      info: { connection: 'c1', principal, scopes: ctx.scopes },
+      info,
       signal: ctx.signal,
-      call: (method, params) => w.registry.call(method, ctx, params),
+      tasks,
+      call,
       progress: () => {},
     };
-    const run = tools.find((tool) => tool.name === 'offlane_run');
-    assert.ok(run);
-    const started = await run.call(
+    const taskContext: TaskContext = { info, signal: ctx.signal, call };
+    const named = (name: string) => {
+      const tool = tools.find((one) => one.name === name);
+      assert.ok(tool, name);
+      return tool;
+    };
+    return { named, toolContext, taskContext };
+  };
+
+  const answered = (answer: ToolAnswer): ToolResult => {
+    assert.ok(!('task' in answer), 'answered with a result, not a task');
+    return answer;
+  };
+
+  test('offlane_run waits for a quick run and answers with what it saved; offlane_job tells the same', async () => {
+    const w = world();
+    const { named, toolContext } = mcp(w, true);
+    const loud = {
+      name: 'notes loud.txt',
+      size: 10,
+      path: path.join(w.downloads, 'Offlane', 'Claude', 'notes loud.txt'),
+    };
+    // Quick, so answered with its result, even where a task was possible.
+    const started = answered(
+      await named('offlane_run').call(
+        { tool: 'compress-pdf', inputs: [path.join(w.movies, 'notes.txt')] },
+        toolContext,
+      ),
+    );
+    assert.equal(started.isError, undefined);
+    const [report] = (
+      started.structuredContent as {
+        jobs: { job: string; status: string; outputs: unknown }[];
+      }
+    ).jobs;
+    assert.equal(report.status, 'done');
+    assert.deepEqual(report.outputs, [loud]);
+    const followed = answered(
+      await named('offlane_job').call({ job: report.job }, toolContext),
+    );
+    assert.deepEqual(
+      (followed.structuredContent as { outputs: unknown }).outputs,
+      [loud],
+    );
+
+    // A secret, through a link in its folder: refused in the core's words.
+    const secret = answered(
+      await named('offlane_run').call(
+        { tool: 'compress-pdf', inputs: [path.join(w.movies, 'key.txt')] },
+        toolContext,
+      ),
+    );
+    assert.equal(secret.isError, true);
+    assert.ok(!JSON.stringify(secret).includes('a secret'));
+  });
+
+  test('a longer offlane_run is a task where the call takes one, followed as the grant', async (t) => {
+    const w = world();
+    let release = () => {};
+    hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    t.after(() => {
+      release();
+      hold = null;
+    });
+    const { named, toolContext, taskContext } = mcp(w, true, 30);
+    const answer = await named('offlane_run').call(
       { tool: 'compress-pdf', inputs: [path.join(w.movies, 'notes.txt')] },
       toolContext,
     );
-    assert.equal(started.isError, undefined);
-    const [{ job: id }] = (
-      started.structuredContent as { jobs: { job: string }[] }
-    ).jobs;
-    await finished(w.queue, id);
-    const followed = await tools
-      .find((tool) => tool.name === 'offlane_job')
-      ?.call({ job: id }, toolContext);
+    assert.ok('task' in answer);
+    assert.equal((await answer.task.poll(taskContext)).status, 'working');
+    release();
+    const [job] = result<ToolJob[]>(
+      await w.registry.call('jobs.list', caller(), {}),
+    );
+    await finished(w.queue, job.id);
+    const polled = await answer.task.poll(taskContext);
+    assert.equal(polled.status, 'completed');
+    const done = (polled as { result: ToolResult }).result;
     assert.deepEqual(
-      (followed!.structuredContent as { outputs: unknown }).outputs,
+      (done.structuredContent as { jobs: { outputs: unknown }[] }).jobs[0]
+        .outputs,
       [
         {
           name: 'notes loud.txt',
@@ -414,13 +501,32 @@ describe('the same, through its MCP tools', () => {
         },
       ],
     );
+  });
 
-    // A secret, through a link in its folder: refused in the core's words.
-    const secret = await run.call(
-      { tool: 'compress-pdf', inputs: [path.join(w.movies, 'key.txt')] },
-      toolContext,
+  test('a longer offlane_run answers with its job id where the call takes no task', async (t) => {
+    const w = world();
+    let release = () => {};
+    hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    t.after(() => {
+      release();
+      hold = null;
+    });
+    const { named, toolContext } = mcp(w, false, 30);
+    const answer = answered(
+      await named('offlane_run').call(
+        { tool: 'compress-pdf', inputs: [path.join(w.movies, 'notes.txt')] },
+        toolContext,
+      ),
     );
-    assert.equal(secret.isError, true);
-    assert.ok(!JSON.stringify(secret).includes('a secret'));
+    assert.equal(answer.isError, undefined);
+    const [report] = (
+      answer.structuredContent as { jobs: { job: string; status: string }[] }
+    ).jobs;
+    assert.notEqual(report.status, 'done');
+    // The job goes on, and is the person's to finish.
+    release();
+    assert.equal((await finished(w.queue, report.job)).status, 'done');
   });
 });

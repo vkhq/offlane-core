@@ -3,8 +3,9 @@
 // rather than one per tool, since every tool listed costs the app room in
 // its context. A few general ones list what this app may use, run any of
 // them on files by path, follow a job, cancel it and read a text result;
-// four more run the most asked-for tools directly and wait for the result
-// when it comes quickly.
+// four more run the most asked-for tools directly. A run waits for its
+// result while it comes quickly; one that takes longer is answered with its
+// jobs to follow, or as a task for an app that takes them.
 //
 // What an app is shown is cut to what it may do: a tool it wasn't given is
 // not named, and an option no AI app may set (a password, a saved
@@ -28,22 +29,25 @@ import type {
   ContentBlock,
   McpTool,
   ToolAnnotations,
+  ToolAnswer,
   ToolContext,
   ToolResult,
 } from './endpoint';
+import {
+  type Caller,
+  ended,
+  type Finish,
+  type JobState,
+  type Pending,
+  QUICK_MS,
+  runAndFollow,
+} from './jobs';
 
 /** A JSON Schema, as MCP lists a tool's input. */
 export type JsonSchema = Record<string, unknown>;
 
 /** The most text one call gives back, in bytes of UTF-8. */
 export const MAX_TEXT_BYTES = 200 * 1024;
-
-/** How long a direct tool waits for its jobs before answering without
- *  them. */
-export const QUICK_MS = 20_000;
-
-/** How often a waiting call looks at its jobs. */
-const POLL_MS = 500;
 
 /** The most files one call may name, as the core takes them. */
 export const MAX_INPUTS = 100;
@@ -329,9 +333,10 @@ export type McpToolsDeps = {
   optionsOf: (toolId: string) => Options | undefined;
   /** Whether a tool takes files, links or both. */
   takes: (toolId: string) => 'files' | 'links' | 'both';
-  /** For tests: how long a direct tool waits, and how often it looks. */
+  /** For tests: how long a run waits for its jobs, and how often it
+   *  looks. */
   quickMs?: number;
-  pollMs?: number;
+  everyMs?: number;
 };
 
 /** The ids of the tools this connection may run now, sorted. */
@@ -372,17 +377,19 @@ const failed = (message: string): ToolResult => ({
 
 /** A core method's answer, or a failure in the words the core gave. */
 async function ask<T>(
-  ctx: ToolContext,
+  call: Caller,
   method: string,
   params?: unknown,
 ): Promise<T> {
-  const outcome: CallOutcome = await ctx.call(method, params);
+  const outcome: CallOutcome = await call(method, params);
   if ('error' in outcome) throw new ArgumentError(outcome.error.message);
   return outcome.result as T;
 }
 
 /** Runs a tool's body, turning a refusal into a failure the app is shown. */
-async function answering(body: () => Promise<ToolResult>): Promise<ToolResult> {
+async function answering<T extends ToolAnswer>(
+  body: () => Promise<T>,
+): Promise<T | ToolResult> {
   try {
     return await body();
   } catch (error) {
@@ -432,8 +439,10 @@ export function fileContent(
 type JobReport = {
   job: string;
   tool: string;
-  input: string;
-  status: ToolJob['status'];
+  /** The file's name; unknown for a job no longer listed. */
+  input?: string;
+  /** `gone` once the person has removed it. */
+  status: ToolJob['status'] | 'gone';
   progress: number | null;
   error?: string;
   note?: string;
@@ -458,16 +467,16 @@ const over = (status: ToolJob['status']) =>
   status === 'done' || status === 'failed' || status === 'cancelled';
 
 /** The connection's own job `id`, or null for one it can't see. */
-async function findJob(ctx: ToolContext, id: string): Promise<ToolJob | null> {
-  const jobs = await ask<ToolJob[]>(ctx, 'jobs.list');
+async function findJob(call: Caller, id: string): Promise<ToolJob | null> {
+  const jobs = await ask<ToolJob[]>(call, 'jobs.list');
   return jobs.find((job) => job.id === id) ?? null;
 }
 
 /** A job's report, with what it made once it is done. */
-async function fullReport(ctx: ToolContext, job: ToolJob): Promise<JobReport> {
+async function fullReport(call: Caller, job: ToolJob): Promise<JobReport> {
   const report = reportOf(job);
   if (job.status !== 'done') return report;
-  const outputs = await ask<JobReport['outputs']>(ctx, 'jobs.outputs', {
+  const outputs = await ask<JobReport['outputs']>(call, 'jobs.outputs', {
     id: job.id,
   });
   return { ...report, outputs };
@@ -482,87 +491,45 @@ function checkJob(raw: unknown): string {
   return raw.toLowerCase();
 }
 
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (signal.aborted) {
-      resolve();
-      return;
-    }
-    const done = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener('abort', done);
-  });
+/** What a job still going is told as: never what it has made so far. */
+const briefOf = (state: JobState): JobReport => ({
+  job: state.job,
+  tool: state.tool,
+  status: state.status,
+  progress: state.progress,
+  ...(state.error !== undefined && { error: state.error }),
+  ...(state.note !== undefined && { note: state.note }),
+});
+
+/** The answer while a run's jobs go on: their ids, to follow. */
+const stillRunning: Pending = (states) => {
+  const left = states.filter((state) => !ended(state)).length;
+  return structured(
+    `${left} of ${states.length} job(s) are still running. Ask offlane_job with each job id for its progress and results.`,
+    { jobs: states.map(briefOf) },
+  );
+};
 
 /**
- * Waits up to `quickMs` for jobs to end, telling the app how far they have
- * got. Stops waiting when the app cancels the call; the jobs go on, as
- * they are the person's. Their latest state, ended or not.
+ * The answer once a run's jobs have all ended: each job's report and what
+ * it saved, with the text of a text tool's result. Asked as the grant,
+ * whether the call is still open or the app is following it as a task.
  */
-async function waitFor(
-  ctx: ToolContext,
-  ids: readonly string[],
-  deps: Pick<McpToolsDeps, 'quickMs' | 'pollMs'>,
-): Promise<ToolJob[]> {
-  const until = Date.now() + (deps.quickMs ?? QUICK_MS);
-  for (;;) {
-    const all = await ask<ToolJob[]>(ctx, 'jobs.list');
-    const jobs = ids
-      .map((id) => all.find((job) => job.id === id))
-      .filter((job): job is ToolJob => !!job);
-    const done = jobs.filter((job) => over(job.status)).length;
-    if (jobs.length < ids.length || done === jobs.length) return jobs;
-    const percent =
-      jobs.reduce(
-        (sum, job) => sum + (over(job.status) ? 100 : (job.progress ?? 0)),
-        0,
-      ) / jobs.length;
-    ctx.progress(percent, 100, `${done} of ${jobs.length} done`);
-    if (Date.now() >= until || ctx.signal.aborted) return jobs;
-    await sleep(deps.pollMs ?? POLL_MS, ctx.signal);
-    if (ctx.signal.aborted) return jobs;
-  }
-}
-
-/** Starts a run as the grant: the core checks the tool, the files and the
- *  values again. The jobs it started. */
-async function startRun(
-  ctx: ToolContext,
-  deps: McpToolsDeps,
-  toolId: string,
-  inputs: readonly string[],
-  values: Record<string, unknown>,
-): Promise<ToolJob[]> {
-  return ask<ToolJob[]>(
-    ctx,
-    'tools.run',
-    runRequest(toolId, deps.takes(toolId), inputs, values),
-  );
-}
-
-/** What a direct tool answers: its jobs' results if they ended in time,
- *  with the text of a text tool's, else their ids to follow. */
-async function quickAnswer(
-  ctx: ToolContext,
-  deps: McpToolsDeps,
-  started: readonly ToolJob[],
-): Promise<ToolResult> {
-  const jobs = await waitFor(
-    ctx,
-    started.map((job) => job.id),
-    deps,
-  );
-  const reports = await Promise.all(jobs.map((job) => fullReport(ctx, job)));
-  const pending = reports.filter((report) => !over(report.status)).length;
-  const failures = reports.filter(
-    (report) => over(report.status) && report.status !== 'done',
-  );
-  const content: ContentBlock[] = [];
-  let room = MAX_TEXT_BYTES;
-  if (pending === 0) {
+const finished: Finish = (states, call) =>
+  answering(async () => {
+    const listed = await ask<ToolJob[]>(call, 'jobs.list');
+    const reports = await Promise.all(
+      states.map((state): Promise<JobReport> | JobReport => {
+        const job = listed.find((one) => one.id === state.job);
+        // Removed since: nothing is left of it to tell.
+        return job
+          ? fullReport(call, job)
+          : briefOf({ ...state, status: 'gone' });
+      }),
+    );
+    const failures = reports.filter((report) => report.status !== 'done');
+    const content: ContentBlock[] = [];
+    let room = MAX_TEXT_BYTES;
     // The text each text job made, while there is room for it.
     for (const report of reports) {
       if (report.status !== 'done' || !TEXT_TOOLS.has(report.tool)) continue;
@@ -570,37 +537,34 @@ async function quickAnswer(
         /\.(txt|md|srt|vtt)$/i.test(output.name),
       );
       if (index < 0 || room <= 0) continue;
-      const read = await readText(ctx, report.job, index, room);
+      const read = await readText(call, report.job, index, room);
       if (!read) continue;
       room -= read.bytes;
       content.push(...read.blocks);
     }
-  }
-  const summary =
-    pending > 0
-      ? `${pending} of ${reports.length} job(s) are still running. Ask offlane_job with each job id for its progress and results.`
-      : failures.length === reports.length
+    const summary =
+      failures.length === reports.length
         ? 'Every job failed or was cancelled.'
         : failures.length > 0
           ? `${reports.length - failures.length} of ${reports.length} job(s) finished; the others failed or were cancelled.`
-          : `Finished. The results are listed below.`;
-  const result = structured(summary, { jobs: reports });
-  return {
-    ...result,
-    content: [...result.content, ...content],
-    ...(failures.length === reports.length && { isError: true }),
-  };
-}
+          : 'Finished. The results are listed below.';
+    const result = structured(summary, { jobs: reports });
+    return {
+      ...result,
+      content: [...result.content, ...content],
+      ...(failures.length === reports.length && { isError: true }),
+    };
+  });
 
 /** A text result's content blocks, and how many bytes of text they hold;
  *  null for one that can't be read as text. */
 async function readText(
-  ctx: ToolContext,
+  call: Caller,
   job: string,
   index: number,
   room: number,
 ): Promise<{ blocks: ContentBlock[]; bytes: number } | null> {
-  const outcome = await ctx.call('jobs.outputText', { id: job, index });
+  const outcome = await call('jobs.outputText', { id: job, index });
   if ('error' in outcome) return null;
   const read = outcome.result as { text?: unknown };
   if (typeof read.text !== 'string') return null;
@@ -609,6 +573,27 @@ async function readText(
     blocks: fileContent(read.text, { job, index }, max),
     bytes: Math.min(Buffer.byteLength(read.text), max),
   };
+}
+
+/**
+ * Starts a run as the grant, the core checking the tool, the files and the
+ * values again, and waits for its jobs while they are quick, telling the
+ * app how far they have got. Jobs that take longer go on, and the call is
+ * answered with their ids, or with a task where `asTask` and the call take
+ * one.
+ */
+function run(
+  ctx: ToolContext,
+  deps: McpToolsDeps,
+  request: ReturnType<typeof runRequest>,
+  asTask: boolean,
+): Promise<ToolAnswer> {
+  return runAndFollow(asTask ? ctx : { ...ctx, tasks: false }, request, {
+    finish: finished,
+    pending: stillRunning,
+    ...(deps.quickMs !== undefined && { quickMs: deps.quickMs }),
+    ...(deps.everyMs !== undefined && { everyMs: deps.everyMs }),
+  });
 }
 
 // The tools.
@@ -662,7 +647,7 @@ const listTool = (deps: McpToolsDeps): McpTool => ({
           options: Options;
           reason: string | null;
         }[]
-      >(ctx, 'catalog.list');
+      >(ctx.call, 'catalog.list');
       const tools = catalog
         .filter((entry) => usable.has(entry.id))
         .map((entry) => ({
@@ -722,10 +707,11 @@ const runTool = (deps: McpToolsDeps, usable: readonly string[]): McpTool => ({
       const inputs = checkInputs(args.inputs);
       const options = deps.optionsOf(toolId) ?? {};
       const values = checkOptions(optionsSchema(toolId, options), args.options);
-      const jobs = await startRun(ctx, deps, toolId, inputs, values);
-      return structured(
-        `Started ${jobs.length} job(s). Ask offlane_job with each job id for its progress and results.`,
-        { jobs: jobs.map(reportOf) },
+      return run(
+        ctx,
+        deps,
+        runRequest(toolId, deps.takes(toolId), inputs, values),
+        true,
       );
     }),
 });
@@ -745,9 +731,9 @@ const jobTool = (): McpTool => ({
   call: (args, ctx) =>
     answering(async () => {
       const id = checkJob(args.job);
-      const job = await findJob(ctx, id);
+      const job = await findJob(ctx.call, id);
       if (!job) return failed('This app has no job with that id.');
-      const report = await fullReport(ctx, job);
+      const report = await fullReport(ctx.call, job);
       return structured(`The job is ${report.status}.`, report);
     }),
 });
@@ -772,12 +758,12 @@ const cancelTool = (): McpTool => ({
   call: (args, ctx) =>
     answering(async () => {
       const id = checkJob(args.job);
-      const job = await findJob(ctx, id);
+      const job = await findJob(ctx.call, id);
       if (!job) return failed('This app has no job with that id.');
       if (over(job.status)) {
         return structured(`The job had already ${job.status}.`, reportOf(job));
       }
-      await ask(ctx, 'jobs.cancel', { id });
+      await ask(ctx.call, 'jobs.cancel', { id });
       return structured('The job is cancelled.', {
         ...reportOf(job),
         status: 'cancelled',
@@ -818,7 +804,7 @@ const readTextTool = (): McpTool => ({
       ) {
         return refuse('index must be a whole number from 0.');
       }
-      const job = await findJob(ctx, id);
+      const job = await findJob(ctx.call, id);
       if (!job) return failed('This app has no job with that id.');
       if (!TEXT_TOOLS.has(job.toolId)) {
         return failed('Only the results of text tools can be read.');
@@ -826,7 +812,7 @@ const readTextTool = (): McpTool => ({
       if (job.status !== 'done') {
         return failed(`The job is ${job.status}, not done.`);
       }
-      const read = await ask<{ text: string }>(ctx, 'jobs.outputText', {
+      const read = await ask<{ text: string }>(ctx.call, 'jobs.outputText', {
         id,
         index,
       });
@@ -858,8 +844,12 @@ function directTool(
         const { inputs: raw, ...rest } = args;
         const inputs = checkInputs(raw);
         const values = checkOptions(properties, rest);
-        const jobs = await startRun(ctx, deps, toolId, inputs, values);
-        return quickAnswer(ctx, deps, jobs);
+        return run(
+          ctx,
+          deps,
+          runRequest(toolId, deps.takes(toolId), inputs, values),
+          false,
+        );
       }),
   };
 }
@@ -917,8 +907,12 @@ function convertTool(
         // Only the options of the converter the format chose.
         const properties = optionsSchema(toolId, deps.optionsOf(toolId) ?? {});
         const values = checkOptions(properties, { ...rest, format });
-        const jobs = await startRun(ctx, deps, toolId, inputs, values);
-        return quickAnswer(ctx, deps, jobs);
+        return run(
+          ctx,
+          deps,
+          runRequest(toolId, deps.takes(toolId), inputs, values),
+          false,
+        );
       }),
   };
 }
