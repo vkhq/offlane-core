@@ -256,6 +256,8 @@ test(
     const requirements = requirementsFor(signer);
     assert.equal(await addon.checkSelf(requirements.own), true);
     assert.equal(await addon.checkSelf(requirements.bridge), false);
+    // The core is never the launcher, so it can't pass as one either.
+    assert.equal(await addon.checkSelf(requirements.launcher), false);
     assert.equal(
       await addon.checkSelf(
         requirementsFor({ ...signer, team: 'ZZZZZ99999' }).own,

@@ -35,11 +35,22 @@ export const HELLO_WITHIN_MS = 5_000;
 /** Bytes in the challenge's nonce, the app's secret and the dev secret. */
 export const SECRET_BYTES = 32;
 
+/**
+ * Where a development core may be given its development secret, and where a
+ * development client run beside it (a launcher, a test) finds the same: 64
+ * hex digits. Without it, a development core makes one and writes it beside
+ * its socket. A packaged core never reads it.
+ */
+export const DEV_SECRET_ENV = 'OFFLANE_DEV_SECRET';
+
 /** The longest version text, key or name a client may send. */
 const MAX_TEXT = 256;
 
-/** The name the core gives its own desktop app. */
-const APP_NAME = 'Offlane';
+/** The names the core gives its own programs, by the principal each is. */
+const FIRST_PARTY_NAMES = {
+  app: 'Offlane',
+  launcher: 'Offlane Launcher',
+} as const;
 
 /** Whether a build of Offlane is a signed, packaged one or a developer's. */
 export type BuildKind = 'packaged' | 'development';
@@ -245,13 +256,31 @@ export function negotiate(
   return highest >= lowest ? highest : null;
 }
 
+/**
+ * The development secret given in the environment, or null when none is.
+ * One that is given but isn't 32 bytes as hex throws: a core started with a
+ * secret its clients can't match would only turn them all away, and a short
+ * one would be easy to guess.
+ */
+export function devSecretFrom(
+  env: Readonly<Record<string, string | undefined>>,
+): Buffer | null {
+  const given = env[DEV_SECRET_ENV];
+  if (given === undefined || given === '') return null;
+  const hex = given.trim().toLowerCase();
+  if (!isHexSecret(hex)) {
+    throw new Error(
+      `${DEV_SECRET_ENV} must be ${SECRET_BYTES * 2} hex digits.`,
+    );
+  }
+  return Buffer.from(hex, 'hex');
+}
+
 /** Which program the peer check must have found, for each requirement. */
-const PEER_FOR: Readonly<Record<PeerRequirement, PeerCode | null>> = {
+const PEER_FOR: Readonly<Record<PeerRequirement, PeerCode>> = {
   offlane: 'own',
   bridge: 'bridge',
-  // The peer check has no answer for a launcher of its own yet, so nothing
-  // can pass as one.
-  launcher: null,
+  launcher: 'launcher',
 };
 
 /**
@@ -267,7 +296,6 @@ export function peerMayClaim(
   packaged: boolean,
 ): boolean {
   const wanted = PEER_FOR[needs];
-  if (wanted === null) return false;
   if (code === wanted) return true;
   return !packaged && code === 'unknown';
 }
@@ -335,7 +363,7 @@ const describePrincipal = (principal: Principal): PrincipalInfo => {
   if (principal.kind === 'grant') {
     return { kind: 'grant', grant: principal.grant, name: principal.name };
   }
-  return { kind: principal.kind, name: APP_NAME };
+  return { kind: principal.kind, name: FIRST_PARTY_NAMES[principal.kind] };
 };
 
 /** What the handshake knows of the connection besides `hello`. */
@@ -401,11 +429,13 @@ export async function handshake(
     principal = { kind: 'grant', grant: found.id, name: found.name };
     granted = found.scopes;
   } else {
-    // A kind with no key is one of Offlane's own programs. The
-    // signature check alone can be fooled by a program that connects and
-    // then becomes Offlane's binary, so a packaged core also asks for the
-    // answer to its challenge, which needs a secret only Offlane's own
-    // signed binary can read from the Keychain. In a development core the
+    // A kind with no key is one of Offlane's own programs: the app or the
+    // launcher. The signature check alone can be fooled by a program that
+    // connects and then becomes one of them, so a packaged core also asks
+    // for the answer to its challenge, which needs a secret only Offlane's
+    // own signed programs can read from the Keychain. The launcher is held
+    // to it as the app is: what it may reach (clipboard history, snippets,
+    // scripts) is no less worth taking. In a development core the
     // development secret stands for both.
     if (hello.key !== undefined) refuse('bad-hello');
     if (env.packaged) {

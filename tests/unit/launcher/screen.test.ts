@@ -34,6 +34,7 @@ function made(waits: Record<string, number> = {}) {
     emit: (topic, data, owner) => void told.push({ topic, data, owner }),
     joined: () => void calls.push('joined'),
     hidden: () => void calls.push('hidden'),
+    dropViews: () => void calls.push('dropViews'),
     menu: (hotkey) => ({
       hotkey,
       outputs: [],
@@ -361,6 +362,50 @@ describe('a screen going', () => {
     screens.attach(face, async () => true);
     screens.attachConnection('c1');
     assert.ok(told.includes('launcher:detached'));
+  });
+});
+
+describe('the views and the search, by connection', () => {
+  test('go when the connection that used them closes, and not before', () => {
+    const { screens, calls } = made();
+    screens.usesViews('c1');
+    screens.usesViews('c1');
+    assert.deepEqual(calls, []);
+    // Another connection going changes nothing of c1's.
+    screens.forgetConnection('c2');
+    assert.deepEqual(calls, []);
+    screens.forgetConnection('c1');
+    assert.deepEqual(calls, ['dropViews']);
+    // Once only: c1 holds nothing now.
+    screens.forgetConnection('c1');
+    assert.deepEqual(calls, ['dropViews']);
+  });
+
+  test('are the last connection’s that used them, and go only with it', () => {
+    const { screens, calls } = made();
+    screens.usesViews('c1');
+    screens.usesViews('c2');
+    // Taken over, nothing is dropped: they are c2's now.
+    assert.deepEqual(calls, []);
+    screens.forgetConnection('c1');
+    assert.deepEqual(calls, []);
+    screens.forgetConnection('c2');
+    assert.deepEqual(calls, ['dropViews']);
+  });
+
+  test('a connection that never used them drops nothing as it goes', () => {
+    const { screens, calls } = made();
+    screens.forgetConnection('c1');
+    assert.deepEqual(calls, []);
+  });
+
+  test('the screen going with its panel up clears the panel, and its views', () => {
+    const { screens, calls } = made();
+    screens.attachConnection('c1');
+    screens.shown('c1', true);
+    screens.usesViews('c1');
+    screens.forgetConnection('c1');
+    assert.deepEqual(calls, ['joined', 'hidden', 'dropViews']);
   });
 });
 

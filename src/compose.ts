@@ -988,6 +988,7 @@ export function composeCore(options: ComposeOptions): Core {
     emit: (topic, data, owner) => hub.emit(topic, data, owner),
     joined: () => launcherLife?.screenJoined(),
     hidden: () => launcher?.hidden(),
+    dropViews: () => launcher?.dropViews(),
     menu: (hotkey) => {
       const life = launcherLife;
       if (!life || !launcher) throw new Error('The launcher isn’t ready');

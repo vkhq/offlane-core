@@ -21,9 +21,17 @@ import ts from 'typescript';
 
 import { version } from '../package.json';
 import { errorCodes } from '../shared/core/errors';
-import { scopes } from '../shared/core/scopes';
+import {
+  clientKinds,
+  clientRule,
+  type ClientKind,
+  scopesFor,
+} from '../shared/core/principal';
+import { grantableScopes, scopes } from '../shared/core/scopes';
 import { LAGGED_TOPIC, topicNames, topicRules } from '../shared/core/topics';
-import { PROTOCOL } from '../src/transport/handshake';
+import { LAUNCHER_ID } from '../src/native/peer';
+import { DEV_SECRET_FILE } from '../src/serve';
+import { DEV_SECRET_ENV, PROTOCOL } from '../src/transport/handshake';
 
 /** Where the schema goes, under dist/. */
 export const SCHEMA_FILE = 'core-api.schema.json';
@@ -62,6 +70,21 @@ export type MethodSchema = { scope: string; params?: Schema; result: Schema };
  *  that follows something may be told), how it is sent and what it carries. */
 export type TopicSchema = { scope?: string; kind: string; data: Schema };
 
+/** One kind of client `hello` may name: what it becomes, which program
+ *  it must be, what it proves and the scopes it holds. */
+export type ClientSchema = {
+  principal: string;
+  /** The program the core must find on the other end of the socket. */
+  program: string;
+  /** Whether `hello.key` must be an access key of an active grant. */
+  key: boolean;
+  /** Whether a packaged core asks for `hello.proof`, the challenge's answer. */
+  proof: boolean;
+  /** The scopes it holds; for a grant, the most it may. */
+  scopes: string[];
+  description: string;
+};
+
 export type ApiSchema = {
   $schema: string;
   $id: string;
@@ -79,11 +102,53 @@ export type ApiSchema = {
     unsubscribe: { params: Schema; result: Schema };
     cancel: { params: Schema };
     event: { params: Schema };
+    clients: Record<string, ClientSchema>;
+    development: { variable: string; file: string; description: string };
   };
   methods: Record<string, MethodSchema>;
   topics: Record<string, TopicSchema>;
   $defs: Record<string, Schema>;
 };
+
+/** Which program each requirement names, in words for another language. */
+const PROGRAMS: Record<string, string> = {
+  offlane: "Offlane's own signed binary (the core's own team and identifier).",
+  launcher: `Offlane's signed launcher (the core's own team, identifier ${LAUNCHER_ID}).`,
+  bridge:
+    "Offlane's signed bridge or command line tool (the core's own team, its identifier with .mcp after it).",
+};
+
+const CLIENT_WORDS: Record<ClientKind, string> = {
+  app: "Offlane's desktop app.",
+  launcher:
+    "Offlane's launcher, on a connection of its own: its service and the tool list, nothing else.",
+  mcp: "An AI app, through Offlane's bridge, let in by the grant its key belongs to.",
+  cli: "Offlane's command line, let in by the grant its key belongs to.",
+};
+
+/** Every kind of client the core lets in, from the principal table. */
+function clientsSchema(): Record<string, ClientSchema> {
+  const out: Record<string, ClientSchema> = {};
+  for (const kind of clientKinds) {
+    const rule = clientRule(kind);
+    if (!rule) continue;
+    const held =
+      rule.principal === 'grant'
+        ? grantableScopes
+        : [...scopesFor({ kind: rule.principal })];
+    out[kind] = {
+      principal: rule.principal,
+      program: PROGRAMS[rule.peer],
+      key: rule.key,
+      // Every kind without a key is one of Offlane's own programs, which a
+      // packaged core also asks to answer its challenge.
+      proof: !rule.key,
+      scopes: scopes.filter((scope) => held.includes(scope)),
+      description: CLIENT_WORDS[kind],
+    };
+  }
+  return out;
+}
 
 /**
  * The methods whose params check gives something other than what the client
@@ -882,6 +947,12 @@ export function apiSchema(root: string): ApiSchema {
           },
           required: ['topic', 'data'],
         },
+      },
+      clients: clientsSchema(),
+      development: {
+        variable: DEV_SECRET_ENV,
+        file: DEV_SECRET_FILE,
+        description: `A core run from a checkout (build "development") checks no signatures and asks no proof: every client proves itself with the development secret instead, 32 bytes sent as 64 lowercase hex digits in hello.dev. The core takes it from ${DEV_SECRET_ENV} when it is started with one, or else makes one; either way it writes the 32 bytes to ${DEV_SECRET_FILE} in the socket's folder, readable by the person alone, and removes it when it stops. A development client, such as a launcher, takes the same from ${DEV_SECRET_ENV} or reads that file. A packaged core never reads or takes it.`,
       },
     },
     methods,

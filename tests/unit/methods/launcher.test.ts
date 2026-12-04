@@ -125,10 +125,40 @@ describe('the launcher as methods', () => {
       goodParams['launcher.run'],
     );
     assert.ok('result' in ran);
-    assert.deepEqual(
-      calls.map(({ name }) => name),
-      ['search', 'run'],
-    );
+    // Each takes the views for its own connection before the service is
+    // asked, so it never works in views another connection opened.
+    assert.deepEqual(calls, [
+      { name: 'screens.usesViews', args: ['c1'] },
+      { name: 'search', args: [goodParams['launcher.search']] },
+      { name: 'screens.usesViews', args: ['c1'] },
+      { name: 'run', args: [goodParams['launcher.run']] },
+    ]);
+  });
+
+  test('the calls that work in the views or the search make them their connection’s, and only those', async () => {
+    const takesViews = [
+      'launcher.search',
+      'launcher.cancel',
+      'launcher.shown',
+      'launcher.actions',
+      'launcher.run',
+      'launcher.viewSearch',
+      'launcher.resolveForm',
+      'launcher.submitForm',
+      'launcher.formTool',
+    ];
+    for (const name of launcherMethodNames) {
+      const { registry, calls } = made();
+      await registry.call(name, app, goodParams[name]);
+      const took = calls.filter((one) => one.name === 'screens.usesViews');
+      assert.deepEqual(
+        took,
+        takesViews.includes(name)
+          ? [{ name: 'screens.usesViews', args: ['app1'] }]
+          : [],
+        name,
+      );
+    }
   });
 
   test('the screen in the app’s own process can’t attach by method', async () => {
@@ -273,6 +303,7 @@ describe('the launcher as methods', () => {
       },
     });
     assert.deepEqual(calls, [
+      { name: 'screens.usesViews', args: ['app1'] },
       { name: 'run', args: [goodParams['launcher.run']] },
     ]);
   });

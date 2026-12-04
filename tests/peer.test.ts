@@ -22,7 +22,7 @@ test('the same user, as our own binary or the bridge, is let in', () => {
 
 test('another user is turned away, whatever its code', () => {
   for (const core of [packaged, unpackaged]) {
-    for (const code of ['own', 'bridge', 'unknown']) {
+    for (const code of ['own', 'bridge', 'launcher', 'unknown']) {
       assert.deepEqual(admitPeer({ uid: 502, pid: 77, code }, core), {
         admitted: false,
         why: 'other-user',
@@ -34,6 +34,15 @@ test('another user is turned away, whatever its code', () => {
     admitPeer({ uid: 0, pid: 1, code: 'own' }, packaged).admitted,
     false,
   );
+});
+
+test('Offlane’s launcher goes on to the handshake, which decides what it may be', () => {
+  for (const core of [packaged, unpackaged]) {
+    assert.deepEqual(admitPeer({ uid: 501, pid: 9, code: 'launcher' }, core), {
+      admitted: true,
+      peer: { uid: 501, pid: 9, code: 'launcher' },
+    });
+  }
 });
 
 test('a packaged core turns away code it does not recognise', () => {
@@ -61,7 +70,7 @@ test('a malformed answer from the check refuses rather than admits', () => {
     { uid: -1, pid: 1, code: 'own' },
     { uid: 501, pid: Number.NaN, code: 'own' },
     { uid: 501, pid: 1 },
-    { uid: 501, pid: 1, code: 'launcher' },
+    { uid: 501, pid: 1, code: 'Launcher' },
     { uid: 501, pid: 1, code: 'OWN' },
     { uid: 501, pid: 1, code: 'toString' },
   ];

@@ -7,7 +7,8 @@ import { type Scope, grantableScopes, isScope, scopes } from './scopes';
 export type Principal =
   /** Offlane's own desktop app. */
   | { kind: 'app' }
-  /** A launcher face with a connection of its own; none is accepted yet. */
+  /** Offlane's launcher, with a connection of its own: its search, actions
+   *  and the tool list, nothing more. */
   | { kind: 'launcher' }
   /** An AI app or the command line, let in by a grant the person made. */
   | { kind: 'grant'; grant: string; name: string };
@@ -42,13 +43,14 @@ export type ClientRule = {
 
 export const clientRules: Readonly<Record<ClientKind, ClientRule>> = {
   app: { principal: 'app', peer: 'offlane', key: false, accepted: true },
-  // A launcher of its own is for later: until then the app's launcher page
-  // reaches the core through the app, and this kind is refused.
+  // Offlane's launcher as a program of its own. The desktop app's launcher
+  // page still reaches the core through the app; this is for a launcher
+  // that connects by itself.
   launcher: {
     principal: 'launcher',
     peer: 'launcher',
     key: false,
-    accepted: false,
+    accepted: true,
   },
   mcp: { principal: 'grant', peer: 'bridge', key: true, accepted: true },
   cli: { principal: 'grant', peer: 'bridge', key: true, accepted: true },

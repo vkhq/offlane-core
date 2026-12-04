@@ -34,6 +34,7 @@ import { excludeFromTimeMachine, socketPath } from './transport/folder';
 import {
   APP_SECRET_FILE,
   appSecretStore,
+  devSecretFrom,
   SECRET_BYTES,
 } from './transport/handshake';
 import { Limits } from './transport/limits';
@@ -73,6 +74,10 @@ export type ServeOptions = {
   coreDir?: string;
   /** The MCP tools each AI app's grant may see and call. None if not given. */
   mcpTools?: McpEndpointOptions['tools'];
+  /** The environment the core was started with. A development core takes
+   *  its development secret from it when one is given there (see
+   *  DEV_SECRET_ENV); a packaged core never looks. */
+  env?: Readonly<Record<string, string | undefined>>;
   /** For tests: the check of each peer, in place of the native one or the
    *  development one. */
   verifyPeer?: VerifyPeer;
@@ -155,16 +160,18 @@ export function chooseVerifyPeer(found: {
 }
 
 /**
- * Writes a new development secret into the socket's folder, for clients run
- * from a checkout to read: 32 random bytes, readable by the person alone.
- * It is written whole beside it, then renamed over the last one, so a client
- * never reads half of it; a rename replaces a link rather than following it.
+ * Writes the development secret into the socket's folder, for clients run
+ * from a checkout to read: the one given (from the environment), or 32 new
+ * random bytes, readable by the person alone. It is written whole beside it,
+ * then renamed over the last one, so a client never reads half of it; a
+ * rename replaces a link rather than following it.
  */
 export async function writeDevSecret(
   dir: string,
   random: (size: number) => Buffer = randomBytes,
+  given: Buffer | null = null,
 ): Promise<Buffer> {
-  const secret = random(SECRET_BYTES);
+  const secret = given ?? random(SECRET_BYTES);
   const file = path.join(dir, DEV_SECRET_FILE);
   const temporary = path.join(
     dir,
@@ -187,6 +194,9 @@ export async function writeDevSecret(
  */
 export async function serveCore(options: ServeOptions): Promise<Serving> {
   const { core, packaged, log } = options;
+  // Read before anything listens, so a secret that can't be used stops the
+  // core before it takes the socket. A packaged core never looks.
+  const givenDevSecret = packaged ? null : devSecretFrom(options.env ?? {});
   const uid = options.uid ?? process.getuid?.() ?? 0;
   const platform = options.platform ?? process.platform;
   const file = socketPath(options.userData, options.tmpdir ?? os.tmpdir(), uid);
@@ -319,7 +329,7 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
   const dir = path.dirname(file);
   if (!packaged) {
     try {
-      devSecret = await writeDevSecret(dir);
+      devSecret = await writeDevSecret(dir, randomBytes, givenDevSecret);
     } catch (error) {
       unhook();
       await server.close().catch(() => {});
@@ -362,6 +372,8 @@ export type ServeContext = {
   log: (line: string) => void;
   /** Stops the core: another took its socket. */
   lost: () => void;
+  /** The environment the core was started with. */
+  env?: Readonly<Record<string, string | undefined>>;
 };
 
 /** Serves the core from its own process, as main.ts runs it. */
@@ -377,4 +389,5 @@ export const serveSocket = (
     keychain: context.keychain,
     log: context.log,
     onLost: context.lost,
+    env: context.env,
   });

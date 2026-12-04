@@ -20,6 +20,8 @@ import { after, before, test } from 'node:test';
 
 import {
   appSecretStore,
+  DEV_SECRET_ENV,
+  devSecretFrom,
   handshake,
   HandshakeRefused,
   negotiate,
@@ -175,16 +177,25 @@ test('each kind may be claimed only by its own program', () => {
   assert.ok(!peerMayClaim('unknown', 'offlane', true));
   assert.ok(peerMayClaim('bridge', 'bridge', true));
   assert.ok(!peerMayClaim('own', 'bridge', true));
-  // Nothing passes as a launcher of its own yet.
+  // The launcher only from Offlane's launcher: never the app's binary, the
+  // bridge or anything unplaced, and neither of those from the launcher.
+  assert.ok(peerMayClaim('launcher', 'launcher', true));
   for (const code of ['own', 'bridge', 'unknown'] as const) {
-    assert.ok(!peerMayClaim(code, 'launcher', true));
-    assert.ok(!peerMayClaim(code, 'launcher', false));
+    assert.ok(!peerMayClaim(code, 'launcher', true), code);
   }
+  assert.ok(!peerMayClaim('launcher', 'offlane', true));
+  assert.ok(!peerMayClaim('launcher', 'bridge', true));
   // A development core can't read signatures: an unplaced peer goes on to
   // the development secret, a misplaced one does not.
   assert.ok(peerMayClaim('unknown', 'offlane', false));
+  assert.ok(peerMayClaim('unknown', 'launcher', false));
+  assert.ok(peerMayClaim('launcher', 'launcher', false));
   assert.ok(!peerMayClaim('bridge', 'offlane', false));
   assert.ok(!peerMayClaim('own', 'bridge', false));
+  assert.ok(!peerMayClaim('own', 'launcher', false));
+  assert.ok(!peerMayClaim('bridge', 'launcher', false));
+  assert.ok(!peerMayClaim('launcher', 'offlane', false));
+  assert.ok(!peerMayClaim('launcher', 'bridge', false));
 });
 
 test('the app with the right proof gets the app’s scopes', async () => {
@@ -231,15 +242,148 @@ test('the app never sends a key, and never needs one', async () => {
   await refused(judge(appHello({ key: KEY })), 'bad-hello');
 });
 
-test('unknown kinds and a launcher of its own are refused', async () => {
-  await refused(judge(appHello({ client: 'browser' })), 'unknown-client');
-  await refused(judge(appHello({ client: 'launcher' })), 'unknown-client');
+test('unknown kinds are refused', async () => {
+  for (const client of ['browser', 'grant', 'Launcher', 'launcher ', 'APP']) {
+    await refused(judge(appHello({ client })), 'unknown-client');
+  }
+});
+
+const launcherHello = (over: Record<string, unknown> = {}) =>
+  appHello({ client: 'launcher', version: '0.4.0', ...over });
+
+test('Offlane’s launcher, with the right proof, holds exactly the launcher and the tool list', async () => {
+  const admitted = await judge(launcherHello(), 'launcher');
+  assert.deepEqual(admitted.principal, { kind: 'launcher' });
+  assert.deepEqual(admitted.welcome.principal, {
+    kind: 'launcher',
+    name: 'Offlane Launcher',
+  });
+  assert.deepEqual(admitted.welcome.scopes, ['catalog.read', 'launcher']);
+  assert.deepEqual([...admitted.scopes].sort(), ['catalog.read', 'launcher']);
+  for (const scope of [
+    'tools.run',
+    'jobs.own',
+    'jobs.all',
+    'files.tokens',
+    'files.granted',
+    'downloads',
+    'history',
+    'settings',
+    'toolkits',
+    'storage',
+    'pdf.docs',
+    'signatures',
+    'grants.manage',
+    'core.control',
+  ] as const) {
+    assert.ok(!admitted.scopes.has(scope), scope);
+  }
+});
+
+test('the launcher is refused from any program but Offlane’s launcher', async () => {
+  // The app's own binary, the bridge, or anything the check couldn't place.
+  for (const code of ['own', 'bridge', 'unknown'] as const) {
+    await refused(judge(launcherHello(), code), 'peer');
+  }
+  // And the launcher can't claim to be the app, or an AI app.
+  await refused(judge(appHello(), 'launcher'), 'peer');
+  await refused(judge(bridgeHello(), 'launcher'), 'peer');
+});
+
+test('the launcher is held to the app’s challenge in a packaged core', async () => {
+  // A program that connects and then becomes the launcher passes the
+  // signature check; only the answer to the challenge tells it apart.
   await refused(
-    judge(appHello({ client: 'launcher', build: 'development' }), 'unknown', {
-      packaged: false,
-    }),
-    'unknown-client',
+    judge(launcherHello({ proof: undefined }), 'launcher'),
+    'proof',
   );
+  await refused(
+    judge(launcherHello({ proof: '0'.repeat(64) }), 'launcher'),
+    'proof',
+  );
+  await refused(
+    judge(launcherHello({ proof: proof({ connection: 'conn2' }) }), 'launcher'),
+    'proof',
+  );
+  // It never sends a key, and a packaged core never takes the development
+  // secret from it.
+  await refused(judge(launcherHello({ key: KEY }), 'launcher'), 'bad-hello');
+  await refused(
+    judge(launcherHello({ dev: devSecret.toString('hex') }), 'launcher'),
+    'dev-secret',
+  );
+  // A development build of it can't talk to an installed core.
+  await refused(
+    judge(launcherHello({ build: 'development' }), 'launcher'),
+    'build',
+  );
+});
+
+test('a development launcher is let in by the development secret alone', async () => {
+  const development = { packaged: false };
+  const devLauncher = (over: Record<string, unknown> = {}) =>
+    launcherHello({
+      build: 'development',
+      proof: undefined,
+      dev: devSecret.toString('hex'),
+      ...over,
+    });
+  const admitted = await judge(devLauncher(), 'unknown', development);
+  assert.deepEqual(admitted.principal, { kind: 'launcher' });
+  assert.deepEqual(admitted.welcome.scopes, ['catalog.read', 'launcher']);
+
+  await refused(
+    judge(devLauncher({ dev: undefined }), 'unknown', development),
+    'dev-secret',
+  );
+  await refused(
+    judge(
+      devLauncher({ dev: randomBytes(32).toString('hex') }),
+      'unknown',
+      development,
+    ),
+    'dev-secret',
+  );
+  // A core with no secret lets no development client in.
+  await refused(
+    judge(devLauncher(), 'unknown', { ...development, devSecret: () => null }),
+    'dev-secret',
+  );
+  // A peer the check did place must still be the launcher.
+  await refused(judge(devLauncher(), 'bridge', development), 'peer');
+  await refused(judge(devLauncher(), 'own', development), 'peer');
+  // An installed launcher can't talk to a development core.
+  await refused(
+    judge(devLauncher({ build: 'packaged' }), 'unknown', development),
+    'build',
+  );
+});
+
+test('the development secret may be given in the environment, as 64 hex digits', () => {
+  assert.equal(DEV_SECRET_ENV, 'OFFLANE_DEV_SECRET');
+  const hex = devSecret.toString('hex');
+  assert.deepEqual(devSecretFrom({ [DEV_SECRET_ENV]: hex }), devSecret);
+  assert.deepEqual(
+    devSecretFrom({ [DEV_SECRET_ENV]: ` ${hex.toUpperCase()}\n` }),
+    devSecret,
+  );
+  assert.equal(devSecretFrom({}), null);
+  assert.equal(devSecretFrom({ [DEV_SECRET_ENV]: '' }), null);
+  for (const bad of [
+    'secret',
+    hex.slice(2),
+    `${hex}00`,
+    `${hex.slice(1)}g`,
+    '0x' + hex.slice(2),
+  ]) {
+    assert.throws(
+      () => devSecretFrom({ [DEV_SECRET_ENV]: bad }),
+      (error: Error) =>
+        error.message === 'OFFLANE_DEV_SECRET must be 64 hex digits.' &&
+        !error.message.includes(bad),
+      bad,
+    );
+  }
 });
 
 test('versions with nothing in common are refused', async () => {

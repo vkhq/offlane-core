@@ -11,14 +11,16 @@ import type { Socket } from 'node:net';
 /**
  * What a peer's code was found to be. `own` is Offlane's own signed binary,
  * which may become the app; `bridge` is Offlane's signed bridge or command
- * line tool, which may become a grant and nothing more. Anything else is
- * `unknown`.
+ * line tool, which may become a grant and nothing more; `launcher` is
+ * Offlane's signed launcher, which may become the launcher and nothing more.
+ * Anything else is `unknown`.
  */
-export type PeerCode = 'own' | 'bridge' | 'unknown';
+export type PeerCode = 'own' | 'bridge' | 'launcher' | 'unknown';
 
 const PEER_CODES: ReadonlySet<string> = new Set<PeerCode>([
   'own',
   'bridge',
+  'launcher',
   'unknown',
 ]);
 

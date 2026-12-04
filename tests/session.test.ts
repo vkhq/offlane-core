@@ -484,14 +484,56 @@ test('the app is refused from a bridge, and without the right proof', async () =
   );
 });
 
-test('a launcher of its own and unknown kinds are refused', async () => {
+test('unknown kinds, and the launcher from any program but its own, are refused', async () => {
   const world = await start();
+  // The app's own binary can't say it is the launcher.
   const a = await dial(world.file);
   await refusedOnce(a, appHello(a, { client: 'launcher' }));
   const b = await dial(world.file);
   await refusedOnce(b, appHello(b, { client: 'browser' }));
   const c = await dial(world.file);
   await refusedOnce(c, { nonsense: true });
+  // Nor can the bridge, even with a valid key.
+  const bridged = await start({ peer: { code: 'bridge' } });
+  const d = await dial(bridged.file);
+  await refusedOnce(d, appHello(d, { client: 'launcher' }));
+  const e = await dial(bridged.file);
+  await refusedOnce(e, bridgeHello(KEY, { client: 'launcher' }));
+});
+
+test('Offlane’s launcher is let in as the launcher, and reaches nothing else', async () => {
+  const world = await start({ peer: { code: 'launcher' } });
+  const client = await dial(world.file);
+  const answer = await hello(client, appHello(client, { client: 'launcher' }));
+  assert.deepEqual(answer.result, {
+    protocol: 1,
+    core: '1.2.0',
+    principal: { kind: 'launcher', name: 'Offlane Launcher' },
+    scopes: ['catalog.read', 'launcher'],
+    connection: client.connection,
+  });
+  client.send(request(2, 'test.echo', { a: 1 }));
+  const echo = answerOf(await client.next());
+  assert.deepEqual((echo.result as { params: unknown }).params, { a: 1 });
+  assert.deepEqual(world.contexts[0].principal, { kind: 'launcher' });
+  assert.equal(
+    connectionOf(world.contexts[0].owner),
+    client.connection,
+    'what it opens is keyed by its own connection',
+  );
+  client.send(request(3, 'jobs.start'));
+  assert.equal(answerOf(await client.next()).error?.code, ErrorCode.forbidden);
+  client.send(request(4, 'history.list'));
+  assert.equal(answerOf(await client.next()).error?.code, ErrorCode.forbidden);
+  // Without the answer to the challenge, the launcher's signature is not
+  // enough.
+  const unproven = await dial(world.file);
+  await refusedOnce(
+    unproven,
+    appHello(unproven, { client: 'launcher', proof: undefined }),
+  );
+  client.socket.destroy();
+  await until(() => world.forgotten.includes(client.connection));
 });
 
 test('a bridge with a valid key is its grant, and only that', async () => {

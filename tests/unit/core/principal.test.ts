@@ -94,9 +94,25 @@ test('a launcher principal holds the launcher and the catalogue alone', () => {
   }
 });
 
-test('unknown client kinds and a launcher of its own are refused', () => {
-  for (const kind of ['launcher', 'browser', '', null, 'App', '__proto__']) {
+test('unknown client kinds are refused', () => {
+  for (const kind of ['browser', '', null, 'App', 'Launcher', '__proto__']) {
     assert.equal(clientRule(kind), null, String(kind));
+  }
+});
+
+test('the launcher must prove it is Offlane’s launcher, and becomes only the launcher', () => {
+  assert.deepEqual(clientRule('launcher'), {
+    principal: 'launcher',
+    peer: 'launcher',
+    key: false,
+    accepted: true,
+  });
+  // No other kind may become the launcher, and the launcher's program may
+  // become nothing else.
+  for (const [kind, rule] of Object.entries(clientRules)) {
+    if (kind === 'launcher') continue;
+    assert.notEqual(rule.principal, 'launcher', kind);
+    assert.notEqual(rule.peer, 'launcher', kind);
   }
 });
 

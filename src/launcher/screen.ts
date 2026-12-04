@@ -85,6 +85,9 @@ export interface LauncherScreensDeps {
   /** The panel went with its screen while it showed: what was found for
    *  that show is forgotten, as if it had hidden. */
   hidden: () => void;
+  /** The connection the views open and the search under way were for has
+   *  gone: they are dropped, and nothing else is. */
+  dropViews: () => void;
   /** The menu bar's menu as it is now, given the panel's hotkey. */
   menu: (hotkey: string | null) => LauncherMenuState;
   /** Settings › Launcher as it is now. */
@@ -118,6 +121,8 @@ export class LauncherScreens {
   readonly #deps: LauncherScreensDeps;
   #current: Screen | null = null;
   #closed = false;
+  /** The connection the service's views and search are for, if any. */
+  #viewsFor: string | null = null;
 
   /** What the service asks: the screen of the moment, or the safe answer. */
   readonly face: LauncherFace;
@@ -172,12 +177,36 @@ export class LauncherScreens {
     return now instanceof ConnectedScreen && now.connection === connection;
   }
 
-  /** A connection closed: if it was the screen, there is none now. */
+  /** A connection closed: if it was the screen, there is none now; if its
+   *  views were open or its search under way, they go with it. */
   forgetConnection(connection: string): void {
     const now = this.#current;
     if (now instanceof ConnectedScreen && now.connection === connection) {
       this.#current = null;
       this.#leave(now, false);
+    }
+    if (this.#viewsFor === connection) {
+      this.#viewsFor = null;
+      this.#dropViews();
+    }
+  }
+
+  /**
+   * A connection searches, shows the panel or works in a view. The service
+   * keeps one set of views and one search, for whichever connection used
+   * them last, and they go when it closes, so one that reconnects starts
+   * clean. Another connection taking them over drops nothing: the desktop
+   * app may reach them from more than one of its connections.
+   */
+  usesViews(connection: string): void {
+    this.#viewsFor = connection;
+  }
+
+  #dropViews() {
+    try {
+      this.#deps.dropViews();
+    } catch (error) {
+      this.#log(`The launcher's views couldn't be dropped: ${error}`);
     }
   }
 

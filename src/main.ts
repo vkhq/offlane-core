@@ -708,6 +708,7 @@ export async function runCore(
         // Another core took the socket: this one can't be reached any more,
         // so it stops as at any quit.
         lost: stopOnce,
+        env: deps.env,
       });
     }
     // A quit that came while the socket was being taken stops the core

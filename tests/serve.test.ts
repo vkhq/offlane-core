@@ -148,7 +148,11 @@ type Served = {
 };
 
 async function serve(
-  options: { packaged?: boolean; verify?: boolean } = {},
+  options: {
+    packaged?: boolean;
+    verify?: boolean;
+    env?: Record<string, string>;
+  } = {},
 ): Promise<Served> {
   const packaged = options.packaged ?? true;
   const dir = path.join(home, `c${(made += 1)}`);
@@ -186,6 +190,7 @@ async function serve(
     tmpdir: dir,
     ...(options.verify !== false && { verifyPeer }),
     appSecret: async () => appSecret,
+    ...(options.env && { env: options.env }),
   });
   cleanups.push(async () => {
     finish();
@@ -466,8 +471,68 @@ describe('the core served on its socket', { timeout: 60_000 }, () => {
     assert.equal(serving.sessions.size, 0);
   });
 
-  test('turns away a client that says it is a launcher of its own, for now', async () => {
-    const { serving } = await serve();
+  test('lets Offlane’s launcher in as the launcher, holding only its service and the tool list', async () => {
+    const { core, serving, next } = await serve();
+    const { service, screens } = fakeLauncherService();
+    addLauncherMethods(core.registry, { service, screens });
+    next('launcher');
+    const launcher = await connect(
+      serving.file,
+      (challenge) => ({ ...appHello(challenge), client: 'launcher' }),
+      { verifyServer: () => true, reconnect: false },
+    );
+    cleanups.push(() => launcher.close());
+    assert.deepEqual(launcher.welcome?.principal, {
+      kind: 'launcher',
+      name: 'Offlane Launcher',
+    });
+    assert.deepEqual(launcher.welcome?.scopes, ['catalog.read', 'launcher']);
+    fits(
+      'core',
+      { jsonrpc: '2.0', id: 0, result: launcher.welcome },
+      helloSeen(),
+    );
+
+    await call(launcher, 'launcher.search', { requestId: 1, query: 'comp' });
+    await call(launcher, 'catalog.list');
+    await launcher.subscribe(['launcher:results']);
+    for (const [method, params] of [
+      ['settings.get', undefined],
+      ['sessions.list', undefined],
+      ['grants.list', undefined],
+      ['core.status', undefined],
+      ['tools.run', { toolId: 'compress-video', inputs: [] }],
+      ['storage.report', undefined],
+    ] as const) {
+      await assert.rejects(call(launcher, method, params), (error) => {
+        assert.ok(error instanceof CoreCallError, method);
+        // Forbidden, or not in this core's table at all: never answered.
+        assert.ok([-32003, -32601].includes(error.code), method);
+        return true;
+      });
+    }
+    await assert.rejects(launcher.subscribe(['sessions:changed']));
+    await assert.rejects(launcher.subscribe(['tools:job-updated']));
+    // The app still reaches everything it did.
+    const app = await appClient(serving.file);
+    assert.ok(app.welcome?.scopes.includes('grants.manage'));
+    await call(app, 'settings.get');
+  });
+
+  test('turns away the launcher from the app’s own binary, and without the proof', async () => {
+    const { serving, next } = await serve();
+    next('launcher');
+    await assert.rejects(
+      connect(
+        serving.file,
+        (challenge) => ({
+          ...appHello(challenge),
+          client: 'launcher',
+          proof: undefined,
+        }),
+        { verifyServer: () => true, reconnect: false },
+      ),
+    );
     const raw = await handClient(serving.file);
     const challenge = (await raw.next()) as {
       params: { nonce: string; connection: string };
@@ -528,7 +593,9 @@ describe(
       });
       assert.ok('result' in ran, JSON.stringify(ran));
       assert.deepEqual(
-        calls.map((each) => each.name),
+        calls
+          .map((each) => each.name)
+          .filter((name) => !name.startsWith('screens.')),
         ['search', 'run'],
       );
       assert.ok('result' in (await reach('catalog.list')));
@@ -721,6 +788,72 @@ describe('how peers are checked', () => {
     assert.equal(existsSync(serving.file), false);
   });
 
+  test('a core from a checkout takes its development secret from the environment, for a development launcher', async () => {
+    const given = randomBytes(32);
+    const { serving } = await serve({
+      packaged: false,
+      verify: false,
+      env: { OFFLANE_DEV_SECRET: given.toString('hex') },
+    });
+    const secretFile = path.join(path.dirname(serving.file), DEV_SECRET_FILE);
+    // Written beside the socket too, so the development app finds it.
+    assert.deepEqual(await readFile(secretFile), given);
+    const devLauncher = {
+      client: 'launcher',
+      version: '0.4.0',
+      build: 'development' as const,
+      dev: given.toString('hex'),
+    };
+    const launcher = await connect(serving.file, devLauncher, {
+      verifyServer: () => true,
+      reconnect: false,
+    });
+    cleanups.push(() => launcher.close());
+    assert.equal(launcher.welcome?.principal.kind, 'launcher');
+    assert.deepEqual(launcher.welcome?.scopes, ['catalog.read', 'launcher']);
+    await assert.rejects(
+      connect(
+        serving.file,
+        { ...devLauncher, dev: undefined },
+        { verifyServer: () => true, reconnect: false },
+      ),
+    );
+  });
+
+  test('a secret in the environment that isn’t 64 hex digits stops a core from a checkout before it listens', async () => {
+    const dir = await mkdtemp(path.join(home, 'badenv-'));
+    const { core } = await serve();
+    await assert.rejects(
+      serveCore({
+        core,
+        userData: path.join(dir, 'userData'),
+        packaged: false,
+        version: '1.2.0',
+        keychain: { encrypt: unused, decrypt: unused },
+        log: () => {},
+        onLost: () => {},
+        tmpdir: dir,
+        verifyPeer: () => ({ uid, pid: 1, code: 'unknown' }),
+        env: { OFFLANE_DEV_SECRET: 'not-a-secret' },
+      }),
+      /must be 64 hex digits/,
+    );
+    assert.equal(
+      existsSync(path.join(dir, 'userData', 'run', 'core.sock')),
+      false,
+    );
+  });
+
+  test('a packaged core never reads a development secret from the environment', async () => {
+    const { serving } = await serve({
+      packaged: true,
+      // Not even a malformed one stops it: it isn't looked at.
+      env: { OFFLANE_DEV_SECRET: 'not-a-secret' },
+    });
+    const secretFile = path.join(path.dirname(serving.file), DEV_SECRET_FILE);
+    assert.equal(existsSync(secretFile), false);
+  });
+
   test('a second core finds the first running, and leaves its secret alone', async () => {
     const { serving, core } = await serve({ packaged: false, verify: false });
     const secretFile = path.join(path.dirname(serving.file), DEV_SECRET_FILE);
@@ -816,6 +949,32 @@ describe('the API schema', { timeout: 60_000 }, () => {
     for (const [, name] of text.matchAll(/"#\/\$defs\/([^"]+)"/g)) {
       assert.ok(schema.$defs[name], name);
     }
+  });
+
+  test('names every kind of client, the program it must be and the scopes it holds', () => {
+    const { clients, development } = schema.connection;
+    assert.deepEqual(Object.keys(clients).sort(), [
+      'app',
+      'cli',
+      'launcher',
+      'mcp',
+    ]);
+    assert.deepEqual(clients.launcher.scopes, ['catalog.read', 'launcher']);
+    assert.equal(clients.launcher.principal, 'launcher');
+    assert.equal(clients.launcher.key, false);
+    assert.equal(clients.launcher.proof, true);
+    assert.match(clients.launcher.program, /app\.offlane\.launcher/);
+    assert.equal(clients.app.proof, true);
+    assert.ok(clients.app.scopes.includes('launcher'));
+    for (const kind of ['mcp', 'cli']) {
+      assert.equal(clients[kind].principal, 'grant');
+      assert.equal(clients[kind].key, true);
+      assert.equal(clients[kind].proof, false);
+      // No grant ever holds the launcher, whatever it lists.
+      assert.ok(!clients[kind].scopes.includes('launcher'), kind);
+    }
+    assert.equal(development.variable, 'OFFLANE_DEV_SECRET');
+    assert.equal(development.file, DEV_SECRET_FILE);
   });
 
   test('holds a message to its method, both ways', () => {

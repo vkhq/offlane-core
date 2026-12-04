@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The decisions around the peer identity addon, run with a fake addon: which
 // requirements the core's own signature gives, how a peer's answer becomes
-// `own`, `bridge` or `unknown`, and that every doubt refuses. The addon
+// `own`, `bridge`, `launcher` or `unknown`, and that every doubt refuses. The addon
 // itself is tested on a Mac, in peer-addon.test.ts.
 
 import assert from 'node:assert/strict';
@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import {
   BRIDGE_SUFFIX,
   fdOf,
+  LAUNCHER_ID,
   loadPeerAddon,
   nativeVerifyPeer,
   PEER_ADDON_FILE,
@@ -28,6 +29,8 @@ const TEAM = 'ABCDE12345';
 const ID = 'app.offlane.desktop';
 const OWN = `anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "${ID}"`;
 const BRIDGE = `anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "${ID}.mcp"`;
+const LAUNCHER = `anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "app.offlane.launcher"`;
+const ALL = { own: OWN, bridge: BRIDGE, launcher: LAUNCHER };
 
 const socketWithFd = (fd: unknown) =>
   ({ _handle: { fd } }) as unknown as Socket;
@@ -55,15 +58,21 @@ const fakeAddon = (
 });
 
 test('the requirements name each program exactly, from the core’s signer', () => {
-  assert.deepEqual(requirementsFor({ team: TEAM, id: ID }), {
-    own: OWN,
-    bridge: BRIDGE,
-  });
+  assert.deepEqual(requirementsFor({ team: TEAM, id: ID }), ALL);
   assert.equal(BRIDGE_SUFFIX, '.mcp');
-  const { own, bridge } = requirementsFor({ team: TEAM, id: ID });
+  assert.equal(LAUNCHER_ID, 'app.offlane.launcher');
+  const { own, bridge, launcher } = requirementsFor({ team: TEAM, id: ID });
   // Never "one of ours": each requirement admits one program alone.
   assert.doesNotMatch(own, /\bor\b/);
   assert.doesNotMatch(bridge, /\bor\b/);
+  assert.doesNotMatch(launcher, /\bor\b/);
+  // The launcher is its own app: another identifier of the core's (a
+  // development signing, say) still names the same launcher, and the team
+  // is always the core's.
+  assert.equal(
+    requirementsFor({ team: 'ZZZZZ99999', id: 'app.example.other' }).launcher,
+    LAUNCHER.replace(TEAM, 'ZZZZZ99999'),
+  );
 });
 
 test('a signer is read only from a valid signature with a team', () => {
@@ -121,18 +130,39 @@ test('nothing that could change a requirement’s meaning gets into one', () => 
   }
 });
 
-test('a peer is our own binary or the bridge only when it passes that one', () => {
+test('a peer is our own binary, the bridge or the launcher only when it passes that one', () => {
   const peer = (passes: unknown, valid: unknown = true) =>
     peerFrom({ uid: 501, pid: 812, pidversion: 3, valid, passes, status: 0 });
-  assert.deepEqual(peer([true, false]), { uid: 501, pid: 812, code: 'own' });
-  assert.deepEqual(peer([false, true]), { uid: 501, pid: 812, code: 'bridge' });
-  assert.equal(peer([false, false])?.code, 'unknown');
-  // Both at once can only be a mistake in the requirements: trust neither.
-  assert.equal(peer([true, true])?.code, 'unknown');
+  assert.deepEqual(peer([true, false, false]), {
+    uid: 501,
+    pid: 812,
+    code: 'own',
+  });
+  assert.deepEqual(peer([false, true, false]), {
+    uid: 501,
+    pid: 812,
+    code: 'bridge',
+  });
+  assert.deepEqual(peer([false, false, true]), {
+    uid: 501,
+    pid: 812,
+    code: 'launcher',
+  });
+  assert.equal(peer([false, false, false])?.code, 'unknown');
+  // Two at once can only be a mistake in the requirements: trust none.
+  for (const passes of [
+    [true, true, false],
+    [true, false, true],
+    [false, true, true],
+    [true, true, true],
+  ]) {
+    assert.equal(peer(passes)?.code, 'unknown', JSON.stringify(passes));
+  }
   // A signature that doesn't hold is never ours, whatever else it says.
-  assert.equal(peer([true, false], false)?.code, 'unknown');
-  assert.equal(peer([false, true], null)?.code, 'unknown');
-  assert.equal(peer([true, false], 1)?.code, 'unknown');
+  assert.equal(peer([true, false, false], false)?.code, 'unknown');
+  assert.equal(peer([false, true, false], null)?.code, 'unknown');
+  assert.equal(peer([false, false, true], false)?.code, 'unknown');
+  assert.equal(peer([false, false, true], 1)?.code, 'unknown');
 });
 
 test('a malformed answer about a peer is not read', () => {
@@ -146,9 +176,18 @@ test('a malformed answer about a peer is not read', () => {
     { uid: '501', pid: 1, valid: true, passes: [true, false] },
     { uid: 501, pid: 1, valid: true },
     { uid: 501, pid: 1, valid: true, passes: [true] },
-    { uid: 501, pid: 1, valid: true, passes: [true, false, false] },
-    { uid: 501, pid: 1, valid: true, passes: ['true', false] },
-    { uid: 501, pid: 1, valid: true, passes: { 0: true, 1: false, length: 2 } },
+    // Asked about three programs, an answer about two or four can't be
+    // matched to them.
+    { uid: 501, pid: 1, valid: true, passes: [false, true] },
+    { uid: 501, pid: 1, valid: true, passes: [false, false, true, false] },
+    { uid: 501, pid: 1, valid: true, passes: ['true', false, false] },
+    { uid: 501, pid: 1, valid: true, passes: [false, false, 1] },
+    {
+      uid: 501,
+      pid: 1,
+      valid: true,
+      passes: { 0: true, 1: false, 2: false, length: 3 },
+    },
   ];
   for (const found of bad) {
     assert.equal(peerFrom(found), null, JSON.stringify(found));
@@ -165,27 +204,26 @@ test('the descriptor is read from the socket’s handle and checked', () => {
   assert.equal(fdOf({} as unknown as Socket), null);
 });
 
-test('the check asks about the socket’s descriptor at once, with both requirements', async () => {
+test('the check asks about the socket’s descriptor at once, with every requirement', async () => {
   const calls: Calls = { peerOf: [], checkSelf: [] };
   const verify = verifyPeerWith(
     fakeAddon(
-      { peerOf: { uid: 501, pid: 9, valid: true, passes: [false, true] } },
+      {
+        peerOf: { uid: 501, pid: 9, valid: true, passes: [false, true, false] },
+      },
       calls,
     ),
-    { own: OWN, bridge: BRIDGE },
+    ALL,
   );
   const pending = verify(socketWithFd(12));
   // Asked during the call, not after a turn of the event loop.
-  assert.deepEqual(calls.peerOf, [[12, [OWN, BRIDGE]]]);
+  assert.deepEqual(calls.peerOf, [[12, [OWN, BRIDGE, LAUNCHER]]]);
   assert.deepEqual(await pending, { uid: 501, pid: 9, code: 'bridge' });
 });
 
 test('a socket with no descriptor is never looked up', async () => {
   const calls: Calls = { peerOf: [], checkSelf: [] };
-  const verify = verifyPeerWith(fakeAddon({}, calls), {
-    own: OWN,
-    bridge: BRIDGE,
-  });
+  const verify = verifyPeerWith(fakeAddon({}, calls), ALL);
   assert.equal(await verify({} as unknown as Socket), null);
   assert.deepEqual(calls.peerOf, []);
 });
@@ -198,7 +236,7 @@ test('the native check exists only for a core that is signed and passes its own 
       {
         self: signed,
         checkSelf: true,
-        peerOf: { uid: 501, pid: 5, valid: true, passes: [true, false] },
+        peerOf: { uid: 501, pid: 5, valid: true, passes: [true, false, false] },
       },
       calls,
     ),
@@ -292,7 +330,7 @@ test('a throw from the addon becomes a rejection, so the gate refuses', async ()
   });
   assert.ok(addon);
   await assert.rejects(addon.peerOf(3));
-  const verify = verifyPeerWith(addon, { own: OWN, bridge: BRIDGE });
+  const verify = verifyPeerWith(addon, ALL);
   await assert.rejects(Promise.resolve(verify(socketWithFd(3))));
 });
 

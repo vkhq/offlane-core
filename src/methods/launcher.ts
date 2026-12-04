@@ -102,6 +102,7 @@ export type LauncherScreenMethods = Pick<
   | 'context'
   | 'carriedOut'
   | 'settingsChanged'
+  | 'usesViews'
 >;
 
 export type LauncherMethodsDeps = {
@@ -282,12 +283,19 @@ export function launcherMethods({
   const toldAsync = async <T extends LauncherSettingsState>(
     state: Promise<T>,
   ): Promise<T> => told(await state);
+  /** The service keeps one set of views and one search: a call that uses
+   *  them makes them its connection's, and they go when it closes. */
+  const views = (ctx: CallContext) => screens.usesViews(connection(ctx));
   return [
     launcherMethod('launcher.state', none, () => service.state()),
-    launcherMethod('launcher.search', checkSearch, (request) =>
-      service.search(request),
-    ),
-    launcherMethod('launcher.cancel', none, () => service.cancelSearch()),
+    launcherMethod('launcher.search', checkSearch, (request, ctx) => {
+      views(ctx);
+      return service.search(request);
+    }),
+    launcherMethod('launcher.cancel', none, (_, ctx) => {
+      views(ctx);
+      service.cancelSearch();
+    }),
     launcherMethod(
       'launcher.searched',
       (raw) => ({ text: text(only(raw, ['text']).text) }),
@@ -295,6 +303,7 @@ export function launcherMethods({
     ),
     // Said by the screen, whose panel it is: it shows or hides.
     launcherMethod('launcher.shown', none, (_, ctx) => {
+      views(ctx);
       screens.shown(connection(ctx), true);
       service.shown();
     }),
@@ -310,7 +319,10 @@ export function launcherMethods({
         return request as Params<'launcher.actions'>;
       },
       // Checked again against what was listed this show.
-      (request) => service.actions(request),
+      (request, ctx) => {
+        views(ctx);
+        return service.actions(request);
+      },
     ),
     launcherMethod(
       'launcher.run',
@@ -322,7 +334,10 @@ export function launcherMethods({
       },
       // Named only by item id and action; checked again before anything is
       // done (see src/launcher/actions.ts).
-      (request) => service.run(request),
+      (request, ctx) => {
+        views(ctx);
+        return service.run(request);
+      },
     ),
     launcherMethod('launcher.undo', none, () => service.undo()),
     launcherMethod(
@@ -349,12 +364,14 @@ export function launcherMethods({
           ...(filter !== undefined && { filter: text(filter, MAX_ID) }),
         };
       },
-      ({ viewId, query, filter }) =>
-        service.viewSearch(
+      ({ viewId, query, filter }, ctx) => {
+        views(ctx);
+        return service.viewSearch(
           viewId,
           query,
           filter,
-        ) as Result<'launcher.viewSearch'>,
+        ) as Result<'launcher.viewSearch'>;
+      },
     ),
     launcherMethod(
       'launcher.resolveForm',
@@ -362,10 +379,12 @@ export function launcherMethods({
         const { viewId, text: typed } = only(raw, ['viewId', 'text']);
         return { viewId: viewIdOf(viewId), text: text(typed) };
       },
-      ({ viewId, text: typed }) =>
-        service.formResolve(viewId, typed) as Promise<
+      ({ viewId, text: typed }, ctx) => {
+        views(ctx);
+        return service.formResolve(viewId, typed) as Promise<
           Result<'launcher.resolveForm'>
-        >,
+        >;
+      },
     ),
     launcherMethod(
       'launcher.submitForm',
@@ -377,10 +396,12 @@ export function launcherMethods({
           values: object(values) as Params<'launcher.submitForm'>['values'],
         };
       },
-      ({ viewId, values }) =>
-        service.formSubmit(viewId, values) as Promise<
+      ({ viewId, values }, ctx) => {
+        views(ctx);
+        return service.formSubmit(viewId, values) as Promise<
           Result<'launcher.submitForm'>
-        >,
+        >;
+      },
     ),
     launcherMethod(
       'launcher.formTool',
@@ -388,8 +409,12 @@ export function launcherMethods({
         const { viewId, tool } = only(raw, ['viewId', 'tool']);
         return { viewId: viewIdOf(viewId), tool: text(tool, MAX_ID) };
       },
-      ({ viewId, tool }) =>
-        service.formTool(viewId, tool) as Promise<Result<'launcher.formTool'>>,
+      ({ viewId, tool }, ctx) => {
+        views(ctx);
+        return service.formTool(viewId, tool) as Promise<
+          Result<'launcher.formTool'>
+        >;
+      },
     ),
     launcherMethod(
       'launcher.hold',

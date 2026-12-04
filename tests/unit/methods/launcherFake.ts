@@ -27,6 +27,7 @@ export function fakeLauncherService() {
       items: [],
     })),
     cancelSearch: answer('cancelSearch'),
+    dropViews: answer('dropViews'),
     searched: answer('searched'),
     shown: answer('shown'),
     hidden: answer('hidden'),
@@ -102,6 +103,7 @@ export function fakeLauncherService() {
     context: answer('screens.context'),
     carriedOut: answer('screens.carriedOut'),
     settingsChanged: answer('screens.settingsChanged'),
+    usesViews: answer('screens.usesViews'),
   };
   return { service, screens, calls };
 }

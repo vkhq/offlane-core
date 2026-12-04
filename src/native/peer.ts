@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Loads the peer identity addon and turns what it finds into the first gate's
 // answer: whose code is on the other end of a connection. The core's own
-// signature names the two programs it trusts, Offlane's own binary and its
-// bridge, so their requirements are made from it at run time and never go
-// stale when the team or the bundle changes. Where the addon doesn't load
+// signature names the programs it trusts, Offlane's own binary, its bridge
+// and its launcher, so their requirements are made from it at run time and
+// never go stale when the team or the bundle changes. Where the addon doesn't load
 // (anywhere but a Mac) or the core isn't signed by a team, there is no
 // native check at all, and the caller is told so with null.
 //
@@ -124,10 +124,17 @@ export function signerFrom(found: unknown): Signer | null {
 }
 
 /** The code requirement for each program the core trusts. */
-export type Requirements = { own: string; bridge: string };
+export type Requirements = { own: string; bridge: string; launcher: string };
 
 /** The bridge's identifier is the app's with this after it. */
 export const BRIDGE_SUFFIX = '.mcp';
+
+/**
+ * The launcher's own identifier. It is an app of its own, not a part of the
+ * desktop app's bundle, so it isn't named after the core's identifier; only
+ * its team is taken from the core's signer.
+ */
+export const LAUNCHER_ID = 'app.offlane.launcher';
 
 const requirementOf = (team: string, id: string) =>
   `anchor apple generic and certificate leaf[subject.OU] = "${team}" and identifier "${id}"`;
@@ -144,17 +151,26 @@ export function requirementsFor(signer: Signer): Requirements {
   return {
     own: requirementOf(signer.team, signer.id),
     bridge: requirementOf(signer.team, signer.id + BRIDGE_SUFFIX),
+    launcher: requirementOf(signer.team, LAUNCHER_ID),
   };
 }
 
 const isId = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
+/** The programs a peer is checked against, in the order the addon is asked. */
+const ASKED: readonly Exclude<PeerCode, 'unknown'>[] = [
+  'own',
+  'bridge',
+  'launcher',
+];
+
 /**
  * The peer as the first gate sees it, from what the addon's `peerOf` found
- * when asked with `[own, bridge]`. Its code is `own` or `bridge` only when
- * its signature holds and it passes exactly that one requirement; anything
- * else, both included, is `unknown`. Null when the answer can't be read.
+ * when asked with `[own, bridge, launcher]`. Its code names a program only
+ * when its signature holds and it passes exactly that one requirement;
+ * anything else, two or more included, is `unknown`. Null when the answer
+ * can't be read.
  */
 export function peerFrom(found: unknown): PeerInfo | null {
   if (typeof found !== 'object' || found === null) return null;
@@ -162,14 +178,14 @@ export function peerFrom(found: unknown): PeerInfo | null {
   if (!isId(uid) || !isId(pid)) return null;
   if (
     !Array.isArray(passes) ||
-    passes.length !== 2 ||
+    passes.length !== ASKED.length ||
     !passes.every((pass) => typeof pass === 'boolean')
   ) {
     return null;
   }
-  const [own, bridge] = passes as [boolean, boolean];
-  let code: PeerCode = 'unknown';
-  if (valid === true && own !== bridge) code = own ? 'own' : 'bridge';
+  const passed = ASKED.filter((_, i) => passes[i] === true);
+  const code: PeerCode =
+    valid === true && passed.length === 1 ? passed[0] : 'unknown';
   return { uid, pid, code };
 }
 
@@ -196,7 +212,7 @@ export function verifyPeerWith(
   addon: PeerAddon,
   requirements: Requirements,
 ): VerifyPeer {
-  const list = [requirements.own, requirements.bridge] as const;
+  const list = ASKED.map((program) => requirements[program]);
   return (socket) => {
     const fd = fdOf(socket);
     if (fd === null) return null;

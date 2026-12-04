@@ -368,6 +368,9 @@ export interface LauncherService {
   actions(request: unknown): ActionDescriptor[];
   search(request: unknown): SearchResponse;
   cancelSearch(): void;
+  /** Forgets the views open and stops the search under way, for a client
+   *  that used them and went; nothing else it keeps is touched. */
+  dropViews(): void;
   searched(text: unknown): void;
   holdItems(request: unknown): Promise<HeldState | null>;
   release(request: unknown): void;
@@ -1691,6 +1694,10 @@ export function createLauncherService(
       };
     },
     cancelSearch: () => files.cancel(),
+    dropViews: () => {
+      files.cancel();
+      views.clear();
+    },
     // What was searched lately, for ↑ in the empty field: memory only.
     searched: (text) => {
       pastSearches = addSearch(pastSearches, text);

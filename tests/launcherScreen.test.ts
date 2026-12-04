@@ -35,6 +35,7 @@ import type { CoreElectron } from '../src/electron/types';
 import type { LauncherFace } from '../src/launcher';
 import { serveCore, type Serving } from '../src/serve';
 import { proofFor } from '../src/transport/handshake';
+import type { PeerCode } from '../src/transport/peer';
 
 const root = path.resolve(__dirname, '..');
 const uid = process.getuid?.() ?? 0;
@@ -87,8 +88,9 @@ type Served = {
 };
 
 /** The core as its own process puts it together, served on a socket. Its
- *  notifications are refused, as when macOS won't show them. */
-async function served(): Promise<Served> {
+ *  notifications are refused, as when macOS won't show them. Each peer is
+ *  taken for Offlane's own binary, or for what `code` says. */
+async function served(code: () => PeerCode = () => 'own'): Promise<Served> {
   const dir = path.join(home, `c${(made += 1)}`);
   mkdirSync(path.join(dir, 'userData'), { recursive: true });
   const wakes: (() => void)[] = [];
@@ -149,7 +151,7 @@ async function served(): Promise<Served> {
     log: () => {},
     onLost: () => {},
     tmpdir: dir,
-    verifyPeer: () => ({ uid, pid: 4321, code: 'own' }),
+    verifyPeer: () => ({ uid, pid: 4321, code: code() }),
     appSecret: async () => appSecret,
   });
   cleanups.push(async () => {
@@ -182,11 +184,15 @@ type Screen = {
 
 /** The desktop app on a connection of its own, following the launcher's
  *  topics; with `answer`, it answers hotkeys and effects as given. */
-async function appOn(file: string, answer = true): Promise<Screen> {
+async function appOn(
+  file: string,
+  answer = true,
+  kind: 'app' | 'launcher' = 'app',
+): Promise<Screen> {
   const client = await connect(
     file,
     (challenge) => ({
-      client: 'app',
+      client: kind,
       version: '1.0.0',
       build: 'packaged' as const,
       proof: proofFor(
@@ -497,3 +503,75 @@ describe('the launcher’s screen over the socket', { timeout: 60_000 }, () => {
     assert.deepEqual(remote, local);
   });
 });
+
+describe(
+  'Offlane’s launcher on a connection of its own',
+  { timeout: 60_000 },
+  () => {
+    test('is the screen, and what it opened goes when its connection does', async () => {
+      const { serving } = await served(() => 'launcher');
+      const first = await appOn(serving.file, true, 'launcher');
+      assert.equal(first.client.welcome?.principal.kind, 'launcher');
+      assert.deepEqual(first.client.welcome?.scopes, [
+        'catalog.read',
+        'launcher',
+      ]);
+      await first.client.call('launcher.attach');
+      await first.next('turnOn');
+
+      const ran = (await first.client.call('launcher.run', {
+        itemId: 'command:create-quicklink',
+        action: 'run',
+        query: '',
+      })) as { value: { kind: string; viewId?: string } };
+      assert.equal(ran.value.kind, 'push');
+      const viewId = ran.value.viewId as string;
+      // The form is open: what is sent is checked against it.
+      const open = await refusal(
+        first.client.call('launcher.submitForm', { viewId, values: {} }),
+      );
+      assert.doesNotMatch(open.message, /isn’t open|Not a form that is open/);
+
+      // Gone with its connection: one that comes again starts clean.
+      first.client.close();
+      await until(() => serving.sessions.size === 0);
+      const again = await appOn(serving.file, true, 'launcher');
+      const gone = await refusal(
+        again.client.call('launcher.submitForm', { viewId, values: {} }),
+      );
+      assert.match(gone.message, /Not a form that is open/);
+      // And it is refused everything that isn't the launcher's or the tool
+      // list's.
+      for (const method of ['settings.get', 'sessions.list', 'grants.list']) {
+        assert.equal((await refusal(again.client.call(method))).code, -32003);
+      }
+    });
+
+    test('views stay while another connection uses the launcher, and go with the last that did', async () => {
+      let next: PeerCode = 'launcher';
+      const { serving } = await served(() => next);
+      const launcher = await appOn(serving.file, true, 'launcher');
+      const ran = (await launcher.client.call('launcher.run', {
+        itemId: 'command:create-quicklink',
+        action: 'run',
+        query: '',
+      })) as { value: { viewId?: string } };
+      const submit = (screen: Screen) =>
+        refusal(
+          screen.client.call('launcher.submitForm', {
+            viewId: ran.value.viewId,
+            values: {},
+          }),
+        );
+      next = 'own';
+      const app = await appOn(serving.file, false);
+      await app.client.call('launcher.search', { requestId: 1, query: '' });
+      // Still open: the form only says what was sent doesn't fit it.
+      assert.doesNotMatch((await submit(launcher)).message, /Not a form/);
+      // The launcher used them last; they go with its connection.
+      launcher.client.close();
+      await until(() => serving.sessions.size === 1);
+      assert.match((await submit(app)).message, /Not a form that is open/);
+    });
+  },
+);
