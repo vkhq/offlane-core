@@ -561,7 +561,10 @@ describe('the launcher’s test server', { timeout: 120_000 }, () => {
   });
 
   test('won’t start without the development secret, with one that isn’t one, or over something already there, and leaves nothing', async () => {
-    const tmpdir = await mkdtemp(path.join(home, 'refused-'));
+    // Beside the suite's folder, not in it: a Mac's temporary folder is long,
+    // and the server's socket must fit beneath this one.
+    const tmpdir = await mkdtemp(path.join(os.tmpdir(), 'oltr-'));
+    cleanups.push(() => rm(tmpdir, { recursive: true, force: true }));
     const socket = path.join(home, 'refused.sock');
     for (const env of [{}, { OFFLANE_DEV_SECRET: 'not hex' }]) {
       await assert.rejects(startLauncherTestServer({ socket, env, tmpdir }));
@@ -581,7 +584,10 @@ describe('the launcher’s test server', { timeout: 120_000 }, () => {
   });
 
   test('stops once, removing its socket and every file it made', async () => {
-    const tmpdir = await mkdtemp(path.join(home, 'stops-'));
+    // Beside the suite's folder, not in it: a Mac's temporary folder is long,
+    // and the server's socket must fit beneath this one.
+    const tmpdir = await mkdtemp(path.join(os.tmpdir(), 'olts-'));
+    cleanups.push(() => rm(tmpdir, { recursive: true, force: true }));
     const socket = path.join(home, 'stops.sock');
     const server = await startLauncherTestServer({
       socket,
