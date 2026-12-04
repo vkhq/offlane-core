@@ -337,6 +337,17 @@ describe('what the core says of itself', () => {
     );
   });
 
+  test('says whether it started at login, and whether opening the app then failed', () => {
+    const plain = fakeLife().life.status();
+    assert.equal(plain.startedAtLogin, false);
+    assert.equal(plain.appOpenFailed, false);
+    const failed = fakeLife(undefined, {
+      login: () => ({ startedAtLogin: true, appOpenFailed: true }),
+    }).life.status();
+    assert.equal(failed.startedAtLogin, true);
+    assert.equal(failed.appOpenFailed, true);
+  });
+
   test('still answers when what the launcher does can’t be told', () => {
     const fake = fakeLife(undefined, {
       launcher: () => {

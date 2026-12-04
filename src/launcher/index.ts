@@ -355,6 +355,9 @@ export interface LauncherService {
   apps(): AppIndex | null;
   /** Whether it is turned on. */
   isOn(): boolean;
+  /** Gets it ready to answer at once, while it is on: the list of apps
+   *  scanned again, and the database open for what keeps things in it. */
+  warm(): Promise<void>;
   /** What the page asks on every show. */
   state(): LauncherState;
   /** The panel has shown, or has hidden and cleared itself. */
@@ -1534,6 +1537,12 @@ export function createLauncherService(
     store,
     apps: () => apps,
     isOn: () => on,
+    warm: async () => {
+      if (!on) return;
+      // The database is opened once for every feature using it: snippets
+      // open it as they read, and clipboard history as it starts watching.
+      await Promise.all([apps?.refresh(), snippets.start(), syncClipboard()]);
+    },
     // Asked on every show: which hidden-until-enabled tools to list, what
     // use has taught the launcher, for ranking, and how to write numbers.
     state: (): LauncherState => {

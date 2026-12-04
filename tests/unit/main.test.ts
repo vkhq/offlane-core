@@ -29,8 +29,14 @@ import type { CoreHost } from '../../src/electron/process';
 import type { CoreElectron } from '../../src/electron/types';
 import type { ComposeOptions, Core } from '../../src/index';
 import type { CoreLife } from '../../src/lifecycle';
+import {
+  AGENT_LABEL,
+  RESTART_EXIT_CODE,
+  RESTART_NOTE,
+} from '../../src/lifecycle/login';
 import type * as MainModule from '../../src/main';
 import type { ServeContext } from '../../src/serve';
+import { ListenError } from '../../src/transport/server';
 
 let main: typeof MainModule;
 let dir: string;
@@ -615,5 +621,265 @@ describe('running the core', () => {
     assert.match(text, /Running\./);
     assert.match(text, /Stopped\./);
     assert.ok(existsSync(path.join(data, 'Logs')));
+  });
+
+  describe('started at login', () => {
+    const atLogin = ['/x/Offlane', '--core', '--login'];
+
+    /** A core with a launcher that is on or off, recording warming. */
+    function loginCore(calls: string[], on = true): Core {
+      return {
+        ...fakeCore(calls),
+        launcher: {
+          service: {
+            warm: async () => void calls.push('warm'),
+            isOn: () => on,
+          },
+        },
+      } as unknown as Core;
+    }
+
+    function loginDeps(
+      fake: ReturnType<typeof fakeHost>,
+      more: Partial<MainModule.RunCoreDeps> = {},
+    ): Partial<MainModule.RunCoreDeps> {
+      return deps(fake, {
+        argv: atLogin,
+        env: {},
+        compose: () => {
+          fake.calls.push('compose');
+          return loginCore(fake.calls);
+        },
+        serve: async () => {
+          fake.calls.push('serve');
+          return { close: async () => {}, clients: () => [] };
+        },
+        openApp: async () => void fake.calls.push('openApp'),
+        ...more,
+      });
+    }
+
+    /** Lets the warming and the opening run. */
+    const opened = async () => {
+      for (let i = 0; i < 5; i += 1) await settle();
+    };
+
+    test('opens the app once, after listening and warming the launcher, and says so in its status', async () => {
+      const fake = fakeHost(fresh());
+      fake.ready();
+      let login: (() => unknown) | null = null;
+      await main.runCore(
+        loginDeps(fake, {
+          life: (_core, given) => {
+            login = given.login;
+            return { joined() {}, ended() {} } as unknown as CoreLife;
+          },
+        }),
+      );
+      await opened();
+      assert.deepEqual(fake.calls.slice(-5), [
+        'compose',
+        'serve',
+        'core.start',
+        'warm',
+        'openApp',
+      ]);
+      assert.deepEqual(login!(), {
+        startedAtLogin: true,
+        appOpenFailed: false,
+      });
+    });
+
+    test('a start not at login opens nothing', async () => {
+      const fake = fakeHost(fresh());
+      fake.ready();
+      let login: (() => unknown) | null = null;
+      await main.runCore(
+        loginDeps(fake, {
+          argv: ['/x/Offlane', '--core'],
+          life: (_core, given) => {
+            login = given.login;
+            return { joined() {}, ended() {} } as unknown as CoreLife;
+          },
+        }),
+      );
+      await opened();
+      assert.ok(!fake.calls.includes('warm'));
+      assert.ok(!fake.calls.includes('openApp'));
+      assert.deepEqual(login!(), {
+        startedAtLogin: false,
+        appOpenFailed: false,
+      });
+    });
+
+    test('not when the launcher is off, nor when the app is already connected', async () => {
+      const off = fakeHost(fresh());
+      off.ready();
+      await main.runCore(
+        loginDeps(off, { compose: () => loginCore(off.calls, false) }),
+      );
+      const there = fakeHost(fresh());
+      there.ready();
+      await main.runCore(
+        loginDeps(there, {
+          serve: async () => ({
+            close: async () => {},
+            clients: () => [{ kind: 'app' }],
+          }),
+        }),
+      );
+      await opened();
+      assert.ok(off.calls.includes('warm'));
+      assert.ok(!off.calls.includes('openApp'));
+      assert.ok(there.calls.includes('warm'));
+      assert.ok(!there.calls.includes('openApp'));
+    });
+
+    test('a failure to open is in the status, and not tried again', async () => {
+      const fake = fakeHost(fresh());
+      fake.ready();
+      let tries = 0;
+      let login: (() => unknown) | null = null;
+      await main.runCore(
+        loginDeps(fake, {
+          openApp: async () => {
+            tries += 1;
+            throw new Error('Opening Offlane failed (1).');
+          },
+          life: (_core, given) => {
+            login = given.login;
+            return { joined() {}, ended() {} } as unknown as CoreLife;
+          },
+        }),
+      );
+      await opened();
+      assert.equal(tries, 1);
+      assert.deepEqual(login!(), { startedAtLogin: true, appOpenFailed: true });
+      assert.deepEqual(fake.exits, []);
+    });
+
+    test('under launchd a restart ends with the restart code, and the core started again leaves the app as it was', async () => {
+      const data = fresh();
+      const fake = fakeHost(data);
+      fake.ready();
+      let launchd: boolean | null = null;
+      await main.runCore(
+        loginDeps(fake, {
+          env: { XPC_SERVICE_NAME: AGENT_LABEL },
+          life: (_core, given) => {
+            launchd = given.launchd;
+            return {
+              joined() {},
+              ended: () => void fake.calls.push('life.ended'),
+              restarting: true,
+            } as unknown as CoreLife;
+          },
+        }),
+      );
+      await opened();
+      assert.equal(launchd, true);
+      fake.quit();
+      await opened();
+      assert.deepEqual(fake.exits, [RESTART_EXIT_CODE]);
+      assert.ok(existsSync(path.join(data, 'core', RESTART_NOTE)));
+
+      // launchd starts it again, with --login once more.
+      const again = fakeHost(data);
+      again.ready();
+      await main.runCore(
+        loginDeps(again, { env: { XPC_SERVICE_NAME: AGENT_LABEL } }),
+      );
+      await opened();
+      assert.ok(!again.calls.includes('openApp'));
+      assert.ok(!existsSync(path.join(data, 'core', RESTART_NOTE)));
+    });
+
+    test('not under launchd, a restart ends with 0 and leaves no note', async () => {
+      const data = fresh();
+      const fake = fakeHost(data);
+      fake.ready();
+      await main.runCore(
+        loginDeps(fake, {
+          life: () =>
+            ({
+              joined() {},
+              ended() {},
+              restarting: true,
+            }) as unknown as CoreLife,
+        }),
+      );
+      fake.quit();
+      await opened();
+      assert.deepEqual(fake.exits, [0]);
+      assert.ok(!existsSync(path.join(data, 'core', RESTART_NOTE)));
+    });
+
+    test('Stop under launchd ends with 0, so launchd leaves it stopped', async () => {
+      const fake = fakeHost(fresh());
+      fake.ready();
+      await main.runCore(
+        loginDeps(fake, {
+          env: { XPC_SERVICE_NAME: AGENT_LABEL },
+          life: () =>
+            ({
+              joined() {},
+              ended() {},
+              restarting: false,
+            }) as unknown as CoreLife,
+        }),
+      );
+      fake.quit();
+      await opened();
+      assert.deepEqual(fake.exits, [0]);
+    });
+
+    test('under launchd, another core already serving ends this one with 0; otherwise with 1', async () => {
+      for (const [env, code] of [
+        [{ XPC_SERVICE_NAME: AGENT_LABEL }, 0],
+        [{}, 1],
+      ] as const) {
+        const fake = fakeHost(fresh());
+        fake.ready();
+        await assert.rejects(
+          main.runCore(
+            loginDeps(fake, {
+              env,
+              serve: async () => {
+                throw new ListenError('already-running');
+              },
+            }),
+          ),
+        );
+        assert.deepEqual(fake.exits, [code]);
+        assert.ok(!fake.calls.includes('openApp'));
+      }
+    });
+
+    test('a quit while it warms opens nothing', async () => {
+      const fake = fakeHost(fresh());
+      fake.ready();
+      let warmed!: () => void;
+      await main.runCore(
+        loginDeps(fake, {
+          compose: () =>
+            ({
+              ...fakeCore(fake.calls),
+              launcher: {
+                service: {
+                  warm: () =>
+                    new Promise<void>((resolve) => (warmed = resolve)),
+                  isOn: () => true,
+                },
+              },
+            }) as unknown as Core,
+        }),
+      );
+      await settle();
+      fake.quit();
+      warmed();
+      await opened();
+      assert.ok(!fake.calls.includes('openApp'));
+      assert.deepEqual(fake.exits, [0]);
+    });
   });
 });

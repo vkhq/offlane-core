@@ -509,6 +509,38 @@ describe(
       );
     });
 
+    test('warming has the list of apps and clipboard history ready once it resolves', async () => {
+      const { core } = headless((made) => {
+        const { store } = launcherOf(made).service;
+        store.setSettings({
+          clipboardHistory: {
+            ...store.getSettings().clipboardHistory,
+            enabled: true,
+          },
+        });
+      });
+      const launcher = launcherOf(core);
+      assert.equal(launcher.service.isOn(), true);
+      await launcher.service.warm();
+      assert.ok(launcher.service.apps());
+      // Its database is open, and the watcher keeping copies is running.
+      assert.equal(launcher.activity().clipboardHistory, 'on');
+      // Warming again changes nothing.
+      await launcher.service.warm();
+      assert.equal(launcher.activity().clipboardHistory, 'on');
+    });
+
+    test('warming a launcher turned off does nothing', async () => {
+      const { core } = headless((made) =>
+        launcherOf(made).service.store.setSettings({ enabled: false }),
+      );
+      const { service } = launcherOf(core);
+      assert.equal(service.isOn(), false);
+      await service.warm();
+      assert.equal(service.apps(), null);
+      assert.equal(launcherOf(core).activity().clipboardHistory, 'off');
+    });
+
     test('the launcher’s methods answer with the service as it is now', async () => {
       const { core } = headless(() => {});
       const { service } = launcherOf(core);

@@ -16,7 +16,9 @@
 //   the restart, as at any stop; then the core restarts as the person's
 //   Restart does (see lifecycle.ts): it stops as at quit and, once it has let
 //   go of its socket, starts the binary at the same path, now the new
-//   version's, with --core. Clients reconnect to that one.
+//   version's, with --core. Clients reconnect to that one. A core launchd
+//   started at login starts nothing itself: it ends with the restart code,
+//   and launchd starts the new version's (see login.ts).
 // - Gone: the core stops as at quit, and nothing starts in its place.
 //
 // A client newer than the core asks for the same restart (`restart()`).

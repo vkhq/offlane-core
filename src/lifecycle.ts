@@ -19,6 +19,7 @@ import type { Principal } from '../shared/core/principal';
 import type { ToolJob } from '../shared/tools';
 import type { Job } from '../shared/types';
 import type { LauncherActivity } from './launcher/life';
+import type { LoginStatus } from './lifecycle/login';
 
 /** How often the signed feed of newer toolkit builds is asked again. */
 export const FEED_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -67,6 +68,11 @@ export type CoreStatus = {
   /** What the launcher's service does on its own here, such as keeping
    *  clipboard history; absent where it doesn't run in the core. */
   launcher?: LauncherActivity;
+  /** Started at login: with --login, as launchd starts it then (see
+   *  lifecycle/login.ts). */
+  startedAtLogin: boolean;
+  /** Opening the app at login was tried and failed; it isn't tried again. */
+  appOpenFailed: boolean;
 };
 
 /** Where a principal goes in a list: the app, a launcher, then grants by
@@ -339,6 +345,9 @@ export interface LifeDeps {
   /** What the launcher's service is doing on its own; null, or none given,
    *  where it doesn't run here. */
   launcher?: () => LauncherActivity | null;
+  /** Whether it was started at login, and whether opening the app then
+   *  failed; neither, where none is given. */
+  login?: () => LoginStatus;
   /** Asks the signed feed for newer toolkit builds. */
   checkFeed: () => Promise<unknown>;
   /** Asks this Mac again what it can do. */
@@ -437,6 +446,16 @@ export class CoreLife {
       downloads: downloadsUnderWay(deps.downloads.list()),
       connections: tally(deps.clients()),
       ...(launcher && { launcher }),
+      ...this.#login(),
+    };
+  }
+
+  /** How the core started; a plain start if that can't be told. */
+  #login(): LoginStatus {
+    const login = this.#deps.login?.();
+    return {
+      startedAtLogin: login?.startedAtLogin ?? false,
+      appOpenFailed: login?.appOpenFailed ?? false,
     };
   }
 

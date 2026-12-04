@@ -41,6 +41,8 @@ const status: CoreStatus = {
   jobs: [],
   downloads: 0,
   connections: [],
+  startedAtLogin: false,
+  appOpenFailed: false,
 };
 
 function made(running = 0) {

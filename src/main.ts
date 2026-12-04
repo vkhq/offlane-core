@@ -41,6 +41,17 @@ import {
   type BundleWatch,
   type BundleWatchDeps,
 } from './lifecycle/bundle';
+import {
+  afterStop,
+  failedStartCode,
+  LoginStart,
+  noteRestart,
+  openInBackground,
+  startedByLaunchd,
+  takeRestartNote,
+  wantsLogin,
+  type LoginStatus,
+} from './lifecycle/login';
 import { serveSocket, type ServeContext } from './serve';
 import {
   CoreLife,
@@ -340,6 +351,11 @@ export interface LifeGiven {
   /** Restarts once the work under way has ended (`core.restart` with
    *  `whenIdle`), as a new version of the app put in place does. */
   restartWhenIdle: () => StopAnswer;
+  /** Started by launchd: a restart ends the process with the restart code
+   *  and starts nothing itself (see lifecycle/login.ts). */
+  launchd: boolean;
+  /** Whether it was started at login, and whether opening the app failed. */
+  login: () => LoginStatus;
   log: CoreLog;
 }
 
@@ -374,8 +390,13 @@ export function startLife(core: Core, given: LifeGiven): CoreLife {
     },
     signals: process,
     quit: () => electron.app.quit(),
-    relaunch: () =>
-      startDetached(restartCommand(process.execPath, process.argv), write),
+    // Under launchd, launchd starts it again once it ends with the restart
+    // code: a copy started here would be ended with its process group.
+    relaunch: () => {
+      if (afterStop({ restarting: true, launchd: given.launchd }).relaunch) {
+        startDetached(restartCommand(process.execPath, process.argv), write);
+      }
+    },
     note: (note) => electron.notifier.make({ ...note, buttons: [] }),
     showInApp: (job) => core.hub.emit(APP_SHOW_TOPIC, { job }),
     openApp: (job) => {
@@ -387,6 +408,7 @@ export function startLife(core: Core, given: LifeGiven): CoreLife {
       if (command) startDetached(command, write);
     },
     log: write,
+    login: given.login,
   });
   addCoreMethods(core.registry, {
     life,
@@ -416,6 +438,12 @@ export interface RunCoreDeps {
   /** Watches the app's bundle beneath the core for a new version, or none
    *  (see lifecycle/bundle.ts), doing what `hooks` say; null, none. */
   bundle: ((hooks: BundleHooks) => BundleWatch) | null;
+  /** The arguments and environment it was started with: --login, and
+   *  whether launchd started it. */
+  argv: readonly string[];
+  env: Readonly<Record<string, string | undefined>>;
+  /** Opens the app in the background, at login; rejects if it couldn't. */
+  openApp: () => Promise<void>;
 }
 
 /** What the bundle's watch is given by the core's process. */
@@ -459,8 +487,10 @@ export interface RunningCore {
 export async function runCore(
   given: Partial<RunCoreDeps> = {},
 ): Promise<RunningCore> {
+  const host = given.host ?? electronHost();
+  const argv = given.argv ?? process.argv;
   const deps: RunCoreDeps = {
-    host: given.host ?? electronHost(),
+    host,
     compose: given.compose ?? composeCore,
     electron: given.electron ?? electronForCore,
     tools: given.tools ?? bundledTools,
@@ -470,8 +500,19 @@ export async function runCore(
     stopMs: given.stopMs ?? SHUTDOWN_MS,
     life: given.life === undefined ? startLife : given.life,
     bundle: null,
+    argv,
+    env: given.env ?? process.env,
+    openApp:
+      given.openApp ??
+      (() =>
+        openInBackground({
+          execPath: process.execPath,
+          argv,
+          packaged: host.packaged,
+        })),
   };
-  const { host } = deps;
+  const atLogin = wantsLogin(deps.argv);
+  const launchd = startedByLaunchd(deps.env);
   deps.bundle =
     given.bundle === undefined
       ? (hooks) => watchOwnBundle(host.packaged, hooks)
@@ -486,11 +527,39 @@ export async function runCore(
 
   const log = deps.openLog(logs);
   deps.route(log);
-  log.write('info', `Offlane's core ${coreVersion} starting (${process.pid}).`);
+  log.write(
+    'info',
+    `Offlane's core ${coreVersion} starting (${process.pid})${
+      atLogin ? ' at login' : ''
+    }${launchd ? ', by launchd' : ''}.`,
+  );
+  /** The core's own folder, where a restart under launchd leaves its note. */
+  const ownFolder = path.join(userData, 'core');
 
   let running = null as RunningCore | null;
   let stopping = false;
   let bundle: BundleWatch | null = null;
+  let login: LoginStart | null = null;
+  /** The life's end, and the code the process ends with: the restart code
+   *  for a restart under launchd, which first leaves its note. */
+  const ended = (): number => {
+    running?.life?.ended();
+    const { code } = afterStop({
+      restarting: running?.life?.restarting ?? false,
+      launchd,
+    });
+    if (code !== 0) {
+      try {
+        noteRestart(ownFolder);
+      } catch (error) {
+        log.write(
+          'warn',
+          `The restart note couldn't be left: ${formatWithOptions({}, error)}`,
+        );
+      }
+    }
+    return code;
+  };
   const exit = (code: number) => {
     bundle?.close();
     log.close();
@@ -502,9 +571,10 @@ export async function runCore(
   const stop = async () => {
     const late = setTimeout(() => {
       log.write('warn', 'Stopping took too long; ending now.');
-      running?.life?.ended();
-      exit(0);
+      exit(ended());
     }, deps.stopMs);
+    // Not opened now, if it wasn't yet: the core is going.
+    login?.cancel();
     try {
       await running?.server?.close();
     } catch (error) {
@@ -518,12 +588,12 @@ export async function runCore(
     }
     clearTimeout(late);
     // A restart starts the new core only now, with the socket and what was
-    // kept let go of.
-    running?.life?.ended();
+    // kept let go of; under launchd, launchd starts it on this exit.
+    const code = ended();
     // An ended process can't be asked to quit again, so exiting here is
     // final: Electron's quit was held for this, and app.quit() would be
     // ignored inside it.
-    exit(0);
+    exit(code);
   };
 
   // Hooked before `ready`, so a quit that comes while the core starts up
@@ -616,6 +686,9 @@ export async function runCore(
         packaged: host.packaged,
         clients: () => now.server?.clients?.() ?? [],
         restartWhenIdle,
+        launchd,
+        login: () =>
+          login?.status() ?? { startedAtLogin: atLogin, appOpenFailed: false },
         log,
       });
     }
@@ -648,6 +721,26 @@ export async function runCore(
       bundle?.check();
     });
     log.write('info', 'Running.');
+    // Started at login: once listening, the launcher is warmed and the app
+    // opened in the background, unless it isn't wanted (see
+    // lifecycle/login.ts). Not waited for: the core runs either way.
+    if (atLogin && !stopping) {
+      const now = running;
+      login = new LoginStart({
+        warm: async () => {
+          await now.core.launcher?.service.warm();
+        },
+        launcherOn: () => now.core.launcher?.service.isOn() ?? false,
+        appConnected: () =>
+          (now.server?.clients?.() ?? []).some(
+            (principal) => principal.kind === 'app',
+          ),
+        openApp: deps.openApp,
+        restarted: () => takeRestartNote(ownFolder),
+        log: (line) => log.write('info', line),
+      });
+      login.run().catch(() => {});
+    }
     return running;
   };
 
@@ -667,7 +760,9 @@ export async function runCore(
         new Promise((resolve) => (late = setTimeout(resolve, deps.stopMs))),
       ]);
       clearTimeout(late);
-      exit(1);
+      // Under launchd, another core already serving isn't a failure to be
+      // started again every few seconds: this one ends with 0.
+      exit(failedStartCode(error, launchd));
     }
     throw error;
   }
