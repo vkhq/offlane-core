@@ -151,4 +151,38 @@ describe('the PATH of the person’s shell', () => {
     assert.ok(await until(() => gone(pid), 2000), 'it is gone');
     assert.deepEqual(await reading, []);
   });
+
+  test('a shell hung up for being slow is still killed if the process ends first', () => {
+    const pidFile = path.join(dir, 'late-pid');
+    const file = shell(
+      'late',
+      `trap '' HUP TERM; echo $$ > '${pidFile}'; while :; do sleep 0.05; done`,
+    );
+    const source = path.resolve(__dirname, '../../src/engine/external.ts');
+    // A process whose read times out, and which ends at once after.
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '-e',
+        `import(${JSON.stringify(source)}).then((m) => {
+          const readShellPath = m.readShellPath ?? m.default.readShellPath;
+          readShellPath(${JSON.stringify(file)}, 800).then(() => process.exit(0));
+        })`,
+      ],
+      { timeout: 10_000 },
+    );
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    let alive = true;
+    for (let tries = 0; tries < 60 && alive; tries += 1) {
+      try {
+        process.kill(pid, 0);
+        execFileSync('sleep', ['0.05']);
+      } catch {
+        alive = false;
+      }
+    }
+    assert.equal(alive, false, 'the shell is gone with the process');
+  });
 });

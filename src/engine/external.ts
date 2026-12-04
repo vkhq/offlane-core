@@ -128,7 +128,11 @@ function endShell(pid: number, wait = true): void {
     return;
   }
   if (!wait) return;
+  // Kept in `reading` until killed, so a process that ends before then
+  // still kills it as it goes.
+  reading.add(pid);
   setTimeout(() => {
+    reading.delete(pid);
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {
@@ -220,8 +224,8 @@ export function readShellPath(shell: string, ms = 5000): Promise<string[]> {
     // Ended with whatever it started (see endShell): something it started
     // may hold its output open once it is gone.
     const late = setTimeout(() => {
-      if (child.pid !== undefined) endShell(child.pid);
       finish();
+      if (child.pid !== undefined) endShell(child.pid);
     }, ms);
   });
 }
