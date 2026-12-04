@@ -14,8 +14,12 @@ on:
       - 'scripts/build-helper.sh'
       - 'scripts/build-peer-identity.sh'
       - 'scripts/build-launcher-native.sh'
+      - 'scripts/build-keychain-item.sh'
+      - 'src/lifecycle/launcherSecret.ts'
       - 'tests/peer-addon.test.ts'
       - 'tests/native-peer.test.ts'
+      - 'tests/keychain-addon.test.ts'
+      - 'tests/fixtures/keychain/**'
       - 'src/transport/**'
       - '.github/workflows/native.yml'
   workflow_call:
@@ -40,19 +44,34 @@ jobs:
       - run: npm ci
       - name: Build the peer identity addon
         run: sh scripts/build-peer-identity.sh native-out
+      - name: Build the Keychain item addon
+        run: sh scripts/build-keychain-item.sh native-out
       - name: Build the launcher's native part
         run: bash scripts/build-launcher-native.sh native-out
       - name: Build the Mac helper
         run: bash scripts/build-helper.sh native-out
       - name: What was built
         run: |
-          file native-out/peer_identity.node native-out/launcher_native.node native-out/offlane-helper
+          file native-out/peer_identity.node native-out/keychain_item.node native-out/launcher_native.node native-out/offlane-helper
           otool -l native-out/peer_identity.node | grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN' | head -20
           codesign -dv "$(node -p process.execPath)" 2>&1 | grep -E 'Identifier|TeamIdentifier' || true
       - name: Test it on this Mac
         env:
           OFFLANE_PEER_ADDON: ${{ github.workspace }}/native-out/peer_identity.node
         run: node --import tsx --test tests/peer-addon.test.ts tests/native-peer.test.ts
+      # A program reaches only the Keychain groups its entitlements list, so
+      # the test runs under a copy of Node signed ad hoc with a test group,
+      # as Offlane's own binary is signed with the real one.
+      - name: The Keychain item in a shared group, on this Mac
+        env:
+          OFFLANE_KEYCHAIN_ADDON: ${{ github.workspace }}/native-out/keychain_item.node
+          OFFLANE_KEYCHAIN_GROUP: TESTTEAM00.app.offlane
+        run: |
+          node_copy="$RUNNER_TEMP/node-with-group"
+          cp "$(node -p process.execPath)" "$node_copy"
+          codesign --force --sign - --entitlements tests/fixtures/keychain/entitlements.plist "$node_copy"
+          codesign -d --entitlements - "$node_copy"
+          "$node_copy" --import tsx --test tests/keychain-addon.test.ts
       - name: The helper starts and answers on this Mac
         run: |
           cp native-out/offlane-helper src/native/offlane-helper

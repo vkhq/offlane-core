@@ -42,6 +42,11 @@ import {
   type BundleWatchDeps,
 } from './lifecycle/bundle';
 import {
+  type LauncherSecret,
+  openLauncherSecret,
+  type OpenOptions,
+} from './lifecycle/launcherSecret';
+import {
   afterStop,
   failedStartCode,
   LoginStart,
@@ -444,6 +449,9 @@ export interface RunCoreDeps {
   env: Readonly<Record<string, string | undefined>>;
   /** Opens the app in the background, at login; rejects if it couldn't. */
   openApp: () => Promise<void>;
+  /** Finds the launcher's own secret in the Keychain: null in a core run
+   *  from a checkout, or where a packaged one can't reach it. */
+  launcherSecret: (options: OpenOptions) => Promise<LauncherSecret | null>;
 }
 
 /** What the bundle's watch is given by the core's process. */
@@ -510,6 +518,7 @@ export async function runCore(
           argv,
           packaged: host.packaged,
         })),
+    launcherSecret: given.launcherSecret ?? openLauncherSecret,
   };
   const atLogin = wantsLogin(deps.argv);
   const launchd = startedByLaunchd(deps.env);
@@ -660,6 +669,14 @@ export async function runCore(
       () => bundle?.changed() ?? false,
     );
     const tools = deps.tools();
+    // The launcher's own secret, which a packaged core keeps in a Keychain
+    // item Offlane's launcher reads too. Found before the core is put
+    // together, so erasing Offlane's data can replace it.
+    const launcherSecret = await deps.launcherSecret({
+      packaged: host.packaged,
+      coreDir: __dirname,
+      log: (line) => log.write('info', line),
+    });
     const core = deps.compose({
       dataRoot: userData,
       isPackaged: host.packaged,
@@ -673,6 +690,9 @@ export async function runCore(
       launcher: true,
       launcherAlone: true,
       pageOpen: pageOpenInCore,
+      eraseElsewhere: launcherSecret
+        ? () => launcherSecret.replace()
+        : undefined,
     });
     running = { core, server: null, life: null };
     // The core's own life, before any client can call core.*. It only
@@ -709,8 +729,19 @@ export async function runCore(
         // so it stops as at any quit.
         lost: stopOnce,
         env: deps.env,
+        launcherSecret: launcherSecret ? () => launcherSecret.get() : undefined,
       });
     }
+    // Made the first time a packaged core runs, and only once the socket is
+    // this core's, so the launcher finds it before it first connects. Not
+    // waited for: the core runs either way, and the launcher's first hello
+    // asks again.
+    launcherSecret?.ensure().catch((error: unknown) => {
+      log.write(
+        'warn',
+        `The launcher's secret couldn't be made: ${formatWithOptions({}, error)}`,
+      );
+    });
     // A quit that came while the socket was being taken stops the core
     // before its work starts, rather than straight after.
     if (!stopping) core.start();

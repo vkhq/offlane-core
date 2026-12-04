@@ -30,6 +30,11 @@ import {
 } from '../shared/core/principal';
 import { grantableScopes, scopes } from '../shared/core/scopes';
 import { LAGGED_TOPIC, topicNames, topicRules } from '../shared/core/topics';
+import {
+  LAUNCHER_SECRET_ACCOUNT,
+  LAUNCHER_SECRET_SERVICE,
+} from '../src/lifecycle/launcherSecret';
+import { SHARED_GROUP_SUFFIX } from '../src/native/keychain';
 import { LAUNCHER_ID } from '../src/native/peer';
 import { DEV_SECRET_FILE } from '../src/serve';
 import { DEV_SECRET_ENV, PROTOCOL } from '../src/transport/handshake';
@@ -124,6 +129,13 @@ export type ApiSchema = {
     event: { params: Schema };
     clients: Record<string, ClientSchema>;
     development: { variable: string; file: string; description: string };
+    /** Where a packaged launcher finds the secret it answers with. */
+    launcherSecret: {
+      service: string;
+      account: string;
+      group: string;
+      description: string;
+    };
   };
   methods: Record<string, MethodSchema>;
   topics: Record<string, TopicSchema>;
@@ -1016,6 +1028,12 @@ export function apiSchema(root: string): ApiSchema {
         variable: DEV_SECRET_ENV,
         file: DEV_SECRET_FILE,
         description: `A core run from a checkout (build "development") asks no proof: every client proves itself with the development secret instead, 32 bytes sent as 64 lowercase hex digits in hello.dev. Where the runtime it runs on is signed by a team, it still turns away a peer it can tell is one of Offlane's other programs; the launcher's test server never reads a signature at all, so the secret is its only check on any Mac. The core takes it from ${DEV_SECRET_ENV} when it is started with one, or else makes one; either way it writes the 32 bytes to ${DEV_SECRET_FILE} in the socket's folder, readable by the person alone, and removes it when it stops. A development client, such as a launcher, takes the same from ${DEV_SECRET_ENV} or reads that file. A packaged core never reads or takes it.`,
+      },
+      launcherSecret: {
+        service: LAUNCHER_SECRET_SERVICE,
+        account: LAUNCHER_SECRET_ACCOUNT,
+        group: `<team>${SHARED_GROUP_SUFFIX}`,
+        description: `A packaged launcher answers the challenge with its own secret, never the app's: hello.proof is HMAC-SHA256 under it of the nonce's 32 bytes then the connection id's UTF-8 bytes, as 64 lowercase hex digits. The secret is 32 bytes, made by a packaged core the first time it runs and kept in one generic-password item of the data-protection keychain (kSecUseDataProtectionKeychain), with service ${LAUNCHER_SECRET_SERVICE}, account ${LAUNCHER_SECRET_ACCOUNT} and access group <team>${SHARED_GROUP_SUFFIX}, where <team> is the Team ID that signed Offlane. The launcher reads it there, with the same App Group in its com.apple.security.application-groups entitlement; it never makes, changes or removes it. The item stays on this Mac and is readable once the Mac has been unlocked after starting. Erasing Offlane's data replaces it with a new one, so a launcher whose proof is refused reads it again before it tries again. A core run from a checkout never makes or reads it.`,
       },
     },
     methods,

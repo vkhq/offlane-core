@@ -77,6 +77,7 @@ const noTools: ToolModules = {
 };
 
 const appSecret = randomBytes(32);
+const launcherSecret = randomBytes(32);
 let made = 0;
 
 type Served = {
@@ -153,6 +154,7 @@ async function served(code: () => PeerCode = () => 'own'): Promise<Served> {
     tmpdir: dir,
     verifyPeer: () => ({ uid, pid: 4321, code: code() }),
     appSecret: async () => appSecret,
+    launcherSecret: async () => launcherSecret,
   });
   cleanups.push(async () => {
     await serving.close();
@@ -195,8 +197,9 @@ async function appOn(
       client: kind,
       version: '1.0.0',
       build: 'packaged' as const,
+      // Each of Offlane's programs answers with its own secret.
       proof: proofFor(
-        appSecret,
+        kind === 'launcher' ? launcherSecret : appSecret,
         Buffer.from(challenge.nonce, 'hex'),
         challenge.connection,
       ).toString('hex'),

@@ -737,6 +737,7 @@ describe(
       const { server, secret } = await served();
       const { addon } = signedRuntime(true);
       const appSecret = randomBytes(32);
+      const launcherSecret = randomBytes(32);
       const dir = await mkdtemp(path.join(home, 'p-'));
       const packaged = await serveCore({
         core: server.core,
@@ -753,6 +754,7 @@ describe(
         env: { OFFLANE_DEV_SECRET: secret },
         verifyPeer: verifyPeerWith(addon, requirementsFor(SIGNED_NODE)),
         appSecret: async () => appSecret,
+        launcherSecret: async () => launcherSecret,
       });
       cleanups.push(() => packaged.close());
       const asked = [
@@ -768,8 +770,8 @@ describe(
         assert.equal(refused.error?.code, -32001, JSON.stringify(over));
         await until(() => launcher.closed);
       }
-      // The same peer with the app's proof is let in, so it was the secret
-      // that was refused and nothing else.
+      // The same peer with the launcher's own proof is let in, so it was the
+      // secret that was refused and nothing else.
       const proved = await HandClient.open(packaged.file);
       cleanups.push(() => proved.close());
       const welcome = await proved.hello(
@@ -777,7 +779,7 @@ describe(
         { build: 'packaged' },
         ({ nonce, connection }) => ({
           proof: proofFor(
-            appSecret,
+            launcherSecret,
             Buffer.from(nonce, 'hex'),
             connection,
           ).toString('hex'),

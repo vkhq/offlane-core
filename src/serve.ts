@@ -83,6 +83,11 @@ export type ServeOptions = {
   verifyPeer?: VerifyPeer;
   /** For tests: the app's secret, in place of the one the Keychain seals. */
   appSecret?: () => Promise<Uint8Array>;
+  /** The launcher's own secret, from its Keychain item (see
+   *  lifecycle/launcherSecret.ts). Asked only by a packaged core, when a
+   *  client says it is the launcher; without it the launcher is turned
+   *  away. */
+  launcherSecret?: () => Promise<Uint8Array>;
   /** For tests: the temporary folder, the person's id and the system. */
   tmpdir?: string;
   uid?: number;
@@ -241,6 +246,9 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
       packaged,
       version: options.version,
       appSecret,
+      // Only a packaged core asks a launcher for its own secret's answer; a
+      // development launcher proves itself with the development secret.
+      launcherSecret: packaged ? options.launcherSecret : undefined,
       // A packaged core never reads or takes the development secret.
       devSecret: packaged ? undefined : () => devSecret,
       grants: (key) => core.grants.verifyKey(key),
@@ -374,6 +382,8 @@ export type ServeContext = {
   lost: () => void;
   /** The environment the core was started with. */
   env?: Readonly<Record<string, string | undefined>>;
+  /** The launcher's own secret, in a packaged core that has one. */
+  launcherSecret?: () => Promise<Uint8Array>;
 };
 
 /** Serves the core from its own process, as main.ts runs it. */
@@ -390,4 +400,5 @@ export const serveSocket = (
     log: context.log,
     onLost: context.lost,
     env: context.env,
+    launcherSecret: context.launcherSecret,
   });

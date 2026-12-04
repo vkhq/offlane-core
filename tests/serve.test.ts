@@ -136,6 +136,7 @@ function fakeTool() {
 }
 
 const appSecret = randomBytes(32);
+const launcherSecret = randomBytes(32);
 let made = 0;
 
 type Served = {
@@ -190,6 +191,7 @@ async function serve(
     tmpdir: dir,
     ...(options.verify !== false && { verifyPeer }),
     appSecret: async () => appSecret,
+    launcherSecret: async () => launcherSecret,
     ...(options.env && { env: options.env }),
   });
   cleanups.push(async () => {
@@ -247,6 +249,17 @@ const appHello = (challenge: { nonce: string; connection: string }) => ({
   build: 'packaged' as const,
   proof: proofFor(
     appSecret,
+    Buffer.from(challenge.nonce, 'hex'),
+    challenge.connection,
+  ).toString('hex'),
+});
+
+/** The launcher's hello, answered with its own secret. */
+const launcherHello = (challenge: { nonce: string; connection: string }) => ({
+  ...appHello(challenge),
+  client: 'launcher',
+  proof: proofFor(
+    launcherSecret,
     Buffer.from(challenge.nonce, 'hex'),
     challenge.connection,
   ).toString('hex'),
@@ -476,11 +489,10 @@ describe('the core served on its socket', { timeout: 60_000 }, () => {
     const { service, screens } = fakeLauncherService();
     addLauncherMethods(core.registry, { service, screens });
     next('launcher');
-    const launcher = await connect(
-      serving.file,
-      (challenge) => ({ ...appHello(challenge), client: 'launcher' }),
-      { verifyServer: () => true, reconnect: false },
-    );
+    const launcher = await connect(serving.file, launcherHello, {
+      verifyServer: () => true,
+      reconnect: false,
+    });
     cleanups.push(() => launcher.close());
     assert.deepEqual(launcher.welcome?.principal, {
       kind: 'launcher',
@@ -519,6 +531,33 @@ describe('the core served on its socket', { timeout: 60_000 }, () => {
     await call(app, 'settings.get');
   });
 
+  test('turns away the launcher answering with the app’s secret, and the app with the launcher’s', async () => {
+    const { serving, next } = await serve();
+    next('launcher');
+    await assert.rejects(
+      connect(
+        serving.file,
+        (challenge) => ({ ...appHello(challenge), client: 'launcher' }),
+        { verifyServer: () => true, reconnect: false },
+      ),
+    );
+    await assert.rejects(
+      connect(
+        serving.file,
+        (challenge) => ({ ...launcherHello(challenge), client: 'app' }),
+        { verifyServer: () => true, reconnect: false },
+      ),
+    );
+    // Each with its own is let in.
+    next('launcher');
+    const launcher = await connect(serving.file, launcherHello, {
+      verifyServer: () => true,
+      reconnect: false,
+    });
+    cleanups.push(() => launcher.close());
+    assert.equal(launcher.welcome?.principal.kind, 'launcher');
+  });
+
   test('turns away the launcher from the app’s own binary, and without the proof', async () => {
     const { serving, next } = await serve();
     next('launcher');
@@ -533,6 +572,7 @@ describe('the core served on its socket', { timeout: 60_000 }, () => {
         { verifyServer: () => true, reconnect: false },
       ),
     );
+
     const raw = await handClient(serving.file);
     const challenge = (await raw.next()) as {
       params: { nonce: string; connection: string };
@@ -975,6 +1015,13 @@ describe('the API schema', { timeout: 60_000 }, () => {
     }
     assert.equal(development.variable, 'OFFLANE_DEV_SECRET');
     assert.equal(development.file, DEV_SECRET_FILE);
+    // Where a packaged launcher finds its own secret, named exactly, with
+    // the group left to the team that signs it.
+    const { launcherSecret } = schema.connection;
+    assert.equal(launcherSecret.service, 'app.offlane.launcher-secret');
+    assert.equal(launcherSecret.account, 'launcher');
+    assert.equal(launcherSecret.group, '<team>.app.offlane');
+    assert.match(launcherSecret.description, /never the app's/);
   });
 
   test('holds a message to its method, both ways', () => {

@@ -57,7 +57,7 @@ const errorOf = (outcome: object) => {
 const report: StorageReport = { dataFolder: '~/Data', total: 0, items: [] };
 
 /** Methods over an inventory that notes what it is asked. */
-function made() {
+function made(over: Partial<StorageMethodsDeps> = {}) {
   const asked: string[] = [];
   const storage: StorageMethodsDeps['storage'] = {
     report: async () => {
@@ -73,7 +73,7 @@ function made() {
     },
   };
   const registry = new Registry({ hidden: [dir] });
-  addStorageMethods(registry, { storage });
+  addStorageMethods(registry, { storage, ...over });
   return { registry, asked };
 }
 
@@ -100,6 +100,54 @@ describe('storage as methods', () => {
       `eraseAll except ${APP_STORAGE_ITEMS.join(',')}`,
       'reveal toolkits',
     ]);
+  });
+
+  test('Erase All also replaces the launcher’s secret kept outside the data folder', async () => {
+    const elsewhere: string[] = [];
+    const { registry, asked } = made({
+      eraseElsewhere: async () => void elsewhere.push('replaced'),
+    });
+    value(await registry.call('storage.eraseAll', app, {}));
+    assert.deepEqual(asked, [`eraseAll except ${APP_STORAGE_ITEMS.join(',')}`]);
+    assert.deepEqual(elsewhere, ['replaced']);
+    // Clearing one item leaves it alone.
+    value(await registry.call('storage.clear', app, { id: 'launcher' }));
+    assert.deepEqual(elsewhere, ['replaced']);
+    // Nor can anything but the app reach it.
+    for (const who of [grant, launcher]) {
+      errorOf(await registry.call('storage.eraseAll', who, {}));
+    }
+    assert.deepEqual(elsewhere, ['replaced']);
+  });
+
+  test('Erase All tries both, whichever fails, and says the first failure', async () => {
+    const failing = made({
+      eraseElsewhere: async () => {
+        throw new Error('The Keychain couldn’t do what was asked.');
+      },
+    });
+    const refused = errorOf(
+      await failing.registry.call('storage.eraseAll', app, {}),
+    );
+    assert.equal(refused.code, errorCodes.failed);
+    assert.equal(failing.asked.length, 1);
+
+    // The inventory failing still lets the secret be replaced.
+    let reached = false;
+    const broken = new Registry({ hidden: [dir] });
+    addStorageMethods(broken, {
+      storage: {
+        report: async () => report,
+        clear: async () => {},
+        eraseAll: async () => {
+          throw new Error('A file couldn’t be removed.');
+        },
+        revealPath: async () => null,
+      },
+      eraseElsewhere: async () => void (reached = true),
+    });
+    errorOf(await broken.call('storage.eraseAll', app, {}));
+    assert.ok(reached);
   });
 
   test('what the window keeps is the app’s to clear, not a method’s', async () => {

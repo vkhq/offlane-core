@@ -48,6 +48,7 @@ after(async () => {
 });
 
 const appSecret = randomBytes(32);
+const launcherSecret = randomBytes(32);
 const devSecret = randomBytes(32);
 const KEY = 'olk_session_test_key';
 const OTHER_KEY = 'olk_second_grant_key';
@@ -184,6 +185,7 @@ const start = async (
       packaged,
       version: '1.2.0',
       appSecret: async () => appSecret,
+      launcherSecret: async () => launcherSecret,
       devSecret: () => devSecret,
       grants: (key) => grants[key] ?? null,
       ...over.handshake,
@@ -504,7 +506,15 @@ test('unknown kinds, and the launcher from any program but its own, are refused'
 test('Offlane’s launcher is let in as the launcher, and reaches nothing else', async () => {
   const world = await start({ peer: { code: 'launcher' } });
   const client = await dial(world.file);
-  const answer = await hello(client, appHello(client, { client: 'launcher' }));
+  const answer = await hello(
+    client,
+    appHello(client, {
+      client: 'launcher',
+      proof: proofFor(launcherSecret, client.nonce, client.connection).toString(
+        'hex',
+      ),
+    }),
+  );
   assert.deepEqual(answer.result, {
     protocol: 1,
     core: '1.2.0',

@@ -100,6 +100,13 @@ export type HandshakeEnv = {
    */
   appSecret: () => Promise<Uint8Array>;
   /**
+   * The launcher's own 32-byte secret, which the core keeps in a Keychain
+   * item only Offlane's signed programs can read. Asked only by a packaged
+   * core, and only when a client says it is the launcher. Absent where the
+   * core has none, and then the launcher is turned away.
+   */
+  launcherSecret?: () => Promise<Uint8Array>;
+  /**
    * The development secret beside the socket. Asked only by a development
    * core; a packaged core never reads it. Null when there is none.
    */
@@ -305,8 +312,9 @@ const challengeBytes = (nonce: Uint8Array, connection: string): Buffer =>
   Buffer.concat([Buffer.from(nonce), Buffer.from(connection, 'utf8')]);
 
 /**
- * The answer to a challenge: HMAC-SHA256 under the app's secret of the
- * nonce's 32 bytes followed by the connection id's UTF-8 bytes.
+ * The answer to a challenge: HMAC-SHA256, under the secret of the program
+ * answering (the app's or the launcher's), of the nonce's 32 bytes followed
+ * by the connection id's UTF-8 bytes.
  */
 export function proofFor(
   secret: Uint8Array,
@@ -435,13 +443,18 @@ export async function handshake(
     // for the answer to its challenge, which needs a secret only Offlane's
     // own signed programs can read from the Keychain. The launcher is held
     // to it as the app is: what it may reach (clipboard history, snippets,
-    // scripts) is no less worth taking. In a development core the
-    // development secret stands for both.
+    // scripts) is no less worth taking. Each answers with its own secret,
+    // never the other's, so a launcher that was taken over can't pass as the
+    // app. In a development core the development secret stands for both.
     if (hello.key !== undefined) refuse('bad-hello');
     if (env.packaged) {
       if (hello.proof === undefined) refuse('proof');
-      const secret = await env.appSecret();
+      const secret =
+        kind.principal === 'launcher'
+          ? await env.launcherSecret?.()
+          : await env.appSecret();
       if (
+        !secret ||
         !proofMatches(secret, context.nonce, context.connection, hello.proof)
       ) {
         refuse('proof');

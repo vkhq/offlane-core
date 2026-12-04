@@ -170,6 +170,9 @@ export interface ComposeOptions {
   /** How the app clears what only its window holds (Chromium's caches and
    *  the page's data), for Settings › Storage to list and clear in order. */
   appStorage?: Partial<Record<StorageItemId, StorageAction>>;
+  /** What Erase All also removes outside the data folder: in a packaged
+   *  core, the launcher's secret in the Keychain, made again at once. */
+  eraseElsewhere?: () => Promise<void>;
   /** The system's temporary folder: recordings and pages taken out of PDFs
    *  are kept there. Tests give their own. */
   tempDir?: string;
@@ -946,7 +949,10 @@ export function composeCore(options: ComposeOptions): Core {
   addToolkitMethods(registry, { toolkits, externalTools });
 
   // Settings › Storage.
-  addStorageMethods(registry, { storage: inventory });
+  addStorageMethods(registry, {
+    storage: inventory,
+    eraseElsewhere: options.eraseElsewhere,
+  });
 
   // What tools' pages are told of this Mac. A speech language from Apple,
   // through macOS's engine, only when a person presses Download for it;

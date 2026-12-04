@@ -45,6 +45,7 @@ after(async () => {
 });
 
 const secret = randomBytes(32);
+const launcherSecret = randomBytes(32);
 const devSecret = randomBytes(32);
 const nonce = randomBytes(32);
 const connection = 'conn1';
@@ -60,6 +61,7 @@ const env = (over: Partial<HandshakeEnv> = {}): HandshakeEnv => ({
   packaged: true,
   version: '1.2.0',
   appSecret: async () => secret,
+  launcherSecret: async () => launcherSecret,
   devSecret: () => devSecret,
   grants: (key) => (key === KEY ? grant : null),
   ...over,
@@ -71,10 +73,18 @@ const peer = (code: PeerInfo['code']): PeerInfo => ({
   code,
 });
 
-const proof = (over: { nonce?: Buffer; connection?: string } = {}) =>
-  proofFor(secret, over.nonce ?? nonce, over.connection ?? connection).toString(
-    'hex',
-  );
+const proof = (
+  over: { nonce?: Buffer; connection?: string; secret?: Buffer } = {},
+) =>
+  proofFor(
+    over.secret ?? secret,
+    over.nonce ?? nonce,
+    over.connection ?? connection,
+  ).toString('hex');
+
+/** The launcher's answer, made with its own secret. */
+const launcherProof = (over: { nonce?: Buffer; connection?: string } = {}) =>
+  proof({ ...over, secret: launcherSecret });
 
 const appHello = (over: Record<string, unknown> = {}) => ({
   protocol: [1, 1],
@@ -249,7 +259,12 @@ test('unknown kinds are refused', async () => {
 });
 
 const launcherHello = (over: Record<string, unknown> = {}) =>
-  appHello({ client: 'launcher', version: '0.4.0', ...over });
+  appHello({
+    client: 'launcher',
+    version: '0.4.0',
+    proof: launcherProof(),
+    ...over,
+  });
 
 test('Offlane’s launcher, with the right proof, holds exactly the launcher and the tool list', async () => {
   const admitted = await judge(launcherHello(), 'launcher');
@@ -290,7 +305,7 @@ test('the launcher is refused from any program but Offlane’s launcher', async 
   await refused(judge(bridgeHello(), 'launcher'), 'peer');
 });
 
-test('the launcher is held to the app’s challenge in a packaged core', async () => {
+test('the launcher is held to its own challenge in a packaged core', async () => {
   // A program that connects and then becomes the launcher passes the
   // signature check; only the answer to the challenge tells it apart.
   await refused(
@@ -302,7 +317,17 @@ test('the launcher is held to the app’s challenge in a packaged core', async (
     'proof',
   );
   await refused(
-    judge(launcherHello({ proof: proof({ connection: 'conn2' }) }), 'launcher'),
+    judge(
+      launcherHello({ proof: launcherProof({ connection: 'conn2' }) }),
+      'launcher',
+    ),
+    'proof',
+  );
+  await refused(
+    judge(
+      launcherHello({ proof: launcherProof({ nonce: randomBytes(32) }) }),
+      'launcher',
+    ),
     'proof',
   );
   // It never sends a key, and a packaged core never takes the development
@@ -319,8 +344,77 @@ test('the launcher is held to the app’s challenge in a packaged core', async (
   );
 });
 
+test('the app’s secret never passes as the launcher’s, nor the launcher’s as the app’s', async () => {
+  // A launcher that was taken over can't pass as the app with what it
+  // reads, and the app's secret, which only the app can read, isn't the
+  // launcher's either.
+  await refused(judge(launcherHello({ proof: proof() }), 'launcher'), 'proof');
+  await refused(judge(appHello({ proof: launcherProof() })), 'proof');
+  // Even were the two one program, each kind is held to its own secret.
+  let launcherAsked = 0;
+  let appAsked = 0;
+  const counting: Partial<HandshakeEnv> = {
+    appSecret: async () => {
+      appAsked += 1;
+      return secret;
+    },
+    launcherSecret: async () => {
+      launcherAsked += 1;
+      return launcherSecret;
+    },
+  };
+  await judge(appHello(), 'own', counting);
+  assert.deepEqual([appAsked, launcherAsked], [1, 0]);
+  await judge(launcherHello(), 'launcher', counting);
+  assert.deepEqual([appAsked, launcherAsked], [1, 1]);
+});
+
+test('a packaged core with no launcher’s secret turns the launcher away', async () => {
+  // Where the Keychain item can't be reached, no answer is enough: not the
+  // app's, not one made with nothing.
+  for (const proofOf of [launcherProof(), proof()]) {
+    await refused(
+      judge(launcherHello({ proof: proofOf }), 'launcher', {
+        launcherSecret: undefined,
+      }),
+      'proof',
+    );
+  }
+  // A secret of the wrong length counts as none.
+  const short = randomBytes(16);
+  await refused(
+    judge(
+      launcherHello({
+        proof: proofFor(short, nonce, connection).toString('hex'),
+      }),
+      'launcher',
+      { launcherSecret: async () => short },
+    ),
+    'proof',
+  );
+  // A Keychain that can't be read lets nothing through.
+  await assert.rejects(
+    judge(launcherHello(), 'launcher', {
+      launcherSecret: async () => {
+        throw new Error('Keychain locked');
+      },
+    }),
+    (error) => !(error instanceof HandshakeRefused),
+  );
+  // The app is let in all the same.
+  const admitted = await judge(appHello(), 'own', {
+    launcherSecret: undefined,
+  });
+  assert.deepEqual(admitted.principal, { kind: 'app' });
+});
+
 test('a development launcher is let in by the development secret alone', async () => {
-  const development = { packaged: false };
+  // A development core never asks for the launcher's own secret: it is a
+  // packaged core's alone, and asking would reach for the Keychain.
+  const development: Partial<HandshakeEnv> = {
+    packaged: false,
+    launcherSecret: () => assert.fail('the launcher’s secret was asked for'),
+  };
   const devLauncher = (over: Record<string, unknown> = {}) =>
     launcherHello({
       build: 'development',
@@ -562,13 +656,16 @@ test('no refusal’s words hold the key, the proof or a secret', async () => {
   const secrets = [
     KEY,
     proof(),
+    launcherProof(),
     secret.toString('hex'),
+    launcherSecret.toString('hex'),
     devSecret.toString('hex'),
     secret.toString('base64'),
   ];
   const attempts = [
     judge(bridgeHello({ key: KEY }), 'own'),
     judge(appHello({ proof: proof({ connection: 'x' }) })),
+    judge(launcherHello({ proof: proof() }), 'launcher'),
     judge(appHello({ dev: devSecret.toString('hex') })),
     judge(bridgeHello(), 'bridge', { grants: () => null }),
   ];

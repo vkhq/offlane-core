@@ -22,6 +22,9 @@ export type StorageMethodsDeps = {
     StorageInventory,
     'report' | 'clear' | 'eraseAll' | 'revealPath'
   >;
+  /** What Erase All also removes that isn't in the data folder: the
+   *  launcher's secret in the Keychain, in a packaged core. */
+  eraseElsewhere?: () => Promise<void>;
 };
 
 /** What the app's window keeps, which the app clears itself, in the order
@@ -87,16 +90,27 @@ export function addStorageMethods(
   );
 
   // Every item that can be cleared but the person's own files and the
-  // app's window's: each is tried even if one fails, and the first failure
-  // is thrown. The app clears its own after this, and then asks for the
-  // report.
+  // app's window's, then what is kept outside the data folder: each is
+  // tried even if one fails, and the first failure is thrown. The app
+  // clears its own after this, and then asks for the report.
   registry.add(
     defineMethod({
       name: 'storage.eraseAll',
       scope: 'storage',
       params: none,
       run: async (): Promise<void> => {
-        await storage.eraseAll(APP_STORAGE_ITEMS);
+        let failure: unknown = null;
+        try {
+          await storage.eraseAll(APP_STORAGE_ITEMS);
+        } catch (error) {
+          failure = error;
+        }
+        try {
+          await deps.eraseElsewhere?.();
+        } catch (error) {
+          failure ??= error;
+        }
+        if (failure) throw failure;
       },
     }),
   );
