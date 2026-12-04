@@ -18,6 +18,12 @@
 // let go of, its dialogs as cancelled, what it reported as never said. The
 // service keeps running.
 //
+// What the service tells its screen as the panel shows (a copied link, the
+// front app, runs that ended, what is held, files found) is also kept here
+// until the panel hides, as the page keeps it, so a search can be answered
+// as it is to be drawn (`launcher.native.search`, see ordered.ts). Later
+// parts of such an answer go to the screen that asked, and to no other.
+//
 // No Electron import: the hub and the service come in as functions, so the
 // tests run under plain Node.
 
@@ -29,15 +35,31 @@ import {
   type LauncherScreenContext,
   type LauncherScreenRequest,
   type LauncherTopic,
+  type NativeSearchAnswer,
 } from '../../shared/core/launcherApi';
-import { ownerKey, type OwnerKey } from '../../shared/core/owner';
+import {
+  LOCAL_CONNECTION,
+  ownerKey,
+  type OwnerKey,
+} from '../../shared/core/owner';
 import type { Effect } from '../../shared/launcher/effects';
+import type { HeldState } from '../../shared/launcher/held';
 import type {
+  LauncherContext,
+  LauncherItem,
   LauncherSettingsState,
   OpenAtLogin,
+  ResultsChunk,
 } from '../../shared/launcher/types';
+import type { LauncherView, ViewPatch } from '../../shared/launcher/views';
 import type { CarryOut } from './effects';
 import type { LauncherFace } from './index';
+import {
+  type FilesFound,
+  NO_CONTEXT,
+  type ShowContext,
+  withSecondary,
+} from './ordered';
 
 /** How long the core waits for its screen to answer, by what it asked.
  *  One not answered by then ends as refused or cancelled. */
@@ -108,6 +130,25 @@ interface Screen {
   leave(replaced: boolean): void;
 }
 
+/** What the panel has been told since it showed, as the page keeps it. */
+export interface ToldThisShow {
+  shown: ShowContext;
+  held: HeldState | null;
+}
+
+/** An answer worked out again from the files found so far. */
+type Answer = (files: FilesFound) => Omit<NativeSearchAnswer, 'seq' | 'part'>;
+
+/** A search answered in order whose later parts are still to come. */
+interface Ordered {
+  connection: string;
+  seq: number;
+  /** The service's request the files are found for. */
+  requestId: number;
+  part: number;
+  answer: Answer;
+}
+
 /** Why an answer from a connection is refused. */
 const NOT_THE_SCREEN = "This connection isn't the launcher's screen.";
 const NOT_ASKED = 'Nothing was asked by that id.';
@@ -123,6 +164,13 @@ export class LauncherScreens {
   #closed = false;
   /** The connection the service's views and search are for, if any. */
   #viewsFor: string | null = null;
+  /** What the panel was told since it showed. */
+  #shown: ShowContext = { ...NO_CONTEXT };
+  #held: HeldState | null = null;
+  /** The latest files found, for the request they answer. */
+  #files: ResultsChunk | null = null;
+  /** The search answered in order whose later parts are still to come. */
+  #ordered: Ordered | null = null;
 
   /** What the service asks: the screen of the moment, or the safe answer. */
   readonly face: LauncherFace;
@@ -133,7 +181,10 @@ export class LauncherScreens {
 
   constructor(deps: LauncherScreensDeps) {
     this.#deps = deps;
-    this.face = faceSlot(() => this.#current?.face ?? null);
+    this.face = faceSlot(
+      () => this.#current?.face ?? null,
+      (channel, data) => this.#told(channel, data),
+    );
   }
 
   /** The screen in this process, which answers the service itself. */
@@ -171,6 +222,126 @@ export class LauncherScreens {
     this.#join(new ConnectedScreen(connection, owner, this.#deps));
   }
 
+  // --- What the panel was told this show, and searches answered in order --
+
+  /** What the panel has been told since it showed. */
+  told(): ToldThisShow {
+    return {
+      shown: { ...this.#shown, finished: [...this.#shown.finished] },
+      held: this.#held,
+    };
+  }
+
+  /** The panel is about to show, or has hidden: what it was told is
+   *  forgotten, and a search's later parts aren't sent. */
+  forgetShow(): void {
+    this.#shown = { ...NO_CONTEXT };
+    this.#held = null;
+    this.#files = null;
+    this.#ordered = null;
+  }
+
+  /** A run said what macOS wouldn't let Offlane do: shown first until the
+   *  panel hides. */
+  refused(words: string): void {
+    this.#shown = { ...this.#shown, refused: words };
+  }
+
+  /**
+   * Answers a search in order for `connection`: part 0 now, worked out with
+   * what files were already found for `requestId`; each later lot of files
+   * is the whole answer again, a part higher, sent to that connection while
+   * it is the launcher's screen, until one is `done`. A newer search ends
+   * the older one's parts.
+   */
+  ordered(
+    connection: string,
+    seq: number,
+    requestId: number,
+    answer: Answer,
+  ): NativeSearchAnswer {
+    const first = { seq, part: 0, ...answer(this.#filesFor(requestId)) };
+    this.#ordered = first.done
+      ? null
+      : { connection, seq, requestId, part: 0, answer };
+    return first;
+  }
+
+  #filesFor(requestId: number): FilesFound {
+    const chunk = this.#files;
+    if (chunk?.requestId !== requestId) return { items: [], done: false };
+    return {
+      items: chunk.items.map(({ item }) => item),
+      done: chunk.done,
+      ...(chunk.note !== undefined && { note: chunk.note }),
+    };
+  }
+
+  /** What the service tells the screen, kept for the rest of the show. */
+  #told(channel: string, data: unknown) {
+    switch (channel) {
+      case 'launcher:context': {
+        const context = data as LauncherContext;
+        const now = { ...this.#shown };
+        if (context.clipboardHost) now.clipboardHost = context.clipboardHost;
+        if (context.copied) now.copied = context.copied;
+        if (context.frontApp) now.frontApp = context.frontApp;
+        if (context.finder) now.finder = context.finder;
+        if (context.justNow) now.justNow = context.justNow;
+        this.#shown = now;
+        return;
+      }
+      case 'launcher:finished':
+        this.#shown = {
+          ...this.#shown,
+          finished: Array.isArray(data) ? (data as LauncherItem[]) : [],
+        };
+        return;
+      case 'launcher:jobs':
+        this.#shown = {
+          ...this.#shown,
+          running: Array.isArray(data) && data.length > 0,
+        };
+        return;
+      case 'launcher:held':
+        this.#held = (data as HeldState | null) ?? null;
+        return;
+      case 'launcher:results':
+        this.#files = data as ResultsChunk;
+        this.#later();
+        return;
+    }
+  }
+
+  /** Files came for the search answered in order: its next part. */
+  #later() {
+    const ordered = this.#ordered;
+    if (ordered?.requestId !== this.#files?.requestId || !ordered) return;
+    ordered.part += 1;
+    let next: NativeSearchAnswer;
+    try {
+      next = {
+        seq: ordered.seq,
+        part: ordered.part,
+        ...ordered.answer(this.#filesFor(ordered.requestId)),
+      };
+    } catch (error) {
+      this.#ordered = null;
+      this.#log(`A search couldn't be answered again: ${error}`);
+      return;
+    }
+    if (next.done) this.#ordered = null;
+    // Only to the screen that asked, while it still is the screen.
+    const now = this.#current;
+    const asked =
+      ordered.connection === LOCAL_CONNECTION
+        ? now instanceof LocalScreen
+        : now instanceof ConnectedScreen &&
+          now.connection === ordered.connection;
+    if (asked && now) now.face.publish('launcher:native-results', next);
+    else this.#ordered = null;
+  }
+
   /** Whether this connection is the launcher's screen now. */
   isScreen(connection: string): boolean {
     const now = this.#current;
@@ -180,6 +351,7 @@ export class LauncherScreens {
   /** A connection closed: if it was the screen, there is none now; if its
    *  views were open or its search under way, they go with it. */
   forgetConnection(connection: string): void {
+    if (this.#ordered?.connection === connection) this.#ordered = null;
     const now = this.#current;
     if (now instanceof ConnectedScreen && now.connection === connection) {
       this.#current = null;
@@ -272,6 +444,7 @@ export class LauncherScreens {
       this.#log(`The launcher's screen couldn't be let go of: ${error}`);
     }
     if (!showed) return;
+    this.forgetShow();
     try {
       this.#deps.hidden();
     } catch (error) {
@@ -581,9 +754,22 @@ class ConnectedScreen implements Screen {
  * choice, and work that waits for the first paint waits a second, as it
  * would after one.
  */
-function faceSlot(screen: () => LauncherFace | null): LauncherFace {
+function faceSlot(
+  screen: () => LauncherFace | null,
+  told: (channel: string, data: unknown) => void,
+): LauncherFace {
   return {
-    publish: (channel, data) => screen()?.publish(channel, data),
+    publish: (channel, data) => {
+      // Kept first: what is kept is never more than what was told.
+      try {
+        told(channel, data);
+      } catch (error) {
+        console.error(
+          `[launcher] What the screen was told wasn't kept: ${error}`,
+        );
+      }
+      screen()?.publish(channel, withViewSecondary(channel, data));
+    },
     visible: () => screen()?.visible() ?? false,
     turnOn: () => screen()?.turnOn(),
     turnOff: () => screen()?.turnOff(),
@@ -611,3 +797,28 @@ function faceSlot(screen: () => LauncherFace | null): LauncherFace {
     runsChanged: () => screen()?.runsChanged(),
   };
 }
+
+/** A view's list rows told to the screen, each section saying what ⌘↵ runs
+ *  on its rows; anything else as it is. */
+function withViewSecondary(channel: string, data: unknown): unknown {
+  if (channel === 'launcher:push-view') {
+    const pushed = data as { viewId: string; view: LauncherView };
+    return { ...pushed, view: viewWithSecondary(pushed.view) };
+  }
+  if (channel === 'launcher:view-patch') {
+    const patch = data as ViewPatch;
+    if (patch.op === 'set-items') {
+      return { ...patch, payload: withSecondary(patch.payload) };
+    }
+    if (patch.op === 'replace') {
+      return { ...patch, payload: viewWithSecondary(patch.payload) };
+    }
+  }
+  return data;
+}
+
+/** A list view with what ⌘↵ runs on its rows; any other view as it is. */
+export const viewWithSecondary = (view: LauncherView): LauncherView =>
+  view.type === 'list'
+    ? { ...view, sections: withSecondary(view.sections) }
+    : view;

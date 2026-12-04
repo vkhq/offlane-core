@@ -12,6 +12,10 @@
 // the core asks of it goes out as events to it alone (see
 // src/launcher/screen.ts), and it answers here, by method: only the screen
 // may, and only to what was asked of it.
+//
+// `launcher.native.search` answers a search as a face draws it, for a face
+// that decides nothing itself: the service's own answers put in order (see
+// src/launcher/ordered.ts), with what the panel was told this show.
 import path from 'node:path';
 
 import type {
@@ -20,7 +24,11 @@ import type {
   LauncherScreenContext,
 } from '../../shared/core/launcherApi';
 import { connectionOf, LOCAL_CONNECTION } from '../../shared/core/owner';
-import type { LauncherSettingsState } from '../../shared/launcher/types';
+import type {
+  ActionDescriptor,
+  LauncherSettingsState,
+  RunResult,
+} from '../../shared/launcher/types';
 import { checkHoldItems, checkRelease } from '../../shared/launcher/held';
 import { isValidAccelerator } from '../../shared/launcher/hotkey';
 import { checkTypedRequest } from '../../shared/launcher/params';
@@ -33,7 +41,13 @@ import type { Registry } from '../api/registry';
 import type { LauncherService, LauncherSettingsService } from '../launcher';
 import { checkPatch } from '../launcher';
 import { checkPaths } from '../launcher/intake';
-import type { LauncherScreens } from '../launcher/screen';
+import {
+  filterActions,
+  orderedAnswer,
+  type ToolRow,
+  withSecondary,
+} from '../launcher/ordered';
+import { type LauncherScreens, viewWithSecondary } from '../launcher/screen';
 import { checkSearch } from '../launcher/search';
 
 /** What the methods call: the service's own answers, nothing of its store. */
@@ -103,11 +117,26 @@ export type LauncherScreenMethods = Pick<
   | 'carriedOut'
   | 'settingsChanged'
   | 'usesViews'
+  | 'told'
+  | 'forgetShow'
+  | 'refused'
+  | 'ordered'
 >;
+
+/** What the search answered in order needs beside the service: the tools
+ *  as the launcher lists them, and each tool's own word for what ↵ does
+ *  with what is held ("Compress"). */
+export type LauncherOrderedDeps = {
+  tools: () => readonly ToolRow[];
+  toolAction: (toolId: string) => string | undefined;
+  /** For tests: the time use is weighed at. */
+  now?: () => number;
+};
 
 export type LauncherMethodsDeps = {
   service: LauncherMethodsService;
   screens: LauncherScreenMethods;
+  ordered?: LauncherOrderedDeps;
 };
 
 /** The longest of a page's short ids (a view's, a run's, a pin's), and of
@@ -188,6 +217,28 @@ const requestIdOf = (value: unknown) => text(value, MAX_REQUEST_ID);
 
 /** The connection a call came on. */
 const connection = (ctx: CallContext) => connectionOf(ctx.owner);
+
+/** A search to answer in order: what is typed, and which search this is,
+ *  counted up by the face. */
+function checkNativeSearch(raw: unknown): Params<'launcher.native.search'> {
+  const { text: typed, seq } = only(raw, ['text', 'seq']);
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) {
+    throw new Error('Invalid request');
+  }
+  // The service's own check of a search, length and all.
+  const { query } = checkSearch({ requestId: seq, query: typed });
+  return { text: query, seq };
+}
+
+/** What comes of a run, with what ⌘↵ runs on a pushed list's rows. */
+function withViewRows<T extends RunResult | null | { kind: string }>(
+  result: T,
+): T {
+  if (result && result.kind === 'push' && 'view' in result) {
+    return { ...result, view: viewWithSecondary(result.view) };
+  }
+  return result;
+}
 
 /** What a screen chose: the paths, or null for nothing. One answer only. */
 function checkChosen(raw: unknown): Params<'launcher.chosen'> {
@@ -273,8 +324,10 @@ function launcherMethod<N extends LauncherMethodName>(
 export function launcherMethods({
   service,
   screens,
+  ordered = { tools: () => [], toolAction: () => undefined },
 }: LauncherMethodsDeps): Method<unknown, unknown>[] {
   const { settings } = service;
+  const now = ordered.now ?? Date.now;
   /** Settings › Launcher as a change left it, told to the screen too. */
   const told = <T extends LauncherSettingsState>(state: T): T => {
     screens.settingsChanged(state);
@@ -292,6 +345,43 @@ export function launcherMethods({
       views(ctx);
       return service.search(request);
     }),
+    launcherMethod(
+      'launcher.native.search',
+      checkNativeSearch,
+      ({ text: query, seq }, ctx) => {
+        views(ctx);
+        // Asked of the service as the page asks it; the files it finds
+        // later come with its own request's id, which is this search's.
+        // While something is held nothing is searched for: only what can
+        // be done with it is listed.
+        const state = service.state();
+        const { shown, held } = screens.told();
+        const main = service.search({
+          requestId: seq,
+          query: held ? '' : query,
+        });
+        const typed =
+          held && held.what === 'files' && query.trim()
+            ? service.typed({ requestId: seq, text: query })
+            : null;
+        const tools = ordered.tools();
+        const at = now();
+        return screens.ordered(connection(ctx), seq, seq, (files) =>
+          orderedAnswer({
+            query,
+            now: at,
+            state,
+            tools,
+            main,
+            files,
+            shown,
+            held,
+            typed,
+            toolAction: ordered.toolAction,
+          }),
+        );
+      },
+    ),
     launcherMethod('launcher.cancel', none, (_, ctx) => {
       views(ctx);
       service.cancelSearch();
@@ -305,10 +395,13 @@ export function launcherMethods({
     launcherMethod('launcher.shown', none, (_, ctx) => {
       views(ctx);
       screens.shown(connection(ctx), true);
+      // What the last show was told is gone before this one is told more.
+      screens.forgetShow();
       service.shown();
     }),
     launcherMethod('launcher.hidden', none, (_, ctx) => {
       screens.shown(connection(ctx), false);
+      screens.forgetShow();
       service.hidden();
     }),
     launcherMethod(
@@ -316,12 +409,15 @@ export function launcherMethods({
       (raw) => {
         const request = object(raw);
         text(request.itemId);
+        if (request.filter !== undefined) text(request.filter, MAX_ID);
         return request as Params<'launcher.actions'>;
       },
-      // Checked again against what was listed this show.
-      (request, ctx) => {
+      // Checked again against what was listed this show. The filter is
+      // ours: the service is asked for the row's actions alone.
+      ({ itemId, filter }, ctx) => {
         views(ctx);
-        return service.actions(request);
+        const actions: ActionDescriptor[] = service.actions({ itemId });
+        return filter === undefined ? actions : filterActions(actions, filter);
       },
     ),
     launcherMethod(
@@ -334,9 +430,15 @@ export function launcherMethods({
       },
       // Named only by item id and action; checked again before anything is
       // done (see src/launcher/actions.ts).
-      (request, ctx) => {
+      async (request, ctx) => {
         views(ctx);
-        return service.run(request);
+        const acted = await service.run(request);
+        const result = acted.value;
+        // What macOS wouldn't let Offlane do is listed first this show.
+        if (result.kind === 'done' && result.refused) {
+          screens.refused(result.refused);
+        }
+        return { ...acted, value: withViewRows(result) };
       },
     ),
     launcherMethod('launcher.undo', none, () => service.undo()),
@@ -364,13 +466,13 @@ export function launcherMethods({
           ...(filter !== undefined && { filter: text(filter, MAX_ID) }),
         };
       },
-      ({ viewId, query, filter }, ctx) => {
+      async ({ viewId, query, filter }, ctx) => {
         views(ctx);
-        return service.viewSearch(
-          viewId,
-          query,
-          filter,
-        ) as Result<'launcher.viewSearch'>;
+        return withSecondary(
+          await (service.viewSearch(viewId, query, filter) as
+            | Result<'launcher.viewSearch'>
+            | Promise<Result<'launcher.viewSearch'>>),
+        );
       },
     ),
     launcherMethod(
@@ -396,11 +498,13 @@ export function launcherMethods({
           values: object(values) as Params<'launcher.submitForm'>['values'],
         };
       },
-      ({ viewId, values }, ctx) => {
+      async ({ viewId, values }, ctx) => {
         views(ctx);
-        return service.formSubmit(viewId, values) as Promise<
-          Result<'launcher.submitForm'>
-        >;
+        return withViewRows(
+          await (service.formSubmit(viewId, values) as Promise<
+            Result<'launcher.submitForm'>
+          >),
+        );
       },
     ),
     launcherMethod(
@@ -409,11 +513,13 @@ export function launcherMethods({
         const { viewId, tool } = only(raw, ['viewId', 'tool']);
         return { viewId: viewIdOf(viewId), tool: text(tool, MAX_ID) };
       },
-      ({ viewId, tool }, ctx) => {
+      async ({ viewId, tool }, ctx) => {
         views(ctx);
-        return service.formTool(viewId, tool) as Promise<
-          Result<'launcher.formTool'>
-        >;
+        return withViewRows(
+          await (service.formTool(viewId, tool) as Promise<
+            Result<'launcher.formTool'>
+          >),
+        );
       },
     ),
     launcherMethod(

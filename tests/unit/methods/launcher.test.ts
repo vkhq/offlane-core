@@ -53,6 +53,7 @@ function made() {
 /** Params each method accepts, for calling every one. */
 const goodParams: Record<string, unknown> = {
   'launcher.search': { requestId: 1, query: 'comp' },
+  'launcher.native.search': { text: 'comp', seq: 1 },
   'launcher.searched': { text: 'comp' },
   'launcher.actions': { itemId: 'tool:compress-video' },
   'launcher.run': { itemId: 'tool:compress-video', action: 'open', query: '' },
@@ -138,6 +139,7 @@ describe('the launcher as methods', () => {
   test('the calls that work in the views or the search make them their connection’s, and only those', async () => {
     const takesViews = [
       'launcher.search',
+      'launcher.native.search',
       'launcher.cancel',
       'launcher.shown',
       'launcher.actions',
@@ -213,6 +215,14 @@ describe('the launcher as methods', () => {
       ['launcher.searched', { text: 'x', more: 1 }],
       ['launcher.actions', null],
       ['launcher.actions', { itemId: 7 }],
+      ['launcher.actions', { itemId: 'tool:x', filter: 5 }],
+      ['launcher.actions', { itemId: 'tool:x', filter: 'x'.repeat(2000) }],
+      ['launcher.native.search', { text: 'a', seq: -1 }],
+      ['launcher.native.search', { text: 'a', seq: 1.5 }],
+      ['launcher.native.search', { text: 'a', seq: 'one' }],
+      ['launcher.native.search', { text: 7, seq: 1 }],
+      ['launcher.native.search', { text: 'x'.repeat(1001), seq: 1 }],
+      ['launcher.native.search', { text: 'a', seq: 1, tools: true }],
       ['launcher.run', ['tool:compress-video']],
       ['launcher.run', { itemId: 'tool:x', query: 'x'.repeat(5000) }],
       ['launcher.icons', { keys: 'a' }],

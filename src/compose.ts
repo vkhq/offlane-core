@@ -32,7 +32,9 @@ import type { StorageItemId } from '../shared/storage';
 import { partDirection } from '../shared/text/translationRoutes';
 import { type ToolkitId, toolkitNames } from '../shared/toolkits';
 import { engineOption, type Options, secretKeys } from '../shared/tools';
+import { catalog } from '../shared/tools/catalog';
 import type { JobStatus, SessionStatus } from '../shared/types';
+import { groups as toolGroups } from '../tools/groups';
 import { EventHub } from './api/events';
 import { Registry } from './api/registry';
 import { coreWorkers } from './electron/fork';
@@ -73,6 +75,7 @@ import { addEngineMethods } from './methods/engines';
 import { addGrantMethods } from './methods/grants';
 import { addJobMethods } from './methods/jobs';
 import { addLauncherMethods } from './methods/launcher';
+import { toolRows } from './launcher/ordered';
 import { addMacMethods } from './methods/mac';
 import {
   addMediaMethods,
@@ -1076,6 +1079,12 @@ export function composeCore(options: ComposeOptions): Core {
         quit: () => electron.app.quit(),
       })
     : null;
+  const launcherTools = toolRows(
+    catalog
+      .filter(({ manifest }) => toolNames.has(manifest.id))
+      .map(({ group, manifest }) => ({ ...manifest, group })),
+    toolGroups,
+  );
   function makeLauncher(
     deps: Parameters<typeof createLauncherService>[0],
   ): CoreLauncher {
@@ -1094,7 +1103,16 @@ export function composeCore(options: ComposeOptions): Core {
     // copied now, so the methods always answer with the service as it is.
     const served: LauncherService = Object.create(service);
     served.menu = (hotkey) => life.menu(hotkey);
-    addLauncherMethods(registry, { service: served, screens });
+    addLauncherMethods(registry, {
+      service: served,
+      screens,
+      // The tools as the launcher lists them, for searches answered in
+      // order: only those this core runs, from the catalogue's manifests.
+      ordered: {
+        tools: () => launcherTools,
+        toolAction: (toolId) => toolModules.launches.get(toolId)?.action,
+      },
+    });
     return {
       service,
       // Turned on, if it is, only once a screen can answer it.

@@ -2,12 +2,15 @@
 // page of text. Main makes them and the page shows them; Esc goes back. No
 // Electron, Node or React imports, so both sides and the unit tests load it.
 import { MIN_MATCH, matchQuality } from './rank';
-import type { LauncherItem, RunResult } from './types';
+import type { ActionId, LauncherItem, RunResult } from './types';
 
 /** A group of rows in a list view; one with no rows isn't shown. */
 export interface ViewSection {
   title?: string;
   items: LauncherItem[];
+  /** What ⌘↵ runs on each row that has something for it, by row id, for a
+   *  face that decides nothing itself. */
+  secondary?: Record<string, ActionId>;
 }
 
 /** A list view's choice of what to show (⌘P), such as one kind of thing. */

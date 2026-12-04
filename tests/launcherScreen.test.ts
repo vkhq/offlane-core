@@ -458,6 +458,278 @@ describe('the launcher’s screen over the socket', { timeout: 60_000 }, () => {
     await app.client.call('launcher.say', { note: 'Later' });
   });
 
+  test('a search is answered in order, its later parts to the screen alone, as the contract says', async () => {
+    const { serving } = await served();
+    const other = await appOn(serving.file);
+    const screen = await appOn(serving.file);
+    await other.client.subscribe(['launcher:native-results']);
+    await screen.client.subscribe(['launcher:native-results']);
+    await screen.client.call('launcher.attach');
+    await screen.client.call('launcher.shown');
+    const asked = (text: string, seq: number) => ({
+      jsonrpc: '2.0' as const,
+      id: seq,
+      method: 'launcher.native.search',
+      params: { text, seq },
+    });
+    for (const [text, seq] of [
+      ['', 1],
+      ['report', 2],
+    ] as const) {
+      const answer = await screen.client.call<{
+        seq: number;
+        part: number;
+        done: boolean;
+        sections: { heading: string }[];
+      }>('launcher.native.search', { text, seq });
+      const seen = conversation();
+      assert.deepEqual(
+        messageProblems(schema, 'client', asked(text, seq), seen),
+        [],
+      );
+      assert.deepEqual(
+        messageProblems(
+          schema,
+          'core',
+          { jsonrpc: '2.0', id: seq, result: answer },
+          seen,
+        ),
+        [],
+      );
+      assert.equal(answer.seq, seq);
+      assert.equal(answer.part, 0);
+      if (seq === 1) {
+        assert.equal(answer.done, true);
+        assert.ok(
+          answer.sections.some(({ heading }) => heading === 'Commands'),
+        );
+      }
+    }
+    // Files are looked for with Spotlight, which says when it is done,
+    // found or not: that last part comes to the screen alone.
+    await until(
+      () =>
+        screen.events.some(
+          (event) =>
+            event.topic === 'launcher:native-results' &&
+            (event.data as { done: boolean }).done,
+        ),
+      10_000,
+    );
+    const parts = screen.events
+      .filter((event) => event.topic === 'launcher:native-results')
+      .map((event) => event.data as { seq: number; part: number });
+    assert.ok(parts.every(({ seq }) => seq === 2));
+    // In order; a slow reader may be told only the latest of several.
+    assert.ok(parts.every(({ part }, at) => part > (parts[at - 1]?.part ?? 0)));
+    assert.deepEqual(
+      other.events.filter((event) => event.topic.startsWith('launcher:')),
+      [],
+    );
+    // Nor may the other answer for the screen.
+    const refused = await refusal(
+      other.client.call('launcher.context', { trusted: true }),
+    );
+    assert.equal(refused.code, -32000);
+  });
+
+  test('a second screen replaces the first, which is told it is detached', async () => {
+    const { serving } = await served();
+    const first = await appOn(serving.file);
+    const second = await appOn(serving.file);
+    await first.client.call('launcher.attach');
+    await first.next('turnOn');
+    await second.client.call('launcher.attach');
+    await until(() =>
+      first.events.some((event) => event.topic === 'launcher:detached'),
+    );
+    await second.next('turnOn');
+    await second.next('holdHotkey');
+    const before = first.events.length;
+    await second.client.call('launcher.context', { visible: true });
+    await second.client.call('launcher.say', { note: 'Hello' });
+    await until(() =>
+      second.events.some(
+        (event) =>
+          event.topic === 'launcher:context' &&
+          (event.data as { note?: string }).note === 'Hello',
+      ),
+    );
+    await wait(100);
+    assert.equal(first.events.length, before);
+    const refused = await refusal(
+      first.client.call('launcher.context', { visible: true }),
+    );
+    assert.match(refused.message, /isn't the launcher's screen/);
+  });
+
+  test('a timer the core ends reaches the screen as effects to carry out', async () => {
+    const { core, serving, wake } = await served();
+    const screen = await appOn(serving.file);
+    await screen.client.call('launcher.attach');
+    await screen.next('turnOn');
+    assert.ok(core.launcher);
+    core.launcher.service.store.saveJobs([
+      {
+        id: 'tea',
+        at: Date.now() - 1000,
+        kind: 'timer',
+        payload: { name: 'Tea', duration: 60_000 },
+      },
+    ]);
+    // Due while it runs, it is said at the next wake; macOS won't show the
+    // notification, so the screen is asked to beep and say so instead.
+    wake();
+    const asked = await screen.next('effects');
+    assert.deepEqual(asked.effects, [
+      { kind: 'beep' },
+      { kind: 'menuBarNote', text: 'Time’s up: Tea' },
+    ]);
+  });
+
+  test('a dialog the core asks for resumes with what the screen chose', async () => {
+    const { serving, dir } = await served();
+    const screen = await appOn(serving.file);
+    await screen.client.call('launcher.attach');
+    await screen.next('turnOn');
+    const file = path.join(dir, 'clip.mp4');
+    writeFileSync(file, 'not really a video');
+
+    const choosing = screen.client.call('launcher.choose');
+    const asked = await screen.next('choose');
+    assert.equal(asked.choice, 'files');
+    // An answer to something never asked changes nothing.
+    const refused = await refusal(
+      screen.client.call('launcher.chosen', { id: '999', paths: [file] }),
+    );
+    assert.equal(refused.code, -32000);
+    await screen.client.call('launcher.chosen', {
+      id: asked.id,
+      paths: [file],
+    });
+    await choosing;
+    await until(() =>
+      screen.events.some(
+        (event) =>
+          event.topic === 'launcher:held' &&
+          event.data !== null &&
+          JSON.stringify(event.data).includes('clip.mp4'),
+      ),
+    );
+    // Answered once: a second answer is refused.
+    await refusal(
+      screen.client.call('launcher.chosen', { id: asked.id, cancelled: true }),
+    );
+  });
+
+  test('the screen’s state goes with its connection, and its dialog ends as cancelled', async () => {
+    const { core, serving } = await served();
+    const app = await appOn(serving.file);
+    const screen = await appOn(serving.file);
+    await screen.client.call('launcher.attach');
+    await screen.next('turnOn');
+    await screen.client.call('launcher.context', {
+      trusted: true,
+      canPaste: true,
+      openAtLogin: 'on',
+    });
+    let state = await app.client.call<{
+      openAtLogin: unknown;
+      clipboardHistory: { excludedApps: unknown[] };
+    }>('launcher.settings.get');
+    assert.equal(state.openAtLogin, 'on');
+    const excluded = state.clipboardHistory.excludedApps;
+
+    // Settings › Launcher asks for an app to leave alone; the screen shows
+    // the dialog, then goes before the person chooses.
+    const adding = app.client.call<{
+      clipboardHistory: { excludedApps: unknown[] };
+    }>('launcher.excludedApps.add');
+    await screen.next('choose');
+    screen.client.close();
+    const added = await adding;
+    // Nothing was chosen, so nothing was added.
+    assert.deepEqual(added.clipboardHistory.excludedApps, excluded);
+
+    state = await app.client.call<typeof state>('launcher.settings.get');
+    assert.equal(state.openAtLogin, null);
+    // The service carries on without a screen, and asks nothing of one.
+    assert.equal(core.launcher?.service.isOn(), true);
+    await app.client.call('launcher.say', { note: 'Later' });
+  });
+
+  test('a search is answered in order, its later parts to the screen alone, as the contract says', async () => {
+    const { serving } = await served();
+    const other = await appOn(serving.file);
+    const screen = await appOn(serving.file);
+    await other.client.subscribe(['launcher:native-results']);
+    await screen.client.subscribe(['launcher:native-results']);
+    await screen.client.call('launcher.attach');
+    await screen.client.call('launcher.shown');
+    const asked = (text: string, seq: number) => ({
+      jsonrpc: '2.0' as const,
+      id: seq,
+      method: 'launcher.native.search',
+      params: { text, seq },
+    });
+    for (const [text, seq] of [
+      ['', 1],
+      ['report', 2],
+    ] as const) {
+      const answer = await screen.client.call<{
+        seq: number;
+        part: number;
+        done: boolean;
+        sections: { heading: string }[];
+      }>('launcher.native.search', { text, seq });
+      const seen = conversation();
+      assert.deepEqual(
+        messageProblems(schema, 'client', asked(text, seq), seen),
+        [],
+      );
+      assert.deepEqual(
+        messageProblems(
+          schema,
+          'core',
+          { jsonrpc: '2.0', id: seq, result: answer },
+          seen,
+        ),
+        [],
+      );
+      assert.equal(answer.seq, seq);
+      assert.equal(answer.part, 0);
+      if (seq === 1) {
+        assert.equal(answer.done, true);
+        assert.ok(
+          answer.sections.some(({ heading }) => heading === 'Commands'),
+        );
+      }
+    }
+    // Files are looked for with Spotlight, which says when it is done,
+    // found or not: that last part comes to the screen alone.
+    await until(
+      () =>
+        screen.events.some(
+          (event) =>
+            event.topic === 'launcher:native-results' &&
+            (event.data as { done: boolean }).done,
+        ),
+      10_000,
+    );
+    const parts = screen.events
+      .filter((event) => event.topic === 'launcher:native-results')
+      .map((event) => event.data as { seq: number; part: number });
+    assert.ok(parts.every(({ seq }) => seq === 2));
+    assert.deepEqual(
+      parts.map(({ part }) => part),
+      parts.map((_, at) => at + 1),
+    );
+    assert.deepEqual(
+      other.events.filter((event) => event.topic === 'launcher:native-results'),
+      [],
+    );
+  });
+
   test('the screen in the app’s process and one on the socket are told the same for the same call', async () => {
     const { core, serving } = await served();
     assert.ok(core.launcher);

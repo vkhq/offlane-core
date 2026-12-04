@@ -4,6 +4,7 @@ import type {
   LauncherMethodsService,
   LauncherScreenMethods,
 } from '../../../src/methods/launcher';
+import { type FilesFound, NO_CONTEXT } from '../../../src/launcher/ordered';
 
 /** A service that answers each call with something plain, and keeps what
  *  it was asked, in order. */
@@ -21,7 +22,22 @@ export function fakeLauncherService() {
   });
   const state = { enabled: true };
   const service = {
-    state: answer('state', { ready: ['compress-video'] }),
+    state: answer('state', {
+      enabledExternal: [],
+      ready: ['compress-video'],
+      cantRun: {},
+      frecency: {},
+      affinity: {},
+      aliases: {},
+      quicklinks: [],
+      locale: 'en-GB',
+      clipboardHistory: false,
+      pins: { pinned: [], hidden: [] },
+      returnOnFile: 'open',
+      confirmMs: 2000,
+      past: [],
+      hints: [],
+    }),
     search: answer('search', (request: { requestId: number }) => ({
       requestId: request.requestId,
       items: [],
@@ -104,6 +120,21 @@ export function fakeLauncherService() {
     carriedOut: answer('screens.carriedOut'),
     settingsChanged: answer('screens.settingsChanged'),
     usesViews: answer('screens.usesViews'),
-  };
+    told: answer('screens.told', () => ({
+      shown: { ...NO_CONTEXT },
+      held: null,
+    })),
+    forgetShow: answer('screens.forgetShow'),
+    refused: answer('screens.refused'),
+    ordered: answer(
+      'screens.ordered',
+      (
+        _connection: string,
+        seq: number,
+        _requestId: number,
+        answer: (files: FilesFound) => object,
+      ) => ({ seq, part: 0, ...answer({ items: [], done: true }) }),
+    ),
+  } as LauncherScreenMethods;
   return { service, screens, calls };
 }

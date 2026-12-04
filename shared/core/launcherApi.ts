@@ -14,6 +14,7 @@ import type { PillView } from '../launcher/pill';
 import type { QuickJob, QuickJobAction } from '../launcher/quickJobs';
 import type {
   ActionDescriptor,
+  ActionId,
   LauncherContext,
   LauncherItem,
   LauncherSettingsPatch,
@@ -139,6 +140,51 @@ export interface LauncherScreenContext {
   selection?: { id: string; text: string | null };
 }
 
+/** One of the footer's labels for a row, with the keys that do it: what ↵
+ *  does (`["↵"]`), what ⌘↵ does (`["⌘", "↵"]`), ⇥ for a file, and ⌘K. */
+export interface NativeFooterEntry {
+  label: string;
+  keys: string[];
+}
+
+/** Words under the rows: a note of the search, or (`empty`) what is said
+ *  when there is nothing to show. */
+export interface NativeNote {
+  text: string;
+  kind: 'note' | 'empty';
+}
+
+/** Rows under a heading, in order. A section with no rows is never sent. */
+export interface NativeSection {
+  heading: string;
+  items: LauncherItem[];
+}
+
+/**
+ * The launcher's search answered as a face draws it, deciding nothing
+ * itself. Part 0 answers `launcher.native.search`; later parts (files found)
+ * come on `launcher:native-results`, each the whole answer again with a
+ * higher `part`, the last with `done`. A part for an older `seq`, or a lower
+ * part after a higher one, is to be dropped.
+ */
+export interface NativeSearchAnswer {
+  seq: number;
+  part: number;
+  /** Whether that is all: no more parts will come for this `seq`. */
+  done: boolean;
+  /** In the order they are shown, each row once. */
+  sections: NativeSection[];
+  notes: NativeNote[];
+  /** The short names the person gave the rows shown, by row id. */
+  aliases: Record<string, string>;
+  /** What the footer says for each row, by row id; none for a row with
+   *  nothing to do. */
+  footers: Record<string, NativeFooterEntry[]>;
+  /** What ⌘↵ runs on each row, by row id; a row without one has nothing
+   *  for ⌘↵. ↵ runs the first of the row's own `actions`. */
+  secondary: Record<string, ActionId>;
+}
+
 /** Each method's params and result. A method with no params takes nothing
  *  or `{}`. */
 export interface LauncherMethods {
@@ -154,8 +200,18 @@ export interface LauncherMethods {
   /** The panel has hidden and its page cleared itself: what was found for
    *  that show is forgotten. */
   'launcher.hidden': { params: undefined; result: void };
+  /** The search answered as it is drawn: sections in order, notes,
+   *  aliases, footers and what ⌘↵ runs. Later parts come on
+   *  `launcher:native-results` to the launcher's screen alone. `text: ""`
+   *  answers the empty launcher. */
+  'launcher.native.search': {
+    params: { text: string; seq: number };
+    result: NativeSearchAnswer;
+  };
+  /** Every action for a row, for the ⌘K panel; with `filter`, only those
+   *  that match what is typed in it, best first. */
   'launcher.actions': {
-    params: { itemId: string };
+    params: { itemId: string; filter?: string };
     result: ActionDescriptor[];
   };
   /** Runs an item's action: what is done, and what the face must do. */
@@ -325,6 +381,7 @@ export type LauncherMethodName = keyof LauncherMethods;
 const methodSet: Record<LauncherMethodName, true> = {
   'launcher.state': true,
   'launcher.search': true,
+  'launcher.native.search': true,
   'launcher.cancel': true,
   'launcher.searched': true,
   'launcher.shown': true,
@@ -406,6 +463,9 @@ export interface LauncherTopics {
   'launcher:screen': LauncherScreenRequest;
   /** Another connection is the launcher's screen now; this one is not. */
   'launcher:detached': null;
+  /** A later part of a search asked by `launcher.native.search`: the whole
+   *  answer again. Told only to the launcher's screen that asked. */
+  'launcher:native-results': NativeSearchAnswer;
 }
 
 export type LauncherTopic = keyof LauncherTopics;
@@ -422,6 +482,7 @@ const topicSet: Record<LauncherTopic, true> = {
   'launcher:menu': true,
   'launcher:screen': true,
   'launcher:detached': true,
+  'launcher:native-results': true,
 };
 
 export const launcherTopicNames = Object.freeze(
