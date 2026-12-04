@@ -60,7 +60,7 @@ describe('the PATH of the person’s shell', () => {
           const readShellPath = m.readShellPath ?? m.default.readShellPath;
           void readShellPath(${JSON.stringify(file)}, 20000);
           const wait = () => {
-            try { require('node:fs').readFileSync(${JSON.stringify(pidFile)}); process.exit(0); }
+            try { if (require('node:fs').readFileSync(${JSON.stringify(pidFile)}, 'utf8').trim()) process.exit(0); else throw 0; }
             catch { setTimeout(wait, 20); }
           };
           wait();
