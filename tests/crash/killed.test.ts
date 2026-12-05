@@ -345,7 +345,17 @@ describe(
       await resumes(root);
     });
 
-    test('killed at any point of an install: never half installed, always resumed', async () => {
+    test('killed as its marker was written: the cut-off marker and staging go', async () => {
+      const root = path.join(fresh(), 'toolkits');
+      mkdirSync(path.join(root, 'media', '.staging-1234'), { recursive: true });
+      writeFileSync(path.join(root, '.resume-media.1234.tmp'), 'gp');
+      await toolkitsAt(root).resumeInterrupted();
+      assert.deepEqual(await halfWritten(root), []);
+      assert.ok(!existsSync(path.join(root, '.resume-media')));
+      assert.equal(new ToolkitStore(root).installed('media'), null);
+    });
+
+    test('killed at any point of an install: never half installed, resumed once noted', async () => {
       for (let round = 0; round < 4; round += 1) {
         holding = false;
         const root = path.join(fresh(), 'toolkits');
@@ -357,7 +367,16 @@ describe(
         const found = new ToolkitStore(root).installed('media');
         assert.ok(found === null || found.variant === 'gpl');
         if (found) continue;
-        await resumes(root);
+        if (existsSync(path.join(root, '.resume-media'))) {
+          await resumes(root);
+          continue;
+        }
+        // Killed before the install had noted it would resume: as when the
+        // app's own process was killed then, it isn't started again, and
+        // nothing it began is left.
+        await toolkitsAt(root).resumeInterrupted();
+        assert.equal(new ToolkitStore(root).installed('media'), null);
+        assert.deepEqual(await halfWritten(root), []);
       }
     });
   },

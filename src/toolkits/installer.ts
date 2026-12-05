@@ -136,12 +136,18 @@ export class ToolkitInstaller extends EventEmitter<{
   /**
    * Installs the app quit in the middle of, with the variant each was
    * installing, and clears away what they left half done: every staging
-   * folder not in use. Call once at startup, before any install starts.
+   * folder not in use, and a marker cut off as it was written. Call once at
+   * startup, before any install starts.
    */
   async interrupted(
     ids: readonly ToolkitId[],
   ): Promise<{ id: ToolkitId; variant: string }[]> {
     const found: { id: ToolkitId; variant: string }[] = [];
+    for (const entry of await fs.readdir(this.store.root).catch(() => [])) {
+      if (entry.startsWith('.resume-') && entry.endsWith('.tmp')) {
+        await fs.rm(path.join(this.store.root, entry), { force: true });
+      }
+    }
     for (const id of ids) {
       const entries = await fs.readdir(this.store.dirOf(id)).catch(() => []);
       for (const entry of entries) {
