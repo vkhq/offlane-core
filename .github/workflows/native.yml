@@ -34,12 +34,12 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
       - run: npm ci
       - name: Build the peer identity addon
@@ -102,7 +102,7 @@ jobs:
         run: |
           cp native-out/offlane-helper src/native/offlane-helper
           node --import tsx --test --test-name-pattern 'says what this Mac can do' tests/unit/helper/realHelper.test.ts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: native
           path: native-out/
