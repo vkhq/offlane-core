@@ -33,6 +33,7 @@
   ],
   "scripts": {
     "build": "tsx scripts/build.ts && tsx scripts/api-schema.ts",
+    "dev": "tsx scripts/dev.ts",
     "api-schema": "tsx scripts/api-schema.ts",
     "catalog": "tsx scripts/catalog.ts",
     "new-tool": "tsx scripts/new-tool.ts",
