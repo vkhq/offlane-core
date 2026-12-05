@@ -89,6 +89,19 @@ export function withoutPasswords(
   return changed ? JSON.stringify({ ...page, values, steps }) : state;
 }
 
+/** Where a page of History starts: just after this session in its order. */
+export type SessionCursor = { updatedAt: number; rowid: number };
+
+/**
+ * The most a page of History holds, in bytes of JSON: well under what the
+ * core sends in one answer (FRAME_LIMITS), as each session carries its
+ * picture. One session alone may be larger, up to its picture's limit.
+ */
+export const SESSION_PAGE_BYTES = 256 * 1024;
+
+/** The most sessions a page holds, however small. */
+const PAGE_ROWS = 100;
+
 type Row = {
   id: string;
   tool_id: string;
@@ -284,6 +297,48 @@ export class SessionStore {
       )
       .all(limit) as Omit<Row, 'state'>[];
     return rows.map(summaryOf);
+  }
+
+  /**
+   * One page of `list`: the sessions after `after` (null: from the latest),
+   * as many as fit in `budget` bytes of JSON, and always at least one, so
+   * a page never stops short of the next session however large its
+   * picture. `next` is where the next page starts; null after the last.
+   */
+  page(
+    after: SessionCursor | null,
+    budget = SESSION_PAGE_BYTES,
+  ): { sessions: SessionSummary[]; next: SessionCursor | null } {
+    const columns = `SELECT rowid, id, tool_id, title, summary, meta,
+             created_at, updated_at FROM sessions`;
+    const order = 'ORDER BY updated_at DESC, rowid DESC LIMIT ?';
+    const rows = (
+      after
+        ? this.db
+            .prepare(
+              `${columns} WHERE updated_at < ?
+                  OR (updated_at = ? AND rowid < ?) ${order}`,
+            )
+            .all(after.updatedAt, after.updatedAt, after.rowid, PAGE_ROWS + 1)
+        : this.db.prepare(`${columns} ${order}`).all(PAGE_ROWS + 1)
+    ) as (Omit<Row, 'state'> & { rowid: number })[];
+    const sessions: SessionSummary[] = [];
+    let used = 0;
+    let last: (typeof rows)[number] | undefined;
+    for (const row of rows.slice(0, PAGE_ROWS)) {
+      const summary = summaryOf(row);
+      const size = Buffer.byteLength(JSON.stringify(summary));
+      if (sessions.length > 0 && used + size > budget) break;
+      sessions.push(summary);
+      used += size;
+      last = row;
+    }
+    const more = rows.length > sessions.length;
+    return {
+      sessions,
+      next:
+        more && last ? { updatedAt: last.updated_at, rowid: last.rowid } : null,
+    };
   }
 
   get(id: string): SessionRecord | null {

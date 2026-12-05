@@ -8,8 +8,16 @@ import { after, describe, test } from 'node:test';
 
 import type { CallContext } from '../../../src/api/method';
 import { Registry } from '../../../src/api/registry';
-import { checkMeta, sessionMethods } from '../../../src/methods/sessions';
-import { SessionStore } from '../../../src/storage/sessions';
+import {
+  checkMeta,
+  type SessionPage,
+  sessionMethods,
+} from '../../../src/methods/sessions';
+import {
+  SESSION_PAGE_BYTES,
+  SessionStore,
+} from '../../../src/storage/sessions';
+import { FRAME_LIMITS, FrameKind } from '../../../shared/core/wire';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
@@ -115,6 +123,96 @@ describe('History as methods', () => {
     assert.equal(changes(), 4);
   });
 
+  test('History comes in pages, each small enough to send', async () => {
+    const { methods } = made();
+    // A picture as large as a session may keep, on every session: the
+    // whole list is many times what one answer can carry.
+    const thumbnail = `data:image/jpeg;base64,${'A'.repeat(500 * 1024)}`;
+    const ids: string[] = [];
+    for (let at = 0; at < 12; at += 1) {
+      const saved = session();
+      ids.unshift(saved.id);
+      value(
+        await methods.call('sessions.save', app, {
+          ...saved,
+          meta: { thumbnail },
+        }),
+      );
+    }
+    const seen: string[] = [];
+    let after: string | null = null;
+    let pages = 0;
+    do {
+      const page: SessionPage = value<SessionPage>(
+        await methods.call('sessions.page', app, after ? { after } : {}),
+      );
+      pages += 1;
+      assert.ok(page.sessions.length > 0);
+      assert.ok(
+        Buffer.byteLength(JSON.stringify(page)) <
+          FRAME_LIMITS[FrameKind.json] - 64 * 1024,
+      );
+      seen.push(...page.sessions.map((each) => each.id));
+      after = page.next;
+    } while (after);
+    // Every session once, newest first, one to a page as each is too
+    // large to share one.
+    assert.deepEqual(seen, ids);
+    assert.equal(pages, 12);
+  });
+
+  test('small sessions share a page, up to its size or row limit', async () => {
+    const { methods, sessions } = made();
+    for (let at = 0; at < 150; at += 1)
+      sessions.save({ ...session(), meta: {} });
+    const first = value<SessionPage>(
+      await methods.call('sessions.page', app, undefined),
+    );
+    assert.equal(first.sessions.length, 100);
+    assert.ok(first.next);
+    const second = value<SessionPage>(
+      await methods.call('sessions.page', app, { after: first.next }),
+    );
+    assert.equal(second.sessions.length, 50);
+    assert.equal(second.next, null);
+    const all = new Set(
+      [...first.sessions, ...second.sessions].map((each) => each.id),
+    );
+    assert.equal(all.size, 150);
+    // The same order as the whole list.
+    assert.deepEqual(
+      [...first.sessions, ...second.sessions].map((each) => each.id),
+      sessions.list().map((each) => each.id),
+    );
+    assert.ok(SESSION_PAGE_BYTES < FRAME_LIMITS[FrameKind.json] / 2);
+  });
+
+  test('an empty History is one empty page', async () => {
+    const { methods } = made();
+    assert.deepEqual(value(await methods.call('sessions.page', app, {})), {
+      sessions: [],
+      next: null,
+    });
+  });
+
+  test('a page refuses a cursor it never gave', async () => {
+    const { methods } = made();
+    for (const params of [
+      { after: 'x' },
+      { after: '1.2.3' },
+      { after: 12 },
+      { after: '1'.repeat(20) + '.1' },
+      { after: '1.1', more: true },
+      'everything',
+    ]) {
+      assert.equal(
+        codeOf(await methods.call('sessions.page', app, params)),
+        errorCodes.badParams,
+        JSON.stringify(params),
+      );
+    }
+  });
+
   test('a title and summary are cut to what History shows', async () => {
     const { methods } = made();
     const saved = value<SessionSummary>(
@@ -135,6 +233,7 @@ describe('History as methods', () => {
     for (const caller of [grant, launcher]) {
       for (const [name, params] of [
         ['sessions.list', undefined],
+        ['sessions.page', undefined],
         ['sessions.get', { id: kept.id }],
         ['sessions.save', session()],
         ['sessions.remove', { id: kept.id }],

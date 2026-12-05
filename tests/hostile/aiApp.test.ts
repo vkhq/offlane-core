@@ -378,6 +378,7 @@ describe('a prompt-injected AI app', { timeout: 120_000 }, () => {
       'settings.get',
       'settings.update',
       'sessions.list',
+      'sessions.page',
       'storage.eraseAll',
       'toolkits.install',
       'signatures.list',

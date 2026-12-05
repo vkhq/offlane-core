@@ -17,13 +17,14 @@ import type {
 } from '../../shared/types';
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
-import type { SessionStore } from '../storage/sessions';
+import type { SessionCursor, SessionStore } from '../storage/sessions';
 
 export type SessionMethodsDeps = {
   sessions: Pick<
     SessionStore,
     | 'save'
     | 'list'
+    | 'page'
     | 'get'
     | 'remove'
     | 'clear'
@@ -165,6 +166,28 @@ const none = (raw: unknown): void => {
   }
 };
 
+/** One page of History, and where the next starts (null after the last):
+ *  the whole list may be too large to send in one answer. */
+export type SessionPage = { sessions: SessionSummary[]; next: string | null };
+
+/** A page's cursor as `sessions.page` hands it out and takes it back. */
+const cursorText = ({ updatedAt, rowid }: SessionCursor) =>
+  `${updatedAt}.${rowid}`;
+
+/** Where the page asked for starts: `after`, a cursor a page gave; none
+ *  for the first page. */
+export function checkPage(raw: unknown): { after: SessionCursor | null } {
+  if (raw === undefined || raw === null) return { after: null };
+  const { after, ...rest } = record(raw, 'request');
+  if (Object.keys(rest).length > 0) throw new Error('Invalid request');
+  if (after === undefined || after === null) return { after: null };
+  const parts = isString(after, 40)
+    ? /^(\d{1,15})\.(\d{1,15})$/.exec(after)
+    : null;
+  if (!parts) throw new Error('Invalid cursor');
+  return { after: { updatedAt: Number(parts[1]), rowid: Number(parts[2]) } };
+}
+
 const byId = (raw: unknown) => ({
   id: checkSessionId(record(raw, 'job id').id),
 });
@@ -195,6 +218,15 @@ export function sessionMethods(
       scope: 'history',
       params: none,
       run: () => sessions.list(),
+    }),
+    defineMethod({
+      name: 'sessions.page',
+      scope: 'history',
+      params: checkPage,
+      run: (_ctx, { after }): SessionPage => {
+        const { sessions: page, next } = sessions.page(after);
+        return { sessions: page, next: next ? cursorText(next) : null };
+      },
     }),
     defineMethod({
       name: 'sessions.get',
