@@ -114,6 +114,15 @@ export const byScore = (a: ScoredItem, b: ScoredItem) =>
   SOURCE_ORDER[a.item.source] - SOURCE_ORDER[b.item.source] ||
   a.item.title.localeCompare(b.item.title);
 
+/** Search results as they are listed: the apps first, then everything
+ *  else, each kind kept in the order given (best first). */
+export const appsFirst = <T extends { source: Source }>(
+  items: readonly T[],
+): T[] => [
+  ...items.filter(({ source }) => source === 'app'),
+  ...items.filter(({ source }) => source !== 'app'),
+];
+
 /** Affinity counts fully once a prefix has led somewhere this many times. */
 const AFFINITY_CONFIDENT = 3;
 

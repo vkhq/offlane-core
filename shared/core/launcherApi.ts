@@ -49,8 +49,6 @@ export type { NativeFooterEntry } from '../launcher/views';
 export interface LauncherMenu {
   /** The launcher's hotkey; null if macOS didn't give it. */
   hotkey: string | null;
-  /** The files Offlane made lately, the newest first. */
-  outputs: readonly string[];
   downloads: readonly { status: JobStatus }[];
   /** The launcher's runs under way, as their cards say them. */
   runs?: readonly { title: string; detail: string }[];

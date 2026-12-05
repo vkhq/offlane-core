@@ -42,6 +42,7 @@ import {
   type QuicklinkSummary,
 } from '../../../shared/launcher/quicklinks';
 import {
+  appsFirst,
   byScore,
   isAlias,
   rankScored,
@@ -239,10 +240,12 @@ function useSearch(
   const local = scope
     ? []
     : rankScored(text, items, { ...learnt, now }, MAX_RESULTS);
-  return [...local, ...(scope && scope !== 'apps' ? [] : fromMain)]
-    .sort(byScore)
-    .slice(0, MAX_RESULTS)
-    .map(({ item }) => item);
+  return appsFirst(
+    [...local, ...(scope && scope !== 'apps' ? [] : fromMain)]
+      .sort(byScore)
+      .slice(0, MAX_RESULTS)
+      .map(({ item }) => item),
+  );
 }
 
 function useSuggestions(
@@ -435,19 +438,20 @@ export function pageSearch(input: PageInput) {
         typedNow?.rows ?? [],
       );
     }
-    const made = { heading: 'Recent Outputs', items: outputs };
-    if (scope === 'outputs') return [made];
+    if (scope === 'outputs') {
+      return [{ heading: 'Recent Outputs', items: outputs }];
+    }
     if (scope === 'files') return [found];
     if (scope === 'apps') return [{ heading: 'Apps', items: results }];
     if (scope === 'clipboard') {
       return [{ heading: 'Clipboard History', items: clips }];
     }
-    const exact =
-      searching &&
-      list[0] &&
-      isAlias(query, learnt.aliases[list[0].id] ?? list[0].alias)
-        ? [list[0]]
-        : [];
+    const aliased = searching
+      ? list.find((item) =>
+          isAlias(query, learnt.aliases[item.id] ?? item.alias),
+        )
+      : undefined;
+    const exact = aliased ? [aliased] : [];
     const named = alias ? [quicklinkItem(alias.link, alias.text)] : exact;
     const allow: LauncherItem[] = refused
       ? [
@@ -493,7 +497,6 @@ export function pageSearch(input: PageInput) {
           },
           { heading: 'Finder Selection', items: finderItems(finder, query) },
           { heading: 'Suggestions', items: list },
-          made,
           {
             heading: 'Commands',
             items: [

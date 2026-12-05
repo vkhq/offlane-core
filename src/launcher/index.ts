@@ -84,7 +84,7 @@ import type { ToolQueue } from '../tools/queue';
 import { resolveOutputs } from '../tools/outputs';
 import { PastedImages } from '../pageFiles';
 import type { LauncherNative } from '../native/launcher';
-import { TRAY_OUTPUTS, type TrayState } from './menu';
+import type { TrayState } from './menu';
 import {
   type ActionDeps,
   enabledExternal,
@@ -153,7 +153,7 @@ import {
   finderSelection,
 } from './providers/finder';
 import { ICON_PX, IconCache, makeAppIcon } from './providers/icons';
-import { newestFiles, Outputs } from './providers/outputs';
+import { Outputs } from './providers/outputs';
 import { RecentFiles, screenshotsFolder } from './providers/recent';
 import { drawWithScript, SystemIcons } from './providers/systemIcons';
 import { AppUsage, type AppUses } from './providers/usage';
@@ -1831,9 +1831,6 @@ export function createLauncherService(
       }),
     menu: (hotkey) => ({
       hotkey,
-      outputs: newestFiles(deps.savedFiles(), TRAY_OUTPUTS).map(
-        (file) => file.path,
-      ),
       downloads: deps.manager.list(),
       runs: quickRuns
         .list()

@@ -45,6 +45,7 @@ import { arrangePins } from '../../shared/launcher/pins';
 import { parseScope } from '../../shared/launcher/query';
 import { matchAlias, quicklinkItem } from '../../shared/launcher/quicklinks';
 import {
+  appsFirst,
   byScore,
   isAlias,
   matchQuality,
@@ -463,14 +464,16 @@ function listedSections(input: OrderedInput): Section[] {
   const clips = [...(input.main.clips ?? [])];
 
   // What matches what is typed: the tools, commands and quicklinks ranked
-  // here and the service's apps, merged by score.
+  // here and the service's apps, merged by score; then the apps on top.
   const local = scope
     ? []
     : rankScored(text, items, { ...learnt, now: input.now }, MAX_RESULTS);
-  const results = [...local, ...(scope && scope !== 'apps' ? [] : fromMain)]
-    .sort(byScore)
-    .slice(0, MAX_RESULTS)
-    .map(({ item }) => item);
+  const results = appsFirst(
+    [...local, ...(scope && scope !== 'apps' ? [] : fromMain)]
+      .sort(byScore)
+      .slice(0, MAX_RESULTS)
+      .map(({ item }) => item),
+  );
 
   // Before anything is typed: what is used most, with room kept for tools.
   const featured = featuredTools(input);
@@ -500,8 +503,9 @@ function listedSections(input: OrderedInput): Section[] {
     shown.clipboardHost === null ? null : copiedLinkItem(shown.clipboardHost);
   const link = copied && offersLink(query, copied) ? [copied] : [];
   const list = searching ? results : suggestions;
-  const made = { heading: 'Recent Outputs', items: outputs };
-  if (scope === 'outputs') return [made];
+  // Outputs only for `o `: the empty launcher doesn't list them.
+  if (scope === 'outputs')
+    return [{ heading: 'Recent Outputs', items: outputs }];
   if (scope === 'files') return [{ heading: 'Files', items: [...files.items] }];
   if (scope === 'apps') return [{ heading: 'Apps', items: results }];
   if (scope === 'clipboard') {
@@ -512,12 +516,11 @@ function listedSections(input: OrderedInput): Section[] {
   const calc = alias ? null : (input.calc ?? null);
   const timer = alias ? null : readTimer(query, state.locale);
   // What goes by just what is typed comes before even a copied link.
-  const exact =
-    searching &&
-    list[0] &&
-    isAlias(query, state.aliases[list[0].id] ?? list[0].alias)
-      ? [list[0]]
-      : [];
+  // Looked for in the whole list: with the apps on top, it needn't be first.
+  const aliased = searching
+    ? list.find((item) => isAlias(query, state.aliases[item.id] ?? item.alias))
+    : undefined;
+  const exact = aliased ? [aliased] : [];
   const named = alias ? [quicklinkItem(alias.link, alias.text)] : exact;
   const allow: LauncherItem[] = shown.refused
     ? [
@@ -570,7 +573,6 @@ function listedSections(input: OrderedInput): Section[] {
           items: finderItems(shown.finder, query),
         },
         { heading: 'Suggestions', items: list },
-        made,
         {
           heading: 'Commands',
           items: [

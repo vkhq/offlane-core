@@ -296,7 +296,7 @@ const held: HeldState = {
 
 /** The fixtures, by what each shows. */
 const FIXTURES: Record<string, Fixture> = {
-  'the empty launcher: suggestions, outputs, commands, hints': {
+  'the empty launcher: suggestions, commands, hints': {
     query: '',
     frecency: {
       'tool:trim-video': [3, NOW - DAY],
@@ -346,6 +346,11 @@ const FIXTURES: Record<string, Fixture> = {
   'apps, merged with tools by score': {
     query: 'saf',
     main: { items: [app('Safari', 1.2), app('Safe Exam', 0.6)] },
+    files: { items: [], done: true },
+  },
+  'apps first, above a tool that matches better': {
+    query: 'compress',
+    main: { items: [app('Compressor', 0.4)] },
     files: { items: [], done: true },
   },
   'an alias typed whole comes first': {
@@ -454,10 +459,8 @@ describe('the search answered in order', () => {
         ({ heading }) => heading,
       );
     assert.deepEqual(
-      headings(
-        FIXTURES['the empty launcher: suggestions, outputs, commands, hints'],
-      ),
-      ['Suggestions', 'Recent Outputs', 'Commands', 'Getting Started'],
+      headings(FIXTURES['the empty launcher: suggestions, commands, hints']),
+      ['Suggestions', 'Commands', 'Getting Started'],
     );
     assert.deepEqual(
       headings(
@@ -471,9 +474,15 @@ describe('the search answered in order', () => {
         'Just Now',
         'Pinned',
         'Suggestions',
-        'Recent Outputs',
         'Commands',
       ],
+    );
+    const first = orderedAnswer(
+      inputs(FIXTURES['apps first, above a tool that matches better']).core,
+    ).sections.find(({ heading }) => heading === 'Results');
+    assert.deepEqual(
+      first?.items.slice(0, 2).map(({ source }) => source),
+      ['app', 'tool'],
     );
     const calc = orderedAnswer(inputs(FIXTURES['the calculator']).core);
     assert.equal(calc.sections[0].heading, 'Calculator');
