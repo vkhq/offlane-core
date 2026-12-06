@@ -13,6 +13,7 @@ import path from 'node:path';
 import { realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir, totalmem } from 'node:os';
 
+import { version as coreVersion } from '../package.json';
 import { brand } from '../shared/brand';
 import { ENGINE_DOWNLOADS_IPC } from '../shared/engineDownloads';
 import { ENGINE_IPC, MACOS } from '../shared/engines';
@@ -33,6 +34,7 @@ import { partDirection } from '../shared/text/translationRoutes';
 import { type ToolkitId, toolkitNames } from '../shared/toolkits';
 import { engineOption, type Options, secretKeys } from '../shared/tools';
 import { catalog } from '../shared/tools/catalog';
+import { USAGE_TOPIC } from '../shared/usage/api';
 import type { JobStatus, SessionStatus } from '../shared/types';
 import { groups as toolGroups } from '../tools/groups';
 import { EventHub } from './api/events';
@@ -98,6 +100,7 @@ import {
   runNeeds,
 } from './methods/toolkits';
 import { addToolMethods } from './methods/tools';
+import { addUsageMethods } from './methods/usage';
 import { useMocks } from './mocks';
 import { PdfDocs } from './pdf/docs';
 import { pdfFound } from './pdf/facts';
@@ -124,6 +127,10 @@ import {
   vendorToolkits,
 } from './toolkits/store';
 import { canWrite, isInside } from './tools/outputFolder';
+import { createUsageService } from './usage';
+import { readUsageConfig } from './usage/config';
+import { usageDir } from './usage/consent';
+import { countryOf } from './usage/send';
 import { type ToolHandler, ToolQueue } from './tools/queue';
 import { Recordings } from './tools/recordings';
 import { renameInfo } from './tools/renameInfo';
@@ -272,6 +279,7 @@ export const CORE_TOPICS = [
   ENGINE_IPC.changed,
   ENGINE_DOWNLOADS_IPC.changed,
   MAC_IPC.changed,
+  USAGE_TOPIC,
 ] as const;
 
 /** A download's status, as its session in History shows it. */
@@ -956,7 +964,46 @@ export function composeCore(options: ComposeOptions): Core {
   addStorageMethods(registry, {
     storage: inventory,
     eraseElsewhere: options.eraseElsewhere,
+    eraseUsage: () => usage.erase(),
   });
+
+  // Sharing anonymous usage data: off until the person turns it on, and
+  // not there at all unless this is a packaged app that was built with
+  // somewhere to send to. A run from source and the tests' hidden mode
+  // never read the file, so they can never send.
+  const usage = createUsageService({
+    dir: usageDir(userData),
+    config: async () =>
+      isPackaged && env.OFFLANE_HIDDEN !== '1'
+        ? readUsageConfig(electron.app.resourcesPath)
+        : null,
+    fetch: (url, init) => fetch(url, init),
+    now: () => Date.now(),
+    timers: {
+      // A send that is waiting never keeps the core from ending.
+      set: (run, ms) => setTimeout(run, ms).unref(),
+      clear: (handle) => clearTimeout(handle as NodeJS.Timeout),
+    },
+    about: () => {
+      const locale = electron.app.locale();
+      const osVersion = electron.app.systemVersion();
+      return {
+        properties: {
+          app_version: electron.app.version(),
+          core_version: coreVersion,
+          macos: osVersion.split('.')[0],
+          arch: process.arch,
+          locale,
+        },
+        // The Region the person set for their Mac, never where they are.
+        country: countryOf(locale),
+        osVersion,
+        language: locale,
+      };
+    },
+    onState: (state) => hub.emit(USAGE_TOPIC, state),
+  });
+  addUsageMethods(registry, { usage });
 
   // What tools' pages are told of this Mac. A speech language from Apple,
   // through macOS's engine, only when a person presses Download for it;
@@ -1186,6 +1233,9 @@ export function composeCore(options: ComposeOptions): Core {
         .clearCache()
         .catch((error) => console.error('[player] clearing failed:', error));
       manager.start();
+      // The person's answer on sharing usage is read, and what waited to
+      // be sent goes. Nothing here fails the start.
+      usage.start().catch(() => {});
       // Results half made by runs under way when an earlier core was killed
       // are deleted, now that this is the one core.
       tools.clearLeftovers();
@@ -1227,6 +1277,7 @@ export function composeCore(options: ComposeOptions): Core {
       recordings.forgetConnection(connection);
       pdfMethods.forgetConnection(connection);
       prepares.forgetConnection(connection);
+      usage.forgetConnection(connection);
     },
 
     forgetOwner(owner) {
@@ -1336,6 +1387,9 @@ export function composeCore(options: ComposeOptions): Core {
     ]);
     clearTimeout(late);
     await shellsStopped;
+    // Usage events still waiting are sent, for two seconds at most; what
+    // doesn't go stays in its file for the next start.
+    await usage.shutdown().catch(() => {});
     step('settings', () => settings.flush());
     step('tool settings', () => toolSettings.flush());
     step('sessions', () => sessions.close());

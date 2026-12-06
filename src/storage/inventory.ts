@@ -157,6 +157,16 @@ const definitions: Definition[] = [
     },
   },
   {
+    id: 'usage',
+    group: 'App Data',
+    name: 'Usage Sharing',
+    description:
+      'Whether you share anonymous usage data and, while you do, a random id for this install, the events waiting to be sent and a list of the last ones sent. Turning sharing off in Settings › Privacy deletes all but your answer.',
+    paths: ['usage'],
+    onlyIfPresent: true,
+    countFiles: true,
+  },
+  {
     id: 'scripts',
     group: 'Your Files',
     name: 'Scripts',

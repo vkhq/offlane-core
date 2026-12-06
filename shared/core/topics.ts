@@ -11,6 +11,7 @@ import { ENGINE_DOWNLOADS_IPC } from '../engineDownloads';
 import { ENGINE_IPC } from '../engines';
 import { MAC_IPC } from '../helper/reasons';
 import { IPC } from '../ipc';
+import { USAGE_TOPIC } from '../usage/api';
 import { launcherTopicNames, type LauncherTopic } from './launcherApi';
 import type { Scope } from './scopes';
 
@@ -126,6 +127,8 @@ export const topicRules = Object.freeze({
   [IPC.sessionsChanged]: { scope: 'history', kind: 'ping' },
   // Only for the app, which alone holds what stops and starts the core.
   [APP_SHOW_TOPIC]: { scope: 'core.control', kind: 'stream' },
+  // What `usage.state` answers, told whenever it changes.
+  [USAGE_TOPIC]: { scope: 'usage', kind: 'state' },
   ...launcherRules,
 } satisfies Record<string, TopicRule>) as Readonly<Record<Topic, TopicRule>>;
 
@@ -144,6 +147,7 @@ export type Topic =
   | typeof ENGINE_DOWNLOADS_IPC.changed
   | typeof MAC_IPC.changed
   | typeof APP_SHOW_TOPIC
+  | typeof USAGE_TOPIC
   | LauncherTopic;
 
 export const topicNames: readonly Topic[] = Object.freeze(

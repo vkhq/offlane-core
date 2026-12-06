@@ -97,3 +97,27 @@ test('scripts are listed only where their folder is, and never cleared', async (
   await assert.rejects(storage.clear('scripts'));
   rmSync(path.join(dir, 'Scripts'), { recursive: true });
 });
+
+test('what usage sharing keeps is listed where it is, not under Other, and never cleared from here', async () => {
+  const storage = inventory({ usage: () => {} });
+  const absent = await storage.report();
+  assert.equal(
+    absent.items.find(({ id }) => id === 'usage'),
+    undefined,
+  );
+  mkdirSync(path.join(dir, 'usage'));
+  writeFileSync(path.join(dir, 'usage', 'consent.json'), 'x'.repeat(25));
+  writeFileSync(path.join(dir, 'usage', 'queue.jsonl'), 'x'.repeat(75));
+  const { items } = await storage.report();
+  const usage = items.find(({ id }) => id === 'usage');
+  assert.equal(usage?.group, 'App Data');
+  assert.equal(usage?.size, 100);
+  assert.equal(usage?.files, 2);
+  // Turned off in Settings › Privacy, by its owner, and nowhere else.
+  assert.equal(usage?.clear, null);
+  assert.equal(
+    items.find(({ id }) => id === 'other'),
+    undefined,
+  );
+  rmSync(path.join(dir, 'usage'), { recursive: true });
+});

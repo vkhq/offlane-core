@@ -14,6 +14,7 @@ export const storageItemIds = [
   'launcher',
   'clipboard-history',
   'signatures',
+  'usage',
   'scripts',
   'unfinished-downloads',
   'lookups',

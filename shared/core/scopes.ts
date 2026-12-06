@@ -35,6 +35,8 @@ export const scopes = [
   'core.control',
   /** The launcher: search, actions, clipboard history, snippets, scripts. */
   'launcher',
+  /** Sharing anonymous usage data: the person's answer, and what is sent. */
+  'usage',
 ] as const;
 
 export type Scope = (typeof scopes)[number];
@@ -45,7 +47,7 @@ export const isScope = (value: unknown): value is Scope =>
 /**
  * The scopes an access key for an AI app or the command line may ever hold.
  * Everything else (History, settings, toolkits, storage, saved-file tokens,
- * the launcher's data, grants and the core itself) stays with first-party
+ * the launcher's data, usage sharing, grants and the core itself) stays with first-party
  * clients, whatever a grant asks for.
  */
 export const grantableScopes: readonly Scope[] = [
