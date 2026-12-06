@@ -25,6 +25,9 @@ export type StorageMethodsDeps = {
   /** What Erase All also removes that isn't in the data folder: the
    *  launcher's secret in the Keychain, in a packaged core. */
   eraseElsewhere?: () => Promise<void>;
+  /** Removes what usage sharing keeps, the person's answer included. Its
+   *  owner does it, so it also stops and forgets what it holds in memory. */
+  eraseUsage?: () => Promise<void>;
 };
 
 /** What the app's window keeps, which the app clears itself, in the order
@@ -90,8 +93,8 @@ export function addStorageMethods(
   );
 
   // Every item that can be cleared but the person's own files and the
-  // app's window's, then what is kept outside the data folder: each is
-  // tried even if one fails, and the first failure is thrown. The app
+  // app's window's, then what is kept outside the data folder, then what
+  // usage sharing keeps: each is tried even if one fails, and the first failure is thrown. The app
   // clears its own after this, and then asks for the report.
   registry.add(
     defineMethod({
@@ -107,6 +110,11 @@ export function addStorageMethods(
         }
         try {
           await deps.eraseElsewhere?.();
+        } catch (error) {
+          failure ??= error;
+        }
+        try {
+          await deps.eraseUsage?.();
         } catch (error) {
           failure ??= error;
         }

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -14,6 +21,7 @@ import {
   type StorageMethodsDeps,
 } from '../../../src/methods/storage';
 import { StorageInventory } from '../../../src/storage/inventory';
+import { eraseUsage, turnUsageOn, usageDir } from '../../../src/usage/consent';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
@@ -118,6 +126,45 @@ describe('storage as methods', () => {
       errorOf(await registry.call('storage.eraseAll', who, {}));
     }
     assert.deepEqual(elsewhere, ['replaced']);
+  });
+
+  test('Erase All removes everything usage sharing keeps, the answer too', async () => {
+    const usage = usageDir(path.join(dir, 'erase-usage'));
+    await turnUsageOn(usage);
+    writeFileSync(path.join(usage, 'queue.jsonl'), '{}\n');
+    const { registry } = made({ eraseUsage: () => eraseUsage(usage) });
+    // Clearing one item leaves it alone, and only the app may erase.
+    value(await registry.call('storage.clear', app, { id: 'history' }));
+    for (const who of [grant, launcher]) {
+      errorOf(await registry.call('storage.eraseAll', who, {}));
+    }
+    assert.ok(existsSync(path.join(usage, 'queue.jsonl')));
+    value(await registry.call('storage.eraseAll', app, {}));
+    assert.ok(!existsSync(usage));
+    assert.ok(existsSync(path.dirname(usage)));
+  });
+
+  test('Erase All still removes usage data when something before it fails', async () => {
+    const usage = usageDir(path.join(dir, 'erase-usage-after-failure'));
+    mkdirSync(usage, { recursive: true });
+    const { registry } = made({
+      eraseElsewhere: async () => {
+        throw new Error('The Keychain couldn’t do what was asked.');
+      },
+      eraseUsage: () => eraseUsage(usage),
+    });
+    errorOf(await registry.call('storage.eraseAll', app, {}));
+    assert.ok(!existsSync(usage));
+    // And its own failure is said.
+    const failing = made({
+      eraseUsage: async () => {
+        throw new Error('Usage data couldn’t be removed.');
+      },
+    });
+    assert.equal(
+      errorOf(await failing.registry.call('storage.eraseAll', app, {})).code,
+      errorCodes.failed,
+    );
   });
 
   test('Erase All tries both, whichever fails, and says the first failure', async () => {
