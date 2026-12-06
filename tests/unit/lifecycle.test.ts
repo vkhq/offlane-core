@@ -776,6 +776,7 @@ describe('stopped and restarted through Electron’s quit', () => {
     const core = {
       registry,
       start: () => {},
+      usage: { coreStarted() {} },
       shutdown: async () => {
         calls.push('shutdown');
         queue.stopAll();

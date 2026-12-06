@@ -58,6 +58,7 @@ import {
   type LoginStatus,
 } from './lifecycle/login';
 import { serveSocket, type ServeContext } from './serve';
+import { coreStart } from './usage/emit';
 import {
   CoreLife,
   restartCommand,
@@ -545,6 +546,11 @@ export async function runCore(
   /** The core's own folder, where a restart under launchd leaves its note. */
   const ownFolder = path.join(userData, 'core');
 
+  /** Whether this start follows a restart under launchd. The note is taken
+   *  away as it is read, so it is read once, for everything that asks. */
+  let restartNote: boolean | null = null;
+  const restarted = () => (restartNote ??= takeRestartNote(ownFolder));
+
   let running = null as RunningCore | null;
   let stopping = false;
   let bundle: BundleWatch | null = null;
@@ -744,7 +750,14 @@ export async function runCore(
     });
     // A quit that came while the socket was being taken stops the core
     // before its work starts, rather than straight after.
-    if (!stopping) core.start();
+    if (!stopping) {
+      core.start();
+      // Counted only if the person shares usage data, which the core's
+      // start has just begun to read.
+      core.usage.coreStarted(
+        coreStart({ login: atLogin, restarted: atLogin && restarted() }),
+      );
+    }
     const { life } = running;
     running.server?.onJoin?.((principal) => {
       life?.joined(principal);
@@ -768,7 +781,7 @@ export async function runCore(
             (principal) => principal.kind === 'app',
           ),
         openApp: deps.openApp,
-        restarted: () => takeRestartNote(ownFolder),
+        restarted,
         log: (line) => log.write('info', line),
       });
       login.run().catch(() => {});

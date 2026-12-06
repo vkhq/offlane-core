@@ -130,6 +130,7 @@ import { canWrite, isInside } from './tools/outputFolder';
 import { createUsageService } from './usage';
 import { readUsageConfig } from './usage/config';
 import { usageDir } from './usage/consent';
+import { createUsageEmitter, type UsageEmitter } from './usage/emit';
 import { countryOf } from './usage/send';
 import { type ToolHandler, ToolQueue } from './tools/queue';
 import { Recordings } from './tools/recordings';
@@ -253,6 +254,8 @@ export interface Core {
   /** Work under way, and suspending what can carry on after a restart,
    *  for a restart onto a new version (see lifecycle/bundle.ts). */
   work: CoreWork;
+  /** Counts the core's start, if the person shares usage data. */
+  usage: Pick<UsageEmitter, 'coreStarted'>;
 }
 
 /** Work under way, as a restart onto a new version waits for it. */
@@ -958,7 +961,17 @@ export function composeCore(options: ComposeOptions): Core {
 
   // Toolkits and yt-dlp: a toolkit is named by id, and a variant from its
   // offers; where it is downloaded from is the catalog's business.
-  addToolkitMethods(registry, { toolkits, externalTools });
+  addToolkitMethods(registry, {
+    toolkits,
+    externalTools,
+    // An install put down for a restart starts again by itself next time:
+    // the person didn't cancel it, so it isn't counted as cancelled.
+    usage: {
+      toolkit: (id, action, outcome) => {
+        if (!installsSuspended) usageEvents.toolkit(id, action, outcome);
+      },
+    },
+  });
 
   // Settings › Storage.
   addStorageMethods(registry, {
@@ -1004,6 +1017,13 @@ export function composeCore(options: ComposeOptions): Core {
     onState: (state) => hub.emit(USAGE_TOPIC, state),
   });
   addUsageMethods(registry, { usage });
+  // What the core sees for itself: its start, each tool's run as it ends,
+  // and toolkits installed or removed. Not while the core stops: what ends
+  // then, the person didn't end.
+  let usageQuiet = false;
+  let installsSuspended = false;
+  const usageEvents = createUsageEmitter({ usage, quiet: () => usageQuiet });
+  tools.on('run-ended', (run) => usageEvents.toolRun(run));
 
   // What tools' pages are told of this Mac. A speech language from Apple,
   // through macOS's engine, only when a person presses Download for it;
@@ -1292,6 +1312,8 @@ export function composeCore(options: ComposeOptions): Core {
 
     checkForUpdates: () => toolkits.checkForUpdates(),
 
+    usage: usageEvents,
+
     work: {
       underWay: () => ({
         runs: tools.underWay().length,
@@ -1306,6 +1328,7 @@ export function composeCore(options: ComposeOptions): Core {
           installedEngines.installing(),
       }),
       async suspendResumable() {
+        installsSuspended = true;
         toolkits.suspendAll();
         installedEngines.suspendAll();
         // Downloads stop keeping their .part files, and resume next time.
@@ -1331,6 +1354,8 @@ export function composeCore(options: ComposeOptions): Core {
       }
     };
     step('calls', () => registry.close());
+    // Runs and installs stopped from here on aren't counted as cancelled.
+    usageQuiet = true;
     // Scripts the launcher ran, and what they started, are stopped, and so
     // is what it runs on its own: the clipboard watcher, its database and
     // waits. Then what it learnt this session is written rather than lost.

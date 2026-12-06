@@ -313,9 +313,14 @@ describe('running the core', () => {
   }
 
   /** A core that records starting and stopping. */
-  function fakeCore(calls: string[], stopping?: Promise<void>): Core {
+  function fakeCore(
+    calls: string[],
+    stopping?: Promise<void>,
+    starts: string[] = [],
+  ): Core {
     return {
       start: () => calls.push('core.start'),
+      usage: { coreStarted: (start: string) => void starts.push(start) },
       shutdown: async () => {
         calls.push('core.shutdown');
         await stopping;
@@ -756,6 +761,54 @@ describe('running the core', () => {
       assert.equal(tries, 1);
       assert.deepEqual(login!(), { startedAtLogin: true, appOpenFailed: true });
       assert.deepEqual(fake.exits, []);
+    });
+
+    test('says once how it was started: at login, by the app, or again after a restart', async () => {
+      /** What a core started with `argv` over `data` says of its start. */
+      const startOf = async (data: string, argv: string[]) => {
+        const fake = fakeHost(data);
+        fake.ready();
+        const starts: string[] = [];
+        await main.runCore(
+          loginDeps(fake, {
+            argv,
+            compose: () =>
+              ({
+                ...loginCore(fake.calls),
+                ...fakeCore(fake.calls, undefined, starts),
+              }) as unknown as Core,
+          }),
+        );
+        await opened();
+        return { starts, calls: fake.calls };
+      };
+
+      assert.deepEqual((await startOf(fresh(), atLogin)).starts, ['login']);
+      assert.deepEqual(
+        (await startOf(fresh(), ['/x/Offlane', '--core'])).starts,
+        ['app'],
+      );
+
+      // A restart's note is read once, for this and for leaving the app
+      // as it was.
+      const data = fresh();
+      mkdirSync(path.join(data, 'core'), { recursive: true });
+      writeFileSync(path.join(data, 'core', RESTART_NOTE), String(Date.now()));
+      const again = await startOf(data, atLogin);
+      assert.deepEqual(again.starts, ['restart']);
+      assert.ok(!again.calls.includes('openApp'));
+      assert.ok(!existsSync(path.join(data, 'core', RESTART_NOTE)));
+
+      // A note left where nothing reads it isn't believed by a start that
+      // wasn't at login, and stays for the one it was left for.
+      const other = fresh();
+      mkdirSync(path.join(other, 'core'), { recursive: true });
+      writeFileSync(path.join(other, 'core', RESTART_NOTE), String(Date.now()));
+      assert.deepEqual(
+        (await startOf(other, ['/x/Offlane', '--core'])).starts,
+        ['app'],
+      );
+      assert.ok(existsSync(path.join(other, 'core', RESTART_NOTE)));
     });
 
     test('under launchd a restart ends with the restart code, and the core started again leaves the app as it was', async () => {

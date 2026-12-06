@@ -258,4 +258,31 @@ describe('usage sharing in the composed core', () => {
     assert.equal(body.device.operating_system_version, '15.4.1');
     assert.doesNotMatch(request.body, /G-TEST|test-secret/);
   });
+
+  test('the core’s own start is counted once sharing is on, and nothing once it stops', async () => {
+    const network = withoutNetwork();
+    const { core } = composed({ packaged: true });
+    try {
+      // Off: said and dropped.
+      core.usage.coreStarted('app');
+      value(await core.registry.call('usage.set', app, { on: true }));
+      core.usage.coreStarted('login');
+    } finally {
+      await core.shutdown();
+      core.usage.coreStarted('restart');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      network.restore();
+    }
+    assert.equal(network.requests.length, 1);
+    const body = JSON.parse(network.requests[0].body) as {
+      events: { name: string; params: Record<string, unknown> }[];
+    };
+    assert.deepEqual(
+      body.events.map(({ name, params }) => [name, params.start, params.face]),
+      [
+        ['usage_on', undefined, 'core'],
+        ['core_started', 'login', 'core'],
+      ],
+    );
+  });
 });

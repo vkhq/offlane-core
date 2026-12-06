@@ -22,7 +22,9 @@ import {
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { ExternalTools } from '../engine/external';
+import { InstallCanceled } from '../toolkits/installer';
 import type { Toolkits } from '../toolkits/service';
+import { toolkitInstallAction, type UsageEmitter } from '../usage/emit';
 
 /** A job queued or running, as the queue tells it (see underWay). */
 export type RunUnderWay = {
@@ -192,6 +194,9 @@ export type ToolkitMethodsDeps = {
     Toolkits,
     'list' | 'install' | 'cancel' | 'remove' | 'checkForUpdates'
   >;
+  /** Counts installs, updates and removals, if the person shares usage
+   *  data: the toolkit's id and how it went, never why it failed. */
+  usage?: Pick<UsageEmitter, 'toolkit'>;
 };
 
 export type ExternalMethodsDeps = {
@@ -204,7 +209,7 @@ export type ExternalMethodsDeps = {
 export function toolkitMethods(
   deps: ToolkitMethodsDeps,
 ): Method<unknown, unknown>[] {
-  const { toolkits } = deps;
+  const { toolkits, usage } = deps;
   return [
     defineMethod({
       name: 'toolkits.list',
@@ -219,7 +224,26 @@ export function toolkitMethods(
       scope: 'toolkits',
       params: installParams,
       run: async (_ctx, { id, variant }): Promise<ToolkitStatus[]> => {
-        await toolkits.install(id, variant);
+        // Worked out before it starts, from how the toolkit stands now.
+        const action =
+          usage &&
+          toolkitInstallAction(
+            toolkits.list().find((kit) => kit.id === id),
+            variant,
+          );
+        try {
+          await toolkits.install(id, variant);
+        } catch (error) {
+          if (action) {
+            usage?.toolkit(
+              id,
+              action,
+              error instanceof InstallCanceled ? 'cancelled' : 'failed',
+            );
+          }
+          throw error;
+        }
+        if (action) usage?.toolkit(id, action, 'done');
         return toolkits.list();
       },
     }),
@@ -234,7 +258,13 @@ export function toolkitMethods(
       scope: 'toolkits',
       params: toolkitParams,
       run: async (_ctx, { id }): Promise<ToolkitStatus[]> => {
-        await toolkits.remove(id);
+        try {
+          await toolkits.remove(id);
+        } catch (error) {
+          usage?.toolkit(id, 'remove', 'failed');
+          throw error;
+        }
+        usage?.toolkit(id, 'remove', 'done');
         return toolkits.list();
       },
     }),

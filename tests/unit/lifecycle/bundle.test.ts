@@ -555,6 +555,7 @@ describe('the core’s process, beneath a new version or none', () => {
     const core = {
       registry,
       start: () => {},
+      usage: { coreStarted() {} },
       shutdown: async () => void calls.push('core.shutdown'),
       work: {
         underWay: () => work,
@@ -718,7 +719,10 @@ describe('the core’s process, beneath a new version or none', () => {
       compose: (options) => {
         options.electron.fork('/core/w.cjs', [], { serviceName: 'Offlane' });
         watched = true;
-        return { start: () => {} } as unknown as Core;
+        return {
+          start: () => {},
+          usage: { coreStarted() {} },
+        } as unknown as Core;
       },
       openLog: () => ({ write() {}, close() {} }),
       route: () => {},

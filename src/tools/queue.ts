@@ -217,6 +217,21 @@ export const APP_ITSELF: OwnerKey = ownerKey(LOCAL_CONNECTION, 'app');
 /** Who started a run, and whom it belongs to. */
 export type RunBy = { owner: OwnerKey; by: Principal };
 
+/** A run that has ended, for whoever counts runs: its tool, how it ended
+ *  and how long it worked. Nothing of what it ran on or made, why it
+ *  failed, or which caller started it. */
+export type RunEnded = {
+  toolId: string;
+  status: 'done' | 'failed' | 'cancelled';
+  /** How long its work took, in milliseconds: none for a run cancelled
+   *  while it still waited its turn. */
+  ms: number;
+  /** The kind of caller that started it. */
+  by: Principal['kind'];
+  /** The app itself started it, and no page or connection. */
+  own: boolean;
+};
+
 /** Whom a run belongs to, as the queue knows it. */
 export type RunOwner = RunBy & {
   /** Whether the connection it was started on is still open. Every
@@ -357,11 +372,14 @@ type Entry = {
   journal?: KeptJournal;
   /** Whom it belongs to and who started it (see RunOwner). */
   owner: RunOwner;
+  /** When its work began; not set while it waits its turn. */
+  startedAt?: number;
 };
 
 export class ToolQueue extends EventEmitter<{
   'job-updated': [ToolJob];
   'job-removed': [string];
+  'run-ended': [RunEnded];
 }> {
   private entries = new Map<string, Entry>();
   private running = 0;
@@ -1003,7 +1021,26 @@ export class ToolQueue extends EventEmitter<{
     if (patch.status && finished(patch.status)) delete entry.job.partial;
     this.emit('job-updated', entry.job);
     // Kept once it has finished, one way or another.
-    if (patch.status && finished(patch.status)) this.save();
+    if (patch.status && finished(patch.status)) {
+      this.save();
+      this.tellEnded(entry, patch.status);
+    }
+  }
+
+  /** Tells whoever counts runs that one ended. A listener that fails
+   *  changes nothing of how the run ended or what it keeps. */
+  private tellEnded(entry: Entry, status: RunEnded['status']) {
+    try {
+      this.emit('run-ended', {
+        toolId: entry.job.toolId,
+        status,
+        ms: entry.startedAt === undefined ? 0 : Date.now() - entry.startedAt,
+        by: entry.owner.by.kind,
+        own: entry.owner.owner === APP_ITSELF,
+      });
+    } catch (error) {
+      console.error('Could not tell that a run ended:', error);
+    }
   }
 
   private pump() {
@@ -1070,6 +1107,7 @@ export class ToolQueue extends EventEmitter<{
   }
 
   private async start(entry: Entry) {
+    entry.startedAt = Date.now();
     this.update(entry, { status: 'running', progress: null });
     const [input] = entry.inputs;
     const name = baseName(input);
