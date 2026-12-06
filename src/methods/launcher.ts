@@ -636,7 +636,12 @@ export function launcherMethods({
       if (from === LOCAL_CONNECTION) {
         throw new Error('This screen attaches in its own process.');
       }
-      screens.attachConnection(from);
+      // Which launcher it is follows from who connected, never from what
+      // it says of itself.
+      screens.attachConnection(
+        from,
+        ctx.principal.kind === 'launcher' ? 'native' : 'classic',
+      );
     }),
     launcherMethod(
       'launcher.hotkeyResult',

@@ -54,6 +54,7 @@ import type {
 } from '../../shared/launcher/types';
 import type { LauncherView, ViewPatch } from '../../shared/launcher/views';
 import type { CarryOut } from './effects';
+import type { LauncherKind } from './usage';
 import type { LauncherFace } from './index';
 import {
   type FilesFound,
@@ -129,6 +130,8 @@ export interface LauncherScreensDeps {
 /** One screen, as the slot uses it: what the service asks, how effects are
  *  carried out, and how it is let go of. */
 interface Screen {
+  /** Which launcher it is the screen of. */
+  readonly kind: LauncherKind;
   readonly face: LauncherFace;
   readonly carryOut: CarryOut;
   /** It is replaced by another (`replaced`) or its connection closed. */
@@ -216,8 +219,9 @@ export class LauncherScreens {
   }
 
   /** A connection is the launcher's screen from now on. One already that
-   *  attaches again starts afresh, and is told nothing of being replaced. */
-  attachConnection(connection: string): void {
+   *  attaches again starts afresh, and is told nothing of being replaced.
+   *  `kind` is which launcher it is: the desktop app's, unless said. */
+  attachConnection(connection: string, kind: LauncherKind = 'classic'): void {
     if (this.#closed) throw new Error('Offlane is closing.');
     const owner = ownerKey(connection, SCREEN_PAGE);
     const now = this.#current;
@@ -225,7 +229,7 @@ export class LauncherScreens {
       this.#current = null;
       this.#leave(now, false);
     }
-    this.#join(new ConnectedScreen(connection, owner, this.#deps));
+    this.#join(new ConnectedScreen(connection, owner, this.#deps, kind));
   }
 
   // --- What the panel was told this show, and searches answered in order --
@@ -362,6 +366,12 @@ export class LauncherScreens {
     else this.#ordered = null;
   }
 
+  /** Which launcher's screen is attached now, or null with none. The one
+   *  in this process is the desktop app's own. */
+  kind(): LauncherKind | null {
+    return this.#current?.kind ?? null;
+  }
+
   /** Whether this connection is the launcher's screen now. */
   isScreen(connection: string): boolean {
     const now = this.#current;
@@ -496,6 +506,8 @@ export class LauncherScreens {
 
 /** The screen in this process: the face and executor it was given. */
 class LocalScreen implements Screen {
+  readonly kind = 'classic';
+
   constructor(
     readonly face: LauncherFace,
     readonly carryOut: CarryOut,
@@ -540,6 +552,7 @@ class ConnectedScreen implements Screen {
     readonly connection: string,
     owner: OwnerKey,
     deps: LauncherScreensDeps,
+    readonly kind: LauncherKind,
   ) {
     this.#owner = owner;
     this.#deps = deps;

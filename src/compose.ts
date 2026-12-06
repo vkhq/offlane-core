@@ -72,6 +72,7 @@ import {
 } from './launcher';
 import type { CarryOut } from './launcher/effects';
 import { LauncherScreens } from './launcher/screen';
+import type { LauncherUsageDeps } from './launcher/usage';
 import { LauncherLife, type LauncherActivity } from './launcher/life';
 import { addDownloadMethods } from './methods/downloads';
 import { addEngineMethods } from './methods/engines';
@@ -191,6 +192,9 @@ export interface ComposeOptions {
   /** Where the launcher finds apps and files, in place of this Mac's own:
    *  a test server's fixtures. */
   launcherFinders?: LauncherFinders;
+  /** Where the launcher's use is counted, in place of the core's own
+   *  usage service: a test's, to see what would be counted. */
+  launcherUsage?: Pick<LauncherUsageDeps, 'record' | 'panel'>;
 }
 
 /** The launcher's service, and how its screen joins it. */
@@ -1153,6 +1157,14 @@ export function composeCore(options: ComposeOptions): Core {
         notifier: electron.notifier,
         face: screens.face,
         carryOut: screens.carryOut,
+        // The launcher's use, counted as whichever launcher is attached.
+        usage: {
+          ...(options.launcherUsage ?? {
+            record: (name, params, from) => usage.record(name, params, from),
+            panel: (shown) => usage.panel(shown),
+          }),
+          face: () => screens.kind(),
+        },
         // Not once the core is stopping: its waits would start again.
         onWake: (fn) =>
           electron.onWake(() => {

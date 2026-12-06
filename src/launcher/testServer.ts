@@ -63,6 +63,7 @@ import type { VerifyPeer } from '../transport/peer';
 import type { LauncherFinders, LauncherPasteboard } from '.';
 import type { AppEntry } from './providers/apps';
 import type { AppUse } from './providers/usage';
+import type { LauncherUsageDeps } from './usage';
 
 // --- The world it serves -----------------------------------------------------
 
@@ -412,6 +413,9 @@ export type TestServerOptions = {
   log?: (line: string) => void;
   /** Where its temporary folders go; the system's by default. */
   tmpdir?: string;
+  /** For tests: where the launcher's use is counted, to see what would
+   *  be. The server itself shares nothing and has nowhere to send to. */
+  usage?: Pick<LauncherUsageDeps, 'record' | 'panel'>;
   /** For tests: the peer addon as it loads (a signed Mac's, faked), in
    *  place of the one beside the server, and the person's user id. */
   peerAddon?: PeerAddon | null;
@@ -642,6 +646,7 @@ export async function startLauncherTestServer(
       // None of the development switches: the server is the same each run.
       env: {},
       launcherFinders: fixtureFinders(home),
+      ...(options.usage && { launcherUsage: options.usage }),
     });
     core.start();
     // Ready to answer at once: the apps found, the database open, and the

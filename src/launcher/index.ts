@@ -160,6 +160,7 @@ import { AppUsage, type AppUses } from './providers/usage';
 import { AppSearch, checkSearch } from './search';
 import { Scheduler } from './scheduler';
 import { LauncherStore } from './store';
+import { createLauncherUsage, type LauncherUsageDeps } from './usage';
 import { Views } from './views';
 import { actionsFor, LEARN_MS, launcherPaths } from './windowActions';
 
@@ -337,6 +338,9 @@ export interface LauncherServiceDeps {
   face: LauncherFace;
   /** Carries out effects in order (the screen's executor). */
   carryOut: CarryOut;
+  /** Where the launcher's use is counted, for a person who shares
+   *  anonymous usage data. Without it nothing is counted. */
+  usage?: LauncherUsageDeps;
   /** Calls `fn` each time the Mac wakes. */
   onWake: (fn: () => void) => void;
   /** Quits Offlane (Restart, Shut Down and Log Out ask it first). */
@@ -508,6 +512,8 @@ export function createLauncherService(
   const roots = defaultRoots();
   // How much macOS says each app is used, to order those suggested.
   const usage = new AppUsage(deps.finders?.appUses);
+  // The launcher's own use, counted for a person who shares usage data.
+  const counts = createLauncherUsage(deps.usage);
   // The apps found for the page this show: forgotten each time it hides.
   const appSearch: AppSearch = new AppSearch(
     () => apps?.list() ?? [],
@@ -1211,7 +1217,10 @@ export function createLauncherService(
       );
       if (result.kind === 'push') {
         const { viewId, view } = result;
-        if (on) effects.push({ kind: 'pushView', viewId, view });
+        if (on) {
+          effects.push({ kind: 'pushView', viewId, view });
+          counts.pressed(itemId, result);
+        }
       } else if (result.refused) notify(result.refused, OPEN_SETTINGS_HINT);
       // A note for the panel to show before hiding: with a hotkey there is
       // none to show it in, so the panel, if open, goes as it did.
@@ -1307,6 +1316,8 @@ export function createLauncherService(
     scripts.stop();
     // Its panel, hotkey and pill go for good, not just hidden.
     face.turnOff();
+    // No panel shows from here on, so no time in view is counted.
+    counts.hidden();
     on = false;
     bindings.sync();
     face.syncMenuBar();
@@ -1623,6 +1634,7 @@ export function createLauncherService(
       };
     },
     shown: () => {
+      counts.shown();
       const front = deps.native()?.frontmostApp()?.name;
       if (front) sendContext({ frontApp: front });
       // Counted towards the hints' going.
@@ -1644,6 +1656,7 @@ export function createLauncherService(
     // The page has cleared itself after hiding: what was found for it this
     // show is forgotten, so an old id can't be run.
     hidden: () => {
+      counts.hidden();
       appSearch.clear();
       files.clear();
       outputs.clear();
@@ -1667,10 +1680,20 @@ export function createLauncherService(
     },
     // Runs what the page picked, named only by item id and action; checked
     // before anything is done (see actions.ts).
-    run: (request) => fx.collect(() => runItem(request, actionDeps)),
+    run: (request) =>
+      fx.collect(async () => {
+        const result = await runItem(request, actionDeps);
+        // Only what was done is counted: a refused request threw above.
+        counts.ran(request, result);
+        return result;
+      }),
     // Every action for the selected item, for the ⌘K panel; checked the
     // same.
-    actions: (request) => listActions(request, actionDeps),
+    actions: (request) => {
+      const actions = listActions(request, actionDeps);
+      counts.actions(request);
+      return actions;
+    },
     // Apps matching what was typed (or, for nothing typed, those used
     // most), ranked as the page ranks its tools; each is kept in the item
     // cache. Files take longer, and follow with `launcher:results`.
@@ -1741,6 +1764,8 @@ export function createLauncherService(
     },
     holdFiles: async (paths, add, via) => {
       const state = await intake.files(paths, via, add);
+      // Only where they came from, for why the panel shows next.
+      counts.given(via);
       // Learnt: its hint goes.
       if (via === 'drop') hints.done('drop');
       return state;
