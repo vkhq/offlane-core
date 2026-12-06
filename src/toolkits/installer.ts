@@ -461,11 +461,52 @@ export class ToolkitInstaller extends EventEmitter<{
  *  (Node can't read xz; tar can on macOS, Linux and Windows 10+). */
 export async function unpack(file: string, into: string) {
   if (file.endsWith('.zip')) {
-    await extractZip(file, { dir: into });
+    await extractZip(file, { dir: into, onEntry: keepStreamsResumable });
     return;
   }
   const result = spawnSync('tar', ['-xf', file, '-C', into]);
   if (result.status !== 0) throw new Error('Couldn’t unpack the download.');
+}
+
+type ZipFile = Parameters<
+  NonNullable<NonNullable<Parameters<typeof extractZip>[1]>['onEntry']>
+>[1];
+
+/** What a zip file reads its entries through: a file's reader makes one
+ *  stream for each entry, which inflating or writing it out then pipes on. */
+type ZipReader = {
+  createReadStream(options: { start: number; end: number }): Readable;
+};
+
+const readersKept = new WeakSet<ZipReader>();
+
+/**
+ * The reader extract-zip opens a zip with keeps a flag of its own, named
+ * `destroyed`, on each stream it makes, and sets it once the stream has read
+ * its entry's last byte. That name is the stream's own state in Node, and
+ * since Node 26 a stream marked destroyed is never resumed: if the entry's
+ * last bytes were still waiting for the file being written to take them, the
+ * entry never ends and the install waits for ever. So each stream gets a flag
+ * of its own under that name, which leaves the stream's state to Node and lets
+ * the reader keep its flag as it expects.
+ */
+function keepStreamsResumable(_entry: unknown, zipfile: ZipFile) {
+  const reader = (zipfile as unknown as { reader?: ZipReader }).reader;
+  if (!reader || readersKept.has(reader)) return;
+  readersKept.add(reader);
+  const createReadStream = reader.createReadStream.bind(reader);
+  reader.createReadStream = (options) => {
+    const stream = createReadStream(options);
+    let destroyed = false;
+    Object.defineProperty(stream, 'destroyed', {
+      configurable: true,
+      get: () => destroyed,
+      set: (value: boolean) => {
+        destroyed = value;
+      },
+    });
+    return stream;
+  };
 }
 
 /** Moves an unpacked archive's files into the toolkit's folder. */
