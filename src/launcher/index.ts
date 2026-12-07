@@ -97,6 +97,8 @@ import {
   openFilesInTool,
   openInMainWindow,
   readyTools,
+  deepLinkItem,
+  runDeepLink,
   runHotkey,
   runItem,
   runJobAction,
@@ -426,6 +428,8 @@ export interface LauncherService {
   formTool(viewId: unknown, tool: unknown): unknown;
   typed(request: unknown): TypedAnswer;
   undo(): Promise<string>;
+  /** Runs the item a link names; the link is untrusted. */
+  deepLink(link: unknown): Promise<void>;
   jobAction(
     id: unknown,
     action: unknown,
@@ -1040,6 +1044,7 @@ export function createLauncherService(
     on: () => on,
     nameOf: (itemId) => nameOf(itemId),
     keywordOwner: snippetOwner,
+    off: (itemId) => pins.isOff(itemId),
   });
   const nameOf = (itemId: string) =>
     nameOfItem(itemId, {
@@ -1104,6 +1109,9 @@ export function createLauncherService(
       const row = holding.lookup(itemId);
       return row && { row, kinds: holding.kinds() };
     },
+    // What was hidden or disabled lets go of its hotkey, and takes it
+    // again when it is back.
+    changed: () => bindings.sync(),
   });
   // Quick conversions, shown under the panel's search field: at most four
   // times a second, and only while it shows.
@@ -1312,13 +1320,14 @@ export function createLauncherService(
   const running = new Set<string>();
   /** An item's hotkey was pressed. What it has to show, if anything, is the
    *  panel's; what went wrong, a notification's. */
-  const pressed = async (itemId: string) => {
+  const pressed = async (
+    itemId: string,
+    run: () => Promise<RunResult> = () => runHotkey(itemId, actionDeps),
+  ) => {
     if (running.has(itemId)) return;
     running.add(itemId);
     try {
-      const { value: result, effects } = await fx.collect(() =>
-        runHotkey(itemId, actionDeps),
-      );
+      const { value: result, effects } = await fx.collect(run);
       if (result.kind === 'push') {
         const { viewId, view } = result;
         if (on) {
@@ -1976,8 +1985,21 @@ export function createLauncherService(
         ...(note && { note }),
       };
     },
-    // ⌘Z with nothing typed: the newest run, if it has just ended.
-    undo: () => quickRuns.undoLatest(),
+    // ⌘Z with nothing typed: what was hidden or disabled just now comes
+    // back; otherwise the newest run, if it has just ended, is undone.
+    // The hide first: taking it back loses nothing.
+    undo: async () =>
+      (face.visible() ? pins.undoHide() : null) ?? quickRuns.undoLatest(),
+    // A link opened from outside ("offlane://run/<id>"): run as a hotkey
+    // is, with what goes wrong said in a notification. Nothing runs while
+    // the launcher is off.
+    deepLink: async (link) => {
+      const itemId = deepLinkItem(link, actionDeps);
+      if (!on || itemId === null) {
+        throw new Error('That link doesn’t run anything');
+      }
+      await pressed(itemId, () => runDeepLink(link, actionDeps));
+    },
     // A button of a quick conversion's card.
     jobAction: (id, action) =>
       fx.collect(() => runJobAction(id, action, actionDeps)),

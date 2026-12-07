@@ -19,6 +19,8 @@ export interface BindingRow extends Binding {
   title: string;
   /** Whether macOS gave it its hotkey. */
   hotkeyOk?: boolean;
+  /** Its item was hidden or disabled: neither works until it is back. */
+  off?: boolean;
 }
 
 /** The most items that may have a hotkey. */

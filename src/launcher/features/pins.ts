@@ -19,7 +19,12 @@ import {
   type PinRow,
   type PinState,
 } from '../../../shared/launcher/pins';
-import type { ActionId, RunResult } from '../../../shared/launcher/types';
+import type {
+  ActionId,
+  RunDone,
+  RunResult,
+} from '../../../shared/launcher/types';
+import { UNDO_KEY_MS } from '../../../shared/launcher/undo';
 import type { Hidden, LauncherStore, Pins as Kept } from '../store';
 
 export interface PinsDeps {
@@ -32,19 +37,81 @@ export interface PinsDeps {
   /** The row main handed out for what is held now, and the kinds of the
    *  files held. */
   heldRow: (itemId: string) => { row: HeldRow; kinds: FileKind[] } | null;
+  /** Told after every change, so what hangs on it (the hotkeys held)
+   *  follows. */
+  changed?: () => void;
+  /** The time now, for how long ⌘Z still undoes a hide. */
+  now?: () => number;
+}
+
+/** A hide that ⌘Z can still take back. */
+interface LastHide {
+  at: number;
+  /** A command's is said as disabled. */
+  command: boolean;
+  /** What was kept before it, and after: put back whole only if nothing
+   *  else has changed since. */
+  before: { pins: Kept; hidden: Hidden };
+  after: string;
+  where: 'items' | 'actions';
+  key: string;
 }
 
 /** What Pin, Unpin and Hide from Launcher are, among actions. */
 export const PIN_ACTIONS: readonly ActionId[] = ['pin', 'unpin', 'hide-item'];
 
-const done = (toast: string): RunResult => ({
+const done = (toast: string): RunDone => ({
   kind: 'done',
   hide: false,
   toast,
 });
 
 export class Pins {
+  /** The newest hide, while it can be undone. Memory only. */
+  private lastHide: LastHide | null = null;
+
   constructor(private readonly deps: PinsDeps) {}
+
+  /** Whether an item was hidden or disabled: it is listed nowhere, its
+   *  hotkey isn't held and its link runs nothing. */
+  isOff(itemId: string): boolean {
+    return this.deps.store.hidden().items.includes(itemId);
+  }
+
+  /**
+   * ⌘Z just after Hide from Launcher or Disable Command: brings it back,
+   * pinned where it was. Says what was done, or null when there is no hide
+   * new enough to undo, so something else's undo can be tried.
+   */
+  undoHide(): string | null {
+    const last = this.lastHide;
+    this.lastHide = null;
+    const now = (this.deps.now ?? Date.now)();
+    if (!last || now - last.at > UNDO_KEY_MS) return null;
+    const hidden = this.deps.store.hidden();
+    // Brought back in Settings meanwhile: there is nothing to undo.
+    if (!hidden[last.where].includes(last.key)) return null;
+    if (this.kept() === last.after) {
+      this.save(last.before.pins, last.before.hidden);
+    } else {
+      // Something else changed since: only this one comes back.
+      this.save(this.copy(), {
+        items: hidden.items.filter(
+          (key) => last.where !== 'items' || key !== last.key,
+        ),
+        actions: hidden.actions.filter(
+          (key) => last.where !== 'actions' || key !== last.key,
+        ),
+      });
+    }
+    this.lastHide = null;
+    return last.command ? 'Enabled again' : 'Shown again';
+  }
+
+  /** All that is kept, as text, to tell whether it has changed. */
+  private kept(): string {
+    return JSON.stringify([this.deps.store.pins(), this.deps.store.hidden()]);
+  }
 
   /** What the launcher page is told. */
   state(): PinState {
@@ -93,6 +160,10 @@ export class Pins {
       target.kind === null ? pins.items : (pins.actions[target.kind] ??= []);
     const at = list.indexOf(target.key);
     if (action === 'hide-item') {
+      const before = {
+        pins: this.copy(),
+        hidden: { items: [...hidden.items], actions: [...hidden.actions] },
+      };
       // Hidden, it is pinned nowhere.
       const where = target.kind === null ? hidden.items : hidden.actions;
       if (!where.includes(target.key)) {
@@ -111,7 +182,23 @@ export class Pins {
         }
       }
       this.save(pins, hidden);
-      return done('Hidden. Settings › Launcher brings it back.');
+      const command = target.kind === null && target.key.startsWith('command:');
+      this.lastHide = {
+        at: (this.deps.now ?? Date.now)(),
+        command,
+        before,
+        after: this.kept(),
+        where: target.kind === null ? 'items' : 'actions',
+        key: target.key,
+      };
+      return {
+        ...done(
+          command
+            ? 'Disabled. ⌘Z undoes it; Settings › Launcher turns it back on.'
+            : 'Hidden. ⌘Z undoes it; Settings › Launcher brings it back.',
+        ),
+        slow: true,
+      };
     }
     if (at !== -1) {
       list.splice(at, 1);
@@ -259,6 +346,10 @@ export class Pins {
       },
       hidden,
     );
+    // Whatever it was, a hide older than this change is no longer the
+    // newest thing done; run() sets its own after saving.
+    this.lastHide = null;
+    this.deps.changed?.();
   }
 }
 

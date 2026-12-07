@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import {
+  ItemBindings,
+  ItemHotkeys,
+} from '../../src/launcher/features/bindings';
 import { Pins } from '../../src/launcher/features/pins';
+import { Views } from '../../src/launcher/views';
+import { UNDO_KEY_MS } from '../../shared/launcher/undo';
 import type { FileKind } from '../../shared/fileKinds';
 import { LauncherStore } from '../../src/launcher/store';
 import { firstSelected } from '../../shared/launcher/finished';
@@ -27,10 +33,15 @@ const newFile = () => path.join(dir, `launcher-${++n}.json`);
 const heldNow = new Map<string, HeldRow>();
 const heldKinds: FileKind[] = ['video'];
 
-function make(filePath = newFile()) {
+/** The clock Pins reads, moved by the tests of ⌘Z. */
+const clock = { now: 1_000_000 };
+
+function make(filePath = newFile(), changed?: () => void) {
   const store = new LauncherStore(filePath, () => 1);
   const pins = new Pins({
     store,
+    now: () => clock.now,
+    changed,
     nameOf: (id) =>
       id.startsWith('app:') ? undefined : id === 'tool:gone' ? null : id,
     actionName: (key) => (key.startsWith('gone') ? null : `Do ${key}`),
@@ -280,5 +291,161 @@ describe('the empty launcher', () => {
       shown.map(({ items }) => items.map(({ id }) => id)),
       [[], ['tool:a'], []],
     );
+  });
+});
+
+describe('Disable Command', () => {
+  const COMMAND = 'command:history';
+  const HOTKEY = 'Control+Alt+H';
+
+  /** Pins with the hotkeys that hang on them, as the service joins them. */
+  function joined() {
+    const held = new Map<string, () => void>();
+    const made = make(newFile(), () => bindings.sync());
+    const bindings: ItemBindings = new ItemBindings({
+      store: made.store,
+      views: new Views(() => {}),
+      hotkeys: new ItemHotkeys({
+        register: (accelerator, onPress) => {
+          held.set(accelerator, onPress);
+          return { ok: true };
+        },
+        unregister: (accelerator) => void held.delete(accelerator),
+        onPress: () => {},
+      }),
+      on: () => true,
+      nameOf: (itemId) => itemId,
+      off: (itemId) => made.pins.isOff(itemId),
+    });
+    made.store.saveBinding(COMMAND, { hotkey: HOTKEY });
+    made.store.saveBinding('tool:a', { hotkey: 'Control+Alt+A' });
+    bindings.sync();
+    return { ...made, bindings, held };
+  }
+
+  const item = (id: string, source: LauncherItem['source']): LauncherItem => ({
+    id,
+    source,
+    title: id,
+    actions: [],
+  });
+  const found = [item(COMMAND, 'command'), item('tool:a', 'tool')];
+  /** The ids a search lists, with what is hidden left out. */
+  const listed = (pins: Pins) =>
+    arrangePins(
+      [{ heading: 'Commands', items: found }],
+      pins.state(),
+      found,
+      false,
+    )
+      .flatMap(({ items }) => items)
+      .map(({ id }) => id);
+
+  test('it is gone from search, and its hotkey is off', () => {
+    const { pins, held, bindings } = joined();
+    assert.deepEqual(listed(pins), [COMMAND, 'tool:a']);
+    assert.deepEqual([...held.keys()], [HOTKEY, 'Control+Alt+A']);
+    const result = pins.run(COMMAND, 'hide-item');
+    assert.equal(result.kind, 'done');
+    assert.match((result as { toast?: string }).toast ?? '', /^Disabled\. ⌘Z/);
+    assert.equal(pins.isOff(COMMAND), true);
+    assert.deepEqual(listed(pins), ['tool:a']);
+    // Only its own hotkey is let go of.
+    assert.deepEqual([...held.keys()], ['Control+Alt+A']);
+    // Settings lists it to turn back on, and says its hotkey is off, not
+    // that macOS refused it.
+    assert.deepEqual(
+      pins.rows().map(({ id, what }) => [id, what]),
+      [[COMMAND, 'hidden']],
+    );
+    const row = bindings.rows().find(({ itemId }) => itemId === COMMAND);
+    assert.equal(row?.off, true);
+    assert.equal(row?.hotkey, HOTKEY);
+    assert.equal(row && 'hotkeyOk' in row, false);
+  });
+
+  test('turned back on in Settings, it is found and its hotkey held again', () => {
+    const { pins, held, bindings } = joined();
+    pins.run(COMMAND, 'hide-item');
+    pins.remove(COMMAND);
+    assert.equal(pins.isOff(COMMAND), false);
+    assert.deepEqual(listed(pins), [COMMAND, 'tool:a']);
+    assert.deepEqual([...held.keys()].sort(), ['Control+Alt+A', HOTKEY]);
+    const row = bindings.rows().find(({ itemId }) => itemId === COMMAND);
+    assert.equal(row?.hotkeyOk, true);
+    assert.equal(row && 'off' in row, false);
+  });
+
+  test('⌘Z just after brings it back, pinned where it was', () => {
+    const { pins, held } = joined();
+    pins.run('tool:a', 'pin');
+    pins.run(COMMAND, 'pin');
+    pins.run('tool:b', 'pin');
+    pins.run(COMMAND, 'hide-item');
+    assert.deepEqual(pins.state().pinned, ['tool:a', 'tool:b']);
+    clock.now += UNDO_KEY_MS;
+    assert.equal(pins.undoHide(), 'Enabled again');
+    assert.deepEqual(pins.state(), {
+      pinned: ['tool:a', COMMAND, 'tool:b'],
+      hidden: [],
+    });
+    assert.ok(held.has(HOTKEY));
+    // Once: there is nothing more to undo.
+    assert.equal(pins.undoHide(), null);
+  });
+
+  test('⌘Z later undoes nothing, and Settings still turns it back on', () => {
+    const { pins, held } = joined();
+    pins.run(COMMAND, 'hide-item');
+    clock.now += UNDO_KEY_MS + 1;
+    assert.equal(pins.undoHide(), null);
+    assert.equal(pins.isOff(COMMAND), true);
+    assert.equal(held.has(HOTKEY), false);
+    pins.remove(COMMAND);
+    assert.ok(held.has(HOTKEY));
+  });
+
+  test('⌘Z after something else changed brings back only what was hidden', () => {
+    const { pins } = joined();
+    pins.run(COMMAND, 'pin');
+    pins.run(COMMAND, 'hide-item');
+    const hide = (pins as unknown as { lastHide: unknown }).lastHide;
+    pins.run('tool:b', 'pin');
+    // A pin since is the newest thing done: ⌘Z no longer means the hide.
+    assert.equal(pins.undoHide(), null);
+    assert.equal(pins.isOff(COMMAND), true);
+    // Even were it still remembered, what changed since would be kept.
+    (pins as unknown as { lastHide: unknown }).lastHide = hide;
+    assert.equal(pins.undoHide(), 'Enabled again');
+    assert.deepEqual(pins.state(), { pinned: ['tool:b'], hidden: [] });
+  });
+
+  test('⌘Z after Settings brought it back undoes nothing', () => {
+    const { pins } = joined();
+    pins.run(COMMAND, 'hide-item');
+    pins.remove(COMMAND);
+    assert.equal(pins.undoHide(), null);
+    assert.deepEqual(pins.state(), { pinned: [], hidden: [] });
+  });
+
+  test('a tool, an app or an action hidden is undone the same, said as shown', () => {
+    const { pins } = joined();
+    const hidden = pins.run('app:com.apple.Safari', 'hide-item');
+    assert.match((hidden as { toast?: string }).toast ?? '', /^Hidden\. ⌘Z/);
+    assert.equal(pins.undoHide(), 'Shown again');
+    assert.equal(pins.isOff('app:com.apple.Safari'), false);
+    heldNow.set('held:h1:convert-video:mp4', row('convert-video:mp4'));
+    pins.run('held:h1:convert-video:mp4', 'pin');
+    pins.run('held:h1:convert-video:mp4', 'hide-item');
+    assert.equal(pins.undoHide(), 'Shown again');
+    assert.deepEqual([...pins.hiddenActions()], []);
+    assert.deepEqual(pins.pinnedFor('video'), ['convert-video:mp4']);
+  });
+
+  test('what was never hidden is not off, whatever is asked', () => {
+    const { pins } = joined();
+    assert.equal(pins.isOff(COMMAND), false);
+    assert.equal(pins.isOff('held:h1:x'), false);
+    assert.equal(pins.undoHide(), null);
   });
 });

@@ -109,6 +109,9 @@ export interface BindingsDeps {
   nameOf: (itemId: string) => string | null;
   /** What has this as a snippet's keyword, which shares aliases' names. */
   keywordOwner?: (alias: string) => string | null;
+  /** Whether an item was hidden or disabled: its hotkey isn't held while
+   *  it is, and is again once it is back. */
+  off?: (itemId: string) => boolean;
 }
 
 export class ItemBindings {
@@ -152,13 +155,13 @@ export class ItemBindings {
 
   /** Holds the hotkeys that are wanted now. */
   sync(): void {
-    const { store, hotkeys, on } = this.deps;
+    const { store, hotkeys, on, off } = this.deps;
     hotkeys.sync(
       new Map(
         on()
           ? Object.entries(store.bindings()).flatMap(
               ([itemId, { hotkey }]): [string, string][] =>
-                hotkey ? [[itemId, hotkey]] : [],
+                hotkey && !off?.(itemId) ? [[itemId, hotkey]] : [],
             )
           : [],
       ),
@@ -288,16 +291,20 @@ export class ItemBindings {
 
   /** Those set, for Settings › Launcher. */
   rows(): BindingRow[] {
-    const { store, hotkeys, nameOf, on } = this.deps;
+    const { store, hotkeys, nameOf, on, off } = this.deps;
     return Object.entries(store.bindings())
-      .map(
-        ([itemId, binding]): BindingRow => ({
+      .map(([itemId, binding]): BindingRow => {
+        const isOff = off?.(itemId) ?? false;
+        return {
           itemId,
           title: nameOf(itemId) ?? `${itemId} (not found)`,
           ...binding,
-          ...(binding.hotkey && { hotkeyOk: !on() || hotkeys.ok(itemId) }),
-        }),
-      )
+          // Not held while its item is off, which is no fault of macOS.
+          ...(binding.hotkey &&
+            !isOff && { hotkeyOk: !on() || hotkeys.ok(itemId) }),
+          ...(isOff && { off: true }),
+        };
+      })
       .sort((a, b) => a.title.localeCompare(b.title));
   }
 

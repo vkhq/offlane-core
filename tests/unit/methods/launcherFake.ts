@@ -51,6 +51,7 @@ export function fakeLauncherService() {
     actions: answer('actions', []),
     run: answer('run', async () => acted({ kind: 'done', hide: true })),
     undo: answer('undo', async () => 'Moved 1 file to the Trash'),
+    deepLink: answer('deepLink', async () => {}),
     icons: answer('icons', async () => ({ a: 'data:image/png;base64,AA==' })),
     viewSearch: answer('viewSearch', async () => []),
     formResolve: answer('formResolve', async () => ({})),

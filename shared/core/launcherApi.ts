@@ -212,15 +212,22 @@ export interface LauncherMethods {
     result: NativeSearchAnswer;
   };
   /** Every action for a row, for the ⌘K panel; with `filter`, only those
-   *  that match what is typed in it, best first. */
+   *  that match what is typed in it, best first. A face that draws
+   *  sub-menus says so with `submenus`, and gets some actions folded into
+   *  one (actionMenu.ts) while nothing is typed; any other gets them all
+   *  in one list, as before. */
   'launcher.actions': {
-    params: { itemId: string; filter?: string };
+    params: { itemId: string; filter?: string; submenus?: boolean };
     result: ActionDescriptor[];
   };
   /** Runs an item's action: what is done, and what the face must do. */
   'launcher.run': { params: RunRequest; result: Acted<RunResult> };
-  /** Undoes the newest run, if it has just ended; what was done, to say. */
+  /** Brings back what was hidden or disabled just now, or else undoes the
+   *  newest run, if it has just ended; what was done, to say. */
   'launcher.undo': { params: undefined; result: string };
+  /** Runs the item a link names ("offlane://run/<id>"), as its hotkey
+   *  would. The face passes on a link it was opened with, as it came. */
+  'launcher.deepLink': { params: { url: string }; result: void };
   /** Icons for the rows on screen, by key, as data URLs. */
   'launcher.icons': {
     params: { keys: string[] };
@@ -400,6 +407,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.actions': true,
   'launcher.run': true,
   'launcher.undo': true,
+  'launcher.deepLink': true,
   'launcher.icons': true,
   'launcher.viewSearch': true,
   'launcher.resolveForm': true,

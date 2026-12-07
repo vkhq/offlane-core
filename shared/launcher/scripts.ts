@@ -66,6 +66,7 @@ export const SCRIPT_ACTIONS = [
   'run-script',
   'set-alias',
   'set-hotkey',
+  'copy-deep-link',
   'reset-ranking',
 ] as const satisfies readonly ActionId[];
 

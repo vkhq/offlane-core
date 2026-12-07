@@ -159,6 +159,12 @@ describe('describeActions', () => {
           group: 'main',
           shortcut: undefined,
         },
+        {
+          id: 'copy-deep-link',
+          title: 'Copy Deep Link',
+          group: 'main',
+          shortcut: undefined,
+        },
         // Main offers Pin or Unpin, as it is (see Pins).
         { id: 'pin', title: 'Pin', group: 'main', shortcut: '⌘⇧P' },
         { id: 'unpin', title: 'Unpin', group: 'main', shortcut: '⌘⇧P' },
@@ -187,12 +193,20 @@ describe('describeActions', () => {
         ['run', '↵'],
         ['set-alias', undefined],
         ['set-hotkey', undefined],
+        ['copy-deep-link', undefined],
         ['pin', '⌘⇧P'],
         ['unpin', '⌘⇧P'],
         ['hide-item', undefined],
         ['reset-ranking', undefined],
       ],
     );
+    // A command is disabled; a tool or an app is only hidden.
+    const titleOf = (of: typeof item) =>
+      describeActions(of).find(({ id }) => id === 'hide-item')?.title;
+    assert.equal(titleOf(item), 'Disable Command');
+    const tool = checkItemId('tool:trim-video', toolIds);
+    assert.ok(tool);
+    assert.equal(titleOf(tool), 'Hide from Launcher');
   });
 
   test('checkItemId refuses what checkRunRequest would', () => {

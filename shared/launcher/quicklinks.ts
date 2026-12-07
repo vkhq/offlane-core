@@ -51,6 +51,7 @@ export const QUICKLINK_ACTIONS = [
   'delete',
   'set-alias',
   'set-hotkey',
+  'copy-deep-link',
   'reset-ranking',
 ] as const satisfies readonly ActionId[];
 

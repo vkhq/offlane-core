@@ -29,6 +29,7 @@ import type {
   LauncherSettingsState,
   RunResult,
 } from '../../shared/launcher/types';
+import { foldActions } from '../../shared/launcher/actionMenu';
 import { checkHoldItems, checkRelease } from '../../shared/launcher/held';
 import { isValidAccelerator } from '../../shared/launcher/hotkey';
 import { checkTypedRequest } from '../../shared/launcher/params';
@@ -64,6 +65,7 @@ export type LauncherMethodsService = Pick<
   | 'actions'
   | 'run'
   | 'undo'
+  | 'deepLink'
   | 'icons'
   | 'viewSearch'
   | 'formResolve'
@@ -417,14 +419,18 @@ export function launcherMethods({
         const request = object(raw);
         text(request.itemId);
         if (request.filter !== undefined) text(request.filter, MAX_ID);
+        if (request.submenus !== undefined) yes(request.submenus);
         return request as Params<'launcher.actions'>;
       },
       // Checked again against what was listed this show. The filter is
       // ours: the service is asked for the row's actions alone.
-      ({ itemId, filter }, ctx) => {
+      ({ itemId, filter, submenus }, ctx) => {
         views(ctx);
         const actions: ActionDescriptor[] = service.actions({ itemId });
-        return filter === undefined ? actions : filterActions(actions, filter);
+        // Typing searches every action as one list; sub-menus are for a
+        // face that draws them, while nothing is typed.
+        if (filter?.trim()) return filterActions(actions, filter);
+        return submenus ? foldActions(actions) : actions;
       },
     ),
     launcherMethod(
@@ -452,6 +458,12 @@ export function launcherMethods({
       },
     ),
     launcherMethod('launcher.undo', none, () => service.undo()),
+    launcherMethod(
+      'launcher.deepLink',
+      (raw) => ({ url: text(only(raw, ['url']).url, MAX_ID) }),
+      // Read again by the service: anything may have opened it.
+      ({ url }) => service.deepLink(url),
+    ),
     launcherMethod(
       'launcher.icons',
       (raw) => {

@@ -186,6 +186,7 @@ export const ITEM_ACTIONS = {
     'open-background',
     'set-alias',
     'set-hotkey',
+    'copy-deep-link',
     'pin',
     'unpin',
     'hide-item',
@@ -195,6 +196,7 @@ export const ITEM_ACTIONS = {
     'run',
     'set-alias',
     'set-hotkey',
+    'copy-deep-link',
     'pin',
     'unpin',
     'hide-item',
@@ -206,6 +208,7 @@ export const ITEM_ACTIONS = {
     'copy-path',
     'set-alias',
     'set-hotkey',
+    'copy-deep-link',
     'pin',
     'unpin',
     'hide-item',
@@ -229,7 +232,13 @@ export const ITEM_ACTIONS = {
     'copy-name',
     'trash',
   ],
-  setting: ['open', 'set-alias', 'set-hotkey', 'reset-ranking'],
+  setting: [
+    'open',
+    'set-alias',
+    'set-hotkey',
+    'copy-deep-link',
+    'reset-ranking',
+  ],
   fallback: ['open'],
   context: ['open'],
   calc: ['copy-result', 'copy-expression'],
@@ -345,6 +354,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'cancel-timer': 'Cancel Timer',
   'set-alias': 'Set Alias…',
   'set-hotkey': 'Set Hotkey…',
+  'copy-deep-link': 'Copy Deep Link',
   'reset-ranking': 'Reset Ranking',
   'paste-clip': 'Paste',
   'copy-clip': 'Copy to Clipboard',
@@ -390,6 +400,7 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   trash: ['delete', 'remove', 'bin'],
   'set-alias': ['nickname', 'abbreviation', 'shortcut'],
   'set-hotkey': ['shortcut', 'keyboard', 'key'],
+  'copy-deep-link': ['url', 'address', 'share', 'clipboard'],
   'reset-ranking': ['forget', 'order'],
   'open-background': ['tab', 'behind'],
   'copy-clip': ['clipboard'],
@@ -402,7 +413,7 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'delete-snippet': ['remove'],
   'open-link': ['browser', 'web'],
   pin: ['keep', 'favourite', 'top'],
-  'hide-item': ['remove', 'never'],
+  'hide-item': ['remove', 'never', 'turn off', 'hide'],
   'save-elsewhere': ['folder', 'beside', 'original', 'save'],
   'cancel-timer': ['stop'],
   undo: ['trash', 'delete', 'remove'],
@@ -480,6 +491,9 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
   if (action === 'do' && source === 'held' && heldInsideOf(itemId)) {
     return 'Use These Files';
   }
+  // A command isn't only left out of the list: its hotkey and its link
+  // stop too.
+  if (action === 'hide-item' && source === 'command') return 'Disable Command';
   return ACTION_TITLES[action];
 };
 
@@ -663,6 +677,7 @@ export function checkRunRequest(
     return null;
   }
   if (action === 'set-hotkey' && !mayHaveHotkey(item.itemId)) return null;
+  if (action === 'copy-deep-link' && !mayDeepLink(item.itemId)) return null;
   const allowed: readonly string[] = ITEM_ACTIONS[item.kind];
   if (typeof action !== 'string' || !allowed.includes(action)) return null;
   const checked = { ...item, action: action as ActionId, query };
@@ -700,6 +715,17 @@ const asksTwice = new Set<string>(
  *  there would be nowhere to ask. */
 export const mayHaveHotkey = (itemId: string) => !asksTwice.has(itemId);
 
+/** The commands no list shows: the service hands each out itself. */
+const unlisted = new Set<string>(
+  APP_COMMANDS.filter((command) => 'unlisted' in command).map(({ id }) => id),
+);
+
+/** Whether a link can be made to an item: one that runs with no panel, as
+ *  a hotkey's does, so not one that is asked for twice, and not a command
+ *  that isn't listed. */
+export const mayDeepLink = (itemId: string) =>
+  mayHaveHotkey(itemId) && !unlisted.has(itemId);
+
 /** Every action for a checked item, as the ⌘K panel lists them, in its
  *  groups (orderActions); for files, with what can be run on them at once
  *  (`quick`: a tool, and its choice) and the tools a file can be opened
@@ -714,6 +740,7 @@ export function describeActions(
   const offered = all.filter(
     (id) =>
       (id !== 'set-hotkey' || mayHaveHotkey(item.itemId)) &&
+      (id !== 'copy-deep-link' || mayDeepLink(item.itemId)) &&
       // A row of the File section for what is held, or a folder's, is
       // only done.
       (id === 'do' || item.kind !== 'held' || !heldOnlyDone(item.itemId)),

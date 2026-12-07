@@ -70,6 +70,7 @@ export type ActionId =
   | 'cancel-timer'
   | 'set-alias'
   | 'set-hotkey'
+  | 'copy-deep-link'
   | 'reset-ranking'
   | 'paste-clip'
   | 'copy-clip'
@@ -117,7 +118,14 @@ export interface ActionDescriptor {
   choice?: string;
   /** For one of a run's files: which, in the order it made them. */
   index?: number;
+  /** The actions it opens beside it instead of being run itself, for a
+   *  face that asked for sub-menus (actionMenu.ts). One level deep: none
+   *  of these holds a sub-menu of its own. */
+  submenu?: SubAction[];
 }
+
+/** An action inside a sub-menu: run as any other. */
+export type SubAction = Omit<ActionDescriptor, 'submenu'>;
 
 /** One row in the results. */
 export interface LauncherItem {

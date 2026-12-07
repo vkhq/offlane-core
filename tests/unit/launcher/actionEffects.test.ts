@@ -5,6 +5,7 @@ import {
   type ActionDeps,
   listActions,
   openInMainWindow,
+  runDeepLink,
   runItem,
   runJobAction,
 } from '../../../src/launcher/actions';
@@ -537,5 +538,123 @@ describe('opening a page in the main window', () => {
         },
       },
     ]);
+  });
+});
+
+describe('a link to an item', () => {
+  test('Copy Deep Link copies it, and the panel stays to say so', async () => {
+    const copied = await run({
+      itemId: 'command:history',
+      action: 'copy-deep-link',
+    });
+    assert.deepEqual(copied.effects, [
+      { kind: 'copy', text: 'offlane://run/command:history' },
+    ]);
+    assert.deepEqual(copied.result, {
+      kind: 'done',
+      hide: false,
+      toast: 'Link copied',
+    });
+    // Copying its link isn't using it.
+    assert.deepEqual(copied.used, []);
+    const tool = await run({
+      itemId: 'tool:compress-video',
+      action: 'copy-deep-link',
+    });
+    assert.deepEqual(tool.effects, [
+      { kind: 'copy', text: 'offlane://run/tool:compress-video' },
+    ]);
+  });
+
+  test('is listed for a command, and not for a file', () => {
+    const { deps } = fakeDeps();
+    const ids = (itemId: string) =>
+      listActions({ itemId }, deps).map(({ id }) => id);
+    assert.ok(ids('command:history').includes('copy-deep-link'));
+    assert.ok(!ids(FILE).includes('copy-deep-link'));
+    assert.ok(!ids('command:system-empty-trash').includes('copy-deep-link'));
+  });
+
+  /** Opens a link, as the face passes it on, collecting what it lists. */
+  async function open(link: unknown, overrides: Partial<ActionDeps> = {}) {
+    const fake = fakeDeps(overrides);
+    const acted = await fake.deps.fx.collect(() =>
+      runDeepLink(link, fake.deps),
+    );
+    return { ...fake, effects: [...fake.batches.flat(), ...acted.effects] };
+  }
+
+  test('runs the command it names, as its row would', async () => {
+    const byRow = await run({ itemId: 'command:history', action: 'run' });
+    const byLink = await open('offlane://run/command:history');
+    assert.ok(byLink.effects.length > 0);
+    assert.deepEqual(byLink.effects, byRow.effects);
+    assert.deepEqual(byLink.used, ['command:history']);
+    const tool = await open('offlane://run/tool:compress-video');
+    assert.deepEqual(tool.used, ['tool:compress-video']);
+  });
+
+  test('runs nothing for a link that isn’t one, or names nothing there', async () => {
+    for (const link of [
+      'https://example.com/',
+      'offlane://run/command:rm-rf',
+      'offlane://run/tool:not-a-tool',
+      'offlane://run/app:com.example.gone',
+      'offlane://run/quicklink:gone',
+      // Only there for now, or naming a file: never by a link.
+      `offlane://run/${encodeURIComponent(FILE)}`,
+      'offlane://run/file:a.mov',
+      'offlane://run/held:h1:trim-video',
+      'offlane://run/clip:1',
+      'offlane://run/action:compress-video',
+      'offlane://run/command:history/extra',
+      7,
+    ]) {
+      const fake = fakeDeps();
+      await assert.rejects(
+        runDeepLink(link, fake.deps),
+        /doesn’t run anything/,
+        String(link),
+      );
+      assert.deepEqual(fake.batches, [], String(link));
+      assert.deepEqual(fake.used, [], String(link));
+    }
+  });
+
+  test('never runs what is asked for twice, nor what isn’t listed', async () => {
+    for (const id of [
+      'command:system-empty-trash',
+      'command:system-shut-down',
+      'command:system-restart',
+      'command:system-log-out',
+      'command:account',
+    ]) {
+      const fake = fakeDeps({ accounts: () => true });
+      await assert.rejects(
+        runDeepLink(`offlane://run/${id}`, fake.deps),
+        /doesn’t run anything/,
+        id,
+      );
+      assert.deepEqual(fake.batches, [], id);
+    }
+  });
+
+  test('runs nothing for a command that was disabled', async () => {
+    const off = {
+      pins: {
+        isOff: (id: string) => id === 'command:history',
+        offers: () => true,
+      } as unknown as ActionDeps['pins'],
+    };
+    const fake = fakeDeps(off);
+    await assert.rejects(
+      runDeepLink('offlane://run/command:history', fake.deps),
+      /turned off/,
+    );
+    assert.deepEqual(fake.batches, []);
+    assert.deepEqual(fake.used, []);
+    // Another still runs.
+    const other = await open('offlane://run/tool:compress-video', off);
+    assert.deepEqual(other.used, ['tool:compress-video']);
   });
 });

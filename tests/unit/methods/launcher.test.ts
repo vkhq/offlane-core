@@ -57,6 +57,7 @@ const goodParams: Record<string, unknown> = {
   'launcher.searched': { text: 'comp' },
   'launcher.actions': { itemId: 'tool:compress-video' },
   'launcher.run': { itemId: 'tool:compress-video', action: 'open', query: '' },
+  'launcher.deepLink': { url: 'offlane://run/tool:compress-video' },
   'launcher.icons': { keys: ['a'] },
   'launcher.viewSearch': { viewId: 'v1', query: '' },
   'launcher.resolveForm': { viewId: 'v1', text: 'x' },
@@ -220,6 +221,11 @@ describe('the launcher as methods', () => {
       ['launcher.searched', { text: 'x', more: 1 }],
       ['launcher.actions', null],
       ['launcher.actions', { itemId: 7 }],
+      ['launcher.actions', { itemId: 'tool:x', submenus: 'yes' }],
+      ['launcher.deepLink', 'offlane://run/tool:x'],
+      ['launcher.deepLink', { url: 7 }],
+      ['launcher.deepLink', { url: 'offlane://run/tool:x', more: 1 }],
+      ['launcher.deepLink', { url: `offlane://run/${'x'.repeat(1101)}` }],
       ['launcher.actions', { itemId: 'tool:x', filter: 5 }],
       ['launcher.actions', { itemId: 'tool:x', filter: 'x'.repeat(2000) }],
       ['launcher.native.search', { text: 'a', seq: -1 }],
@@ -346,5 +352,56 @@ describe('the launcher as methods', () => {
     assert.ok('error' in outcome);
     assert.equal(outcome.error.code, errorCodes.failed);
     assert.equal(outcome.error.message, 'Couldn’t trash clip.mp4');
+  });
+
+  test('sub-menus are for a face that asks, while nothing is typed', async () => {
+    const { registry, service } = made();
+    const tool = (toolId: string, title: string) => ({
+      id: 'open-in-tool' as const,
+      title,
+      group: 'tools' as const,
+      toolId,
+    });
+    const flat = [
+      { id: 'open' as const, title: 'Open', group: 'main' as const },
+      tool('trim-video', 'Open in Trim Video'),
+      tool('video-to-gif', 'Open in Video to GIF'),
+    ];
+    service.actions = () => flat;
+    const ask = async (more: object) => {
+      const outcome = await registry.call('launcher.actions', app, {
+        itemId: 'file:x',
+        ...more,
+      });
+      assert.ok('result' in outcome);
+      return outcome.result as { title: string; submenu?: unknown[] }[];
+    };
+    // As before, for a face that says nothing of them.
+    assert.deepEqual(await ask({}), flat);
+    assert.deepEqual(await ask({ submenus: false }), flat);
+    const folded = await ask({ submenus: true });
+    assert.deepEqual(
+      folded.map(({ title, submenu }) => [title, submenu?.length]),
+      [
+        ['Open', undefined],
+        ['Open With', 2],
+      ],
+    );
+    assert.deepEqual(await ask({ submenus: true, filter: ' ' }), folded);
+    // Typed, every action is found in one list.
+    assert.deepEqual(
+      (await ask({ submenus: true, filter: 'gif' })).map(({ title }) => title),
+      ['Open in Video to GIF'],
+    );
+  });
+
+  test('a link is handed to the service as it came', async () => {
+    const { registry, calls } = made();
+    const url = 'offlane://run/command:history';
+    await registry.call('launcher.deepLink', app, { url });
+    assert.deepEqual(
+      calls.filter((one) => one.name === 'deepLink'),
+      [{ name: 'deepLink', args: [url] }],
+    );
   });
 });

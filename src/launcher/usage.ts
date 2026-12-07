@@ -65,6 +65,7 @@ export function countedItem(itemId: unknown): CountedItem {
 const LISTING_ACTIONS: ReadonlySet<string> = new Set([
   'set-alias',
   'set-hotkey',
+  'copy-deep-link',
   'pin',
   'unpin',
   'hide-item',

@@ -16,12 +16,18 @@ import {
   describeActions,
   ITEM_ACTIONS,
   type KnownIds,
+  mayDeepLink,
   mayHaveHotkey,
   APP_COMMANDS,
   orderActions,
   secondaryOf,
 } from '../../shared/launcher/commands';
 import { runIdOf } from '../../shared/launcher/finished';
+import {
+  DEEP_LINK_KINDS,
+  deepLinkFor,
+  parseDeepLink,
+} from '../../shared/launcher/deepLink';
 import type { ExternalToolId } from '../../shared/externalTools';
 import type { FileKind } from '../../shared/fileKinds';
 import { calcItemId } from '../../shared/launcher/calc/types';
@@ -354,6 +360,12 @@ export async function runItem(
       run.kind === 'held' ? heldActionItem(itemId, deps) : itemId,
     );
   }
+  // The link that runs it from anywhere: only its id goes into it.
+  if (run.action === 'copy-deep-link') {
+    deps.fx.add({ kind: 'copy', text: deepLinkFor(itemId) });
+    // The panel stays, to say so: nothing else shows it was copied.
+    return { kind: 'done', hide: false, toast: 'Link copied' };
+  }
   // Kept at the top, or never listed; a copy's pin is clipboard history's.
   if (deps.pins && run.kind !== 'clip' && PIN_ACTIONS.includes(run.action)) {
     return deps.pins.run(itemId, run.action);
@@ -593,6 +605,9 @@ export async function runHotkey(
     throw new Error('What that hotkey was for isn’t there any more');
   }
   if (!mayHaveHotkey(itemId)) throw new Error('That can’t have a hotkey');
+  // Turned off, it runs from nowhere: a hotkey held a moment too long, or
+  // a link kept from before.
+  if (deps.pins?.isOff(itemId)) throw new Error(TURNED_OFF);
   // An action's: on Finder's selection, with no panel.
   if (actionOf(itemId)) {
     if (!deps.actionHotkey) throw new Error('That can’t be done now');
@@ -623,6 +638,42 @@ export async function runHotkey(
     { itemId, action: ITEM_ACTIONS[item.kind][0], query: '' },
     deps,
   );
+}
+
+/** Said of an item run after it was hidden or disabled. */
+export const TURNED_OFF =
+  'That is turned off. Settings › Launcher turns it back on.';
+
+/**
+ * Runs the item a link names ("offlane://run/<id>"), as its hotkey would:
+ * with no panel, and nothing asked. Anything may open a link, so it is
+ * read as untrusted: only an item a link can be made to runs, never one
+ * that is asked for twice, nor one that was turned off.
+ */
+export async function runDeepLink(
+  link: unknown,
+  deps: ActionDeps,
+): Promise<RunResult> {
+  const itemId = deepLinkItem(link, deps);
+  if (itemId === null) throw new Error('That link doesn’t run anything');
+  return runHotkey(itemId, deps);
+}
+
+/** The item a link runs, if it names one that is there and may be linked
+ *  to; null for any other. */
+export function deepLinkItem(
+  link: unknown,
+  deps: Pick<ActionDeps, 'apps' | 'quicklinks' | 'scripts' | 'catalog'>,
+): string | null {
+  const itemId = parseDeepLink(link);
+  if (itemId === null || !mayDeepLink(itemId)) return null;
+  const item = checkItemId(itemId, deps.catalog.ids, {
+    has: (id) =>
+      deps.apps.find(id) !== undefined ||
+      deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined ||
+      deps.scripts.titleOf(id) !== null,
+  });
+  return item && DEEP_LINK_KINDS.includes(item.kind) ? itemId : null;
 }
 
 /**
