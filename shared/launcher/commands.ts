@@ -2,7 +2,7 @@
 // passes before main acts on it. No Electron, Node or React imports, so the
 // launcher page, main and the unit tests all load it.
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
-import { CLIP_IMAGE_TOOLS, clipIdOf } from './clipboard';
+import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
 import { isFallbackLink } from './fallbacks';
 import { PASTE_COPIED_ID } from './pasteRow';
 import { FINDER_REFUSED_ID } from './finder';
@@ -109,6 +109,7 @@ export const APP_COMMANDS = [
     title: 'Clipboard History',
     keywords: ['copied', 'copy', 'paste', 'pasteboard'],
   },
+  PASTE_PLAIN_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',

@@ -17,8 +17,8 @@ import { Throttle } from '../../shared/throttle';
 import { sameAlias } from '../../shared/launcher/bindings';
 import {
   CLIP_IMAGE_TOOLS,
-  type ClipboardSettings,
   isBundleId,
+  isClipPersist,
   isRetention,
   MAX_EXCLUDED,
 } from '../../shared/launcher/clipboard';
@@ -123,6 +123,7 @@ import {
 import { ClipboardExpiry } from './features/clipboard/expiry';
 import { ClipboardFeature, SWEEP_JOB } from './features/clipboard/feature';
 import { ClipHistory } from './features/clipboard/history';
+import { pastePlain } from './features/clipboard/plain';
 import { ClipboardView } from './features/clipboard/view';
 import { ClipboardWatcher } from './features/clipboard/watcher';
 import { Hints } from './features/hints';
@@ -847,7 +848,10 @@ export function createLauncherService(
     sealer: deps.keys,
   });
   // What was copied.
-  const history = new ClipHistory({ database });
+  const history = new ClipHistory({
+    database,
+    persist: () => store.getSettings().clipboardHistory.persist,
+  });
   const watcher = new ClipboardWatcher({
     source: {
       has: (format) => deps.pasteboard.has(format),
@@ -906,6 +910,7 @@ export function createLauncherService(
     history,
     views,
     enabled: () => store.getSettings().clipboardHistory.enabled,
+    memoryOnly: () => store.getSettings().clipboardHistory.persist === 'memory',
     locale: deps.locale,
     use: {
       writeText: async (text) => {
@@ -1177,6 +1182,22 @@ export function createLauncherService(
     quickRuns,
     clipboard: clipboardView,
     contents,
+    pastePlain: () =>
+      pastePlain({
+        has: (format) => deps.pasteboard.has(format),
+        readText: () => deps.pasteboard.readText(),
+        pasteReady: () => face.pasteReady(),
+        paste: (content) => fx.now({ kind: 'paste', content }),
+        writeText: async (text) => {
+          await fx.now({ kind: 'copy', text });
+        },
+        ownCopy: (text) => {
+          const hash = history.mac('text', text);
+          if (hash) watcher.ownCopy(hash, 'text');
+        },
+        hidePanel,
+        tell: (title, body) => notify(title, body),
+      }),
     snippets,
     scripts,
     ready,
@@ -1401,7 +1422,10 @@ export function createLauncherService(
       : undefined;
   };
 
-  const settingsState = (rejected?: string): LauncherSettingsState => {
+  const settingsState = (
+    rejected?: string,
+    confirmDelete = 0,
+  ): LauncherSettingsState => {
     const problem = databaseProblem();
     return {
       ...store.getSettings(),
@@ -1412,6 +1436,7 @@ export function createLauncherService(
       permissions: permissions.list(),
       scripts: scripts.status(),
       ...(rejected && { rejected }),
+      ...(confirmDelete > 0 && { confirmDelete }),
       ...(problem && { databaseProblem: problem }),
     };
   };
@@ -1486,15 +1511,34 @@ export function createLauncherService(
     if (showOn !== undefined) store.setSettings({ showOn });
     if (notifyRuns !== undefined) store.setSettings({ notifyRuns });
     if (rest.openAtLogin !== undefined) face.setOpenAtLogin(rest.openAtLogin);
+    let confirmDelete = 0;
     if (clip) {
+      const { deleteSaved, ...change } = clip;
       const before = store.getSettings().clipboardHistory;
-      store.setSettings({ clipboardHistory: { ...before, ...clip } });
+      if (change.persist === 'memory' && before.persist !== 'memory') {
+        // In memory only from now on: stopped meanwhile, so that no copy
+        // lands on disk after those there are deleted.
+        await clipboardFeature.sync(false);
+        try {
+          confirmDelete = await clipboardFeature.forgetSaved(
+            deleteSaved === true,
+          );
+          // Not said that they may go: it stays as it was, to be asked.
+          if (confirmDelete > 0) delete change.persist;
+          // The pictures written out for tools go with them.
+          else await removeOldImageFiles(clipboardImages, Date.now(), true);
+        } catch (error) {
+          await syncClipboard();
+          throw error;
+        }
+      }
+      store.setSettings({ clipboardHistory: { ...before, ...change } });
       // On, its database is opened before Settings hears back, so a
       // problem with it is said at once.
       await syncClipboard();
       expiry.sync();
     }
-    return settingsState(rejected);
+    return settingsState(rejected, confirmDelete);
   };
 
   /** Deletes every copy clipboard history kept, and the pictures written out
@@ -2120,13 +2164,20 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
 /** A change to clipboard history's settings: on or off, and for how long. */
 function checkClipboard(
   value: unknown,
-): Partial<Omit<ClipboardSettings, 'excludedApps'>> {
+): NonNullable<LauncherSettingsPatch['clipboardHistory']> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Not a clipboard history setting');
   }
-  const { enabled, retentionDays, tidyLinks, clearAfterMinutes, clearOnLock } =
-    value as Record<string, unknown>;
-  const checked: Partial<ClipboardSettings> = {};
+  const {
+    enabled,
+    retentionDays,
+    tidyLinks,
+    clearAfterMinutes,
+    clearOnLock,
+    persist,
+    deleteSaved,
+  } = value as Record<string, unknown>;
+  const checked: NonNullable<LauncherSettingsPatch['clipboardHistory']> = {};
   if (clearAfterMinutes !== undefined) {
     if (!isExpiryMinutes(clearAfterMinutes)) {
       throw new Error('Not a time the clipboard can be emptied after');
@@ -2138,6 +2189,18 @@ function checkClipboard(
       throw new Error('clipboardHistory.clearOnLock is not on or off');
     }
     checked.clearOnLock = clearOnLock;
+  }
+  if (persist !== undefined) {
+    if (!isClipPersist(persist)) {
+      throw new Error('Not a place clipboard history can be kept');
+    }
+    checked.persist = persist;
+  }
+  if (deleteSaved !== undefined) {
+    if (typeof deleteSaved !== 'boolean') {
+      throw new Error('clipboardHistory.deleteSaved is not yes or no');
+    }
+    checked.deleteSaved = deleteSaved;
   }
   if (tidyLinks !== undefined) {
     if (typeof tidyLinks !== 'boolean') {

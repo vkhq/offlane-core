@@ -557,6 +557,8 @@ function clean(read: unknown): LauncherData {
           ? clipboard.clearAfterMinutes
           : DEFAULT_CLIPBOARD.clearAfterMinutes,
         clearOnLock: clipboard.clearOnLock === true,
+        // Anything else is the database, as it always was.
+        persist: clipboard.persist === 'memory' ? 'memory' : 'disk',
       };
     }
     if (showOn === 'cursor' || showOn === 'key-window') {

@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -17,7 +23,9 @@ import {
 } from '../../src/launcher/features/clipboard/watcher';
 import { type Clock, Scheduler } from '../../src/launcher/scheduler';
 import {
+  type ClipPersist,
   DEFAULT_CLIPBOARD,
+  MAX_MEMORY_CLIPS,
   MAX_IMAGE_BYTES,
   COUNT_POLL_MS,
   POLL_MS,
@@ -603,6 +611,8 @@ describe('the feature', () => {
         sweep: async (days) => (calls.push(`sweep ${days}`), 0),
         exists: async () => true,
         state: () => ({ state: 'open' }),
+        saved: async () => 0,
+        clearSaved: async () => 0,
       },
       watcher: {
         start: () => void calls.push('start'),
@@ -651,5 +661,224 @@ describe('the feature', () => {
     await feature.sync(false);
     assert.deepEqual(calls.slice(2), ['stop', 'close']);
     assert.equal(feature.menuState(), 'off');
+  });
+});
+
+describe('copies kept in memory only', () => {
+  const png = Buffer.from('a picture, as PNG would be');
+
+  /** A history that keeps where `where.persist` says, and its watcher. */
+  function make(dir = newDir()) {
+    const where: { persist: ClipPersist } = { persist: 'memory' };
+    const clock = new FakeClock();
+    const database = new LauncherDatabase({ dir, sealer });
+    const history = new ClipHistory({
+      database,
+      persist: () => where.persist,
+      now: clock.now,
+    });
+    const source = new FakeClipboard();
+    const watcher = new ClipboardWatcher({
+      source,
+      history,
+      thumbnail: async (image) => ({
+        width: 640,
+        height: 480,
+        thumbnail: image.subarray(0, 4),
+      }),
+      clock,
+    });
+    const copy = async (text: string, image: Buffer | null = null) => {
+      source.text = text;
+      source.image = image;
+      await watcher.look();
+    };
+    const feature = new ClipboardFeature({
+      history,
+      watcher,
+      scheduler: new Scheduler({
+        load: () => [],
+        save: () => {},
+        run: () => {},
+        clock,
+      }),
+      settings: () => ({ ...DEFAULT_CLIPBOARD, enabled: true, ...where }),
+      now: clock.now,
+    });
+    return { dir, where, database, history, source, watcher, copy, feature };
+  }
+
+  test('keeps, finds and hands back copies, with nothing written to disk', async () => {
+    const { dir, history, watcher, copy } = make();
+    assert.equal(await history.open(), true);
+    assert.equal(history.state().state, 'open');
+    watcher.start();
+    await watcher.look();
+    await copy('a secret plan');
+    await copy('', png);
+    assert.equal(history.count(), 2);
+    const [picture, text] = history.list({ pinned: false, limit: 10 });
+    assert.equal(history.body(text.id)?.toString(), 'a secret plan');
+    assert.deepEqual(await history.image(picture.id), png);
+    assert.equal(
+      history.list({ pinned: false, text: 'secret', limit: 10 }).length,
+      1,
+    );
+    // No database was made, nor a folder for one.
+    assert.equal(existsSync(dir), false);
+    assert.equal(await history.exists(), true);
+    watcher.stop();
+    history.close();
+    assert.equal(existsSync(dir), false);
+  });
+
+  test('closing it forgets every copy', async () => {
+    const { history } = make();
+    await history.open();
+    history.addText(
+      'gone soon',
+      'text',
+      history.mac('text', 'gone soon') ?? '',
+    );
+    history.setPinned(1, true);
+    const hash = history.mac('text', 'gone soon');
+    history.close();
+    assert.equal(history.state().state, 'closed');
+    assert.equal(await history.exists(), false);
+    assert.equal(history.count(), 0);
+    await history.open();
+    assert.equal(history.count(), 0, 'pinned ones too');
+    // Not known by the same hash again: its key was made anew.
+    assert.notEqual(history.mac('text', 'gone soon'), hash);
+    history.close();
+  });
+
+  test('keeps fewer than the database does', async () => {
+    const { history } = make();
+    await history.open();
+    for (let n = 0; n < MAX_MEMORY_CLIPS + 5; n += 1) {
+      const text = `copy ${n}`;
+      history.addText(text, 'text', history.mac('text', text) ?? '');
+    }
+    await settle();
+    assert.equal(history.count(), MAX_MEMORY_CLIPS);
+    history.close();
+  });
+
+  test('going to memory, copies on disk are counted, and deleted only once that is confirmed', async () => {
+    const { dir, where, history, watcher, copy, feature } = make();
+    where.persist = 'disk';
+    await feature.sync(true);
+    await watcher.look();
+    await copy('kept on disk');
+    await copy('', png);
+    assert.equal(history.count(), 2);
+    assert.equal(readdirSync(path.join(dir, 'blobs')).length, 1);
+    // As Settings changes it: stopped, asked, and nothing gone unconfirmed.
+    await feature.sync(false);
+    assert.equal(await feature.forgetSaved(false), 2);
+    assert.equal(await history.saved(), 2);
+    assert.equal(readdirSync(path.join(dir, 'blobs')).length, 1);
+    // Confirmed: every row and picture goes.
+    assert.equal(await feature.forgetSaved(true), 0);
+    assert.equal(await history.saved(), 0);
+    assert.deepEqual(readdirSync(path.join(dir, 'blobs')), []);
+    assert.equal(onDisk(dir).includes('kept on disk'), false);
+    where.persist = 'memory';
+    await feature.sync(true);
+    await watcher.look();
+    await copy('only in memory');
+    assert.equal(history.count(), 1);
+    assert.equal(await history.saved(), 0, 'no row in the database');
+    await feature.sync(false);
+  });
+
+  test('with nothing on disk, there is nothing to confirm', async () => {
+    const { dir, feature } = make();
+    assert.equal(await feature.forgetSaved(false), 0);
+    assert.equal(existsSync(dir), false, 'and no database is made to look');
+  });
+
+  test('a database that can’t be read refuses the change', async () => {
+    const dir = newDir();
+    const first = make(dir);
+    first.where.persist = 'disk';
+    await first.history.open();
+    first.history.addText(
+      'kept',
+      'text',
+      first.history.mac('text', 'kept') ?? '',
+    );
+    first.history.close();
+    const lost = new ClipHistory({
+      database: new LauncherDatabase({
+        dir,
+        sealer: {
+          ...sealer,
+          decrypt: async () => {
+            throw new Error('gone');
+          },
+        },
+      }),
+    });
+    await assert.rejects(lost.saved(), /Settings › Launcher can reset it/);
+    await assert.rejects(lost.clearSaved(), /Settings › Launcher can reset it/);
+  });
+
+  test('switching back to disk starts empty, and so does memory again', async () => {
+    const { dir, where, history, watcher, copy, feature } = make();
+    await feature.sync(true);
+    await watcher.look();
+    await copy('in memory');
+    assert.equal(history.count(), 1);
+    where.persist = 'disk';
+    await feature.sync(true);
+    assert.equal(history.count(), 0);
+    assert.equal(await history.saved(), 0);
+    await copy('now on disk');
+    assert.equal(await history.saved(), 1);
+    assert.equal(onDisk(dir).includes('in memory'), false);
+    // Back again without the copies on disk deleted (Settings deletes them
+    // first): memory has none of them.
+    where.persist = 'memory';
+    await feature.sync(true);
+    assert.equal(history.count(), 0);
+    await feature.sync(false);
+  });
+
+  test('clearing deletes what is in memory, and what was left on disk', async () => {
+    const { where, history } = make();
+    where.persist = 'disk';
+    await history.open();
+    history.addText('on disk', 'text', history.mac('text', 'on disk') ?? '');
+    where.persist = 'memory';
+    await history.open();
+    history.addText('a', 'text', history.mac('text', 'a') ?? '');
+    history.addText('b', 'text', history.mac('text', 'b') ?? '');
+    assert.equal(await history.clear(), 3);
+    assert.equal(history.count(), 0);
+    assert.equal(await history.saved(), 0);
+    assert.deepEqual(history.list({ pinned: false, text: 'a', limit: 5 }), []);
+    history.close();
+  });
+
+  test('its state has nothing to do with a database that can’t be read', async () => {
+    const dir = newDir();
+    const database = new LauncherDatabase({
+      dir,
+      sealer: {
+        ...sealer,
+        encrypt: async () => {
+          throw new Error('no key');
+        },
+      },
+    });
+    assert.equal(await database.open('other', { create: true }), null);
+    assert.equal(database.state().state, 'failed');
+    const history = new ClipHistory({ database, persist: () => 'memory' });
+    assert.equal(history.state().state, 'closed');
+    assert.equal(await history.open(), true);
+    assert.equal(history.state().state, 'open');
+    history.close();
   });
 });

@@ -3,16 +3,31 @@
 // image in a sealed blob beside its thumbnail. Copying the same thing again
 // moves it to the top instead of keeping it twice. The database is shared
 // (../../database.ts): turning clipboard history off lets go of it, and
-// clearing it deletes only copies. No Electron import, so unit tests can load
-// it.
+// clearing it deletes only copies.
+//
+// Kept in memory only, instead, the same table is made in a database that
+// has no file, with pictures beside it in memory too: nothing copied is
+// written to disk, and all of it is gone once it is closed. No Electron
+// import, so unit tests can load it.
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
 import {
   type ClipKind,
+  type ClipPersist,
   MAX_CLIP_BYTES,
   MAX_CLIPS,
+  MAX_MEMORY_CLIP_BYTES,
+  MAX_MEMORY_CLIPS,
 } from '../../../../shared/launcher/clipboard';
 
 import type { LauncherDatabase } from '../../database';
-import { type LauncherDb, type SearchIndex, openSearchIndex } from '../../db';
+import {
+  CLIP_TABLE,
+  type LauncherDb,
+  type SearchIndex,
+  openSearchIndex,
+} from '../../db';
 
 const DAY = 86_400_000;
 
@@ -23,6 +38,77 @@ const INDEXED = 20_000;
  *  clear it. */
 const USER = 'clipboard';
 const CLEARING = 'clipboard-clear';
+
+/** What copies are kept in: the launcher's database, or its like in
+ *  memory. */
+type ClipStore = Pick<
+  LauncherDb,
+  | 'sql'
+  | 'transaction'
+  | 'seal'
+  | 'unseal'
+  | 'mac'
+  | 'writeBlob'
+  | 'readBlob'
+  | 'removeBlobs'
+  | 'blobFiles'
+  | 'removeBlobFile'
+  | 'compact'
+>;
+
+/**
+ * Somewhere to keep copies that is never on disk. Nothing is encrypted, as
+ * nothing is written; the key copies are known by is made anew each time,
+ * so a hash says nothing once it is closed.
+ */
+function memoryStore(): ClipStore & { close(): void } {
+  const sql = new DatabaseSync(':memory:');
+  sql.exec(CLIP_TABLE);
+  const key = randomBytes(32);
+  const blobs = new Map<string, Buffer>();
+  return {
+    sql,
+    transaction<T>(fn: () => T): T {
+      sql.exec('BEGIN');
+      try {
+        const result = fn();
+        sql.exec('COMMIT');
+        return result;
+      } catch (error) {
+        sql.exec('ROLLBACK');
+        throw error;
+      }
+    },
+    seal: (content) => Buffer.from(content),
+    unseal: (sealed) => Buffer.from(sealed),
+    mac: (kind, content) =>
+      createHmac('sha256', key)
+        .update(`${kind}\0`)
+        .update(content)
+        .digest('hex'),
+    writeBlob: async (content) => {
+      const name = randomUUID();
+      blobs.set(name, Buffer.from(content));
+      return name;
+    },
+    readBlob: async (name) => {
+      const content = blobs.get(name);
+      if (!content) throw new Error('That picture is gone');
+      return content;
+    },
+    removeBlobs: async (names) => {
+      for (const name of names) blobs.delete(name);
+    },
+    blobFiles: async () => [...blobs.keys()],
+    removeBlobFile: async (name) => void blobs.delete(name),
+    // There is no file to give space back to.
+    compact: () => {},
+    close: () => {
+      blobs.clear();
+      sql.close();
+    },
+  };
+}
 
 /** Whether clipboard history can be used, and if not, why. */
 export type HistoryStatus =
@@ -89,13 +175,19 @@ export interface HistoryDeps {
     LauncherDatabase,
     'open' | 'release' | 'exists' | 'state' | 'onErase'
   >;
+  /** Where copies are kept, as Settings says now; on disk if it isn't
+   *  said. */
+  persist?: () => ClipPersist;
   now?: () => number;
   /** The most kept, and the most space, pinned ones aside; for tests. */
   limits?: { clips: number; bytes: number };
 }
 
 export class ClipHistory {
-  private db: LauncherDb | null = null;
+  private db: ClipStore | null = null;
+  /** What `db` is while copies are kept in memory only: closing it is the
+   *  end of them. */
+  private memory: (ClipStore & { close(): void }) | null = null;
   private index: SearchIndex | null = null;
   /** Why it couldn't be opened, when the database could: its copies
    *  couldn't be decrypted. */
@@ -115,9 +207,15 @@ export class ClipHistory {
     return (this.deps.now ?? Date.now)();
   }
 
+  private inMemory(): boolean {
+    return this.deps.persist?.() === 'memory';
+  }
+
   /** Whether it is open, or why it couldn't be. */
   state(): HistoryStatus {
     if (this.db) return { state: 'open' };
+    // In memory, it has nothing to do with whether the database can be read.
+    if (this.inMemory()) return { state: 'closed' };
     if (this.problem) return { state: 'failed', message: this.problem };
     const database = this.deps.database.state();
     return database.state === 'failed' ? database : { state: 'closed' };
@@ -127,7 +225,9 @@ export class ClipHistory {
    *  it is open. A database that can't be read is left as it is, and its
    *  problem kept for Settings to show. */
   open(): Promise<boolean> {
-    if (this.db) return Promise.resolve(true);
+    if (this.db && (this.memory !== null) === this.inMemory()) {
+      return Promise.resolve(true);
+    }
     this.opening ??= this.openNow().finally(() => {
       this.opening = null;
     });
@@ -135,6 +235,16 @@ export class ClipHistory {
   }
 
   private async openNow(): Promise<boolean> {
+    // Open where Settings no longer says: that is let go of first, and what
+    // was in memory with it.
+    this.close();
+    if (this.inMemory()) {
+      this.memory = memoryStore();
+      this.db = this.memory;
+      this.index = openSearchIndex([]);
+      this.problem = null;
+      return true;
+    }
     const db = await this.deps.database.open(USER, { create: true });
     if (!db) return false;
     try {
@@ -153,7 +263,7 @@ export class ClipHistory {
   }
 
   /** Every text kept, decrypted, for the search index. */
-  private *texts(db: LauncherDb): Generator<{ id: number; text: string }> {
+  private *texts(db: ClipStore): Generator<{ id: number; text: string }> {
     const rows = db.sql
       .prepare("SELECT id, body FROM clip WHERE kind != 'image'")
       .iterate() as Iterable<{ id: number; body: Uint8Array }>;
@@ -164,7 +274,7 @@ export class ClipHistory {
 
   /** Blobs no row refers to: written just before a crash, or whose row was
    *  deleted just before one. */
-  private async removeOrphans(db: LauncherDb): Promise<void> {
+  private async removeOrphans(db: ClipStore): Promise<void> {
     const used = new Set(
       (
         db.sql
@@ -177,14 +287,18 @@ export class ClipHistory {
     }
   }
 
-  /** Whether there is a database, open or not. */
+  /** Whether there is somewhere copies may be kept, open or not: the
+   *  database, or in memory only what is open now. */
   exists(): Promise<boolean> {
-    return this.deps.database.exists();
+    return this.inMemory()
+      ? Promise.resolve(this.memory !== null)
+      : this.deps.database.exists();
   }
 
-  /** Lets go of the database; it stays open while another feature uses it. */
+  /** Lets go of the database; it stays open while another feature uses it.
+   *  Copies kept in memory only are gone with this. */
   close(): void {
-    if (this.db) this.deps.database.release(USER);
+    if (this.db && !this.memory) this.deps.database.release(USER);
     this.drop();
   }
 
@@ -193,18 +307,64 @@ export class ClipHistory {
     this.index?.close();
     this.index = null;
     this.db = null;
+    this.memory?.close();
+    this.memory = null;
   }
 
   /**
    * Deletes every copy, pinned ones too, and every picture, and gives their
-   * space back. Whatever else the database keeps, and its keys, stay. Opens
-   * it for this if it is there but closed, without making one; throws if it
-   * can't be read. How many went.
+   * space back: those in memory, and those in the database whichever way
+   * copies are kept now. Whatever else the database keeps, and its keys,
+   * stay. Throws if the database is there and can't be read. How many went.
    */
   async clear(): Promise<number> {
     await this.opening?.catch(() => false);
-    const held = this.db;
-    if (!held && !(await this.exists())) return 0;
+    const forgotten = this.memory ? await this.removeAll() : 0;
+    return forgotten + (await this.clearSaved());
+  }
+
+  /**
+   * Deletes every copy and picture in the database, as `clear` does, and
+   * leaves what is in memory. Opens it for this if it is there but closed,
+   * without making one; throws if it can't be read. How many went.
+   */
+  clearSaved(): Promise<number> {
+    return this.inDatabase(0, async (db, held) => {
+      const gone = await this.removeWhere(
+        db,
+        () => db.sql.prepare('SELECT id, blob FROM clip').all(),
+        held,
+      );
+      // Pictures no row refers to, and any half-written, go too.
+      for (const name of await db.blobFiles()) await db.removeBlobFile(name);
+      if (held) this.index?.clear();
+      db.compact();
+      // What couldn't be decrypted is gone: it can be opened again.
+      this.problem = null;
+      return gone;
+    });
+  }
+
+  /** How many copies the database keeps, opened for this as `clearSaved`
+   *  opens it; throws if it can't be read. */
+  saved(): Promise<number> {
+    return this.inDatabase(0, (db) => {
+      const row = db.sql.prepare('SELECT count(*) AS n FROM clip').get() as {
+        n: number;
+      };
+      return row.n;
+    });
+  }
+
+  /** Does something in the database: the one held, or opened for a moment
+   *  without making one. `none` if there is no database. */
+  private async inDatabase<T>(
+    none: T,
+    work: (db: ClipStore, held: boolean) => T | Promise<T>,
+  ): Promise<T> {
+    await this.opening?.catch(() => false);
+    const held = this.memory ? null : this.db;
+    if (!held && !(await this.deps.database.exists())) return none;
     const db =
       held ?? (await this.deps.database.open(CLEARING, { create: false }));
     if (!db) {
@@ -216,16 +376,7 @@ export class ClipHistory {
       );
     }
     try {
-      const gone = await this.removeWhere(db, () =>
-        db.sql.prepare('SELECT id, blob FROM clip').all(),
-      );
-      // Pictures no row refers to, and any half-written, go too.
-      for (const name of await db.blobFiles()) await db.removeBlobFile(name);
-      this.index?.clear();
-      db.compact();
-      // What couldn't be decrypted is gone: it can be opened again.
-      this.problem = null;
-      return gone;
+      return await work(db, held !== null);
     } finally {
       if (!held) this.deps.database.release(CLEARING);
     }
@@ -337,7 +488,7 @@ export class ClipHistory {
   }
 
   private touchHash(
-    db: LauncherDb,
+    db: ClipStore,
     hash: string,
     now: number,
     /** Where it was copied now; null when Offlane copied it back. */
@@ -493,10 +644,11 @@ export class ClipHistory {
   private async limit(): Promise<number> {
     const db = this.db;
     if (!db) return 0;
-    const limits = this.deps.limits ?? {
-      clips: MAX_CLIPS,
-      bytes: MAX_CLIP_BYTES,
-    };
+    const limits =
+      this.deps.limits ??
+      (this.memory
+        ? { clips: MAX_MEMORY_CLIPS, bytes: MAX_MEMORY_CLIP_BYTES }
+        : { clips: MAX_CLIPS, bytes: MAX_CLIP_BYTES });
     return this.removeWhere(db, () => {
       // Newest first: those after the limits are reached go.
       const rows = db.sql
@@ -514,10 +666,12 @@ export class ClipHistory {
   }
 
   /** Deletes the rows `pick` chooses, in one transaction, then their blobs
-   *  and their text in the index. How many. */
+   *  and, where `db` is the one the index is of, their text in it. How
+   *  many. */
   private async removeWhere(
-    db: LauncherDb,
+    db: ClipStore,
     pick: () => unknown[],
+    indexed = true,
   ): Promise<number> {
     const gone = db.transaction(() => {
       const rows = pick() as { id: number; blob: string | null }[];
@@ -525,7 +679,7 @@ export class ClipHistory {
       for (const { id } of rows) remove.run(id);
       return rows;
     });
-    for (const { id } of gone) this.index?.remove(id);
+    if (indexed) for (const { id } of gone) this.index?.remove(id);
     // After the rows: a blob left by a crash here is found at the next open.
     await db.removeBlobs(gone.flatMap(({ blob }) => (blob ? [blob] : [])));
     return gone.length;

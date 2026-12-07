@@ -85,6 +85,9 @@ export interface ClipboardViewDeps {
   use: ClipUse;
   /** Whether clipboard history is turned on. */
   enabled: () => boolean;
+  /** Whether copies are kept in memory only: a pinned one lasts no longer
+   *  than the rest then. */
+  memoryOnly?: () => boolean;
   /** How dates are written, as macOS is set. */
   locale: () => string;
   now?: () => number;
@@ -180,7 +183,16 @@ export class ClipboardView {
             { label: 'Size', value: writeBytes(row.size) },
           ]
         : [{ label: 'Size', value: this.characters(text) }]),
-      ...(row.pinned ? [{ label: 'Pinned', value: 'Kept until deleted' }] : []),
+      ...(row.pinned
+        ? [
+            {
+              label: 'Pinned',
+              value: this.deps.memoryOnly?.()
+                ? 'Kept until Offlane quits'
+                : 'Kept until deleted',
+            },
+          ]
+        : []),
     ];
     return {
       id,

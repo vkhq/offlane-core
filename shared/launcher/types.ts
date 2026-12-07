@@ -413,7 +413,11 @@ export type LauncherSettingsPatch = Partial<
     'clipboardHistory' | 'scriptsFolder' | 'quitAllKeep'
   > & {
     openAtLogin: boolean;
-    clipboardHistory: Partial<Omit<ClipboardSettings, 'excludedApps'>>;
+    clipboardHistory: Partial<Omit<ClipboardSettings, 'excludedApps'>> & {
+      /** With `persist: 'memory'`: the copies kept on disk may be deleted.
+       *  Without it they are counted instead (see `confirmDelete`). */
+      deleteSaved?: boolean;
+    };
   }
 >;
 
@@ -430,6 +434,10 @@ export interface LauncherSettingsState extends LauncherSettings {
   pins: PinRow[];
   /** A hotkey just asked for that couldn't be had: the one before stays. */
   rejected?: string;
+  /** Keeping copies in memory only was just asked for while this many are
+   *  kept on disk: nothing was changed. Asked again with `deleteSaved`,
+   *  they are deleted and it is. */
+  confirmDelete?: number;
   /** Why the launcher's encrypted database can't be opened, if it can't,
    *  and what resetting it deletes: all of it, or only clipboard history. */
   databaseProblem?: { message: string; resets: 'all' | 'clipboard' };

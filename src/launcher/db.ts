@@ -172,28 +172,34 @@ function createTables(sql: DatabaseSync): void {
   inTransaction(sql, () =>
     sql.exec(`
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      -- What was copied. Only body is content, and it is sealed: text as
-      -- itself, an image as its thumbnail, with the image itself in a blob.
-      CREATE TABLE clip (
-        id INTEGER PRIMARY KEY,
-        kind TEXT NOT NULL,
-        created INTEGER NOT NULL,
-        last_used INTEGER NOT NULL,
-        pinned INTEGER NOT NULL DEFAULT 0,
-        size INTEGER NOT NULL,
-        width INTEGER,
-        height INTEGER,
-        hash TEXT NOT NULL UNIQUE,
-        body BLOB NOT NULL,
-        blob TEXT,
-        source_app TEXT
-      );
-      CREATE INDEX clip_by_use ON clip (pinned, last_used DESC);
+      ${CLIP_TABLE}
       ${SNIPPET_TABLE}
       INSERT INTO meta (key, value) VALUES ('schema', '${SCHEMA}');
     `),
   );
 }
+
+/**
+ * What was copied. Only body is content, and it is sealed: text as itself,
+ * an image as its thumbnail, with the image itself in a blob. Exported for
+ * clipboard history kept in memory only, which makes the same table there.
+ */
+export const CLIP_TABLE = `
+  CREATE TABLE clip (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    last_used INTEGER NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    size INTEGER NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    hash TEXT NOT NULL UNIQUE,
+    body BLOB NOT NULL,
+    blob TEXT,
+    source_app TEXT
+  );
+  CREATE INDEX clip_by_use ON clip (pinned, last_used DESC);`;
 
 /**
  * Saved text to insert. Its name, keyword and text are sealed; a keyword is

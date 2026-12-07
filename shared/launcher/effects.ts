@@ -32,7 +32,8 @@ export type Effect =
   | { kind: 'copy'; files: string[] }
   | { kind: 'copy'; png: Uint8Array }
   /** Pastes into the app in front, once the panel is out of the way. It
-   *  answers whether it was pasted. */
+   *  answers whether it was pasted. Text goes on the clipboard as plain
+   *  text alone (PLAIN_TEXT_TYPE in clipboard.ts), with no other type. */
   | { kind: 'paste'; content: PasteContent; cursorBack?: number }
   /** Previews a file over the panel, which stays. */
   | { kind: 'quickLook'; path: string }

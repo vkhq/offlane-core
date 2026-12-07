@@ -162,6 +162,8 @@ export interface ActionDeps {
   clipboard: ClipboardView;
   /** Search File Contents, and its pages. */
   contents: Pick<FileContents, 'open' | 'more'>;
+  /** Pastes what was copied as its text alone, into the app in front. */
+  pastePlain: () => Promise<RunResult>;
   /** The person's snippets, and those handed the page this show. */
   snippets: Snippets;
   /** The person's scripts, and those handed the page this show. */
@@ -1351,6 +1353,8 @@ async function runCommand(
       return deps.timers.view();
     case 'command:clipboard-history':
       return deps.clipboard.open();
+    case 'command:paste-plain-text':
+      return deps.pastePlain();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':
