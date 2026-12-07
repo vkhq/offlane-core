@@ -42,6 +42,7 @@ import { hintItems, showsHints } from '../../shared/launcher/hints';
 import type { TypedAnswer } from '../../shared/launcher/params';
 import { pasteCopiedItem } from '../../shared/launcher/pasteRow';
 import { arrangePins } from '../../shared/launcher/pins';
+import { parseFileFilters } from '../../shared/launcher/fileFilters';
 import { parseScope } from '../../shared/launcher/query';
 import {
   matchAlias,
@@ -512,7 +513,16 @@ function listedSections(input: OrderedInput): Section[] {
   // Outputs only for `o `: the empty launcher doesn't list them.
   if (scope === 'outputs')
     return [{ heading: 'Recent Outputs', items: outputs }];
-  if (scope === 'files') return [{ heading: 'Files', items: [...files.items] }];
+  // Under "f " with no words typed (filters aside): the files opened
+  // lately and what is in Downloads.
+  if (scope === 'files') {
+    return [
+      {
+        heading: fileWords(input.query) ? 'Files' : 'Recent Files',
+        items: [...files.items],
+      },
+    ];
+  }
   if (scope === 'apps') return [{ heading: 'Apps', items: results }];
   if (scope === 'clipboard') {
     return [{ heading: 'Clipboard History', items: clips }];
@@ -689,6 +699,10 @@ function toolWordsOf(tools: readonly ToolRow[]): ToolWords {
   };
 }
 
+/** The words typed after "f ", with the filters among them taken out. */
+const fileWords = (query: string) =>
+  parseFileFilters(parseScope(query).text, '/').text;
+
 /** The words under the rows: a note of the search, or what is said when
  *  there is nothing to show. */
 export function orderedNotes(input: OrderedInput, rows: number): NativeNote[] {
@@ -698,7 +712,7 @@ export function orderedNotes(input: OrderedInput, rows: number): NativeNote[] {
   const note = (text: string | undefined) => {
     if (text) notes.push({ text, kind: 'note' });
   };
-  const { scope, text } = parseScope(query, {
+  const { scope } = parseScope(query, {
     clipboard: input.state.clipboardHistory,
   });
   const filesSearched = searching && (!scope || scope === 'files');
@@ -717,9 +731,11 @@ export function orderedNotes(input: OrderedInput, rows: number): NativeNote[] {
   if (searching && rows === 0 && files.done && !files.note) {
     notes.push({
       text:
-        scope === 'files' && text.trim().length < 2
-          ? 'Type part of a file’s name'
-          : 'No results',
+        scope !== 'files' || fileWords(query).length >= 2
+          ? 'No results'
+          : fileWords(query)
+            ? 'Type part of a file’s name'
+            : 'No recent files',
       kind: 'empty',
     });
   }

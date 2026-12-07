@@ -89,6 +89,7 @@ import type { ScriptCommands } from './features/scripts';
 import type { Snippets } from './features/snippets';
 import type { SystemCommands } from './features/system';
 import type { Timers } from './features/timers';
+import type { FileContents } from './providers/fileContents';
 import type { FileSearch, FoundFile } from './providers/files';
 import { lookedKinds } from './facts';
 import { type Held, pathsToHold } from './held';
@@ -159,6 +160,8 @@ export interface ActionDeps {
   timers: Timers;
   /** Clipboard history, and the copies it handed the page this show. */
   clipboard: ClipboardView;
+  /** Search File Contents, and its pages. */
+  contents: Pick<FileContents, 'open' | 'more'>;
   /** The person's snippets, and those handed the page this show. */
   snippets: Snippets;
   /** The person's scripts, and those handed the page this show. */
@@ -1350,6 +1353,10 @@ async function runCommand(
       return deps.clipboard.open();
     case 'command:search-snippets':
       return deps.snippets.view();
+    case 'command:search-file-contents':
+      return deps.contents.open();
+    case 'command:more-file-contents':
+      return deps.contents.more();
     case 'command:create-snippet':
       return deps.snippets.form();
     case 'command:import-snippets':

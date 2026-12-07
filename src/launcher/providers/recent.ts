@@ -13,6 +13,7 @@ import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import { kindOf } from '../../../shared/launcher/held';
 import type { LauncherItem } from '../../../shared/launcher/types';
 import { type FoundFile, NulSplitter, parseRecord } from './files';
+import type { KeepsFile } from './ignore';
 
 /** How long Spotlight is given: past that, there is no row this show. */
 export const RECENT_MS = 500;
@@ -82,6 +83,8 @@ export interface RecentDeps {
   /** The folders looked in: Downloads, and where screenshots are saved. */
   dirs: () => Promise<string[]>;
   run?: RunSpotlight;
+  /** Which found files the person's ignore file lets be listed. */
+  ignore?: () => Promise<KeepsFile>;
   now?: () => number;
   /** A row's id; random, so it says nothing of the file. */
   newId?: () => string;
@@ -117,9 +120,14 @@ export class RecentFiles {
         stopped,
       ]);
       if (turn !== this.turn || signal.aborted) return null;
+      // Not one the person's ignore file names: it is left out here as it
+      // is from every search.
+      const keeps = (await this.deps.ignore?.()) ?? (() => true);
+      if (turn !== this.turn || signal.aborted) return null;
       const found = new NulSplitter()
         .push(Buffer.concat([output, Buffer.from([0])]))
-        .flatMap((record) => parseRecord(record) ?? []);
+        .flatMap((record) => parseRecord(record) ?? [])
+        .filter(keeps);
       const file = newestFile(found, dirs, (this.deps.now ?? Date.now)());
       if (!file) return null;
       const id = `file:now-${(this.deps.newId ?? randomId)()}`;

@@ -12,6 +12,17 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
+import {
+  ADDED_ATTR,
+  type FileFilters,
+  isInside,
+  keepsFile,
+  parseFileFilters,
+  type RecentFile,
+  recentFilesArgs,
+  recentOrder,
+  USED_ATTR,
+} from '../../../shared/launcher/fileFilters';
 import { kindOf } from '../../../shared/launcher/held';
 import { matchQuality } from '../../../shared/launcher/rank';
 import type {
@@ -21,6 +32,7 @@ import type {
   SearchRequest,
 } from '../../../shared/launcher/types';
 import { stopChild } from '../../signal';
+import type { KeepsFile } from './ignore';
 
 /** Shorter queries match too much of the disk to be of use. */
 const MIN_QUERY = 2;
@@ -109,6 +121,17 @@ export const mdfindArgs = (name: string, dir: string): string[] => [
 const RECORD = new RegExp(
   `^(/[\\s\\S]*) {3}${DATE_ATTR} = (.*?) {3}${TYPE_ATTR} = (.*?)\\s*$`,
 );
+const RECENT_RECORD = new RegExp(
+  `^(/[\\s\\S]*) {3}${DATE_ATTR} = (.*?) {3}${TYPE_ATTR} = (.*?) {3}${USED_ATTR} = (.*?) {3}${ADDED_ATTR} = (.*?)\\s*$`,
+);
+
+/** A date as mdfind prints it, in ms; null for "(null)". */
+function readDate(date: string): number | null {
+  const time = Date.parse(
+    date.replace(/^(\S+) (\S+) ([+-]\d\d)(\d\d)$/, '$1T$2$3:$4'),
+  );
+  return Number.isFinite(time) ? time : null;
+}
 
 /** One mdfind record: the path, then its date and type ("(null)" if
  *  unknown). */
@@ -116,13 +139,25 @@ export function parseRecord(record: string): FoundFile | null {
   const match = RECORD.exec(record);
   if (!match) return null;
   const [, filePath = '', date = '', type = ''] = match;
-  const time = Date.parse(
-    date.replace(/^(\S+) (\S+) ([+-]\d\d)(\d\d)$/, '$1T$2$3:$4'),
-  );
   return {
     path: filePath,
-    mtime: Number.isFinite(time) ? time : null,
+    mtime: readDate(date),
     folder: type === 'public.folder',
+  };
+}
+
+/** The same, of a record that also says when the file was last opened and
+ *  when it came to its folder. */
+export function parseRecentRecord(record: string): RecentFile | null {
+  const match = RECENT_RECORD.exec(record);
+  if (!match) return null;
+  const [, filePath = '', date = '', type = '', used = '', added = ''] = match;
+  return {
+    path: filePath,
+    mtime: readDate(date),
+    folder: type === 'public.folder',
+    used: readDate(used),
+    added: readDate(added),
   };
 }
 
@@ -192,6 +227,83 @@ export interface FileSearchOptions {
   /** Starts mdfind; a stub in tests. */
   spawn?: (args: string[]) => ChildProcess;
   isOff?: () => Promise<boolean>;
+  /** Which found files the person's ignore file lets be listed, as it is
+   *  when a search starts. */
+  ignore?: () => Promise<KeepsFile>;
+  /** What narrows the search: a kind, a date, a folder. */
+  filters?: FileFilters;
+}
+
+/** The ignore file's say, for one search; everything is listed when there
+ *  is none or it can't be read. */
+export const ignoreOf = (options: FileSearchOptions): Promise<KeepsFile> =>
+  options.ignore?.().catch((): KeepsFile => () => true) ??
+  Promise.resolve<KeepsFile>(() => true);
+
+/** Where a search looks and whether ~/Library's files are listed: a folder
+ *  asked for by a filter is looked in instead, even one in ~/Library. */
+export function placeOf(
+  wanted: { dir: string; library: boolean },
+  home: string,
+  filters: FileFilters,
+): { dir: string; library: boolean } {
+  const library = path.join(home, 'Library');
+  const { folder } = filters;
+  if (!folder) return wanted;
+  return {
+    dir: folder,
+    library: wanted.library || folder === library || isInside(folder, library),
+  };
+}
+
+const startMdfind = (args: string[]) =>
+  spawnChild('/usr/bin/mdfind', args, {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+
+/**
+ * Runs mdfind to its end and gives what it found, read by `parse`: at most
+ * MAX_READ records that `keep` passes, in no more than `timeoutMs`. When
+ * `signal` aborts mdfind is killed, and what was read so far is given.
+ */
+export function readFound<File>(
+  args: string[],
+  signal: AbortSignal,
+  parse: (record: string) => File | null,
+  keep: (file: File) => boolean,
+  {
+    spawn = startMdfind,
+    timeoutMs = TIMEOUT_MS,
+  }: Pick<FileSearchOptions, 'spawn'> & { timeoutMs?: number } = {},
+): Promise<File[]> {
+  return new Promise((resolve) => {
+    const found: File[] = [];
+    const child = spawn(args);
+    const splitter = new NulSplitter();
+    const stop = () => stopChild(child);
+    const limit = setTimeout(stop, timeoutMs);
+    const end = () => {
+      clearTimeout(limit);
+      signal.removeEventListener('abort', stop);
+      resolve(found);
+    };
+    signal.addEventListener('abort', stop);
+    if (signal.aborted) stop();
+    child.on('error', end);
+    child.on('close', end);
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (signal.aborted || found.length >= MAX_READ) return;
+      for (const record of splitter.push(chunk)) {
+        const file = parse(record);
+        if (!file || !keep(file)) continue;
+        found.push(file);
+        if (found.length >= MAX_READ) {
+          stop();
+          break;
+        }
+      }
+    });
+  });
 }
 
 /** Files so far (best first, at most MAX_FILES; each answer replaces the
@@ -219,19 +331,20 @@ export async function searchFiles(
     home = homedir(),
     now = Date.now,
     debounceMs = DEBOUNCE_MS,
-    spawn = (args) =>
-      spawnChild('/usr/bin/mdfind', args, {
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }),
+    spawn = startMdfind,
     isOff = spotlightIsOff,
+    filters = {},
   } = options;
   if (signal.aborted) return;
-  const wanted = parseFileQuery(query, home);
-  if (!wanted) {
+  const parsed = parseFileQuery(query, home);
+  if (!parsed) {
     emit([], true);
     return;
   }
+  const wanted = { ...parsed, ...placeOf(parsed, home, filters) };
   await wait(debounceMs);
+  if (signal.aborted) return;
+  const keeps = await ignoreOf(options);
   if (signal.aborted) return;
 
   const found: { file: FoundFile; scored: ScoredItem }[] = [];
@@ -272,6 +385,9 @@ export async function searchFiles(
       for (const record of splitter.push(chunk)) {
         const file = parseRecord(record);
         if (!file || !isListed(file.path, home, wanted.library)) continue;
+        // mdfind takes a name or a query, never both, so the filters and
+        // the ignore file are applied to what it finds.
+        if (!keepsFile(file, filters, now()) || !keeps(file)) continue;
         const item = fileItem(file, home);
         const score = scoreFile(wanted.name, item, file.mtime, now());
         found.push({ file, scored: { item, score } });
@@ -296,6 +412,60 @@ export async function searchFiles(
 }
 
 /**
+ * The files opened lately and what is in Downloads, newest first: what the
+ * files view lists before anything is typed. Asked of Spotlight, as a search
+ * is, so no folder is opened. One answer, with `done`; nothing once `signal`
+ * aborts.
+ */
+export async function recentFiles(
+  signal: AbortSignal,
+  emit: EmitFiles,
+  options: FileSearchOptions = {},
+): Promise<void> {
+  const {
+    home = homedir(),
+    now = Date.now,
+    isOff = spotlightIsOff,
+    filters = {},
+  } = options;
+  if (signal.aborted) return;
+  const keeps = await ignoreOf(options);
+  if (signal.aborted) return;
+  const downloads = path.join(home, 'Downloads');
+  const place = placeOf({ dir: home, library: false }, home, filters);
+  const keep = (file: RecentFile) =>
+    isListed(file.path, home, place.library) &&
+    keepsFile(file, filters, now()) &&
+    keeps(file);
+  const read = (dir: string, what: 'used' | 'added') =>
+    readFound(recentFilesArgs(dir, what), signal, parseRecentRecord, keep, {
+      spawn: options.spawn,
+    });
+  // Downloads is asked about only where the search reaches it.
+  const reaches = place.dir === downloads || isInside(downloads, place.dir);
+  const [used, added] = await Promise.all([
+    read(place.dir, 'used'),
+    reaches ? read(downloads, 'added') : [],
+  ]);
+  if (signal.aborted) return;
+  const files = recentOrder([...used, ...added], downloads, MAX_FILES);
+  const off = files.length === 0 && (await isOff().catch(() => false));
+  if (signal.aborted) return;
+  emit(
+    // Scored only to keep this order wherever rows are sorted by score.
+    files.map((file, index) => ({
+      file,
+      scored: {
+        item: fileItem(file, home),
+        score: 1 - index / (MAX_FILES + 1),
+      },
+    })),
+    true,
+    off ? SPOTLIGHT_OFF : undefined,
+  );
+}
+
+/**
  * The launcher's file search: one at a time, each new query ending the one
  * before. The files handed to the page this show are kept with their paths,
  * so the page names a file by id and main alone decides what that is.
@@ -312,33 +482,39 @@ export class FileSearch {
   ) {}
 
   /** Starts a (checked) search; its results go out through `send`. With
-   *  `kinds`, only files of those kinds, and never a folder. */
-  search({ requestId, query, kinds }: SearchRequest): void {
+   *  `kinds`, only files of those kinds, and never a folder. In the files
+   *  view (`view`), filters typed among the words narrow it, and with no
+   *  words left the files opened lately and Downloads are listed. */
+  search({ requestId, query, kinds }: SearchRequest, view = false): void {
     this.cancel();
     const running = new AbortController();
     this.running = running;
     const fits = (item: LauncherItem) =>
       !kinds ||
       (!item.folder && item.kind !== undefined && kinds.includes(item.kind));
-    void searchFiles(
-      query,
-      running.signal,
-      (found, done, note) => {
-        const files = found.filter(
-          ({ file, scored }) => !this.gone.has(file.path) && fits(scored.item),
-        );
-        for (const { file, scored } of files) {
-          this.returned.set(scored.item.id, file);
-        }
-        this.send({
-          requestId,
-          source: 'file',
-          items: files.map(({ scored }) => scored),
-          done,
-          ...(note && { note }),
-        });
-      },
-      this.options,
+    const { text, filters } = view
+      ? parseFileFilters(query, this.options.home ?? homedir())
+      : { text: query, filters: {} };
+    const options = { ...this.options, filters };
+    const emit: EmitFiles = (found, done, note) => {
+      const files = found.filter(
+        ({ file, scored }) => !this.gone.has(file.path) && fits(scored.item),
+      );
+      for (const { file, scored } of files) {
+        this.returned.set(scored.item.id, file);
+      }
+      this.send({
+        requestId,
+        source: 'file',
+        items: files.map(({ scored }) => scored),
+        done,
+        ...(note && { note }),
+      });
+    };
+    void (
+      view && !text
+        ? recentFiles(running.signal, emit, options)
+        : searchFiles(text, running.signal, emit, options)
     ).catch((error) => {
       console.warn('[launcher] File search failed:', error);
       if (running.signal.aborted) return;
@@ -360,6 +536,15 @@ export class FileSearch {
   /** The file behind an item main handed the page. */
   lookup(itemId: string): FoundFile | undefined {
     return this.returned.get(itemId);
+  }
+
+  /** A file found some other way than by name, for a view's row: it can
+   *  then be acted on as one this search handed out can. Whether it may be
+   *  listed: not one moved to the Trash this show. */
+  admit(file: FoundFile): boolean {
+    if (this.gone.has(file.path)) return false;
+    this.returned.set(`file:${file.path}`, file);
+    return true;
   }
 
   /** A file just moved to the Trash: it isn't listed again this show. */

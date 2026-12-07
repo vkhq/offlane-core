@@ -135,6 +135,11 @@ export const APP_COMMANDS = [
     keywords: ['open', 'pick', 'browse', 'hold', 'file'],
   },
   {
+    id: 'command:search-file-contents',
+    title: 'Search File Contents',
+    keywords: ['inside', 'text', 'words', 'find in files', 'contains'],
+  },
+  {
     id: 'command:keep-open',
     title: 'Keep Launcher Open',
     keywords: ['pin', 'stay', 'lock', 'on top'],
@@ -149,6 +154,14 @@ export const APP_COMMANDS = [
   {
     id: 'command:launcher-settings',
     title: 'Launcher Settings',
+    keywords: [],
+    unlisted: true,
+  },
+  // The row under a page of files found by their contents: only that view
+  // lists it.
+  {
+    id: 'command:more-file-contents',
+    title: 'Show More Results',
     keywords: [],
     unlisted: true,
   },

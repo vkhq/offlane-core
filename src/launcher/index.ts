@@ -147,7 +147,9 @@ import {
   scanApps,
 } from './providers/apps';
 import { accountRows } from './features/account';
+import { FileContents } from './providers/fileContents';
 import { FileSearch, type FileSearchOptions } from './providers/files';
+import { IgnoreFile } from './providers/ignore';
 import {
   askForFinder,
   FinderSelection,
@@ -530,12 +532,22 @@ export function createLauncherService(
     if (on) face.publish(channel, data);
   };
   // Files by name, sent to the page as Spotlight finds them.
+  // The person's ignore file: what it names is left out of every list of
+  // files found.
+  const ignoreFile = new IgnoreFile(deps.home);
+  const finding: FileSearchOptions = {
+    home: deps.home,
+    ignore: () => ignoreFile.keeps(),
+    ...deps.finders?.files,
+  };
   const files = new FileSearch(
     (chunk) => publish(LAUNCHER_IPC.results, chunk),
-    deps.finders?.files,
+    finding,
   );
   // The views open in the panel.
   const views = new Views((patch) => publish(LAUNCHER_IPC.viewPatch, patch));
+  // Files found by the words inside them, in a view of their own.
+  const contents = new FileContents({ views, files, options: finding });
   // The files Offlane made lately.
   const outputs = new Outputs(deps.savedFiles);
   const sendContext = (context: LauncherContext) =>
@@ -998,6 +1010,7 @@ export function createLauncherService(
   let recentDirs: Promise<string[]> | null = null;
   const recent = new RecentFiles({
     on: () => store.getSettings().justNow,
+    ignore: () => ignoreFile.keeps(),
     dirs: () =>
       (recentDirs ??= readScreenshotsFolder().then((said) => [
         path.join(deps.home, 'Downloads'),
@@ -1132,6 +1145,7 @@ export function createLauncherService(
     timers,
     quickRuns,
     clipboard: clipboardView,
+    contents,
     snippets,
     scripts,
     ready,
@@ -1330,6 +1344,7 @@ export function createLauncherService(
     views.clear();
     system.clear();
     clipboardView.clear();
+    contents.clear();
     snippets.stop();
     scripts.stop();
     // Its panel, hotkey and pill go for good, not just hidden.
@@ -1690,6 +1705,7 @@ export function createLauncherService(
       views.clear();
       system.clear();
       clipboardView.clear();
+      contents.clear();
       snippets.clear();
       scripts.clear();
       jobsThrottle.cancel();
@@ -1729,7 +1745,12 @@ export function createLauncherService(
       });
       const only = (one: typeof scope) => scope === null || scope === one;
       // An empty search, if not asked for, still ends the one before.
-      files.search({ requestId, query: only('files') ? text : '' });
+      // Under "f ", filters narrow it, and with nothing typed the files
+      // opened lately are listed.
+      files.search(
+        { requestId, query: only('files') ? text : '' },
+        scope === 'files',
+      );
       // Not those a run that ended lately made: its own row offers them.
       const madeFiles = query.trim()
         ? new Set<string>()
@@ -1774,6 +1795,7 @@ export function createLauncherService(
     cancelSearch: () => files.cancel(),
     dropViews: () => {
       files.cancel();
+      contents.clear();
       views.clear();
     },
     // What was searched lately, for ↑ in the empty field: memory only.

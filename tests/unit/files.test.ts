@@ -12,11 +12,13 @@ import {
   mdfindArgs,
   NulSplitter,
   parseFileQuery,
+  parseRecentRecord,
   parseRecord,
   searchFiles,
   SPOTLIGHT_OFF,
 } from '../../src/launcher/providers/files';
 import type { ResultsChunk } from '../../shared/launcher/types';
+import { RecentFiles } from '../../src/launcher/providers/recent';
 
 const home = '/Users/me';
 const now = Date.UTC(2026, 10, 30);
@@ -415,5 +417,315 @@ describe('a tool picked first', () => {
       chunk.items.map(({ item }) => item.title),
       ['clip.mov'],
     );
+  });
+});
+
+/** A record of the list before anything is typed: with when the file was
+ *  last opened and when it came to its folder. */
+const recentRecord = (
+  filePath: string,
+  { used = '(null)', added = '(null)', type = 'public.plain-text' } = {},
+) =>
+  `${filePath}   kMDItemFSContentChangeDate = (null)   kMDItemContentType = ${type}   kMDItemLastUsedDate = ${used}   kMDItemDateAdded = ${added}\0`;
+
+/** Stands in for mdfind, printing what `answer` gives for its arguments,
+ *  and keeping each list of arguments it was started with. */
+const answering = (
+  answer: (args: string[]) => string,
+  asked: string[][] = [],
+) =>
+  ((args: string[]) => {
+    asked.push(args);
+    return printing(answer(args))!(args);
+  }) satisfies FileSearchOptions['spawn'];
+
+/** The last answer a FileSearch sends for a query typed after "f ". */
+const inFilesView = (query: string, opts: FileSearchOptions) =>
+  new Promise<ResultsChunk>((resolve) => {
+    const search = new FileSearch((chunk) => {
+      if (chunk.done) resolve(chunk);
+    }, opts);
+    search.search({ requestId: 1, query }, true);
+  });
+
+const titles = (chunk: ResultsChunk) =>
+  chunk.items.map(({ item }) => item.title);
+
+describe('the ignore file and file search', () => {
+  const out = [
+    record('/Users/me/Documents/report.txt'),
+    record('/Users/me/Private/report-secret.txt'),
+    record('/Users/me/Documents/report.log'),
+  ].join('');
+  const ignore: FileSearchOptions['ignore'] = async () => (file) =>
+    !file.path.includes('/Private/') && !file.path.endsWith('.log');
+
+  test('what it names is left out of the files found by name', async () => {
+    const answers = await collect('report', options(out, { ignore }));
+    assert.deepEqual(answers.at(-1)?.titles, ['report.txt']);
+  });
+
+  test('one that can’t be read stops no search', async () => {
+    const answers = await collect(
+      'report',
+      options(out, {
+        ignore: async () => {
+          throw new Error('EACCES');
+        },
+      }),
+    );
+    assert.equal(answers.at(-1)?.titles.length, 3);
+  });
+
+  test('a file it names is neither listed nor known to main', async () => {
+    const chunk = await new Promise<{ sent: ResultsChunk; known: boolean }>(
+      (resolve) => {
+        const search = new FileSearch(
+          (sent) => {
+            if (!sent.done) return;
+            resolve({
+              sent,
+              known: search.has('file:/Users/me/Private/report-secret.txt'),
+            });
+          },
+          options(out, { ignore }),
+        );
+        search.search({ requestId: 1, query: 'report' });
+      },
+    );
+    assert.deepEqual(titles(chunk.sent), ['report.txt']);
+    assert.equal(chunk.known, false);
+  });
+
+  test('Just Now’s file is left out too', async () => {
+    const dir = '/Users/me/Downloads';
+    const at = new Date(now - 1000)
+      .toISOString()
+      .replace('T', ' ')
+      .replace(/\..*/, ' +0000');
+    const look = (keeps: boolean) =>
+      new RecentFiles({
+        on: () => true,
+        dirs: async () => [dir],
+        run: async () => Buffer.from(record(`${dir}/new.txt`, at).slice(0, -1)),
+        ignore: async () => () => keeps,
+        now: () => now,
+      }).look();
+    assert.equal((await look(true))?.title, 'Just now: new.txt');
+    assert.equal(await look(false), null);
+  });
+});
+
+describe('filters typed after "f "', () => {
+  const day = (ago: number) =>
+    new Date(now - ago * 86_400_000)
+      .toISOString()
+      .replace('T', ' ')
+      .replace(/\..*/, ' +0000');
+  const out = [
+    record('/Users/me/Documents/tax 2026.pdf', day(2), 'com.adobe.pdf'),
+    record('/Users/me/Documents/tax 2019.pdf', day(900), 'com.adobe.pdf'),
+    record('/Users/me/Pictures/tax scan.png', day(2), 'public.png'),
+    record('/Users/me/tax', day(2), 'public.folder'),
+  ].join('');
+
+  test('a kind and a date narrow what is found by name', async () => {
+    assert.deepEqual(titles(await inFilesView('tax kind:pdf', options(out))), [
+      'tax 2026.pdf',
+      'tax 2019.pdf',
+    ]);
+    assert.deepEqual(
+      titles(await inFilesView('tax kind:pdf date:week', options(out))),
+      ['tax 2026.pdf'],
+    );
+    assert.deepEqual(
+      titles(await inFilesView('tax kind:folder', options(out))),
+      ['tax'],
+    );
+  });
+
+  test('a folder is where mdfind looks, and the name goes alone', async () => {
+    const asked: string[][] = [];
+    await inFilesView(
+      'tax in:Documents',
+      options('', { spawn: answering(() => out, asked) }),
+    );
+    assert.deepEqual(asked, [mdfindArgs('tax', '/Users/me/Documents')]);
+  });
+
+  test('~/Library’s files are listed when the folder asked for is there', async () => {
+    const inLibrary = record('/Users/me/Library/Fonts/tax.ttf');
+    assert.deepEqual(titles(await inFilesView('tax', options(inLibrary))), []);
+    assert.deepEqual(
+      titles(await inFilesView('tax in:~/Library/Fonts', options(inLibrary))),
+      ['tax.ttf'],
+    );
+  });
+
+  test('outside the files view the same words are only a name', async () => {
+    const asked: string[][] = [];
+    await new Promise<void>((resolve) => {
+      const search = new FileSearch(
+        (chunk) => chunk.done && resolve(),
+        options('', { spawn: answering(() => '', asked) }),
+      );
+      search.search({ requestId: 1, query: 'tax kind:pdf' });
+    });
+    assert.deepEqual(asked, [mdfindArgs('tax kind:pdf', home)]);
+  });
+});
+
+describe('the files view with nothing typed', () => {
+  const stamp = (ago: number) =>
+    new Date(now - ago * 60_000)
+      .toISOString()
+      .replace('T', ' ')
+      .replace(/\..*/, ' +0000');
+  const used = [
+    recentRecord('/Users/me/Documents/notes.txt', { used: stamp(30) }),
+    recentRecord('/Users/me/Documents/plan.pdf', { used: stamp(5) }),
+    recentRecord('/Users/me/Library/Caches/x.db', { used: stamp(1) }),
+    recentRecord('/Users/me/Documents', {
+      used: stamp(1),
+      type: 'public.folder',
+    }),
+  ].join('');
+  const added = [
+    recentRecord('/Users/me/Downloads/setup.dmg', { added: stamp(10) }),
+    recentRecord('/Users/me/Downloads/film.mp4.crdownload', {
+      added: stamp(1),
+    }),
+    recentRecord('/Users/me/Downloads/plan.pdf', { added: stamp(60) }),
+  ].join('');
+  const spotlight = (asked: string[][] = []) =>
+    answering(
+      (args) => (args.at(-1)?.startsWith('kMDItemLastUsedDate') ? used : added),
+      asked,
+    );
+
+  test('a record with when it was opened and when it came', () => {
+    assert.deepEqual(
+      parseRecentRecord(
+        recentRecord('/Users/me/a   b.txt', {
+          used: '2026-11-29 10:00:00 +0000',
+          added: '2026-11-28 10:00:00 +0000',
+        }).slice(0, -1),
+      ),
+      {
+        path: '/Users/me/a   b.txt',
+        mtime: null,
+        folder: false,
+        used: Date.UTC(2026, 10, 29, 10),
+        added: Date.UTC(2026, 10, 28, 10),
+      },
+    );
+    assert.equal(parseRecentRecord('/Users/me/a.txt'), null);
+  });
+
+  test('lists the files opened lately and Downloads, newest first', async () => {
+    const asked: string[][] = [];
+    const chunk = await inFilesView(
+      '',
+      options('', { spawn: spotlight(asked) }),
+    );
+    assert.deepEqual(titles(chunk), [
+      'plan.pdf',
+      'setup.dmg',
+      'notes.txt',
+      'plan.pdf',
+    ]);
+    assert.deepEqual(
+      chunk.items.map(({ item }) => item.subtitle),
+      ['~/Documents', '~/Downloads', '~/Documents', '~/Downloads'],
+    );
+    // Scored in that order, for a face that sorts by score.
+    const scores = chunk.items.map(({ score }) => score);
+    assert.deepEqual(
+      scores,
+      [...scores].sort((a, b) => b - a),
+    );
+    assert.deepEqual(
+      asked.map((args) => args.slice(-3)).sort(),
+      [
+        ['-onlyin', '/Users/me', 'kMDItemLastUsedDate >= $time.today(-30)'],
+        [
+          '-onlyin',
+          '/Users/me/Downloads',
+          'kMDItemDateAdded >= $time.today(-30)',
+        ],
+      ].sort(),
+    );
+  });
+
+  test('its rows are known to main, as a search’s are', async () => {
+    const known = await new Promise<boolean>((resolve) => {
+      const search = new FileSearch(
+        (chunk) => {
+          if (chunk.done)
+            resolve(search.has('file:/Users/me/Downloads/setup.dmg'));
+        },
+        options('', { spawn: spotlight() }),
+      );
+      search.search({ requestId: 1, query: '' }, true);
+    });
+    assert.equal(known, true);
+  });
+
+  test('filters and the ignore file narrow it', async () => {
+    assert.deepEqual(
+      titles(
+        await inFilesView('kind:pdf', options('', { spawn: spotlight() })),
+      ),
+      ['plan.pdf', 'plan.pdf'],
+    );
+    assert.deepEqual(
+      titles(
+        await inFilesView(
+          '',
+          options('', {
+            spawn: spotlight(),
+            ignore: async () => (file) => !file.path.endsWith('.pdf'),
+          }),
+        ),
+      ),
+      ['setup.dmg', 'notes.txt'],
+    );
+  });
+
+  test('a folder elsewhere is asked about alone: Downloads isn’t in it', async () => {
+    const asked: string[][] = [];
+    await inFilesView('in:Documents', options('', { spawn: spotlight(asked) }));
+    assert.deepEqual(
+      asked.map((args) => args.slice(-3)),
+      [
+        [
+          '-onlyin',
+          '/Users/me/Documents',
+          'kMDItemLastUsedDate >= $time.today(-30)',
+        ],
+      ],
+    );
+  });
+
+  test('outside the files view nothing typed finds nothing, and asks nothing', async () => {
+    const asked: string[][] = [];
+    const chunk = await new Promise<ResultsChunk>((resolve) => {
+      const search = new FileSearch(
+        (sent) => sent.done && resolve(sent),
+        options('', { spawn: spotlight(asked) }),
+      );
+      search.search({ requestId: 1, query: '' });
+    });
+    assert.deepEqual(chunk.items, []);
+    assert.deepEqual(asked, []);
+  });
+
+  test('a note when there is nothing and Spotlight is off', async () => {
+    const chunk = await inFilesView(
+      '',
+      options('', { spawn: answering(() => ''), isOff: async () => true }),
+    );
+    assert.deepEqual(chunk.items, []);
+    assert.equal(chunk.note, SPOTLIGHT_OFF);
   });
 });
