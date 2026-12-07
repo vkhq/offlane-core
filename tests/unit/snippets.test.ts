@@ -333,6 +333,59 @@ describe('snippets', () => {
     snippets.stop();
   });
 
+  test('a keyword is listed, changed and removed on its own, the text left as it is', async () => {
+    const { create, snippets, state, idOf, found, dir } = await setUp();
+    await create({ name: 'Signature', text: 'Best wishes', keyword: 'sig' });
+    await create({ name: 'Address', text: '1 High Street' });
+    await create({ name: 'Other', text: 'x', keyword: 'oth' });
+    const id = idOf('Signature');
+    assert.deepEqual(
+      snippets.keywords().map(({ name, keyword }) => `${name} ${keyword}`),
+      ['Signature sig', 'Other oth'],
+    );
+    assert.equal(await snippets.setKeyword(id, ' regards '), null);
+    assert.equal(snippets.keywordOwner('regards'), 'Signature');
+    assert.equal(snippets.keywordOwner('sig'), null);
+    assert.equal(found('regards')[0], 'Signature');
+    // Refused as in its form: another snippet's, an alias, or no keyword.
+    assert.equal(
+      await snippets.setKeyword(id, 'OTH'),
+      'The snippet “Other” has that keyword',
+    );
+    state.aliases.yt = '“YouTube”';
+    assert.equal(
+      await snippets.setKeyword(id, 'yt'),
+      '“YouTube” has that as its alias',
+    );
+    assert.equal(
+      await snippets.setKeyword(id, ';x'),
+      'Start with a letter or a digit',
+    );
+    assert.equal(snippets.keywordOwner('regards'), 'Signature');
+    assert.equal(await snippets.setKeyword(id, ''), null);
+    assert.deepEqual(
+      snippets.keywords().map(({ name }) => name),
+      ['Other'],
+    );
+    await assert.rejects(
+      snippets.setKeyword('f'.repeat(32), 'new'),
+      /isn’t there any more/,
+    );
+    // Kept: read again from the database, with its text as it was.
+    assert.equal(await snippets.setKeyword(id, 'kept'), null);
+    assert.equal(onDisk(dir).includes('kept'), false);
+    snippets.stop();
+    await snippets.start();
+    assert.deepEqual(
+      snippets
+        .keywords()
+        .map(({ name, keyword }) => `${name} ${keyword}`)
+        .sort(),
+      ['Other oth', 'Signature kept'],
+    );
+    snippets.stop();
+  });
+
   test('inserting asks for what is missing first, then hides, reads, and pastes', async () => {
     const { create, run, idOf, calls, views, snippets } = await setUp();
     await create({

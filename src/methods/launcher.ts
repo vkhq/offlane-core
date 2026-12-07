@@ -32,6 +32,7 @@ import type {
 import { foldActions } from '../../shared/launcher/actionMenu';
 import { checkHoldItems, checkRelease } from '../../shared/launcher/held';
 import { isValidAccelerator } from '../../shared/launcher/hotkey';
+import { checkFrom } from '../../shared/launcher/keysPage';
 import { checkTypedRequest } from '../../shared/launcher/params';
 import {
   PERMISSIONS,
@@ -101,6 +102,8 @@ export type LauncherMethodsService = Pick<
     | 'resetLearning'
     | 'resetDatabase'
     | 'removeBinding'
+    | 'keys'
+    | 'setKeys'
     | 'removePin'
     | 'addExcludedApp'
     | 'removeExcludedApp'
@@ -748,6 +751,39 @@ export function launcherMethods({
       'launcher.bindings.remove',
       (raw) => ({ itemId: text(only(raw, ['itemId']).itemId) }),
       ({ itemId }) => told(settings.removeBinding(itemId)),
+    ),
+    launcherMethod(
+      'launcher.keys.get',
+      (raw) => {
+        const from = checkFrom(only(raw ?? {}, ['from']).from);
+        if (from === null) throw new Error('Invalid request');
+        return { from };
+      },
+      ({ from }) => settings.keys(from),
+    ),
+    launcherMethod(
+      'launcher.keys.set',
+      (raw) => {
+        const { itemId, alias, hotkey } = only(raw, [
+          'itemId',
+          'alias',
+          'hotkey',
+        ]);
+        /** A part to change: left out, null to remove it, or text. */
+        const part = (value: unknown) =>
+          value === undefined || value === null ? value : text(value, 100);
+        return {
+          itemId: text(itemId, MAX_ID),
+          alias: part(alias),
+          hotkey: part(hotkey),
+        };
+      },
+      async (change) => {
+        const changed = await settings.setKeys(change);
+        // The launcher's own hotkey may be another now.
+        screens.settingsChanged(settings.state());
+        return changed;
+      },
     ),
     launcherMethod(
       'launcher.pins.remove',

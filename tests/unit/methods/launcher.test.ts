@@ -73,6 +73,12 @@ const goodParams: Record<string, unknown> = {
   'launcher.menu': { hotkey: 'Alt+Space' },
   'launcher.settings.set': { enabled: true },
   'launcher.bindings.remove': { itemId: 'tool:compress-video' },
+  'launcher.keys.get': { from: 200 },
+  'launcher.keys.set': {
+    itemId: 'tool:compress-video',
+    alias: 'cv',
+    hotkey: null,
+  },
   'launcher.pins.remove': { id: 'tool:compress-video' },
   'launcher.excludedApps.remove': { bundleId: 'com.example.app' },
   'launcher.permissions.request': { name: 'accessibility' },
@@ -111,6 +117,29 @@ describe('the launcher as methods', () => {
       const outcome = await registry.call(name, app, goodParams[name]);
       assert.ok('result' in outcome, `${name}: ${JSON.stringify(outcome)}`);
     }
+  });
+
+  test('the page of keys and names is asked for in parts, and a change is told to the screen', async () => {
+    const { registry, calls } = made();
+    await registry.call('launcher.keys.get', app, undefined);
+    await registry.call('launcher.keys.get', app, { from: 200 });
+    assert.deepEqual(calls, [
+      { name: 'settings.keys', args: [0] },
+      { name: 'settings.keys', args: [200] },
+    ]);
+    calls.length = 0;
+    const changed = await registry.call('launcher.keys.set', app, {
+      itemId: 'launcher',
+      hotkey: 'Control+Alt+Space',
+    });
+    assert.ok('result' in changed);
+    assert.deepEqual(
+      calls.map(({ name }) => name),
+      ['settings.setKeys', 'settings.state', 'screens.settingsChanged'],
+    );
+    assert.deepEqual(calls[0].args, [
+      { itemId: 'launcher', alias: undefined, hotkey: 'Control+Alt+Space' },
+    ]);
   });
 
   test('a launcher face of its own may search and run', async () => {
@@ -269,6 +298,14 @@ describe('the launcher as methods', () => {
       ['launcher.settings.set', { moveKeys: { ctrlXY: true } }],
       ['launcher.settings.set', { moveKeys: [true] }],
       ['launcher.bindings.remove', { itemId: null }],
+      ['launcher.keys.get', { from: -1 }],
+      ['launcher.keys.get', { from: '0' }],
+      ['launcher.keys.get', { page: 2 }],
+      ['launcher.keys.set', { alias: 'cv' }],
+      ['launcher.keys.set', { itemId: 'tool:a', alias: 5 }],
+      ['launcher.keys.set', { itemId: 'tool:a', hotkey: ['Alt+G'] }],
+      ['launcher.keys.set', { itemId: 'tool:a', alias: 'x'.repeat(101) }],
+      ['launcher.keys.set', { itemId: 'tool:a', path: '/Users/someone' }],
       ['launcher.pins.remove', { id: 'x'.repeat(2000) }],
       ['launcher.excludedApps.remove', { bundleId: 3 }],
       ['launcher.permissions.request', { name: 'camera' }],

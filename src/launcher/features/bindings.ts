@@ -192,6 +192,14 @@ export class ItemBindings {
   }
 
   private saveAlias(itemId: string, alias: string): FormResult {
+    const wrong = this.setAlias(itemId, alias);
+    if (wrong) return { kind: 'errors', errors: { alias: wrong } };
+    return saved(alias ? `Alias set to “${alias}”` : 'Alias removed');
+  }
+
+  /** Gives an item this alias, or none for an empty one. Why it can't be
+   *  had, if it can't; it throws for an item that isn't there. */
+  setAlias(itemId: string, alias: string): string | null {
     this.need(itemId);
     const { store } = this.deps;
     if (alias) {
@@ -203,7 +211,7 @@ export class ItemBindings {
           : keyword
             ? `${keyword} has that as its keyword`
             : null);
-      if (wrong) return { kind: 'errors', errors: { alias: wrong } };
+      if (wrong) return wrong;
     }
     const id = quicklinkIdOf(itemId);
     if (id === null) this.change(itemId, { alias: alias || undefined });
@@ -215,7 +223,7 @@ export class ItemBindings {
       const name = alias && rest.name === before ? alias : rest.name;
       store.saveQuicklink({ ...rest, name, ...(alias && { alias }) });
     }
-    return saved(alias ? `Alias set to “${alias}”` : 'Alias removed');
+    return null;
   }
 
   hotkeyForm(itemId: string): RunResult {
@@ -239,36 +247,46 @@ export class ItemBindings {
   }
 
   private saveHotkey(itemId: string, hotkey: string): FormResult {
+    const wrong = this.setHotkey(itemId, hotkey);
+    if (wrong) return { kind: 'errors', errors: { hotkey: wrong } };
+    return saved(hotkey ? 'Hotkey set' : 'Hotkey removed');
+  }
+
+  /** Gives an item this hotkey, or none for an empty one. Why it can't be
+   *  had, if it can't; it throws for an item that isn't there. */
+  setHotkey(itemId: string, hotkey: string): string | null {
     this.need(itemId);
     const { store, hotkeys, on } = this.deps;
-    const refuse = (error: string): FormResult => ({
-      kind: 'errors',
-      errors: { hotkey: error },
-    });
     const before = store.bindings()[itemId]?.hotkey;
     if (hotkey && hotkey !== before) {
       const problem = hotkeyProblem(hotkey);
-      if (problem) return refuse(problem);
+      if (problem) return problem;
       if (hotkey === store.getSettings().hotkey) {
-        return refuse('The launcher itself has that one');
+        return 'The launcher itself has that one';
       }
       if (this.hotkeyTaken(hotkey, itemId)) {
-        return refuse('Another item has that one');
+        return 'Another item has that one';
       }
       const others = Object.entries(store.bindings()).filter(
         ([id, binding]) => id !== itemId && binding.hotkey,
       );
       if (others.length >= MAX_HOTKEYS) {
-        return refuse(`${MAX_HOTKEYS} items can have a hotkey at most`);
+        return `${MAX_HOTKEYS} items can have a hotkey at most`;
       }
     }
     this.change(itemId, { hotkey: hotkey || undefined });
-    if (hotkey && hotkey !== before && on() && !hotkeys.ok(itemId)) {
+    if (
+      hotkey &&
+      hotkey !== before &&
+      on() &&
+      !this.deps.off?.(itemId) &&
+      !hotkeys.ok(itemId)
+    ) {
       // Not to be had: as it was.
       this.change(itemId, { hotkey: before });
-      return refuse('Another app is using it, or macOS refused it');
+      return 'Another app is using it, or macOS refused it';
     }
-    return saved(hotkey ? 'Hotkey set' : 'Hotkey removed');
+    return null;
   }
 
   private need(itemId: string): string {
@@ -306,6 +324,18 @@ export class ItemBindings {
         };
       })
       .sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  /** Deletes one's alias, its hotkey or both, whether or not its item is
+   *  still there. A quicklink's alias is kept with it, and goes through
+   *  setAlias instead. */
+  drop(itemId: string, part: { alias?: boolean; hotkey?: boolean }): void {
+    const { alias, hotkey } = this.deps.store.bindings()[itemId] ?? {};
+    this.deps.store.saveBinding(itemId, {
+      ...(!part.alias && { alias }),
+      ...(!part.hotkey && { hotkey }),
+    });
+    this.sync();
   }
 
   /** Deletes one's alias and hotkey; `itemId` is untrusted. */

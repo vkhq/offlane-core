@@ -60,6 +60,7 @@ import {
 } from '../../shared/launcher/fallbacks';
 import { isFaviconSource } from '../../shared/launcher/favicons';
 import { isInputSourceId } from '../../shared/launcher/inputSource';
+import type { KeysChanged, KeysPage } from '../../shared/launcher/keysPage';
 import {
   isEscapeKey,
   isInterfaceSize,
@@ -138,6 +139,7 @@ import {
   type ReadPdf,
 } from './facts';
 import { ItemBindings, ItemHotkeys } from './features/bindings';
+import { type KeysChange, KeysAndNames } from './features/keys';
 import {
   removeOldImageFiles,
   writeImageFile,
@@ -157,6 +159,10 @@ import { Quicklinks } from './features/quicklinks';
 import { ScriptCommands } from './features/scripts';
 import { Snippets } from './features/snippets';
 import { SystemCommands } from './features/system';
+import {
+  type ReadSystemShortcuts,
+  SystemHotkeys,
+} from './features/systemHotkeys';
 import { Timers } from './features/timers';
 import { FOLDER_LEVELS, FOLDER_MS, scanFolder } from './folders';
 import { Held } from './held';
@@ -357,6 +363,9 @@ export interface LauncherServiceDeps {
   /** Where the launcher keeps what it remembers: userData/launcher.json.
    *  Its caches go beside it, in userData/launcher/. */
   storeFile: string;
+  /** Reads the shortcuts macOS has for itself, to say which hotkeys it
+   *  would take first; with none, nothing is known of them. */
+  systemShortcuts?: ReadSystemShortcuts;
   /** The app's version, the person's home folder and the system's locale. */
   version: string;
   home: string;
@@ -517,6 +526,10 @@ export interface LauncherSettingsService {
   set(patch: unknown): Promise<LauncherSettingsState>;
   resetLearning(): void;
   removeBinding(itemId: unknown): LauncherSettingsState;
+  /** Settings › Keys and Names: one part of its rows, from row `from`. */
+  keys(from?: number): Promise<KeysPage>;
+  /** Changes a row's short name, its hotkey or both. */
+  setKeys(change: KeysChange): Promise<KeysChanged>;
   removePin(id: unknown): LauncherSettingsState;
   addExcludedApp(): Promise<LauncherSettingsState>;
   removeExcludedApp(bundleId: unknown): LauncherSettingsState;
@@ -1769,8 +1782,23 @@ export function createLauncherService(
     if (face.openAtLogin() === 'on') face.setOpenAtLogin(false);
   };
 
+  // Every short name and hotkey in one list, each changed through its owner.
+  const keysAndNames = new KeysAndNames({
+    store,
+    bindings,
+    snippets,
+    system: new SystemHotkeys(deps.systemShortcuts),
+    nameOf: (itemId) => nameOf(itemId),
+    off: (itemId) => pins.isOff(itemId),
+    launcherHotkeyOk: () => face.hotkey()?.ok ?? true,
+    setLauncherHotkey: async (hotkey) =>
+      (await changeHotkey(hotkey)) === undefined,
+  });
+
   const settings: LauncherSettingsService = {
     get: () => store.getSettings(),
+    keys: (from) => keysAndNames.page(from),
+    setKeys: (change) => keysAndNames.set(change),
     state: () => settingsState(),
     set,
     resetLearning: () => store.clearLearning(),

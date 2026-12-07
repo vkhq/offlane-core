@@ -488,6 +488,30 @@ describe('the launcher’s test server', { timeout: 120_000 }, () => {
     }
     assert.ok(rows.includes(copied));
 
+    // Every short name and hotkey, through the real service: an alias is
+    // given, listed beside the launcher's own hotkey, and removed.
+    const named = await launcher.call<{
+      page: { rows: { itemId: string; alias?: string }[] };
+      errors?: object;
+    }>('launcher.keys.set', { itemId: 'command:history', alias: 'hist' });
+    assert.equal(named.errors, undefined);
+    const keys = await launcher.call<{
+      rows: { itemId: string; kind: string; alias?: string; hotkey?: string }[];
+      suggestions: unknown[];
+    }>('launcher.keys.get');
+    assert.equal(keys.rows[0].itemId, 'launcher');
+    assert.ok(keys.rows[0].hotkey);
+    assert.ok(
+      keys.rows.some(
+        (row) => row.itemId === 'command:history' && row.alias === 'hist',
+      ),
+    );
+    assert.ok(Array.isArray(keys.suggestions));
+    await launcher.call('launcher.keys.set', {
+      itemId: 'command:history',
+      alias: null,
+    });
+
     await launcher.call('launcher.hidden');
     assert.deepEqual(misfitsOf(launcher.log), []);
 

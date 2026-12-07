@@ -21,6 +21,7 @@ export function fakeLauncherService() {
     effects: [{ kind: 'toast', text: 'Done' }],
   });
   const state = { enabled: true };
+  const keysPage = { rows: [], total: 0, suggestions: [], systemKnown: true };
   const service = {
     state: answer('state', {
       enabledExternal: [],
@@ -100,6 +101,8 @@ export function fakeLauncherService() {
       resetLearning: answer('settings.resetLearning'),
       resetDatabase: answer('settings.resetDatabase', async () => state),
       removeBinding: answer('settings.removeBinding', state),
+      keys: answer('settings.keys', async () => keysPage),
+      setKeys: answer('settings.setKeys', async () => ({ page: keysPage })),
       removePin: answer('settings.removePin', state),
       addExcludedApp: answer('settings.addExcludedApp', async () => state),
       removeExcludedApp: answer('settings.removeExcludedApp', state),

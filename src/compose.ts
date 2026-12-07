@@ -74,6 +74,7 @@ import {
   type LauncherFinders,
   type LauncherService,
 } from './launcher';
+import { systemShortcutsReader } from './launcher/features/systemHotkeys';
 import type { CarryOut } from './launcher/effects';
 import { LauncherScreens } from './launcher/screen';
 import type { LauncherUsageDeps } from './launcher/usage';
@@ -1223,6 +1224,7 @@ export function composeCore(options: ComposeOptions): Core {
         },
         toolSettings,
         storeFile: path.join(userData, 'launcher.json'),
+        systemShortcuts: systemShortcutsReader(home),
         version: electron.app.version(),
         home,
         locale: () => electron.app.locale(),

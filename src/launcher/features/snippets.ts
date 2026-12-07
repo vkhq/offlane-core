@@ -10,6 +10,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open as openFile } from 'node:fs/promises';
 
+import { aliasProblem } from '../../../shared/launcher/bindings';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import { Confirm } from '../../../shared/launcher/confirm';
 import { rankScored } from '../../../shared/launcher/rank';
@@ -289,6 +290,42 @@ export class Snippets {
     for (const entry of this.entries.values()) {
       if (entry.keyword && keywordKey(entry.keyword) === key) return entry.name;
     }
+    return null;
+  }
+
+  /** Those with a keyword, for the page that lists every short name:
+   *  never a snippet's text. */
+  keywords(): { id: string; name: string; keyword: string }[] {
+    return [...this.entries.values()].flatMap(({ id, name, keyword }) =>
+      keyword ? [{ id, name, keyword }] : [],
+    );
+  }
+
+  /** Gives a snippet this keyword, or none for an empty one, leaving its
+   *  name and text as they are. Why it can't be had, if it can't. */
+  async setKeyword(id: string, keyword: string): Promise<string | null> {
+    const wanted = keyword.trim();
+    if (wanted) {
+      const problem = aliasProblem(wanted) ?? this.keywordTaken(wanted, id);
+      if (problem) return problem;
+    }
+    this.need(id);
+    const db = await this.writable();
+    // Deleted meanwhile, as the database opened.
+    const before = this.need(id);
+    const now = this.now();
+    db.sql
+      .prepare(
+        'UPDATE snippet SET keyword = ?, keyword_mac = ?, updated = ? WHERE id = ?',
+      )
+      .run(
+        wanted ? db.seal(wanted) : null,
+        wanted ? db.mac('keyword', keywordKey(wanted)) : null,
+        now,
+        id,
+      );
+    this.entries.set(id, { ...before, keyword: wanted || null, updated: now });
+    this.refresh();
     return null;
   }
 

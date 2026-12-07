@@ -9,6 +9,7 @@
 import type { CalcAnswer } from '../launcher/calc/types';
 import type { Acted, Effect } from '../launcher/effects';
 import type { HeldState } from '../launcher/held';
+import type { KeysChanged, KeysPage } from '../launcher/keysPage';
 import type { TypedAnswer, TypedRequest } from '../launcher/params';
 import type { Permission } from '../launcher/permissions';
 import type { PillView } from '../launcher/pill';
@@ -367,6 +368,15 @@ export interface LauncherMethods {
     params: { itemId: string };
     result: LauncherSettingsState;
   };
+  /** Settings › Keys and Names: every short name and hotkey, by kind, in
+   *  parts; `from` is the `next` of the part before. */
+  'launcher.keys.get': { params: { from?: number }; result: KeysPage };
+  /** Changes a row's short name, its hotkey or both: only the parts named,
+   *  and an empty one, or null, removes it. */
+  'launcher.keys.set': {
+    params: { itemId: string; alias?: string | null; hotkey?: string | null };
+    result: KeysChanged;
+  };
   /** Unpins one, or brings one hidden back. */
   'launcher.pins.remove': {
     params: { id: string };
@@ -460,6 +470,8 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.settings.resetLearning': true,
   'launcher.settings.resetDatabase': true,
   'launcher.bindings.remove': true,
+  'launcher.keys.get': true,
+  'launcher.keys.set': true,
   'launcher.pins.remove': true,
   'launcher.excludedApps.add': true,
   'launcher.excludedApps.remove': true,
