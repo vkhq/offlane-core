@@ -2,6 +2,8 @@
 // "45 mb in kb") rewritten as something the maths engine takes. Text in, text
 // out: no engine here, so the launcher page can tell what isn't a
 // calculation without loading one. No Electron, Node or React imports.
+import { readScreen } from './screen';
+import { readSpanSum } from './span';
 import { type Temperature, temperatureOf, unitOf } from './units';
 
 /** A calculation, as read. */
@@ -143,6 +145,9 @@ const RULES: [RegExp, string][] = [
   [/^(.+?)%\s*(?:more than|on top of)\s+(.+)$/i, '($2) + $1%'],
   [/^(.+?)%\s*less than\s+(.+)$/i, '($2) - $1%'],
   [/%\s*tip\s+(?:on|for)\s+/gi, '% of '],
+  // Inverses, however they are written: arcsin, inverse sin, sin⁻¹, sin^-1.
+  [/\b(?:arc ?|inverse )(sin|cos|tan)\b/gi, 'a$1'],
+  [/\b(sin|cos|tan) ?(?:⁻¹|\^ ?\(?- ?1\)?)(?!\d)/gi, 'a$1'],
   // Words for sums.
   [/\bsquare root (?:of )?/gi, 'sqrt '],
   [/\bcube root (?:of )?/gi, 'cbrt '],
@@ -201,7 +206,7 @@ const NOT_SUMS = [
 ];
 
 const STARTS =
-  /^\s*(?:=|[\d.,(√π+−-]|(?:what|how much|calc|percent|square root|cube root|half|a half|third|a third|quarter|a quarter|double|twice|triple|average|total|sum|pi|tau)\b|[a-z]+\d*\s*\()/i;
+  /^\s*(?:=|[\d.,(√π+−-]|(?:what|how much|calc|percent|square root|cube root|half|a half|third|a third|quarter|a quarter|double|twice|triple|average|total|sum|pi|tau|arc|inverse|ppi|dpi|pixel density)\b|[a-z]+\d*\s*\(|(?:sin|cos|tan)\s*(?:⁻¹|\^))/i;
 
 /** How a question of times or dates starts, if not with a number. */
 const TIMELY =
@@ -213,8 +218,11 @@ export function looksNumeric(input: string): boolean {
   if (input.length > MAX_INPUT) return false;
   if (TIMELY.test(input)) return true;
   if (!/[\dπ]|\b(?:pi|tau|phi)\b/i.test(input)) return false;
-  // "sqrt 16", "log 100"
-  return STARTS.test(input) || /^\s*[a-z]+\d*\s+[\d.(]/i.test(input);
+  // "sqrt 16", "log 100", "sin pi"
+  return (
+    STARTS.test(input) ||
+    /^\s*[a-z]+\d*\s+(?:[\d.(π]|(?:pi|tau)\b)/i.test(input)
+  );
 }
 
 /** Numbers as the locale writes them, made plain: 1.234,5 → 1234.5. Commas
@@ -451,6 +459,15 @@ function addUp(tokens: Token[]): Token[] {
 const isOp = (token: Token | undefined, ...ops: string[]) =>
   token?.kind === 'op' && ops.includes(token.text);
 
+/** Those that take an angle, by the engine's names. */
+const TAKE_ANGLES: ReadonlySet<string> = new Set(['sin', 'cos', 'tan']);
+
+/** Those that give one. The engine's are plain numbers, in radians. */
+const GIVE_ANGLES: ReadonlySet<string> = new Set(['asin', 'acos', 'atan']);
+
+const isAngle = (token: Token | undefined): token is Token & { kind: 'unit' } =>
+  token?.kind === 'unit' && (token.text === 'deg' || token.text === 'rad');
+
 /** Whether a token can start a value. */
 const opensValue = (token: Token | undefined) =>
   token !== undefined && (token.kind !== 'op' || token.text === '(');
@@ -466,6 +483,7 @@ function toCode(tokens: Token[]): string | null {
     { parts: [], before: '' },
   ];
   let bareFunction: string | null = null;
+  let taken = false;
   const push = (part: string) => {
     open.at(-1)?.parts.push(bareFunction ? `${bareFunction}(${part})` : part);
     bareFunction = null;
@@ -475,6 +493,10 @@ function toCode(tokens: Token[]): string | null {
     const here = open.at(-1);
     if (!here) return null;
     const { parts } = here;
+    if (taken) {
+      taken = false;
+      continue;
+    }
     if (token.kind === 'temperature') return null;
     if (token.kind === 'function') {
       if (isOp(next, '(')) here.before = token.text;
@@ -524,7 +546,16 @@ function toCode(tokens: Token[]): string | null {
       if (token.kind === 'number' && tokens[index - 1]?.kind === 'unit') {
         return null;
       }
-      push(token.text);
+      // "sin 30°": the angle is what is taken, its unit with it.
+      if (
+        bareFunction &&
+        TAKE_ANGLES.has(bareFunction) &&
+        token.kind === 'number' &&
+        isAngle(next)
+      ) {
+        push(`${token.text} ${next.text}`);
+        taken = true;
+      } else push(token.text);
     }
   }
   if (open.length !== 1 || bareFunction) return null;
@@ -614,6 +645,11 @@ export function readCalculation(
   for (const [pattern, replacement] of RULES) {
     text = text.replace(pattern, replacement);
   }
+  // Lengths of time added up are answered as times are, not by the engine,
+  // which would give "3h 20m + 45m" as a decimal of an hour.
+  if (readSpanSum(text)) return null;
+  const screen = readScreen(text, separators);
+  if (screen) return screen;
   const list = WORD_LISTS.exec(text);
   if (list) text = `${list[1]}(${list[2].replace(/,?\s+and\s+/gi, ', ')})`;
   let suffix: string | undefined;
@@ -637,6 +673,8 @@ export function readCalculation(
   if (target?.temperature)
     return readTemperature(resolved, target.temperature, separators);
   if (target && !target.to) return null;
+  const angle = readAngle(resolved, target?.to ?? undefined, separators);
+  if (angle) return angle;
   const tokens = addUp(resolved);
   const code = toCode(tokens);
   if (!code) return null;
@@ -666,6 +704,36 @@ function readTemperature(
     code: FROM_CELSIUS[to](TO_CELSIUS[last.scale](value)),
     expression: `${toText(tokens, separators)} → ${temperatureLabel(to)}`,
     suffix: temperatureLabel(to),
+    worthwhile: true,
+  };
+}
+
+/** "asin 0.5 in deg", "atan(1) rad": an angle worked out, in the unit asked
+ *  for. Null for anything else, an angle with no unit asked for included. */
+function readAngle(
+  tokens: Token[],
+  to: Reading['to'],
+  separators: Separators,
+): Reading | null {
+  const gives = tokens.some(
+    (token) => token.kind === 'function' && GIVE_ANGLES.has(token.text),
+  );
+  if (!gives) return null;
+  // The unit may come last with nothing before it: "asin 0.5 deg".
+  const last = tokens.at(-1);
+  const wanted = to?.name ?? (isAngle(last) ? last.text : undefined);
+  const sum = to ? tokens : tokens.slice(0, -1);
+  if (wanted !== 'deg' && wanted !== 'rad') return null;
+  // Units inside it are a sum of something else.
+  if (sum.some(({ kind }) => kind === 'unit' || kind === 'temperature')) {
+    return null;
+  }
+  const code = toCode(sum);
+  if (!code) return null;
+  return {
+    code: wanted === 'deg' ? `(${code}) * 180 / pi` : code,
+    expression: `${toText(sum, separators)} → ${wanted === 'deg' ? '°' : 'rad'}`,
+    suffix: wanted === 'deg' ? '°' : 'rad',
     worthwhile: true,
   };
 }

@@ -11,7 +11,8 @@ import {
   wallTime,
 } from '../clock';
 import { type Place, placeOf } from './cities';
-import { separatorsOf } from './nl';
+import { numberFormat, plainNumbers, separatorsOf } from './nl';
+import { readSpanSum, writeSpan } from './span';
 import type { CalcOutcome, Moment } from './types';
 
 // ---- Time zones
@@ -308,9 +309,94 @@ export function readTime(
     .replace(/\s*(?:→|->)\s*/g, ' to ')
     .replace(/\s+/g, ' ');
   return (
+    readSpans(text, locale) ??
     readClock(text, locale, now, timeZone) ??
     readDates(text, locale, now, timeZone)
   );
+}
+
+/** 3h 20m + 45m */
+function readSpans(text: string, locale?: string): CalcOutcome | null {
+  const separators = separatorsOf(locale);
+  const sum = readSpanSum(plainNumbers(text, separators));
+  if (!sum) return null;
+  return answer(
+    writeSpan(sum, separators.decimal),
+    sum.expression.replace(/\./g, separators.decimal),
+  );
+}
+
+const OPERATOR = /^ ?(\+|-|plus|minus|less|and) ?/i;
+
+/** What a break is called, which says nothing of how long it is. */
+const BREAK = / (?:for )?(?:an? )?(?:unpaid )?(?:lunch break|lunch|breaks?)$/i;
+
+/**
+ * Hours worked: "9am to 5:30pm minus 45 min", "9am to 12pm and 1pm to 5pm",
+ * "9am to 5pm in hours". Times of day with lengths of time added or taken
+ * away, the first of them a start and an end.
+ */
+function readHours(text: string, locale?: string): CalcOutcome | null {
+  const range = new RegExp(
+    `^(?:from )?${TIME} ?(?:to|-|until|till) ?${TIME}`,
+    'i',
+  );
+  const wanted =
+    / (?:in|as|to) (?:(decimal(?: hours)?|hours|hrs?|h)|minutes|mins?)$/i.exec(
+      text,
+    );
+  let rest = wanted ? text.slice(0, wanted.index) : text;
+  let total = 0;
+  let said = '';
+  for (let sign = 1, first = true; rest; first = false) {
+    const between = range.exec(rest);
+    if (between) {
+      const [from, to] = [timeOf(between[1]), timeOf(between[2])];
+      if (from === null || to === null) return null;
+      total += sign * ((to - from + 1440) % 1440);
+      said += `${writeTime(from * 60_000, locale)} → ${writeTime(to * 60_000, locale)}`;
+      rest = rest.slice(between[0].length);
+    } else {
+      // A length of time, up to the next sign. Never first: hours worked
+      // start at some time.
+      const length = /^(.+?)(?= ?(?:[+-]|plus\b|minus\b|less\b)|$)/i.exec(rest);
+      const span =
+        first || !length
+          ? null
+          : spanOf(
+              // "a 45 min lunch": the "a" is the break's.
+              length[1].replace(BREAK, '').replace(/^an? (?=\d)/i, ''),
+              locale,
+              TIMER_UNITS,
+            );
+      if (!length || !span || !span.minutes || span.days || span.months) {
+        return null;
+      }
+      total += sign * span.minutes;
+      said += span.text;
+      rest = rest.slice(length[0].length);
+    }
+    if (!rest) break;
+    const operator = OPERATOR.exec(rest);
+    if (!operator) return null;
+    sign = /^(?:\+|plus|and)$/i.test(operator[1]) ? 1 : -1;
+    said += sign < 0 ? ' − ' : ' + ';
+    rest = rest.slice(operator[0].length);
+    // A sign with nothing after it.
+    if (!rest) return null;
+  }
+  // A start and an end alone are answered above, unless a unit is asked for.
+  if (total < 0 || !(wanted || / [−+] /.test(said))) return null;
+  const minutes = Math.round(total);
+  if (!wanted) return answer(writeMinutes(minutes), said);
+  const [value, unit] = wanted[1] ? [total / 60, 'h'] : [minutes, 'min'];
+  const write = (useGrouping: boolean) =>
+    `${numberFormat(locale, { maximumFractionDigits: 2, useGrouping }).format(value)} ${unit}`;
+  return {
+    result: write(true),
+    copy: write(false),
+    expression: `${said} → ${unit}`,
+  };
 }
 
 const answer = (result: string, expression: string): CalcOutcome => ({
@@ -379,6 +465,9 @@ function readClock(
       `${writeTime(from * 60_000, locale)} → ${writeTime(to * 60_000, locale)}`,
     );
   }
+
+  const hours = readHours(text, locale);
+  if (hours) return hours;
 
   const local = wallTime(now, timeZone);
   // 5pm + 90 min
