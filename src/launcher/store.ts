@@ -535,6 +535,7 @@ function clean(read: unknown): LauncherData {
         excludedApps: readExcluded(clipboard.excludedApps) ?? [
           ...DEFAULT_CLIPBOARD.excludedApps,
         ],
+        tidyLinks: clipboard.tidyLinks === true,
       };
     }
     if (showOn === 'cursor' || showOn === 'key-window') {

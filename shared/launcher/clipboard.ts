@@ -31,6 +31,9 @@ export interface ClipboardSettings {
   retentionDays: RetentionDays;
   /** Apps whose copies are never read. */
   excludedApps: ExcludedApp[];
+  /** Whether a copied link has its tracking parameters taken out, on the
+   *  clipboard too. Off until turned on; only while history is on. */
+  tidyLinks: boolean;
 }
 
 /** An app clipboard history leaves alone. */
@@ -72,6 +75,7 @@ export const DEFAULT_CLIPBOARD: ClipboardSettings = {
   enabled: false,
   retentionDays: DEFAULT_RETENTION,
   excludedApps: [...DEFAULT_EXCLUDED],
+  tidyLinks: false,
 };
 
 /** The most kept, pinned ones aside. */

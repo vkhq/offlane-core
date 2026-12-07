@@ -828,6 +828,10 @@ export function createLauncherService(
       store
         .getSettings()
         .clipboardHistory.excludedApps.some((one) => one.bundleId === bundleId),
+    tidy: {
+      on: () => store.getSettings().clipboardHistory.tidyLinks,
+      write: (text) => fx.now({ kind: 'copy', text }),
+    },
   });
   const permissions = new Permissions({
     native: deps.native,
@@ -2041,8 +2045,17 @@ function checkClipboard(
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Not a clipboard history setting');
   }
-  const { enabled, retentionDays } = value as Record<string, unknown>;
+  const { enabled, retentionDays, tidyLinks } = value as Record<
+    string,
+    unknown
+  >;
   const checked: Partial<ClipboardSettings> = {};
+  if (tidyLinks !== undefined) {
+    if (typeof tidyLinks !== 'boolean') {
+      throw new Error('clipboardHistory.tidyLinks is not on or off');
+    }
+    checked.tidyLinks = tidyLinks;
+  }
   if (enabled !== undefined) {
     if (typeof enabled !== 'boolean') {
       throw new Error('clipboardHistory.enabled is not on or off');

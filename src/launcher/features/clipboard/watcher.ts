@@ -7,6 +7,10 @@
 // beside a password are looked for; a copy with one is never read. Nothing
 // copied is ever logged.
 //
+// A copied link can be tidied: its tracking parameters are taken out and the
+// link written back, once, with its hash noted so that the next look doesn't
+// take it for a new copy.
+//
 // No Electron import: the clipboard, the thumbnail maker and the clock are
 // passed in, so unit tests can load it.
 import {
@@ -18,6 +22,7 @@ import {
   POLL_MS,
   SECRET_MARKERS,
 } from '../../../../shared/launcher/clipboard';
+import { tidyLink } from '../../../../shared/launcher/clipboard/tidyLink';
 import type { Clock } from '../../scheduler';
 import type { ClipHistory, CopiedImage } from './history';
 
@@ -42,6 +47,9 @@ export interface WatcherDeps {
   frontApp?: () => { bundleId: string; name: string } | null;
   /** Whether what is copied in an app isn't to be kept. */
   excluded?: (bundleId: string) => boolean;
+  /** Tidying copied links: whether it is on, and how the tidied link is put
+   *  on the clipboard (false if it couldn't be). */
+  tidy?: { on: () => boolean; write: (text: string) => Promise<boolean> };
   clock?: Clock;
 }
 
@@ -61,6 +69,9 @@ export class ClipboardWatcher {
   private callOff: (() => void) | null = null;
   /** The hash of what was on the clipboard at the last look. */
   private last: string | null = null;
+  /** The hash of a tidied link whose writing wasn't confirmed: should it
+   *  be on the clipboard after all, it isn't a new copy. */
+  private wrote: string | null = null;
   /** Rises when Offlane itself copies: a look begun before is dropped. */
   private copies = 0;
   /** The first look since it started, or since a pause: what is on the
@@ -196,7 +207,13 @@ export class ClipboardWatcher {
         if (text.length > MAX_CLIP_TEXT) return;
         const hash = this.deps.history.mac('text', text);
         if (!hash || !(await this.isNew(hash, first, current))) return;
-        this.deps.history.addText(text, classify(text), hash, app?.name);
+        const kind = classify(text);
+        const tidied = kind === 'link' ? await this.tidy(text, hash) : null;
+        // Stopped or paused while it was written back.
+        if (!current()) return;
+        if (tidied) {
+          this.deps.history.addText(tidied.text, kind, tidied.hash, app?.name);
+        } else this.deps.history.addText(text, kind, hash, app?.name);
         return;
       }
       const png = await this.deps.source.readImage(MAX_IMAGE_BYTES);
@@ -222,6 +239,44 @@ export class ClipboardWatcher {
   }
 
   /**
+   * Takes the tracking parameters out of a link just copied, on the
+   * clipboard too: the tidied link and its hash, which is the one to keep.
+   * Null if tidying is off, there is nothing to take out, something else
+   * was copied meanwhile, or it couldn't be written; the link is then kept
+   * as it was copied.
+   */
+  private async tidy(
+    text: string,
+    hash: string,
+  ): Promise<{ text: string; hash: string } | null> {
+    const { tidy, history, source } = this.deps;
+    if (!tidy?.on()) return null;
+    const tidied = tidyLink(text);
+    const tidiedHash = tidied === null ? null : history.mac('text', tidied);
+    if (tidied === null || !tidiedHash) return null;
+    // A newer copy is never written over: the count says whether there is
+    // one, and where it can't be had the clipboard is read again.
+    const count = this.count();
+    const same =
+      count === null ? (await source.readText()) === text : count === this.seen;
+    if (!same) return null;
+    // Before it is written, so that no look takes it for a new copy.
+    this.last = tidiedHash;
+    try {
+      if (await tidy.write(tidied)) return { text: tidied, hash: tidiedHash };
+    } catch (error) {
+      console.error(
+        '[launcher] Couldn’t tidy a copied link:',
+        error instanceof Error ? error.message : 'unknown error',
+      );
+    }
+    // It may have been written all the same, or be yet.
+    this.last = hash;
+    this.wrote = tidiedHash;
+    return null;
+  }
+
+  /**
    * Whether what has this hash is to be kept: it is new since the last look,
    * which the first one only takes note of,
    * no marker was put beside it meanwhile, and nothing has changed under the
@@ -236,8 +291,10 @@ export class ClipboardWatcher {
     // Marked while it was read: read just as a password was copied.
     if (await this.secret()) return false;
     if (!current()) return false;
+    const own = hash === this.wrote;
     this.last = hash;
-    return !first;
+    this.wrote = null;
+    return !first && !own;
   }
 
   /** Whether what is on the clipboard is marked not to be kept. If that

@@ -119,6 +119,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
       enabled: false,
       retentionDays: 30,
       excludedApps: [...DEFAULT_EXCLUDED],
+      tidyLinks: false,
     },
     scriptsFolder: null,
     returnOnFile: 'open',
@@ -133,7 +134,12 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
   store.setSettings({ showOn: 'key-window' });
   const excludedApps = [{ bundleId: 'com.example.vault', name: 'Vault' }];
   store.setSettings({
-    clipboardHistory: { enabled: true, retentionDays: 7, excludedApps },
+    clipboardHistory: {
+      enabled: true,
+      retentionDays: 7,
+      excludedApps,
+      tidyLinks: true,
+    },
   });
   store.flush();
   // As the next launch reads them.
@@ -144,7 +150,12 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     showInMenuBar: false,
     showOn: 'key-window',
     notifyRuns: true,
-    clipboardHistory: { enabled: true, retentionDays: 7, excludedApps },
+    clipboardHistory: {
+      enabled: true,
+      retentionDays: 7,
+      excludedApps,
+      tidyLinks: true,
+    },
     scriptsFolder: null,
     returnOnFile: 'open',
     saveResults: 'folder',
@@ -181,6 +192,7 @@ test('bad settings on disk fall back to the defaults', () => {
       enabled: false,
       retentionDays: 30,
       excludedApps: [...DEFAULT_EXCLUDED],
+      tidyLinks: false,
     },
     scriptsFolder: null,
     returnOnFile: 'open',
@@ -323,6 +335,7 @@ test('reset forgets everything, settings too, at once', () => {
       enabled: false,
       retentionDays: 30,
       excludedApps: [...DEFAULT_EXCLUDED],
+      tidyLinks: false,
     },
     scriptsFolder: null,
     returnOnFile: 'open',
@@ -481,7 +494,14 @@ test('a kept time clipboard history doesn’t offer falls back to its default', 
     filePath,
     JSON.stringify({
       v: 1,
-      settings: { clipboardHistory: { enabled: true, retentionDays: 12 } },
+      settings: {
+        clipboardHistory: {
+          enabled: true,
+          retentionDays: 12,
+          // Not on or off: off.
+          tidyLinks: 'yes',
+        },
+      },
     }),
   );
   assert.deepEqual(
@@ -490,6 +510,7 @@ test('a kept time clipboard history doesn’t offer falls back to its default', 
       enabled: true,
       retentionDays: 30,
       excludedApps: [...DEFAULT_EXCLUDED],
+      tidyLinks: false,
     },
   );
 });

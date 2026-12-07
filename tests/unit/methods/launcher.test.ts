@@ -251,6 +251,7 @@ describe('the launcher as methods', () => {
       ['launcher.menu', { hotkey: 'rm -rf' }],
       ['launcher.settings.set', { hotkey: 'Space' }],
       ['launcher.settings.set', 'enabled'],
+      ['launcher.settings.set', { clipboardHistory: { tidyLinks: 'yes' } }],
       ['launcher.bindings.remove', { itemId: null }],
       ['launcher.pins.remove', { id: 'x'.repeat(2000) }],
       ['launcher.excludedApps.remove', { bundleId: 3 }],
