@@ -28,6 +28,9 @@ export type StorageMethodsDeps = {
   /** Removes what usage sharing keeps, the person's answer included. Its
    *  owner does it, so it also stops and forgets what it holds in memory. */
   eraseUsage?: () => Promise<void>;
+  /** Signs the person out of their Offlane account on this Mac and removes
+   *  what was kept of it. The account itself stays. */
+  eraseAccount?: () => Promise<void>;
 };
 
 /** What the app's window keeps, which the app clears itself, in the order
@@ -94,7 +97,7 @@ export function addStorageMethods(
 
   // Every item that can be cleared but the person's own files and the
   // app's window's, then what is kept outside the data folder, then what
-  // usage sharing keeps: each is tried even if one fails, and the first failure is thrown. The app
+  // usage sharing keeps and the session of the person's account: each is tried even if one fails, and the first failure is thrown. The app
   // clears its own after this, and then asks for the report.
   registry.add(
     defineMethod({
@@ -115,6 +118,11 @@ export function addStorageMethods(
         }
         try {
           await deps.eraseUsage?.();
+        } catch (error) {
+          failure ??= error;
+        }
+        try {
+          await deps.eraseAccount?.();
         } catch (error) {
           failure ??= error;
         }

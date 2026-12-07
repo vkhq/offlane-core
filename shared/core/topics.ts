@@ -7,6 +7,7 @@
 // channel for it always was, so the pages see no change. Names and rules
 // only: no Electron, Node or React.
 
+import { ACCOUNT_TOPIC } from '../account/api';
 import { ENGINE_DOWNLOADS_IPC } from '../engineDownloads';
 import { ENGINE_IPC } from '../engines';
 import { MAC_IPC } from '../helper/reasons';
@@ -129,6 +130,8 @@ export const topicRules = Object.freeze({
   [APP_SHOW_TOPIC]: { scope: 'core.control', kind: 'stream' },
   // What `usage.state` answers, told whenever it changes.
   [USAGE_TOPIC]: { scope: 'usage', kind: 'state' },
+  // What `account.get` answers, told whenever it changes. Never a token.
+  [ACCOUNT_TOPIC]: { scope: 'account', kind: 'state' },
   ...launcherRules,
 } satisfies Record<string, TopicRule>) as Readonly<Record<Topic, TopicRule>>;
 
@@ -148,6 +151,7 @@ export type Topic =
   | typeof MAC_IPC.changed
   | typeof APP_SHOW_TOPIC
   | typeof USAGE_TOPIC
+  | typeof ACCOUNT_TOPIC
   | LauncherTopic;
 
 export const topicNames: readonly Topic[] = Object.freeze(

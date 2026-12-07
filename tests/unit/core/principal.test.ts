@@ -32,10 +32,11 @@ const neverGranted: Scope[] = [
   'core.control',
   'launcher',
   'usage',
+  'account',
 ];
 
 test('the scope list is fixed, with no wildcards', () => {
-  assert.equal(scopes.length, 17);
+  assert.equal(scopes.length, 18);
   assert.equal(new Set(scopes).size, scopes.length);
   for (const scope of scopes) assert.match(scope, /^[a-z]+(\.[a-z]+)?$/);
   for (const odd of ['*', 'launcher.*', '', 'LAUNCHER', null, 1, 'toString']) {

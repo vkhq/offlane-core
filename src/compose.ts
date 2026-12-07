@@ -34,9 +34,12 @@ import { partDirection } from '../shared/text/translationRoutes';
 import { type ToolkitId, toolkitNames } from '../shared/toolkits';
 import { engineOption, type Options, secretKeys } from '../shared/tools';
 import { catalog } from '../shared/tools/catalog';
+import { ACCOUNT_TOPIC } from '../shared/account/api';
 import { USAGE_TOPIC } from '../shared/usage/api';
 import type { JobStatus, SessionStatus } from '../shared/types';
 import { groups as toolGroups } from '../tools/groups';
+import { ACCOUNT_DIR, createAccountService } from './account';
+import { cloudConfig } from './account/cloud';
 import { EventHub } from './api/events';
 import { Registry } from './api/registry';
 import { coreWorkers } from './electron/fork';
@@ -74,6 +77,7 @@ import type { CarryOut } from './launcher/effects';
 import { LauncherScreens } from './launcher/screen';
 import type { LauncherUsageDeps } from './launcher/usage';
 import { LauncherLife, type LauncherActivity } from './launcher/life';
+import { addAccountMethods } from './methods/account';
 import { addDownloadMethods } from './methods/downloads';
 import { addEngineMethods } from './methods/engines';
 import { addGrantMethods } from './methods/grants';
@@ -287,6 +291,7 @@ export const CORE_TOPICS = [
   ENGINE_DOWNLOADS_IPC.changed,
   MAC_IPC.changed,
   USAGE_TOPIC,
+  ACCOUNT_TOPIC,
 ] as const;
 
 /** A download's status, as its session in History shows it. */
@@ -982,6 +987,7 @@ export function composeCore(options: ComposeOptions): Core {
     storage: inventory,
     eraseElsewhere: options.eraseElsewhere,
     eraseUsage: () => usage.erase(),
+    eraseAccount: () => account.erase(),
   });
 
   // Sharing anonymous usage data: off until the person turns it on, and
@@ -1021,6 +1027,20 @@ export function composeCore(options: ComposeOptions): Core {
     onState: (state) => hub.emit(USAGE_TOPIC, state),
   });
   addUsageMethods(registry, { usage });
+
+  // The person's Offlane account. Sign-in is off unless this run turns it
+  // on, and while it is off nothing is made: no file, timer or request.
+  // The refresh token is sealed with the Keychain's key and kept in the
+  // account's own folder, which only this service writes.
+  const account = createAccountService({
+    config: cloudConfig(isPackaged, env),
+    dir: path.join(userData, ACCOUNT_DIR),
+    sealer: electron.keychain,
+    fetch: (url, init) => fetch(url, init),
+    onState: (state) => hub.emit(ACCOUNT_TOPIC, state),
+  });
+  addAccountMethods(registry, { account });
+  electron.onWake(() => account.wake());
   // What the core sees for itself: its start, each tool's run as it ends,
   // and toolkits installed or removed. Not while the core stops: what ends
   // then, the person didn't end.
@@ -1268,6 +1288,8 @@ export function composeCore(options: ComposeOptions): Core {
       // The person's answer on sharing usage is read, and what waited to
       // be sent goes. Nothing here fails the start.
       usage.start().catch(() => {});
+      // Whoever was signed in is read from what was kept, and told.
+      account.start().catch(() => {});
       // Results half made by runs under way when an earlier core was killed
       // are deleted, now that this is the one core.
       tools.clearLeftovers();
@@ -1427,6 +1449,8 @@ export function composeCore(options: ComposeOptions): Core {
     // Usage events still waiting are sent, for two seconds at most; what
     // doesn't go stays in its file for the next start.
     await usage.shutdown().catch(() => {});
+    // The account's waits end; the session stays kept for the next start.
+    step('account', () => account.stop());
     step('settings', () => settings.flush());
     step('tool settings', () => toolSettings.flush());
     step('sessions', () => sessions.close());
