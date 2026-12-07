@@ -22,6 +22,7 @@ import {
 } from '../../shared/core/wire';
 import type { AuditEntry, CallContext } from '../api/method';
 import type { ConnectionEvents, EventSink, Follower } from './events';
+import { failureNote } from './failure';
 import type { Incoming } from './frames';
 import {
   type Challenge,
@@ -431,7 +432,11 @@ class Session {
         this.#helloFailed();
         this.#refuse(id, unauthenticated(error.message));
       } else {
-        this.#log(`A hello from pid ${info.pid} couldn't be checked.`);
+        // Its code or name only: the error's words could hold a path, and
+        // it was made while a secret was being read.
+        this.#log(
+          `A hello from pid ${info.pid} couldn't be checked${failureNote(error)}.`,
+        );
         this.#refuse(id, COULD_NOT_CHECK);
       }
       return;

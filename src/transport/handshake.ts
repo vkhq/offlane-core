@@ -24,6 +24,7 @@ import {
   type Principal,
 } from '../../shared/core/principal';
 import { scopes as allScopes, type Scope } from '../../shared/core/scopes';
+import { failureNote } from './failure';
 import type { PeerCode, PeerInfo } from './peer';
 
 /** The wire versions this core speaks, lowest and highest. */
@@ -512,13 +513,17 @@ export function appSecretStore(
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
     }
+    // Why it couldn't be opened, for the log: the error's code or name
+    // only, never its words and never anything of what was read.
+    let why = ' (wrong size)';
     try {
       const secret = Buffer.from(await sealer.decrypt(sealed), 'base64');
       if (secret.length === SECRET_BYTES) return secret;
-    } catch {
-      // Fall through: made again below.
+    } catch (error) {
+      // Made again below.
+      why = failureNote(error);
     }
-    log("The app's secret couldn't be opened, so a new one is made.");
+    log(`The app's secret couldn't be opened${why}, so a new one is made.`);
     return null;
   };
 

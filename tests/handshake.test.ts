@@ -751,3 +751,67 @@ test('a Keychain that can’t seal makes no secret, and is asked again later', a
   fail = false;
   assert.equal((await store()).length, 32);
 });
+
+test('the log says why a secret couldn’t be opened: a code or a name, never more', async () => {
+  const file = path.join(root, 'why', 'app-secret');
+  const first = await appSecretStore(file, sealer())();
+  const sealed = await readFile(file, 'utf8');
+  const tried = async (thrown: unknown): Promise<string> => {
+    const lines: string[] = [];
+    const store = appSecretStore(
+      file,
+      sealer({
+        decrypt: async () => {
+          throw thrown;
+        },
+      }),
+      (line) => lines.push(line),
+    );
+    assert.equal((await store()).length, 32);
+    assert.equal(lines.length, 1);
+    return lines[0];
+  };
+  const words = `couldn't open ${file}: ${sealed}`;
+
+  // The Keychain's own status, as its native part gives it.
+  assert.equal(
+    await tried(Object.assign(new Error(words), { code: -25293 })),
+    "The app's secret couldn't be opened (code -25293), so a new one is made.",
+  );
+  // A code as Node gives one.
+  assert.equal(
+    await tried(Object.assign(new Error(words), { code: 'EACCES' })),
+    "The app's secret couldn't be opened (code EACCES), so a new one is made.",
+  );
+  // No code, but a name of its own.
+  assert.equal(
+    await tried(new TypeError(words)),
+    "The app's secret couldn't be opened (TypeError), so a new one is made.",
+  );
+  // No code and nothing in its name: the line as it always was.
+  assert.equal(
+    await tried(new Error(words)),
+    "The app's secret couldn't be opened, so a new one is made.",
+  );
+  // A code that could be something secret is never written down.
+  const hex = Buffer.from(first).toString('hex');
+  for (const code of [hex, hex.slice(0, 32), file, 'a b', 1.5, {}, sealed]) {
+    assert.equal(
+      await tried(Object.assign(new Error(words), { code, name: file })),
+      "The app's secret couldn't be opened, so a new one is made.",
+    );
+  }
+  // Not an error at all.
+  assert.equal(
+    await tried(words),
+    "The app's secret couldn't be opened, so a new one is made.",
+  );
+
+  // Opened, but not 32 bytes: said without anything of what was read.
+  await writeFile(file, `sealed:${randomBytes(8).toString('base64')}`);
+  const lines: string[] = [];
+  await appSecretStore(file, sealer(), (line) => lines.push(line))();
+  assert.deepEqual(lines, [
+    "The app's secret couldn't be opened (wrong size), so a new one is made.",
+  ]);
+});

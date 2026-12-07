@@ -35,7 +35,9 @@
 //   tagOf(service, account)               -> the login item's tag ('' when it
 //                                            has none), or null: no item
 // Any other answer from the Keychain rejects with an error that carries the
-// Keychain's status as `status` and never the item's bytes.
+// Keychain's status (an OSStatus, a number) as `code`, and as `status` too,
+// and never the item's bytes. The message is the same whatever failed, so
+// the code is the only thing that says why.
 
 #include <node_api.h>
 
@@ -393,13 +395,16 @@ napi_value answerOf(napi_env env, const Call *call) {
 }
 
 // An error that says what failed in plain words and carries the Keychain's
-// status, which is a number and never anything of the item.
+// status, which is a number and never anything of the item. It is given as
+// `code`, where the core's log looks for why something failed, and as
+// `status`, which is what it was first called.
 napi_value failure(napi_env env, OSStatus status) {
   napi_value message, error, code;
   napi_create_string_utf8(env, "The Keychain couldn't do what was asked.",
                           NAPI_AUTO_LENGTH, &message);
   napi_create_error(env, nullptr, message, &error);
   napi_create_int32(env, status, &code);
+  napi_set_named_property(env, error, "code", code);
   napi_set_named_property(env, error, "status", code);
   return error;
 }

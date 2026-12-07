@@ -615,6 +615,48 @@ test('a key check that fails is refused, and says nothing of why', async () => {
   assert.ok(!answer.error?.message.includes(root));
 });
 
+test('a hello that couldn’t be checked is logged with the error’s code, never its words', async () => {
+  const words = `couldn't read ${root}/app-secret: ${appSecret.toString('hex')}`;
+  const cases: [thrown: unknown, line: string][] = [
+    // The Keychain's status, as its native part gives it.
+    [
+      Object.assign(new Error(words), { code: -25308 }),
+      "A hello from pid 4321 couldn't be checked (code -25308).",
+    ],
+    // Node's code for a file that couldn't be read.
+    [
+      Object.assign(new Error(words), { code: 'EACCES' }),
+      "A hello from pid 4321 couldn't be checked (code EACCES).",
+    ],
+    // No code, but a name of its own.
+    [
+      new RangeError(words),
+      "A hello from pid 4321 couldn't be checked (RangeError).",
+    ],
+    // Nothing to go by: the line as it always was.
+    [new Error(words), "A hello from pid 4321 couldn't be checked."],
+    [words, "A hello from pid 4321 couldn't be checked."],
+    // A code that isn't one is left out.
+    [
+      Object.assign(new Error(words), { code: appSecret.toString('hex') }),
+      "A hello from pid 4321 couldn't be checked.",
+    ],
+  ];
+  for (const [thrown, line] of cases) {
+    const world = await start({
+      handshake: {
+        appSecret: async () => {
+          throw thrown;
+        },
+      },
+    });
+    const client = await dial(world.file);
+    const answer = await refusedOnce(client, appHello(client));
+    assert.ok(!answer.error?.message.includes(root));
+    assert.deepEqual(world.log, [line]);
+  }
+});
+
 test('a packaged core refuses the development secret and development clients', async () => {
   const world = await start();
   const a = await dial(world.file);

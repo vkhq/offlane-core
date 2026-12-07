@@ -204,8 +204,9 @@ test(
         [{ path: stranger, requirement: readerRequirement }],
         TAG,
       ),
-      (error: Error & { status?: unknown }) => {
+      (error: Error & { status?: unknown; code?: unknown }) => {
         assert.equal(typeof error.status, 'number');
+        assert.equal(error.code, error.status);
         assert.doesNotMatch(error.message, /\/|identifier/);
         return true;
       },
@@ -306,12 +307,16 @@ const keychainRefuses = async (
   what: string,
   call: Promise<unknown>,
 ) => {
-  await assert.rejects(call, (error: Error & { status?: unknown }) => {
-    assert.equal(typeof error.status, 'number', what);
-    assert.doesNotMatch(error.message, /app\.offlane|TEAM/);
-    t.diagnostic(`${what}: refused with status ${String(error.status)}`);
-    return true;
-  });
+  await assert.rejects(
+    call,
+    (error: Error & { status?: unknown; code?: unknown }) => {
+      assert.equal(typeof error.status, 'number', what);
+      assert.equal(error.code, error.status, what);
+      assert.doesNotMatch(error.message, /app\.offlane|TEAM/);
+      t.diagnostic(`${what}: refused with status ${String(error.status)}`);
+      return true;
+    },
+  );
 };
 
 test(
@@ -336,8 +341,9 @@ test(
     const other = 'OTHERTEAM0.app.offlane';
     await assert.rejects(
       loaded().add(other, service, account, randomBytes(32)),
-      (error: Error & { status?: unknown }) => {
+      (error: Error & { status?: unknown; code?: unknown }) => {
         assert.equal(typeof error.status, 'number');
+        assert.equal(error.code, error.status);
         assert.doesNotMatch(error.message, /OTHERTEAM0|app\.offlane/);
         return true;
       },
