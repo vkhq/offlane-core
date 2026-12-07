@@ -74,6 +74,7 @@ import {
   type RunResult,
   type SearchResponse,
 } from '../../shared/launcher/types';
+import type { WalkStep, Walkthrough } from '../../shared/launcher/walkthrough';
 import type { WindowActions } from '../../shared/launcher/window';
 import type { FileKind } from '../../shared/fileKinds';
 import type { FilePreview } from '../../shared/types';
@@ -127,6 +128,7 @@ import { pastePlain } from './features/clipboard/plain';
 import { ClipboardView } from './features/clipboard/view';
 import { ClipboardWatcher } from './features/clipboard/watcher';
 import { Hints } from './features/hints';
+import { WalkthroughFeature } from './features/walkthrough';
 import { Pins } from './features/pins';
 import { recordQuickRun } from './features/quickHistory';
 import { QuickRuns } from './features/quickrun';
@@ -448,6 +450,11 @@ export interface LauncherService {
   openPage(route: string): Promise<Acted<void>>;
   /** Watches the clipboard while it is turned on and the launcher is. */
   holdHistory(on: boolean): void;
+  /** The button of the first-run walkthrough's step `from` was pressed:
+   *  the step to show next, or null after the last. */
+  walkthroughNext(from: WalkStep): Walkthrough | null;
+  /** The first-run walkthrough was skipped: it isn't shown again. */
+  walkthroughSkip(): void;
   settings: LauncherSettingsService;
   /** Forgets everything it keeps, settings too, and starts afresh. */
   reset(): Promise<void>;
@@ -1053,6 +1060,16 @@ export function createLauncherService(
         screenshotsFolder(said, deps.home),
       ])),
   });
+  // The first-run walkthrough. A thing tried is said to the panel at once,
+  // which may still be showing it.
+  const walkthrough = new WalkthroughFeature({
+    store,
+    hidden: deps.hidden,
+    accessibility: () => (face.trusted(false) ? 'granted' : 'denied'),
+    changed: (view) => {
+      if (face.visible()) sendContext({ walkthrough: view });
+    },
+  });
   // The first-run hints at the end of the empty launcher.
   const hints = new Hints({
     store,
@@ -1207,6 +1224,7 @@ export function createLauncherService(
     cantRun: cantRunOf,
     pins,
     hints,
+    walkthrough,
     recent,
     actionHotkey: (itemId) => actionHotkeys.press(itemId),
     // The app in front, which a tool opened now goes back to; the panel
@@ -1252,8 +1270,10 @@ export function createLauncherService(
     sizeOf,
     start: (start) => quickRuns.start(start),
     running: (id) => quickRuns.running(id),
-    recordKind: (kind, toolId, choice) =>
-      store.recordKind(kind, toolId, choice),
+    recordKind: (kind, toolId, choice) => {
+      store.recordKind(kind, toolId, choice);
+      walkthrough.tried('tool');
+    },
     openTool: async (toolId, paths, kinds) => {
       const tool = toolsFor(kinds).find(({ id }) => id === toolId);
       return tool && paths.length > 0
@@ -1746,6 +1766,7 @@ export function createLauncherService(
         confirmMs: confirmTime(),
         past: [...pastSearches],
         hints: hints.state(),
+        walkthrough: walkthrough.state(),
       };
     },
     shown: () => {
@@ -2016,6 +2037,8 @@ export function createLauncherService(
         openInMainWindow(route, actionDeps);
       }),
     holdHistory: (holdOn) => watcher.hold(holdOn),
+    walkthroughNext: (from) => walkthrough.next(from),
+    walkthroughSkip: () => walkthrough.skip(),
     settings,
     reset,
     clearClipboard,

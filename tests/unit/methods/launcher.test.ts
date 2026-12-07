@@ -75,6 +75,7 @@ const goodParams: Record<string, unknown> = {
   'launcher.pins.remove': { id: 'tool:compress-video' },
   'launcher.excludedApps.remove': { bundleId: 'com.example.app' },
   'launcher.permissions.request': { name: 'accessibility' },
+  'launcher.walkthrough.next': { from: 'hotkey' },
   'launcher.cancelTimer': { id: 't1' },
   'launcher.holdHistory': { on: true },
   'launcher.hotkeyResult': { id: '1', ok: true },
@@ -208,6 +209,10 @@ describe('the launcher as methods', () => {
   describe('a page’s arguments are checked before the service sees them', () => {
     const refused: [string, unknown][] = [
       ['launcher.state', { more: 1 }],
+      ['launcher.walkthrough.next', null],
+      ['launcher.walkthrough.next', { from: 'finish' }],
+      ['launcher.walkthrough.next', { from: 'hotkey', to: 'try' }],
+      ['launcher.walkthrough.skip', { all: true }],
       ['launcher.undo', 'now'],
       ['launcher.search', { requestId: 'one', query: '' }],
       ['launcher.search', { requestId: 1, query: 'x'.repeat(1001) }],

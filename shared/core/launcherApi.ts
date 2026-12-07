@@ -38,6 +38,7 @@ import type {
   ViewPatch,
   ViewSection,
 } from '../launcher/views';
+import type { WalkStep, Walkthrough } from '../launcher/walkthrough';
 import type { WindowActions } from '../launcher/window';
 import type { JobStatus } from '../types';
 
@@ -362,6 +363,14 @@ export interface LauncherMethods {
     params: { name: Permission };
     result: Acted<void>;
   };
+  /** The button of the first-run walkthrough's step `from` was pressed:
+   *  the step to show next, or null after the last. */
+  'launcher.walkthrough.next': {
+    params: { from: WalkStep };
+    result: Walkthrough | null;
+  };
+  /** The first-run walkthrough was skipped: it isn't shown again. */
+  'launcher.walkthrough.skip': { params: undefined; result: void };
   'launcher.scripts.openFolder': {
     params: undefined;
     result: Acted<LauncherSettingsState>;
@@ -431,6 +440,8 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.excludedApps.add': true,
   'launcher.excludedApps.remove': true,
   'launcher.permissions.request': true,
+  'launcher.walkthrough.next': true,
+  'launcher.walkthrough.skip': true,
   'launcher.scripts.openFolder': true,
   'launcher.scripts.chooseFolder': true,
   'launcher.scripts.turnOff': true,

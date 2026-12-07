@@ -39,6 +39,8 @@ export interface HeldRunDeps {
   finder: { drop(): void };
   /** Learns what was done to this kind of file. */
   store: { recordKind(kind: string, toolId: string, choice?: string): void };
+  /** The first-run walkthrough, told that a tool was used on a file. */
+  walkthrough?: { tried(what: 'tool'): void };
   launches: Pick<ReadonlyMap<string, Launch>, 'get'>;
   /** The ready tools that take all files of these kinds. */
   toolsFor: (kinds: FileKind[]) => ToolInfo[];
@@ -189,6 +191,7 @@ async function doHeld(
       ),
     });
     deps.store.recordKind(commonOf(kinds), tool.id, row.choice);
+    deps.walkthrough?.tried('tool');
     // Spent: what is held is let go, and the run's card takes the keys.
     deps.held.used();
     deps.held.release();

@@ -78,6 +78,7 @@ import type { CopiedLink } from './copiedLink';
 import type { ItemBindings } from './features/bindings';
 import { PIN_ACTIONS, type Pins } from './features/pins';
 import type { Hints } from './features/hints';
+import type { WalkthroughFeature } from './features/walkthrough';
 import type { RecentFiles } from './providers/recent';
 import { actionItemId, actionOf } from '../../shared/launcher/actionHotkeys';
 import { actionKeyOf } from '../../shared/launcher/pins';
@@ -203,6 +204,8 @@ export interface ActionDeps {
   actionHotkey?: (itemId: string) => Promise<RunResult>;
   /** The first-run hints. */
   hints?: Hints;
+  /** The first-run walkthrough, told what was tried. */
+  walkthrough?: Pick<WalkthroughFeature, 'tried'>;
   /** The file made just now, offered as the panel shows. */
   recent?: RecentFiles;
 }
@@ -427,6 +430,7 @@ export async function runItem(
   // Only once it has been done: a file that couldn't be opened isn't used.
   await deps.fx.flush();
   deps.store.recordUse(itemId, run.query, weight);
+  if (run.kind === 'app') deps.walkthrough?.tried('app');
   return result;
 }
 
@@ -524,6 +528,7 @@ function startRun(
     label,
   });
   deps.store.recordKind(commonKind(kinds), toolId, choice);
+  deps.walkthrough?.tried('tool');
   return { kind: 'done', hide: false, job };
 }
 
@@ -1055,6 +1060,7 @@ const runHeld = (
     quickRuns: deps.quickRuns,
     finder: deps.finder,
     store: deps.store,
+    walkthrough: deps.walkthrough,
     launches: deps.launches,
     toolsFor: (kinds) => toolsForFiles(kinds, deps),
     openInTool: (tool, paths, kinds, with_) =>
@@ -1165,6 +1171,7 @@ export async function openFilesInTool(
   });
   // The whole action is learnt for this kind of file, its choice and all.
   deps.store.recordKind(commonKind(kinds), tool.id, choice);
+  deps.walkthrough?.tried('tool');
   return result;
 }
 
@@ -1298,6 +1305,7 @@ function copyCalc(
   const answer = run.calc ?? deps.store.calcEntry(run.itemId);
   if (!answer) throw new Error('Unknown calculation');
   if (run.calc) deps.store.recordCalc(run.calc);
+  deps.walkthrough?.tried('sum');
   return copyText(
     run.action === 'copy-result' ? answer.copy : answer.expression,
     deps,

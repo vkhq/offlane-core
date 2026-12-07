@@ -36,6 +36,7 @@ import {
   PERMISSIONS,
   type Permission,
 } from '../../shared/launcher/permissions';
+import { isWalkStep } from '../../shared/launcher/walkthrough';
 import { type CallContext, defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { LauncherService, LauncherSettingsService } from '../launcher';
@@ -88,6 +89,8 @@ export type LauncherMethodsService = Pick<
   | 'launcherPaths'
   | 'say'
   | 'openPage'
+  | 'walkthroughNext'
+  | 'walkthroughSkip'
 > & {
   settings: Pick<
     LauncherSettingsService,
@@ -756,6 +759,18 @@ export function launcherMethods({
         return { name: known as Permission };
       },
       ({ name }) => settings.requestPermission(name),
+    ),
+    launcherMethod(
+      'launcher.walkthrough.next',
+      (raw) => {
+        const { from } = only(raw, ['from']);
+        if (!isWalkStep(from)) throw new Error('Not a step');
+        return { from };
+      },
+      ({ from }) => service.walkthroughNext(from),
+    ),
+    launcherMethod('launcher.walkthrough.skip', none, () =>
+      service.walkthroughSkip(),
     ),
     launcherMethod('launcher.scripts.openFolder', none, async () => {
       const opened = await settings.openScriptsFolder();

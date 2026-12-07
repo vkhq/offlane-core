@@ -15,6 +15,7 @@ import type { QuicklinkSummary } from './quicklinks';
 import type { LauncherView } from './views';
 import type { PinRow, PinState } from './pins';
 import type { HintId } from './hints';
+import type { Walkthrough } from './walkthrough';
 
 /** Where an item came from. */
 export type Source =
@@ -333,6 +334,9 @@ export interface LauncherContext {
    *  item id: what an inline script said last. A row listed with that id
    *  shows it at once; a later search carries it already. */
   subtitles?: Record<string, string>;
+  /** The first-run walkthrough as it is now, after one of the things it
+   *  asks to be tried was done. */
+  walkthrough?: Walkthrough | null;
 }
 
 /** What the page asks main for each time it shows (`launcher:state`). */
@@ -366,6 +370,9 @@ export interface LauncherState {
   past: string[];
   /** The first-run hints still to show at the end of the empty launcher. */
   hints: HintId[];
+  /** The step of the first-run walkthrough to show over the launcher, or
+   *  null: it is done, or was skipped. */
+  walkthrough: Walkthrough | null;
 }
 
 /** The launcher's settings, kept in launcher.json (Settings › Launcher). */

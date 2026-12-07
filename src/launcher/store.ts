@@ -49,6 +49,12 @@ import {
   isHintId,
 } from '../../shared/launcher/hints';
 import {
+  newWalkthrough,
+  readWalkthrough,
+  startingWalkthrough,
+  type WalkthroughKept,
+} from '../../shared/launcher/walkthrough';
+import {
   isActionKey,
   MAX_HIDDEN,
   MAX_PINS,
@@ -94,6 +100,9 @@ export interface LauncherData {
   /** The first-run hints done or dismissed, and how often the launcher
    *  has been opened, up to the number past which none shows. */
   hints: { done: HintId[]; opens: number };
+  /** The first-run walkthrough: the step it is at, what was tried, and
+   *  whether it is finished or was skipped. */
+  walkthrough: WalkthroughKept;
 }
 
 export interface Pins {
@@ -120,6 +129,7 @@ const empty = (): LauncherData => ({
   pins: { items: [], actions: {} },
   hidden: { items: [], actions: [] },
   hints: { done: [], opens: 0 },
+  walkthrough: newWalkthrough(),
 });
 
 /** The most scripts' approvals kept. */
@@ -318,6 +328,20 @@ export class LauncherStore {
   saveHints(hints: { done: HintId[]; opens: number }): void {
     this.data = { ...this.data, hints };
     this.file.write(this.data);
+  }
+
+  /** Where the first-run walkthrough is. Read only. */
+  walkthrough(): Readonly<WalkthroughKept> {
+    return this.data.walkthrough;
+  }
+
+  /** Keeps this instead; the caller has checked it. Written at once, so a
+   *  walkthrough that was finished or skipped can't come back after a
+   *  crash. */
+  saveWalkthrough(walkthrough: WalkthroughKept): void {
+    this.data = { ...this.data, walkthrough };
+    this.file.write(this.data);
+    this.file.flush();
   }
 
   /** What is to be done at a time. Read only. */
@@ -621,6 +645,10 @@ function clean(read: unknown): LauncherData {
           : 0,
     };
   }
+  // A file from before there was a walkthrough keeps nothing of it: there,
+  // whether the launcher was ever opened says how it starts.
+  data.walkthrough =
+    readWalkthrough(read.walkthrough) ?? startingWalkthrough(data.hints.opens);
   if (isObject(read.hidden)) {
     data.hidden.items = readItemIds(read.hidden.items, MAX_HIDDEN);
     data.hidden.actions = readIds(read.hidden.actions, isActionKey, MAX_HIDDEN);

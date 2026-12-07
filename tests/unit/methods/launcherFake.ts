@@ -37,6 +37,7 @@ export function fakeLauncherService() {
       confirmMs: 2000,
       past: [],
       hints: [],
+      walkthrough: null,
     }),
     search: answer('search', (request: { requestId: number }) => ({
       requestId: request.requestId,
@@ -88,6 +89,8 @@ export function fakeLauncherService() {
     launcherPaths: answer('launcherPaths', async () => []),
     say: answer('say'),
     openPage: answer('openPage', async () => acted(undefined)),
+    walkthroughNext: answer('walkthroughNext', null),
+    walkthroughSkip: answer('walkthroughSkip'),
     settings: {
       state: answer('settings.state', state),
       set: answer('settings.set', async () => state),
