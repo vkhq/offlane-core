@@ -8,7 +8,7 @@
         "method": "challenge",
         "params": {
           "nonce": "0000000000000000000000000000000000000000000000000000000000000000",
-          "connection": "ZUKA0r5fOl7V0VQC"
+          "connection": "s0gtA-7MeA9BcI4J"
         }
       }
     },
@@ -40,7 +40,7 @@
             "name": "Offlane Launcher"
           },
           "scopes": ["catalog.read", "launcher"],
-          "connection": "ZUKA0r5fOl7V0VQC"
+          "connection": "s0gtA-7MeA9BcI4J"
         }
       }
     },
@@ -107,7 +107,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "holdHotkey",
-            "id": "O83KxTZOa7Wu",
+            "id": "1qrAaPOhKXEu",
             "accelerator": "Alt+Space"
           }
         }
@@ -126,9 +126,9 @@
             "runs": [],
             "timers": [
               {
-                "id": "95aa91a4-7a9a-4eca-9bff-3fe8a10bb950",
+                "id": "ed0eee1f-93cd-4833-ba93-a15d64c4c898",
                 "name": "bread",
-                "ends": "0:02"
+                "ends": "5:57"
               }
             ],
             "clipboard": "on",
@@ -137,7 +137,7 @@
               "jobsLine": null,
               "downloads": []
             },
-            "nextTimer": 1796688124316
+            "nextTimer": 1796689643137
           }
         }
       }
@@ -196,6 +196,7 @@
               "ctrlNP": true,
               "ctrlJK": false
             },
+            "decimalSeparator": "system",
             "hotkeyOk": true,
             "openAtLogin": null,
             "bindings": [],
@@ -236,7 +237,7 @@
         "id": 4,
         "method": "launcher.hotkeyResult",
         "params": {
-          "id": "O83KxTZOa7Wu",
+          "id": "1qrAaPOhKXEu",
           "ok": true
         }
       }
@@ -312,6 +313,7 @@
                     "copy-path",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "pin",
                     "unpin",
                     "hide-item",
@@ -328,6 +330,7 @@
                     "run",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "pin",
                     "unpin",
                     "hide-item",
@@ -344,6 +347,7 @@
                     "run",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "pin",
                     "unpin",
                     "hide-item",
@@ -360,6 +364,7 @@
                     "run",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "pin",
                     "unpin",
                     "hide-item",
@@ -376,6 +381,7 @@
                     "run",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "pin",
                     "unpin",
                     "hide-item",
@@ -398,6 +404,7 @@
                     "run",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "pin",
                     "unpin",
                     "hide-item",
@@ -414,6 +421,7 @@
                     "run",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "pin",
                     "unpin",
                     "hide-item",
@@ -430,6 +438,7 @@
                     "run",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "pin",
                     "unpin",
                     "hide-item",
@@ -933,6 +942,7 @@
                     "run",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "pin",
                     "unpin",
                     "hide-item",
@@ -1100,7 +1110,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "94609e84-848c-4a1f-be46-bc9c271f619b",
+            "viewId": "1f1206fa-eda0-456a-819d-831f34920101",
             "view": {
               "type": "list",
               "title": "Clipboard History",
@@ -1170,7 +1180,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "26a9bc61-bb07-4fc1-9a91-6a08a997fe20",
+            "viewId": "a8abce9b-4ee1-4ba9-b78f-e7dc40dfa7d0",
             "view": {
               "type": "form",
               "title": "Create Quicklink",
@@ -1264,10 +1274,10 @@
         "id": 11,
         "method": "launcher.submitForm",
         "params": {
-          "viewId": "26a9bc61-bb07-4fc1-9a91-6a08a997fe20",
+          "viewId": "a8abce9b-4ee1-4ba9-b78f-e7dc40dfa7d0",
           "values": {
             "template": "https://example.com/?q={query}",
-            "alias": "e2e22a026",
+            "alias": "e2e74b262",
             "icon": "",
             "openWith": "",
             "tags": ""
@@ -1295,7 +1305,7 @@
         "id": 12,
         "method": "launcher.native.search",
         "params": {
-          "text": "e2e22a026",
+          "text": "e2e74b262",
           "seq": 4
         }
       }
@@ -1314,10 +1324,10 @@
               "heading": "Results",
               "items": [
                 {
-                  "id": "quicklink:987be5a1-9786-490a-b853-cd1702ac7eb7",
+                  "id": "quicklink:870388c5-f5ec-44a5-8b5d-600e0df92da0",
                   "source": "quicklink",
-                  "title": "e2e22a026",
-                  "keywords": ["e2e22a026"],
+                  "title": "e2e74b262",
+                  "keywords": ["e2e74b262"],
                   "symbol": "globe",
                   "actions": [
                     "open",
@@ -1326,13 +1336,14 @@
                     "delete",
                     "set-alias",
                     "set-hotkey",
+                    "copy-deep-link",
                     "reset-ranking"
                   ]
                 }
               ]
             },
             {
-              "heading": "Use “e2e22a026” with…",
+              "heading": "Use “e2e74b262” with…",
               "items": [
                 {
                   "id": "fallback:files",
@@ -1383,10 +1394,10 @@
           ],
           "notes": [],
           "aliases": {
-            "quicklink:987be5a1-9786-490a-b853-cd1702ac7eb7": "e2e22a026"
+            "quicklink:870388c5-f5ec-44a5-8b5d-600e0df92da0": "e2e74b262"
           },
           "footers": {
-            "quicklink:987be5a1-9786-490a-b853-cd1702ac7eb7": [
+            "quicklink:870388c5-f5ec-44a5-8b5d-600e0df92da0": [
               {
                 "label": "Open Quicklink",
                 "keys": ["↵"]
@@ -1669,14 +1680,14 @@
             "runs": [],
             "timers": [
               {
-                "id": "09428049-7a0e-433e-8dc4-1518803d86d5",
+                "id": "c21c8fe9-de25-4c29-828a-1b7215e0397e",
                 "name": "e2e tea",
-                "ends": "12:07"
+                "ends": "18:02"
               },
               {
-                "id": "95aa91a4-7a9a-4eca-9bff-3fe8a10bb950",
+                "id": "ed0eee1f-93cd-4833-ba93-a15d64c4c898",
                 "name": "bread",
-                "ends": "0:02"
+                "ends": "5:57"
               }
             ],
             "clipboard": "on",
@@ -1685,7 +1696,7 @@
               "jobsLine": null,
               "downloads": []
             },
-            "nextTimer": 1796645224497
+            "nextTimer": 1796646743337
           }
         }
       }
@@ -1699,7 +1710,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "effects",
-            "id": "CKR15JRzPLS-",
+            "id": "f27RWwZ3Fjxk",
             "effects": [
               {
                 "kind": "hide"
@@ -1716,7 +1727,7 @@
         "id": 15,
         "method": "launcher.carriedOut",
         "params": {
-          "id": "CKR15JRzPLS-",
+          "id": "f27RWwZ3Fjxk",
           "ok": true
         }
       }
@@ -1765,7 +1776,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "effects",
-            "id": "ZOoisPpdehWZ",
+            "id": "Fw0NP1H8B1EO",
             "effects": [
               {
                 "kind": "show"
@@ -1782,7 +1793,7 @@
         "id": 17,
         "method": "launcher.carriedOut",
         "params": {
-          "id": "ZOoisPpdehWZ",
+          "id": "Fw0NP1H8B1EO",
           "ok": true
         }
       }
@@ -1796,7 +1807,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "choose",
-            "id": "HDSI3nSDriev",
+            "id": "zmxNRAdZd3Lg",
             "choice": "files"
           }
         }
@@ -1817,7 +1828,7 @@
         "id": 18,
         "method": "launcher.chosen",
         "params": {
-          "id": "HDSI3nSDriev",
+          "id": "zmxNRAdZd3Lg",
           "cancelled": true
         }
       }
@@ -2028,7 +2039,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "0d92d856-5cd5-4e1c-b261-4904081dd3f7",
+            "viewId": "2df5bd4b-f152-4375-a055-0b8da0c672e5",
             "view": {
               "type": "list",
               "title": "Clipboard History",
@@ -2073,7 +2084,7 @@
                       "id": "clip:1",
                       "source": "clip",
                       "clip": "text",
-                      "title": "offlane e2e c76c6aee",
+                      "title": "offlane e2e 2a48635e",
                       "actions": [
                         "copy-clip",
                         "pin",
@@ -2081,7 +2092,7 @@
                         "delete-all-clips"
                       ],
                       "detail": {
-                        "text": "offlane e2e c76c6aee",
+                        "text": "offlane e2e 2a48635e",
                         "metadata": [
                           {
                             "label": "Type",
@@ -2089,7 +2100,7 @@
                           },
                           {
                             "label": "Copied",
-                            "value": "Today at 12:02"
+                            "value": "Today at 17:57"
                           },
                           {
                             "label": "Size",
