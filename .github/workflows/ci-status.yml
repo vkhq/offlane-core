@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Results of ci/ branches, as plain files. When the checks of a ci/ branch
+# finish, this writes how they went to the branch `ci-status`:
+#
+# - `<id>.json`: the commit, each workflow's result, the time, and whether
+#   there is a log to read;
+# - `<id>.log`: only on a failure, the full id of the commit on a first
+#   line of its own, then the failing steps' log. A reader that fetched the
+#   two files separately uses that line to tell a stale log from this one.
+#
+# `<id>` is the branch's name after `ci/`. The files say nothing the runs'
+# own pages don't, and can be read like any other file of this repository,
+# without GitHub's API. Like every commit made on a runner, this one is
+# scanned for secrets first: a log that is flagged is left out, and the
+# json says so.
+#
+# It runs from main, never from the ci/ branch, and uses only its own
+# token. scripts/ci/ci-status.mjs does the work and says more.
+name: CI status
+
+on:
+  workflow_run:
+    workflows: [Checks, Native]
+    types: [completed]
+    branches: ['ci/**']
+
+permissions: {}
+
+# One at a time, so two workflows finishing together don't race to replace
+# the branch; the script still tries again if something else got there
+# first. None is cancelled: the last to finish is the one that writes.
+concurrency:
+  group: ci-status
+  cancel-in-progress: false
+
+jobs:
+  write:
+    # A pull request from a fork whose branch happens to be named ci/… is
+    # not one of this repository's ci/ branches.
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # to push the ci-status branch
+      actions: read # to read the runs and their logs
+    steps:
+      # The default branch's copy of the script: code from a ci/ branch is
+      # never run with a token that can write.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci/ci-status.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: gitleaks, to scan the files before they are committed
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          case "$(uname -s)-$(uname -m)" in
+            Darwin-arm64) build=darwin_arm64 ;;
+            Linux-x86_64) build=linux_x64 ;;
+            Linux-aarch64) build=linux_arm64 ;;
+          esac
+          file="gitleaks_${GITLEAKS_VERSION}_${build}.tar.gz"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION"
+          mkdir -p "$RUNNER_TEMP/gitleaks" && cd "$RUNNER_TEMP/gitleaks" || exit 1
+          curl -fsSLO "$base/$file"
+          curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " $file\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | shasum -a 256 -c -
+          tar -xzf "$file" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+      - name: Write the results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: node scripts/ci/ci-status.mjs "$BRANCH" "$COMMIT"

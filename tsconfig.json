@@ -4,6 +4,7 @@
     "module": "preserve",
     "moduleResolution": "bundler",
     "types": ["node"],
+    "allowJs": true,
     "noImplicitAny": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
