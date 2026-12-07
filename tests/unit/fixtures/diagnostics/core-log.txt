@@ -1,0 +1,18 @@
+2026-12-01T08:00:00.000Z info  Offlane's core 1.7.0 starting (4242)
+2026-12-01T08:00:01.000Z warn  old entry about /Users/morgan/Movies/Old Trip.mov
+2026-12-05T09:15:00.120Z info  Offlane's core 1.7.0 starting (4242)
+2026-12-05T09:15:02.500Z info  tools.run convert-video started for /Users/morgan/Movies/Holiday 2026/Beach Day.mov
+2026-12-05T09:15:09.000Z error [tools] convert-video failed: ENOENT: no such file or directory, open '/Users/morgan/Movies/Holiday 2026/Beach Day.mov'
+    at Object.openSync (node:fs:573:18)
+    at run (/Applications/Offlane.app/Contents/Resources/app.asar/dist/main.js:1203:11)
+2026-12-05T09:16:00.000Z info  saved Quarterly Report Final.pdf in ~/Downloads
+2026-12-05T09:17:30.000Z warn  [account] sign-in failed for morgan.lee@example.com: 401
+2026-12-05T09:17:31.000Z info  [account] GET https://api.example.com/v1/users/8841/profile?email=morgan.lee%40example.com&token=abc123 → 401 # gitleaks:allow
+2026-12-05T09:18:00.000Z warn  [grants] key olk_Zm9vYmFyYmF6cXV4MTIzNDU2 refused # gitleaks:allow
+2026-12-05T09:18:01.000Z info  Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtb3JnYW4ifQ.c2lnbmF0dXJlLXNpZw # gitleaks:allow
+2026-12-05T09:18:02.000Z info  refresh_token=1//0gAbCdEfGhIjKlMnOp session ended # gitleaks:allow
+2026-12-05T09:18:03.000Z info  sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 checked
+2026-12-05T09:19:00.000Z warn  [clipboard] paste failed for "Dear Sam, the door code is 4471, see you at eight"
+2026-12-05T09:19:30.000Z info  [launcher] script file:///Users/morgan/Scripts/backup%20home.sh ended with 1
+2026-12-05T09:20:00.000Z error [pdf] Unexpected token 'x' in launcher.search after 3/5 tries (I/O error)
+2026-12-05T09:21:00.000Z info  Morgans-MacBook-Pro woke; user morgan is back

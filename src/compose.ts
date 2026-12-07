@@ -11,10 +11,11 @@
 import path from 'node:path';
 
 import { realpathSync, rmSync, statSync } from 'node:fs';
-import { tmpdir, totalmem } from 'node:os';
+import { cpus, hostname, tmpdir, totalmem, userInfo } from 'node:os';
 
 import { version as coreVersion } from '../package.json';
 import { brand } from '../shared/brand';
+import type { PermissionRow } from '../shared/launcher/permissions';
 import { ENGINE_DOWNLOADS_IPC } from '../shared/engineDownloads';
 import { ENGINE_IPC, MACOS } from '../shared/engines';
 import type { HelperNeed } from '../shared/helper/reasons';
@@ -85,6 +86,9 @@ import { addJobMethods } from './methods/jobs';
 import { addLauncherMethods } from './methods/launcher';
 import { toolRows } from './launcher/ordered';
 import { addMacMethods } from './methods/mac';
+import { addDiagnosticsMethods } from './methods/diagnostics';
+import { Diagnostics } from './diagnostics';
+import { macOpen } from './diagnostics/open';
 import {
   addMediaMethods,
   addPlayMethods,
@@ -193,6 +197,9 @@ export interface ComposeOptions {
   feed?: FeedSource | null;
   /** The process's environment, for the development switches. */
   env?: NodeJS.ProcessEnv;
+  /** Has macOS show a file in Finder or open a link, in place of the
+   *  system's own `open`: a test's, so none opens anything. */
+  open?: (args: string[]) => Promise<void>;
   /** Where the launcher finds apps and files, in place of this Mac's own:
    *  a test server's fixtures. */
   launcherFinders?: LauncherFinders;
@@ -308,6 +315,30 @@ export const SHUTDOWN_MS = 8000;
 /** How long shutdown waits for cancelled runs to delete what they had half
  *  made, leaving time for what is kept to be written within SHUTDOWN_MS. */
 export const TOOLS_STOP_MS = 4000;
+
+/** Each permission's state as the launcher knows it; none where there is
+ *  no launcher, or it can't say yet. */
+function permissionRows(
+  state: () => { permissions: PermissionRow[] } | undefined,
+): PermissionRow[] {
+  try {
+    return state()?.permissions ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** The names that give the person away in a log: their account's, their
+ *  home folder's and their Mac's. */
+function personNames(home: string): string[] {
+  const names = [path.basename(home), hostname().split('.')[0] ?? ''];
+  try {
+    names.push(userInfo().username);
+  } catch {
+    // An account with no entry of its own: the home folder's name is it.
+  }
+  return [...new Set(names.filter((name) => name.length > 0))];
+}
 
 export function composeCore(options: ComposeOptions): Core {
   const { dataRoot: userData, isPackaged, target, electron } = options;
@@ -1073,6 +1104,25 @@ export function composeCore(options: ComposeOptions): Core {
           })
           .then((answer) => answer.status),
       ended: () => macCapabilities.refresh(),
+    }),
+  });
+
+  // Diagnostics and feedback: a file of the logs with everything personal
+  // taken out, saved in Downloads and shown in Finder, and an email opened
+  // in the person's own email app. Nothing is sent from here.
+  addDiagnosticsMethods(registry, {
+    diagnostics: new Diagnostics({
+      logs: electron.app.logs,
+      folder: () => electron.app.downloads,
+      facts: () => ({
+        app: electron.app.version(),
+        core: coreVersion,
+        macOS: electron.app.systemVersion(),
+        chip: cpus()[0]?.model ?? '',
+        permissions: permissionRows(() => launcher?.settings.state()),
+      }),
+      names: () => personNames(electron.app.home),
+      open: options.open ?? macOpen,
     }),
   });
 

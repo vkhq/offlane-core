@@ -1,0 +1,5 @@
+[2026-12-06 10:00:00.250] [info]  window opened
+[2026-12-06 10:00:04.100] [error] could not read Tax Return 2025.xlsx at /Volumes/Backup/Finance/Tax Return 2025.xlsx
+[2026-12-06 10:00:05.000] [warn]  dropped ../Photos/IMG_0042.HEIC and notes.txt from morgan@work.example.org
+[2026-12-06 10:00:06.000] [info]  password: "hunter2 and more" api_key=sk-live-51Habcdefghijklmnop # gitleaks:allow
+[2026-12-06 10:00:07.000] [info]  copied ‘meet me at the usual place’ to the clipboard

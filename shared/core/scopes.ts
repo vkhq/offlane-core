@@ -31,7 +31,8 @@ export const scopes = [
   'signatures',
   /** Create, change and revoke grants and keys; read the audit log. */
   'grants.manage',
-  /** Ask how the core is, stop it or restart it. */
+  /** Ask how the core is, stop it or restart it; make a diagnostics file
+   *  of its logs, and open feedback as an email. */
   'core.control',
   /** The launcher: search, actions, clipboard history, snippets, scripts. */
   'launcher',
