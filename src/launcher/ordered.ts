@@ -43,7 +43,12 @@ import type { TypedAnswer } from '../../shared/launcher/params';
 import { pasteCopiedItem } from '../../shared/launcher/pasteRow';
 import { arrangePins } from '../../shared/launcher/pins';
 import { parseScope } from '../../shared/launcher/query';
-import { matchAlias, quicklinkItem } from '../../shared/launcher/quicklinks';
+import {
+  matchAlias,
+  quicklinkItem,
+  taggedWith,
+  tagQuery,
+} from '../../shared/launcher/quicklinks';
 import {
   appsFirst,
   byScore,
@@ -510,6 +515,23 @@ function listedSections(input: OrderedInput): Section[] {
   if (scope === 'apps') return [{ heading: 'Apps', items: results }];
   if (scope === 'clipboard') {
     return [{ heading: 'Clipboard History', items: clips }];
+  }
+  // "#work": the quicklinks tagged so, and nothing else; "#work jira"
+  // narrows them. Typed with no such tag, it is searched like anything.
+  const tag = tagQuery(query);
+  const tagged = (tag ? taggedWith(state.quicklinks, tag.tag) : []).map(
+    (link) => quicklinkItem(link),
+  );
+  if (tag && tagged.length > 0) {
+    const found = tag.rest
+      ? rankScored(
+          tag.rest,
+          tagged,
+          { ...learnt, now: input.now },
+          MAX_RESULTS,
+        ).map(({ item }) => item)
+      : tagged;
+    if (found.length > 0) return [{ heading: 'Quicklinks', items: found }];
   }
   // "yt cats": the quicklink that goes by yt, first, filled with cats.
   const alias = matchAlias(query, state.quicklinks);

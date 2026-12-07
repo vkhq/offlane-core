@@ -80,6 +80,16 @@ export const APP_COMMANDS = [
     keywords: ['google', 'youtube', 'wikipedia', 'search engines'],
   },
   {
+    id: 'command:export-quicklinks',
+    title: 'Export Quicklinks',
+    keywords: ['backup', 'json', 'save', 'links file'],
+  },
+  {
+    id: 'command:import-quicklinks',
+    title: 'Import Quicklinks',
+    keywords: ['restore', 'json', 'load', 'links file'],
+  },
+  {
     id: 'command:start-timer',
     title: 'Start Timer',
     keywords: ['countdown', 'alarm', 'remind', 'stopwatch'],

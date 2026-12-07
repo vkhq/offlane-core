@@ -1331,6 +1331,10 @@ async function runCommand(
       return deps.quicklinks.editView();
     case 'command:quicklink-library':
       return deps.quicklinks.libraryView();
+    case 'command:export-quicklinks':
+      return deps.quicklinks.exportFile();
+    case 'command:import-quicklinks':
+      return deps.quicklinks.importFile();
     case 'command:start-timer':
       return deps.timers.form();
     case 'command:pomodoro':

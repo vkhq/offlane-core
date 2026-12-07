@@ -669,3 +669,40 @@ describe('a view’s rows', () => {
     assert.deepEqual(section.items, [idle]);
   });
 });
+
+describe('quicklinks by tag', () => {
+  const tagged = (name: string, ...tags: string[]) => ({
+    id: name.toLowerCase(),
+    name,
+    arguments: [],
+    icon: 'globe' as const,
+    tags,
+  });
+  const quicklinks = [
+    tagged('Jira', 'work'),
+    tagged('Wiki', 'Work', 'reading'),
+    tagged('News', 'reading'),
+    youtube,
+  ];
+  const found = (query: string) =>
+    orderedAnswer(inputs({ query, quicklinks }).core).sections.map(
+      ({ heading, items }) => [heading, items.map(({ title }) => title)],
+    );
+
+  test('#tag lists those tagged so, and nothing else', () => {
+    assert.deepEqual(found('#work'), [['Quicklinks', ['Jira', 'Wiki']]]);
+    assert.deepEqual(found('#READ'), [['Quicklinks', ['News', 'Wiki']]]);
+    assert.deepEqual(found('#'), [['Quicklinks', ['Jira', 'News', 'Wiki']]]);
+  });
+
+  test('what follows the tag narrows them', () => {
+    assert.deepEqual(found('#work wik'), [['Quicklinks', ['Wiki']]]);
+  });
+
+  test('a tag nothing has is searched like anything else', () => {
+    assert.equal(
+      found('#nothing').some(([heading]) => heading === 'Quicklinks'),
+      false,
+    );
+  });
+});

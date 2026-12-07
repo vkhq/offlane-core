@@ -776,6 +776,10 @@ export function createLauncherService(
     },
     defaultApp: deps.appForLink,
     chooseFile: () => chooseOne('file-or-folder'),
+    chooseImport: () => chooseOne('quicklinks-file'),
+    reveal: async (file) => {
+      await fx.now({ kind: 'reveal', paths: [file] });
+    },
     hasHandler: (url) =>
       deps.appForLink(url).then(
         () => true,

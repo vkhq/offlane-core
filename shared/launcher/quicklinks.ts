@@ -4,6 +4,7 @@
 // tests all load it.
 import { aliasProblem, sameAlias } from './bindings';
 import { isQuicklinkIcon, type QuicklinkIcon } from './quicklinkIcons';
+import type { LeftOut } from './snippets';
 import {
   type ArgumentSpec,
   argumentsOf,
@@ -55,6 +56,11 @@ export const QUICKLINK_ACTIONS = [
 
 /** The most that are kept. */
 export const MAX_QUICKLINKS = 200;
+
+/** The largest file that is imported. */
+export const MAX_QUICKLINK_IMPORT_BYTES = 1024 * 1024;
+/** The most entries of an import file that are looked at. */
+export const MAX_QUICKLINK_IMPORT_ENTRIES = 1000;
 
 const MAX_NAME = 80;
 const MAX_TEMPLATE = 2000;
@@ -292,3 +298,251 @@ export const summaryOf = (
   // One picked for it comes before its app's.
   ...(iconKey && !link.icon && { iconKey }),
 });
+
+// ---- Tags, typed
+
+/** What "#work jira" asks for: quicklinks tagged with something that starts
+ *  with "work", narrowed by "jira". Null for what doesn't start with #. */
+export function tagQuery(query: string): { tag: string; rest: string } | null {
+  const found = /^#(\S*)(?:\s+(.*))?$/s.exec(query.trim());
+  return found
+    ? { tag: found[1].toLowerCase(), rest: (found[2] ?? '').trim() }
+    : null;
+}
+
+/** Those with a tag that starts with `tag`, however capitalised, by name.
+ *  With no letters after the #, every one that has a tag. */
+export function taggedWith<T extends { name: string; tags?: string[] }>(
+  links: readonly T[],
+  tag: string,
+): T[] {
+  return links
+    .filter(({ tags = [] }) =>
+      tags.some((one) => one.toLowerCase().startsWith(tag)),
+    )
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+}
+
+// ---- Backup
+
+/** A quicklink as a backup file holds it: all but its id, which is this
+ *  Mac's own. */
+export type QuicklinkEntry = Omit<Quicklink, 'id'>;
+
+/** A backup file. */
+export interface QuicklinkFile {
+  offlane: 'quicklinks';
+  version: 1;
+  quicklinks: QuicklinkEntry[];
+}
+
+/** What to do with an imported quicklink that has the name or alias of one
+ *  already here. */
+export type ClashChoice = 'keep-both' | 'replace';
+
+export const isClashChoice = (value: unknown): value is ClashChoice =>
+  value === 'keep-both' || value === 'replace';
+
+/** The quicklinks as a backup file, in the order they are kept. */
+export const exportQuicklinks = (
+  links: readonly Quicklink[],
+): QuicklinkFile => ({
+  offlane: 'quicklinks',
+  version: 1,
+  quicklinks: links.map(({ name, template, openWith, alias, icon, tags }) => ({
+    name,
+    template,
+    ...(openWith && { openWith }),
+    ...(alias && { alias }),
+    ...(icon && { icon }),
+    ...(tags && tags.length > 0 && { tags }),
+  })),
+});
+
+/**
+ * A backup file's entries, checked: what exportQuicklinks makes, or just its
+ * list, all of it untrusted. Each that is sound is taken, as it would be
+ * typed in; the rest are said, with why. Null if it holds no list at all, or
+ * is of a version made after this one.
+ */
+export function readQuicklinkImport(
+  value: unknown,
+): { entries: (QuicklinkEntry & { at: number })[]; leftOut: LeftOut[] } | null {
+  let list = value;
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const file = value as Record<string, unknown>;
+    if (file.offlane !== 'quicklinks' || file.version !== 1) return null;
+    list = file.quicklinks;
+  }
+  if (!Array.isArray(list)) return null;
+  const entries: (QuicklinkEntry & { at: number })[] = [];
+  const leftOut: LeftOut[] = [];
+  const all = list as unknown[];
+  all.slice(0, MAX_QUICKLINK_IMPORT_ENTRIES).forEach((entry, index) => {
+    const at = index + 1;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      leftOut.push({ at, reason: 'Not a quicklink' });
+      return;
+    }
+    const { name, template, openWith, alias, icon, tags } = entry as Record<
+      string,
+      unknown
+    >;
+    const tidy = (text: string) =>
+      text
+        .replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]+/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const shown =
+      typeof name === 'string' && tidy(name)
+        ? tidy(name).slice(0, MAX_NAME)
+        : undefined;
+    const said = (reason: string) =>
+      leftOut.push({ at, ...(shown && { name: shown }), reason });
+    if (typeof name !== 'string' || typeof template !== 'string') {
+      said('It needs a name and a link');
+      return;
+    }
+    if (alias !== undefined && alias !== null && typeof alias !== 'string') {
+      said('Its alias isn’t text');
+      return;
+    }
+    if (
+      tags !== undefined &&
+      tags !== null &&
+      !(Array.isArray(tags) && tags.every((tag) => typeof tag === 'string'))
+    ) {
+      said('Its tags aren’t a list of words');
+      return;
+    }
+    const words = splitTags(
+      ((tags as string[] | null) ?? []).map(tidy).join(','),
+    );
+    const keyword = alias ? tidy(alias) : '';
+    const link: QuicklinkEntry = {
+      name: tidy(name),
+      template: wholeTemplate(template),
+      // An app is a place on this Mac; anything else is opened as usual.
+      ...(typeof openWith === 'string' &&
+        /^\/[^\p{Cc}]*\.app$/u.test(openWith) &&
+        openWith.length <= MAX_TEMPLATE && { openWith }),
+      ...(keyword && { alias: keyword }),
+      ...(isQuicklinkIcon(icon) && { icon }),
+      ...(words.length > 0 && { tags: words }),
+    };
+    const errors = quicklinkErrors(link);
+    const reason =
+      errors.name ?? errors.template ?? errors.alias ?? errors.tags;
+    if (reason) {
+      const field = errors.name
+        ? 'Name'
+        : errors.template
+          ? 'Link'
+          : errors.alias
+            ? 'Alias'
+            : 'Tags';
+      said(`${field}: ${reason}`);
+      return;
+    }
+    entries.push({ ...link, at });
+  });
+  if (all.length > MAX_QUICKLINK_IMPORT_ENTRIES) {
+    leftOut.push({
+      at: MAX_QUICKLINK_IMPORT_ENTRIES + 1,
+      reason: `Only the first ${MAX_QUICKLINK_IMPORT_ENTRIES.toLocaleString('en-GB')} are looked at`,
+    });
+  }
+  return { entries, leftOut };
+}
+
+/** What importing does, worked out before anything is kept. */
+export interface ImportPlan {
+  /** Every quicklink as it would then be kept. */
+  links: Quicklink[];
+  added: number;
+  replaced: number;
+  /** Those here already, just as they are in the file. */
+  same: number;
+  /** Those with the name or alias of one here, whatever is done of it. */
+  clashes: number;
+  leftOut: LeftOut[];
+}
+
+const sameText = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+const sameTags = (a: readonly string[] = [], b: readonly string[] = []) =>
+  a.length === b.length && a.every((tag, index) => tag === b[index]);
+
+/** Whether a quicklink is an entry over again: nothing to import. */
+const sameLink = (link: Quicklink, entry: QuicklinkEntry) =>
+  link.name === entry.name &&
+  link.template === entry.template &&
+  link.openWith === entry.openWith &&
+  link.alias === entry.alias &&
+  link.icon === entry.icon &&
+  sameTags(link.tags, entry.tags);
+
+/**
+ * What importing `entries` does to the quicklinks kept. One that is here
+ * already is passed over. One with the name or alias of another here
+ * clashes: it is kept beside it, or takes its place and its id, so what the
+ * person set on that one (a hotkey, its ranking) stays. An alias something
+ * else has is never taken from it: the quicklink comes without. `taken` is
+ * whether something that isn't a quicklink has an alias.
+ */
+export function planImport(
+  existing: readonly Quicklink[],
+  entries: readonly (QuicklinkEntry & { at: number })[],
+  choice: ClashChoice,
+  newId: () => string,
+  taken: (alias: string) => boolean | string | null = () => false,
+): ImportPlan {
+  const links = [...existing];
+  const plan: ImportPlan = {
+    links,
+    added: 0,
+    replaced: 0,
+    same: 0,
+    clashes: 0,
+    leftOut: [],
+  };
+  const withFreeAlias = (link: Quicklink, others: readonly Quicklink[]) => {
+    const { alias, ...plain } = link;
+    return alias && !quicklinkErrors(link, others, taken).alias ? link : plain;
+  };
+  for (const { at, ...entry } of entries) {
+    if (links.some((link) => sameLink(link, entry))) {
+      plan.same += 1;
+      continue;
+    }
+    // The one of its name, before one that only shares its alias.
+    const named = links.findIndex((link) => sameText(link.name, entry.name));
+    const clash =
+      named >= 0
+        ? named
+        : links.findIndex(
+            (link) =>
+              entry.alias !== undefined && sameAlias(link.alias, entry.alias),
+          );
+    if (clash >= 0) plan.clashes += 1;
+    if (clash >= 0 && choice === 'replace') {
+      links[clash] = withFreeAlias(
+        { ...entry, id: links[clash].id },
+        links.filter((_, index) => index !== clash),
+      );
+      plan.replaced += 1;
+      continue;
+    }
+    if (links.length >= MAX_QUICKLINKS) {
+      plan.leftOut.push({
+        at,
+        name: entry.name,
+        reason: `There can be ${MAX_QUICKLINKS} quicklinks at most`,
+      });
+      continue;
+    }
+    links.push(withFreeAlias({ ...entry, id: newId() }, links));
+    plan.added += 1;
+  }
+  return plan;
+}

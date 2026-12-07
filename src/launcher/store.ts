@@ -245,6 +245,17 @@ export class LauncherStore {
     return this.data.quicklinks;
   }
 
+  /** Keeps these links in place of all there were, as an import leaves
+   *  them: written once, however many changed. */
+  setQuicklinks(links: readonly Quicklink[]): void {
+    if (links.length > MAX_QUICKLINKS) {
+      throw new Error(`There can be ${MAX_QUICKLINKS} quicklinks at most`);
+    }
+    this.data = { ...this.data, quicklinks: [...links] };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
   /** Keeps a link: a new one, or in place of the one with its id. Written at
    *  once, as it was made by hand. */
   saveQuicklink(link: Quicklink): void {

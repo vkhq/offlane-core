@@ -2,17 +2,26 @@
 // The page only ever names one by id; where it goes stays here. No Electron
 // import: what opens things is passed in, so unit tests can load it.
 import { randomUUID } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open as openFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import {
+  type ClashChoice,
+  exportQuicklinks,
+  type ImportPlan,
+  isClashChoice,
+  MAX_QUICKLINK_IMPORT_BYTES,
   MAX_QUICKLINKS,
+  planImport,
   type Quicklink,
+  type QuicklinkEntry,
   quicklinkErrors,
   quicklinkItem,
   quicklinkItemId,
+  readQuicklinkImport,
   splitTags,
   type QuicklinkSummary,
   summaryOf,
@@ -25,6 +34,7 @@ import {
   SAVE_FOLDER,
 } from '../../../shared/launcher/quicklinks-library';
 import { isQuicklinkIcon } from '../../../shared/launcher/quicklinkIcons';
+import type { LeftOut } from '../../../shared/launcher/snippets';
 import {
   argumentsOf,
   usesField,
@@ -71,12 +81,23 @@ export interface QuicklinkDeps {
   ) => Promise<{ name: string; path: string; icon: () => string }>;
   /** Has the person choose a file or folder. */
   chooseFile: () => Promise<string | null>;
+  /** Has the person choose a backup file to import. */
+  chooseImport: () => Promise<string | null>;
+  /** Shows a file in Finder. */
+  reveal: (file: string) => Promise<void>;
+  /** Today, as a file's name has it: 2026-12-07. */
+  today?: () => string;
 }
 
 /** The choice that keeps an app that isn't installed any more. */
 const KEEP = 'keep';
 
 const MISSING = 'That quicklink isn’t there any more';
+
+const TOO_BIG = 'That file is too big: quicklinks are imported from up to 1 MB';
+
+/** The most entries left out of an import that are each said. */
+const LISTED_LEFT_OUT = 50;
 
 export class Quicklinks {
   /** The open lists that change when quicklinks do. */
@@ -523,6 +544,167 @@ export class Quicklinks {
     };
   }
 
+  // ---- Backup
+
+  /** Writes every quicklink to a JSON file in the save folder, never over
+   *  another, and shows it in Finder. */
+  async exportFile(): Promise<RunResult> {
+    const links = this.deps.store.quicklinks();
+    if (links.length === 0) throw new Error('There are no quicklinks yet');
+    const json = `${JSON.stringify(exportQuicklinks(links), null, 2)}\n`;
+    const day = this.deps.today?.() ?? new Date().toLocaleDateString('en-CA');
+    const folder = this.deps.saveFolder();
+    let file = '';
+    for (let copy = 1; !file; copy += 1) {
+      const name = `Quicklinks ${day}${copy > 1 ? ` ${copy}` : ''}.json`;
+      try {
+        // Only if nothing has that name: a backup made before is kept.
+        const handle = await openFile(path.join(folder, name), 'wx', 0o600);
+        try {
+          await handle.writeFile(json);
+        } finally {
+          await handle.close();
+        }
+        file = path.join(folder, name);
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        if (code !== 'EEXIST' || copy >= 100) {
+          throw new Error('The backup couldn’t be saved', { cause: error });
+        }
+      }
+    }
+    await this.deps.hidePanel();
+    await this.deps.reveal(file);
+    return { kind: 'done', hide: true };
+  }
+
+  /**
+   * Imports a backup file the person chooses. If any in it has the name or
+   * alias of a quicklink here, asks first whether to keep both or replace;
+   * nothing is kept until that is answered.
+   */
+  async importFile(): Promise<RunResult> {
+    const file = await this.deps.chooseImport();
+    if (!file) return { kind: 'done', hide: false };
+    let json: unknown;
+    try {
+      json = JSON.parse(await readImport(file));
+    } catch (error) {
+      // Not what the parser says: it quotes the file.
+      if (error instanceof SyntaxError) {
+        throw new Error('That file isn’t JSON', { cause: error });
+      }
+      throw error;
+    }
+    const parsed = readQuicklinkImport(json);
+    if (!parsed) throw new Error('That file isn’t a list of quicklinks');
+    return this.addImported(parsed.entries, parsed.leftOut);
+  }
+
+  /** Adds what was read from a file, asking first if any clash; for tests,
+   *  too. */
+  addImported(
+    entries: readonly (QuicklinkEntry & { at: number })[],
+    leftOut: readonly LeftOut[],
+  ): RunResult {
+    const { clashes } = this.plan(entries, 'keep-both');
+    if (clashes === 0) return this.keep(entries, leftOut, 'keep-both', false);
+    return this.deps.views.pushForm(
+      {
+        type: 'form',
+        title: 'Import Quicklinks',
+        submit: 'Import',
+        fields: [
+          {
+            id: 'clash',
+            kind: 'dropdown',
+            label: 'If One Is Already Here',
+            value: 'keep-both',
+            hint:
+              clashes === 1
+                ? '1 has the name or alias of a quicklink you have.'
+                : `${clashes} have the name or alias of a quicklink you have.`,
+            options: [
+              { value: 'keep-both', label: 'Keep Both' },
+              { value: 'replace', label: 'Replace' },
+            ],
+          },
+        ],
+      },
+      (values) => {
+        const choice = values.clash;
+        if (!isClashChoice(choice)) {
+          return { kind: 'errors', errors: { clash: 'Choose one' } };
+        }
+        return this.keep(entries, leftOut, choice, true);
+      },
+    );
+  }
+
+  private plan(
+    entries: readonly (QuicklinkEntry & { at: number })[],
+    choice: ClashChoice,
+  ): ImportPlan {
+    return planImport(
+      this.deps.store.quicklinks(),
+      entries,
+      choice,
+      randomUUID,
+      this.deps.aliasTaken,
+    );
+  }
+
+  /** Keeps what an import comes to, as things are now, and says how it
+   *  went: in a line, or in full if any were left out. */
+  private keep(
+    entries: readonly (QuicklinkEntry & { at: number })[],
+    leftOut: readonly LeftOut[],
+    choice: ClashChoice,
+    pop: boolean,
+  ): RunResult {
+    const plan = this.plan(entries, choice);
+    if (plan.added + plan.replaced > 0) {
+      this.deps.store.setQuicklinks(plan.links);
+      this.refreshLists();
+    }
+    const skipped = [...leftOut, ...plan.leftOut].sort((a, b) => a.at - b.at);
+    if (skipped.length === 0) {
+      const count = (n: number, what: string) =>
+        n > 0 ? [`${n} ${what}`] : [];
+      const parts = [
+        ...count(plan.added, 'added'),
+        ...count(plan.replaced, 'replaced'),
+        ...count(plan.same, 'already there'),
+      ];
+      return {
+        kind: 'done',
+        hide: false,
+        ...(pop && { pop: true }),
+        toast: `Quicklinks: ${parts.join(', ') || 'none in that file'}`,
+      };
+    }
+    const listed = skipped.slice(0, LISTED_LEFT_OUT);
+    const more = skipped.length - listed.length;
+    const counts = [
+      `- Added: ${plan.added}`,
+      `- Replaced: ${plan.replaced}`,
+      `- Already there: ${plan.same}`,
+      `- Left out: ${skipped.length}`,
+    ].join('\n');
+    return this.deps.views.push({
+      type: 'detail',
+      title: 'Import Quicklinks',
+      markdown: `${counts}\n\n## Left Out`,
+      text: [
+        ...listed.map(
+          ({ at, name, reason }) =>
+            `${at}. ${name ? `${name}: ` : ''}${reason}`,
+        ),
+        ...(more > 0 ? [`And ${more.toLocaleString('en-GB')} more`] : []),
+      ].join('\n'),
+    });
+  }
+
   /** The lists that are open, as things now are. */
   private refreshLists(): void {
     const { views } = this.deps;
@@ -542,6 +724,38 @@ const exists = (target: string) =>
     () => true,
     () => false,
   );
+
+/** Reads a file to import: a regular file of at most
+ *  MAX_QUICKLINK_IMPORT_BYTES, read through one handle, so what is measured
+ *  is what is read. */
+async function readImport(file: string): Promise<string> {
+  // Without waiting: a named pipe chosen can't hold the launcher up.
+  const handle = await openFile(
+    file,
+    constants.O_RDONLY | constants.O_NONBLOCK,
+  );
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error('That isn’t a file');
+    if (info.size > MAX_QUICKLINK_IMPORT_BYTES) throw new Error(TOO_BIG);
+    const buffer = Buffer.alloc(MAX_QUICKLINK_IMPORT_BYTES + 1);
+    let length = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        length,
+        buffer.length - length,
+        null,
+      );
+      if (bytesRead === 0) break;
+      length += bytesRead;
+      if (length > MAX_QUICKLINK_IMPORT_BYTES) throw new Error(TOO_BIG);
+    }
+    return buffer.subarray(0, length).toString('utf8');
+  } finally {
+    await handle.close();
+  }
+}
 
 const titleOf = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
@@ -572,6 +786,11 @@ const GUIDE = `A quicklink opens a link, a file or a folder, filled in with what
 
 - With the alias \`yt\`, type **yt cats** and press **↵**
 - **⇥** on a quicklink asks for everything it takes
-- Tags are other words to find it by
+- Tags are other words to find it by; **#work** lists those tagged work
+
+## Backup
+
+- **Export Quicklinks** saves them all to a JSON file in your save folder
+- **Import Quicklinks** reads one back. If one has the name or alias of a quicklink you have, choose **Keep Both** or **Replace**
 - **⌘K** on one edits or deletes it, or gives it a hotkey
 `;
