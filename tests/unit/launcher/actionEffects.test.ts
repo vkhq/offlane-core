@@ -233,6 +233,74 @@ describe('each action lists what the old code did, in its order', () => {
     ]);
   });
 
+  test('a script offered for what was typed is given it, and no link is opened', async () => {
+    const itemId = `fallback:script:${'ab'.repeat(16)}`;
+    const given: string[][] = [];
+    const scripts = {
+      has: (id: string) => id === itemId,
+      admit: () => {},
+      titleOf: () => null,
+      runTyped: async (id: string, typed: string) => {
+        given.push([id, typed]);
+        return { kind: 'done', hide: false, toast: 'ran' };
+      },
+    } as unknown as ActionDeps['scripts'];
+    const done = await run(
+      { itemId, action: 'open', query: 'a&b=c' },
+      { scripts },
+    );
+    assert.deepEqual(given, [[itemId, 'a&b=c']]);
+    assert.deepEqual(done.result, { kind: 'done', hide: false, toast: 'ran' });
+    assert.deepEqual(done.effects, []);
+    assert.deepEqual(done.used, []);
+    // One the service didn't list this show is refused before anything runs.
+    await assert.rejects(
+      run({ itemId, action: 'open', query: 'x' }),
+      /Unknown item or action/,
+    );
+  });
+
+  test('New Script writes one, then opens it once the panel has gone', async () => {
+    const scripts = {
+      has: () => false,
+      admit: () => {},
+      titleOf: () => null,
+      create: async () => '/Users/me/Scripts/my-script.sh',
+    } as unknown as ActionDeps['scripts'];
+    const done = await run(
+      { itemId: 'command:new-script', action: 'run' },
+      { scripts },
+    );
+    assert.deepEqual(done.result, { kind: 'done', hide: true });
+    assert.deepEqual(done.effects, [
+      hide,
+      { kind: 'open', path: '/Users/me/Scripts/my-script.sh' },
+    ]);
+  });
+
+  test('New Script refused opens nothing, and isn’t counted as used', async () => {
+    const scripts = {
+      has: () => false,
+      admit: () => {},
+      titleOf: () => null,
+      create: async () => {
+        throw new Error('Turn on script commands in Settings › Launcher first');
+      },
+    } as unknown as ActionDeps['scripts'];
+    const fake = fakeDeps({ scripts });
+    await assert.rejects(
+      fake.deps.fx.collect(() =>
+        runItem(
+          { itemId: 'command:new-script', action: 'run', query: '' },
+          fake.deps,
+        ),
+      ),
+      /Turn on script commands/,
+    );
+    assert.deepEqual(fake.batches.flat(), []);
+    assert.deepEqual(fake.used, []);
+  });
+
   test('a pane of System Settings opens by its own link', async () => {
     const done = await run({
       itemId: 'setting:com.apple.BluetoothSettings',

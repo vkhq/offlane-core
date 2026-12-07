@@ -940,6 +940,10 @@ export function createLauncherService(
     hidePanel,
     visible: () => face.visible(),
     tell: (title, body) => notify(title, body),
+    // Only a panel that shows has the row to change.
+    said: (subtitles) => {
+      if (face.visible()) sendContext({ subtitles });
+    },
   });
   /** Turns script commands on with this folder, or off with none. What was
    *  approved in another folder, and learnt of its scripts, is forgotten. */
@@ -1657,6 +1661,7 @@ export function createLauncherService(
       void recent.look().then((item) => item && sendContext({ justNow: item }));
       outputs.refresh();
       scripts.refresh();
+      scripts.shown();
       void copiedLink.look();
       // What was kept from a moment ago comes back, and wins over what is
       // selected in Finder now.
@@ -1757,10 +1762,13 @@ export function createLauncherService(
               }),
             ]
           : [];
+      // The person's scripts that take whatever is typed, after the rest.
+      const typed = scope === null && text.trim() ? scripts.fallbacks() : [];
       return {
         ...appsFound,
         items: [...appsFound.items, ...more].sort(byScore),
         outputs: found,
+        ...(typed.length > 0 && { fallbacks: typed }),
       };
     },
     cancelSearch: () => files.cancel(),

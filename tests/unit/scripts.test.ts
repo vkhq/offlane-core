@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -22,7 +25,11 @@ import {
 } from '../../src/launcher/features/scripts';
 import { Views } from '../../src/launcher/views';
 import { checkRunRequest } from '../../shared/launcher/commands';
-import { scriptIdOf } from '../../shared/launcher/scripts';
+import {
+  scriptFallbackItemId,
+  scriptIdOf,
+  scriptTemplate,
+} from '../../shared/launcher/scripts';
 import type { RunResult } from '../../shared/launcher/types';
 import type {
   DetailView,
@@ -85,6 +92,10 @@ async function setUp({
   const views = new Views((patch) => patches.push(patch));
   const calls: string[] = [];
   const state = { visible: true, folder: folder as string | null };
+  /** What inline scripts said, as the face is told. */
+  const said: Record<string, string>[] = [];
+  /** What waits to run an inline script again: never by the clock here. */
+  const waits: { call: () => void; ms: number; cleared: boolean }[] = [];
   const scripts = new ScriptCommands({
     folder: () => state.folder,
     key: () => 'a test key',
@@ -100,6 +111,17 @@ async function setUp({
     visible: () => state.visible,
     tell: (title, body) => void calls.push(`tell ${title}: ${body}`),
     timeoutMs,
+    said: (subtitles) => void said.push(subtitles),
+    timers: {
+      set: (call, ms) => {
+        const wait = { call, ms, cleared: false };
+        waits.push(wait);
+        return wait;
+      },
+      clear: (wait) => {
+        (wait as { cleared: boolean }).cleared = true;
+      },
+    },
     ...(watch && { watch }),
   });
   made.push(scripts);
@@ -133,6 +155,12 @@ async function setUp({
     assert.equal(first.kind === 'done' && first.confirm, true);
     return run(title);
   };
+  /** What a listed script's row says under its title. */
+  const subtitleOf = (title: string) =>
+    scripts.search(title).find(({ item }) => item.title === title)?.item
+      .subtitle;
+  /** Those still waiting to run an inline script again. */
+  const waiting = () => waits.filter(({ cleared }) => !cleared);
   return {
     folder,
     scripts,
@@ -140,6 +168,10 @@ async function setUp({
     patches,
     calls,
     state,
+    said,
+    waits,
+    waiting,
+    subtitleOf,
     approvals,
     write,
     titles,
@@ -151,6 +183,19 @@ async function setUp({
 
 const script = (title: string, body: string, mode = 'compact') =>
   `#!/bin/sh\n# @offlane.title ${title}\n# @offlane.mode ${mode}\n${body}\n`;
+
+/** An inline script that says how many times it has run. */
+const counter = (title: string, extra = '') =>
+  `#!/bin/sh\n# @offlane.title ${title}\n# @offlane.mode inline\n${extra}\necho x >> "$0.count"\necho "run $(wc -l < "$0.count" | tr -d ' ')"\n`;
+
+/** Waits up to three seconds for something to be so. */
+async function until(so: () => boolean, what: string): Promise<void> {
+  for (let tries = 0; tries < 150; tries += 1) {
+    if (so()) return;
+    await wait(20);
+  }
+  assert.fail(`never ${what}`);
+}
 
 const toastOf = (result: RunResult) =>
   result.kind === 'done' ? (result.toast ?? '') : '';
@@ -574,5 +619,350 @@ describe('running a script', () => {
     state.folder = null;
     await scripts.sync();
     assert.deepEqual(titles(), []);
+  });
+});
+
+describe('an inline script', () => {
+  test('↵ runs it and its last line is in its row, with no note; the face is told', async () => {
+    const {
+      scripts,
+      write,
+      approveAndRun,
+      run,
+      subtitleOf,
+      said,
+      idOf,
+      calls,
+    } = await setUp();
+    write('tick.sh', counter('Ticker'));
+    await scripts.sync();
+    assert.equal(subtitleOf('Ticker'), 'Script');
+    assert.deepEqual(await approveAndRun('Ticker'), {
+      kind: 'done',
+      hide: false,
+    });
+    assert.equal(subtitleOf('Ticker'), 'run 1');
+    const itemId = `script:${idOf('Ticker')}`;
+    assert.deepEqual(said, [{ [itemId]: 'run 1' }]);
+    assert.deepEqual(await run('Ticker'), { kind: 'done', hide: false });
+    assert.deepEqual(said.at(-1), { [itemId]: 'run 2' });
+    assert.ok(calls.includes(`learn ${itemId}`));
+  });
+
+  test('once approved, it is run as the launcher shows, once each show', async () => {
+    const { scripts, write, approveAndRun, subtitleOf, calls, waiting } =
+      await setUp();
+    write('tick.sh', counter('Ticker'));
+    await scripts.sync();
+    await approveAndRun('Ticker');
+    const learnt = calls.filter((call) => call.startsWith('learn')).length;
+    scripts.clear();
+    scripts.shown();
+    await until(() => subtitleOf('Ticker') === 'run 2', 'run as it showed');
+    // Read again in the same show, it isn't run again; and nothing waits.
+    await scripts.scan();
+    await wait(150);
+    assert.equal(subtitleOf('Ticker'), 'run 2');
+    assert.equal(waiting().length, 0);
+    scripts.clear();
+    // What it said is kept for the next show, and then read again.
+    assert.equal(subtitleOf('Ticker'), 'run 2');
+    scripts.shown();
+    await until(() => subtitleOf('Ticker') === 'run 3', 'run the next show');
+    // Nobody asked for those runs: nothing is learnt from them.
+    assert.equal(
+      calls.filter((call) => call.startsWith('learn')).length,
+      learnt,
+    );
+  });
+
+  test('one that asks to be refreshed is run again after that long, while the launcher shows', async () => {
+    const { scripts, write, approveAndRun, subtitleOf, waiting } =
+      await setUp();
+    write('tick.sh', counter('Ticker', '# @offlane.refresh 30s'));
+    await scripts.sync();
+    scripts.shown();
+    await approveAndRun('Ticker');
+    assert.deepEqual(
+      waiting().map(({ ms }) => ms),
+      [30_000],
+    );
+    waiting()[0].call();
+    await until(() => subtitleOf('Ticker') === 'run 2', 'run again');
+    await until(() => waiting().length === 2, 'waiting again');
+  });
+
+  test('refreshing stops when the launcher hides', async () => {
+    const { scripts, write, approveAndRun, subtitleOf, waits, waiting } =
+      await setUp();
+    write('tick.sh', counter('Ticker', '# @offlane.refresh 10s'));
+    await scripts.sync();
+    scripts.shown();
+    await approveAndRun('Ticker');
+    assert.equal(waiting().length, 1);
+    scripts.clear();
+    assert.equal(waiting().length, 0);
+    // Even one that fires all the same runs nothing.
+    for (const { call } of waits) call();
+    await wait(200);
+    assert.equal(subtitleOf('Ticker'), 'run 1');
+    assert.equal(scripts.isRunning(), false);
+    assert.equal(waiting().length, 0);
+  });
+
+  test('one running to refresh its row is stopped as the launcher hides, and says nothing', async () => {
+    const { folder, scripts, write, approveAndRun, subtitleOf, said } =
+      await setUp();
+    const pidFile = path.join(folder, 'pid');
+    write(
+      'slow.sh',
+      `#!/bin/sh\n# @offlane.title Slow\n# @offlane.mode inline\nif [ -f "$0.go" ]; then echo $$ > "${pidFile}"; sleep 30; fi\necho ready\n`,
+    );
+    await scripts.sync();
+    await approveAndRun('Slow');
+    scripts.clear();
+    writeFileSync(path.join(folder, 'slow.sh.go'), '');
+    const told = said.length;
+    scripts.shown();
+    await until(() => existsSync(pidFile), 'started');
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    scripts.clear();
+    assert.equal(await endsSoon(pid), true);
+    await until(() => !scripts.isRunning(), 'stopped');
+    assert.equal(subtitleOf('Slow'), 'ready');
+    assert.equal(said.length, told);
+  });
+
+  test('one that isn’t approved, or has changed since, is never run unasked', async () => {
+    const { folder, scripts, write, approveAndRun, subtitleOf } = await setUp();
+    const file = write('tick.sh', counter('Ticker'));
+    await scripts.sync();
+    scripts.shown();
+    await wait(200);
+    assert.equal(existsSync(`${file}.count`), false);
+    await approveAndRun('Ticker');
+    assert.equal(subtitleOf('Ticker'), 'run 1');
+    scripts.clear();
+    writeFileSync(
+      file,
+      `${counter('Ticker')}echo changed > "${folder}/proof"\n`,
+    );
+    await scripts.scan();
+    scripts.shown();
+    await until(() => subtitleOf('Ticker') === 'Script', 'forgotten');
+    await wait(150);
+    assert.equal(existsSync(path.join(folder, 'proof')), false);
+    assert.equal(readFileSync(`${file}.count`, 'utf8'), 'x\n');
+  });
+
+  test('one that fails says so in its row, and in a note when the person ran it', async () => {
+    const { scripts, write, approveAndRun, subtitleOf } = await setUp();
+    write(
+      'bad.sh',
+      '#!/bin/sh\n# @offlane.title Bad\n# @offlane.mode inline\necho no >&2\nexit 3\n',
+    );
+    await scripts.sync();
+    assert.equal(
+      toastOf(await approveAndRun('Bad')),
+      'Bad failed (exit code 3): no',
+    );
+    assert.equal(subtitleOf('Bad'), 'Couldn’t refresh');
+  });
+
+  test('its row holds one plain line, cut short', async () => {
+    const { scripts, write, approveAndRun, subtitleOf } = await setUp();
+    write(
+      'long.sh',
+      `#!/bin/sh\n# @offlane.title Long\n# @offlane.mode inline\nprintf '\\033[31m%s\\033[0m\\n' "${'y'.repeat(200)}"\n`,
+    );
+    await scripts.sync();
+    await approveAndRun('Long');
+    assert.equal(subtitleOf('Long'), 'y'.repeat(80));
+  });
+
+  test('only the first ten are kept fresh', async () => {
+    const { scripts, write, approvals, folder } = await setUp();
+    for (let index = 0; index < 12; index += 1) {
+      write(`t${String(index).padStart(2, '0')}.sh`, counter(`Tick ${index}`));
+    }
+    await scripts.sync();
+    // Approved as they are, as if each had been run before.
+    for (let index = 0; index < 12; index += 1) {
+      const file = path.join(folder, `t${String(index).padStart(2, '0')}.sh`);
+      approvals.set(
+        file,
+        createHash('sha256').update(readFileSync(file)).digest('hex'),
+      );
+    }
+    scripts.shown();
+    await until(
+      () => existsSync(path.join(folder, 't09.sh.count')),
+      'run the tenth',
+    );
+    await until(() => !scripts.isRunning(), 'done');
+    await wait(100);
+    assert.equal(existsSync(path.join(folder, 't10.sh.count')), false);
+    assert.equal(existsSync(path.join(folder, 't11.sh.count')), false);
+  });
+
+  test('turned off, what they said is forgotten and nothing waits', async () => {
+    const {
+      folder,
+      scripts,
+      write,
+      approveAndRun,
+      state,
+      waiting,
+      subtitleOf,
+    } = await setUp();
+    write('tick.sh', counter('Ticker', '# @offlane.refresh 10s'));
+    await scripts.sync();
+    scripts.shown();
+    await approveAndRun('Ticker');
+    assert.equal(waiting().length, 1);
+    state.folder = null;
+    await scripts.sync();
+    assert.equal(waiting().length, 0);
+    state.folder = folder;
+    await scripts.sync();
+    assert.equal(subtitleOf('Ticker'), 'Script');
+  });
+});
+
+describe('a script offered for what was typed', () => {
+  const taker = (title: string, extra = '# @offlane.fallback true') =>
+    `#!/bin/sh\n# @offlane.title ${title}\n${extra}\necho "got $# <$1>"\n`;
+
+  /** Asks for a row's Open as the page does. */
+  const open = (
+    scripts: ScriptCommands,
+    itemId: string,
+    query: string,
+  ): Promise<RunResult> => {
+    const checked = checkRunRequest(
+      { itemId, action: 'open', query },
+      new Set(),
+      { has: (id) => scripts.has(id) },
+    );
+    assert.ok(checked?.kind === 'fallback', 'refused');
+    return scripts.runTyped(checked.itemId, checked.query);
+  };
+
+  test('only those that ask are listed, by name, five at most', async () => {
+    const { scripts, write } = await setUp();
+    write('a.sh', taker('Alpha', ''));
+    for (const name of ['b', 'c', 'd', 'e', 'f', 'g']) {
+      write(`${name}.sh`, taker(`Take ${name}`));
+    }
+    await scripts.sync();
+    const rows = scripts.fallbacks();
+    assert.deepEqual(
+      rows.map(({ title }) => title),
+      ['Take b', 'Take c', 'Take d', 'Take e', 'Take f'],
+    );
+    for (const row of rows) {
+      assert.equal(row.source, 'fallback');
+      assert.equal(row.subtitle, 'Script');
+      assert.deepEqual(row.actions, ['open']);
+      assert.match(row.id, /^fallback:script:[0-9a-f]{32}$/);
+    }
+  });
+
+  test('↵ gives it what was typed as its one argument, once trusted, and learns nothing', async () => {
+    const { scripts, write, calls } = await setUp();
+    write('t.sh', taker('Take'));
+    await scripts.sync();
+    const [row] = scripts.fallbacks();
+    const asked = await open(scripts, row.id, ' two  words; $(id) ');
+    assert.equal(asked.kind === 'done' && asked.confirm, true);
+    assert.match(toastOf(asked), /^“t\.sh” is new/);
+    const done = await open(scripts, row.id, ' two  words; $(id) ');
+    assert.equal(toastOf(done), 'got 1 <two words; $(id)>');
+    assert.deepEqual(
+      calls.filter((call) => call.startsWith('learn')),
+      [],
+    );
+  });
+
+  test('refused: one that doesn’t ask to be, one not listed this show, and nothing typed', async () => {
+    const { scripts, write, idOf } = await setUp();
+    write('t.sh', taker('Take'));
+    write('p.sh', taker('Plain', ''));
+    await scripts.sync();
+    const [row] = scripts.fallbacks();
+    const plain = scriptFallbackItemId(idOf('Plain'));
+    // Its own row was handed out, but not one for what was typed.
+    assert.equal(scripts.has(plain), false);
+    assert.equal(
+      checkRunRequest(
+        { itemId: plain, action: 'open', query: 'x' },
+        new Set(),
+        {
+          has: (id) => scripts.has(id),
+        },
+      ),
+      null,
+    );
+    await assert.rejects(
+      scripts.runTyped(plain, 'x'),
+      /Plain isn’t offered for what is typed/,
+    );
+    await assert.rejects(open(scripts, row.id, '   '), /Type something first/);
+    await assert.rejects(
+      scripts.runTyped(scriptFallbackItemId('0'.repeat(32)), 'x'),
+      /isn’t there any more/,
+    );
+    // The panel hid: the row handed out before can't be run.
+    scripts.clear();
+    assert.equal(scripts.has(row.id), false);
+  });
+});
+
+describe('a new script', () => {
+  test('is written from the template, the person’s alone, and listed', async () => {
+    const { folder, scripts, approveAndRun } = await setUp();
+    await scripts.sync();
+    const file = await scripts.create();
+    assert.equal(file, path.join(folder, 'my-script.sh'));
+    assert.equal(readFileSync(file, 'utf8'), scriptTemplate());
+    assert.equal(statSync(file).mode & 0o777, 0o700);
+    assert.equal(
+      toastOf(await approveAndRun('My Script')),
+      'Hello from My Script',
+    );
+  });
+
+  test('never over a file that is there: the next name, and title, instead', async () => {
+    const { folder, scripts, write } = await setUp();
+    write('my-script.sh', 'mine\n', 0o600);
+    symlinkSync(
+      path.join(root, 'elsewhere'),
+      path.join(folder, 'my-script-2.sh'),
+    );
+    await scripts.sync();
+    const file = await scripts.create();
+    assert.equal(file, path.join(folder, 'my-script-3.sh'));
+    assert.equal(
+      readFileSync(path.join(folder, 'my-script.sh'), 'utf8'),
+      'mine\n',
+    );
+    assert.equal(existsSync(path.join(root, 'elsewhere')), false);
+    assert.equal(scripts.search('My Script')[0]?.item.title, 'My Script 3');
+  });
+
+  test('refused while script commands are off, or nothing in the folder would run', async () => {
+    const { folder, scripts, state } = await setUp();
+    await scripts.sync();
+    chmodSync(folder, 0o777);
+    await scripts.scan();
+    await assert.rejects(scripts.create(), /Others can change/);
+    chmodSync(folder, 0o700);
+    state.folder = null;
+    await scripts.sync();
+    await assert.rejects(
+      scripts.create(),
+      /Turn on script commands in Settings › Launcher first/,
+    );
+    assert.deepEqual(readdirSync(folder), []);
   });
 });

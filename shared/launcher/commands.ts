@@ -20,7 +20,7 @@ import { isLibraryId } from './quicklinks-library';
 import { NEW_TIMER_ID } from './timers';
 import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import { isSettingId } from './settingsPanes';
-import { SCRIPT_ACTIONS, scriptIdOf } from './scripts';
+import { SCRIPT_ACTIONS, scriptFallbackIdOf, scriptIdOf } from './scripts';
 import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
 import type {
   ActionDescriptor,
@@ -118,6 +118,11 @@ export const APP_COMMANDS = [
     id: 'command:create-snippet',
     title: 'Create Snippet',
     keywords: ['new snippet', 'save text', 'template'],
+  },
+  {
+    id: 'command:new-script',
+    title: 'New Script',
+    keywords: ['create script', 'script command', 'shell', 'template'],
   },
   {
     id: 'command:import-snippets',
@@ -442,7 +447,9 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
   }
   if (action === 'open' && source === 'quicklink') return 'Open Quicklink';
   if (action === 'open' && source === 'setting') return 'Open Settings';
-  if (action === 'open' && source === 'fallback') return 'Open';
+  if (action === 'open' && source === 'fallback') {
+    return scriptFallbackIdOf(itemId) === null ? 'Open' : 'Run Script';
+  }
   if (action === 'open' && source === 'run') return 'Open';
   if (action === 'open' && source === 'hint') return 'Turn On';
   if (action === 'reveal' && source === 'run') return 'Show in Finder';
@@ -533,6 +540,10 @@ export function checkItemId(
   }
   if (isSettingId(itemId)) return { kind: 'setting', itemId };
   if (isFallbackLink(itemId)) return { kind: 'fallback', itemId };
+  // A script offered for what was typed: one main listed this show.
+  if (scriptFallbackIdOf(itemId) !== null) {
+    return known.has(itemId) ? { kind: 'fallback', itemId } : null;
+  }
   // A row offered for what is held: one of the hold main has now.
   if (itemId.startsWith('held:')) {
     return parseHeldRowId(itemId) && known.has(itemId)

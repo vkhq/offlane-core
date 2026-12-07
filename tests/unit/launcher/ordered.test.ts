@@ -484,6 +484,28 @@ describe('the search answered in order', () => {
       first?.items.slice(0, 2).map(({ source }) => source),
       ['app', 'tool'],
     );
+    // The person's scripts that take what was typed come after the rows
+    // every search ends with, and say what ↵ does to them.
+    const plain = inputs(FIXTURES['the calculator']).core;
+    const taker: LauncherItem = {
+      id: `fallback:script:${'ab'.repeat(16)}`,
+      source: 'fallback',
+      title: 'Take',
+      subtitle: 'Script',
+      actions: ['open'],
+    };
+    const typed = orderedAnswer({
+      ...plain,
+      main: { ...plain.main, fallbacks: [taker] },
+    });
+    const last = typed.sections.at(-1);
+    assert.match(last?.heading ?? '', /^Use “/);
+    assert.equal(last?.items.at(-1)?.id, taker.id);
+    assert.equal(last?.items[0].id, 'fallback:files');
+    assert.equal(
+      last?.items.length,
+      (orderedAnswer(plain).sections.at(-1)?.items.length ?? 0) + 1,
+    );
     const calc = orderedAnswer(inputs(FIXTURES['the calculator']).core);
     assert.equal(calc.sections[0].heading, 'Calculator');
     assert.equal(calc.secondary['calc:answer'], 'copy-expression');

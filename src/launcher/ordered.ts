@@ -241,6 +241,7 @@ export interface OrderedInput {
     items: readonly ScoredItem[];
     outputs?: readonly LauncherItem[];
     clips?: readonly LauncherItem[];
+    fallbacks?: readonly LauncherItem[];
   };
   /** Files found for this search, as far as they have come. */
   files: FilesFound;
@@ -577,7 +578,10 @@ function listedSections(input: OrderedInput): Section[] {
         { heading: 'Files', items: files.items.slice(0, INLINE_FILES) },
         {
           heading: `Use “${text.trim()}” with…`,
-          items: ready ? fallbackItems : [],
+          // The person's scripts that take what is typed come last.
+          items: ready
+            ? [...fallbackItems, ...(input.main.fallbacks ?? [])]
+            : [],
         },
       ]
     : [

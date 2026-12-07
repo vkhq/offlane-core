@@ -8,18 +8,24 @@
 // arguments as separate entries, a small fixed environment, in a process
 // group of its own that is killed after 30 seconds, when script commands are
 // turned off, and as the app quits. The page names one only by a keyed hash
-// of where it is. Nothing is ever downloaded, and no script is shipped.
+// of where it is. Nothing is ever downloaded, and no script is shipped: the
+// one file this writes is a new script's template, when the person asks.
+// An inline script is run with nobody asking, to keep its row fresh: only
+// while the launcher shows, only once it is approved, and stopped as the
+// launcher hides.
 // No Electron import, so unit tests can load it.
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
 import { constants, type FSWatcher, watch as watchFolder } from 'node:fs';
 import {
+  chmod,
   type FileHandle,
   lstat,
   open as openFile,
   readdir,
   realpath,
   stat,
+  writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -34,13 +40,22 @@ import {
   cleanOutput,
   interpreterOf,
   lastLine,
+  MAX_INLINE_SCRIPTS,
+  MAX_INLINE_TEXT,
   MAX_SCRIPT_BYTES,
+  MAX_SCRIPT_FALLBACKS,
   MAX_SCRIPT_OUTPUT,
   MAX_SCRIPTS,
+  newScriptNames,
   parseScriptMeta,
   SCRIPT_HEAD_BYTES,
   SCRIPT_TIMEOUT_MS,
+  scriptFallbackIdOf,
+  scriptFallbackItemId,
+  scriptIdOf,
   scriptItemId,
+  scriptTemplate,
+  typedArgument,
   WHOLE_ESCAPE,
   type ScriptMeta,
 } from '../../../shared/launcher/scripts';
@@ -136,10 +151,33 @@ export interface ScriptDeps {
   /** The person's user id: only their own files are run. */
   uid?: () => number;
   now?: () => number;
-  /** For tests: how long a run may take, and the folder's watcher. */
+  /** The second lines of rows that have changed, by item id: what inline
+   *  scripts said last. */
+  said?: (subtitles: Record<string, string>) => void;
+  /** For tests: how long a run may take, the folder's watcher, and what
+   *  waits before an inline script is run again. */
   timeoutMs?: number;
   watch?: typeof watchFolder;
+  timers?: Waits;
 }
+
+/** Something that calls back later, and can be told not to. */
+export interface Waits {
+  set: (call: () => void, ms: number) => unknown;
+  clear: (wait: unknown) => void;
+}
+
+const realWaits: Waits = {
+  set: (call, ms) => {
+    const wait = setTimeout(call, ms);
+    wait.unref?.();
+    return wait;
+  },
+  clear: (wait) => clearTimeout(wait as ReturnType<typeof setTimeout>),
+};
+
+/** What a script's row says under its title until it has said something. */
+const SCRIPT_SUBTITLE = 'Script';
 
 export class ScriptCommands {
   private readonly scripts = new Map<string, Script>();
@@ -164,6 +202,18 @@ export class ScriptCommands {
   /** Rises each time everything running is stopped: a script still being
    *  checked then never starts, so none slips past a quit or turning off. */
   private stops = 0;
+  /** What each inline script said last, by script: its row's second line. */
+  private readonly lines = new Map<string, string>();
+  /** Inline scripts waiting to be run again, by script. */
+  private readonly waits = new Map<string, unknown>();
+  /** Inline scripts run already this show, so each is run once as it shows. */
+  private readonly fresh = new Set<string>();
+  /** Scripts running to keep their rows fresh: stopped as the panel hides. */
+  private readonly unasked = new Set<string>();
+  private showing = false;
+  /** Rises each time the panel shows or hides: a run that began in another
+   *  show doesn't go on refreshing in this one. */
+  private shows = 0;
   private readonly confirm: Confirm;
 
   constructor(private readonly deps: ScriptDeps) {
@@ -241,6 +291,7 @@ export class ScriptCommands {
     this.folderReal = null;
     this.problem = null;
     this.stale = true;
+    this.lines.clear();
     this.killAll();
   }
 
@@ -286,6 +337,7 @@ export class ScriptCommands {
     this.problem = problem;
     this.scripts.clear();
     for (const [id, script] of found) this.scripts.set(id, script);
+    this.keepFresh();
   }
 
   /** Why nothing in a folder is run, if so: it isn't one, or someone else
@@ -403,10 +455,32 @@ export class ScriptCommands {
       id: scriptItemId(script.id),
       source: 'script',
       title: script.meta.title,
-      subtitle: 'Script',
+      subtitle: this.lines.get(script.id) ?? SCRIPT_SUBTITLE,
       ...(script.meta.icon && { symbol: script.meta.icon }),
       actions: [...ITEM_ACTIONS.script],
     };
+  }
+
+  /**
+   * The scripts offered for what was typed, whatever it is, after the
+   * results: by name, a few at most. ↵ on one gives it what was typed.
+   */
+  fallbacks(): LauncherItem[] {
+    const items = [...this.scripts.values()]
+      .filter((script) => script.meta.fallback)
+      .slice(0, MAX_SCRIPT_FALLBACKS)
+      .map(
+        (script): LauncherItem => ({
+          id: scriptFallbackItemId(script.id),
+          source: 'fallback',
+          title: script.meta.title,
+          subtitle: SCRIPT_SUBTITLE,
+          ...(script.meta.icon && { symbol: script.meta.icon }),
+          actions: [...ITEM_ACTIONS.fallback],
+        }),
+      );
+    for (const { id } of items) this.handed.add(id);
+    return items;
   }
 
   /** Whether the page was handed this row this show. */
@@ -424,13 +498,162 @@ export class ScriptCommands {
     return this.byItem(itemId)?.meta.title ?? null;
   }
 
+  /** The script behind a row: its own, or the one it has for what was
+   *  typed, which only a script that asks to be offered so has. */
   private byItem(itemId: string): Script | undefined {
-    return this.scripts.get(itemId.slice('script:'.length));
+    const typed = scriptFallbackIdOf(itemId);
+    if (typed === null) return this.scripts.get(scriptIdOf(itemId) ?? '');
+    const script = this.scripts.get(typed);
+    return script?.meta.fallback ? script : undefined;
   }
 
-  /** The panel has hidden: what was handed out is forgotten. */
+  /** The panel has hidden: what was handed out is forgotten, and nothing
+   *  goes on running to keep a row fresh that nobody sees. */
   clear(): void {
     this.handed.clear();
+    this.showing = false;
+    this.shows += 1;
+    this.fresh.clear();
+    this.dropWaits();
+    for (const id of this.unasked) {
+      const child = this.running.get(id);
+      if (child) killGroup(child);
+    }
+  }
+
+  // ---- Inline rows
+
+  /** The panel shows: each inline script is run once now, and again as
+   *  often as it asks while the panel stays. */
+  shown(): void {
+    this.showing = true;
+    this.shows += 1;
+    this.keepFresh();
+  }
+
+  private dropWaits(): void {
+    const { clear } = this.deps.timers ?? realWaits;
+    for (const wait of this.waits.values()) clear(wait);
+    this.waits.clear();
+  }
+
+  /** The scripts whose rows are kept fresh: the first few inline ones. */
+  private inline(): Script[] {
+    return [...this.scripts.values()]
+      .filter((script) => script.meta.mode === 'inline')
+      .slice(0, MAX_INLINE_SCRIPTS);
+  }
+
+  /** Holds what is kept fresh to the scripts there are now: what one that
+   *  is gone said is forgotten, and one not run yet this show is run. */
+  private keepFresh(): void {
+    const inline = this.inline();
+    const ids = new Set(inline.map(({ id }) => id));
+    for (const id of this.lines.keys()) {
+      if (!ids.has(id)) this.lines.delete(id);
+    }
+    const { clear } = this.deps.timers ?? realWaits;
+    for (const [id, wait] of this.waits) {
+      if (ids.has(id)) continue;
+      clear(wait);
+      this.waits.delete(id);
+    }
+    if (!this.showing) return;
+    for (const script of inline) {
+      if (this.fresh.has(script.id) || this.waits.has(script.id)) continue;
+      this.freshen(script).catch((error) =>
+        console.error('[launcher] An inline script failed:', error),
+      );
+    }
+  }
+
+  /**
+   * Runs an inline script that nobody asked for, to say what it says in
+   * its row. Only one that is approved as it is now: one that is new or has
+   * changed waits for the person to run it, and says nothing meanwhile.
+   */
+  private async freshen(script: Script): Promise<void> {
+    const { id } = script;
+    this.fresh.add(id);
+    if (this.busy(id)) return;
+    // Never approved: nothing to read, and the person's own ↵ isn't held up.
+    if (this.deps.approved(script.file) === undefined) {
+      this.say(id, null);
+      return;
+    }
+    const { stops, shows } = this;
+    this.starting.add(id);
+    try {
+      await this.verify(script);
+    } catch {
+      this.starting.delete(id);
+      this.say(id, null);
+      return;
+    }
+    // Hidden, or turned off, while it was read.
+    const folder = this.folderReal;
+    if (!this.showing || shows !== this.shows || !folder) {
+      this.starting.delete(id);
+      return;
+    }
+    this.unasked.add(id);
+    const result = await this.launch(script, [], folder, stops).finally(() =>
+      this.unasked.delete(id),
+    );
+    // Stopped as the panel hid: what it said so far is no answer. If the
+    // panel shows again already, it is run for that show.
+    if (shows !== this.shows) {
+      this.fresh.delete(id);
+      this.keepFresh();
+      return;
+    }
+    this.took(script, result);
+  }
+
+  /** An inline script ended: its last line is its row's second line, and
+   *  if it asks to be run again, it is, while this show lasts. */
+  private took(
+    script: Script,
+    {
+      output,
+      ending,
+      errors,
+    }: { output: string; ending: Ending; errors: string },
+  ): void {
+    const { id } = script;
+    const now = this.scripts.get(id);
+    if (now?.meta.mode !== 'inline') return;
+    const failed = this.whatWentWrong(script, ending, errors) !== null;
+    this.say(
+      id,
+      failed ? 'Couldn’t refresh' : lastLine(output, MAX_INLINE_TEXT) || null,
+    );
+    const { refreshMs } = now.meta;
+    if (!this.showing || refreshMs === undefined) return;
+    const { set, clear } = this.deps.timers ?? realWaits;
+    if (this.waits.has(id)) clear(this.waits.get(id));
+    const { shows } = this;
+    this.waits.set(
+      id,
+      set(() => {
+        this.waits.delete(id);
+        const again = this.scripts.get(id);
+        if (!this.showing || shows !== this.shows) return;
+        if (again?.meta.mode !== 'inline') return;
+        this.freshen(again).catch((error) =>
+          console.error('[launcher] An inline script failed:', error),
+        );
+      }, refreshMs),
+    );
+  }
+
+  /** Keeps what an inline script said, or forgets it, and tells the face
+   *  if its row has changed. */
+  private say(id: string, line: string | null): void {
+    if ((this.lines.get(id) ?? null) === line) return;
+    if (line === null) this.lines.delete(id);
+    else this.lines.set(id, line);
+    this.deps.said?.({ [scriptItemId(id)]: line ?? SCRIPT_SUBTITLE });
   }
 
   // ---- Running
@@ -450,26 +673,89 @@ export class ScriptCommands {
     if (this.busy(script.id)) throw new Error(`${title} is still running`);
     // Asked before everything is stopped (a quit), it never starts after.
     const stops = this.stops;
-    const now = await this.read(script);
-    const before = this.deps.approved(script.file);
-    if (before !== now.hash) {
-      if (hotkey) {
-        throw new Error(`Run ${title} from the launcher first, to approve it`);
-      }
-      if (!this.confirm.ask(`${script.id} ${now.hash}`)) {
-        return {
-          kind: 'done',
-          hide: false,
-          confirm: true,
-          toast: `“${script.name}” ${before ? 'has changed' : 'is new'}: press ↵ again to trust it and run it`,
-        };
-      }
-      this.deps.approve(script.file, now.hash);
-    }
+    const asked = await this.trust(script, hotkey);
+    if (asked) return asked;
     if (script.meta.arguments.length === 0) {
       return this.start(script, [], run.query, stops);
     }
     return this.ask(script, run.query);
+  }
+
+  /**
+   * Runs one offered for what was typed, with that as its only argument:
+   * nothing is asked for. Approved first as any other is. Its use isn't
+   * learnt: what was typed found nothing, and says nothing of the script.
+   */
+  async runTyped(itemId: string, typed: string): Promise<RunResult> {
+    const script = this.need(scriptFallbackIdOf(itemId) ?? '');
+    const { title, fallback } = script.meta;
+    if (!fallback) throw new Error(`${title} isn’t offered for what is typed`);
+    const text = typedArgument(typed);
+    if (text === null) throw new Error('Type something first');
+    if (this.busy(script.id)) throw new Error(`${title} is still running`);
+    const stops = this.stops;
+    const asked = await this.trust(script, false);
+    if (asked) return asked;
+    return this.start(script, [text], null, stops);
+  }
+
+  /** Asks about one that is new or has changed since it was approved; null
+   *  once what is there now is approved. */
+  private async trust(
+    script: Script,
+    hotkey: boolean,
+  ): Promise<RunDone | null> {
+    const now = await this.read(script);
+    const before = this.deps.approved(script.file);
+    if (before === now.hash) return null;
+    if (hotkey) {
+      throw new Error(
+        `Run ${script.meta.title} from the launcher first, to approve it`,
+      );
+    }
+    if (!this.confirm.ask(`${script.id} ${now.hash}`)) {
+      return {
+        kind: 'done',
+        hide: false,
+        confirm: true,
+        toast: `“${script.name}” ${before ? 'has changed' : 'is new'}: press ↵ again to trust it and run it`,
+      };
+    }
+    this.deps.approve(script.file, now.hash);
+    return null;
+  }
+
+  /**
+   * Writes a new script to the folder, from the template, and reads the
+   * folder again so it is listed: where it is, to be opened and changed.
+   * Never over a file that is there. Refused while script commands are off,
+   * or while nothing in the folder would be run.
+   */
+  async create(): Promise<string> {
+    if (!this.deps.folder()) {
+      throw new Error('Turn on script commands in Settings › Launcher first');
+    }
+    await this.scanning;
+    if (this.problem) throw new Error(this.problem);
+    const folder = this.folderReal;
+    if (!folder) throw new Error('The scripts folder isn’t ready. Try again.');
+    for (const [index, name] of newScriptNames().entries()) {
+      const file = path.join(folder, name);
+      try {
+        // Only if nothing is there, a link included; and the person's alone.
+        await writeFile(file, scriptTemplate(index + 1), {
+          flag: 'wx',
+          mode: 0o700,
+        });
+        await chmod(file, 0o700);
+      } catch (error) {
+        if (codeOf(error) === 'EEXIST') continue;
+        throw new Error('The new script couldn’t be written', { cause: error });
+      }
+      await this.scan();
+      return file;
+    }
+    throw new Error('There are too many new scripts. Rename one first.');
   }
 
   private busy(id: string): boolean {
@@ -568,7 +854,8 @@ export class ScriptCommands {
   private async start(
     script: Script,
     args: string[],
-    query: string,
+    /** What was typed, to learn from; null for a run that isn't learnt. */
+    query: string | null,
     stops = this.stops,
   ): Promise<RunResult> {
     const { title, mode } = script.meta;
@@ -580,7 +867,7 @@ export class ScriptCommands {
       this.starting.delete(script.id);
       throw error;
     }
-    this.deps.recordUse(scriptItemId(script.id), query);
+    if (query !== null) this.deps.recordUse(scriptItemId(script.id), query);
     const folder = this.folderReal ?? '';
     if (mode === 'full') return this.runInView(script, args, folder, stops);
     if (mode === 'silent') {
@@ -591,19 +878,20 @@ export class ScriptCommands {
         throw new Error('Script commands were turned off');
       }
     }
-    const { output, ending, errors, dropped } = await this.launch(
-      script,
-      args,
-      folder,
-      stops,
-    );
+    // Run by the person, so not again as the panel shows.
+    if (mode === 'inline') this.fresh.add(script.id);
+    const ran = await this.launch(script, args, folder, stops);
+    const { output, ending, errors, dropped } = ran;
     const problem = this.whatWentWrong(script, ending, errors);
     const said = problem ?? (lastLine(output) || null);
     const note = dropped && !problem ? ' (output past 1 MB was dropped)' : '';
+    if (mode === 'inline') this.took(script, ran);
     if (mode === 'silent' || !this.deps.visible()) {
       if (said) this.deps.tell(title, `${said}${note}`);
       return { kind: 'done', hide: mode === 'silent' };
     }
+    // Its row says it; only what went wrong needs a note as well.
+    if (mode === 'inline' && !problem) return { kind: 'done', hide: false };
     return {
       kind: 'done',
       hide: false,
@@ -874,6 +1162,7 @@ export class ScriptCommands {
    *  script commands are turned off. */
   killAll(): void {
     this.stops += 1;
+    this.dropWaits();
     for (const child of this.running.values()) killGroup(child);
   }
 

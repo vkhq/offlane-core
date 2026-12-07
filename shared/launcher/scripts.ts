@@ -26,8 +26,20 @@ const MAX_PLACEHOLDER = 40;
 /** The longest argument's value that is passed. */
 export const MAX_ARGUMENT = 1000;
 
-/** How a script's output is shown: the last line said, or all of it. */
-export type ScriptMode = 'silent' | 'compact' | 'full';
+/** The shortest time between two runs of a script that refreshes itself. */
+export const MIN_SCRIPT_REFRESH_MS = 10_000;
+/** The longest. */
+export const MAX_SCRIPT_REFRESH_MS = 24 * 60 * 60 * 1000;
+/** The most scripts whose rows are kept fresh while the launcher shows. */
+export const MAX_INLINE_SCRIPTS = 10;
+/** The most scripts offered for what was typed and found nothing. */
+export const MAX_SCRIPT_FALLBACKS = 5;
+/** The most of its last line an inline script's row shows. */
+export const MAX_INLINE_TEXT = 80;
+
+/** How a script's output is shown: not at all, its last line said in a
+ *  note, its last line kept in its own row, or all of it in a view. */
+export type ScriptMode = 'silent' | 'compact' | 'inline' | 'full';
 
 /** Something a script asks for before it runs, as its next argument. */
 export interface ScriptArgument {
@@ -42,6 +54,11 @@ export interface ScriptMeta {
   mode: ScriptMode;
   arguments: ScriptArgument[];
   icon?: QuicklinkIcon;
+  /** For an inline script: how long after a run it is run again, while the
+   *  launcher shows. Without it, once each time the launcher shows. */
+  refreshMs?: number;
+  /** It is offered for what was typed, which it is given as its argument. */
+  fallback?: true;
 }
 
 /** What can be done to one, the first being what ↵ does. */
@@ -66,6 +83,7 @@ function plain(text: string, max: number): string {
 const MODES: Record<string, ScriptMode> = {
   silent: 'silent',
   compact: 'compact',
+  inline: 'inline',
   full: 'full',
   fulloutput: 'full',
 };
@@ -88,6 +106,23 @@ function readArgument(text: string): ScriptArgument | null {
   return { placeholder: shown, optional: optional === true };
 }
 
+const UNIT_MS: Record<string, number> = {
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+};
+
+/** How often a script asks to be run again: "30s", "5m", "1h" or "1d", held
+ *  between ten seconds and a day. Null for anything else. */
+export function parseRefresh(text: string): number | null {
+  const match = /^(\d{1,5})\s?([smhd])$/i.exec(text.trim());
+  if (!match) return null;
+  const ms = Number(match[1]) * UNIT_MS[match[2].toLowerCase()];
+  if (ms <= 0) return null;
+  return Math.min(MAX_SCRIPT_REFRESH_MS, Math.max(MIN_SCRIPT_REFRESH_MS, ms));
+}
+
 /**
  * What a script says of itself in its first lines (at most
  * SCRIPT_HEAD_BYTES of them, as text), each in a comment of its own:
@@ -96,6 +131,13 @@ function readArgument(text: string): ScriptArgument | null {
  *   # @offlane.mode compact
  *   # @offlane.argument1 {"placeholder": "Name"}
  *   # @offlane.icon sparkles
+ *   # @offlane.refresh 5m
+ *   # @offlane.fallback true
+ *
+ * An inline script is run with nobody there to fill anything in, so one
+ * that asks for an argument is compact instead. One offered for what was
+ * typed is given that as its only argument, so it may ask for one at most,
+ * and can't be inline.
  *
  * Null for a file with no title, which isn't a command. Never throws.
  */
@@ -121,11 +163,21 @@ export function parseScriptMeta(head: string): ScriptMeta | null {
       args.push(argument);
     }
     const icon = found.icon?.toLowerCase();
+    const said = MODES[(found.mode ?? '').toLowerCase()] ?? 'compact';
+    const mode = said === 'inline' && args.length > 0 ? 'compact' : said;
+    const refreshMs =
+      mode === 'inline' ? parseRefresh(found.refresh ?? '') : null;
+    const fallback =
+      (found.fallback ?? '').toLowerCase() === 'true' &&
+      mode !== 'inline' &&
+      args.length <= 1;
     return {
       title,
-      mode: MODES[(found.mode ?? '').toLowerCase()] ?? 'compact',
+      mode,
       arguments: args,
       ...(isQuicklinkIcon(icon) && { icon }),
+      ...(refreshMs !== null && { refreshMs }),
+      ...(fallback && { fallback }),
     };
   } catch {
     return null;
@@ -193,6 +245,81 @@ export const scriptItemId = (id: string) => `script:${id}`;
 export function scriptIdOf(itemId: unknown): string | null {
   if (typeof itemId !== 'string') return null;
   return SCRIPT_ID.exec(itemId)?.[1] ?? null;
+}
+
+// The row a script has among those offered for what was typed: an id of its
+// own, as ↵ there gives it what was typed and never asks for anything.
+const SCRIPT_FALLBACK_ID = /^fallback:script:([0-9a-f]{32})$/;
+
+export const scriptFallbackItemId = (id: string) => `fallback:script:${id}`;
+
+/** The id behind a script's row for what was typed, or null for any other
+ *  item id. */
+export function scriptFallbackIdOf(itemId: unknown): string | null {
+  if (typeof itemId !== 'string') return null;
+  return SCRIPT_FALLBACK_ID.exec(itemId)?.[1] ?? null;
+}
+
+/** What was typed, as the one argument of a script offered for it: trimmed,
+ *  of sane length and with no NUL. Null for nothing, or anything else. */
+export function typedArgument(text: unknown): string | null {
+  if (typeof text !== 'string') return null;
+  const typed = text.trim();
+  if (!typed || typed.length > MAX_ARGUMENT || typed.includes('\0')) {
+    return null;
+  }
+  return typed;
+}
+
+/** The name of the file a new script is written to. */
+export const NEW_SCRIPT_NAME = 'my-script';
+
+/** The file names tried for a new script, in order: the first that isn't
+ *  taken is used. */
+export const newScriptNames = (): string[] =>
+  Array.from({ length: 50 }, (_, index) =>
+    index === 0
+      ? `${NEW_SCRIPT_NAME}.sh`
+      : `${NEW_SCRIPT_NAME}-${index + 1}.sh`,
+  );
+
+/**
+ * A new script, as it is first written: every header filled in or shown,
+ * and a body that says something. `number` tells one from the one before,
+ * so two new ones aren't listed under the same name.
+ */
+export function scriptTemplate(number = 1): string {
+  const title = number > 1 ? `My Script ${number}` : 'My Script';
+  return `#!/bin/sh
+#
+# What Offlane reads, each in a comment of its own near the top:
+#
+# @offlane.title ${title}
+# @offlane.mode compact
+# @offlane.icon sparkles
+#
+# The title is the command's name in the launcher. The mode is how its
+# output is shown:
+#   silent   nothing, unless it fails
+#   compact  its last line, in a note
+#   inline   its last line, in its own row, read again each time the
+#            launcher shows
+#   full     everything it writes, in a view
+#
+# Put an @ before one of these to use it:
+#
+# offlane.argument1 {"placeholder": "Name", "optional": true}
+#   Asks for something first, passed as $1. Up to three: argument2 is $2.
+# offlane.refresh 5m
+#   For inline: runs it again this long after each run (10s to 1d), while
+#   the launcher shows.
+# offlane.fallback true
+#   Offers this script for whatever is typed, which it is given as $1.
+#
+# It runs with no shell profile, for 30 seconds at most, in this folder.
+
+echo "Hello from ${title}"
+`;
 }
 
 /** What a run's arguments are, from the page, which is untrusted: as many

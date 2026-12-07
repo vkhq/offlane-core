@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { checkItemId, checkRunRequest } from '../../shared/launcher/commands';
+import {
+  actionTitle,
+  checkItemId,
+  checkRunRequest,
+} from '../../shared/launcher/commands';
 import {
   checkScriptArgs,
   cleanOutput,
   interpreterOf,
   lastLine,
+  MAX_ARGUMENT,
+  newScriptNames,
+  parseRefresh,
   parseScriptMeta,
+  scriptFallbackIdOf,
+  scriptFallbackItemId,
   scriptIdOf,
   scriptItemId,
+  scriptTemplate,
+  typedArgument,
 } from '../../shared/launcher/scripts';
 
 describe('what a script says of itself', () => {
@@ -167,5 +178,201 @@ describe('naming and running a script from the page', () => {
     assert.equal(checkScriptArgs([1, 'y'], wanted), null);
     assert.equal(checkScriptArgs(['x'.repeat(1001), 'y'], wanted), null);
     assert.equal(checkScriptArgs(['a\0b', 'y'], wanted), null);
+  });
+});
+
+const head = (lines: string) =>
+  `#!/bin/sh\n# @offlane.title Uptime\n${lines}\necho up\n`;
+
+describe('an inline script', () => {
+  test('says so, and how often it is run again', () => {
+    const meta = parseScriptMeta(
+      head('# @offlane.mode inline\n# @offlane.refresh 5m'),
+    );
+    assert.deepEqual(meta, {
+      title: 'Uptime',
+      mode: 'inline',
+      arguments: [],
+      refreshMs: 300_000,
+    });
+  });
+
+  test('with no refresh, or one that can’t be read, it isn’t run again', () => {
+    for (const refresh of [
+      '',
+      '# @offlane.refresh often',
+      '# @offlane.refresh 0s',
+    ]) {
+      const meta = parseScriptMeta(head(`# @offlane.mode inline\n${refresh}`));
+      assert.equal(meta?.mode, 'inline');
+      assert.equal(meta?.refreshMs, undefined);
+    }
+  });
+
+  test('how often is held between ten seconds and a day', () => {
+    assert.equal(parseRefresh('1s'), 10_000);
+    assert.equal(parseRefresh('30s'), 30_000);
+    assert.equal(parseRefresh('2 H'), 7_200_000);
+    assert.equal(parseRefresh('1d'), 86_400_000);
+    assert.equal(parseRefresh('99999d'), 86_400_000);
+    for (const bad of [
+      '',
+      '5',
+      'm',
+      '-5m',
+      '5 minutes',
+      '1.5h',
+      '5m 5m',
+      '0m',
+    ]) {
+      assert.equal(parseRefresh(bad), null, bad);
+    }
+  });
+
+  test('one that asks for an argument is compact: nobody is there to fill it in', () => {
+    const meta = parseScriptMeta(
+      head(
+        '# @offlane.mode inline\n# @offlane.refresh 5m\n# @offlane.argument1 {"placeholder": "City"}',
+      ),
+    );
+    assert.equal(meta?.mode, 'compact');
+    assert.equal(meta?.refreshMs, undefined);
+  });
+
+  test('a refresh means nothing to another mode', () => {
+    const meta = parseScriptMeta(head('# @offlane.refresh 5m'));
+    assert.equal(meta?.refreshMs, undefined);
+  });
+});
+
+describe('a script offered for what was typed', () => {
+  test('says so, with one argument at most, and not inline', () => {
+    const one = '# @offlane.argument1 {"placeholder": "Text"}';
+    const two = `${one}\n# @offlane.argument2 {"placeholder": "More"}`;
+    assert.equal(
+      parseScriptMeta(head('# @offlane.fallback true'))?.fallback,
+      true,
+    );
+    assert.equal(
+      parseScriptMeta(head(`# @offlane.fallback TRUE\n${one}`))?.fallback,
+      true,
+    );
+    for (const not of [
+      '',
+      '# @offlane.fallback yes',
+      '# @offlane.fallback false',
+      `# @offlane.fallback true\n${two}`,
+      '# @offlane.fallback true\n# @offlane.mode inline',
+    ]) {
+      assert.equal(parseScriptMeta(head(not))?.fallback, undefined, not);
+    }
+  });
+
+  test('its row has an id of its own, told from the script’s and from a link’s', () => {
+    const id = 'ab'.repeat(16);
+    assert.equal(scriptFallbackItemId(id), `fallback:script:${id}`);
+    assert.equal(scriptFallbackIdOf(`fallback:script:${id}`), id);
+    assert.equal(scriptIdOf(`fallback:script:${id}`), null);
+    for (const not of [
+      `script:${id}`,
+      'fallback:google',
+      'fallback:script:',
+      `fallback:script:${id}0`,
+      `fallback:script:${id.toUpperCase()}`,
+      `fallback:script:../${id}`,
+      7,
+      null,
+    ]) {
+      assert.equal(scriptFallbackIdOf(not), null);
+    }
+  });
+
+  test('is run only if main listed it this show, and only with Open', () => {
+    const itemId = scriptFallbackItemId('ab'.repeat(16));
+    const known = { has: (id: string) => id === itemId };
+    assert.deepEqual(checkItemId(itemId, new Set(), known), {
+      kind: 'fallback',
+      itemId,
+    });
+    assert.equal(checkItemId(itemId, new Set()), null);
+    const ask = (action: string) =>
+      checkRunRequest({ itemId, action, query: 'x' }, new Set(), known);
+    assert.equal(ask('open')?.kind, 'fallback');
+    for (const action of ['run-script', 'set-alias', 'set-hotkey', 'trash']) {
+      assert.equal(ask(action), null, action);
+    }
+    assert.equal(actionTitle('open', 'fallback', itemId), 'Run Script');
+    assert.equal(actionTitle('open', 'fallback', 'fallback:google'), 'Open');
+  });
+
+  test('what was typed is its argument: trimmed, and refused if empty, too long or holding a NUL', () => {
+    assert.equal(typedArgument('  two words '), 'two words');
+    assert.equal(
+      typedArgument('x'.repeat(MAX_ARGUMENT)),
+      'x'.repeat(MAX_ARGUMENT),
+    );
+    for (const bad of [
+      '',
+      '   ',
+      'a\0b',
+      'x'.repeat(MAX_ARGUMENT + 1),
+      7,
+      null,
+    ]) {
+      assert.equal(typedArgument(bad), null);
+    }
+  });
+});
+
+describe('a new script’s template', () => {
+  test('parses as a compact command with an icon and nothing else', () => {
+    assert.deepEqual(parseScriptMeta(scriptTemplate()), {
+      title: 'My Script',
+      mode: 'compact',
+      arguments: [],
+      icon: 'sparkles',
+    });
+    assert.equal(interpreterOf(scriptTemplate()), '/bin/sh');
+  });
+
+  test('a later one is told from the one before by its title', () => {
+    assert.equal(parseScriptMeta(scriptTemplate(2))?.title, 'My Script 2');
+    assert.equal(parseScriptMeta(scriptTemplate(50))?.title, 'My Script 50');
+  });
+
+  test('each header it shows turned off works once an @ is put before it', () => {
+    const on = scriptTemplate().replace(/^# offlane\./gm, '# @offlane.');
+    assert.notEqual(on, scriptTemplate());
+    assert.deepEqual(parseScriptMeta(on), {
+      title: 'My Script',
+      mode: 'compact',
+      arguments: [{ placeholder: 'Name', optional: true }],
+      icon: 'sparkles',
+      fallback: true,
+    });
+    const inline = scriptTemplate()
+      .replace('@offlane.mode compact', '@offlane.mode inline')
+      .replace('# offlane.refresh', '# @offlane.refresh');
+    assert.deepEqual(parseScriptMeta(inline), {
+      title: 'My Script',
+      mode: 'inline',
+      arguments: [],
+      icon: 'sparkles',
+      refreshMs: 300_000,
+    });
+  });
+
+  test('its headers are all within what is read of a file', () => {
+    const template = scriptTemplate(50);
+    assert.ok(Buffer.byteLength(template) < 4096);
+    assert.doesNotMatch(template, /\r/);
+  });
+
+  test('the names tried for its file are plain, and each different', () => {
+    const names = newScriptNames();
+    assert.equal(names[0], 'my-script.sh');
+    assert.equal(names[1], 'my-script-2.sh');
+    assert.equal(new Set(names).size, names.length);
+    for (const name of names) assert.match(name, /^[a-z0-9-]+\.sh$/);
   });
 });

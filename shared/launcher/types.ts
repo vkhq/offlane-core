@@ -218,6 +218,9 @@ export interface SearchResponse {
   /** Copies kept in clipboard history, newest first: when only they are
    *  searched. */
   clips?: LauncherItem[];
+  /** The person's scripts offered for what was typed, listed after the
+   *  rows every search ends with. */
+  fallbacks?: LauncherItem[];
 }
 
 /** Results that take main a while to find (files), sent as they come with
@@ -326,6 +329,10 @@ export interface LauncherContext {
   /** The screenshot or download made just now, as a row, if Just Now is
    *  on and there is one. Its id names no path. */
   justNow?: LauncherItem;
+  /** The second lines of rows that have changed while the panel shows, by
+   *  item id: what an inline script said last. A row listed with that id
+   *  shows it at once; a later search carries it already. */
+  subtitles?: Record<string, string>;
 }
 
 /** What the page asks main for each time it shows (`launcher:state`). */

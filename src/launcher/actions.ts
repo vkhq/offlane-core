@@ -28,6 +28,7 @@ import { calcItemId } from '../../shared/launcher/calc/types';
 import { Confirm } from '../../shared/launcher/confirm';
 import { formatAccelerator } from '../../shared/launcher/hotkey';
 import { fallbackUrl } from '../../shared/launcher/fallbacks';
+import { scriptFallbackIdOf } from '../../shared/launcher/scripts';
 import { quicklinkIdOf } from '../../shared/launcher/quicklinks';
 import {
   AUTOMATION_REFUSED_ID,
@@ -378,6 +379,10 @@ export async function runItem(
   }
   // Nor what is done with other text, which says nothing of what it finds.
   if (run.kind === 'fallback') {
+    // One of the person's scripts, given what was typed.
+    if (scriptFallbackIdOf(run.itemId) !== null) {
+      return deps.scripts.runTyped(run.itemId, run.query);
+    }
     const url = fallbackUrl(run.itemId, run.query);
     if (!url) throw new Error('Type something first');
     deps.fx.add({ kind: 'hide' }, { kind: 'open', url });
@@ -1235,7 +1240,7 @@ Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, 
 
 ## Script Commands
 
-Turned on in Settings › Launcher, your own scripts in one folder become commands. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
+Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
 
 ## Aliases and hotkeys
 
@@ -1349,6 +1354,9 @@ async function runCommand(
       return deps.snippets.form();
     case 'command:import-snippets':
       return deps.snippets.importFile();
+    case 'command:new-script':
+      // Written from the template, then opened in the app that edits it.
+      return hideAndOpen(await deps.scripts.create(), deps);
     case 'command:choose-file':
       // From its hotkey, the panel isn't there yet; the dialog is over it.
       await deps.fx.now({ kind: 'show' });
