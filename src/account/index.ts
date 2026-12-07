@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The person's Offlane account, as one service: the session that is kept
-// (./session.ts) and the sign-in that may be waiting in the browser
-// (./pending.ts), told to every face as one state. A face never gets a
+// (./session.ts), the sign-in that may be waiting in the browser
+// (./pending.ts) and what is read of the person's own documents
+// (./sync.ts), told to every face as one state. A face never gets a
 // token, a code or a verifier from here: only who is signed in, and
 // addresses to open in the browser.
 //
@@ -40,6 +41,7 @@ import {
   type SessionTimers,
   STATE_FILE,
 } from './session';
+import { AccountSync, allows, SYNC_FILE } from './sync';
 
 /** The account's folder, in the folder Offlane keeps everything in. */
 export const ACCOUNT_DIR = 'account';
@@ -60,6 +62,9 @@ export type AccountServiceDeps = {
   /** Seals the refresh token: in the app, a key in the macOS Keychain. */
   sealer: SessionSealer;
   fetch: RestFetch;
+  /** This Mac, for its entry in the person's devices: `os`, `arch`,
+   *  `appVersion` and `coreVersion`. Left out, no entry is written. */
+  device?: () => unknown;
   /** Told each new state, and the first one as the service starts. */
   onState: (state: AccountState) => void;
   /** For tests: a fixed clock, timers run by hand, and known secrets. */
@@ -87,6 +92,8 @@ export type AccountService = {
   refresh(): Promise<AccountState>;
   /** The page where the person manages their account. */
   manageUrl(): AccountUrl;
+  /** Whether the person may use a feature. */
+  allows(feature: string): boolean;
   /** Erase All: as signing out, and it works while sign-in is off too, for
    *  a session kept by a run that had it on. The account itself stays. */
   erase(): Promise<void>;
@@ -94,15 +101,18 @@ export type AccountService = {
   wake(): void;
   /** Stops every timer, as the core quits. Nothing is forgotten. */
   stop(): void;
+  /** Waits until nothing begun in the background is still under way. For
+   *  tests. */
+  settled(): Promise<void>;
 };
 
 const UNAVAILABLE: AccountState = { kind: 'unavailable' };
 
-/** Removes the session's files, if a run with sign-in on left any, and the
+/** Removes the account's files, if a run with sign-in on left any, and the
  *  folder if nothing else is in it. */
 async function removeKept(dir: string): Promise<void> {
   try {
-    for (const name of [SESSION_FILE, STATE_FILE]) {
+    for (const name of [SESSION_FILE, STATE_FILE, SYNC_FILE]) {
       await rm(path.join(dir, `${name}.tmp`), { force: true });
       await rm(path.join(dir, name), { force: true });
     }
@@ -133,9 +143,12 @@ function offService(
     deleteAccount: refuseLater,
     refresh: refuseLater,
     manageUrl: refuse,
+    // Nothing is held back from anyone, with or without an account.
+    allows: () => true,
     erase: () => removeKept(dir),
     wake: () => {},
     stop: () => {},
+    settled: async () => {},
   };
 }
 
@@ -229,6 +242,23 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
     ...(deps.timers ? { timers: deps.timers } : {}),
   });
 
+  // What is read of the person's documents, and this Mac's device entry.
+  const sync = new AccountSync({
+    dir: deps.dir,
+    rest,
+    who: () => {
+      const current = session.state();
+      return current.kind === 'signedIn' && current.problem !== 'signInAgain'
+        ? current.user.uid
+        : null;
+    },
+    idToken: () => session.idToken(),
+    device: deps.device ?? (() => null),
+    now,
+    ...(deps.timers ? { timers: deps.timers } : {}),
+    ...(deps.random ? { random: deps.random } : {}),
+  });
+
   /** A sign-in whose link came back and whose session is being kept: it
    *  still counts as signing in until that is done. */
   let adopting: { since: number } | null = null;
@@ -270,7 +300,11 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
       : {}),
     onExpired: tell,
   });
-  session.subscribe(tell);
+  session.subscribe((next) => {
+    // However the session ended, what was read under it goes with it.
+    if (next.kind === 'signedOut') sync.forget().catch(() => {});
+    tell();
+  });
 
   /** Signs out here: the session and a waiting sign-in are forgotten, and
    *  nothing of the account is left on this Mac, its folder included. */
@@ -278,7 +312,13 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
     pending.cancel();
     adopting = null;
     try {
-      await session.signOut();
+      // Each forgets its own, and one failing doesn't stop the other.
+      const [signedOut, forgotten] = await Promise.allSettled([
+        session.signOut(),
+        sync.forget(),
+      ]);
+      if (signedOut.status === 'rejected') throw signedOut.reason;
+      if (forgotten.status === 'rejected') throw forgotten.reason;
       await removeKept(deps.dir);
     } finally {
       tell();
@@ -295,6 +335,11 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
         // What was kept can't be read now; nobody is shown as signed in.
       }
       tell();
+      // Whoever is signed in has their documents looked at, in the
+      // background. With nobody signed in, nothing read for anyone is kept.
+      if (session.state().kind === 'signedOut')
+        await sync.forget().catch(() => {});
+      else void sync.run();
     },
 
     signIn() {
@@ -320,6 +365,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
         if (adopting === mine) adopting = null;
         tell();
       }
+      void sync.run();
     },
 
     async cancelSignIn() {
@@ -329,7 +375,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
         // wanted, so it is dropped, and nothing of it is left on disk.
         if (adopting) {
           adopting = null;
-          await session.signOut();
+          await Promise.all([session.signOut(), sync.forget()]);
         }
       } finally {
         tell();
@@ -362,21 +408,35 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
     async refresh() {
       await session.refreshNow();
       tell();
+      void sync.run();
       return state();
     },
 
     manageUrl: () => ({ url: `${origin}/desktop/account` }),
 
+    allows: (feature) => allows(sync.entitlements(), feature),
+
     signOut: forget,
     erase: forget,
 
     wake() {
-      session.wake().then(tell, () => {});
+      session
+        .wake()
+        .then(tell, () => {})
+        .then(() => sync.wake())
+        .catch(() => {});
     },
 
     stop() {
       pending.cancel();
       session.stop();
+      sync.stop();
+    },
+
+    async settled() {
+      await session.settled();
+      await sync.settled();
+      await session.settled();
     },
   };
 }

@@ -1037,6 +1037,13 @@ export function composeCore(options: ComposeOptions): Core {
     dir: path.join(userData, ACCOUNT_DIR),
     sealer: electron.keychain,
     fetch: (url, init) => fetch(url, init),
+    // What this Mac's entry in the person's devices says of it.
+    device: () => ({
+      os: `macOS ${electron.app.systemVersion()}`,
+      arch: process.arch,
+      appVersion: electron.app.version(),
+      coreVersion,
+    }),
     onState: (state) => hub.emit(ACCOUNT_TOPIC, state),
   });
   addAccountMethods(registry, { account });

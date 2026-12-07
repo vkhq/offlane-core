@@ -369,7 +369,7 @@ describe('the account as methods', () => {
   });
 
   test('a finished sign-in signs the person in, and no answer or state holds a token', async () => {
-    const { call, begin, told, dir } = rig();
+    const { call, begin, told, dir, account } = rig();
     const { state } = await begin();
     const done = value(
       await call('account.finishSignIn', { code: CODE, state }),
@@ -391,7 +391,12 @@ describe('the account as methods', () => {
     assert.deepEqual(told, [{ kind: 'signingIn', since: START }, signedIn]);
     assert.equal(holdsToken(told), false);
     assert.equal(holdsToken(value(await call('account.refresh'))), false);
-    assert.deepEqual(readdirSync(dir).sort(), ['session.bin', 'state.json']);
+    await account.settled();
+    assert.deepEqual(readdirSync(dir).sort(), [
+      'session.bin',
+      'state.json',
+      'sync.json',
+    ]);
     // The same link a second time is refused.
     assert.ok(
       'error' in (await call('account.finishSignIn', { code: CODE, state })),
@@ -588,6 +593,7 @@ describe('with sign-in turned off', () => {
   test('Erase All still removes a session a run with it on had kept', async () => {
     const on = rig();
     await on.signIn();
+    await on.account.settled();
     on.account.stop();
     const off = createAccountService({
       config: { ...CLOUD_PROJECTS.staging, accounts: 'off' },
@@ -599,7 +605,11 @@ describe('with sign-in turned off', () => {
       onState: () => {},
     });
     assert.deepEqual(off.state(), { kind: 'unavailable' });
-    assert.deepEqual(readdirSync(on.dir).sort(), ['session.bin', 'state.json']);
+    assert.deepEqual(readdirSync(on.dir).sort(), [
+      'session.bin',
+      'state.json',
+      'sync.json',
+    ]);
     await off.erase();
     assert.equal(existsSync(on.dir), false);
   });

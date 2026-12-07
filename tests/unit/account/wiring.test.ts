@@ -20,6 +20,7 @@ import { scopes } from '../../../shared/core/scopes';
 import { ACCOUNT_DIR } from '../../../src/account';
 import { CLOUD_PROJECTS } from '../../../src/account/cloud';
 import { SESSION_FILE, STATE_FILE } from '../../../src/account/session';
+import { SYNC_FILE } from '../../../src/account/sync';
 import type { CallContext } from '../../../src/api/method';
 import { composeCore, CORE_TOPICS } from '../../../src/compose';
 import type { CoreElectron, CoreFork } from '../../../src/electron/types';
@@ -226,6 +227,7 @@ describe('the account in the composed core', () => {
           mkdirSync(accountDir, { recursive: true });
           writeFileSync(path.join(accountDir, SESSION_FILE), 'sealed');
           writeFileSync(path.join(accountDir, STATE_FILE), '{}');
+          writeFileSync(path.join(accountDir, SYNC_FILE), '{}');
           await core.registry.call('storage.eraseAll', app, {});
           assert.equal(existsSync(accountDir), false);
         } finally {
