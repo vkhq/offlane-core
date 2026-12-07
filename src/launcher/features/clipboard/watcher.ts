@@ -11,6 +11,9 @@
 // link written back, once, with its hash noted so that the next look doesn't
 // take it for a new copy.
 //
+// Clipboard expiry is told of each change the count shows, read or not, and
+// asks here whether the clipboard still holds what was seen last.
+//
 // No Electron import: the clipboard, the thumbnail maker and the clock are
 // passed in, so unit tests can load it.
 import {
@@ -50,6 +53,9 @@ export interface WatcherDeps {
   /** Tidying copied links: whether it is on, and how the tidied link is put
    *  on the clipboard (false if it couldn't be). */
   tidy?: { on: () => boolean; write: (text: string) => Promise<boolean> };
+  /** Clipboard expiry: told when a look finds the clipboard changed, by its
+   *  count, whatever it holds, and when watching stops. */
+  expiry?: { copied: () => void; stopped: () => void };
   clock?: Clock;
 }
 
@@ -109,6 +115,7 @@ export class ClipboardWatcher {
     this.callOff?.();
     this.callOff = null;
     this.pausedUntil = 0;
+    this.deps.expiry?.stopped();
   }
 
   isRunning(): boolean {
@@ -148,6 +155,26 @@ export class ClipboardWatcher {
     if (!on) this.seen = this.count();
   }
 
+  /**
+   * Whether the clipboard still holds what was there at the last look. Only
+   * its count can say so without reading it: where that can't be had, or
+   * the watcher is stopped or paused, it is taken not to.
+   */
+  holdsLastSeen(): boolean {
+    if (!this.running || this.isPaused() || this.held) return false;
+    const count = this.count();
+    return count !== null && count === this.seen;
+  }
+
+  /** Offlane emptied the clipboard: that isn't a copy, and what was there
+   *  before is new if it is copied again. */
+  emptied(): void {
+    this.copies += 1;
+    this.seen = this.count();
+    this.last = null;
+    this.ownImage = false;
+  }
+
   private count(): number | null {
     return this.deps.source.changeCount?.() ?? null;
   }
@@ -182,7 +209,11 @@ export class ClipboardWatcher {
   async look(): Promise<void> {
     if (!this.running || this.isPaused() || this.held) return;
     // Before it is read: what changes meanwhile is looked at again.
-    this.seen = this.count();
+    const count = this.count();
+    const changed = count !== null && count !== this.seen;
+    this.seen = count;
+    // Also for what is never read: a password is what most needs emptying.
+    if (changed) this.deps.expiry?.copied();
     const session = this.session;
     const copies = this.copies;
     const current = () =>

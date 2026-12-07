@@ -36,6 +36,7 @@ import {
   isRetention,
   readExcluded,
 } from '../../shared/launcher/clipboard';
+import { isExpiryMinutes } from '../../shared/launcher/clipboard/expiry';
 import {
   DEFAULT_HOTKEY,
   isValidAccelerator,
@@ -552,6 +553,10 @@ function clean(read: unknown): LauncherData {
           ...DEFAULT_CLIPBOARD.excludedApps,
         ],
         tidyLinks: clipboard.tidyLinks === true,
+        clearAfterMinutes: isExpiryMinutes(clipboard.clearAfterMinutes)
+          ? clipboard.clearAfterMinutes
+          : DEFAULT_CLIPBOARD.clearAfterMinutes,
+        clearOnLock: clipboard.clearOnLock === true,
       };
     }
     if (showOn === 'cursor' || showOn === 'key-window') {

@@ -22,6 +22,7 @@ import {
   isRetention,
   MAX_EXCLUDED,
 } from '../../shared/launcher/clipboard';
+import { isExpiryMinutes } from '../../shared/launcher/clipboard/expiry';
 import { scriptIdOf } from '../../shared/launcher/scripts';
 import { snippetIdOf } from '../../shared/launcher/snippets';
 import { hostOf } from '../../shared/launcher/urls';
@@ -119,6 +120,7 @@ import {
   removeOldImageFiles,
   writeImageFile,
 } from './features/clipboard/exports';
+import { ClipboardExpiry } from './features/clipboard/expiry';
 import { ClipboardFeature, SWEEP_JOB } from './features/clipboard/feature';
 import { ClipHistory } from './features/clipboard/history';
 import { ClipboardView } from './features/clipboard/view';
@@ -349,6 +351,8 @@ export interface LauncherServiceDeps {
   usage?: LauncherUsageDeps;
   /** Calls `fn` each time the Mac wakes. */
   onWake: (fn: () => void) => void;
+  /** Calls `fn` each time the Mac is about to sleep or its screen locks. */
+  onAway?: (fn: () => void) => void;
   /** Quits Offlane (Restart, Shut Down and Log Out ask it first). */
   quit: () => void;
   /** Where apps and files are found, in place of this Mac's own; none
@@ -862,6 +866,19 @@ export function createLauncherService(
       on: () => store.getSettings().clipboardHistory.tidyLinks,
       write: (text) => fx.now({ kind: 'copy', text }),
     },
+    expiry: {
+      copied: () => expiry.copied(),
+      stopped: () => expiry.stopped(),
+    },
+  });
+  // Empties the clipboard a while after the last copy, or as the Mac
+  // sleeps or locks. The screen writes the clipboard, so it is emptied as
+  // an effect: copying no text takes off whatever was there.
+  const expiry: ClipboardExpiry = new ClipboardExpiry({
+    settings: () => store.getSettings().clipboardHistory,
+    unchanged: () => watcher.holdsLastSeen(),
+    empty: () => fx.now({ kind: 'copy', text: '' }),
+    emptied: () => watcher.emptied(),
   });
   const permissions = new Permissions({
     native: deps.native,
@@ -1475,6 +1492,7 @@ export function createLauncherService(
       // On, its database is opened before Settings hears back, so a
       // problem with it is said at once.
       await syncClipboard();
+      expiry.sync();
     }
     return settingsState(rejected);
   };
@@ -1627,7 +1645,11 @@ export function createLauncherService(
       // Pictures written out for tools a day or more ago.
       void removeOldImageFiles(clipboardImages);
       // Its wait stands still while the Mac sleeps.
-      deps.onWake(() => scheduler.arm());
+      deps.onWake(() => {
+        scheduler.arm();
+        expiry.woke();
+      });
+      deps.onAway?.(() => expiry.away());
     }
   };
 
@@ -2102,11 +2124,21 @@ function checkClipboard(
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Not a clipboard history setting');
   }
-  const { enabled, retentionDays, tidyLinks } = value as Record<
-    string,
-    unknown
-  >;
+  const { enabled, retentionDays, tidyLinks, clearAfterMinutes, clearOnLock } =
+    value as Record<string, unknown>;
   const checked: Partial<ClipboardSettings> = {};
+  if (clearAfterMinutes !== undefined) {
+    if (!isExpiryMinutes(clearAfterMinutes)) {
+      throw new Error('Not a time the clipboard can be emptied after');
+    }
+    checked.clearAfterMinutes = clearAfterMinutes;
+  }
+  if (clearOnLock !== undefined) {
+    if (typeof clearOnLock !== 'boolean') {
+      throw new Error('clipboardHistory.clearOnLock is not on or off');
+    }
+    checked.clearOnLock = clearOnLock;
+  }
   if (tidyLinks !== undefined) {
     if (typeof tidyLinks !== 'boolean') {
       throw new Error('clipboardHistory.tidyLinks is not on or off');

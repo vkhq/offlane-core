@@ -1,6 +1,7 @@
 // Clipboard history: what kinds of copy there are, how text is told apart,
 // and its limits. No Electron, Node or React imports, so main, the launcher
 // page and the unit tests all load it.
+import type { ExpiryMinutes } from './clipboard/expiry';
 import { asWebLink } from './urls';
 
 /** What was copied: text, a web link, a colour, or a picture. */
@@ -34,6 +35,12 @@ export interface ClipboardSettings {
   /** Whether a copied link has its tracking parameters taken out, on the
    *  clipboard too. Off until turned on; only while history is on. */
   tidyLinks: boolean;
+  /** After how many minutes without a new copy the clipboard is emptied;
+   *  0 is never. Only while history is on; what history kept stays. */
+  clearAfterMinutes: ExpiryMinutes;
+  /** Whether the clipboard is emptied as the Mac sleeps or its screen
+   *  locks. Off until turned on; only while history is on. */
+  clearOnLock: boolean;
 }
 
 /** An app clipboard history leaves alone. */
@@ -76,6 +83,8 @@ export const DEFAULT_CLIPBOARD: ClipboardSettings = {
   retentionDays: DEFAULT_RETENTION,
   excludedApps: [...DEFAULT_EXCLUDED],
   tidyLinks: false,
+  clearAfterMinutes: 0,
+  clearOnLock: false,
 };
 
 /** The most kept, pinned ones aside. */

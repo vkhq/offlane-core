@@ -252,6 +252,8 @@ describe('the launcher as methods', () => {
       ['launcher.settings.set', { hotkey: 'Space' }],
       ['launcher.settings.set', 'enabled'],
       ['launcher.settings.set', { clipboardHistory: { tidyLinks: 'yes' } }],
+      ['launcher.settings.set', { clipboardHistory: { clearAfterMinutes: 2 } }],
+      ['launcher.settings.set', { clipboardHistory: { clearOnLock: 'yes' } }],
       ['launcher.bindings.remove', { itemId: null }],
       ['launcher.pins.remove', { id: 'x'.repeat(2000) }],
       ['launcher.excludedApps.remove', { bundleId: 3 }],

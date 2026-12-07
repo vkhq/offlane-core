@@ -25,5 +25,9 @@ export function electronForCore(): CoreElectron {
     clipboard: pasteboard,
     images,
     onWake: (fn) => powerMonitor.on('resume', fn),
+    onAway: (fn) => {
+      powerMonitor.on('suspend', fn);
+      powerMonitor.on('lock-screen', fn);
+    },
   };
 }
