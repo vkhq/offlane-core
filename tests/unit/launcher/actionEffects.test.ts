@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 
 import {
   type ActionDeps,
+  listActions,
   openInMainWindow,
   runItem,
   runJobAction,
@@ -266,6 +267,43 @@ describe('each action lists what the old code did, in its order', () => {
         request: { path: '/compress-video', background: true },
       },
     ]);
+  });
+
+  test('Offlane Account opens Settings on its page, as Settings is opened', async () => {
+    const on = { accounts: () => true };
+    const account = await run({ itemId: 'command:account', action: 'run' }, on);
+    assert.deepEqual(account.effects, [
+      {
+        kind: 'openPage',
+        request: { path: '/settings/account', from: 'Safari' },
+      },
+    ]);
+    assert.deepEqual(account.result, { kind: 'done', hide: true });
+    // The same effect as the Settings command's, with only the page changed.
+    const settings = await run({ itemId: 'command:settings', action: 'run' });
+    assert.deepEqual(settings.effects, [
+      { kind: 'openPage', request: { path: '/settings', from: 'Safari' } },
+    ]);
+  });
+
+  test('Offlane Account does nothing while sign-in is off', async () => {
+    // As a hotkey, an alias or a pin kept from when it was on would ask.
+    for (const overrides of [{}, { accounts: () => false }]) {
+      for (const action of ['run', 'set-alias', 'set-hotkey', 'pin']) {
+        const fake = fakeDeps(overrides);
+        const acted = fake.deps.fx.collect(() =>
+          runItem({ itemId: 'command:account', action, query: '' }, fake.deps),
+        );
+        await assert.rejects(acted, /Unknown item or action/, action);
+        assert.deepEqual(fake.batches, []);
+        assert.deepEqual(fake.used, []);
+      }
+      assert.throws(
+        () =>
+          listActions({ itemId: 'command:account' }, fakeDeps(overrides).deps),
+        /Unknown item/,
+      );
+    }
   });
 
   test('app commands: History, Show Save Folder, Keep Open, Choose Files', async () => {

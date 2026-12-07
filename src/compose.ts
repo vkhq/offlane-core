@@ -39,7 +39,7 @@ import { USAGE_TOPIC } from '../shared/usage/api';
 import type { JobStatus, SessionStatus } from '../shared/types';
 import { groups as toolGroups } from '../tools/groups';
 import { ACCOUNT_DIR, createAccountService } from './account';
-import { cloudConfig } from './account/cloud';
+import { accountsSwitch, cloudConfig } from './account/cloud';
 import { EventHub } from './api/events';
 import { Registry } from './api/registry';
 import { coreWorkers } from './electron/fork';
@@ -1131,6 +1131,7 @@ export function composeCore(options: ComposeOptions): Core {
   const coreLauncher = options.launcher
     ? makeLauncher({
         hidden: !isPackaged && env.OFFLANE_HIDDEN === '1',
+        accounts: () => accountsSwitch(env) === 'on',
         externalTools,
         manager,
         tools,

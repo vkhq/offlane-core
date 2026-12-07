@@ -137,6 +137,14 @@ export const APP_COMMANDS = [
     keywords: [],
     unlisted: true,
   },
+  // Not listed with the rest: the service hands this row out itself, and
+  // only while sign-in is on, so no face lists it while it is off.
+  {
+    id: 'command:account',
+    title: 'Offlane Account',
+    keywords: ['account', 'sign in', 'sign out', 'profile'],
+    unlisted: true,
+  },
   ...SYSTEM_COMMANDS,
 ] as const;
 

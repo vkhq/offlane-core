@@ -35,6 +35,7 @@ import {
 } from '../../shared/launcher/systemCommands';
 import { settingItems, settingUrl } from '../../shared/launcher/settingsPanes';
 import { FINDER_REFUSED_ID } from '../../shared/launcher/finder';
+import { ACCOUNT_PAGE, accountAllows } from './features/account';
 import {
   checkHoldItems,
   commonKind,
@@ -148,6 +149,9 @@ export interface ActionDeps {
   quicklinks: Quicklinks;
   /** The commands for the Mac itself. */
   system: SystemCommands;
+  /** Whether sign-in is on in this run: the Offlane Account command runs
+   *  only while it is. */
+  accounts?: () => boolean;
   /** The aliases and hotkeys given to items. */
   bindings: ItemBindings;
   /** The timers running. */
@@ -326,6 +330,9 @@ export async function runItem(
   const run = checkRunRequest(request, deps.catalog.ids, knownTo(deps));
   if (!run) throw new Error('Unknown item or action');
   const { itemId } = run;
+  if (!accountAllows(itemId, deps.accounts?.() ?? false)) {
+    throw new Error('Unknown item or action');
+  }
   if (run.action === 'reset-ranking') {
     deps.store.forget(itemId);
     // The panel stays open, so the list can be seen to change.
@@ -845,7 +852,9 @@ export function listActions(
       ? request.itemId
       : undefined;
   const item = checkItemId(itemId, deps.catalog.ids, knownTo(deps));
-  if (!item) throw new Error('Unknown item');
+  if (!item || !accountAllows(item.itemId, deps.accounts?.() ?? false)) {
+    throw new Error('Unknown item');
+  }
   if (item.kind === 'clip') return deps.clipboard.actions(item);
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
   if (item.kind === 'held') {
@@ -1354,6 +1363,8 @@ async function runCommand(
       return openInMainWindow('/settings', deps);
     case 'command:launcher-settings':
       return openInMainWindow('/settings/launcher', deps);
+    case 'command:account':
+      return openInMainWindow(ACCOUNT_PAGE, deps);
     case 'command:show-save-folder':
       return hideAndOpen(deps.getSaveFolder(), deps);
     case 'command:pause-downloads': {

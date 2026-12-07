@@ -146,6 +146,7 @@ import {
   defaultRoots,
   scanApps,
 } from './providers/apps';
+import { accountRows } from './features/account';
 import { FileSearch, type FileSearchOptions } from './providers/files';
 import {
   askForFinder,
@@ -277,6 +278,9 @@ export interface LauncherServiceDeps {
   /** Programs the person installed: Download Video is listed only when
    *  yt-dlp is turned on. */
   externalTools: ExternalTools;
+  /** Whether sign-in is on in this run: the Offlane Account command is
+   *  listed, and runs, only while it is. */
+  accounts?: () => boolean;
   /** Downloads, for the Pause and Resume All Downloads commands. */
   manager: DownloadManager;
   /** The tools' jobs, for quick conversions. */
@@ -1098,6 +1102,7 @@ export function createLauncherService(
     externalTools: deps.externalTools,
     manager: deps.manager,
     getSaveFolder: deps.getSaveFolder,
+    accounts: () => deps.accounts?.() ?? false,
     store,
     apps: appSearch,
     sessions: deps.sessions,
@@ -1728,10 +1733,20 @@ export function createLauncherService(
       }
       if (!only('apps')) return { requestId, items: [], outputs: found };
       const appsFound = appSearch.search({ requestId, query: text });
-      // Snippets and scripts too, ranked as the rest; not under "a ".
+      // Snippets and scripts too, ranked as the rest; not under "a ". And
+      // the Offlane Account command, while sign-in is on.
       const more =
         scope === null
-          ? [...snippets.search(text), ...scripts.search(text)]
+          ? [
+              ...snippets.search(text),
+              ...scripts.search(text),
+              ...accountRows(text, {
+                on: deps.accounts?.() ?? false,
+                learnt: { ...store.learnt(), aliases: bindings.aliases() },
+                pins: pins.state(),
+                now: Date.now(),
+              }),
+            ]
           : [];
       return {
         ...appsFound,
