@@ -6,7 +6,7 @@ import type { SettingValue } from '../tools';
 import type { SavedFile } from '../types';
 import type { CantRun } from './cantRun';
 import type { CalcAnswer } from './calc/types';
-import type { ClipboardSettings, ClipKind } from './clipboard';
+import type { ClipboardSettings, ClipKind, ExcludedApp } from './clipboard';
 import type { BindingRow } from './bindings';
 import type { FinderContext } from './finder';
 import type { FrecencyTable } from './frecency';
@@ -397,6 +397,9 @@ export interface LauncherSettings {
   /** Whether a screenshot or download made in the last two minutes is
    *  offered as the launcher shows (Just Now). */
   justNow: boolean;
+  /** The apps Quit All Apps leaves open, besides Finder. Chosen in the
+   *  launcher, not in a settings change. */
+  quitAllKeep: ExcludedApp[];
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
@@ -405,7 +408,10 @@ export type OpenAtLogin = 'on' | 'off' | 'needs-approval';
 
 /** A change to the settings. */
 export type LauncherSettingsPatch = Partial<
-  Omit<LauncherSettings, 'clipboardHistory' | 'scriptsFolder'> & {
+  Omit<
+    LauncherSettings,
+    'clipboardHistory' | 'scriptsFolder' | 'quitAllKeep'
+  > & {
     openAtLogin: boolean;
     clipboardHistory: Partial<Omit<ClipboardSettings, 'excludedApps'>>;
   }

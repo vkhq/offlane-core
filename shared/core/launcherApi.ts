@@ -56,6 +56,10 @@ export interface LauncherMenu {
   timers: readonly { id: string; name: string; ends: string }[];
   /** Whether clipboard history is recording, paused, or neither. */
   clipboard: 'off' | 'on' | 'paused';
+  /** While the Mac is kept awake (Stay Awake), how, as the menu shows it:
+   *  "Staying Awake Until 15:42". The command Stop Staying Awake
+   *  (`command:system-stay-awake-stop`) ends it. Absent while it isn't. */
+  awake?: string;
   /** What the core is doing in the background, each line as the menu
    *  shows it. Absent where the service doesn't run in the core. */
   background?: {

@@ -14,4 +14,6 @@ export interface TrayState {
   timers: readonly { id: string; name: string; ends: string }[];
   /** Whether clipboard history is recording, paused, or neither. */
   clipboard: 'off' | 'on' | 'paused';
+  /** While the Mac is kept awake, how: "Staying Awake Until 15:42". */
+  awake?: string;
 }

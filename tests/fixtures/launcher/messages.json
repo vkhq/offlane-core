@@ -8,7 +8,7 @@
         "method": "challenge",
         "params": {
           "nonce": "0000000000000000000000000000000000000000000000000000000000000000",
-          "connection": "CNZj33sepj2NGUlF"
+          "connection": "8ylsxG2O3K4q7yuP"
         }
       }
     },
@@ -40,7 +40,7 @@
             "name": "Offlane Launcher"
           },
           "scopes": ["catalog.read", "launcher"],
-          "connection": "CNZj33sepj2NGUlF"
+          "connection": "8ylsxG2O3K4q7yuP"
         }
       }
     },
@@ -107,7 +107,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "holdHotkey",
-            "id": "GzYOUNqdn4Gv",
+            "id": "rns4i2UVPEsC",
             "accelerator": "Alt+Space"
           }
         }
@@ -126,9 +126,9 @@
             "runs": [],
             "timers": [
               {
-                "id": "54e06f7e-7046-4f55-857a-6a6888ce4e3b",
+                "id": "bf087158-8b76-436f-90a1-104942b0dc49",
                 "name": "bread",
-                "ends": "4:30"
+                "ends": "23:20"
               }
             ],
             "clipboard": "on",
@@ -137,7 +137,7 @@
               "jobsLine": null,
               "downloads": []
             },
-            "nextTimer": 1796684428382
+            "nextTimer": 1796685650804
           }
         }
       }
@@ -188,6 +188,7 @@
             "saveResults": "folder",
             "confirmSeconds": 2,
             "justNow": false,
+            "quitAllKeep": [],
             "hotkeyOk": true,
             "openAtLogin": null,
             "bindings": [],
@@ -228,7 +229,7 @@
         "id": 4,
         "method": "launcher.hotkeyResult",
         "params": {
-          "id": "GzYOUNqdn4Gv",
+          "id": "rns4i2UVPEsC",
           "ok": true
         }
       }
@@ -302,6 +303,54 @@
                     "open",
                     "reveal",
                     "copy-path",
+                    "set-alias",
+                    "set-hotkey",
+                    "pin",
+                    "unpin",
+                    "hide-item",
+                    "reset-ranking"
+                  ]
+                },
+                {
+                  "id": "command:system-stay-awake-1h",
+                  "source": "command",
+                  "title": "Stay Awake for 1 Hour",
+                  "subtitle": "System",
+                  "keywords": ["keep awake", "no sleep", "prevent sleep"],
+                  "actions": [
+                    "run",
+                    "set-alias",
+                    "set-hotkey",
+                    "pin",
+                    "unpin",
+                    "hide-item",
+                    "reset-ranking"
+                  ]
+                },
+                {
+                  "id": "command:system-stay-awake-15m",
+                  "source": "command",
+                  "title": "Stay Awake for 15 Minutes",
+                  "subtitle": "System",
+                  "keywords": ["keep awake", "no sleep", "prevent sleep"],
+                  "actions": [
+                    "run",
+                    "set-alias",
+                    "set-hotkey",
+                    "pin",
+                    "unpin",
+                    "hide-item",
+                    "reset-ranking"
+                  ]
+                },
+                {
+                  "id": "command:system-stay-awake-3h",
+                  "source": "command",
+                  "title": "Stay Awake for 3 Hours",
+                  "subtitle": "System",
+                  "keywords": ["keep awake", "no sleep", "prevent sleep"],
+                  "actions": [
+                    "run",
                     "set-alias",
                     "set-hotkey",
                     "pin",
@@ -421,6 +470,36 @@
               {
                 "label": "Reveal in Finder",
                 "keys": ["⌘", "↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "command:system-stay-awake-1h": [
+              {
+                "label": "Run Command",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "command:system-stay-awake-15m": [
+              {
+                "label": "Run Command",
+                "keys": ["↵"]
+              },
+              {
+                "label": "Actions",
+                "keys": ["⌘", "K"]
+              }
+            ],
+            "command:system-stay-awake-3h": [
+              {
+                "label": "Run Command",
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
@@ -982,7 +1061,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "11286b63-4f5e-451a-87af-2f89282c9d8a",
+            "viewId": "4548dcfd-ed6d-4fca-a882-39e38f0ce68d",
             "view": {
               "type": "list",
               "title": "Clipboard History",
@@ -1052,7 +1131,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "16f0c32a-d33f-4f13-9217-0ff01adbab1c",
+            "viewId": "fd881641-c377-4260-b902-4162d0b13e84",
             "view": {
               "type": "form",
               "title": "Create Quicklink",
@@ -1146,10 +1225,10 @@
         "id": 11,
         "method": "launcher.submitForm",
         "params": {
-          "viewId": "16f0c32a-d33f-4f13-9217-0ff01adbab1c",
+          "viewId": "fd881641-c377-4260-b902-4162d0b13e84",
           "values": {
             "template": "https://example.com/?q={query}",
-            "alias": "e2eb0fdea",
+            "alias": "e2e594b2a",
             "icon": "",
             "openWith": "",
             "tags": ""
@@ -1177,7 +1256,7 @@
         "id": 12,
         "method": "launcher.native.search",
         "params": {
-          "text": "e2eb0fdea",
+          "text": "e2e594b2a",
           "seq": 4
         }
       }
@@ -1196,10 +1275,10 @@
               "heading": "Results",
               "items": [
                 {
-                  "id": "quicklink:4d49bb4c-489f-4b90-8f52-3eb0bbdda7f2",
+                  "id": "quicklink:57f68610-d9dc-4b68-895b-3bc326335098",
                   "source": "quicklink",
-                  "title": "e2eb0fdea",
-                  "keywords": ["e2eb0fdea"],
+                  "title": "e2e594b2a",
+                  "keywords": ["e2e594b2a"],
                   "symbol": "globe",
                   "actions": [
                     "open",
@@ -1214,7 +1293,7 @@
               ]
             },
             {
-              "heading": "Use “e2eb0fdea” with…",
+              "heading": "Use “e2e594b2a” with…",
               "items": [
                 {
                   "id": "fallback:files",
@@ -1265,10 +1344,10 @@
           ],
           "notes": [],
           "aliases": {
-            "quicklink:4d49bb4c-489f-4b90-8f52-3eb0bbdda7f2": "e2eb0fdea"
+            "quicklink:57f68610-d9dc-4b68-895b-3bc326335098": "e2e594b2a"
           },
           "footers": {
-            "quicklink:4d49bb4c-489f-4b90-8f52-3eb0bbdda7f2": [
+            "quicklink:57f68610-d9dc-4b68-895b-3bc326335098": [
               {
                 "label": "Open Quicklink",
                 "keys": ["↵"]
@@ -1551,14 +1630,14 @@
             "runs": [],
             "timers": [
               {
-                "id": "cb40a636-67c6-451f-824e-a89bb1685a08",
+                "id": "666db829-5389-4c21-a2e5-d025a118f26c",
                 "name": "e2e tea",
-                "ends": "16:35"
+                "ends": "11:25"
               },
               {
-                "id": "54e06f7e-7046-4f55-857a-6a6888ce4e3b",
+                "id": "bf087158-8b76-436f-90a1-104942b0dc49",
                 "name": "bread",
-                "ends": "4:30"
+                "ends": "23:20"
               }
             ],
             "clipboard": "on",
@@ -1567,7 +1646,7 @@
               "jobsLine": null,
               "downloads": []
             },
-            "nextTimer": 1796641528580
+            "nextTimer": 1796642750981
           }
         }
       }
@@ -1581,7 +1660,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "effects",
-            "id": "FKTZrVbH_6qX",
+            "id": "aDZK6RR9nipb",
             "effects": [
               {
                 "kind": "hide"
@@ -1598,7 +1677,7 @@
         "id": 15,
         "method": "launcher.carriedOut",
         "params": {
-          "id": "FKTZrVbH_6qX",
+          "id": "aDZK6RR9nipb",
           "ok": true
         }
       }
@@ -1647,7 +1726,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "effects",
-            "id": "8hHaqllZHyFx",
+            "id": "FM6ycxpoNMmF",
             "effects": [
               {
                 "kind": "show"
@@ -1664,7 +1743,7 @@
         "id": 17,
         "method": "launcher.carriedOut",
         "params": {
-          "id": "8hHaqllZHyFx",
+          "id": "FM6ycxpoNMmF",
           "ok": true
         }
       }
@@ -1678,7 +1757,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "choose",
-            "id": "w-HjlfpB_4VX",
+            "id": "vvYE48ecqg28",
             "choice": "files"
           }
         }
@@ -1699,7 +1778,7 @@
         "id": 18,
         "method": "launcher.chosen",
         "params": {
-          "id": "w-HjlfpB_4VX",
+          "id": "vvYE48ecqg28",
           "cancelled": true
         }
       }
@@ -1910,7 +1989,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "a09a1ddb-5d1d-4efa-ac17-58071bd10034",
+            "viewId": "ec3fc568-9fb2-4dcd-9d61-92f2907ca2ad",
             "view": {
               "type": "list",
               "title": "Clipboard History",
@@ -1955,7 +2034,7 @@
                       "id": "clip:1",
                       "source": "clip",
                       "clip": "text",
-                      "title": "offlane e2e da9f4644",
+                      "title": "offlane e2e 002c8739",
                       "actions": [
                         "copy-clip",
                         "pin",
@@ -1963,7 +2042,7 @@
                         "delete-all-clips"
                       ],
                       "detail": {
-                        "text": "offlane e2e da9f4644",
+                        "text": "offlane e2e 002c8739",
                         "metadata": [
                           {
                             "label": "Type",
@@ -1971,7 +2050,7 @@
                           },
                           {
                             "label": "Copied",
-                            "value": "Today at 16:30"
+                            "value": "Today at 11:20"
                           },
                           {
                             "label": "Size",

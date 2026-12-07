@@ -436,6 +436,7 @@ export class LauncherStore {
       saveResults = 'folder',
       confirmSeconds = 2,
       justNow = false,
+      quitAllKeep = [],
     } = this.data.settings;
     return {
       enabled,
@@ -450,6 +451,7 @@ export class LauncherStore {
       saveResults,
       confirmSeconds,
       justNow,
+      quitAllKeep: [...quitAllKeep],
     };
   }
 
@@ -524,8 +526,11 @@ function clean(read: unknown): LauncherData {
       saveResults,
       confirmSeconds,
       justNow,
+      quitAllKeep,
     } = read.settings;
     if (typeof justNow === 'boolean') data.settings.justNow = justNow;
+    const kept = readExcluded(quitAllKeep);
+    if (kept && kept.length > 0) data.settings.quitAllKeep = kept;
     if (returnOnFile === 'open' || returnOnFile === 'actions') {
       data.settings.returnOnFile = returnOnFile;
     }

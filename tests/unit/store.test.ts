@@ -126,6 +126,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     saveResults: 'folder',
     confirmSeconds: 2,
     justNow: false,
+    quitAllKeep: [],
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -161,6 +162,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     saveResults: 'folder',
     confirmSeconds: 2,
     justNow: false,
+    quitAllKeep: [],
   });
 });
 
@@ -199,6 +201,7 @@ test('bad settings on disk fall back to the defaults', () => {
     saveResults: 'folder',
     confirmSeconds: 2,
     justNow: false,
+    quitAllKeep: [],
   });
 });
 
@@ -342,6 +345,7 @@ test('reset forgets everything, settings too, at once', () => {
     saveResults: 'folder',
     confirmSeconds: 2,
     justNow: false,
+    quitAllKeep: [],
   });
 });
 
@@ -563,4 +567,37 @@ test('forgets the ranking of every item picked, wherever it was learnt', () => {
   assert.deepEqual(Object.keys(frecency), ['tool:trim-video']);
   assert.equal(JSON.stringify(affinity).includes('snippet:'), false);
   store.flush();
+});
+
+test('the apps Quit All Apps keeps are kept, and only what is an app', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  const notes = { bundleId: 'com.apple.Notes', name: 'Notes' };
+  store.setSettings({ quitAllKeep: [notes] });
+  store.flush();
+  assert.deepEqual(
+    new LauncherStore(filePath, () => t0).getSettings().quitAllKeep,
+    [notes],
+  );
+  // Written by something else: what isn't an app is dropped.
+  const read = JSON.parse(readFileSync(filePath, 'utf8'));
+  read.settings.quitAllKeep = [
+    notes,
+    { bundleId: 'not an id', name: 'Odd' },
+    { bundleId: 'com.example.nameless' },
+    'com.apple.Safari',
+  ];
+  writeFileSync(filePath, JSON.stringify(read));
+  assert.deepEqual(
+    new LauncherStore(filePath, () => t0).getSettings().quitAllKeep,
+    [notes],
+  );
+  read.settings.quitAllKeep = 'everything';
+  writeFileSync(filePath, JSON.stringify(read));
+  const odd = new LauncherStore(filePath, () => t0);
+  assert.deepEqual(odd.getSettings().quitAllKeep, []);
+  // A reset forgets them with the rest.
+  odd.setSettings({ quitAllKeep: [notes] });
+  odd.reset();
+  assert.deepEqual(odd.getSettings().quitAllKeep, []);
 });

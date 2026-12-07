@@ -1,6 +1,7 @@
 // Commands for the Mac itself: what each is called, and which are asked for
-// twice. How each is done is main's (features/system.ts). No imports, so
-// main, the launcher page and the unit tests all load it.
+// twice. How each is done is main's (features/system.ts), and what the Mac
+// answers is read in systemState.ts. No imports, so main, the launcher page
+// and the unit tests all load it.
 
 export const SYSTEM_COMMANDS = [
   {
@@ -66,6 +67,93 @@ export const SYSTEM_COMMANDS = [
     title: 'Log Out',
     keywords: ['sign out'],
     confirm: true,
+  },
+  {
+    id: 'command:system-quit-all',
+    title: 'Quit All Apps',
+    keywords: ['close everything', 'exit'],
+    confirm: true,
+  },
+  {
+    id: 'command:system-quit-all-keep',
+    title: 'Quit All Apps: Apps to Keep',
+    keywords: ['exceptions', 'except', 'leave open'],
+  },
+  {
+    id: 'command:system-hide-all',
+    title: 'Hide All Apps',
+    keywords: ['windows', 'clear screen'],
+  },
+  {
+    id: 'command:system-show-desktop',
+    title: 'Show Desktop',
+    keywords: ['windows aside', 'reveal'],
+  },
+  {
+    id: 'command:system-screen-saver',
+    title: 'Start Screen Saver',
+    keywords: ['screensaver'],
+  },
+  {
+    id: 'command:system-sleep-displays',
+    title: 'Sleep Displays',
+    keywords: ['screen off', 'monitor'],
+  },
+  {
+    id: 'command:system-desktop-icons',
+    title: 'Toggle Desktop Icons',
+    keywords: ['hide', 'show', 'finder', 'clean desktop'],
+    confirm: true,
+  },
+  {
+    id: 'command:system-wifi',
+    title: 'Toggle Wi-Fi',
+    keywords: ['on', 'off', 'wireless', 'network', 'internet', 'wifi'],
+  },
+  {
+    id: 'command:system-stay-awake',
+    title: 'Stay Awake',
+    keywords: ['keep awake', 'no sleep', 'prevent sleep'],
+  },
+  {
+    id: 'command:system-stay-awake-15m',
+    title: 'Stay Awake for 15 Minutes',
+    keywords: ['keep awake', 'no sleep', 'prevent sleep'],
+  },
+  {
+    id: 'command:system-stay-awake-1h',
+    title: 'Stay Awake for 1 Hour',
+    keywords: ['keep awake', 'no sleep', 'prevent sleep'],
+  },
+  {
+    id: 'command:system-stay-awake-3h',
+    title: 'Stay Awake for 3 Hours',
+    keywords: ['keep awake', 'no sleep', 'prevent sleep'],
+  },
+  {
+    id: 'command:system-stay-awake-app',
+    title: 'Stay Awake While an App Runs',
+    keywords: ['keep awake', 'no sleep', 'prevent sleep', 'until quit'],
+  },
+  {
+    id: 'command:system-stay-awake-stop',
+    title: 'Stop Staying Awake',
+    keywords: ['allow sleep', 'keep awake off'],
+  },
+  {
+    id: 'command:system-dnd-on',
+    title: 'Do Not Disturb On',
+    keywords: ['focus', 'dnd', 'silence notifications', 'quiet'],
+  },
+  {
+    id: 'command:system-dnd-off',
+    title: 'Do Not Disturb Off',
+    keywords: ['focus', 'dnd', 'notifications'],
+  },
+  {
+    id: 'command:system-auto-dark',
+    title: 'Toggle Automatic Dark Mode',
+    keywords: ['sunrise', 'sunset', 'night', 'appearance', 'theme'],
   },
 ] as const satisfies readonly {
   id: string;

@@ -807,15 +807,29 @@ export function createLauncherService(
     const name = snippets.keywordOwner(alias);
     return name === null ? null : `The snippet “${name}”`;
   };
-  // The commands for the Mac itself.
-  const system = new SystemCommands({ hidePanel, quit: deps.quit });
   // What is to be done at a time.
   const scheduler: Scheduler = new Scheduler({
     load: () => store.jobs(),
     save: (jobs) => store.saveJobs(jobs),
-    run: (job) =>
-      job.kind === SWEEP_JOB ? void sweepClipboard() : timers.ended(job),
+    run: (job) => {
+      if (job.kind === SWEEP_JOB) void sweepClipboard();
+      else if (!system.due(job)) timers.ended(job);
+    },
     changed: () => face.syncMenuBar(),
+  });
+  // The commands for the Mac itself.
+  const system = new SystemCommands({
+    hidePanel,
+    quit: deps.quit,
+    views,
+    scheduler,
+    kept: {
+      get: () => store.getSettings().quitAllKeep,
+      set: (quitAllKeep) => store.setSettings({ quitAllKeep }),
+    },
+    ownBundleId: brand.appBundleId,
+    changed: () => face.syncMenuBar(),
+    locale: deps.locale,
   });
   /** Every hour: what has been kept too long, and the pictures written out. */
   const sweepClipboard = async () => {
@@ -1507,6 +1521,8 @@ export function createLauncherService(
     bindings.sync();
     scheduler.arm();
     if (!deps.hidden) clipboardFeature.keepSweep();
+    // The Mac is kept awake no longer: nothing asked for before is left.
+    system.stop();
     // Script commands are off again, and nothing of theirs is left running.
     scripts.stop();
     // Clipboard history is off again, and the database is deleted with all
@@ -1909,6 +1925,8 @@ export function createLauncherService(
         jobOutputs: (id) => deps.tools.outputsOf(id),
       }),
     menu: (hotkey) => ({
+      // Only while the Mac is kept awake.
+      ...awakeOf(system.awakeLine()),
       hotkey,
       downloads: deps.manager.list(),
       runs: quickRuns
@@ -1938,6 +1956,7 @@ export function createLauncherService(
     stopScripts: () => scripts.killAll(),
     stop: () => {
       scheduler.stop();
+      system.stop();
       intake.stop();
       apps?.close();
       apps = null;
@@ -1953,6 +1972,9 @@ export function createLauncherService(
     say,
   };
 }
+
+/** The menu's line for a Mac kept awake, where there is one. */
+const awakeOf = (awake: string | null) => (awake === null ? {} : { awake });
 
 /** An app chosen, by its bundle id and name; null if none was chosen. */
 async function chooseApp(
