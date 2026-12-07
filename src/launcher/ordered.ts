@@ -21,9 +21,12 @@ import type { CantRun } from '../../shared/launcher/cantRun';
 import {
   actionTitle,
   APP_COMMANDS,
+  calcRow,
   ITEM_ACTIONS,
   secondaryOf,
 } from '../../shared/launcher/commands';
+import type { NumberStyle } from '../../shared/launcher/calc/numbers';
+import type { CalcAnswer } from '../../shared/launcher/calc/types';
 import { fallbackItems } from '../../shared/launcher/fallbacks';
 import {
   FINDER_REFUSED_ID,
@@ -229,6 +232,7 @@ export interface OrderedInput {
     | 'aliases'
     | 'quicklinks'
     | 'locale'
+    | 'numbers'
     | 'clipboardHistory'
     | 'pins'
     | 'returnOnFile'
@@ -254,7 +258,7 @@ export interface OrderedInput {
   /** A held tool's own word for what ↵ does ("Compress"), by tool id. */
   toolAction?: (toolId: string) => string | undefined;
   /** The calculator's answer to what is typed, if it is one. */
-  calc?: { result: string; expression: string } | null;
+  calc?: CalcAnswer | null;
 }
 
 interface Section {
@@ -349,16 +353,10 @@ function mixSuggestions(
 }
 
 /** The calculator's row. */
-const answerItem = (answer: {
-  result: string;
-  expression: string;
-}): LauncherItem => ({
-  id: 'calc:answer',
-  source: 'calc',
-  title: answer.result,
-  subtitle: answer.expression,
-  actions: [...ITEM_ACTIONS.calc],
-});
+const answerItem = (
+  answer: CalcAnswer,
+  numbers: NumberStyle,
+): LauncherItem => ({ id: 'calc:answer', ...calcRow(answer, numbers) });
 
 /** The row that helps when macOS won't let Offlane ask Finder what is
  *  selected, until something is typed. */
@@ -583,7 +581,10 @@ function listedSections(input: OrderedInput): Section[] {
     ? [
         { heading: 'Permission Needed', items: allow },
         { heading: 'Timer', items: timer ? [newTimerItem(timer)] : [] },
-        { heading: 'Calculator', items: calc ? [answerItem(calc)] : [] },
+        {
+          heading: 'Calculator',
+          items: calc ? [answerItem(calc, state.numbers)] : [],
+        },
         { heading: 'Results', items: hits },
         { heading: 'Files', items: files.items.slice(0, INLINE_FILES) },
         {

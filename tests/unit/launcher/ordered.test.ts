@@ -191,6 +191,7 @@ function inputs(fixture: Fixture): { core: OrderedInput; page: PageInput } {
     aliases: fixture.aliases ?? {},
     quicklinks: fixture.quicklinks ?? [],
     locale: 'en-GB',
+    numbers: { decimal: '.', group: ',', locale: 'en-GB' },
     clipboardHistory: fixture.clipboardHistory ?? false,
     pins: fixture.pins ?? { pinned: [], hidden: [] },
     returnOnFile: fixture.returnOnFile ?? 'open',
@@ -226,6 +227,7 @@ function inputs(fixture: Fixture): { core: OrderedInput; page: PageInput } {
     },
     quicklinks: state.quicklinks,
     locale: state.locale,
+    numbers: state.numbers,
     clipboardOn: state.clipboardHistory,
     pinState: state.pins,
     hints: state.hints,
@@ -369,7 +371,7 @@ const FIXTURES: Record<string, Fixture> = {
   },
   'the calculator': {
     query: '2+2',
-    calc: { result: '4', expression: '2+2' },
+    calc: { result: '4', copy: '4', expression: '2 + 2' },
   },
   'a timer': { query: 'timer 25m' },
   'files still coming': {

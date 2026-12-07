@@ -131,6 +131,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     justNow: false,
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
+    decimalSeparator: 'system',
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -174,6 +175,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     justNow: false,
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
+    decimalSeparator: 'system',
   });
 });
 
@@ -217,6 +219,7 @@ test('bad settings on disk fall back to the defaults', () => {
     justNow: false,
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
+    decimalSeparator: 'system',
   });
 });
 
@@ -366,6 +369,7 @@ test('reset forgets everything, settings too, at once', () => {
     justNow: false,
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
+    decimalSeparator: 'system',
   });
 });
 
@@ -627,4 +631,28 @@ test('the apps Quit All Apps keeps are kept, and only what is an app', () => {
   odd.setSettings({ quitAllKeep: [notes] });
   odd.reset();
   assert.deepEqual(odd.getSettings().quitAllKeep, []);
+});
+
+test('the calculator’s decimal sign is kept, and anything else read is not', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  assert.equal(store.getSettings().decimalSeparator, 'system');
+  store.setSettings({ decimalSeparator: 'comma' });
+  store.flush();
+  assert.equal(
+    new LauncherStore(filePath, () => t0).getSettings().decimalSeparator,
+    'comma',
+  );
+  for (const bad of [';', 'Comma', 1, null, ['point']]) {
+    const other = newFile();
+    writeFileSync(
+      other,
+      JSON.stringify({ v: 1, settings: { decimalSeparator: bad } }),
+    );
+    assert.equal(
+      new LauncherStore(other, () => t0).getSettings().decimalSeparator,
+      'system',
+      String(bad),
+    );
+  }
 });

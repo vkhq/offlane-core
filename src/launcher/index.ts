@@ -22,6 +22,10 @@ import {
   isRetention,
   MAX_EXCLUDED,
 } from '../../shared/launcher/clipboard';
+import {
+  isDecimalSetting,
+  numberStyle,
+} from '../../shared/launcher/calc/numbers';
 import { isExpiryMinutes } from '../../shared/launcher/clipboard/expiry';
 import { scriptIdOf } from '../../shared/launcher/scripts';
 import { snippetIdOf } from '../../shared/launcher/snippets';
@@ -1183,6 +1187,8 @@ export function createLauncherService(
   });
   const actionDeps: ActionDeps = {
     fx,
+    numbers: () =>
+      numberStyle(store.getSettings().decimalSeparator, deps.locale()),
     visible: () => face.visible(),
     catalog: deps.catalog,
     version: deps.version,
@@ -1503,6 +1509,7 @@ export function createLauncherService(
       confirmSeconds,
       justNow,
       moveKeys,
+      decimalSeparator,
       ...rest
     } = checkPatch(patch);
     if (moveKeys !== undefined) {
@@ -1512,6 +1519,8 @@ export function createLauncherService(
         moveKeys: { ...store.getSettings().moveKeys, ...moveKeys },
       });
     }
+    // The page is told how numbers are written on its next show.
+    if (decimalSeparator !== undefined) store.setSettings({ decimalSeparator });
     if (justNow !== undefined) {
       store.setSettings({ justNow });
       // Where screenshots go is read again, should it have moved.
@@ -1778,6 +1787,10 @@ export function createLauncherService(
         aliases: bindings.aliases(),
         quicklinks: quicklinks.summaries(),
         locale: deps.locale(),
+        numbers: numberStyle(
+          store.getSettings().decimalSeparator,
+          deps.locale(),
+        ),
         clipboardHistory: store.getSettings().clipboardHistory.enabled,
         pins: pins.state(),
         returnOnFile: store.getSettings().returnOnFile,
@@ -2154,9 +2167,15 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     confirmSeconds,
     justNow,
     moveKeys,
+    decimalSeparator,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
+  if (decimalSeparator !== undefined) {
+    if (!isDecimalSetting(decimalSeparator))
+      throw new Error('Not a decimal separator');
+    checked.decimalSeparator = decimalSeparator;
+  }
   if (justNow !== undefined) {
     if (typeof justNow !== 'boolean')
       throw new Error('justNow is not on or off');

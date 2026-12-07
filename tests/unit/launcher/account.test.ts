@@ -56,6 +56,7 @@ function sections(query: string, on: boolean, pins = noPins) {
       aliases: {},
       quicklinks: [],
       locale: 'en-GB',
+      numbers: { decimal: '.', group: ',', locale: 'en-GB' },
       clipboardHistory: false,
       pins,
       returnOnFile: 'open',

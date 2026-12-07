@@ -5,6 +5,8 @@ import type { FileKind } from '../fileKinds';
 import type { SettingValue } from '../tools';
 import type { SavedFile } from '../types';
 import type { CantRun } from './cantRun';
+import type { CalcParts } from './calc/highlight';
+import type { DecimalSetting, NumberStyle } from './calc/numbers';
 import type { CalcAnswer } from './calc/types';
 import type { ClipboardSettings, ClipKind, ExcludedApp } from './clipboard';
 import type { BindingRow } from './bindings';
@@ -63,6 +65,11 @@ export type ActionId =
   | 'trash'
   | 'copy-result'
   | 'copy-expression'
+  | 'copy-hex'
+  | 'copy-rgb'
+  | 'copy-hsl'
+  | 'copy-oklch'
+  | 'copy-swiftui'
   | 'fill'
   | 'edit'
   | 'delete'
@@ -148,6 +155,9 @@ export interface LauncherItem {
   confirm?: boolean;
   /** For a copy in clipboard history: what it is. */
   clip?: ClipKind;
+  /** For a calculation: its two lines in parts, to colour numbers, units
+   *  and operators differently, and the colours to show beside it. */
+  calc?: CalcParts;
   /** The short name it goes by of its own, shown beside it: a snippet's
    *  keyword. Typed alone, it puts the item first. */
   alias?: string;
@@ -365,8 +375,11 @@ export interface LauncherState {
   aliases: Record<string, string>;
   /** The links the person saved. */
   quicklinks: QuicklinkSummary[];
-  /** How numbers are written, as macOS is set: "de-DE". */
+  /** How dates and times are written, as macOS is set: "de-DE". */
   locale: string;
+  /** How the calculator reads and writes numbers: the Region's way, or
+   *  with the decimal sign chosen in Settings › Launcher. */
+  numbers: NumberStyle;
   /** Whether clipboard history is on: its command and its scope are. */
   clipboardHistory: boolean;
   /** What is pinned to the empty launcher, and what is never listed. */
@@ -420,6 +433,9 @@ export interface LauncherSettings {
   quitAllKeep: ExcludedApp[];
   /** The sets of ⌃ keys that move the selection: ⌃N and ⌃P, ⌃J and ⌃K. */
   moveKeys: MoveKeys;
+  /** The calculator's decimal sign: a comma, a point, or whichever the
+   *  Mac's Region has. */
+  decimalSeparator: DecimalSetting;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to

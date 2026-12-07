@@ -6,6 +6,7 @@
 // which it shows or carries out. Every method and topic here needs the
 // `launcher` scope, which no grant may hold. Types and names only: no
 // Electron, Node or React.
+import type { CalcAnswer } from '../launcher/calc/types';
 import type { Acted, Effect } from '../launcher/effects';
 import type { HeldState } from '../launcher/held';
 import type { TypedAnswer, TypedRequest } from '../launcher/params';
@@ -217,7 +218,14 @@ export interface LauncherMethods {
    *  one (actionMenu.ts) while nothing is typed; any other gets them all
    *  in one list, as before. */
   'launcher.actions': {
-    params: { itemId: string; filter?: string; submenus?: boolean };
+    params: {
+      itemId: string;
+      filter?: string;
+      submenus?: boolean;
+      /** For the calculator's answer, which only the face knows: a colour
+       *  is offered in every format. */
+      calc?: CalcAnswer;
+    };
     result: ActionDescriptor[];
   };
   /** Runs an item's action: what is done, and what the face must do. */

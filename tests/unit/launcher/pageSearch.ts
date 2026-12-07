@@ -11,10 +11,13 @@
 // changes with it.
 
 import type { ExternalToolId } from '../../../shared/externalTools';
+import type { NumberStyle } from '../../../shared/launcher/calc/numbers';
+import type { CalcAnswer } from '../../../shared/launcher/calc/types';
 import type { CantRun } from '../../../shared/launcher/cantRun';
 import {
   actionTitle,
   APP_COMMANDS,
+  calcRow,
   ITEM_ACTIONS,
   secondaryOf,
 } from '../../../shared/launcher/commands';
@@ -148,16 +151,12 @@ const commandItems: LauncherItem[] = APP_COMMANDS.filter(
   ...('confirm' in command && { confirm: command.confirm }),
 }));
 
-const answerItem = (answer: {
-  result: string;
-  expression: string;
-}): LauncherItem => ({
-  id: 'calc:answer',
-  source: 'calc',
-  title: answer.result,
-  subtitle: answer.expression,
-  actions: [...ITEM_ACTIONS.calc],
-});
+// The row is built by the shared code, as the page is to build it: its
+// parts to colour, a colour's swatch and its copy actions come with it.
+const answerItem = (
+  answer: CalcAnswer,
+  numbers: NumberStyle,
+): LauncherItem => ({ id: 'calc:answer', ...calcRow(answer, numbers) });
 
 // --- shared/launcher/suggestions.ts -----------------------------------------
 
@@ -315,7 +314,9 @@ export interface PageInput {
   refused: string | null;
   jobs: unknown[];
   finished: LauncherItem[];
-  calc: { result: string; expression: string } | null;
+  calc: CalcAnswer | null;
+  /** How the calculator writes numbers (the state's). */
+  numbers: NumberStyle;
   /** What main answered for the query: its apps, outputs and copies. */
   fromMain: ScoredItem[];
   outputs: LauncherItem[];
@@ -483,7 +484,10 @@ export function pageSearch(input: PageInput) {
       ? [
           { heading: 'Permission Needed', items: allow },
           { heading: 'Timer', items: timer ? [newTimerItem(timer)] : [] },
-          { heading: 'Calculator', items: calc ? [answerItem(calc)] : [] },
+          {
+            heading: 'Calculator',
+            items: calc ? [answerItem(calc, input.numbers)] : [],
+          },
           { heading: 'Results', items: hits },
           { heading: 'Files', items: files.items.slice(0, 5) },
           fallbacks,

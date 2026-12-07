@@ -142,5 +142,15 @@ describe('where copies are kept, as a setting', () => {
       () => checkPatch({ clipboardHistory: { deleteSaved: 'yes' } }),
       /deleteSaved is not yes or no/,
     );
+    for (const decimalSeparator of ['system', 'comma', 'point']) {
+      assert.deepEqual(checkPatch({ decimalSeparator }), { decimalSeparator });
+    }
+    for (const bad of [',', '.', 'auto', '', null, 1, true, {}]) {
+      assert.throws(
+        () => checkPatch({ decimalSeparator: bad }),
+        /Not a decimal separator/,
+        String(bad),
+      );
+    }
   });
 });

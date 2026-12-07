@@ -424,9 +424,9 @@ export function launcherMethods({
       },
       // Checked again against what was listed this show. The filter is
       // ours: the service is asked for the row's actions alone.
-      ({ itemId, filter, submenus }, ctx) => {
+      ({ itemId, filter, submenus, calc }, ctx) => {
         views(ctx);
-        const actions: ActionDescriptor[] = service.actions({ itemId });
+        const actions: ActionDescriptor[] = service.actions({ itemId, calc });
         // Typing searches every action as one list; sub-menus are for a
         // face that draws them, while nothing is typed.
         if (filter?.trim()) return filterActions(actions, filter);

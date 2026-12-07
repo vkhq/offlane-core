@@ -426,6 +426,129 @@ describe('each action lists what the old code did, in its order', () => {
     assert.deepEqual(done.effects, [{ kind: 'copy', text: '4' }, hide]);
   });
 
+  const colour = {
+    expression: '#e5432a → HSL',
+    result: 'hsl(8, 78.2%, 53.1%)',
+    copy: 'hsl(8, 78.2%, 53.1%)',
+  };
+
+  test('an answer that is a colour is copied in the format asked for', async () => {
+    const formats = {
+      'copy-hex': '#e5432a',
+      'copy-rgb': 'rgb(229, 67, 42)',
+      'copy-swiftui': 'Color(red: 0.898, green: 0.263, blue: 0.165)',
+    };
+    for (const [action, text] of Object.entries(formats)) {
+      const done = await run({
+        itemId: 'calc:answer',
+        action,
+        query: '#e5432a in hsl',
+        calc: colour,
+      });
+      assert.deepEqual(done.effects, [{ kind: 'copy', text }, hide], action);
+    }
+  });
+
+  test('the colour is the one typed, not the answer’s rounding of it', async () => {
+    // Half red and half blue is written #800080, which read back alone is
+    // a little more than half of each.
+    const mixed = { expression: 'x', result: '#800080', copy: '#800080' };
+    const typed = await run({
+      itemId: 'calc:answer',
+      action: 'copy-swiftui',
+      query: 'mix red and blue',
+      calc: mixed,
+    });
+    assert.deepEqual(typed.effects[0], {
+      kind: 'copy',
+      text: 'Color(red: 0.5, green: 0, blue: 0.5)',
+    });
+    const kept = await run({
+      itemId: 'calc:answer',
+      action: 'copy-swiftui',
+      query: '',
+      calc: mixed,
+    });
+    assert.deepEqual(kept.effects[0], {
+      kind: 'copy',
+      text: 'Color(red: 0.502, green: 0, blue: 0.502)',
+    });
+    // What was typed isn't this answer's: the answer itself is read.
+    const other = await run({
+      itemId: 'calc:answer',
+      action: 'copy-hex',
+      query: 'red',
+      calc: { expression: 'x', result: '#00f', copy: '#00f' },
+    });
+    assert.deepEqual(other.effects[0], { kind: 'copy', text: '#0000ff' });
+  });
+
+  test('a colour kept in Calculator History is copied from what was kept', async () => {
+    const kept = { ...colour, result: '#e5432a', copy: '#e5432a', at: 5 };
+    const fake = fakeDeps();
+    fake.deps.store.calcEntry = () => kept;
+    const acted = await fake.deps.fx.collect(() =>
+      runItem(
+        { itemId: 'calc:5', action: 'copy-rgb', query: 'anything' },
+        fake.deps,
+      ),
+    );
+    assert.deepEqual([...fake.batches.flat(), ...acted.effects][0], {
+      kind: 'copy',
+      text: 'rgb(229, 67, 42)',
+    });
+  });
+
+  test('a number is refused another format, and isn’t kept', async () => {
+    const kept: unknown[] = [];
+    for (const calc of [
+      { expression: '2 + 2', result: '4', copy: '4' },
+      { expression: '#fff on #e5432a', result: '3.9:1', copy: '3.9:1' },
+    ]) {
+      const fake = fakeDeps();
+      fake.deps.store.recordCalc = (answer) => void kept.push(answer);
+      await assert.rejects(
+        fake.deps.fx.collect(() =>
+          runItem(
+            { itemId: 'calc:answer', action: 'copy-hex', query: '', calc },
+            fake.deps,
+          ),
+        ),
+        /Not a colour/,
+      );
+      assert.deepEqual(fake.batches, []);
+    }
+    assert.deepEqual(kept, []);
+  });
+
+  test('the ⌘K panel offers a colour’s formats only for a colour', () => {
+    const { deps } = fakeDeps();
+    const titles = (request: object) =>
+      listActions(request, deps).map(({ title }) => title);
+    const plain = ['Copy Answer', 'Copy Calculation'];
+    assert.deepEqual(titles({ itemId: 'calc:answer', calc: colour }), [
+      ...plain,
+      'Copy as Hex',
+      'Copy as RGB',
+      'Copy as HSL',
+      'Copy as OKLCH',
+      'Copy as SwiftUI',
+    ]);
+    assert.deepEqual(
+      titles({
+        itemId: 'calc:answer',
+        calc: { expression: '2 + 2', result: '4', copy: '4' },
+      }),
+      plain,
+    );
+    // With no answer, or one that isn't an answer, only what any has.
+    assert.deepEqual(titles({ itemId: 'calc:answer' }), plain);
+    assert.deepEqual(
+      titles({ itemId: 'calc:answer', calc: { copy: '#fff' } }),
+      plain,
+    );
+  });
+
   test('anything not handed out this show is refused, asking nothing', async () => {
     for (const request of [
       { itemId: 'app:/bin/sh', action: 'open' },

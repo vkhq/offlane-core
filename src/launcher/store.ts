@@ -65,6 +65,7 @@ import {
   DEFAULT_MOVE_KEYS,
   readMoveKeys,
 } from '../../shared/launcher/moveKeys';
+import { isDecimalSetting } from '../../shared/launcher/calc/numbers';
 import type { LauncherSettings } from '../../shared/launcher/types';
 import { JsonFile } from '../storage/json-file';
 
@@ -467,6 +468,7 @@ export class LauncherStore {
       justNow = false,
       quitAllKeep = [],
       moveKeys = DEFAULT_MOVE_KEYS,
+      decimalSeparator = 'system',
     } = this.data.settings;
     return {
       enabled,
@@ -483,6 +485,7 @@ export class LauncherStore {
       justNow,
       quitAllKeep: [...quitAllKeep],
       moveKeys: { ...moveKeys },
+      decimalSeparator,
     };
   }
 
@@ -559,10 +562,15 @@ function clean(read: unknown): LauncherData {
       justNow,
       quitAllKeep,
       moveKeys,
+      decimalSeparator,
     } = read.settings;
     // A file from before there were sets has them as they start.
     if (moveKeys !== undefined) data.settings.moveKeys = readMoveKeys(moveKeys);
     if (typeof justNow === 'boolean') data.settings.justNow = justNow;
+    // The Region's own is the default, and isn't kept.
+    if (isDecimalSetting(decimalSeparator) && decimalSeparator !== 'system') {
+      data.settings.decimalSeparator = decimalSeparator;
+    }
     const kept = readExcluded(quitAllKeep);
     if (kept && kept.length > 0) data.settings.quitAllKeep = kept;
     if (returnOnFile === 'open' || returnOnFile === 'actions') {

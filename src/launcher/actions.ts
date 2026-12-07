@@ -14,6 +14,8 @@ import {
   checkRunRequest,
   type CommandId,
   describeActions,
+  calcRow,
+  COLOUR_ACTIONS,
   ITEM_ACTIONS,
   type KnownIds,
   mayDeepLink,
@@ -30,7 +32,19 @@ import {
 } from '../../shared/launcher/deepLink';
 import type { ExternalToolId } from '../../shared/externalTools';
 import type { FileKind } from '../../shared/fileKinds';
-import { calcItemId } from '../../shared/launcher/calc/types';
+import { colourOfAnswer } from '../../shared/launcher/calc/answer';
+import {
+  type ColourFormat,
+  readColour,
+  writeColour,
+} from '../../shared/launcher/calc/colour';
+import type { NumberStyle } from '../../shared/launcher/calc/numbers';
+import {
+  CALC_ANSWER_ID,
+  type CalcAnswer,
+  calcItemId,
+  checkAnswer,
+} from '../../shared/launcher/calc/types';
 import { Confirm } from '../../shared/launcher/confirm';
 import { formatAccelerator } from '../../shared/launcher/hotkey';
 import { fallbackUrl } from '../../shared/launcher/fallbacks';
@@ -137,6 +151,9 @@ export interface ActionDeps {
   catalog: ToolCatalog;
   /** The app's version, for About Launcher. */
   version: string;
+  /** How the calculator writes numbers now; with a decimal point where it
+   *  isn't said. */
+  numbers?: () => NumberStyle;
   /** Moves a file to the Trash. */
   trash: (file: string) => Promise<void>;
   /** Downloads, for Pause and Resume All Downloads. */
@@ -960,6 +977,17 @@ export function listActions(
   }
   const tools =
     item.kind === 'file' ? toolsFor(fileOf(item.itemId, deps), deps) : [];
+  if (item.kind === 'calc') {
+    // The answer to what is typed is the face's to give; one kept is ours.
+    const given =
+      item.itemId === CALC_ANSWER_ID && typeof request === 'object'
+        ? checkAnswer((request as { calc?: unknown } | null)?.calc)
+        : null;
+    const answer = given ?? deps.store.calcEntry(item.itemId);
+    return describeActions(item, [], [], answer).filter(
+      ({ id }) => deps.pins?.offers(item.itemId, id) ?? true,
+    );
+  }
   const actions = describeActions(
     item,
     tools,
@@ -1355,16 +1383,42 @@ function copyCalc(
 ): RunResult {
   const answer = run.calc ?? deps.store.calcEntry(run.itemId);
   if (!answer) throw new Error('Unknown calculation');
+  const format = COLOUR_ACTIONS[run.action];
+  // Refused before anything is kept: a number has no other format.
+  const colour = format && colourCopy(answer, format, run.calc && run.query);
+  if (format && !colour) throw new Error('Not a colour');
   if (run.calc) deps.store.recordCalc(run.calc);
   deps.walkthrough?.tried('sum');
   return copyText(
-    run.action === 'copy-result' ? answer.copy : answer.expression,
+    colour ?? (run.action === 'copy-result' ? answer.copy : answer.expression),
     deps,
   );
 }
 
+/** An answer that is a colour, in another format; null if it isn't one. */
+function colourCopy(
+  answer: CalcAnswer,
+  format: ColourFormat,
+  typed: string | undefined,
+): string | null {
+  // What was typed gives the colour exactly, where the answer is still its
+  // answer: what is copied has been rounded to be written.
+  const read = typed === undefined ? null : readColour(typed);
+  const exact =
+    read?.copy === answer.copy
+      ? read.copies.find((copy) => copy.format === format)
+      : undefined;
+  if (exact) return exact.value;
+  const colour = colourOfAnswer(answer);
+  return colour && writeColour(colour, format);
+}
+
 /** The calculations kept, as a view. */
+/** Numbers with a decimal point: what is written where nothing says. */
+const POINT: NumberStyle = { decimal: '.', group: ',' };
+
 function calcHistory(deps: ActionDeps): RunResult {
+  const numbers = deps.numbers?.() ?? POINT;
   return deps.views.push({
     type: 'list',
     title: 'Calculator History',
@@ -1373,11 +1427,8 @@ function calcHistory(deps: ActionDeps): RunResult {
         title: 'Copied Lately',
         items: deps.store.calcHistory().map((entry) => ({
           id: calcItemId(entry),
-          source: 'calc',
-          title: entry.result,
-          subtitle: entry.expression,
+          ...calcRow(entry, numbers),
           keywords: [entry.expression],
-          actions: [...ITEM_ACTIONS.calc],
         })),
       },
     ],

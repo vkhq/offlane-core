@@ -33,6 +33,7 @@ function answer(query: string, items: LauncherItem[] = []) {
       aliases: {},
       quicklinks: [],
       locale: 'en-GB',
+      numbers: { decimal: '.', group: ',', locale: 'en-GB' },
       clipboardHistory: false,
       pins: { pinned: [], hidden: [] },
       returnOnFile: 'open',

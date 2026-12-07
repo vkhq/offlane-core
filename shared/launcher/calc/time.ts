@@ -11,7 +11,8 @@ import {
   wallTime,
 } from '../clock';
 import { type Place, placeOf } from './cities';
-import { numberFormat, plainNumbers, separatorsOf } from './nl';
+import { plainNumbers, type Separators, separatorsOf } from './nl';
+import { type NumberStyle, writeNumber } from './numbers';
 import { readSpanSum, writeSpan } from './span';
 import type { CalcOutcome, Moment } from './types';
 
@@ -80,8 +81,8 @@ interface Span {
 }
 
 /** "3 weeks", "1 month and 2 days", "a week". */
-function spanOf(text: string, locale?: string, units = UNITS): Span | null {
-  const decimal = separatorsOf(locale).decimal === ',' ? /,(?=\d)/g : /(?!)/;
+function spanOf(text: string, numbers: Separators, units = UNITS): Span | null {
+  const decimal = numbers.decimal === ',' ? /,(?=\d)/g : /(?!)/;
   const plain = text
     .trim()
     .replace(decimal, '.')
@@ -89,7 +90,9 @@ function spanOf(text: string, locale?: string, units = UNITS): Span | null {
   if (!/^(?:\d+(?:\.\d+)?\s*[a-z]+(?:\s*(?:,|and)?\s*|$))+$/i.test(plain)) {
     return null;
   }
-  const span: Span = { minutes: 0, days: 0, months: 0, text: plain };
+  // Said back as it was typed, with the decimal sign in use.
+  const said = plain.replace(/(?<=\d)\.(?=\d)/g, numbers.decimal);
+  const span: Span = { minutes: 0, days: 0, months: 0, text: said };
   for (const [, amount, word] of plain.matchAll(
     /(\d+(?:\.\d+)?)\s*([a-z]+)/gi,
   )) {
@@ -132,7 +135,7 @@ export function durationOf(text: string, locale?: string): number | null {
   // "2h30" ends in minutes.
   const span = spanOf(
     bare.replace(/(\d\s*h)\s*(\d{1,2})$/, '$1 $2 min'),
-    locale,
+    separatorsOf(locale),
     TIMER_UNITS,
   );
   return span && !span.days && !span.months
@@ -301,6 +304,8 @@ export function readTime(
   input: string,
   locale: string | undefined,
   { now, timeZone }: Moment,
+  /** How numbers are written, where that isn't as the locale has it. */
+  numbers: NumberStyle = { ...separatorsOf(locale), locale },
 ): CalcOutcome | null {
   const text = input
     .trim()
@@ -309,15 +314,14 @@ export function readTime(
     .replace(/\s*(?:→|->)\s*/g, ' to ')
     .replace(/\s+/g, ' ');
   return (
-    readSpans(text, locale) ??
-    readClock(text, locale, now, timeZone) ??
-    readDates(text, locale, now, timeZone)
+    readSpans(text, numbers) ??
+    readClock(text, locale, now, timeZone, numbers) ??
+    readDates(text, locale, now, timeZone, numbers)
   );
 }
 
 /** 3h 20m + 45m */
-function readSpans(text: string, locale?: string): CalcOutcome | null {
-  const separators = separatorsOf(locale);
+function readSpans(text: string, separators: Separators): CalcOutcome | null {
   const sum = readSpanSum(plainNumbers(text, separators));
   if (!sum) return null;
   return answer(
@@ -336,7 +340,11 @@ const BREAK = / (?:for )?(?:an? )?(?:unpaid )?(?:lunch break|lunch|breaks?)$/i;
  * "9am to 5pm in hours". Times of day with lengths of time added or taken
  * away, the first of them a start and an end.
  */
-function readHours(text: string, locale?: string): CalcOutcome | null {
+function readHours(
+  text: string,
+  locale: string | undefined,
+  numbers: NumberStyle,
+): CalcOutcome | null {
   const range = new RegExp(
     `^(?:from )?${TIME} ?(?:to|-|until|till) ?${TIME}`,
     'i',
@@ -366,7 +374,7 @@ function readHours(text: string, locale?: string): CalcOutcome | null {
           : spanOf(
               // "a 45 min lunch": the "a" is the break's.
               length[1].replace(BREAK, '').replace(/^an? (?=\d)/i, ''),
-              locale,
+              numbers,
               TIMER_UNITS,
             );
       if (!length || !span || !span.minutes || span.days || span.months) {
@@ -391,7 +399,7 @@ function readHours(text: string, locale?: string): CalcOutcome | null {
   if (!wanted) return answer(writeMinutes(minutes), said);
   const [value, unit] = wanted[1] ? [total / 60, 'h'] : [minutes, 'min'];
   const write = (useGrouping: boolean) =>
-    `${numberFormat(locale, { maximumFractionDigits: 2, useGrouping }).format(value)} ${unit}`;
+    `${writeNumber(value, numbers, { maximumFractionDigits: 2, useGrouping })} ${unit}`;
   return {
     result: write(true),
     copy: write(false),
@@ -410,6 +418,7 @@ function readClock(
   locale: string | undefined,
   now: number,
   timeZone: string,
+  numbers: NumberStyle,
 ): CalcOutcome | null {
   const home: Place = { name: 'here', timeZone };
   const find = (name: string | undefined): Place | null =>
@@ -466,13 +475,13 @@ function readClock(
     );
   }
 
-  const hours = readHours(text, locale);
+  const hours = readHours(text, locale, numbers);
   if (hours) return hours;
 
   const local = wallTime(now, timeZone);
   // 5pm + 90 min
   match = new RegExp(`^${TIME} ?([+-]|plus|minus) ?(.+)$`, 'i').exec(text);
-  const span = match && spanOf(match[3], locale);
+  const span = match && spanOf(match[3], numbers);
   if (match && span) {
     const time = /^now$/i.test(match[1])
       ? minute(local) - dayOf(local)
@@ -540,6 +549,7 @@ function readDates(
   locale: string | undefined,
   now: number,
   timeZone: string,
+  numbers: Separators,
 ): CalcOutcome | null {
   const local = wallTime(now, timeZone);
   const today = dayOf(local);
@@ -626,12 +636,12 @@ function readDates(
   // in 3 weeks; 3 weeks ago; 3 weeks from today; 2 days before christmas
   match = /^in (.+)$/i.exec(text) ?? /^(.+) ago$/i.exec(text);
   if (match) {
-    const span = spanOf(match[1], locale);
+    const span = spanOf(match[1], numbers);
     const sign = / ago$/i.test(text) ? -1 : 1;
     return span && moved(span.minutes ? 'now' : 'today', span, sign);
   }
   match = /^(.+?) (from|after|before) (.+)$/i.exec(text);
-  const away = match && spanOf(match[1], locale);
+  const away = match && spanOf(match[1], numbers);
   if (match && away) {
     return moved(match[3], away, /^before$/i.test(match[2]) ? -1 : 1);
   }
@@ -640,7 +650,7 @@ function readDates(
   match = /^(.+?) ?(\+| - |plus|minus) ?(.+)$/i.exec(text);
   if (match) {
     const sign = /^(?:-|minus)$/i.test(match[2].trim()) ? -1 : 1;
-    const span = spanOf(match[3], locale);
+    const span = spanOf(match[3], numbers);
     if (span) return moved(match[1], span, sign);
     const [to, from] = [date(match[1]), date(match[3])];
     return sign < 0 && to !== null && from !== null

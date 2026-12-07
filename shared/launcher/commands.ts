@@ -1,6 +1,9 @@
 // The launcher's app commands, as data, and the check every run request
 // passes before main acts on it. No Electron, Node or React imports, so the
 // launcher page, main and the unit tests all load it.
+import { calcParts, colourOfAnswer } from './calc/answer';
+import type { Separators } from './calc/nl';
+import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
 import { isFallbackLink } from './fallbacks';
@@ -26,6 +29,7 @@ import type {
   ActionDescriptor,
   ActionGroup,
   ActionId,
+  LauncherItem,
   RunRequest,
   Source,
 } from './types';
@@ -241,7 +245,17 @@ export const ITEM_ACTIONS = {
   ],
   fallback: ['open'],
   context: ['open'],
-  calc: ['copy-result', 'copy-expression'],
+  // Those that copy a colour are offered only for an answer that is one
+  // (see calcActions).
+  calc: [
+    'copy-result',
+    'copy-expression',
+    'copy-hex',
+    'copy-rgb',
+    'copy-hsl',
+    'copy-oklch',
+    'copy-swiftui',
+  ],
   quicklink: QUICKLINK_ACTIONS,
   library: ['add'],
   timer: ['cancel-timer'],
@@ -346,6 +360,11 @@ const ACTION_TITLES: Record<ActionId, string> = {
   trash: 'Move to Trash',
   'copy-result': 'Copy Answer',
   'copy-expression': 'Copy Calculation',
+  'copy-hex': 'Copy as Hex',
+  'copy-rgb': 'Copy as RGB',
+  'copy-hsl': 'Copy as HSL',
+  'copy-oklch': 'Copy as OKLCH',
+  'copy-swiftui': 'Copy as SwiftUI',
   fill: 'Fill In…',
   edit: 'Edit Quicklink',
   delete: 'Delete Quicklink',
@@ -381,6 +400,41 @@ const ACTION_TITLES: Record<ActionId, string> = {
   undo: 'Undo: Move to Trash',
   repeat: 'Choose Again',
 };
+
+/** The actions that copy an answer that is a colour, and the format each
+ *  copies it in. */
+export const COLOUR_ACTIONS: Partial<Record<ActionId, ColourFormat>> = {
+  'copy-hex': 'hex',
+  'copy-rgb': 'rgb',
+  'copy-hsl': 'hsl',
+  'copy-oklch': 'oklch',
+  'copy-swiftui': 'swiftui',
+};
+
+/** What can be done to a calculation: a colour can be copied in every
+ *  format, and anything else only as it is. */
+export function calcActions(answer: Pick<CalcAnswer, 'copy'>): ActionId[] {
+  const all: readonly ActionId[] = ITEM_ACTIONS.calc;
+  return colourOfAnswer(answer)
+    ? [...all]
+    : all.filter((id) => !Object.hasOwn(COLOUR_ACTIONS, id));
+}
+
+/** A calculation's row, but for its id: its lines as they are and in parts
+ *  to colour, a colour's swatch, and what can be done to it. Every face
+ *  builds the row with this, so that each draws the same. */
+export function calcRow(
+  answer: CalcAnswer,
+  separators: Separators,
+): Pick<LauncherItem, 'source' | 'title' | 'subtitle' | 'calc' | 'actions'> {
+  return {
+    source: 'calc',
+    title: answer.result,
+    subtitle: answer.expression,
+    calc: calcParts(answer, separators),
+    actions: calcActions(answer),
+  };
+}
 
 /** Keys that do an action from a list, without the ⌘K panel. */
 export const ACTION_KEYS: Partial<Record<ActionId, string>> = {
@@ -734,9 +788,13 @@ export function describeActions(
   item: CheckedItem,
   tools: readonly { id: string; name: string }[] = [],
   quick: readonly { toolId: string; choice?: string; title: string }[] = [],
+  /** For a calculation: its answer, if it is known. A colour is offered in
+   *  every format; with no answer, only what any calculation has. */
+  calc: Pick<CalcAnswer, 'copy'> = { copy: '' },
 ): ActionDescriptor[] {
   const secondary = SECONDARY_ACTION[item.kind];
-  const all: readonly ActionId[] = ITEM_ACTIONS[item.kind];
+  const all: readonly ActionId[] =
+    item.kind === 'calc' ? calcActions(calc) : ITEM_ACTIONS[item.kind];
   const offered = all.filter(
     (id) =>
       (id !== 'set-hotkey' || mayHaveHotkey(item.itemId)) &&
