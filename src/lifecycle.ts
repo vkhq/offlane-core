@@ -199,9 +199,14 @@ export function showJobCommand(
   if (packaged) {
     const bundle = bundleOf(execPath);
     if (!bundle) return null;
+    // A new instance (-n): the core is itself a process of this bundle, so
+    // without it macOS takes the app as running already and starts nothing,
+    // and a click on a finished job's notification would open nothing. An
+    // app that is running takes the second start itself and shows the job.
+    // It comes to the front, as the person asked for it.
     return {
       file: '/usr/bin/open',
-      args: ['-a', bundle, '--args', SHOW_JOB_ARG, id],
+      args: ['-n', '-a', bundle, '--args', SHOW_JOB_ARG, id],
     };
   }
   return {

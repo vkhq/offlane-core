@@ -649,25 +649,28 @@ describe('notifications', () => {
 describe('starting the app and the core', () => {
   const packaged = '/Applications/Offlane.app/Contents/MacOS/Offlane';
 
-  test('a packaged app is opened through Launch Services to show a job', () => {
+  test('a packaged app is opened through Launch Services, as a new instance in front, to show a job', () => {
     assert.equal(bundleOf(packaged), '/Applications/Offlane.app');
-    assert.deepEqual(
-      showJobCommand('5f1c-aa', {
-        execPath: packaged,
-        argv: [packaged, '--core', '--login'],
-        packaged: true,
-      }),
-      {
-        file: '/usr/bin/open',
-        args: [
-          '-a',
-          '/Applications/Offlane.app',
-          '--args',
-          '--show-job',
-          '5f1c-aa',
-        ],
-      },
-    );
+    const command = showJobCommand('5f1c-aa', {
+      execPath: packaged,
+      argv: [packaged, '--core', '--login'],
+      packaged: true,
+    });
+    // Never in the background or hidden: the person clicked to see the job.
+    const options = command?.args.slice(0, command.args.indexOf('--args'));
+    assert.ok(options?.includes('-n'));
+    assert.ok(!options?.includes('-g') && !options?.includes('-j'));
+    assert.deepEqual(command, {
+      file: '/usr/bin/open',
+      args: [
+        '-n',
+        '-a',
+        '/Applications/Offlane.app',
+        '--args',
+        '--show-job',
+        '5f1c-aa',
+      ],
+    });
   });
 
   test('a development build runs its own binary again, without the core’s arguments', () => {
