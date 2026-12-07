@@ -15,6 +15,7 @@ import type { QuicklinkSummary } from './quicklinks';
 import type { LauncherView } from './views';
 import type { PinRow, PinState } from './pins';
 import type { HintId } from './hints';
+import type { MoveKeys } from './moveKeys';
 import type { Walkthrough } from './walkthrough';
 
 /** Where an item came from. */
@@ -374,6 +375,8 @@ export interface LauncherState {
   returnOnFile: LauncherSettings['returnOnFile'];
   /** How long the second ↵ may take, in milliseconds. */
   confirmMs: number;
+  /** The sets of ⌃ keys that move the selection (Settings › Launcher). */
+  moveKeys: MoveKeys;
   /** What was searched lately, the newest first, for ↑; memory only. */
   past: string[];
   /** The first-run hints still to show at the end of the empty launcher. */
@@ -415,6 +418,8 @@ export interface LauncherSettings {
   /** The apps Quit All Apps leaves open, besides Finder. Chosen in the
    *  launcher, not in a settings change. */
   quitAllKeep: ExcludedApp[];
+  /** The sets of ⌃ keys that move the selection: ⌃N and ⌃P, ⌃J and ⌃K. */
+  moveKeys: MoveKeys;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
@@ -425,8 +430,10 @@ export type OpenAtLogin = 'on' | 'off' | 'needs-approval';
 export type LauncherSettingsPatch = Partial<
   Omit<
     LauncherSettings,
-    'clipboardHistory' | 'scriptsFolder' | 'quitAllKeep'
+    'clipboardHistory' | 'scriptsFolder' | 'quitAllKeep' | 'moveKeys'
   > & {
+    /** Only the sets named change. */
+    moveKeys: Partial<MoveKeys>;
     openAtLogin: boolean;
     clipboardHistory: Partial<Omit<ClipboardSettings, 'excludedApps'>> & {
       /** With `persist: 'memory'`: the copies kept on disk may be deleted.

@@ -35,6 +35,7 @@ export function fakeLauncherService() {
       pins: { pinned: [], hidden: [] },
       returnOnFile: 'open',
       confirmMs: 2000,
+      moveKeys: { ctrlNP: true, ctrlJK: false },
       past: [],
       hints: [],
       walkthrough: null,

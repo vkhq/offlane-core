@@ -130,6 +130,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     confirmSeconds: 2,
     justNow: false,
     quitAllKeep: [],
+    moveKeys: { ctrlNP: true, ctrlJK: false },
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -172,6 +173,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     confirmSeconds: 2,
     justNow: false,
     quitAllKeep: [],
+    moveKeys: { ctrlNP: true, ctrlJK: false },
   });
 });
 
@@ -214,6 +216,7 @@ test('bad settings on disk fall back to the defaults', () => {
     confirmSeconds: 2,
     justNow: false,
     quitAllKeep: [],
+    moveKeys: { ctrlNP: true, ctrlJK: false },
   });
 });
 
@@ -362,6 +365,7 @@ test('reset forgets everything, settings too, at once', () => {
     confirmSeconds: 2,
     justNow: false,
     quitAllKeep: [],
+    moveKeys: { ctrlNP: true, ctrlJK: false },
   });
 });
 

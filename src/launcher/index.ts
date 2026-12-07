@@ -48,6 +48,7 @@ import {
   type LaunchMac,
   withLanguages,
 } from '../../shared/launcher/launch';
+import { checkMoveKeys } from '../../shared/launcher/moveKeys';
 import type { EngineArea, EngineOffer } from '../../shared/engines';
 import {
   macChoices,
@@ -1501,8 +1502,16 @@ export function createLauncherService(
       saveResults,
       confirmSeconds,
       justNow,
+      moveKeys,
       ...rest
     } = checkPatch(patch);
+    if (moveKeys !== undefined) {
+      // The page asks for its state each time it shows, so the next show
+      // moves by the new sets.
+      store.setSettings({
+        moveKeys: { ...store.getSettings().moveKeys, ...moveKeys },
+      });
+    }
     if (justNow !== undefined) {
       store.setSettings({ justNow });
       // Where screenshots go is read again, should it have moved.
@@ -1773,6 +1782,7 @@ export function createLauncherService(
         pins: pins.state(),
         returnOnFile: store.getSettings().returnOnFile,
         confirmMs: confirmTime(),
+        moveKeys: store.getSettings().moveKeys,
         past: [...pastSearches],
         hints: hints.state(),
         walkthrough: walkthrough.state(),
@@ -2143,8 +2153,10 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     saveResults,
     confirmSeconds,
     justNow,
+    moveKeys,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
+  if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (justNow !== undefined) {
     if (typeof justNow !== 'boolean')
       throw new Error('justNow is not on or off');

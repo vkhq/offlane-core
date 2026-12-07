@@ -61,6 +61,10 @@ import {
   readIds,
   readItemIds,
 } from '../../shared/launcher/pins';
+import {
+  DEFAULT_MOVE_KEYS,
+  readMoveKeys,
+} from '../../shared/launcher/moveKeys';
 import type { LauncherSettings } from '../../shared/launcher/types';
 import { JsonFile } from '../storage/json-file';
 
@@ -462,6 +466,7 @@ export class LauncherStore {
       confirmSeconds = 2,
       justNow = false,
       quitAllKeep = [],
+      moveKeys = DEFAULT_MOVE_KEYS,
     } = this.data.settings;
     return {
       enabled,
@@ -477,6 +482,7 @@ export class LauncherStore {
       confirmSeconds,
       justNow,
       quitAllKeep: [...quitAllKeep],
+      moveKeys: { ...moveKeys },
     };
   }
 
@@ -552,7 +558,10 @@ function clean(read: unknown): LauncherData {
       confirmSeconds,
       justNow,
       quitAllKeep,
+      moveKeys,
     } = read.settings;
+    // A file from before there were sets has them as they start.
+    if (moveKeys !== undefined) data.settings.moveKeys = readMoveKeys(moveKeys);
     if (typeof justNow === 'boolean') data.settings.justNow = justNow;
     const kept = readExcluded(quitAllKeep);
     if (kept && kept.length > 0) data.settings.quitAllKeep = kept;

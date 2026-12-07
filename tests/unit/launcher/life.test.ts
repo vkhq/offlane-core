@@ -557,6 +557,40 @@ describe(
       assert.equal(launcherOf(core).activity().clipboardHistory, 'off');
     });
 
+    test('a change to the movement keys reaches the page’s state, and only the set named changes', async () => {
+      const { core } = headless(() => {});
+      const { service } = launcherOf(core);
+      assert.deepEqual(service.state().moveKeys, {
+        ctrlNP: true,
+        ctrlJK: false,
+      });
+      const ctx: CallContext = {
+        principal: { kind: 'app' },
+        scopes: new Set(['launcher']),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      };
+      const set = await core.registry.call('launcher.settings.set', ctx, {
+        moveKeys: { ctrlJK: true },
+      });
+      assert.ok('result' in set, 'the change answers');
+      assert.deepEqual(service.state().moveKeys, {
+        ctrlNP: true,
+        ctrlJK: true,
+      });
+      assert.deepEqual(service.store.getSettings().moveKeys, {
+        ctrlNP: true,
+        ctrlJK: true,
+      });
+      // One that isn't on or off is refused, with nothing changed.
+      const bad = await core.registry.call('launcher.settings.set', ctx, {
+        moveKeys: { ctrlNP: 'off' },
+      });
+      assert.ok('error' in bad, 'the bad change is refused');
+      assert.equal(service.state().moveKeys.ctrlNP, true);
+    });
+
     test('the launcher’s methods answer with the service as it is now', async () => {
       const { core } = headless(() => {});
       const { service } = launcherOf(core);
