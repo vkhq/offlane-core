@@ -8,7 +8,7 @@
         "method": "challenge",
         "params": {
           "nonce": "0000000000000000000000000000000000000000000000000000000000000000",
-          "connection": "XM6mctkAUx_aIalM"
+          "connection": "S9YhMxPZwvI5fMwj"
         }
       }
     },
@@ -34,13 +34,13 @@
         "id": 1,
         "result": {
           "protocol": 1,
-          "core": "1.9.0",
+          "core": "1.10.0",
           "principal": {
             "kind": "launcher",
             "name": "Offlane Launcher"
           },
           "scopes": ["catalog.read", "launcher"],
-          "connection": "XM6mctkAUx_aIalM"
+          "connection": "S9YhMxPZwvI5fMwj"
         }
       }
     },
@@ -107,7 +107,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "holdHotkey",
-            "id": "SPrwZuRXDtJ1",
+            "id": "n6avaxE9OaFv",
             "accelerator": "Alt+Space"
           }
         }
@@ -126,9 +126,9 @@
             "runs": [],
             "timers": [
               {
-                "id": "74d5f1a2-4c8e-470b-93ff-3fd2174cd6e4",
+                "id": "7582bf31-4de5-406f-a3fe-3adb820aac26",
                 "name": "bread",
-                "ends": "0:47"
+                "ends": "7:17"
               }
             ],
             "clipboard": "on",
@@ -137,7 +137,7 @@
               "jobsLine": null,
               "downloads": []
             },
-            "nextTimer": 1796690872026
+            "nextTimer": 1796694433664
           }
         }
       }
@@ -286,7 +286,7 @@
         "id": 4,
         "method": "launcher.hotkeyResult",
         "params": {
-          "id": "SPrwZuRXDtJ1",
+          "id": "n6avaxE9OaFv",
           "ok": true
         }
       }
@@ -1159,7 +1159,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "97642706-563d-46a8-b72f-8944f6c5fa5e",
+            "viewId": "70668e81-1b6b-4f2f-83e0-0f681fb68259",
             "view": {
               "type": "list",
               "title": "Clipboard History",
@@ -1229,7 +1229,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "38215453-85e0-420e-8d9b-c93bf63419e0",
+            "viewId": "a109957f-bcc0-4d0d-bd79-ccabe9f448ed",
             "view": {
               "type": "form",
               "title": "Create Quicklink",
@@ -1323,10 +1323,10 @@
         "id": 11,
         "method": "launcher.submitForm",
         "params": {
-          "viewId": "38215453-85e0-420e-8d9b-c93bf63419e0",
+          "viewId": "a109957f-bcc0-4d0d-bd79-ccabe9f448ed",
           "values": {
             "template": "https://example.com/?q={query}",
-            "alias": "e2e391ba8",
+            "alias": "e2e98b22e",
             "icon": "",
             "openWith": "",
             "tags": ""
@@ -1354,7 +1354,7 @@
         "id": 12,
         "method": "launcher.native.search",
         "params": {
-          "text": "e2e391ba8",
+          "text": "e2e98b22e",
           "seq": 4
         }
       }
@@ -1373,10 +1373,10 @@
               "heading": "Results",
               "items": [
                 {
-                  "id": "quicklink:857721d0-94ad-4983-9eaa-32b98bdb2aa9",
+                  "id": "quicklink:004a2d0d-7012-4e05-97c7-48c146aa7242",
                   "source": "quicklink",
-                  "title": "e2e391ba8",
-                  "keywords": ["e2e391ba8"],
+                  "title": "e2e98b22e",
+                  "keywords": ["e2e98b22e"],
                   "symbol": "globe",
                   "actions": [
                     "open",
@@ -1392,7 +1392,7 @@
               ]
             },
             {
-              "heading": "Use “e2e391ba8” with…",
+              "heading": "Use “e2e98b22e” with…",
               "items": [
                 {
                   "id": "fallback:files",
@@ -1443,10 +1443,10 @@
           ],
           "notes": [],
           "aliases": {
-            "quicklink:857721d0-94ad-4983-9eaa-32b98bdb2aa9": "e2e391ba8"
+            "quicklink:004a2d0d-7012-4e05-97c7-48c146aa7242": "e2e98b22e"
           },
           "footers": {
-            "quicklink:857721d0-94ad-4983-9eaa-32b98bdb2aa9": [
+            "quicklink:004a2d0d-7012-4e05-97c7-48c146aa7242": [
               {
                 "label": "Open Quicklink",
                 "keys": ["↵"]
@@ -1729,14 +1729,14 @@
             "runs": [],
             "timers": [
               {
-                "id": "ad156119-b49d-41dd-a5ff-45b0398bff21",
+                "id": "02a3405e-5cbf-4b44-90f1-6b535256d662",
                 "name": "e2e tea",
-                "ends": "12:52"
+                "ends": "19:22"
               },
               {
-                "id": "74d5f1a2-4c8e-470b-93ff-3fd2174cd6e4",
+                "id": "7582bf31-4de5-406f-a3fe-3adb820aac26",
                 "name": "bread",
-                "ends": "0:47"
+                "ends": "7:17"
               }
             ],
             "clipboard": "on",
@@ -1745,7 +1745,7 @@
               "jobsLine": null,
               "downloads": []
             },
-            "nextTimer": 1796647972228
+            "nextTimer": 1796651533850
           }
         }
       }
@@ -1759,7 +1759,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "effects",
-            "id": "KfLeLaVvbXmq",
+            "id": "grsQ8Yy1_Y7A",
             "effects": [
               {
                 "kind": "hide"
@@ -1776,7 +1776,7 @@
         "id": 15,
         "method": "launcher.carriedOut",
         "params": {
-          "id": "KfLeLaVvbXmq",
+          "id": "grsQ8Yy1_Y7A",
           "ok": true
         }
       }
@@ -1825,7 +1825,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "effects",
-            "id": "SJPBIePo0Euu",
+            "id": "SRiAticsyq8R",
             "effects": [
               {
                 "kind": "show"
@@ -1842,7 +1842,7 @@
         "id": 17,
         "method": "launcher.carriedOut",
         "params": {
-          "id": "SJPBIePo0Euu",
+          "id": "SRiAticsyq8R",
           "ok": true
         }
       }
@@ -1856,7 +1856,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "choose",
-            "id": "ajlN5okKZHzb",
+            "id": "UqYgR3-boPY_",
             "choice": "files"
           }
         }
@@ -1877,7 +1877,7 @@
         "id": 18,
         "method": "launcher.chosen",
         "params": {
-          "id": "ajlN5okKZHzb",
+          "id": "UqYgR3-boPY_",
           "cancelled": true
         }
       }
@@ -2088,7 +2088,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "1be32d53-5d3b-479c-97c6-b9ba1370ca04",
+            "viewId": "a19fbec5-f590-4611-afa8-6fb7894f2f86",
             "view": {
               "type": "list",
               "title": "Clipboard History",
@@ -2133,7 +2133,7 @@
                       "id": "clip:1",
                       "source": "clip",
                       "clip": "text",
-                      "title": "offlane e2e 4a0cc626",
+                      "title": "offlane e2e 3c0263b2",
                       "actions": [
                         "copy-clip",
                         "pin",
@@ -2141,7 +2141,7 @@
                         "delete-all-clips"
                       ],
                       "detail": {
-                        "text": "offlane e2e 4a0cc626",
+                        "text": "offlane e2e 3c0263b2",
                         "metadata": [
                           {
                             "label": "Type",
@@ -2149,7 +2149,7 @@
                           },
                           {
                             "label": "Copied",
-                            "value": "Today at 12:47"
+                            "value": "Today at 19:17"
                           },
                           {
                             "label": "Size",
@@ -2184,7 +2184,146 @@
       "message": {
         "jsonrpc": "2.0",
         "id": 20,
-        "method": "launcher.hidden"
+        "method": "launcher.keys.set",
+        "params": {
+          "itemId": "command:history",
+          "alias": "hist"
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:settings",
+          "data": {
+            "enabled": true,
+            "hotkey": "Alt+Space",
+            "useFinderSelection": false,
+            "showInMenuBar": true,
+            "showOn": "cursor",
+            "notifyRuns": true,
+            "clipboardHistory": {
+              "enabled": true,
+              "retentionDays": 30,
+              "excludedApps": [
+                {
+                  "bundleId": "com.1password.1password",
+                  "name": "1Password"
+                },
+                {
+                  "bundleId": "com.agilebits.onepassword7",
+                  "name": "1Password 7"
+                },
+                {
+                  "bundleId": "com.bitwarden.desktop",
+                  "name": "Bitwarden"
+                },
+                {
+                  "bundleId": "com.apple.keychainaccess",
+                  "name": "Keychain Access"
+                },
+                {
+                  "bundleId": "com.apple.Passwords",
+                  "name": "Passwords"
+                }
+              ],
+              "tidyLinks": false,
+              "clearAfterMinutes": 0,
+              "clearOnLock": false,
+              "persist": "disk"
+            },
+            "scriptsFolder": null,
+            "returnOnFile": "open",
+            "saveResults": "folder",
+            "confirmSeconds": 2,
+            "justNow": false,
+            "quitAllKeep": [],
+            "moveKeys": {
+              "ctrlNP": true,
+              "ctrlJK": false
+            },
+            "decimalSeparator": "system",
+            "returnAfter": 0,
+            "escapeKey": "clear-first",
+            "interfaceSize": "default",
+            "slimStart": false,
+            "matchStrictness": "default",
+            "faviconSource": "none",
+            "noMatchRows": {
+              "order": [],
+              "hidden": []
+            },
+            "inputSource": null,
+            "hotkeyOk": true,
+            "openAtLogin": null,
+            "bindings": [
+              {
+                "itemId": "command:history",
+                "title": "History",
+                "alias": "hist"
+              }
+            ],
+            "pins": [],
+            "permissions": [
+              {
+                "name": "accessibility",
+                "state": "denied"
+              },
+              {
+                "name": "finder",
+                "state": "unknown"
+              },
+              {
+                "name": "system-events",
+                "state": "unknown"
+              }
+            ],
+            "scripts": {
+              "count": 0
+            },
+            "noMatchChoices": [
+              {
+                "id": "fallback:files",
+                "title": "Search Files",
+                "shown": true
+              },
+              {
+                "id": "fallback:google",
+                "title": "Search Google",
+                "shown": true
+              },
+              {
+                "id": "fallback:define",
+                "title": "Define Word",
+                "shown": true
+              },
+              {
+                "id": "fallback:duckduckgo",
+                "title": "Search DuckDuckGo",
+                "shown": true
+              },
+              {
+                "id": "fallback:youtube",
+                "title": "Search YouTube",
+                "shown": true
+              },
+              {
+                "id": "fallback:wikipedia",
+                "title": "Search Wikipedia",
+                "shown": true
+              },
+              {
+                "id": "fallback:maps",
+                "title": "Search Maps",
+                "shown": true
+              }
+            ],
+            "inputSources": []
+          }
+        }
       }
     },
     {
@@ -2192,6 +2331,515 @@
       "message": {
         "jsonrpc": "2.0",
         "id": 20,
+        "result": {
+          "page": {
+            "rows": [
+              {
+                "itemId": "launcher",
+                "kind": "launcher",
+                "title": "Show Launcher",
+                "hotkey": "Alt+Space",
+                "hotkeyOk": true,
+                "can": {
+                  "alias": false,
+                  "hotkey": true,
+                  "remove": false
+                },
+                "problems": []
+              },
+              {
+                "itemId": "command:history",
+                "kind": "command",
+                "title": "History",
+                "alias": "hist",
+                "can": {
+                  "alias": true,
+                  "hotkey": true,
+                  "remove": true
+                },
+                "problems": []
+              },
+              {
+                "itemId": "quicklink:3477ca1f-0a25-4bd4-8986-fbd8bb1a7bda",
+                "kind": "quicklink",
+                "title": "docs",
+                "can": {
+                  "alias": true,
+                  "hotkey": true,
+                  "remove": true
+                },
+                "alias": "docs",
+                "problems": []
+              },
+              {
+                "itemId": "quicklink:004a2d0d-7012-4e05-97c7-48c146aa7242",
+                "kind": "quicklink",
+                "title": "e2e98b22e",
+                "can": {
+                  "alias": true,
+                  "hotkey": true,
+                  "remove": true
+                },
+                "alias": "e2e98b22e",
+                "problems": []
+              },
+              {
+                "itemId": "quicklink:e0b7e2df-d90e-437f-a281-2bbe83967250",
+                "kind": "quicklink",
+                "title": "wiki",
+                "can": {
+                  "alias": true,
+                  "hotkey": true,
+                  "remove": true
+                },
+                "alias": "wiki",
+                "problems": []
+              },
+              {
+                "itemId": "snippet:e4ea3fa8a64e9279737dc854660d16d9",
+                "kind": "snippet",
+                "title": "Address",
+                "alias": "addr!",
+                "can": {
+                  "alias": true,
+                  "hotkey": false,
+                  "remove": true
+                },
+                "problems": []
+              },
+              {
+                "itemId": "snippet:0a0fba84749b345bf5d40d0a36f3b042",
+                "kind": "snippet",
+                "title": "Greeting",
+                "alias": "hi!",
+                "can": {
+                  "alias": true,
+                  "hotkey": false,
+                  "remove": true
+                },
+                "problems": []
+              }
+            ],
+            "total": 7,
+            "suggestions": [
+              {
+                "itemId": "command:create-quicklink",
+                "title": "Create Quicklink",
+                "hotkey": "Control+Alt+C"
+              },
+              {
+                "itemId": "command:clipboard-history",
+                "title": "Clipboard History",
+                "hotkey": "Control+Alt+H"
+              },
+              {
+                "itemId": "command:create-snippet",
+                "title": "Create Snippet",
+                "hotkey": "Control+Alt+S"
+              },
+              {
+                "itemId": "command:choose-file",
+                "title": "Choose a File…",
+                "hotkey": "Control+Alt+A"
+              }
+            ],
+            "systemKnown": true
+          }
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 21,
+        "method": "launcher.keys.get"
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 21,
+        "result": {
+          "rows": [
+            {
+              "itemId": "launcher",
+              "kind": "launcher",
+              "title": "Show Launcher",
+              "hotkey": "Alt+Space",
+              "hotkeyOk": true,
+              "can": {
+                "alias": false,
+                "hotkey": true,
+                "remove": false
+              },
+              "problems": []
+            },
+            {
+              "itemId": "command:history",
+              "kind": "command",
+              "title": "History",
+              "alias": "hist",
+              "can": {
+                "alias": true,
+                "hotkey": true,
+                "remove": true
+              },
+              "problems": []
+            },
+            {
+              "itemId": "quicklink:3477ca1f-0a25-4bd4-8986-fbd8bb1a7bda",
+              "kind": "quicklink",
+              "title": "docs",
+              "can": {
+                "alias": true,
+                "hotkey": true,
+                "remove": true
+              },
+              "alias": "docs",
+              "problems": []
+            },
+            {
+              "itemId": "quicklink:004a2d0d-7012-4e05-97c7-48c146aa7242",
+              "kind": "quicklink",
+              "title": "e2e98b22e",
+              "can": {
+                "alias": true,
+                "hotkey": true,
+                "remove": true
+              },
+              "alias": "e2e98b22e",
+              "problems": []
+            },
+            {
+              "itemId": "quicklink:e0b7e2df-d90e-437f-a281-2bbe83967250",
+              "kind": "quicklink",
+              "title": "wiki",
+              "can": {
+                "alias": true,
+                "hotkey": true,
+                "remove": true
+              },
+              "alias": "wiki",
+              "problems": []
+            },
+            {
+              "itemId": "snippet:e4ea3fa8a64e9279737dc854660d16d9",
+              "kind": "snippet",
+              "title": "Address",
+              "alias": "addr!",
+              "can": {
+                "alias": true,
+                "hotkey": false,
+                "remove": true
+              },
+              "problems": []
+            },
+            {
+              "itemId": "snippet:0a0fba84749b345bf5d40d0a36f3b042",
+              "kind": "snippet",
+              "title": "Greeting",
+              "alias": "hi!",
+              "can": {
+                "alias": true,
+                "hotkey": false,
+                "remove": true
+              },
+              "problems": []
+            }
+          ],
+          "total": 7,
+          "suggestions": [
+            {
+              "itemId": "command:create-quicklink",
+              "title": "Create Quicklink",
+              "hotkey": "Control+Alt+C"
+            },
+            {
+              "itemId": "command:clipboard-history",
+              "title": "Clipboard History",
+              "hotkey": "Control+Alt+H"
+            },
+            {
+              "itemId": "command:create-snippet",
+              "title": "Create Snippet",
+              "hotkey": "Control+Alt+S"
+            },
+            {
+              "itemId": "command:choose-file",
+              "title": "Choose a File…",
+              "hotkey": "Control+Alt+A"
+            }
+          ],
+          "systemKnown": true
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "method": "launcher.keys.set",
+        "params": {
+          "itemId": "command:history",
+          "alias": null
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "event",
+        "params": {
+          "topic": "launcher:settings",
+          "data": {
+            "enabled": true,
+            "hotkey": "Alt+Space",
+            "useFinderSelection": false,
+            "showInMenuBar": true,
+            "showOn": "cursor",
+            "notifyRuns": true,
+            "clipboardHistory": {
+              "enabled": true,
+              "retentionDays": 30,
+              "excludedApps": [
+                {
+                  "bundleId": "com.1password.1password",
+                  "name": "1Password"
+                },
+                {
+                  "bundleId": "com.agilebits.onepassword7",
+                  "name": "1Password 7"
+                },
+                {
+                  "bundleId": "com.bitwarden.desktop",
+                  "name": "Bitwarden"
+                },
+                {
+                  "bundleId": "com.apple.keychainaccess",
+                  "name": "Keychain Access"
+                },
+                {
+                  "bundleId": "com.apple.Passwords",
+                  "name": "Passwords"
+                }
+              ],
+              "tidyLinks": false,
+              "clearAfterMinutes": 0,
+              "clearOnLock": false,
+              "persist": "disk"
+            },
+            "scriptsFolder": null,
+            "returnOnFile": "open",
+            "saveResults": "folder",
+            "confirmSeconds": 2,
+            "justNow": false,
+            "quitAllKeep": [],
+            "moveKeys": {
+              "ctrlNP": true,
+              "ctrlJK": false
+            },
+            "decimalSeparator": "system",
+            "returnAfter": 0,
+            "escapeKey": "clear-first",
+            "interfaceSize": "default",
+            "slimStart": false,
+            "matchStrictness": "default",
+            "faviconSource": "none",
+            "noMatchRows": {
+              "order": [],
+              "hidden": []
+            },
+            "inputSource": null,
+            "hotkeyOk": true,
+            "openAtLogin": null,
+            "bindings": [],
+            "pins": [],
+            "permissions": [
+              {
+                "name": "accessibility",
+                "state": "denied"
+              },
+              {
+                "name": "finder",
+                "state": "unknown"
+              },
+              {
+                "name": "system-events",
+                "state": "unknown"
+              }
+            ],
+            "scripts": {
+              "count": 0
+            },
+            "noMatchChoices": [
+              {
+                "id": "fallback:files",
+                "title": "Search Files",
+                "shown": true
+              },
+              {
+                "id": "fallback:google",
+                "title": "Search Google",
+                "shown": true
+              },
+              {
+                "id": "fallback:define",
+                "title": "Define Word",
+                "shown": true
+              },
+              {
+                "id": "fallback:duckduckgo",
+                "title": "Search DuckDuckGo",
+                "shown": true
+              },
+              {
+                "id": "fallback:youtube",
+                "title": "Search YouTube",
+                "shown": true
+              },
+              {
+                "id": "fallback:wikipedia",
+                "title": "Search Wikipedia",
+                "shown": true
+              },
+              {
+                "id": "fallback:maps",
+                "title": "Search Maps",
+                "shown": true
+              }
+            ],
+            "inputSources": []
+          }
+        }
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "result": {
+          "page": {
+            "rows": [
+              {
+                "itemId": "launcher",
+                "kind": "launcher",
+                "title": "Show Launcher",
+                "hotkey": "Alt+Space",
+                "hotkeyOk": true,
+                "can": {
+                  "alias": false,
+                  "hotkey": true,
+                  "remove": false
+                },
+                "problems": []
+              },
+              {
+                "itemId": "quicklink:3477ca1f-0a25-4bd4-8986-fbd8bb1a7bda",
+                "kind": "quicklink",
+                "title": "docs",
+                "can": {
+                  "alias": true,
+                  "hotkey": true,
+                  "remove": true
+                },
+                "alias": "docs",
+                "problems": []
+              },
+              {
+                "itemId": "quicklink:004a2d0d-7012-4e05-97c7-48c146aa7242",
+                "kind": "quicklink",
+                "title": "e2e98b22e",
+                "can": {
+                  "alias": true,
+                  "hotkey": true,
+                  "remove": true
+                },
+                "alias": "e2e98b22e",
+                "problems": []
+              },
+              {
+                "itemId": "quicklink:e0b7e2df-d90e-437f-a281-2bbe83967250",
+                "kind": "quicklink",
+                "title": "wiki",
+                "can": {
+                  "alias": true,
+                  "hotkey": true,
+                  "remove": true
+                },
+                "alias": "wiki",
+                "problems": []
+              },
+              {
+                "itemId": "snippet:e4ea3fa8a64e9279737dc854660d16d9",
+                "kind": "snippet",
+                "title": "Address",
+                "alias": "addr!",
+                "can": {
+                  "alias": true,
+                  "hotkey": false,
+                  "remove": true
+                },
+                "problems": []
+              },
+              {
+                "itemId": "snippet:0a0fba84749b345bf5d40d0a36f3b042",
+                "kind": "snippet",
+                "title": "Greeting",
+                "alias": "hi!",
+                "can": {
+                  "alias": true,
+                  "hotkey": false,
+                  "remove": true
+                },
+                "problems": []
+              }
+            ],
+            "total": 6,
+            "suggestions": [
+              {
+                "itemId": "command:create-quicklink",
+                "title": "Create Quicklink",
+                "hotkey": "Control+Alt+C"
+              },
+              {
+                "itemId": "command:clipboard-history",
+                "title": "Clipboard History",
+                "hotkey": "Control+Alt+H"
+              },
+              {
+                "itemId": "command:create-snippet",
+                "title": "Create Snippet",
+                "hotkey": "Control+Alt+S"
+              },
+              {
+                "itemId": "command:choose-file",
+                "title": "Choose a File…",
+                "hotkey": "Control+Alt+A"
+              }
+            ],
+            "systemKnown": true
+          }
+        }
+      }
+    },
+    {
+      "from": "client",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 23,
+        "method": "launcher.hidden"
+      }
+    },
+    {
+      "from": "core",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 23,
         "result": null
       }
     }
