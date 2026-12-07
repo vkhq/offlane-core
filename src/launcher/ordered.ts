@@ -27,7 +27,12 @@ import {
 } from '../../shared/launcher/commands';
 import type { NumberStyle } from '../../shared/launcher/calc/numbers';
 import type { CalcAnswer } from '../../shared/launcher/calc/types';
-import { fallbackItems } from '../../shared/launcher/fallbacks';
+import {
+  arrangeFallbacks,
+  DEFAULT_NO_MATCH,
+  fallbackItems,
+} from '../../shared/launcher/fallbacks';
+import { showsSlim } from '../../shared/launcher/panel';
 import {
   FINDER_REFUSED_ID,
   type FinderContext,
@@ -237,7 +242,14 @@ export interface OrderedInput {
     | 'pins'
     | 'returnOnFile'
     | 'hints'
-  >;
+  > &
+    // Settings › Launcher's later choices: as they start, where not given.
+    Partial<
+      Pick<
+        LauncherState,
+        'matchStrictness' | 'noMatchRows' | 'slimStart' | 'walkthrough'
+      >
+    >;
   /** The tools there are. */
   tools: readonly ToolRow[];
   /** The service's answer to the same search: its apps (and snippets and
@@ -452,6 +464,7 @@ function listedSections(input: OrderedInput): Section[] {
     frecency: state.frecency,
     affinity: state.affinity,
     aliases: state.aliases,
+    strictness: state.matchStrictness,
   };
   const commands = state.clipboardHistory
     ? commandItems
@@ -589,9 +602,14 @@ function listedSections(input: OrderedInput): Section[] {
         { heading: 'Files', items: files.items.slice(0, INLINE_FILES) },
         {
           heading: `Use “${text.trim()}” with…`,
-          // The person's scripts that take what is typed come last.
+          // The person's scripts that take what is typed come last, unless
+          // Settings › Launcher orders the rows another way; rows hidden
+          // there are left out.
           items: ready
-            ? [...fallbackItems, ...(input.main.fallbacks ?? [])]
+            ? arrangeFallbacks(
+                [...fallbackItems, ...(input.main.fallbacks ?? [])],
+                state.noMatchRows ?? DEFAULT_NO_MATCH,
+              )
             : [],
         },
       ]
@@ -743,6 +761,19 @@ export function orderedNotes(input: OrderedInput, rows: number): NativeNote[] {
   return notes;
 }
 
+/** Whether only the search field shows: Slim Start is on, nothing is typed,
+ *  and nothing has to be seen (see showsSlim). */
+export function startsSlim(input: OrderedInput): boolean {
+  const { finished, running, refused, finder } = input.shown;
+  return showsSlim(input.state.slimStart ?? false, {
+    query: input.query,
+    held: !!input.held,
+    walkthrough: !!input.state.walkthrough,
+    runs: finished.length > 0 || running,
+    note: refused !== null || finder !== null,
+  });
+}
+
 /**
  * The whole answer for what is typed: sections, notes, the person's aliases
  * of the rows shown, each row's footer and what ⌘↵ runs on it. `done` says
@@ -751,6 +782,19 @@ export function orderedNotes(input: OrderedInput, rows: number): NativeNote[] {
 export function orderedAnswer(
   input: OrderedInput,
 ): Omit<NativeSearchAnswer, 'seq' | 'part'> {
+  // Slim Start: nothing is listed until something is typed, so nothing a
+  // person can't see is selected or run by ↵.
+  if (startsSlim(input)) {
+    return {
+      done: true,
+      sections: [],
+      notes: [],
+      aliases: {},
+      footers: {},
+      secondary: {},
+      slim: true,
+    };
+  }
   const sections = orderedSections(input);
   const rows = sections.flatMap(({ items }) => items);
   const aliases: Record<string, string> = {};

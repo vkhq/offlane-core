@@ -59,6 +59,9 @@ export interface QuicklinkDeps {
   views: Views;
   /** The installed apps, to open with. */
   apps: () => readonly AppEntry[];
+  /** The key a link's site's own icon is asked for by, where Settings ›
+   *  Launcher has a source for them and the link goes to a site. */
+  faviconKey?: (template: string) => string | undefined;
   /** Whether something that isn't a quicklink has an alias, or what has it
    *  (a snippet, by its keyword). */
   aliasTaken?: (alias: string) => boolean | string | null;
@@ -111,7 +114,11 @@ export class Quicklinks {
     const apps = new Map(this.deps.apps().map((app) => [app.path, app]));
     return this.deps.store.quicklinks().map((link) => {
       const app = link.openWith ? apps.get(link.openWith) : undefined;
-      return summaryOf(link, app && iconKey(app));
+      // The app it opens in says more than the site it goes to.
+      return summaryOf(
+        link,
+        app ? iconKey(app) : this.deps.faviconKey?.(link.template),
+      );
     });
   }
 

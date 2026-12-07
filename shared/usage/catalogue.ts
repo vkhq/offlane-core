@@ -162,7 +162,7 @@ export const TRACKED_SETTINGS = {
   launcher_hotkey: [],
   launcher_open_at_login: ON_OFF,
   launcher_show_in_menu_bar: ON_OFF,
-  launcher_show_on: ['cursor', 'key-window'],
+  launcher_show_on: ['cursor', 'main', 'key-window'],
   launcher_use_finder_selection: ON_OFF,
   launcher_notify_runs: ON_OFF,
   launcher_return_on_file: ['open', 'actions'],

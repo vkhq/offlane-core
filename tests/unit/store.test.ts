@@ -132,6 +132,14 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
+    returnAfter: 0,
+    escapeKey: 'clear-first',
+    interfaceSize: 'default',
+    slimStart: false,
+    matchStrictness: 'default',
+    faviconSource: 'none',
+    noMatchRows: { order: [], hidden: [] },
+    inputSource: null,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -176,6 +184,14 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
+    returnAfter: 0,
+    escapeKey: 'clear-first',
+    interfaceSize: 'default',
+    slimStart: false,
+    matchStrictness: 'default',
+    faviconSource: 'none',
+    noMatchRows: { order: [], hidden: [] },
+    inputSource: null,
   });
 });
 
@@ -220,6 +236,14 @@ test('bad settings on disk fall back to the defaults', () => {
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
+    returnAfter: 0,
+    escapeKey: 'clear-first',
+    interfaceSize: 'default',
+    slimStart: false,
+    matchStrictness: 'default',
+    faviconSource: 'none',
+    noMatchRows: { order: [], hidden: [] },
+    inputSource: null,
   });
 });
 
@@ -370,6 +394,14 @@ test('reset forgets everything, settings too, at once', () => {
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
+    returnAfter: 0,
+    escapeKey: 'clear-first',
+    interfaceSize: 'default',
+    slimStart: false,
+    matchStrictness: 'default',
+    faviconSource: 'none',
+    noMatchRows: { order: [], hidden: [] },
+    inputSource: null,
   });
 });
 
@@ -655,4 +687,80 @@ test('the calculator’s decimal sign is kept, and anything else read is not', (
       String(bad),
     );
   }
+});
+
+test('the panel’s later settings are kept, and anything else read is as it starts', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.setSettings({
+    showOn: 'main',
+    returnAfter: 'never',
+    escapeKey: 'close',
+    interfaceSize: 'small',
+    slimStart: true,
+    matchStrictness: 'loose',
+    faviconSource: 'proxy',
+    noMatchRows: { order: ['fallback:maps'], hidden: ['fallback:google'] },
+    inputSource: 'com.apple.keylayout.ABC',
+  });
+  store.flush();
+  const read = new LauncherStore(filePath, () => t0);
+  const kept = read.getSettings();
+  assert.equal(kept.showOn, 'main');
+  assert.equal(kept.returnAfter, 'never');
+  assert.equal(kept.escapeKey, 'close');
+  assert.equal(kept.interfaceSize, 'small');
+  assert.equal(kept.slimStart, true);
+  assert.equal(kept.matchStrictness, 'loose');
+  assert.equal(kept.faviconSource, 'proxy');
+  assert.deepEqual(kept.noMatchRows, {
+    order: ['fallback:maps'],
+    hidden: ['fallback:google'],
+  });
+  assert.equal(kept.inputSource, 'com.apple.keylayout.ABC');
+  // Ranking in main is as strict as the setting.
+  assert.equal(read.learnt().strictness, 'loose');
+  assert.equal(
+    new LauncherStore(newFile(), () => t0).learnt().strictness,
+    'default',
+  );
+  // What is handed out is a copy: changing it changes nothing kept.
+  kept.noMatchRows.hidden.push('fallback:maps');
+  assert.deepEqual(read.getSettings().noMatchRows.hidden, ['fallback:google']);
+
+  const other = newFile();
+  writeFileSync(
+    other,
+    JSON.stringify({
+      v: 1,
+      settings: {
+        showOn: 'primary',
+        returnAfter: 45,
+        escapeKey: 'hide',
+        interfaceSize: 2,
+        slimStart: 'yes',
+        matchStrictness: 'exact',
+        faviconSource: 'https://example.com/',
+        noMatchRows: { order: ['../etc'], hidden: 'all' },
+        inputSource: 'not an id',
+      },
+    }),
+  );
+  const odd = new LauncherStore(other, () => t0).getSettings();
+  assert.equal(odd.showOn, 'cursor');
+  assert.equal(odd.returnAfter, 0);
+  assert.equal(odd.escapeKey, 'clear-first');
+  assert.equal(odd.interfaceSize, 'default');
+  assert.equal(odd.slimStart, false);
+  assert.equal(odd.matchStrictness, 'default');
+  // Nothing is asked for over the network unless a source was chosen.
+  assert.equal(odd.faviconSource, 'none');
+  assert.deepEqual(odd.noMatchRows, { order: [], hidden: [] });
+  assert.equal(odd.inputSource, null);
+  // A reset puts each back as it starts.
+  read.reset();
+  assert.deepEqual(
+    read.getSettings(),
+    new LauncherStore(newFile(), () => t0).getSettings(),
+  );
 });

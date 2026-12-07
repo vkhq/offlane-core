@@ -406,7 +406,7 @@ export function launcherMethods({
       screens.shown(connection(ctx), true);
       // What the last show was told is gone before this one is told more.
       screens.forgetShow();
-      service.shown();
+      return { kept: service.shown() };
     }),
     launcherMethod('launcher.hidden', none, (_, ctx) => {
       screens.shown(connection(ctx), false);

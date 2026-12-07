@@ -187,6 +187,9 @@ export interface NativeSearchAnswer {
   /** What ⌘↵ runs on each row, by row id; a row without one has nothing
    *  for ⌘↵. ↵ runs the first of the row's own `actions`. */
   secondary: Record<string, ActionId>;
+  /** Slim Start: only the search field shows, and there are no rows,
+   *  until something is typed. */
+  slim?: true;
 }
 
 /** Each method's params and result. A method with no params takes nothing
@@ -199,10 +202,15 @@ export interface LauncherMethods {
   'launcher.cancel': { params: undefined; result: void };
   /** Something typed was searched and used, kept for ↑. */
   'launcher.searched': { params: { text: string }; result: void };
-  /** The panel is about to show. */
-  'launcher.shown': { params: undefined; result: void };
-  /** The panel has hidden and its page cleared itself: what was found for
-   *  that show is forgotten. */
+  /** The panel is about to show. `kept` says what it shows: what it had as
+   *  it hid (what was typed, and the view it was in), whose rows can still
+   *  be run, or main search with nothing typed. The core decides, by how
+   *  long Settings › Launcher keeps a hidden panel's place, so a face keeps
+   *  what it drew until it has asked, and clears itself when told false. */
+  'launcher.shown': { params: undefined; result: { kept: boolean } };
+  /** The panel has hidden. What was found for that show is forgotten at
+   *  once, or, where Settings › Launcher keeps its place, once that time
+   *  is up. */
   'launcher.hidden': { params: undefined; result: void };
   /** The search answered as it is drawn: sections in order, notes,
    *  aliases, footers and what ⌘↵ runs. Later parts come on

@@ -591,6 +591,181 @@ describe(
       assert.equal(service.state().moveKeys.ctrlNP, true);
     });
 
+    test('the panel’s later settings are kept, reach a face’s state, and refuse what isn’t a choice', async () => {
+      const { core } = headless(() => {});
+      const { service } = launcherOf(core);
+      const ctx: CallContext = {
+        principal: { kind: 'app' },
+        scopes: new Set(['launcher']),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      };
+      const set = (patch: unknown) =>
+        core.registry.call('launcher.settings.set', ctx, patch);
+      // As they start.
+      const before = service.state();
+      assert.equal(before.escapeKey, 'clear-first');
+      assert.equal(before.interfaceSize, 'default');
+      assert.equal(before.slimStart, false);
+      assert.equal(before.matchStrictness, 'default');
+      assert.deepEqual(before.noMatchRows, { order: [], hidden: [] });
+      const kept = service.store.getSettings();
+      assert.equal(kept.showOn, 'cursor');
+      assert.equal(kept.returnAfter, 0);
+      assert.equal(kept.faviconSource, 'none');
+      assert.equal(kept.inputSource, null);
+
+      const changed = await set({
+        showOn: 'main',
+        returnAfter: 90,
+        escapeKey: 'close',
+        interfaceSize: 'large',
+        slimStart: true,
+        matchStrictness: 'strict',
+        faviconSource: 'site',
+        noMatchRows: { hidden: ['fallback:google'] },
+      });
+      assert.ok('result' in changed, 'the change answers');
+      const after = service.state();
+      assert.equal(after.escapeKey, 'close');
+      assert.equal(after.interfaceSize, 'large');
+      assert.equal(after.slimStart, true);
+      assert.equal(after.matchStrictness, 'strict');
+      assert.deepEqual(after.noMatchRows, {
+        order: [],
+        hidden: ['fallback:google'],
+      });
+      const now = service.store.getSettings();
+      assert.equal(now.showOn, 'main');
+      assert.equal(now.returnAfter, 90);
+      assert.equal(now.faviconSource, 'site');
+      // Only the list named changes.
+      await set({ noMatchRows: { order: ['fallback:maps'] } });
+      assert.deepEqual(service.state().noMatchRows, {
+        order: ['fallback:maps'],
+        hidden: ['fallback:google'],
+      });
+      // Settings is told every row there is, in the order kept.
+      const state = await core.registry.call('launcher.settings.get', ctx, {});
+      assert.ok('result' in state);
+      const { noMatchChoices, inputSources } = state.result as {
+        noMatchChoices: { id: string; shown: boolean }[];
+        inputSources: unknown[];
+      };
+      assert.equal(noMatchChoices[0].id, 'fallback:maps');
+      assert.deepEqual(
+        noMatchChoices.filter(({ shown }) => !shown).map(({ id }) => id),
+        ['fallback:google'],
+      );
+      // No native part here: there are no input sources to choose from.
+      assert.deepEqual(inputSources, []);
+
+      // Each refuses what isn't one of its choices, with nothing changed.
+      const bad: Record<string, unknown>[] = [
+        { showOn: 'primary' },
+        { returnAfter: 60 },
+        { returnAfter: '30' },
+        { escapeKey: 'hide' },
+        { interfaceSize: 'huge' },
+        { slimStart: 'yes' },
+        { matchStrictness: 'exact' },
+        { faviconSource: 'https://example.com/' },
+        { noMatchRows: ['fallback:google'] },
+        { noMatchRows: { hidden: ['tool:compress-video'] } },
+        { inputSource: 7 },
+        { inputSource: 'not an id' },
+        // One this Mac hasn't turned on, or can't switch to.
+        { inputSource: 'com.example.keylayout.Nowhere' },
+      ];
+      const settled = JSON.stringify(service.store.getSettings());
+      for (const patch of bad) {
+        const refused = await set(patch);
+        assert.ok('error' in refused, JSON.stringify(patch));
+        assert.equal(
+          JSON.stringify(service.store.getSettings()),
+          settled,
+          JSON.stringify(patch),
+        );
+      }
+      // None can always be chosen.
+      assert.ok('result' in (await set({ inputSource: null })));
+    });
+
+    test('the panel keeps its place for as long as Settings says, and is told so as it shows', async () => {
+      const { core } = headless(() => {});
+      const ctx: CallContext = {
+        principal: { kind: 'app' },
+        scopes: new Set(['launcher']),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      };
+      const call = (method: string, params: unknown = {}) =>
+        core.registry.call(method, ctx, params);
+      const shown = async () => {
+        const answer = await call('launcher.shown');
+        assert.ok('result' in answer, 'showing answers');
+        return (answer.result as { kept: boolean }).kept;
+      };
+      // At once, as it starts: never kept.
+      assert.equal(await shown(), false);
+      await call('launcher.hidden');
+      assert.equal(await shown(), false);
+      // Kept from the next hide on.
+      await call('launcher.settings.set', { returnAfter: 'never' });
+      await call('launcher.hidden');
+      assert.equal(await shown(), true);
+      // Showing twice with no hide between keeps nothing new.
+      assert.equal(await shown(), false);
+      // Another time chosen while hidden loses the place kept by the old.
+      await call('launcher.hidden');
+      await call('launcher.settings.set', { returnAfter: 30 });
+      assert.equal(await shown(), false);
+      await call('launcher.hidden');
+      assert.equal(await shown(), true);
+      // Turned off while hidden, nothing is kept for when it is back on.
+      await call('launcher.hidden');
+      await call('launcher.settings.set', { enabled: false });
+      await call('launcher.settings.set', { enabled: true });
+      assert.equal(await shown(), false);
+    });
+
+    test('a site’s icon is asked for only for a saved link’s site, and only once a source is chosen', async () => {
+      const { core } = headless(() => {});
+      const { service } = launcherOf(core);
+      service.store.saveQuicklink({
+        id: 'q1',
+        name: 'Example',
+        template: 'https://www.example.com/search?q={query}',
+      });
+      const key = 'favicon:www.example.com';
+      // No source: the link has no such key, and the key is refused.
+      assert.equal(service.state().quicklinks[0].iconKey, undefined);
+      await assert.rejects(service.icons([key]), /Not a site/);
+      await service.settings.set({ faviconSource: 'site' });
+      assert.equal(service.state().quicklinks[0].iconKey, key);
+      // Nothing here can ask the network, so there is no icon; but asking
+      // is allowed, and another site's still isn't.
+      assert.deepEqual(await service.icons([key]), {});
+      await assert.rejects(
+        service.icons(['favicon:elsewhere.example.org']),
+        /Not a site/,
+      );
+      await assert.rejects(service.icons('favicon:www.example.com'), /icons/);
+      // An icon picked for the link comes before its site's.
+      service.store.saveQuicklink({
+        id: 'q1',
+        name: 'Example',
+        template: 'https://www.example.com/search?q={query}',
+        icon: 'globe',
+      });
+      assert.equal(service.state().quicklinks[0].iconKey, undefined);
+      // Turned off again, the key is refused again.
+      await service.settings.set({ faviconSource: 'none' });
+      await assert.rejects(service.icons([key]), /Not a site/);
+    });
+
     test('the launcher’s methods answer with the service as it is now', async () => {
       const { core } = headless(() => {});
       const { service } = launcherOf(core);

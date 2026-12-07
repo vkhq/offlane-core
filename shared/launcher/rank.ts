@@ -53,6 +53,35 @@ const DESCRIPTION_SKIPS = new Set([
  *  Near misses above it trail the list, after what matches well. */
 export const MIN_MATCH = 0.25;
 
+/** How much what is typed must be like an item for it to be listed
+ *  (Settings › Launcher): loosely, so that near misses are listed too; as
+ *  it always was; or strictly, so that only an item whose name or words
+ *  hold what is typed is. */
+export const STRICTNESS = ['loose', 'default', 'strict'] as const;
+
+export type Strictness = (typeof STRICTNESS)[number];
+
+export const isStrictness = (value: unknown): value is Strictness =>
+  (STRICTNESS as readonly unknown[]).includes(value);
+
+/** The weakest match listed when matching loosely: fuzzy matches that the
+ *  usual bar leaves out, after everything that matches well. */
+const LOOSE_MIN_MATCH = 0.1;
+
+/** What a slip of the finger scores when matching loosely: one letter
+ *  wrong, missing, added or swapped with its neighbour ("safrai"). Below
+ *  every match without one. */
+const SLIP_SCORE = 0.2;
+
+/** The shortest query a slip is forgiven in: shorter ones are one letter
+ *  away from too much. */
+const SLIP_MIN = 4;
+
+/** The weakest match listed, by how strictly things are matched. Matched
+ *  strictly, nothing fuzzy is scored at all, so the bar is the usual one. */
+export const minMatch = (strictness: Strictness = 'default') =>
+  strictness === 'loose' ? LOOSE_MIN_MATCH : MIN_MATCH;
+
 /** A keyword match counts a little less than the same title match. */
 const KEYWORD_WEIGHT = 0.85;
 
@@ -132,6 +161,9 @@ export interface RankContext {
   affinity: Record<string, FrecencyTable>;
   /** The short names the person gave items, by id. */
   aliases?: Readonly<Record<string, string>>;
+  /** How strictly what is typed is matched; as it always was, if not
+   *  said. */
+  strictness?: Strictness;
   /** The time to decay scores to: now. */
   now: number;
 }
@@ -190,6 +222,41 @@ function fuzzy(query: string, text: string): number {
   return fuzzysort.single(query, text)?.score ?? 0;
 }
 
+/** Whether two short texts are the same but for one slip: a letter wrong,
+ *  missing or added, or two neighbours swapped. */
+function oneSlipApart(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let at = 0;
+  while (at < a.length && at < b.length && a[at] === b[at]) at += 1;
+  const restA = a.slice(at);
+  const restB = b.slice(at);
+  return (
+    restA.slice(1) === restB.slice(1) ||
+    restA.slice(1) === restB ||
+    restA === restB.slice(1) ||
+    (restA.length > 1 &&
+      restB.length > 1 &&
+      restA[0] === restB[1] &&
+      restA[1] === restB[0] &&
+      restA.slice(2) === restB.slice(2))
+  );
+}
+
+/** Whether a word of `text` starts with `query` but for one slip. */
+function startsNearly(text: string, query: string): boolean {
+  if (query.length < SLIP_MIN) return false;
+  for (const match of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    for (const length of [query.length - 1, query.length, query.length + 1]) {
+      // Never against fewer letters than a slip is forgiven in: "trim" is
+      // not "tim" with a letter added.
+      if (length < SLIP_MIN) continue;
+      const start = text.slice(match.index, match.index + length);
+      if (start.length === length && oneSlipApart(start, query)) return true;
+    }
+  }
+  return false;
+}
+
 /** What is matched of something: its name, the words it goes by, and a
  *  sentence of what it does (tools only: an app or a file has none, which
  *  keeps searching them fast). */
@@ -204,10 +271,19 @@ export type Matchable = Pick<
  * counts a little less); failing those, a word of its description that
  * starts with the query. The one matcher for every search: the launcher's,
  * its ⌘K panel's, Quick Search's, Home's and What's Next?'s.
+ *
+ * Matched strictly, only the prefix rules count: no letter may be missing,
+ * and a description isn't looked in. Matched loosely, a slip of the finger
+ * at the start of a word of its name or its keywords is forgiven as well.
  */
-export function matchQuality(query: string, item: Matchable): number {
+export function matchQuality(
+  query: string,
+  item: Matchable,
+  strictness: Strictness = 'default',
+): number {
   const q = normalize(query);
   if (!q) return 0;
+  if (strictness === 'strict') return matchScore(q, item);
   const keywordFuzzy = (item.keywords ?? []).map(
     (keyword) => fuzzy(q, normalize(keyword)) * KEYWORD_WEIGHT,
   );
@@ -216,11 +292,20 @@ export function matchQuality(query: string, item: Matchable): number {
     fuzzy(q, normalize(item.title)),
     ...keywordFuzzy,
   );
-  if (best >= SCORE.descriptionWord || !item.description) return best;
-  return q.length >= DESCRIPTION_MIN &&
+  if (best >= SCORE.descriptionWord) return best;
+  if (
+    item.description &&
+    q.length >= DESCRIPTION_MIN &&
     !DESCRIPTION_SKIPS.has(q) &&
     wordStartsWith(normalize(item.description), q)
-    ? SCORE.descriptionWord
+  ) {
+    return SCORE.descriptionWord;
+  }
+  if (best >= SLIP_SCORE || strictness !== 'loose') return best;
+  return [item.title, ...(item.keywords ?? [])].some((text) =>
+    startsNearly(normalize(text), q),
+  )
+    ? SLIP_SCORE
     : best;
 }
 
@@ -236,8 +321,11 @@ export const named = ({
 }): Matchable => ({ title: name, keywords, description });
 
 /** Whether something matches a query well enough to be listed. */
-export const matches = (query: string, item: Matchable) =>
-  matchQuality(query, item) >= MIN_MATCH;
+export const matches = (
+  query: string,
+  item: Matchable,
+  strictness: Strictness = 'default',
+) => matchQuality(query, item, strictness) >= minMatch(strictness);
 
 /** Frecency F, 0 to 1: the item's decayed use, on a log scale against the
  *  most-used item's, so the busiest item scores 1. */
@@ -276,9 +364,10 @@ function affinityOf(id: string, query: string, context: RankContext): number {
  * scaled up by frecency F and affinity A, plus +0.05 for tools and +0.03
  * for commands. Learning scales a match rather than adding to it, so a
  * well-used item can't outrank a much better match. Items matching under
- * 0.25 are dropped. Equal scores go by kind, then title, so the order never
- * jumps around as the query grows. An empty query gives none: see
- * suggest().
+ * 0.25 are dropped (under 0.1 when matching loosely; matched strictly,
+ * nothing fuzzy scores at all). Equal scores go by kind, then title, so the
+ * order never jumps around as the query grows. An empty query gives none:
+ * see suggest().
  */
 export function rank(
   query: string,
@@ -301,6 +390,8 @@ export function rankScored(
   limit = 8,
 ): ScoredItem[] {
   if (!normalize(query)) return [];
+  const strictness = context?.strictness ?? 'default';
+  const least = minMatch(strictness);
   const fMax = context
     ? Math.max(
         0,
@@ -312,7 +403,7 @@ export function rankScored(
   return items
     .map((item) => {
       const named = isAlias(query, context?.aliases?.[item.id]);
-      const match = named ? 1 : matchQuality(query, item);
+      const match = named ? 1 : matchQuality(query, item, strictness);
       const learnt = context
         ? FRECENCY_WEIGHT * frecencyOf(item.id, context, fMax) +
           AFFINITY_WEIGHT * affinityOf(item.id, query, context)
@@ -321,7 +412,7 @@ export function rankScored(
         match * (1 + learnt) + PRIOR[item.source] + (named ? ALIAS_BONUS : 0);
       return { item, match, score };
     })
-    .filter(({ match }) => match >= MIN_MATCH)
+    .filter(({ match }) => match >= least)
     .map(({ item, score }) => ({ item, score }))
     .sort(byScore)
     .slice(0, limit);

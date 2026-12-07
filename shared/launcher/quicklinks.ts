@@ -38,7 +38,8 @@ export interface QuicklinkSummary {
   arguments: ArgumentSpec[];
   icon: QuicklinkIcon;
   tags?: string[];
-  /** The icon of the app it opens in, by key. */
+  /** The icon of the app it opens in, by key; or its site's own icon,
+   *  where Settings › Launcher has a source for those (favicons.ts). */
   iconKey?: string;
 }
 

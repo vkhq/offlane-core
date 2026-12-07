@@ -511,6 +511,13 @@ export class ScriptCommands {
    *  goes on running to keep a row fresh that nobody sees. */
   clear(): void {
     this.handed.clear();
+    this.rest();
+  }
+
+  /** The panel has hidden with its place kept: what was handed out can
+   *  still be run as it shows again, but nothing goes on running to keep a
+   *  row fresh meanwhile. */
+  rest(): void {
     this.showing = false;
     this.shows += 1;
     this.fresh.clear();

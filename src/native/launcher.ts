@@ -40,6 +40,14 @@ export interface LauncherNative {
   secureInput(): boolean;
   /** Whether macOS lets Offlane control an app; it isn't asked. */
   automation(bundleId: string): 'granted' | 'denied' | 'unasked' | 'unknown';
+  /** The keyboard layouts and input methods turned on in System Settings
+   *  (input_source.mm beside this). These three are missing from a native
+   *  part built before there were any: then no input source is switched. */
+  inputSources?(): { id: string; name: string }[];
+  /** The one in use now, by its id; null if macOS doesn't say. */
+  currentInputSource?(): string | null;
+  /** Switches the keyboard to one; whether macOS did. */
+  selectInputSource?(id: string): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

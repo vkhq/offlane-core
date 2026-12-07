@@ -44,3 +44,109 @@ export function fallbackUrl(itemId: string, text: string): string | null {
   // Encoded whole, so nothing typed can change where the link goes.
   return LINKS[itemId].replace('%s', () => encodeURIComponent(query));
 }
+
+/** Which of these rows are listed, and in what order (Settings ›
+ *  Launcher). Rows named in neither list, a script added since among them,
+ *  follow those ordered, as they come. */
+export interface NoMatchRows {
+  /** Row ids, the first listed first. */
+  order: string[];
+  /** Row ids never listed. */
+  hidden: string[];
+}
+
+/** As it starts: every row, in its own order. */
+export const DEFAULT_NO_MATCH: NoMatchRows = { order: [], hidden: [] };
+
+/** The most row ids either list keeps. */
+export const MAX_NO_MATCH = 200;
+
+/** A row of these as Settings lists it, to be ordered, shown or hidden. */
+export interface NoMatchChoice {
+  id: string;
+  title: string;
+  shown: boolean;
+}
+
+/** What one of these rows is named by: one of ours, or a script's (see
+ *  scriptFallbackItemId in scripts.ts). */
+const NO_MATCH_ID = /^fallback:(?:[a-z][a-z0-9-]{0,31}|script:[0-9a-f]{32})$/;
+
+export const isNoMatchId = (value: unknown): value is string =>
+  typeof value === 'string' && NO_MATCH_ID.test(value);
+
+/**
+ * The rows as they are listed after a search: those ordered first, in that
+ * order, then the rest as given, without those hidden. An id that names no
+ * row (a script since deleted) is passed over.
+ */
+export function arrangeFallbacks<T extends { id: string }>(
+  rows: readonly T[],
+  { order, hidden }: NoMatchRows,
+): T[] {
+  const gone = new Set(hidden);
+  const placed = new Set(order);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return [
+    ...order.flatMap((id) => byId.get(id) ?? []),
+    ...rows.filter(({ id }) => !placed.has(id)),
+  ].filter(({ id }, at, all) => {
+    // Each once, should an id be ordered twice.
+    return !gone.has(id) && all.findIndex((row) => row.id === id) === at;
+  });
+}
+
+/** Every row there is, in the order kept, each with whether it is listed:
+ *  what Settings draws. */
+export function noMatchChoices(
+  rows: readonly Pick<LauncherItem, 'id' | 'title'>[],
+  setting: NoMatchRows,
+): NoMatchChoice[] {
+  const gone = new Set(setting.hidden);
+  return arrangeFallbacks(rows, { order: setting.order, hidden: [] }).map(
+    ({ id, title }) => ({ id, title, shown: !gone.has(id) }),
+  );
+}
+
+/** A list of row ids, each once; null if it isn't one. */
+function readIdList(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > MAX_NO_MATCH) return null;
+  if (!value.every(isNoMatchId)) return null;
+  return [...new Set(value)];
+}
+
+/**
+ * The setting as kept on disk, made safe to use: a list that isn't one of
+ * row ids is as it starts. Never throws, so a bad file can't stop the
+ * launcher.
+ */
+export function readNoMatchRows(read: unknown): NoMatchRows {
+  if (!read || typeof read !== 'object' || Array.isArray(read)) {
+    return { order: [], hidden: [] };
+  }
+  const { order, hidden } = read as Record<string, unknown>;
+  return {
+    order: readIdList(order) ?? [],
+    hidden: readIdList(hidden) ?? [],
+  };
+}
+
+/**
+ * A change to the setting, from a client, which is untrusted: either list,
+ * or both, each of row ids. Throws for anything else, with nothing changed.
+ */
+export function checkNoMatchRows(change: unknown): Partial<NoMatchRows> {
+  if (!change || typeof change !== 'object' || Array.isArray(change)) {
+    throw new Error('noMatchRows is not a change to the rows');
+  }
+  const checked: Partial<NoMatchRows> = {};
+  for (const [list, value] of Object.entries(change)) {
+    if (list !== 'order' && list !== 'hidden') {
+      throw new Error('Not a list of rows');
+    }
+    const ids = readIdList(value);
+    if (!ids) throw new Error(`noMatchRows.${list} is not a list of rows`);
+    checked[list] = ids;
+  }
+  return checked;
+}

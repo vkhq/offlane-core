@@ -246,14 +246,14 @@ export class Snippets {
 
   private ranked(text: string, limit: number): ScoredItem[] {
     const items = [...this.entries.values()].map((entry) => this.item(entry));
-    const { frecency, affinity } = this.deps.learnt();
+    const { frecency, affinity, strictness } = this.deps.learnt();
     const aliases = Object.fromEntries(
       items.flatMap(({ id, alias }) => (alias ? [[id, alias]] : [])),
     );
     return rankScored(
       text,
       items,
-      { frecency, affinity, aliases, now: this.now() },
+      { frecency, affinity, aliases, strictness, now: this.now() },
       limit,
     );
   }

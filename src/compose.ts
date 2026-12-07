@@ -1243,6 +1243,12 @@ export function composeCore(options: ComposeOptions): Core {
           }),
           face: () => screens.kind(),
         },
+        // A quicklink's site's icon, asked for only once the person has
+        // chosen where such icons come from; never in the tests' hidden
+        // mode, which doesn't touch the network.
+        ...(env.OFFLANE_HIDDEN !== '1' && {
+          fetchIcon: (url, init) => fetch(url, init),
+        }),
         // Not once the core is stopping: its waits would start again.
         onWake: (fn) =>
           electron.onWake(() => {

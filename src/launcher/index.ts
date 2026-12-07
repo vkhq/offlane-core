@@ -53,6 +53,20 @@ import {
   withLanguages,
 } from '../../shared/launcher/launch';
 import { checkMoveKeys } from '../../shared/launcher/moveKeys';
+import {
+  checkNoMatchRows,
+  fallbackItems,
+  noMatchChoices,
+} from '../../shared/launcher/fallbacks';
+import { isFaviconSource } from '../../shared/launcher/favicons';
+import { isInputSourceId } from '../../shared/launcher/inputSource';
+import {
+  isEscapeKey,
+  isInterfaceSize,
+  isReturnAfter,
+  isShowOn,
+} from '../../shared/launcher/panel';
+import { isStrictness } from '../../shared/launcher/rank';
 import type { EngineArea, EngineOffer } from '../../shared/engines';
 import {
   macChoices,
@@ -159,6 +173,9 @@ import {
   scanApps,
 } from './providers/apps';
 import { accountRows } from './features/account';
+import { type FetchIcon, Favicons } from './features/favicons';
+import { InputSourceSwitch } from './features/inputSource';
+import { Place } from './features/place';
 import { FileContents } from './providers/fileContents';
 import { FileSearch, type FileSearchOptions } from './providers/files';
 import { IgnoreFile } from './providers/ignore';
@@ -167,7 +184,12 @@ import {
   FinderSelection,
   finderSelection,
 } from './providers/finder';
-import { ICON_PX, IconCache, makeAppIcon } from './providers/icons';
+import {
+  ICON_PX,
+  IconCache,
+  makeAppIcon,
+  MAX_ICON_KEYS,
+} from './providers/icons';
 import { Outputs } from './providers/outputs';
 import { RecentFiles, screenshotsFolder } from './providers/recent';
 import { drawWithScript, SystemIcons } from './providers/systemIcons';
@@ -359,6 +381,9 @@ export interface LauncherServiceDeps {
   /** Where the launcher's use is counted, for a person who shares
    *  anonymous usage data. Without it nothing is counted. */
   usage?: LauncherUsageDeps;
+  /** Asks a site, or the proxy, for a site's icon, once the person has
+   *  chosen where quicklinks' icons come from. Without it none is asked. */
+  fetchIcon?: FetchIcon;
   /** Calls `fn` each time the Mac wakes. */
   onWake: (fn: () => void) => void;
   /** Calls `fn` each time the Mac is about to sleep or its screen locks. */
@@ -403,8 +428,12 @@ export interface LauncherService {
   warm(): Promise<void>;
   /** What the page asks on every show. */
   state(): LauncherState;
-  /** The panel has shown, or has hidden and cleared itself. */
-  shown(): void;
+  /** The panel is about to show: whether it shows what it had as it hid
+   *  (what was typed, the view it was in), which Settings › Launcher keeps
+   *  for a while, or main search with nothing typed. */
+  shown(): boolean;
+  /** The panel has hidden. Unless its place is kept, its page has cleared
+   *  itself, and what was found for that show is forgotten. */
   hidden(): void;
   run(request: unknown): Promise<Acted<RunResult>>;
   actions(request: unknown): ActionDescriptor[];
@@ -769,6 +798,20 @@ export function createLauncherService(
       ),
   );
 
+  // The icons of the sites quicklinks go to, once a source is chosen.
+  const favicons = new Favicons({
+    dir: path.join(launcherDir, 'favicons'),
+    source: () => store.getSettings().faviconSource,
+    templates: () => store.quicklinks().map(({ template }) => template),
+    fetch: deps.fetchIcon,
+  });
+  // The keyboard layout chosen for the launcher, if one is.
+  const inputSwitch = new InputSourceSwitch({
+    native: deps.native,
+    wanted: () => store.getSettings().inputSource,
+    hidden: deps.hidden,
+  });
+
   /** Has the person choose files, which are held, or added to those held. */
   const chooseFiles = async () => {
     const chosen = await face.choose('files');
@@ -783,6 +826,7 @@ export function createLauncherService(
     store,
     views,
     apps: () => apps?.list() ?? [],
+    faviconKey: (template) => favicons.keyOf(template),
     aliasTaken: (alias) =>
       Object.values(store.bindings()).some((binding) =>
         sameAlias(binding.alias, alias),
@@ -1396,6 +1440,24 @@ export function createLauncherService(
     }
   };
 
+  /** Forgets what was found for the show before, so an old id can't be
+   *  run: its page has cleared itself, or its place is no longer kept. */
+  const forgetShow = () => {
+    appSearch.clear();
+    files.clear();
+    outputs.clear();
+    views.clear();
+    clipboardView.clear();
+    contents.clear();
+    snippets.clear();
+    scripts.clear();
+  };
+  // Whether the panel keeps its place while hidden, and for how long.
+  const place = new Place({
+    after: () => store.getSettings().returnAfter,
+    forget: forgetShow,
+  });
+
   const turnOn = () => {
     if (deps.hidden || on) return;
     on = true;
@@ -1435,6 +1497,10 @@ export function createLauncherService(
     contents.clear();
     snippets.stop();
     scripts.stop();
+    // No place is kept for a panel that is gone, and the keyboard is put
+    // back as it was.
+    place.drop();
+    inputSwitch.hid();
     // Its panel, hotkey and pill go for good, not just hidden.
     face.turnOff();
     // No panel shows from here on, so no time in view is counted.
@@ -1471,6 +1537,11 @@ export function createLauncherService(
       pins: pins.rows(),
       permissions: permissions.list(),
       scripts: scripts.status(),
+      noMatchChoices: noMatchChoices(
+        [...fallbackItems, ...scripts.fallbacks()],
+        store.getSettings().noMatchRows,
+      ),
+      inputSources: inputSwitch.list(),
       ...(rejected && { rejected }),
       ...(confirmDelete > 0 && { confirmDelete }),
       ...(problem && { databaseProblem: problem }),
@@ -1510,8 +1581,55 @@ export function createLauncherService(
       justNow,
       moveKeys,
       decimalSeparator,
+      returnAfter,
+      escapeKey,
+      interfaceSize,
+      slimStart,
+      matchStrictness,
+      faviconSource,
+      noMatchRows,
+      inputSource,
       ...rest
     } = checkPatch(patch);
+    // Refused before anything is changed: an input source this Mac hasn't
+    // turned on, or can't switch to, would never be switched to.
+    if (typeof inputSource === 'string' && !inputSwitch.has(inputSource)) {
+      throw new Error('That input source isn’t turned on in System Settings');
+    }
+    if (inputSource !== undefined) {
+      // The keyboard is put back before the choice changes, should the
+      // panel be showing.
+      inputSwitch.hid();
+      store.setSettings({ inputSource });
+    }
+    // Each as asked: a face is told on its next show, and draws by it.
+    if (escapeKey !== undefined) store.setSettings({ escapeKey });
+    if (interfaceSize !== undefined) store.setSettings({ interfaceSize });
+    if (slimStart !== undefined) store.setSettings({ slimStart });
+    // The next search is ranked by it, here and in the page.
+    if (matchStrictness !== undefined) store.setSettings({ matchStrictness });
+    if (noMatchRows !== undefined) {
+      store.setSettings({
+        noMatchRows: { ...store.getSettings().noMatchRows, ...noMatchRows },
+      });
+    }
+    if (
+      returnAfter !== undefined &&
+      returnAfter !== store.getSettings().returnAfter
+    ) {
+      store.setSettings({ returnAfter });
+      // A place kept by the old time isn't kept by the new one.
+      place.drop();
+    }
+    if (
+      faviconSource !== undefined &&
+      faviconSource !== store.getSettings().faviconSource
+    ) {
+      store.setSettings({ faviconSource });
+      // Icons had from the source before are deleted, all of them: turned
+      // off, none is left, and another source starts with none.
+      await favicons.clear();
+    }
     if (moveKeys !== undefined) {
       // The page asks for its state each time it shows, so the next show
       // moves by the new sets.
@@ -1642,6 +1760,9 @@ export function createLauncherService(
       if (face.hotkey()?.accelerator !== hotkey) void holdHotkey(hotkey);
     } else turnOn();
     face.syncMenuBar();
+    place.drop();
+    inputSwitch.hid();
+    await favicons.clear();
     await icons.clear();
     if (apps) await apps.rebuild();
     else await rm(appsFile, { force: true });
@@ -1796,13 +1917,28 @@ export function createLauncherService(
         returnOnFile: store.getSettings().returnOnFile,
         confirmMs: confirmTime(),
         moveKeys: store.getSettings().moveKeys,
+        escapeKey: store.getSettings().escapeKey,
+        interfaceSize: store.getSettings().interfaceSize,
+        slimStart: store.getSettings().slimStart,
+        matchStrictness: store.getSettings().matchStrictness,
+        noMatchRows: store.getSettings().noMatchRows,
         past: [...pastSearches],
         hints: hints.state(),
         walkthrough: walkthrough.state(),
       };
     },
     shown: () => {
+      // Whether it shows what it had: asked first, as what was found for a
+      // place not kept is forgotten before anything new is found.
+      const kept = place.shown();
       counts.shown();
+      inputSwitch.shown();
+      // A link deleted since leaves no icon of its site behind.
+      void favicons
+        .prune()
+        .catch((error) =>
+          console.warn('[launcher] Old site icons couldn’t be deleted:', error),
+        );
       const front = deps.native()?.frontmostApp()?.name;
       if (front) sendContext({ frontApp: front });
       // Counted towards the hints' going.
@@ -1821,14 +1957,16 @@ export function createLauncherService(
       if (unsaid) sendContext({ note: unsaid });
       unsaid = null;
       jobsThrottle.flush();
+      return kept;
     },
-    // The page has cleared itself after hiding: what was found for it this
-    // show is forgotten, so an old id can't be run.
+    // The panel has hidden. What it was told as it showed is forgotten, and
+    // nothing goes on running for it. What was found for it this show is
+    // forgotten too, so an old id can't be run, unless Settings › Launcher
+    // keeps its place a while: then that goes when the time is up (see
+    // forgetShow).
     hidden: () => {
       counts.hidden();
-      appSearch.clear();
-      files.clear();
-      outputs.clear();
+      inputSwitch.hid();
       copiedLink.clear();
       copied.clear();
       finder.clear();
@@ -1837,12 +1975,14 @@ export function createLauncherService(
       intake.hurry();
       // Kept a minute, but nothing handed out for it can be run meanwhile.
       holding.suspend();
-      views.clear();
       system.clear();
-      clipboardView.clear();
-      contents.clear();
-      snippets.clear();
-      scripts.clear();
+      if (place.hidden()) {
+        // Its place is kept, but nothing is looked for, and no script runs
+        // to keep a row fresh, while nobody sees it.
+        files.cancel();
+        contents.cancel();
+        scripts.rest();
+      }
       jobsThrottle.cancel();
       quickRuns.closed();
       // For the next show, if it's been a while.
@@ -2028,7 +2168,18 @@ export function createLauncherService(
       fx.collect(() => runJobAction(id, action, actionDeps)),
     // Icons for the rows on screen, at most 30 a call, each an app in the
     // index (see providers/icons.ts).
-    icons: (keys) => icons.get(keys),
+    // A quicklink's site's icon is asked for with them, by its own key.
+    icons: async (keys) => {
+      if (!Array.isArray(keys) || keys.length > MAX_ICON_KEYS) {
+        throw new Error('Not a list of icons');
+      }
+      const sites = keys.filter((key) => Favicons.owns(key));
+      const [ofApps, ofSites] = await Promise.all([
+        icons.get(keys.filter((key) => !Favicons.owns(key))),
+        favicons.get(sites),
+      ]);
+      return { ...ofApps, ...ofSites };
+    },
     pillOf: (runId) => {
       const job = quickRuns.job(runId);
       return job ? pillView(job) : null;
@@ -2168,8 +2319,53 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     justNow,
     moveKeys,
     decimalSeparator,
+    returnAfter,
+    escapeKey,
+    interfaceSize,
+    slimStart,
+    matchStrictness,
+    faviconSource,
+    noMatchRows,
+    inputSource,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
+  if (returnAfter !== undefined) {
+    if (!isReturnAfter(returnAfter))
+      throw new Error('Not a time to return to main search after');
+    checked.returnAfter = returnAfter;
+  }
+  if (escapeKey !== undefined) {
+    if (!isEscapeKey(escapeKey)) throw new Error('Not something Escape can do');
+    checked.escapeKey = escapeKey;
+  }
+  if (interfaceSize !== undefined) {
+    if (!isInterfaceSize(interfaceSize))
+      throw new Error('Not a size the launcher can be');
+    checked.interfaceSize = interfaceSize;
+  }
+  if (slimStart !== undefined) {
+    if (typeof slimStart !== 'boolean')
+      throw new Error('slimStart is not on or off');
+    checked.slimStart = slimStart;
+  }
+  if (matchStrictness !== undefined) {
+    if (!isStrictness(matchStrictness))
+      throw new Error('Not a way to match what is typed');
+    checked.matchStrictness = matchStrictness;
+  }
+  if (faviconSource !== undefined) {
+    if (!isFaviconSource(faviconSource))
+      throw new Error('Not a place site icons can come from');
+    checked.faviconSource = faviconSource;
+  }
+  if (noMatchRows !== undefined) {
+    checked.noMatchRows = checkNoMatchRows(noMatchRows);
+  }
+  if (inputSource !== undefined) {
+    if (inputSource !== null && !isInputSourceId(inputSource))
+      throw new Error('Not an input source');
+    checked.inputSource = inputSource;
+  }
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (decimalSeparator !== undefined) {
     if (!isDecimalSetting(decimalSeparator))
@@ -2207,8 +2403,7 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     checked.useFinderSelection = useFinderSelection;
   }
   if (showOn !== undefined) {
-    if (showOn !== 'cursor' && showOn !== 'key-window')
-      throw new Error('Not a display to show on');
+    if (!isShowOn(showOn)) throw new Error('Not a display to show on');
     checked.showOn = showOn;
   }
   if (notifyRuns !== undefined) {

@@ -19,6 +19,11 @@ import type { PinRow, PinState } from './pins';
 import type { HintId } from './hints';
 import type { MoveKeys } from './moveKeys';
 import type { Walkthrough } from './walkthrough';
+import type { NoMatchChoice, NoMatchRows } from './fallbacks';
+import type { FaviconSource } from './favicons';
+import type { InputSource } from './inputSource';
+import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
+import type { Strictness } from './rank';
 
 /** Where an item came from. */
 export type Source =
@@ -390,6 +395,20 @@ export interface LauncherState {
   confirmMs: number;
   /** The sets of ⌃ keys that move the selection (Settings › Launcher). */
   moveKeys: MoveKeys;
+  /** What Escape does with something typed (Settings › Launcher; see
+   *  escapeDoes in panel.ts). */
+  escapeKey: EscapeKey;
+  /** How large the panel is drawn (INTERFACE_SCALE in panel.ts). */
+  interfaceSize: InterfaceSize;
+  /** Whether only the search field shows until something is typed
+   *  (showsSlim in panel.ts). */
+  slimStart: boolean;
+  /** How strictly what is typed is matched: given to rank() with the rest
+   *  of what it ranks by. */
+  matchStrictness: Strictness;
+  /** Which rows are offered for whatever was typed, and in what order
+   *  (arrangeFallbacks in fallbacks.ts). */
+  noMatchRows: NoMatchRows;
   /** What was searched lately, the newest first, for ↑; memory only. */
   past: string[];
   /** The first-run hints still to show at the end of the empty launcher. */
@@ -409,8 +428,28 @@ export interface LauncherSettings {
   useFinderSelection: boolean;
   /** Whether its icon is in the menu bar, while it is on. */
   showInMenuBar: boolean;
-  /** The display it shows on: the pointer's, or the front window's. */
-  showOn: 'cursor' | 'key-window';
+  /** The display it shows on: the pointer's, the main one, or the front
+   *  window's (displayFor in panel.ts). */
+  showOn: ShowOn;
+  /** How long after hiding it is back at main search with nothing typed,
+   *  in seconds: at once, after a while, or never. */
+  returnAfter: ReturnAfter;
+  /** What Escape does with something typed: clears it first, or closes. */
+  escapeKey: EscapeKey;
+  /** How large it is drawn. */
+  interfaceSize: InterfaceSize;
+  /** Slim Start: only the search field shows until something is typed. */
+  slimStart: boolean;
+  /** How strictly what is typed is matched. */
+  matchStrictness: Strictness;
+  /** Where a quicklink's site's own icon comes from, if anywhere. Nothing
+   *  is asked for over the network until the person chooses a source. */
+  faviconSource: FaviconSource;
+  /** Which rows are offered for whatever was typed, and in what order. */
+  noMatchRows: NoMatchRows;
+  /** The input source (keyboard layout) switched to as it opens, by
+   *  macOS's id for it; null to leave the keyboard as it is. */
+  inputSource: string | null;
   /** Whether a notification says a run has ended, while it is hidden. */
   notifyRuns: boolean;
   /** Whether what is copied is kept, and for how long. */
@@ -446,8 +485,14 @@ export type OpenAtLogin = 'on' | 'off' | 'needs-approval';
 export type LauncherSettingsPatch = Partial<
   Omit<
     LauncherSettings,
-    'clipboardHistory' | 'scriptsFolder' | 'quitAllKeep' | 'moveKeys'
+    | 'clipboardHistory'
+    | 'scriptsFolder'
+    | 'quitAllKeep'
+    | 'moveKeys'
+    | 'noMatchRows'
   > & {
+    /** Only the list named changes: the order, or which are hidden. */
+    noMatchRows: Partial<NoMatchRows>;
     /** Only the sets named change. */
     moveKeys: Partial<MoveKeys>;
     openAtLogin: boolean;
@@ -483,6 +528,12 @@ export interface LauncherSettingsState extends LauncherSettings {
   permissions: PermissionRow[];
   /** Script commands: how many are listed, and why none can be, if so. */
   scripts: { count: number; problem?: string };
+  /** Every row there is to offer for whatever was typed, in the order
+   *  kept, each with whether it is listed. */
+  noMatchChoices: NoMatchChoice[];
+  /** The input sources turned on in System Settings, to choose from; none
+   *  where this Mac can't say, and then none can be chosen. */
+  inputSources: InputSource[];
 }
 
 /** Channels for Settings › Launcher, sent by the main window only. */

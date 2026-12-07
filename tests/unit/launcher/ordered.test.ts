@@ -11,6 +11,7 @@ import { describe, test } from 'node:test';
 import type { ExternalToolId } from '../../../shared/externalTools';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import type { HeldState } from '../../../shared/launcher/held';
+import type { Strictness } from '../../../shared/launcher/rank';
 import type {
   ActionDescriptor,
   LauncherItem,
@@ -691,6 +692,151 @@ describe('a view’s rows', () => {
     assert.equal('footers' in section, false);
     assert.equal('secondary' in section, false);
     assert.deepEqual(section.items, [idle]);
+  });
+});
+
+describe('Settings › Launcher’s later choices', () => {
+  const answered = (fixture: Fixture, more: Partial<OrderedInput['state']>) => {
+    const { core } = inputs(fixture);
+    return orderedAnswer({ ...core, state: { ...core.state, ...more } });
+  };
+  const titlesUnder = (
+    answer: ReturnType<typeof orderedAnswer>,
+    start: string,
+  ) =>
+    answer.sections
+      .find(({ heading }) => heading.startsWith(start))
+      ?.items.map(({ title }) => title);
+
+  test('Slim Start: nothing is listed until something is typed', () => {
+    const slim = answered({ query: '' }, { slimStart: true });
+    assert.deepEqual(slim, {
+      done: true,
+      sections: [],
+      notes: [],
+      aliases: {},
+      footers: {},
+      secondary: {},
+      slim: true,
+    });
+    const typed = answered({ query: 'trim' }, { slimStart: true });
+    assert.equal(typed.slim, undefined);
+    assert.deepEqual(typed, orderedAnswer(inputs({ query: 'trim' }).core));
+    // Off, the empty launcher lists what it always did.
+    const usual = answered({ query: '' }, { slimStart: false });
+    assert.equal(usual.slim, undefined);
+    assert.ok(usual.sections.length > 0);
+  });
+
+  test('Slim Start gives way to what has to be seen', () => {
+    const cases: Fixture[] = [
+      { query: '', held },
+      { query: '', shown: { running: true } },
+      {
+        query: '',
+        shown: { refused: 'Offlane isn’t allowed to control Finder' },
+      },
+      {
+        query: '',
+        shown: {
+          finished: [
+            {
+              id: 'run:r1',
+              source: 'run',
+              title: 'cat.gif',
+              actions: ['open'],
+            },
+          ],
+        },
+      },
+    ];
+    for (const fixture of cases) {
+      const answer = answered(fixture, { slimStart: true });
+      assert.equal(answer.slim, undefined, JSON.stringify(fixture.shown));
+      assert.deepEqual(answer, orderedAnswer(inputs(fixture).core));
+    }
+    // The first-run walkthrough is over the launcher: not slim under it.
+    const walking = answered(
+      { query: '' },
+      {
+        slimStart: true,
+        walkthrough: {} as NonNullable<OrderedInput['state']['walkthrough']>,
+      },
+    );
+    assert.equal(walking.slim, undefined);
+  });
+
+  test('the rows for whatever was typed are those chosen, in the order chosen', () => {
+    const script: LauncherItem = {
+      id: `fallback:script:${'a'.repeat(32)}`,
+      source: 'fallback',
+      title: 'Shout',
+      actions: ['open'],
+    };
+    const fixture: Fixture = {
+      query: 'zzqxv',
+      main: { items: [], fallbacks: [script] },
+      files: { items: [], done: true },
+    };
+    assert.deepEqual(titlesUnder(orderedAnswer(inputs(fixture).core), 'Use'), [
+      'Search Files',
+      'Search Google',
+      'Define Word',
+      'Search DuckDuckGo',
+      'Search YouTube',
+      'Search Wikipedia',
+      'Search Maps',
+      'Shout',
+    ]);
+    const chosen = answered(fixture, {
+      noMatchRows: {
+        order: [script.id, 'fallback:wikipedia'],
+        hidden: ['fallback:google', 'fallback:youtube', 'fallback:maps'],
+      },
+    });
+    assert.deepEqual(titlesUnder(chosen, 'Use'), [
+      'Shout',
+      'Search Wikipedia',
+      'Search Files',
+      'Define Word',
+      'Search DuckDuckGo',
+    ]);
+    // Every row hidden: the section goes, and the search says it found
+    // nothing.
+    const none = answered(fixture, {
+      noMatchRows: {
+        order: [],
+        hidden: [
+          'fallback:files',
+          'fallback:google',
+          'fallback:define',
+          'fallback:duckduckgo',
+          'fallback:youtube',
+          'fallback:wikipedia',
+          'fallback:maps',
+          script.id,
+        ],
+      },
+    });
+    assert.deepEqual(none.sections, []);
+    assert.deepEqual(none.notes, [{ text: 'No results', kind: 'empty' }]);
+  });
+
+  test('what is typed is matched as strictly as chosen', () => {
+    const results = (query: string, matchStrictness?: Strictness) =>
+      titlesUnder(answered({ query }, { matchStrictness }), 'Results') ?? [];
+    // A letter left out.
+    assert.deepEqual(results('cmprs'), ['Compress Video']);
+    assert.deepEqual(results('cmprs', 'strict'), []);
+    // A slip of the finger.
+    assert.deepEqual(results('comperss'), []);
+    assert.deepEqual(results('comrpess', 'loose'), ['Compress Video']);
+    // What a name starts with comes first each way; matched loosely, a
+    // weaker match may trail it.
+    for (const strictness of ['loose', 'default', 'strict'] as const) {
+      assert.equal(results('trim', strictness)[0], 'Trim Video', strictness);
+    }
+    assert.deepEqual(results('trim', 'strict'), ['Trim Video']);
   });
 });
 

@@ -66,6 +66,16 @@ import {
   readMoveKeys,
 } from '../../shared/launcher/moveKeys';
 import { isDecimalSetting } from '../../shared/launcher/calc/numbers';
+import { readNoMatchRows } from '../../shared/launcher/fallbacks';
+import { isFaviconSource } from '../../shared/launcher/favicons';
+import { isInputSourceId } from '../../shared/launcher/inputSource';
+import {
+  isEscapeKey,
+  isInterfaceSize,
+  isReturnAfter,
+  isShowOn,
+} from '../../shared/launcher/panel';
+import { isStrictness, type Strictness } from '../../shared/launcher/rank';
 import type { LauncherSettings } from '../../shared/launcher/types';
 import { JsonFile } from '../storage/json-file';
 
@@ -415,10 +425,17 @@ export class LauncherStore {
     return structuredClone(this.data);
   }
 
-  /** What use has taught it, without a copy: for ranking in main, on
-   *  every keystroke. Read only. */
-  learnt(): Pick<LauncherData, 'frecency' | 'affinity'> {
-    return this.data;
+  /** What use has taught it, without a copy, and how strictly what is
+   *  typed is matched: for ranking in main, on every keystroke. Read only. */
+  learnt(): Pick<LauncherData, 'frecency' | 'affinity'> & {
+    strictness: Strictness;
+  } {
+    const { frecency, affinity, settings } = this.data;
+    return {
+      frecency,
+      affinity,
+      strictness: settings.matchStrictness ?? 'default',
+    };
   }
 
   /** Writes any change at once: on quit. */
@@ -451,7 +468,8 @@ export class LauncherStore {
   }
 
   /** The settings, with defaults for any never changed: on, ⌥Space,
-   *  Finder not asked, its icon in the menu bar, and no clipboard history. */
+   *  Finder not asked, its icon in the menu bar, no clipboard history, and
+   *  no site asked for its icon. */
   getSettings(): LauncherSettings {
     const {
       enabled = true,
@@ -469,6 +487,14 @@ export class LauncherStore {
       quitAllKeep = [],
       moveKeys = DEFAULT_MOVE_KEYS,
       decimalSeparator = 'system',
+      returnAfter = 0,
+      escapeKey = 'clear-first',
+      interfaceSize = 'default',
+      slimStart = false,
+      matchStrictness = 'default',
+      faviconSource = 'none',
+      noMatchRows = { order: [], hidden: [] },
+      inputSource = null,
     } = this.data.settings;
     return {
       enabled,
@@ -486,6 +512,17 @@ export class LauncherStore {
       quitAllKeep: [...quitAllKeep],
       moveKeys: { ...moveKeys },
       decimalSeparator,
+      returnAfter,
+      escapeKey,
+      interfaceSize,
+      slimStart,
+      matchStrictness,
+      faviconSource,
+      noMatchRows: {
+        order: [...noMatchRows.order],
+        hidden: [...noMatchRows.hidden],
+      },
+      inputSource,
     };
   }
 
@@ -563,7 +600,37 @@ function clean(read: unknown): LauncherData {
       quitAllKeep,
       moveKeys,
       decimalSeparator,
+      returnAfter,
+      escapeKey,
+      interfaceSize,
+      slimStart,
+      matchStrictness,
+      faviconSource,
+      noMatchRows,
+      inputSource,
     } = read.settings;
+    // Each of these is kept only where it was changed from how it starts,
+    // and anything that isn't one of its choices is as it starts.
+    if (isReturnAfter(returnAfter) && returnAfter !== 0) {
+      data.settings.returnAfter = returnAfter;
+    }
+    if (isEscapeKey(escapeKey)) data.settings.escapeKey = escapeKey;
+    if (isInterfaceSize(interfaceSize)) {
+      data.settings.interfaceSize = interfaceSize;
+    }
+    if (slimStart === true) data.settings.slimStart = true;
+    if (isStrictness(matchStrictness)) {
+      data.settings.matchStrictness = matchStrictness;
+    }
+    // Nothing is asked for over the network unless a source was chosen.
+    if (isFaviconSource(faviconSource) && faviconSource !== 'none') {
+      data.settings.faviconSource = faviconSource;
+    }
+    const rows = readNoMatchRows(noMatchRows);
+    if (rows.order.length > 0 || rows.hidden.length > 0) {
+      data.settings.noMatchRows = rows;
+    }
+    if (isInputSourceId(inputSource)) data.settings.inputSource = inputSource;
     // A file from before there were sets has them as they start.
     if (moveKeys !== undefined) data.settings.moveKeys = readMoveKeys(moveKeys);
     if (typeof justNow === 'boolean') data.settings.justNow = justNow;
@@ -602,9 +669,7 @@ function clean(read: unknown): LauncherData {
         persist: clipboard.persist === 'memory' ? 'memory' : 'disk',
       };
     }
-    if (showOn === 'cursor' || showOn === 'key-window') {
-      data.settings.showOn = showOn;
-    }
+    if (isShowOn(showOn)) data.settings.showOn = showOn;
     if (typeof notifyRuns === 'boolean') {
       data.settings.notifyRuns = notifyRuns;
     }

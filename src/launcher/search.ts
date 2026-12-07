@@ -6,7 +6,11 @@
 // every later main-side source. No Electron import, so unit tests load it.
 import { ITEM_ACTIONS } from '../../shared/launcher/commands';
 import type { FrecencyTable } from '../../shared/launcher/frecency';
-import { rankScored, suggestScored } from '../../shared/launcher/rank';
+import {
+  rankScored,
+  type Strictness,
+  suggestScored,
+} from '../../shared/launcher/rank';
 import { checkKinds } from '../../shared/launcher/toolFirst';
 import type {
   LauncherItem,
@@ -33,6 +37,8 @@ export interface Learnt {
   affinity: Record<string, FrecencyTable>;
   /** The short names the person gave items. */
   aliases?: Readonly<Record<string, string>>;
+  /** How strictly what is typed is matched (Settings › Launcher). */
+  strictness?: Strictness;
 }
 
 /** An app as a launcher row. Its other names (Code, for Visual Studio
@@ -76,12 +82,17 @@ export class AppSearch {
   search(request: unknown): SearchResponse {
     const { requestId, query } = checkSearch(request);
     const { items, byId } = this.current();
-    const { frecency, affinity, aliases } = this.learnt();
+    const { frecency, affinity, aliases, strictness } = this.learnt();
     const now = this.now();
     const { pinned, hidden } = this.pins();
     const gone = new Set(hidden);
     const listed = query.trim()
-      ? rankScored(query, items, { frecency, affinity, aliases, now }, MAX_APPS)
+      ? rankScored(
+          query,
+          items,
+          { frecency, affinity, aliases, strictness, now },
+          MAX_APPS,
+        )
       : this.suggested(frecency, now);
     // Those pinned go to the empty launcher whether used or not, to be
     // shown at its top; those hidden go nowhere.
