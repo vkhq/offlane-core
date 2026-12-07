@@ -30,6 +30,7 @@ import {
   peerAddonPath,
 } from './native/peer';
 import { EventRouter } from './transport/events';
+import { failureNote } from './transport/failure';
 import { excludeFromTimeMachine, socketPath } from './transport/folder';
 import {
   APP_SECRET_FILE,
@@ -44,6 +45,14 @@ import { Sessions } from './transport/session';
 
 /** The development secret's file, beside the socket. */
 export const DEV_SECRET_FILE = 'dev-secret';
+
+/**
+ * How long a packaged core holds its socket back while the app's secret is
+ * made. Sealing it takes a few milliseconds, but the Keychain can be slow
+ * or wait on the system, and the core must answer whatever it does. Well
+ * under the time another core waits for one that is starting to answer.
+ */
+export const APP_SECRET_WAIT_MS = 1_000;
 
 /** What of the core is served. */
 export type ServedCore = Pick<
@@ -92,6 +101,8 @@ export type ServeOptions = {
   tmpdir?: string;
   uid?: number;
   platform?: NodeJS.Platform;
+  /** For tests: how long the socket is held back for the app's secret. */
+  appSecretWaitMs?: number;
   /** For tests: how often the socket is checked. */
   watchEveryMs?: number;
   /** For tests: how much a connection may leave unread before it is closed. */
@@ -221,14 +232,63 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
     });
   }
 
-  // Asked only by a packaged core, when a client says it is the app.
+  // Asked only by a packaged core: as it starts, and when a client says it
+  // is the app. Once this core is closing, has lost its socket to another or
+  // couldn't take it, a secret still being sealed is dropped rather than
+  // written: the Keychain can take long enough that another core has started
+  // by then, and a secret written over the one its app uses would shut that
+  // app out.
+  let closed = false;
   const appSecret =
     options.appSecret ??
     appSecretStore(
       path.join(options.userData, 'core', APP_SECRET_FILE),
-      options.keychain,
+      {
+        decrypt: (data) => options.keychain.decrypt(data),
+        encrypt: async (text) => {
+          const sealed = await options.keychain.encrypt(text);
+          if (closed) throw new Error('The core is closing.');
+          return sealed;
+        },
+      },
       log,
     );
+
+  // A packaged core makes the app's secret before it listens, so an app
+  // that starts the core and connects the moment the socket answers finds
+  // the secret there and is let in the first time. Only once this core holds
+  // the socket's lock, so one that finds another running never replaces the
+  // secret that one's clients use. The socket isn't held back for long, and
+  // not at all by a failure: the secret is then made, as it always was, when
+  // a client's proof is first checked, and that client gets in on its next
+  // try. A development core has no such secret.
+  const waitMs = options.appSecretWaitMs ?? APP_SECRET_WAIT_MS;
+  const appSecretFirst = async () => {
+    // Never rejects: a failure, however late it comes, is only written down.
+    const made = Promise.resolve()
+      .then(appSecret)
+      .then(
+        () => false,
+        (error: unknown) => {
+          // Nothing to say of one dropped because the core is closing.
+          if (!closed) {
+            log(
+              `The app's secret couldn't be made at start${failureNote(error)}; it is made when the app next connects.`,
+            );
+          }
+          return false;
+        },
+      );
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), waitMs);
+    });
+    const gaveUp = await Promise.race([made, late]);
+    clearTimeout(timer);
+    if (gaveUp) {
+      log("The app's secret is taking a while to make; not waiting for it.");
+    }
+  };
 
   // Made once the socket is this core's, so a core that finds another
   // running never replaces the secret that one's clients use.
@@ -314,9 +374,11 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
       onConnection: sessions.serve,
       onLost: () => {
         lost = true;
+        closed = true;
         log('Another core is answering at the socket, so this one stops.');
         options.onLost();
       },
+      ...(packaged && { beforeListening: appSecretFirst }),
       onMade:
         platform === 'darwin'
           ? (dir) =>
@@ -335,6 +397,7 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
       }),
     });
   } catch (error) {
+    closed = true;
     unhook();
     throw error;
   }
@@ -352,6 +415,7 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
 
   let closing: Promise<void> | null = null;
   const close = async () => {
+    closed = true;
     unhook();
     sessions.closeAll();
     // Taken away before the socket, so a core started straight after this

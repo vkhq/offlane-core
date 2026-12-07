@@ -155,6 +155,42 @@ test('the folder is made 0700 and the socket is the person’s alone', async () 
   );
 });
 
+test('what must be ready first is waited for before the socket is there, and its failure stops nothing', async () => {
+  const file = await place();
+  const seen: boolean[] = [];
+  const exists = () =>
+    lstat(file).then(
+      () => true,
+      () => false,
+    );
+  const log: string[] = [];
+  await start(file, {
+    beforeListening: async () => {
+      seen.push(await exists());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      seen.push(await exists());
+      throw new Error('not ready');
+    },
+    log: (line) => log.push(line),
+  });
+  assert.deepEqual(seen, [false, false]);
+  assert.equal(await exists(), true);
+  assert.deepEqual(log, ['Getting ready to listen failed: not ready']);
+
+  // A core that finds this one running never gets that far.
+  let ran = false;
+  await assert.rejects(
+    start(file, {
+      beforeListening: async () => {
+        ran = true;
+      },
+    }),
+    (error) =>
+      error instanceof ListenError && error.fault === 'already-running',
+  );
+  assert.equal(ran, false);
+});
+
 test('a run folder with the wrong mode is refused', async () => {
   const file = await place();
   await mkdir(path.dirname(file), { mode: 0o755 });

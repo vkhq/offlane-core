@@ -128,6 +128,13 @@ export type ListenOptions = {
   onLost: () => void;
   /** Runs once, when the socket's folder is first made. */
   onMade?: (dir: string) => Promise<void>;
+  /**
+   * Runs once this core holds the lock beside the socket, before it listens:
+   * the place for what a client must find the moment the socket answers. A
+   * core that finds another running never gets this far. It is waited for,
+   * so it must not take long; if it fails, the core listens all the same.
+   */
+  beforeListening?: () => Promise<void>;
   /** Told what went wrong in the background, for the core's log. */
   log?: (line: string) => void;
   maxConnections?: number;
@@ -316,6 +323,13 @@ export async function listen(
   let listener: Server;
   let identity: Identity | null;
   try {
+    // Before the last look at the socket, so that look and the binding
+    // stay as close together as they were.
+    try {
+      await options.beforeListening?.();
+    } catch (error) {
+      log(`Getting ready to listen failed: ${describe(error)}`);
+    }
     if (await answers(file)) throw new ListenError('already-running');
     await clearStale(file);
     listener = await bind(file, onSocket);

@@ -19,7 +19,7 @@ import {
   statSync,
   type Dirent,
 } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { connect as dial, type Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,7 +61,12 @@ import {
   writeDevSecret,
 } from '../src/serve';
 import type { ToolHandler } from '../src/tools/queue';
-import { proofFor } from '../src/transport/handshake';
+import { socketPath } from '../src/transport/folder';
+import {
+  APP_SECRET_FILE,
+  proofFor,
+  type Sealer,
+} from '../src/transport/handshake';
 import type { PeerCode, VerifyPeer } from '../src/transport/peer';
 import { fakeLauncherService } from './unit/methods/launcherFake';
 
@@ -144,6 +149,9 @@ type Served = {
   serving: Serving;
   finish: () => void;
   lines: string[];
+  /** The person's data folder, and the temporary folder given with it. */
+  userData: string;
+  dir: string;
   /** What the fake peer check takes the next connection for. */
   next: (code: PeerCode) => void;
 };
@@ -153,6 +161,12 @@ async function serve(
     packaged?: boolean;
     verify?: boolean;
     env?: Record<string, string>;
+    /** Seals the app's real secret, in place of the fixed one these tests
+     *  otherwise give. */
+    keychain?: Sealer;
+    appSecretWaitMs?: number;
+    /** Told where things will be, before anything is served. */
+    starting?: (where: { userData: string; dir: string }) => void;
   } = {},
 ): Promise<Served> {
   const packaged = options.packaged ?? true;
@@ -180,19 +194,23 @@ async function serve(
     return { uid, pid: 4321, code: now };
   };
   const lines: string[] = [];
+  options.starting?.({ userData: path.join(dir, 'userData'), dir });
   const serving = await serveCore({
     core,
     userData: path.join(dir, 'userData'),
     packaged,
     version: '1.2.0',
-    keychain: { encrypt: unused, decrypt: unused },
+    keychain: options.keychain ?? { encrypt: unused, decrypt: unused },
     log: (line) => lines.push(line),
     onLost: () => {},
     tmpdir: dir,
     ...(options.verify !== false && { verifyPeer }),
-    appSecret: async () => appSecret,
+    ...(!options.keychain && { appSecret: async () => appSecret }),
     launcherSecret: async () => launcherSecret,
     ...(options.env && { env: options.env }),
+    ...(options.appSecretWaitMs !== undefined && {
+      appSecretWaitMs: options.appSecretWaitMs,
+    }),
   });
   cleanups.push(async () => {
     finish();
@@ -204,6 +222,8 @@ async function serve(
     serving,
     finish,
     lines,
+    userData: path.join(dir, 'userData'),
+    dir,
     next: (given) => {
       code = given;
     },
@@ -914,6 +934,231 @@ describe('how peers are checked', () => {
       /already running/,
     );
     assert.deepEqual(await readFile(secretFile), before);
+  });
+});
+
+// --- The app's secret, made as the core starts --------------------------------
+
+describe('the app’s secret at the core’s start', { timeout: 60_000 }, () => {
+  /** A Keychain that marks what it seals, and counts what it is asked. */
+  const fakeKeychain = (
+    over: Partial<Sealer> = {},
+  ): Sealer & { sealed: number; opened: number } => {
+    const fake = {
+      sealed: 0,
+      opened: 0,
+      encrypt: async (text: string) => {
+        fake.sealed += 1;
+        return Buffer.from(`sealed:${text}`, 'utf8');
+      },
+      decrypt: async (data: Buffer) => {
+        fake.opened += 1;
+        const text = data.toString('utf8');
+        if (!text.startsWith('sealed:')) throw new Error('not ours');
+        return text.slice('sealed:'.length);
+      },
+      ...over,
+    };
+    return fake;
+  };
+
+  const secretFile = (userData: string) =>
+    path.join(userData, 'core', APP_SECRET_FILE);
+
+  /** The app as it starts: it opens the secret's file when it is challenged,
+   *  and with none there answers with random bytes, as the app does. */
+  const freshApp = (served: Served, keychain: Sealer) =>
+    connect(
+      served.serving.file,
+      async (challenge) => {
+        let secret: Buffer;
+        try {
+          secret = Buffer.from(
+            await keychain.decrypt(await readFile(secretFile(served.userData))),
+            'base64',
+          );
+        } catch {
+          secret = randomBytes(32);
+        }
+        return {
+          client: 'app',
+          version: '1.0.0',
+          build: 'packaged' as const,
+          proof: proofFor(
+            secret,
+            Buffer.from(challenge.nonce, 'hex'),
+            challenge.connection,
+          ).toString('hex'),
+        };
+      },
+      { verifyServer: () => true, reconnect: false },
+    );
+
+  test('a new core makes the secret before its socket answers, and the app’s first hello is let in', async () => {
+    let socket = '';
+    let secret = '';
+    /** Whether the secret was there each time the socket was seen. */
+    const seen: boolean[] = [];
+    const look = () => {
+      if (socket && existsSync(socket)) seen.push(existsSync(secret));
+    };
+    let watching: NodeJS.Timeout | undefined;
+    const socketWhenSealed: boolean[] = [];
+    const keychain = fakeKeychain({
+      encrypt: async (text) => {
+        // Slow enough that a socket bound first would be seen without it.
+        socketWhenSealed.push(existsSync(socket));
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        socketWhenSealed.push(existsSync(socket));
+        return Buffer.from(`sealed:${text}`, 'utf8');
+      },
+    });
+    const served = await serve({
+      keychain,
+      starting: ({ userData, dir }) => {
+        socket = socketPath(userData, dir, uid);
+        secret = secretFile(userData);
+        watching = setInterval(look, 1);
+      },
+    }).finally(() => clearInterval(watching));
+    look();
+    assert.equal(served.serving.file, socket);
+    assert.deepEqual(socketWhenSealed, [false, false]);
+    assert.ok(seen.length > 0);
+    assert.ok(seen.every(Boolean), 'the socket was never there without it');
+    assert.equal((await stat(secret)).mode & 0o777, 0o600);
+
+    // The app that started this core connects at once, and gets in.
+    const client = await freshApp(served, keychain);
+    cleanups.push(() => client.close());
+    assert.equal(client.welcome?.principal.kind, 'app');
+    assert.deepEqual(served.lines, []);
+  });
+
+  test('a core that finds another running doesn’t touch the secret', async () => {
+    const first = fakeKeychain();
+    const served = await serve({ keychain: first });
+    const file = secretFile(served.userData);
+    const before = await readFile(file);
+    const was = await stat(file);
+
+    // A second core whose Keychain couldn't open the first's secret: had it
+    // looked, it would have made a new one over it.
+    const second = fakeKeychain({
+      decrypt: async () => {
+        second.opened += 1;
+        throw new Error('not ours');
+      },
+    });
+    const lines: string[] = [];
+    await assert.rejects(
+      serveCore({
+        core: served.core,
+        userData: served.userData,
+        packaged: true,
+        version: '1.2.0',
+        keychain: second,
+        log: (line) => lines.push(line),
+        onLost: () => {},
+        tmpdir: served.dir,
+        verifyPeer: () => ({ uid, pid: 1, code: 'own' }),
+      }),
+      /already running/,
+    );
+    assert.equal(second.opened, 0);
+    assert.equal(second.sealed, 0);
+    assert.deepEqual(lines, []);
+    assert.deepEqual(await readFile(file), before);
+    const now = await stat(file);
+    assert.equal(now.ino, was.ino);
+    assert.equal(now.mtimeMs, was.mtimeMs);
+
+    // And the first core's app still gets in with it.
+    const client = await freshApp(served, first);
+    cleanups.push(() => client.close());
+    assert.equal(client.welcome?.principal.kind, 'app');
+  });
+
+  test('a secret that can’t be made leaves the core running, and the first proof check makes it', async () => {
+    let fail = true;
+    const keychain = fakeKeychain({
+      encrypt: async (text) => {
+        if (fail) {
+          throw Object.assign(new Error(`no key for ${home}`), {
+            code: -25308,
+          });
+        }
+        return Buffer.from(`sealed:${text}`, 'utf8');
+      },
+    });
+    const served = await serve({ keychain });
+    const file = secretFile(served.userData);
+    assert.equal(existsSync(file), false);
+    assert.deepEqual(served.lines, [
+      "The app's secret couldn't be made at start (code -25308); it is made when the app next connects.",
+    ]);
+
+    // As before: the first hello finds no secret, is refused, and its check
+    // makes one; the app's next try is let in.
+    fail = false;
+    await assert.rejects(freshApp(served, keychain));
+    await until(() => served.lines.length === 2);
+    assert.equal(served.lines[1], 'A hello from pid 4321 was refused: proof.');
+    assert.equal(existsSync(file), true);
+    const client = await freshApp(served, keychain);
+    cleanups.push(() => client.close());
+    assert.equal(client.welcome?.principal.kind, 'app');
+    assert.ok(served.lines.every((line) => !line.includes(home)));
+  });
+
+  test('a secret slow to make doesn’t hold the socket back for long', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const keychain = fakeKeychain({
+      encrypt: async (text) => {
+        await held;
+        return Buffer.from(`sealed:${text}`, 'utf8');
+      },
+    });
+    const served = await serve({ keychain, appSecretWaitMs: 20 });
+    const file = secretFile(served.userData);
+    assert.equal(existsSync(file), false);
+    assert.deepEqual(served.lines, [
+      "The app's secret is taking a while to make; not waiting for it.",
+    ]);
+    // Still being made: a hello waits for that same secret, not another.
+    release();
+    await until(() => existsSync(file));
+    const client = await freshApp(served, keychain);
+    cleanups.push(() => client.close());
+    assert.equal(client.welcome?.principal.kind, 'app');
+    assert.equal(served.lines.length, 1);
+  });
+
+  test('a secret still being made when the core closes is never written', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const keychain = fakeKeychain({
+      encrypt: async (text) => {
+        await held;
+        return Buffer.from(`sealed:${text}`, 'utf8');
+      },
+    });
+    const served = await serve({ keychain, appSecretWaitMs: 20 });
+    const closing = served.serving.close();
+    release();
+    await closing;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Another core may have the socket by now, and its own secret there.
+    assert.equal(existsSync(secretFile(served.userData)), false);
+    assert.equal(served.lines.length, 1);
+  });
+
+  test('a development core makes no secret for the app', async () => {
+    const keychain = fakeKeychain();
+    const served = await serve({ packaged: false, keychain });
+    assert.equal(existsSync(secretFile(served.userData)), false);
+    assert.equal(keychain.sealed + keychain.opened, 0);
   });
 });
 
