@@ -7,6 +7,7 @@ import {
   type FillContext,
   TemplateError,
   templateProblem,
+  usesField,
 } from '../../shared/launcher/template';
 
 /** Monday 30 November 2026, 17:30:05 in Delhi. */
@@ -370,6 +371,207 @@ describe('encoding', () => {
   });
 });
 
+describe('modifiers', () => {
+  test('each one', () => {
+    const clipboard = '  Hello, “Wörld” & a/b?  ';
+    for (const [modifier, expected] of [
+      ['uppercase', '  HELLO, “WÖRLD” & A/B?  '],
+      ['lowercase', '  hello, “wörld” & a/b?  '],
+      ['trim', 'Hello, “Wörld” & a/b?'],
+      [
+        'percent-encode',
+        '%20%20Hello%2C%20%E2%80%9CW%C3%B6rld%E2%80%9D%20%26%20a%2Fb%3F%20%20',
+      ],
+      ['json-encode', '"  Hello, “Wörld” & a/b?  "'],
+    ] as const) {
+      assert.equal(text(`{clipboard | ${modifier}}`, { clipboard }), expected);
+      assert.equal(templateProblem(`{clipboard | ${modifier}}`), null);
+    }
+  });
+
+  test('json-encode gives a whole JSON string', () => {
+    const clipboard = 'a "b"\n\\c\t\u0001\ud83d';
+    const made = text('{"text": {clipboard | json-encode}}', { clipboard });
+    assert.deepEqual(JSON.parse(made), { text: clipboard });
+    assert.equal(text('{selection|json-encode}', { selection: null }), '""');
+  });
+
+  test('percent-encode doesn’t throw on half a character', () => {
+    assert.equal(
+      text('{clipboard | percent-encode}', { clipboard: 'a\ud83d' }),
+      'a%EF%BF%BD',
+    );
+  });
+
+  test('chains run left to right', () => {
+    const clipboard = ' A b ';
+    assert.equal(text('{clipboard | trim | uppercase}', { clipboard }), 'A B');
+    assert.equal(
+      text('{clipboard | json-encode | percent-encode}', { clipboard }),
+      '%22%20A%20b%20%22',
+    );
+    assert.equal(
+      text('{clipboard | percent-encode | json-encode}', { clipboard }),
+      '"%20A%20b%20"',
+    );
+    assert.equal(
+      text('{clipboard|trim|lowercase|trim|uppercase}', { clipboard }),
+      'A B',
+    );
+  });
+
+  test('on every kind of value, after its attributes', () => {
+    assert.equal(
+      text('{selection | uppercase} {date format="EEEE" | lowercase}'),
+      'CHOSEN WORDS monday',
+    );
+    assert.equal(text('{uuid|uppercase}', { uuid: () => 'ab-cd' }), 'AB-CD');
+    assert.equal(text('{calculator | trim}', { calculator: ' 42 ' }), '42');
+    assert.equal(
+      text('{argument name=to|uppercase} {query default=" x " | trim}.', {
+        args: { to: 'ann' },
+      }),
+      'ANN x.',
+    );
+  });
+
+  test('an argument is asked for once, however each use changes it', () => {
+    const template = '{query} {query | uppercase} {query | json-encode}';
+    assert.deepEqual(argumentsOf(template), [{ name: 'query' }]);
+    assert.deepEqual(filled(template, { args: { query: 'hi' } }), {
+      text: 'hi HI "hi"',
+      missing: [],
+    });
+    assert.deepEqual(filled('[{query | uppercase}]').missing, [
+      { name: 'query' },
+    ]);
+  });
+
+  test('in a link the value is still encoded, after them', () => {
+    assert.equal(
+      link('https://e.com/?q={query | trim | uppercase}', {
+        args: { query: ' a&b ' },
+      }),
+      'https://e.com/?q=A%26B',
+    );
+    // Asked for by name, it is done once more: for a link inside a link.
+    assert.equal(
+      link('https://e.com/?next={query | percent-encode}', {
+        args: { query: 'a b' },
+      }),
+      'https://e.com/?next=a%2520b',
+    );
+  });
+
+  test('one that isn’t stays as text, and is a problem', () => {
+    for (const template of [
+      '{clipboard | shout}',
+      '{clipboard | trim | shout}',
+      '{date format="yyyy" | upper}',
+      '{clipboard | constructor}',
+      '{clipboard | tostring}',
+    ]) {
+      assert.match(templateProblem(template) ?? '', /isn’t a modifier/);
+      assert.deepEqual(filled(template), { text: template, missing: [] });
+    }
+    // Nothing a modifier's name could be: not read as a placeholder at all.
+    for (const template of [
+      '{clipboard |}',
+      '{clipboard | }',
+      '{clipboard | Trim}',
+      '{clipboard || trim}',
+      '{clipboard | trim uppercase}',
+      '{clipboard | trim format="x"}',
+      '{clipboard trim}',
+    ]) {
+      assert.equal(templateProblem(template), null);
+      assert.equal(text(template), template);
+    }
+  });
+
+  test('the cursor has nothing to change', () => {
+    assert.match(templateProblem('{cursor | trim}') ?? '', /no text/);
+    assert.deepEqual(filled('a{cursor | trim}b'), {
+      text: 'a{cursor | trim}b',
+      missing: [],
+    });
+  });
+
+  test('a value is never read for modifiers', () => {
+    assert.equal(
+      text('{clipboard}', { clipboard: '{date | uppercase} | trim' }),
+      '{date | uppercase} | trim',
+    );
+  });
+});
+
+describe('nesting', () => {
+  test('a placeholder inside another is refused, and both stay', () => {
+    for (const template of [
+      '{clipboard | {date}}',
+      '{clipboard {selection}}',
+      '{date format={time}}',
+      '{date format="{time}"}',
+      '{argument name="x" default="{clipboard | trim}"}',
+      '{argument name="x" default="} {date} "}',
+      '{query default=“{uuid}”}',
+      '{calculator | trim | {clipboard | uppercase} }',
+    ]) {
+      assert.match(templateProblem(template) ?? '', /inside another/);
+      assert.deepEqual(filled(template), { text: template, missing: [] });
+      assert.deepEqual(argumentsOf(template), []);
+    }
+  });
+
+  test('side by side, or in other braces, isn’t nesting', () => {
+    assert.equal(templateProblem('{date}{time} {{uuid}} {foo {date}}'), null);
+    assert.equal(templateProblem('{argument name="x" default="{a}"}'), null);
+    assert.equal(text('{{clipboard | uppercase}}'), '{COPIED & PASTED}');
+    assert.equal(text('{dates {uuid}}'), `{dates ${context.uuid()}}`);
+  });
+});
+
+describe('the calculator and the browser tab', () => {
+  test('{calculator} is the last answer, or nothing', () => {
+    assert.equal(
+      text('={calculator}', { calculator: '1234.5 km' }),
+      '=1234.5 km',
+    );
+    assert.equal(link('{calculator}', { calculator: '50 %' }), '50%20%25');
+    for (const none of [undefined, null, '']) {
+      assert.equal(text('[{calculator}]', { calculator: none }), '[]');
+    }
+    assert.match(
+      templateProblem('{calculator format="x"}') ?? '',
+      /doesn’t take/,
+    );
+  });
+
+  test('{browser-tab} is a placeholder, empty until something gives it', () => {
+    assert.equal(templateProblem('{browser-tab}'), null);
+    assert.equal(text('[{browser-tab}]'), '[]');
+    assert.equal(
+      text('{browser-tab | uppercase}', { browserTab: 'https://e.com/' }),
+      'HTTPS://E.COM/',
+    );
+    assert.equal(text('{browser-tabs} {browser}'), '{browser-tabs} {browser}');
+  });
+});
+
+describe('usesField', () => {
+  test('with modifiers or without, but not as text', () => {
+    assert.ok(usesField('a {clipboard} b', 'clipboard'));
+    assert.ok(usesField('{clipboard | trim | uppercase}', 'clipboard'));
+    assert.ok(usesField('{selection|trim}', 'selection'));
+    assert.ok(usesField('{calculator }', 'calculator'));
+    assert.ok(usesField('{browser-tab}', 'browser-tab'));
+    assert.ok(!usesField('{clipboard}', 'selection'));
+    assert.ok(!usesField('{clipboard | shout}', 'clipboard'));
+    assert.ok(!usesField('{date format="{clipboard}"}', 'clipboard'));
+    assert.ok(!usesField('{ clipboard } clipboard', 'clipboard'));
+  });
+});
+
 test('long nonsense is quick', () => {
   const started = performance.now();
   for (const piece of [
@@ -379,6 +581,10 @@ test('long nonsense is quick', () => {
     '{argument name="x" ',
     "{query default='\\",
     '{date a=b ',
+    '{date | ',
+    '{clipboard | trim',
+    '{clipboard |trim {',
+    '{date format="{date ',
   ]) {
     fill(piece.repeat(5000), context, { encode: 'none' });
   }

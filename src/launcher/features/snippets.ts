@@ -30,6 +30,7 @@ import {
 import {
   type ArgumentSpec,
   argumentsOf,
+  usesField,
   fill,
 } from '../../../shared/launcher/template';
 import type { CheckedRun } from '../../../shared/launcher/commands';
@@ -104,6 +105,8 @@ export interface SnippetsDeps {
   /** The name of what has this alias (an item, a quicklink), if anything. */
   aliasOwner: (alias: string) => string | null;
   locale: () => string;
+  /** The calculator's last answer as it is copied, for {calculator}. */
+  lastAnswer?: () => string | undefined;
   now?: () => number;
 }
 
@@ -431,6 +434,7 @@ export class Snippets {
       uuid: randomUUID,
       clipboard,
       selection,
+      calculator: this.deps.lastAnswer?.(),
       args,
     };
   }
@@ -492,14 +496,14 @@ export class Snippets {
   ): Promise<RunDone> {
     const { use } = this.deps;
     const body = this.body(id);
-    const wantsSelection = /\{selection\s*\}/.test(body);
+    const wantsSelection = usesField(body, 'selection');
     const ready = use.pasteReady();
     if (wantsSelection && !ready) {
       throw new Error(
         'This snippet uses the selected text, which needs Accessibility. Allow it in Settings › Launcher.',
       );
     }
-    const clipboard = /\{clipboard\s*\}/.test(body)
+    const clipboard = usesField(body, 'clipboard')
       ? (await use.readClipboard()).trim()
       : '';
     const paste = how === 'paste' && ready;

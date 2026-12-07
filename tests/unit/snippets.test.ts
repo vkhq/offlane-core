@@ -87,6 +87,7 @@ async function setUp({ dir = newDir() } = {}) {
     },
     aliasOwner: (alias) => state.aliases[alias.toLowerCase()] ?? null,
     locale: () => 'en-GB',
+    lastAnswer: () => store.calcHistory()[0]?.copy,
     use: {
       pasteReady: () => state.ready,
       paste: async (content, back) => {
@@ -373,6 +374,38 @@ describe('snippets', () => {
       async () => run(idOf('Quote'), 'insert-snippet'),
       /needs Accessibility/,
     );
+    snippets.stop();
+  });
+
+  test('placeholders with modifiers are read and refused as those without', async () => {
+    const { create, run, idOf, calls, state, snippets } = await setUp();
+    await create({
+      name: 'Loud',
+      text: '{selection | uppercase}: {clipboard | json-encode}',
+    });
+    await run(idOf('Loud'), 'insert-snippet');
+    assert.deepEqual(calls.slice(0, 3), [
+      'read clipboard',
+      'hide',
+      'read selection',
+    ]);
+    assert.ok(calls.includes('paste WHAT IS SELECTED: "on the clipboard" ←0'));
+    state.ready = false;
+    await assert.rejects(
+      async () => run(idOf('Loud'), 'insert-snippet'),
+      /needs Accessibility/,
+    );
+    snippets.stop();
+  });
+
+  test('{calculator} is the last answer copied, or nothing', async () => {
+    const { create, run, idOf, calls, store, snippets } = await setUp();
+    await create({ name: 'Sum', text: 'Total: {calculator}.' });
+    await run(idOf('Sum'), 'insert-snippet');
+    assert.ok(calls.includes('paste Total: . ←0'));
+    store.recordCalc({ result: '1,234 km', copy: '1234 km', expression: 'x' });
+    await run(idOf('Sum'), 'insert-snippet');
+    assert.ok(calls.includes('paste Total: 1234 km. ←0'));
     snippets.stop();
   });
 

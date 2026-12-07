@@ -4,7 +4,12 @@
 // tests all load it.
 import { aliasProblem, sameAlias } from './bindings';
 import { isQuicklinkIcon, type QuicklinkIcon } from './quicklinkIcons';
-import { type ArgumentSpec, argumentsOf, templateProblem } from './template';
+import {
+  type ArgumentSpec,
+  argumentsOf,
+  templateProblem,
+  usesField,
+} from './template';
 import type { ActionId, LauncherItem } from './types';
 
 /** One saved link, as kept in launcher.json. */
@@ -155,7 +160,7 @@ function templateError(template: string): string | null {
   }
   const problem = templateProblem(template);
   if (problem) return problem;
-  if (/\{selection\s*\}/.test(template)) return '{selection} can’t be used yet';
+  if (usesField(template, 'selection')) return '{selection} can’t be used yet';
   if (kind === 'web') {
     try {
       // Placeholders as a plain word, so only its own text is judged.

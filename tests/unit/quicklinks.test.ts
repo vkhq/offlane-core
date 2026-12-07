@@ -77,6 +77,9 @@ describe('the model', () => {
       'https://',
       'https://e.com/\n',
       'https://e.com/{selection}',
+      'https://e.com/{selection | trim}',
+      'https://e.com/{clipboard | shout}',
+      'https://e.com/{date format="{time}"}',
       'https://e.com/{date offset="soon"}',
       'https://e.com/{query}{argument name="a"}{argument name="b"}{argument name="c"}',
       `https://e.com/${'x'.repeat(2000)}`,
@@ -284,6 +287,23 @@ describe('opening', () => {
     assert.deepEqual(await opened('https://e.com/{clipboard}'), [
       'https://e.com/copied%20text',
     ]);
+    // Read when it is changed on its way in, too.
+    assert.deepEqual(await opened('https://e.com/{clipboard | uppercase}'), [
+      'https://e.com/COPIED%20TEXT',
+    ]);
+  });
+
+  test('{calculator} is the last answer copied, or nothing', async () => {
+    const { quicklinks, store, done } = setup(
+      link('https://e.com/{calculator}'),
+    );
+    await quicklinks.open('x', {}, '');
+    store.recordCalc({ result: '50 %', copy: '50 %', expression: 'x' });
+    await quicklinks.open('x', {}, '');
+    assert.deepEqual(
+      done.filter((what) => what !== 'hide'),
+      ['https://e.com/', 'https://e.com/50%20%25'],
+    );
   });
 
   test('in an app, if it has one', async () => {

@@ -909,6 +909,7 @@ export function createLauncherService(
       return name ? `“${name}”` : 'Something else';
     },
     locale: deps.locale,
+    lastAnswer: () => store.calcHistory()[0]?.copy,
     use: {
       pasteReady: () => face.pasteReady(),
       paste: (content, back) =>

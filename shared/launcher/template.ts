@@ -24,6 +24,10 @@ export interface FillContext {
   /** Empty, if there is none. */
   clipboard?: string | null;
   selection?: string | null;
+  /** The calculator's last answer, as it is copied. */
+  calculator?: string | null;
+  /** The tab in front in the browser. Nothing gives it yet, so it is empty. */
+  browserTab?: string | null;
   /** Arguments by name. One that is there but empty was left so. */
   args?: Readonly<Record<string, string>>;
 }
@@ -63,12 +67,34 @@ const ATTRIBUTES: Record<string, readonly string[]> = {
   cursor: [],
   argument: ['name', 'default', 'options'],
   query: ['default', 'options'],
+  calculator: [],
+  'browser-tab': [],
+};
+
+/** What a value can be put through on its way in: "{clipboard | trim}". */
+const MODIFIERS: Record<string, (value: string) => string> = {
+  uppercase: (value) => value.toUpperCase(),
+  lowercase: (value) => value.toLowerCase(),
+  trim: (value) => value.trim(),
+  // Half of a surrogate pair can't be encoded.
+  'percent-encode': (value) => encodeURIComponent(value.toWellFormed()),
+  // A whole JSON string, quotes and all, to go where a value does.
+  'json-encode': (value) => JSON.stringify(value),
 };
 
 // Curly quotes too: macOS types them in place of straight ones.
-const VALUE = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|“[^”]*”|[^\s"'“{}=]+`;
+const VALUE = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|“[^”]*”|[^\s"'“{}=|]+`;
 const ATTRIBUTE = String.raw`\s+[a-z]+\s*=\s*(?:${VALUE})`;
-const PLACEHOLDER = `\\{(${Object.keys(ATTRIBUTES).join('|')})((?:${ATTRIBUTE})*)\\s*\\}`;
+// Any name is read as a modifier, so that one there isn't can be said.
+const MODIFIER = String.raw`\s*\|\s*[a-z][a-z0-9-]*`;
+const KINDS = Object.keys(ATTRIBUTES).join('|');
+const PLACEHOLDER = `\\{(${KINDS})((?:${ATTRIBUTE})*)((?:${MODIFIER})*)\\s*\\}`;
+// A placeholder begun and, before it ends, a whole one. Quoted values that
+// hold one are found when the attributes are read.
+const NESTED = `\\{(?:${KINDS})(?![a-z-])[^{}]*\\{(?:${KINDS})(?:${ATTRIBUTE})*(?:${MODIFIER})*\\s*\\}[^{}]*\\}`;
+// Nested ones first: they are left whole, the one inside too.
+const PIECE = `${NESTED}|${PLACEHOLDER}`;
+const NESTING = 'A placeholder can’t go inside another';
 
 function unquote(value: string): string {
   if (/^["']/.test(value)) return value.slice(1, -1).replace(/\\(.)/gs, '$1');
@@ -78,11 +104,17 @@ function unquote(value: string): string {
 interface Placeholder {
   kind: string;
   attributes: Attributes;
+  /** What its value is put through, in order. */
+  modifiers: string[];
   argument?: ArgumentSpec;
 }
 
 /** One placeholder, read; or why it can't be. */
-function readPlaceholder(kind: string, text: string): Placeholder | string {
+function readPlaceholder(
+  kind: string,
+  text: string,
+  chain: string,
+): Placeholder | string {
   const attributes: Attributes = {};
   for (const [, name, value] of text.matchAll(
     new RegExp(`\\s+([a-z]+)\\s*=\\s*(${VALUE})`, 'g'),
@@ -91,11 +123,23 @@ function readPlaceholder(kind: string, text: string): Placeholder | string {
       return `{${kind}} doesn’t take “${name}”`;
     }
     attributes[name] = unquote(value);
+    if (new RegExp(PLACEHOLDER).test(attributes[name])) return NESTING;
+  }
+  const modifiers = chain
+    .split('|')
+    .slice(1)
+    .map((name) => name.trim());
+  const unknown = modifiers.find((name) => !Object.hasOwn(MODIFIERS, name));
+  if (unknown !== undefined) return `“${unknown}” isn’t a modifier`;
+  if (kind === 'cursor' && modifiers.length > 0) {
+    return '{cursor} has no text to change';
   }
   if (attributes.offset !== undefined && !readOffset(attributes.offset)) {
     return `“${attributes.offset}” isn’t an offset such as +3d`;
   }
-  if (kind !== 'argument' && kind !== 'query') return { kind, attributes };
+  if (kind !== 'argument' && kind !== 'query') {
+    return { kind, attributes, modifiers };
+  }
 
   const name = kind === 'query' ? 'query' : (attributes.name ?? '').trim();
   if (!name) return '{argument} needs a name';
@@ -106,6 +150,7 @@ function readPlaceholder(kind: string, text: string): Placeholder | string {
   return {
     kind,
     attributes,
+    modifiers,
     argument: {
       name,
       ...(attributes.default !== undefined && { default: attributes.default }),
@@ -116,9 +161,22 @@ function readPlaceholder(kind: string, text: string): Placeholder | string {
 
 /** Every placeholder in a template, in order, or why one can't be read. */
 const placeholdersIn = (template: string) =>
-  [...template.matchAll(new RegExp(PLACEHOLDER, 'g'))].map(
-    ([, kind, attributes]) => readPlaceholder(kind, attributes),
+  [...template.matchAll(new RegExp(PIECE, 'g'))].map(
+    ([, kind, attributes, chain]) =>
+      kind === undefined ? NESTING : readPlaceholder(kind, attributes, chain),
   );
+
+/** Whether a template uses a placeholder that is read from somewhere, with
+ *  modifiers or without: what it is read from is asked only then. */
+export function usesField(
+  template: string,
+  kind: 'clipboard' | 'selection' | 'calculator' | 'browser-tab',
+): boolean {
+  return placeholdersIn(template).some(
+    (placeholder) =>
+      typeof placeholder !== 'string' && placeholder.kind === kind,
+  );
+}
 
 /** What a template asks for, each once, in the order they come. An argument
  *  used twice may have its default or options said only once. */
@@ -165,6 +223,8 @@ function valueOf(
 /**
  * Fills a template's placeholders. Anything else in braces, such as code,
  * stays as it is, and what is put in is never read for placeholders itself.
+ * A value goes through its modifiers in order and is then encoded for a
+ * link as any other, so "percent-encode" in a link encodes twice.
  * Throws a TemplateError for more than MAX_ARGUMENTS arguments.
  */
 export function fill(
@@ -184,18 +244,24 @@ export function fill(
   let text = '';
   let cursorOffset: number | undefined;
   let last = 0;
-  for (const match of template.matchAll(new RegExp(PLACEHOLDER, 'g'))) {
+  for (const match of template.matchAll(new RegExp(PIECE, 'g'))) {
     text += template.slice(last, match.index);
     last = match.index + match[0].length;
-    const placeholder = readPlaceholder(match[1], match[2]);
+    const placeholder =
+      match[1] === undefined
+        ? NESTING
+        : readPlaceholder(match[1], match[2], match[3]);
     if (typeof placeholder === 'string') {
       text += match[0];
     } else if (placeholder.kind === 'cursor') {
       cursorOffset ??= text.length;
     } else {
-      const value = placeholder.argument
-        ? (values.get(placeholder.argument.name) ?? '')
-        : valueFor(placeholder, context);
+      const value = placeholder.modifiers.reduce(
+        (changed, name) => MODIFIERS[name](changed),
+        placeholder.argument
+          ? (values.get(placeholder.argument.name) ?? '')
+          : valueFor(placeholder, context),
+      );
       // Half of a surrogate pair can't be encoded.
       text +=
         encode === 'url' ? encodeURIComponent(value.toWellFormed()) : value;
@@ -220,6 +286,10 @@ function valueFor(
       return context.selection ?? '';
     case 'uuid':
       return context.uuid();
+    case 'calculator':
+      return context.calculator ?? '';
+    case 'browser-tab':
+      return context.browserTab ?? '';
     default:
       return writeDate(kind, attributes, context);
   }

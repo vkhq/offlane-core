@@ -27,6 +27,7 @@ import {
 import { isQuicklinkIcon } from '../../../shared/launcher/quicklinkIcons';
 import {
   argumentsOf,
+  usesField,
   type ArgumentSpec,
   fill,
 } from '../../../shared/launcher/template';
@@ -139,9 +140,10 @@ export class Quicklinks {
       locale: this.deps.locale(),
       uuid: randomUUID,
       // Read only for one that uses it.
-      clipboard: /\{clipboard\s*\}/.test(link.template)
+      clipboard: usesField(link.template, 'clipboard')
         ? (await this.deps.readClipboard()).trim()
         : '',
+      calculator: this.deps.store.calcHistory()[0]?.copy,
       args,
     };
   }
