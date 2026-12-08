@@ -679,6 +679,9 @@ describe(
         { inputSource: 'not an id' },
         // One this Mac hasn't turned on, or can't switch to.
         { inputSource: 'com.example.keylayout.Nowhere' },
+        { bluetoothOffAsleep: 'yes' },
+        // No native part here: Bluetooth can't be switched.
+        { bluetoothOffAsleep: true },
       ];
       const settled = JSON.stringify(service.store.getSettings());
       for (const patch of bad) {
@@ -692,6 +695,14 @@ describe(
       }
       // None can always be chosen.
       assert.ok('result' in (await set({ inputSource: null })));
+      // Off can always be had, and needs nothing.
+      assert.ok('result' in (await set({ bluetoothOffAsleep: false })));
+      const off = await core.registry.call('launcher.settings.get', ctx, {});
+      assert.ok('result' in off);
+      assert.deepEqual(
+        (off.result as { bluetoothAsleep: unknown }).bluetoothAsleep,
+        { missing: [] },
+      );
     });
 
     test('the panel keeps its place for as long as Settings says, and is told so as it shows', async () => {

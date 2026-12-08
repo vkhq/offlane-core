@@ -5,6 +5,7 @@ import {
   PERMISSIONS,
   type PermissionRow,
 } from '../../shared/launcher/permissions';
+import { readBluetoothAccess } from '../../shared/launcher/bluetoothSleep';
 import type { LauncherNative } from '../native/launcher';
 
 const APPS = {
@@ -16,6 +17,7 @@ const APPS = {
 const PANES = {
   accessibility: 'Privacy_Accessibility',
   automation: 'Privacy_Automation',
+  bluetooth: 'Privacy_Bluetooth',
 } as const;
 
 export interface PermissionDeps {
@@ -38,6 +40,9 @@ export class Permissions {
     if (name === 'accessibility') {
       return this.deps.trusted(false) ? 'granted' : 'denied';
     }
+    if (name === 'bluetooth') {
+      return readBluetoothAccess(this.deps.native()?.bluetoothAccess?.());
+    }
     return this.deps.native()?.automation(APPS[name]) ?? 'unknown';
   }
 
@@ -49,6 +54,14 @@ export class Permissions {
     if (wanted === 'accessibility') {
       // The first time macOS asks; after that only Settings can change it.
       if (!this.deps.trusted(true)) await this.show('accessibility');
+      return;
+    }
+    if (wanted === 'bluetooth') {
+      // The first time macOS asks; after that only Settings can change it.
+      const asked =
+        this.state('bluetooth') === 'unasked' &&
+        this.deps.native()?.askBluetoothAccess?.() === true;
+      if (!asked) await this.show('bluetooth');
       return;
     }
     if (wanted === 'finder' && this.state('finder') === 'unasked') {

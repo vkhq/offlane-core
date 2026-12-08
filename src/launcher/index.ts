@@ -195,6 +195,7 @@ import {
 import { accountRows } from './features/account';
 import { type FetchIcon, Favicons } from './features/favicons';
 import { ExchangeRates, type FetchRates } from './features/rates';
+import { BluetoothSleep } from './features/bluetoothSleep';
 import { InputSourceSwitch } from './features/inputSource';
 import { Place } from './features/place';
 import { FileContents } from './providers/fileContents';
@@ -427,6 +428,8 @@ export interface LauncherServiceDeps {
   onWake: (fn: () => void) => void;
   /** Calls `fn` each time the Mac is about to sleep or its screen locks. */
   onAway?: (fn: () => void) => void;
+  /** Calls `fn` each time the Mac is about to sleep, and only then. */
+  onSleep?: (fn: () => void) => void;
   /** Quits Offlane (Restart, Shut Down and Log Out ask it first). */
   quit: () => void;
   /** Where apps and files are found, in place of this Mac's own; none
@@ -878,6 +881,17 @@ export function createLauncherService(
   const inputSwitch = new InputSourceSwitch({
     native: deps.native,
     wanted: () => store.getSettings().inputSource,
+    hidden: deps.hidden,
+  });
+  // Bluetooth off while the Mac sleeps, if the person turned that on. It
+  // is the Mac's, not the panel's, so it works with the launcher off too.
+  const bluetoothSleep = new BluetoothSleep({
+    native: deps.native,
+    on: () => store.getSettings().bluetoothOffAsleep,
+    wait: (then, ms) => {
+      const timer = setTimeout(then, ms);
+      return () => clearTimeout(timer);
+    },
     hidden: deps.hidden,
   });
 
@@ -1829,6 +1843,7 @@ export function createLauncherService(
         store.getSettings().noMatchRows,
       ),
       inputSources: inputSwitch.list(),
+      bluetoothAsleep: bluetoothSleep.status(),
       ...(rejected && { rejected }),
       ...(confirmDelete > 0 && { confirmDelete }),
       ...(problem && { databaseProblem: problem }),
@@ -1877,6 +1892,7 @@ export function createLauncherService(
       faviconSource,
       noMatchRows,
       inputSource,
+      bluetoothOffAsleep,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -1884,11 +1900,22 @@ export function createLauncherService(
     if (typeof inputSource === 'string' && !inputSwitch.has(inputSource)) {
       throw new Error('That input source isn’t turned on in System Settings');
     }
+    // Refused, with nothing changed, where this Mac can't switch Bluetooth;
+    // macOS is asked for it now, the first time, and never before.
+    const bluetoothChange =
+      bluetoothOffAsleep !== undefined &&
+      bluetoothOffAsleep !== store.getSettings().bluetoothOffAsleep;
+    if (bluetoothChange && bluetoothOffAsleep) bluetoothSleep.turningOn();
     if (inputSource !== undefined) {
       // The keyboard is put back before the choice changes, should the
       // panel be showing.
       inputSwitch.hid();
       store.setSettings({ inputSource });
+    }
+    if (bluetoothChange) {
+      store.setSettings({ bluetoothOffAsleep });
+      // Turned off: Bluetooth turned off here is never left so.
+      if (!bluetoothOffAsleep) bluetoothSleep.turnedOffInSettings();
     }
     // Each as asked: a face is told on its next show, and draws by it.
     if (escapeKey !== undefined) store.setSettings({ escapeKey });
@@ -2069,6 +2096,8 @@ export function createLauncherService(
     if (!deps.hidden) clipboardFeature.keepSweep();
     // The Mac is kept awake no longer: nothing asked for before is left.
     system.stop();
+    // Bluetooth is left alone at sleep again, and is on if it was put off.
+    bluetoothSleep.turnedOffInSettings();
     // Script commands are off again, and nothing of theirs is left running.
     scripts.stop();
     // Clipboard history is off again, and the database is deleted with all
@@ -2205,8 +2234,10 @@ export function createLauncherService(
       deps.onWake(() => {
         scheduler.arm();
         expiry.woke();
+        bluetoothSleep.woke();
       });
       deps.onAway?.(() => expiry.away());
+      deps.onSleep?.(() => bluetoothSleep.sleeping());
     }
   };
 
@@ -2613,6 +2644,8 @@ export function createLauncherService(
       scheduler.stop();
       system.stop();
       displays.stop();
+      // Not left off by a core that won't be there to turn it back on.
+      bluetoothSleep.stop();
       intake.stop();
       apps?.close();
       apps = null;
@@ -2699,6 +2732,7 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     faviconSource,
     noMatchRows,
     inputSource,
+    bluetoothOffAsleep,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (returnAfter !== undefined) {
@@ -2737,6 +2771,11 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (inputSource !== null && !isInputSourceId(inputSource))
       throw new Error('Not an input source');
     checked.inputSource = inputSource;
+  }
+  if (bluetoothOffAsleep !== undefined) {
+    if (typeof bluetoothOffAsleep !== 'boolean')
+      throw new Error('bluetoothOffAsleep is not on or off');
+    checked.bluetoothOffAsleep = bluetoothOffAsleep;
   }
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (decimalSeparator !== undefined) {

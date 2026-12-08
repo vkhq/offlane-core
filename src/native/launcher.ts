@@ -104,6 +104,19 @@ export interface LauncherNative {
   /** Calls `changed` each time the displays have changed, in place of any
    *  function given before; null stops. Whether it now watches. */
   watchDisplays?(changed: (() => void) | null): boolean;
+  /** Whether this Mac has the call that switches Bluetooth's power
+   *  (bluetooth.mm beside this). These five are missing from a native part
+   *  built before there were any: then Bluetooth is never switched. */
+  bluetoothSwitchable?(): boolean;
+  /** Whether macOS lets Offlane use Bluetooth; it isn't asked. 'unknown'
+   *  where it can't be asked on this Mac. */
+  bluetoothAccess?(): 'granted' | 'denied' | 'unasked' | 'unknown';
+  /** Has macOS ask the person, the first time; whether it could. */
+  askBluetoothAccess?(): boolean;
+  /** Whether Bluetooth is on; null where it can't be read. */
+  bluetoothPower?(): boolean | null;
+  /** Turns Bluetooth on or off; whether it was done. */
+  setBluetoothPower?(on: boolean): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file
