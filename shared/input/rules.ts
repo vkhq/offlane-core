@@ -67,6 +67,58 @@ export interface ExpansionTrigger {
   apps?: AppFilter;
 }
 
+/** A mouse button by the number macOS gives it: 0 is the left button, 1 the
+ *  right, 2 the middle, and 3 and up the extra ones (back and forward are
+ *  usually 3 and 4). */
+export type MouseButton = number;
+
+/** A mouse button watched as it goes down (and, with `up`, as it comes up),
+ *  with where the pointer was. With `drop`, the press, its drags and its
+ *  release never reach the app, and it is always said going up. */
+export interface ButtonRule {
+  id: string;
+  button: MouseButton;
+  mods?: Modifier[];
+  up?: boolean;
+  drop?: boolean;
+  apps?: AppFilter;
+}
+
+/** A mouse button held while the pointer moves: where it is, said at most
+ *  once every `ms` so that a drag doesn't flood the core. The drag itself
+ *  goes on to the app. */
+export interface DragRule {
+  id: string;
+  button: MouseButton;
+  mods?: Modifier[];
+  ms?: number;
+  apps?: AppFilter;
+}
+
+/** What a scroll rule does to the scrolling it matches: drops it, or turns
+ *  it the other way on both axes or on one. */
+export const SCROLL_CHANGES = [
+  'drop',
+  'invert',
+  'invert-x',
+  'invert-y',
+] as const;
+export type ScrollChange = (typeof SCROLL_CHANGES)[number];
+
+/** Scrolling, from a trackpad or a multi-touch mouse (`continuous`) or from
+ *  a wheel that moves in notches (not continuous); left out, from either.
+ *  Without `change` it is watched, as the app gets it: what was scrolled
+ *  since it was last said is said at most once every `ms`. With one, it is
+ *  changed and not said; where two would change it, the first does. */
+export interface ScrollRule {
+  id: string;
+  continuous?: boolean;
+  mods?: Modifier[];
+  change?: ScrollChange;
+  ms?: number;
+  apps?: AppFilter;
+}
+
 export interface InputRules {
   v: typeof INPUT_RULES_VERSION;
   keys: (KeyRule | DoubleTapRule)[];
@@ -78,9 +130,8 @@ export interface InputRules {
      *  null to match as the trigger's last character is typed. */
     delimiter: string | null;
   };
-  /** Mouse buttons and scrolling: empty in this version. */
-  mouse: Record<string, never>;
-  scroll: Record<string, never>;
+  mouse: { buttons: ButtonRule[]; drags: DragRule[] };
+  scroll: { rules: ScrollRule[] };
 }
 
 /** The limits the native side holds the rules to as well. */
@@ -93,8 +144,17 @@ export const INPUT_LIMITS = {
   idLength: 128,
   delimiters: 16,
   doubleMs: { min: 100, max: 1000 },
+  /** The highest button number macOS gives. */
+  button: 31,
+  /** How often a drag or scrolling may be said, and how often when a rule
+   *  doesn't say. */
+  reportMs: { min: 8, max: 1000, drag: 50, scroll: 100 },
   bytes: 1 << 20,
 } as const;
+
+/** The left button. It can't be dropped without a modifier, so that no rule
+ *  can leave the person unable to click. */
+export const LEFT_BUTTON = 0;
 
 /** Virtual key codes of the modifier keys and Caps Lock, which only a
  *  double tap can be made of. */
@@ -107,8 +167,8 @@ export function emptyInputRules(): InputRules {
     remaps: [],
     swallow: [],
     expansions: { triggers: [], delimiter: null },
-    mouse: {},
-    scroll: {},
+    mouse: { buttons: [], drags: [] },
+    scroll: { rules: [] },
   };
 }
 
@@ -343,11 +403,129 @@ function readDelimiter(value: unknown): string | null {
   return value;
 }
 
-function readEmpty(value: unknown, where: string): Record<string, never> {
-  if (!isRecord(value) || Object.keys(value).length > 0) {
-    refuse(where, 'must be empty in this version');
+function readButton(value: unknown, where: string): MouseButton {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > INPUT_LIMITS.button
+  ) {
+    refuse(where, 'bad button');
   }
-  return {};
+  return value;
+}
+
+/** How often a drag or scrolling is said; left out, the native side uses
+ *  its own default, so it stays left out. */
+function readReportMs(value: unknown, where: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < INPUT_LIMITS.reportMs.min ||
+    value > INPUT_LIMITS.reportMs.max
+  ) {
+    refuse(where, 'bad time');
+  }
+  return value;
+}
+
+function readBool(value: unknown, where: string, name: string): boolean {
+  if (value !== undefined && typeof value !== 'boolean') {
+    refuse(where, `bad ${name}`);
+  }
+  return value === true;
+}
+
+function readButtonRule(
+  value: unknown,
+  where: string,
+  ids: Set<string>,
+): ButtonRule {
+  if (!isRecord(value)) refuse(where, 'not an object');
+  onlyFields(value, ['id', 'button', 'mods', 'up', 'drop', 'apps'], where);
+  const id = readId(value.id, where, ids);
+  const button = readButton(value.button, where);
+  const mods = readMods(value.mods, where);
+  const up = readBool(value.up, where, 'up');
+  const drop = readBool(value.drop, where, 'drop');
+  if (drop && button === LEFT_BUTTON && !mods?.some((m) => m !== 'fn')) {
+    refuse(where, 'the left button can’t be dropped without a modifier');
+  }
+  const rule: ButtonRule = withMods({ id, button }, mods);
+  if (up) rule.up = true;
+  if (drop) rule.drop = true;
+  return withApps(rule, readApps(value.apps, where));
+}
+
+function readDragRule(
+  value: unknown,
+  where: string,
+  ids: Set<string>,
+): DragRule {
+  if (!isRecord(value)) refuse(where, 'not an object');
+  onlyFields(value, ['id', 'button', 'mods', 'ms', 'apps'], where);
+  const id = readId(value.id, where, ids);
+  const rule: DragRule = withMods(
+    { id, button: readButton(value.button, where) },
+    readMods(value.mods, where),
+  );
+  const ms = readReportMs(value.ms, where);
+  if (ms !== undefined) rule.ms = ms;
+  return withApps(rule, readApps(value.apps, where));
+}
+
+function readScrollRule(
+  value: unknown,
+  where: string,
+  ids: Set<string>,
+): ScrollRule {
+  if (!isRecord(value)) refuse(where, 'not an object');
+  onlyFields(
+    value,
+    ['id', 'continuous', 'mods', 'change', 'ms', 'apps'],
+    where,
+  );
+  const id = readId(value.id, where, ids);
+  const rule: ScrollRule = withMods({ id }, readMods(value.mods, where));
+  if (value.continuous !== undefined) {
+    if (typeof value.continuous !== 'boolean') refuse(where, 'bad continuous');
+    rule.continuous = value.continuous;
+  }
+  if (value.change !== undefined) {
+    if (!SCROLL_CHANGES.includes(value.change as ScrollChange)) {
+      refuse(where, 'bad change');
+    }
+    // A changing rule isn't said, so it has no time to be said by.
+    if (value.ms !== undefined) refuse(where, 'a change has no time');
+    rule.change = value.change as ScrollChange;
+  }
+  const ms = readReportMs(value.ms, where);
+  if (ms !== undefined) rule.ms = ms;
+  return withApps(rule, readApps(value.apps, where));
+}
+
+function readMouse(value: unknown, ids: Set<string>): InputRules['mouse'] {
+  if (!isRecord(value)) refuse('mouse', 'not an object');
+  onlyFields(value, ['buttons', 'drags'], 'mouse');
+  return {
+    buttons: readList(value.buttons, 'buttons', INPUT_LIMITS.rules).map(
+      (rule, i) => readButtonRule(rule, `buttons ${i}`, ids),
+    ),
+    drags: readList(value.drags, 'drags', INPUT_LIMITS.rules).map((rule, i) =>
+      readDragRule(rule, `drags ${i}`, ids),
+    ),
+  };
+}
+
+function readScroll(value: unknown, ids: Set<string>): InputRules['scroll'] {
+  if (!isRecord(value)) refuse('scroll', 'not an object');
+  onlyFields(value, ['rules'], 'scroll');
+  return {
+    rules: readList(value.rules, 'scroll', INPUT_LIMITS.rules).map((rule, i) =>
+      readScrollRule(rule, `scroll ${i}`, ids),
+    ),
+  };
 }
 
 /**
@@ -388,8 +566,8 @@ export function checkInputRules(value: unknown): Checked<InputRules> {
       remaps,
       swallow,
       expansions: { triggers, delimiter: readDelimiter(expansions.delimiter) },
-      mouse: readEmpty(value.mouse, 'mouse'),
-      scroll: readEmpty(value.scroll, 'scroll'),
+      mouse: readMouse(value.mouse, ids),
+      scroll: readScroll(value.scroll, ids),
     };
     if (JSON.stringify(rules).length > INPUT_LIMITS.bytes) {
       refuse('rules', 'too large');
@@ -407,20 +585,31 @@ export function rulesAreEmpty(rules: InputRules): boolean {
     rules.keys.length === 0 &&
     rules.remaps.length === 0 &&
     rules.swallow.length === 0 &&
-    rules.expansions.triggers.length === 0
+    rules.expansions.triggers.length === 0 &&
+    rules.mouse.buttons.length === 0 &&
+    rules.mouse.drags.length === 0 &&
+    rules.scroll.rules.length === 0
   );
 }
 
 /** What macOS must allow for these rules. Watching needs Input Monitoring
- *  ('listen'); changing or dropping keys needs a tap that may change them,
- *  which needs Accessibility ('post') as well. */
+ *  ('listen'); changing or dropping keys, clicks or scrolling needs a tap
+ *  that may change them, which needs Accessibility ('post') as well. */
 export type InputAccess = 'listen' | 'post';
+
+/** Whether the rules change or drop anything, rather than only watch. */
+export function rulesChange(rules: InputRules): boolean {
+  return (
+    rules.remaps.length > 0 ||
+    rules.swallow.length > 0 ||
+    rules.mouse.buttons.some((rule) => rule.drop === true) ||
+    rules.scroll.rules.some((rule) => rule.change !== undefined)
+  );
+}
 
 export function accessNeeded(rules: InputRules): InputAccess[] {
   if (rulesAreEmpty(rules)) return [];
-  return rules.remaps.length > 0 || rules.swallow.length > 0
-    ? ['listen', 'post']
-    : ['listen'];
+  return rulesChange(rules) ? ['listen', 'post'] : ['listen'];
 }
 
 // ---- Merging each feature's part
@@ -434,6 +623,9 @@ export interface RulesPart {
   triggers?: ExpansionTrigger[];
   /** Only the feature that gives triggers sets this. */
   delimiter?: string | null;
+  buttons?: ButtonRule[];
+  drags?: DragRule[];
+  scroll?: ScrollRule[];
 }
 
 /** The character between a feature's name and its own id. */
@@ -445,24 +637,38 @@ export function isOwnerName(owner: string): boolean {
   return OWNER.test(owner);
 }
 
+/** The modifiers that must match exactly, as one string to compare. */
+function exactMods(mods: Modifier[] | undefined): string {
+  return (mods ?? [])
+    .filter((m) => m !== 'fn')
+    .sort()
+    .join('+');
+}
+
 function sameStroke(
   a: { key: number; mods?: Modifier[] },
   b: { key: number; mods?: Modifier[] },
 ): boolean {
-  if (a.key !== b.key) return false;
-  const exact = (mods: Modifier[] | undefined) =>
-    (mods ?? [])
-      .filter((m) => m !== 'fn')
-      .sort()
-      .join('+');
-  return exact(a.mods) === exact(b.mods);
+  return a.key === b.key && exactMods(a.mods) === exactMods(b.mods);
+}
+
+/** Whether two scroll rules can match the same scrolling: the same
+ *  modifiers, and devices of a kind both take. */
+function sameScrolling(a: ScrollRule, b: ScrollRule): boolean {
+  return (
+    exactMods(a.mods) === exactMods(b.mods) &&
+    (a.continuous === undefined ||
+      b.continuous === undefined ||
+      a.continuous === b.continuous)
+  );
 }
 
 /**
  * Merges every feature's part into one set of rules, each id prefixed with
  * its feature's name. Refused, naming the feature, if two features would
- * drop or change the same key, or set different delimiters: one key has one
- * owner, so neither silently wins.
+ * drop or change the same key, drop the same mouse button, or change the
+ * same scrolling, or set different delimiters: each has one owner, so
+ * neither silently wins.
  */
 export function mergeRules(
   parts: ReadonlyMap<string, RulesPart>,
@@ -472,6 +678,8 @@ export function mergeRules(
     stroke: { key: number; mods?: Modifier[] };
     owner: string;
   }[] = [];
+  const buttonsBy: { rule: ButtonRule; owner: string }[] = [];
+  const scrollingBy: { rule: ScrollRule; owner: string }[] = [];
   let delimiterOwner: string | null = null;
   const prefix = (owner: string, id: unknown) =>
     `${owner}${OWNER_SEPARATOR}${String(id)}`;
@@ -521,6 +729,42 @@ export function mergeRules(
       delimiterOwner = owner;
       rules.expansions.delimiter = part.delimiter;
     }
+    for (const rule of part.buttons ?? []) {
+      if (rule.drop === true) {
+        const other = buttonsBy.find(
+          (t) =>
+            t.owner !== owner &&
+            t.rule.button === rule.button &&
+            exactMods(t.rule.mods) === exactMods(rule.mods),
+        );
+        if (other) {
+          return {
+            ok: false,
+            error: `${owner}: button already used by ${other.owner}`,
+          };
+        }
+        buttonsBy.push({ rule, owner });
+      }
+      rules.mouse.buttons.push({ ...rule, id: prefix(owner, rule.id) });
+    }
+    for (const rule of part.drags ?? []) {
+      rules.mouse.drags.push({ ...rule, id: prefix(owner, rule.id) });
+    }
+    for (const rule of part.scroll ?? []) {
+      if (rule.change !== undefined) {
+        const other = scrollingBy.find(
+          (t) => t.owner !== owner && sameScrolling(t.rule, rule),
+        );
+        if (other) {
+          return {
+            ok: false,
+            error: `${owner}: scrolling already changed by ${other.owner}`,
+          };
+        }
+        scrollingBy.push({ rule, owner });
+      }
+      rules.scroll.rules.push({ ...rule, id: prefix(owner, rule.id) });
+    }
   }
   return checkInputRules(rules);
 }
@@ -535,13 +779,31 @@ export function splitId(id: string): { owner: string; id: string } | null {
 
 // ---- What comes back up
 
+/** Scrolling said by a watching rule: how far, in points, since it was last
+ *  said (up and left are positive, as macOS gives them, and as the app gets
+ *  it after any rule turned it round), whether it came from a trackpad or
+ *  multi-touch mouse (`continuous`) or a notched wheel, and which device it
+ *  came from. */
+export interface ScrollAmount {
+  dx: number;
+  dy: number;
+  continuous: boolean;
+  /** The device's id, the same for as long as it stays connected; empty
+   *  where macOS doesn't give one. */
+  device: string;
+}
+
 /** A rule matched: `app` is the bundle id of the app in front, `at` when
- *  it happened, in milliseconds since 1970. */
+ *  it happened, in milliseconds since 1970. A mouse button or drag carries
+ *  where the pointer was (`point`, in points from the top left of the main
+ *  display), and scrolling how much was scrolled (`scroll`). */
 export interface InputMatch {
-  kind: 'down' | 'up' | 'double' | 'expand';
+  kind: 'down' | 'up' | 'double' | 'expand' | 'drag' | 'scroll';
   id: string;
   app: string;
   at: number;
+  point?: { x: number; y: number };
+  scroll?: ScrollAmount;
 }
 
 export type InputReport =
@@ -552,7 +814,21 @@ export type InputReport =
    *  that has happened since it started. */
   | { type: 'restarted'; count: number };
 
-const MATCH_KINDS = new Set(['down', 'up', 'double', 'expand']);
+const MATCH_KINDS = new Set([
+  'down',
+  'up',
+  'double',
+  'expand',
+  'drag',
+  'scroll',
+]);
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** A device's id: digits, as the native side writes a 64-bit number. */
+const DEVICE = /^\d{0,20}$/;
 
 /** Reads what the native side sends up; null for anything else. */
 export function readInputReport(value: unknown): InputReport | null {
@@ -579,11 +855,36 @@ export function readInputReport(value: unknown): InputReport | null {
   ) {
     return null;
   }
-  return {
+  const report: { type: 'match' } & InputMatch = {
     type: 'match',
     kind: value.kind as InputMatch['kind'],
     id: value.id,
     app: value.app,
     at: value.at,
   };
+  // Where the pointer was: always with a drag, and with a button's press
+  // or release; a key's match has none.
+  const hasPoint = value.x !== undefined || value.y !== undefined;
+  if (hasPoint || report.kind === 'drag') {
+    if (!isFiniteNumber(value.x) || !isFiniteNumber(value.y)) return null;
+    report.point = { x: value.x, y: value.y };
+  }
+  if (report.kind === 'scroll') {
+    if (
+      !isFiniteNumber(value.dx) ||
+      !isFiniteNumber(value.dy) ||
+      typeof value.continuous !== 'boolean' ||
+      typeof value.device !== 'string' ||
+      !DEVICE.test(value.device)
+    ) {
+      return null;
+    }
+    report.scroll = {
+      dx: value.dx,
+      dy: value.dy,
+      continuous: value.continuous,
+      device: value.device,
+    };
+  }
+  return report;
 }

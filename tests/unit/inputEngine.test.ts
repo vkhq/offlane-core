@@ -24,11 +24,20 @@ interface Binding {
   run(rules: string, events: string): string;
 }
 
+/** What a mouse match carries: where the pointer was, or how much was
+ *  scrolled and from what. */
+type Extra =
+  | { x: number; y: number }
+  | { dx: number; dy: number; continuous: boolean; device: string };
+
+type Matched = [kind: string, id: string] | [kind: string, id: string, Extra];
+
 interface Done {
   action?: 'pass' | 'drop' | 'change';
   key?: number;
   mods?: string[];
-  matches?: [kind: string, id: string][];
+  flip?: ('x' | 'y')[];
+  matches?: Matched[];
   typed?: string;
 }
 
@@ -39,6 +48,25 @@ type Event =
       mods?: string[];
       chars?: string;
       repeat?: boolean;
+      at?: number;
+      app?: string;
+    }
+  | {
+      type: 'mouse-down' | 'mouse-up' | 'drag';
+      button: number;
+      mods?: string[];
+      x?: number;
+      y?: number;
+      at?: number;
+      app?: string;
+    }
+  | {
+      type: 'scroll';
+      dx?: number;
+      dy?: number;
+      continuous?: boolean;
+      device?: number;
+      mods?: string[];
       at?: number;
       app?: string;
     }
@@ -115,7 +143,7 @@ function typing(text: string, app = 'com.example.notes'): Event[] {
   ]);
 }
 
-function matches(done: Done[]): [string, string][] {
+function matches(done: Done[]): Matched[] {
   return done.flatMap((d) => d.matches ?? []);
 }
 
@@ -586,5 +614,488 @@ describe('keys watched, swallowed and changed', () => {
       matches(play(rules, [{ type: 'down', key: X, mods: ['cmd'], app }])),
       [['down', 'copy']],
     );
+  });
+});
+
+describe('reading mouse and scroll rules', () => {
+  const mouse = (buttons: unknown[], drags: unknown[] = []) =>
+    ({
+      mouse: { buttons, drags },
+    }) as Partial<InputRules>;
+
+  it('takes what the checker lets through', () => {
+    assert.equal(
+      binding!.parse(
+        rulesOf({
+          ...mouse(
+            [
+              { id: 'b', button: 2, mods: ['opt'], up: true },
+              { id: 'back', button: 3, drop: true, apps: { only: ['x.y'] } },
+              { id: 'l', button: 0, mods: ['cmd'], drop: true },
+            ],
+            [{ id: 'd', button: 0, ms: 16 }],
+          ),
+          scroll: {
+            rules: [
+              { id: 'w', continuous: false, change: 'invert' },
+              { id: 's', continuous: true, mods: ['shift'], ms: 8 },
+              { id: 'x', change: 'invert-x' },
+              { id: 'y', change: 'invert-y' },
+              { id: 'z', change: 'drop', apps: { except: ['x.y'] } },
+            ],
+          },
+        }),
+      ),
+      null,
+    );
+  });
+
+  it('refuses what the checker would refuse', () => {
+    const good = JSON.parse(rulesOf({})) as Record<string, unknown>;
+    const scroll = (rule: unknown) => ({ ...good, scroll: { rules: [rule] } });
+    const bad: unknown[] = [
+      { ...good, mouse: {} },
+      { ...good, mouse: { buttons: [], drags: [], extra: [] } },
+      { ...good, scroll: {} },
+      { ...good, scroll: { rules: [], extra: [] } },
+      { ...good, ...mouse([{ id: 'b', button: 32 }]) },
+      { ...good, ...mouse([{ id: 'b', button: -1 }]) },
+      { ...good, ...mouse([{ id: 'b', button: 1.5 }]) },
+      { ...good, ...mouse([{ id: 'b', button: 2, up: 1 }]) },
+      { ...good, ...mouse([{ id: 'l', button: 0, drop: true }]) },
+      { ...good, ...mouse([{ id: 'l', button: 0, drop: true, mods: ['fn'] }]) },
+      { ...good, ...mouse([], [{ id: 'd', button: 0, ms: 7 }]) },
+      { ...good, ...mouse([], [{ id: 'd', button: 0, ms: 1001 }]) },
+      {
+        ...good,
+        ...mouse([{ id: 'same', button: 2 }], [{ id: 'same', button: 2 }]),
+      },
+      scroll({ id: 's', change: 'reverse' }),
+      scroll({ id: 's', change: 'drop', ms: 100 }),
+      scroll({ id: 's', continuous: 1 }),
+      scroll({ id: 's', ms: 5000 }),
+    ];
+    for (const rules of bad) {
+      const text = JSON.stringify(rules);
+      assert.notEqual(binding!.parse(text), null, text);
+      assert.equal(checkInputRules(rules).ok, false, text);
+    }
+  });
+});
+
+describe('mouse buttons', () => {
+  const app = 'com.example.notes';
+  const MIDDLE = 2;
+  const BACK = 3;
+  const press = (
+    button: number,
+    at: number,
+    more: { mods?: string[]; app?: string; x?: number; y?: number } = {},
+  ): Event[] => [
+    { type: 'mouse-down', button, at, x: 10, y: 20, app, ...more },
+    { type: 'mouse-up', button, at: at + 50, x: 15, y: 25, app, ...more },
+  ];
+
+  it('a watched button goes through, said going down where it was, then up if asked', () => {
+    const rules = rulesOf({
+      mouse: {
+        buttons: [
+          { id: 'middle', button: MIDDLE, up: true },
+          { id: 'only-down', button: MIDDLE },
+        ],
+        drags: [],
+      },
+    });
+    const done = play(rules, press(MIDDLE, 0));
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass'],
+    );
+    assert.deepEqual(matches(done), [
+      ['down', 'middle', { x: 10, y: 20 }],
+      ['down', 'only-down', { x: 10, y: 20 }],
+      ['up', 'middle', { x: 15, y: 25 }],
+    ]);
+  });
+
+  it('a dropped button never reaches the app: press, drags and release', () => {
+    const rules = rulesOf({
+      mouse: {
+        buttons: [
+          { id: 'back', button: BACK, drop: true },
+          // Watching the same button sees nothing of a dropped press.
+          { id: 'watch', button: BACK, up: true },
+        ],
+        drags: [],
+      },
+    });
+    const done = play(rules, [
+      { type: 'mouse-down', button: BACK, x: 1, y: 2, app },
+      { type: 'drag', button: BACK, x: 3, y: 4, app },
+      { type: 'mouse-up', button: BACK, x: 5, y: 6, app },
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['drop', 'drop', 'drop'],
+    );
+    assert.deepEqual(matches(done), [
+      ['down', 'back', { x: 1, y: 2 }],
+      ['up', 'back', { x: 5, y: 6 }],
+    ]);
+  });
+
+  it('a dropped button comes up dropped, even if the rules change meanwhile', () => {
+    const rules = rulesOf({
+      mouse: { buttons: [{ id: 'back', button: BACK, drop: true }], drags: [] },
+    });
+    const done = play(rules, [
+      { type: 'mouse-down', button: BACK, app },
+      { type: 'rules', rules: rulesOf({}) },
+      { type: 'mouse-up', button: BACK, app },
+      ...press(BACK, 100),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['drop', undefined, 'drop', 'pass', 'pass'],
+    );
+  });
+
+  it('a button pressed before a rule to drop it comes up as it went down', () => {
+    const drop = rulesOf({
+      mouse: { buttons: [{ id: 'back', button: BACK, drop: true }], drags: [] },
+    });
+    const done = play(rulesOf({}), [
+      { type: 'mouse-down', button: BACK, app },
+      { type: 'rules', rules: drop },
+      { type: 'mouse-up', button: BACK, app },
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', undefined, 'pass'],
+    );
+    assert.deepEqual(matches(done), []);
+  });
+
+  it('other buttons, other modifiers and apps left out go through', () => {
+    const rules = rulesOf({
+      mouse: {
+        buttons: [
+          {
+            id: 'back',
+            button: BACK,
+            mods: ['opt'],
+            drop: true,
+            apps: { except: ['com.example.game'] },
+          },
+        ],
+        drags: [],
+      },
+    });
+    const done = play(rules, [
+      ...press(BACK + 1, 0, { mods: ['opt'] }),
+      ...press(BACK, 100),
+      ...press(BACK, 200, { mods: ['opt', 'shift'] }),
+      ...press(BACK, 300, { mods: ['opt'], app: 'com.example.game' }),
+      // Fn is matched only where the rule names it.
+      ...press(BACK, 400, { mods: ['opt', 'fn'] }),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      [
+        'pass',
+        'pass',
+        'pass',
+        'pass',
+        'pass',
+        'pass',
+        'pass',
+        'pass',
+        'drop',
+        'drop',
+      ],
+    );
+  });
+
+  it('the left button is dropped only with its modifier, and plain clicks pass', () => {
+    const rules = rulesOf({
+      mouse: {
+        buttons: [{ id: 'l', button: 0, mods: ['cmd'], drop: true }],
+        drags: [],
+      },
+    });
+    const done = play(rules, [
+      ...press(0, 0),
+      ...press(0, 100, { mods: ['cmd'] }),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass', 'drop', 'drop'],
+    );
+  });
+
+  it('a press forgets what was typed and spoils a double tap', () => {
+    const rules = rulesOf({
+      keys: [{ id: 'opt', double: 'opt', ms: 300 }],
+      expansions: { triggers: [{ id: 'addr', text: 'addr' }], delimiter: null },
+    });
+    const typed = play(rules, [
+      ...typing('ad'),
+      { type: 'mouse-down', button: 1, app: 'com.example.notes' },
+      ...typing('dr'),
+    ]);
+    assert.deepEqual(matches(typed), []);
+    const tapped = play(rules, [
+      { type: 'flags', key: 58, mods: ['opt'], at: 0 },
+      { type: 'flags', key: 58, mods: [], at: 50 },
+      { type: 'mouse-down', button: 0, at: 60 },
+      { type: 'flags', key: 58, mods: ['opt'], at: 100 },
+    ]);
+    assert.deepEqual(matches(tapped), []);
+  });
+});
+
+describe('drags', () => {
+  const app = 'com.example.notes';
+  const drag = (at: number, x: number, more: Partial<Event> = {}): Event =>
+    ({ type: 'drag', button: 0, at, x, y: 0, app, ...more }) as Event;
+
+  it('said at most once every so often, with where the pointer is then', () => {
+    const rules = rulesOf({
+      mouse: { buttons: [], drags: [{ id: 'move', button: 0, ms: 50 }] },
+    });
+    const done = play(rules, [
+      { type: 'mouse-down', button: 0, at: 0, app },
+      drag(10, 1),
+      drag(30, 2),
+      drag(59, 3),
+      drag(60, 4),
+      drag(200, 5),
+      { type: 'mouse-up', button: 0, at: 210, app },
+      // A new press says the first drag at once.
+      { type: 'mouse-down', button: 0, at: 220, app },
+      drag(230, 6),
+    ]);
+    assert.ok(done.every((d) => d.action === 'pass'));
+    assert.deepEqual(matches(done), [
+      ['drag', 'move', { x: 1, y: 0 }],
+      ['drag', 'move', { x: 4, y: 0 }],
+      ['drag', 'move', { x: 5, y: 0 }],
+      ['drag', 'move', { x: 6, y: 0 }],
+    ]);
+  });
+
+  it('every 50 ms when the rule doesn’t say', () => {
+    const rules = rulesOf({
+      mouse: { buttons: [], drags: [{ id: 'move', button: 0 }] },
+    });
+    const done = play(rules, [drag(0, 1), drag(49, 2), drag(50, 3)]);
+    assert.equal(matches(done).length, 2);
+  });
+
+  it('only for its button, its modifiers and its apps', () => {
+    const rules = rulesOf({
+      mouse: {
+        buttons: [],
+        drags: [{ id: 'move', button: 0, apps: { only: [app] } }],
+      },
+    });
+    const done = play(rules, [
+      drag(0, 1, { button: 1 } as Partial<Event>),
+      // Holding ⌘ while dragging isn't what the rule asked for.
+      drag(100, 2, { mods: ['cmd'] }),
+      drag(200, 3, { app: 'com.example.mail' }),
+      drag(300, 4),
+    ]);
+    assert.deepEqual(matches(done), [['drag', 'move', { x: 4, y: 0 }]]);
+  });
+
+  it('the drags of a dropped button are dropped, but still said', () => {
+    const rules = rulesOf({
+      mouse: {
+        buttons: [{ id: 'mid', button: 2, drop: true }],
+        drags: [{ id: 'move', button: 2 }],
+      },
+    });
+    const done = play(rules, [
+      { type: 'mouse-down', button: 2, at: 0, app },
+      drag(10, 1, { button: 2 } as Partial<Event>),
+      { type: 'mouse-up', button: 2, at: 20, app },
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['drop', 'drop', 'drop'],
+    );
+    assert.deepEqual(
+      matches(done).map((m) => m[0]),
+      ['down', 'drag', 'up'],
+    );
+  });
+});
+
+describe('scrolling', () => {
+  const app = 'com.example.notes';
+  const wheel = (at: number, dy: number, more: Partial<Event> = {}): Event =>
+    ({
+      type: 'scroll',
+      dx: 0,
+      dy,
+      continuous: false,
+      device: 42,
+      at,
+      app,
+      ...more,
+    }) as Event;
+  const pad = (at: number, dx: number, dy: number): Event => ({
+    type: 'scroll',
+    dx,
+    dy,
+    continuous: true,
+    device: 4294969871,
+    at,
+    app,
+  });
+
+  it('watched: what was scrolled is summed and said at most once every so often, with its device', () => {
+    const rules = rulesOf({ scroll: { rules: [{ id: 's', ms: 100 }] } });
+    const done = play(rules, [
+      wheel(0, 10),
+      wheel(30, 10),
+      wheel(60, 10),
+      wheel(100, 5),
+      wheel(150, -2),
+    ]);
+    assert.ok(done.every((d) => d.action === 'pass'));
+    assert.deepEqual(matches(done), [
+      ['scroll', 's', { dx: 0, dy: 10, continuous: false, device: '42' }],
+      ['scroll', 's', { dx: 0, dy: 25, continuous: false, device: '42' }],
+    ]);
+  });
+
+  it('a trackpad is told apart from a notched wheel, and an unknown device has no id', () => {
+    const rules = rulesOf({
+      scroll: {
+        rules: [
+          { id: 'wheel', continuous: false, ms: 8 },
+          { id: 'pad', continuous: true, ms: 8 },
+          { id: 'any', ms: 8 },
+        ],
+      },
+    });
+    const done = play(rules, [
+      pad(0, 3, -4),
+      wheel(100, 10, { device: 0 } as Partial<Event>),
+    ]);
+    assert.deepEqual(matches(done), [
+      [
+        'scroll',
+        'pad',
+        { dx: 3, dy: -4, continuous: true, device: '4294969871' },
+      ],
+      [
+        'scroll',
+        'any',
+        { dx: 3, dy: -4, continuous: true, device: '4294969871' },
+      ],
+      ['scroll', 'wheel', { dx: 0, dy: 10, continuous: false, device: '' }],
+      ['scroll', 'any', { dx: 0, dy: 10, continuous: false, device: '' }],
+    ]);
+  });
+
+  it('what another device scrolled isn’t added to this one’s', () => {
+    const rules = rulesOf({ scroll: { rules: [{ id: 's', ms: 100 }] } });
+    const done = play(rules, [
+      wheel(0, 1),
+      wheel(10, 7),
+      pad(20, 0, 2),
+      pad(200, 0, 3),
+    ]);
+    assert.deepEqual(matches(done), [
+      ['scroll', 's', { dx: 0, dy: 1, continuous: false, device: '42' }],
+      ['scroll', 's', { dx: 0, dy: 5, continuous: true, device: '4294969871' }],
+    ]);
+  });
+
+  it('only the wheel is turned round, on both axes, and the trackpad never', () => {
+    const rules = rulesOf({
+      scroll: { rules: [{ id: 'flip', continuous: false, change: 'invert' }] },
+    });
+    const done = play(rules, [
+      wheel(0, 10, { dx: 3 } as Partial<Event>),
+      pad(10, 3, 10),
+    ]);
+    assert.deepEqual(done[0], {
+      action: 'change',
+      flip: ['x', 'y'],
+      matches: [],
+      typed: '',
+    });
+    assert.equal(done[1].action, 'pass');
+  });
+
+  it('one axis alone, or dropped', () => {
+    const one = (change: string) =>
+      play(rulesOf({ scroll: { rules: [{ id: 'c', change } as never] } }), [
+        wheel(0, 10),
+      ])[0];
+    assert.deepEqual(one('invert-x').flip, ['x']);
+    assert.deepEqual(one('invert-y').flip, ['y']);
+    assert.equal(one('drop').action, 'drop');
+    assert.equal(one('drop').flip, undefined);
+  });
+
+  it('the first rule to change it wins, and watching sees it as the app does', () => {
+    const rules = rulesOf({
+      scroll: {
+        rules: [
+          { id: 'flip', continuous: false, change: 'invert-y' },
+          { id: 'drop', change: 'drop' },
+          { id: 'watch', ms: 8 },
+        ],
+      },
+    });
+    const done = play(rules, [wheel(0, 10), pad(100, 1, 2)]);
+    assert.deepEqual(done[0].flip, ['y']);
+    assert.deepEqual(matches([done[0]]), [
+      ['scroll', 'watch', { dx: 0, dy: -10, continuous: false, device: '42' }],
+    ]);
+    // The trackpad's scrolling is dropped, so nothing of it is watched.
+    assert.equal(done[1].action, 'drop');
+    assert.deepEqual(done[1].matches, []);
+  });
+
+  it('only with its modifiers, and in its apps', () => {
+    const rules = rulesOf({
+      scroll: {
+        rules: [
+          {
+            id: 'flip',
+            mods: ['shift'],
+            change: 'invert',
+            apps: { only: [app] },
+          },
+        ],
+      },
+    });
+    const done = play(rules, [
+      wheel(0, 10),
+      wheel(10, 10, { mods: ['shift', 'cmd'] } as Partial<Event>),
+      wheel(20, 10, {
+        mods: ['shift'],
+        app: 'com.example.mail',
+      } as Partial<Event>),
+      wheel(30, 10, { mods: ['shift'] } as Partial<Event>),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass', 'pass', 'change'],
+    );
+  });
+
+  it('scrolling doesn’t forget what was typed', () => {
+    const rules = rulesOf({
+      expansions: { triggers: [{ id: 'addr', text: 'addr' }], delimiter: null },
+    });
+    const done = play(rules, [...typing('ad'), wheel(0, 10), ...typing('dr')]);
+    assert.deepEqual(matches(done), [['expand', 'addr']]);
   });
 });

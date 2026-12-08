@@ -245,6 +245,46 @@ describe('changing the rules', () => {
     assert.equal(tap.rules?.swallow[0].id, 'quit/q');
   });
 
+  test('watching the mouse needs Input Monitoring; dropping a button or turning scrolling round needs Accessibility too', () => {
+    const { monitor, tap } = setUp();
+    tap.access = { listen: true, post: false };
+    monitor.set(
+      'watch',
+      feature({
+        buttons: [{ id: 'b', button: 3 }],
+        drags: [{ id: 'd', button: 0 }],
+        scroll: [{ id: 's' }],
+      }).value,
+    );
+    assert.equal(tap.starts, 1);
+    assert.deepEqual(tap.rules?.mouse, {
+      buttons: [{ id: 'watch/b', button: 3 }],
+      drags: [{ id: 'watch/d', button: 0 }],
+    });
+    for (const part of [
+      { buttons: [{ id: 'b', button: 4, drop: true }] },
+      { scroll: [{ id: 's', continuous: false, change: 'invert' as const }] },
+    ]) {
+      monitor.set('change', feature(part).value);
+      assert.deepEqual(monitor.status().missing, ['post']);
+      assert.equal(monitor.status().running, false);
+      monitor.remove('change');
+    }
+    // Watching alone starts again once the change is gone.
+    assert.equal(monitor.status().running, true);
+    assert.deepEqual(tap.asked, []);
+  });
+
+  test('a feature dropping a button another drops is refused', () => {
+    const { monitor } = setUp();
+    const back = { buttons: [{ id: 'back', button: 3, drop: true }] };
+    assert.ok(monitor.set('one', feature(back).value).ok);
+    assert.deepEqual(monitor.set('two', feature(back).value), {
+      ok: false,
+      error: 'two: button already used by one',
+    });
+  });
+
   test('a tap that won’t swap is started again with the rules', () => {
     const { monitor, tap } = setUp();
     tap.swaps = false;
@@ -303,6 +343,65 @@ describe('what comes back', () => {
     ]);
     assert.deepEqual(cycler.matches, [
       { kind: 'down', id: 'tab', app: 'com.example.a', at: 20 },
+    ]);
+  });
+
+  test('a click carries where it was, and scrolling how much and from what', () => {
+    const { monitor, tap } = setUp();
+    const mapper = feature({
+      buttons: [{ id: 'middle', button: 2, up: true }],
+      drags: [{ id: 'move', button: 0 }],
+      scroll: [{ id: 'wheel', continuous: false }],
+    });
+    monitor.set('mapper', mapper.value);
+    const app = 'com.example.a';
+    tap.report?.({
+      kind: 'down',
+      id: 'mapper/middle',
+      app,
+      at: 1,
+      x: 10,
+      y: 20,
+    });
+    tap.report?.({
+      kind: 'drag',
+      id: 'mapper/move',
+      app,
+      at: 2,
+      x: 11.5,
+      y: 21,
+    });
+    tap.report?.({
+      kind: 'scroll',
+      id: 'mapper/wheel',
+      app,
+      at: 3,
+      dx: 0,
+      dy: -30,
+      continuous: false,
+      device: '4294969871',
+    });
+    // A drag without a point, or scrolling without its device, is ignored.
+    tap.report?.({ kind: 'drag', id: 'mapper/move', app, at: 4 });
+    tap.report?.({
+      kind: 'scroll',
+      id: 'mapper/wheel',
+      app,
+      at: 5,
+      dx: 0,
+      dy: 1,
+      continuous: false,
+    });
+    assert.deepEqual(mapper.matches, [
+      { kind: 'down', id: 'middle', app, at: 1, point: { x: 10, y: 20 } },
+      { kind: 'drag', id: 'move', app, at: 2, point: { x: 11.5, y: 21 } },
+      {
+        kind: 'scroll',
+        id: 'wheel',
+        app,
+        at: 3,
+        scroll: { dx: 0, dy: -30, continuous: false, device: '4294969871' },
+      },
     ]);
   });
 

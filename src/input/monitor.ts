@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The input monitor: the one owner of the system-wide event tap. Features
-// that watch keys give it their rules and get back only their own matches;
+// that watch keys, mouse buttons or scrolling give it their rules and get
+// back only their own matches;
 // none makes a tap of its own. Rules go down, matches come up.
 //
 // Each time a feature's rules change, every feature's are merged, checked
@@ -242,13 +243,9 @@ export class InputMonitor {
     const split = splitId(report.id);
     const feature = split && this.features.get(split.owner);
     if (!split || !feature) return;
+    const { type: _, ...match } = report;
     try {
-      feature.match({
-        kind: report.kind,
-        id: split.id,
-        app: report.app,
-        at: report.at,
-      });
+      feature.match({ ...match, id: split.id });
     } catch (error) {
       this.log(`${split.owner} failed on a match: ${describe(error)}`);
     }
