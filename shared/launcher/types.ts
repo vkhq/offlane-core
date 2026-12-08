@@ -7,6 +7,7 @@ import type { SavedFile } from '../types';
 import type { CantRun } from './cantRun';
 import type { CalcParts } from './calc/highlight';
 import type { DecimalSetting, NumberStyle } from './calc/numbers';
+import type { Rates } from './calc/rates';
 import type { CalcAnswer } from './calc/types';
 import type { ClipboardSettings, ClipKind, ExcludedApp } from './clipboard';
 import type { BindingRow } from './bindings';
@@ -397,6 +398,10 @@ export interface LauncherState {
   /** How the calculator reads and writes numbers: the Region's way, or
    *  with the decimal sign chosen in Settings › Launcher. */
   numbers: NumberStyle;
+  /** The day's exchange rates, which the calculator converts money with;
+   *  none until some have been fetched once. They may be days old where
+   *  the Mac has been offline: an answer says which day they are of. */
+  rates?: Rates;
   /** Whether clipboard history is on: its command and its scope are. */
   clipboardHistory: boolean;
   /** What is pinned to the empty launcher, and what is never listed. */
