@@ -135,7 +135,7 @@ final class Here: NSObject, CLLocationManagerDelegate {
   }
 
   private func isAllowed(_ status: CLAuthorizationStatus) -> Bool {
-    status == .authorizedAlways || status == .authorizedWhenInUse
+    status == .authorizedAlways
   }
 
   private func after(_ seconds: Double, _ then: @escaping @MainActor () -> Void) {
