@@ -81,6 +81,17 @@ import {
   readTranslateKept,
   type TranslateKept,
 } from '../../shared/launcher/translate';
+import {
+  characterKept,
+  type CharacterKept,
+  clearRecents,
+  NOTHING_KEPT,
+} from '../../shared/launcher/characters/kept';
+import {
+  CHARACTER_BASE,
+  type CharacterSet,
+  characterSet,
+} from '../../shared/launcher/characters/set';
 import { JsonFile } from '../storage/json-file';
 
 /** launcher.json, version 1. */
@@ -125,6 +136,9 @@ export interface LauncherData {
   /** Translate: the language last translated into, and the pairs saved
    *  as commands. Never what was translated. */
   translate: TranslateKept;
+  /** Character Finder: the characters used lately, the skin tone chosen
+   *  and the person's own search words. */
+  characters: CharacterKept;
 }
 
 export interface Pins {
@@ -135,6 +149,16 @@ export interface Pins {
 export interface Hidden {
   items: string[];
   actions: string[];
+}
+
+let listed: CharacterSet | null = null;
+
+/** Which characters there are, without their names: all that checking what
+ *  is kept of them needs, and quick to make, as the names are what take
+ *  time. The same in every language. */
+function charactersListed(): CharacterSet {
+  listed ??= characterSet(CHARACTER_BASE, []);
+  return listed;
 }
 
 const empty = (): LauncherData => ({
@@ -153,6 +177,7 @@ const empty = (): LauncherData => ({
   hints: { done: [], opens: 0 },
   walkthrough: newWalkthrough(),
   translate: { pairs: [] },
+  characters: NOTHING_KEPT,
 });
 
 /** The most scripts' approvals kept. */
@@ -601,8 +626,24 @@ export class LauncherStore {
     this.file.flush();
   }
 
-  /** Forgets what use taught it, and the calculations kept (Settings ›
-   *  Launcher › Reset), keeping the settings. */
+  /** What Character Finder keeps. Read only. */
+  characters(): Readonly<CharacterKept> {
+    return this.data.characters;
+  }
+
+  /** Keeps it, as it can be trusted: only characters there are, and words
+   *  that can be kept. */
+  saveCharacters(characters: CharacterKept): void {
+    this.data = {
+      ...this.data,
+      characters: characterKept(characters, charactersListed()),
+    };
+    this.file.write(this.data);
+  }
+
+  /** Forgets what use taught it, the calculations kept and the characters
+   *  used lately (Settings › Launcher › Reset), keeping the settings: the
+   *  skin tone and the person's own search words are theirs, not learnt. */
   clearLearning(): void {
     this.data = {
       ...this.data,
@@ -610,6 +651,7 @@ export class LauncherStore {
       affinity: {},
       kindAffinity: {},
       calcHistory: [],
+      characters: clearRecents(this.data.characters),
     };
     this.file.write(this.data);
   }
@@ -820,6 +862,9 @@ export function readLauncherData(read: unknown): LauncherData {
     data.scriptKey = read.scriptKey;
   }
   data.translate = readTranslateKept(read.translate);
+  if (read.characters !== undefined) {
+    data.characters = characterKept(read.characters, charactersListed());
+  }
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
     for (const entry of read.calcHistory as unknown[]) {

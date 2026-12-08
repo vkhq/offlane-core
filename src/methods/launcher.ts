@@ -69,6 +69,7 @@ export type LauncherMethodsService = Pick<
   | 'deepLink'
   | 'icons'
   | 'viewSearch'
+  | 'gridSearch'
   | 'formResolve'
   | 'formSubmit'
   | 'formTool'
@@ -499,6 +500,29 @@ export function launcherMethods({
             | Promise<Result<'launcher.viewSearch'>>),
           screens.rowContext(),
         );
+      },
+    ),
+    launcherMethod(
+      'launcher.gridSearch',
+      (raw) => {
+        const { viewId, query, filter } = only(raw, [
+          'viewId',
+          'query',
+          'filter',
+        ]);
+        return {
+          viewId: viewIdOf(viewId),
+          query: text(query),
+          ...(filter !== undefined && { filter: text(filter, MAX_ID) }),
+        };
+      },
+      async ({ viewId, query, filter }, ctx) => {
+        views(ctx);
+        return (await service.gridSearch(
+          viewId,
+          query,
+          filter,
+        )) as Result<'launcher.gridSearch'>;
       },
     ),
     launcherMethod(

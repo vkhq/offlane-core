@@ -14,6 +14,10 @@ import path from 'node:path';
 import { build, type BuildOptions, type Plugin } from 'esbuild';
 import ts from 'typescript';
 
+import {
+  BUILT_CHARACTERS,
+  NAMES_FILES,
+} from '../src/launcher/features/characterNames';
 import { BUILT_ENGINE } from '../src/pdf/worker/engine';
 import { BUILT_FONTS, FONT_FILES } from '../src/pdf/worker/fonts';
 
@@ -74,6 +78,9 @@ export type Asset = { from: string; to: string };
 
 const fontPackage = 'node_modules/@fontsource-variable/noto-sans';
 
+/** Where the names of characters are kept, a file for each language. */
+const characterData = 'shared/launcher/characters/data';
+
 /** The files the bundles read from beside themselves, with their licences. */
 export const ASSETS: readonly Asset[] = [
   ...['mupdf.js', 'mupdf-wasm.js', 'mupdf-wasm.wasm'].map((file) => ({
@@ -86,6 +93,15 @@ export const ASSETS: readonly Asset[] = [
     to: `${BUILT_FONTS}/${file}`,
   })),
   { from: `${fontPackage}/LICENSE`, to: `${BUILT_FONTS}/LICENSE` },
+  // English is bundled; a Mac reads the one or two others it needs.
+  ...NAMES_FILES.map((language) => ({
+    from: `${characterData}/${language}.json`,
+    to: `${BUILT_CHARACTERS}/${language}.json`,
+  })),
+  {
+    from: `${characterData}/UNICODE-LICENSE.txt`,
+    to: `${BUILT_CHARACTERS}/UNICODE-LICENSE.txt`,
+  },
 ];
 
 /** The engine's files are ESM; this, beside them, tells Node so. */

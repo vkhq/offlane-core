@@ -2,6 +2,11 @@
 // passes before main acts on it. No Electron, Node or React imports, so the
 // launcher page, main and the unit tests all load it.
 import { calcParts, colourOfAnswer } from './calc/answer';
+import {
+  CHARACTER_FINDER_COMMAND,
+  characterOf,
+  type CharacterRow,
+} from './characters/view';
 import type { Separators } from './calc/nl';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
@@ -122,6 +127,7 @@ export const APP_COMMANDS = [
   },
   PASTE_PLAIN_COMMAND,
   TRANSLATE_COMMAND,
+  CHARACTER_FINDER_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',
@@ -354,6 +360,17 @@ export const ITEM_ACTIONS = {
     'reset-ranking',
     'delete-pair',
   ],
+  // A cell of Character Finder's grid offers what fits it (see
+  // characterActions); one of the grid a skin tone is chosen from is only
+  // used.
+  character: [
+    'paste-character',
+    'copy-character',
+    'set-skin-tone',
+    'use-skin-tone',
+    'set-character-words',
+    'clear-recent-characters',
+  ],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -383,6 +400,8 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   hint: null,
   translation: 'copy-translation',
   'translate-pair': null,
+  // ⌘C copies one (ACTION_KEYS), as it does anywhere on a Mac.
+  character: null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -462,6 +481,12 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'use-language': 'Use This Language',
   'save-pair': 'Save as Command',
   'delete-pair': 'Delete Command',
+  'paste-character': 'Paste',
+  'copy-character': 'Copy to Clipboard',
+  'set-skin-tone': 'Choose Skin Tone…',
+  'use-skin-tone': 'Use This Skin Tone',
+  'set-character-words': 'Set Search Words…',
+  'clear-recent-characters': 'Clear Used Lately',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -505,6 +530,7 @@ export const ACTION_KEYS: Partial<Record<ActionId, string>> = {
   unpin: '⌘⇧P',
   'delete-clip': '⌃X',
   'copy-file': '⌘C',
+  'copy-character': '⌘C',
 };
 
 /** Other words an action is found by in the ⌘K panel. */
@@ -540,6 +566,11 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'choose-source': ['language', 'source', 'detect'],
   'save-pair': ['keep', 'hotkey', 'pair'],
   'delete-pair': ['remove'],
+  'copy-character': ['clipboard'],
+  'paste-character': ['insert'],
+  'set-skin-tone': ['colour', 'tone', 'skin'],
+  'set-character-words': ['keywords', 'find', 'name', 'tag'],
+  'clear-recent-characters': ['forget', 'recent', 'remove'],
   undo: ['trash', 'delete', 'remove'],
 };
 
@@ -646,7 +677,8 @@ export type CheckedItem =
   | { kind: 'run'; itemId: string; id: string }
   | { kind: 'hint'; itemId: string }
   | { kind: 'translation'; itemId: string }
-  | { kind: 'translate-pair'; itemId: string; pair: TranslatePair };
+  | { kind: 'translate-pair'; itemId: string; pair: TranslatePair }
+  | { kind: 'character'; itemId: string; character: string; row: CharacterRow };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -759,6 +791,14 @@ export function checkItemId(
   const pair = pairOf(itemId);
   if (pair !== null) {
     return known.has(itemId) ? { kind: 'translate-pair', itemId, pair } : null;
+  }
+  // A cell of Character Finder's grid: a character main lists, while its
+  // grid is open.
+  const character = characterOf(itemId);
+  if (character !== null) {
+    return known.has(itemId)
+      ? { kind: 'character', itemId, ...character }
+      : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {

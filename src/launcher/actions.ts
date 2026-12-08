@@ -109,6 +109,7 @@ import type { Quicklinks } from './features/quicklinks';
 import type { ScriptCommands } from './features/scripts';
 import type { Backups } from './features/backup';
 import type { Snippets } from './features/snippets';
+import type { Characters } from './features/characters';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { Timers } from './features/timers';
@@ -205,6 +206,9 @@ export interface ActionDeps {
   /** Translate's view, its rows out now, and the pairs saved. Without it
    *  nothing is translated here. */
   translate?: Translate;
+  /** Character Finder's grid and its cells out now. Without it no
+   *  character is found here. */
+  characters?: Characters;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -316,6 +320,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     deps.snippets.has(id) ||
     deps.scripts.has(id) ||
     (deps.translate?.has(id) ?? false) ||
+    (deps.characters?.has(id) ?? false) ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
 
@@ -460,6 +465,11 @@ export async function runItem(
     return run.kind === 'translation'
       ? deps.translate.run(run)
       : deps.translate.runPair(run);
+  }
+  // A character's use is kept by Character Finder itself, as used lately.
+  if (run.kind === 'character') {
+    if (!deps.characters) throw new Error('That isn’t offered');
+    return deps.characters.run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -979,6 +989,10 @@ export function listActions(
     if (!deps.translate) throw new Error('Unknown item');
     return deps.translate.actions(item);
   }
+  if (item.kind === 'character') {
+    if (!deps.characters) throw new Error('Unknown item');
+    return deps.characters.actions(item);
+  }
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
   if (item.kind === 'held') {
     const row = deps.held.lookup(item.itemId);
@@ -1373,6 +1387,10 @@ Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, 
 
 **Translate** turns what you type into another language, a moment after you stop typing. It starts with the text selected in the app in front, if there is some. **⌘P** chooses the language to translate into; the language you typed in is detected, until you choose it with **⌘K › Translate From…**. **↵** pastes the translation, in place of what was selected, and **⌘↵** copies it. **Swap Languages** translates it back. **Save as Command** keeps the two languages as a command of their own, such as English to German, which can have a hotkey. Nothing you translate is kept.
 
+## Character Finder
+
+**Character Finder** lists every emoji and symbol in a grid, with those you used lately first. Type a name or a word for one, in English or your Mac’s language, and move with the arrow keys. **↵** pastes the one selected into the app you are in, once Accessibility is allowed in Settings › Launcher, and **⌘C** copies it. **⌘P** shows one group. **⌘K › Choose Skin Tone…** sets the tone for every character that takes one, and **Set Search Words…** gives a character words of your own to find it by.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1512,6 +1530,9 @@ async function runCommand(
     case 'command:translate':
       if (!deps.translate) throw new Error('That isn’t offered');
       return deps.translate.open();
+    case 'command:character-finder':
+      if (!deps.characters) throw new Error('That isn’t offered');
+      return deps.characters.open();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':
