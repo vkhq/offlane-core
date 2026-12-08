@@ -44,6 +44,16 @@
 // devices once), FAKE_HELPER_STEP_MS apart, then waits until its stdin
 // closes; with FAKE_HELPER=crash it ends after them instead, and with
 // bad-json it writes a line that isn't JSON.
+//
+// microphone-access answers FAKE_HELPER_MIC (default "allowed"); asked,
+// one never asked is then allowed. capture-microphone writes its request
+// to FAKE_HELPER_LOG as the others do, refuses as the helper does unless
+// FAKE_HELPER_MIC is "allowed", says it started on the device asked for
+// (or "BuiltInMic"), then writes each list of samples in
+// FAKE_HELPER_CAPTURE, a JSON list of lists, FAKE_HELPER_STEP_MS apart.
+// Once its stdin closes it writes FAKE_HELPER_CAPTURE_TAIL, a list of
+// samples, if any, and ends well; with FAKE_HELPER=crash it ends badly
+// after the samples instead, and with hang it ignores its stdin closing.
 import {
   appendFileSync,
   existsSync,
@@ -396,6 +406,16 @@ async function answer(request) {
     case 'audio-set':
       return say({ type: 'result', value: audioSet(request) });
 
+    case 'microphone-access': {
+      const access = process.env.FAKE_HELPER_MIC ?? 'allowed';
+      return say({
+        type: 'result',
+        value: {
+          access: access === 'not-asked' && request.ask ? 'allowed' : access,
+        },
+      });
+    }
+
     case 'probe-media':
       if (!existsSync(request.file)) {
         return fail('unreadable', "macOS can't read this file.");
@@ -434,8 +454,70 @@ async function answer(request) {
   }
 }
 
+/** Samples as the helper writes them: 16-bit, little-endian, in base64. */
+function samplesOf(list) {
+  const bytes = Buffer.alloc(list.length * 2);
+  list.forEach((sample, i) => bytes.writeInt16LE(sample, i * 2));
+  return bytes.toString('base64');
+}
+
+/** capture-microphone: started, the samples, then what is held once stdin
+ *  closes. */
+async function captureMicrophone() {
+  let input = '';
+  let seq = 0;
+  let closed = false;
+  let told = false;
+  const tail = () => {
+    if (told || mode === 'hang') return;
+    told = true;
+    const last = JSON.parse(process.env.FAKE_HELPER_CAPTURE_TAIL ?? '[]');
+    if (last.length > 0) {
+      say({ type: 'audio', seq: seq++, samples: samplesOf(last) });
+    }
+    process.exit(0);
+  };
+  process.stdin.setEncoding('utf8');
+  const request = await new Promise((resolve) => {
+    process.stdin.on('data', (chunk) => {
+      input += chunk;
+      const at = input.indexOf('\n');
+      if (at >= 0) resolve(JSON.parse(input.slice(0, at)));
+    });
+  });
+  process.stdin.on('end', () => {
+    closed = true;
+  });
+  if (process.env.FAKE_HELPER_LOG) {
+    appendFileSync(
+      process.env.FAKE_HELPER_LOG,
+      `${command} ${JSON.stringify(request)}\n`,
+    );
+  }
+  if ((process.env.FAKE_HELPER_MIC ?? 'allowed') !== 'allowed') {
+    fail('not-enabled', 'Offlane isn’t allowed to use the microphone.');
+    process.exit(1);
+  }
+  if (mode === 'bad-json') process.stdout.write('this is not JSON\n');
+  say({ type: 'started', device: request.device ?? 'BuiltInMic', name: 'Mic' });
+  const chunks = JSON.parse(process.env.FAKE_HELPER_CAPTURE ?? '[]');
+  for (const chunk of chunks) {
+    if (closed) break;
+    await sleep(step);
+    say({ type: 'audio', seq: seq++, samples: samplesOf(chunk) });
+  }
+  if (mode === 'crash') {
+    process.exitCode = 6;
+    process.exit();
+  }
+  if (closed) return tail();
+  process.stdin.on('end', tail);
+  setInterval(() => {}, 60_000);
+}
+
 async function main() {
   if (command === 'watch-audio') return watchAudio();
+  if (command === 'capture-microphone') return captureMicrophone();
   let input = '';
   for await (const chunk of process.stdin) input += chunk;
   const request = JSON.parse(input);

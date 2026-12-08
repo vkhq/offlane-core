@@ -362,6 +362,10 @@ describe('the launcher as methods', () => {
       ['launcher.settings.set', { dismissNotifications: 1 }],
       ['launcher.settings.set', { externalBrightness: 'on' }],
       ['launcher.brightness', { id: 'x' }],
+      ['launcher.microphones', { id: 'x' }],
+      ['launcher.settings.set', { speakToType: 'on' }],
+      ['launcher.settings.set', { speakToTypeKey: 'Shift+A' }],
+      ['launcher.settings.set', { speakToTypeMicrophone: '' }],
       ['launcher.setBrightness', {}],
       [
         'launcher.setBrightness',

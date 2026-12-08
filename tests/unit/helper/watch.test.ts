@@ -4,12 +4,15 @@
 // comes, a line that doesn't fit ends it, stopping it tells nothing, and
 // closing its stdin is enough to end the helper.
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import type { AudioState } from '../../../shared/helper/protocol';
+import type { AudioState, CaptureLine } from '../../../shared/helper/protocol';
 import { HelperError, HelperRunner } from '../../../src/helper/run';
 import { type HelperWatch, watchHelper } from '../../../src/helper/watch';
+import { samplesOf as speakSamples } from '../../../src/launcher/features/speakToType';
 
 const fake = path.resolve(__dirname, '../../fakes/helper.mjs');
 const program = () => ({ file: process.execPath, args: [fake] });
@@ -151,5 +154,147 @@ describe('the sound commands, through the runner', () => {
       (error: unknown) =>
         error instanceof HelperError && /turned away/.test(error.message),
     );
+  });
+});
+
+describe('the microphone’s capture', () => {
+  const samplesOf = (line: CaptureLine) =>
+    line.type === 'audio' ? [...speakSamples(line.samples)] : null;
+
+  function capture(env: Record<string, string>, device: string | null) {
+    const lines: CaptureLine[] = [];
+    const ends: HelperError[] = [];
+    const handle = watchHelper(
+      { program, env, graceMs: 2000 },
+      'capture-microphone',
+      {
+        onState: (line) => lines.push(line),
+        onEnd: (error) => ends.push(error),
+      },
+      { device },
+    );
+    watches.push(handle);
+    return { handle, lines, ends };
+  }
+
+  test('says which device it hears, then each chunk, sent the device asked for', async () => {
+    const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'capture-'));
+    const log = path.join(dir, 'log');
+    const { handle, lines, ends } = capture(
+      {
+        FAKE_HELPER_CAPTURE: JSON.stringify([[1, 2], [-3]]),
+        FAKE_HELPER_STEP_MS: '10',
+        FAKE_HELPER_LOG: log,
+      },
+      'USBMic',
+    );
+    await until(() => lines.length === 3);
+    assert.deepEqual(lines[0], {
+      type: 'started',
+      device: 'USBMic',
+      name: 'Mic',
+    });
+    assert.deepEqual(samplesOf(lines[1]), [1, 2]);
+    assert.deepEqual(samplesOf(lines[2]), [-3]);
+    assert.equal(
+      readFileSync(log, 'utf8'),
+      'capture-microphone {"device":"USBMic"}\n',
+    );
+    handle.stop();
+    await sleep(50);
+    assert.deepEqual(ends, []);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('finishing keeps what the helper still held, and ends quietly', async () => {
+    const { handle, lines, ends } = capture(
+      {
+        FAKE_HELPER_CAPTURE: JSON.stringify([[5]]),
+        FAKE_HELPER_CAPTURE_TAIL: JSON.stringify([7, 8]),
+        FAKE_HELPER_STEP_MS: '10',
+      },
+      null,
+    );
+    await until(() => lines.length === 2);
+    await handle.finish();
+    assert.deepEqual(samplesOf(lines[2]), [7, 8]);
+    assert.equal(lines[0].type === 'started' && lines[0].device, 'BuiltInMic');
+    assert.deepEqual(ends, []);
+    // Finishing again, or stopping after, does nothing more.
+    await handle.finish();
+    handle.stop();
+    assert.deepEqual(ends, []);
+  });
+
+  test('a helper that won’t end as it finishes is stopped in time', async () => {
+    const lines: CaptureLine[] = [];
+    const ends: HelperError[] = [];
+    const handle = watchHelper(
+      {
+        program,
+        env: { FAKE_HELPER: 'hang', FAKE_HELPER_STEP_MS: '10' },
+        graceMs: 100,
+      },
+      'capture-microphone',
+      { onState: (line) => lines.push(line), onEnd: (e) => ends.push(e) },
+      { device: null },
+    );
+    watches.push(handle);
+    await until(() => lines.length === 1);
+    const started = Date.now();
+    await handle.finish();
+    assert.ok(Date.now() - started < 5000);
+    assert.deepEqual(ends, []);
+  });
+
+  test('not allowed, it ends at once and says so', async () => {
+    const { lines, ends } = capture({ FAKE_HELPER_MIC: 'denied' }, null);
+    await until(() => ends.length > 0);
+    assert.deepEqual(lines, []);
+    assert.equal(ends[0].code, 'not-enabled');
+  });
+
+  test('ending by itself is told, even while finishing', async () => {
+    const { lines, ends } = capture(
+      {
+        FAKE_HELPER: 'crash',
+        FAKE_HELPER_CAPTURE: JSON.stringify([[1]]),
+        FAKE_HELPER_STEP_MS: '10',
+      },
+      null,
+    );
+    await until(() => ends.length > 0);
+    assert.equal(lines.length, 2);
+    assert.match(ends[0].message, /stopped unexpectedly/);
+  });
+
+  test('a request it doesn’t take never starts the helper', async () => {
+    const ends: HelperError[] = [];
+    watchHelper(
+      { program: () => assert.fail('No helper may start.') },
+      'capture-microphone',
+      { onState: () => {}, onEnd: (error) => ends.push(error) },
+      { device: '' },
+    );
+    await sleep(0);
+    assert.equal(ends.length, 1);
+    assert.equal(ends[0].code, 'failed');
+  });
+
+  test('access is asked, and answered, through the runner', async () => {
+    const runner = new HelperRunner({
+      program,
+      env: { FAKE_HELPER_MIC: 'not-asked' },
+    });
+    try {
+      assert.deepEqual(await runner.run('microphone-access', { ask: false }), {
+        access: 'not-asked',
+      });
+      assert.deepEqual(await runner.run('microphone-access', { ask: true }), {
+        access: 'allowed',
+      });
+    } finally {
+      runner.stop();
+    }
   });
 });

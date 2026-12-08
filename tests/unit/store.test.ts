@@ -154,6 +154,9 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     dismissNotifications: false,
     activityHistory: true,
     externalBrightness: false,
+    speakToType: false,
+    speakToTypeKey: null,
+    speakToTypeMicrophone: null,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -221,6 +224,9 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     dismissNotifications: false,
     activityHistory: true,
     externalBrightness: false,
+    speakToType: false,
+    speakToTypeKey: null,
+    speakToTypeMicrophone: null,
   });
 });
 
@@ -288,6 +294,9 @@ test('bad settings on disk fall back to the defaults', () => {
     dismissNotifications: false,
     activityHistory: true,
     externalBrightness: false,
+    speakToType: false,
+    speakToTypeKey: null,
+    speakToTypeMicrophone: null,
   });
 });
 
@@ -470,6 +479,9 @@ test('reset forgets everything, settings too, at once', () => {
     dismissNotifications: false,
     activityHistory: true,
     externalBrightness: false,
+    speakToType: false,
+    speakToTypeKey: null,
+    speakToTypeMicrophone: null,
   });
 });
 
@@ -1062,4 +1074,38 @@ test('the two Mac-wide switches and the apps left open are kept, and anything el
     new LauncherStore(odd, () => t0).getSettings().lastWindowKeep,
     keep,
   );
+});
+
+test('Speak to Type is kept with its key and microphone, and anything else read is as it starts', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  assert.equal(store.getSettings().speakToType, false);
+  assert.equal(store.getSettings().speakToTypeKey, null);
+  assert.equal(store.getSettings().speakToTypeMicrophone, null);
+  store.setSettings({
+    speakToType: true,
+    speakToTypeKey: 'Control+Alt+K',
+    speakToTypeMicrophone: 'USBMic',
+  });
+  store.flush();
+  const read = new LauncherStore(filePath, () => t0).getSettings();
+  assert.equal(read.speakToType, true);
+  assert.equal(read.speakToTypeKey, 'Control+Alt+K');
+  assert.equal(read.speakToTypeMicrophone, 'USBMic');
+  for (const bad of [
+    {
+      speakToType: 'true',
+      speakToTypeKey: 'Shift+A',
+      speakToTypeMicrophone: '',
+    },
+    { speakToType: 1, speakToTypeKey: 'F24', speakToTypeMicrophone: 7 },
+    { speakToType: null, speakToTypeKey: 5, speakToTypeMicrophone: 'a\nb' },
+  ]) {
+    const other = newFile();
+    writeFileSync(other, JSON.stringify({ v: 1, settings: bad }));
+    const settings = new LauncherStore(other, () => t0).getSettings();
+    assert.equal(settings.speakToType, false, JSON.stringify(bad));
+    assert.equal(settings.speakToTypeKey, null, JSON.stringify(bad));
+    assert.equal(settings.speakToTypeMicrophone, null, JSON.stringify(bad));
+  }
 });

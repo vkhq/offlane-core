@@ -69,6 +69,7 @@ import { helperBinaryPath, runHelper } from './helper/run';
 import { SpeechLanguages } from './helper/speechLanguages';
 import { launcherNative } from './native/launcher';
 import { appSoundHelper } from './launcher/features/sound';
+import { appSpeakHelper } from './launcher/features/speakToType';
 import {
   createLauncherService,
   type LauncherFace,
@@ -1363,6 +1364,8 @@ export function composeCore(options: ComposeOptions): Core {
         native: launcherNative,
         // Sound devices, through the Mac helper.
         sound: () => appSoundHelper,
+        // And the microphone, for Speak to Type.
+        speech: () => appSpeakHelper,
         appForLink: (url) => electron.app.appForLink(url),
         images: electron.images,
         notifier: electron.notifier,

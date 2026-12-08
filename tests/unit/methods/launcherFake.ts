@@ -107,6 +107,7 @@ export function fakeLauncherService() {
       next: null,
     })),
     brightness: answer('brightness', () => []),
+    microphones: answer('microphones', () => [{ uid: 'mic', name: 'Mic' }]),
     setBrightness: answer('setBrightness'),
     cancelTimer: answer('cancelTimer'),
     pauseClipboard: answer('pauseClipboard'),

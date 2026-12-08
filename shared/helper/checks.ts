@@ -13,6 +13,8 @@ import {
   type AudioState,
   type AudioTransport,
   type Capabilities,
+  CAPTURE_CHUNK_MAX,
+  type CaptureLine,
   HELPER_WATCHES,
   HELPER_COMMANDS,
   HELPER_ERROR_CODES,
@@ -24,7 +26,10 @@ import {
   type HelperSegment,
   type HelperWatchCommand,
   type HelperWatchLine,
+  type HelperWatchRequests,
   type LanguageStatus,
+  MICROPHONE_ACCESS,
+  type MicrophoneAccess,
   type ModelAvailability,
   type RecognizedLine,
 } from './protocol';
@@ -310,6 +315,10 @@ const requestChecks: {
     if (!output) return null;
     return { changes, output };
   },
+  'microphone-access': (raw) =>
+    Object.keys(raw).length === 1 && typeof raw.ask === 'boolean'
+      ? { ask: raw.ask }
+      : null,
   'travel-time': (raw) => {
     const from = raw.from === null ? null : place(raw.from);
     const to = place(raw.to);
@@ -552,6 +561,11 @@ const resultChecks: {
 
   'audio-devices': (raw) => checkAudioState(raw),
 
+  'microphone-access': (raw) =>
+    MICROPHONE_ACCESS.includes(raw.access as MicrophoneAccess)
+      ? { access: raw.access as MicrophoneAccess }
+      : null,
+
   'audio-set': (raw, request) => {
     const state = checkAudioState(raw.state);
     if (!state || !Array.isArray(raw.failed)) return null;
@@ -706,6 +720,53 @@ export function isHelperWatch(value: unknown): value is HelperWatchCommand {
   return HELPER_WATCHES.includes(value as HelperWatchCommand);
 }
 
+/** Checks what a watch is sent, giving a copy holding only its own
+ *  fields, or null. */
+export function checkWatchRequest<C extends HelperWatchCommand>(
+  command: C,
+  raw: unknown,
+): HelperWatchRequests[C] | null {
+  if (!isHelperWatch(command) || !isObject(raw)) return null;
+  if (command === 'watch-audio') {
+    return (Object.keys(raw).length === 0 ? {} : null) as
+      | HelperWatchRequests[C]
+      | null;
+  }
+  if (Object.keys(raw).some((key) => key !== 'device')) return null;
+  const device =
+    raw.device === null ? null : string(raw.device, LIMITS.audioUid);
+  if (device === '' || (device === null && raw.device !== null)) return null;
+  return { device } as HelperWatchRequests[C];
+}
+
+// Standard base64, padded, as Foundation writes it.
+const BASE64 =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/** A line a capture writes, or null. Samples must be whole 16-bit ones,
+ *  at least one and at most a chunk's worth. */
+function captureLine(raw: Json): CaptureLine | null {
+  if (raw.type === 'started') {
+    const device = string(raw.device, LIMITS.audioUid);
+    const name = string(raw.name, LIMITS.audioName);
+    return device && name !== null ? { type: 'started', device, name } : null;
+  }
+  if (raw.type !== 'audio') return null;
+  const seq = integer(raw.seq, 0, Number.MAX_SAFE_INTEGER);
+  const samples = raw.samples;
+  if (seq === null || typeof samples !== 'string') return null;
+  // Four characters of base64 are three bytes: anything longer than a
+  // chunk's worth is refused before it is looked at.
+  if (samples.length > Math.ceil((CAPTURE_CHUNK_MAX * 2) / 3) * 4) {
+    return null;
+  }
+  if (samples.length === 0 || !BASE64.test(samples)) return null;
+  const padding = samples.endsWith('==') ? 2 : samples.endsWith('=') ? 1 : 0;
+  const bytes = (samples.length / 4) * 3 - padding;
+  if (bytes % 2 !== 0) return null;
+  return { type: 'audio', seq, samples };
+}
+
 /**
  * Reads one line the helper wrote while watching for `command`. Null for
  * anything a watch doesn't send: text that isn't JSON, a progress line or
@@ -723,7 +784,11 @@ export function parseWatchLine(
   }
   if (!isHelperWatch(command) || !isObject(raw)) return null;
   switch (raw.type) {
+    case 'started':
+    case 'audio':
+      return command === 'capture-microphone' ? captureLine(raw) : null;
     case 'devices': {
+      if (command !== 'watch-audio') return null;
       const value = checkAudioState(raw.value);
       return value ? { type: 'devices', value } : null;
     }

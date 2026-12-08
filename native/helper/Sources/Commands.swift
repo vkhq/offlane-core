@@ -39,6 +39,10 @@ enum Commands {
       return try AudioCommands.set(request)
     case "watch-audio":
       return try await AudioCommands.watch(request)
+    case "microphone-access":
+      return try await MicrophoneCommands.access(request)
+    case "capture-microphone":
+      return try await MicrophoneCommands.capture(request)
     case "travel-time":
       return try await TravelCommands.travelTime(request)
     default:

@@ -7,7 +7,8 @@
 // shared/helper/protocol.ts): progress, segments, then one result or one
 // error. Main ends it after that, or with SIGTERM to cancel. A watch
 // (`watch-audio`) writes a line each time the sound devices change instead,
-// until main closes its stdin.
+// until main closes its stdin; a capture (`capture-microphone`) writes what
+// the microphone hears the same way.
 //
 // It never uses the network itself but in two ways: macOS fetches its own
 // language assets only when a request asks it to install one, and travel
