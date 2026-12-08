@@ -22,6 +22,9 @@ import {
 } from '../../shared/launcher/clipboard/expiry';
 
 const MINUTE = 60_000;
+/** Longer than the longest setting, twice over: each 250 ms poll in it is
+ *  stepped through, so it is kept no longer than it needs to be. */
+const LONG = 2 * 60 * MINUTE;
 const t0 = Date.UTC(2026, 11, 7, 12);
 
 describe('when the clipboard is emptied', () => {
@@ -324,10 +327,10 @@ describe('clipboard expiry', () => {
     });
     await begin();
     await copy('stays');
-    await clock.pass(600 * MINUTE);
+    await clock.pass(LONG);
     expiry.away();
     expiry.woke();
-    await clock.pass(600 * MINUTE);
+    await clock.pass(LONG);
     assert.equal(source.text, 'stays');
     assert.equal(screen.asked, 0);
   });
@@ -347,7 +350,7 @@ describe('clipboard expiry', () => {
     // Turned off again before it is due.
     settings.clearAfterMinutes = 0;
     expiry.sync();
-    await clock.pass(600 * MINUTE);
+    await clock.pass(LONG);
     assert.equal(source.text, 'a note');
     // Shorter than the time since the copy: at once.
     settings.clearAfterMinutes = 1;
@@ -377,7 +380,7 @@ describe('clipboard expiry', () => {
     await expiry.idle();
     assert.equal(source.text, '');
     assert.equal(screen.emptied, 2);
-    await clock.pass(600 * MINUTE);
+    await clock.pass(LONG);
     assert.equal(screen.asked, 2);
   });
 
@@ -528,7 +531,7 @@ describe('clipboard expiry', () => {
     assert.equal(clock.pending(), 0);
     expiry.away();
     expiry.woke();
-    await clock.pass(600 * MINUTE);
+    await clock.pass(LONG);
     assert.equal(source.text, 'a note');
     assert.equal(screen.asked, 0);
   });
