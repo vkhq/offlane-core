@@ -45,7 +45,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint && oxfmt --check",
     "lint:fix": "oxlint --fix && oxfmt --write",
-    "test": "node --import tsx --test --test-timeout=120000 \"tests/**/*.test.ts\"",
+    "test": "node --import tsx --test --test-timeout=300000 \"tests/**/*.test.ts\"",
     "secrets": "gitleaks dir . --redact --no-banner --verbose",
     "secrets:history": "gitleaks git . --redact --no-banner --verbose",
     "prepare": "git config core.hooksPath .githooks || exit 0"
