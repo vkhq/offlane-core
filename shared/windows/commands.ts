@@ -77,3 +77,39 @@ export const isWindowCommand = (id: string): id is WindowCommandId =>
 /** The layout a command asks for. */
 export const layoutOf = (id: WindowCommandId): LayoutCommand =>
   id.slice(PREFIX.length) as LayoutCommand;
+
+/** The commands that do more than lay out the window in front by a rule:
+ *  put it back, give it an exact size, save every window's place, and
+ *  make a command of the person's own. */
+export const WINDOW_MORE_COMMANDS = [
+  {
+    id: 'command:window-restore',
+    title: 'Restore Window',
+    keywords: [...COMMON, 'undo', 'back', 'previous', 'before'],
+  },
+  {
+    id: 'command:window-exact-size',
+    title: 'Exact Window Size…',
+    keywords: [...COMMON, 'size', 'width', 'height', 'position', 'pixels'],
+  },
+  {
+    id: 'command:window-save-layout',
+    title: 'Save Window Layout…',
+    keywords: [...COMMON, 'arrangement', 'workspace', 'windows', 'remember'],
+  },
+  {
+    id: 'command:window-new-command',
+    title: 'Create Window Command…',
+    keywords: [...COMMON, 'custom', 'new', 'own', 'fraction'],
+  },
+] as const;
+
+export type WindowMoreId = (typeof WINDOW_MORE_COMMANDS)[number]['id'];
+
+const more = new Set<string>(WINDOW_MORE_COMMANDS.map(({ id }) => id));
+
+export const isWindowMore = (id: string): id is WindowMoreId => more.has(id);
+
+/** Whether a command is one of Window Layouts', listed under its name. */
+export const inWindowLayouts = (id: string): boolean =>
+  isWindowCommand(id) || isWindowMore(id);

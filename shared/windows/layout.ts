@@ -121,13 +121,81 @@ export const cycleLength = (command: LayoutCommand): number =>
 const isCell = (command: LayoutCommand): command is CellCommand =>
   command in CELLS;
 
+/** The space left between windows laid out side by side, and between them
+ *  and the edges of the display, in points. */
+export interface Gaps {
+  between: number;
+  edge: number;
+}
+
+export const NO_GAPS: Gaps = { between: 0, edge: 0 };
+
+/** The widest gap taken: more would leave little of a small display. */
+export const MAX_GAP = 64;
+
+/** Whether something is a gap: a whole number of points, up to MAX_GAP. */
+export const isGap = (value: unknown): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= 0 &&
+  value <= MAX_GAP;
+
+/**
+ * The part of a display windows are laid out in: its visible part, less
+ * the gap at its edges. The gap is never more than a quarter of either
+ * side, so even a tiny display keeps most of itself.
+ */
+export function layoutArea(visible: Rect, edge: number): Rect {
+  const across = Math.min(edge, Math.floor(visible.width / 4));
+  const down = Math.min(edge, Math.floor(visible.height / 4));
+  return {
+    x: visible.x + across,
+    y: visible.y + down,
+    width: visible.width - 2 * across,
+    height: visible.height - 2 * down,
+  };
+}
+
+/** A rectangle's four edges, and which of them meet another window's
+ *  rather than the edge of the area. */
+interface Edges {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Edges drawn in from those shared with another window: half the gap on
+ * each side, the odd point to the one on the right or below, so that two
+ * windows side by side are exactly `between` apart. One that would be left
+ * with no width or height isn't drawn in.
+ */
+function spaced(
+  { left, right, top, bottom }: Edges,
+  inner: Record<keyof Edges, boolean>,
+  between: number,
+): Rect {
+  const before = Math.floor(between / 2);
+  const after = between - before;
+  let x = left + (inner.left ? after : 0);
+  let end = right - (inner.right ? before : 0);
+  if (end - x < 1) [x, end] = [left, right];
+  let y = top + (inner.top ? after : 0);
+  let foot = bottom - (inner.bottom ? before : 0);
+  if (foot - y < 1) [y, foot] = [top, bottom];
+  return { x, y, width: end - x, height: foot - y };
+}
+
 /**
  * A cell of an area. Each edge is rounded on its own, so cells side by
- * side meet exactly, with no gap and no overlap, whatever the area's size.
+ * side meet exactly, with no gap and no overlap, whatever the area's size;
+ * then those edges are drawn apart by the gap between windows.
  */
 function cellOf(
   area: Rect,
   [column, row, columns, rows, ofColumns, ofRows]: Cell,
+  between = 0,
 ): Rect {
   const left = Math.round(area.x + (area.width * column) / ofColumns);
   const right = Math.round(
@@ -135,7 +203,47 @@ function cellOf(
   );
   const top = Math.round(area.y + (area.height * row) / ofRows);
   const bottom = Math.round(area.y + (area.height * (row + rows)) / ofRows);
-  return { x: left, y: top, width: right - left, height: bottom - top };
+  return spaced(
+    { left, right, top, bottom },
+    {
+      left: column > 0,
+      right: column + columns < ofColumns,
+      top: row > 0,
+      bottom: row + rows < ofRows,
+    },
+    between,
+  );
+}
+
+/** A part of a display, each number a fraction of it from its top left:
+ *  what a custom command puts a window in. */
+export interface Part {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** How near a fraction may be to an edge and still be at it: a third
+ *  written as 0.333 is a third. */
+const AT_EDGE = 0.002;
+
+/** A part of an area, spaced from the windows beside it as a cell is. */
+export function partOf(area: Rect, part: Part, between = 0): Rect {
+  const left = Math.round(area.x + area.width * part.x);
+  const right = Math.round(area.x + area.width * (part.x + part.width));
+  const top = Math.round(area.y + area.height * part.y);
+  const bottom = Math.round(area.y + area.height * (part.y + part.height));
+  return spaced(
+    { left, right, top, bottom },
+    {
+      left: part.x > AT_EDGE,
+      right: part.x + part.width < 1 - AT_EDGE,
+      top: part.y > AT_EDGE,
+      bottom: part.y + part.height < 1 - AT_EDGE,
+    },
+    between,
+  );
 }
 
 /** A rectangle made to fit inside an area: no larger, and wholly within. */
@@ -275,47 +383,150 @@ export type LayoutResult =
   | { frame: Rect; display: Display }
   | { cant: CantLayout };
 
+/** A frame for a window whose size can't be changed: its own size, in
+ *  the middle of where it would have gone, and within the area. */
+function keptSize(frame: Rect, window: Rect, area: Rect): Rect {
+  const at = middle(frame);
+  return clampTo(
+    {
+      x: Math.round(at.x - window.width / 2),
+      y: Math.round(at.y - window.height / 2),
+      width: window.width,
+      height: window.height,
+    },
+    area,
+  );
+}
+
 /**
  * Where a command puts a window. `step` is how many times in a row the
  * command has been asked for on this window before now (see nextStep): a
  * half asked for again is two thirds, then a third. A window whose size
  * can't be changed keeps it, and goes to the middle of where it would
- * have been. The answer is always within the display's visible part.
+ * have been. The answer is always within the display's visible part, and
+ * the gaps chosen are kept: at the display's edges, and between where two
+ * windows would meet.
  */
 export function layoutFrame(
   command: LayoutCommand,
   window: Pick<LayoutWindow, 'frame' | 'resizable'>,
   displays: readonly Display[],
   step = 0,
+  gaps: Gaps = NO_GAPS,
 ): LayoutResult {
   const from = displayOf(window.frame, displays);
   if (!from) return { cant: 'no-display' };
   let display = from;
   let frame: Rect;
+  const fromArea = layoutArea(from.visible, gaps.edge);
   if (command === 'next-display' || command === 'previous-display') {
     const order = displayOrder(displays);
     if (order.length < 2) return { cant: 'one-display' };
     const at = order.indexOf(from);
     const to = command === 'next-display' ? at + 1 : at - 1;
     display = order[(to + order.length) % order.length];
-    frame = carried(window.frame, from.visible, display.visible);
+    frame = carried(
+      window.frame,
+      fromArea,
+      layoutArea(display.visible, gaps.edge),
+    );
   } else {
-    frame = targetOn(command, window.frame, from.visible, step);
+    frame = targetOn(command, window.frame, fromArea, step, gaps.between);
   }
   if (!window.resizable) {
-    const { width, height } = window.frame;
-    const at = middle(frame);
-    frame = clampTo(
-      {
-        x: Math.round(at.x - width / 2),
-        y: Math.round(at.y - height / 2),
-        width,
-        height,
-      },
-      display.visible,
+    frame = keptSize(
+      frame,
+      window.frame,
+      layoutArea(display.visible, gaps.edge),
     );
   }
   return { frame, display };
+}
+
+/** Where a custom command puts a window: its part of the display the
+ *  window is on, with the gaps chosen. */
+export function partFrame(
+  part: Part,
+  window: Pick<LayoutWindow, 'frame' | 'resizable'>,
+  displays: readonly Display[],
+  gaps: Gaps = NO_GAPS,
+): LayoutResult {
+  const display = displayOf(window.frame, displays);
+  if (!display) return { cant: 'no-display' };
+  const area = layoutArea(display.visible, gaps.edge);
+  const frame = partOf(area, part, gaps.between);
+  return {
+    frame: window.resizable ? frame : keptSize(frame, window.frame, area),
+    display,
+  };
+}
+
+/** Where Exact Size puts a window, as well as its size: where it is now,
+ *  in the middle, in a corner, or at a point. */
+export const EXACT_PLACES = [
+  'keep',
+  'centre',
+  'top-left',
+  'top-right',
+  'bottom-left',
+  'bottom-right',
+  'at',
+] as const;
+
+export type ExactPlace = (typeof EXACT_PLACES)[number];
+
+export const isExactPlace = (value: unknown): value is ExactPlace =>
+  (EXACT_PLACES as readonly unknown[]).includes(value);
+
+/** What Exact Size was asked for. `x` and `y` are for `at` only: points
+ *  from the top left of the display's visible part. */
+export interface ExactSize {
+  width: number;
+  height: number;
+  place: ExactPlace;
+  x?: number;
+  y?: number;
+}
+
+/**
+ * Where Exact Size puts a window: that size, made smaller only if the
+ * display's visible part is, and placed as asked. Corners and the middle
+ * keep the gap at the display's edges; a point is where it says. `fitted`
+ * says it had to be made smaller.
+ */
+export function exactFrame(
+  window: Pick<LayoutWindow, 'frame'>,
+  displays: readonly Display[],
+  size: ExactSize,
+  gaps: Gaps = NO_GAPS,
+): (LayoutResult & { fitted?: boolean }) | { cant: CantLayout } {
+  const display = displayOf(window.frame, displays);
+  if (!display) return { cant: 'no-display' };
+  const { visible } = display;
+  const area = size.place === 'at' ? visible : layoutArea(visible, gaps.edge);
+  const width = Math.min(size.width, area.width);
+  const height = Math.min(size.height, area.height);
+  const right = area.x + area.width - width;
+  const bottom = area.y + area.height - height;
+  const at: Record<ExactPlace, [number, number]> = {
+    keep: [window.frame.x, window.frame.y],
+    centre: [
+      area.x + Math.round((area.width - width) / 2),
+      area.y + Math.round((area.height - height) / 2),
+    ],
+    'top-left': [area.x, area.y],
+    'top-right': [right, area.y],
+    'bottom-left': [area.x, bottom],
+    'bottom-right': [right, bottom],
+    at: [visible.x + (size.x ?? 0), visible.y + (size.y ?? 0)],
+  };
+  const [x, y] = at[size.place];
+  const frame = clampTo({ x, y, width, height }, area);
+  return {
+    frame,
+    display,
+    ...((width < size.width || height < size.height) && { fitted: true }),
+  };
 }
 
 /** Where a command that stays on its display puts a window there. */
@@ -324,10 +535,11 @@ function targetOn(
   frame: Rect,
   area: Rect,
   step: number,
+  between: number,
 ): Rect {
   const cycle = CYCLES[command];
-  if (cycle) return cellOf(area, cycle[step % cycle.length]);
-  if (isCell(command)) return cellOf(area, CELLS[command]);
+  if (cycle) return cellOf(area, cycle[step % cycle.length], between);
+  if (isCell(command)) return cellOf(area, CELLS[command], between);
   switch (command) {
     case 'centre':
       return centred(frame.width, frame.height, area);

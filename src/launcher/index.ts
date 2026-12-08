@@ -160,6 +160,7 @@ import { Hints } from './features/hints';
 import { WalkthroughFeature } from './features/walkthrough';
 import { WindowLayouts } from './features/windowLayouts';
 import { ColourSampler } from './features/colourSampler';
+import { isGap } from '../../shared/windows/layout';
 import { Schemes } from './features/schemes';
 import { Pins } from './features/pins';
 import { recordQuickRun } from './features/quickHistory';
@@ -1007,6 +1008,20 @@ export function createLauncherService(
     native: () => (deps.hidden ? null : deps.native()),
     trusted: (ask) => face.trusted(ask),
     hidePanel,
+    gaps: () => {
+      const { windowGap, screenEdgeGap } = store.getSettings();
+      return { between: windowGap, edge: screenEdgeGap };
+    },
+    views,
+    kept: () => store.windowSets(),
+    keep: (sets) => store.saveWindowSets(sets),
+    forget: (itemId) => {
+      bindings.remove(itemId);
+      store.forget(itemId);
+    },
+    learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
+    recordUse: (itemId, query) => store.recordUse(itemId, query, 1),
+    ownBundleId: brand.appBundleId,
   });
   // Screen Colour Sampler. In the tests' hidden mode nothing is picked.
   const colourSampler = new ColourSampler({
@@ -1421,6 +1436,7 @@ export function createLauncherService(
       quicklinks,
       scripts,
       translate,
+      windows,
       catalog: deps.catalog,
     });
   // Just Now: a screenshot or download made in the last two minutes, asked
@@ -1951,6 +1967,8 @@ export function createLauncherService(
       noMatchRows,
       inputSource,
       bluetoothOffAsleep,
+      windowGap,
+      screenEdgeGap,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -2033,7 +2051,10 @@ export function createLauncherService(
         store.setSettings({ screenshotFinder });
       }
     }
-    // Each as asked: the next ↵, run and second ↵ follow them.
+    // Each as asked: the next ↵, run and second ↵ follow them, and the
+    // next window laid out.
+    if (windowGap !== undefined) store.setSettings({ windowGap });
+    if (screenEdgeGap !== undefined) store.setSettings({ screenEdgeGap });
     if (returnOnFile !== undefined) store.setSettings({ returnOnFile });
     if (saveResults !== undefined) store.setSettings({ saveResults });
     if (confirmSeconds !== undefined) {
@@ -2499,6 +2520,7 @@ export function createLauncherService(
               ...snippets.search(text),
               ...scripts.search(text),
               ...translate.search(text),
+              ...windows.search(text),
               ...accountRows(text, {
                 on: deps.accounts?.() ?? false,
                 learnt: { ...store.learnt(), aliases: bindings.aliases() },
@@ -2798,8 +2820,18 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     noMatchRows,
     inputSource,
     bluetoothOffAsleep,
+    windowGap,
+    screenEdgeGap,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
+  if (windowGap !== undefined) {
+    if (!isGap(windowGap)) throw new Error('Not a gap between windows');
+    checked.windowGap = windowGap;
+  }
+  if (screenEdgeGap !== undefined) {
+    if (!isGap(screenEdgeGap)) throw new Error('Not a gap at the edges');
+    checked.screenEdgeGap = screenEdgeGap;
+  }
   if (returnAfter !== undefined) {
     if (!isReturnAfter(returnAfter))
       throw new Error('Not a time to return to main search after');
