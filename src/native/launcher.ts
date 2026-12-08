@@ -178,6 +178,38 @@ export interface LauncherNative {
   /** Whether any of an app's windows has unsaved changes; null without
    *  Accessibility, or where the app doesn't answer. */
   editedDocument?(pid: number): boolean | null;
+  /** Every window the system lists, front to back for those on screen,
+   *  with its app, layer, place and state, and its title where Screen
+   *  Recording or Accessibility gives it (window_list.mm beside this), as
+   *  shared/windows/windowList.ts reads them. Read on a worker thread for
+   *  at most `budgetMs`. These seven are missing from a native part built
+   *  before there were any: then no window is listed. */
+  windowList?(budgetMs: number): Promise<unknown>;
+  /** Brings one window to the front, and its app: 'window' if it was
+   *  found and raised, 'app' if only its app could be (it is on another
+   *  Space), null if neither. Needs Accessibility. */
+  raiseWindow?(pid: number, windowId: number): Promise<unknown>;
+  /** Closes or minimises one window, as its buttons do; whether it was
+   *  done. Needs Accessibility. */
+  controlWindow?(
+    pid: number,
+    windowId: number,
+    what: 'close' | 'minimise',
+  ): Promise<boolean>;
+  /** Moves and sizes one window; where the app then left it, or null.
+   *  Needs Accessibility. */
+  setFrameOfWindow?(
+    pid: number,
+    windowId: number,
+    frame: { x: number; y: number; width: number; height: number },
+  ): Promise<unknown>;
+  /** A picture of one window as PNG, at most `px` either way; null without
+   *  Screen Recording, before macOS 14, or for a window that has gone. */
+  windowImage?(windowId: number, px: number): Promise<Buffer | null>;
+  /** Whether macOS lets Offlane record the screen; it isn't asked. */
+  screenRecordingAccess?(): boolean;
+  /** Has macOS ask the person, the first time; whether it is allowed. */
+  askScreenRecording?(): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

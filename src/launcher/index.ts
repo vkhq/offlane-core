@@ -179,6 +179,7 @@ import { IdleCloser } from './features/idleCloser';
 import { Sound, type SoundHelper } from './features/sound';
 import { readCharacterNames } from './features/characterNames';
 import { MenuSearch } from './features/menuSearch';
+import { WindowList } from './features/windowList';
 import { SystemCommands } from './features/system';
 import {
   type ReadSystemShortcuts,
@@ -219,6 +220,7 @@ import {
 import {
   ICON_PX,
   IconCache,
+  iconKey,
   makeAppIcon,
   MAX_ICON_KEYS,
 } from './providers/icons';
@@ -1381,6 +1383,39 @@ export function createLauncherService(
     strictness: () => store.getSettings().matchStrictness,
     hidden: deps.hidden,
   });
+  // The icon key of an installed app, by its bundle id, for the rows of
+  // windows: looked up in the list of apps last seen.
+  let iconKeys: {
+    apps: readonly AppEntry[];
+    keys: Map<string, string>;
+  } | null = null;
+  const appIconOf = (bundleId: string): string | undefined => {
+    const list = apps?.list() ?? [];
+    if (iconKeys?.apps !== list) {
+      iconKeys = {
+        apps: list,
+        keys: new Map(list.map((app) => [app.bundleId, iconKey(app)])),
+      };
+    }
+    return iconKeys.keys.get(bundleId);
+  };
+  // Window List: every open window, read each time it opens. In the tests'
+  // hidden mode no window is ever read or touched.
+  const windowList = new WindowList({
+    native: deps.native,
+    views,
+    trusted: () => face.trusted(false),
+    askAccessibility: () => permissions.request('accessibility'),
+    screenRecording: () => permissions.granted('screen-recording'),
+    askScreenRecording: () => permissions.request('screen-recording'),
+    hidePanel,
+    tell: (title, body) => notify(title, body),
+    strictness: () => store.getSettings().matchStrictness,
+    iconOf: appIconOf,
+    appIcons: (keys) => icons.get(keys),
+    own: { bundleIds: [brand.appBundleId], pids: [process.pid] },
+    hidden: deps.hidden,
+  });
   // The person's own scripts, as commands.
   const scripts: ScriptCommands = new ScriptCommands({
     folder: () => store.getSettings().scriptsFolder,
@@ -1687,6 +1722,7 @@ export function createLauncherService(
     menuSearch,
     idleCloser,
     sound,
+    windowList,
     ready,
     launches,
     optionsOf,
@@ -1866,6 +1902,7 @@ export function createLauncherService(
     characters.clear();
     screenshots.clear();
     menuSearch.clear();
+    windowList.clear();
   };
   // Whether the panel keeps its place while hidden, and for how long.
   const place = new Place({
@@ -1916,6 +1953,7 @@ export function createLauncherService(
     views.clear();
     system.clear();
     windows.forget();
+    windowList.forget();
     clipboardView.clear();
     contents.clear();
     snippets.stop();
@@ -2629,6 +2667,7 @@ export function createLauncherService(
       characters.clear();
       screenshots.clear();
       menuSearch.clear();
+      windowList.clear();
     },
     // What was searched lately, for ↑ in the empty field: memory only.
     searched: (text) => {
@@ -2737,16 +2776,22 @@ export function createLauncherService(
       // A thumbnail of Screenshot Finder's grid is asked for with them
       // too, by a key of its own.
       const shots = keys.filter((key) => ScreenshotFinder.owns(key));
-      const [ofApps, ofSites, ofShots] = await Promise.all([
+      // And a picture of a window in Window List's grid.
+      const windowShots = keys.filter((key) => WindowList.owns(key));
+      const [ofApps, ofSites, ofShots, ofWindows] = await Promise.all([
         icons.get(
           keys.filter(
-            (key) => !Favicons.owns(key) && !ScreenshotFinder.owns(key),
+            (key) =>
+              !Favicons.owns(key) &&
+              !ScreenshotFinder.owns(key) &&
+              !WindowList.owns(key),
           ),
         ),
         favicons.get(sites),
         screenshots.thumbnailsFor(shots),
+        windowList.thumbnailsFor(windowShots),
       ]);
-      return { ...ofApps, ...ofSites, ...ofShots };
+      return { ...ofApps, ...ofSites, ...ofShots, ...ofWindows };
     },
     pillOf: (runId) => {
       const job = quickRuns.job(runId);

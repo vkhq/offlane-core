@@ -320,7 +320,7 @@ export function displayOrder(displays: readonly Display[]): Display[] {
 }
 
 /** A window's place on one display, as the same part of another. */
-function carried(frame: Rect, from: Rect, to: Rect): Rect {
+export function carried(frame: Rect, from: Rect, to: Rect): Rect {
   const left = to.x + ((frame.x - from.x) * to.width) / from.width;
   const top = to.y + ((frame.y - from.y) * to.height) / from.height;
   return clampTo(

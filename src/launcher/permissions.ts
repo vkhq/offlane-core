@@ -18,6 +18,7 @@ const PANES = {
   accessibility: 'Privacy_Accessibility',
   automation: 'Privacy_Automation',
   bluetooth: 'Privacy_Bluetooth',
+  'screen-recording': 'Privacy_ScreenCapture',
 } as const;
 
 export interface PermissionDeps {
@@ -36,12 +37,22 @@ export class Permissions {
     return PERMISSIONS.map((name) => ({ name, state: this.state(name) }));
   }
 
+  /** Whether one is allowed now, without asking. */
+  granted(name: Permission): boolean {
+    return this.state(name) === 'granted';
+  }
+
   private state(name: Permission): PermissionRow['state'] {
     if (name === 'accessibility') {
       return this.deps.trusted(false) ? 'granted' : 'denied';
     }
     if (name === 'bluetooth') {
       return readBluetoothAccess(this.deps.native()?.bluetoothAccess?.());
+    }
+    if (name === 'screen-recording') {
+      // macOS says only whether it is allowed, not whether it was asked.
+      const allowed = this.deps.native()?.screenRecordingAccess?.();
+      return allowed === undefined ? 'unknown' : allowed ? 'granted' : 'denied';
     }
     return this.deps.native()?.automation(APPS[name]) ?? 'unknown';
   }
@@ -62,6 +73,13 @@ export class Permissions {
         this.state('bluetooth') === 'unasked' &&
         this.deps.native()?.askBluetoothAccess?.() === true;
       if (!asked) await this.show('bluetooth');
+      return;
+    }
+    if (wanted === 'screen-recording') {
+      // The first time macOS asks; after that only Settings can change it.
+      if (this.deps.native()?.askScreenRecording?.() !== true) {
+        await this.show('screen-recording');
+      }
       return;
     }
     if (wanted === 'finder' && this.state('finder') === 'unasked') {

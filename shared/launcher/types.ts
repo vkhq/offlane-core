@@ -53,7 +53,8 @@ export type Source =
   | 'character'
   | 'capture'
   | 'menu'
-  | 'window-layout';
+  | 'window-layout'
+  | 'window';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -67,8 +68,8 @@ export type Source =
  *  pasted, copied or put in place of what was selected, its languages
  *  swapped or chosen, the two saved as a command, a character pasted or
  *  copied, given a skin tone or search words of the person's own, a menu
- *  item of the app in front used, and any but a file can have its ranking
- *  reset. Main
+ *  item of the app in front used, an open window switched to, closed,
+ *  minimised or moved, and any but a file can have its ranking reset. Main
  *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
   | 'open'
@@ -145,7 +146,15 @@ export type ActionId =
   | 'clear-recent-characters'
   | 'press-menu-item'
   | 'allow-accessibility'
-  | 'read-menus-again';
+  | 'read-menus-again'
+  | 'switch-to-window'
+  | 'close-window'
+  | 'minimise-window'
+  | 'move-window-to-display'
+  | 'lay-out-window'
+  | 'allow-screen-recording'
+  | 'move-window-here'
+  | 'use-window-layout';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
