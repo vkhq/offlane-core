@@ -301,6 +301,8 @@ void RegisterMenus(napi_env env, napi_value exports);
 void RegisterBluetooth(napi_env env, napi_value exports);
 // Picking a colour off the screen (colour_sampler.mm).
 void RegisterColourSampler(napi_env env, napi_value exports);
+// The app in front, what plays sound, and unsaved changes (idle_apps.mm).
+void RegisterIdleApps(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -320,5 +322,6 @@ NAPI_MODULE_INIT() {
   RegisterMenus(env, exports);
   RegisterBluetooth(env, exports);
   RegisterColourSampler(env, exports);
+  RegisterIdleApps(env, exports);
   return exports;
 }

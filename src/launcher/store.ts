@@ -106,6 +106,11 @@ import {
   type KeptColour,
   readKeptColours,
 } from '../../shared/launcher/colourSampler';
+import {
+  IDLE_CLOSER_OFF,
+  type IdleCloserKept,
+  readIdleCloser,
+} from '../../shared/launcher/idleCloser';
 import { JsonFile } from '../storage/json-file';
 
 /** launcher.json, version 1. */
@@ -161,6 +166,9 @@ export interface LauncherData {
   displays: DisplayPlace[];
   /** The colours picked off the screen lately, the newest first. */
   colours: KeptColour[];
+  /** Idle App Closer: the apps quit once unused, and after how long; off
+   *  while none is chosen. */
+  idleCloser: IdleCloserKept;
 }
 
 export interface Pins {
@@ -203,6 +211,7 @@ const empty = (): LauncherData => ({
   schemes: { ...DEFAULT_SCHEME_STATE, custom: [] },
   displays: [],
   colours: [],
+  idleCloser: { ...IDLE_CLOSER_OFF, apps: [] },
 });
 
 /** The most scripts' approvals kept. */
@@ -648,8 +657,8 @@ export class LauncherStore {
 
   /**
    * What a backup carries of launcher.json: all of it but what belongs to
-   * this Mac as it is now. Timers under way would be long over, and its
-   * displays are no other Mac's; the scripts
+   * this Mac as it is now. Timers under way would be long over, its
+   * displays are no other Mac's, and no file turns on quitting apps; the scripts
    * approved, their key and their folder are never carried, so that no file
    * can approve a script or turn script commands on.
    */
@@ -659,6 +668,7 @@ export class LauncherStore {
       scriptApprovals: _approvals,
       scriptKey: _key,
       displays: _displays,
+      idleCloser: _idleCloser,
       settings: { scriptsFolder: _folder, ...settings },
       ...rest
     } = this.snapshot();
@@ -668,7 +678,8 @@ export class LauncherStore {
   /**
    * Keeps what restoring a backup came to, read as the file on disk is, so
    * that nothing unsound is kept. The settings, the timers, the displays'
-   * arrangement and all to do with scripts stay as they are here: settings are changed one by one,
+   * arrangement, the apps quit when idle and all to do with scripts stay
+   * as they are here: settings are changed one by one,
    * each put into effect. The walkthrough and the hints are the backup's
    * only if `progress` says so. Written at once.
    */
@@ -682,11 +693,13 @@ export class LauncherStore {
       hints,
       walkthrough,
       displays,
+      idleCloser,
     } = this.data;
     this.data = {
       ...read,
       jobs,
       displays,
+      idleCloser,
       scriptApprovals,
       ...(scriptKey !== undefined && { scriptKey }),
       settings,
@@ -706,6 +719,19 @@ export class LauncherStore {
    *  at once, as it is saved by hand. */
   saveDisplays(displays: readonly DisplayPlace[]): void {
     this.data = { ...this.data, displays: readDisplays(displays) ?? [] };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** What Idle App Closer keeps. Read only. */
+  idleCloser(): Readonly<IdleCloserKept> {
+    return this.data.idleCloser;
+  }
+
+  /** Keeps it, as it can be trusted; written at once, as it is chosen by
+   *  hand. */
+  saveIdleCloser(kept: IdleCloserKept): void {
+    this.data = { ...this.data, idleCloser: readIdleCloser(kept) };
     this.file.write(this.data);
     this.file.flush();
   }
@@ -961,6 +987,7 @@ export function readLauncherData(read: unknown): LauncherData {
   data.schemes = schemeStateOf(read.schemes);
   data.displays = readDisplays(read.displays) ?? [];
   data.colours = readKeptColours(read.colours);
+  data.idleCloser = readIdleCloser(read.idleCloser);
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
     for (const entry of read.calcHistory as unknown[]) {

@@ -59,7 +59,7 @@ export function runStateOf(app: AppIdentity, running: unknown): AppRunState {
   };
 }
 
-function isRunningApp(value: unknown): value is RunningApp {
+export function isRunningApp(value: unknown): value is RunningApp {
   if (!value || typeof value !== 'object') return false;
   const one = value as Record<string, unknown>;
   return (

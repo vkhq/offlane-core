@@ -383,6 +383,7 @@ test('reset forgets everything, settings too, at once', () => {
     schemes: { chosen: 'offlane', appearance: 'dark', custom: [] },
     displays: [],
     colours: [],
+    idleCloser: { minutes: 60, apps: [] },
   });
   assert.deepEqual(store.getSettings(), {
     enabled: true,
