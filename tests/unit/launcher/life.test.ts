@@ -671,6 +671,8 @@ describe(
         { slimStart: 'yes' },
         { matchStrictness: 'exact' },
         { faviconSource: 'https://example.com/' },
+        // Offered by an earlier version, and no longer a source.
+        { faviconSource: 'proxy' },
         { noMatchRows: ['fallback:google'] },
         { noMatchRows: { hidden: ['tool:compress-video'] } },
         { inputSource: 7 },
