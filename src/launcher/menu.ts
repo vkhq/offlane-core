@@ -18,4 +18,6 @@ export interface TrayState {
   awake?: string;
   /** While every microphone is muted. */
   micsMuted?: true;
+  /** While External Display Brightness is on. */
+  brightness?: true;
 }

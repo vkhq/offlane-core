@@ -26,6 +26,7 @@ import type { BluetoothSleepStatus } from './bluetoothSleep';
 import type { AlertSettings } from '../system/alerts';
 import type { GaugeId } from '../system/gauges';
 import type { SwitchStatus } from './lastWindow';
+import type { BrightnessStatus } from './brightness';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
 import type { Strictness } from './rank';
@@ -568,6 +569,10 @@ export interface LauncherSettings {
   /** Whether Dismiss All Notifications may close the notifications on
    *  screen. */
   dismissNotifications: boolean;
+  /** Whether external displays' brightness is read and set over their
+   *  cables, from the menu bar's menu and Brighten Display and Dim
+   *  Display. */
+  externalBrightness: boolean;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
@@ -653,6 +658,9 @@ export interface LauncherSettingsState extends LauncherSettings {
   /** The same for Dismiss All Notifications, which also says when this
    *  macOS lays notifications out in a way it doesn't know. */
   notificationDismissal: SwitchStatus;
+  /** Why External Display Brightness can't work on this Mac, if it
+   *  can't. */
+  displayBrightness: BrightnessStatus;
 }
 
 /** Channels for Settings › Launcher, sent by the main window only. */

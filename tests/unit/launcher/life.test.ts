@@ -718,6 +718,9 @@ describe(
         { systemAlerts: { fan: true } },
         { systemAlerts: { disk: 'off' } },
         { systemAlerts: [true] },
+        { externalBrightness: 'on' },
+        // No native part here: no display can be reached.
+        { externalBrightness: true },
       ];
       const settled = JSON.stringify(service.store.getSettings());
       for (const patch of bad) {
@@ -733,6 +736,7 @@ describe(
       assert.ok('result' in (await set({ inputSource: null })));
       // Off can always be had, and needs nothing.
       assert.ok('result' in (await set({ bluetoothOffAsleep: false })));
+      assert.ok('result' in (await set({ externalBrightness: false })));
       // Installing from disk images can be turned on and off; in the tests'
       // hidden mode nothing is watched either way.
       assert.ok('result' in (await set({ installFromDiskImages: true })));
@@ -752,6 +756,26 @@ describe(
         (off.result as { bluetoothAsleep: unknown }).bluetoothAsleep,
         { missing: [] },
       );
+      assert.deepEqual(
+        (off.result as { displayBrightness: unknown }).displayBrightness,
+        {},
+      );
+      // Off, the menu bar's menu has no displays, and none are listed.
+      const menu = await core.registry.call('launcher.menu', ctx, {
+        hotkey: null,
+      });
+      assert.ok('result' in menu);
+      assert.equal(
+        (menu.result as { brightness?: true }).brightness,
+        undefined,
+      );
+      const lines = await core.registry.call('launcher.brightness', ctx, {});
+      assert.deepEqual(lines, { result: [] });
+      const refused = await core.registry.call('launcher.setBrightness', ctx, {
+        id: '0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9',
+        brightness: 40,
+      });
+      assert.ok('error' in refused);
     });
 
     test('the panel keeps its place for as long as Settings says, and is told so as it shows', async () => {

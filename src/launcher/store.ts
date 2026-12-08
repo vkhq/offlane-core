@@ -638,6 +638,7 @@ export class LauncherStore {
       closeLastWindowQuits = false,
       lastWindowKeep = [],
       dismissNotifications = false,
+      externalBrightness = false,
     } = this.data.settings;
     return {
       enabled,
@@ -678,6 +679,7 @@ export class LauncherStore {
       closeLastWindowQuits,
       lastWindowKeep: [...lastWindowKeep],
       dismissNotifications,
+      externalBrightness,
     };
   }
 
@@ -911,6 +913,7 @@ export function readLauncherData(read: unknown): LauncherData {
       closeLastWindowQuits,
       lastWindowKeep,
       dismissNotifications,
+      externalBrightness,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -964,6 +967,7 @@ export function readLauncherData(read: unknown): LauncherData {
     if (dismissNotifications === true) {
       data.settings.dismissNotifications = true;
     }
+    if (externalBrightness === true) data.settings.externalBrightness = true;
     const left = readExcluded(lastWindowKeep);
     if (left && left.length > 0) data.settings.lastWindowKeep = left;
     // A file from before there were sets has them as they start.

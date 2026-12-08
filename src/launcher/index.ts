@@ -183,6 +183,8 @@ import { WindowList } from './features/windowList';
 import { type AskTravel, TravelTime } from './features/travel';
 import { LastWindowQuits } from './features/lastWindow';
 import { DismissNotifications } from './features/dismissNotifications';
+import { DisplayBrightness } from './features/brightness';
+import type { BrightnessLine } from '../../shared/launcher/brightness';
 import { SystemCommands } from './features/system';
 import {
   type ReadSystemShortcuts,
@@ -581,6 +583,13 @@ export interface LauncherService {
   gaugeMenu(id: unknown): Promise<GaugeMenu>;
   /** Starts Test Connection, unless one is under way. */
   testConnection(): void;
+  /** External Display Brightness's lines for the menu bar's menu. */
+  brightness(): Promise<BrightnessLine[]>;
+  /** A display's brightness or contrast slider moved, in percent. */
+  setBrightness(
+    id: string,
+    change: { brightness?: number; contrast?: number },
+  ): Promise<void>;
   cancelTimer(id: string): void;
   /** Whether clipboard history is recording, paused, or neither. */
   clipboardState(): 'off' | 'on' | 'paused';
@@ -976,6 +985,14 @@ export function createLauncherService(
     macos: () => release(),
     hidePanel: () => hidePanel(),
     pause: (ms) => new Promise((done) => setTimeout(done, ms)),
+    hidden: deps.hidden,
+  });
+
+  // External displays' brightness, if the person turned that on. Like
+  // Bluetooth, it is the Mac's, so it works with the launcher off.
+  const displayBrightness = new DisplayBrightness({
+    native: deps.native,
+    on: () => store.getSettings().externalBrightness,
     hidden: deps.hidden,
   });
 
@@ -1831,6 +1848,7 @@ export function createLauncherService(
     windowList,
     travel,
     dismissal,
+    displayBrightness,
     ready,
     launches,
     optionsOf,
@@ -2135,6 +2153,7 @@ export function createLauncherService(
       gaugesAvailable: gauges.available(),
       lastWindowQuits: lastWindow.status(),
       notificationDismissal: dismissal.status(),
+      displayBrightness: displayBrightness.status(),
       ...(rejected && { rejected }),
       ...(confirmDelete > 0 && { confirmDelete }),
       ...(problem && { databaseProblem: problem }),
@@ -2193,6 +2212,7 @@ export function createLauncherService(
       systemAlerts: alertsChange,
       closeLastWindowQuits,
       dismissNotifications,
+      externalBrightness,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -2226,6 +2246,11 @@ export function createLauncherService(
       dismissNotifications !== undefined &&
       dismissNotifications !== store.getSettings().dismissNotifications;
     if (dismissChange && dismissNotifications) dismissal.turningOn();
+    // And where it can't reach the displays.
+    const brightnessChange =
+      externalBrightness !== undefined &&
+      externalBrightness !== store.getSettings().externalBrightness;
+    if (brightnessChange && externalBrightness) displayBrightness.turningOn();
     if (inputSource !== undefined) {
       // The keyboard is put back before the choice changes, should the
       // panel be showing.
@@ -2262,6 +2287,13 @@ export function createLauncherService(
       lastWindow.sync();
     }
     if (dismissChange) store.setSettings({ dismissNotifications });
+    if (brightnessChange) {
+      store.setSettings({ externalBrightness });
+      // Off, nothing read is kept and nothing waiting is sent; either way
+      // the menu gains or loses its displays.
+      if (!externalBrightness) displayBrightness.forget();
+      face.syncMenuBar();
+    }
     // Each as asked: a face is told on its next show, and draws by it.
     if (escapeKey !== undefined) store.setSettings({ escapeKey });
     if (interfaceSize !== undefined) store.setSettings({ interfaceSize });
@@ -2457,6 +2489,8 @@ export function createLauncherService(
     bluetoothSleep.turnedOffInSettings();
     // Apps on disk images are offered no more.
     diskImages.sync();
+    // No display is read or set, and nothing read of one is kept.
+    displayBrightness.forget();
     // No gauge is shown, every alert is on again, and the public address
     // and the last connection test are forgotten.
     gauges.forget();
@@ -3024,6 +3058,8 @@ export function createLauncherService(
       ...awakeOf(system.awakeLine()),
       // Only while the microphones are muted.
       ...(sound.micsMuted() && { micsMuted: true as const }),
+      // Only while the displays' brightness can be set.
+      ...(displayBrightness.shown() && { brightness: true as const }),
       hotkey,
       downloads: deps.manager.list(),
       runs: quickRuns
@@ -3044,6 +3080,8 @@ export function createLauncherService(
       return gauges.menu(id);
     },
     testConnection: () => gauges.testConnection(),
+    brightness: () => displayBrightness.lines(),
+    setBrightness: (id, change) => displayBrightness.set(id, change),
     cancelTimer: (id) => void timers.cancel(id),
     clipboardState: () => clipboardFeature.menuState(),
     pauseClipboard: () => clipboardFeature.pause(),
@@ -3070,6 +3108,8 @@ export function createLauncherService(
       // The microphones stay muted, if they are, for when it starts again.
       sound.stop();
       diskImages.stop();
+      // Nothing waiting is sent to a display.
+      displayBrightness.forget();
       // Nothing more is read, and a connection test is stopped.
       gauges.stop();
       lastWindow.stop();
@@ -3169,6 +3209,7 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     systemAlerts,
     closeLastWindowQuits,
     dismissNotifications,
+    externalBrightness,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (windowGap !== undefined) {
@@ -3243,6 +3284,11 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (typeof dismissNotifications !== 'boolean')
       throw new Error('dismissNotifications is not on or off');
     checked.dismissNotifications = dismissNotifications;
+  }
+  if (externalBrightness !== undefined) {
+    if (typeof externalBrightness !== 'boolean')
+      throw new Error('externalBrightness is not on or off');
+    checked.externalBrightness = externalBrightness;
   }
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (decimalSeparator !== undefined) {
