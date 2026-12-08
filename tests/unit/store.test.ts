@@ -146,6 +146,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     noMatchRows: { order: [], hidden: [] },
     inputSource: null,
     bluetoothOffAsleep: false,
+    installFromDiskImages: false,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -205,6 +206,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     noMatchRows: { order: [], hidden: [] },
     inputSource: null,
     bluetoothOffAsleep: false,
+    installFromDiskImages: false,
   });
 });
 
@@ -264,6 +266,7 @@ test('bad settings on disk fall back to the defaults', () => {
     noMatchRows: { order: [], hidden: [] },
     inputSource: null,
     bluetoothOffAsleep: false,
+    installFromDiskImages: false,
   });
 });
 
@@ -437,6 +440,7 @@ test('reset forgets everything, settings too, at once', () => {
     noMatchRows: { order: [], hidden: [] },
     inputSource: null,
     bluetoothOffAsleep: false,
+    installFromDiskImages: false,
   });
 });
 
@@ -765,6 +769,30 @@ test('Bluetooth off during sleep is kept on, and anything else read is off', () 
     );
     assert.equal(
       new LauncherStore(other, () => t0).getSettings().bluetoothOffAsleep,
+      false,
+      String(bad),
+    );
+  }
+});
+
+test('installing from disk images is kept on, and anything else read is off', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  assert.equal(store.getSettings().installFromDiskImages, false);
+  store.setSettings({ installFromDiskImages: true });
+  store.flush();
+  assert.equal(
+    new LauncherStore(filePath, () => t0).getSettings().installFromDiskImages,
+    true,
+  );
+  for (const bad of ['true', 1, null, {}]) {
+    const other = newFile();
+    writeFileSync(
+      other,
+      JSON.stringify({ v: 1, settings: { installFromDiskImages: bad } }),
+    );
+    assert.equal(
+      new LauncherStore(other, () => t0).getSettings().installFromDiskImages,
       false,
       String(bad),
     );

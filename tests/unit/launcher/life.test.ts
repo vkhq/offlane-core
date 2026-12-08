@@ -702,6 +702,7 @@ describe(
         { bluetoothOffAsleep: 'yes' },
         // No native part here: Bluetooth can't be switched.
         { bluetoothOffAsleep: true },
+        { installFromDiskImages: 'yes' },
       ];
       const settled = JSON.stringify(service.store.getSettings());
       for (const patch of bad) {
@@ -717,6 +718,11 @@ describe(
       assert.ok('result' in (await set({ inputSource: null })));
       // Off can always be had, and needs nothing.
       assert.ok('result' in (await set({ bluetoothOffAsleep: false })));
+      // Installing from disk images can be turned on and off; in the tests'
+      // hidden mode nothing is watched either way.
+      assert.ok('result' in (await set({ installFromDiskImages: true })));
+      assert.equal(service.store.getSettings().installFromDiskImages, true);
+      assert.ok('result' in (await set({ installFromDiskImages: false })));
       const off = await core.registry.call('launcher.settings.get', ctx, {});
       assert.ok('result' in off);
       assert.deepEqual(

@@ -532,6 +532,9 @@ export interface LauncherSettings {
    *  display into. */
   gridColumns: number;
   gridRows: number;
+  /** Whether an app on a disk image as it opens is offered to be copied
+   *  to Applications. */
+  installFromDiskImages: boolean;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
