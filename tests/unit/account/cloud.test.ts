@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
@@ -8,7 +10,15 @@ import {
   cloudConfig,
   cloudName,
 } from '../../../src/account/cloud';
-import { hostingOrigin } from '../../../src/account/pending';
+import {
+  type FirebaseRestConfig,
+  IDENTITY_BASE,
+  type RestFetch,
+} from '../../../src/account/firebaseRest';
+import {
+  createPendingSignIn,
+  hostingOrigin,
+} from '../../../src/account/pending';
 
 describe('which project a run talks to', () => {
   test('a packaged app the real one, anything else staging', () => {
@@ -33,13 +43,75 @@ describe('which project a run talks to', () => {
     for (const project of [prod, staging]) {
       // The address the sign-in accepts: https, and nothing but a host.
       assert.equal(hostingOrigin(project.hostingBase), project.hostingBase);
-      assert.equal(project.hostingBase, `https://${project.projectId}.web.app`);
       assert.match(project.apiKey, /^AIza[0-9A-Za-z_-]{35}$/);
     }
     assert.equal(prod.name, 'prod');
     assert.equal(staging.name, 'staging');
     assert.notEqual(prod.projectId, staging.projectId);
     assert.notEqual(prod.apiKey, staging.apiKey);
+  });
+});
+
+describe('where the website is', () => {
+  const BASES = {
+    prod: 'https://www.offlane.app',
+    staging: 'https://staging.offlane.app',
+  } as const;
+
+  test('each project names its own website', () => {
+    assert.equal(CLOUD_PROJECTS.prod.hostingBase, BASES.prod);
+    assert.equal(CLOUD_PROJECTS.staging.hostingBase, BASES.staging);
+  });
+
+  for (const name of ['prod', 'staging'] as const) {
+    test(`on ${name}, sign-in starts on the website and trades its code there`, async () => {
+      const base = BASES[name];
+      const project = CLOUD_PROJECTS[name];
+      const asked: string[] = [];
+      // A fake network: the trade is refused, so nothing goes further.
+      const fetch: RestFetch = async (url) => {
+        asked.push(url);
+        return { ok: false, status: 400, text: async () => '{}' };
+      };
+      const rest: FirebaseRestConfig = {
+        fetch,
+        apiKey: project.apiKey,
+        projectId: project.projectId,
+        identityBase: IDENTITY_BASE,
+        tokenBase: 'https://token.invalid/v1',
+        firestoreBase: 'https://firestore.invalid/v1',
+      };
+      const pending = createPendingSignIn({
+        rest,
+        hostingBase: project.hostingBase,
+        setTimer: () => () => {},
+      });
+      const { url } = pending.begin();
+      const parsed = new URL(url);
+      assert.ok(url.startsWith(`${base}/sign-in?`), url);
+      assert.equal(parsed.origin, base);
+      assert.equal(parsed.pathname, '/sign-in');
+      const state = parsed.searchParams.get('state') ?? '';
+      await assert.rejects(
+        pending.finish({ code: 'a-code-of-enough-length', state }),
+      );
+      assert.deepEqual(asked, [`${base}/api/exchangeDesktopCode`]);
+    });
+  }
+
+  test('no address under src names the old hosted site', () => {
+    const src = path.resolve(__dirname, '..', '..', '..', 'src');
+    const found: string[] = [];
+    for (const entry of readdirSync(src, {
+      recursive: true,
+      withFileTypes: true,
+    })) {
+      if (!entry.isFile()) continue;
+      const file = path.join(entry.parentPath, entry.name);
+      if (/web\.app\b/.test(readFileSync(file, 'latin1')))
+        found.push(path.relative(src, file));
+    }
+    assert.deepEqual(found, []);
   });
 });
 

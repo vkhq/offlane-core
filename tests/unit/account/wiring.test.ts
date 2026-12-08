@@ -171,7 +171,7 @@ describe('the account in the composed core', () => {
         network.restore();
       }
       assert.deepEqual(
-        network.requests.filter((url) => /offlane-|googleapis/.test(url)),
+        network.requests.filter((url) => /offlane|googleapis/.test(url)),
         [],
       );
     });
@@ -218,7 +218,7 @@ describe('the account in the composed core', () => {
       network.restore();
     }
     assert.deepEqual(
-      network.requests.filter((url) => /offlane-|googleapis/.test(url)),
+      network.requests.filter((url) => /offlane|googleapis/.test(url)),
       [],
     );
   });

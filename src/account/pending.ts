@@ -67,7 +67,7 @@ export type PendingSignInDeps = {
   /** How the sign-in service is reached. Its `fetch` also makes the call
    *  that trades the code. */
   rest: FirebaseRestConfig;
-  /** Where the hosted pages are (`https://example.web.app`). The call that
+  /** Where the website is (`https://www.example.com`). The call that
    *  trades the code is under `/api` at the same address. */
   hostingBase: string;
   /** The time now, in milliseconds. */
