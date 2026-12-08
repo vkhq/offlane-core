@@ -38,7 +38,3 @@ export type AccountUrl = { url: string };
 
 /** What a link into the app carried back from the sign-in page. */
 export type AccountFinishParams = { code: string; state: string };
-
-/** How deleting the account ended: done, or the person must sign in again
- *  first, as only a fresh sign-in may delete. */
-export type AccountDeleted = { done: true } | { signInAgain: true };

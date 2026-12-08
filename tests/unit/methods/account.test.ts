@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
 } from 'node:fs';
@@ -32,7 +33,7 @@ import {
 } from '../../../shared/core/principal';
 import { grantableScopes, scopes } from '../../../shared/core/scopes';
 import { isTopic, topicRules } from '../../../shared/core/topics';
-import { createAccountService, mustSignInAgain } from '../../../src/account';
+import { createAccountService } from '../../../src/account';
 import { CLOUD_PROJECTS, type CloudConfig } from '../../../src/account/cloud';
 import type { RestFetch } from '../../../src/account/firebaseRest';
 import type { SessionSealer } from '../../../src/account/session';
@@ -55,7 +56,6 @@ const HOSTING = CLOUD_PROJECTS.staging.hostingBase;
 /** Every method of the account, as the contract lists them. */
 const METHODS = [
   'account.cancelSignIn',
-  'account.delete',
   'account.finishSignIn',
   'account.get',
   'account.manageUrl',
@@ -67,7 +67,6 @@ const METHODS = [
 /** Params each method takes when called as it should be. */
 const GOOD: Record<(typeof METHODS)[number], unknown> = {
   'account.cancelSignIn': {},
-  'account.delete': {},
   'account.finishSignIn': { code: CODE, state: 'a-state-of-enough-length' },
   'account.get': undefined,
   'account.manageUrl': {},
@@ -115,9 +114,7 @@ let made = 0;
 
 /** The methods over a real service. Requests are noted and answered by a
  *  fake of the sign-in service; no timer ever fires. */
-function rig(
-  options: { accounts?: 'on' | 'off'; deleting?: () => Response } = {},
-) {
+function rig(options: { accounts?: 'on' | 'off' } = {}) {
   const dir = path.join(root, String((made += 1)), 'account');
   const requests: {
     url: string;
@@ -137,10 +134,6 @@ function rig(
       return sent.code === CODE
         ? answer({ customToken: CUSTOM })
         : answer({ error: {} }, 400);
-    }
-    if (url === `${HOSTING}/api/deleteAccount`) {
-      const made = options.deleting?.() ?? Response.json({ result: null });
-      return { ok: made.ok, status: made.status, text: () => made.text() };
     }
     if (url.includes('accounts:signInWithCustomToken'))
       return answer({ idToken: ID, refreshToken: REFRESH, expiresIn: '3600' });
@@ -238,7 +231,7 @@ describe('who may hold the account scope', () => {
 });
 
 describe('the account as methods', () => {
-  test('there are exactly the eight, each stating the account scope', () => {
+  test('there are exactly the seven, each stating the account scope', () => {
     const { registry } = rig();
     assert.deepEqual(
       registry.names().filter((name) => name.startsWith('account.')),
@@ -480,83 +473,30 @@ describe('the account as methods', () => {
     });
   });
 
-  test('deleting asks the service as the person, then leaves nothing here', async () => {
-    const { call, signIn, requests, dir, told } = rig();
+  test('deleting the account is not a method: it is answered as any unknown one', async () => {
+    const { call, signIn, requests, dir } = rig();
     await signIn();
-    assert.deepEqual(value(await call('account.delete')), { done: true });
-    const request = requests.at(-1);
-    assert.equal(request?.url, `${HOSTING}/api/deleteAccount`);
-    assert.equal(request?.headers.Authorization, `Bearer ${ID}`);
-    assert.equal(request?.body, '{"data":{}}');
-    assert.deepEqual(told.at(-1), { kind: 'signedOut' });
-    assert.equal(existsSync(dir), false);
-  });
-
-  test('deleting after an old sign-in says to sign in again, and keeps the person signed in', async () => {
-    const { call, signIn } = rig({
-      deleting: () =>
-        Response.json(
-          { error: { message: 'signInAgain', status: 'FAILED_PRECONDITION' } },
-          { status: 400 },
-        ),
-    });
-    await signIn();
-    assert.deepEqual(value(await call('account.delete')), {
-      signInAgain: true,
-    });
+    const before = requests.length;
+    assert.deepEqual(
+      await call('account.delete', {}),
+      await call('account.noSuchMethod', {}),
+    );
+    assert.equal(requests.length, before);
     assert.equal(
       value<AccountState>(await call('account.get')).kind,
       'signedIn',
     );
+    assert.equal(existsSync(dir), true);
   });
 
-  test('a delete that fails says so plainly and keeps the person signed in', async () => {
-    const { call, signIn } = rig({
-      deleting: () => new Response(`failed for ${ID}`, { status: 500 }),
-    });
-    await signIn();
-    const error = errorOf(await call('account.delete'));
-    assert.equal(holdsToken(error), false);
-    assert.equal(
-      value<AccountState>(await call('account.get')).kind,
-      'signedIn',
-    );
-  });
-
-  test('an answer that isn’t the service’s own is not taken as deleted', async () => {
-    const { call, signIn, dir } = rig({
-      deleting: () => new Response('<html>A page</html>', { status: 200 }),
-    });
-    await signIn();
-    assert.ok('error' in (await call('account.delete')));
-    assert.equal(
-      value<AccountState>(await call('account.get')).kind,
-      'signedIn',
-    );
-    assert.deepEqual(readdirSync(dir).sort(), ['session.bin', 'state.json']);
-  });
-
-  test('deleting is refused to someone not signed in, with no request', async () => {
-    const { call, requests } = rig();
-    assert.ok('error' in (await call('account.delete')));
-    assert.deepEqual(requests, []);
-  });
-
-  test('which refusals to delete mean signing in again', () => {
-    const said = (error: unknown) => ({ error });
-    assert.equal(mustSignInAgain(401, null), true);
-    assert.equal(mustSignInAgain(400, said({ message: 'signInAgain' })), true);
-    assert.equal(
-      mustSignInAgain(400, said({ status: 'FAILED_PRECONDITION' })),
-      true,
-    );
-    assert.equal(
-      mustSignInAgain(403, said({ status: 'UNAUTHENTICATED' })),
-      true,
-    );
-    assert.equal(mustSignInAgain(500, said({ status: 'INTERNAL' })), false);
-    assert.equal(mustSignInAgain(404, undefined), false);
-    assert.equal(mustSignInAgain(400, 'signInAgain'), false);
+  test('no source asks the service to delete an account', () => {
+    const src = path.resolve(__dirname, '../../../src');
+    const files = readdirSync(src, { recursive: true, encoding: 'utf8' });
+    for (const name of files) {
+      if (!/\.(ts|mm|swift)$/.test(name)) continue;
+      const text = readFileSync(path.join(src, name), 'utf8');
+      assert.doesNotMatch(text, /\/api\/deleteAccount/, name);
+    }
   });
 });
 

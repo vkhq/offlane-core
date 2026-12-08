@@ -12,7 +12,6 @@
 // turned off, `account.get` says so and the service refuses the rest. No
 // Electron import, so the core can carry it as it is.
 import type {
-  AccountDeleted,
   AccountFinishParams,
   AccountState,
   AccountUrl,
@@ -29,7 +28,6 @@ export type AccountMethodsDeps = {
     | 'finishSignIn'
     | 'cancelSignIn'
     | 'signOut'
-    | 'deleteAccount'
     | 'refresh'
     | 'manageUrl'
   >;
@@ -144,20 +142,6 @@ export function addAccountMethods(
         appOnly(ctx);
         await account.signOut();
         return {};
-      },
-    }),
-  );
-
-  // Deletes the account for good. Only a fresh sign-in may: after an older
-  // one the answer is to sign in again first.
-  registry.add(
-    defineMethod({
-      name: 'account.delete',
-      scope: 'account',
-      params: none,
-      run: (ctx): Promise<AccountDeleted> => {
-        appOnly(ctx);
-        return account.deleteAccount();
       },
     }),
   );
