@@ -1670,6 +1670,7 @@ export function createLauncherService(
     ownBundleId: brand.appBundleId,
     hidden: deps.hidden,
     locale: deps.locale,
+    front: () => deps.native()?.frontmostApp() ?? null,
   });
   // Removing an app and what it left; never Offlane's own.
   const appRemover = new AppRemover({
