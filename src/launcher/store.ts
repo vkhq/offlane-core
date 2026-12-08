@@ -92,6 +92,11 @@ import {
   type CharacterSet,
   characterSet,
 } from '../../shared/launcher/characters/set';
+import {
+  DEFAULT_SCHEME_STATE,
+  type SchemeState,
+  schemeStateOf,
+} from '../../shared/launcher/schemeList';
 import { JsonFile } from '../storage/json-file';
 
 /** launcher.json, version 1. */
@@ -139,6 +144,9 @@ export interface LauncherData {
   /** Character Finder: the characters used lately, the skin tone chosen
    *  and the person's own search words. */
   characters: CharacterKept;
+  /** Colour Schemes: the one in use, which of its two sets is used, and
+   *  the person's own. Offlane's own are never kept. */
+  schemes: SchemeState;
 }
 
 export interface Pins {
@@ -178,6 +186,7 @@ const empty = (): LauncherData => ({
   walkthrough: newWalkthrough(),
   translate: { pairs: [] },
   characters: NOTHING_KEPT,
+  schemes: { ...DEFAULT_SCHEME_STATE, custom: [] },
 });
 
 /** The most scripts' approvals kept. */
@@ -388,6 +397,19 @@ export class LauncherStore {
    *  crash. */
   saveWalkthrough(walkthrough: WalkthroughKept): void {
     this.data = { ...this.data, walkthrough };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** The colour schemes kept. Read only. */
+  schemes(): Readonly<SchemeState> {
+    return this.data.schemes;
+  }
+
+  /** Keeps these instead, read as the file on disk is, so that nothing
+   *  unsound is kept. Written at once, as the person said so. */
+  saveSchemes(schemes: SchemeState): void {
+    this.data = { ...this.data, schemes: schemeStateOf(schemes) };
     this.file.write(this.data);
     this.file.flush();
   }
@@ -865,6 +887,8 @@ export function readLauncherData(read: unknown): LauncherData {
   if (read.characters !== undefined) {
     data.characters = characterKept(read.characters, charactersListed());
   }
+  // Each scheme on its own: one that is badly formed is left out.
+  data.schemes = schemeStateOf(read.schemes);
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
     for (const entry of read.calcHistory as unknown[]) {
