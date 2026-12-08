@@ -112,6 +112,7 @@ import {
   readIdleCloser,
 } from '../../shared/launcher/idleCloser';
 import { isGap } from '../../shared/windows/layout';
+import { DEFAULT_GRID, isGridSide } from '../../shared/windows/grid';
 import { readWindowSets, type WindowSets } from '../../shared/windows/saved';
 import { JsonFile } from '../storage/json-file';
 
@@ -618,6 +619,8 @@ export class LauncherStore {
       bluetoothOffAsleep = false,
       windowGap = 0,
       screenEdgeGap = 0,
+      gridColumns = DEFAULT_GRID.columns,
+      gridRows = DEFAULT_GRID.rows,
     } = this.data.settings;
     return {
       enabled,
@@ -650,6 +653,8 @@ export class LauncherStore {
       bluetoothOffAsleep,
       windowGap,
       screenEdgeGap,
+      gridColumns,
+      gridRows,
     };
   }
 
@@ -858,6 +863,8 @@ export function readLauncherData(read: unknown): LauncherData {
       bluetoothOffAsleep,
       windowGap,
       screenEdgeGap,
+      gridColumns,
+      gridRows,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -887,6 +894,13 @@ export function readLauncherData(read: unknown): LauncherData {
     if (isGap(windowGap) && windowGap > 0) data.settings.windowGap = windowGap;
     if (isGap(screenEdgeGap) && screenEdgeGap > 0) {
       data.settings.screenEdgeGap = screenEdgeGap;
+    }
+    // The grid as it starts isn't kept.
+    if (isGridSide(gridColumns) && gridColumns !== DEFAULT_GRID.columns) {
+      data.settings.gridColumns = gridColumns;
+    }
+    if (isGridSide(gridRows) && gridRows !== DEFAULT_GRID.rows) {
+      data.settings.gridRows = gridRows;
     }
     // A file from before there were sets has them as they start.
     if (moveKeys !== undefined) data.settings.moveKeys = readMoveKeys(moveKeys);

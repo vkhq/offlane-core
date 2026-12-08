@@ -470,6 +470,7 @@ describe('each action lists what the old code did, in its order', () => {
     for (const itemId of [
       'command:window-restore',
       'command:window-exact-size',
+      'command:window-grid',
       'command:window-save-layout',
       'command:window-new-command',
     ]) {
@@ -482,6 +483,7 @@ describe('each action lists what the old code did, in its order', () => {
     assert.deepEqual(asked, [
       'command:window-restore',
       'command:window-exact-size',
+      'command:window-grid',
       'command:window-save-layout',
       'command:window-new-command',
       `run ${LAYOUT}`,

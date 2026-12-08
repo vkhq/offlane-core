@@ -12,6 +12,7 @@ import type { HeldState } from '../launcher/held';
 import type { KeysChanged, KeysPage } from '../launcher/keysPage';
 import type { TypedAnswer, TypedRequest } from '../launcher/params';
 import type { OverlayView } from '../launcher/overlay';
+import type { GridInput } from '../windows/grid';
 import type { Permission } from '../launcher/permissions';
 import type { PillView } from '../launcher/pill';
 import type { QuickJob, QuickJobAction } from '../launcher/quickJobs';
@@ -344,6 +345,13 @@ export interface LauncherMethods {
     params: { id: string; itemId: string | null };
     result: void;
   };
+  /** A key or a drag on a grid overlay the core asked for, which has the
+   *  keys and the pointer while it shows. Esc is said too when it loses
+   *  them to another window. */
+  'launcher.overlayInput': {
+    params: { id: string; input: GridInput };
+    result: void;
+  };
   /** What the person chose in a dialog the core asked for: files or
    *  folders, an app, or nothing. */
   'launcher.chosen': {
@@ -512,6 +520,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.hotkeyResult': true,
   'launcher.hotkeyPressed': true,
   'launcher.overlayPressed': true,
+  'launcher.overlayInput': true,
   'launcher.chosen': true,
   'launcher.context': true,
   'launcher.carriedOut': true,

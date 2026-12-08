@@ -162,6 +162,7 @@ import { WalkthroughFeature } from './features/walkthrough';
 import { WindowLayouts } from './features/windowLayouts';
 import { ColourSampler } from './features/colourSampler';
 import { isGap } from '../../shared/windows/layout';
+import { type GridInput, isGridSide } from '../../shared/windows/grid';
 import { Schemes } from './features/schemes';
 import { Pins } from './features/pins';
 import { recordQuickRun } from './features/quickHistory';
@@ -338,11 +339,13 @@ export interface LauncherFace {
   runsChanged(): void;
   /** Shows an overlay away from the panel, in place of any with its id;
    *  whether it was asked for. A press on one whose clicks don't go
-   *  through calls `onPress`, with the id of the row pressed or null.
-   *  Missing from a screen that shows none: then nothing is shown. */
+   *  through calls `onPress`, with the id of the row pressed or null; a
+   *  key or a drag on a grid calls `onInput`. Missing from a screen that
+   *  shows none: then nothing is shown. */
   showOverlay?(
     view: OverlayView,
     onPress?: (itemId: string | null) => void,
+    onInput?: (input: GridInput) => void,
   ): boolean;
   /** The overlay with that id goes, if it shows. */
   hideOverlay?(id: string): void;
@@ -1013,6 +1016,13 @@ export function createLauncherService(
       const { windowGap, screenEdgeGap } = store.getSettings();
       return { between: windowGap, edge: screenEdgeGap };
     },
+    grid: () => {
+      const { gridColumns, gridRows } = store.getSettings();
+      return { columns: gridColumns, rows: gridRows };
+    },
+    overlay: (view, onInput) =>
+      face.showOverlay?.(view, undefined, onInput) ?? false,
+    hideOverlay: (id) => face.hideOverlay?.(id),
     views,
     kept: () => store.windowSets(),
     keep: (sets) => store.saveWindowSets(sets),
@@ -1983,6 +1993,8 @@ export function createLauncherService(
       bluetoothOffAsleep,
       windowGap,
       screenEdgeGap,
+      gridColumns,
+      gridRows,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -2069,6 +2081,8 @@ export function createLauncherService(
     // next window laid out.
     if (windowGap !== undefined) store.setSettings({ windowGap });
     if (screenEdgeGap !== undefined) store.setSettings({ screenEdgeGap });
+    if (gridColumns !== undefined) store.setSettings({ gridColumns });
+    if (gridRows !== undefined) store.setSettings({ gridRows });
     if (returnOnFile !== undefined) store.setSettings({ returnOnFile });
     if (saveResults !== undefined) store.setSettings({ saveResults });
     if (confirmSeconds !== undefined) {
@@ -2836,6 +2850,8 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     bluetoothOffAsleep,
     windowGap,
     screenEdgeGap,
+    gridColumns,
+    gridRows,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (windowGap !== undefined) {
@@ -2845,6 +2861,14 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
   if (screenEdgeGap !== undefined) {
     if (!isGap(screenEdgeGap)) throw new Error('Not a gap at the edges');
     checked.screenEdgeGap = screenEdgeGap;
+  }
+  if (gridColumns !== undefined) {
+    if (!isGridSide(gridColumns)) throw new Error('Not a number of columns');
+    checked.gridColumns = gridColumns;
+  }
+  if (gridRows !== undefined) {
+    if (!isGridSide(gridRows)) throw new Error('Not a number of rows');
+    checked.gridRows = gridRows;
   }
   if (returnAfter !== undefined) {
     if (!isReturnAfter(returnAfter))

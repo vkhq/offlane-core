@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Window Layouts: moves and sizes the window in front for each of its
-// commands, puts it back with Restore, gives it an exact size, and keeps
-// the person's own: layouts that put every window back where it was saved,
+// commands, puts it back with Restore, gives it an exact size, places it
+// on a grid drawn over its display, and keeps the person's own: layouts that put every window back where it was saved,
 // and commands that put the window in front in a part of its display. Where
 // a window goes is decided in shared/windows/; the native part reads the
 // windows and the displays and moves them, which needs Accessibility. The
 // one owner of what was done last, which is how a half asked for again
-// becomes two thirds, and of where each window was before, which is kept in
-// memory only. No Electron import: the native part and what asks for
+// becomes two thirds, of where each window was before, and of the grid
+// showing now, all kept in memory only. No Electron import: the native part and what asks for
 // Accessibility are passed in, so unit tests can load it.
 import { randomBytes } from 'node:crypto';
 
@@ -24,6 +24,19 @@ import type {
   ScoredItem,
 } from '../../../shared/launcher/types';
 import type { FormResult, FormValues } from '../../../shared/launcher/views';
+import type { OverlayView } from '../../../shared/launcher/overlay';
+import {
+  DEFAULT_GRID,
+  GRID_HINT,
+  type GridInput,
+  type GridSelection,
+  type GridSize,
+  gridStep,
+  gridFrame,
+  sameSelection,
+  spanOf,
+  startSelection,
+} from '../../../shared/windows/grid';
 import {
   layoutOf,
   WINDOW_MORE_COMMANDS,
@@ -41,6 +54,7 @@ import {
   type LastLayout,
   type LayoutResult,
   type LayoutWindow,
+  layoutArea,
   layoutFrame,
   nextStep,
   NO_GAPS,
@@ -93,6 +107,16 @@ export interface WindowLayoutDeps {
   hidePanel: () => Promise<void>;
   /** The gaps chosen in Settings, read as each command runs. */
   gaps?: () => Gaps;
+  /** The grid chosen in Settings, read as the grid is shown. */
+  grid?: () => GridSize;
+  /** Asks the launcher's screen for an overlay, whose keys and drags, for
+   *  a grid, go to `onInput`; whether it could. */
+  overlay?: (
+    view: OverlayView,
+    onInput?: (input: GridInput) => void,
+  ) => boolean;
+  /** The overlay with that id goes. */
+  hideOverlay?: (id: string) => void;
   /** Where Exact Size's and the saving forms are shown. */
   views?: Pick<Views, 'pushForm'>;
   /** The layouts and commands kept, which only this feature changes. */
@@ -132,6 +156,27 @@ const PLACE_LABELS: Record<ExactPlace, string> = {
 const titleOfMore = (id: WindowMoreId) =>
   WINDOW_MORE_COMMANDS.find((command) => command.id === id)?.title ?? '';
 
+/** The grid overlay's id: there is only ever one. */
+export const GRID_OVERLAY = 'window-grid';
+/** The note said when the grid can't place the window. */
+const GRID_NOTE = 'window-grid-note';
+
+/** The grid showing now: the window it is for, the display it is over,
+ *  and what is covered. */
+interface GridSession {
+  pid: number;
+  /** The window as it was when the grid showed. */
+  window: LayoutWindow;
+  display: Display;
+  /** The part of the display cut into cells: its visible part, less the
+   *  gap at its edges. */
+  area: Rect;
+  size: GridSize;
+  selection: GridSelection;
+  /** Whether the pointer is down on it. */
+  dragging: boolean;
+}
+
 /** The native part, able to do what the window in front needs. */
 interface FrontNative {
   window: () => unknown;
@@ -146,6 +191,8 @@ export class WindowLayouts {
   /** Where each window was before it was moved, for Restore. In memory
    *  only, and forgotten with the launcher. */
   private stack: RestoreStack = [];
+  /** The grid showing now, if one is. */
+  private gridShown: GridSession | null = null;
   private readonly confirm: Confirm;
 
   constructor(private readonly deps: WindowLayoutDeps) {
@@ -170,6 +217,7 @@ export class WindowLayouts {
   forget(): void {
     this.last = null;
     this.stack = [];
+    this.leaveGrid();
   }
 
   private gaps(): Gaps {
@@ -270,6 +318,8 @@ export class WindowLayouts {
         return this.restore();
       case 'command:window-exact-size':
         return this.exactSizeForm();
+      case 'command:window-grid':
+        return this.showGrid();
       case 'command:window-save-layout':
         return this.saveLayoutForm();
       case 'command:window-new-command':
@@ -305,6 +355,161 @@ export class WindowLayouts {
     this.stack = restored(this.stack, window.pid, window.frame, moved);
     this.last = null;
     return { kind: 'done', hide: true };
+  }
+
+  // ---- The grid
+
+  /**
+   * Shows a grid over the display the window in front is on, its cells
+   * covering where the window is now, and hides the panel. Each key or drag
+   * on it then comes to `gridInput`. One showing already gives way to this
+   * one, for the window in front now.
+   */
+  async showGrid(): Promise<RunResult> {
+    const { overlay } = this.deps;
+    if (!overlay) throw new Error('That isn’t offered');
+    const front = this.front();
+    if ('said' in front) return front.said;
+    const { native, window } = front;
+    const display = displayOf(window.frame, native.displays());
+    if (!display) return note('There is no display to lay out on');
+    const size = this.deps.grid?.() ?? DEFAULT_GRID;
+    const area = layoutArea(display.visible, this.gaps().edge);
+    this.leaveGrid();
+    const session: GridSession = {
+      pid: window.pid,
+      window,
+      display,
+      area,
+      size,
+      selection: startSelection(area, size, window.frame),
+      dragging: false,
+    };
+    // The panel goes first: the grid has the keys once it shows.
+    await this.deps.hidePanel();
+    this.gridShown = session;
+    if (!this.drawGrid(session)) {
+      this.gridShown = null;
+      throw new Error('The grid can’t be shown here');
+    }
+    return { kind: 'done', hide: true };
+  }
+
+  /** Asks the screen for the grid as the session has it now. */
+  private drawGrid(session: GridSession): boolean {
+    return (
+      this.deps.overlay?.(
+        {
+          type: 'overlay',
+          id: GRID_OVERLAY,
+          place: { frame: session.area },
+          content: {
+            kind: 'grid',
+            columns: session.size.columns,
+            rows: session.size.rows,
+            selected: spanOf(session.selection),
+            title: GRID_HINT,
+          },
+          clickThrough: false,
+        },
+        (input) => this.gridInput(input),
+      ) ?? false
+    );
+  }
+
+  /** The grid goes, if one shows, with nothing moved. */
+  private leaveGrid(): void {
+    if (!this.gridShown) return;
+    this.gridShown = null;
+    this.deps.hideOverlay?.(GRID_OVERLAY);
+  }
+
+  /**
+   * A key or a drag on the grid. An arrow or a drag shows what is covered
+   * now; ↵, or the pointer coming up, puts the window there; Esc leaves it
+   * where it was. Anything said after the grid has gone is let be. What
+   * goes wrong as the window is placed is said in a note, as there is no
+   * panel to say it in.
+   */
+  gridInput(input: GridInput): void {
+    const session = this.gridShown;
+    if (!session) return;
+    const step = gridStep(
+      session.selection,
+      session.dragging,
+      session.area,
+      session.size,
+      input,
+    );
+    switch (step.kind) {
+      case 'leave':
+        this.leaveGrid();
+        return;
+      case 'select': {
+        const dragging = 'drag' in input;
+        const same = sameSelection(step.selection, session.selection);
+        session.selection = step.selection;
+        session.dragging = dragging;
+        // Only a change is drawn: the pointer moves often within a cell.
+        if (!same) this.drawGrid(session);
+        return;
+      }
+      case 'place':
+        // Gone before the window is moved, so nothing more is taken.
+        this.leaveGrid();
+        this.placeOnGrid(session, step.selection).catch((error: unknown) => {
+          this.deps.overlay?.({
+            type: 'overlay',
+            id: GRID_NOTE,
+            place: { at: 'centre' },
+            content: {
+              kind: 'hud',
+              title:
+                error instanceof Error
+                  ? error.message
+                  : 'That window couldn’t be moved',
+              tone: 'warning',
+            },
+            clickThrough: true,
+            ms: 2500,
+          });
+        });
+        return;
+      default: {
+        const unhandled: never = step;
+        throw new Error(`Unhandled grid step ${String(unhandled)}`);
+      }
+    }
+  }
+
+  /**
+   * Puts the window the grid was shown for in the cells covered, with the
+   * gaps chosen. It is moved by its app, not as the window in front: the
+   * grid has the keys while it shows, and the app's own window is still
+   * the one it had in front.
+   */
+  private async placeOnGrid(
+    session: GridSession,
+    selection: GridSelection,
+  ): Promise<void> {
+    const native = this.native();
+    if (!native) throw new Error('Windows can’t be moved on this Mac');
+    this.allowed();
+    const frame = gridFrame(
+      session.area,
+      session.size,
+      selection,
+      session.window,
+      this.gaps().between,
+    );
+    const moved = await this.moveFront(
+      native,
+      session.pid,
+      frame,
+      session.display.visible,
+    );
+    this.stack = remember(this.stack, session.pid, session.window.frame, moved);
+    this.last = null;
   }
 
   // ---- Exact Size

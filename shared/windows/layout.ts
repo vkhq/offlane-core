@@ -385,7 +385,7 @@ export type LayoutResult =
 
 /** A frame for a window whose size can't be changed: its own size, in
  *  the middle of where it would have gone, and within the area. */
-function keptSize(frame: Rect, window: Rect, area: Rect): Rect {
+export function keptSize(frame: Rect, window: Rect, area: Rect): Rect {
   const at = middle(frame);
   return clampTo(
     {

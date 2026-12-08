@@ -93,6 +93,7 @@ const goodParams: Record<string, unknown> = {
   'launcher.hotkeyResult': { id: '1', ok: true },
   'launcher.hotkeyPressed': { accelerator: 'Alt+Space' },
   'launcher.overlayPressed': { id: 'colour-picked', itemId: null },
+  'launcher.overlayInput': { id: 'window-grid', input: { key: 'escape' } },
   'launcher.chosen': { id: '1', paths: ['/Users/someone/a.mp4'] },
   'launcher.context': { canPaste: true },
   'launcher.carriedOut': { id: '1', ok: true },
@@ -356,6 +357,20 @@ describe('the launcher as methods', () => {
       ['launcher.overlayPressed', { id: 'a', itemId: 3 }],
       ['launcher.overlayPressed', { id: 'a', itemId: '' }],
       ['launcher.overlayPressed', { id: 'a', itemId: null, at: 1 }],
+      ['launcher.overlayInput', { id: 'a' }],
+      ['launcher.overlayInput', { id: '', input: { key: 'enter' } }],
+      ['launcher.overlayInput', { id: 'a', input: { key: 'tab' } }],
+      ['launcher.overlayInput', { id: 'a', input: { key: 'left' } }],
+      [
+        'launcher.overlayInput',
+        { id: 'a', input: { key: 'enter', shift: true } },
+      ],
+      ['launcher.overlayInput', { id: 'a', input: { drag: 'end', x: 1 } }],
+      [
+        'launcher.overlayInput',
+        { id: 'a', input: { drag: 'move', x: Infinity, y: 0 } },
+      ],
+      ['launcher.overlayInput', { id: 'a', input: { key: 'enter' }, also: 1 }],
       ['launcher.chosen', { id: '1' }],
       ['launcher.chosen', { id: '1', paths: ['/a'], cancelled: true }],
       ['launcher.chosen', { id: '1', paths: ['relative/a'] }],
@@ -390,6 +405,28 @@ describe('the launcher as methods', () => {
         assert.deepEqual(calls, []);
       });
     }
+  });
+
+  test('a key or a drag on a grid is passed on with the connection it came on', async () => {
+    const { registry, calls } = made();
+    await registry.call('launcher.overlayInput', app, {
+      id: 'window-grid',
+      input: { key: 'right', shift: true },
+    });
+    await registry.call('launcher.overlayInput', app, {
+      id: 'window-grid',
+      input: { drag: 'end', x: -300.5, y: 40 },
+    });
+    assert.deepEqual(calls, [
+      {
+        name: 'screens.overlayInput',
+        args: ['app1', 'window-grid', { key: 'right', shift: true }],
+      },
+      {
+        name: 'screens.overlayInput',
+        args: ['app1', 'window-grid', { drag: 'end', x: -300.5, y: 40 }],
+      },
+    ]);
   });
 
   test('a press on an overlay is passed on with the connection it came on', async () => {
