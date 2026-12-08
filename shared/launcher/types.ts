@@ -23,6 +23,8 @@ import type { Walkthrough } from './walkthrough';
 import type { NoMatchChoice, NoMatchRows } from './fallbacks';
 import type { FaviconSource } from './favicons';
 import type { BluetoothSleepStatus } from './bluetoothSleep';
+import type { AlertSettings } from '../system/alerts';
+import type { GaugeId } from '../system/gauges';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
 import type { Strictness } from './rank';
@@ -544,6 +546,12 @@ export interface LauncherSettings {
   /** Whether an app on a disk image as it opens is offered to be copied
    *  to Applications. */
   installFromDiskImages: boolean;
+  /** The gauges shown in the menu bar beside Offlane's own icon, in the
+   *  order they show in; none as it starts. */
+  menuBarGauges: GaugeId[];
+  /** Which System Alerts are said: the disk nearly full, the battery low
+   *  while unplugged, the CPU busy for a while. All start on. */
+  systemAlerts: AlertSettings;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
@@ -559,7 +567,10 @@ export type LauncherSettingsPatch = Partial<
     | 'quitAllKeep'
     | 'moveKeys'
     | 'noMatchRows'
+    | 'systemAlerts'
   > & {
+    /** Only the alerts named change. */
+    systemAlerts: Partial<AlertSettings>;
     /** Only the list named changes: the order, or which are hidden. */
     noMatchRows: Partial<NoMatchRows>;
     /** Only the sets named change. */
@@ -616,6 +627,9 @@ export interface LauncherSettingsState extends LauncherSettings {
   /** What turning Bluetooth off during sleep needs that macOS hasn't
    *  given, and why it can't work on this Mac, if it can't. */
   bluetoothAsleep: BluetoothSleepStatus;
+  /** The gauges this Mac can show: none where its native part isn't
+   *  loaded, and the battery only on a Mac with one. */
+  gaugesAvailable: GaugeId[];
 }
 
 /** Channels for Settings › Launcher, sent by the main window only. */
