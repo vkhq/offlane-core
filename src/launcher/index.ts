@@ -219,6 +219,11 @@ import { DiskImageInstaller, macDiskImageSystem } from './features/diskImages';
 import { SystemAlerts } from '../system/alerts';
 import { type FetchAddress, runCommand, SystemGauges } from '../system/gauges';
 import { Sampler } from '../system/sample';
+import { ActivityBoard } from '../system/activity';
+import type {
+  ActivityHistoryPage,
+  ActivityLive,
+} from '../../shared/system/activity';
 import {
   GAUGE_NAMES,
   GAUGES,
@@ -588,6 +593,13 @@ export interface LauncherService {
   gaugeMenu(id: unknown): Promise<GaugeMenu>;
   /** Starts Test Connection, unless one is under way. */
   testConnection(): void;
+  /** An Activity Board opens or closes on `connection`; the latest reading
+   *  while one is open, if there is one yet. */
+  activityWatch(connection: string, on: boolean): ActivityLive | null;
+  /** One page of the Activity Board's history, the oldest first. */
+  activityHistory(after?: number, limit?: number): ActivityHistoryPage;
+  /** A connection closed: a board it had open closes with it. */
+  forgetActivity(connection: string): void;
   cancelTimer(id: string): void;
   /** Whether clipboard history is recording, paused, or neither. */
   clipboardState(): 'off' | 'on' | 'paused';
@@ -1025,6 +1037,15 @@ export function createLauncherService(
     ...(!deps.hidden && { run: runCommand }),
     ...(!deps.hidden &&
       deps.fetchAddress && { fetchAddress: deps.fetchAddress }),
+  });
+  // The Activity Board's readings, while the launcher is on: every two
+  // seconds while a board is open, and every minute for its history. In the
+  // tests' hidden mode nothing is read.
+  const activity = new ActivityBoard({
+    native: () => (deps.hidden ? null : deps.native()),
+    active: () => on && !deps.hidden,
+    historyOn: () => store.getSettings().activityHistory,
+    publish: (live) => face.publish('launcher:activity', live),
   });
 
   // The displays, kept arranged as the person saved them.
@@ -2081,6 +2102,7 @@ export function createLauncherService(
     workSessions.start();
     sound.start();
     gauges.sync();
+    activity.sync();
     void syncClipboard();
     syncScreenshots().catch((error) =>
       console.error('[launcher] Screenshots couldn’t be looked for:', error),
@@ -2145,6 +2167,8 @@ export function createLauncherService(
     face.syncMenuBar();
     // The gauges leave the menu bar, and nothing is read for alerts.
     gauges.sync();
+    // Nothing is read for the Activity Board, and its history goes.
+    activity.sync();
     pictureQueue.stop();
     void syncClipboard();
     syncScreenshots().catch((error) =>
@@ -2246,6 +2270,7 @@ export function createLauncherService(
       systemAlerts: alertsChange,
       closeLastWindowQuits,
       dismissNotifications,
+      activityHistory,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -2315,6 +2340,11 @@ export function createLauncherService(
       lastWindow.sync();
     }
     if (dismissChange) store.setSettings({ dismissNotifications });
+    // Off, the history is let go of at once, and nothing more is kept.
+    if (activityHistory !== undefined) {
+      store.setSettings({ activityHistory });
+      activity.sync();
+    }
     // Each as asked: a face is told on its next show, and draws by it.
     if (escapeKey !== undefined) store.setSettings({ escapeKey });
     if (interfaceSize !== undefined) store.setSettings({ interfaceSize });
@@ -2518,6 +2548,9 @@ export function createLauncherService(
     // and the last connection test are forgotten.
     gauges.forget();
     gauges.sync();
+    // The Activity Board's history starts again empty.
+    activity.forget();
+    activity.sync();
     // No app's windows are watched any more.
     lastWindow.sync();
     // Script commands are off again, and nothing of theirs is left running.
@@ -3105,6 +3138,10 @@ export function createLauncherService(
       return gauges.menu(id);
     },
     testConnection: () => gauges.testConnection(),
+    activityWatch: (connection, watching) =>
+      activity.watch(connection, watching),
+    activityHistory: (after, limit) => activity.history(after, limit),
+    forgetActivity: (connection) => activity.forgetConnection(connection),
     cancelTimer: (id) => void timers.cancel(id),
     clipboardState: () => clipboardFeature.menuState(),
     pauseClipboard: () => clipboardFeature.pause(),
@@ -3135,6 +3172,8 @@ export function createLauncherService(
       diskImages.stop();
       // Nothing more is read, and a connection test is stopped.
       gauges.stop();
+      // Nothing more is read for the Activity Board, and nothing is kept.
+      activity.stop();
       lastWindow.stop();
       intake.stop();
       apps?.close();
@@ -3237,6 +3276,7 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     systemAlerts,
     closeLastWindowQuits,
     dismissNotifications,
+    activityHistory,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (windowGap !== undefined) {
@@ -3311,6 +3351,11 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (typeof dismissNotifications !== 'boolean')
       throw new Error('dismissNotifications is not on or off');
     checked.dismissNotifications = dismissNotifications;
+  }
+  if (activityHistory !== undefined) {
+    if (typeof activityHistory !== 'boolean')
+      throw new Error('activityHistory is not on or off');
+    checked.activityHistory = activityHistory;
   }
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (decimalSeparator !== undefined) {

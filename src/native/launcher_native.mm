@@ -317,6 +317,8 @@ void RegisterNotificationCenter(napi_env env, napi_value exports);
 void RegisterInputTap(napi_env env, napi_value exports);
 // Apps starting or coming forward, for Work Sessions (work_sessions.mm).
 void RegisterWorkSessions(napi_env env, napi_value exports);
+// What the Activity Board reads beside the gauges (activity.mm).
+void RegisterActivity(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -344,5 +346,6 @@ NAPI_MODULE_INIT() {
   RegisterNotificationCenter(env, exports);
   RegisterInputTap(env, exports);
   RegisterWorkSessions(env, exports);
+  RegisterActivity(env, exports);
   return exports;
 }

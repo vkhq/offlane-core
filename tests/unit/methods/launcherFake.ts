@@ -101,6 +101,11 @@ export function fakeLauncherService() {
       apps: [],
     })),
     testConnection: answer('testConnection'),
+    activityWatch: answer('activityWatch', null),
+    activityHistory: answer('activityHistory', () => ({
+      samples: [],
+      next: null,
+    })),
     cancelTimer: answer('cancelTimer'),
     pauseClipboard: answer('pauseClipboard'),
     resumeClipboard: answer('resumeClipboard'),
