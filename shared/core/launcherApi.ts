@@ -11,6 +11,7 @@ import type { Acted, Effect } from '../launcher/effects';
 import type { HeldState } from '../launcher/held';
 import type { KeysChanged, KeysPage } from '../launcher/keysPage';
 import type { TypedAnswer, TypedRequest } from '../launcher/params';
+import type { OverlayView } from '../launcher/overlay';
 import type { Permission } from '../launcher/permissions';
 import type { PillView } from '../launcher/pill';
 import type { QuickJob, QuickJobAction } from '../launcher/quickJobs';
@@ -134,7 +135,13 @@ export type LauncherScreenRequest =
   | { request: 'runsChanged' }
   /** Carries out effects the core started itself (an item's hotkey, a
    *  timer, a menu bar action), in order, as `launcher.run` returns them. */
-  | { request: 'effects'; id: string; effects: Effect[] };
+  | { request: 'effects'; id: string; effects: Effect[] }
+  /** Shows an overlay away from the panel, in place of any with its id. A
+   *  press on one whose clicks don't go through is told by
+   *  `launcher.overlayPressed`. */
+  | { request: 'overlay'; view: OverlayView }
+  /** The overlay with that id goes. */
+  | { request: 'overlayHide'; id: string };
 
 /** What the launcher's screen alone knows, as it tells the core. Each is
  *  given when it changes; until one is, the core takes the safe answer
@@ -331,6 +338,12 @@ export interface LauncherMethods {
   };
   /** An item's hotkey was pressed. */
   'launcher.hotkeyPressed': { params: { accelerator: string }; result: void };
+  /** An overlay the core asked for was pressed: on a row of its list, by
+   *  the row's id, or anywhere else (null). */
+  'launcher.overlayPressed': {
+    params: { id: string; itemId: string | null };
+    result: void;
+  };
   /** What the person chose in a dialog the core asked for: files or
    *  folders, an app, or nothing. */
   'launcher.chosen': {
@@ -498,6 +511,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.attach': true,
   'launcher.hotkeyResult': true,
   'launcher.hotkeyPressed': true,
+  'launcher.overlayPressed': true,
   'launcher.chosen': true,
   'launcher.context': true,
   'launcher.carriedOut': true,

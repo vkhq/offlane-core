@@ -130,6 +130,14 @@ export interface LauncherNative {
   bluetoothPower?(): boolean | null;
   /** Turns Bluetooth on or off; whether it was done. */
   setBluetoothPower?(on: boolean): boolean;
+  /** Shows macOS's colour magnifier, which needs no permission, and calls
+   *  `done` once with the colour picked, in sRGB, or null if the person
+   *  pressed Esc (colour_sampler.mm beside this). Whether it showed: not
+   *  while one already does. Missing from a native part built before
+   *  there was one: then no colour is picked. */
+  sampleColour?(
+    done: (colour: { red: number; green: number; blue: number } | null) => void,
+  ): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

@@ -44,6 +44,12 @@ import {
 } from '../../shared/core/owner';
 import type { Effect } from '../../shared/launcher/effects';
 import type { HeldState } from '../../shared/launcher/held';
+import {
+  MAX_OVERLAYS,
+  overlayOf,
+  overlayPress,
+  type OverlayView,
+} from '../../shared/launcher/overlay';
 import type {
   LauncherContext,
   LauncherItem,
@@ -91,6 +97,14 @@ const SCREEN_PAGE = 'launcher';
 
 type Waits = typeof SCREEN_WAITS_MS;
 type Kind = keyof Waits;
+
+/** An overlay a screen was asked to show, and what a press on it does. */
+interface Shown {
+  view: OverlayView;
+  onPress?: (itemId: string | null) => void;
+  /** Forgets it once its time is up, as the screen takes it away then. */
+  timer: NodeJS.Timeout | null;
+}
 
 /** A request waiting for its answer. */
 interface Pending {
@@ -451,6 +465,13 @@ export class LauncherScreens {
     this.#screen(connection).answer(id, 'effects', ok);
   }
 
+  /** An overlay was pressed, on a row (`itemId`) or not (null): taken only
+   *  from the screen, for one it shows that takes clicks, on a row it
+   *  lists. */
+  overlayPressed(connection: string, id: string, itemId: string | null): void {
+    this.#screen(connection).overlayPressed(id, itemId);
+  }
+
   // ------------------------------------------------------------------------
 
   #join(screen: Screen) {
@@ -536,6 +557,8 @@ class ConnectedScreen implements Screen {
   #painting: (() => void)[] = [];
   #paintTimer: NodeJS.Timeout | null = null;
   #hotkey: { accelerator: string; ok: boolean } | null = null;
+  /** The overlays it was asked to show, the oldest first. */
+  readonly #overlays = new Map<string, Shown>();
   #context: Required<Omit<LauncherScreenContext, 'selection' | 'firstPaint'>> =
     {
       visible: false,
@@ -568,8 +591,10 @@ class ConnectedScreen implements Screen {
       visible: () => this.#context.visible,
       turnOn: () => this.#request({ request: 'turnOn' }),
       turnOff: () => {
-        // Its hotkeys go with its panel.
+        // Its hotkeys go with its panel, and so do its overlays: the
+        // screen takes every one away as it is turned off.
         this.#hotkey = null;
+        this.#forgetOverlays();
         this.#request({ request: 'turnOff' });
       },
       holdHotkey: (accelerator) =>
@@ -643,7 +668,71 @@ class ConnectedScreen implements Screen {
       },
       followRun: (runId) => this.#request({ request: 'followRun', runId }),
       runsChanged: () => this.#request({ request: 'runsChanged' }),
+      showOverlay: (view, onPress) => this.#showOverlay(view, onPress),
+      hideOverlay: (id) => this.#hideOverlay(id),
     };
+  }
+
+  /** An overlay was pressed: only one it shows, that takes clicks, and on
+   *  a row it lists, does anything. */
+  overlayPressed(id: string, itemId: string | null): void {
+    const shown = this.#overlays.get(id);
+    if (!shown) throw new Error('No overlay shows by that id.');
+    const press = overlayPress(shown.view, itemId);
+    if (press === undefined)
+      throw new Error('That overlay takes no press there.');
+    shown.onPress?.(press);
+  }
+
+  /** Asks the screen for an overlay, as the screen will take it: one it
+   *  would refuse isn't asked for. */
+  #showOverlay(
+    view: OverlayView,
+    onPress?: (itemId: string | null) => void,
+  ): boolean {
+    const checked = overlayOf(view);
+    if (this.#gone || !checked) return false;
+    // One with the same id takes the old one's place, and is the newest.
+    this.#dropOverlay(checked.id);
+    // As the screen does, one past the most drops the oldest.
+    while (this.#overlays.size >= MAX_OVERLAYS) {
+      const oldest = this.#overlays.keys().next().value;
+      if (oldest === undefined) break;
+      this.#dropOverlay(oldest);
+    }
+    const shown: Shown = { view: checked, timer: null };
+    if (onPress) shown.onPress = onPress;
+    if (checked.ms !== undefined) {
+      shown.timer = setTimeout(() => {
+        if (this.#overlays.get(checked.id) === shown) {
+          this.#overlays.delete(checked.id);
+        }
+      }, checked.ms);
+      // Never what keeps the process alive.
+      shown.timer.unref();
+    }
+    this.#overlays.set(checked.id, shown);
+    this.#request({ request: 'overlay', view: checked });
+    return true;
+  }
+
+  #hideOverlay(id: string) {
+    if (!this.#dropOverlay(id)) return;
+    this.#request({ request: 'overlayHide', id });
+  }
+
+  /** Forgets an overlay; whether there was one. */
+  #dropOverlay(id: string): boolean {
+    const shown = this.#overlays.get(id);
+    if (!shown) return false;
+    if (shown.timer) clearTimeout(shown.timer);
+    this.#overlays.delete(id);
+    return true;
+  }
+
+  #forgetOverlays() {
+    // A map goes on past an entry deleted as it is reached.
+    for (const id of this.#overlays.keys()) this.#dropOverlay(id);
   }
 
   /** What the screen said of itself; the rest stays as it was. */
@@ -689,6 +778,8 @@ class ConnectedScreen implements Screen {
     for (const id of this.#pending.keys()) this.#settle(id, undefined);
     this.#items.clear();
     this.#hotkey = null;
+    // The screen takes its overlays away as it loses the core.
+    this.#forgetOverlays();
     this.#context = {
       visible: false,
       canPaste: false,
@@ -829,6 +920,9 @@ function faceSlot(
     },
     followRun: (runId) => screen()?.followRun(runId),
     runsChanged: () => screen()?.runsChanged(),
+    showOverlay: (view, onPress) =>
+      screen()?.showOverlay?.(view, onPress) ?? false,
+    hideOverlay: (id) => screen()?.hideOverlay?.(id),
   };
 }
 

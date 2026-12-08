@@ -92,6 +92,7 @@ const goodParams: Record<string, unknown> = {
   'launcher.holdHistory': { on: true },
   'launcher.hotkeyResult': { id: '1', ok: true },
   'launcher.hotkeyPressed': { accelerator: 'Alt+Space' },
+  'launcher.overlayPressed': { id: 'colour-picked', itemId: null },
   'launcher.chosen': { id: '1', paths: ['/Users/someone/a.mp4'] },
   'launcher.context': { canPaste: true },
   'launcher.carriedOut': { id: '1', ok: true },
@@ -349,6 +350,12 @@ describe('the launcher as methods', () => {
       ['launcher.hotkeyResult', { id: '1', ok: 1 }],
       ['launcher.hotkeyResult', { id: 'x'.repeat(65), ok: true }],
       ['launcher.hotkeyPressed', { accelerator: 'rm -rf' }],
+      ['launcher.overlayPressed', { id: 'a' }],
+      ['launcher.overlayPressed', { id: '', itemId: null }],
+      ['launcher.overlayPressed', { id: 'x'.repeat(65), itemId: null }],
+      ['launcher.overlayPressed', { id: 'a', itemId: 3 }],
+      ['launcher.overlayPressed', { id: 'a', itemId: '' }],
+      ['launcher.overlayPressed', { id: 'a', itemId: null, at: 1 }],
       ['launcher.chosen', { id: '1' }],
       ['launcher.chosen', { id: '1', paths: ['/a'], cancelled: true }],
       ['launcher.chosen', { id: '1', paths: ['relative/a'] }],
@@ -383,6 +390,22 @@ describe('the launcher as methods', () => {
         assert.deepEqual(calls, []);
       });
     }
+  });
+
+  test('a press on an overlay is passed on with the connection it came on', async () => {
+    const { registry, calls } = made();
+    await registry.call('launcher.overlayPressed', app, {
+      id: 'choice',
+      itemId: 'b',
+    });
+    await registry.call('launcher.overlayPressed', app, {
+      id: 'choice',
+      itemId: null,
+    });
+    assert.deepEqual(calls, [
+      { name: 'screens.overlayPressed', args: ['app1', 'choice', 'b'] },
+      { name: 'screens.overlayPressed', args: ['app1', 'choice', null] },
+    ]);
   });
 
   test('a run answers what was done and what the face must do', async () => {

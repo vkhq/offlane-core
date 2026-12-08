@@ -101,6 +101,11 @@ import {
   type DisplayPlace,
   readDisplays,
 } from '../../shared/launcher/displays';
+import {
+  keepColour,
+  type KeptColour,
+  readKeptColours,
+} from '../../shared/launcher/colourSampler';
 import { JsonFile } from '../storage/json-file';
 
 /** launcher.json, version 1. */
@@ -154,6 +159,8 @@ export interface LauncherData {
   /** The arrangement of this Mac's displays the person saved, to be put
    *  back when they come back otherwise; none while empty. */
   displays: DisplayPlace[];
+  /** The colours picked off the screen lately, the newest first. */
+  colours: KeptColour[];
 }
 
 export interface Pins {
@@ -195,6 +202,7 @@ const empty = (): LauncherData => ({
   characters: NOTHING_KEPT,
   schemes: { ...DEFAULT_SCHEME_STATE, custom: [] },
   displays: [],
+  colours: [],
 });
 
 /** The most scripts' approvals kept. */
@@ -314,6 +322,20 @@ export class LauncherStore {
   /** The calculation kept as `itemId`, if it is still. */
   calcEntry(itemId: string): CalcEntry | undefined {
     return this.data.calcHistory.find((entry) => calcItemId(entry) === itemId);
+  }
+
+  /** Keeps a colour picked, as hex; the same one again moves to the top. */
+  recordColour(hex: string): void {
+    this.data = {
+      ...this.data,
+      colours: keepColour(this.data.colours, hex, this.now()),
+    };
+    this.file.write(this.data);
+  }
+
+  /** The colours picked lately, the newest first. Read only. */
+  colours(): readonly KeptColour[] {
+    return this.data.colours;
   }
 
   /** The links saved. Read only. */
@@ -703,9 +725,10 @@ export class LauncherStore {
     this.file.write(this.data);
   }
 
-  /** Forgets what use taught it, the calculations kept and the characters
-   *  used lately (Settings › Launcher › Reset), keeping the settings: the
-   *  skin tone and the person's own search words are theirs, not learnt. */
+  /** Forgets what use taught it, the calculations kept, the colours picked
+   *  and the characters used lately (Settings › Launcher › Reset), keeping
+   *  the settings: the skin tone and the person's own search words are
+   *  theirs, not learnt. */
   clearLearning(): void {
     this.data = {
       ...this.data,
@@ -713,6 +736,7 @@ export class LauncherStore {
       affinity: {},
       kindAffinity: {},
       calcHistory: [],
+      colours: [],
       characters: clearRecents(this.data.characters),
     };
     this.file.write(this.data);
@@ -936,6 +960,7 @@ export function readLauncherData(read: unknown): LauncherData {
   // Each scheme on its own: one that is badly formed is left out.
   data.schemes = schemeStateOf(read.schemes);
   data.displays = readDisplays(read.displays) ?? [];
+  data.colours = readKeptColours(read.colours);
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
     for (const entry of read.calcHistory as unknown[]) {

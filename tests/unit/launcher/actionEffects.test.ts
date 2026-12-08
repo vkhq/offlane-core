@@ -377,6 +377,58 @@ describe('each action lists what the old code did, in its order', () => {
     }
   });
 
+  test('the colour commands go to the sampler, and are refused without it', async () => {
+    const asked: string[] = [];
+    const kept = 'calc:colour-1234';
+    const colours = {
+      pick: async () => (asked.push('pick'), { kind: 'done', hide: true }),
+      view: () => (
+        asked.push('view'),
+        {
+          kind: 'push',
+          viewId: 'v1',
+          view: { type: 'list', title: '', sections: [] },
+        }
+      ),
+      has: (id: string) => id === kept,
+      entry: (id: string) =>
+        id === kept
+          ? {
+              result: '#e5432a',
+              copy: '#e5432a',
+              expression: 'rgb(229, 67, 42)',
+            }
+          : undefined,
+    } as unknown as NonNullable<ActionDeps['colours']>;
+    await run({ itemId: 'command:pick-colour', action: 'run' }, { colours });
+    await run({ itemId: 'command:recent-colours', action: 'run' }, { colours });
+    assert.deepEqual(asked, ['pick', 'view']);
+    for (const itemId of ['command:pick-colour', 'command:recent-colours']) {
+      await assert.rejects(
+        runItem({ itemId, action: 'run', query: '' }, fakeDeps().deps),
+        /That isn’t offered/,
+      );
+    }
+    // A colour kept is copied in the format asked for, as a calculation is.
+    const swift = await run(
+      { itemId: kept, action: 'copy-swiftui' },
+      { colours },
+    );
+    assert.deepEqual(swift.effects, [
+      { kind: 'copy', text: 'Color(red: 0.898, green: 0.263, blue: 0.165)' },
+      hide,
+    ]);
+    const hsl = await run({ itemId: kept, action: 'copy-hsl' }, { colours });
+    assert.deepEqual(hsl.effects, [
+      { kind: 'copy', text: 'hsl(8, 78.2%, 53.1%)' },
+      hide,
+    ]);
+    // One not kept now isn't run at all.
+    await assert.rejects(
+      run({ itemId: 'calc:colour-99', action: 'copy-hex' }, { colours }),
+    );
+  });
+
   test('Offlane Account opens Settings on its page, as Settings is opened', async () => {
     const on = { accounts: () => true };
     const account = await run({ itemId: 'command:account', action: 'run' }, on);

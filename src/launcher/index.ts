@@ -84,6 +84,7 @@ import { byScore } from '../../shared/launcher/rank';
 import { addSearch } from '../../shared/launcher/pastSearches';
 import { pillView, type PillView } from '../../shared/launcher/pill';
 import type { Acted } from '../../shared/launcher/effects';
+import type { OverlayView } from '../../shared/launcher/overlay';
 import {
   type ActionDescriptor,
   LAUNCHER_IPC,
@@ -158,6 +159,7 @@ import { ClipboardWatcher } from './features/clipboard/watcher';
 import { Hints } from './features/hints';
 import { WalkthroughFeature } from './features/walkthrough';
 import { WindowLayouts } from './features/windowLayouts';
+import { ColourSampler } from './features/colourSampler';
 import { Schemes } from './features/schemes';
 import { Pins } from './features/pins';
 import { recordQuickRun } from './features/quickHistory';
@@ -331,6 +333,16 @@ export interface LauncherFace {
   followRun(runId: string): void;
   /** How the run followed there goes. */
   runsChanged(): void;
+  /** Shows an overlay away from the panel, in place of any with its id;
+   *  whether it was asked for. A press on one whose clicks don't go
+   *  through calls `onPress`, with the id of the row pressed or null.
+   *  Missing from a screen that shows none: then nothing is shown. */
+  showOverlay?(
+    view: OverlayView,
+    onPress?: (itemId: string | null) => void,
+  ): boolean;
+  /** The overlay with that id goes, if it shows. */
+  hideOverlay?(id: string): void;
 }
 
 /** What the launcher's service needs from the rest of main. */
@@ -995,6 +1007,18 @@ export function createLauncherService(
     trusted: (ask) => face.trusted(ask),
     hidePanel,
   });
+  // Screen Colour Sampler. In the tests' hidden mode nothing is picked.
+  const colourSampler = new ColourSampler({
+    native: () => (deps.hidden ? null : deps.native()),
+    kept: () => store.colours(),
+    keep: (hex) => store.recordColour(hex),
+    hidePanel,
+    copy: async (text) => {
+      await fx.now({ kind: 'copy', text });
+    },
+    overlay: (view) => face.showOverlay?.(view) ?? false,
+    push: (view) => views.push(view),
+  });
   /** Every hour: what has been kept too long, and the pictures written out. */
   const sweepClipboard = async () => {
     await clipboardFeature.sweepDue();
@@ -1543,6 +1567,7 @@ export function createLauncherService(
     quicklinks,
     system,
     windows,
+    colours: colourSampler,
     bindings,
     timers,
     quickRuns,

@@ -34,6 +34,7 @@ import { checkHoldItems, checkRelease } from '../../shared/launcher/held';
 import { isValidAccelerator } from '../../shared/launcher/hotkey';
 import { checkFrom } from '../../shared/launcher/keysPage';
 import { checkTypedRequest } from '../../shared/launcher/params';
+import { overlayIdOf } from '../../shared/launcher/overlay';
 import {
   PERMISSIONS,
   type Permission,
@@ -128,6 +129,7 @@ export type LauncherScreenMethods = Pick<
   | 'shown'
   | 'hotkeyResult'
   | 'hotkeyPressed'
+  | 'overlayPressed'
   | 'chosen'
   | 'context'
   | 'carriedOut'
@@ -755,6 +757,22 @@ export function launcherMethods({
       // Only one the screen was asked to take, and was given, runs.
       ({ accelerator }, ctx) =>
         screens.hotkeyPressed(connection(ctx), accelerator),
+    ),
+    launcherMethod(
+      'launcher.overlayPressed',
+      (raw) => {
+        const { id, itemId } = only(raw, ['id', 'itemId']);
+        const overlay = overlayIdOf(id);
+        if (overlay === null) throw new Error('Not an overlay');
+        if (itemId === null) return { id: overlay, itemId: null };
+        const row = overlayIdOf(itemId);
+        if (row === null) throw new Error('Not a row of an overlay');
+        return { id: overlay, itemId: row };
+      },
+      // Only one the screen was asked to show, that takes clicks, and on a
+      // row it lists, does anything.
+      ({ id, itemId }, ctx) =>
+        screens.overlayPressed(connection(ctx), id, itemId),
     ),
     launcherMethod('launcher.chosen', checkChosen, (chosen, ctx) =>
       screens.chosen(

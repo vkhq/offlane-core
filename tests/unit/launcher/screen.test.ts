@@ -20,6 +20,10 @@ import type { Principal } from '../../../shared/core/principal';
 import { type Scope, scopes } from '../../../shared/core/scopes';
 import { launcherTopicNames } from '../../../shared/core/launcherApi';
 import { topicRules } from '../../../shared/core/topics';
+import {
+  MAX_OVERLAYS,
+  type OverlayView,
+} from '../../../shared/launcher/overlay';
 import type { LauncherSettingsState } from '../../../shared/launcher/types';
 import type { LauncherFace } from '../../../src/launcher';
 import { LauncherScreens, MAX_PENDING } from '../../../src/launcher/screen';
@@ -479,5 +483,149 @@ describe('the launcher’s topics', () => {
     });
     assert.equal(heard.c1.length, 0);
     assert.equal(heard.c2.length, 1);
+  });
+});
+
+describe('overlays', () => {
+  const note: OverlayView = {
+    type: 'overlay',
+    id: 'note',
+    place: { at: 'pointer' },
+    content: { kind: 'hud', title: 'Copied #e5432a' },
+    clickThrough: true,
+    ms: 500,
+  };
+  const choice: OverlayView = {
+    type: 'overlay',
+    id: 'choice',
+    place: { at: 'centre' },
+    content: {
+      kind: 'list',
+      items: [
+        { id: 'a', title: 'First' },
+        { id: 'b', title: 'Second' },
+      ],
+    },
+    clickThrough: false,
+  };
+
+  test('with no screen, none is shown and nothing is told', () => {
+    const { face, told } = made();
+    assert.equal(face.showOverlay?.(note), false);
+    face.hideOverlay?.('note');
+    assert.deepEqual(told, []);
+  });
+
+  test('are asked of the screen alone, as the screen reads them', () => {
+    const { screens, face, last, told } = made();
+    screens.attachConnection('c1');
+    assert.equal(face.showOverlay?.(note), true);
+    assert.deepEqual(last('c1'), { request: 'overlay', view: note });
+    assert.ok(
+      told
+        .filter((one) => one.topic === 'launcher:screen')
+        .every((one) => connectionOf(one.owner) === 'c1'),
+    );
+    face.hideOverlay?.('note');
+    assert.deepEqual(last('c1'), { request: 'overlayHide', id: 'note' });
+  });
+
+  test('one a screen would refuse isn’t asked for, and one not shown isn’t hidden', () => {
+    const { screens, face, asked } = made();
+    screens.attachConnection('c1');
+    const before = asked('c1').length;
+    const outline = { ...note, content: { kind: 'frame' } } as OverlayView;
+    assert.equal(face.showOverlay?.(outline), false);
+    face.hideOverlay?.('never');
+    assert.equal(asked('c1').length, before);
+  });
+
+  test('a press is taken only from the screen, where clicks are taken, on a row listed', () => {
+    const { screens, face } = made();
+    screens.attachConnection('c1');
+    const pressed: (string | null)[] = [];
+    face.showOverlay?.(choice, (itemId) => pressed.push(itemId));
+    face.showOverlay?.(note, (itemId) => pressed.push(`note ${itemId}`));
+    screens.overlayPressed('c1', 'choice', 'b');
+    screens.overlayPressed('c1', 'choice', null);
+    assert.deepEqual(pressed, ['b', null]);
+    assert.throws(
+      () => screens.overlayPressed('c2', 'choice', 'a'),
+      /isn't the launcher's screen/,
+    );
+    assert.throws(
+      () => screens.overlayPressed('c1', 'choice', 'z'),
+      /takes no press/,
+    );
+    // Clicks go through the note: it can't have been pressed.
+    assert.throws(
+      () => screens.overlayPressed('c1', 'note', null),
+      /takes no press/,
+    );
+    assert.throws(
+      () => screens.overlayPressed('c1', 'gone', null),
+      /No overlay/,
+    );
+    assert.deepEqual(pressed, ['b', null]);
+  });
+
+  test('one hidden, or replaced by another with its id, takes no press for the old', () => {
+    const { screens, face } = made();
+    screens.attachConnection('c1');
+    const pressed: string[] = [];
+    face.showOverlay?.(choice, () => pressed.push('old'));
+    face.showOverlay?.(choice, () => pressed.push('new'));
+    screens.overlayPressed('c1', 'choice', 'a');
+    assert.deepEqual(pressed, ['new']);
+    face.hideOverlay?.('choice');
+    assert.throws(
+      () => screens.overlayPressed('c1', 'choice', 'a'),
+      /No overlay/,
+    );
+  });
+
+  test('one whose time is up is forgotten, as the screen takes it away', async () => {
+    const { screens, face } = made();
+    screens.attachConnection('c1');
+    face.showOverlay?.({ ...choice, ms: 300 });
+    screens.overlayPressed('c1', 'choice', 'a');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.throws(
+      () => screens.overlayPressed('c1', 'choice', 'a'),
+      /No overlay/,
+    );
+  });
+
+  test('one past the most takes the oldest’s place', () => {
+    const { screens, face } = made();
+    screens.attachConnection('c1');
+    for (let at = 0; at <= MAX_OVERLAYS; at++) {
+      face.showOverlay?.({ ...choice, id: `o${at}` });
+    }
+    assert.throws(() => screens.overlayPressed('c1', 'o0', 'a'), /No overlay/);
+    for (let at = 1; at <= MAX_OVERLAYS; at++) {
+      screens.overlayPressed('c1', `o${at}`, 'a');
+    }
+  });
+
+  test('all go when the launcher is turned off, and with the screen', () => {
+    const { screens, face } = made();
+    screens.attachConnection('c1');
+    face.showOverlay?.(choice);
+    face.turnOff();
+    assert.throws(
+      () => screens.overlayPressed('c1', 'choice', 'a'),
+      /No overlay/,
+    );
+    face.showOverlay?.(choice);
+    screens.attachConnection('c2');
+    assert.throws(
+      () => screens.overlayPressed('c1', 'choice', 'a'),
+      /isn't the launcher's screen/,
+    );
+    assert.throws(
+      () => screens.overlayPressed('c2', 'choice', 'a'),
+      /No overlay/,
+    );
   });
 });
