@@ -17,8 +17,9 @@ export type CloudName = 'prod' | 'staging';
 /** One project, as the account needs it. */
 export type CloudProject = {
   name: CloudName;
-  /** Where the hosted pages are. The calls the core makes to the project's
-   *  functions are under `/api` at the same address. */
+  /** Where the website is: the sign-in and account pages, and under `/api`
+   *  the calls the core makes, which the website passes on to the
+   *  project's functions. */
   hostingBase: string;
   /** The project's web API key. */
   apiKey: string;
@@ -31,16 +32,16 @@ export type CloudConfig = CloudProject & { accounts: 'off' | 'on' };
 export const CLOUD_PROJECTS: Readonly<Record<CloudName, CloudProject>> = {
   prod: {
     name: 'prod',
-    hostingBase: 'https://offlane-73431.web.app',
+    hostingBase: 'https://www.offlane.app',
     // A Firebase web API key is public by design: it names the project to
     // Google's services and grants nothing on its own, and the same key is
-    // served to every visitor of the hosted pages. It is not a secret.
+    // served to every visitor of the website. It is not a secret.
     apiKey: 'AIzaSyB-RPonThs_Sw0Y1WVdJAXK7gAgPdWPWYo', // gitleaks:allow
     projectId: 'offlane-73431',
   },
   staging: {
     name: 'staging',
-    hostingBase: 'https://offlane-staging.web.app',
+    hostingBase: 'https://staging.offlane.app',
     // Public by design, as the key above is: not a secret.
     apiKey: 'AIzaSyAsv3LzdI4jJwCwuAqWiSM4betBQpugrN0', // gitleaks:allow
     projectId: 'offlane-staging',
