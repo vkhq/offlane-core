@@ -141,16 +141,20 @@ describe('what can be done to an app', () => {
       'show-info',
     ]);
     assert.deepEqual(only(MAIL, NOT_RUNNING), []);
-    // Everything else an app has is there either way.
+    // Everything else an app has is there either way, but removing it:
+    // Mail is Apple's.
     assert.deepEqual(
       offered,
-      all.filter((id) => !control.includes(id)),
+      all.filter((id) => !control.includes(id) && id !== 'remove-app'),
     );
   });
 
   test('one that runs can also be hidden, quit, restarted and quit by force', () => {
     assert.deepEqual(only(MAIL, SHOWING), control);
-    assert.deepEqual(appActions(all, MAIL, SHOWING), [...all]);
+    assert.deepEqual(
+      appActions(all, MAIL, SHOWING),
+      all.filter((id) => id !== 'remove-app'),
+    );
   });
 
   test('one hidden already isn’t hidden again', () => {

@@ -56,8 +56,9 @@ export type Source =
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
- *  copied or says what it is, and while it runs is hidden, quit, quit by
- *  force or quit and opened again, a file those and more, an answer and what it answers are copied,
+ *  copied or says what it is, is removed with what it left, and while it
+ *  runs is hidden, quit, quit by force or quit and opened again, a file
+ *  those and more, an answer and what it answers are copied,
  *  a quicklink is filled in, changed or deleted, or added from the library,
  *  a timer is started or cancelled, a copy kept in clipboard history is
  *  pinned or deleted, a snippet inserted, copied, changed or deleted, a
@@ -81,6 +82,7 @@ export type ActionId =
   | 'quit-app'
   | 'restart-app'
   | 'force-quit-app'
+  | 'remove-app'
   | 'quick-look'
   | 'open-in-tool'
   | 'quick-run'

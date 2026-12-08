@@ -142,6 +142,7 @@ import {
   type ReadPdf,
 } from './facts';
 import { AppControl } from './features/appControl';
+import { AppRemover } from './features/appRemover';
 import { ItemBindings, ItemHotkeys } from './features/bindings';
 import { type KeysChange, KeysAndNames } from './features/keys';
 import {
@@ -1362,6 +1363,18 @@ export function createLauncherService(
     versionOf: (app) => appVersion(app.path),
     locale: deps.locale,
   });
+  // Removing an app and what it left; never Offlane's own.
+  const appRemover = new AppRemover({
+    home: deps.home,
+    appControl,
+    native: deps.native,
+    installed: () => apps?.list() ?? [],
+    own: { bundleId: brand.appBundleId, name: brand.productName },
+    views,
+    fx,
+    trash: deps.trash,
+    tell: (title, body) => notify(title, body),
+  });
   // Items' own aliases and hotkeys.
   const bindings: ItemBindings = new ItemBindings({
     store,
@@ -1571,6 +1584,7 @@ export function createLauncherService(
     characters,
     screenshots,
     appControl,
+    appRemover,
     displays,
     menuSearch,
     ready,
