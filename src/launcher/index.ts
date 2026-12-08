@@ -390,8 +390,8 @@ export interface LauncherServiceDeps {
   /** Where the launcher's use is counted, for a person who shares
    *  anonymous usage data. Without it nothing is counted. */
   usage?: LauncherUsageDeps;
-  /** Asks a site, or the proxy, for a site's icon, once the person has
-   *  chosen where quicklinks' icons come from. Without it none is asked. */
+  /** Asks a site for its icon, once the person has chosen that quicklinks
+   *  show them. Without it none is asked. */
   fetchIcon?: FetchIcon;
   /** Calls `fn` each time the Mac wakes. */
   onWake: (fn: () => void) => void;

@@ -5,9 +5,9 @@
 // sites are saved. No Electron, Node or React imports, so the launcher page,
 // the core and the unit tests all load it.
 
-/** Where a site's icon comes from: nowhere, the site itself, or a proxy
- *  that asks the site in the person's place, so the site never sees them. */
-export const FAVICON_SOURCES = ['none', 'site', 'proxy'] as const;
+/** Where a site's icon comes from: nowhere, or the site itself. Nobody else
+ *  is ever asked, so only the site learns that its icon was wanted. */
+export const FAVICON_SOURCES = ['none', 'site'] as const;
 
 export type FaviconSource = (typeof FAVICON_SOURCES)[number];
 
@@ -40,35 +40,9 @@ export function faviconHost(template: string): string | null {
   return host;
 }
 
-/** Names that are only ever a machine on the person's own network. */
-const PRIVATE_NAME =
-  /(^|\.)(localhost|local|lan|home|internal|intranet|corp|test|invalid|example|home\.arpa)$/;
-
-/**
- * Whether a host is a site anyone can reach by name: with a dot in it, not
- * an address in numbers, not a name kept for private networks, and on the
- * usual port. Only such a host is ever named to the proxy: anything else
- * would tell it of a machine on the person's own network.
- */
-export function isPublicHost(host: string): boolean {
-  if (host.includes(':')) return false;
-  if (!host.includes('.') || host.startsWith('.') || host.endsWith('.')) {
-    return false;
-  }
-  // An address in numbers, in any of the ways one is written.
-  if (/^[0-9.]+$/.test(host) || /^0x/i.test(host)) return false;
-  return !PRIVATE_NAME.test(host);
-}
-
-/** The proxy: it answers with a site's icon for the site's name alone,
- *  needs no key, and is sent nothing else. */
-const PROXY = 'https://icons.duckduckgo.com/ip3/';
-
 /** The address an icon is asked for at; null where none is asked for. */
 export function faviconUrl(source: FaviconSource, host: string): string | null {
-  if (source === 'site') return `https://${host}/favicon.ico`;
-  if (source === 'proxy' && isPublicHost(host)) return `${PROXY}${host}.ico`;
-  return null;
+  return source === 'site' ? `https://${host}/favicon.ico` : null;
 }
 
 /** The key a site's icon is asked for by, among the launcher's icons. */

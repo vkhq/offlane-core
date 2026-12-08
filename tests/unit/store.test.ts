@@ -699,7 +699,7 @@ test('the panel’s later settings are kept, and anything else read is as it sta
     interfaceSize: 'small',
     slimStart: true,
     matchStrictness: 'loose',
-    faviconSource: 'proxy',
+    faviconSource: 'site',
     noMatchRows: { order: ['fallback:maps'], hidden: ['fallback:google'] },
     inputSource: 'com.apple.keylayout.ABC',
   });
@@ -712,7 +712,7 @@ test('the panel’s later settings are kept, and anything else read is as it sta
   assert.equal(kept.interfaceSize, 'small');
   assert.equal(kept.slimStart, true);
   assert.equal(kept.matchStrictness, 'loose');
-  assert.equal(kept.faviconSource, 'proxy');
+  assert.equal(kept.faviconSource, 'site');
   assert.deepEqual(kept.noMatchRows, {
     order: ['fallback:maps'],
     hidden: ['fallback:google'],
@@ -757,6 +757,22 @@ test('the panel’s later settings are kept, and anything else read is as it sta
   assert.equal(odd.faviconSource, 'none');
   assert.deepEqual(odd.noMatchRows, { order: [], hidden: [] });
   assert.equal(odd.inputSource, null);
+  // A source an earlier version offered is no source now: it reads as none,
+  // and isn't written back.
+  const earlier = newFile();
+  writeFileSync(
+    earlier,
+    JSON.stringify({ v: 1, settings: { faviconSource: 'proxy' } }),
+  );
+  const before = new LauncherStore(earlier, () => t0);
+  assert.equal(before.getSettings().faviconSource, 'none');
+  before.setSettings({ slimStart: true });
+  before.flush();
+  assert.equal(readFileSync(earlier, 'utf8').includes('proxy'), false);
+  assert.equal(
+    new LauncherStore(earlier, () => t0).getSettings().faviconSource,
+    'none',
+  );
   // A reset puts each back as it starts.
   read.reset();
   assert.deepEqual(

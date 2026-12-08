@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The icons of the sites quicklinks go to: asked for where Settings ›
-// Launcher says (the site itself, or a proxy), kept in
-// userData/launcher/favicons/, and given to a face as data: URLs with the
-// launcher's other icons. The one owner of that folder. Nothing is asked for
-// while the source is "none", and choosing another source, or none, deletes
-// every icon kept. Only a site a quicklink goes to now can be asked for, so
+// The icons of the sites quicklinks go to: asked of the site itself once
+// Settings › Launcher says so, kept in userData/launcher/favicons/, and
+// given to a face as data: URLs with the launcher's other icons. The one
+// owner of that folder. Nothing is asked for while the source is "none", and
+// changing the source deletes every icon kept. Only a site a quicklink goes to now can be asked for, so
 // a face can't make the core fetch anything else. No Electron import: fetch
 // is passed in, so unit tests can load this with a fake.
 import { createHash } from 'node:crypto';
@@ -122,7 +121,7 @@ export class Favicons {
   }
 
   /** The key a quicklink's icon is asked for by; none while no source is
-   *  chosen, or for a link with no site this source is asked about. */
+   *  chosen, or for a link with no site to ask. */
   keyOf(template: string): string | undefined {
     const source = this.deps.source();
     const host = source === 'none' ? null : faviconHost(template);
@@ -233,7 +232,7 @@ export class Favicons {
     return dataUrl(fetched.type, fetched.bytes);
   }
 
-  /** Asks the source for a site's icon; null unless a picture came. */
+  /** Asks a site for its icon; null unless a picture came. */
   private async ask(
     host: string,
   ): Promise<{ type: string; bytes: Uint8Array } | null> {

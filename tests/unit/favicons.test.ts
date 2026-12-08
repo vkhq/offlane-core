@@ -22,7 +22,6 @@ import {
   faviconType,
   faviconUrl,
   isFaviconSource,
-  isPublicHost,
   MAX_FAVICON_BYTES,
 } from '../../shared/launcher/favicons';
 import {
@@ -69,42 +68,6 @@ describe('the site a quicklink’s icon is for', () => {
   });
 });
 
-describe('a host named to the proxy', () => {
-  test('a site anyone can reach by name is', () => {
-    for (const host of [
-      'example.com',
-      'www.example.co.uk',
-      'a-b.example.org',
-    ]) {
-      assert.equal(isPublicHost(host), true, host);
-    }
-  });
-
-  test('a machine on the person’s own network never is', () => {
-    for (const host of [
-      'localhost',
-      'router',
-      'nas.local',
-      'printer.lan',
-      'wiki.internal',
-      'build.corp',
-      'box.home.arpa',
-      'thing.test',
-      '192.168.1.1',
-      '10.0.0.7',
-      '127.0.0.1',
-      '2130706433',
-      '0x7f.0.0.1',
-      'example.com:8443',
-      '.example.com',
-      'example.com.',
-    ]) {
-      assert.equal(isPublicHost(host), false, host);
-      assert.equal(faviconUrl('proxy', host), null, host);
-    }
-  });
-});
-
 describe('where an icon is asked for', () => {
   test('nowhere while no source is chosen', () => {
     assert.equal(faviconUrl('none', 'example.com'), null);
@@ -121,16 +84,13 @@ describe('where an icon is asked for', () => {
     );
   });
 
-  test('the proxy, by the site’s name alone', () => {
-    const url = faviconUrl('proxy', 'www.example.com');
-    assert.ok(url?.startsWith('https://'));
-    assert.ok(url?.endsWith('/www.example.com.ico'));
-    assert.equal(new URL(url ?? '').search, '');
-  });
-
-  test('only the three sources are sources', () => {
-    for (const bad of ['google', 'Site', '', 1, null, undefined]) {
+  test('only the two sources are sources: nobody else is asked for an icon', () => {
+    assert.equal(isFaviconSource('none'), true);
+    assert.equal(isFaviconSource('site'), true);
+    for (const bad of ['proxy', 'google', 'Site', '', 1, null, undefined]) {
       assert.equal(isFaviconSource(bad), false, String(bad));
+      // Whatever is given as a source, only the site's own address is asked.
+      assert.equal(faviconUrl(bad as FaviconSource, 'example.com'), null);
     }
   });
 
@@ -358,20 +318,16 @@ describe('the icons kept', () => {
     });
   });
 
-  test('the proxy is asked only about public sites, and never the site itself', async () => {
-    const proxied = faviconUrl('proxy', 'example.com') ?? '';
-    const { favicons, state } = made({
-      source: 'proxy',
-      answers: { [proxied]: answer(PNG) },
+  test('a site on the person’s own network is asked itself, and nobody else is', async () => {
+    const local = 'https://nas.local/favicon.ico';
+    const { favicons, state } = made({ answers: { [local]: answer(PNG) } });
+    const key = faviconKey('nas.local');
+    assert.equal(favicons.keyOf('https://nas.local/'), key);
+    assert.deepEqual(await favicons.get([key, KEY]), {
+      [key]: dataUrl('image/png', PNG),
     });
-    assert.equal(favicons.keyOf('https://example.com/'), KEY);
-    // A machine on the person's own network is never named to it.
-    assert.equal(favicons.keyOf('https://nas.local/'), undefined);
-    await assert.rejects(favicons.get([faviconKey('nas.local')]), /Not a site/);
-    assert.deepEqual(await favicons.get([KEY]), {
-      [KEY]: dataUrl('image/png', PNG),
-    });
-    assert.deepEqual(state.asked, [proxied]);
+    // Every request went to the host of a saved link, at its icon's address.
+    assert.deepEqual(state.asked.toSorted(), [SITE, local]);
   });
 
   test('clearing deletes every icon, and one on its way is dropped, not kept', async () => {
