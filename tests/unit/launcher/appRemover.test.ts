@@ -470,9 +470,15 @@ function remover(
         field.kind === 'checkbox' && field.value,
       ]),
     );
-  /** Until what was started has finished. */
+  /** Until what was started has finished: removing reads the disk, which
+   *  can take more than a few turns on a slow machine. */
   const settled = async () => {
-    for (let i = 0; i < 50; i += 1) {
+    const busy = (it as unknown as { removing: Set<string> }).removing;
+    const until = Date.now() + 5000;
+    do {
+      await new Promise((resolve) => setImmediate(resolve));
+    } while (busy.size > 0 && Date.now() < until);
+    for (let i = 0; i < 10; i += 1) {
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
