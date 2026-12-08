@@ -79,8 +79,8 @@ export const layoutOf = (id: WindowCommandId): LayoutCommand =>
   id.slice(PREFIX.length) as LayoutCommand;
 
 /** The commands that do more than lay out the window in front by a rule:
- *  put it back, give it an exact size, save every window's place, and
- *  make a command of the person's own. */
+ *  put it back, give it an exact size, place it on a grid, save every
+ *  window's place, and make a command of the person's own. */
 export const WINDOW_MORE_COMMANDS = [
   {
     id: 'command:window-restore',
@@ -91,6 +91,11 @@ export const WINDOW_MORE_COMMANDS = [
     id: 'command:window-exact-size',
     title: 'Exact Window Size…',
     keywords: [...COMMON, 'size', 'width', 'height', 'position', 'pixels'],
+  },
+  {
+    id: 'command:window-grid',
+    title: 'Place Window on Grid',
+    keywords: [...COMMON, 'grid', 'cells', 'drag', 'arrange', 'area'],
   },
   {
     id: 'command:window-save-layout',

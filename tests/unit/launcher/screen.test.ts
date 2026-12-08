@@ -569,6 +569,60 @@ describe('overlays', () => {
     assert.deepEqual(pressed, ['b', null]);
   });
 
+  test('a key or a drag is taken only from the screen, for a grid it shows', () => {
+    const { screens, face, last } = made();
+    screens.attachConnection('c1');
+    const grid: OverlayView = {
+      type: 'overlay',
+      id: 'window-grid',
+      place: { frame: { x: 0, y: 25, width: 1440, height: 805 } },
+      content: {
+        kind: 'grid',
+        columns: 6,
+        rows: 4,
+        selected: { column: 1, row: 1, columns: 2, rows: 1 },
+        title: 'Drag across the cells',
+      },
+      clickThrough: false,
+    };
+    const inputs: unknown[] = [];
+    assert.equal(
+      face.showOverlay?.(grid, undefined, (input) => inputs.push(input)),
+      true,
+    );
+    assert.deepEqual(last('c1'), { request: 'overlay', view: grid });
+    face.showOverlay?.(
+      choice,
+      () => undefined,
+      (input) => inputs.push(input),
+    );
+    screens.overlayInput('c1', 'window-grid', { key: 'left', shift: false });
+    screens.overlayInput('c1', 'window-grid', { drag: 'end', x: 10, y: 40 });
+    assert.deepEqual(inputs, [
+      { key: 'left', shift: false },
+      { drag: 'end', x: 10, y: 40 },
+    ]);
+    assert.throws(
+      () => screens.overlayInput('c2', 'window-grid', { key: 'enter' }),
+      /isn't the launcher's screen/,
+    );
+    // A list takes presses, not keys; a grid takes keys, not presses.
+    assert.throws(
+      () => screens.overlayInput('c1', 'choice', { key: 'enter' }),
+      /takes no keys/,
+    );
+    assert.throws(
+      () => screens.overlayPressed('c1', 'window-grid', null),
+      /takes no press/,
+    );
+    face.hideOverlay?.('window-grid');
+    assert.throws(
+      () => screens.overlayInput('c1', 'window-grid', { key: 'enter' }),
+      /No overlay/,
+    );
+    assert.equal(inputs.length, 2);
+  });
+
   test('one hidden, or replaced by another with its id, takes no press for the old', () => {
     const { screens, face } = made();
     screens.attachConnection('c1');

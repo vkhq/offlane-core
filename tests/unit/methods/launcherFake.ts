@@ -135,6 +135,7 @@ export function fakeLauncherService() {
     hotkeyResult: answer('screens.hotkeyResult'),
     hotkeyPressed: answer('screens.hotkeyPressed'),
     overlayPressed: answer('screens.overlayPressed'),
+    overlayInput: answer('screens.overlayInput'),
     chosen: answer('screens.chosen'),
     context: answer('screens.context'),
     carriedOut: answer('screens.carriedOut'),

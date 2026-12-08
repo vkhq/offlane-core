@@ -7,9 +7,15 @@
 // screen only puts it there, and never gives it the keys. A press on one
 // whose clicks don't go through comes back as `launcher.overlayPressed`.
 //
+// A grid is the one that takes the keys and the pointer: cells drawn over
+// a display for the person to cover. What is pressed on it, an arrow key,
+// ↵, Esc or a drag, comes back as `launcher.overlayInput`, and the service
+// shows it again as the selection changes.
+//
 // What an overlay may hold is checked here, as the screens check it, so the
 // service never asks for one a screen would refuse, and a press is taken
 // only as one the overlay could have had. No Electron, Node or React.
+import { type GridSpan, isGridSide } from '../windows/grid';
 
 /** What the service asks of its screen for overlays, and the method a
  *  screen tells it of a press by. */
@@ -21,6 +27,8 @@ export const OVERLAY_REQUESTS = {
   /** `{ id, itemId }`: an overlay was pressed, on a row of its list (by
    *  the row's id) or anywhere else (null). */
   pressed: 'launcher.overlayPressed',
+  /** `{ id, input }`: a key or a drag on a grid (see GridInput). */
+  input: 'launcher.overlayInput',
 } as const;
 
 /** A place on screen, in points from the top left of the main display. */
@@ -57,7 +65,17 @@ export type OverlayContent =
   /** The outline of its frame: a selection, or where a window will go. */
   | { kind: 'frame' }
   /** Rows to pick from, one of them selected. */
-  | { kind: 'list'; items: OverlayItem[]; selectedId?: string };
+  | { kind: 'list'; items: OverlayItem[]; selectedId?: string }
+  /** Its frame cut into columns and rows, the cells of `selected` shown
+   *  as covered, with a line saying what it takes. It has the keys and the
+   *  pointer while it shows. */
+  | {
+      kind: 'grid';
+      columns: number;
+      rows: number;
+      selected: GridSpan;
+      title: string;
+    };
 
 /** An overlay, as the service asks for it. */
 export interface OverlayView {
@@ -91,6 +109,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= MAX_ID;
+
+const isCount = (value: unknown, most: number): value is number =>
+  typeof value === 'number' &&
+  Number.isInteger(value) &&
+  value >= 0 &&
+  value <= most;
 
 const isLine = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= MAX_LINE;
@@ -185,6 +209,28 @@ function listOf(value: Record<string, unknown>): OverlayContent | null {
   };
 }
 
+function gridOf(value: Record<string, unknown>): OverlayContent | null {
+  const { columns, rows, selected, title } = value;
+  if (!isGridSide(columns) || !isGridSide(rows)) return null;
+  if (!isLine(title) || title.length === 0) return null;
+  if (!isRecord(selected)) return null;
+  const span = {
+    column: selected.column,
+    row: selected.row,
+    columns: selected.columns,
+    rows: selected.rows,
+  };
+  // Every covered cell is on the grid, and at least one is.
+  if (!isCount(span.column, columns - 1) || !isCount(span.row, rows - 1)) {
+    return null;
+  }
+  if (!isCount(span.columns, columns - span.column) || span.columns < 1) {
+    return null;
+  }
+  if (!isCount(span.rows, rows - span.row) || span.rows < 1) return null;
+  return { kind: 'grid', columns, rows, selected: span as GridSpan, title };
+}
+
 function contentOf(value: unknown): OverlayContent | null {
   if (!isRecord(value)) return null;
   switch (value.kind) {
@@ -194,6 +240,8 @@ function contentOf(value: unknown): OverlayContent | null {
       return hudOf(value);
     case 'list':
       return listOf(value);
+    case 'grid':
+      return gridOf(value);
     default:
       return null;
   }
@@ -213,6 +261,14 @@ export function overlayOf(data: unknown): OverlayView | null {
   if (!place || !content) return null;
   // An outline is of a frame: a named place gives it nothing to outline.
   if (content.kind === 'frame' && !('frame' in place)) return null;
+  // A grid is drawn over a frame, takes the pointer, and stays until it is
+  // done with: it can't go by itself while the person is still on it.
+  if (
+    content.kind === 'grid' &&
+    (!('frame' in place) || clickThrough || ms !== undefined)
+  ) {
+    return null;
+  }
   if (ms !== undefined && (typeof ms !== 'number' || !Number.isFinite(ms))) {
     return null;
   }
@@ -231,14 +287,15 @@ export function overlayOf(data: unknown): OverlayView | null {
 /**
  * What a press on an overlay means, as a screen tells it, which is
  * untrusted: the id of a row it lists, or null for a press anywhere else.
- * Undefined for a press that can't have been: on one clicks go through, or
- * on a row it doesn't list.
+ * Undefined for a press that can't have been: on one clicks go through, on
+ * a row it doesn't list, or on a grid, which says what was done on it as
+ * input instead.
  */
 export function overlayPress(
   view: OverlayView,
   itemId: unknown,
 ): string | null | undefined {
-  if (view.clickThrough) return undefined;
+  if (view.clickThrough || view.content.kind === 'grid') return undefined;
   if (itemId === null) return null;
   if (!isId(itemId) || view.content.kind !== 'list') return undefined;
   return view.content.items.some((item) => item.id === itemId)

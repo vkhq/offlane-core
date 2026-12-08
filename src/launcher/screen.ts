@@ -50,6 +50,7 @@ import {
   overlayPress,
   type OverlayView,
 } from '../../shared/launcher/overlay';
+import type { GridInput } from '../../shared/windows/grid';
 import type {
   LauncherContext,
   LauncherItem,
@@ -102,6 +103,8 @@ type Kind = keyof Waits;
 interface Shown {
   view: OverlayView;
   onPress?: (itemId: string | null) => void;
+  /** What a key or a drag on it does, for a grid. */
+  onInput?: (input: GridInput) => void;
   /** Forgets it once its time is up, as the screen takes it away then. */
   timer: NodeJS.Timeout | null;
 }
@@ -472,6 +475,12 @@ export class LauncherScreens {
     this.#screen(connection).overlayPressed(id, itemId);
   }
 
+  /** A key or a drag on a grid overlay: taken only from the screen, for a
+   *  grid it shows. */
+  overlayInput(connection: string, id: string, input: GridInput): void {
+    this.#screen(connection).overlayInput(id, input);
+  }
+
   // ------------------------------------------------------------------------
 
   #join(screen: Screen) {
@@ -668,7 +677,8 @@ class ConnectedScreen implements Screen {
       },
       followRun: (runId) => this.#request({ request: 'followRun', runId }),
       runsChanged: () => this.#request({ request: 'runsChanged' }),
-      showOverlay: (view, onPress) => this.#showOverlay(view, onPress),
+      showOverlay: (view, onPress, onInput) =>
+        this.#showOverlay(view, onPress, onInput),
       hideOverlay: (id) => this.#hideOverlay(id),
     };
   }
@@ -684,11 +694,22 @@ class ConnectedScreen implements Screen {
     shown.onPress?.(press);
   }
 
+  /** A key or a drag on an overlay: only a grid it shows takes one. */
+  overlayInput(id: string, input: GridInput): void {
+    const shown = this.#overlays.get(id);
+    if (!shown) throw new Error('No overlay shows by that id.');
+    if (shown.view.content.kind !== 'grid') {
+      throw new Error('That overlay takes no keys.');
+    }
+    shown.onInput?.(input);
+  }
+
   /** Asks the screen for an overlay, as the screen will take it: one it
    *  would refuse isn't asked for. */
   #showOverlay(
     view: OverlayView,
     onPress?: (itemId: string | null) => void,
+    onInput?: (input: GridInput) => void,
   ): boolean {
     const checked = overlayOf(view);
     if (this.#gone || !checked) return false;
@@ -702,6 +723,7 @@ class ConnectedScreen implements Screen {
     }
     const shown: Shown = { view: checked, timer: null };
     if (onPress) shown.onPress = onPress;
+    if (onInput) shown.onInput = onInput;
     if (checked.ms !== undefined) {
       shown.timer = setTimeout(() => {
         if (this.#overlays.get(checked.id) === shown) {
@@ -920,8 +942,8 @@ function faceSlot(
     },
     followRun: (runId) => screen()?.followRun(runId),
     runsChanged: () => screen()?.runsChanged(),
-    showOverlay: (view, onPress) =>
-      screen()?.showOverlay?.(view, onPress) ?? false,
+    showOverlay: (view, onPress, onInput) =>
+      screen()?.showOverlay?.(view, onPress, onInput) ?? false,
     hideOverlay: (id) => screen()?.hideOverlay?.(id),
   };
 }

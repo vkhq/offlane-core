@@ -47,6 +47,7 @@ describe('the messages', () => {
       show: 'overlay',
       hide: 'overlayHide',
       pressed: 'launcher.overlayPressed',
+      input: 'launcher.overlayInput',
     });
   });
 });
@@ -205,5 +206,68 @@ describe('a press on an overlay', () => {
     assert.equal(overlayIdOf(''), null);
     assert.equal(overlayIdOf('x'.repeat(65)), null);
     assert.equal(overlayIdOf(3), null);
+  });
+});
+
+describe('a grid', () => {
+  const grid: OverlayView = {
+    type: 'overlay',
+    id: 'window-grid',
+    place: { frame: { x: 0, y: 25, width: 1440, height: 805 } },
+    content: {
+      kind: 'grid',
+      columns: 6,
+      rows: 4,
+      selected: { column: 4, row: 2, columns: 2, rows: 2 },
+      title: 'Drag across the cells',
+    },
+    clickThrough: false,
+  };
+  const withContent = (content: Record<string, unknown>) => ({
+    ...grid,
+    content: { ...grid.content, ...content },
+  });
+
+  test('is taken as it is, with nothing kept that isn’t named', () => {
+    assert.deepEqual(overlayOf(grid), grid);
+    assert.deepEqual(
+      overlayOf(
+        withContent({
+          html: '<b>x</b>',
+          selected: { column: 4, row: 2, columns: 2, rows: 2, extra: 1 },
+        }),
+      ),
+      grid,
+    );
+  });
+
+  test('is over a frame, takes the pointer, and stays until told to go', () => {
+    assert.equal(overlayOf({ ...grid, place: { at: 'centre' } }), null);
+    assert.equal(overlayOf({ ...grid, clickThrough: true }), null);
+    assert.equal(overlayOf({ ...grid, ms: 5000 }), null);
+  });
+
+  test('has a size within bounds, and covers cells on it', () => {
+    for (const bad of [
+      { columns: 1 },
+      { rows: 13 },
+      { columns: 2.5 },
+      { title: '' },
+      { title: 'x'.repeat(201) },
+      { selected: null },
+      { selected: { column: 5, row: 0, columns: 2, rows: 1 } },
+      { selected: { column: 0, row: 3, columns: 1, rows: 2 } },
+      { selected: { column: 0, row: 0, columns: 0, rows: 1 } },
+      { selected: { column: -1, row: 0, columns: 1, rows: 1 } },
+      { selected: { column: 0, row: 0, columns: 1 } },
+      { selected: { column: '0', row: 0, columns: 1, rows: 1 } },
+    ]) {
+      assert.equal(overlayOf(withContent(bad)), null, JSON.stringify(bad));
+    }
+  });
+
+  test('takes no press: what is done on it comes as input', () => {
+    assert.equal(overlayPress(grid, null), undefined);
+    assert.equal(overlayPress(grid, 'a'), undefined);
   });
 });

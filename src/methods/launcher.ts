@@ -35,6 +35,7 @@ import { isValidAccelerator } from '../../shared/launcher/hotkey';
 import { checkFrom } from '../../shared/launcher/keysPage';
 import { checkTypedRequest } from '../../shared/launcher/params';
 import { overlayIdOf } from '../../shared/launcher/overlay';
+import { readGridInput } from '../../shared/windows/grid';
 import {
   PERMISSIONS,
   type Permission,
@@ -130,6 +131,7 @@ export type LauncherScreenMethods = Pick<
   | 'hotkeyResult'
   | 'hotkeyPressed'
   | 'overlayPressed'
+  | 'overlayInput'
   | 'chosen'
   | 'context'
   | 'carriedOut'
@@ -773,6 +775,19 @@ export function launcherMethods({
       // row it lists, does anything.
       ({ id, itemId }, ctx) =>
         screens.overlayPressed(connection(ctx), id, itemId),
+    ),
+    launcherMethod(
+      'launcher.overlayInput',
+      (raw) => {
+        const { id, input } = only(raw, ['id', 'input']);
+        const overlay = overlayIdOf(id);
+        if (overlay === null) throw new Error('Not an overlay');
+        const read = readGridInput(input);
+        if (read === null) throw new Error('Not a key or a drag on a grid');
+        return { id: overlay, input: read };
+      },
+      // Only a grid the screen was asked to show takes it.
+      ({ id, input }, ctx) => screens.overlayInput(connection(ctx), id, input),
     ),
     launcherMethod('launcher.chosen', checkChosen, (chosen, ctx) =>
       screens.chosen(

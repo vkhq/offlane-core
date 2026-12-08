@@ -528,6 +528,10 @@ export interface LauncherSettings {
    *  side, and between them and the display's edges. */
   windowGap: number;
   screenEdgeGap: number;
+  /** Window Layouts: how many columns and rows the window grid cuts a
+   *  display into. */
+  gridColumns: number;
+  gridRows: number;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to

@@ -669,6 +669,41 @@ describe('what is kept', () => {
       assert.throws(() => checkPatch({ screenEdgeGap: bad }), /gap/);
     }
   });
+
+  test('the grid’s columns and rows from Settings are checked before they are kept', () => {
+    assert.deepEqual(checkPatch({ gridColumns: 8, gridRows: 2 }), {
+      gridColumns: 8,
+      gridRows: 2,
+    });
+    for (const bad of [1, 13, 2.5, '6', null]) {
+      assert.throws(() => checkPatch({ gridColumns: bad }), /columns/);
+      assert.throws(() => checkPatch({ gridRows: bad }), /rows/);
+    }
+  });
+
+  test('the grid’s size in the launcher’s file, as it starts unless changed', () => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'windowgrid-')));
+    try {
+      const file = path.join(dir, 'launcher.json');
+      const store = new LauncherStore(file);
+      assert.equal(store.getSettings().gridColumns, 6);
+      assert.equal(store.getSettings().gridRows, 4);
+      store.setSettings({ gridColumns: 12, gridRows: 3 });
+      store.flush();
+      const again = new LauncherStore(file);
+      assert.equal(again.getSettings().gridColumns, 12);
+      assert.equal(again.getSettings().gridRows, 3);
+      writeFileSync(
+        file,
+        JSON.stringify({ v: 1, settings: { gridColumns: 40, gridRows: 'x' } }),
+      );
+      const bad = new LauncherStore(file);
+      assert.equal(bad.getSettings().gridColumns, 6);
+      assert.equal(bad.getSettings().gridRows, 4);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('as launcher rows', () => {
