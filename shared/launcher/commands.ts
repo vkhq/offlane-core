@@ -12,6 +12,7 @@ import { FORGET_DISPLAYS_COMMAND, SAVE_DISPLAYS_COMMAND } from './displays';
 import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
 import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
+import { WORK_SESSION_COMMANDS } from './workSessions';
 import {
   MUTE_MICS_COMMAND,
   NEXT_OUTPUT_COMMAND,
@@ -167,6 +168,7 @@ export const APP_COMMANDS = [
   PICK_COLOUR_COMMAND,
   RECENT_COLOURS_COMMAND,
   IDLE_CLOSER_COMMAND,
+  ...WORK_SESSION_COMMANDS,
   NEXT_OUTPUT_COMMAND,
   SOUND_OUTPUTS_COMMAND,
   MUTE_MICS_COMMAND,
@@ -1066,7 +1068,7 @@ export function checkRunRequest(
 
 /** The commands that are asked for twice. */
 const asksTwice = new Set<string>(
-  SYSTEM_COMMANDS.filter((command) => 'confirm' in command).map(({ id }) => id),
+  APP_COMMANDS.filter((command) => 'confirm' in command).map(({ id }) => id),
 );
 
 /** Whether an item may have a hotkey: not one that is asked for twice, as

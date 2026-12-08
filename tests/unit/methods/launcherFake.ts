@@ -24,6 +24,12 @@ export function fakeLauncherService() {
   const keysPage = { rows: [], total: 0, suggestions: [], systemKnown: true };
   const schemes = { schemes: [], chosen: 'offlane', appearance: 'dark' };
   const saved = { view: schemes, id: 'custom-1' };
+  const none = { sessions: 0, completed: 0, worked: 0 };
+  const work = {
+    running: null,
+    lists: [],
+    totals: { today: none, week: none, all: none },
+  };
   const service = {
     state: answer('state', {
       enabledExternal: [],
@@ -112,6 +118,13 @@ export function fakeLauncherService() {
       remove: answer('schemes.remove', schemes),
       importFrom: answer('schemes.importFrom', saved),
       switchTo: answer('schemes.switchTo', schemes),
+    },
+    workSessions: {
+      state: answer('workSessions.state', work),
+      saveList: answer('workSessions.saveList'),
+      deleteList: answer('workSessions.deleteList'),
+      history: answer('workSessions.history', { sessions: [], more: false }),
+      forgetHistory: answer('workSessions.forgetHistory'),
     },
     settings: {
       state: answer('settings.state', state),

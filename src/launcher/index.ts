@@ -176,6 +176,8 @@ import { Characters } from './features/characters';
 import { ScreenshotFinder } from './features/screenshotFinder';
 import { DisplayKeeper } from './features/displayKeeper';
 import { IdleCloser } from './features/idleCloser';
+import { WorkSessions } from './features/workSessions';
+import type { WorkSessionLine } from '../../shared/launcher/workSessions';
 import { Sound, type SoundHelper } from './features/sound';
 import { readCharacterNames } from './features/characterNames';
 import { MenuSearch } from './features/menuSearch';
@@ -600,6 +602,12 @@ export interface LauncherService {
   schemes: Pick<
     Schemes,
     'view' | 'save' | 'remove' | 'importFrom' | 'switchTo'
+  >;
+  /** Work Sessions, for a face's own pages: the state, the lists saved and
+   *  the history. Each argument is untrusted. */
+  workSessions: Pick<
+    WorkSessions,
+    'state' | 'saveList' | 'deleteList' | 'history' | 'forgetHistory'
   >;
   settings: LauncherSettingsService;
   /** Forgets everything it keeps, settings too, and starts afresh. */
@@ -1096,6 +1104,7 @@ export function createLauncherService(
     run: (job) => {
       if (job.kind === SWEEP_JOB) void sweepClipboard();
       else if (job.kind === BACKUP_JOB) void backups.due();
+      else if (workSessions.due(job)) return;
       else if (!system.due(job)) timers.ended(job);
     },
     changed: () => face.syncMenuBar(),
@@ -1588,6 +1597,22 @@ export function createLauncherService(
     ownBundleId: brand.appBundleId,
     hidden: deps.hidden,
   });
+  // Work Sessions: a goal and a length, with apps kept away meanwhile.
+  // Offlane's own is never kept away.
+  const workSessions: WorkSessions = new WorkSessions({
+    native: deps.native,
+    kept: () => store.workSessions(),
+    keep: (kept) => store.saveWorkSessions(kept),
+    scheduler,
+    views,
+    tell: (title, body) => notify(title, body),
+    changed: () => face.syncMenuBar(),
+    nameOf: (bundleId) =>
+      apps?.list().find((app) => app.bundleId === bundleId)?.name ?? null,
+    ownBundleId: brand.appBundleId,
+    hidden: deps.hidden,
+    locale: deps.locale,
+  });
   // Removing an app and what it left; never Offlane's own.
   const appRemover = new AppRemover({
     home: deps.home,
@@ -1827,6 +1852,7 @@ export function createLauncherService(
     displays,
     menuSearch,
     idleCloser,
+    workSessions,
     sound,
     windowList,
     travel,
@@ -2030,6 +2056,7 @@ export function createLauncherService(
     pictureQueue.start();
     displays.start();
     idleCloser.start();
+    workSessions.start();
     sound.start();
     gauges.sync();
     void syncClipboard();
@@ -2077,8 +2104,9 @@ export function createLauncherService(
     inputSwitch.hid();
     // The displays aren't put back while it is off.
     displays.stop();
-    // Nor are idle apps quit.
+    // Nor are idle apps quit, nor apps kept away for a work session.
     idleCloser.stop();
+    workSessions.stop();
     // Nor are sound devices watched, and the microphones are put back, as
     // no menu bar sign would say they are muted.
     sound.stop();
@@ -2443,6 +2471,8 @@ export function createLauncherService(
     displays.sync();
     // So did the apps quit when idle: none is watched or quit.
     idleCloser.sync();
+    // And any work session, with its job and its watch on apps.
+    workSessions.settle();
     // And what sound kept: no device is watched or changed.
     sound.sync();
     setConfirmTime(store.getSettings().confirmSeconds * 1000);
@@ -3024,6 +3054,8 @@ export function createLauncherService(
       ...awakeOf(system.awakeLine()),
       // Only while the microphones are muted.
       ...(sound.micsMuted() && { micsMuted: true as const }),
+      // Only while a work session runs.
+      ...workSessionOf(workSessions.menuLine()),
       hotkey,
       downloads: deps.manager.list(),
       runs: quickRuns
@@ -3056,6 +3088,7 @@ export function createLauncherService(
     walkthroughNext: (from) => walkthrough.next(from),
     walkthroughSkip: () => walkthrough.skip(),
     schemes,
+    workSessions,
     settings,
     reset,
     clearClipboard,
@@ -3067,6 +3100,7 @@ export function createLauncherService(
       // Not left off by a core that won't be there to turn it back on.
       bluetoothSleep.stop();
       idleCloser.stop();
+      workSessions.stop();
       // The microphones stay muted, if they are, for when it starts again.
       sound.stop();
       diskImages.stop();
@@ -3091,6 +3125,10 @@ export function createLauncherService(
 
 /** The menu's line for a Mac kept awake, where there is one. */
 const awakeOf = (awake: string | null) => (awake === null ? {} : { awake });
+
+/** The menu's work session, only while one runs. */
+const workSessionOf = (line: WorkSessionLine | null) =>
+  line === null ? {} : { workSession: line };
 
 /** An app chosen, by its bundle id and name; null if none was chosen. */
 async function chooseApp(

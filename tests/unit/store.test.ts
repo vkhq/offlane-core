@@ -414,6 +414,7 @@ test('reset forgets everything, settings too, at once', () => {
     displays: [],
     colours: [],
     idleCloser: { minutes: 60, apps: [] },
+    workSessions: { lists: [], running: null, history: [] },
     sound: { cycle: [], speakerVolume: null, micsMuted: false, saved: [] },
     windowSets: { layouts: [], commands: [] },
   });
