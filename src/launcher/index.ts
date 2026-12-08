@@ -186,6 +186,7 @@ import {
   SystemHotkeys,
 } from './features/systemHotkeys';
 import { Timers } from './features/timers';
+import { BrowserTabs } from './browserTab';
 import { FOLDER_LEVELS, FOLDER_MS, scanFolder } from './folders';
 import { Held } from './held';
 import { valuesOf } from './heldRun';
@@ -954,6 +955,12 @@ export function createLauncherService(
   /** The one thing chosen, or null. */
   const chooseOne = async (choice: Choice) =>
     (await face.choose(choice))[0] ?? null;
+  // The tab in front in the browser in front, asked only when something run
+  // needs it. Never in the tests' hidden mode: no real browser is asked.
+  const browserTabs = new BrowserTabs({
+    front: () => deps.native()?.frontmostApp() ?? null,
+  });
+  const browserTab = deps.hidden ? undefined : () => browserTabs.read();
   // The links the person saved.
   const quicklinks = new Quicklinks({
     store,
@@ -995,6 +1002,7 @@ export function createLauncherService(
         () => true,
         () => false,
       ),
+    browserTab,
   });
   /** The panel goes, now: what is asked next needs it out of the way. */
   const hidePanel = async () => {
@@ -1217,6 +1225,7 @@ export function createLauncherService(
     },
     locale: deps.locale,
     lastAnswer: () => store.calcHistory()[0]?.copy,
+    browserTab,
     use: {
       pasteReady: () => face.pasteReady(),
       paste: (content, back) =>

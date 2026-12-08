@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import { NO_BROWSER, type TabAnswer } from '../../src/launcher/browserTab';
 import { LauncherDatabase } from '../../src/launcher/database';
 import { DB_FILE, type KeySealer } from '../../src/launcher/db';
 import { ClipHistory } from '../../src/launcher/features/clipboard/history';
@@ -72,6 +73,15 @@ async function setUp({ dir = newDir() } = {}) {
     selected: 'what is selected' as string | null,
     importFile: null as string | null,
     aliases: {} as Record<string, string>,
+    /** What asking for the browser's tab gives; null as no browser. */
+    tab: {
+      kind: 'tab',
+      tab: {
+        url: 'https://example.com/page',
+        title: 'A Page',
+        domain: 'example.com',
+      },
+    } as TabAnswer | null,
   };
   const snippets = new Snippets({
     database,
@@ -88,6 +98,11 @@ async function setUp({ dir = newDir() } = {}) {
     aliasOwner: (alias) => state.aliases[alias.toLowerCase()] ?? null,
     locale: () => 'en-GB',
     lastAnswer: () => store.calcHistory()[0]?.copy,
+    browserTab: async () => {
+      calls.push('read tab');
+      if (!state.tab) throw new Error(NO_BROWSER);
+      return state.tab;
+    },
     use: {
       pasteReady: () => state.ready,
       paste: async (content, back) => {
@@ -459,6 +474,47 @@ describe('snippets', () => {
     store.recordCalc({ result: '1,234 km', copy: '1234 km', expression: 'x' });
     await run(idOf('Sum'), 'insert-snippet');
     assert.ok(calls.includes('paste Total: 1234 km. ←0'));
+    snippets.stop();
+  });
+
+  test('{browser-tab} is the page in front, asked before the panel hides', async () => {
+    const { create, run, idOf, calls, snippets } = await setUp();
+    await create({
+      name: 'Cite',
+      text: '[{browser-tab part="title"}]({browser-tab}) on {browser-tab part=domain}',
+    });
+    await run(idOf('Cite'), 'insert-snippet');
+    assert.deepEqual(calls.slice(0, 2), ['read tab', 'hide']);
+    assert.ok(
+      calls.includes(
+        'paste [A Page](https://example.com/page) on example.com ←0',
+      ),
+    );
+    calls.length = 0;
+    await create({ name: 'Plain', text: 'No tab here' });
+    await run(idOf('Plain'), 'insert-snippet');
+    assert.ok(!calls.includes('read tab'));
+    snippets.stop();
+  });
+
+  test('{browser-tab} with no browser, or one that refuses, inserts nothing', async () => {
+    const { create, run, idOf, calls, state, snippets } = await setUp();
+    await create({ name: 'Link', text: '{browser-tab}' });
+    calls.length = 0;
+    state.tab = null;
+    await assert.rejects(
+      async () => run(idOf('Link'), 'insert-snippet'),
+      /^Error: No browser is in front$/,
+    );
+    assert.deepEqual(calls, ['read tab']);
+    calls.length = 0;
+    state.tab = { kind: 'refused', browser: 'Brave Browser' };
+    assert.deepEqual(await run(idOf('Link'), 'copy-snippet'), {
+      kind: 'done',
+      hide: false,
+      refused: 'Allow Offlane to control Brave Browser',
+    });
+    assert.deepEqual(calls, ['read tab']);
     snippets.stop();
   });
 
