@@ -187,10 +187,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
   let told = '';
 
   const state = (): AccountState => {
-    const waiting = pending.waiting() ?? adopting;
-    return waiting
-      ? { kind: 'signingIn', since: waiting.since }
-      : session.state();
+    const waiting = pending.waiting();
+    if (waiting) return { kind: 'signingIn', since: waiting.since };
+    // The link came back: the person is shown that it is being finished.
+    if (adopting)
+      return { kind: 'signingIn', since: adopting.since, finishing: true };
+    return session.state();
   };
 
   /** Tells the state if it isn't the one last told. */
@@ -282,6 +284,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
       const mine = { since };
       adopting = mine;
       try {
+        // The link came back: a face may now show the sign-in being finished.
+        tell();
         await session.adopt(tokens);
       } finally {
         if (adopting === mine) adopting = null;

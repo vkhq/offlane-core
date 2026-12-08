@@ -114,7 +114,13 @@ let made = 0;
 
 /** The methods over a real service. Requests are noted and answered by a
  *  fake of the sign-in service; no timer ever fires. */
-function rig(options: { accounts?: 'on' | 'off' } = {}) {
+function rig(
+  options: {
+    accounts?: 'on' | 'off';
+    /** Awaited before the person is looked up, as the session is kept. */
+    lookup?: () => Promise<void>;
+  } = {},
+) {
   const dir = path.join(root, String((made += 1)), 'account');
   const requests: {
     url: string;
@@ -137,7 +143,8 @@ function rig(options: { accounts?: 'on' | 'off' } = {}) {
     }
     if (url.includes('accounts:signInWithCustomToken'))
       return answer({ idToken: ID, refreshToken: REFRESH, expiresIn: '3600' });
-    if (url.includes('accounts:lookup'))
+    if (url.includes('accounts:lookup')) {
+      await options.lookup?.();
       return answer({
         users: [
           {
@@ -148,6 +155,7 @@ function rig(options: { accounts?: 'on' | 'off' } = {}) {
           },
         ],
       });
+    }
     if (url.includes('/token'))
       return answer({
         id_token: ID,
@@ -378,7 +386,11 @@ describe('the account as methods', () => {
       problem: null,
     };
     assert.deepEqual(value(await call('account.get')), signedIn);
-    assert.deepEqual(told, [{ kind: 'signingIn', since: START }, signedIn]);
+    assert.deepEqual(told, [
+      { kind: 'signingIn', since: START },
+      { kind: 'signingIn', since: START, finishing: true },
+      signedIn,
+    ]);
     assert.equal(holdsToken(told), false);
     assert.equal(holdsToken(value(await call('account.refresh'))), false);
     await account.settled();
@@ -391,6 +403,40 @@ describe('the account as methods', () => {
     assert.ok(
       'error' in (await call('account.finishSignIn', { code: CODE, state })),
     );
+  });
+
+  test('waiting in the browser is not finishing; keeping the session is', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { call, begin, told } = rig({ lookup: () => held });
+    const { state } = await begin();
+    const waiting = value<AccountState>(await call('account.get'));
+    assert.deepEqual(waiting, { kind: 'signingIn', since: START });
+    assert.equal('finishing' in waiting, false);
+    const finished = call('account.finishSignIn', { code: CODE, state });
+    // The link has come back, and the session is still being kept.
+    while (told.length < 2) await new Promise((r) => setImmediate(r));
+    const finishing = { kind: 'signingIn', since: START, finishing: true };
+    assert.deepEqual(told, [waiting, finishing]);
+    assert.deepEqual(value(await call('account.get')), finishing);
+    release();
+    value(await finished);
+    assert.equal(told.length, 3);
+    assert.equal(told.at(-1)?.kind, 'signedIn');
+  });
+
+  test('a session that can’t be kept ends finishing as it was before', async () => {
+    const { call, begin, told } = rig({
+      lookup: () => Promise.reject(new Error('No answer.')),
+    });
+    const { state } = await begin();
+    errorOf(await call('account.finishSignIn', { code: CODE, state }));
+    assert.deepEqual(told, [
+      { kind: 'signingIn', since: START },
+      { kind: 'signingIn', since: START, finishing: true },
+      { kind: 'signedOut' },
+    ]);
+    assert.deepEqual(value(await call('account.get')), { kind: 'signedOut' });
   });
 
   test('a link for no waiting sign-in is refused, and changes nothing', async () => {
@@ -616,6 +662,7 @@ describe('the account in the API schema', () => {
       'checkedAt',
       'email',
       'emailVerified',
+      'finishing',
       'kind',
       'name',
       'plan',

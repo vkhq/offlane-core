@@ -21,7 +21,13 @@ export type AccountState =
   | { kind: 'unavailable' }
   | { kind: 'signedOut' }
   /** A sign-in is waiting to be finished in the browser, since `since`. */
-  | { kind: 'signingIn'; since: number }
+  | {
+      kind: 'signingIn';
+      since: number;
+      /** Set once the sign-in's link has come back and its session is being
+       *  kept; absent while it still waits in the browser. */
+      finishing?: true;
+    }
   | {
       kind: 'signedIn';
       user: AccountPerson;
