@@ -73,6 +73,24 @@ export interface ExcludedApp {
   name: string;
 }
 
+/**
+ * Whether the text in a copied picture may be read, so the picture is found
+ * by it. Never where copies are kept in memory only: an engine reads a file,
+ * and nothing copied is written to disk then. Never one copied in an app
+ * that is left alone, should one be kept from before the app was: a copy
+ * knows its app by name only, so names are compared.
+ */
+export function readsPictureText(
+  persist: ClipPersist,
+  app: string | null,
+  excluded: readonly ExcludedApp[],
+): boolean {
+  if (persist === 'memory') return false;
+  if (app === null) return true;
+  const name = app.trim().toLowerCase();
+  return !excluded.some((one) => one.name.trim().toLowerCase() === name);
+}
+
 /** The most there can be. */
 export const MAX_EXCLUDED = 100;
 

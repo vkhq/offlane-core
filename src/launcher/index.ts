@@ -22,6 +22,7 @@ import {
   isRetention,
   MAX_EXCLUDED,
   readExcluded,
+  readsPictureText,
 } from '../../shared/launcher/clipboard';
 import {
   isDecimalSetting,
@@ -148,6 +149,7 @@ import {
 import { ClipboardExpiry } from './features/clipboard/expiry';
 import { ClipboardFeature, SWEEP_JOB } from './features/clipboard/feature';
 import { ClipHistory } from './features/clipboard/history';
+import { ClipPictures } from './features/clipboard/pictureText';
 import { pastePlain } from './features/clipboard/plain';
 import { ClipboardView } from './features/clipboard/view';
 import { ClipboardWatcher } from './features/clipboard/watcher';
@@ -206,6 +208,8 @@ import { drawWithScript, SystemIcons } from './providers/systemIcons';
 import { AppUsage, type AppUses } from './providers/usage';
 import { AppSearch, checkSearch } from './search';
 import { Scheduler } from './scheduler';
+import { type ReadPicture, ReadQueue } from './screenshots/queue';
+import { pictureReader } from './screenshots/read';
 import { LauncherStore } from './store';
 import { createLauncherUsage, type LauncherUsageDeps } from './usage';
 import { Views } from './views';
@@ -406,6 +410,9 @@ export interface LauncherServiceDeps {
    *  the calculator converts money with. Without it none are asked for,
    *  and those kept on disk, if any, are used. */
   fetchRates?: FetchRates;
+  /** Reads the text in a picture, in place of this Mac's engines; for
+   *  tests. */
+  readPicture?: ReadPicture;
   /** Calls `fn` each time the Mac wakes. */
   onWake: (fn: () => void) => void;
   /** Calls `fn` each time the Mac is about to sleep or its screen locks. */
@@ -567,6 +574,10 @@ const OPEN_SETTINGS_HINT =
 /** Where a copied picture is written for a tool to open: the system's
  *  temporary folder, which on macOS is the person's own. */
 const clipboardImages = path.join(tmpdir(), 'offlane-clipboard');
+
+/** Where a copied picture is written while its text is read, and no
+ *  longer: beside those, so the two are never taken for one another. */
+const clipboardReading = path.join(tmpdir(), 'offlane-clipboard-reading');
 
 /**
  * Starts the launcher's service: what it remembers and its settings, and,
@@ -945,11 +956,25 @@ export function createLauncherService(
     dir: launcherDir,
     sealer: deps.keys,
   });
-  // What was copied.
+  // Reads the text in pictures, one at a time and never in a hurry, for
+  // every feature that finds pictures by their text: each adds itself as a
+  // source. It runs while the launcher is on.
+  const pictureQueue = new ReadQueue({
+    read: deps.readPicture ?? pictureReader(),
+  });
+  // What was copied. A copied picture's text is read on that queue, unless
+  // it was copied in an app whose copies are left alone.
   const history = new ClipHistory({
     database,
     persist: () => store.getSettings().clipboardHistory.persist,
+    readable: (app) => {
+      const { persist, excludedApps } = store.getSettings().clipboardHistory;
+      return readsPictureText(persist, app, excludedApps);
+    },
+    unread: () => pictureQueue.poke(),
   });
+  const clipPictures = new ClipPictures({ history, dir: clipboardReading });
+  pictureQueue.addSource(clipPictures);
   const watcher = new ClipboardWatcher({
     source: {
       has: (format) => deps.pasteboard.has(format),
@@ -1596,6 +1621,7 @@ export function createLauncherService(
     bindings.sync();
     apps = startApps();
     face.syncMenuBar();
+    pictureQueue.start();
     void syncClipboard();
     snippets
       .start()
@@ -1639,6 +1665,7 @@ export function createLauncherService(
     on = false;
     bindings.sync();
     face.syncMenuBar();
+    pictureQueue.stop();
     void syncClipboard();
   };
 
@@ -1821,8 +1848,11 @@ export function createLauncherService(
           );
           // Not said that they may go: it stays as it was, to be asked.
           if (confirmDelete > 0) delete change.persist;
-          // The pictures written out for tools go with them.
-          else await removeOldImageFiles(clipboardImages, Date.now(), true);
+          // The pictures written out for tools, or to be read, go with them.
+          else {
+            await removeOldImageFiles(clipboardImages, Date.now(), true);
+            await clipPictures.removeFiles();
+          }
         } catch (error) {
           await syncClipboard();
           throw error;
@@ -1845,6 +1875,7 @@ export function createLauncherService(
     try {
       await history.clear();
       await removeOldImageFiles(clipboardImages, Date.now(), true);
+      await clipPictures.removeFiles();
     } finally {
       await syncClipboard();
     }
@@ -1860,6 +1891,7 @@ export function createLauncherService(
       // What the launcher learnt of snippets that are gone.
       store.forgetWhere((itemId) => snippetIdOf(itemId) !== null);
       await removeOldImageFiles(clipboardImages, Date.now(), true);
+      await clipPictures.removeFiles();
     } finally {
       await syncClipboard();
     }
@@ -2011,6 +2043,8 @@ export function createLauncherService(
         );
       // Pictures written out for tools a day or more ago.
       void removeOldImageFiles(clipboardImages);
+      // Any written out to be read when the launcher last ended.
+      void clipPictures.removeFiles();
       // Its wait stands still while the Mac sleeps.
       deps.onWake(() => {
         scheduler.arm();

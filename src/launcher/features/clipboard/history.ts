@@ -1,14 +1,18 @@
 // What was copied, kept in the launcher's encrypted database (../../db.ts):
 // each copy's content sealed, its kind and times plain, and a picture's full
 // image in a sealed blob beside its thumbnail. Copying the same thing again
-// moves it to the top instead of keeping it twice. The database is shared
+// moves it to the top instead of keeping it twice. A picture is also found
+// by the text in it, once that has been read: its row says how far reading
+// has got, so one that is waiting stays so over a restart, and the text is
+// sealed as all content is. The database is shared
 // (../../database.ts): turning clipboard history off lets go of it, and
 // clearing it deletes only copies.
 //
 // Kept in memory only, instead, the same table is made in a database that
 // has no file, with pictures beside it in memory too: nothing copied is
-// written to disk, and all of it is gone once it is closed. No Electron
-// import, so unit tests can load it.
+// written to disk, and all of it is gone once it is closed. A picture's text
+// isn't read then, as an engine reads a file. No Electron import, so unit
+// tests can load it.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -24,6 +28,10 @@ import {
   MAX_MEMORY_CLIP_BYTES,
   MAX_MEMORY_CLIPS,
 } from '../../../../shared/launcher/clipboard';
+import {
+  type TextEngine,
+  retryAfter,
+} from '../../../../shared/launcher/screenshots';
 
 import type { LauncherDatabase } from '../../database';
 import {
@@ -173,6 +181,14 @@ const rowOf = (row: Row): ClipRow => ({
   app: row.source_app,
 });
 
+/** A picture whose text is to be read. */
+export interface UnreadPicture {
+  id: number;
+  /** When it was first copied: an id is used again once its copy is
+   *  deleted, and this tells the two apart. */
+  created: number;
+}
+
 export interface HistoryDeps {
   /** The launcher's database, which opens it for clipboard history. */
   database: Pick<
@@ -183,6 +199,12 @@ export interface HistoryDeps {
    *  said. */
   persist?: () => ClipPersist;
   now?: () => number;
+  /** Whether the text in a picture copied in this app, by its name, may
+   *  be read; any may if it isn't said. Asked each time one's turn comes,
+   *  so an app left alone since its picture was kept counts too. */
+  readable?: (app: string | null) => boolean;
+  /** Told that there may be a picture whose text is to be read. */
+  unread?: () => void;
   /** The most kept, and the most space, pinned ones aside; for tests. */
   limits?: { clips: number; bytes: number };
 }
@@ -263,16 +285,29 @@ export class ClipHistory {
     this.problem = null;
     this.db = db;
     await this.removeOrphans(db);
+    // Pictures kept before it was closed may still wait to be read.
+    this.deps.unread?.();
     return true;
   }
 
-  /** Every text kept, decrypted, for the search index. */
+  /** Every text kept, decrypted, for the search index: a picture's is the
+   *  text read from it, if any has been. */
   private *texts(db: ClipStore): Generator<{ id: number; text: string }> {
     const rows = db.sql
-      .prepare("SELECT id, body FROM clip WHERE kind != 'image'")
-      .iterate() as Iterable<{ id: number; body: Uint8Array }>;
-    for (const { id, body } of rows) {
-      yield { id, text: db.unseal(body).toString().slice(0, INDEXED) };
+      .prepare(
+        `SELECT id, kind, body, text FROM clip
+           WHERE kind != 'image' OR text IS NOT NULL`,
+      )
+      .iterate() as Iterable<{
+      id: number;
+      kind: string;
+      body: Uint8Array;
+      text: Uint8Array | null;
+    }>;
+    for (const { id, kind, body, text } of rows) {
+      const sealed = kind === 'image' ? text : body;
+      if (!sealed) continue;
+      yield { id, text: db.unseal(sealed).toString().slice(0, INDEXED) };
     }
   }
 
@@ -460,8 +495,8 @@ export class ClipHistory {
           .prepare(
             `INSERT INTO clip
                (kind, created, last_used, size, width, height, hash, body, blob,
-                source_app)
-             VALUES ('image', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                source_app, text_state)
+             VALUES ('image', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             now,
@@ -473,9 +508,12 @@ export class ClipHistory {
             db.seal(image.thumbnail),
             blob,
             app,
+            // In memory only, its text is never read: that needs a file.
+            this.memory ? null : 'waiting',
           ).lastInsertRowid,
       );
       this.trim();
+      if (!this.memory) this.deps.unread?.();
       return id;
     } catch (error) {
       await db.removeBlobs([blob]);
@@ -638,6 +676,102 @@ export class ClipHistory {
       | { blob: string | null }
       | undefined;
     return db && row?.blob ? db.readBlob(row.blob) : null;
+  }
+
+  /** The pictures waiting to have their text read, the last copied first,
+   *  as that is the likeliest to be looked for. None in memory only, and
+   *  none copied in an app whose copies aren't to be read. */
+  private unreadPictures(db: ClipStore): {
+    id: number;
+    created: number;
+    text_retry_at: number;
+  }[] {
+    if (this.memory) return [];
+    const rows = db.sql
+      .prepare(
+        `SELECT id, created, source_app, text_retry_at FROM clip
+           WHERE kind = 'image' AND text_state = 'waiting'
+           ORDER BY last_used DESC, id DESC`,
+      )
+      .all() as {
+      id: number;
+      created: number;
+      source_app: string | null;
+      text_retry_at: number;
+    }[];
+    const readable = this.deps.readable;
+    return readable ? rows.filter((row) => readable(row.source_app)) : rows;
+  }
+
+  /** The picture whose text to read next, if one's turn has come. */
+  nextUnread(now: number): UnreadPicture | null {
+    const db = this.db;
+    if (!db) return null;
+    const row = this.unreadPictures(db).find((one) => one.text_retry_at <= now);
+    return row ? { id: row.id, created: row.created } : null;
+  }
+
+  /** When the first picture held back comes due; null if none waits. */
+  unreadDue(): number | null {
+    const db = this.db;
+    if (!db) return null;
+    const dues = this.unreadPictures(db).map((one) => one.text_retry_at);
+    return dues.length > 0 ? Math.min(...dues) : null;
+  }
+
+  /** A picture's text was read: it is found by it from now on. Nothing is
+   *  kept if the picture was deleted meanwhile. */
+  setImageText(
+    { id, created }: UnreadPicture,
+    text: string,
+    engine: TextEngine,
+  ): void {
+    const db = this.db;
+    if (!db || this.memory) return;
+    const kept = text.slice(0, INDEXED);
+    const { changes } = db.sql
+      .prepare(
+        `UPDATE clip SET text_state = 'read', text_engine = ?, text = ?
+           WHERE id = ? AND created = ? AND text_state = 'waiting'`,
+      )
+      .run(engine, db.seal(kept), id, created);
+    if (Number(changes) > 0) this.index?.set(id, kept);
+  }
+
+  /** A picture couldn't be read: it waits longer each time, and after the
+   *  last try is given up on. */
+  imageUnread({ id, created }: UnreadPicture, now: number): void {
+    const db = this.db;
+    if (!db || this.memory) return;
+    const row = db.sql
+      .prepare(
+        `SELECT text_tries FROM clip
+           WHERE id = ? AND created = ? AND text_state = 'waiting'`,
+      )
+      .get(id, created) as { text_tries: number } | undefined;
+    if (!row) return;
+    const tries = row.text_tries + 1;
+    const wait = retryAfter(tries);
+    db.sql
+      .prepare(
+        `UPDATE clip SET text_tries = ?, text_state = ?, text_retry_at = ?
+           WHERE id = ?`,
+      )
+      .run(
+        tries,
+        wait === null ? 'failed' : 'waiting',
+        wait === null ? 0 : now + wait,
+        id,
+      );
+  }
+
+  /** The text read from a picture; null for none, or for what isn't one. */
+  imageText(id: number): string | null {
+    const db = this.db;
+    const row = db?.sql
+      .prepare("SELECT text FROM clip WHERE id = ? AND kind = 'image'")
+      .get(id) as { text: Uint8Array | null } | undefined;
+    return db && row?.text ? db.unseal(row.text).toString() : null;
   }
 
   /** The hash a copy is known by. */
