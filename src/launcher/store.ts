@@ -113,6 +113,10 @@ import {
   type IdleCloserKept,
   readIdleCloser,
 } from '../../shared/launcher/idleCloser';
+import {
+  readWorkSessions,
+  type WorkSessionsKept,
+} from '../../shared/launcher/workSessions';
 import { isGap } from '../../shared/windows/layout';
 import { DEFAULT_GRID, isGridSide } from '../../shared/windows/grid';
 import { readWindowSets, type WindowSets } from '../../shared/windows/saved';
@@ -179,6 +183,9 @@ export interface LauncherData {
   /** Idle App Closer: the apps quit once unused, and after how long; off
    *  while none is chosen. */
   idleCloser: IdleCloserKept;
+  /** Work Sessions: the lists saved, the session under way, and those that
+   *  ended. */
+  workSessions: WorkSessionsKept;
   /** Sound: the outputs Next Output goes through, the speakers' volume
    *  once headphones go, and the microphones muted, with how each was. */
   sound: SoundKept;
@@ -227,6 +234,7 @@ const empty = (): LauncherData => ({
   displays: [],
   colours: [],
   idleCloser: { ...IDLE_CLOSER_OFF, apps: [] },
+  workSessions: { lists: [], running: null, history: [] },
   sound: { ...SOUND_OFF, cycle: [], saved: [] },
   windowSets: { layouts: [], commands: [] },
 });
@@ -696,9 +704,10 @@ export class LauncherStore {
    * What a backup carries of launcher.json: all of it but what belongs to
    * this Mac as it is now. Timers under way would be long over, its
    * displays and sound devices are no other Mac's, and no file turns on
-   * quitting apps or mutes microphones; the scripts approved, their key and
-   * their folder are never carried, so that no file can approve a script
-   * or turn script commands on.
+   * quitting apps or mutes microphones. A work session under way stays
+   * here, as no file starts one; its lists and history go. The scripts
+   * approved, their key and their folder are never carried, so that no
+   * file can approve a script or turn script commands on.
    */
   backup(): Record<string, unknown> {
     const {
@@ -708,17 +717,18 @@ export class LauncherStore {
       displays: _displays,
       idleCloser: _idleCloser,
       sound: _sound,
+      workSessions: { running: _running, ...workSessions },
       settings: { scriptsFolder: _folder, ...settings },
       ...rest
     } = this.snapshot();
-    return { ...rest, settings };
+    return { ...rest, workSessions, settings };
   }
 
   /**
    * Keeps what restoring a backup came to, read as the file on disk is, so
    * that nothing unsound is kept. The settings, the timers, the displays'
-   * arrangement, the apps quit when idle, sound and all to do with scripts
-   * stay as they are here: settings are changed one by one,
+   * arrangement, the apps quit when idle, a work session under way, sound
+   * and all to do with scripts stay as they are here: settings are changed one by one,
    * each put into effect. The walkthrough and the hints are the backup's
    * only if `progress` says so. Written at once.
    */
@@ -734,6 +744,7 @@ export class LauncherStore {
       displays,
       idleCloser,
       sound,
+      workSessions,
     } = this.data;
     this.data = {
       ...read,
@@ -741,6 +752,7 @@ export class LauncherStore {
       displays,
       idleCloser,
       sound,
+      workSessions: { ...read.workSessions, running: workSessions.running },
       scriptApprovals,
       ...(scriptKey !== undefined && { scriptKey }),
       settings,
@@ -773,6 +785,19 @@ export class LauncherStore {
    *  hand. */
   saveIdleCloser(kept: IdleCloserKept): void {
     this.data = { ...this.data, idleCloser: readIdleCloser(kept) };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** What Work Sessions keeps. Read only. */
+  workSessions(): Readonly<WorkSessionsKept> {
+    return this.data.workSessions;
+  }
+
+  /** Keeps it, as it can be trusted; written at once, as a session must
+   *  be found again if the core stops next. */
+  saveWorkSessions(kept: WorkSessionsKept): void {
+    this.data = { ...this.data, workSessions: readWorkSessions(kept) };
     this.file.write(this.data);
     this.file.flush();
   }
@@ -1096,6 +1121,7 @@ export function readLauncherData(read: unknown): LauncherData {
   data.displays = readDisplays(read.displays) ?? [];
   data.colours = readKeptColours(read.colours);
   data.idleCloser = readIdleCloser(read.idleCloser);
+  data.workSessions = readWorkSessions(read.workSessions);
   data.sound = readSound(read.sound);
   data.windowSets = readWindowSets(read.windowSets);
   if (Array.isArray(read.calcHistory)) {

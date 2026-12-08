@@ -450,6 +450,41 @@ describe('each action lists what the old code did, in its order', () => {
     );
   });
 
+  test('Work Sessions’ commands go to Work Sessions, and are refused without it', async () => {
+    const asked: string[] = [];
+    const done = { kind: 'done' as const, hide: false, toast: 'Done' };
+    const answer = (name: string) => () => (asked.push(name), done);
+    const workSessions = {
+      form: answer('form'),
+      view: answer('view'),
+      pause: answer('pause'),
+      resume: answer('resume'),
+      end: answer('end'),
+      listForm: answer('listForm'),
+      clearHistory: answer('clearHistory'),
+    };
+    const commands = {
+      'command:start-work-session': 'form',
+      'command:work-session': 'view',
+      'command:work-session-break': 'pause',
+      'command:work-session-resume': 'resume',
+      'command:end-work-session': 'end',
+      'command:new-work-list': 'listForm',
+      'command:clear-work-history': 'clearHistory',
+    };
+    for (const [itemId, name] of Object.entries(commands)) {
+      const ran = await run({ itemId, action: 'run' }, { workSessions });
+      assert.deepEqual(ran.result, done);
+      assert.equal(asked.at(-1), name);
+      // It shows no window and touches nothing: no effect is asked for.
+      assert.deepEqual(ran.effects, []);
+      await assert.rejects(
+        runItem({ itemId, action: 'run', query: '' }, fakeDeps().deps),
+        /That isn’t offered/,
+      );
+    }
+  });
+
   test('Window Layouts’ commands and the person’s own layouts go to Window Layouts', async () => {
     const asked: string[] = [];
     const LAYOUT = 'window-layout:abcdef0123456789';

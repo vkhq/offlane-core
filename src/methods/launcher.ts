@@ -107,6 +107,7 @@ export type LauncherMethodsService = Pick<
   | 'walkthroughNext'
   | 'walkthroughSkip'
   | 'schemes'
+  | 'workSessions'
 > & {
   settings: Pick<
     LauncherSettingsService,
@@ -287,6 +288,33 @@ function checkSchemeSwitch(raw: unknown): Params<'launcher.schemes.switch'> {
     ...(appearance !== undefined && { appearance }),
   };
 }
+
+/** A work session list to save: an object with only a list's fields,
+ *  each of sane size. What they hold is checked whole by the service. */
+function checkWorkList(raw: unknown): Params<'launcher.workSessions.saveList'> {
+  const list = only(only(raw, ['list']).list, [
+    'name',
+    'mode',
+    'apps',
+    'sites',
+  ]);
+  const { apps, sites } = list;
+  if (apps !== undefined && (!Array.isArray(apps) || apps.length > 500)) {
+    throw new Error('Invalid request');
+  }
+  if (sites !== undefined && (!Array.isArray(sites) || sites.length > 500)) {
+    throw new Error('Invalid request');
+  }
+  if (JSON.stringify(list).length > MAX_WORK_LIST) {
+    throw new Error('Invalid request');
+  }
+  return {
+    list: list as unknown as Params<'launcher.workSessions.saveList'>['list'],
+  };
+}
+
+/** The most a list to save may hold, as JSON. */
+const MAX_WORK_LIST = 200_000;
 
 /** The connection a call came on. */
 const connection = (ctx: CallContext) => connectionOf(ctx.owner);
@@ -987,6 +1015,44 @@ export function launcherMethods({
     launcherMethod('launcher.scripts.turnOff', none, () =>
       toldAsync(settings.turnOffScripts()),
     ),
+    launcherMethod('launcher.workSessions.state', none, () =>
+      service.workSessions.state(),
+    ),
+    launcherMethod(
+      'launcher.workSessions.saveList',
+      checkWorkList,
+      ({ list }) => {
+        // Read whole by the service: anything may have made it.
+        service.workSessions.saveList(list);
+        return service.workSessions.state();
+      },
+    ),
+    launcherMethod(
+      'launcher.workSessions.deleteList',
+      (raw) => ({ name: text(only(raw, ['name']).name, 200) }),
+      ({ name }) => {
+        service.workSessions.deleteList(name);
+        return service.workSessions.state();
+      },
+    ),
+    launcherMethod(
+      'launcher.workSessions.history',
+      (raw) => {
+        const { before } = only(raw ?? {}, ['before']);
+        if (
+          before !== undefined &&
+          (!Number.isSafeInteger(before) || (before as number) < 0)
+        ) {
+          throw new Error('Invalid request');
+        }
+        return before === undefined ? {} : { before: before as number };
+      },
+      ({ before }) => service.workSessions.history(before),
+    ),
+    launcherMethod('launcher.workSessions.clearHistory', none, () => {
+      service.workSessions.forgetHistory();
+      return service.workSessions.state();
+    }),
   ];
 }
 

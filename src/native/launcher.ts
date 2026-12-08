@@ -274,6 +274,14 @@ export interface LauncherNative {
   setInputRules?(rules: string): boolean;
   /** Stops the tap, and forgets what it kept. */
   stopInputTap?(): void;
+  /** Calls `started` with an app's process id and bundle id (empty for one
+   *  with none) each time it starts or comes to the front, in place of any
+   *  function given before; null stops. Whether it now watches
+   *  (work_sessions.mm beside this). Missing from a native part built
+   *  before there was one: then no app is kept away. */
+  watchAppStarts?(
+    started: ((pid: number, bundleId: string) => void) | null,
+  ): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

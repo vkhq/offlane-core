@@ -122,6 +122,7 @@ import type { ScreenshotFinder } from './features/screenshotFinder';
 import type { DisplayKeeper } from './features/displayKeeper';
 import type { MenuSearch } from './features/menuSearch';
 import type { IdleCloser } from './features/idleCloser';
+import type { WorkSessions } from './features/workSessions';
 import type { Sound } from './features/sound';
 import type { WindowList } from './features/windowList';
 import type { TravelTime } from './features/travel';
@@ -250,6 +251,12 @@ export interface ActionDeps {
   /** Quits the apps chosen once they are left unused. Without it none is
    *  chosen here. */
   idleCloser?: Pick<IdleCloser, 'form'>;
+  /** Work Sessions: starting one, its breaks and its end, its lists and
+   *  its history. Without it none is started here. */
+  workSessions?: Pick<
+    WorkSessions,
+    'form' | 'view' | 'pause' | 'resume' | 'end' | 'listForm' | 'clearHistory'
+  >;
   /** Sound outputs and microphones. Without it none is changed here. */
   sound?: Pick<Sound, 'next' | 'form' | 'toggle' | 'unmute'>;
   /** Window List's lists and their rows out now. Without it no window is
@@ -1598,6 +1605,10 @@ Once Accessibility is allowed in Settings › Launcher, commands such as **Left 
 
 **Idle App Closer** quits the apps you tick once they haven’t been in front for the time you choose, while the launcher is on. Each is asked to quit as **⌘Q** asks; one playing sound, or with changes not saved, is left open. It needs Accessibility, to see unsaved changes. Untick every app to turn it off.
 
+## Work Sessions
+
+**Start Work Session** asks for a goal, how long, and what to keep away: a list made with **New Work Session List**, of apps to block, or of the only apps allowed. While it runs, an app kept away is asked to quit as **⌘Q** asks when it starts or comes forward, and you are reminded of your goal. Finder and Offlane are never kept away. The menu bar counts down. **Take a Break** pauses it for 5 minutes and pushes the end out; **End Break** goes back sooner. **End Work Session** asks once more if there is time left. **Work Sessions** shows the time kept today, this week and in all, kept on this Mac only; **Clear Work Session History** forgets it.
+
 ## Sound
 
 **Next Output** moves sound to the next output, and says which at the bottom of the screen. **Sound Outputs** chooses the outputs it goes through, in order (every output, with none ticked), and the volume the speakers are set to when headphones disconnect.
@@ -1725,6 +1736,12 @@ function calcHistory(deps: ActionDeps): RunResult {
   });
 }
 
+/** What a command needs, or the refusal when it isn't offered here. */
+function offered<T>(feature: T | undefined): T {
+  if (!feature) throw new Error('That isn’t offered');
+  return feature;
+}
+
 /** Runs an app command (see APP_COMMANDS). */
 async function runCommand(
   run: Extract<CheckedRun, { kind: 'command' }>,
@@ -1795,6 +1812,20 @@ async function runCommand(
     case 'command:idle-app-closer':
       if (!deps.idleCloser) throw new Error('That isn’t offered');
       return deps.idleCloser.form();
+    case 'command:start-work-session':
+      return offered(deps.workSessions).form();
+    case 'command:work-session':
+      return offered(deps.workSessions).view();
+    case 'command:work-session-break':
+      return offered(deps.workSessions).pause();
+    case 'command:work-session-resume':
+      return offered(deps.workSessions).resume();
+    case 'command:end-work-session':
+      return offered(deps.workSessions).end();
+    case 'command:new-work-list':
+      return offered(deps.workSessions).listForm();
+    case 'command:clear-work-history':
+      return offered(deps.workSessions).clearHistory();
     case 'command:next-output':
       if (!deps.sound) throw new Error('That isn’t offered');
       return deps.sound.next();
