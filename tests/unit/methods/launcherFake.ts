@@ -116,6 +116,8 @@ export function fakeLauncherService() {
       removePin: answer('settings.removePin', state),
       addExcludedApp: answer('settings.addExcludedApp', async () => state),
       removeExcludedApp: answer('settings.removeExcludedApp', state),
+      addLastWindowApp: answer('settings.addLastWindowApp', async () => state),
+      removeLastWindowApp: answer('settings.removeLastWindowApp', state),
       requestPermission: answer('settings.requestPermission', async () =>
         acted(undefined),
       ),

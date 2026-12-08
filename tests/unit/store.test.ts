@@ -147,6 +147,9 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     inputSource: null,
     bluetoothOffAsleep: false,
     installFromDiskImages: false,
+    closeLastWindowQuits: false,
+    lastWindowKeep: [],
+    dismissNotifications: false,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -207,6 +210,9 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     inputSource: null,
     bluetoothOffAsleep: false,
     installFromDiskImages: false,
+    closeLastWindowQuits: false,
+    lastWindowKeep: [],
+    dismissNotifications: false,
   });
 });
 
@@ -267,6 +273,9 @@ test('bad settings on disk fall back to the defaults', () => {
     inputSource: null,
     bluetoothOffAsleep: false,
     installFromDiskImages: false,
+    closeLastWindowQuits: false,
+    lastWindowKeep: [],
+    dismissNotifications: false,
   });
 });
 
@@ -441,6 +450,9 @@ test('reset forgets everything, settings too, at once', () => {
     inputSource: null,
     bluetoothOffAsleep: false,
     installFromDiskImages: false,
+    closeLastWindowQuits: false,
+    lastWindowKeep: [],
+    dismissNotifications: false,
   });
 });
 
@@ -888,5 +900,54 @@ test('the panel’s later settings are kept, and anything else read is as it sta
   assert.deepEqual(
     read.getSettings(),
     new LauncherStore(newFile(), () => t0).getSettings(),
+  );
+});
+
+test('the two Mac-wide switches and the apps left open are kept, and anything else read is off', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  const keep = [{ bundleId: 'com.example.notes', name: 'Notes' }];
+  store.setSettings({
+    closeLastWindowQuits: true,
+    dismissNotifications: true,
+    lastWindowKeep: keep,
+  });
+  store.flush();
+  const read = new LauncherStore(filePath, () => t0).getSettings();
+  assert.equal(read.closeLastWindowQuits, true);
+  assert.equal(read.dismissNotifications, true);
+  assert.deepEqual(read.lastWindowKeep, keep);
+  for (const bad of ['true', 1, null, {}]) {
+    const other = newFile();
+    writeFileSync(
+      other,
+      JSON.stringify({
+        v: 1,
+        settings: {
+          closeLastWindowQuits: bad,
+          dismissNotifications: bad,
+          lastWindowKeep: bad,
+        },
+      }),
+    );
+    const settings = new LauncherStore(other, () => t0).getSettings();
+    assert.equal(settings.closeLastWindowQuits, false, String(bad));
+    assert.equal(settings.dismissNotifications, false, String(bad));
+    assert.deepEqual(settings.lastWindowKeep, [], String(bad));
+  }
+  // An app with no bundle id to know it by is passed over.
+  const odd = newFile();
+  writeFileSync(
+    odd,
+    JSON.stringify({
+      v: 1,
+      settings: {
+        lastWindowKeep: [{ bundleId: '../x y', name: 'X' }, ...keep],
+      },
+    }),
+  );
+  assert.deepEqual(
+    new LauncherStore(odd, () => t0).getSettings().lastWindowKeep,
+    keep,
   );
 });

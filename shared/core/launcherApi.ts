@@ -426,6 +426,16 @@ export interface LauncherMethods {
     params: { bundleId: string };
     result: LauncherSettingsState;
   };
+  /** Has the person choose an app that stays open as its last window
+   *  closes. */
+  'launcher.lastWindowApps.add': {
+    params: undefined;
+    result: LauncherSettingsState;
+  };
+  'launcher.lastWindowApps.remove': {
+    params: { bundleId: string };
+    result: LauncherSettingsState;
+  };
   /** Asks macOS for a permission, or shows where it can be changed. */
   'launcher.permissions.request': {
     params: { name: Permission };
@@ -543,6 +553,8 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.pins.remove': true,
   'launcher.excludedApps.add': true,
   'launcher.excludedApps.remove': true,
+  'launcher.lastWindowApps.add': true,
+  'launcher.lastWindowApps.remove': true,
   'launcher.permissions.request': true,
   'launcher.walkthrough.next': true,
   'launcher.walkthrough.skip': true,

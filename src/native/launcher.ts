@@ -210,6 +210,34 @@ export interface LauncherNative {
   screenRecordingAccess?(): boolean;
   /** Has macOS ask the person, the first time; whether it is allowed. */
   askScreenRecording?(): boolean;
+  /** The apps that run with a Dock icon (window_watch.mm beside this).
+   *  These six are missing from a native part built before there were
+   *  any: then no app is quit as its last window closes. */
+  regularApps?(): { pid: number; bundleId: string }[];
+  /** Calls `changed` each time an app starts or ends, in place of any
+   *  function given before; null stops. Whether it now watches. */
+  watchApps?(changed: (() => void) | null): boolean;
+  /** Calls `changed` with an app's process id each time one of its
+   *  windows watched opens or closes; null stops, and lets go of every
+   *  app watched. Whether it now watches. */
+  watchWindows?(changed: ((pid: number) => void) | null): boolean;
+  /** Watches an app's windows through Accessibility; whether it now does. */
+  observeWindows?(pid: number): boolean;
+  /** Stops watching an app's windows. */
+  unobserveWindows?(pid: number): void;
+  /** How many standard windows an app has, minimised ones among them;
+   *  null without Accessibility, or where it doesn't answer. */
+  windowCount?(pid: number): number | null;
+  /** Notification Center's windows, read through Accessibility as a tree
+   *  of each element's role, subrole, description, action names and
+   *  children (notification_center.mm beside this), as
+   *  shared/launcher/notificationCenter.ts reads it; null without
+   *  Accessibility. These two are missing from a native part built before
+   *  there were any: then no notification is dismissed. */
+  notificationTree?(): Promise<unknown>;
+  /** Does an action of the element at a path of places, the first among
+   *  the windows; whether it had that action and it was done. */
+  pressNotificationAction?(path: number[], action: string): Promise<boolean>;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

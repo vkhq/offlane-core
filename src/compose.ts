@@ -1332,6 +1332,10 @@ export function composeCore(options: ComposeOptions): Core {
           // The day's exchange rates, for the calculator: a public file,
           // asked for at most once a day.
           fetchRates: (url, init) => fetch(url, init),
+          // How long a journey takes, asked of Apple Maps by the Mac
+          // helper only when the person opens one.
+          travel: (journey, signal) =>
+            runHelper('travel-time', journey, { signal }),
         }),
         // Not once the core is stopping: its waits would start again.
         onWake: (fn) =>

@@ -8,7 +8,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { release, tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { brand } from '../../shared/brand';
@@ -180,6 +180,9 @@ import { Sound, type SoundHelper } from './features/sound';
 import { readCharacterNames } from './features/characterNames';
 import { MenuSearch } from './features/menuSearch';
 import { WindowList } from './features/windowList';
+import { type AskTravel, TravelTime } from './features/travel';
+import { LastWindowQuits } from './features/lastWindow';
+import { DismissNotifications } from './features/dismissNotifications';
 import { SystemCommands } from './features/system';
 import {
   type ReadSystemShortcuts,
@@ -445,6 +448,9 @@ export interface LauncherServiceDeps {
    *  the calculator converts money with. Without it none are asked for,
    *  and those kept on disk, if any, are used. */
   fetchRates?: FetchRates;
+  /** Asks Apple Maps how long a journey takes, for travel time in the
+   *  launcher. Without it no journey is offered. */
+  travel?: AskTravel;
   /** Reads the text in a picture, in place of this Mac's engines; for
    *  tests. */
   readPicture?: ReadPicture;
@@ -604,6 +610,10 @@ export interface LauncherSettingsService {
   removePin(id: unknown): LauncherSettingsState;
   addExcludedApp(): Promise<LauncherSettingsState>;
   removeExcludedApp(bundleId: unknown): LauncherSettingsState;
+  /** Has the person choose an app that stays open as its last window
+   *  closes. */
+  addLastWindowApp(): Promise<LauncherSettingsState>;
+  removeLastWindowApp(bundleId: unknown): LauncherSettingsState;
   requestPermission(name: unknown): Promise<Acted<void>>;
   openScriptsFolder(): Promise<Acted<LauncherSettingsState>>;
   chooseScriptsFolder(): Promise<LauncherSettingsState>;
@@ -919,6 +929,31 @@ export function createLauncherService(
       const timer = setTimeout(then, ms);
       return () => clearTimeout(timer);
     },
+    hidden: deps.hidden,
+  });
+  // Close Last Window Quits and Dismiss All Notifications, if the person
+  // turned them on. They are the Mac's, not the panel's, so they work with
+  // the launcher off too.
+  const lastWindow = new LastWindowQuits({
+    native: deps.native,
+    on: () => store.getSettings().closeLastWindowQuits,
+    keep: () => store.getSettings().lastWindowKeep,
+    ownBundleId: brand.appBundleId,
+    trusted: (ask) => face.trusted(ask),
+    wait: (then, ms) => {
+      const timer = setTimeout(then, ms);
+      return () => clearTimeout(timer);
+    },
+    hidden: deps.hidden,
+  });
+  const dismissal = new DismissNotifications({
+    native: deps.native,
+    on: () => store.getSettings().dismissNotifications,
+    trusted: (ask) => face.trusted(ask),
+    // Darwin's version names the macOS: a new one is looked at afresh.
+    macos: () => release(),
+    hidePanel: () => hidePanel(),
+    pause: (ms) => new Promise((done) => setTimeout(done, ms)),
     hidden: deps.hidden,
   });
 
@@ -1245,6 +1280,11 @@ export function createLauncherService(
         store.setSettings({ quitAllKeep: readExcluded(value) ?? [] });
         return;
       }
+      if (name === 'lastWindowKeep') {
+        store.setSettings({ lastWindowKeep: readExcluded(value) ?? [] });
+        lastWindow.sync();
+        return;
+      }
       if (name === 'clipboardHistory') {
         // Where copies are kept stays as it is here: changing it deletes
         // those on disk, which only the person may say.
@@ -1318,6 +1358,22 @@ export function createLauncherService(
     preferred: () => deps.mac?.preferred() ?? [],
     learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
     recordUse: (itemId, query) => store.recordUse(itemId, query, 1),
+  });
+  // Travel time, for a journey typed in the search; nothing of it is kept
+  // once the panel hides.
+  const travel = new TravelTime({
+    ask: deps.hidden ? null : (deps.travel ?? null),
+    views,
+    writeText: async (text) => {
+      await fx.now({ kind: 'copy', text });
+    },
+    openUrl: async (url) => {
+      await fx.now({ kind: 'open', url });
+    },
+    hidePanel,
+    locale: deps.locale,
+    numbers: () =>
+      numberStyle(store.getSettings().decimalSeparator, deps.locale()),
   });
   // Character Finder, in a grid of its own.
   const characters = new Characters({
@@ -1723,6 +1779,8 @@ export function createLauncherService(
     idleCloser,
     sound,
     windowList,
+    travel,
+    dismissal,
     ready,
     launches,
     optionsOf,
@@ -1903,6 +1961,7 @@ export function createLauncherService(
     screenshots.clear();
     menuSearch.clear();
     windowList.clear();
+    travel.clear();
   };
   // Whether the panel keeps its place while hidden, and for how long.
   const place = new Place({
@@ -1959,6 +2018,7 @@ export function createLauncherService(
     snippets.stop();
     scripts.stop();
     translate.stop();
+    travel.clear();
     screenshots.clear();
     // No place is kept for a panel that is gone, and the keyboard is put
     // back as it was.
@@ -2019,6 +2079,8 @@ export function createLauncherService(
       ),
       inputSources: inputSwitch.list(),
       bluetoothAsleep: bluetoothSleep.status(),
+      lastWindowQuits: lastWindow.status(),
+      notificationDismissal: dismissal.status(),
       ...(rejected && { rejected }),
       ...(confirmDelete > 0 && { confirmDelete }),
       ...(problem && { databaseProblem: problem }),
@@ -2073,6 +2135,8 @@ export function createLauncherService(
       gridColumns,
       gridRows,
       installFromDiskImages,
+      closeLastWindowQuits,
+      dismissNotifications,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -2086,6 +2150,16 @@ export function createLauncherService(
       bluetoothOffAsleep !== undefined &&
       bluetoothOffAsleep !== store.getSettings().bluetoothOffAsleep;
     if (bluetoothChange && bluetoothOffAsleep) bluetoothSleep.turningOn();
+    // The same where this Mac can't watch windows or read Notification
+    // Center; Accessibility is asked for as either is turned on.
+    const lastWindowChange =
+      closeLastWindowQuits !== undefined &&
+      closeLastWindowQuits !== store.getSettings().closeLastWindowQuits;
+    if (lastWindowChange && closeLastWindowQuits) lastWindow.turningOn();
+    const dismissChange =
+      dismissNotifications !== undefined &&
+      dismissNotifications !== store.getSettings().dismissNotifications;
+    if (dismissChange && dismissNotifications) dismissal.turningOn();
     if (inputSource !== undefined) {
       // The keyboard is put back before the choice changes, should the
       // panel be showing.
@@ -2102,6 +2176,12 @@ export function createLauncherService(
       // Off, nothing is watched, and an offer shown no longer installs.
       diskImages.sync();
     }
+    if (lastWindowChange) {
+      store.setSettings({ closeLastWindowQuits });
+      // Watching starts now, or every observer is let go of.
+      lastWindow.sync();
+    }
+    if (dismissChange) store.setSettings({ dismissNotifications });
     // Each as asked: a face is told on its next show, and draws by it.
     if (escapeKey !== undefined) store.setSettings({ escapeKey });
     if (interfaceSize !== undefined) store.setSettings({ interfaceSize });
@@ -2297,6 +2377,8 @@ export function createLauncherService(
     bluetoothSleep.turnedOffInSettings();
     // Apps on disk images are offered no more.
     diskImages.sync();
+    // No app's windows are watched any more.
+    lastWindow.sync();
     // Script commands are off again, and nothing of theirs is left running.
     scripts.stop();
     // Clipboard history is off again, and the database is deleted with all
@@ -2376,6 +2458,32 @@ export function createLauncherService(
       });
       return settingsState();
     },
+    addLastWindowApp: async () => {
+      const chosen = await chooseApp(await face.choose('app'));
+      if (chosen) {
+        const others = store
+          .getSettings()
+          .lastWindowKeep.filter(
+            ({ bundleId }) => bundleId !== chosen.bundleId,
+          );
+        if (others.length >= MAX_EXCLUDED) {
+          throw new Error(`There can be ${MAX_EXCLUDED} apps at most`);
+        }
+        store.setSettings({ lastWindowKeep: [...others, chosen] });
+        // Left alone from now: it is no longer watched.
+        lastWindow.sync();
+      }
+      return settingsState();
+    },
+    removeLastWindowApp: (bundleId) => {
+      store.setSettings({
+        lastWindowKeep: store
+          .getSettings()
+          .lastWindowKeep.filter((one) => one.bundleId !== bundleId),
+      });
+      lastWindow.sync();
+      return settingsState();
+    },
     requestPermission: (name) => fx.collect(() => permissions.request(name)),
     openScriptsFolder: () =>
       fx.collect(async () => {
@@ -2439,6 +2547,8 @@ export function createLauncherService(
       deps.onSleep?.(() => bluetoothSleep.sleeping());
       // Apps on disk images, offered as their images open.
       diskImages.sync();
+      // Apps' windows, watched from the start if that is turned on.
+      lastWindow.sync();
     }
   };
 
@@ -2515,6 +2625,9 @@ export function createLauncherService(
       // The menus of the app in front, once Menu Search has been used:
       // ready by the time they are searched. Never waited for.
       menuSearch.shown();
+      // Accessibility may have been allowed since: apps' windows are
+      // watched from now, if that is turned on.
+      lastWindow.sync();
       // A link deleted since leaves no icon of its site behind.
       void favicons
         .prune()
@@ -2641,6 +2754,7 @@ export function createLauncherService(
               ...scripts.search(text),
               ...translate.search(text),
               ...windows.search(text),
+              ...travel.search(text),
               ...accountRows(text, {
                 on: deps.accounts?.() ?? false,
                 learnt: { ...store.learnt(), aliases: bindings.aliases() },
@@ -2668,6 +2782,7 @@ export function createLauncherService(
       screenshots.clear();
       menuSearch.clear();
       windowList.clear();
+      travel.clear();
     },
     // What was searched lately, for ↑ in the empty field: memory only.
     searched: (text) => {
@@ -2865,6 +2980,7 @@ export function createLauncherService(
       // The microphones stay muted, if they are, for when it starts again.
       sound.stop();
       diskImages.stop();
+      lastWindow.stop();
       intake.stop();
       apps?.close();
       apps = null;
@@ -2957,6 +3073,8 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     gridColumns,
     gridRows,
     installFromDiskImages,
+    closeLastWindowQuits,
+    dismissNotifications,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (windowGap !== undefined) {
@@ -3021,6 +3139,16 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (typeof installFromDiskImages !== 'boolean')
       throw new Error('installFromDiskImages is not on or off');
     checked.installFromDiskImages = installFromDiskImages;
+  }
+  if (closeLastWindowQuits !== undefined) {
+    if (typeof closeLastWindowQuits !== 'boolean')
+      throw new Error('closeLastWindowQuits is not on or off');
+    checked.closeLastWindowQuits = closeLastWindowQuits;
+  }
+  if (dismissNotifications !== undefined) {
+    if (typeof dismissNotifications !== 'boolean')
+      throw new Error('dismissNotifications is not on or off');
+    checked.dismissNotifications = dismissNotifications;
   }
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (decimalSeparator !== undefined) {

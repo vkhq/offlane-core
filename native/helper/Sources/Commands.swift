@@ -39,6 +39,8 @@ enum Commands {
       return try AudioCommands.set(request)
     case "watch-audio":
       return try await AudioCommands.watch(request)
+    case "travel-time":
+      return try await TravelCommands.travelTime(request)
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")
     }
