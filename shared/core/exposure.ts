@@ -41,6 +41,11 @@ export const toolExposure: Readonly<Record<string, ToolExposure>> = {
   // Files. Renaming changes the person's own files rather than making new
   // ones, so it is theirs to allow.
   'batch-rename': off,
+  // An archive can hold whole folders of the person's, so making one is
+  // theirs to allow. Extracting saves beside the archive, wherever that
+  // is, and not in the one folder an AI app's results go to.
+  'create-archive': off,
+  'extract-archive': never,
 
   // Images.
   'compress-images': on,

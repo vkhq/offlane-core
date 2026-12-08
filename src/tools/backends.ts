@@ -10,6 +10,8 @@ import extractAudioHandler from '../../tools/audio/extract-audio/handler';
 import recordAudioHandler from '../../tools/audio/record-audio/handler';
 import trimAudioHandler from '../../tools/audio/trim-audio/handler';
 import batchRenameHandler from '../../tools/files/batch-rename/handler';
+import createArchiveHandler from '../../tools/files/create-archive/handler';
+import extractArchiveHandler from '../../tools/files/extract-archive/handler';
 import compressImagesHandler from '../../tools/images/compress-images/handler';
 import convertImagesHandler from '../../tools/images/convert-images/handler';
 import removeBackgroundHandler from '../../tools/images/remove-background/handler';
@@ -55,6 +57,8 @@ import extractAudioLaunch from '../../tools/audio/extract-audio/launch';
 import recordAudioLaunch from '../../tools/audio/record-audio/launch';
 import trimAudioLaunch from '../../tools/audio/trim-audio/launch';
 import batchRenameLaunch from '../../tools/files/batch-rename/launch';
+import createArchiveLaunch from '../../tools/files/create-archive/launch';
+import extractArchiveLaunch from '../../tools/files/extract-archive/launch';
 import compressImagesLaunch from '../../tools/images/compress-images/launch';
 import convertImagesLaunch from '../../tools/images/convert-images/launch';
 import removeBackgroundLaunch from '../../tools/images/remove-background/launch';
@@ -103,6 +107,8 @@ export const handlers: readonly (readonly [string, ToolHandler])[] = [
   ['record-audio', recordAudioHandler],
   ['trim-audio', trimAudioHandler],
   ['batch-rename', batchRenameHandler],
+  ['create-archive', createArchiveHandler],
+  ['extract-archive', extractArchiveHandler],
   ['compress-images', compressImagesHandler],
   ['convert-images', convertImagesHandler],
   ['remove-background', removeBackgroundHandler],
@@ -152,6 +158,8 @@ export const launches: readonly (readonly [string, Launch])[] = [
   ['record-audio', recordAudioLaunch],
   ['trim-audio', trimAudioLaunch],
   ['batch-rename', batchRenameLaunch],
+  ['create-archive', createArchiveLaunch],
+  ['extract-archive', extractArchiveLaunch],
   ['compress-images', compressImagesLaunch],
   ['convert-images', convertImagesLaunch],
   ['remove-background', removeBackgroundLaunch],

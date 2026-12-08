@@ -104,9 +104,9 @@
     {
       "query": "extract",
       "expectTop": [
+        "tool:extract-archive",
         "tool:extract-audio",
-        "tool:extract-pages",
-        "tool:extract-text"
+        "tool:extract-pages"
       ]
     },
     {
