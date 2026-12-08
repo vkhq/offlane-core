@@ -384,6 +384,8 @@ describe('a prompt-injected AI app', { timeout: 120_000 }, () => {
       'storage.eraseAll',
       'toolkits.install',
       'signatures.list',
+      'pad.list',
+      'pad.get',
       'pdf.open',
     ]) {
       if (!served.core.registry.has(name)) continue;

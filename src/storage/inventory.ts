@@ -53,8 +53,8 @@ type Definition = {
   countFiles?: boolean;
 };
 
-/** The launcher's encrypted database (clipboard history and snippets) and
- *  its blobs, in its folder: an item of their own, which the launcher's item
+/** The launcher's encrypted database (clipboard history, snippets and Pad)
+ *  and its blobs and Pad's pictures, in its folder: an item of their own, which the launcher's item
  *  doesn't count again. */
 const CLIPBOARD_PATHS = [
   'launcher/launcher.db',
@@ -62,6 +62,7 @@ const CLIPBOARD_PATHS = [
   'launcher/launcher.db-shm',
   'launcher/launcher.db-journal',
   'launcher/blobs',
+  'launcher/pad',
 ];
 
 // The data folder's contents, by what they are. Names Chromium uses vary a
@@ -126,7 +127,7 @@ const definitions: Definition[] = [
     clear: {
       label: 'Reset…',
       confirm:
-        'Your quicklinks, snippets, aliases, hotkeys and pins are deleted, and timers cancelled. The launcher forgets what you use most, its calculator history and which scripts you approved; clipboard history is deleted and turned off, script commands are turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its automatic backups are deleted and turned off; backups you exported yourself stay where you saved them. Its list of apps is made again. Your scripts themselves are left as they are.',
+        'Your quicklinks, snippets, Pad pages, aliases, hotkeys and pins are deleted, and timers cancelled. The launcher forgets what you use most, its calculator history and which scripts you approved; clipboard history is deleted and turned off, script commands are turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its automatic backups are deleted and turned off; backups you exported yourself stay where you saved them. Its list of apps is made again. Your scripts themselves are left as they are.',
     },
   },
   {
@@ -134,7 +135,7 @@ const definitions: Definition[] = [
     group: 'App Data',
     name: 'Clipboard History and Snippets',
     description:
-      'Your snippets, and what you copied if clipboard history is on: the launcher’s encrypted database, and the pictures you copied, each encrypted in a file of its own. Clearing deletes clipboard history only; your snippets stay.',
+      'Your snippets and Pad pages, and what you copied if clipboard history is on: the launcher’s encrypted database, and the pictures you copied or put in Pad, each encrypted in a file of its own. Clearing deletes clipboard history only; your snippets and Pad pages stay.',
     paths: CLIPBOARD_PATHS,
     onlyIfClearable: true,
     countFiles: true,

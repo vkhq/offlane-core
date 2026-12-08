@@ -543,6 +543,8 @@ describe('a database from before pictures’ text was read', () => {
     // As the version before left it.
     const sql = openSqlite(path.join(dir, DB_FILE));
     sql.exec(`
+      DROP TABLE pad_page;
+      DROP TABLE pad_picture;
       ALTER TABLE clip DROP COLUMN text;
       ALTER TABLE clip DROP COLUMN text_state;
       ALTER TABLE clip DROP COLUMN text_tries;

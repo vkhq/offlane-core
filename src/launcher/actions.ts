@@ -116,6 +116,7 @@ import type { Quicklinks } from './features/quicklinks';
 import type { ScriptCommands } from './features/scripts';
 import type { Backups } from './features/backup';
 import type { Snippets } from './features/snippets';
+import type { PadRows } from '../pad/rows';
 import type { Characters } from './features/characters';
 import type { ScreenshotFinder } from './features/screenshotFinder';
 import type { DisplayKeeper } from './features/displayKeeper';
@@ -219,6 +220,8 @@ export interface ActionDeps {
   pastePlain: () => Promise<RunResult>;
   /** The person's snippets, and those handed the page this show. */
   snippets: Snippets;
+  /** Pad's pages found by main search this show. */
+  pad?: Pick<PadRows, 'has' | 'run'>;
   backups: Pick<
     Backups,
     | 'exportSnippets'
@@ -371,6 +374,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     deps.timers.has(id) ||
     deps.clipboard.has(id) ||
     deps.snippets.has(id) ||
+    (deps.pad?.has(id) ?? false) ||
     deps.scripts.has(id) ||
     (deps.translate?.has(id) ?? false) ||
     (deps.characters?.has(id) ?? false) ||
@@ -514,6 +518,11 @@ export async function runItem(
   if (run.kind === 'clip') return deps.clipboard.run(run);
   // A snippet's use is learnt by its id alone, once it is inserted.
   if (run.kind === 'snippet') return deps.snippets.run(run);
+  // A page's use is learnt by its id alone, once it is opened or copied.
+  if (run.kind === 'pad') {
+    if (!deps.pad) throw new Error('That isn’t offered');
+    return deps.pad.run(run);
+  }
   // A script's use is learnt once it has started.
   if (run.kind === 'script') return deps.scripts.run(run);
   // What is translated is no one's to learn from; a saved pair's use is

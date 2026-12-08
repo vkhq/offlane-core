@@ -86,6 +86,7 @@ import { addEngineMethods } from './methods/engines';
 import { addGrantMethods } from './methods/grants';
 import { addJobMethods } from './methods/jobs';
 import { addLauncherMethods } from './methods/launcher';
+import { addPadMethods } from './methods/pad';
 import { toolRows } from './launcher/ordered';
 import { addMacMethods } from './methods/mac';
 import { addDiagnosticsMethods } from './methods/diagnostics';
@@ -1391,6 +1392,8 @@ export function composeCore(options: ComposeOptions): Core {
         toolAction: (toolId) => toolModules.launches.get(toolId)?.action,
       },
     });
+    // Pad's pages live in the launcher's database, which the service owns.
+    addPadMethods(registry, { pad: service.pad });
     return {
       service,
       // Turned on, if it is, only once a screen can answer it.

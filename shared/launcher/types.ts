@@ -58,7 +58,8 @@ export type Source =
   | 'menu'
   | 'window-layout'
   | 'window'
-  | 'travel';
+  | 'travel'
+  | 'pad';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -75,7 +76,7 @@ export type Source =
  *  item of the app in front used, an open window switched to, closed,
  *  minimised or moved, and any but a file can have its ranking reset. Main
  *  item of the app in front used, a journey's travel time shown, copied or
- *  opened in Maps, and any but a file can have its ranking reset. Main
+ *  opened in Maps, a Pad page opened, copied or put in the bin, and any but a file can have its ranking reset. Main
  *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
   | 'open'
@@ -163,7 +164,10 @@ export type ActionId =
   | 'use-window-layout'
   | 'show-travel-time'
   | 'copy-travel-time'
-  | 'open-in-maps';
+  | 'open-in-maps'
+  | 'open-pad-page'
+  | 'copy-pad-page'
+  | 'delete-pad-page';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
