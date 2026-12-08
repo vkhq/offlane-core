@@ -271,19 +271,25 @@ export class ScreenshotIndex implements QueueSource {
    * whoever asks is untrusted.
    */
   page(raw: CapturePageRequest | unknown): CapturePage {
-    const { query, kind, after, limit } = checkPageRequest(raw);
+    const { query, kind, since, before, after, limit } = checkPageRequest(raw);
     const matches = this.search.search(query);
     if (matches?.size === 0) return { items: [], next: null };
     const rows = this.db.sql
       .prepare(
         `SELECT id, path, kind, created, size, state FROM screenshot
          WHERE (? IS NULL OR kind = ?)
+           AND (? IS NULL OR created >= ?)
+           AND (? IS NULL OR created < ?)
            AND (? IS NULL OR created < ? OR (created = ? AND id < ?))
          ORDER BY created DESC, id DESC`,
       )
       .iterate(
         kind,
         kind,
+        since,
+        since,
+        before,
+        before,
         after ? 1 : null,
         after?.created ?? 0,
         after?.created ?? 0,
@@ -315,6 +321,46 @@ export class ScreenshotIndex implements QueueSource {
     }
     const last = items.at(-1);
     return { items, next: more && last ? pageCursor(last) : null };
+  }
+
+  /** One capture, as it was when last looked at; null for none by that
+   *  id, or one whose path can't be unsealed. */
+  get(id: number): KnownCapture | null {
+    if (!Number.isSafeInteger(id)) return null;
+    const row = this.db.sql
+      .prepare(
+        'SELECT id, path, kind, created, modified, size FROM screenshot WHERE id = ?',
+      )
+      .get(id) as Row | undefined;
+    return row ? this.knownOf(row) : null;
+  }
+
+  /** Every capture taken before a time, oldest first: what clearing out
+   *  chooses from. */
+  olderThan(time: number): KnownCapture[] {
+    if (!Number.isSafeInteger(time)) return [];
+    const rows = this.db.sql
+      .prepare(
+        `SELECT id, path, kind, created, modified, size FROM screenshot
+         WHERE created < ? ORDER BY created, id`,
+      )
+      .all(time) as unknown as Row[];
+    return rows.flatMap((row) => this.knownOf(row) ?? []);
+  }
+
+  private knownOf(row: Row): KnownCapture | null {
+    try {
+      return {
+        id: row.id,
+        path: this.db.unseal(row.path).toString(),
+        kind: row.kind,
+        created: row.created,
+        modified: row.modified,
+        size: row.size,
+      };
+    } catch {
+      return null;
+    }
   }
 
   /** The text read from a picture; null for one not read, or not kept. */

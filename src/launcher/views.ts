@@ -145,7 +145,7 @@ export class Views {
   }
 
   /** Takes a form from the page, whose arguments are untrusted. One that was
-   *  accepted isn't taken again. */
+   *  accepted isn't taken again; one whose answer asks for ↵ again is. */
   async submit(viewId: unknown, values: unknown): Promise<FormResult> {
     const form = this.formOf(viewId);
     if (form.busy) throw new Error('Already on its way');
@@ -154,7 +154,11 @@ export class Views {
     form.busy = true;
     try {
       const result = await form.submit(checked);
-      if (result.kind !== 'errors') this.open.delete(viewId as string);
+      // One that is to be sent again stays: its fields were wrong, or
+      // what it does is asked for twice.
+      const again =
+        result.kind === 'errors' || (result.kind === 'done' && result.confirm);
+      if (!again) this.open.delete(viewId as string);
       return result;
     } finally {
       form.busy = false;

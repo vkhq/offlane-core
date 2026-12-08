@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import {
   type CapturePage,
   type FoundCapture,
+  type KnownCapture,
   scanChanges,
 } from '../../../shared/launcher/screenshots';
 import type { LauncherDatabase } from '../database';
@@ -281,6 +282,16 @@ export class ScreenshotIndexer {
   /** A page of captures, newest first; empty while it is off. */
   page(request: unknown): CapturePage {
     return this.index?.page(request) ?? { items: [], next: null };
+  }
+
+  /** One capture by its id; null for none, or while it is off. */
+  capture(id: number): KnownCapture | null {
+    return this.index?.get(id) ?? null;
+  }
+
+  /** Every capture taken before a time; none while it is off. */
+  olderThan(time: number): KnownCapture[] {
+    return this.index?.olderThan(time) ?? [];
   }
 
   /** The text read from a picture; null for none, or while it is off. */

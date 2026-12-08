@@ -74,6 +74,20 @@
       "text": "1 Example Street, London"
     }
   ],
+  "captures": [
+    {
+      "path": "Desktop/Screenshot 2026-12-07 at 09.41.00.png",
+      "changed": "2026-12-07 09:41:00"
+    },
+    {
+      "path": "Desktop/Screenshot 2026-11-02 at 14.05.12.png",
+      "changed": "2026-11-02 14:05:12"
+    },
+    {
+      "path": "Desktop/Screen Recording 2026-12-01 at 10.00.00.mov",
+      "changed": "2026-12-01 10:00:00"
+    }
+  ],
   "timer": {
     "typed": "timer 12h bread",
     "name": "bread"

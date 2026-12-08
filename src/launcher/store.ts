@@ -554,6 +554,7 @@ export class LauncherStore {
       saveResults = 'folder',
       confirmSeconds = 2,
       justNow = false,
+      screenshotFinder = false,
       quitAllKeep = [],
       moveKeys = DEFAULT_MOVE_KEYS,
       decimalSeparator = 'system',
@@ -579,6 +580,7 @@ export class LauncherStore {
       saveResults,
       confirmSeconds,
       justNow,
+      screenshotFinder,
       quitAllKeep: [...quitAllKeep],
       moveKeys: { ...moveKeys },
       decimalSeparator,
@@ -730,6 +732,7 @@ export function readLauncherData(read: unknown): LauncherData {
       saveResults,
       confirmSeconds,
       justNow,
+      screenshotFinder,
       quitAllKeep,
       moveKeys,
       decimalSeparator,
@@ -767,6 +770,8 @@ export function readLauncherData(read: unknown): LauncherData {
     // A file from before there were sets has them as they start.
     if (moveKeys !== undefined) data.settings.moveKeys = readMoveKeys(moveKeys);
     if (typeof justNow === 'boolean') data.settings.justNow = justNow;
+    // Off as it starts, and isn't kept.
+    if (screenshotFinder === true) data.settings.screenshotFinder = true;
     // The Region's own is the default, and isn't kept.
     if (isDecimalSetting(decimalSeparator) && decimalSeparator !== 'system') {
       data.settings.decimalSeparator = decimalSeparator;

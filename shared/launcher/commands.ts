@@ -11,6 +11,13 @@ import type { Separators } from './calc/nl';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
+import {
+  ALL_CAPTURE_TOOLS,
+  CAPTURE_ACTIONS,
+  captureOf,
+  CLEAR_OUT_COMMAND,
+  SCREENSHOT_FINDER_COMMAND,
+} from './screenshotFinder';
 import { isFallbackLink } from './fallbacks';
 import { PASTE_COPIED_ID } from './pasteRow';
 import { FINDER_REFUSED_ID } from './finder';
@@ -128,6 +135,8 @@ export const APP_COMMANDS = [
   PASTE_PLAIN_COMMAND,
   TRANSLATE_COMMAND,
   CHARACTER_FINDER_COMMAND,
+  SCREENSHOT_FINDER_COMMAND,
+  CLEAR_OUT_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',
@@ -371,6 +380,9 @@ export const ITEM_ACTIONS = {
     'set-character-words',
     'clear-recent-characters',
   ],
+  // A thumbnail of Screenshot Finder's grid; a tool it is sent to is
+  // offered beside these (see checkRunRequest).
+  capture: CAPTURE_ACTIONS,
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -402,6 +414,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   'translate-pair': null,
   // ⌘C copies one (ACTION_KEYS), as it does anywhere on a Mac.
   character: null,
+  capture: 'reveal',
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -633,7 +646,10 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
   if (action === 'open' && source === 'run') return 'Open';
   if (action === 'run' && source === 'translate-pair') return 'Translate';
   if (action === 'open' && source === 'hint') return 'Turn On';
-  if (action === 'reveal' && source === 'run') return 'Show in Finder';
+  if (action === 'reveal' && (source === 'run' || source === 'capture')) {
+    return 'Show in Finder';
+  }
+  if (action === 'open' && source === 'capture') return 'Open';
   if (action === 'open' && source === 'context') {
     if (itemId === PASTE_COPIED_ID) return 'Paste';
     if (itemId === FINDER_REFUSED_ID || itemId === AUTOMATION_REFUSED_ID) {
@@ -678,7 +694,10 @@ export type CheckedItem =
   | { kind: 'hint'; itemId: string }
   | { kind: 'translation'; itemId: string }
   | { kind: 'translate-pair'; itemId: string; pair: TranslatePair }
-  | { kind: 'character'; itemId: string; character: string; row: CharacterRow };
+  | { kind: 'character'; itemId: string; character: string; row: CharacterRow }
+  /** A thumbnail of Screenshot Finder's grid, by the index's number for
+   *  its capture, or the cell that shows more. */
+  | { kind: 'capture'; itemId: string; id: number | 'more' };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -800,6 +819,11 @@ export function checkItemId(
       ? { kind: 'character', itemId, ...character }
       : null;
   }
+  // A thumbnail of Screenshot Finder's grid: one main listed this show.
+  const capture = captureOf(itemId);
+  if (capture !== null) {
+    return known.has(itemId) ? { kind: 'capture', itemId, id: capture } : null;
+  }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
     return toolIds.has(tool[1])
@@ -847,6 +871,19 @@ export function checkRunRequest(
     if (typeof toolId !== 'string' || !tools.includes(toolId)) return null;
     if (!toolIds.has(toolId)) return null;
     return { ...item, action, query, inTool: toolId };
+  }
+  // A screenshot or recording, in one of the tools for it; main checks
+  // the tool is one for its kind.
+  if (item.kind === 'capture' && action === 'open-in-tool') {
+    if (item.id === 'more' || typeof toolId !== 'string') return null;
+    if (!ALL_CAPTURE_TOOLS.includes(toolId) || !toolIds.has(toolId)) {
+      return null;
+    }
+    return { ...item, action, query, inTool: toolId };
+  }
+  // The cell that shows more is only opened.
+  if (item.kind === 'capture' && item.id === 'more' && action !== 'open') {
+    return null;
   }
   // A row of the File section, or a folder's, is only done.
   if (item.kind === 'held' && heldOnlyDone(item.itemId) && action !== 'do') {

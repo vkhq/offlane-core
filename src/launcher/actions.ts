@@ -110,6 +110,7 @@ import type { ScriptCommands } from './features/scripts';
 import type { Backups } from './features/backup';
 import type { Snippets } from './features/snippets';
 import type { Characters } from './features/characters';
+import type { ScreenshotFinder } from './features/screenshotFinder';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { Timers } from './features/timers';
@@ -209,6 +210,9 @@ export interface ActionDeps {
   /** Character Finder's grid and its cells out now. Without it no
    *  character is found here. */
   characters?: Characters;
+  /** Screenshot Finder's grid and its cells out now. Without it no
+   *  screenshot is found here. */
+  screenshots?: ScreenshotFinder;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -321,6 +325,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     deps.scripts.has(id) ||
     (deps.translate?.has(id) ?? false) ||
     (deps.characters?.has(id) ?? false) ||
+    (deps.screenshots?.has(id) ?? false) ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
 
@@ -345,7 +350,7 @@ export function filesToDrag(id: unknown, deps: ActionDeps): string[] {
         : []
       : runIdOf(id) !== null
         ? (deps.quickRuns.rowOf(id)?.outputs ?? [])
-        : [fileOf(id, deps)?.path ?? ''];
+        : [fileOf(id, deps)?.path ?? deps.screenshots?.fileOf(id) ?? ''];
   const there = files.filter((file) => file !== '' && existsSync(file));
   // All or none: part of them dropped elsewhere would mislead.
   return there.length === files.length ? there : [];
@@ -470,6 +475,11 @@ export async function runItem(
   if (run.kind === 'character') {
     if (!deps.characters) throw new Error('That isn’t offered');
     return deps.characters.run(run);
+  }
+  // Nor a screenshot's: which were opened is best not kept.
+  if (run.kind === 'capture') {
+    if (!deps.screenshots) throw new Error('That isn’t offered');
+    return deps.screenshots.run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -993,6 +1003,10 @@ export function listActions(
     if (!deps.characters) throw new Error('Unknown item');
     return deps.characters.actions(item);
   }
+  if (item.kind === 'capture') {
+    if (!deps.screenshots) throw new Error('Unknown item');
+    return deps.screenshots.actions(item);
+  }
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
   if (item.kind === 'held') {
     const row = deps.held.lookup(item.itemId);
@@ -1391,6 +1405,10 @@ Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, 
 
 **Character Finder** lists every emoji and symbol in a grid, with those you used lately first. Type a name or a word for one, in English or your Mac’s language, and move with the arrow keys. **↵** pastes the one selected into the app you are in, once Accessibility is allowed in Settings › Launcher, and **⌘C** copies it. **⌘P** shows one group. **⌘K › Choose Skin Tone…** sets the tone for every character that takes one, and **Set Search Words…** gives a character words of your own to find it by.
 
+## Screenshot Finder
+
+Turned on in Settings › Launcher, **Screenshot Finder** lists the screenshots and screen recordings on this Mac in a grid, newest first, and finds a screenshot by the text in it. **↵** opens the one selected, **⌘↵** shows it in Finder, **⌘C** copies it and **⌘Y** previews it; **⌘K** opens it in a tool that compresses or converts it. **⌘P** shows those of today, this week or longer ago, or only pictures or recordings. **Clear Out Old Screenshots** moves those older than you choose to the Trash, once it has shown you how many. The text read from them is kept on this Mac only, encrypted, and deleted when you turn Screenshot Finder off.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1533,6 +1551,12 @@ async function runCommand(
     case 'command:character-finder':
       if (!deps.characters) throw new Error('That isn’t offered');
       return deps.characters.open();
+    case 'command:screenshot-finder':
+      if (!deps.screenshots) throw new Error('That isn’t offered');
+      return deps.screenshots.open();
+    case 'command:clear-out-screenshots':
+      if (!deps.screenshots) throw new Error('That isn’t offered');
+      return deps.screenshots.clearOutForm();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':
