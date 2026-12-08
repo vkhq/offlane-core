@@ -28,6 +28,7 @@ import {
   type ModelAvailability,
   type RecognizedLine,
 } from './protocol';
+import { isTravelMode, MAX_PLACE } from '../launcher/travel';
 
 /** Limits on requests, generous for real use and small enough that a
  *  mistake can't hand the helper something enormous. */
@@ -309,7 +310,21 @@ const requestChecks: {
     if (!output) return null;
     return { changes, output };
   },
+  'travel-time': (raw) => {
+    const from = raw.from === null ? null : place(raw.from);
+    const to = place(raw.to);
+    if (!isTravelMode(raw.mode) || from === undefined || to === undefined) {
+      return null;
+    }
+    return { mode: raw.mode, from, to };
+  },
 };
+
+/** A place's name, as asked about or as Maps calls it, or undefined. */
+function place(value: unknown): string | undefined {
+  const name = string(value, MAX_PLACE);
+  return name && name.trim() !== '' && !CONTROL.test(name) ? name : undefined;
+}
 
 /** One change to a device: a side, and a mute or a volume or both. */
 function audioChange(raw: unknown): AudioChange | null {
@@ -567,6 +582,32 @@ const resultChecks: {
       video = { width, height };
     }
     return { seconds, video, audio: raw.audio };
+  },
+
+  'travel-time': (raw, request) => {
+    switch (raw.status) {
+      case 'found': {
+        // Up to a month's journey, and once round the world and more.
+        const seconds = number(raw.seconds, 0, 31 * 86_400);
+        const metres = number(raw.metres, 0, 1e8);
+        const from = place(raw.from);
+        const to = place(raw.to);
+        if (seconds === null || metres === null || !from || !to) return null;
+        return { status: 'found', seconds, metres, from, to };
+      }
+      case 'no-place':
+        // Only an end that was asked about by name can be one not found.
+        if (raw.end === 'to' || (raw.end === 'from' && request.from !== null)) {
+          return { status: 'no-place', end: raw.end };
+        }
+        return null;
+      case 'no-route':
+        return { status: 'no-route' };
+      case 'no-location':
+        return request.from === null ? { status: 'no-location' } : null;
+      default:
+        return null;
+    }
   },
 };
 

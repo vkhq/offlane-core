@@ -10,6 +10,8 @@
 // Paths in requests are absolute and always made by main, never taken from
 // a page. Pure: no Electron, Node or React here.
 
+import type { TravelAnswer, TravelMode } from '../launcher/travel';
+
 /** What the helper can be asked to do. */
 export type HelperCommand =
   | 'capabilities'
@@ -26,7 +28,8 @@ export type HelperCommand =
   | 'probe-media'
   | 'extract-audio'
   | 'audio-devices'
-  | 'audio-set';
+  | 'audio-set'
+  | 'travel-time';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
@@ -44,6 +47,7 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'extract-audio',
   'audio-devices',
   'audio-set',
+  'travel-time',
 ];
 
 /** What the helper can be asked to watch: it then writes a line each time
@@ -242,6 +246,10 @@ export type HelperRequests = {
   'audio-devices': Record<string, never>;
   /** Each change made, in order, then `output` made the default output. */
   'audio-set': { changes: AudioChange[]; output?: string };
+  /** How long a journey takes, asked of Apple Maps: from `from`, or from
+   *  where the Mac is for null, which macOS asks the person to allow the
+   *  first time. */
+  'travel-time': { mode: TravelMode; from: string | null; to: string };
 };
 
 /** What each command answers with, in its result line. */
@@ -276,6 +284,9 @@ export type HelperResults = {
    *  macOS didn't make (the output's, if it couldn't be made the
    *  default). */
   'audio-set': { state: AudioState; failed: string[] };
+  /** A journey, or why there is none; Maps that can't be reached is an
+   *  error line instead. */
+  'travel-time': TravelAnswer;
 };
 
 /** The longest line main reads from the helper, in bytes. */
@@ -352,6 +363,12 @@ export function helperTimeoutMs<C extends HelperCommand>(
         return LONGEST_TIMEOUT_MS;
       }
       return capped(2 * BASE_TIMEOUT_MS + 2 * seconds * 1000);
+    }
+    case 'travel-time': {
+      // From here, macOS may first ask the person to allow Location, and
+      // they may take a while to answer.
+      const { from } = request as HelperRequests['travel-time'];
+      return from === null ? 4 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
     }
     case 'speech-language':
     case 'translation-language': {

@@ -309,6 +309,10 @@ void RegisterIdleApps(napi_env env, napi_value exports);
 void RegisterWindowList(napi_env env, napi_value exports);
 // What the Mac is doing, for the menu bar's gauges (system_stats.mm).
 void RegisterSystemStats(napi_env env, napi_value exports);
+// Apps' windows opening and closing (window_watch.mm).
+void RegisterWindowWatch(napi_env env, napi_value exports);
+// Notification Center's notifications (notification_center.mm).
+void RegisterNotificationCenter(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -332,5 +336,7 @@ NAPI_MODULE_INIT() {
   RegisterIdleApps(env, exports);
   RegisterWindowList(env, exports);
   RegisterSystemStats(env, exports);
+  RegisterWindowWatch(env, exports);
+  RegisterNotificationCenter(env, exports);
   return exports;
 }
