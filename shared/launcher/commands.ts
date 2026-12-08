@@ -9,6 +9,7 @@ import {
 } from './characters/view';
 import type { Separators } from './calc/nl';
 import { FORGET_DISPLAYS_COMMAND, SAVE_DISPLAYS_COMMAND } from './displays';
+import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
@@ -141,6 +142,7 @@ export const APP_COMMANDS = [
   CLEAR_OUT_COMMAND,
   SAVE_DISPLAYS_COMMAND,
   FORGET_DISPLAYS_COMMAND,
+  MENU_SEARCH_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',
@@ -395,6 +397,10 @@ export const ITEM_ACTIONS = {
   // A thumbnail of Screenshot Finder's grid; a tool it is sent to is
   // offered beside these (see checkRunRequest).
   capture: CAPTURE_ACTIONS,
+  // A row of Menu Search: a command of the app in front is used; the row
+  // that asks for Accessibility, and the one that reads a list cut short
+  // again, each do only that.
+  menu: ['press-menu-item', 'allow-accessibility', 'read-menus-again'],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -427,6 +433,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   // ⌘C copies one (ACTION_KEYS), as it does anywhere on a Mac.
   character: null,
   capture: 'reveal',
+  menu: null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -517,6 +524,9 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'use-skin-tone': 'Use This Skin Tone',
   'set-character-words': 'Set Search Words…',
   'clear-recent-characters': 'Clear Used Lately',
+  'press-menu-item': 'Use Menu Item',
+  'allow-accessibility': 'Allow Accessibility',
+  'read-menus-again': 'Read the Menus Again',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -605,6 +615,8 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'set-skin-tone': ['colour', 'tone', 'skin'],
   'set-character-words': ['keywords', 'find', 'name', 'tag'],
   'clear-recent-characters': ['forget', 'recent', 'remove'],
+  'press-menu-item': ['click', 'choose', 'press', 'run'],
+  'allow-accessibility': ['permission', 'system settings'],
   undo: ['trash', 'delete', 'remove'],
 };
 
@@ -718,7 +730,8 @@ export type CheckedItem =
   | { kind: 'character'; itemId: string; character: string; row: CharacterRow }
   /** A thumbnail of Screenshot Finder's grid, by the index's number for
    *  its capture, or the cell that shows more. */
-  | { kind: 'capture'; itemId: string; id: number | 'more' };
+  | { kind: 'capture'; itemId: string; id: number | 'more' }
+  | { kind: 'menu'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -844,6 +857,10 @@ export function checkItemId(
   const capture = captureOf(itemId);
   if (capture !== null) {
     return known.has(itemId) ? { kind: 'capture', itemId, id: capture } : null;
+  }
+  // A row of Menu Search: one main handed out while its view is open.
+  if (menuIdOf(itemId) !== null) {
+    return known.has(itemId) ? { kind: 'menu', itemId } : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {

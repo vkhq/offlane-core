@@ -104,6 +104,19 @@ export interface LauncherNative {
   /** Calls `changed` each time the displays have changed, in place of any
    *  function given before; null stops. Whether it now watches. */
   watchDisplays?(changed: (() => void) | null): boolean;
+  /** The menus of an app's menu bar but the Apple menu, read through
+   *  Accessibility a level at a time, for at most `budgetMs`
+   *  (menus.mm beside this): `{ menus, cut }`, each item with its title,
+   *  whether it is enabled, its shortcut and its children, as
+   *  shared/launcher/menus.ts reads them. Null without Accessibility, or
+   *  for an app with no menu bar. These three are missing from a native
+   *  part built before there were any: then no menu is searched. */
+  menuItems?(pid: number, budgetMs: number): Promise<unknown>;
+  /** Presses the item at the end of a path of titles from the menu bar;
+   *  whether it was found, enabled, and pressed. */
+  pressMenuItem?(pid: number, path: string[]): Promise<boolean>;
+  /** The title of an app's focused window; null if it doesn't say. */
+  windowTitle?(pid: number): string | null;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

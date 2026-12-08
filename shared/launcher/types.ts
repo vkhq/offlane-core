@@ -50,7 +50,8 @@ export type Source =
   | 'translation'
   | 'translate-pair'
   | 'character'
-  | 'capture';
+  | 'capture'
+  | 'menu';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -62,8 +63,9 @@ export type Source =
  *  row offered for held files done or opened to adjust, a translation
  *  pasted, copied or put in place of what was selected, its languages
  *  swapped or chosen, the two saved as a command, a character pasted or
- *  copied, given a skin tone or search words of the person's own, and any
- *  but a file can have its ranking reset. Main
+ *  copied, given a skin tone or search words of the person's own, a menu
+ *  item of the app in front used, and any but a file can have its ranking
+ *  reset. Main
  *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
   | 'open'
@@ -135,7 +137,10 @@ export type ActionId =
   | 'set-skin-tone'
   | 'use-skin-tone'
   | 'set-character-words'
-  | 'clear-recent-characters';
+  | 'clear-recent-characters'
+  | 'press-menu-item'
+  | 'allow-accessibility'
+  | 'read-menus-again';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be

@@ -295,6 +295,8 @@ void RegisterAppControl(napi_env env, napi_value exports);
 void RegisterWindowLayout(napi_env env, napi_value exports);
 // The displays and where each one is (displays.mm).
 void RegisterDisplays(napi_env env, napi_value exports);
+// The menus of an app's menu bar (menus.mm).
+void RegisterMenus(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -311,5 +313,6 @@ NAPI_MODULE_INIT() {
   RegisterAppControl(env, exports);
   RegisterWindowLayout(env, exports);
   RegisterDisplays(env, exports);
+  RegisterMenus(env, exports);
   return exports;
 }
