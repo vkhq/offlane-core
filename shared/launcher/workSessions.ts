@@ -110,7 +110,7 @@ export interface WorkList {
   apps: ListApp[];
   /** Hosts, with a path or a leading "*." where given ("example.com",
    *  "*.example.com", "example.com/news"). Kept here; matched against the
-   *  browsers' tabs elsewhere. */
+   *  browsers' tabs in workSites.ts. */
   sites: string[];
 }
 
@@ -131,7 +131,7 @@ export interface RunningSession {
   /** What is kept away; null for nothing. */
   list: WorkList | null;
   breaks: WorkBreak[];
-  /** How many times an app was asked to quit. */
+  /** How many times an app was asked to quit, or a site replaced. */
   blocked: number;
 }
 

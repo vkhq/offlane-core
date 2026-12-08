@@ -52,9 +52,11 @@ import {
   writeKept,
   CLEAR_WORK_HISTORY_COMMAND,
 } from '../../../shared/launcher/workSessions';
-import type { LauncherNative } from '../../native/launcher';
+import type { FrontApp, LauncherNative } from '../../native/launcher';
+import type { RunScript } from '../applescript';
 import type { Scheduler } from '../scheduler';
 import type { Views } from '../views';
+import { type SiteBridge, WorkSites } from './workSites';
 
 /** The scheduler's job for a session: as a break ends, or the session. */
 export const WORK_SESSION_JOB = 'work-session';
@@ -86,12 +88,22 @@ export interface WorkSessionsDeps {
   nameOf?: (bundleId: string) => string | null;
   /** Offlane's own bundle id: it is never kept away. */
   ownBundleId?: string;
-  /** The tests' hidden mode: no app is ever watched or quit. */
+  /** The tests' hidden mode: no app is ever watched or quit, and no
+   *  browser asked. */
   hidden: boolean;
   locale: () => string;
   timeZone?: () => string;
   now?: () => number;
   confirm?: Confirm;
+  /** The app in front, for the tab a browser shows; without it no site is
+   *  kept away. */
+  front?: () => FrontApp | null;
+  /** Runs the scripts that ask a browser for its tab and replace it. */
+  run?: RunScript;
+  /** The paired browser add-on, if there is one: it keeps sites away first. */
+  bridge?: () => SiteBridge | null;
+  /** Calls `fn` every `ms`; what it gives back stops it. */
+  every?: (fn: () => void, ms: number) => () => void;
 }
 
 const note = (toast: string): RunDone => ({ kind: 'done', hide: false, toast });
@@ -105,9 +117,25 @@ export class WorkSessions {
    *  memory only, and forgotten as the watch ends. */
   private reminded = new Map<string, number>();
   private readonly confirm: Confirm;
+  /** The look at the browsers' tabs, while sites are kept away. */
+  private readonly sites: WorkSites;
 
   constructor(private readonly deps: WorkSessionsDeps) {
     this.confirm = deps.confirm ?? new Confirm(() => this.now());
+    this.sites = new WorkSites({
+      session: () => this.running(),
+      front: () => deps.front?.() ?? null,
+      run: deps.run,
+      bridge: deps.bridge,
+      keptAway: (id) => {
+        const session = this.running();
+        if (session?.id !== id) return;
+        this.keep({ running: { ...session, blocked: session.blocked + 1 } });
+      },
+      tell: deps.tell,
+      now: () => this.now(),
+      every: deps.every,
+    });
   }
 
   private now(): number {
@@ -193,6 +221,7 @@ export class WorkSessions {
       this.deps.tell('Break Over', `Back to: ${session.goal}`);
     }
     this.reschedule();
+    this.sync();
     this.deps.changed();
     return true;
   }
@@ -212,8 +241,10 @@ export class WorkSessions {
   }
 
   /** Apps are watched exactly while a session keeps any away, the launcher
-   *  is on, and this isn't the tests' hidden mode. */
+   *  is on, and this isn't the tests' hidden mode; browsers' tabs are looked
+   *  at while it keeps sites away, on the same terms. */
   private sync(): void {
+    this.sites.update(this.on && !this.deps.hidden);
     const session = this.running();
     const want =
       this.on && !this.deps.hidden && session !== null && session.list !== null;
@@ -246,6 +277,11 @@ export class WorkSessions {
   /** Whether apps are watched now. */
   watching(): boolean {
     return this.watched;
+  }
+
+  /** Whether browsers' tabs are looked at now. */
+  lookingAtSites(): boolean {
+    return this.sites.looking();
   }
 
   private lookAtFront(): void {
@@ -499,7 +535,7 @@ export class WorkSessions {
         hint:
           lists.length === 0
             ? 'Make a list of apps and sites with New Work Session List.'
-            : 'Apps on the list are asked to quit while the session runs.',
+            : 'Apps on the list are asked to quit, and its sites are replaced with your goal, while the session runs.',
       },
     ];
     return this.deps.views.pushForm(

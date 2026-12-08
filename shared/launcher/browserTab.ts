@@ -21,7 +21,7 @@ export const isTabPart = (part: unknown): part is TabPart =>
   TAB_PARTS.includes(part as TabPart);
 
 /** How a browser is asked: each family has its own words for a tab. */
-type Family = 'safari' | 'chromium';
+export type Family = 'safari' | 'chromium';
 
 interface Browser {
   name: string;
@@ -96,13 +96,14 @@ end tell`;
  *  made only from the table above: nothing anyone typed goes in it. */
 export function browserFor(
   bundleId: string | null | undefined,
-): { name: string; script: string } | null {
+): { name: string; family: Family; script: string } | null {
   if (typeof bundleId !== 'string' || !Object.hasOwn(BROWSERS, bundleId)) {
     return null;
   }
   const { name, family } = BROWSERS[bundleId];
   return {
     name,
+    family,
     script: family === 'safari' ? SAFARI(bundleId) : CHROMIUM(bundleId),
   };
 }

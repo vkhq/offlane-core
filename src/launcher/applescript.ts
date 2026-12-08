@@ -1,18 +1,21 @@
 // AppleScript, through osascript. Scripts are constants: nothing anyone typed
-// is ever put in one. No Electron import, so unit tests can load it.
+// is ever put in one. What a script needs from outside is passed to it as an
+// argument, which it reads from `argv`. No Electron import, so unit tests can load it.
 import { execFile } from 'node:child_process';
 
-/** Runs a script: its output, and what it said if it failed. */
+/** Runs a script, with its arguments: its output, and what it said if it
+ *  failed. */
 export type RunScript = (
   script: string,
   timeout: number,
+  args?: readonly string[],
 ) => Promise<{ stdout: string; failure: string | null }>;
 
-export const runOsascript: RunScript = (script, timeout) =>
+export const runOsascript: RunScript = (script, timeout, args = []) =>
   new Promise((resolve) =>
     execFile(
       '/usr/bin/osascript',
-      ['-e', script],
+      ['-e', script, ...args],
       { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024 },
       (error, stdout, stderr) =>
         resolve({ stdout, failure: error ? stderr || error.message : null }),
@@ -32,8 +35,11 @@ export async function runAppleScript(
   script: string,
   timeoutMs = 3000,
   run: RunScript = runOsascript,
+  args?: readonly string[],
 ): Promise<ScriptResult> {
-  const { stdout, failure } = await run(script, timeoutMs);
+  const { stdout, failure } = await (args
+    ? run(script, timeoutMs, args)
+    : run(script, timeoutMs));
   if (failure === null) return { kind: 'ok', output: stdout.trim() };
   return isRefusal(failure)
     ? { kind: 'refused' }
