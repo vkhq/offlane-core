@@ -121,6 +121,7 @@ import type { ScreenshotFinder } from './features/screenshotFinder';
 import type { DisplayKeeper } from './features/displayKeeper';
 import type { MenuSearch } from './features/menuSearch';
 import type { IdleCloser } from './features/idleCloser';
+import type { Sound } from './features/sound';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
@@ -243,6 +244,8 @@ export interface ActionDeps {
   /** Quits the apps chosen once they are left unused. Without it none is
    *  chosen here. */
   idleCloser?: Pick<IdleCloser, 'form'>;
+  /** Sound outputs and microphones. Without it none is changed here. */
+  sound?: Pick<Sound, 'next' | 'form' | 'toggle' | 'unmute'>;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -1552,6 +1555,12 @@ Once Accessibility is allowed in Settings › Launcher, commands such as **Left 
 
 **Idle App Closer** quits the apps you tick once they haven’t been in front for the time you choose, while the launcher is on. Each is asked to quit as **⌘Q** asks; one playing sound, or with changes not saved, is left open. It needs Accessibility, to see unsaved changes. Untick every app to turn it off.
 
+## Sound
+
+**Next Output** moves sound to the next output, and says which at the bottom of the screen. **Sound Outputs** chooses the outputs it goes through, in order (every output, with none ticked), and the volume the speakers are set to when headphones disconnect.
+
+**Mute All Microphones** mutes every microphone, and any you connect later, until you unmute them; the menu bar shows a red sign meanwhile. Run it again, or **Unmute All Microphones**, and each is put back exactly as it was. Give it a hotkey to use it as a switch. Turning the launcher off unmutes them.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1730,6 +1739,18 @@ async function runCommand(
     case 'command:idle-app-closer':
       if (!deps.idleCloser) throw new Error('That isn’t offered');
       return deps.idleCloser.form();
+    case 'command:next-output':
+      if (!deps.sound) throw new Error('That isn’t offered');
+      return deps.sound.next();
+    case 'command:sound-outputs':
+      if (!deps.sound) throw new Error('That isn’t offered');
+      return deps.sound.form();
+    case 'command:mute-microphones':
+      if (!deps.sound) throw new Error('That isn’t offered');
+      return deps.sound.toggle();
+    case 'command:unmute-microphones':
+      if (!deps.sound) throw new Error('That isn’t offered');
+      return deps.sound.unmute();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':

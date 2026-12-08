@@ -12,6 +12,12 @@ import { FORGET_DISPLAYS_COMMAND, SAVE_DISPLAYS_COMMAND } from './displays';
 import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
 import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
+import {
+  MUTE_MICS_COMMAND,
+  NEXT_OUTPUT_COMMAND,
+  SOUND_OUTPUTS_COMMAND,
+  UNMUTE_MICS_COMMAND,
+} from './sound';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
@@ -149,6 +155,10 @@ export const APP_COMMANDS = [
   PICK_COLOUR_COMMAND,
   RECENT_COLOURS_COMMAND,
   IDLE_CLOSER_COMMAND,
+  NEXT_OUTPUT_COMMAND,
+  SOUND_OUTPUTS_COMMAND,
+  MUTE_MICS_COMMAND,
+  UNMUTE_MICS_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',

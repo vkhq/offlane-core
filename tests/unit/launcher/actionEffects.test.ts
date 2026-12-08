@@ -511,6 +511,34 @@ describe('each action lists what the old code did, in its order', () => {
     );
   });
 
+  test('the sound commands go to Sound, and are refused without it', async () => {
+    const asked: string[] = [];
+    const done = { kind: 'done' as const, hide: true };
+    const sound = {
+      next: async () => (asked.push('next'), done),
+      form: async () => (asked.push('form'), done),
+      toggle: async () => (asked.push('toggle'), done),
+      unmute: async () => (asked.push('unmute'), done),
+    };
+    const ids = [
+      'command:next-output',
+      'command:sound-outputs',
+      'command:mute-microphones',
+      'command:unmute-microphones',
+    ];
+    for (const itemId of ids) {
+      const ran = await run({ itemId, action: 'run' }, { sound });
+      assert.deepEqual(ran.result, done);
+      // Sound shows its own overlay: no effect is asked for.
+      assert.deepEqual(ran.effects, []);
+      await assert.rejects(
+        runItem({ itemId, action: 'run', query: '' }, fakeDeps().deps),
+        /That isn’t offered/,
+      );
+    }
+    assert.deepEqual(asked, ['next', 'form', 'toggle', 'unmute']);
+  });
+
   test('Offlane Account opens Settings on its page, as Settings is opened', async () => {
     const on = { accounts: () => true };
     const account = await run({ itemId: 'command:account', action: 'run' }, on);

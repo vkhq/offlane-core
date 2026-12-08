@@ -68,6 +68,10 @@ export interface LauncherMenu {
    *  "Staying Awake Until 15:42". The command Stop Staying Awake
    *  (`command:system-stay-awake-stop`) ends it. Absent while it isn't. */
   awake?: string;
+  /** While every microphone is muted (Mute All Microphones): the menu bar
+   *  shows a red sign, and the menu offers Unmute All Microphones
+   *  (`command:unmute-microphones`). Absent while they aren't. */
+  micsMuted?: true;
   /** What the core is doing in the background, each line as the menu
    *  shows it. Absent where the service doesn't run in the core. */
   background?: {

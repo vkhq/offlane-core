@@ -6,7 +6,14 @@
 //
 // Pure: no Electron, Node or React here.
 import {
+  AUDIO_TRANSPORTS,
+  type AudioChange,
+  type AudioDevice,
+  type AudioSide,
+  type AudioState,
+  type AudioTransport,
   type Capabilities,
+  HELPER_WATCHES,
   HELPER_COMMANDS,
   HELPER_ERROR_CODES,
   type HelperCommand,
@@ -15,6 +22,8 @@ import {
   type HelperRequests,
   type HelperResults,
   type HelperSegment,
+  type HelperWatchCommand,
+  type HelperWatchLine,
   type LanguageStatus,
   type ModelAvailability,
   type RecognizedLine,
@@ -39,6 +48,10 @@ export const LIMITS = {
   /** Characters of an error's message kept; the rest is cut. */
   message: 1000,
   lines: 100_000,
+  /** Sound devices listed, or changed in one request. */
+  audioDevices: 256,
+  audioUid: 512,
+  audioName: 256,
 } as const;
 
 type Json = Record<string, unknown>;
@@ -277,7 +290,103 @@ const requestChecks: {
     if (!media || !out || out === media) return null;
     return { media, out };
   },
+
+  'audio-devices': (raw) => (Object.keys(raw).length === 0 ? {} : null),
+
+  'audio-set': (raw) => {
+    if (!Array.isArray(raw.changes)) return null;
+    if (raw.changes.length > LIMITS.audioDevices) return null;
+    const changes: AudioChange[] = [];
+    for (const item of raw.changes) {
+      const change = audioChange(item);
+      if (!change) return null;
+      changes.push(change);
+    }
+    if (raw.output === undefined) {
+      return changes.length === 0 ? null : { changes };
+    }
+    const output = string(raw.output, LIMITS.audioUid);
+    if (!output) return null;
+    return { changes, output };
+  },
 };
+
+/** One change to a device: a side, and a mute or a volume or both. */
+function audioChange(raw: unknown): AudioChange | null {
+  if (!isObject(raw)) return null;
+  const uid = string(raw.uid, LIMITS.audioUid);
+  if (!uid || (raw.side !== 'input' && raw.side !== 'output')) return null;
+  const change: AudioChange = { uid, side: raw.side };
+  if (raw.muted !== undefined) {
+    if (typeof raw.muted !== 'boolean') return null;
+    change.muted = raw.muted;
+  }
+  if (raw.volume !== undefined) {
+    const volume = number(raw.volume, 0, 1);
+    if (volume === null) return null;
+    change.volume = volume;
+  }
+  return change.muted === undefined && change.volume === undefined
+    ? null
+    : change;
+}
+
+function audioSide(raw: unknown): AudioSide | null {
+  if (!isObject(raw)) return null;
+  if (raw.muted !== null && typeof raw.muted !== 'boolean') return null;
+  const volume = raw.volume === null ? null : number(raw.volume, 0, 1);
+  if (raw.volume !== null && volume === null) return null;
+  return { muted: raw.muted, volume };
+}
+
+function audioDevice(raw: unknown): AudioDevice | null {
+  if (!isObject(raw)) return null;
+  const uid = string(raw.uid, LIMITS.audioUid);
+  const name = string(raw.name, LIMITS.audioName);
+  if (!uid || name === null) return null;
+  if (!AUDIO_TRANSPORTS.includes(raw.transport as AudioTransport)) return null;
+  if (typeof raw.headphones !== 'boolean') return null;
+  const input = raw.input === null ? null : audioSide(raw.input);
+  const output = raw.output === null ? null : audioSide(raw.output);
+  if ((raw.input !== null && !input) || (raw.output !== null && !output)) {
+    return null;
+  }
+  return {
+    uid,
+    // A device with no name of its own is still one to show.
+    name: message(name) || 'Unnamed Device',
+    transport: raw.transport as AudioTransport,
+    headphones: raw.headphones,
+    input,
+    output,
+  };
+}
+
+/** The sound devices as the helper says they are, or null. Each uid is
+ *  listed once; a default that isn't among them, on that side, is none. */
+export function checkAudioState(raw: unknown): AudioState | null {
+  if (!isObject(raw) || !Array.isArray(raw.devices)) return null;
+  if (raw.devices.length > LIMITS.audioDevices) return null;
+  const devices: AudioDevice[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.devices) {
+    const device = audioDevice(item);
+    if (!device || seen.has(device.uid)) return null;
+    seen.add(device.uid);
+    devices.push(device);
+  }
+  const side = (value: unknown, which: 'input' | 'output') => {
+    if (value !== null && string(value, LIMITS.audioUid) === null) {
+      return undefined;
+    }
+    const device = devices.find((one) => one.uid === value);
+    return device?.[which] ? device.uid : null;
+  };
+  const output = side(raw.output, 'output');
+  const input = side(raw.input, 'input');
+  if (output === undefined || input === undefined) return null;
+  return { devices, output, input };
+}
 
 // ---- What the helper sends back ----
 
@@ -426,6 +535,22 @@ const resultChecks: {
     return tokens === null ? null : { tokens };
   },
 
+  'audio-devices': (raw) => checkAudioState(raw),
+
+  'audio-set': (raw, request) => {
+    const state = checkAudioState(raw.state);
+    if (!state || !Array.isArray(raw.failed)) return null;
+    // Only devices it was asked to change can have failed.
+    const asked = new Set(request.changes.map(({ uid }) => uid));
+    if (request.output !== undefined) asked.add(request.output);
+    const failed: string[] = [];
+    for (const uid of raw.failed) {
+      if (typeof uid !== 'string' || !asked.has(uid)) return null;
+      if (!failed.includes(uid)) failed.push(uid);
+    }
+    return { state, failed };
+  },
+
   'replace-audio': (raw) => videoMade(raw),
   'burn-subtitles': (raw) => videoMade(raw),
   'extract-audio': (raw) => videoMade(raw),
@@ -524,6 +649,42 @@ export function parseHelperLine<C extends HelperCommand>(
     case 'result': {
       const value = checkHelperResult(command, request, raw.value);
       return value ? { type: 'result', value } : null;
+    }
+    case 'error': {
+      const code = raw.code as HelperErrorCode;
+      if (!HELPER_ERROR_CODES.includes(code)) return null;
+      const text = message(raw.message);
+      return text === null ? null : { type: 'error', code, message: text };
+    }
+    default:
+      return null;
+  }
+}
+
+export function isHelperWatch(value: unknown): value is HelperWatchCommand {
+  return HELPER_WATCHES.includes(value as HelperWatchCommand);
+}
+
+/**
+ * Reads one line the helper wrote while watching for `command`. Null for
+ * anything a watch doesn't send: text that isn't JSON, a progress line or
+ * a result, or what it watches in the wrong shape.
+ */
+export function parseWatchLine(
+  command: HelperWatchCommand,
+  line: string,
+): HelperWatchLine | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!isHelperWatch(command) || !isObject(raw)) return null;
+  switch (raw.type) {
+    case 'devices': {
+      const value = checkAudioState(raw.value);
+      return value ? { type: 'devices', value } : null;
     }
     case 'error': {
       const code = raw.code as HelperErrorCode;

@@ -35,6 +35,15 @@
 // takes before answering that it is too long. FAKE_HELPER_MEDIA, a JSON
 // object, is what probe-media finds in any file (default: 4 seconds of a
 // 640 × 360 picture, with sound).
+//
+// FAKE_HELPER_AUDIO, a JSON object, is the sound devices audio-devices
+// lists (default: the Mac's own speakers and microphone, and headphones);
+// audio-set makes its changes to them and answers with them, failing those
+// whose uids FAKE_HELPER_AUDIO_FAIL, a JSON list, names. watch-audio
+// writes each state of FAKE_HELPER_AUDIO_STATES, a JSON list (default: the
+// devices once), FAKE_HELPER_STEP_MS apart, then waits until its stdin
+// closes; with FAKE_HELPER=crash it ends after them instead, and with
+// bad-json it writes a line that isn't JSON.
 import {
   appendFileSync,
   existsSync,
@@ -71,6 +80,87 @@ function capabilities() {
       contextSize: 4096,
     },
   };
+}
+
+/** The Mac's own speakers and microphone, and headphones on Bluetooth,
+ *  with sound going to the headphones. */
+function audio() {
+  if (process.env.FAKE_HELPER_AUDIO) {
+    return JSON.parse(process.env.FAKE_HELPER_AUDIO);
+  }
+  return {
+    devices: [
+      {
+        uid: 'BuiltInSpeakerDevice',
+        name: 'MacBook Pro Speakers',
+        transport: 'built-in',
+        headphones: false,
+        input: null,
+        output: { muted: false, volume: 0.5 },
+      },
+      {
+        uid: 'BuiltInMicrophoneDevice',
+        name: 'MacBook Pro Microphone',
+        transport: 'built-in',
+        headphones: false,
+        input: { muted: null, volume: 0.8 },
+        output: null,
+      },
+      {
+        uid: 'headphones-1',
+        name: 'Headphones',
+        transport: 'bluetooth',
+        headphones: true,
+        input: { muted: false, volume: 1 },
+        output: { muted: false, volume: 0.3 },
+      },
+    ],
+    output: 'headphones-1',
+    input: 'BuiltInMicrophoneDevice',
+  };
+}
+
+/** The devices with `request`'s changes made, as audio-set answers. */
+function audioSet(request) {
+  const state = audio();
+  const refuse = JSON.parse(process.env.FAKE_HELPER_AUDIO_FAIL ?? '[]');
+  const failed = [];
+  for (const change of request.changes) {
+    const device = state.devices.find(({ uid }) => uid === change.uid);
+    const side = device?.[change.side];
+    if (!side || refuse.includes(change.uid)) {
+      if (!failed.includes(change.uid)) failed.push(change.uid);
+      continue;
+    }
+    if (change.muted !== undefined) side.muted = change.muted;
+    if (change.volume !== undefined) side.volume = change.volume;
+  }
+  if (request.output !== undefined) {
+    const device = state.devices.find(({ uid }) => uid === request.output);
+    if (!device?.output || refuse.includes(request.output)) {
+      failed.push(request.output);
+    } else state.output = request.output;
+  }
+  return { state, failed };
+}
+
+/** watch-audio: the states, one by one, then nothing until stdin closes,
+ *  as the helper waits for main to end it. */
+async function watchAudio() {
+  const states = process.env.FAKE_HELPER_AUDIO_STATES
+    ? JSON.parse(process.env.FAKE_HELPER_AUDIO_STATES)
+    : [audio()];
+  if (mode === 'bad-json') process.stdout.write('this is not JSON\n');
+  for (const state of states) {
+    say({ type: 'devices', value: state });
+    await sleep(step);
+  }
+  if (mode === 'crash') {
+    process.exitCode = 6;
+    process.exit();
+  }
+  process.stdin.resume();
+  process.stdin.on('end', () => process.exit(0));
 }
 
 /** One chunk of a PNG: its length, type, data and checksum. */
@@ -300,6 +390,12 @@ async function answer(request) {
         value: { tokens: Math.ceil(request.text.length / 3.5) },
       });
 
+    case 'audio-devices':
+      return say({ type: 'result', value: audio() });
+
+    case 'audio-set':
+      return say({ type: 'result', value: audioSet(request) });
+
     case 'probe-media':
       if (!existsSync(request.file)) {
         return fail('unreadable', "macOS can't read this file.");
@@ -339,6 +435,7 @@ async function answer(request) {
 }
 
 async function main() {
+  if (command === 'watch-audio') return watchAudio();
   let input = '';
   for await (const chunk of process.stdin) input += chunk;
   const request = JSON.parse(input);

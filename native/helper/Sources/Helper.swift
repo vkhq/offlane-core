@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // offlane-helper: gives Offlane macOS's own text recognition, subject
-// lifting, speech, translation and on-device language model. Started once
-// per request as `offlane-helper <command>`; the request is one JSON line on
-// stdin, and the answers are JSON lines on stdout (see
+// lifting, speech, translation, on-device language model and sound
+// devices. Started once per request as `offlane-helper <command>`; the
+// request is one JSON line on stdin, and the answers are JSON lines on stdout (see
 // shared/helper/protocol.ts): progress, segments, then one result or one
-// error. Main ends it after that, or with SIGTERM to cancel.
+// error. Main ends it after that, or with SIGTERM to cancel. A watch
+// (`watch-audio`) writes a line each time the sound devices change instead,
+// until main closes its stdin.
 //
 // It never uses the network itself: macOS fetches its own language assets
 // only when a request asks it to install one.

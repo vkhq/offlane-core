@@ -176,6 +176,7 @@ import { Characters } from './features/characters';
 import { ScreenshotFinder } from './features/screenshotFinder';
 import { DisplayKeeper } from './features/displayKeeper';
 import { IdleCloser } from './features/idleCloser';
+import { Sound, type SoundHelper } from './features/sound';
 import { readCharacterNames } from './features/characterNames';
 import { MenuSearch } from './features/menuSearch';
 import { SystemCommands } from './features/system';
@@ -454,6 +455,9 @@ export interface LauncherServiceDeps {
   /** Where apps and files are found, in place of this Mac's own; none
    *  outside a test server. */
   finders?: LauncherFinders;
+  /** The Mac helper's sound devices, for Next Output and Mute All
+   *  Microphones. Without it none is changed. */
+  sound?: () => SoundHelper | null;
 }
 
 /**
@@ -1438,6 +1442,18 @@ export function createLauncherService(
     trash: deps.trash,
     tell: (title, body) => notify(title, body),
   });
+  // Next Output, the speakers once headphones go, and the microphones. In
+  // the tests' hidden mode no device is changed.
+  const sound = new Sound({
+    helper: () => deps.sound?.() ?? null,
+    kept: () => store.sound(),
+    keep: (kept) => store.saveSound(kept),
+    overlay: (view) => face.showOverlay?.(view) ?? false,
+    hidePanel,
+    views,
+    changed: () => face.syncMenuBar(),
+    hidden: deps.hidden,
+  });
   // Items' own aliases and hotkeys.
   const bindings: ItemBindings = new ItemBindings({
     store,
@@ -1653,6 +1669,7 @@ export function createLauncherService(
     displays,
     menuSearch,
     idleCloser,
+    sound,
     ready,
     launches,
     optionsOf,
@@ -1850,6 +1867,7 @@ export function createLauncherService(
     pictureQueue.start();
     displays.start();
     idleCloser.start();
+    sound.start();
     void syncClipboard();
     syncScreenshots().catch((error) =>
       console.error('[launcher] Screenshots couldn’t be looked for:', error),
@@ -1895,6 +1913,10 @@ export function createLauncherService(
     displays.stop();
     // Nor are idle apps quit.
     idleCloser.stop();
+    // Nor are sound devices watched, and the microphones are put back, as
+    // no menu bar sign would say they are muted.
+    sound.stop();
+    void sound.release();
     // Its panel, hotkey and pill go for good, not just hidden.
     face.turnOff();
     // No panel shows from here on, so no time in view is counted.
@@ -2189,6 +2211,9 @@ export function createLauncherService(
     holding.release();
     quickRuns.forget();
     pastSearches = [];
+    // The microphones are put back as they were before what says how
+    // they were is forgotten.
+    await sound.release();
     store.reset();
     // The person's schemes went with the rest: the launcher is drawn by
     // its own colours again.
@@ -2197,6 +2222,8 @@ export function createLauncherService(
     displays.sync();
     // So did the apps quit when idle: none is watched or quit.
     idleCloser.sync();
+    // And what sound kept: no device is watched or changed.
+    sound.sync();
     setConfirmTime(store.getSettings().confirmSeconds * 1000);
     // The settings are the defaults now, so they are put into effect.
     const { enabled, hotkey } = store.getSettings();
@@ -2724,6 +2751,8 @@ export function createLauncherService(
     menu: (hotkey) => ({
       // Only while the Mac is kept awake.
       ...awakeOf(system.awakeLine()),
+      // Only while the microphones are muted.
+      ...(sound.micsMuted() && { micsMuted: true as const }),
       hotkey,
       downloads: deps.manager.list(),
       runs: quickRuns
@@ -2761,6 +2790,8 @@ export function createLauncherService(
       // Not left off by a core that won't be there to turn it back on.
       bluetoothSleep.stop();
       idleCloser.stop();
+      // The microphones stay muted, if they are, for when it starts again.
+      sound.stop();
       intake.stop();
       apps?.close();
       apps = null;
