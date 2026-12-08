@@ -197,12 +197,14 @@ import {
   appVersion,
   DEFAULT_EXTRA_APPS,
   defaultRoots,
+  readPlistWithPlutil,
   scanApps,
 } from './providers/apps';
 import { accountRows } from './features/account';
 import { type FetchIcon, Favicons } from './features/favicons';
 import { ExchangeRates, type FetchRates } from './features/rates';
 import { BluetoothSleep } from './features/bluetoothSleep';
+import { DiskImageInstaller, macDiskImageSystem } from './features/diskImages';
 import { InputSourceSwitch } from './features/inputSource';
 import { Place } from './features/place';
 import { FileContents } from './providers/fileContents';
@@ -912,6 +914,21 @@ export function createLauncherService(
       return () => clearTimeout(timer);
     },
     hidden: deps.hidden,
+  });
+
+  // Apps on disk images, offered for Applications as their images open, if
+  // the person turned that on. Like Bluetooth, it works with the launcher
+  // off.
+  const diskImages = new DiskImageInstaller({
+    system: macDiskImageSystem(readPlistWithPlutil),
+    on: () => store.getSettings().installFromDiskImages,
+    hidden: deps.hidden,
+    applications: '/Applications',
+    ownBundleId: brand.appBundleId,
+    native: deps.native,
+    trash: deps.trash,
+    offer: (options) => deps.notifier.make(options),
+    tell: (title, body, file) => notify(title, body, file),
   });
 
   // The displays, kept arranged as the person saved them.
@@ -1995,6 +2012,7 @@ export function createLauncherService(
       screenEdgeGap,
       gridColumns,
       gridRows,
+      installFromDiskImages,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -2018,6 +2036,11 @@ export function createLauncherService(
       store.setSettings({ bluetoothOffAsleep });
       // Turned off: Bluetooth turned off here is never left so.
       if (!bluetoothOffAsleep) bluetoothSleep.turnedOffInSettings();
+    }
+    if (installFromDiskImages !== undefined) {
+      store.setSettings({ installFromDiskImages });
+      // Off, nothing is watched, and an offer shown no longer installs.
+      diskImages.sync();
     }
     // Each as asked: a face is told on its next show, and draws by it.
     if (escapeKey !== undefined) store.setSettings({ escapeKey });
@@ -2207,6 +2230,8 @@ export function createLauncherService(
     system.stop();
     // Bluetooth is left alone at sleep again, and is on if it was put off.
     bluetoothSleep.turnedOffInSettings();
+    // Apps on disk images are offered no more.
+    diskImages.sync();
     // Script commands are off again, and nothing of theirs is left running.
     scripts.stop();
     // Clipboard history is off again, and the database is deleted with all
@@ -2347,6 +2372,8 @@ export function createLauncherService(
       });
       deps.onAway?.(() => expiry.away());
       deps.onSleep?.(() => bluetoothSleep.sleeping());
+      // Apps on disk images, offered as their images open.
+      diskImages.sync();
     }
   };
 
@@ -2761,6 +2788,7 @@ export function createLauncherService(
       // Not left off by a core that won't be there to turn it back on.
       bluetoothSleep.stop();
       idleCloser.stop();
+      diskImages.stop();
       intake.stop();
       apps?.close();
       apps = null;
@@ -2852,6 +2880,7 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     screenEdgeGap,
     gridColumns,
     gridRows,
+    installFromDiskImages,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (windowGap !== undefined) {
@@ -2911,6 +2940,11 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (typeof bluetoothOffAsleep !== 'boolean')
       throw new Error('bluetoothOffAsleep is not on or off');
     checked.bluetoothOffAsleep = bluetoothOffAsleep;
+  }
+  if (installFromDiskImages !== undefined) {
+    if (typeof installFromDiskImages !== 'boolean')
+      throw new Error('installFromDiskImages is not on or off');
+    checked.installFromDiskImages = installFromDiskImages;
   }
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (decimalSeparator !== undefined) {

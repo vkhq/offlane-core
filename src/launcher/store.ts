@@ -621,6 +621,7 @@ export class LauncherStore {
       screenEdgeGap = 0,
       gridColumns = DEFAULT_GRID.columns,
       gridRows = DEFAULT_GRID.rows,
+      installFromDiskImages = false,
     } = this.data.settings;
     return {
       enabled,
@@ -655,6 +656,7 @@ export class LauncherStore {
       screenEdgeGap,
       gridColumns,
       gridRows,
+      installFromDiskImages,
     };
   }
 
@@ -865,6 +867,7 @@ export function readLauncherData(read: unknown): LauncherData {
       screenEdgeGap,
       gridColumns,
       gridRows,
+      installFromDiskImages,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -901,6 +904,9 @@ export function readLauncherData(read: unknown): LauncherData {
     }
     if (isGridSide(gridRows) && gridRows !== DEFAULT_GRID.rows) {
       data.settings.gridRows = gridRows;
+    }
+    if (installFromDiskImages === true) {
+      data.settings.installFromDiskImages = true;
     }
     // A file from before there were sets has them as they start.
     if (moveKeys !== undefined) data.settings.moveKeys = readMoveKeys(moveKeys);
