@@ -41,7 +41,14 @@ before(async () => {
 const cleanups: (() => unknown)[] = [];
 after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
-  await rm(home, { recursive: true, force: true });
+  // A setting changed as a core stopped is still written a second later, and
+  // can land while the folder goes: it is tried again until it has.
+  await rm(home, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 100,
+  });
 });
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
