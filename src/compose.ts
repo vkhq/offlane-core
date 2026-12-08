@@ -98,6 +98,7 @@ import {
 } from './methods/media';
 import { addPdfMethods, type PdfMethods } from './methods/pdf';
 import { addRecordingMethods } from './methods/recordings';
+import { addRecordingsLibraryMethods } from './methods/recordingsLibrary';
 import { addResultMethods } from './methods/results';
 import { addSessionMethods } from './methods/sessions';
 import { addSettingsMethods } from './methods/settings';
@@ -144,6 +145,12 @@ import { createUsageEmitter, type UsageEmitter } from './usage/emit';
 import { countryOf } from './usage/send';
 import { type ToolHandler, ToolQueue } from './tools/queue';
 import { Recordings } from './tools/recordings';
+import {
+  LIBRARY_KBPS,
+  RecordingsLibrary,
+  takeChannels,
+} from './recordings/library';
+import { aacBitrate, afconvertArgs, runAfconvert } from './media/afconvert';
 import { renameInfo } from './tools/renameInfo';
 import type { OwnerKey } from '../shared/core/owner';
 import { setAppProcesses } from './appProcesses';
@@ -799,6 +806,9 @@ export function composeCore(options: ComposeOptions): Core {
       }),
       settings: () => {
         settings.reset();
+        // Which folder the Recordings Library is, and its microphone. The
+        // recordings are the person's own files, and stay.
+        recordingsLibrary.forget();
         externalTools.reset();
         toolSettings.clear();
       },
@@ -813,6 +823,30 @@ export function composeCore(options: ComposeOptions): Core {
   /** Recordings made in the page, kept in the system's temporary folder
    *  until a tool has run on them (see tools/recordings.ts). */
   const recordings = new Recordings(path.join(temp, 'offlane-recordings'));
+
+  /** The Recordings Library: the recordings in a folder the person chose
+   *  (see recordings/library.ts). A take is kept there as an M4A made by
+   *  afconvert, macOS's own, so recording needs nothing downloaded. */
+  const recordingsLibrary = new RecordingsLibrary({
+    file: path.join(userData, 'recordings-library.json'),
+    ffmpeg: () => ffmpegTools()?.ffmpeg ?? null,
+    convert: async (input, output, signal) => {
+      try {
+        await runAfconvert(
+          afconvertArgs(
+            input,
+            output,
+            'M4A',
+            aacBitrate(LIBRARY_KBPS, await takeChannels(input)),
+          ),
+          signal,
+        );
+      } catch (error) {
+        if (signal.aborted) throw error;
+        throw new Error('macOS couldn’t convert the recording.');
+      }
+    },
+  });
 
   /** Tools' previews (see ToolQueue.preview), each deleted once the page
    *  has it; anything left from before is cleared at launch. */
@@ -965,6 +999,11 @@ export function composeCore(options: ComposeOptions): Core {
     recordings,
     saveFile,
     systemAudioReason: () => systemAudioReason(electron.app.systemVersion()),
+  });
+  addRecordingsLibraryMethods(registry, {
+    library: recordingsLibrary,
+    recordings,
+    saveFile,
   });
 
   // Sessions in History, and the files the page was given, named by tokens
@@ -1406,6 +1445,8 @@ export function composeCore(options: ComposeOptions): Core {
       recordings.sweep();
       // Before any page can ask for a recording left unfinished.
       recordings.recover();
+      // Recordings half made by an edit an earlier core was killed in.
+      recordingsLibrary.sweep().catch(() => {});
       // Older sessions' History pictures, made again once at the larger
       // size.
       refreshThumbnails({
@@ -1560,6 +1601,7 @@ export function composeCore(options: ComposeOptions): Core {
     step('account', () => account.stop());
     step('settings', () => settings.flush());
     step('tool settings', () => toolSettings.flush());
+    step('recordings library', () => recordingsLibrary.flush());
     step('sessions', () => sessions.close());
     // Grants are written as they change; only the wait for ones that run
     // out is left to stop.
