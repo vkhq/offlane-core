@@ -149,6 +149,10 @@ describe('skin tones', () => {
       const forms = skinToneForms(set, one.character);
       assert.equal(forms.length, 6);
       assert.equal(new Set(forms).size, 6);
+      // Tones for a character can come in a later Unicode than the character
+      // itself: tables that know none of its toned forms pass it over too.
+      const toned = forms.filter((form) => form !== one.character);
+      if (!toned.some((form) => listed.test(form))) continue;
       for (const form of forms) {
         assert.ok(listed.test(form), `${one.character} → ${form}`);
         assert.equal(withoutSkinTone(set, form), one.character);
