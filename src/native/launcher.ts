@@ -87,6 +87,34 @@ export interface LauncherNative {
     frame: { x: number; y: number; width: number; height: number };
     visible: { x: number; y: number; width: number; height: number };
   }[];
+  /** Every app with a place in the Dock that isn't hidden, with its
+   *  windows in the order Accessibility lists them; one that can't be laid
+   *  out is a null, so that each keeps its place (window_sets.mm beside
+   *  this). Empty without Accessibility. These two are missing from a
+   *  native part built before there were any: then no layout is saved or
+   *  applied. */
+  appWindows?(): {
+    pid: number;
+    bundleId: string;
+    name: string;
+    windows: ({
+      title: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      minimised: boolean;
+      fullScreen: boolean;
+    } | null)[];
+  }[];
+  /** Moves the app's window at that place in its list, if it still has
+   *  that title; where the app then left it, or null. */
+  setAppWindowFrame?(
+    pid: number,
+    index: number,
+    title: string,
+    frame: { x: number; y: number; width: number; height: number },
+  ): { x: number; y: number; width: number; height: number } | null;
   /** The displays that are drawn to, each by macOS's UUID for it, with its
    *  place and size in points (displays.mm beside this). These three are
    *  missing from a native part built before there were any: then no

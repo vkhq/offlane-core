@@ -39,7 +39,8 @@ import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import { isSettingId } from './settingsPanes';
 import { SCRIPT_ACTIONS, scriptFallbackIdOf, scriptIdOf } from './scripts';
 import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
-import { WINDOW_COMMANDS } from '../windows/commands';
+import { WINDOW_COMMANDS, WINDOW_MORE_COMMANDS } from '../windows/commands';
+import { windowSetOf } from '../windows/saved';
 import {
   pairOf,
   sourceRowOf,
@@ -234,6 +235,7 @@ export const APP_COMMANDS = [
   },
   ...SYSTEM_COMMANDS,
   ...WINDOW_COMMANDS,
+  ...WINDOW_MORE_COMMANDS,
 ] as const;
 
 export type CommandId = (typeof APP_COMMANDS)[number]['id'];
@@ -383,6 +385,16 @@ export const ITEM_ACTIONS = {
     'reset-ranking',
     'delete-pair',
   ],
+  // A saved window layout, or a window command of the person's own: ↵
+  // lays the windows out.
+  'window-layout': [
+    'run',
+    'set-alias',
+    'set-hotkey',
+    'copy-deep-link',
+    'reset-ranking',
+    'delete-window-set',
+  ],
   // A cell of Character Finder's grid offers what fits it (see
   // characterActions); one of the grid a skin tone is chosen from is only
   // used.
@@ -434,6 +446,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   character: null,
   capture: 'reveal',
   menu: null,
+  'window-layout': null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -518,6 +531,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'use-language': 'Use This Language',
   'save-pair': 'Save as Command',
   'delete-pair': 'Delete Command',
+  'delete-window-set': 'Delete Command',
   'paste-character': 'Paste',
   'copy-character': 'Copy to Clipboard',
   'set-skin-tone': 'Choose Skin Tone…',
@@ -610,6 +624,7 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'choose-source': ['language', 'source', 'detect'],
   'save-pair': ['keep', 'hotkey', 'pair'],
   'delete-pair': ['remove'],
+  'delete-window-set': ['remove'],
   'copy-character': ['clipboard'],
   'paste-character': ['insert'],
   'set-skin-tone': ['colour', 'tone', 'skin'],
@@ -678,6 +693,11 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
   }
   if (action === 'open' && source === 'run') return 'Open';
   if (action === 'run' && source === 'translate-pair') return 'Translate';
+  // A saved layout lays out every window, and is deleted as a layout.
+  if (source === 'window-layout' && windowSetOf(itemId)?.kind === 'layout') {
+    if (action === 'run') return 'Apply Layout';
+    if (action === 'delete-window-set') return 'Delete Layout';
+  }
   if (action === 'open' && source === 'hint') return 'Turn On';
   if (action === 'reveal' && (source === 'run' || source === 'capture')) {
     return 'Show in Finder';
@@ -731,7 +751,15 @@ export type CheckedItem =
   /** A thumbnail of Screenshot Finder's grid, by the index's number for
    *  its capture, or the cell that shows more. */
   | { kind: 'capture'; itemId: string; id: number | 'more' }
-  | { kind: 'menu'; itemId: string };
+  | { kind: 'menu'; itemId: string }
+  /** A saved window layout or a window command of the person's own, by
+   *  its id. */
+  | {
+      kind: 'window-layout';
+      itemId: string;
+      set: 'layout' | 'command';
+      id: string;
+    };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -861,6 +889,13 @@ export function checkItemId(
   // A row of Menu Search: one main handed out while its view is open.
   if (menuIdOf(itemId) !== null) {
     return known.has(itemId) ? { kind: 'menu', itemId } : null;
+  }
+  // A saved window layout or window command: one main still keeps.
+  const windowSet = windowSetOf(itemId);
+  if (windowSet !== null) {
+    return known.has(itemId)
+      ? { kind: 'window-layout', itemId, set: windowSet.kind, id: windowSet.id }
+      : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
@@ -1008,6 +1043,7 @@ export function describeActions(
       id === 'delete-all-clips' ||
       id === 'delete-snippet' ||
       id === 'delete-pair' ||
+      id === 'delete-window-set' ||
       id === 'force-quit-app' ||
       (id === 'run' && asksTwice.has(item.itemId));
     return {

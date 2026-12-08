@@ -101,6 +101,8 @@ import {
   type DisplayPlace,
   readDisplays,
 } from '../../shared/launcher/displays';
+import { isGap } from '../../shared/windows/layout';
+import { readWindowSets, type WindowSets } from '../../shared/windows/saved';
 import { JsonFile } from '../storage/json-file';
 
 /** launcher.json, version 1. */
@@ -154,6 +156,8 @@ export interface LauncherData {
   /** The arrangement of this Mac's displays the person saved, to be put
    *  back when they come back otherwise; none while empty. */
   displays: DisplayPlace[];
+  /** Window Layouts: the layouts saved, and the person's own commands. */
+  windowSets: WindowSets;
 }
 
 export interface Pins {
@@ -195,6 +199,7 @@ const empty = (): LauncherData => ({
   characters: NOTHING_KEPT,
   schemes: { ...DEFAULT_SCHEME_STATE, custom: [] },
   displays: [],
+  windowSets: { layouts: [], commands: [] },
 });
 
 /** The most scripts' approvals kept. */
@@ -580,6 +585,8 @@ export class LauncherStore {
       noMatchRows = { order: [], hidden: [] },
       inputSource = null,
       bluetoothOffAsleep = false,
+      windowGap = 0,
+      screenEdgeGap = 0,
     } = this.data.settings;
     return {
       enabled,
@@ -610,6 +617,8 @@ export class LauncherStore {
       },
       inputSource,
       bluetoothOffAsleep,
+      windowGap,
+      screenEdgeGap,
     };
   }
 
@@ -684,6 +693,20 @@ export class LauncherStore {
    *  at once, as it is saved by hand. */
   saveDisplays(displays: readonly DisplayPlace[]): void {
     this.data = { ...this.data, displays: readDisplays(displays) ?? [] };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** What Window Layouts keeps: the layouts saved and the person's own
+   *  commands. Read only. */
+  windowSets(): Readonly<WindowSets> {
+    return this.data.windowSets;
+  }
+
+  /** Keeps them, checked as they would be read; written at once, as each
+   *  is made by hand. */
+  saveWindowSets(sets: WindowSets): void {
+    this.data = { ...this.data, windowSets: readWindowSets(sets) };
     this.file.write(this.data);
     this.file.flush();
   }
@@ -783,6 +806,8 @@ export function readLauncherData(read: unknown): LauncherData {
       noMatchRows,
       inputSource,
       bluetoothOffAsleep,
+      windowGap,
+      screenEdgeGap,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -808,6 +833,11 @@ export function readLauncherData(read: unknown): LauncherData {
     if (isInputSourceId(inputSource)) data.settings.inputSource = inputSource;
     // Off is how it starts, and isn't kept.
     if (bluetoothOffAsleep === true) data.settings.bluetoothOffAsleep = true;
+    // No gap is how they start, and isn't kept.
+    if (isGap(windowGap) && windowGap > 0) data.settings.windowGap = windowGap;
+    if (isGap(screenEdgeGap) && screenEdgeGap > 0) {
+      data.settings.screenEdgeGap = screenEdgeGap;
+    }
     // A file from before there were sets has them as they start.
     if (moveKeys !== undefined) data.settings.moveKeys = readMoveKeys(moveKeys);
     if (typeof justNow === 'boolean') data.settings.justNow = justNow;
@@ -936,6 +966,7 @@ export function readLauncherData(read: unknown): LauncherData {
   // Each scheme on its own: one that is badly formed is left out.
   data.schemes = schemeStateOf(read.schemes);
   data.displays = readDisplays(read.displays) ?? [];
+  data.windowSets = readWindowSets(read.windowSets);
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
     for (const entry of read.calcHistory as unknown[]) {

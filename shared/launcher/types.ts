@@ -52,7 +52,8 @@ export type Source =
   | 'translate-pair'
   | 'character'
   | 'capture'
-  | 'menu';
+  | 'menu'
+  | 'window-layout';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -133,6 +134,7 @@ export type ActionId =
   | 'use-language'
   | 'save-pair'
   | 'delete-pair'
+  | 'delete-window-set'
   | 'paste-character'
   | 'copy-character'
   | 'set-skin-tone'
@@ -520,6 +522,10 @@ export interface LauncherSettings {
   /** Whether Bluetooth is turned off as the Mac goes to sleep, and back on
    *  as it wakes if it was on. */
   bluetoothOffAsleep: boolean;
+  /** Window Layouts: the points left between windows laid out side by
+   *  side, and between them and the display's edges. */
+  windowGap: number;
+  screenEdgeGap: number;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to

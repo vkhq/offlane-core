@@ -20,6 +20,7 @@ export const DEEP_LINK_KINDS: readonly string[] = [
   'quicklink',
   'script',
   'translate-pair',
+  'window-layout',
 ];
 
 /** The link that runs an item. Its id is written as it is where a link

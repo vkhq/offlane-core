@@ -377,6 +377,65 @@ describe('each action lists what the old code did, in its order', () => {
     }
   });
 
+  test('Window Layouts’ commands and the person’s own layouts go to Window Layouts', async () => {
+    const asked: string[] = [];
+    const LAYOUT = 'window-layout:abcdef0123456789';
+    const windows = {
+      run: async (id: string) => (
+        asked.push(id), { kind: 'done' as const, hide: true }
+      ),
+      runMore: async (id: string) => (
+        asked.push(id), { kind: 'done' as const, hide: true }
+      ),
+      runItem: async (run: { itemId: string; action: string }) => (
+        asked.push(`${run.action} ${run.itemId}`),
+        { kind: 'done' as const, hide: true }
+      ),
+      has: (itemId: string) => itemId === LAYOUT,
+      titleOf: (itemId: string) => (itemId === LAYOUT ? 'Writing' : null),
+    } as unknown as ActionDeps['windows'];
+    for (const itemId of [
+      'command:window-restore',
+      'command:window-exact-size',
+      'command:window-save-layout',
+      'command:window-new-command',
+    ]) {
+      await run({ itemId, action: 'run' }, { windows });
+    }
+    await run({ itemId: LAYOUT, action: 'run' }, { windows });
+    await run({ itemId: LAYOUT, action: 'delete-window-set' }, { windows });
+    const { deps } = fakeDeps({ windows });
+    await runHotkey(LAYOUT, deps);
+    assert.deepEqual(asked, [
+      'command:window-restore',
+      'command:window-exact-size',
+      'command:window-save-layout',
+      'command:window-new-command',
+      `run ${LAYOUT}`,
+      `delete-window-set ${LAYOUT}`,
+      `run ${LAYOUT}`,
+    ]);
+    // A layout that isn't kept, or with no Window Layouts, isn't run.
+    await assert.rejects(
+      run(
+        { itemId: 'window-layout:0000000000000000', action: 'run' },
+        { windows },
+      ),
+      /Unknown item/,
+    );
+    await assert.rejects(
+      run({ itemId: LAYOUT, action: 'run' }),
+      /Unknown item/,
+    );
+    await assert.rejects(
+      runItem(
+        { itemId: 'command:window-restore', action: 'run', query: '' },
+        fakeDeps().deps,
+      ),
+      /That isn’t offered/,
+    );
+  });
+
   test('Offlane Account opens Settings on its page, as Settings is opened', async () => {
     const on = { accounts: () => true };
     const account = await run({ itemId: 'command:account', action: 'run' }, on);

@@ -56,7 +56,7 @@ import {
   AUTOMATION_REFUSED_ID,
   isSystemCommand,
 } from '../../../shared/launcher/systemCommands';
-import { isWindowCommand } from '../../../shared/windows/commands';
+import { inWindowLayouts } from '../../../shared/windows/commands';
 import { newTimerItem, readTimer } from '../../../shared/launcher/timers';
 import type {
   CopiedThing,
@@ -148,7 +148,7 @@ const commandItems: LauncherItem[] = APP_COMMANDS.filter(
   title: command.title,
   subtitle: isSystemCommand(command.id)
     ? 'System'
-    : isWindowCommand(command.id)
+    : inWindowLayouts(command.id)
       ? 'Window Layouts'
       : 'Offlane',
   keywords: [...command.keywords],

@@ -293,6 +293,8 @@ void RegisterInputSource(napi_env env, napi_value exports);
 void RegisterAppControl(napi_env env, napi_value exports);
 // The window in front, the displays, and moving a window (window_layout.mm).
 void RegisterWindowLayout(napi_env env, napi_value exports);
+// Every window of every app, and moving one not in front (window_sets.mm).
+void RegisterWindowSets(napi_env env, napi_value exports);
 // The displays and where each one is (displays.mm).
 void RegisterDisplays(napi_env env, napi_value exports);
 // The menus of an app's menu bar (menus.mm).
@@ -314,6 +316,7 @@ NAPI_MODULE_INIT() {
   RegisterInputSource(env, exports);
   RegisterAppControl(env, exports);
   RegisterWindowLayout(env, exports);
+  RegisterWindowSets(env, exports);
   RegisterDisplays(env, exports);
   RegisterMenus(env, exports);
   RegisterBluetooth(env, exports);

@@ -58,7 +58,7 @@ import {
   AUTOMATION_REFUSED_ID,
   isSystemCommand,
 } from '../../shared/launcher/systemCommands';
-import { isWindowCommand } from '../../shared/windows/commands';
+import { isWindowCommand, isWindowMore } from '../../shared/windows/commands';
 import { settingItems, settingUrl } from '../../shared/launcher/settingsPanes';
 import { FINDER_REFUSED_ID } from '../../shared/launcher/finder';
 import { ACCOUNT_PAGE, accountAllows } from './features/account';
@@ -188,8 +188,12 @@ export interface ActionDeps {
   quicklinks: Quicklinks;
   /** The commands for the Mac itself. */
   system: SystemCommands;
-  /** Window Layouts. Without it no window is moved here. */
-  windows?: Pick<WindowLayouts, 'run'>;
+  /** Window Layouts, with the person's own layouts and commands. Without
+   *  it no window is moved here. */
+  windows?: Pick<
+    WindowLayouts,
+    'run' | 'runMore' | 'runItem' | 'has' | 'titleOf'
+  >;
   /** Whether sign-in is on in this run: the Offlane Account command runs
    *  only while it is. */
   accounts?: () => boolean;
@@ -347,6 +351,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.characters?.has(id) ?? false) ||
     (deps.screenshots?.has(id) ?? false) ||
     (deps.menuSearch?.has(id) ?? false) ||
+    (deps.windows?.has(id) ?? false) ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
 
@@ -497,6 +502,12 @@ export async function runItem(
     if (!deps.characters) throw new Error('That isn’t offered');
     return deps.characters.run(run);
   }
+  // A layout's or window command's use is learnt once it has moved a
+  // window.
+  if (run.kind === 'window-layout') {
+    if (!deps.windows) throw new Error('That isn’t offered');
+    return deps.windows.runItem(run);
+  }
   // Nor a screenshot's: which were opened is best not kept.
   if (run.kind === 'capture') {
     if (!deps.screenshots) throw new Error('That isn’t offered');
@@ -646,9 +657,10 @@ export function nameOfItem(
     scripts,
     catalog,
     translate,
+    windows,
   }: Pick<
     ActionDeps,
-    'apps' | 'quicklinks' | 'scripts' | 'catalog' | 'translate'
+    'apps' | 'quicklinks' | 'scripts' | 'catalog' | 'translate' | 'windows'
   >,
 ): string | null {
   const item = checkItemId(itemId, catalog.ids, {
@@ -656,7 +668,8 @@ export function nameOfItem(
       apps.find(id) !== undefined ||
       quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined ||
       scripts.titleOf(id) !== null ||
-      (translate?.titleOf(id) ?? null) !== null,
+      (translate?.titleOf(id) ?? null) !== null ||
+      (windows?.titleOf(id) ?? null) !== null,
   });
   switch (item?.kind) {
     case 'tool':
@@ -673,6 +686,8 @@ export function nameOfItem(
       return scripts.titleOf(itemId);
     case 'translate-pair':
       return translate?.titleOf(itemId) ?? null;
+    case 'window-layout':
+      return windows?.titleOf(itemId) ?? null;
     // The view's own rows are no item to name.
     case 'translation':
       return null;
@@ -1487,6 +1502,10 @@ Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, 
 
 Turned on in Settings › Launcher, **Screenshot Finder** lists the screenshots and screen recordings on this Mac in a grid, newest first, and finds a screenshot by the text in it. **↵** opens the one selected, **⌘↵** shows it in Finder, **⌘C** copies it and **⌘Y** previews it; **⌘K** opens it in a tool that compresses or converts it. **⌘P** shows those of today, this week or longer ago, or only pictures or recordings. **Clear Out Old Screenshots** moves those older than you choose to the Trash, once it has shown you how many. The text read from them is kept on this Mac only, encrypted, and deleted when you turn Screenshot Finder off.
 
+## Window Layouts
+
+Once Accessibility is allowed in Settings › Launcher, commands such as **Left Half**, **Centre Window** and **Move to Next Display** move and size the window in front; a half asked for again becomes two thirds, then a third. **Restore Window** puts it back where it was before, and again further back. **Exact Window Size…** gives it a width and height of your choosing. **Save Window Layout…** keeps where every open window is, by name; run the layout to put them back, even once their titles have changed. **Create Window Command…** makes a command of your own, a part of the display such as the left two fifths. Give any of them a hotkey with **⌘K**. Settings › Launcher sets a gap between windows, and at the display’s edges.
+
 ## Displays
 
 **Save Display Arrangement** remembers where each of your displays is. When the same displays come back arranged another way, after sleep or a cable pulled, Offlane puts them back, while the launcher is on. Other displays are left as they are. **Forget Display Arrangement** stops it.
@@ -1611,6 +1630,10 @@ async function runCommand(
   if (isWindowCommand(id)) {
     if (!deps.windows) throw new Error('That isn’t offered');
     return deps.windows.run(id);
+  }
+  if (isWindowMore(id)) {
+    if (!deps.windows) throw new Error('That isn’t offered');
+    return deps.windows.runMore(id);
   }
   switch (id) {
     case 'command:calc-history':
