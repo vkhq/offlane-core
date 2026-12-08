@@ -1,6 +1,7 @@
 // What the person gave an item: a short name to find it by, and a hotkey of
 // its own. No Electron, Node or React imports, so main, the launcher page,
 // Settings and the unit tests all load it.
+import { hasHotkeyMode, type HotkeyMode, isHotkeyMode } from './appActions';
 import { isValidAccelerator } from './hotkey';
 import { parseScope } from './query';
 
@@ -8,6 +9,9 @@ export interface Binding {
   alias?: string;
   /** As accelerator text: "Control+Alt+G". */
   hotkey?: string;
+  /** For an app's hotkey: what it does other than open the app (see
+   *  hotkeyDoes in appActions.ts). Kept only with a hotkey. */
+  does?: Exclude<HotkeyMode, 'open'>;
 }
 
 /** By item id. A quicklink's alias is kept with it instead. */
@@ -68,7 +72,7 @@ export function readBindings(
   for (const [itemId, entry] of Object.entries(value)) {
     if (!itemId || itemId.length > MAX_ID) continue;
     if (!entry || typeof entry !== 'object') continue;
-    const { alias, hotkey } = entry as Record<string, unknown>;
+    const { alias, hotkey, does } = entry as Record<string, unknown>;
     const binding: Binding = {};
     if (
       typeof alias === 'string' &&
@@ -86,6 +90,9 @@ export function readBindings(
     ) {
       hotkeys.add(hotkey);
       binding.hotkey = hotkey;
+      if (hasHotkeyMode(itemId) && isHotkeyMode(does) && does !== 'open') {
+        binding.does = does;
+      }
     }
     if (Object.keys(binding).length > 0) entries.push([itemId, binding]);
     if (entries.length >= MAX_BINDINGS) break;

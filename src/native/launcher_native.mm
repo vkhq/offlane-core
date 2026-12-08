@@ -289,6 +289,8 @@ static napi_value Automation(napi_env env, napi_callback_info info) {
 
 // The keyboard's input sources (input_source.mm).
 void RegisterInputSource(napi_env env, napi_value exports);
+// The apps that run, and hiding and quitting one (app_control.mm).
+void RegisterAppControl(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -302,5 +304,6 @@ NAPI_MODULE_INIT() {
     napi_set_named_property(env, exports, one.name, fn);
   }
   RegisterInputSource(env, exports);
+  RegisterAppControl(env, exports);
   return exports;
 }

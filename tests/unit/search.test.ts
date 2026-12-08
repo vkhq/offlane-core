@@ -59,6 +59,7 @@ describe('AppSearch', () => {
         'open',
         'reveal',
         'copy-path',
+        'show-info',
         'set-alias',
         'set-hotkey',
         'copy-deep-link',
@@ -218,7 +219,7 @@ describe('app run requests', () => {
     );
   });
 
-  test('⌘K on an app lists Open, Reveal in Finder, then Copy Path', () => {
+  test('⌘K on an app lists Open, Reveal in Finder, what is done to one that runs, then Copy Path', () => {
     assert.deepEqual(
       describeActions({ kind: 'app', itemId: 'app:com.apple.Safari' }).map(
         ({ title, shortcut, group }) => [title, shortcut, group],
@@ -226,6 +227,10 @@ describe('app run requests', () => {
       [
         ['Open Application', '↵', 'main'],
         ['Reveal in Finder', '⌘↵', 'main'],
+        ['Show Info', undefined, 'main'],
+        ['Hide Application', undefined, 'main'],
+        ['Quit Application', undefined, 'main'],
+        ['Restart Application', undefined, 'main'],
         ['Set Alias…', undefined, 'main'],
         ['Set Hotkey…', undefined, 'main'],
         ['Copy Deep Link', undefined, 'main'],
@@ -234,6 +239,8 @@ describe('app run requests', () => {
         ['Hide from Launcher', undefined, 'main'],
         ['Reset Ranking', undefined, 'main'],
         ['Copy Path', undefined, 'file'],
+        // Only while it runs, which main looks at as it lists them.
+        ['Force Quit Application', undefined, 'danger'],
       ],
     );
   });

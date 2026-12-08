@@ -6,10 +6,13 @@ import {
   listActions,
   openInMainWindow,
   runDeepLink,
+  runHotkey,
   runItem,
   runJobAction,
 } from '../../../src/launcher/actions';
 import { Effects } from '../../../src/launcher/effects';
+import { AppControl } from '../../../src/launcher/features/appControl';
+import type { RunningApp } from '../../../shared/launcher/appActions';
 import type { Effect } from '../../../shared/launcher/effects';
 import type { RunResult } from '../../../shared/launcher/types';
 
@@ -779,5 +782,215 @@ describe('a link to an item', () => {
     // Another still runs.
     const other = await open('offlane://run/tool:compress-video', off);
     assert.deepEqual(other.used, ['tool:compress-video']);
+  });
+});
+
+describe('an app that runs', () => {
+  const MAIL = 'app:com.apple.mail';
+  const entry = {
+    bundleId: 'com.apple.mail',
+    path: '/Applications/Mail.app',
+    name: 'Mail',
+  };
+
+  /** The deps, with Mail installed and these apps running. */
+  function withApps(running: Partial<RunningApp>[], mode = 'open') {
+    const asked: string[] = [];
+    const overrides: Partial<ActionDeps> = {
+      apps: {
+        has: (id: string) => id === MAIL,
+        lookup: (id: string) => (id === MAIL ? entry : undefined),
+        find: (id: string) => (id === MAIL ? entry : undefined),
+        admit: () => {},
+      } as unknown as ActionDeps['apps'],
+      views: {
+        push: (view: unknown) => ({ kind: 'push', viewId: 'v1', view }),
+      } as unknown as ActionDeps['views'],
+      bindings: {
+        hotkeyMode: () => mode,
+      } as unknown as ActionDeps['bindings'],
+    };
+    const fake = fakeDeps(overrides);
+    const appControl = new AppControl({
+      native: () => ({
+        runningApps: () =>
+          running.map((one) => ({
+            pid: 100,
+            bundleId: entry.bundleId,
+            path: entry.path,
+            hidden: false,
+            front: false,
+            ...one,
+          })),
+        hideApp: (pid) => asked.push(`hide ${pid}`) > 0,
+        quitApp: (pid, force) =>
+          asked.push(`${force ? 'force quit' : 'quit'} ${pid}`) > 0,
+      }),
+      fx: fake.deps.fx,
+    });
+    Object.assign(fake.deps, { appControl });
+    const act = async (action: string) => {
+      const acted = await fake.deps.fx.collect(() =>
+        runItem({ itemId: MAIL, action, query: '' }, fake.deps),
+      );
+      return {
+        result: acted.value,
+        effects: [...fake.batches.flat(), ...acted.effects],
+      };
+    };
+    return { ...fake, asked, act };
+  }
+
+  const titles = (deps: ActionDeps) =>
+    listActions({ itemId: MAIL }, deps).map(({ title }) => title);
+
+  test('its actions depend on whether it runs', () => {
+    const stopped = titles(withApps([]).deps);
+    for (const title of [
+      'Open Application',
+      'Reveal in Finder',
+      'Copy Path',
+      'Show Info',
+    ]) {
+      assert.ok(stopped.includes(title), title);
+    }
+    for (const title of [
+      'Hide Application',
+      'Quit Application',
+      'Restart Application',
+      'Force Quit Application',
+    ]) {
+      assert.ok(!stopped.includes(title), title);
+    }
+    const going = titles(withApps([{}]).deps);
+    assert.deepEqual(
+      going.filter((title) => !stopped.includes(title)),
+      [
+        'Hide Application',
+        'Quit Application',
+        'Restart Application',
+        'Force Quit Application',
+      ],
+    );
+    // What can't be undone comes last, in red.
+    const force = listActions({ itemId: MAIL }, withApps([{}]).deps).at(-1);
+    assert.equal(force?.id, 'force-quit-app');
+    assert.equal(force?.destructive, true);
+    assert.equal(force?.group, 'danger');
+    // Hidden already: not hidden again.
+    assert.ok(
+      !titles(withApps([{ hidden: true }]).deps).includes('Hide Application'),
+    );
+  });
+
+  test('quitting or hiding it isn’t learnt as using it', async () => {
+    const quit = withApps([{}]);
+    assert.deepEqual(await quit.act('quit-app'), {
+      result: { kind: 'done', hide: true },
+      effects: [hide],
+    });
+    assert.deepEqual(quit.asked, ['quit 100']);
+    assert.deepEqual(quit.used, []);
+
+    const hidden = withApps([{}]);
+    await hidden.act('hide-app');
+    assert.deepEqual(hidden.asked, ['hide 100']);
+    assert.deepEqual(hidden.used, []);
+  });
+
+  test('Force Quit is asked for twice', async () => {
+    const fake = withApps([{}]);
+    assert.deepEqual((await fake.act('force-quit-app')).result, {
+      kind: 'done',
+      hide: false,
+      confirm: true,
+    });
+    assert.deepEqual(fake.asked, []);
+    await fake.act('force-quit-app');
+    assert.deepEqual(fake.asked, ['force quit 100']);
+  });
+
+  test('one that isn’t running can’t be quit, whatever the page asks', async () => {
+    const fake = withApps([]);
+    for (const action of ['quit-app', 'force-quit-app', 'hide-app']) {
+      await assert.rejects(fake.act(action), /Mail isn’t running/, action);
+    }
+    assert.deepEqual(fake.asked, []);
+    assert.deepEqual(fake.batches, []);
+  });
+
+  test('Show Info pushes what it is, and isn’t a use of it', async () => {
+    const fake = withApps([{}]);
+    const { result } = await fake.act('show-info');
+    assert.equal(result.kind, 'push');
+    assert.deepEqual(
+      result.kind === 'push' && result.view.type === 'detail'
+        ? result.view.metadata?.at(-1)
+        : null,
+      { label: 'Status', value: 'Running' },
+    );
+    assert.deepEqual(fake.used, []);
+  });
+
+  test('where macOS can’t be asked, none of it is offered or done', async () => {
+    const fake = fakeDeps();
+    const ids = listActions({ itemId: APP }, fake.deps).map(({ id }) => id);
+    for (const id of ['open', 'reveal', 'copy-path'] as const) {
+      assert.ok(ids.includes(id), id);
+    }
+    for (const id of ['show-info', 'hide-app', 'quit-app', 'force-quit-app']) {
+      assert.ok(!ids.includes(id as (typeof ids)[number]), id);
+      await assert.rejects(
+        runItem({ itemId: APP, action: id, query: '' }, fake.deps),
+        /can’t be done on this Mac/,
+      );
+    }
+  });
+
+  /** Presses Mail's hotkey, or opens a link to it. */
+  async function press(
+    fake: ReturnType<typeof withApps>,
+    how: 'hotkey' | 'link' = 'hotkey',
+  ) {
+    const acted = await fake.deps.fx.collect(() =>
+      how === 'link'
+        ? runDeepLink(`offlane://run/${MAIL}`, fake.deps)
+        : runHotkey(MAIL, fake.deps),
+    );
+    return [...fake.batches.flat(), ...acted.effects];
+  }
+  const opened: Effect[] = [hide, { kind: 'open', path: entry.path }];
+
+  test('its hotkey, set to show or hide it, hides it when it is in front', async () => {
+    const front = withApps([{ front: true }], 'toggle');
+    assert.deepEqual(await press(front), []);
+    assert.deepEqual(front.asked, ['hide 100']);
+    // Hiding it isn't using it.
+    assert.deepEqual(front.used, []);
+
+    const behind = withApps([{}], 'toggle');
+    assert.deepEqual(await press(behind), opened);
+    assert.deepEqual(behind.asked, []);
+    assert.deepEqual(behind.used, [MAIL]);
+
+    const stopped = withApps([], 'toggle');
+    assert.deepEqual(await press(stopped), opened);
+  });
+
+  test('its hotkey, set to hide it, never opens it', async () => {
+    const showing = withApps([{}], 'hide');
+    assert.deepEqual(await press(showing), []);
+    assert.deepEqual(showing.asked, ['hide 100']);
+    const stopped = withApps([], 'hide');
+    assert.deepEqual(await press(stopped), []);
+    assert.deepEqual(stopped.asked, []);
+  });
+
+  test('its hotkey as it comes, and a link to it, only ever open it', async () => {
+    const plain = withApps([{ front: true }]);
+    assert.deepEqual(await press(plain), opened);
+    const link = withApps([{ front: true }], 'toggle');
+    assert.deepEqual(await press(link, 'link'), opened);
+    assert.deepEqual(link.asked, []);
   });
 });

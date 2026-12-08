@@ -254,10 +254,17 @@ export const ITEM_ACTIONS = {
     'hide-item',
     'reset-ranking',
   ],
+  // Those for an app that runs are offered only while it does (see
+  // appActions.ts).
   app: [
     'open',
     'reveal',
     'copy-path',
+    'show-info',
+    'hide-app',
+    'quit-app',
+    'restart-app',
+    'force-quit-app',
     'set-alias',
     'set-hotkey',
     'copy-deep-link',
@@ -441,6 +448,11 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'copy-file': 'Copy File',
   'copy-path': 'Copy Path',
   'copy-name': 'Copy Name',
+  'show-info': 'Show Info',
+  'hide-app': 'Hide Application',
+  'quit-app': 'Quit Application',
+  'restart-app': 'Restart Application',
+  'force-quit-app': 'Force Quit Application',
   'quick-look': 'Quick Look',
   'open-in-tool': 'Open in Tool',
   'quick-run': 'Run with Defaults',
@@ -553,6 +565,10 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'copy-file': ['clipboard', 'paste'],
   'copy-path': ['location', 'folder'],
   'copy-name': ['file name', 'title'],
+  'show-info': ['details', 'version', 'about', 'get info'],
+  'quit-app': ['close', 'exit', 'stop'],
+  'restart-app': ['relaunch', 'reopen', 'quit'],
+  'force-quit-app': ['kill', 'stuck', 'frozen', 'not responding'],
   trash: ['delete', 'remove', 'bin'],
   'set-alias': ['nickname', 'abbreviation', 'shortcut'],
   'set-hotkey': ['shortcut', 'keyboard', 'key'],
@@ -970,6 +986,7 @@ export function describeActions(
       id === 'delete-all-clips' ||
       id === 'delete-snippet' ||
       id === 'delete-pair' ||
+      id === 'force-quit-app' ||
       (id === 'run' && asksTwice.has(item.itemId));
     return {
       id,
