@@ -412,7 +412,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
       return state();
     },
 
-    manageUrl: () => ({ url: `${origin}/desktop/account` }),
+    manageUrl: () => ({ url: `${origin}/account` }),
 
     allows: (feature) => allows(sync.entitlements(), feature),
 
