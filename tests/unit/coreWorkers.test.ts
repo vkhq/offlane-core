@@ -303,7 +303,12 @@ test('the composed core starts its engines’ workers through it, and ends them 
     started[0].worker.spawn();
   } finally {
     await core.shutdown();
-    await rm(home, { recursive: true, force: true });
+    await rm(home, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   }
   // Nothing held it, yet it ended with the core, and none starts after.
   assert.equal(started[0].worker.kills, 1);

@@ -38,7 +38,12 @@ before(async () => {
 });
 after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
-  await rm(home, { recursive: true, force: true });
+  await rm(home, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 100,
+  });
 });
 
 let made = 0;

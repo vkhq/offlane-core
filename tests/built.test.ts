@@ -98,7 +98,12 @@ describe('the built core', { timeout: 120_000 }, () => {
 
   after(async () => {
     await rm(dist, { recursive: true, force: true });
-    await rm(home, { recursive: true, force: true });
+    await rm(home, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   });
 
   test('holds every entry, its files and its types', () => {
