@@ -710,6 +710,14 @@ describe(
         // No native part here: Bluetooth can't be switched.
         { bluetoothOffAsleep: true },
         { installFromDiskImages: 'yes' },
+        { menuBarGauges: ['gpu'] },
+        { menuBarGauges: 'cpu' },
+        { menuBarGauges: ['cpu', 'cpu', 'cpu', 'cpu', 'cpu'] },
+        // No native part here: no gauge can be shown.
+        { menuBarGauges: ['cpu'] },
+        { systemAlerts: { fan: true } },
+        { systemAlerts: { disk: 'off' } },
+        { systemAlerts: [true] },
       ];
       const settled = JSON.stringify(service.store.getSettings());
       for (const patch of bad) {
@@ -730,6 +738,14 @@ describe(
       assert.ok('result' in (await set({ installFromDiskImages: true })));
       assert.equal(service.store.getSettings().installFromDiskImages, true);
       assert.ok('result' in (await set({ installFromDiskImages: false })));
+      assert.ok('result' in (await set({ menuBarGauges: [] })));
+      // Only the alert named changes.
+      assert.ok('result' in (await set({ systemAlerts: { cpu: false } })));
+      assert.deepEqual(service.store.getSettings().systemAlerts, {
+        disk: true,
+        battery: true,
+        cpu: false,
+      });
       const off = await core.registry.call('launcher.settings.get', ctx, {});
       assert.ok('result' in off);
       assert.deepEqual(

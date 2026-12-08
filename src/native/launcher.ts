@@ -3,6 +3,13 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import type { RunningApp } from '../../shared/launcher/appActions';
+import type {
+  CpuTicks,
+  InterfaceCounts,
+  MemoryCounts,
+  PowerSource,
+  ProcessUsage,
+} from '../../shared/system/readings';
 
 /** Everything on the clipboard: for each item, its content by macOS type. */
 export type PasteboardItems = [type: string, data: Buffer][][];
@@ -210,6 +217,17 @@ export interface LauncherNative {
   screenRecordingAccess?(): boolean;
   /** Has macOS ask the person, the first time; whether it is allowed. */
   askScreenRecording?(): boolean;
+  /** What the Mac is doing, for the menu bar's gauges and the system
+   *  alerts (system_stats.mm beside this). These five are missing from a
+   *  native part built before there were any: then no gauge can be shown,
+   *  and only the disk is watched. */
+  cpuTicks?(): CpuTicks | null;
+  memoryCounts?(): MemoryCounts | null;
+  /** The internal battery; null for a Mac without one. */
+  powerSource?(): PowerSource | null;
+  networkCounts?(): InterfaceCounts[];
+  /** The person's own processes, as macOS lets them be read. */
+  processUsage?(): ProcessUsage[];
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

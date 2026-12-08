@@ -47,6 +47,7 @@ import type {
 } from '../launcher/views';
 import type { WalkStep, Walkthrough } from '../launcher/walkthrough';
 import type { WindowActions } from '../launcher/window';
+import type { GaugeId, GaugeLine, GaugeMenu } from '../system/gauges';
 import type { JobStatus } from '../types';
 
 // Kept beside the view's rows, which carry it too, and named here as part of
@@ -326,6 +327,19 @@ export interface LauncherMethods {
   /** When the next timer ends, for the menu bar; null with none. */
   'launcher.nextTimer': { params: undefined; result: number | null };
   'launcher.cancelTimer': { params: { id: string }; result: void };
+  /** The menu bar's gauges as they are drawn now, each one the person
+   *  chose to show, in order; none while the launcher is off. A face draws
+   *  each as an item of its own beside Offlane's icon, and is told of
+   *  every change on `launcher:gauges`. */
+  'launcher.gauges': { params: undefined; result: GaugeLine[] };
+  /** A gauge's menu, as it is clicked: its details and the apps that used
+   *  the most. The network's asks for the public address, and takes a
+   *  second or so to measure the apps. */
+  'launcher.gaugeMenu': { params: { id: GaugeId }; result: GaugeMenu };
+  /** Test Connection, from the network gauge's menu: macOS's own test,
+   *  which says how it went in a notification. Nothing new starts while one
+   *  is under way. */
+  'launcher.testConnection': { params: undefined; result: void };
   /** Clipboard history stops keeping copies for a while, or starts again. */
   'launcher.pauseClipboard': { params: undefined; result: void };
   'launcher.resumeClipboard': { params: undefined; result: void };
@@ -516,6 +530,9 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.jobAction': true,
   'launcher.menu': true,
   'launcher.nextTimer': true,
+  'launcher.gauges': true,
+  'launcher.gaugeMenu': true,
+  'launcher.testConnection': true,
   'launcher.cancelTimer': true,
   'launcher.pauseClipboard': true,
   'launcher.resumeClipboard': true,
@@ -584,6 +601,9 @@ export interface LauncherTopics {
   'launcher:schemes': SchemesView;
   /** The menu bar item's menu, each time it is to be drawn again. */
   'launcher:menu': LauncherMenuState;
+  /** The menu bar's gauges, each time one changes, is turned on or off,
+   *  or the launcher is: the whole list, which is empty with none to show. */
+  'launcher:gauges': GaugeLine[];
   /** What the core asks of its screen. */
   'launcher:screen': LauncherScreenRequest;
   /** Another connection is the launcher's screen now; this one is not. */
@@ -606,6 +626,7 @@ const topicSet: Record<LauncherTopic, true> = {
   'launcher:settings': true,
   'launcher:schemes': true,
   'launcher:menu': true,
+  'launcher:gauges': true,
   'launcher:screen': true,
   'launcher:detached': true,
   'launcher:native-results': true,

@@ -46,6 +46,7 @@ import {
   MAX_SCHEME_TEXT,
 } from '../../shared/launcher/scheme';
 import { isWalkStep } from '../../shared/launcher/walkthrough';
+import { isGaugeId } from '../../shared/system/gauges';
 import { type CallContext, defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { LauncherService, LauncherSettingsService } from '../launcher';
@@ -91,6 +92,9 @@ export type LauncherMethodsService = Pick<
   | 'jobAction'
   | 'menu'
   | 'nextTimer'
+  | 'gauges'
+  | 'gaugeMenu'
+  | 'testConnection'
   | 'cancelTimer'
   | 'pauseClipboard'
   | 'resumeClipboard'
@@ -708,6 +712,20 @@ export function launcherMethods({
       ({ hotkey }) => service.menu(hotkey),
     ),
     launcherMethod('launcher.nextTimer', none, () => service.nextTimer()),
+    launcherMethod('launcher.gauges', none, () => service.gauges()),
+    launcherMethod(
+      'launcher.gaugeMenu',
+      (raw) => {
+        const { id } = only(raw, ['id']);
+        if (!isGaugeId(id)) throw new Error('Not a gauge');
+        return { id };
+      },
+      // Only a gauge this Mac can show has a menu: the service checks.
+      ({ id }) => service.gaugeMenu(id),
+    ),
+    launcherMethod('launcher.testConnection', none, () =>
+      service.testConnection(),
+    ),
     launcherMethod(
       'launcher.cancelTimer',
       (raw) => ({ id: text(only(raw, ['id']).id, MAX_ID) }),

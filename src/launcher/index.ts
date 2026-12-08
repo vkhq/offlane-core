@@ -207,6 +207,18 @@ import { type FetchIcon, Favicons } from './features/favicons';
 import { ExchangeRates, type FetchRates } from './features/rates';
 import { BluetoothSleep } from './features/bluetoothSleep';
 import { DiskImageInstaller, macDiskImageSystem } from './features/diskImages';
+import { SystemAlerts } from '../system/alerts';
+import { type FetchAddress, runCommand, SystemGauges } from '../system/gauges';
+import { Sampler } from '../system/sample';
+import {
+  GAUGE_NAMES,
+  GAUGES,
+  type GaugeLine,
+  type GaugeMenu,
+  gaugesOf,
+  isGaugeId,
+} from '../../shared/system/gauges';
+import { ALERTS, type AlertSettings } from '../../shared/system/alerts';
 import { InputSourceSwitch } from './features/inputSource';
 import { Place } from './features/place';
 import { FileContents } from './providers/fileContents';
@@ -448,6 +460,9 @@ export interface LauncherServiceDeps {
   /** Reads the text in a picture, in place of this Mac's engines; for
    *  tests. */
   readPicture?: ReadPicture;
+  /** Asks an echo for the Mac's public address, as the network gauge's
+   *  menu opens. Without it the address is never asked for. */
+  fetchAddress?: FetchAddress;
   /** Calls `fn` each time the Mac wakes. */
   onWake: (fn: () => void) => void;
   /** Calls `fn` each time the Mac is about to sleep or its screen locks. */
@@ -553,6 +568,12 @@ export interface LauncherService {
   menu(hotkey: string | null): TrayState;
   /** The time the next timer ends, for the menu bar. */
   nextTimer(): number | null;
+  /** The menu bar's gauges as they are drawn now. */
+  gauges(): GaugeLine[];
+  /** A gauge's menu, as it opens; `id` is untrusted. */
+  gaugeMenu(id: unknown): Promise<GaugeMenu>;
+  /** Starts Test Connection, unless one is under way. */
+  testConnection(): void;
   cancelTimer(id: string): void;
   /** Whether clipboard history is recording, paused, or neither. */
   clipboardState(): 'off' | 'on' | 'paused';
@@ -935,6 +956,26 @@ export function createLauncherService(
     trash: deps.trash,
     offer: (options) => deps.notifier.make(options),
     tell: (title, body, file) => notify(title, body, file),
+  });
+  // The menu bar's gauges and System Alerts, while the launcher is on. In
+  // the tests' hidden mode nothing is read, run or asked for.
+  const sampler = new Sampler({
+    native: () => (deps.hidden ? null : deps.native()),
+  });
+  const systemAlerts = new SystemAlerts({
+    on: () => store.getSettings().systemAlerts,
+    notify: (title, body) => notify(title, body),
+  });
+  const gauges = new SystemGauges({
+    sampler,
+    alerts: systemAlerts,
+    shown: () => store.getSettings().menuBarGauges,
+    active: () => on && !deps.hidden,
+    publish: (lines) => face.publish('launcher:gauges', lines),
+    notify: (title, body) => notify(title, body),
+    ...(!deps.hidden && { run: runCommand }),
+    ...(!deps.hidden &&
+      deps.fetchAddress && { fetchAddress: deps.fetchAddress }),
   });
 
   // The displays, kept arranged as the person saved them.
@@ -1922,6 +1963,7 @@ export function createLauncherService(
     displays.start();
     idleCloser.start();
     sound.start();
+    gauges.sync();
     void syncClipboard();
     syncScreenshots().catch((error) =>
       console.error('[launcher] Screenshots couldn’t be looked for:', error),
@@ -1979,6 +2021,8 @@ export function createLauncherService(
     on = false;
     bindings.sync();
     face.syncMenuBar();
+    // The gauges leave the menu bar, and nothing is read for alerts.
+    gauges.sync();
     pictureQueue.stop();
     void syncClipboard();
     syncScreenshots().catch((error) =>
@@ -2019,6 +2063,7 @@ export function createLauncherService(
       ),
       inputSources: inputSwitch.list(),
       bluetoothAsleep: bluetoothSleep.status(),
+      gaugesAvailable: gauges.available(),
       ...(rejected && { rejected }),
       ...(confirmDelete > 0 && { confirmDelete }),
       ...(problem && { databaseProblem: problem }),
@@ -2073,6 +2118,8 @@ export function createLauncherService(
       gridColumns,
       gridRows,
       installFromDiskImages,
+      menuBarGauges,
+      systemAlerts: alertsChange,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -2086,6 +2133,16 @@ export function createLauncherService(
       bluetoothOffAsleep !== undefined &&
       bluetoothOffAsleep !== store.getSettings().bluetoothOffAsleep;
     if (bluetoothChange && bluetoothOffAsleep) bluetoothSleep.turningOn();
+    // A gauge this Mac can't show is refused, with nothing changed.
+    if (menuBarGauges !== undefined) {
+      const can = gauges.available();
+      const missing = menuBarGauges.find((id) => !can.includes(id));
+      if (missing) {
+        throw new Error(
+          `This Mac can’t show the ${GAUGE_NAMES[missing]} gauge`,
+        );
+      }
+    }
     if (inputSource !== undefined) {
       // The keyboard is put back before the choice changes, should the
       // panel be showing.
@@ -2101,6 +2158,20 @@ export function createLauncherService(
       store.setSettings({ installFromDiskImages });
       // Off, nothing is watched, and an offer shown no longer installs.
       diskImages.sync();
+    }
+    // The gauges and alerts change at once: a gauge turned off leaves the
+    // menu bar, and with nothing shown or on, nothing is read.
+    if (menuBarGauges !== undefined || alertsChange !== undefined) {
+      if (menuBarGauges !== undefined) store.setSettings({ menuBarGauges });
+      if (alertsChange !== undefined) {
+        store.setSettings({
+          systemAlerts: {
+            ...store.getSettings().systemAlerts,
+            ...alertsChange,
+          },
+        });
+      }
+      gauges.sync();
     }
     // Each as asked: a face is told on its next show, and draws by it.
     if (escapeKey !== undefined) store.setSettings({ escapeKey });
@@ -2297,6 +2368,10 @@ export function createLauncherService(
     bluetoothSleep.turnedOffInSettings();
     // Apps on disk images are offered no more.
     diskImages.sync();
+    // No gauge is shown, every alert is on again, and the public address
+    // and the last connection test are forgotten.
+    gauges.forget();
+    gauges.sync();
     // Script commands are off again, and nothing of theirs is left running.
     scripts.stop();
     // Clipboard history is off again, and the database is deleted with all
@@ -2839,6 +2914,12 @@ export function createLauncherService(
       clipboard: clipboardFeature.menuState(),
     }),
     nextTimer: () => timers.list()[0]?.at ?? null,
+    gauges: () => gauges.lines(),
+    gaugeMenu: (id) => {
+      if (!isGaugeId(id)) throw new Error('Not a gauge');
+      return gauges.menu(id);
+    },
+    testConnection: () => gauges.testConnection(),
     cancelTimer: (id) => void timers.cancel(id),
     clipboardState: () => clipboardFeature.menuState(),
     pauseClipboard: () => clipboardFeature.pause(),
@@ -2865,6 +2946,8 @@ export function createLauncherService(
       // The microphones stay muted, if they are, for when it starts again.
       sound.stop();
       diskImages.stop();
+      // Nothing more is read, and a connection test is stopped.
+      gauges.stop();
       intake.stop();
       apps?.close();
       apps = null;
@@ -2957,6 +3040,8 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     gridColumns,
     gridRows,
     installFromDiskImages,
+    menuBarGauges,
+    systemAlerts,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (windowGap !== undefined) {
@@ -3027,6 +3112,19 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (!isDecimalSetting(decimalSeparator))
       throw new Error('Not a decimal separator');
     checked.decimalSeparator = decimalSeparator;
+  }
+  if (menuBarGauges !== undefined) {
+    if (
+      !Array.isArray(menuBarGauges) ||
+      menuBarGauges.length > GAUGES.length ||
+      !menuBarGauges.every(isGaugeId)
+    ) {
+      throw new Error('Not a list of gauges');
+    }
+    checked.menuBarGauges = gaugesOf(menuBarGauges);
+  }
+  if (systemAlerts !== undefined) {
+    checked.systemAlerts = checkAlertsPatch(systemAlerts);
   }
   if (justNow !== undefined) {
     if (typeof justNow !== 'boolean')
@@ -3151,6 +3249,23 @@ function checkClipboard(
       throw new Error('Not a time clipboard history can be kept for');
     }
     checked.retentionDays = retentionDays;
+  }
+  return checked;
+}
+
+/** A change to which System Alerts are on: only those named, each on or
+ *  off. */
+function checkAlertsPatch(value: unknown): Partial<AlertSettings> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Not a change to the alerts');
+  }
+  const checked: Partial<AlertSettings> = {};
+  for (const [id, on] of Object.entries(value)) {
+    if (!(ALERTS as readonly string[]).includes(id)) {
+      throw new Error('Not an alert');
+    }
+    if (typeof on !== 'boolean') throw new Error('An alert is on or off');
+    checked[id as keyof AlertSettings] = on;
   }
   return checked;
 }

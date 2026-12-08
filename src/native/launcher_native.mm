@@ -307,6 +307,8 @@ void RegisterColourSampler(napi_env env, napi_value exports);
 void RegisterIdleApps(napi_env env, napi_value exports);
 // Every window, and raising, closing and moving one (window_list.mm).
 void RegisterWindowList(napi_env env, napi_value exports);
+// What the Mac is doing, for the menu bar's gauges (system_stats.mm).
+void RegisterSystemStats(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -329,5 +331,6 @@ NAPI_MODULE_INIT() {
   RegisterColourSampler(env, exports);
   RegisterIdleApps(env, exports);
   RegisterWindowList(env, exports);
+  RegisterSystemStats(env, exports);
   return exports;
 }
