@@ -308,10 +308,11 @@ const sizeOf = ({ bytes, whole }: { bytes: number; whole: boolean }) =>
 /**
  * How much a file or folder takes, without following links: a link is
  * counted as itself, never what it points to. Null if it isn't there.
- * Past MOST_COUNTED entries it stops, and says the size isn't whole.
+ * Past `most` entries it stops, and says the size isn't whole.
  */
 export async function measure(
   where: string,
+  most = MOST_COUNTED,
 ): Promise<{ bytes: number; whole: boolean } | null> {
   const top = await lstat(where).catch(() => null);
   if (!top) return null;
@@ -324,7 +325,7 @@ export async function measure(
       withFileTypes: true,
     }).catch(() => []);
     for (const entry of entries) {
-      if (counted >= MOST_COUNTED) return { bytes, whole: false };
+      if (counted >= most) return { bytes, whole: false };
       counted += 1;
       const full = path.join(folder, entry.name);
       const stats = await lstat(full).catch(() => null);
