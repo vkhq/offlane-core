@@ -120,6 +120,7 @@ const PRIOR: Record<Source, number> = {
   'window-layout': 0.03,
   window: 0,
   travel: 0,
+  pad: 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -149,6 +150,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   'window-layout': 1,
   window: 13,
   travel: 8,
+  pad: 12,
 };
 
 /** The order of scored items: by score, then kind, then title, so the

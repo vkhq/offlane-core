@@ -1,6 +1,6 @@
 // The launcher's own database, userData/launcher/launcher.db, for what it
 // keeps that is private: what was copied (clipboard history), the person's
-// snippets, and the text read from their screenshots. Content is encrypted before it is written, and only metadata
+// snippets and Pad pages, and the text read from their screenshots. Content is encrypted before it is written, and only metadata
 // (times, kinds, sizes, pin flags, the app's name, counts) is plain, so the
 // file says nothing of what was copied or saved. A snippet's name and keyword
 // are sealed too, as they say as much as its text.
@@ -48,6 +48,9 @@ export interface KeySealer {
 export const DB_FILE = 'launcher.db';
 /** And the folder of the large items it refers to (images). */
 export const BLOBS_DIR = 'blobs';
+/** And Pad's pictures, apart from those: clipboard history deletes every
+ *  blob it doesn't know, so no other feature's files may be among them. */
+export const PAD_DIR = 'pad';
 
 /** Every file the database is made of, as names in the launcher's folder:
  *  SQLite keeps a write-ahead log and an index of it beside the file. */
@@ -57,10 +60,11 @@ export const DB_PATHS = [
   `${DB_FILE}-shm`,
   `${DB_FILE}-journal`,
   BLOBS_DIR,
+  PAD_DIR,
 ] as const;
 
 /** Bumped with each change to the tables. */
-const SCHEMA = 5;
+const SCHEMA = 6;
 
 /** How sealed data starts, so a later format can be told apart. */
 const FORMAT = 1;
@@ -175,6 +179,7 @@ function createTables(sql: DatabaseSync): void {
       ${CLIP_TABLE}
       ${SNIPPET_TABLE}
       ${SCREENSHOT_TABLE}
+      ${PAD_TABLES}
       INSERT INTO meta (key, value) VALUES ('schema', '${SCHEMA}');
     `),
   );
@@ -251,6 +256,33 @@ const SCREENSHOT_TABLE = `
   CREATE INDEX screenshot_by_date ON screenshot (created DESC, id DESC);
   CREATE INDEX screenshot_queue ON screenshot (state, retry_at);`;
 
+/**
+ * Pad's pages and their pictures. A page's title and text are sealed; what
+ * is plain says only that there is a page, when it was made and changed,
+ * whether it is pinned, and when it went in the bin. A picture is sealed in
+ * a file of its own in PAD_DIR, named by its random id; its row says whose
+ * it is, its kind and size, and since when its page's text hasn't shown it.
+ */
+const PAD_TABLES = `
+  CREATE TABLE pad_page (
+    id TEXT PRIMARY KEY,
+    title BLOB NOT NULL,
+    body BLOB NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER
+  );
+  CREATE TABLE pad_picture (
+    id TEXT PRIMARY KEY,
+    page TEXT NOT NULL,
+    type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created INTEGER NOT NULL,
+    unused INTEGER
+  );
+  CREATE INDEX pad_picture_by_page ON pad_picture (page);`;
+
 /** Brings a database of an older version up to this one, keeping all it
  *  holds, in one transaction: all of it is done, or none. */
 function migrate(sql: DatabaseSync, version: number): void {
@@ -273,6 +305,8 @@ function migrate(sql: DatabaseSync, version: number): void {
         UPDATE clip SET text_state = 'waiting' WHERE kind = 'image';
       `);
     }
+    // Version 6: Pad.
+    if (version < 6) sql.exec(PAD_TABLES);
     sql
       .prepare("UPDATE meta SET value = ? WHERE key = 'schema'")
       .run(String(SCHEMA));
@@ -317,7 +351,8 @@ async function unwrapKeys(
   if (
     sql.prepare('SELECT 1 FROM clip LIMIT 1').get() ||
     sql.prepare('SELECT 1 FROM snippet LIMIT 1').get() ||
-    sql.prepare('SELECT 1 FROM screenshot LIMIT 1').get()
+    sql.prepare('SELECT 1 FROM screenshot LIMIT 1').get() ||
+    sql.prepare('SELECT 1 FROM pad_page LIMIT 1').get()
   ) {
     return null;
   }

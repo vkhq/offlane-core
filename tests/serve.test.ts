@@ -51,6 +51,7 @@ import { composeCore, type Core, type ToolModules } from '../src/compose';
 import type { CoreElectron } from '../src/electron/types';
 import { addCoreMethods } from '../src/methods/core';
 import { addLauncherMethods } from '../src/methods/launcher';
+import { addPadMethods } from '../src/methods/pad';
 import {
   chooseVerifyPeer,
   DEV_SECRET_FILE,
@@ -1176,6 +1177,12 @@ describe('the API schema', { timeout: 60_000 }, () => {
     // The launcher's service runs in the core once it moves there; its
     // methods are part of the API already.
     addLauncherMethods(core.registry, { service, screens });
+    // And Pad's, which come with the launcher's service.
+    addPadMethods(core.registry, {
+      pad: new Proxy({} as Parameters<typeof addPadMethods>[1]['pad'], {
+        get: () => () => assert.fail('never run'),
+      }),
+    });
     // So are the core's own, which its process adds with its life.
     addCoreMethods(core.registry, {
       life: {
