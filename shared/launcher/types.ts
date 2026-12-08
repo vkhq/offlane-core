@@ -22,6 +22,7 @@ import type { MoveKeys } from './moveKeys';
 import type { Walkthrough } from './walkthrough';
 import type { NoMatchChoice, NoMatchRows } from './fallbacks';
 import type { FaviconSource } from './favicons';
+import type { BluetoothSleepStatus } from './bluetoothSleep';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
 import type { Strictness } from './rank';
@@ -516,6 +517,9 @@ export interface LauncherSettings {
   /** The calculator's decimal sign: a comma, a point, or whichever the
    *  Mac's Region has. */
   decimalSeparator: DecimalSetting;
+  /** Whether Bluetooth is turned off as the Mac goes to sleep, and back on
+   *  as it wakes if it was on. */
+  bluetoothOffAsleep: boolean;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
@@ -585,6 +589,9 @@ export interface LauncherSettingsState extends LauncherSettings {
   /** The input sources turned on in System Settings, to choose from; none
    *  where this Mac can't say, and then none can be chosen. */
   inputSources: InputSource[];
+  /** What turning Bluetooth off during sleep needs that macOS hasn't
+   *  given, and why it can't work on this Mac, if it can't. */
+  bluetoothAsleep: BluetoothSleepStatus;
 }
 
 /** Channels for Settings › Launcher, sent by the main window only. */

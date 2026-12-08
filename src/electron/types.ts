@@ -80,4 +80,6 @@ export interface CoreElectron {
   onWake(fn: () => void): void;
   /** Calls `fn` each time the Mac is about to sleep or its screen locks. */
   onAway?(fn: () => void): void;
+  /** Calls `fn` each time the Mac is about to sleep, and only then. */
+  onSleep?(fn: () => void): void;
 }

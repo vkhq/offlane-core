@@ -5,6 +5,7 @@ export const PERMISSIONS = [
   'accessibility',
   'finder',
   'system-events',
+  'bluetooth',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -30,5 +31,9 @@ export const PERMISSION_TEXT: Record<
   'system-events': {
     label: 'Automation: System Events',
     note: 'For Toggle Dark Mode, Restart, Shut Down and Log Out.',
+  },
+  bluetooth: {
+    label: 'Bluetooth',
+    note: 'To turn Bluetooth off while your Mac sleeps, and back on as it wakes.',
   },
 };

@@ -209,6 +209,7 @@
               "hidden": []
             },
             "inputSource": null,
+            "bluetoothOffAsleep": false,
             "hotkeyOk": true,
             "openAtLogin": null,
             "bindings": [],
@@ -224,6 +225,10 @@
               },
               {
                 "name": "system-events",
+                "state": "unknown"
+              },
+              {
+                "name": "bluetooth",
                 "state": "unknown"
               }
             ],
@@ -273,7 +278,10 @@
                 "shown": true
               }
             ],
-            "inputSources": []
+            "inputSources": [],
+            "bluetoothAsleep": {
+              "missing": []
+            }
           }
         }
       }
@@ -2266,6 +2274,7 @@
               "hidden": []
             },
             "inputSource": null,
+            "bluetoothOffAsleep": false,
             "hotkeyOk": true,
             "openAtLogin": null,
             "bindings": [
@@ -2287,6 +2296,10 @@
               },
               {
                 "name": "system-events",
+                "state": "unknown"
+              },
+              {
+                "name": "bluetooth",
                 "state": "unknown"
               }
             ],
@@ -2336,7 +2349,10 @@
                 "shown": true
               }
             ],
-            "inputSources": []
+            "inputSources": [],
+            "bluetoothAsleep": {
+              "missing": []
+            }
           }
         }
       }
@@ -2670,6 +2686,7 @@
               "hidden": []
             },
             "inputSource": null,
+            "bluetoothOffAsleep": false,
             "hotkeyOk": true,
             "openAtLogin": null,
             "bindings": [],
@@ -2685,6 +2702,10 @@
               },
               {
                 "name": "system-events",
+                "state": "unknown"
+              },
+              {
+                "name": "bluetooth",
                 "state": "unknown"
               }
             ],
@@ -2734,7 +2755,10 @@
                 "shown": true
               }
             ],
-            "inputSources": []
+            "inputSources": [],
+            "bluetoothAsleep": {
+              "missing": []
+            }
           }
         }
       }

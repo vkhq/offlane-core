@@ -1339,6 +1339,10 @@ export function composeCore(options: ComposeOptions): Core {
           electron.onAway?.(() => {
             if (!stopping) fn();
           }),
+        onSleep: (fn) =>
+          electron.onSleep?.(() => {
+            if (!stopping) fn();
+          }),
         quit: () => electron.app.quit(),
         finders: options.launcherFinders,
       })
