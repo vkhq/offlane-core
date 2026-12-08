@@ -14,6 +14,8 @@ import type { TypedAnswer, TypedRequest } from '../launcher/params';
 import type { Permission } from '../launcher/permissions';
 import type { PillView } from '../launcher/pill';
 import type { QuickJob, QuickJobAction } from '../launcher/quickJobs';
+import type { Appearance, SchemeBody } from '../launcher/scheme';
+import type { SchemesView } from '../launcher/schemeList';
 import type {
   ActionDescriptor,
   ActionId,
@@ -406,6 +408,36 @@ export interface LauncherMethods {
   };
   /** The first-run walkthrough was skipped: it isn't shown again. */
   'launcher.walkthrough.skip': { params: undefined; result: void };
+
+  // Colour Schemes. Every change answers with the list as it then stands,
+  // and tells the launcher's screen on `launcher:schemes`. A scheme that
+  // is badly formed, or whose text can't be read well enough, is refused
+  // with a sentence that says why.
+  /** Every scheme, Offlane's own first, the one in use, and which of its
+   *  two sets is used. */
+  'launcher.schemes.list': { params: undefined; result: SchemesView };
+  /** Changes the person's scheme `id`, or with no `id` adds a new one;
+   *  answers the id it has. Offlane's own can't be changed. */
+  'launcher.schemes.save': {
+    params: { id?: string; scheme: SchemeBody };
+    result: { view: SchemesView; id: string };
+  };
+  /** Removes one of the person's schemes. If it was in use, Offlane's own
+   *  is. */
+  'launcher.schemes.delete': { params: { id: string }; result: SchemesView };
+  /** Adds the scheme a file's text holds, or the one an
+   *  "offlane://scheme/…" link packs: exactly one of the two. It is not
+   *  put in use. A face asks the person before it passes on a link. */
+  'launcher.schemes.import': {
+    params: { text?: string; link?: string };
+    result: { view: SchemesView; id: string };
+  };
+  /** Puts the scheme `id` in use, says which of its sets is used
+   *  (`appearance`), or both: at least one of the two. */
+  'launcher.schemes.switch': {
+    params: { id?: string; appearance?: Appearance };
+    result: SchemesView;
+  };
   'launcher.scripts.openFolder': {
     params: undefined;
     result: Acted<LauncherSettingsState>;
@@ -480,6 +512,11 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.permissions.request': true,
   'launcher.walkthrough.next': true,
   'launcher.walkthrough.skip': true,
+  'launcher.schemes.list': true,
+  'launcher.schemes.save': true,
+  'launcher.schemes.delete': true,
+  'launcher.schemes.import': true,
+  'launcher.schemes.switch': true,
   'launcher.scripts.openFolder': true,
   'launcher.scripts.chooseFolder': true,
   'launcher.scripts.turnOff': true,
@@ -508,6 +545,9 @@ export interface LauncherTopics {
   /** Settings › Launcher as it is now, after any change made through the
    *  core, and as a screen attaches. */
   'launcher:settings': LauncherSettingsState;
+  /** The colour schemes as they are now, after any change to them. A
+   *  screen asks `launcher.schemes.list` as it starts. */
+  'launcher:schemes': SchemesView;
   /** The menu bar item's menu, each time it is to be drawn again. */
   'launcher:menu': LauncherMenuState;
   /** What the core asks of its screen. */
@@ -530,6 +570,7 @@ const topicSet: Record<LauncherTopic, true> = {
   'launcher:finished': true,
   'launcher:context': true,
   'launcher:settings': true,
+  'launcher:schemes': true,
   'launcher:menu': true,
   'launcher:screen': true,
   'launcher:detached': true,

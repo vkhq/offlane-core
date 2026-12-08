@@ -22,6 +22,8 @@ export function fakeLauncherService() {
   });
   const state = { enabled: true };
   const keysPage = { rows: [], total: 0, suggestions: [], systemKnown: true };
+  const schemes = { schemes: [], chosen: 'offlane', appearance: 'dark' };
+  const saved = { view: schemes, id: 'custom-1' };
   const service = {
     state: answer('state', {
       enabledExternal: [],
@@ -95,6 +97,13 @@ export function fakeLauncherService() {
     openPage: answer('openPage', async () => acted(undefined)),
     walkthroughNext: answer('walkthroughNext', null),
     walkthroughSkip: answer('walkthroughSkip'),
+    schemes: {
+      view: answer('schemes.view', schemes),
+      save: answer('schemes.save', saved),
+      remove: answer('schemes.remove', schemes),
+      importFrom: answer('schemes.importFrom', saved),
+      switchTo: answer('schemes.switchTo', schemes),
+    },
     settings: {
       state: answer('settings.state', state),
       set: answer('settings.set', async () => state),

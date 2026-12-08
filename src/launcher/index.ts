@@ -153,6 +153,7 @@ import { ClipboardView } from './features/clipboard/view';
 import { ClipboardWatcher } from './features/clipboard/watcher';
 import { Hints } from './features/hints';
 import { WalkthroughFeature } from './features/walkthrough';
+import { Schemes } from './features/schemes';
 import { Pins } from './features/pins';
 import { recordQuickRun } from './features/quickHistory';
 import { QuickRuns } from './features/quickrun';
@@ -515,6 +516,12 @@ export interface LauncherService {
   walkthroughNext(from: WalkStep): Walkthrough | null;
   /** The first-run walkthrough was skipped: it isn't shown again. */
   walkthroughSkip(): void;
+  /** Colour Schemes: the list, and each change to it. A change answers
+   *  with the list as it then stands, and is told to the screen. */
+  schemes: Pick<
+    Schemes,
+    'view' | 'save' | 'remove' | 'importFrom' | 'switchTo'
+  >;
   settings: LauncherSettingsService;
   /** Forgets everything it keeps, settings too, and starts afresh. */
   reset(): Promise<void>;
@@ -1251,6 +1258,12 @@ export function createLauncherService(
       if (face.visible()) sendContext({ walkthrough: view });
     },
   });
+  // The colour schemes. A face draws by the list it is told, so a change
+  // made in Settings shows in the panel at once.
+  const schemes = new Schemes({
+    store,
+    changed: (view) => publish('launcher:schemes', view),
+  });
   // The first-run hints at the end of the empty launcher.
   const hints = new Hints({
     store,
@@ -1873,6 +1886,9 @@ export function createLauncherService(
     quickRuns.forget();
     pastSearches = [];
     store.reset();
+    // The person's schemes went with the rest: the launcher is drawn by
+    // its own colours again.
+    schemes.forgotten();
     setConfirmTime(store.getSettings().confirmSeconds * 1000);
     // The settings are the defaults now, so they are put into effect.
     const { enabled, hotkey } = store.getSettings();
@@ -2401,6 +2417,7 @@ export function createLauncherService(
     holdHistory: (holdOn) => watcher.hold(holdOn),
     walkthroughNext: (from) => walkthrough.next(from),
     walkthroughSkip: () => walkthrough.skip(),
+    schemes,
     settings,
     reset,
     clearClipboard,

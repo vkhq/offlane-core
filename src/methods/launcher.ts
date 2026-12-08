@@ -38,6 +38,11 @@ import {
   PERMISSIONS,
   type Permission,
 } from '../../shared/launcher/permissions';
+import {
+  isAppearance,
+  isSchemeId,
+  MAX_SCHEME_TEXT,
+} from '../../shared/launcher/scheme';
 import { isWalkStep } from '../../shared/launcher/walkthrough';
 import { type CallContext, defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
@@ -94,6 +99,7 @@ export type LauncherMethodsService = Pick<
   | 'openPage'
   | 'walkthroughNext'
   | 'walkthroughSkip'
+  | 'schemes'
 > & {
   settings: Pick<
     LauncherSettingsService,
@@ -224,6 +230,52 @@ function yes(value: unknown): boolean {
 
 /** The id of something the core asked its screen. */
 const requestIdOf = (value: unknown) => text(value, MAX_REQUEST_ID);
+
+/** A colour scheme's id; which schemes there are is the service's to
+ *  know. */
+function schemeIdOf(value: unknown): string {
+  if (!isSchemeId(value)) throw new Error('Invalid request');
+  return value;
+}
+
+/** A scheme to save. Only that it is an object is looked at here: the
+ *  service checks it whole, and says what is wrong with it. */
+function checkSchemeSave(raw: unknown): Params<'launcher.schemes.save'> {
+  const { id, scheme } = only(raw, ['id', 'scheme']);
+  return {
+    ...(id !== undefined && { id: schemeIdOf(id) }),
+    scheme: object(
+      scheme,
+    ) as unknown as Params<'launcher.schemes.save'>['scheme'],
+  };
+}
+
+/** A scheme to bring in: a file's text or a link, and never both. One a
+ *  little too long is still passed on, for the service to say so. */
+function checkSchemeImport(raw: unknown): Params<'launcher.schemes.import'> {
+  const { text: fileText, link } = only(raw, ['text', 'link']);
+  if ((fileText === undefined) === (link === undefined)) {
+    throw new Error('Invalid request');
+  }
+  return link !== undefined
+    ? { link: text(link, MAX_SCHEME_TEXT * 2) }
+    : { text: text(fileText, MAX_SCHEME_TEXT * 2) };
+}
+
+/** A scheme to put in use, which of its sets to use, or both. */
+function checkSchemeSwitch(raw: unknown): Params<'launcher.schemes.switch'> {
+  const { id, appearance } = only(raw, ['id', 'appearance']);
+  if (id === undefined && appearance === undefined) {
+    throw new Error('Invalid request');
+  }
+  if (appearance !== undefined && !isAppearance(appearance)) {
+    throw new Error('Invalid request');
+  }
+  return {
+    ...(id !== undefined && { id: schemeIdOf(id) }),
+    ...(appearance !== undefined && { appearance }),
+  };
+}
 
 /** The connection a call came on. */
 const connection = (ctx: CallContext) => connectionOf(ctx.owner);
@@ -819,6 +871,25 @@ export function launcherMethods({
     ),
     launcherMethod('launcher.walkthrough.skip', none, () =>
       service.walkthroughSkip(),
+    ),
+    launcherMethod('launcher.schemes.list', none, () => service.schemes.view()),
+    launcherMethod('launcher.schemes.save', checkSchemeSave, ({ id, scheme }) =>
+      service.schemes.save(id, scheme),
+    ),
+    launcherMethod(
+      'launcher.schemes.delete',
+      (raw) => ({ id: schemeIdOf(only(raw, ['id']).id) }),
+      // Only one of the person's own goes, which the service knows.
+      ({ id }) => service.schemes.remove(id),
+    ),
+    launcherMethod('launcher.schemes.import', checkSchemeImport, (from) =>
+      // Read whole by the service: anything may have made it.
+      service.schemes.importFrom(
+        from.link !== undefined ? { link: from.link } : { text: from.text },
+      ),
+    ),
+    launcherMethod('launcher.schemes.switch', checkSchemeSwitch, (to) =>
+      service.schemes.switchTo(to),
     ),
     launcherMethod('launcher.scripts.openFolder', none, async () => {
       const opened = await settings.openScriptsFolder();
