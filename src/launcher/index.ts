@@ -180,6 +180,7 @@ import {
 } from './providers/apps';
 import { accountRows } from './features/account';
 import { type FetchIcon, Favicons } from './features/favicons';
+import { ExchangeRates, type FetchRates } from './features/rates';
 import { InputSourceSwitch } from './features/inputSource';
 import { Place } from './features/place';
 import { FileContents } from './providers/fileContents';
@@ -393,6 +394,10 @@ export interface LauncherServiceDeps {
   /** Asks a site, or the proxy, for a site's icon, once the person has
    *  chosen where quicklinks' icons come from. Without it none is asked. */
   fetchIcon?: FetchIcon;
+  /** Asks the European Central Bank for the day's exchange rates, which
+   *  the calculator converts money with. Without it none are asked for,
+   *  and those kept on disk, if any, are used. */
+  fetchRates?: FetchRates;
   /** Calls `fn` each time the Mac wakes. */
   onWake: (fn: () => void) => void;
   /** Calls `fn` each time the Mac is about to sleep or its screen locks. */
@@ -818,6 +823,17 @@ export function createLauncherService(
     templates: () => store.quicklinks().map(({ template }) => template),
     fetch: deps.fetchIcon,
   });
+  // The day's exchange rates, for the calculator: read from disk now, so
+  // that the first show has them.
+  const rates = new ExchangeRates({
+    file: path.join(launcherDir, 'rates.json'),
+    fetch: deps.fetchRates,
+  });
+  void rates
+    .load()
+    .catch((error) =>
+      console.warn('[launcher] The exchange rates couldn’t be read:', error),
+    );
   // The keyboard layout chosen for the launcher, if one is.
   const inputSwitch = new InputSourceSwitch({
     native: deps.native,
@@ -1776,6 +1792,7 @@ export function createLauncherService(
     place.drop();
     inputSwitch.hid();
     await favicons.clear();
+    await rates.clear();
     await icons.clear();
     if (apps) await apps.rebuild();
     else await rm(appsFile, { force: true });
@@ -1922,6 +1939,7 @@ export function createLauncherService(
       // The page has asked how things stand: it listens by now.
       holding.retell();
       const { frecency, affinity } = store.snapshot();
+      const money = rates.current();
       return {
         enabledExternal: enabledExternal(deps.externalTools),
         ready: [...ready],
@@ -1940,6 +1958,7 @@ export function createLauncherService(
           store.getSettings().decimalSeparator,
           deps.locale(),
         ),
+        ...(money && { rates: money }),
         clipboardHistory: store.getSettings().clipboardHistory.enabled,
         pins: pins.state(),
         returnOnFile: store.getSettings().returnOnFile,
@@ -1966,6 +1985,13 @@ export function createLauncherService(
         .prune()
         .catch((error) =>
           console.warn('[launcher] Old site icons couldn’t be deleted:', error),
+        );
+      // Today's exchange rates, if those held are a day old: at most one
+      // request a day. Never waited for: the next show has them.
+      void rates
+        .refresh()
+        .catch((error) =>
+          console.warn('[launcher] The exchange rates couldn’t be had:', error),
         );
       const front = deps.native()?.frontmostApp()?.name;
       if (front) sendContext({ frontApp: front });

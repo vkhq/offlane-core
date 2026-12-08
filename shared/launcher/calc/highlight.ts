@@ -3,6 +3,7 @@
 // numbers, units and operators differently. The text is whatever is shown,
 // read again here: nothing about it is taken on trust. No Electron, Node or
 // React imports.
+import { isCurrencyCode } from './currency';
 import type { Separators } from './nl';
 import { temperatureOf, unitOf } from './units';
 
@@ -60,6 +61,8 @@ function isUnit(word: string): boolean {
     return (
       plain !== '' &&
       (LABELS.has(plain.toLowerCase()) ||
+        // A currency, by its code in capitals as an answer writes it.
+        isCurrencyCode(plain) ||
         unitOf(plain) !== undefined ||
         temperatureOf(plain) !== undefined)
     );

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The calculator's answer to what is typed, whichever part of it reads it:
-// times and dates, colours, then sums. Sums need the maths engine, which is
+// money, times and dates, colours, then sums. Sums need the maths engine, which is
 // heavy and so is handed in by whoever has loaded it; the rest is answered
 // without one. No Electron, Node or React imports.
 import {
@@ -9,9 +9,11 @@ import {
   readColour,
   writeColour,
 } from './colour';
+import { currencyAnswer } from './currency';
 import { type CalcParts, highlight } from './highlight';
 import { type Reading, readCalculation, type Separators } from './nl';
 import { type NumberStyle, writeNumber } from './numbers';
+import type { Rates } from './rates';
 import { readTime } from './time';
 import type { CalcAnswer, CalcOutcome, Moment } from './types';
 
@@ -22,6 +24,9 @@ export interface CalcContext {
   /** How numbers are read and written (see `numberStyle`). */
   numbers: NumberStyle;
   moment: Moment;
+  /** The day's exchange rates, as the launcher's state has them. Without
+   *  them no question of money is answered. */
+  rates?: Rates | null;
 }
 
 /**
@@ -31,13 +36,19 @@ export interface CalcContext {
  */
 export type Work = (reading: Reading) => number | null;
 
-/** The answer to a question of times, dates or colours: all that needs no
- *  engine. Null for anything else, a sum included. */
+/** The answer to a question of money, times, dates or colours: all that
+ *  needs no engine. Null for anything else, a sum included. */
 export function quickAnswer(
   input: string,
-  { locale, numbers, moment }: CalcContext,
+  { locale, numbers, moment, rates }: CalcContext,
 ): CalcOutcome | ColourAnswer | null {
-  return readTime(input, locale, moment, numbers) ?? readColour(input);
+  // Money first: it is read only where every word of it is money, and
+  // "m" beside it is a million, not minutes.
+  return (
+    (rates ? currencyAnswer(input, rates, numbers) : null) ??
+    readTime(input, locale, moment, numbers) ??
+    readColour(input)
+  );
 }
 
 /** The most digits shown after the decimal sign. */

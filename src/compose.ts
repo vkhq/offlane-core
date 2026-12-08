@@ -1250,6 +1250,9 @@ export function composeCore(options: ComposeOptions): Core {
         // mode, which doesn't touch the network.
         ...(env.OFFLANE_HIDDEN !== '1' && {
           fetchIcon: (url, init) => fetch(url, init),
+          // The day's exchange rates, for the calculator: a public file,
+          // asked for at most once a day.
+          fetchRates: (url, init) => fetch(url, init),
         }),
         // Not once the core is stopping: its waits would start again.
         onWake: (fn) =>
