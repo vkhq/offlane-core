@@ -313,6 +313,8 @@ void RegisterSystemStats(napi_env env, napi_value exports);
 void RegisterWindowWatch(napi_env env, napi_value exports);
 // Notification Center's notifications (notification_center.mm).
 void RegisterNotificationCenter(napi_env env, napi_value exports);
+// The input monitor's event tap (input_tap.mm).
+void RegisterInputTap(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -338,5 +340,6 @@ NAPI_MODULE_INIT() {
   RegisterSystemStats(env, exports);
   RegisterWindowWatch(env, exports);
   RegisterNotificationCenter(env, exports);
+  RegisterInputTap(env, exports);
   return exports;
 }
