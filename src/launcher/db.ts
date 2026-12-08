@@ -1,6 +1,6 @@
 // The launcher's own database, userData/launcher/launcher.db, for what it
-// keeps that is private: what was copied (clipboard history) and the person's
-// snippets. Content is encrypted before it is written, and only metadata
+// keeps that is private: what was copied (clipboard history), the person's
+// snippets, and the text read from their screenshots. Content is encrypted before it is written, and only metadata
 // (times, kinds, sizes, pin flags, the app's name, counts) is plain, so the
 // file says nothing of what was copied or saved. A snippet's name and keyword
 // are sealed too, as they say as much as its text.
@@ -60,7 +60,7 @@ export const DB_PATHS = [
 ] as const;
 
 /** Bumped with each change to the tables. */
-const SCHEMA = 3;
+const SCHEMA = 4;
 
 /** How sealed data starts, so a later format can be told apart. */
 const FORMAT = 1;
@@ -174,6 +174,7 @@ function createTables(sql: DatabaseSync): void {
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       ${CLIP_TABLE}
       ${SNIPPET_TABLE}
+      ${SCREENSHOT_TABLE}
       INSERT INTO meta (key, value) VALUES ('schema', '${SCHEMA}');
     `),
   );
@@ -218,6 +219,30 @@ const SNIPPET_TABLE = `
     used INTEGER NOT NULL DEFAULT 0
   );`;
 
+/**
+ * Screenshots and screen recordings found on this Mac. A capture's path and
+ * the text read from it are sealed; its path is kept unique by its keyed
+ * hash (path_mac). What is plain says only that there is a capture, of what
+ * kind, how large and from when, and how far reading its text has got.
+ */
+const SCREENSHOT_TABLE = `
+  CREATE TABLE screenshot (
+    id INTEGER PRIMARY KEY,
+    path BLOB NOT NULL,
+    path_mac TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    modified INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER NOT NULL DEFAULT 0,
+    engine TEXT,
+    body BLOB
+  );
+  CREATE INDEX screenshot_by_date ON screenshot (created DESC, id DESC);
+  CREATE INDEX screenshot_queue ON screenshot (state, retry_at);`;
+
 /** Brings a database of an older version up to this one, keeping all it
  *  holds, in one transaction: all of it is done, or none. */
 function migrate(sql: DatabaseSync, version: number): void {
@@ -226,6 +251,8 @@ function migrate(sql: DatabaseSync, version: number): void {
     if (version < 2) sql.exec('ALTER TABLE clip ADD COLUMN source_app TEXT;');
     // Version 3: snippets.
     if (version < 3) sql.exec(SNIPPET_TABLE);
+    // Version 4: screenshots and the text read from them.
+    if (version < 4) sql.exec(SCREENSHOT_TABLE);
     sql
       .prepare("UPDATE meta SET value = ? WHERE key = 'schema'")
       .run(String(SCHEMA));
@@ -269,7 +296,8 @@ async function unwrapKeys(
   }
   if (
     sql.prepare('SELECT 1 FROM clip LIMIT 1').get() ||
-    sql.prepare('SELECT 1 FROM snippet LIMIT 1').get()
+    sql.prepare('SELECT 1 FROM snippet LIMIT 1').get() ||
+    sql.prepare('SELECT 1 FROM screenshot LIMIT 1').get()
   ) {
     return null;
   }

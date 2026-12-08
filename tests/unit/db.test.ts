@@ -101,7 +101,7 @@ describe('the launcher database', () => {
     const row = db.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(row.value, '3');
+    assert.equal(row.value, '4');
     db.close();
   });
 
@@ -115,6 +115,7 @@ describe('the launcher database', () => {
       .run(db.seal('kept'));
     db.sql.exec(`
       DROP TABLE snippet;
+      DROP TABLE screenshot;
       ALTER TABLE clip DROP COLUMN source_app;
       UPDATE meta SET value = '1' WHERE key = 'schema';
     `);
@@ -129,7 +130,7 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '3');
+    assert.equal(schema.value, '4');
     again.close();
   });
 
@@ -143,6 +144,7 @@ describe('the launcher database', () => {
       .run(db.seal('kept'));
     db.sql.exec(`
       DROP TABLE snippet;
+      DROP TABLE screenshot;
       UPDATE meta SET value = '2' WHERE key = 'schema';
     `);
     db.close();
@@ -158,6 +160,46 @@ describe('the launcher database', () => {
       )
       .run(again.seal('n'), again.seal('t'));
     again.close();
+  });
+
+  test('one from the third version gains screenshots, and keeps all', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    insertClip(db, 'kept');
+    db.sql.exec(`
+      DROP TABLE screenshot;
+      UPDATE meta SET value = '3' WHERE key = 'schema';
+    `);
+    db.close();
+    const again = await open(dir);
+    const row = again.sql.prepare('SELECT body FROM clip').get() as {
+      body: Uint8Array;
+    };
+    assert.equal(again.unseal(row.body).toString(), 'kept');
+    again.sql
+      .prepare(
+        "INSERT INTO screenshot (path, path_mac, kind, created, modified, size, state) VALUES (?, 'm', 'picture', 1, 1, 1, 'waiting')",
+      )
+      .run(again.seal('/a.png'));
+    const schema = again.sql
+      .prepare("SELECT value FROM meta WHERE key = 'schema'")
+      .get() as { value: string };
+    assert.equal(schema.value, '4');
+    again.close();
+  });
+
+  test('lost keys aren’t made again over screenshots that were read', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    db.sql
+      .prepare(
+        "INSERT INTO screenshot (path, path_mac, kind, created, modified, size, state) VALUES (?, 'm', 'picture', 1, 1, 1, 'waiting')",
+      )
+      .run(db.seal('/a.png'));
+    db.sql.exec("DELETE FROM meta WHERE key = 'keys'");
+    db.close();
+    const opened = await openLauncherDb(dir, sealer);
+    assert.equal(!opened.ok && opened.problem, 'keys');
   });
 
   test('a migration that fails changes nothing', async () => {
