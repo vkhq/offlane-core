@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The input monitor's one system-wide event tap. Every feature that watches
+// keys, the mouse or scrolling goes through it; none makes its own.
+//
+// The tap runs on a thread of its own, at the head of the session's events,
+// and runs no JavaScript per event: each event is matched against the rules
+// the core pushed down (input_engine.hpp, which is plain C++), and only
+// matches are handed to JavaScript, through a thread-safe function. Its
+// whole interface is the five calls registered at the end, so it can move
+// into another process and keep them.
+//
+// It never asks for a permission: it starts only if macOS already allows it
+// (Input Monitoring to watch; Accessibility too, to change or drop keys).
+// Asking is a separate call, made only when the person turns on a feature
+// that needs it. Built into launcher_native.node with launcher_native.mm,
+// which registers it.
+#import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
+#include <node_api.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "input_engine.hpp"
+
+namespace {
+
+napi_value TapNull(napi_env env) { napi_value v; napi_get_null(env, &v); return v; }
+napi_value TapBool(napi_env env, bool b) { napi_value v; napi_get_boolean(env, b, &v); return v; }
+napi_value TapNum(napi_env env, double n) { napi_value v; napi_create_double(env, n, &v); return v; }
+napi_value TapStr(napi_env env, const std::string &s) {
+  napi_value v; napi_create_string_utf8(env, s.data(), s.size(), &v); return v;
+}
+
+bool TapString(napi_env env, napi_value value, std::string *out) {
+  napi_valuetype type;
+  if (napi_typeof(env, value, &type) != napi_ok || type != napi_string) return false;
+  size_t length = 0;
+  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok || length > (1u << 20)) return false;
+  out->assign(length + 1, '\0');
+  napi_get_value_string_utf8(env, value, &(*out)[0], length + 1, &length);
+  out->resize(length);
+  return true;
+}
+
+// ---- What goes up to JavaScript
+
+struct Report {
+  std::string kind;
+  std::string id;
+  std::string app;
+  double at = 0;
+  bool on = false;
+  int count = 0;
+};
+
+napi_threadsafe_function gReport = nullptr;
+
+void CallReport(napi_env env, napi_value fn, void *context, void *data) {
+  Report *report = static_cast<Report *>(data);
+  if (env && fn) {
+    napi_value object; napi_create_object(env, &object);
+    napi_set_named_property(env, object, "kind", TapStr(env, report->kind));
+    if (report->kind == "secure") {
+      napi_set_named_property(env, object, "on", TapBool(env, report->on));
+    } else if (report->kind == "restarted") {
+      napi_set_named_property(env, object, "count", TapNum(env, report->count));
+    } else {
+      napi_set_named_property(env, object, "id", TapStr(env, report->id));
+      napi_set_named_property(env, object, "app", TapStr(env, report->app));
+      napi_set_named_property(env, object, "at", TapNum(env, report->at));
+    }
+    napi_value undefined; napi_get_undefined(env, &undefined);
+    napi_call_function(env, undefined, fn, 1, &object, nullptr);
+  }
+  delete report;
+}
+
+// From the tap's thread; never waits for JavaScript.
+void Send(Report *report) {
+  if (!gReport || napi_call_threadsafe_function(gReport, report, napi_tsfn_nonblocking) != napi_ok) delete report;
+}
+
+// ---- The app in front
+
+// Kept as it changes, on the main thread, and read by the tap's thread.
+std::mutex gFrontLock;
+std::string gFrontApp;
+id gActivated = nil;
+
+void SetFront(NSRunningApplication *app) {
+  const char *bundleId = app.bundleIdentifier.UTF8String;
+  std::lock_guard<std::mutex> hold(gFrontLock);
+  gFrontApp = bundleId ? bundleId : "";
+}
+
+std::string Front() {
+  std::lock_guard<std::mutex> hold(gFrontLock);
+  return gFrontApp;
+}
+
+// ---- The tap
+
+input::Engine gEngine;
+std::thread gThread;
+std::atomic<bool> gStopping{false};
+// The tap thread's run loop, so that stopping can wake it at once.
+std::atomic<CFRunLoopRef> gLoop{nullptr};
+CFMachPortRef gTap = nullptr;
+bool gActive = false;
+bool gSecure = false;
+int gRestarts = 0;
+
+constexpr CGEventFlags kAllMasks = kCGEventFlagMaskCommand | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate |
+                                   kCGEventFlagMaskShift | kCGEventFlagMaskSecondaryFn;
+
+uint32_t ModsOf(CGEventFlags flags) {
+  uint32_t mods = 0;
+  if (flags & kCGEventFlagMaskCommand) mods |= input::kCmd;
+  if (flags & kCGEventFlagMaskControl) mods |= input::kCtrl;
+  if (flags & kCGEventFlagMaskAlternate) mods |= input::kOpt;
+  if (flags & kCGEventFlagMaskShift) mods |= input::kShift;
+  if (flags & kCGEventFlagMaskSecondaryFn) mods |= input::kFn;
+  return mods;
+}
+
+CGEventFlags MasksOf(uint32_t mods) {
+  CGEventFlags flags = 0;
+  if (mods & input::kCmd) flags |= kCGEventFlagMaskCommand;
+  if (mods & input::kCtrl) flags |= kCGEventFlagMaskControl;
+  if (mods & input::kOpt) flags |= kCGEventFlagMaskAlternate;
+  if (mods & input::kShift) flags |= kCGEventFlagMaskShift;
+  if (mods & input::kFn) flags |= kCGEventFlagMaskSecondaryFn;
+  return flags;
+}
+
+// A clock that only goes forward, for timing double taps, and the time of
+// day, for what is said to JavaScript.
+double UptimeMs() {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+double WallMs() {
+  return std::chrono::duration<double, std::milli>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// What a key types, as code points.
+std::u32string CharsOf(CGEventRef event) {
+  UniChar units[8]; UniCharCount length = 0;
+  CGEventKeyboardGetUnicodeString(event, 8, &length, units);
+  std::u32string chars;
+  for (UniCharCount i = 0; i < length; i++) {
+    char32_t c = units[i];
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < length && units[i + 1] >= 0xDC00 && units[i + 1] <= 0xDFFF) {
+      c = 0x10000 + ((c - 0xD800) << 10) + (units[++i] - 0xDC00);
+    }
+    chars.push_back(c);
+  }
+  return chars;
+}
+
+CGEventRef Tapped(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
+  if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+    // macOS turns a tap off if it seems slow; it is turned straight back on,
+    // and the core is told how often that has happened.
+    if (gTap) CGEventTapEnable(gTap, true);
+    Report *report = new Report;
+    report->kind = "restarted";
+    report->count = ++gRestarts;
+    Send(report);
+    return event;
+  }
+  // Keys Offlane posts itself, as when it pastes, aren't the person's.
+  if (CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID) == getpid()) return event;
+  if (type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown || type == kCGEventOtherMouseDown) {
+    gEngine.Pointer();
+    return event;
+  }
+  if (type != kCGEventKeyDown && type != kCGEventKeyUp && type != kCGEventFlagsChanged) return event;
+
+  input::KeyEvent key;
+  key.type = type == kCGEventKeyDown ? input::KeyEvent::kDown
+             : type == kCGEventKeyUp ? input::KeyEvent::kUp
+                                     : input::KeyEvent::kFlags;
+  CGEventFlags flags = CGEventGetFlags(event);
+  key.key = (int)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+  key.mods = ModsOf(flags);
+  key.repeat = CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0;
+  key.at = UptimeMs();
+  if (type == kCGEventKeyDown) key.chars = CharsOf(event);
+  std::string app = Front();
+  input::Outcome outcome = gEngine.Key(key, app);
+  if (!outcome.matches.empty()) {
+    double at = WallMs();
+    for (auto &match : outcome.matches) {
+      Report *report = new Report;
+      report->kind = std::move(match.kind);
+      report->id = std::move(match.id);
+      report->app = app;
+      report->at = at;
+      Send(report);
+    }
+  }
+  if (!gActive) return event;
+  if (outcome.action == input::Outcome::kDrop) return nullptr;
+  if (outcome.action == input::Outcome::kChange) {
+    CGEventSetIntegerValueField(event, kCGKeyboardEventKeycode, outcome.key);
+    CGEventSetFlags(event, (flags & ~kAllMasks) | MasksOf(outcome.mods));
+  }
+  return event;
+}
+
+// Secure Input isn't an event: it is looked at four times a second. While
+// it is on, nothing typed is kept or matched, and the core is told.
+void LookAtSecureInput(CFRunLoopTimerRef timer, void *info) {
+  bool secure = IsSecureEventInputEnabled();
+  if (secure == gSecure) return;
+  gSecure = secure;
+  gEngine.SetSecure(secure);
+  Report *report = new Report;
+  report->kind = "secure";
+  report->on = secure;
+  Send(report);
+}
+
+CGEventMask Watched() {
+  CGEventMask mask = 0;
+  for (CGEventType type : {kCGEventKeyDown, kCGEventKeyUp, kCGEventFlagsChanged, kCGEventLeftMouseDown,
+                           kCGEventLeftMouseUp, kCGEventLeftMouseDragged, kCGEventRightMouseDown, kCGEventRightMouseUp,
+                           kCGEventRightMouseDragged, kCGEventOtherMouseDown, kCGEventOtherMouseUp,
+                           kCGEventOtherMouseDragged, kCGEventScrollWheel}) {
+    mask |= CGEventMaskBit(type);
+  }
+  // The media keys and others the system defines (NX_SYSDEFINED).
+  mask |= CGEventMaskBit(14);
+  return mask;
+}
+
+// Starts the tap's thread; whether the tap could be made.
+bool StartThread(bool active) {
+  std::mutex lock;
+  std::condition_variable ready;
+  bool done = false, made = false;
+  gStopping = false;
+  gThread = std::thread([&lock, &ready, &done, &made, active] {
+    CFMachPortRef tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
+                                         active ? kCGEventTapOptionDefault : kCGEventTapOptionListenOnly, Watched(),
+                                         Tapped, nullptr);
+    CFRunLoopSourceRef source = tap ? CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) : nullptr;
+    {
+      std::lock_guard<std::mutex> hold(lock);
+      done = true;
+      made = source != nullptr;
+      if (made) {
+        gTap = tap;
+        gLoop = CFRunLoopGetCurrent();
+      }
+      ready.notify_one();
+    }
+    if (!source) {
+      if (tap) CFRelease(tap);
+      return;
+    }
+    CFRunLoopRef loop = CFRunLoopGetCurrent();
+    CFRunLoopAddSource(loop, source, kCFRunLoopCommonModes);
+    CFRunLoopTimerRef timer = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent(), 0.25, 0, 0,
+                                                   LookAtSecureInput, nullptr);
+    CFRunLoopAddTimer(loop, timer, kCFRunLoopCommonModes);
+    CGEventTapEnable(tap, true);
+    // Stopping wakes it; it also looks twice a second, in case that came
+    // just before it began to wait.
+    while (!gStopping) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
+    CGEventTapEnable(tap, false);
+    CFRunLoopTimerInvalidate(timer);
+    CFRelease(timer);
+    CFRunLoopRemoveSource(loop, source, kCFRunLoopCommonModes);
+    CFRelease(source);
+    CFMachPortInvalidate(tap);
+    CFRelease(tap);
+  });
+  std::unique_lock<std::mutex> hold(lock);
+  ready.wait(hold, [&done] { return done; });
+  hold.unlock();
+  if (!made) gThread.join();
+  return made;
+}
+
+// Stops everything and forgets what was typed: nothing is left behind.
+void StopAll() {
+  if (gThread.joinable()) {
+    gStopping = true;
+    if (CFRunLoopRef loop = gLoop.load()) CFRunLoopStop(loop);
+    gThread.join();
+  }
+  gLoop = nullptr;
+  gTap = nullptr;
+  gEngine.Clear();
+  gEngine.SetRules(nullptr);
+  gEngine.SetSecure(false);
+  gSecure = false;
+  gRestarts = 0;
+  if (gActivated) [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:gActivated];
+  gActivated = nil;
+  if (gReport) napi_release_threadsafe_function(gReport, napi_tsfn_abort);
+  gReport = nullptr;
+}
+
+// ---- The calls
+
+// inputAccess(): { listen, post }: whether macOS lets Offlane watch input
+// (Input Monitoring) and change it (Accessibility). Never asks.
+napi_value InputAccess(napi_env env, napi_callback_info info) {
+  napi_value access; napi_create_object(env, &access);
+  napi_set_named_property(env, access, "listen", TapBool(env, CGPreflightListenEventAccess()));
+  napi_set_named_property(env, access, "post", TapBool(env, CGPreflightPostEventAccess()));
+  return access;
+}
+
+// askInputAccess("listen" | "post"): has macOS ask the person, the first
+// time; whether it is allowed now.
+napi_value AskInputAccess(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  std::string what;
+  if (argc < 1 || !TapString(env, argv[0], &what)) return TapBool(env, false);
+  if (what == "listen") return TapBool(env, CGRequestListenEventAccess());
+  if (what == "post") return TapBool(env, CGRequestPostEventAccess());
+  return TapBool(env, false);
+}
+
+// startInputTap(rules, report): starts the tap with these rules (JSON), in
+// place of any tap before, calling report with each match and each change of
+// state. False, and nothing started, if the rules are refused or macOS
+// doesn't already allow what they need.
+napi_value StartInputTap(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    size_t argc = 2; napi_value argv[2];
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    StopAll();
+    std::string text;
+    napi_valuetype type = napi_undefined;
+    if (argc < 2 || !TapString(env, argv[0], &text) || napi_typeof(env, argv[1], &type) != napi_ok ||
+        type != napi_function) {
+      return TapBool(env, false);
+    }
+    std::shared_ptr<const input::Rules> rules = input::ParseRules(text, nullptr);
+    if (!rules) return TapBool(env, false);
+    bool active = rules->Active();
+    if (!CGPreflightListenEventAccess() || (active && !CGPreflightPostEventAccess())) return TapBool(env, false);
+
+    napi_value name; napi_create_string_utf8(env, "inputReport", NAPI_AUTO_LENGTH, &name);
+    if (napi_create_threadsafe_function(env, argv[1], nullptr, name, 0, 1, nullptr, nullptr, nullptr, CallReport,
+                                        &gReport) != napi_ok) {
+      gReport = nullptr;
+      return TapBool(env, false);
+    }
+    // Watching alone doesn't keep the process running.
+    napi_unref_threadsafe_function(env, gReport);
+
+    SetFront(NSWorkspace.sharedWorkspace.frontmostApplication);
+    gActivated = [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserverForName:NSWorkspaceDidActivateApplicationNotification
+                    object:nil
+                     queue:nil
+                usingBlock:^(NSNotification *note) {
+                  SetFront(note.userInfo[NSWorkspaceApplicationKey]);
+                }];
+    gEngine.SetRules(rules);
+    gActive = active;
+    if (!StartThread(active)) {
+      StopAll();
+      return TapBool(env, false);
+    }
+    return TapBool(env, true);
+  }
+}
+
+// setInputRules(rules): swaps in new rules whole. False if they are refused,
+// or if they would need the tap started again (to change keys where it only
+// watched, or the other way round), which the caller then does.
+napi_value SetInputRules(napi_env env, napi_callback_info info) {
+  size_t argc = 1; napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  std::string text;
+  if (argc < 1 || !TapString(env, argv[0], &text) || !gThread.joinable()) return TapBool(env, false);
+  std::shared_ptr<const input::Rules> rules = input::ParseRules(text, nullptr);
+  if (!rules || rules->Active() != gActive) return TapBool(env, false);
+  gEngine.SetRules(rules);
+  return TapBool(env, true);
+}
+
+// stopInputTap(): stops the tap and forgets everything it kept.
+napi_value StopInputTap(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    StopAll();
+    return TapNull(env);
+  }
+}
+
+}  // namespace
+
+void RegisterInputTap(napi_env env, napi_value exports) {
+  const struct { const char *name; napi_callback fn; } all[] = {
+      {"inputAccess", InputAccess}, {"askInputAccess", AskInputAccess}, {"startInputTap", StartInputTap},
+      {"setInputRules", SetInputRules}, {"stopInputTap", StopInputTap}};
+  for (const auto &one : all) {
+    napi_value fn;
+    napi_create_function(env, one.name, NAPI_AUTO_LENGTH, one.fn, nullptr, &fn);
+    napi_set_named_property(env, exports, one.name, fn);
+  }
+}
