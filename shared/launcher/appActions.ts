@@ -4,6 +4,7 @@
 // when pressed. Only the rules are here: which actions an app has as it is
 // now, and what a press means. No Electron, Node or React imports, so every
 // face and the unit tests load it.
+import { cameWithMac } from './leftovers';
 import type { ActionId } from './types';
 
 /** An app that is running, as macOS lists it. */
@@ -94,7 +95,9 @@ export const FINDER_BUNDLE_ID = 'com.apple.finder';
  * none of those for a running app; one that is hidden already can't be
  * hidden; Finder is never quit, by force or otherwise; and Offlane's own
  * app (`own`) is left alone, as quitting it would quit what is asking.
- * Every other action is the app's whatever it is doing.
+ * Removing it is never offered for one that came with macOS, nor for
+ * Offlane's own; App Remover looks closer as it is asked for. Every other
+ * action is the app's whatever it is doing.
  */
 export function appOffers(
   id: ActionId,
@@ -102,6 +105,9 @@ export function appOffers(
   state: AppRunState,
   own = '',
 ): boolean {
+  if (id === 'remove-app') {
+    return !cameWithMac(app) && !(own !== '' && app.bundleId === own);
+  }
   if (!isRunningAppAction(id)) return true;
   if (!state.running || (own !== '' && app.bundleId === own)) return false;
   if (id === 'hide-app') return !state.hidden;
