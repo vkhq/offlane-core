@@ -25,6 +25,7 @@ import type { FaviconSource } from './favicons';
 import type { BluetoothSleepStatus } from './bluetoothSleep';
 import type { AlertSettings } from '../system/alerts';
 import type { GaugeId } from '../system/gauges';
+import type { SwitchStatus } from './lastWindow';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
 import type { Strictness } from './rank';
@@ -56,7 +57,8 @@ export type Source =
   | 'capture'
   | 'menu'
   | 'window-layout'
-  | 'window';
+  | 'window'
+  | 'travel';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -72,6 +74,8 @@ export type Source =
  *  copied, given a skin tone or search words of the person's own, a menu
  *  item of the app in front used, an open window switched to, closed,
  *  minimised or moved, and any but a file can have its ranking reset. Main
+ *  item of the app in front used, a journey's travel time shown, copied or
+ *  opened in Maps, and any but a file can have its ranking reset. Main
  *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
   | 'open'
@@ -156,7 +160,10 @@ export type ActionId =
   | 'lay-out-window'
   | 'allow-screen-recording'
   | 'move-window-here'
-  | 'use-window-layout';
+  | 'use-window-layout'
+  | 'show-travel-time'
+  | 'copy-travel-time'
+  | 'open-in-maps';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
@@ -552,6 +559,15 @@ export interface LauncherSettings {
   /** Which System Alerts are said: the disk nearly full, the battery low
    *  while unplugged, the CPU busy for a while. All start on. */
   systemAlerts: AlertSettings;
+  /** Whether an app is quit as its last window is closed. */
+  closeLastWindowQuits: boolean;
+  /** The apps that stay open as their last window closes, besides Finder
+   *  and those in the menu bar. Chosen with an app picker, not in a
+   *  settings change. */
+  lastWindowKeep: ExcludedApp[];
+  /** Whether Dismiss All Notifications may close the notifications on
+   *  screen. */
+  dismissNotifications: boolean;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
@@ -565,6 +581,7 @@ export type LauncherSettingsPatch = Partial<
     | 'clipboardHistory'
     | 'scriptsFolder'
     | 'quitAllKeep'
+    | 'lastWindowKeep'
     | 'moveKeys'
     | 'noMatchRows'
     | 'systemAlerts'
@@ -630,6 +647,12 @@ export interface LauncherSettingsState extends LauncherSettings {
   /** The gauges this Mac can show: none where its native part isn't
    *  loaded, and the battery only on a Mac with one. */
   gaugesAvailable: GaugeId[];
+  /** What quitting an app as its last window closes needs that macOS
+   *  hasn't given, and why it can't work here, if it can't. */
+  lastWindowQuits: SwitchStatus;
+  /** The same for Dismiss All Notifications, which also says when this
+   *  macOS lays notifications out in a way it doesn't know. */
+  notificationDismissal: SwitchStatus;
 }
 
 /** Channels for Settings › Launcher, sent by the main window only. */

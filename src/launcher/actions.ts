@@ -123,6 +123,8 @@ import type { MenuSearch } from './features/menuSearch';
 import type { IdleCloser } from './features/idleCloser';
 import type { Sound } from './features/sound';
 import type { WindowList } from './features/windowList';
+import type { TravelTime } from './features/travel';
+import type { DismissNotifications } from './features/dismissNotifications';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
@@ -250,6 +252,10 @@ export interface ActionDeps {
   /** Window List's lists and their rows out now. Without it no window is
    *  listed here. */
   windowList?: WindowList;
+  /** Travel time, for a journey typed. Without it none is offered here. */
+  travel?: TravelTime;
+  /** Closes the notifications on screen. Without it none is closed here. */
+  dismissal?: Pick<DismissNotifications, 'run'>;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -372,6 +378,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.menuSearch?.has(id) ?? false) ||
     (deps.windows?.has(id) ?? false) ||
     (deps.windowList?.has(id) ?? false) ||
+    (deps.travel?.has(id) ?? false) ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
 
@@ -553,6 +560,11 @@ export async function runItem(
   if (run.kind === 'window') {
     if (!deps.windowList) throw new Error('That isn’t offered');
     return deps.windowList.run(run);
+  }
+  // Nor a journey: where the person goes is best not kept.
+  if (run.kind === 'travel') {
+    if (!deps.travel) throw new Error('That isn’t offered');
+    return deps.travel.run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -1103,6 +1115,10 @@ export function listActions(
     if (!deps.windowList) throw new Error('Unknown item');
     return deps.windowList.actions(item);
   }
+  if (item.kind === 'travel') {
+    if (!deps.travel) throw new Error('Unknown item');
+    return deps.travel.actions(item);
+  }
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
   if (item.kind === 'held') {
     const row = deps.held.lookup(item.itemId);
@@ -1517,6 +1533,10 @@ const ABOUT = `Search apps, files, System Settings and Offlane's tools from anyw
 
 Type one for its answer: \`20% of 80\`, \`1920x1080\`, \`45 mb in kb\`, \`2:30 at 30fps\`, \`16:9 of 1080\`, \`5pm london in sf\`, \`days until 25 dec\`. **↵** copies the answer, and **⌘↵** what was worked out. Calculator History keeps the last 50 copied.
 
+## Travel time
+
+Type a journey for how long it takes, asked of Apple Maps: \`drive to Heathrow\`, \`walk to the British Museum\`, \`train from Leeds to York\`, \`travel time to Brighton\`. **↵** shows it, with the distance; there, change the places, or choose Car, On Foot or Public Transport with **⌘P**. **↵** copies it and **⌘↵** opens the journey in Maps. From where you are, macOS asks you to allow Location the first time. Journeys are kept only while the launcher shows.
+
 ## Timers
 
 Type \`timer 25m\`, with a name after it if you like: \`timer 4 min tea\`. Start Pomodoro is 25 minutes, then a 5 minute break. The menu bar shows the time left, and Timers lists and cancels them. They go on after a restart, but ring only while Offlane is running.
@@ -1578,6 +1598,13 @@ Once Accessibility is allowed in Settings › Launcher, commands such as **Left 
 ## Window List
 
 **Search Windows** lists every open window, on every Space the system reports, the one you used most lately first; the window you were just in comes second, so **↵** on the first goes back to the one before. Type part of a window’s title or its app’s name to find it. **↵** switches to it; **⌘K** closes or minimises it, moves it to another display, or lays it out as a Window Layouts command would. It needs Accessibility, allowed in Settings › Launcher. With Screen Recording allowed too, the windows show as pictures, and those on other Spaces have their names; until then, the last row of the list asks for it.
+
+## Mac-wide switches
+
+Turned on in Settings › Launcher, each needing Accessibility:
+
+- **Close Last Window Quits** quits an app when you close its last window, as **⌘Q** would, so it can still ask about unsaved changes. Finder, apps that live in the menu bar and those you choose stay open.
+- **Dismiss All Notifications** is a command that closes every notification on screen. Where macOS shows notifications in a way Offlane doesn’t know, or in a language whose buttons it doesn’t know, nothing is pressed, and Settings says so.
 
 ## Script Commands
 
@@ -1774,6 +1801,9 @@ async function runCommand(
     case 'command:search-windows':
       if (!deps.windowList) throw new Error('That isn’t offered');
       return deps.windowList.open();
+    case 'command:dismiss-notifications':
+      if (!deps.dismissal) throw new Error('That isn’t offered');
+      return deps.dismissal.run();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':

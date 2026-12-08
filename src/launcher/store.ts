@@ -635,6 +635,9 @@ export class LauncherStore {
       installFromDiskImages = false,
       menuBarGauges = [],
       systemAlerts = DEFAULT_ALERTS,
+      closeLastWindowQuits = false,
+      lastWindowKeep = [],
+      dismissNotifications = false,
     } = this.data.settings;
     return {
       enabled,
@@ -672,6 +675,9 @@ export class LauncherStore {
       installFromDiskImages,
       menuBarGauges: [...menuBarGauges],
       systemAlerts: { ...systemAlerts },
+      closeLastWindowQuits,
+      lastWindowKeep: [...lastWindowKeep],
+      dismissNotifications,
     };
   }
 
@@ -902,6 +908,9 @@ export function readLauncherData(read: unknown): LauncherData {
       installFromDiskImages,
       menuBarGauges,
       systemAlerts,
+      closeLastWindowQuits,
+      lastWindowKeep,
+      dismissNotifications,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -949,6 +958,14 @@ export function readLauncherData(read: unknown): LauncherData {
     if (Object.values(alerts).some((on) => !on)) {
       data.settings.systemAlerts = alerts;
     }
+    if (closeLastWindowQuits === true) {
+      data.settings.closeLastWindowQuits = true;
+    }
+    if (dismissNotifications === true) {
+      data.settings.dismissNotifications = true;
+    }
+    const left = readExcluded(lastWindowKeep);
+    if (left && left.length > 0) data.settings.lastWindowKeep = left;
     // A file from before there were sets has them as they start.
     if (moveKeys !== undefined) data.settings.moveKeys = readMoveKeys(moveKeys);
     if (typeof justNow === 'boolean') data.settings.justNow = justNow;

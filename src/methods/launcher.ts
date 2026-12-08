@@ -120,6 +120,8 @@ export type LauncherMethodsService = Pick<
     | 'removePin'
     | 'addExcludedApp'
     | 'removeExcludedApp'
+    | 'addLastWindowApp'
+    | 'removeLastWindowApp'
     | 'requestPermission'
     | 'openScriptsFolder'
     | 'chooseScriptsFolder'
@@ -924,6 +926,14 @@ export function launcherMethods({
       'launcher.excludedApps.remove',
       (raw) => ({ bundleId: text(only(raw, ['bundleId']).bundleId, 255) }),
       ({ bundleId }) => told(settings.removeExcludedApp(bundleId)),
+    ),
+    launcherMethod('launcher.lastWindowApps.add', none, () =>
+      toldAsync(settings.addLastWindowApp()),
+    ),
+    launcherMethod(
+      'launcher.lastWindowApps.remove',
+      (raw) => ({ bundleId: text(only(raw, ['bundleId']).bundleId, 255) }),
+      ({ bundleId }) => told(settings.removeLastWindowApp(bundleId)),
     ),
     launcherMethod(
       'launcher.permissions.request',

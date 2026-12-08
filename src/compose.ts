@@ -1335,6 +1335,10 @@ export function composeCore(options: ComposeOptions): Core {
           // The Mac's public address, asked of an echo that keeps no log,
           // only as the network gauge's menu opens.
           fetchAddress: (url, init) => fetch(url, init),
+          // How long a journey takes, asked of Apple Maps by the Mac
+          // helper only when the person opens one.
+          travel: (journey, signal) =>
+            runHelper('travel-time', journey, { signal }),
         }),
         // Not once the core is stopping: its waits would start again.
         onWake: (fn) =>

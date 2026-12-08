@@ -116,6 +116,7 @@ describe('helper requests', () => {
         changes: [{ uid: 'BuiltInMic', side: 'input', muted: true }],
         output: 'BuiltInSpeakers',
       },
+      'travel-time': { mode: 'car', from: null, to: 'Heathrow' },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(

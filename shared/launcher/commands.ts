@@ -23,6 +23,8 @@ import {
   WINDOW_LIST_COMMAND,
   windowIdOf,
 } from '../windows/windowList';
+import { isTravelId } from './travel';
+import { DISMISS_NOTIFICATIONS_COMMAND } from './notificationCenter';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
@@ -170,6 +172,7 @@ export const APP_COMMANDS = [
   MUTE_MICS_COMMAND,
   UNMUTE_MICS_COMMAND,
   WINDOW_LIST_COMMAND,
+  DISMISS_NOTIFICATIONS_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',
@@ -444,6 +447,9 @@ export const ITEM_ACTIONS = {
   // that ask for a permission or pick a display or a layout for it. Which
   // a row has is the feature's to say (see WINDOW_LIST_ACTIONS).
   window: WINDOW_LIST_ACTIONS,
+  // A journey typed in the search shows its travel time in a view, whose
+  // row copies it; either opens it in Maps.
+  travel: ['show-travel-time', 'copy-travel-time', 'open-in-maps'],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -479,6 +485,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   menu: null,
   'window-layout': null,
   window: null,
+  travel: 'open-in-maps',
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -582,6 +589,9 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'allow-screen-recording': 'Allow Screen Recording',
   'move-window-here': 'Move Window Here',
   'use-window-layout': 'Use This Layout',
+  'show-travel-time': 'Show Travel Time',
+  'copy-travel-time': 'Copy Travel Time',
+  'open-in-maps': 'Open in Maps',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -810,7 +820,9 @@ export type CheckedItem =
     }
   /** A row of Window List: a window, or a row of a list of what can be
    *  done to one, handed out while its view is open. */
-  | { kind: 'window'; itemId: string };
+  | { kind: 'window'; itemId: string }
+  /** The journey typed in the search, or the row of its view. */
+  | { kind: 'travel'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -951,6 +963,11 @@ export function checkItemId(
   // A row of Window List: one main handed out while its view is open.
   if (windowIdOf(itemId) !== null) {
     return known.has(itemId) ? { kind: 'window', itemId } : null;
+  }
+  // Travel time: the row for what is typed, or its view's, while main has
+  // one out.
+  if (isTravelId(itemId)) {
+    return known.has(itemId) ? { kind: 'travel', itemId } : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
