@@ -15,6 +15,12 @@ import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import { Confirm } from '../../../shared/launcher/confirm';
 import { rankScored } from '../../../shared/launcher/rank';
 import {
+  type BackupSnippet,
+  planSnippets,
+  type RestoreChoice,
+  type SnippetPlan,
+} from '../../../shared/launcher/backup';
+import {
   cursorBack,
   keywordKey,
   type LeftOut,
@@ -55,6 +61,8 @@ import type { Views } from '../views';
 
 /** Its name as a user of the database. */
 const USER = 'snippets';
+/** And while a backup reads or restores them with the launcher off. */
+const BACKUP_USER = 'snippets-backup';
 
 /** The most found for what is typed in the launcher's search. */
 const FOUND = 20;
@@ -752,6 +760,154 @@ export class Snippets {
       payload: this.sections(''),
     });
     if (!open) this.listId = null;
+  }
+
+  // ---- Backups
+
+  /**
+   * Runs `fn` on the database: the one that is open while the launcher is
+   * on, or one opened for this alone while it is off. Null where there is
+   * no database and none is to be made; throws if it can't be read.
+   */
+  private async withDb<T>(
+    create: boolean,
+    fn: (db: LauncherDb) => T,
+  ): Promise<T | null> {
+    if (this.on) {
+      await this.loading?.catch(() => undefined);
+      if (!this.db && !this.problem) await this.load(create);
+      if (this.db) return fn(this.db);
+      if (this.problem) throw new Error(this.problem);
+      if (this.deps.database.state().state === 'failed') {
+        throw new Error(this.unreadable());
+      }
+      return null;
+    }
+    const db = await this.deps.database.open(BACKUP_USER, { create });
+    if (!db) {
+      if (this.deps.database.state().state === 'failed') {
+        throw new Error(this.unreadable());
+      }
+      return null;
+    }
+    try {
+      return fn(db);
+    } finally {
+      this.deps.database.release(BACKUP_USER);
+    }
+  }
+
+  /** Every snippet, decrypted, the oldest first: for a backup, or a file of
+   *  them. Whether the launcher is on or off. */
+  async all(): Promise<BackupSnippet[]> {
+    const read = await this.withDb(false, (db) => {
+      const rows = db.sql
+        .prepare(
+          `SELECT id, name, keyword, body, created, updated, used
+             FROM snippet ORDER BY created, rowid`,
+        )
+        .all() as {
+        id: string;
+        name: Uint8Array;
+        keyword: Uint8Array | null;
+        body: Uint8Array;
+        created: number;
+        updated: number;
+        used: number;
+      }[];
+      return rows.map(
+        (row): BackupSnippet => ({
+          id: row.id,
+          name: db.unseal(row.name).toString(),
+          text: db.unseal(row.body).toString(),
+          ...(row.keyword && { keyword: db.unseal(row.keyword).toString() }),
+          created: row.created,
+          updated: row.updated,
+          used: row.used,
+        }),
+      );
+    });
+    return read ?? [];
+  }
+
+  /**
+   * Restores a backup's snippets, which were checked as they were read, in
+   * one transaction: all that the plan comes to is written, or none. What
+   * it came to, to be said.
+   */
+  async restore(
+    theirs: readonly BackupSnippet[],
+    choice: RestoreChoice,
+  ): Promise<SnippetPlan> {
+    const nothing = { add: [], remove: [], same: 0, kept: 0, leftOut: 0 };
+    if (theirs.length === 0) return nothing;
+    const done = await this.withDb(true, (db) =>
+      db.transaction(() => {
+        const rows = db.sql
+          .prepare('SELECT id, name, keyword, body FROM snippet')
+          .all() as {
+          id: string;
+          name: Uint8Array;
+          keyword: Uint8Array | null;
+          body: Uint8Array;
+        }[];
+        const plan = planSnippets(
+          rows.map((row) => ({
+            id: row.id,
+            name: db.unseal(row.name).toString(),
+            keyword: row.keyword ? db.unseal(row.keyword).toString() : null,
+            text: () => db.unseal(row.body).toString(),
+          })),
+          theirs,
+          choice,
+          (keyword) => this.deps.aliasOwner(keyword) !== null,
+        );
+        const remove = db.sql.prepare('DELETE FROM snippet WHERE id = ?');
+        for (const id of plan.remove) remove.run(id);
+        const insert = db.sql.prepare(
+          `INSERT INTO snippet
+             (id, name, keyword, keyword_mac, body, created, updated, used)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        const made = plan.add.map((snippet): Entry => {
+          const entry: Entry = {
+            id: snippet.id ?? randomBytes(16).toString('hex'),
+            name: snippet.name,
+            keyword: snippet.keyword ?? null,
+            created: snippet.created,
+            updated: snippet.updated,
+            used: snippet.used,
+          };
+          insert.run(
+            entry.id,
+            db.seal(entry.name),
+            entry.keyword === null ? null : db.seal(entry.keyword),
+            entry.keyword === null
+              ? null
+              : db.mac('keyword', keywordKey(entry.keyword)),
+            db.seal(snippet.text),
+            entry.created,
+            entry.updated,
+            entry.used,
+          );
+          return entry;
+        });
+        return { plan, made };
+      }),
+    );
+    if (!done) return nothing;
+    const taken = new Set(done.made.map(({ id }) => id));
+    for (const id of done.plan.remove) {
+      this.entries.delete(id);
+      // One that went for its keyword, not for its own later self: what
+      // the launcher learnt of it goes with it.
+      if (!taken.has(id)) this.deps.forget(snippetItemId(id));
+    }
+    if (this.on) {
+      for (const entry of done.made) this.entries.set(entry.id, entry);
+      this.refresh();
+    }
+    return done.plan;
   }
 
   // ---- Importing

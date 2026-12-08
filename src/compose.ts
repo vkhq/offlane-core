@@ -125,7 +125,7 @@ import { Player } from './player';
 import { fitPicture, previewFile } from './preview';
 import { StorageInventory } from './storage/inventory';
 import { SessionStore } from './storage/sessions';
-import { SettingsStore } from './storage/settings';
+import { defaultSettings, SettingsStore } from './storage/settings';
 import { ToolSettings } from './storage/tool-settings';
 import { refreshThumbnails } from './thumbnails';
 import { FEED, type FeedSource } from './toolkits/feed';
@@ -1194,6 +1194,13 @@ export function composeCore(options: ComposeOptions): Core {
           launches: () => toolModules.launches,
         },
         getSaveFolder: () => settings.get().downloadDir,
+        appSettings: {
+          get: () => ({ ...settings.get() }),
+          defaults: () => ({ ...defaultSettings(electron.app.downloads) }),
+          set: (name, value) => {
+            settings.update({ [name]: value });
+          },
+        },
         savedFiles,
         sessions,
         previewFile: preview,

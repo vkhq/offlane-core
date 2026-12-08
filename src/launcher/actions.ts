@@ -107,6 +107,7 @@ import type { ClipboardView } from './features/clipboard/view';
 import type { QuickRuns } from './features/quickrun';
 import type { Quicklinks } from './features/quicklinks';
 import type { ScriptCommands } from './features/scripts';
+import type { Backups } from './features/backup';
 import type { Snippets } from './features/snippets';
 import type { SystemCommands } from './features/system';
 import type { Timers } from './features/timers';
@@ -190,6 +191,14 @@ export interface ActionDeps {
   pastePlain: () => Promise<RunResult>;
   /** The person's snippets, and those handed the page this show. */
   snippets: Snippets;
+  backups: Pick<
+    Backups,
+    | 'exportSnippets'
+    | 'exportForm'
+    | 'importFile'
+    | 'restoreView'
+    | 'automaticForm'
+  >;
   /** The person's scripts, and those handed the page this show. */
   scripts: ScriptCommands;
   /** Runs tools on files with no window. */
@@ -1475,6 +1484,16 @@ async function runCommand(
       return deps.snippets.form();
     case 'command:import-snippets':
       return deps.snippets.importFile();
+    case 'command:export-snippets':
+      return deps.backups.exportSnippets();
+    case 'command:export-everything':
+      return deps.backups.exportForm();
+    case 'command:import-backup':
+      return deps.backups.importFile();
+    case 'command:restore-backup':
+      return deps.backups.restoreView();
+    case 'command:automatic-backups':
+      return deps.backups.automaticForm();
     case 'command:new-script':
       // Written from the template, then opened in the app that edits it.
       return hideAndOpen(await deps.scripts.create(), deps);

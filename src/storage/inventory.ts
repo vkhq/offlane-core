@@ -120,13 +120,13 @@ const definitions: Definition[] = [
     group: 'App Data',
     name: 'Launcher',
     description:
-      'What the launcher has learnt from use, its calculator history, your quicklinks, aliases and hotkeys, what you pinned or hid, timers, its settings, which scripts you approved, and its list of your apps with their icons. Your snippets and clipboard history are listed below.',
+      'What the launcher has learnt from use, its calculator history, your quicklinks, aliases and hotkeys, what you pinned or hid, timers, its settings, which scripts you approved, its automatic backups, and its list of your apps with their icons. Your snippets and clipboard history are listed below.',
     paths: ['launcher.json', 'launcher.json.tmp', 'launcher'],
     onlyIfClearable: true,
     clear: {
       label: 'Reset…',
       confirm:
-        'Your quicklinks, snippets, aliases, hotkeys and pins are deleted, and timers cancelled. The launcher forgets what you use most, its calculator history and which scripts you approved; clipboard history is deleted and turned off, script commands are turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its list of apps is made again. Your scripts themselves are left as they are.',
+        'Your quicklinks, snippets, aliases, hotkeys and pins are deleted, and timers cancelled. The launcher forgets what you use most, its calculator history and which scripts you approved; clipboard history is deleted and turned off, script commands are turned off, and its settings, the hotkey among them, go back to how they were when the app was new. Its automatic backups are deleted and turned off; backups you exported yourself stay where you saved them. Its list of apps is made again. Your scripts themselves are left as they are.',
     },
   },
   {

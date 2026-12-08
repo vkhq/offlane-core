@@ -95,6 +95,9 @@ export type FormField = FieldBase &
         multiline?: boolean;
         /** The most it may hold, where that is more than usual. */
         maxLength?: number;
+        /** A password: what is typed shows as dots, on one line, and a face
+         *  keeps it nowhere once the form has gone. */
+        secret?: boolean;
       }
     /** Words, with commas between. */
     | { kind: 'tags'; value: string; placeholder?: string }

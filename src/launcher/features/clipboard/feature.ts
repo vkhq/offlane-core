@@ -1,6 +1,7 @@
 // Clipboard history as a whole: on and off with its setting, and its hourly
 // sweep of what has been kept too long, as one job on the scheduler however
 // often the app starts. No Electron import, so unit tests can load it.
+import type { BackupClip } from '../../../../shared/launcher/backup';
 import {
   type ClipboardSettings,
   persistChange,
@@ -17,7 +18,15 @@ const HOUR = 3_600_000;
 export interface ClipboardFeatureDeps {
   history: Pick<
     ClipHistory,
-    'open' | 'close' | 'sweep' | 'exists' | 'state' | 'saved' | 'clearSaved'
+    | 'open'
+    | 'close'
+    | 'sweep'
+    | 'exists'
+    | 'state'
+    | 'saved'
+    | 'clearSaved'
+    | 'exportTexts'
+    | 'restoreTexts'
   >;
   watcher: Pick<
     ClipboardWatcher,
@@ -81,6 +90,37 @@ export class ClipboardFeature {
     }
     await this.deps.history.clearSaved();
     return 0;
+  }
+
+  /** Whether copies go into a backup, and come back from one: only while
+   *  clipboard history is turned on and kept on disk. What is kept in
+   *  memory only is never written to a file, a backup's included. */
+  backedUp(): boolean {
+    const { enabled, persist } = this.deps.settings();
+    return enabled && persist === 'disk';
+  }
+
+  /** Runs `fn` with the history open, opening it for this alone where the
+   *  launcher is off; null if it can't be opened. */
+  private async opened<T>(fn: () => T): Promise<T | null> {
+    if (!this.backedUp() || !(await this.deps.history.open())) return null;
+    try {
+      return fn();
+    } finally {
+      if (!this.wanted) this.deps.history.close();
+    }
+  }
+
+  /** The texts kept, for a backup; none where they don't go into one. */
+  async backup(): Promise<BackupClip[]> {
+    return (await this.opened(() => this.deps.history.exportTexts())) ?? [];
+  }
+
+  /** Keeps a backup's copies; how many were added. */
+  async restore(clips: readonly BackupClip[]): Promise<number> {
+    return (
+      (await this.opened(() => this.deps.history.restoreTexts(clips))) ?? 0
+    );
   }
 
   /** What the menu bar offers. */

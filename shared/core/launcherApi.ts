@@ -90,6 +90,8 @@ export type LauncherChoice =
   | 'snippets-file'
   /** A JSON file of quicklinks to import, over the panel. */
   | 'quicklinks-file'
+  /** A backup file to open, over the panel. */
+  | 'backup-file'
   /** The folder of script commands, over the main window. */
   | 'scripts-folder'
   /** An app whose copies clipboard history skips, over the main window. */
