@@ -1495,6 +1495,8 @@ export function composeCore(options: ComposeOptions): Core {
     forgetConnection(connection) {
       // The launcher's screen, if it was this connection's, goes with it.
       screens.forgetConnection(connection);
+      // So does an Activity Board it had open.
+      launcher?.forgetActivity(connection);
       tools.releaseConnection(connection);
       recordings.forgetConnection(connection);
       pdfMethods.forgetConnection(connection);

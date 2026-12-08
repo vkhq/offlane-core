@@ -718,6 +718,7 @@ describe(
         { systemAlerts: { fan: true } },
         { systemAlerts: { disk: 'off' } },
         { systemAlerts: [true] },
+        { activityHistory: 'off' },
       ];
       const settled = JSON.stringify(service.store.getSettings());
       for (const patch of bad) {
@@ -739,6 +740,17 @@ describe(
       assert.equal(service.store.getSettings().installFromDiskImages, true);
       assert.ok('result' in (await set({ installFromDiskImages: false })));
       assert.ok('result' in (await set({ menuBarGauges: [] })));
+      // The Activity Board's history can be turned off and on; in the
+      // tests' hidden mode nothing is read either way, and none is kept.
+      assert.ok('result' in (await set({ activityHistory: false })));
+      assert.equal(service.store.getSettings().activityHistory, false);
+      assert.ok('result' in (await set({ activityHistory: true })));
+      const history = await core.registry.call(
+        'launcher.activity.history',
+        ctx,
+        {},
+      );
+      assert.deepEqual(history, { result: { samples: [], next: null } });
       // Only the alert named changes.
       assert.ok('result' in (await set({ systemAlerts: { cpu: false } })));
       assert.deepEqual(service.store.getSettings().systemAlerts, {

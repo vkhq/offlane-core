@@ -46,6 +46,7 @@ import {
   MAX_SCHEME_TEXT,
 } from '../../shared/launcher/scheme';
 import { isWalkStep } from '../../shared/launcher/walkthrough';
+import { HISTORY_PAGE_MAX } from '../../shared/system/activity';
 import { isGaugeId } from '../../shared/system/gauges';
 import { type CallContext, defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
@@ -95,6 +96,8 @@ export type LauncherMethodsService = Pick<
   | 'gauges'
   | 'gaugeMenu'
   | 'testConnection'
+  | 'activityWatch'
+  | 'activityHistory'
   | 'cancelTimer'
   | 'pauseClipboard'
   | 'resumeClipboard'
@@ -315,6 +318,33 @@ function checkWorkList(raw: unknown): Params<'launcher.workSessions.saveList'> {
 
 /** The most a list to save may hold, as JSON. */
 const MAX_WORK_LIST = 200_000;
+
+/** A page of the Activity Board's history: after a time, as the page
+ *  before said, and at most so many. */
+function checkActivityHistory(
+  raw: unknown,
+): Params<'launcher.activity.history'> {
+  const { after, limit } = only(raw ?? {}, ['after', 'limit']);
+  if (
+    after !== undefined &&
+    (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0)
+  ) {
+    throw new Error('Invalid request');
+  }
+  if (
+    limit !== undefined &&
+    (typeof limit !== 'number' ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > HISTORY_PAGE_MAX)
+  ) {
+    throw new Error('Invalid request');
+  }
+  return {
+    ...(after !== undefined && { after }),
+    ...(limit !== undefined && { limit }),
+  };
+}
 
 /** The connection a call came on. */
 const connection = (ctx: CallContext) => connectionOf(ctx.owner);
@@ -755,6 +785,17 @@ export function launcherMethods({
     ),
     launcherMethod('launcher.testConnection', none, () =>
       service.testConnection(),
+    ),
+    launcherMethod(
+      'launcher.activity.watch',
+      (raw) => ({ on: yes(only(raw, ['on']).on) }),
+      // The board is its connection's, and closes when it does.
+      ({ on }, ctx) => service.activityWatch(connection(ctx), on),
+    ),
+    launcherMethod(
+      'launcher.activity.history',
+      checkActivityHistory,
+      ({ after, limit }) => service.activityHistory(after, limit),
     ),
     launcherMethod(
       'launcher.cancelTimer',
