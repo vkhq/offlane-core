@@ -556,6 +556,8 @@ export function composeCore(options: ComposeOptions): Core {
     },
   });
   setEngines(engines);
+  // Translate's name, as its engines' reasons say it.
+  const translateName = toolNames.get('translate') ?? 'Translate';
   // What the download sheet and Settings › Engines ask for, checked against
   // what the app knows before anything is fetched.
   const engineDownloads = new EngineDownloads({
@@ -1221,6 +1223,34 @@ export function composeCore(options: ComposeOptions): Core {
             engines.first(area, toolNames.get(toolId) ?? toolId),
           reason: macReason,
           preferred: () => electron.app.preferredLanguages(),
+        },
+        // Translate in the launcher runs on the engine a tool with no
+        // choice of its own would: macOS's where it can, else Mozilla's
+        // with the models downloaded.
+        translation: {
+          languages: () => {
+            const offer = engines.first('translation', translateName);
+            if (!offer?.ready) return [];
+            return (
+              offer.languages ??
+              macChoices(macCapabilities.current())['translation-languages'] ??
+              []
+            );
+          },
+          downloaded: () =>
+            engines.first('translation', translateName)?.kind !== 'macos',
+          translate: (input, signal) => {
+            const offer = engines.first('translation', translateName);
+            if (!offer?.ready) {
+              return Promise.reject(new Error('No engine translates now.'));
+            }
+            return engines.run(
+              'translation',
+              offer.id,
+              { command: 'translate', input },
+              { signal },
+            );
+          },
         },
         toolSettings,
         storeFile: path.join(userData, 'launcher.json'),

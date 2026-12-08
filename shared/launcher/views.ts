@@ -43,6 +43,12 @@ export interface ListView {
   detail?: 'side';
   /** A choice of what to list, which main searches by. */
   filter?: ViewFilter;
+  /** What its search field holds as it opens, for one main searches:
+   *  text main found to start with (what was selected). */
+  query?: string;
+  /** The most its search field may hold, where that is more than a search
+   *  takes: a view whose field is for text to work on. */
+  maxLength?: number;
 }
 
 export interface DetailView {
@@ -177,6 +183,10 @@ export type ViewPatch = { viewId: string } & (
   /** More of a detail view's plain text. */
   | { op: 'append-text'; payload: string }
   | { op: 'set-items'; payload: ViewSection[] }
+  /** What a list's search field holds, and its filter's choice, changed
+   *  by main: the rows for them follow in a patch of their own, so the
+   *  face doesn't search again for it. */
+  | { op: 'set-search'; payload: { query: string; filter?: string } }
 );
 
 /** An open view, with what was typed in it and which row is selected (null
@@ -219,7 +229,7 @@ export function stackReducer(
         {
           viewId: action.viewId,
           view: action.view,
-          query: '',
+          query: action.view.type === 'list' ? (action.view.query ?? '') : '',
           selectedId: null,
         },
       ];
@@ -235,12 +245,24 @@ export function stackReducer(
       return onTop({ values: action.values });
     case 'filter':
       return onTop({ filter: action.filter, selectedId: null });
-    case 'patch':
-      return stack.map((open) =>
-        open.viewId === action.patch.viewId
-          ? { ...open, view: applyPatch(open.view, action.patch) }
-          : open,
-      );
+    case 'patch': {
+      const { patch } = action;
+      return stack.map((open) => {
+        if (open.viewId !== patch.viewId) return open;
+        // What is typed and chosen is the open view's, not the view's own.
+        if (patch.op === 'set-search') {
+          if (open.view.type !== 'list') return open;
+          const { query, filter } = patch.payload;
+          return {
+            ...open,
+            query,
+            ...(filter !== undefined && { filter }),
+            selectedId: null,
+          };
+        }
+        return { ...open, view: applyPatch(open.view, patch) };
+      });
+    }
   }
 }
 
@@ -259,6 +281,9 @@ export function applyPatch(view: LauncherView, patch: ViewPatch): LauncherView {
         : view;
     case 'set-items':
       return view.type === 'list' ? { ...view, sections: patch.payload } : view;
+    // Nothing of the view itself changes (see stackReducer).
+    case 'set-search':
+      return view;
   }
 }
 

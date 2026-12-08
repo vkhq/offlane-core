@@ -18,6 +18,7 @@ import { scriptIdOf } from './scripts';
 import { isSettingId } from './settingsPanes';
 import { snippetIdOf } from './snippets';
 import { type SystemHotkey, systemUse } from './systemHotkeys';
+import { pairOf } from './translate';
 
 /** The kinds, in the order the page lists them. */
 export const KEYS_KINDS = [
@@ -30,6 +31,7 @@ export const KEYS_KINDS = [
   'quicklink',
   'snippet',
   'script',
+  'translate-pair',
   'gone',
 ] as const;
 
@@ -46,6 +48,7 @@ export const KEYS_KIND_TITLES: Record<KeysKind, string> = {
   quicklink: 'Quicklinks',
   snippet: 'Snippets',
   script: 'Scripts',
+  'translate-pair': 'Translations',
   gone: 'No Longer There',
 };
 
@@ -64,6 +67,7 @@ export function keysKindOf(itemId: string): KeysKind {
   if (quicklinkIdOf(itemId) !== null) return 'quicklink';
   if (snippetIdOf(itemId) !== null) return 'snippet';
   if (scriptIdOf(itemId) !== null) return 'script';
+  if (pairOf(itemId) !== null) return 'translate-pair';
   return 'gone';
 }
 

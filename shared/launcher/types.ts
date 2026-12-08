@@ -45,7 +45,9 @@ export type Source =
   | 'script'
   | 'held'
   | 'run'
-  | 'hint';
+  | 'hint'
+  | 'translation'
+  | 'translate-pair';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
@@ -53,8 +55,10 @@ export type Source =
  *  a quicklink is filled in, changed or deleted, or added from the library,
  *  a timer is started or cancelled, a copy kept in clipboard history is
  *  pinned or deleted, a snippet inserted, copied, changed or deleted, a
- *  row offered for held files done or opened to adjust, and any but a file
- *  can have its ranking reset. Main
+ *  row offered for held files done or opened to adjust, a translation
+ *  pasted, copied or put in place of what was selected, its languages
+ *  swapped or chosen, the two saved as a command, and any but a file can
+ *  have its ranking reset. Main
  *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
   | 'open'
@@ -107,7 +111,15 @@ export type ActionId =
   | 'try-again'
   | 'change-settings'
   | 'undo'
-  | 'repeat';
+  | 'repeat'
+  | 'replace-selection'
+  | 'paste-translation'
+  | 'copy-translation'
+  | 'swap-languages'
+  | 'choose-source'
+  | 'use-language'
+  | 'save-pair'
+  | 'delete-pair';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be

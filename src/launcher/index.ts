@@ -158,6 +158,7 @@ import { QuickRuns } from './features/quickrun';
 import { Quicklinks } from './features/quicklinks';
 import { ScriptCommands } from './features/scripts';
 import { Snippets } from './features/snippets';
+import { Translate, type TranslationEngine } from './features/translate';
 import { SystemCommands } from './features/system';
 import {
   type ReadSystemShortcuts,
@@ -376,6 +377,9 @@ export interface LauncherServiceDeps {
   trash: (file: string) => Promise<void>;
   /** Reads the clipboard. */
   pasteboard: LauncherPasteboard;
+  /** The engine translations run on here, for Translate in the launcher.
+   *  Without it nothing is translated there. */
+  translation?: TranslationEngine;
   /** The launcher's native module: the app in front, Automation. */
   native: () => LauncherNative | null;
   /** The app that opens a link, by its scheme. */
@@ -1049,6 +1053,35 @@ export function createLauncherService(
       chooseImport: () => chooseOne('snippets-file'),
     },
   });
+  // Translate, in a view of its own; nothing translated is kept.
+  const translate = new Translate({
+    engine: deps.translation ?? {
+      languages: () => [],
+      downloaded: () => false,
+      translate: () => Promise.reject(new Error('Nothing translates here')),
+    },
+    views,
+    use: {
+      canPaste: () => face.canPaste(),
+      pasteReady: () => face.pasteReady(),
+      paste: (content) => fx.now({ kind: 'paste', content }),
+      selectedText: () => face.selectedText(),
+      writeText: async (text) => {
+        await fx.now({ kind: 'copy', text });
+      },
+      hidePanel,
+      tell: (title, body) => notify(title, body),
+    },
+    kept: () => store.translate(),
+    keep: (kept) => store.saveTranslate(kept),
+    forget: (itemId) => {
+      bindings.remove(itemId);
+      store.forget(itemId);
+    },
+    preferred: () => deps.mac?.preferred() ?? [],
+    learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
+    recordUse: (itemId, query) => store.recordUse(itemId, query, 1),
+  });
   // The person's own scripts, as commands.
   const scripts: ScriptCommands = new ScriptCommands({
     folder: () => store.getSettings().scriptsFolder,
@@ -1113,6 +1146,7 @@ export function createLauncherService(
       apps: appSearch,
       quicklinks,
       scripts,
+      translate,
       catalog: deps.catalog,
     });
   // Just Now: a screenshot or download made in the last two minutes, asked
@@ -1289,6 +1323,7 @@ export function createLauncherService(
       }),
     snippets,
     scripts,
+    translate,
     ready,
     launches,
     optionsOf,
@@ -1464,6 +1499,7 @@ export function createLauncherService(
     contents.clear();
     snippets.clear();
     scripts.clear();
+    translate.clear();
   };
   // Whether the panel keeps its place while hidden, and for how long.
   const place = new Place({
@@ -1510,6 +1546,7 @@ export function createLauncherService(
     contents.clear();
     snippets.stop();
     scripts.stop();
+    translate.stop();
     // No place is kept for a panel that is gone, and the keyboard is put
     // back as it was.
     place.drop();
@@ -2078,6 +2115,7 @@ export function createLauncherService(
           ? [
               ...snippets.search(text),
               ...scripts.search(text),
+              ...translate.search(text),
               ...accountRows(text, {
                 on: deps.accounts?.() ?? false,
                 learnt: { ...store.learnt(), aliases: bindings.aliases() },
@@ -2100,6 +2138,7 @@ export function createLauncherService(
       files.cancel();
       contents.clear();
       views.clear();
+      translate.clear();
     },
     // What was searched lately, for ↑ in the empty field: memory only.
     searched: (text) => {

@@ -77,6 +77,10 @@ import {
 } from '../../shared/launcher/panel';
 import { isStrictness, type Strictness } from '../../shared/launcher/rank';
 import type { LauncherSettings } from '../../shared/launcher/types';
+import {
+  readTranslateKept,
+  type TranslateKept,
+} from '../../shared/launcher/translate';
 import { JsonFile } from '../storage/json-file';
 
 /** launcher.json, version 1. */
@@ -118,6 +122,9 @@ export interface LauncherData {
   /** The first-run walkthrough: the step it is at, what was tried, and
    *  whether it is finished or was skipped. */
   walkthrough: WalkthroughKept;
+  /** Translate: the language last translated into, and the pairs saved
+   *  as commands. Never what was translated. */
+  translate: TranslateKept;
 }
 
 export interface Pins {
@@ -145,6 +152,7 @@ const empty = (): LauncherData => ({
   hidden: { items: [], actions: [] },
   hints: { done: [], opens: 0 },
   walkthrough: newWalkthrough(),
+  translate: { pairs: [] },
 });
 
 /** The most scripts' approvals kept. */
@@ -407,6 +415,21 @@ export class LauncherStore {
       this.file.write(this.data);
     }
     return this.data.scriptKey ?? '';
+  }
+
+  /** What Translate keeps. Read only. */
+  translate(): Readonly<TranslateKept> {
+    return this.data.translate;
+  }
+
+  /** Keeps it; written at once, as a pair is saved by hand. */
+  saveTranslate(translate: TranslateKept): void {
+    this.data = {
+      ...this.data,
+      translate: readTranslateKept(translate),
+    };
+    this.file.write(this.data);
+    this.file.flush();
   }
 
   /** Deletes a link, and what use taught of it. */
@@ -750,6 +773,7 @@ function clean(read: unknown): LauncherData {
   ) {
     data.scriptKey = read.scriptKey;
   }
+  data.translate = readTranslateKept(read.translate);
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
     for (const entry of read.calcHistory as unknown[]) {

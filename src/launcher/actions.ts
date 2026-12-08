@@ -108,6 +108,7 @@ import type { QuickRuns } from './features/quickrun';
 import type { Quicklinks } from './features/quicklinks';
 import type { ScriptCommands } from './features/scripts';
 import type { Snippets } from './features/snippets';
+import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { Timers } from './features/timers';
 import type { FileContents } from './providers/fileContents';
@@ -192,6 +193,9 @@ export interface ActionDeps {
   snippets: Snippets;
   /** The person's scripts, and those handed the page this show. */
   scripts: ScriptCommands;
+  /** Translate's view, its rows out now, and the pairs saved. Without it
+   *  nothing is translated here. */
+  translate?: Translate;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -302,6 +306,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     deps.clipboard.has(id) ||
     deps.snippets.has(id) ||
     deps.scripts.has(id) ||
+    (deps.translate?.has(id) ?? false) ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
 
@@ -439,6 +444,14 @@ export async function runItem(
   if (run.kind === 'snippet') return deps.snippets.run(run);
   // A script's use is learnt once it has started.
   if (run.kind === 'script') return deps.scripts.run(run);
+  // What is translated is no one's to learn from; a saved pair's use is
+  // learnt once its view has opened.
+  if (run.kind === 'translation' || run.kind === 'translate-pair') {
+    if (!deps.translate) throw new Error('That isn’t offered');
+    return run.kind === 'translation'
+      ? deps.translate.run(run)
+      : deps.translate.runPair(run);
+  }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
   const weight = run.action === ITEM_ACTIONS[run.kind][0] ? 1 : 0.7;
@@ -569,13 +582,18 @@ export function nameOfItem(
     quicklinks,
     scripts,
     catalog,
-  }: Pick<ActionDeps, 'apps' | 'quicklinks' | 'scripts' | 'catalog'>,
+    translate,
+  }: Pick<
+    ActionDeps,
+    'apps' | 'quicklinks' | 'scripts' | 'catalog' | 'translate'
+  >,
 ): string | null {
   const item = checkItemId(itemId, catalog.ids, {
     has: (id) =>
       apps.find(id) !== undefined ||
       quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined ||
-      scripts.titleOf(id) !== null,
+      scripts.titleOf(id) !== null ||
+      (translate?.titleOf(id) ?? null) !== null,
   });
   switch (item?.kind) {
     case 'tool':
@@ -590,6 +608,11 @@ export function nameOfItem(
       return quicklinks.get(item.id)?.name ?? null;
     case 'script':
       return scripts.titleOf(itemId);
+    case 'translate-pair':
+      return translate?.titleOf(itemId) ?? null;
+    // The view's own rows are no item to name.
+    case 'translation':
+      return null;
     default:
       return actionName(itemId, catalog);
   }
@@ -680,7 +703,10 @@ export async function runDeepLink(
  *  to; null for any other. */
 export function deepLinkItem(
   link: unknown,
-  deps: Pick<ActionDeps, 'apps' | 'quicklinks' | 'scripts' | 'catalog'>,
+  deps: Pick<
+    ActionDeps,
+    'apps' | 'quicklinks' | 'scripts' | 'catalog' | 'translate'
+  >,
 ): string | null {
   const itemId = parseDeepLink(link);
   if (itemId === null || !mayDeepLink(itemId)) return null;
@@ -688,7 +714,8 @@ export function deepLinkItem(
     has: (id) =>
       deps.apps.find(id) !== undefined ||
       deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined ||
-      deps.scripts.titleOf(id) !== null,
+      deps.scripts.titleOf(id) !== null ||
+      (deps.translate?.titleOf(id) ?? null) !== null,
   });
   return item && DEEP_LINK_KINDS.includes(item.kind) ? itemId : null;
 }
@@ -939,6 +966,10 @@ export function listActions(
     throw new Error('Unknown item');
   }
   if (item.kind === 'clip') return deps.clipboard.actions(item);
+  if (item.kind === 'translation' || item.kind === 'translate-pair') {
+    if (!deps.translate) throw new Error('Unknown item');
+    return deps.translate.actions(item);
+  }
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
   if (item.kind === 'held') {
     const row = deps.held.lookup(item.itemId);
@@ -1329,6 +1360,10 @@ Turned on in Settings › Launcher, it keeps what you copy, encrypted on this Ma
 
 Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, \`{selection}\`, \`{date}\`, \`{cursor}\` for where the cursor goes after, or \`{argument name="to"}\` to fill in. Give one a keyword and type it alone to put it first. **↵** pastes it into the app you are in, once Accessibility is allowed in Settings › Launcher, and **⌘↵** copies it. Search Snippets lists them, and **⌘K** edits or deletes one. Import Snippets reads a JSON list of \`{ "name", "text", "keyword" }\`. They are kept on this Mac only, encrypted, names and keywords too.
 
+## Translate
+
+**Translate** turns what you type into another language, a moment after you stop typing. It starts with the text selected in the app in front, if there is some. **⌘P** chooses the language to translate into; the language you typed in is detected, until you choose it with **⌘K › Translate From…**. **↵** pastes the translation, in place of what was selected, and **⌘↵** copies it. **Swap Languages** translates it back. **Save as Command** keeps the two languages as a command of their own, such as English to German, which can have a hotkey. Nothing you translate is kept.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1465,6 +1500,9 @@ async function runCommand(
       return deps.clipboard.open();
     case 'command:paste-plain-text':
       return deps.pastePlain();
+    case 'command:translate':
+      if (!deps.translate) throw new Error('That isn’t offered');
+      return deps.translate.open();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':
