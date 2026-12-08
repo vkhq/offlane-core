@@ -57,6 +57,7 @@ export function fakeLauncherService() {
     deepLink: answer('deepLink', async () => {}),
     icons: answer('icons', async () => ({ a: 'data:image/png;base64,AA==' })),
     viewSearch: answer('viewSearch', async () => []),
+    gridSearch: answer('gridSearch', async () => []),
     formResolve: answer('formResolve', async () => ({})),
     formSubmit: answer('formSubmit', async () => ({ kind: 'done' })),
     formTool: answer('formTool', async () => ({ kind: 'done' })),

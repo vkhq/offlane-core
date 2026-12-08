@@ -161,6 +161,8 @@ import { ScriptCommands } from './features/scripts';
 import { Snippets } from './features/snippets';
 import { type AppSettings, BACKUP_JOB, Backups } from './features/backup';
 import { Translate, type TranslationEngine } from './features/translate';
+import { Characters } from './features/characters';
+import { readCharacterNames } from './features/characterNames';
 import { SystemCommands } from './features/system';
 import {
   type ReadSystemShortcuts,
@@ -479,6 +481,7 @@ export interface LauncherService {
   chooseFiles(): Promise<void>;
   dragOut(id: unknown): Acted<void>;
   viewSearch(viewId: unknown, query: unknown, filter: unknown): unknown;
+  gridSearch(viewId: unknown, query: unknown, filter: unknown): unknown;
   formSubmit(viewId: unknown, values: unknown): unknown;
   formResolve(viewId: unknown, text: unknown): unknown;
   formTool(viewId: unknown, tool: unknown): unknown;
@@ -1162,6 +1165,24 @@ export function createLauncherService(
     learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
     recordUse: (itemId, query) => store.recordUse(itemId, query, 1),
   });
+  // Character Finder, in a grid of its own.
+  const characters = new Characters({
+    views,
+    use: {
+      canPaste: () => face.canPaste(),
+      pasteReady: () => face.pasteReady(),
+      paste: (content) => fx.now({ kind: 'paste', content }),
+      writeText: async (text) => {
+        await fx.now({ kind: 'copy', text });
+      },
+      hidePanel,
+      tell: (title, body) => notify(title, body),
+    },
+    kept: () => store.characters(),
+    keep: (kept) => store.saveCharacters(kept),
+    preferred: () => deps.mac?.preferred() ?? [],
+    names: (language) => readCharacterNames(language),
+  });
   // The person's own scripts, as commands.
   const scripts: ScriptCommands = new ScriptCommands({
     folder: () => store.getSettings().scriptsFolder,
@@ -1405,6 +1426,7 @@ export function createLauncherService(
     backups,
     scripts,
     translate,
+    characters,
     ready,
     launches,
     optionsOf,
@@ -1581,6 +1603,7 @@ export function createLauncherService(
     snippets.clear();
     scripts.clear();
     translate.clear();
+    characters.clear();
   };
   // Whether the panel keeps its place while hidden, and for how long.
   const place = new Place({
@@ -2238,6 +2261,7 @@ export function createLauncherService(
       contents.clear();
       views.clear();
       translate.clear();
+      characters.clear();
     },
     // What was searched lately, for ↑ in the empty field: memory only.
     searched: (text) => {
@@ -2293,6 +2317,9 @@ export function createLauncherService(
     }),
     // Rows for a view the service searches; only one opened this show.
     viewSearch: (viewId, query, filter) => views.search(viewId, query, filter),
+    // Cells for a grid the service searches; only one opened this show.
+    gridSearch: (viewId, query, filter) =>
+      views.searchGrid(viewId, query, filter),
     // A form filled in; only one opened this show.
     formSubmit: (viewId, values) => views.submit(viewId, values),
     formResolve: (viewId, text) => views.resolveForm(viewId, text),

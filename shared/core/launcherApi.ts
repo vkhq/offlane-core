@@ -35,6 +35,7 @@ import type {
   FormResult,
   FormToolResult,
   FormValues,
+  GridSection,
   LauncherView,
   NativeFooterEntry,
   ViewPatch,
@@ -258,6 +259,11 @@ export interface LauncherMethods {
     params: { viewId: string; query: string; filter?: string };
     result: ViewSection[];
   };
+  /** The cells of a grid view, for what is typed in it and its filter. */
+  'launcher.gridSearch': {
+    params: { viewId: string; query: string; filter?: string };
+    result: GridSection[];
+  };
   'launcher.resolveForm': {
     params: { viewId: string; text: string };
     result: Record<string, FormOption>;
@@ -438,6 +444,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.deepLink': true,
   'launcher.icons': true,
   'launcher.viewSearch': true,
+  'launcher.gridSearch': true,
   'launcher.resolveForm': true,
   'launcher.submitForm': true,
   'launcher.formTool': true,

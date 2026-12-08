@@ -10,6 +10,8 @@ import {
   type FormToolResult,
   type FormValues,
   type FormView,
+  type GridSection,
+  type GridView,
   type LauncherView,
   type ViewPatch,
   type ViewSection,
@@ -24,6 +26,12 @@ export type SearchView = (
   query: string,
   filter?: string,
 ) => ViewSection[] | Promise<ViewSection[]>;
+
+/** Finds a grid view's cells, as SearchView finds a list's rows. */
+export type SearchGrid = (
+  query: string,
+  filter?: string,
+) => GridSection[] | Promise<GridSection[]>;
 
 /** One patch, without which view it is for. */
 type Change = ViewPatch extends infer Patch
@@ -47,6 +55,8 @@ export interface FormExtras {
 
 interface Open {
   search?: SearchView;
+  /** For a grid, in place of `search`. */
+  grid?: SearchGrid;
   /** The longest text it is searched for, where that isn't the usual. */
   maxQuery?: number;
   /** The choices its filter offers. */
@@ -76,6 +86,20 @@ export class Views {
         : [];
     this.open.set(viewId, { search, filters, ...options });
     return { kind: 'push', viewId, view };
+  }
+
+  /** The same, for a grid main searches: its cells are found by `search`,
+   *  for what is typed and for its filter's choice. */
+  pushGrid(
+    view: GridView,
+    search?: SearchGrid,
+  ): Extract<RunResult, { kind: 'push' }> {
+    const pushed = this.push(view);
+    this.open.set(pushed.viewId, {
+      grid: search,
+      filters: view.filter?.options.map(({ value }) => value),
+    });
+    return pushed;
   }
 
   /** The same, for a form: what is filled in goes to `submit`. */
@@ -153,23 +177,42 @@ export class Views {
   ): Promise<ViewSection[]> {
     const view = typeof viewId === 'string' ? this.open.get(viewId) : undefined;
     if (!view?.search) throw new Error('Not a view that can be searched');
-    if (
-      typeof query !== 'string' ||
-      query.length > (view.maxQuery ?? MAX_QUERY)
-    ) {
-      throw new Error('Not a search');
-    }
-    if (
-      filter !== undefined &&
-      (typeof filter !== 'string' || !view.filters?.includes(filter))
-    ) {
-      throw new Error('Not one of its filters');
-    }
-    return view.search(query, filter);
+    return view.search(...checkSearch(view, query, filter));
+  }
+
+  /** Searches a grid for the page, whose arguments are untrusted. */
+  async searchGrid(
+    viewId: unknown,
+    query: unknown,
+    filter?: unknown,
+  ): Promise<GridSection[]> {
+    const view = typeof viewId === 'string' ? this.open.get(viewId) : undefined;
+    if (!view?.grid) throw new Error('Not a grid that can be searched');
+    return view.grid(...checkSearch(view, query, filter));
   }
 
   /** The panel has hidden, and its page has dropped its views. */
   clear(): void {
     this.open.clear();
   }
+}
+
+/** What a view is searched for, from the page: text of a length it takes,
+ *  and a filter that is one of those it offered. Throws for anything else. */
+function checkSearch(
+  view: Open,
+  query: unknown,
+  filter: unknown,
+): [query: string, filter?: string] {
+  if (
+    typeof query !== 'string' ||
+    query.length > (view.maxQuery ?? MAX_QUERY)
+  ) {
+    throw new Error('Not a search');
+  }
+  if (filter === undefined) return [query];
+  if (typeof filter !== 'string' || !view.filters?.includes(filter)) {
+    throw new Error('Not one of its filters');
+  }
+  return [query, filter];
 }
