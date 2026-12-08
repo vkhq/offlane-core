@@ -1535,7 +1535,7 @@ Turned on in Settings › Launcher, it keeps what you copy, encrypted on this Ma
 
 ## Snippets
 
-Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, \`{selection}\`, \`{date}\`, \`{cursor}\` for where the cursor goes after, or \`{argument name="to"}\` to fill in. Give one a keyword and type it alone to put it first. **↵** pastes it into the app you are in, once Accessibility is allowed in Settings › Launcher, and **⌘↵** copies it. Search Snippets lists them, and **⌘K** edits or deletes one. Import Snippets reads a JSON list of \`{ "name", "text", "keyword" }\`. They are kept on this Mac only, encrypted, names and keywords too.
+Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, \`{selection}\`, \`{browser-tab}\` for the page in front in your browser, \`{date}\`, \`{cursor}\` for where the cursor goes after, or \`{argument name="to"}\` to fill in. Give one a keyword and type it alone to put it first. **↵** pastes it into the app you are in, once Accessibility is allowed in Settings › Launcher, and **⌘↵** copies it. Search Snippets lists them, and **⌘K** edits or deletes one. Import Snippets reads a JSON list of \`{ "name", "text", "keyword" }\`. They are kept on this Mac only, encrypted, names and keywords too.
 
 ## Translate
 
@@ -1709,6 +1709,8 @@ async function runCommand(
       return calcHistory(deps);
     case 'command:create-quicklink':
       return deps.quicklinks.form();
+    case 'command:create-quicklink-from-tab':
+      return deps.quicklinks.formFromTab();
     case 'command:edit-quicklinks':
       return deps.quicklinks.editView();
     case 'command:quicklink-library':

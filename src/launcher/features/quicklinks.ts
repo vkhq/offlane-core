@@ -7,6 +7,12 @@ import { open as openFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import {
+  aliasFor,
+  type BrowserTab,
+  canKeep,
+  linkOf,
+} from '../../../shared/launcher/browserTab';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import {
   type ClashChoice,
@@ -41,7 +47,7 @@ import {
   type ArgumentSpec,
   fill,
 } from '../../../shared/launcher/template';
-import type { RunResult } from '../../../shared/launcher/types';
+import type { RunDone, RunResult } from '../../../shared/launcher/types';
 import type {
   FormField,
   FormOption,
@@ -49,6 +55,7 @@ import type {
   FormValues,
   ViewSection,
 } from '../../../shared/launcher/views';
+import { NO_BROWSER, type TabAnswer, tabRefused } from '../browserTab';
 import type { AppEntry } from '../providers/apps';
 import { iconKey } from '../providers/icons';
 import type { LauncherStore } from '../store';
@@ -90,6 +97,9 @@ export interface QuicklinkDeps {
   reveal: (file: string) => Promise<void>;
   /** Today, as a file's name has it: 2026-12-07. */
   today?: () => string;
+  /** The tab in front in the browser in front, for {browser-tab} and a
+   *  quicklink made from it. Missing where there is no way to ask. */
+  browserTab?: () => Promise<TabAnswer>;
 }
 
 /** The choice that keeps an app that isn't installed any more. */
@@ -161,7 +171,11 @@ export class Quicklinks {
     return link;
   }
 
-  private async context(link: Quicklink, args: Record<string, string>) {
+  private async context(
+    link: Quicklink,
+    args: Record<string, string>,
+    browserTab: BrowserTab | null = null,
+  ) {
     return {
       now: Date.now(),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -172,8 +186,19 @@ export class Quicklinks {
         ? (await this.deps.readClipboard()).trim()
         : '',
       calculator: this.deps.store.calcHistory()[0]?.copy,
+      browserTab,
       args,
     };
+  }
+
+  /** The tab in front; or, if macOS won't let Offlane ask its browser, what
+   *  to say. Throws, in plain words, if there is no tab to ask for. */
+  private async tab(): Promise<BrowserTab | RunDone> {
+    const read = this.deps.browserTab;
+    if (!read) throw new Error(NO_BROWSER);
+    const answer = await read();
+    if (answer.kind === 'tab') return answer.tab;
+    return { kind: 'done', hide: false, refused: tabRefused(answer.browser) };
   }
 
   private ask(
@@ -221,7 +246,14 @@ export class Quicklinks {
   ): Promise<RunResult> {
     const { deps } = this;
     const kind = targetKind(link.template);
-    const { text } = fill(link.template, await this.context(link, args), {
+    // Asked before anything else, while the panel can say it was refused.
+    let tab: BrowserTab | null = null;
+    if (usesField(link.template, 'browser-tab')) {
+      const answer = await this.tab();
+      if ('kind' in answer) return answer;
+      tab = answer;
+    }
+    const { text } = fill(link.template, await this.context(link, args, tab), {
       // A path isn't a link: what goes in it is as it is.
       encode: kind === 'path' ? 'none' : 'url',
     });
@@ -267,8 +299,22 @@ export class Quicklinks {
 
   // ---- Making and changing
 
-  /** The form that makes one, or changes the one with `id`. */
-  form(id?: string): RunResult {
+  /** The form that makes one from the tab in front in the browser. */
+  async formFromTab(): Promise<RunResult> {
+    const tab = await this.tab();
+    if ('kind' in tab) return tab;
+    if (!canKeep(tab)) {
+      throw new Error('That page can’t be kept as a quicklink');
+    }
+    return this.form(undefined, {
+      template: linkOf(tab),
+      alias: aliasFor(tab),
+    });
+  }
+
+  /** The form that makes one, starting from `start` if given, or changes
+   *  the one with `id`. */
+  form(id?: string, start?: { template: string; alias: string }): RunResult {
     const link = id === undefined ? undefined : this.need(id);
     const { views, store } = this.deps;
     if (!link && store.quicklinks().length >= MAX_QUICKLINKS) {
@@ -293,7 +339,7 @@ export class Quicklinks {
             kind: 'text',
             link: true,
             label: 'Link',
-            value: link?.template ?? '',
+            value: link?.template ?? start?.template ?? '',
             placeholder: 'https://www.youtube.com/results?search_query={query}',
             hint: 'Include {Dynamic Placeholders} to add arguments or context like the copied text in the link',
             required: true,
@@ -302,7 +348,7 @@ export class Quicklinks {
             id: 'alias',
             kind: 'text',
             label: 'Alias & Icon',
-            value: link?.alias ?? link?.name ?? '',
+            value: link?.alias ?? link?.name ?? start?.alias ?? '',
             placeholder: 'yt',
             hint: 'With yt, “yt cats” opens it with cats filled in.',
             required: true,
@@ -786,12 +832,14 @@ const GUIDE = `A quicklink opens a link, a file or a folder, filled in with what
 - \`{query}\` is what follows the alias, or is asked for
 - \`{argument name="to" default="en" options="en,fr"}\` asks for something by name; a link can have up to 3
 - \`{clipboard}\` is the copied text
+- \`{browser-tab}\` is the address of the page in front in Safari or a Chromium browser, or its \`part="title"\` or \`part="domain"\`
 - \`{date}\`, \`{time}\` and \`{datetime}\` are now, or \`{date format="yyyy-MM-dd" offset="+3d"}\`
 - \`{uuid}\` is a new one each time
 
 ## Finding them
 
 - With the alias \`yt\`, type **yt cats** and press **↵**
+- **Create Quicklink from Tab** starts one from the page in front in your browser
 - **⇥** on a quicklink asks for everything it takes
 - Tags are other words to find it by; **#work** lists those tagged work
 

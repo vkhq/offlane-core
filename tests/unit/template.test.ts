@@ -547,14 +547,63 @@ describe('the calculator and the browser tab', () => {
     );
   });
 
-  test('{browser-tab} is a placeholder, empty until something gives it', () => {
+  test('{browser-tab} is a placeholder, empty when there is no tab', () => {
     assert.equal(templateProblem('{browser-tab}'), null);
-    assert.equal(text('[{browser-tab}]'), '[]');
-    assert.equal(
-      text('{browser-tab | uppercase}', { browserTab: 'https://e.com/' }),
-      'HTTPS://E.COM/',
-    );
+    for (const none of [undefined, null]) {
+      assert.equal(text('[{browser-tab}]', { browserTab: none }), '[]');
+      assert.equal(
+        text('[{browser-tab part="title"}]', { browserTab: none }),
+        '[]',
+      );
+    }
     assert.equal(text('{browser-tabs} {browser}'), '{browser-tabs} {browser}');
+  });
+
+  const browserTab = {
+    url: 'https://www.example.com/a?b=c&d',
+    title: 'An “Example” & More',
+    domain: 'example.com',
+  };
+
+  test('{browser-tab} is its url, title or domain', () => {
+    assert.equal(
+      text(
+        '{browser-tab} | {browser-tab part="url"} | {browser-tab part=title} | {browser-tab part=“domain”}',
+        { browserTab },
+      ),
+      'https://www.example.com/a?b=c&d | https://www.example.com/a?b=c&d | An “Example” & More | example.com',
+    );
+    assert.equal(
+      text('{browser-tab part="domain" | uppercase}', { browserTab }),
+      'EXAMPLE.COM',
+    );
+    // Encoded for a link as any other value.
+    assert.equal(
+      link('https://e.com/?u={browser-tab}&t={browser-tab part="title"}', {
+        browserTab,
+      }),
+      'https://e.com/?u=https%3A%2F%2Fwww.example.com%2Fa%3Fb%3Dc%26d&t=An%20%E2%80%9CExample%E2%80%9D%20%26%20More',
+    );
+  });
+
+  test('{browser-tab} refuses a part it hasn’t', () => {
+    assert.equal(
+      templateProblem('{browser-tab part="host"}'),
+      '“host” isn’t url, title or domain',
+    );
+    assert.match(
+      templateProblem('{browser-tab format="x"}') ?? '',
+      /doesn’t take/,
+    );
+    assert.match(
+      templateProblem('{clipboard part="url"}') ?? '',
+      /doesn’t take/,
+    );
+    // Left as it is, as any placeholder that can't be read.
+    assert.equal(
+      text('{browser-tab part="host"}', { browserTab }),
+      '{browser-tab part="host"}',
+    );
   });
 });
 
@@ -565,6 +614,8 @@ describe('usesField', () => {
     assert.ok(usesField('{selection|trim}', 'selection'));
     assert.ok(usesField('{calculator }', 'calculator'));
     assert.ok(usesField('{browser-tab}', 'browser-tab'));
+    assert.ok(usesField('{browser-tab part="title" | trim}', 'browser-tab'));
+    assert.ok(!usesField('{browser-tab part="host"}', 'browser-tab'));
     assert.ok(!usesField('{clipboard}', 'selection'));
     assert.ok(!usesField('{clipboard | shout}', 'clipboard'));
     assert.ok(!usesField('{date format="{clipboard}"}', 'clipboard'));

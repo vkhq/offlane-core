@@ -110,6 +110,11 @@ export const APP_COMMANDS = [
     keywords: ['new link', 'bookmark', 'url', 'website'],
   },
   {
+    id: 'command:create-quicklink-from-tab',
+    title: 'Create Quicklink from Tab',
+    keywords: ['browser', 'page', 'current', 'bookmark', 'save link', 'url'],
+  },
+  {
     id: 'command:edit-quicklinks',
     title: 'Edit Quicklinks',
     keywords: ['delete', 'change', 'manage', 'links', 'alias'],

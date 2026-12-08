@@ -2,6 +2,7 @@
 // launcher saves as a template. Pure: what the time is, what is on the
 // clipboard and the rest are handed in. No Electron, Node or React imports,
 // so main, the launcher page and the unit tests all load it.
+import { type BrowserTab, isTabPart, tabPart } from './browserTab';
 import { addMonths, DAY, formatWall, momentOf, wallTime } from './clock';
 
 /** Something a template asks for. */
@@ -26,8 +27,8 @@ export interface FillContext {
   selection?: string | null;
   /** The calculator's last answer, as it is copied. */
   calculator?: string | null;
-  /** The tab in front in the browser. Nothing gives it yet, so it is empty. */
-  browserTab?: string | null;
+  /** The tab in front in the browser in front; empty, if there is none. */
+  browserTab?: BrowserTab | null;
   /** Arguments by name. One that is there but empty was left so. */
   args?: Readonly<Record<string, string>>;
 }
@@ -68,7 +69,8 @@ const ATTRIBUTES: Record<string, readonly string[]> = {
   argument: ['name', 'default', 'options'],
   query: ['default', 'options'],
   calculator: [],
-  'browser-tab': [],
+  // Which of the tab: its url (when not said), title or domain.
+  'browser-tab': ['part'],
 };
 
 /** What a value can be put through on its way in: "{clipboard | trim}". */
@@ -133,6 +135,9 @@ function readPlaceholder(
   if (unknown !== undefined) return `“${unknown}” isn’t a modifier`;
   if (kind === 'cursor' && modifiers.length > 0) {
     return '{cursor} has no text to change';
+  }
+  if (attributes.part !== undefined && !isTabPart(attributes.part)) {
+    return `“${attributes.part}” isn’t url, title or domain`;
   }
   if (attributes.offset !== undefined && !readOffset(attributes.offset)) {
     return `“${attributes.offset}” isn’t an offset such as +3d`;
@@ -289,7 +294,10 @@ function valueFor(
     case 'calculator':
       return context.calculator ?? '';
     case 'browser-tab':
-      return context.browserTab ?? '';
+      return tabPart(
+        context.browserTab,
+        isTabPart(attributes.part) ? attributes.part : 'url',
+      );
     default:
       return writeDate(kind, attributes, context);
   }

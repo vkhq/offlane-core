@@ -11,6 +11,7 @@ import { constants } from 'node:fs';
 import { open as openFile } from 'node:fs/promises';
 
 import { aliasProblem } from '../../../shared/launcher/bindings';
+import type { BrowserTab } from '../../../shared/launcher/browserTab';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import { Confirm } from '../../../shared/launcher/confirm';
 import { rankScored } from '../../../shared/launcher/rank';
@@ -53,6 +54,7 @@ import type {
   FormValues,
   ViewSection,
 } from '../../../shared/launcher/views';
+import { NO_BROWSER, type TabAnswer, tabRefused } from '../browserTab';
 import type { LauncherDatabase } from '../database';
 import type { LauncherDb } from '../db';
 import type { Learnt } from '../search';
@@ -116,6 +118,9 @@ export interface SnippetsDeps {
   locale: () => string;
   /** The calculator's last answer as it is copied, for {calculator}. */
   lastAnswer?: () => string | undefined;
+  /** The tab in front in the browser in front, for {browser-tab}. Missing
+   *  where there is no way to ask. */
+  browserTab?: () => Promise<TabAnswer>;
   now?: () => number;
 }
 
@@ -471,6 +476,7 @@ export class Snippets {
     args: Record<string, string>,
     clipboard = '',
     selection = '',
+    browserTab: BrowserTab | null = null,
   ) {
     return {
       now: this.now(),
@@ -480,6 +486,7 @@ export class Snippets {
       clipboard,
       selection,
       calculator: this.deps.lastAnswer?.(),
+      browserTab,
       args,
     };
   }
@@ -548,6 +555,21 @@ export class Snippets {
         'This snippet uses the selected text, which needs Accessibility. Allow it in Settings › Launcher.',
       );
     }
+    // Asked while the panel can still say it was refused. The browser is
+    // in front either way: the panel never takes that from it.
+    let tab: BrowserTab | null = null;
+    if (usesField(body, 'browser-tab')) {
+      if (!this.deps.browserTab) throw new Error(NO_BROWSER);
+      const answer = await this.deps.browserTab();
+      if (answer.kind === 'refused') {
+        return {
+          kind: 'done',
+          hide: false,
+          refused: tabRefused(answer.browser),
+        };
+      }
+      tab = answer.tab;
+    }
     const clipboard = usesField(body, 'clipboard')
       ? (await use.readClipboard()).trim()
       : '';
@@ -555,7 +577,7 @@ export class Snippets {
     const hidden = paste || wantsSelection;
     if (hidden) await use.hidePanel();
     const selection = wantsSelection ? ((await use.selectedText()) ?? '') : '';
-    const filled = fill(body, this.context(args, clipboard, selection), {
+    const filled = fill(body, this.context(args, clipboard, selection, tab), {
       encode: 'none',
     });
     if (filled.missing.length > 0)

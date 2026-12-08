@@ -11,6 +11,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import { NO_BROWSER, type TabAnswer } from '../../src/launcher/browserTab';
 import { Quicklinks } from '../../src/launcher/features/quicklinks';
 import { LauncherStore } from '../../src/launcher/store';
 import { Views } from '../../src/launcher/views';
@@ -223,6 +224,18 @@ function setup(...links: Quicklink[]) {
   const done: string[] = [];
   const asked: string[] = [];
   const chosen: { file: string | null } = { file: null };
+  /** What asking for the browser's tab gives; null as no browser in front. */
+  const tab: { answer: TabAnswer | null; asked: number } = {
+    answer: {
+      kind: 'tab',
+      tab: {
+        url: 'https://www.example.com/a?b={c}',
+        title: 'An Example',
+        domain: 'example.com',
+      },
+    },
+    asked: 0,
+  };
   const patches: ViewPatch[] = [];
   const views = new Views((patch) => patches.push(patch));
   const quicklinks = new Quicklinks({
@@ -260,6 +273,11 @@ function setup(...links: Quicklink[]) {
     chooseImport: async () => chosen.file,
     reveal: async (file) => void done.push(`reveal ${file}`),
     today: () => '2026-12-07',
+    browserTab: async () => {
+      tab.asked += 1;
+      if (!tab.answer) throw new Error(NO_BROWSER);
+      return tab.answer;
+    },
   });
   const submit = (pushed: unknown, values: object) => {
     const { viewId, view } = pushed as { viewId: string; view: FormView };
@@ -268,7 +286,17 @@ function setup(...links: Quicklink[]) {
     );
     return views.submit(viewId, { ...start, ...values });
   };
-  return { store, done, patches, quicklinks, submit, views, asked, chosen };
+  return {
+    store,
+    done,
+    patches,
+    quicklinks,
+    submit,
+    views,
+    asked,
+    chosen,
+    tab,
+  };
 }
 
 const link = (template: string, more: Partial<Quicklink> = {}): Quicklink => ({
@@ -1067,5 +1095,86 @@ describe('backup', () => {
     assert.equal('openWith' in kept, false);
     await quicklinks.open(kept.id, { query: 'a b' }, '');
     assert.deepEqual(done, ['hide', 'https://e.com/a%20b']);
+  });
+});
+
+describe('the browser’s tab', () => {
+  test('{browser-tab} is its url, title or domain, encoded', async () => {
+    const { quicklinks, done, tab } = setup(
+      link(
+        'https://e.com/?u={browser-tab}&t={browser-tab part="title"}&d={browser-tab part="domain"}',
+      ),
+    );
+    await quicklinks.open('x', {}, '');
+    assert.deepEqual(done, [
+      'hide',
+      'https://e.com/?u=https%3A%2F%2Fwww.example.com%2Fa%3Fb%3D%7Bc%7D&t=An%20Example&d=example.com',
+    ]);
+    assert.equal(tab.asked, 1);
+  });
+
+  test('asked only by a quicklink that uses it', async () => {
+    const { quicklinks, tab } = setup(link('https://e.com/{clipboard}'));
+    await quicklinks.open('x', {}, '');
+    await quicklinks.fillIn('x', {});
+    assert.equal(tab.asked, 0);
+  });
+
+  test('no browser in front is said plainly, and nothing opens', async () => {
+    const { quicklinks, done, tab } = setup(
+      link('https://e.com/{browser-tab}'),
+    );
+    tab.answer = null;
+    await assert.rejects(
+      quicklinks.open('x', {}, ''),
+      /^Error: No browser is in front$/,
+    );
+    assert.deepEqual(done, []);
+  });
+
+  test('a browser macOS won’t let Offlane ask is said, and nothing opens', async () => {
+    const { quicklinks, done, tab } = setup(
+      link('https://e.com/{browser-tab}'),
+    );
+    tab.answer = { kind: 'refused', browser: 'Safari' };
+    assert.deepEqual(await quicklinks.open('x', {}, ''), {
+      kind: 'done',
+      hide: false,
+      refused: 'Allow Offlane to control Safari',
+    });
+    assert.deepEqual(done, []);
+  });
+
+  test('a quicklink made from the tab, its braces kept from placeholders', async () => {
+    const { quicklinks, store, submit } = setup();
+    const pushed = await quicklinks.formFromTab();
+    const { view } = pushed as { view: FormView };
+    assert.equal(view.title, 'Create Quicklink');
+    const values = Object.fromEntries(
+      view.fields.map(({ id, value }) => [id, value]),
+    );
+    assert.equal(values.template, 'https://www.example.com/a?b=%7Bc%7D');
+    assert.equal(values.alias, 'An Example');
+    await submit(pushed, {});
+    const [kept] = store.quicklinks();
+    assert.equal(kept.template, 'https://www.example.com/a?b=%7Bc%7D');
+    assert.equal(kept.alias, 'An Example');
+  });
+
+  test('a quicklink from the tab is refused where there is none to keep', async () => {
+    const { quicklinks, store, tab } = setup();
+    tab.answer = null;
+    await assert.rejects(quicklinks.formFromTab(), /No browser is in front/);
+    tab.answer = { kind: 'refused', browser: 'Google Chrome' };
+    assert.deepEqual(await quicklinks.formFromTab(), {
+      kind: 'done',
+      hide: false,
+      refused: 'Allow Offlane to control Google Chrome',
+    });
+    for (const url of ['chrome://settings/', 'about:blank']) {
+      tab.answer = { kind: 'tab', tab: { url, title: 'x', domain: '' } };
+      await assert.rejects(quicklinks.formFromTab(), /can’t be kept/);
+    }
+    assert.deepEqual(store.quicklinks(), []);
   });
 });
