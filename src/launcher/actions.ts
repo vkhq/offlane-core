@@ -122,6 +122,7 @@ import type { MenuSearch } from './features/menuSearch';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
+import type { ColourSampler } from './features/colourSampler';
 import type { Timers } from './features/timers';
 import type { FileContents } from './providers/fileContents';
 import type { FileSearch, FoundFile } from './providers/files';
@@ -190,6 +191,9 @@ export interface ActionDeps {
   system: SystemCommands;
   /** Window Layouts. Without it no window is moved here. */
   windows?: Pick<WindowLayouts, 'run'>;
+  /** Screen Colour Sampler and Recent Colours. Without it no colour is
+   *  picked here. */
+  colours?: Pick<ColourSampler, 'pick' | 'view' | 'has' | 'entry'>;
   /** Whether sign-in is on in this run: the Offlane Account command runs
    *  only while it is. */
   accounts?: () => boolean;
@@ -339,6 +343,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.recent?.has(id) ?? false) ||
     (id === AUTOMATION_REFUSED_ID && deps.system.refused()) ||
     deps.store.calcEntry(id) !== undefined ||
+    (deps.colours?.has(id) ?? false) ||
     deps.timers.has(id) ||
     deps.clipboard.has(id) ||
     deps.snippets.has(id) ||
@@ -1100,7 +1105,7 @@ export function listActions(
       item.itemId === CALC_ANSWER_ID && typeof request === 'object'
         ? checkAnswer((request as { calc?: unknown } | null)?.calc)
         : null;
-    const answer = given ?? deps.store.calcEntry(item.itemId);
+    const answer = given ?? keptAnswer(item.itemId, deps);
     return describeActions(item, [], [], answer).filter(
       ({ id }) => deps.pins?.offers(item.itemId, id) ?? true,
     );
@@ -1495,6 +1500,10 @@ Turned on in Settings › Launcher, **Screenshot Finder** lists the screenshots 
 
 **Search Menu Items** lists the menu commands of the app you are in, each with the menus it is in and its shortcut, such as Format › Font · ⌘B. Type any part of a command’s name or its menus to find it; commands the app has turned off for now are dimmed. **↵** uses the one selected, once the launcher has gone. It needs Accessibility, allowed in Settings › Launcher. Once you have used it, the menus of the app in front are read again each time the launcher opens, so they are ready when you search them.
 
+## Colours
+
+**Pick Colour from Screen** shows a magnifier: click anywhere to copy that colour as hex, or press **Esc** to leave it. **Recent Colours** keeps the last ten you picked, each copied as hex, RGB, HSL, OKLCH or SwiftUI from **⌘K**. Settings › Launcher forgets them with the rest of what was learnt.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1516,7 +1525,7 @@ Turned on in Settings › Launcher, your own scripts in one folder become comman
 
 ## What it remembers
 
-How often you use each item, what you typed to find it, and the sums you copied, kept on this Mac only. Never which files, nor what you typed to find a snippet. Settings › Launcher forgets it. What you searched lately, for **↑**, is kept in memory only, until the launcher is turned off.
+How often you use each item, what you typed to find it, the sums you copied and the colours you picked, kept on this Mac only. Never which files, nor what you typed to find a snippet. Settings › Launcher forgets it. What you searched lately, for **↑**, is kept in memory only, until the launcher is turned off.
 `;
 
 /** Opens a quicklink, asks what to fill it with, or changes or deletes it. */
@@ -1547,7 +1556,7 @@ function copyCalc(
   run: Extract<CheckedRun, { kind: 'calc' }>,
   deps: ActionDeps,
 ): RunResult {
-  const answer = run.calc ?? deps.store.calcEntry(run.itemId);
+  const answer = run.calc ?? keptAnswer(run.itemId, deps);
   if (!answer) throw new Error('Unknown calculation');
   const format = COLOUR_ACTIONS[run.action];
   // Refused before anything is kept: a number has no other format.
@@ -1560,6 +1569,10 @@ function copyCalc(
     deps,
   );
 }
+
+/** A calculation kept, or a colour picked lately, which is copied as one. */
+const keptAnswer = (itemId: string, deps: ActionDeps) =>
+  deps.store.calcEntry(itemId) ?? deps.colours?.entry(itemId);
 
 /** An answer that is a colour, in another format; null if it isn't one. */
 function colourCopy(
@@ -1656,6 +1669,12 @@ async function runCommand(
     case 'command:search-menus':
       if (!deps.menuSearch) throw new Error('That isn’t offered');
       return deps.menuSearch.open();
+    case 'command:pick-colour':
+      if (!deps.colours) throw new Error('That isn’t offered');
+      return deps.colours.pick();
+    case 'command:recent-colours':
+      if (!deps.colours) throw new Error('That isn’t offered');
+      return deps.colours.view();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':

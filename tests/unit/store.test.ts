@@ -357,6 +357,7 @@ test('reset forgets everything, settings too, at once', () => {
   store.setSettings({ hotkey: 'Control+Alt+L', useFinderSelection: true });
   store.recordUse('tool:a', 'a', 1);
   store.recordKind('video', 'trim-video');
+  store.recordColour('#e5432a');
   store.savePins(
     { items: ['tool:a'], actions: { video: ['mute-video'] } },
     { items: ['command:history'], actions: ['trim-video'] },
@@ -381,6 +382,7 @@ test('reset forgets everything, settings too, at once', () => {
     characters: { recents: [], own: {}, tone: null },
     schemes: { chosen: 'offlane', appearance: 'dark', custom: [] },
     displays: [],
+    colours: [],
   });
   assert.deepEqual(store.getSettings(), {
     enabled: true,
@@ -445,6 +447,29 @@ test('keeps the last 50 calculations, the latest first, each once', () => {
   store.clearLearning();
   assert.deepEqual(store.calcHistory(), []);
   store.flush();
+});
+
+test('keeps the colours picked, read back, and forgotten by Reset Learning', () => {
+  const filePath = newFile();
+  let now = t0;
+  const store = new LauncherStore(filePath, () => (now += 1000));
+  for (let n = 0; n < 12; n += 1) {
+    store.recordColour(`#0000${n.toString(16).padStart(2, '0')}`);
+  }
+  store.recordColour('#000005');
+  store.recordColour('not a colour');
+  const kept = store.colours();
+  assert.equal(kept.length, 10);
+  assert.deepEqual(
+    kept.slice(0, 3).map(({ hex }) => hex),
+    ['#000005', '#00000b', '#00000a'],
+  );
+  store.flush();
+  assert.deepEqual(new LauncherStore(filePath).colours(), kept);
+  store.clearLearning();
+  assert.deepEqual(store.colours(), []);
+  store.flush();
+  assert.deepEqual(new LauncherStore(filePath).colours(), []);
 });
 
 test('kept calculations that aren’t are dropped', () => {
