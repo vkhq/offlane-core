@@ -377,6 +377,7 @@ test('reset forgets everything, settings too, at once', () => {
     translate: { pairs: [] },
     characters: { recents: [], own: {}, tone: null },
     schemes: { chosen: 'offlane', appearance: 'dark', custom: [] },
+    displays: [],
   });
   assert.deepEqual(store.getSettings(), {
     enabled: true,

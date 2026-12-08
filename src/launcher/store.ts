@@ -97,6 +97,10 @@ import {
   type SchemeState,
   schemeStateOf,
 } from '../../shared/launcher/schemeList';
+import {
+  type DisplayPlace,
+  readDisplays,
+} from '../../shared/launcher/displays';
 import { JsonFile } from '../storage/json-file';
 
 /** launcher.json, version 1. */
@@ -147,6 +151,9 @@ export interface LauncherData {
   /** Colour Schemes: the one in use, which of its two sets is used, and
    *  the person's own. Offlane's own are never kept. */
   schemes: SchemeState;
+  /** The arrangement of this Mac's displays the person saved, to be put
+   *  back when they come back otherwise; none while empty. */
+  displays: DisplayPlace[];
 }
 
 export interface Pins {
@@ -187,6 +194,7 @@ const empty = (): LauncherData => ({
   translate: { pairs: [] },
   characters: NOTHING_KEPT,
   schemes: { ...DEFAULT_SCHEME_STATE, custom: [] },
+  displays: [],
 });
 
 /** The most scripts' approvals kept. */
@@ -616,7 +624,8 @@ export class LauncherStore {
 
   /**
    * What a backup carries of launcher.json: all of it but what belongs to
-   * this Mac as it is now. Timers under way would be long over; the scripts
+   * this Mac as it is now. Timers under way would be long over, and its
+   * displays are no other Mac's; the scripts
    * approved, their key and their folder are never carried, so that no file
    * can approve a script or turn script commands on.
    */
@@ -625,6 +634,7 @@ export class LauncherStore {
       jobs: _jobs,
       scriptApprovals: _approvals,
       scriptKey: _key,
+      displays: _displays,
       settings: { scriptsFolder: _folder, ...settings },
       ...rest
     } = this.snapshot();
@@ -633,24 +643,45 @@ export class LauncherStore {
 
   /**
    * Keeps what restoring a backup came to, read as the file on disk is, so
-   * that nothing unsound is kept. The settings, the timers and all to do
-   * with scripts stay as they are here: settings are changed one by one,
+   * that nothing unsound is kept. The settings, the timers, the displays'
+   * arrangement and all to do with scripts stay as they are here: settings are changed one by one,
    * each put into effect. The walkthrough and the hints are the backup's
    * only if `progress` says so. Written at once.
    */
   restore(merged: object, progress: boolean): void {
     const read = readLauncherData({ ...merged, v: 1 });
-    const { jobs, scriptApprovals, scriptKey, settings, hints, walkthrough } =
-      this.data;
+    const {
+      jobs,
+      scriptApprovals,
+      scriptKey,
+      settings,
+      hints,
+      walkthrough,
+      displays,
+    } = this.data;
     this.data = {
       ...read,
       jobs,
+      displays,
       scriptApprovals,
       ...(scriptKey !== undefined && { scriptKey }),
       settings,
       ...(!progress && { hints, walkthrough }),
     };
     if (scriptKey === undefined) delete this.data.scriptKey;
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** The arrangement of the displays saved; none while empty. Read only. */
+  displays(): readonly DisplayPlace[] {
+    return this.data.displays;
+  }
+
+  /** Keeps it, or forgets it if it is empty or can't be trusted; written
+   *  at once, as it is saved by hand. */
+  saveDisplays(displays: readonly DisplayPlace[]): void {
+    this.data = { ...this.data, displays: readDisplays(displays) ?? [] };
     this.file.write(this.data);
     this.file.flush();
   }
@@ -899,6 +930,7 @@ export function readLauncherData(read: unknown): LauncherData {
   }
   // Each scheme on its own: one that is badly formed is left out.
   data.schemes = schemeStateOf(read.schemes);
+  data.displays = readDisplays(read.displays) ?? [];
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
     for (const entry of read.calcHistory as unknown[]) {

@@ -87,6 +87,23 @@ export interface LauncherNative {
     frame: { x: number; y: number; width: number; height: number };
     visible: { x: number; y: number; width: number; height: number };
   }[];
+  /** The displays that are drawn to, each by macOS's UUID for it, with its
+   *  place and size in points (displays.mm beside this). These three are
+   *  missing from a native part built before there were any: then no
+   *  display is moved. */
+  displays?(): {
+    id: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }[];
+  /** Puts each display named at its place, all at once; whether macOS
+   *  did. Nothing moves unless every one is connected. */
+  setDisplayOrigins?(moves: { id: string; x: number; y: number }[]): boolean;
+  /** Calls `changed` each time the displays have changed, in place of any
+   *  function given before; null stops. Whether it now watches. */
+  watchDisplays?(changed: (() => void) | null): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

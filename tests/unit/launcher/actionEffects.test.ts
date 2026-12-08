@@ -341,6 +341,42 @@ describe('each action lists what the old code did, in its order', () => {
     ]);
   });
 
+  test('the display arrangement’s commands go to what keeps it, and are refused without it', async () => {
+    const asked: string[] = [];
+    const note = (toast: string) => ({
+      kind: 'done' as const,
+      hide: false,
+      toast,
+    });
+    const displays = {
+      save: () => (asked.push('save'), note('Display arrangement saved')),
+      forget: () => (
+        asked.push('forget'), note('Display arrangement forgotten')
+      ),
+    };
+    const saved = await run(
+      { itemId: 'command:save-display-arrangement', action: 'run' },
+      { displays },
+    );
+    assert.deepEqual(saved.result, note('Display arrangement saved'));
+    await run(
+      { itemId: 'command:forget-display-arrangement', action: 'run' },
+      { displays },
+    );
+    assert.deepEqual(asked, ['save', 'forget']);
+    // Neither shows a window or touches the screen: no effect is asked for.
+    assert.deepEqual(saved.effects, []);
+    for (const itemId of [
+      'command:save-display-arrangement',
+      'command:forget-display-arrangement',
+    ]) {
+      await assert.rejects(
+        runItem({ itemId, action: 'run', query: '' }, fakeDeps().deps),
+        /That isn’t offered/,
+      );
+    }
+  });
+
   test('Offlane Account opens Settings on its page, as Settings is opened', async () => {
     const on = { accounts: () => true };
     const account = await run({ itemId: 'command:account', action: 'run' }, on);

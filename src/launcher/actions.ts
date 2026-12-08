@@ -117,6 +117,7 @@ import type { Backups } from './features/backup';
 import type { Snippets } from './features/snippets';
 import type { Characters } from './features/characters';
 import type { ScreenshotFinder } from './features/screenshotFinder';
+import type { DisplayKeeper } from './features/displayKeeper';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
@@ -222,6 +223,9 @@ export interface ActionDeps {
   /** Screenshot Finder's grid and its cells out now. Without it no
    *  screenshot is found here. */
   screenshots?: ScreenshotFinder;
+  /** Keeps the displays arranged as saved. Without it no arrangement is
+   *  saved here. */
+  displays?: Pick<DisplayKeeper, 'save' | 'forget'>;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -1469,6 +1473,10 @@ Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, 
 
 Turned on in Settings › Launcher, **Screenshot Finder** lists the screenshots and screen recordings on this Mac in a grid, newest first, and finds a screenshot by the text in it. **↵** opens the one selected, **⌘↵** shows it in Finder, **⌘C** copies it and **⌘Y** previews it; **⌘K** opens it in a tool that compresses or converts it. **⌘P** shows those of today, this week or longer ago, or only pictures or recordings. **Clear Out Old Screenshots** moves those older than you choose to the Trash, once it has shown you how many. The text read from them is kept on this Mac only, encrypted, and deleted when you turn Screenshot Finder off.
 
+## Displays
+
+**Save Display Arrangement** remembers where each of your displays is. When the same displays come back arranged another way, after sleep or a cable pulled, Offlane puts them back, while the launcher is on. Other displays are left as they are. **Forget Display Arrangement** stops it.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1621,6 +1629,12 @@ async function runCommand(
     case 'command:clear-out-screenshots':
       if (!deps.screenshots) throw new Error('That isn’t offered');
       return deps.screenshots.clearOutForm();
+    case 'command:save-display-arrangement':
+      if (!deps.displays) throw new Error('That isn’t offered');
+      return deps.displays.save();
+    case 'command:forget-display-arrangement':
+      if (!deps.displays) throw new Error('That isn’t offered');
+      return deps.displays.forget();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':
