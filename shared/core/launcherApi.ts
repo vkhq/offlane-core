@@ -380,6 +380,12 @@ export interface LauncherMethods {
    *  the menu bar's menu opens; none while it is off. Reading a display
    *  takes a moment the first time. */
   'launcher.brightness': { params: undefined; result: BrightnessLine[] };
+  /** The microphones Speak to Type can hear, by uid and name, for its
+   *  setting; none where this Mac's helper can't list them. */
+  'launcher.microphones': {
+    params: undefined;
+    result: { uid: string; name: string }[];
+  };
   /** A slider in that menu moved: the display is set to it, in percent.
    *  Only where it ends up is sent, as the display can take it. */
   'launcher.setBrightness': {
@@ -621,6 +627,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.activity.watch': true,
   'launcher.activity.history': true,
   'launcher.brightness': true,
+  'launcher.microphones': true,
   'launcher.setBrightness': true,
   'launcher.cancelTimer': true,
   'launcher.pauseClipboard': true,

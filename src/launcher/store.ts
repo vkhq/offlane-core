@@ -69,6 +69,7 @@ import { isDecimalSetting } from '../../shared/launcher/calc/numbers';
 import { readNoMatchRows } from '../../shared/launcher/fallbacks';
 import { isFaviconSource } from '../../shared/launcher/favicons';
 import { isInputSourceId } from '../../shared/launcher/inputSource';
+import { isMicrophoneUid, isSpeakKey } from '../../shared/launcher/speakToType';
 import {
   isEscapeKey,
   isInterfaceSize,
@@ -648,6 +649,9 @@ export class LauncherStore {
       dismissNotifications = false,
       activityHistory = true,
       externalBrightness = false,
+      speakToType = false,
+      speakToTypeKey = null,
+      speakToTypeMicrophone = null,
     } = this.data.settings;
     return {
       enabled,
@@ -690,6 +694,9 @@ export class LauncherStore {
       dismissNotifications,
       activityHistory,
       externalBrightness,
+      speakToType,
+      speakToTypeKey,
+      speakToTypeMicrophone,
     };
   }
 
@@ -942,6 +949,9 @@ export function readLauncherData(read: unknown): LauncherData {
       dismissNotifications,
       activityHistory,
       externalBrightness,
+      speakToType,
+      speakToTypeKey,
+      speakToTypeMicrophone,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -998,6 +1008,15 @@ export function readLauncherData(read: unknown): LauncherData {
     // On is how it starts, and isn't kept.
     if (activityHistory === false) data.settings.activityHistory = false;
     if (externalBrightness === true) data.settings.externalBrightness = true;
+    // Off, the key it starts with and the default input are how it starts,
+    // and aren't kept.
+    if (speakToType === true) data.settings.speakToType = true;
+    if (isSpeakKey(speakToTypeKey)) {
+      data.settings.speakToTypeKey = speakToTypeKey;
+    }
+    if (isMicrophoneUid(speakToTypeMicrophone)) {
+      data.settings.speakToTypeMicrophone = speakToTypeMicrophone;
+    }
     const left = readExcluded(lastWindowKeep);
     if (left && left.length > 0) data.settings.lastWindowKeep = left;
     // A file from before there were sets has them as they start.

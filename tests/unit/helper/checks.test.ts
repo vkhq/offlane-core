@@ -11,9 +11,11 @@ import {
   checkLanguageTag,
   parseHelperLine,
   parseWatchLine,
+  checkWatchRequest,
 } from '../../../shared/helper/checks';
 import {
   BASE_TIMEOUT_MS,
+  CAPTURE_CHUNK_MAX,
   HELPER_COMMANDS,
   LONGEST_TIMEOUT_MS,
   helperTimeoutMs,
@@ -116,6 +118,7 @@ describe('helper requests', () => {
         changes: [{ uid: 'BuiltInMic', side: 'input', muted: true }],
         output: 'BuiltInSpeakers',
       },
+      'microphone-access': { ask: true },
       'travel-time': { mode: 'car', from: null, to: 'Heathrow' },
     } as const;
     for (const command of HELPER_COMMANDS) {
@@ -595,6 +598,107 @@ describe('the sound devices, as the helper says them', () => {
       parseWatchLine(
         'nonsense' as 'watch-audio',
         JSON.stringify({ type: 'devices', value: state }),
+      ),
+      null,
+    );
+  });
+});
+
+describe('the microphone', () => {
+  test('access is asked with ask alone, and answered with a known word', () => {
+    assert.deepEqual(checkHelperRequest('microphone-access', { ask: false }), {
+      ask: false,
+    });
+    for (const bad of [{}, { ask: 'yes' }, { ask: true, more: 1 }]) {
+      assert.equal(checkHelperRequest('microphone-access', bad), null);
+    }
+    const request = { ask: false };
+    for (const access of ['allowed', 'denied', 'not-asked', 'restricted']) {
+      assert.deepEqual(
+        checkHelperResult('microphone-access', request, { access }),
+        { access },
+      );
+    }
+    assert.equal(
+      checkHelperResult('microphone-access', request, { access: 'maybe' }),
+      null,
+    );
+  });
+
+  test('a capture is sent a device or null, and nothing else', () => {
+    assert.deepEqual(checkWatchRequest('capture-microphone', { device: 'm' }), {
+      device: 'm',
+    });
+    assert.deepEqual(
+      checkWatchRequest('capture-microphone', { device: null }),
+      { device: null },
+    );
+    for (const bad of [
+      {},
+      { device: '' },
+      { device: 7 },
+      { device: 'x'.repeat(600) },
+      { device: null, more: 1 },
+      null,
+    ]) {
+      assert.equal(checkWatchRequest('capture-microphone', bad), null);
+    }
+    assert.deepEqual(checkWatchRequest('watch-audio', {}), {});
+    assert.equal(checkWatchRequest('watch-audio', { device: null }), null);
+  });
+
+  test('a capture’s lines: started, whole samples, or an error', () => {
+    const samples = Buffer.from(new Int16Array([1, -1, 300]).buffer).toString(
+      'base64',
+    );
+    const line = (value: unknown) =>
+      parseWatchLine('capture-microphone', JSON.stringify(value));
+    assert.deepEqual(line({ type: 'started', device: 'mic', name: 'Mic' }), {
+      type: 'started',
+      device: 'mic',
+      name: 'Mic',
+    });
+    assert.deepEqual(line({ type: 'audio', seq: 3, samples }), {
+      type: 'audio',
+      seq: 3,
+      samples,
+    });
+    assert.deepEqual(
+      line({ type: 'error', code: 'not-enabled', message: 'No' }),
+      {
+        type: 'error',
+        code: 'not-enabled',
+        message: 'No',
+      },
+    );
+    const tooMany = Buffer.alloc((CAPTURE_CHUNK_MAX + 1) * 2).toString(
+      'base64',
+    );
+    for (const bad of [
+      { type: 'started', device: '', name: 'Mic' },
+      { type: 'audio', seq: -1, samples },
+      { type: 'audio', seq: 1.5, samples },
+      { type: 'audio', seq: 0, samples: '' },
+      { type: 'audio', seq: 0, samples: 'not base64!' },
+      // Three bytes: half a sample.
+      { type: 'audio', seq: 0, samples: Buffer.alloc(3).toString('base64') },
+      { type: 'audio', seq: 0, samples: tooMany },
+      { type: 'devices', value: { devices: [], output: null, input: null } },
+    ]) {
+      assert.equal(line(bad), null, JSON.stringify(bad).slice(0, 80));
+    }
+    // And a capture's lines are no sound watch's.
+    assert.equal(
+      parseWatchLine(
+        'watch-audio',
+        JSON.stringify({ type: 'audio', seq: 0, samples }),
+      ),
+      null,
+    );
+    assert.equal(
+      parseWatchLine(
+        'watch-audio',
+        JSON.stringify({ type: 'started', device: 'mic', name: 'Mic' }),
       ),
       null,
     );

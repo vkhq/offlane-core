@@ -100,6 +100,7 @@ export type LauncherMethodsService = Pick<
   | 'activityWatch'
   | 'activityHistory'
   | 'brightness'
+  | 'microphones'
   | 'setBrightness'
   | 'cancelTimer'
   | 'pauseClipboard'
@@ -790,6 +791,7 @@ export function launcherMethods({
       service.testConnection(),
     ),
     launcherMethod('launcher.brightness', none, () => service.brightness()),
+    launcherMethod('launcher.microphones', none, () => service.microphones()),
     launcherMethod(
       'launcher.setBrightness',
       (raw) => {

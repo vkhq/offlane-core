@@ -722,6 +722,14 @@ describe(
         { externalBrightness: 'on' },
         // No native part here: no display can be reached.
         { externalBrightness: true },
+        { speakToType: 'on' },
+        // Not a key a Mac has, not a hotkey at all, or the launcher's own.
+        { speakToTypeKey: 'Alt+F24' },
+        { speakToTypeKey: 'Shift+A' },
+        { speakToTypeKey: 'Alt+Space' },
+        { speakToTypeKey: 'Alt+L', hotkey: 'Alt+L' },
+        { speakToTypeMicrophone: '' },
+        { speakToTypeMicrophone: 7 },
       ];
       const settled = JSON.stringify(service.store.getSettings());
       for (const patch of bad) {
@@ -738,6 +746,27 @@ describe(
       // Off can always be had, and needs nothing.
       assert.ok('result' in (await set({ bluetoothOffAsleep: false })));
       assert.ok('result' in (await set({ externalBrightness: false })));
+      // Speak to Type is turned on and off, with a key and a microphone of
+      // its own; in the tests' hidden mode nothing is listened for.
+      const speak = await set({
+        speakToType: true,
+        speakToTypeKey: 'Control+Alt+K',
+        speakToTypeMicrophone: 'BuiltInMicrophoneDevice',
+      });
+      assert.ok('result' in speak);
+      assert.equal(service.store.getSettings().speakToTypeKey, 'Control+Alt+K');
+      // And the launcher's hotkey can't then be that key.
+      const taken = await set({ hotkey: 'Control+Alt+K' });
+      assert.ok('result' in taken);
+      assert.notEqual(service.store.getSettings().hotkey, 'Control+Alt+K');
+      assert.ok(
+        'result' in
+          (await set({
+            speakToType: false,
+            speakToTypeKey: null,
+            speakToTypeMicrophone: null,
+          })),
+      );
       // Installing from disk images can be turned on and off; in the tests'
       // hidden mode nothing is watched either way.
       assert.ok('result' in (await set({ installFromDiskImages: true })));

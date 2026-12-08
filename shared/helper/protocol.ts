@@ -29,6 +29,7 @@ export type HelperCommand =
   | 'extract-audio'
   | 'audio-devices'
   | 'audio-set'
+  | 'microphone-access'
   | 'travel-time';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
@@ -47,15 +48,65 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'extract-audio',
   'audio-devices',
   'audio-set',
+  'microphone-access',
   'travel-time',
 ];
 
 /** What the helper can be asked to watch: it then writes a line each time
  *  what it watches changes, and goes on until main ends it or closes its
- *  stdin. Never a result. */
-export type HelperWatchCommand = 'watch-audio';
+ *  stdin. Never a result. `capture-microphone` is a watch too: what it
+ *  watches is the microphone, and each line is the sound heard since the
+ *  one before. */
+export type HelperWatchCommand = 'watch-audio' | 'capture-microphone';
 
-export const HELPER_WATCHES: readonly HelperWatchCommand[] = ['watch-audio'];
+export const HELPER_WATCHES: readonly HelperWatchCommand[] = [
+  'watch-audio',
+  'capture-microphone',
+];
+
+/** What each watch is sent, as its one line on stdin. */
+export type HelperWatchRequests = {
+  'watch-audio': Record<string, never>;
+  /** The input device to hear, by its uid; null, or one that isn't
+   *  connected, for the Mac's default input. */
+  'capture-microphone': { device: string | null };
+};
+
+/** The sound a capture writes: 16 kHz, one channel, signed 16-bit samples,
+ *  little-endian, as speech recognition wants it. */
+export const CAPTURE_RATE = 16_000;
+/** The most samples one line carries: a quarter of a second. The helper
+ *  writes about a tenth of a second at a time. */
+export const CAPTURE_CHUNK_MAX = CAPTURE_RATE / 4;
+
+/** What a capture tells of, line by line. */
+export type CaptureLine =
+  /** The microphone is on: the uid and name of the device heard. */
+  | { type: 'started'; device: string; name: string }
+  /** Samples heard, in base64; `seq` counts lines from 0, so one lost
+   *  between is noticed. */
+  | { type: 'audio'; seq: number; samples: string };
+
+/** What each watch tells of. */
+export type HelperWatchStates = {
+  'watch-audio': AudioState;
+  'capture-microphone': CaptureLine;
+};
+
+/** Whether macOS lets Offlane use the microphone: allowed, refused by the
+ *  person, never asked, or kept from them by a profile. */
+export type MicrophoneAccess =
+  | 'allowed'
+  | 'denied'
+  | 'not-asked'
+  | 'restricted';
+
+export const MICROPHONE_ACCESS: readonly MicrophoneAccess[] = [
+  'allowed',
+  'denied',
+  'not-asked',
+  'restricted',
+];
 
 /** Why the helper couldn't do what it was asked. */
 export type HelperErrorCode =
@@ -154,6 +205,7 @@ export interface AudioChange {
 /** One line the helper writes while watching. */
 export type HelperWatchLine =
   | { type: 'devices'; value: AudioState }
+  | CaptureLine
   | { type: 'error'; code: HelperErrorCode; message: string };
 
 /** One line the helper writes. */
@@ -246,6 +298,10 @@ export type HelperRequests = {
   'audio-devices': Record<string, never>;
   /** Each change made, in order, then `output` made the default output. */
   'audio-set': { changes: AudioChange[]; output?: string };
+  /** Whether Offlane may use the microphone; with `ask`, macOS asks the
+   *  person first if they never were. Asked only as the person turns on
+   *  something that needs it. */
+  'microphone-access': { ask: boolean };
   /** How long a journey takes, asked of Apple Maps: from `from`, or from
    *  where the Mac is for null, which macOS asks the person to allow the
    *  first time. */
@@ -284,6 +340,8 @@ export type HelperResults = {
    *  macOS didn't make (the output's, if it couldn't be made the
    *  default). */
   'audio-set': { state: AudioState; failed: string[] };
+  /** Whether it is allowed now, once asked if it was to be. */
+  'microphone-access': { access: MicrophoneAccess };
   /** A journey, or why there is none; Maps that can't be reached is an
    *  error line instead. */
   'travel-time': TravelAnswer;
@@ -369,6 +427,11 @@ export function helperTimeoutMs<C extends HelperCommand>(
       // they may take a while to answer.
       const { from } = request as HelperRequests['travel-time'];
       return from === null ? 4 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
+    }
+    case 'microphone-access': {
+      // The person may take a while to answer macOS.
+      const { ask } = request as HelperRequests['microphone-access'];
+      return ask ? 10 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
     }
     case 'speech-language':
     case 'translation-language': {

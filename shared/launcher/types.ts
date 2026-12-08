@@ -27,6 +27,7 @@ import type { AlertSettings } from '../system/alerts';
 import type { GaugeId } from '../system/gauges';
 import type { SwitchStatus } from './lastWindow';
 import type { BrightnessStatus } from './brightness';
+import type { SpeakToTypeStatus } from './speakToType';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
 import type { Strictness } from './rank';
@@ -580,6 +581,13 @@ export interface LauncherSettings {
    *  cables, from the menu bar's menu and Brighten Display and Dim
    *  Display. */
   externalBrightness: boolean;
+  /** Whether Speak to Type listens for its key while the launcher is on. */
+  speakToType: boolean;
+  /** Its key, as accelerator text; null for the one it starts with
+   *  (⌥Space, or ⌥⇧Space while that opens the launcher). */
+  speakToTypeKey: string | null;
+  /** The microphone it hears, by uid; null for the Mac's default input. */
+  speakToTypeMicrophone: string | null;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to
@@ -668,6 +676,9 @@ export interface LauncherSettingsState extends LauncherSettings {
   /** Why External Display Brightness can't work on this Mac, if it
    *  can't. */
   displayBrightness: BrightnessStatus;
+  /** The key Speak to Type listens for, what macOS hasn't allowed it yet,
+   *  and why it can't listen, if it can't. */
+  speakToTypeStatus: SpeakToTypeStatus;
 }
 
 /** Channels for Settings › Launcher, sent by the main window only. */

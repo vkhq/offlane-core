@@ -182,6 +182,13 @@ import { IdleCloser } from './features/idleCloser';
 import { WorkSessions } from './features/workSessions';
 import type { WorkSessionLine } from '../../shared/launcher/workSessions';
 import { Sound, type SoundHelper } from './features/sound';
+import {
+  type Microphone,
+  type SpeakHelper,
+  SpeakToType,
+} from './features/speakToType';
+import { InputMonitor, inputTapOf } from '../input/monitor';
+import { isMicrophoneUid, isSpeakKey } from '../../shared/launcher/speakToType';
 import { readCharacterNames } from './features/characterNames';
 import { MenuSearch } from './features/menuSearch';
 import { WindowList } from './features/windowList';
@@ -497,6 +504,9 @@ export interface LauncherServiceDeps {
   /** The Mac helper's sound devices, for Next Output and Mute All
    *  Microphones. Without it none is changed. */
   sound?: () => SoundHelper | null;
+  /** The Mac helper's microphone, for Speak to Type. Without it nothing
+   *  is heard. */
+  speech?: () => SpeakHelper | null;
 }
 
 /**
@@ -614,6 +624,8 @@ export interface LauncherService {
     id: string,
     change: { brightness?: number; contrast?: number },
   ): Promise<void>;
+  /** The microphones Speak to Type can hear, to choose from. */
+  microphones(): Promise<Microphone[]>;
   cancelTimer(id: string): void;
   /** Whether clipboard history is recording, paused, or neither. */
   clipboardState(): 'off' | 'on' | 'paused';
@@ -1024,6 +1036,32 @@ export function createLauncherService(
     native: deps.native,
     on: () => store.getSettings().externalBrightness,
     hidden: deps.hidden,
+  });
+
+  // The one input monitor: every feature that watches keys gives it its
+  // rules, and none makes a tap of its own. In the tests' hidden mode there
+  // is no tap.
+  const inputMonitor = new InputMonitor({
+    tap: () => (deps.hidden ? null : inputTapOf(deps.native())),
+  });
+
+  // Speak to Type, if the person turned it on: it listens for its key
+  // while the launcher is on.
+  const speakToType = new SpeakToType({
+    monitor: inputMonitor,
+    helper: () => (deps.hidden ? null : (deps.speech?.() ?? null)),
+    settings: () => {
+      const settings = store.getSettings();
+      return {
+        on: settings.speakToType,
+        key: settings.speakToTypeKey,
+        microphone: settings.speakToTypeMicrophone,
+        launcherHotkey: settings.hotkey,
+      };
+    },
+    active: () => on && !deps.hidden,
+    overlay: (view) => face.showOverlay?.(view) ?? false,
+    hideOverlay: (id) => face.hideOverlay?.(id),
   });
 
   // Apps on disk images, offered for Applications as their images open, if
@@ -2125,6 +2163,7 @@ export function createLauncherService(
     idleCloser.start();
     workSessions.start();
     sound.start();
+    speakToType.sync();
     gauges.sync();
     activity.sync();
     void syncClipboard();
@@ -2187,6 +2226,8 @@ export function createLauncherService(
     // No panel shows from here on, so no time in view is counted.
     counts.hidden();
     on = false;
+    // Nor is the key listened for, and nothing is heard.
+    speakToType.sync();
     bindings.sync();
     face.syncMenuBar();
     // The gauges leave the menu bar, and nothing is read for alerts.
@@ -2237,6 +2278,7 @@ export function createLauncherService(
       lastWindowQuits: lastWindow.status(),
       notificationDismissal: dismissal.status(),
       displayBrightness: displayBrightness.status(),
+      speakToTypeStatus: speakToType.status(),
       ...(rejected && { rejected }),
       ...(confirmDelete > 0 && { confirmDelete }),
       ...(problem && { databaseProblem: problem }),
@@ -2247,6 +2289,9 @@ export function createLauncherService(
    *  if not. */
   const changeHotkey = async (hotkey: string): Promise<string | undefined> => {
     if (hotkey === store.getSettings().hotkey) return undefined;
+    // Speak to Type's key, chosen, is never the launcher's as well.
+    const { speakToType: speaking, speakToTypeKey } = store.getSettings();
+    if (speaking && speakToTypeKey === hotkey) return hotkey;
     // While the launcher is on, a new hotkey is tried at once; one that
     // can't be had is refused, and the one before is held again.
     if (bindings.hotkeyTaken(hotkey)) return hotkey;
@@ -2297,12 +2342,22 @@ export function createLauncherService(
       dismissNotifications,
       activityHistory,
       externalBrightness,
+      speakToType: speaking,
+      speakToTypeKey,
+      speakToTypeMicrophone,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
     // turned on, or can't switch to, would never be switched to.
     if (typeof inputSource === 'string' && !inputSwitch.has(inputSource)) {
       throw new Error('That input source isn’t turned on in System Settings');
+    }
+    // Nor is Speak to Type's key ever the launcher's.
+    if (
+      typeof speakToTypeKey === 'string' &&
+      speakToTypeKey === (hotkey ?? store.getSettings().hotkey)
+    ) {
+      throw new Error('That key opens the launcher');
     }
     // Refused, with nothing changed, where this Mac can't switch Bluetooth;
     // macOS is asked for it now, the first time, and never before.
@@ -2455,6 +2510,24 @@ export function createLauncherService(
     }
     const rejected =
       hotkey === undefined ? undefined : await changeHotkey(hotkey);
+    if (speakToTypeKey !== undefined) store.setSettings({ speakToTypeKey });
+    if (speakToTypeMicrophone !== undefined) {
+      store.setSettings({ speakToTypeMicrophone });
+    }
+    const speakingChange =
+      speaking !== undefined && speaking !== store.getSettings().speakToType;
+    if (speakingChange) store.setSettings({ speakToType: speaking });
+    // Turned on: macOS asks for what it needs now, and only now.
+    if (speakingChange && speaking) {
+      speakToType
+        .turningOn()
+        .catch((error) =>
+          console.error('[launcher] Speak to Type couldn’t ask:', error),
+        );
+    }
+    // Off, nothing is heard and the key goes back; a new key, or a new
+    // launcher hotkey, is listened for at once.
+    speakToType.sync();
     if (enabled !== undefined && enabled !== store.getSettings().enabled) {
       store.setSettings({ enabled });
       if (enabled) turnOn();
@@ -2570,6 +2643,8 @@ export function createLauncherService(
     workSessions.settle();
     // And what sound kept: no device is watched or changed.
     sound.sync();
+    // Speak to Type is off again: nothing is heard, and its key goes back.
+    speakToType.sync();
     setConfirmTime(store.getSettings().confirmSeconds * 1000);
     // The settings are the defaults now, so they are put into effect.
     const { enabled, hotkey } = store.getSettings();
@@ -3187,6 +3262,7 @@ export function createLauncherService(
     activityHistory: (after, limit) => activity.history(after, limit),
     forgetActivity: (connection) => activity.forgetConnection(connection),
     brightness: () => displayBrightness.lines(),
+    microphones: () => speakToType.microphones(),
     setBrightness: (id, change) => displayBrightness.set(id, change),
     cancelTimer: (id) => void timers.cancel(id),
     clipboardState: () => clipboardFeature.menuState(),
@@ -3218,6 +3294,9 @@ export function createLauncherService(
       diskImages.stop();
       // Nothing waiting is sent to a display.
       displayBrightness.forget();
+      // Nothing is heard, and no key is taken from the apps.
+      speakToType.stop();
+      inputMonitor.stop();
       // Nothing more is read, and a connection test is stopped.
       gauges.stop();
       // Nothing more is read for the Activity Board, and nothing is kept.
@@ -3326,6 +3405,9 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     dismissNotifications,
     activityHistory,
     externalBrightness,
+    speakToType,
+    speakToTypeKey,
+    speakToTypeMicrophone,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (windowGap !== undefined) {
@@ -3410,6 +3492,24 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (typeof externalBrightness !== 'boolean')
       throw new Error('externalBrightness is not on or off');
     checked.externalBrightness = externalBrightness;
+  }
+  if (speakToType !== undefined) {
+    if (typeof speakToType !== 'boolean')
+      throw new Error('speakToType is not on or off');
+    checked.speakToType = speakToType;
+  }
+  if (speakToTypeKey !== undefined) {
+    if (speakToTypeKey !== null && !isSpeakKey(speakToTypeKey))
+      throw new Error('That key can’t be used for Speak to Type');
+    checked.speakToTypeKey = speakToTypeKey;
+  }
+  if (speakToTypeMicrophone !== undefined) {
+    if (
+      speakToTypeMicrophone !== null &&
+      !isMicrophoneUid(speakToTypeMicrophone)
+    )
+      throw new Error('Not a microphone');
+    checked.speakToTypeMicrophone = speakToTypeMicrophone;
   }
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (decimalSeparator !== undefined) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A watch on the Mac helper: one helper started as `offlane-helper
-// watch-audio` that writes a line each time what it watches changes, for as
-// long as it is wanted. It is apart from the runner's requests (./run.ts):
+// watch-audio` (or `capture-microphone`) that writes a line each time what
+// it watches changes, for as long as it is wanted. It is apart from the runner's requests (./run.ts):
 // it has no time limit and holds none of their places, so a watch never
 // keeps a recognition or a transcript waiting.
 //
@@ -11,17 +11,18 @@
 // again after that is for its owner to decide. No Electron import.
 import { type ChildProcess, spawn } from 'node:child_process';
 
-import { parseWatchLine } from '../../shared/helper/checks';
+import { checkWatchRequest, parseWatchLine } from '../../shared/helper/checks';
 import type {
-  AudioState,
   HelperWatchCommand,
+  HelperWatchRequests,
+  HelperWatchStates,
 } from '../../shared/helper/protocol';
 import { stopChild } from '../signal';
 import { HelperError, type HelperProgram, lineReader, PASSED_ON } from './run';
 
 /** What a watch tells of: each new state, and its end, once. */
-export interface WatchListener {
-  onState: (state: AudioState) => void;
+export interface WatchListener<C extends HelperWatchCommand = 'watch-audio'> {
+  onState: (state: HelperWatchStates[C]) => void;
   /** Told once, unless the watch was stopped by its owner. */
   onEnd: (error: HelperError) => void;
 }
@@ -31,9 +32,16 @@ export interface HelperWatch {
   stop(): void;
 }
 
+/** A watch that can also be ended gently: its stdin is closed and what the
+ *  helper still writes is told, until it ends or has had its time. */
+export interface FinishingWatch extends HelperWatch {
+  /** Settles once the watch has ended, however it ended; never rejects. */
+  finish(): Promise<void>;
+}
+
 /** Starts a watch; a test's stands in for the helper's. */
 export type StartWatch = (
-  command: HelperWatchCommand,
+  command: 'watch-audio',
   listener: WatchListener,
 ) => HelperWatch;
 
@@ -54,21 +62,28 @@ const crashed = 'The Mac helper stopped unexpectedly.';
 const STDERR_KEPT = 4096;
 
 /** Starts the helper watching for `command`, telling `listener` of each
- *  line. Where there is no helper, the end is told at once. */
-export function watchHelper(
+ *  line. Where there is no helper, or the request isn't one the watch
+ *  takes, the end is told at once. */
+export function watchHelper<C extends HelperWatchCommand>(
   deps: WatchDeps,
-  command: HelperWatchCommand,
-  listener: WatchListener,
-): HelperWatch {
+  command: C,
+  listener: WatchListener<C>,
+  request?: HelperWatchRequests[C],
+): FinishingWatch {
   let ended = false;
   let child: ChildProcess | null = null;
   let stderr = '';
+  /** Set once the owner asked it to finish: its ending is then no
+   *  surprise, and settles this. */
+  let finishing: Promise<void> | null = null;
+  let finished = () => {};
 
   /** Ends the watch: its helper is told to stop, and made to if it won't.
    *  `error` is told to the listener; a stop by the owner tells nothing. */
   const end = (error: HelperError | null) => {
     if (ended) return;
     ended = true;
+    finished();
     const running = child;
     if (running && running.exitCode === null && running.signalCode === null) {
       // Closing stdin is enough for the helper; the signal is for one that
@@ -101,12 +116,36 @@ export function watchHelper(
     }
   };
 
+  /** Closes the helper's stdin, which tells it to write what it holds
+   *  and end; it is stopped as any other if it takes too long. */
+  const finish = (): Promise<void> => {
+    if (finishing) return finishing;
+    finishing = new Promise<void>((resolve) => {
+      finished = resolve;
+    });
+    if (ended) {
+      finished();
+      return finishing;
+    }
+    child?.stdin?.end();
+    const late = setTimeout(() => end(null), deps.graceMs ?? 2000);
+    late.unref();
+    void finishing.then(() => clearTimeout(late));
+    return finishing;
+  };
+  const handle: FinishingWatch = { stop: () => end(null), finish };
+
+  const checked = checkWatchRequest(command, request ?? {});
+  if (!checked) {
+    queueMicrotask(() => end(new HelperError('failed', 'Invalid request')));
+    return handle;
+  }
   const program = deps.program();
   if (!program) {
     // Told once the caller has its handle, as a watch that ended at once
     // would otherwise end before it began.
     queueMicrotask(() => end(new HelperError('unsupported-os', notHere)));
-    return { stop: () => end(null) };
+    return handle;
   }
   const env: Record<string, string> = {
     PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
@@ -124,7 +163,7 @@ export function watchHelper(
     });
   } catch {
     queueMicrotask(() => end(new HelperError('unsupported-os', notHere)));
-    return { stop: () => end(null) };
+    return handle;
   }
   const started = child;
   started.once('error', (error: NodeJS.ErrnoException) => {
@@ -145,8 +184,9 @@ export function watchHelper(
       if (line.type === 'error') {
         return end(new HelperError(line.code, line.message));
       }
+      const state = line.type === 'devices' ? line.value : line;
       try {
-        listener.onState(line.value);
+        listener.onState(state as HelperWatchStates[C]);
       } catch (error) {
         // The owner's own mistake: the watch goes on.
         console.warn('[helper] A watch’s listener failed:', error);
@@ -159,13 +199,14 @@ export function watchHelper(
   started.stderr?.on('data', (chunk: Buffer) => {
     stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_KEPT);
   });
-  started.once('close', () => {
+  started.once('close', (code) => {
     lines.end();
-    end(new HelperError('failed', crashed));
+    // Asked to finish, a helper that ends well has done as asked.
+    end(finishing && code === 0 ? null : new HelperError('failed', crashed));
   });
   started.stdin?.on('error', () => {});
   // The request, and stdin left open: its closing tells the helper to end.
-  started.stdin?.write('{}\n');
+  started.stdin?.write(`${JSON.stringify(checked)}\n`);
 
-  return { stop: () => end(null) };
+  return handle;
 }
