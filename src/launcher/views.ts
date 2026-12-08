@@ -47,6 +47,8 @@ export interface FormExtras {
 
 interface Open {
   search?: SearchView;
+  /** The longest text it is searched for, where that isn't the usual. */
+  maxQuery?: number;
   /** The choices its filter offers. */
   filters?: readonly string[];
   form?: FormExtras & {
@@ -65,13 +67,14 @@ export class Views {
   push(
     view: LauncherView,
     search?: SearchView,
+    options: { maxQuery?: number } = {},
   ): Extract<RunResult, { kind: 'push' }> {
     const viewId = randomUUID();
     const filters =
       view.type === 'list'
         ? view.filter?.options.map(({ value }) => value)
         : [];
-    this.open.set(viewId, { search, filters });
+    this.open.set(viewId, { search, filters, ...options });
     return { kind: 'push', viewId, view };
   }
 
@@ -150,7 +153,10 @@ export class Views {
   ): Promise<ViewSection[]> {
     const view = typeof viewId === 'string' ? this.open.get(viewId) : undefined;
     if (!view?.search) throw new Error('Not a view that can be searched');
-    if (typeof query !== 'string' || query.length > MAX_QUERY) {
+    if (
+      typeof query !== 'string' ||
+      query.length > (view.maxQuery ?? MAX_QUERY)
+    ) {
       throw new Error('Not a search');
     }
     if (

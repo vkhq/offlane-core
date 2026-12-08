@@ -433,7 +433,7 @@ export function footerOf(
   const action = item.actions[0];
   if (!action) return [];
   const enter =
-    action === 'paste-clip' && frontApp
+    (action === 'paste-clip' || action === 'paste-translation') && frontApp
       ? `Paste into ${frontApp}`
       : enterHolds(item, returnOnFile)
         ? SHOW_ACTIONS

@@ -25,6 +25,13 @@ import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import { isSettingId } from './settingsPanes';
 import { SCRIPT_ACTIONS, scriptFallbackIdOf, scriptIdOf } from './scripts';
 import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
+import {
+  pairOf,
+  sourceRowOf,
+  TRANSLATE_COMMAND,
+  type TranslatePair,
+  TRANSLATION_ID,
+} from './translate';
 import type {
   ActionDescriptor,
   ActionGroup,
@@ -114,6 +121,7 @@ export const APP_COMMANDS = [
     keywords: ['copied', 'copy', 'paste', 'pasteboard'],
   },
   PASTE_PLAIN_COMMAND,
+  TRANSLATE_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',
@@ -326,6 +334,26 @@ export const ITEM_ACTIONS = {
   ],
   // A first-run hint: the Finder one turns it on; each can be put away.
   hint: ['open', 'dismiss'],
+  // The view's rows offer what fits them: the translation is pasted or
+  // copied, and a row of the list a source is chosen from is only used.
+  translation: [
+    'replace-selection',
+    'paste-translation',
+    'copy-translation',
+    'swap-languages',
+    'choose-source',
+    'use-language',
+    'save-pair',
+  ],
+  // Two languages saved as a command: it opens the view with them.
+  'translate-pair': [
+    'run',
+    'set-alias',
+    'set-hotkey',
+    'copy-deep-link',
+    'reset-ranking',
+    'delete-pair',
+  ],
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -353,6 +381,8 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   held: 'adjust',
   run: 'reveal',
   hint: null,
+  translation: 'copy-translation',
+  'translate-pair': null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -424,6 +454,14 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'change-settings': 'Change Settings',
   undo: 'Undo: Move to Trash',
   repeat: 'Choose Again',
+  'replace-selection': 'Replace Selection',
+  'paste-translation': 'Paste',
+  'copy-translation': 'Copy to Clipboard',
+  'swap-languages': 'Swap Languages',
+  'choose-source': 'Translate From…',
+  'use-language': 'Use This Language',
+  'save-pair': 'Save as Command',
+  'delete-pair': 'Delete Command',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -495,6 +533,13 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'hide-item': ['remove', 'never', 'turn off', 'hide'],
   'save-elsewhere': ['folder', 'beside', 'original', 'save'],
   'cancel-timer': ['stop'],
+  'copy-translation': ['clipboard'],
+  'paste-translation': ['insert'],
+  'replace-selection': ['paste', 'insert', 'selected'],
+  'swap-languages': ['reverse', 'switch', 'back'],
+  'choose-source': ['language', 'source', 'detect'],
+  'save-pair': ['keep', 'hotkey', 'pair'],
+  'delete-pair': ['remove'],
   undo: ['trash', 'delete', 'remove'],
 };
 
@@ -555,6 +600,7 @@ export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
     return scriptFallbackIdOf(itemId) === null ? 'Open' : 'Run Script';
   }
   if (action === 'open' && source === 'run') return 'Open';
+  if (action === 'run' && source === 'translate-pair') return 'Translate';
   if (action === 'open' && source === 'hint') return 'Turn On';
   if (action === 'reveal' && source === 'run') return 'Show in Finder';
   if (action === 'open' && source === 'context') {
@@ -598,7 +644,9 @@ export type CheckedItem =
   | { kind: 'script'; itemId: string; id: string }
   | { kind: 'held'; itemId: string }
   | { kind: 'run'; itemId: string; id: string }
-  | { kind: 'hint'; itemId: string };
+  | { kind: 'hint'; itemId: string }
+  | { kind: 'translation'; itemId: string }
+  | { kind: 'translate-pair'; itemId: string; pair: TranslatePair };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -702,6 +750,15 @@ export function checkItemId(
   const script = scriptIdOf(itemId);
   if (script !== null) {
     return known.has(itemId) ? { kind: 'script', itemId, id: script } : null;
+  }
+  // Translate's rows: the ones main has in a view now.
+  if (itemId === TRANSLATION_ID || sourceRowOf(itemId) !== undefined) {
+    return known.has(itemId) ? { kind: 'translation', itemId } : null;
+  }
+  // Two languages saved as a command: one main still keeps.
+  const pair = pairOf(itemId);
+  if (pair !== null) {
+    return known.has(itemId) ? { kind: 'translate-pair', itemId, pair } : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
@@ -835,6 +892,7 @@ export function describeActions(
       id === 'delete-clip' ||
       id === 'delete-all-clips' ||
       id === 'delete-snippet' ||
+      id === 'delete-pair' ||
       (id === 'run' && asksTwice.has(item.itemId));
     return {
       id,
