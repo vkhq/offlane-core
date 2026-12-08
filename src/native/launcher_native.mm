@@ -319,6 +319,8 @@ void RegisterInputTap(napi_env env, napi_value exports);
 void RegisterWorkSessions(napi_env env, napi_value exports);
 // What the Activity Board reads beside the gauges (activity.mm).
 void RegisterActivity(napi_env env, napi_value exports);
+// External displays' brightness over DDC/CI (brightness.mm).
+void RegisterBrightness(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -347,5 +349,6 @@ NAPI_MODULE_INIT() {
   RegisterInputTap(env, exports);
   RegisterWorkSessions(env, exports);
   RegisterActivity(env, exports);
+  RegisterBrightness(env, exports);
   return exports;
 }

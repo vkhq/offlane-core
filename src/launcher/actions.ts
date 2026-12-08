@@ -127,6 +127,7 @@ import type { Sound } from './features/sound';
 import type { WindowList } from './features/windowList';
 import type { TravelTime } from './features/travel';
 import type { DismissNotifications } from './features/dismissNotifications';
+import type { DisplayBrightness } from './features/brightness';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
@@ -266,6 +267,8 @@ export interface ActionDeps {
   travel?: TravelTime;
   /** Closes the notifications on screen. Without it none is closed here. */
   dismissal?: Pick<DismissNotifications, 'run'>;
+  /** External displays' brightness. Without it none is set here. */
+  displayBrightness?: Pick<DisplayBrightness, 'step'>;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -1593,6 +1596,8 @@ Once Accessibility is allowed in Settings › Launcher, commands such as **Left 
 
 **Save Display Arrangement** remembers where each of your displays is. When the same displays come back arranged another way, after sleep or a cable pulled, Offlane puts them back, while the launcher is on. Other displays are left as they are. **Forget Display Arrangement** stops it.
 
+Turned on in Settings › Launcher, **External Display Brightness** sets the brightness of displays connected by cable, and their contrast where they offer it, from a slider for each in the menu bar’s menu. **Brighten Display** and **Dim Display** step the display under the pointer by a sixteenth; give each a hotkey to use them as keys. A display that doesn’t answer is listed as not supported: many televisions, and some docks, don’t pass the settings on. It talks to displays in a way Apple doesn’t document, so a macOS update may stop it, and Settings then says so.
+
 ## Menu Search
 
 **Search Menu Items** lists the menu commands of the app you are in, each with the menus it is in and its shortcut, such as Format › Font · ⌘B. Type any part of a command’s name or its menus to find it; commands the app has turned off for now are dimmed. **↵** uses the one selected, once the launcher has gone. It needs Accessibility, allowed in Settings › Launcher. Once you have used it, the menus of the app in front are read again each time the launcher opens, so they are ready when you search them.
@@ -1844,6 +1849,12 @@ async function runCommand(
     case 'command:dismiss-notifications':
       if (!deps.dismissal) throw new Error('That isn’t offered');
       return deps.dismissal.run();
+    case 'command:brighter-display':
+      if (!deps.displayBrightness) throw new Error('That isn’t offered');
+      return deps.displayBrightness.step(1);
+    case 'command:dimmer-display':
+      if (!deps.displayBrightness) throw new Error('That isn’t offered');
+      return deps.displayBrightness.step(-1);
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':

@@ -153,6 +153,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     lastWindowKeep: [],
     dismissNotifications: false,
     activityHistory: true,
+    externalBrightness: false,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -219,6 +220,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     lastWindowKeep: [],
     dismissNotifications: false,
     activityHistory: true,
+    externalBrightness: false,
   });
 });
 
@@ -285,6 +287,7 @@ test('bad settings on disk fall back to the defaults', () => {
     lastWindowKeep: [],
     dismissNotifications: false,
     activityHistory: true,
+    externalBrightness: false,
   });
 });
 
@@ -466,6 +469,7 @@ test('reset forgets everything, settings too, at once', () => {
     lastWindowKeep: [],
     dismissNotifications: false,
     activityHistory: true,
+    externalBrightness: false,
   });
 });
 
@@ -982,6 +986,33 @@ test('the Activity Board’s history starts on, and only off is kept', () => {
       String(bad),
     );
   }
+});
+
+test('External Display Brightness is kept on, and anything else read is off', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  assert.equal(store.getSettings().externalBrightness, false);
+  store.setSettings({ externalBrightness: true });
+  store.flush();
+  assert.equal(
+    new LauncherStore(filePath, () => t0).getSettings().externalBrightness,
+    true,
+  );
+  for (const bad of ['true', 1, null, {}]) {
+    const other = newFile();
+    writeFileSync(
+      other,
+      JSON.stringify({ v: 1, settings: { externalBrightness: bad } }),
+    );
+    assert.equal(
+      new LauncherStore(other, () => t0).getSettings().externalBrightness,
+      false,
+      String(bad),
+    );
+  }
+  // A reset turns it off.
+  store.reset();
+  assert.equal(store.getSettings().externalBrightness, false);
 });
 
 test('the two Mac-wide switches and the apps left open are kept, and anything else read is off', () => {

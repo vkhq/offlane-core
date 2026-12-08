@@ -48,6 +48,7 @@ import {
 import { isWalkStep } from '../../shared/launcher/walkthrough';
 import { HISTORY_PAGE_MAX } from '../../shared/system/activity';
 import { isGaugeId } from '../../shared/system/gauges';
+import { isDisplayId, isPercent } from '../../shared/launcher/brightness';
 import { type CallContext, defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { LauncherService, LauncherSettingsService } from '../launcher';
@@ -98,6 +99,8 @@ export type LauncherMethodsService = Pick<
   | 'testConnection'
   | 'activityWatch'
   | 'activityHistory'
+  | 'brightness'
+  | 'setBrightness'
   | 'cancelTimer'
   | 'pauseClipboard'
   | 'resumeClipboard'
@@ -785,6 +788,34 @@ export function launcherMethods({
     ),
     launcherMethod('launcher.testConnection', none, () =>
       service.testConnection(),
+    ),
+    launcherMethod('launcher.brightness', none, () => service.brightness()),
+    launcherMethod(
+      'launcher.setBrightness',
+      (raw) => {
+        const { id, brightness, contrast } = only(raw, [
+          'id',
+          'brightness',
+          'contrast',
+        ]);
+        if (!isDisplayId(id)) throw new Error('Not a display');
+        if (brightness === undefined && contrast === undefined) {
+          throw new Error('Invalid request');
+        }
+        if (brightness !== undefined && !isPercent(brightness)) {
+          throw new Error('Not a brightness');
+        }
+        if (contrast !== undefined && !isPercent(contrast)) {
+          throw new Error('Not a contrast');
+        }
+        return {
+          id,
+          ...(brightness !== undefined && { brightness }),
+          ...(contrast !== undefined && { contrast }),
+        };
+      },
+      // Only a display connected and answering is set: the service checks.
+      ({ id, ...change }) => service.setBrightness(id, change),
     ),
     launcherMethod(
       'launcher.activity.watch',

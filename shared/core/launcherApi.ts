@@ -6,6 +6,7 @@
 // which it shows or carries out. Every method and topic here needs the
 // `launcher` scope, which no grant may hold. Types and names only: no
 // Electron, Node or React.
+import type { BrightnessLine } from '../launcher/brightness';
 import type { CalcAnswer } from '../launcher/calc/types';
 import type { Acted, Effect } from '../launcher/effects';
 import type { HeldState } from '../launcher/held';
@@ -88,6 +89,11 @@ export interface LauncherMenu {
    *  time left, to be run again once the person is sure) act on it.
    *  Absent while none runs. */
   workSession?: WorkSessionLine;
+  /** While External Display Brightness is on: the menu has a line for
+   *  each external display, with a slider for its brightness and one for
+   *  its contrast where it has one, asked for with `launcher.brightness`
+   *  as the menu opens. Absent while it is off. */
+  brightness?: true;
   /** What the core is doing in the background, each line as the menu
    *  shows it. Absent where the service doesn't run in the core. */
   background?: {
@@ -370,6 +376,16 @@ export interface LauncherMethods {
     params: { after?: number; limit?: number };
     result: ActivityHistoryPage;
   };
+  /** External Display Brightness: a line for each external display, as
+   *  the menu bar's menu opens; none while it is off. Reading a display
+   *  takes a moment the first time. */
+  'launcher.brightness': { params: undefined; result: BrightnessLine[] };
+  /** A slider in that menu moved: the display is set to it, in percent.
+   *  Only where it ends up is sent, as the display can take it. */
+  'launcher.setBrightness': {
+    params: { id: string; brightness?: number; contrast?: number };
+    result: void;
+  };
   /** Clipboard history stops keeping copies for a while, or starts again. */
   'launcher.pauseClipboard': { params: undefined; result: void };
   'launcher.resumeClipboard': { params: undefined; result: void };
@@ -604,6 +620,8 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.testConnection': true,
   'launcher.activity.watch': true,
   'launcher.activity.history': true,
+  'launcher.brightness': true,
+  'launcher.setBrightness': true,
   'launcher.cancelTimer': true,
   'launcher.pauseClipboard': true,
   'launcher.resumeClipboard': true,

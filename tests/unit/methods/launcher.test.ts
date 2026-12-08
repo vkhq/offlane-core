@@ -75,6 +75,10 @@ const goodParams: Record<string, unknown> = {
   'launcher.gaugeMenu': { id: 'cpu' },
   'launcher.activity.watch': { on: true },
   'launcher.activity.history': { after: 60_000, limit: 100 },
+  'launcher.setBrightness': {
+    id: '0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9',
+    brightness: 50,
+  },
   'launcher.settings.set': { enabled: true },
   'launcher.bindings.remove': { itemId: 'tool:compress-video' },
   'launcher.keys.get': { from: 200 },
@@ -356,6 +360,39 @@ describe('the launcher as methods', () => {
       ['launcher.settings.set', { moveKeys: [true] }],
       ['launcher.settings.set', { closeLastWindowQuits: 'yes' }],
       ['launcher.settings.set', { dismissNotifications: 1 }],
+      ['launcher.settings.set', { externalBrightness: 'on' }],
+      ['launcher.brightness', { id: 'x' }],
+      ['launcher.setBrightness', {}],
+      [
+        'launcher.setBrightness',
+        { id: '0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9' },
+      ],
+      ['launcher.setBrightness', { id: 'display', brightness: 50 }],
+      ['launcher.setBrightness', { id: 5, brightness: 50 }],
+      [
+        'launcher.setBrightness',
+        { id: '0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9', brightness: 101 },
+      ],
+      [
+        'launcher.setBrightness',
+        { id: '0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9', brightness: 50.5 },
+      ],
+      [
+        'launcher.setBrightness',
+        { id: '0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9', contrast: -1 },
+      ],
+      [
+        'launcher.setBrightness',
+        { id: '0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9', brightness: '50' },
+      ],
+      [
+        'launcher.setBrightness',
+        {
+          id: '0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9',
+          brightness: 50,
+          bus: 7,
+        },
+      ],
       ['launcher.bindings.remove', { itemId: null }],
       ['launcher.keys.get', { from: -1 }],
       ['launcher.keys.get', { from: '0' }],
