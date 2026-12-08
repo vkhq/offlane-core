@@ -123,6 +123,8 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'crop-pdf': { kind: 'editor' },
   'redact-pdf': { kind: 'editor' },
   'batch-rename': { kind: 'editor' },
+  'create-archive': { kind: 'editor' },
+  'extract-archive': { kind: 'editor' },
 };
 
 describe('every tool with a back end', () => {

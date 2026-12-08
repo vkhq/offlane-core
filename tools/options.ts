@@ -38,6 +38,7 @@ export { languageName, sameLanguage } from '../shared/languages';
 // page shares with its handler) use of shared/. A tool reaches shared/ only
 // through here or ../backend, so what it depends on is in one place; this
 // file stays free of Node, Electron and React, as the pages load it.
+export { CREATE_LABELS, LOCKING_LABELS } from '../shared/archive/formats';
 export type {
   HelperErrorCode,
   LanguageStatus,

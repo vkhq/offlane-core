@@ -967,6 +967,35 @@ export { SignatureGone, signaturePng } from '../src/pdf/signatures';
 export { renameInfo, stampOf } from '../src/tools/renameInfo';
 export { renameAll } from '../src/tools/journal';
 
+// Archives (Create Archive, Extract Archive): the argument lists the archive
+// program macOS ships is run with, and what is decided around a run.
+export {
+  ARCHIVER,
+  createArgs,
+  extractArgs,
+  listArgs,
+  namesEntry,
+} from '../shared/archive/args';
+export {
+  CANT_SAVE_BESIDE,
+  EMPTY_ARCHIVE,
+  ESCAPES,
+  escapes,
+  failureWords,
+  MAX_NUMBERED,
+  NO_FOLDER,
+  numbered,
+  SAME_NAME,
+  sameName,
+  worse,
+} from '../shared/archive/entries';
+export type { ArchiveProblem } from '../shared/archive/entries';
+export {
+  archiveName,
+  archiveStem,
+  createFormat,
+} from '../shared/archive/formats';
+
 // What a tool's handler and the files only it uses take from shared/. A
 // tool reaches shared/ only through here or ./options, so what it depends
 // on is in one place.

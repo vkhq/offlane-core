@@ -19,6 +19,10 @@ import trimAudioManifest from '../../tools/audio/trim-audio/manifest';
 import { options as trimAudioOptions } from '../../tools/audio/trim-audio/options';
 import batchRenameManifest from '../../tools/files/batch-rename/manifest';
 import { options as batchRenameOptions } from '../../tools/files/batch-rename/options';
+import createArchiveManifest from '../../tools/files/create-archive/manifest';
+import { options as createArchiveOptions } from '../../tools/files/create-archive/options';
+import extractArchiveManifest from '../../tools/files/extract-archive/manifest';
+import { options as extractArchiveOptions } from '../../tools/files/extract-archive/options';
 import compressImagesManifest from '../../tools/images/compress-images/manifest';
 import { options as compressImagesOptions } from '../../tools/images/compress-images/options';
 import convertImagesManifest from '../../tools/images/convert-images/manifest';
@@ -136,6 +140,16 @@ export const catalog: readonly CatalogEntry[] = [
     group: 'files',
     manifest: batchRenameManifest,
     options: batchRenameOptions,
+  },
+  {
+    group: 'files',
+    manifest: createArchiveManifest,
+    options: createArchiveOptions,
+  },
+  {
+    group: 'files',
+    manifest: extractArchiveManifest,
+    options: extractArchiveOptions,
   },
   {
     group: 'images',
