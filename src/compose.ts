@@ -1332,6 +1332,9 @@ export function composeCore(options: ComposeOptions): Core {
           // The day's exchange rates, for the calculator: a public file,
           // asked for at most once a day.
           fetchRates: (url, init) => fetch(url, init),
+          // The Mac's public address, asked of an echo that keeps no log,
+          // only as the network gauge's menu opens.
+          fetchAddress: (url, init) => fetch(url, init),
         }),
         // Not once the core is stopping: its waits would start again.
         onWake: (fn) =>

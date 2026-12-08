@@ -146,6 +146,8 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     noMatchRows: { order: [], hidden: [] },
     inputSource: null,
     bluetoothOffAsleep: false,
+    menuBarGauges: [],
+    systemAlerts: { disk: true, battery: true, cpu: true },
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -205,6 +207,8 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     noMatchRows: { order: [], hidden: [] },
     inputSource: null,
     bluetoothOffAsleep: false,
+    menuBarGauges: [],
+    systemAlerts: { disk: true, battery: true, cpu: true },
   });
 });
 
@@ -264,6 +268,8 @@ test('bad settings on disk fall back to the defaults', () => {
     noMatchRows: { order: [], hidden: [] },
     inputSource: null,
     bluetoothOffAsleep: false,
+    menuBarGauges: [],
+    systemAlerts: { disk: true, battery: true, cpu: true },
   });
 });
 
@@ -437,6 +443,8 @@ test('reset forgets everything, settings too, at once', () => {
     noMatchRows: { order: [], hidden: [] },
     inputSource: null,
     bluetoothOffAsleep: false,
+    menuBarGauges: [],
+    systemAlerts: { disk: true, battery: true, cpu: true },
   });
 });
 
@@ -766,6 +774,50 @@ test('Bluetooth off during sleep is kept on, and anything else read is off', () 
     assert.equal(
       new LauncherStore(other, () => t0).getSettings().bluetoothOffAsleep,
       false,
+      String(bad),
+    );
+  }
+});
+
+test('the gauges shown and the alerts turned off are kept, and anything else read is as it starts', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.setSettings({
+    menuBarGauges: ['cpu', 'network'],
+    systemAlerts: { disk: true, battery: false, cpu: true },
+  });
+  store.flush();
+  const read = new LauncherStore(filePath, () => t0).getSettings();
+  assert.deepEqual(read.menuBarGauges, ['cpu', 'network']);
+  assert.deepEqual(read.systemAlerts, {
+    disk: true,
+    battery: false,
+    cpu: true,
+  });
+  const other = newFile();
+  writeFileSync(
+    other,
+    JSON.stringify({
+      v: 1,
+      settings: {
+        menuBarGauges: ['network', 'gpu', 'cpu', 'cpu'],
+        systemAlerts: { disk: 'no', fan: false },
+      },
+    }),
+  );
+  const odd = new LauncherStore(other, () => t0).getSettings();
+  // Those there are, each once, in their order; alerts as they start.
+  assert.deepEqual(odd.menuBarGauges, ['cpu', 'network']);
+  assert.deepEqual(odd.systemAlerts, { disk: true, battery: true, cpu: true });
+  for (const bad of ['cpu', 5, null, {}]) {
+    const third = newFile();
+    writeFileSync(
+      third,
+      JSON.stringify({ v: 1, settings: { menuBarGauges: bad } }),
+    );
+    assert.deepEqual(
+      new LauncherStore(third, () => t0).getSettings().menuBarGauges,
+      [],
       String(bad),
     );
   }

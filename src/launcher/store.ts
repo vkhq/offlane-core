@@ -77,6 +77,8 @@ import {
 } from '../../shared/launcher/panel';
 import { isStrictness, type Strictness } from '../../shared/launcher/rank';
 import type { LauncherSettings } from '../../shared/launcher/types';
+import { DEFAULT_ALERTS, readAlertSettings } from '../../shared/system/alerts';
+import { gaugesOf } from '../../shared/system/gauges';
 import {
   readTranslateKept,
   type TranslateKept,
@@ -630,6 +632,8 @@ export class LauncherStore {
       screenEdgeGap = 0,
       gridColumns = DEFAULT_GRID.columns,
       gridRows = DEFAULT_GRID.rows,
+      menuBarGauges = [],
+      systemAlerts = DEFAULT_ALERTS,
     } = this.data.settings;
     return {
       enabled,
@@ -664,6 +668,8 @@ export class LauncherStore {
       screenEdgeGap,
       gridColumns,
       gridRows,
+      menuBarGauges: [...menuBarGauges],
+      systemAlerts: { ...systemAlerts },
     };
   }
 
@@ -891,6 +897,8 @@ export function readLauncherData(read: unknown): LauncherData {
       screenEdgeGap,
       gridColumns,
       gridRows,
+      menuBarGauges,
+      systemAlerts,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -927,6 +935,13 @@ export function readLauncherData(read: unknown): LauncherData {
     }
     if (isGridSide(gridRows) && gridRows !== DEFAULT_GRID.rows) {
       data.settings.gridRows = gridRows;
+    }
+    // None shown, and every alert on, are how they start, and aren't kept.
+    const gauges = gaugesOf(menuBarGauges);
+    if (gauges.length > 0) data.settings.menuBarGauges = gauges;
+    const alerts = readAlertSettings(systemAlerts);
+    if (Object.values(alerts).some((on) => !on)) {
+      data.settings.systemAlerts = alerts;
     }
     // A file from before there were sets has them as they start.
     if (moveKeys !== undefined) data.settings.moveKeys = readMoveKeys(moveKeys);
