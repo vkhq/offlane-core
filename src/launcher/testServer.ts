@@ -62,6 +62,7 @@ import { DEV_SECRET_ENV, devSecretFrom } from '../transport/handshake';
 import type { VerifyPeer } from '../transport/peer';
 import type { LauncherFinders, LauncherPasteboard } from '.';
 import type { AppEntry } from './providers/apps';
+import { statCapture } from './screenshots/find';
 import type { AppUse } from './providers/usage';
 import type { LauncherUsageDeps } from './usage';
 
@@ -88,6 +89,10 @@ export type LauncherWorld = {
   files: FixtureFile[];
   quicklinks: FixtureQuicklink[];
   snippets: FixtureSnippet[];
+  /** The screenshots and screen recordings Screenshot Finder lists once it
+   *  is turned on, by their paths in the fixture home folder, with when
+   *  each was taken. No search for files by name finds them. */
+  captures: FixtureFile[];
   /** A timer running from the start, as typed in the launcher: long enough
    *  never to end during a test. */
   timer: { typed: string; name: string };
@@ -149,6 +154,20 @@ export const LAUNCHER_WORLD: LauncherWorld = {
       text: 'Hello, and thank you for writing.',
     },
     { name: 'Address', keyword: 'addr!', text: '1 Example Street, London' },
+  ],
+  captures: [
+    {
+      path: 'Desktop/Screenshot 2026-12-07 at 09.41.00.png',
+      changed: '2026-12-07 09:41:00',
+    },
+    {
+      path: 'Desktop/Screenshot 2026-11-02 at 14.05.12.png',
+      changed: '2026-11-02 14:05:12',
+    },
+    {
+      path: 'Desktop/Screen Recording 2026-12-01 at 10.00.00.mov',
+      changed: '2026-12-01 10:00:00',
+    },
   ],
   timer: { typed: 'timer 12h bread', name: 'bread' },
 };
@@ -216,6 +235,14 @@ export function fixtureFinders(
     altNames: [],
     mtime: 0,
   }));
+  // The fixture captures: each as its file is, but taken when the fixture
+  // says, since a file made just now can't be given an older birth.
+  const taken = new Map(
+    world.captures.map((file) => [
+      path.join(home, file.path),
+      Date.parse(`${file.changed.replace(' ', 'T')}Z`),
+    ]),
+  );
   return {
     apps: async () => apps,
     appUses: async () => new Map<string, AppUse>(),
@@ -223,6 +250,19 @@ export function fixtureFinders(
       home,
       spawn: fixtureMdfind(home, world.files),
       isOff: async () => false,
+    },
+    captures: {
+      find: async () => [...taken.keys()],
+      stat: async (file) => {
+        const at = taken.get(file);
+        const found = at === undefined ? null : await statCapture(file);
+        return found && at !== undefined
+          ? { ...found, created: at, modified: at }
+          : null;
+      },
+      folder: async () => path.join(home, 'Desktop'),
+      // Nothing is saved there while the server runs.
+      watch: () => () => {},
     },
   };
 }
@@ -621,6 +661,7 @@ export async function startLauncherTestServer(
     await mkdir(userData, { recursive: true });
     await mkdir(path.join(folder, 'tmp'));
     await makeFiles(home, LAUNCHER_WORLD.files);
+    await makeFiles(home, LAUNCHER_WORLD.captures);
     const native = launcherNative();
     const pasteboard =
       options.pasteboard ??

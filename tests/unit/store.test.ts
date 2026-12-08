@@ -129,6 +129,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     saveResults: 'folder',
     confirmSeconds: 2,
     justNow: false,
+    screenshotFinder: false,
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
@@ -146,6 +147,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
   store.setSettings({ useFinderSelection: true });
   store.setSettings({ showInMenuBar: false });
   store.setSettings({ showOn: 'key-window' });
+  store.setSettings({ screenshotFinder: true });
   const excludedApps = [{ bundleId: 'com.example.vault', name: 'Vault' }];
   store.setSettings({
     clipboardHistory: {
@@ -181,6 +183,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     saveResults: 'folder',
     confirmSeconds: 2,
     justNow: false,
+    screenshotFinder: true,
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
@@ -208,6 +211,7 @@ test('bad settings on disk fall back to the defaults', () => {
         hotkey: 'Shift+L',
         useFinderSelection: 1,
         showInMenuBar: 'no',
+        screenshotFinder: 'yes',
         clipboardHistory: { enabled: 'yes', retentionDays: 7 },
       },
     }),
@@ -233,6 +237,7 @@ test('bad settings on disk fall back to the defaults', () => {
     saveResults: 'folder',
     confirmSeconds: 2,
     justNow: false,
+    screenshotFinder: false,
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
@@ -394,6 +399,7 @@ test('reset forgets everything, settings too, at once', () => {
     saveResults: 'folder',
     confirmSeconds: 2,
     justNow: false,
+    screenshotFinder: false,
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',

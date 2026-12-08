@@ -49,7 +49,8 @@ export type Source =
   | 'hint'
   | 'translation'
   | 'translate-pair'
-  | 'character';
+  | 'character'
+  | 'capture';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder or has its path
@@ -492,6 +493,10 @@ export interface LauncherSettings {
   /** Whether a screenshot or download made in the last two minutes is
    *  offered as the launcher shows (Just Now). */
   justNow: boolean;
+  /** Screenshot Finder: whether the screenshots and screen recordings on
+   *  this Mac are listed and the text in them read, to find them by. Off,
+   *  nothing of them is kept. */
+  screenshotFinder: boolean;
   /** The apps Quit All Apps leaves open, besides Finder. Chosen in the
    *  launcher, not in a settings change. */
   quitAllKeep: ExcludedApp[];
@@ -553,6 +558,16 @@ export interface LauncherSettingsState extends LauncherSettings {
   permissions: PermissionRow[];
   /** Script commands: how many are listed, and why none can be, if so. */
   scripts: { count: number; problem?: string };
+  /** Screenshot Finder: how many captures it lists, and how far reading
+   *  the text in the pictures has got. All zero while it is off. */
+  screenshots: {
+    pictures: number;
+    recordings: number;
+    /** Pictures whose text is still to be read. */
+    waiting: number;
+    /** Pictures that couldn't be read. */
+    failed: number;
+  };
   /** Every row there is to offer for whatever was typed, in the order
    *  kept, each with whether it is listed. */
   noMatchChoices: NoMatchChoice[];

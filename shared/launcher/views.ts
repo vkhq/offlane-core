@@ -65,6 +65,10 @@ export interface GridCell {
   glyph?: string;
   /** Or a picture, as a data: URL. */
   image?: string;
+  /** Or a picture main makes and keeps, asked for by key with
+   *  `launcher.icons` once its cell shows, as a row's icon is: a grid of
+   *  thumbnails would be too large to send with them all in it. */
+  icon?: { type: 'cached'; key: string };
 }
 
 /** A group of cells under a header; one with no cells isn't shown. */

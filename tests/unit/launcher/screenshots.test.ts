@@ -281,7 +281,14 @@ describe('a picture’s text', () => {
 
 describe('asking for a page', () => {
   test('nothing said is the first page of all, at the usual size', () => {
-    const first = { query: '', kind: null, after: null, limit: PAGE_SIZE };
+    const first = {
+      query: '',
+      kind: null,
+      since: null,
+      before: null,
+      after: null,
+      limit: PAGE_SIZE,
+    };
     assert.deepEqual(checkPageRequest(undefined), first);
     assert.deepEqual(checkPageRequest({}), first);
   });
@@ -297,6 +304,8 @@ describe('asking for a page', () => {
       {
         query: 'invoice',
         kind: 'picture',
+        since: null,
+        before: null,
         after: { created: 1_796_000_000_000, id: 12 },
         limit: 5,
       },

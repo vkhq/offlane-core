@@ -37,6 +37,7 @@ import {
   checkRelease,
   type HeldState,
   heldItem,
+  kindOf,
   MAX_HELD,
 } from '../../shared/launcher/held';
 import {
@@ -165,6 +166,7 @@ import { Snippets } from './features/snippets';
 import { type AppSettings, BACKUP_JOB, Backups } from './features/backup';
 import { Translate, type TranslationEngine } from './features/translate';
 import { Characters } from './features/characters';
+import { ScreenshotFinder } from './features/screenshotFinder';
 import { readCharacterNames } from './features/characterNames';
 import { SystemCommands } from './features/system';
 import {
@@ -211,6 +213,7 @@ import { drawWithScript, SystemIcons } from './providers/systemIcons';
 import { AppUsage, type AppUses } from './providers/usage';
 import { AppSearch, checkSearch } from './search';
 import { Scheduler } from './scheduler';
+import { type IndexerDeps, ScreenshotIndexer } from './screenshots/indexer';
 import { type ReadPicture, ReadQueue } from './screenshots/queue';
 import { pictureReader } from './screenshots/read';
 import { LauncherStore } from './store';
@@ -439,6 +442,10 @@ export interface LauncherFinders {
   appUses?: () => Promise<AppUses>;
   /** How files are found by name: `spawn` stands in for mdfind. */
   files?: FileSearchOptions;
+  /** How screenshots and screen recordings are found, looked at and
+   *  watched for, in place of Spotlight and the folder macOS saves them
+   *  in. */
+  captures?: Pick<IndexerDeps, 'find' | 'stat' | 'folder' | 'watch'>;
 }
 
 /** The launcher's service, as its screen and main use it. */
@@ -985,6 +992,14 @@ export function createLauncherService(
   });
   const clipPictures = new ClipPictures({ history, dir: clipboardReading });
   pictureQueue.addSource(clipPictures);
+  // The screenshots and screen recordings on this Mac, kept track of only
+  // while Screenshot Finder is turned on: their pictures are read on that
+  // queue too.
+  const captures = new ScreenshotIndexer({
+    database,
+    queue: pictureQueue,
+    ...deps.finders?.captures,
+  });
   const watcher = new ClipboardWatcher({
     source: {
       has: (format) => deps.pasteboard.has(format),
@@ -1215,6 +1230,40 @@ export function createLauncherService(
     preferred: () => deps.mac?.preferred() ?? [],
     names: (language) => readCharacterNames(language),
   });
+  // Screenshot Finder, in a grid of its own, and clearing old ones out.
+  const screenshots = new ScreenshotFinder({
+    index: captures,
+    enabled: () => store.getSettings().screenshotFinder,
+    views,
+    effects: (...effects) => fx.add(...effects),
+    thumbnail: (file, px) => deps.images.thumbnail(file, px),
+    tools: (name) => toolsFor([kindOf(name)]),
+    openIn: async (toolId, file) => {
+      const tool = toolsFor([kindOf(path.basename(file))]).find(
+        ({ id }) => id === toolId,
+      );
+      if (!tool) throw new Error('That tool isn’t there');
+      return openFilesInTool(tool, [file], actionDeps);
+    },
+    trash: deps.trash,
+    tell: (title, body) => notify(title, body),
+    locale: deps.locale,
+    ...(deps.finders?.captures?.stat && { stat: deps.finders.captures.stat }),
+  });
+  /** Keeps track of screenshots while Screenshot Finder is turned on and
+   *  the launcher is; otherwise not, with what was read kept for later. */
+  const syncScreenshots = async () => {
+    if (!deps.hidden && on && store.getSettings().screenshotFinder) {
+      await captures.start();
+    } else await captures.stop();
+  };
+  /** Screenshot Finder was turned off: every capture listed and all text
+   *  read from them is deleted, and no thumbnail is kept. The files
+   *  themselves are untouched. */
+  const forgetScreenshots = async () => {
+    screenshots.forget();
+    await captures.clear();
+  };
   // The person's own scripts, as commands.
   const scripts: ScriptCommands = new ScriptCommands({
     folder: () => store.getSettings().scriptsFolder,
@@ -1465,6 +1514,7 @@ export function createLauncherService(
     scripts,
     translate,
     characters,
+    screenshots,
     ready,
     launches,
     optionsOf,
@@ -1642,6 +1692,7 @@ export function createLauncherService(
     scripts.clear();
     translate.clear();
     characters.clear();
+    screenshots.clear();
   };
   // Whether the panel keeps its place while hidden, and for how long.
   const place = new Place({
@@ -1659,6 +1710,9 @@ export function createLauncherService(
     face.syncMenuBar();
     pictureQueue.start();
     void syncClipboard();
+    syncScreenshots().catch((error) =>
+      console.error('[launcher] Screenshots couldn’t be looked for:', error),
+    );
     snippets
       .start()
       .catch((error) =>
@@ -1690,6 +1744,7 @@ export function createLauncherService(
     snippets.stop();
     scripts.stop();
     translate.stop();
+    screenshots.clear();
     // No place is kept for a panel that is gone, and the keyboard is put
     // back as it was.
     place.drop();
@@ -1703,6 +1758,9 @@ export function createLauncherService(
     face.syncMenuBar();
     pictureQueue.stop();
     void syncClipboard();
+    syncScreenshots().catch((error) =>
+      console.error('[launcher] Screenshots couldn’t be let go of:', error),
+    );
   };
 
   /** What can't be read, if anything, and what resetting it deletes: the
@@ -1731,6 +1789,7 @@ export function createLauncherService(
       pins: pins.rows(),
       permissions: permissions.list(),
       scripts: scripts.status(),
+      screenshots: captures.counts(),
       noMatchChoices: noMatchChoices(
         [...fallbackItems, ...scripts.fallbacks()],
         store.getSettings().noMatchRows,
@@ -1773,6 +1832,7 @@ export function createLauncherService(
       saveResults,
       confirmSeconds,
       justNow,
+      screenshotFinder,
       moveKeys,
       decimalSeparator,
       returnAfter,
@@ -1837,6 +1897,22 @@ export function createLauncherService(
       store.setSettings({ justNow });
       // Where screenshots go is read again, should it have moved.
       recentDirs = null;
+    }
+    if (
+      screenshotFinder !== undefined &&
+      screenshotFinder !== store.getSettings().screenshotFinder
+    ) {
+      if (screenshotFinder) {
+        store.setSettings({ screenshotFinder });
+        // On, its database is opened before Settings hears back, so a
+        // problem with it is said at once.
+        await syncScreenshots();
+      } else {
+        // Off only once what it kept is gone: if that can't be deleted it
+        // stays on, and Settings is told why.
+        await forgetScreenshots();
+        store.setSettings({ screenshotFinder });
+      }
     }
     // Each as asked: the next ↵, run and second ↵ follow them.
     if (returnOnFile !== undefined) store.setSettings({ returnOnFile });
@@ -1928,8 +2004,13 @@ export function createLauncherService(
       store.forgetWhere((itemId) => snippetIdOf(itemId) !== null);
       await removeOldImageFiles(clipboardImages, Date.now(), true);
       await clipPictures.removeFiles();
+      // The captures listed went with the database: no thumbnail of one
+      // is kept either, and its index stops until it is started afresh.
+      screenshots.forget();
+      await captures.stop();
     } finally {
       await syncClipboard();
+      await syncScreenshots();
     }
   };
 
@@ -2312,6 +2393,7 @@ export function createLauncherService(
       views.clear();
       translate.clear();
       characters.clear();
+      screenshots.clear();
     },
     // What was searched lately, for ↑ in the empty field: memory only.
     searched: (text) => {
@@ -2417,11 +2499,19 @@ export function createLauncherService(
         throw new Error('Not a list of icons');
       }
       const sites = keys.filter((key) => Favicons.owns(key));
-      const [ofApps, ofSites] = await Promise.all([
-        icons.get(keys.filter((key) => !Favicons.owns(key))),
+      // A thumbnail of Screenshot Finder's grid is asked for with them
+      // too, by a key of its own.
+      const shots = keys.filter((key) => ScreenshotFinder.owns(key));
+      const [ofApps, ofSites, ofShots] = await Promise.all([
+        icons.get(
+          keys.filter(
+            (key) => !Favicons.owns(key) && !ScreenshotFinder.owns(key),
+          ),
+        ),
         favicons.get(sites),
+        screenshots.thumbnailsFor(shots),
       ]);
-      return { ...ofApps, ...ofSites };
+      return { ...ofApps, ...ofSites, ...ofShots };
     },
     pillOf: (runId) => {
       const job = quickRuns.job(runId);
@@ -2561,6 +2651,7 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     saveResults,
     confirmSeconds,
     justNow,
+    screenshotFinder,
     moveKeys,
     decimalSeparator,
     returnAfter,
@@ -2620,6 +2711,11 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (typeof justNow !== 'boolean')
       throw new Error('justNow is not on or off');
     checked.justNow = justNow;
+  }
+  if (screenshotFinder !== undefined) {
+    if (typeof screenshotFinder !== 'boolean')
+      throw new Error('screenshotFinder is not on or off');
+    checked.screenshotFinder = screenshotFinder;
   }
   if (returnOnFile !== undefined) {
     if (returnOnFile !== 'open' && returnOnFile !== 'actions')

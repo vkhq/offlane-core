@@ -227,6 +227,10 @@ export interface CapturePageRequest {
    *  when empty. */
   query?: string;
   kind?: CaptureKind;
+  /** Only those taken at or after this time, and before that one, in
+   *  milliseconds; any time without. */
+  since?: number;
+  before?: number;
   /** Where the page before ended, as it said; the first page without. */
   cursor?: string;
   limit?: number;
@@ -279,6 +283,8 @@ const MAX_QUERY = 200;
 export function checkPageRequest(raw: unknown): {
   query: string;
   kind: CaptureKind | null;
+  since: number | null;
+  before: number | null;
   after: PagePlace | null;
   limit: number;
 } {
@@ -286,7 +292,7 @@ export function checkPageRequest(raw: unknown): {
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Not a page request');
   }
-  const { query, kind, cursor, limit, ...rest } = raw as Record<
+  const { query, kind, since, before, cursor, limit, ...rest } = raw as Record<
     string,
     unknown
   >;
@@ -296,6 +302,14 @@ export function checkPageRequest(raw: unknown): {
   }
   if (kind !== undefined && kind !== 'picture' && kind !== 'recording') {
     throw new Error('Not a kind of capture');
+  }
+  for (const time of [since, before]) {
+    if (
+      time !== undefined &&
+      (typeof time !== 'number' || !Number.isSafeInteger(time) || time < 0)
+    ) {
+      throw new Error('Not a time');
+    }
   }
   let after: PagePlace | null = null;
   if (cursor !== undefined) {
@@ -311,6 +325,8 @@ export function checkPageRequest(raw: unknown): {
   return {
     query: (query ?? '').slice(0, MAX_QUERY),
     kind: kind ?? null,
+    since: (since as number | undefined) ?? null,
+    before: (before as number | undefined) ?? null,
     after,
     limit: Math.min(limit ?? PAGE_SIZE, MAX_PAGE_SIZE),
   };
