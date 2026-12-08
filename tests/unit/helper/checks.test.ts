@@ -7,8 +7,10 @@ import {
   checkHelperPath,
   checkHelperRequest,
   checkHelperResult,
+  checkAudioState,
   checkLanguageTag,
   parseHelperLine,
+  parseWatchLine,
 } from '../../../shared/helper/checks';
 import {
   BASE_TIMEOUT_MS,
@@ -109,6 +111,11 @@ describe('helper requests', () => {
       },
       'probe-media': { file: '/a/in.mov' },
       'extract-audio': { media: '/a/in.mov', out: '/a/sound.wav' },
+      'audio-devices': {},
+      'audio-set': {
+        changes: [{ uid: 'BuiltInMic', side: 'input', muted: true }],
+        output: 'BuiltInSpeakers',
+      },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(
@@ -221,6 +228,25 @@ describe('helper requests', () => {
           subtitles: '/a/s.srt',
           out: '/a/o.mp4',
           size: 0.5,
+        },
+      ],
+      // Something to change, each side named, a volume from 0 to 1.
+      ['audio-devices', { all: true }],
+      ['audio-set', { changes: [] }],
+      ['audio-set', { changes: [{ uid: 'a', side: 'input' }] }],
+      ['audio-set', { changes: [{ uid: 'a', side: 'both', muted: true }] }],
+      ['audio-set', { changes: [{ uid: '', side: 'input', muted: true }] }],
+      ['audio-set', { changes: [{ uid: 'a', side: 'input', volume: 1.5 }] }],
+      ['audio-set', { changes: [{ uid: 'a', side: 'input', muted: 1 }] }],
+      ['audio-set', { changes: [], output: '' }],
+      [
+        'audio-set',
+        {
+          changes: Array.from({ length: LIMITS.audioDevices + 1 }, () => ({
+            uid: 'a',
+            side: 'input',
+            muted: true,
+          })),
         },
       ],
       ['nonsense', {}],
@@ -454,6 +480,123 @@ describe('helper lines', () => {
     ]) {
       assert.equal(parseHelperLine('transcribe', transcribe, bad), null, bad);
     }
+  });
+});
+
+describe('the sound devices, as the helper says them', () => {
+  const mic = {
+    uid: 'mic',
+    name: 'Microphone',
+    transport: 'usb',
+    headphones: false,
+    input: { muted: null, volume: 0.5 },
+    output: null,
+  };
+  const speakers = {
+    uid: 'speakers',
+    name: 'Speakers',
+    transport: 'built-in',
+    headphones: false,
+    input: null,
+    output: { muted: false, volume: 1 },
+  };
+  const state = { devices: [mic, speakers], output: 'speakers', input: 'mic' };
+
+  test('are copied, holding only what the protocol names', () => {
+    assert.deepEqual(
+      checkAudioState({
+        ...state,
+        extra: 1,
+        devices: [{ ...mic, secret: 'x' }, speakers],
+      }),
+      state,
+    );
+  });
+
+  test('a default that isn’t listed on its side is none', () => {
+    assert.deepEqual(
+      checkAudioState({ ...state, output: 'mic', input: 'gone' }),
+      { ...state, output: null, input: null },
+    );
+  });
+
+  test('a name with control characters is cleaned; one with none is named', () => {
+    const checked = checkAudioState({
+      devices: [
+        { ...mic, name: 'Mic\u0007One' },
+        { ...speakers, name: '' },
+      ],
+      output: null,
+      input: null,
+    });
+    assert.equal(checked?.devices[0].name, 'Mic One');
+    assert.equal(checked?.devices[1].name, 'Unnamed Device');
+  });
+
+  test('the wrong shape is refused', () => {
+    for (const bad of [
+      { ...state, devices: [mic, mic] },
+      { ...state, devices: [{ ...mic, transport: 'carrier pigeon' }] },
+      { ...state, devices: [{ ...mic, input: { muted: 'no', volume: 1 } }] },
+      { ...state, devices: [{ ...mic, input: { muted: null, volume: 2 } }] },
+      { ...state, devices: [{ ...mic, headphones: 1 }] },
+      { ...state, devices: [{ ...mic, uid: 7 }] },
+      { ...state, output: 7 },
+      { devices: 'all', output: null, input: null },
+    ]) {
+      assert.equal(checkAudioState(bad), null, JSON.stringify(bad));
+    }
+  });
+
+  test('a change failed only for a device it was asked to change', () => {
+    const request = {
+      changes: [{ uid: 'mic', side: 'input' as const, muted: true }],
+      output: 'speakers',
+    };
+    assert.deepEqual(
+      checkHelperResult('audio-set', request, {
+        state,
+        failed: ['mic', 'speakers'],
+      }),
+      { state, failed: ['mic', 'speakers'] },
+    );
+    assert.equal(
+      checkHelperResult('audio-set', request, { state, failed: ['other'] }),
+      null,
+    );
+  });
+
+  test('a watch’s lines: devices or an error, nothing else', () => {
+    assert.deepEqual(
+      parseWatchLine(
+        'watch-audio',
+        JSON.stringify({ type: 'devices', value: state }),
+      ),
+      { type: 'devices', value: state },
+    );
+    assert.deepEqual(
+      parseWatchLine(
+        'watch-audio',
+        JSON.stringify({ type: 'error', code: 'failed', message: 'No.' }),
+      ),
+      { type: 'error', code: 'failed', message: 'No.' },
+    );
+    for (const bad of [
+      'not JSON',
+      JSON.stringify({ type: 'progress', fraction: 0.5 }),
+      JSON.stringify({ type: 'result', value: state }),
+      JSON.stringify({ type: 'devices', value: { devices: 'none' } }),
+      JSON.stringify({ type: 'error', code: 'odd', message: 'No.' }),
+    ]) {
+      assert.equal(parseWatchLine('watch-audio', bad), null, bad);
+    }
+    assert.equal(
+      parseWatchLine(
+        'nonsense' as 'watch-audio',
+        JSON.stringify({ type: 'devices', value: state }),
+      ),
+      null,
+    );
   });
 });
 

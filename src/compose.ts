@@ -68,6 +68,7 @@ import { MacCapabilities } from './helper/capabilities';
 import { helperBinaryPath, runHelper } from './helper/run';
 import { SpeechLanguages } from './helper/speechLanguages';
 import { launcherNative } from './native/launcher';
+import { appSoundHelper } from './launcher/features/sound';
 import {
   createLauncherService,
   type LauncherFace,
@@ -1308,6 +1309,8 @@ export function composeCore(options: ComposeOptions): Core {
         trash: (file) => electron.shell.trashItem(file),
         pasteboard: electron.clipboard,
         native: launcherNative,
+        // Sound devices, through the Mac helper.
+        sound: () => appSoundHelper,
         appForLink: (url) => electron.app.appForLink(url),
         images: electron.images,
         notifier: electron.notifier,

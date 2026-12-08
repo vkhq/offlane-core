@@ -16,4 +16,6 @@ export interface TrayState {
   clipboard: 'off' | 'on' | 'paused';
   /** While the Mac is kept awake, how: "Staying Awake Until 15:42". */
   awake?: string;
+  /** While every microphone is muted. */
+  micsMuted?: true;
 }

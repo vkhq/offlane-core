@@ -402,6 +402,26 @@ describe(
       assert.equal(shown.length, 1);
     });
 
+    test('the menu bar says the microphones are muted while they are, and only then', () => {
+      const { core } = headless((made) => {
+        launcherOf(made).service.store.saveSound({
+          cycle: [],
+          speakerVolume: null,
+          micsMuted: true,
+          saved: [],
+        });
+      });
+      const { service } = launcherOf(core);
+      assert.equal(service.menu(null).micsMuted, true);
+      service.store.saveSound({
+        cycle: [],
+        speakerVolume: null,
+        micsMuted: false,
+        saved: [],
+      });
+      assert.ok(!('micsMuted' in service.menu(null)));
+    });
+
     test('the core’s shutdown writes what the launcher learnt at once', async () => {
       const { core, dir } = headless(() => {});
       // Held a second before it is written, as each change is.

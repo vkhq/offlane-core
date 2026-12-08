@@ -91,7 +91,14 @@ const STDERR_KEPT = 4096;
 /** The variables the helper is given: enough for macOS's frameworks to find
  *  the person's settings and a temporary folder, and nothing else of
  *  main's. */
-const PASSED_ON = ['HOME', 'TMPDIR', 'USER', 'LANG', 'LC_ALL', 'LC_CTYPE'];
+export const PASSED_ON = [
+  'HOME',
+  'TMPDIR',
+  'USER',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+];
 
 const notHere = 'The Mac helper isn’t available here.';
 const refused = 'The request to the Mac helper was turned away.';
@@ -116,11 +123,13 @@ type Task = {
 };
 
 /** Splits bytes into lines, refusing any longer than the protocol allows
- *  and more than it allows in all. A newline byte is never part of a
- *  longer UTF-8 character, so splitting on it before decoding is safe. */
-function lineReader(
+ *  and more than `most` in all (a watch, which goes on for as long as it
+ *  is wanted, has no total). A newline byte is never part of a longer
+ *  UTF-8 character, so splitting on it before decoding is safe. */
+export function lineReader(
   onLine: (line: string) => void,
   onTooLong: () => void,
+  most = MAX_ANSWER_BYTES,
 ): { push: (chunk: Buffer) => void; end: () => void } {
   let carry: Buffer[] = [];
   let carried = 0;
@@ -135,7 +144,7 @@ function lineReader(
     push(chunk) {
       if (stopped) return;
       total += chunk.length;
-      if (total > MAX_ANSWER_BYTES) return stop();
+      if (total > most) return stop();
       let from = 0;
       let nl: number;
       while ((nl = chunk.indexOf(0x0a, from)) !== -1) {
@@ -423,7 +432,7 @@ export function helperBinaryPath(where: {
 }
 
 /** The helper in the app, or null outside it (see ../appProcesses.ts). */
-function appHelperProgram(): HelperProgram | null {
+export function appHelperProgram(): HelperProgram | null {
   const app = appProcesses();
   return app ? { file: app.helper } : null;
 }

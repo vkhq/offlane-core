@@ -33,6 +33,12 @@ enum Commands {
       return try await LanguageCommands.generate(request)
     case "count-tokens":
       return try await LanguageCommands.countTokens(request)
+    case "audio-devices":
+      return try AudioCommands.devices(request)
+    case "audio-set":
+      return try AudioCommands.set(request)
+    case "watch-audio":
+      return try await AudioCommands.watch(request)
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")
     }

@@ -3,6 +3,9 @@
 // writes the request as one JSON line on its stdin, and the helper answers
 // with JSON lines on its stdout: progress as it goes, segments for a
 // transcript, and then one result or one error. Main ends it after that.
+// A watch is the one exception: it is sent `{}`, writes a line each time
+// what it watches changes, and ends only when told to, or when its stdin
+// closes, so one is never left behind by a main that has gone.
 //
 // Paths in requests are absolute and always made by main, never taken from
 // a page. Pure: no Electron, Node or React here.
@@ -21,7 +24,9 @@ export type HelperCommand =
   | 'replace-audio'
   | 'burn-subtitles'
   | 'probe-media'
-  | 'extract-audio';
+  | 'extract-audio'
+  | 'audio-devices'
+  | 'audio-set';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
@@ -37,7 +42,16 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'burn-subtitles',
   'probe-media',
   'extract-audio',
+  'audio-devices',
+  'audio-set',
 ];
+
+/** What the helper can be asked to watch: it then writes a line each time
+ *  what it watches changes, and goes on until main ends it or closes its
+ *  stdin. Never a result. */
+export type HelperWatchCommand = 'watch-audio';
+
+export const HELPER_WATCHES: readonly HelperWatchCommand[] = ['watch-audio'];
 
 /** Why the helper couldn't do what it was asked. */
 export type HelperErrorCode =
@@ -69,6 +83,74 @@ export const HELPER_ERROR_CODES: readonly HelperErrorCode[] = [
 
 /** A line of transcript, with its times in seconds from the start. */
 export type HelperSegment = { start: number; end: number; text: string };
+
+/** How a sound device is joined to the Mac, as Core Audio says. */
+export type AudioTransport =
+  | 'built-in'
+  | 'usb'
+  | 'bluetooth'
+  | 'hdmi'
+  | 'displayport'
+  | 'thunderbolt'
+  | 'airplay'
+  | 'virtual'
+  | 'aggregate'
+  | 'other';
+
+export const AUDIO_TRANSPORTS: readonly AudioTransport[] = [
+  'built-in',
+  'usb',
+  'bluetooth',
+  'hdmi',
+  'displayport',
+  'thunderbolt',
+  'airplay',
+  'virtual',
+  'aggregate',
+  'other',
+];
+
+/** One side of a sound device, its input or its output: whether it is
+ *  muted and its volume (0 to 1), each null where it can't be changed. */
+export interface AudioSide {
+  muted: boolean | null;
+  volume: number | null;
+}
+
+/** A sound device, by the id Core Audio keeps for it across reconnects. */
+export interface AudioDevice {
+  uid: string;
+  name: string;
+  transport: AudioTransport;
+  /** Worn on the head: headphones plugged into the Mac, or a set that
+   *  says it is headphones or a headset, or one on Bluetooth. */
+  headphones: boolean;
+  /** Null for a device with no input, or no output. */
+  input: AudioSide | null;
+  output: AudioSide | null;
+}
+
+/** The Mac's sound devices, and those sound goes to and comes from now. */
+export interface AudioState {
+  devices: AudioDevice[];
+  /** The uid of the default output, and of the default input; null for
+   *  none. */
+  output: string | null;
+  input: string | null;
+}
+
+/** A change to one side of a device. */
+export interface AudioChange {
+  uid: string;
+  side: 'input' | 'output';
+  muted?: boolean;
+  volume?: number;
+}
+
+/** One line the helper writes while watching. */
+export type HelperWatchLine =
+  | { type: 'devices'; value: AudioState }
+  | { type: 'error'; code: HelperErrorCode; message: string };
 
 /** One line the helper writes. */
 export type HelperLine =
@@ -156,6 +238,10 @@ export type HelperRequests = {
   /** A file's sound as 16 kHz mono 16-bit WAV at `out`, for speech
    *  recognition, without FFmpeg. */
   'extract-audio': { media: string; out: string };
+  /** The sound devices as they are now. */
+  'audio-devices': Record<string, never>;
+  /** Each change made, in order, then `output` made the default output. */
+  'audio-set': { changes: AudioChange[]; output?: string };
 };
 
 /** What each command answers with, in its result line. */
@@ -185,6 +271,11 @@ export type HelperResults = {
     audio: boolean;
   };
   'extract-audio': { seconds: number };
+  'audio-devices': AudioState;
+  /** The devices once changed, and the uid of each device whose change
+   *  macOS didn't make (the output's, if it couldn't be made the
+   *  default). */
+  'audio-set': { state: AudioState; failed: string[] };
 };
 
 /** The longest line main reads from the helper, in bytes. */

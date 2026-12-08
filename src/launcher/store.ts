@@ -113,6 +113,11 @@ import {
 } from '../../shared/launcher/idleCloser';
 import { isGap } from '../../shared/windows/layout';
 import { readWindowSets, type WindowSets } from '../../shared/windows/saved';
+import {
+  readSound,
+  SOUND_OFF,
+  type SoundKept,
+} from '../../shared/launcher/sound';
 import { JsonFile } from '../storage/json-file';
 
 /** launcher.json, version 1. */
@@ -171,6 +176,9 @@ export interface LauncherData {
   /** Idle App Closer: the apps quit once unused, and after how long; off
    *  while none is chosen. */
   idleCloser: IdleCloserKept;
+  /** Sound: the outputs Next Output goes through, the speakers' volume
+   *  once headphones go, and the microphones muted, with how each was. */
+  sound: SoundKept;
   /** Window Layouts: the layouts saved, and the person's own commands. */
   windowSets: WindowSets;
 }
@@ -216,6 +224,7 @@ const empty = (): LauncherData => ({
   displays: [],
   colours: [],
   idleCloser: { ...IDLE_CLOSER_OFF, apps: [] },
+  sound: { ...SOUND_OFF, cycle: [], saved: [] },
   windowSets: { layouts: [], commands: [] },
 });
 
@@ -667,9 +676,10 @@ export class LauncherStore {
   /**
    * What a backup carries of launcher.json: all of it but what belongs to
    * this Mac as it is now. Timers under way would be long over, its
-   * displays are no other Mac's, and no file turns on quitting apps; the scripts
-   * approved, their key and their folder are never carried, so that no file
-   * can approve a script or turn script commands on.
+   * displays and sound devices are no other Mac's, and no file turns on
+   * quitting apps or mutes microphones; the scripts approved, their key and
+   * their folder are never carried, so that no file can approve a script
+   * or turn script commands on.
    */
   backup(): Record<string, unknown> {
     const {
@@ -678,6 +688,7 @@ export class LauncherStore {
       scriptKey: _key,
       displays: _displays,
       idleCloser: _idleCloser,
+      sound: _sound,
       settings: { scriptsFolder: _folder, ...settings },
       ...rest
     } = this.snapshot();
@@ -687,8 +698,8 @@ export class LauncherStore {
   /**
    * Keeps what restoring a backup came to, read as the file on disk is, so
    * that nothing unsound is kept. The settings, the timers, the displays'
-   * arrangement, the apps quit when idle and all to do with scripts stay
-   * as they are here: settings are changed one by one,
+   * arrangement, the apps quit when idle, sound and all to do with scripts
+   * stay as they are here: settings are changed one by one,
    * each put into effect. The walkthrough and the hints are the backup's
    * only if `progress` says so. Written at once.
    */
@@ -703,12 +714,14 @@ export class LauncherStore {
       walkthrough,
       displays,
       idleCloser,
+      sound,
     } = this.data;
     this.data = {
       ...read,
       jobs,
       displays,
       idleCloser,
+      sound,
       scriptApprovals,
       ...(scriptKey !== undefined && { scriptKey }),
       settings,
@@ -741,6 +754,19 @@ export class LauncherStore {
    *  hand. */
   saveIdleCloser(kept: IdleCloserKept): void {
     this.data = { ...this.data, idleCloser: readIdleCloser(kept) };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** What Sound keeps. Read only. */
+  sound(): Readonly<SoundKept> {
+    return this.data.sound;
+  }
+
+  /** Keeps it, as it can be trusted; written at once, as the microphones
+   *  must be put back as they were even if the core stops next. */
+  saveSound(kept: SoundKept): void {
+    this.data = { ...this.data, sound: readSound(kept) };
     this.file.write(this.data);
     this.file.flush();
   }
@@ -1018,6 +1044,7 @@ export function readLauncherData(read: unknown): LauncherData {
   data.displays = readDisplays(read.displays) ?? [];
   data.colours = readKeptColours(read.colours);
   data.idleCloser = readIdleCloser(read.idleCloser);
+  data.sound = readSound(read.sound);
   data.windowSets = readWindowSets(read.windowSets);
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
