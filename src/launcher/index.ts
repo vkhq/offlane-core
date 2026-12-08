@@ -155,6 +155,7 @@ import { ClipboardView } from './features/clipboard/view';
 import { ClipboardWatcher } from './features/clipboard/watcher';
 import { Hints } from './features/hints';
 import { WalkthroughFeature } from './features/walkthrough';
+import { WindowLayouts } from './features/windowLayouts';
 import { Schemes } from './features/schemes';
 import { Pins } from './features/pins';
 import { recordQuickRun } from './features/quickHistory';
@@ -955,6 +956,12 @@ export function createLauncherService(
     changed: () => face.syncMenuBar(),
     locale: deps.locale,
   });
+  // Window Layouts. In the tests' hidden mode no window is ever moved.
+  const windows = new WindowLayouts({
+    native: () => (deps.hidden ? null : deps.native()),
+    trusted: (ask) => face.trusted(ask),
+    hidePanel,
+  });
   /** Every hour: what has been kept too long, and the pictures written out. */
   const sweepClipboard = async () => {
     await clipboardFeature.sweepDue();
@@ -1439,6 +1446,7 @@ export function createLauncherService(
     views,
     quicklinks,
     system,
+    windows,
     bindings,
     timers,
     quickRuns,
@@ -1685,6 +1693,7 @@ export function createLauncherService(
     quickRuns.forget();
     views.clear();
     system.clear();
+    windows.forget();
     clipboardView.clear();
     contents.clear();
     snippets.stop();

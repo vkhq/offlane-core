@@ -30,6 +30,7 @@ import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import { isSettingId } from './settingsPanes';
 import { SCRIPT_ACTIONS, scriptFallbackIdOf, scriptIdOf } from './scripts';
 import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
+import { WINDOW_COMMANDS } from '../windows/commands';
 import {
   pairOf,
   sourceRowOf,
@@ -218,6 +219,7 @@ export const APP_COMMANDS = [
     unlisted: true,
   },
   ...SYSTEM_COMMANDS,
+  ...WINDOW_COMMANDS,
 ] as const;
 
 export type CommandId = (typeof APP_COMMANDS)[number]['id'];

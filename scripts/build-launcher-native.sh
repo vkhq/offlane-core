@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the launcher's launcher_native.node (from src/native/launcher_native.mm
-# and input_source.mm), for Apple silicon and Intel. It uses only Node-API,
+# Builds the launcher's launcher_native.node (from src/native/launcher_native.mm,
+# input_source.mm and window_layout.mm), for Apple silicon and Intel. It uses only Node-API,
 # whose binary interface is stable, so it needs no rebuild for a new Electron.
 # Needs Xcode's command line tools, and Node installed with its headers (as
 # nvm does).
@@ -16,4 +16,5 @@ clang++ -std=c++17 -fobjc-arc -O2 -arch arm64 -arch x86_64 \
   -mmacosx-version-min=12.0 -bundle -undefined dynamic_lookup \
   -framework AppKit -framework ApplicationServices -framework Carbon -I "$headers" \
   "$root/src/native/launcher_native.mm" "$root/src/native/input_source.mm" \
+  "$root/src/native/window_layout.mm" \
   -o "$out/launcher_native.node"
