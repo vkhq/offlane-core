@@ -4,6 +4,7 @@
 // cache until the panel next hides; main acts only on items in it, so the
 // page names an app by id and never by a path. This is the pattern for
 // every later main-side source. No Electron import, so unit tests load it.
+import { appActions } from '../../shared/launcher/appActions';
 import { ITEM_ACTIONS } from '../../shared/launcher/commands';
 import type { FrecencyTable } from '../../shared/launcher/frecency';
 import {
@@ -42,7 +43,9 @@ export interface Learnt {
 }
 
 /** An app as a launcher row. Its other names (Code, for Visual Studio
- *  Code) are matched as keywords. */
+ *  Code) are matched as keywords. Its row lists what can be done to it
+ *  whether it runs or not: what is only for one that runs is asked for
+ *  with its actions, which look then. */
 export function appItem(app: AppEntry): LauncherItem {
   return {
     id: `app:${app.bundleId}`,
@@ -50,7 +53,7 @@ export function appItem(app: AppEntry): LauncherItem {
     title: app.name,
     keywords: app.altNames,
     icon: { type: 'cached', key: iconKey(app) },
-    actions: [...ITEM_ACTIONS.app],
+    actions: appActions(ITEM_ACTIONS.app, app, { running: false }),
   };
 }
 

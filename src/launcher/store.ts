@@ -346,10 +346,15 @@ export class LauncherStore {
   }
 
   /** Keeps an item's alias and hotkey, or forgets it if it has neither.
-   *  Written at once, as it was made by hand. */
-  saveBinding(itemId: string, { alias, hotkey }: Binding): void {
+   *  What its hotkey does goes with the hotkey. Written at once, as it was
+   *  made by hand. */
+  saveBinding(itemId: string, { alias, hotkey, does }: Binding): void {
     const { [itemId]: _before, ...rest } = this.data.bindings;
-    const binding = { ...(alias && { alias }), ...(hotkey && { hotkey }) };
+    const binding = {
+      ...(alias && { alias }),
+      ...(hotkey && { hotkey }),
+      ...(hotkey && does && { does }),
+    };
     this.data = {
       ...this.data,
       bindings: alias || hotkey ? { ...rest, [itemId]: binding } : rest,

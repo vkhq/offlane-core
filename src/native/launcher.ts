@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+import type { RunningApp } from '../../shared/launcher/appActions';
+
 /** Everything on the clipboard: for each item, its content by macOS type. */
 export type PasteboardItems = [type: string, data: Buffer][][];
 
@@ -48,6 +50,17 @@ export interface LauncherNative {
   currentInputSource?(): string | null;
   /** Switches the keyboard to one; whether macOS did. */
   selectInputSource?(id: string): boolean;
+  /** The apps that run and can be seen: those with a Dock icon or a place
+   *  in the menu bar (app_control.mm beside this). These three are missing
+   *  from a native part built before there were any: then no app is said
+   *  to run, and none is hidden or quit. */
+  runningApps?(): RunningApp[];
+  /** Hides an app, as ⌘H does; whether macOS took the request. */
+  hideApp?(pid: number): boolean;
+  /** Asks an app to quit, as ⌘Q does, so it may ask about unsaved changes
+   *  first; with `force`, ends it at once, and what wasn't saved is lost.
+   *  Whether macOS took the request. */
+  quitApp?(pid: number, force: boolean): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

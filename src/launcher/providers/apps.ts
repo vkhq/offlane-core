@@ -246,6 +246,27 @@ async function readEntry(
   };
 }
 
+/** An app's version as Finder shows it ("17.4"), from its Info.plist; null
+ *  if it can't be read or doesn't say. */
+export async function appVersion(
+  bundle: string,
+  readPlist: ReadPlist = readPlistWithPlutil,
+): Promise<string | null> {
+  const plist = await readPlist(
+    path.join(bundle, 'Contents', 'Info.plist'),
+  ).catch(() => null);
+  if (!plist || typeof plist !== 'object') return null;
+  const keys = plist as Record<string, unknown>;
+  for (const key of ['CFBundleShortVersionString', 'CFBundleVersion']) {
+    const value = keys[key];
+    // A line of sane length: it is shown as it is.
+    if (typeof value === 'string' && clean(value) && value.length <= 64) {
+      return clean(value).replace(/\s+/g, ' ');
+    }
+  }
+  return null;
+}
+
 /** A name without the invisible direction marks some carry (WhatsApp's
  *  starts with U+200E) and without spaces around it. */
 function clean(name: string): string {

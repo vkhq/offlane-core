@@ -46,6 +46,10 @@ import {
   checkAnswer,
 } from '../../shared/launcher/calc/types';
 import { Confirm } from '../../shared/launcher/confirm';
+import {
+  appOffers,
+  isRunningAppAction,
+} from '../../shared/launcher/appActions';
 import { formatAccelerator } from '../../shared/launcher/hotkey';
 import { fallbackUrl } from '../../shared/launcher/fallbacks';
 import { scriptFallbackIdOf } from '../../shared/launcher/scripts';
@@ -95,6 +99,7 @@ import { readOutputText } from '../tools/outputs';
 import type { ExternalTools } from '../engine/external';
 import type { SessionStore } from '../storage/sessions';
 import type { CopiedLink } from './copiedLink';
+import type { AppControl } from './features/appControl';
 import type { ItemBindings } from './features/bindings';
 import { PIN_ACTIONS, type Pins } from './features/pins';
 import type { Hints } from './features/hints';
@@ -248,6 +253,9 @@ export interface ActionDeps {
   walkthrough?: Pick<WalkthroughFeature, 'tried'>;
   /** The file made just now, offered as the panel shows. */
   recent?: RecentFiles;
+  /** Hides and quits apps that run, and says which do. Without it no app
+   *  is said to run, so none is hidden or quit here. */
+  appControl?: AppControl;
 }
 
 /** For each program that can turn tools on, whether it is on now. */
@@ -471,6 +479,14 @@ export async function runItem(
     if (!deps.characters) throw new Error('That isn’t offered');
     return deps.characters.run(run);
   }
+  // Nor hiding or quitting an app, or asking what it is: none of that is
+  // using it.
+  if (
+    run.kind === 'app' &&
+    (run.action === 'show-info' || isRunningAppAction(run.action))
+  ) {
+    return controlApp(run, deps);
+  }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
   const weight = run.action === ITEM_ACTIONS[run.kind][0] ? 1 : 0.7;
@@ -654,11 +670,14 @@ function actionName(itemId: string, catalog: ToolCatalog): string | null {
 
 /**
  * Does what ↵ does to an item, for its hotkey: with no panel. A tool takes
- * the files selected in Finder, if it can and that is turned on.
+ * the files selected in Finder, if it can and that is turned on. An app's
+ * hotkey may be set to show or hide it instead (`how` 'hotkey'); a link to
+ * an app only ever opens it.
  */
 export async function runHotkey(
   itemId: string,
   deps: ActionDeps,
+  how: 'hotkey' | 'link' = 'hotkey',
 ): Promise<RunResult> {
   if (nameOfItem(itemId, deps) === null) {
     throw new Error('What that hotkey was for isn’t there any more');
@@ -682,6 +701,14 @@ export async function runHotkey(
       { ...item, action: 'run-script', query: '' },
       { hotkey: true },
     );
+  }
+  if (item.kind === 'app' && how === 'hotkey' && deps.appControl) {
+    const app = deps.apps.lookup(itemId);
+    const mode = deps.bindings.hotkeyMode(itemId);
+    // Hidden, or nothing to hide: not a use of it, and nothing to say.
+    if (app && mode !== 'open' && deps.appControl.pressed(app, mode)) {
+      return { kind: 'done', hide: false };
+    }
   }
   if (item.kind === 'tool' && deps.store.getSettings().useFinderSelection) {
     const selected = await selectionForTool(item.toolId, (kinds) =>
@@ -715,7 +742,7 @@ export async function runDeepLink(
 ): Promise<RunResult> {
   const itemId = deepLinkItem(link, deps);
   if (itemId === null) throw new Error('That link doesn’t run anything');
-  return runHotkey(itemId, deps);
+  return runHotkey(itemId, deps, 'link');
 }
 
 /** The item a link runs, if it names one that is there and may be linked
@@ -1047,6 +1074,17 @@ export function listActions(
     tools,
     quickFor(pathsOf(item, deps), deps),
   ).filter(({ id }) => deps.pins?.offers(item.itemId, id) ?? true);
+  if (item.kind === 'app') {
+    // Hiding and quitting are for an app that runs now.
+    const app = deps.apps.lookup(item.itemId);
+    return actions.filter(({ id }) =>
+      !app
+        ? !isRunningAppAction(id)
+        : deps.appControl
+          ? deps.appControl.offers(app, id)
+          : appOffers(id, app, { running: false }) && id !== 'show-info',
+    );
+  }
   if (item.kind !== 'quicklink') return actions;
   // Filling in is for one that takes something.
   const { id } = item;
@@ -1105,6 +1143,24 @@ async function runApp(
     default:
       throw new Error('Not an action for an app');
   }
+}
+
+/**
+ * Hides an app that runs, quits it, or says what it is. As above, the app
+ * is the one main found for the id; whether it runs is asked of macOS now,
+ * never taken from the page.
+ */
+async function controlApp(
+  run: Extract<CheckedRun, { kind: 'app' }>,
+  deps: ActionDeps,
+): Promise<RunResult> {
+  const found = deps.apps.lookup(run.itemId);
+  if (!found) throw new Error('Unknown app');
+  if (!deps.appControl) throw new Error('That can’t be done on this Mac');
+  if (isRunningAppAction(run.action)) {
+    return deps.appControl.run(found, run.action);
+  }
+  return deps.views.push(await deps.appControl.info(found));
 }
 
 /**

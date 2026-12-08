@@ -11,11 +11,18 @@ import {
   sameAlias,
 } from '../../../shared/launcher/bindings';
 import {
+  hasHotkeyMode,
+  HOTKEY_MODE_TITLES,
+  HOTKEY_MODES,
+  type HotkeyMode,
+  isHotkeyMode,
+} from '../../../shared/launcher/appActions';
+import {
   quicklinkIdOf,
   quicklinkItemId,
 } from '../../../shared/launcher/quicklinks';
 import type { RunDone, RunResult } from '../../../shared/launcher/types';
-import type { FormResult } from '../../../shared/launcher/views';
+import type { FormField, FormResult } from '../../../shared/launcher/views';
 import type { LauncherStore } from '../store';
 import type { Views } from '../views';
 
@@ -226,7 +233,15 @@ export class ItemBindings {
     return null;
   }
 
+  /** What an item's hotkey does when pressed: for any but an app, and for
+   *  an app unless the person chose otherwise, what ↵ does. */
+  hotkeyMode(itemId: string): HotkeyMode {
+    const does = this.deps.store.bindings()[itemId]?.does;
+    return hasHotkeyMode(itemId) && does ? does : 'open';
+  }
+
   hotkeyForm(itemId: string): RunResult {
+    const modes = hasHotkeyMode(itemId);
     return this.deps.views.pushForm(
       {
         type: 'form',
@@ -240,22 +255,54 @@ export class ItemBindings {
             value: this.deps.store.bindings()[itemId]?.hotkey ?? '',
             hint: 'Press it, with ⌘, ⌃ or ⌥. It works in every app, without opening the launcher. ⌫ clears it.',
           },
+          // An app's can also show or hide it.
+          ...(modes
+            ? [
+                {
+                  id: 'does',
+                  kind: 'dropdown',
+                  label: 'When Pressed',
+                  value: this.hotkeyMode(itemId),
+                  options: HOTKEY_MODES.map((mode) => ({
+                    value: mode,
+                    label: HOTKEY_MODE_TITLES[mode],
+                  })),
+                  hint: 'Show or Hide hides the app if it is in front, and otherwise opens it. Hide never opens it.',
+                } satisfies FormField,
+              ]
+            : []),
         ],
       },
-      (values) => this.saveHotkey(itemId, String(values.hotkey)),
+      (values) =>
+        this.saveHotkey(
+          itemId,
+          String(values.hotkey),
+          modes ? values.does : undefined,
+        ),
     );
   }
 
-  private saveHotkey(itemId: string, hotkey: string): FormResult {
-    const wrong = this.setHotkey(itemId, hotkey);
+  private saveHotkey(
+    itemId: string,
+    hotkey: string,
+    does?: unknown,
+  ): FormResult {
+    if (does !== undefined && !isHotkeyMode(does)) {
+      return { kind: 'errors', errors: { does: 'Choose one of these' } };
+    }
+    const wrong = this.setHotkey(itemId, hotkey, does);
     if (wrong) return { kind: 'errors', errors: { hotkey: wrong } };
     return saved(hotkey ? 'Hotkey set' : 'Hotkey removed');
   }
 
-  /** Gives an item this hotkey, or none for an empty one. Why it can't be
-   *  had, if it can't; it throws for an item that isn't there. */
-  setHotkey(itemId: string, hotkey: string): string | null {
+  /** Gives an item this hotkey, or none for an empty one; for an app,
+   *  with what it does when pressed (as it was, if that isn't said). Why
+   *  it can't be had, if it can't; it throws for an item that isn't there. */
+  setHotkey(itemId: string, hotkey: string, does?: HotkeyMode): string | null {
     this.need(itemId);
+    if (does !== undefined && does !== 'open' && !hasHotkeyMode(itemId)) {
+      return 'Only an app’s hotkey can do that';
+    }
     const { store, hotkeys, on } = this.deps;
     const before = store.bindings()[itemId]?.hotkey;
     if (hotkey && hotkey !== before) {
@@ -274,7 +321,12 @@ export class ItemBindings {
         return `${MAX_HOTKEYS} items can have a hotkey at most`;
       }
     }
-    this.change(itemId, { hotkey: hotkey || undefined });
+    const mode = does ?? this.hotkeyMode(itemId);
+    const kept = store.bindings()[itemId]?.does;
+    this.change(itemId, {
+      hotkey: hotkey || undefined,
+      does: hotkey && mode !== 'open' ? mode : undefined,
+    });
     if (
       hotkey &&
       hotkey !== before &&
@@ -283,7 +335,7 @@ export class ItemBindings {
       !hotkeys.ok(itemId)
     ) {
       // Not to be had: as it was.
-      this.change(itemId, { hotkey: before });
+      this.change(itemId, { hotkey: before, does: kept });
       return 'Another app is using it, or macOS refused it';
     }
     return null;
@@ -330,10 +382,10 @@ export class ItemBindings {
    *  still there. A quicklink's alias is kept with it, and goes through
    *  setAlias instead. */
   drop(itemId: string, part: { alias?: boolean; hotkey?: boolean }): void {
-    const { alias, hotkey } = this.deps.store.bindings()[itemId] ?? {};
+    const { alias, hotkey, does } = this.deps.store.bindings()[itemId] ?? {};
     this.deps.store.saveBinding(itemId, {
       ...(!part.alias && { alias }),
-      ...(!part.hotkey && { hotkey }),
+      ...(!part.hotkey && { hotkey, does }),
     });
     this.sync();
   }

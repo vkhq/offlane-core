@@ -140,6 +140,7 @@ import {
   lookedKinds,
   type ReadPdf,
 } from './facts';
+import { AppControl } from './features/appControl';
 import { ItemBindings, ItemHotkeys } from './features/bindings';
 import { type KeysChange, KeysAndNames } from './features/keys';
 import {
@@ -182,6 +183,7 @@ import { Permissions } from './permissions';
 import {
   type AppEntry,
   AppIndex,
+  appVersion,
   DEFAULT_EXTRA_APPS,
   defaultRoots,
   scanApps,
@@ -1259,6 +1261,15 @@ export function createLauncherService(
       }),
     locale: deps.locale,
   });
+  // Hiding and quitting apps that run. Offlane's own is left alone.
+  const appControl = new AppControl({
+    native: deps.native,
+    fx,
+    ownBundleId: brand.appBundleId,
+    say: (title, body) => notify(title, body),
+    versionOf: (app) => appVersion(app.path),
+    locale: deps.locale,
+  });
   // Items' own aliases and hotkeys.
   const bindings: ItemBindings = new ItemBindings({
     store,
@@ -1465,6 +1476,7 @@ export function createLauncherService(
     scripts,
     translate,
     characters,
+    appControl,
     ready,
     launches,
     optionsOf,
