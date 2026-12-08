@@ -61,6 +61,32 @@ export interface LauncherNative {
    *  first; with `force`, ends it at once, and what wasn't saved is lost.
    *  Whether macOS took the request. */
   quitApp?(pid: number, force: boolean): boolean;
+  /** The window in front and where it is, in points from the main
+   *  display's top left (window_layout.mm beside this); null without
+   *  Accessibility, or with no window there. These three are missing from
+   *  a native part built before there were any: then no window is moved. */
+  focusedWindow?(): {
+    pid: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    resizable: boolean;
+    fullScreen: boolean;
+  } | null;
+  /** Moves an app's focused window; where the app then left it, or null
+   *  if it couldn't be moved. */
+  setWindowFrame?(
+    pid: number,
+    frame: { x: number; y: number; width: number; height: number },
+  ): { x: number; y: number; width: number; height: number } | null;
+  /** The displays: each whole, and the part of it without the menu bar
+   *  and the Dock. */
+  screens?(): {
+    id: number;
+    frame: { x: number; y: number; width: number; height: number };
+    visible: { x: number; y: number; width: number; height: number };
+  }[];
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

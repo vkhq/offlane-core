@@ -291,6 +291,8 @@ static napi_value Automation(napi_env env, napi_callback_info info) {
 void RegisterInputSource(napi_env env, napi_value exports);
 // The apps that run, and hiding and quitting one (app_control.mm).
 void RegisterAppControl(napi_env env, napi_value exports);
+// The window in front, the displays, and moving a window (window_layout.mm).
+void RegisterWindowLayout(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -305,5 +307,6 @@ NAPI_MODULE_INIT() {
   }
   RegisterInputSource(env, exports);
   RegisterAppControl(env, exports);
+  RegisterWindowLayout(env, exports);
   return exports;
 }

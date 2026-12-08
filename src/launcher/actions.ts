@@ -58,6 +58,7 @@ import {
   AUTOMATION_REFUSED_ID,
   isSystemCommand,
 } from '../../shared/launcher/systemCommands';
+import { isWindowCommand } from '../../shared/windows/commands';
 import { settingItems, settingUrl } from '../../shared/launcher/settingsPanes';
 import { FINDER_REFUSED_ID } from '../../shared/launcher/finder';
 import { ACCOUNT_PAGE, accountAllows } from './features/account';
@@ -118,6 +119,7 @@ import type { Characters } from './features/characters';
 import type { ScreenshotFinder } from './features/screenshotFinder';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
+import type { WindowLayouts } from './features/windowLayouts';
 import type { Timers } from './features/timers';
 import type { FileContents } from './providers/fileContents';
 import type { FileSearch, FoundFile } from './providers/files';
@@ -184,6 +186,8 @@ export interface ActionDeps {
   quicklinks: Quicklinks;
   /** The commands for the Mac itself. */
   system: SystemCommands;
+  /** Window Layouts. Without it no window is moved here. */
+  windows?: Pick<WindowLayouts, 'run'>;
   /** Whether sign-in is on in this run: the Offlane Account command runs
    *  only while it is. */
   accounts?: () => boolean;
@@ -1578,6 +1582,10 @@ async function runCommand(
 ): Promise<RunResult> {
   const id: CommandId = run.id;
   if (isSystemCommand(id)) return deps.system.run(id);
+  if (isWindowCommand(id)) {
+    if (!deps.windows) throw new Error('That isn’t offered');
+    return deps.windows.run(id);
+  }
   switch (id) {
     case 'command:calc-history':
       return calcHistory(deps);
