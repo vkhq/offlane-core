@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the launcher's launcher_native.node (from src/native/launcher_native.mm,
-# input_source.mm, app_control.mm, window_layout.mm, displays.mm, menus.mm, bluetooth.mm, colour_sampler.mm, idle_apps.mm, window_sets.mm, window_list.mm, system_stats.mm, window_watch.mm, notification_center.mm, input_tap.mm, work_sessions.mm and activity.mm), for Apple silicon and Intel. It uses only Node-API,
+# input_source.mm, app_control.mm, window_layout.mm, displays.mm, menus.mm, bluetooth.mm, colour_sampler.mm, idle_apps.mm, window_sets.mm, window_list.mm, system_stats.mm, window_watch.mm, notification_center.mm, input_tap.mm, work_sessions.mm, activity.mm and brightness.mm), for Apple silicon and Intel. It uses only Node-API,
 # whose binary interface is stable, so it needs no rebuild for a new Electron.
 # Needs Xcode's command line tools, and Node installed with its headers (as
 # nvm does).
@@ -35,4 +35,5 @@ clang++ -std=c++17 -fobjc-arc -O2 -arch arm64 -arch x86_64 \
   "$root/src/native/input_tap.mm" \
   "$root/src/native/work_sessions.mm" \
   "$root/src/native/activity.mm" \
+  "$root/src/native/brightness.mm" \
   -o "$out/launcher_native.node"

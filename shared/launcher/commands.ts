@@ -26,6 +26,7 @@ import {
 } from '../windows/windowList';
 import { isTravelId } from './travel';
 import { DISMISS_NOTIFICATIONS_COMMAND } from './notificationCenter';
+import { BRIGHTER_DISPLAY_COMMAND, DIMMER_DISPLAY_COMMAND } from './brightness';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
@@ -176,6 +177,8 @@ export const APP_COMMANDS = [
   UNMUTE_MICS_COMMAND,
   WINDOW_LIST_COMMAND,
   DISMISS_NOTIFICATIONS_COMMAND,
+  BRIGHTER_DISPLAY_COMMAND,
+  DIMMER_DISPLAY_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',

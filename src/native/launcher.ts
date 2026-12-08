@@ -300,6 +300,20 @@ export interface LauncherNative {
   thermalState?(): number;
   /** Every disk's bytes read and written; null where none could be read. */
   diskCounts?(): DiskCounts | null;
+  /** Whether the calls that reach an external display's I²C were found
+   *  on this Mac (brightness.mm beside this). These five are missing from
+   *  a native part built before there were any: then no display's
+   *  brightness is set. */
+  ddcReady?(): boolean;
+  /** The external displays, as shared/launcher/brightness.ts reads them. */
+  externalDisplays?(): unknown;
+  /** Writes DDC/CI bytes to the display with this UUID; whether it could. */
+  ddcWrite?(id: string, bytes: number[]): Promise<boolean>;
+  /** Writes DDC/CI bytes, waits for the display to answer, and reads
+   *  `length` bytes back; null if either failed. */
+  ddcRead?(id: string, bytes: number[], length: number): Promise<unknown>;
+  /** Where the pointer is, as the displays are placed. */
+  pointerLocation?(): unknown;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

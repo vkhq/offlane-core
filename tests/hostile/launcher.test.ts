@@ -210,11 +210,11 @@ describe('a launcher that turns on the person', { timeout: 120_000 }, () => {
     const random = seeded(11);
     const scopes = scopesOf(server.core.registry);
     // Not those that do something for the person (run a command, send a
-    // form, paste, drag, test the connection), nor those that put up a
-    // dialog and wait for the person to choose: a launcher may, and a
-    // fuzzer has no business to.
+    // form, paste, drag, test the connection, set a display), nor those
+    // that put up a dialog and wait for the person to choose: a launcher
+    // may, and a fuzzer has no business to.
     const acts =
-      /\.(run|submitForm|formTool|jobAction|paste|dragOut|undo|holdFiles|holdLink|chosen|choose|excludedApps\.add|chooseFolder|testConnection)$/;
+      /\.(run|submitForm|formTool|jobAction|paste|dragOut|undo|holdFiles|holdLink|chosen|choose|excludedApps\.add|chooseFolder|testConnection|setBrightness)$/;
     const names = [...scopes]
       .filter(([name, scope]) => scope === 'launcher' && !acts.test(name))
       .map(([name]) => name);

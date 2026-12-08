@@ -21,4 +21,6 @@ export interface TrayState {
   micsMuted?: true;
   /** While a work session runs. */
   workSession?: WorkSessionLine;
+  /** While External Display Brightness is on. */
+  brightness?: true;
 }

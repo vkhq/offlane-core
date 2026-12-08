@@ -106,6 +106,8 @@ export function fakeLauncherService() {
       samples: [],
       next: null,
     })),
+    brightness: answer('brightness', () => []),
+    setBrightness: answer('setBrightness'),
     cancelTimer: answer('cancelTimer'),
     pauseClipboard: answer('pauseClipboard'),
     resumeClipboard: answer('resumeClipboard'),

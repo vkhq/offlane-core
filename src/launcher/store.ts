@@ -647,6 +647,7 @@ export class LauncherStore {
       lastWindowKeep = [],
       dismissNotifications = false,
       activityHistory = true,
+      externalBrightness = false,
     } = this.data.settings;
     return {
       enabled,
@@ -688,6 +689,7 @@ export class LauncherStore {
       lastWindowKeep: [...lastWindowKeep],
       dismissNotifications,
       activityHistory,
+      externalBrightness,
     };
   }
 
@@ -939,6 +941,7 @@ export function readLauncherData(read: unknown): LauncherData {
       lastWindowKeep,
       dismissNotifications,
       activityHistory,
+      externalBrightness,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -994,6 +997,7 @@ export function readLauncherData(read: unknown): LauncherData {
     }
     // On is how it starts, and isn't kept.
     if (activityHistory === false) data.settings.activityHistory = false;
+    if (externalBrightness === true) data.settings.externalBrightness = true;
     const left = readExcluded(lastWindowKeep);
     if (left && left.length > 0) data.settings.lastWindowKeep = left;
     // A file from before there were sets has them as they start.
