@@ -174,7 +174,7 @@ describe('starting a sign-in', () => {
     const { url } = pending.begin();
     const parsed = new URL(url);
     assert.equal(parsed.origin, HOSTING);
-    assert.equal(parsed.pathname, '/desktop/sign-in');
+    assert.equal(parsed.pathname, '/sign-in');
     assert.deepEqual(
       [...parsed.searchParams.keys()],
       ['state', 'challenge', 'v'],

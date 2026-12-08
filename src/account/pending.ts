@@ -142,7 +142,7 @@ export function signInUrl(
     challenge,
     v: HAND_BACK_VERSION,
   });
-  return `${origin}/desktop/sign-in?${query.toString()}`;
+  return `${origin}/sign-in?${query.toString()}`;
 }
 
 function defaultTimer(run: () => void, ms: number): () => void {

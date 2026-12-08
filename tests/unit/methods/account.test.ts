@@ -329,10 +329,7 @@ describe('the account as methods', () => {
     const { call, begin, told } = rig();
     const { url } = await begin();
     const address = new URL(url);
-    assert.equal(
-      address.origin + address.pathname,
-      `${HOSTING}/desktop/sign-in`,
-    );
+    assert.equal(address.origin + address.pathname, `${HOSTING}/sign-in`);
     assert.deepEqual(
       [...address.searchParams.keys()],
       ['state', 'challenge', 'v'],
@@ -479,7 +476,7 @@ describe('the account as methods', () => {
   test('the manage page is the hosted one', async () => {
     const { call } = rig();
     assert.deepEqual(value(await call('account.manageUrl')), {
-      url: `${HOSTING}/desktop/account`,
+      url: `${HOSTING}/account`,
     });
   });
 

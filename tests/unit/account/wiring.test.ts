@@ -194,8 +194,13 @@ describe('the account in the composed core', () => {
           const { url } = value<{ url: string }>(
             await core.registry.call('account.signIn', app, {}),
           );
-          assert.ok(url.startsWith(`${project.hostingBase}/desktop/sign-in?`));
+          assert.ok(url.startsWith(`${project.hostingBase}/sign-in?`));
           assert.equal(told.at(-1)?.kind, 'signingIn');
+          // The account page sits beside the sign-in page, on the same site.
+          assert.deepEqual(
+            value(await core.registry.call('account.manageUrl', app, {})),
+            { url: `${project.hostingBase}/account` },
+          );
           // An AI app is refused, whatever its grant lists.
           const refused = await core.registry.call(
             'account.get',
