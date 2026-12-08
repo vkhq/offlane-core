@@ -47,6 +47,12 @@ import type {
 } from '../launcher/views';
 import type { WalkStep, Walkthrough } from '../launcher/walkthrough';
 import type { WindowActions } from '../launcher/window';
+import type {
+  PastSession,
+  WorkList,
+  WorkSessionLine,
+  WorkSessionsState,
+} from '../launcher/workSessions';
 import type { GaugeId, GaugeLine, GaugeMenu } from '../system/gauges';
 import type { JobStatus } from '../types';
 
@@ -73,6 +79,14 @@ export interface LauncherMenu {
    *  shows a red sign, and the menu offers Unmute All Microphones
    *  (`command:unmute-microphones`). Absent while they aren't. */
   micsMuted?: true;
+  /** While a work session runs: its goal, whether it is on a break, and
+   *  when the countdown shown ends (`until`). The commands Take a Break
+   *  (`command:work-session-break`), End Break
+   *  (`command:work-session-resume`) and End Work Session
+   *  (`command:end-work-session`, which answers `confirm` while there is
+   *  time left, to be run again once the person is sure) act on it.
+   *  Absent while none runs. */
+  workSession?: WorkSessionLine;
   /** What the core is doing in the background, each line as the menu
    *  shows it. Absent where the service doesn't run in the core. */
   background?: {
@@ -506,6 +520,35 @@ export interface LauncherMethods {
     params: undefined;
     result: LauncherSettingsState;
   };
+  /** Work Sessions: the one running, the lists saved, and the time kept
+   *  today, this week and in all. A session is started, paused and ended
+   *  by its commands (`command:start-work-session` and the rest). */
+  'launcher.workSessions.state': {
+    params: undefined;
+    result: WorkSessionsState;
+  };
+  /** Saves a list in place of any of its name, compared without case.
+   *  Apps without a bundle id and sites that aren't hosts are left out. A
+   *  session under way keeps the copy it started with. */
+  'launcher.workSessions.saveList': {
+    params: { list: WorkList };
+    result: WorkSessionsState;
+  };
+  'launcher.workSessions.deleteList': {
+    params: { name: string };
+    result: WorkSessionsState;
+  };
+  /** A page of the sessions that ended, the newest first: those that
+   *  ended before `before` (ms since 1970), if given. */
+  'launcher.workSessions.history': {
+    params: { before?: number };
+    result: { sessions: PastSession[]; more: boolean };
+  };
+  /** Forgets every session that ended. A face asks the person first. */
+  'launcher.workSessions.clearHistory': {
+    params: undefined;
+    result: WorkSessionsState;
+  };
 }
 
 export type LauncherMethodName = keyof LauncherMethods;
@@ -583,6 +626,11 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.scripts.openFolder': true,
   'launcher.scripts.chooseFolder': true,
   'launcher.scripts.turnOff': true,
+  'launcher.workSessions.state': true,
+  'launcher.workSessions.saveList': true,
+  'launcher.workSessions.deleteList': true,
+  'launcher.workSessions.history': true,
+  'launcher.workSessions.clearHistory': true,
 };
 
 export const launcherMethodNames = Object.freeze(

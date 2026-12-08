@@ -104,6 +104,11 @@ const goodParams: Record<string, unknown> = {
   'launcher.launcherPaths': { files: [{ token: 'abc' }] },
   'launcher.say': { note: 'Copied' },
   'launcher.openPage': { route: '/history' },
+  'launcher.workSessions.saveList': {
+    list: { name: 'Distractions', mode: 'block', apps: [], sites: [] },
+  },
+  'launcher.workSessions.deleteList': { name: 'Distractions' },
+  'launcher.workSessions.history': { before: 1_700_000_000_000 },
 };
 
 describe('the launcher as methods', () => {
@@ -351,6 +356,25 @@ describe('the launcher as methods', () => {
       ['launcher.permissions.request', { name: 'camera' }],
       ['launcher.scripts.turnOff', { folder: '/tmp' }],
       ['launcher.nextTimer', { id: 't1' }],
+      ['launcher.workSessions.state', { all: true }],
+      ['launcher.workSessions.saveList', {}],
+      ['launcher.workSessions.saveList', { list: 'Distractions' }],
+      ['launcher.workSessions.saveList', { list: { name: 'A', path: '/' } }],
+      ['launcher.workSessions.saveList', { list: { name: 'A', apps: 'x' } }],
+      [
+        'launcher.workSessions.saveList',
+        { list: { name: 'A', sites: Array(501).fill('example.com') } },
+      ],
+      [
+        'launcher.workSessions.saveList',
+        { list: { name: 'x'.repeat(200_001) } },
+      ],
+      ['launcher.workSessions.deleteList', { name: 3 }],
+      ['launcher.workSessions.deleteList', { name: 'x'.repeat(201) }],
+      ['launcher.workSessions.history', { before: -1 }],
+      ['launcher.workSessions.history', { before: '1' }],
+      ['launcher.workSessions.history', { page: 2 }],
+      ['launcher.workSessions.clearHistory', { confirm: true }],
       ['launcher.gauges', { id: 'cpu' }],
       ['launcher.gaugeMenu', {}],
       ['launcher.gaugeMenu', { id: 'gpu' }],

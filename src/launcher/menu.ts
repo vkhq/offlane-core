@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the menu bar icon's menu lists, as the launcher's service says it;
 // the screen draws it (../screen/trayMenu.ts). Types only.
+import type { WorkSessionLine } from '../../shared/launcher/workSessions';
 import type { JobStatus } from '../../shared/types';
 
 export interface TrayState {
@@ -18,4 +19,6 @@ export interface TrayState {
   awake?: string;
   /** While every microphone is muted. */
   micsMuted?: true;
+  /** While a work session runs. */
+  workSession?: WorkSessionLine;
 }
