@@ -12,6 +12,7 @@ import { ENGINE_DOWNLOADS_IPC } from '../engineDownloads';
 import { ENGINE_IPC } from '../engines';
 import { MAC_IPC } from '../helper/reasons';
 import { IPC } from '../ipc';
+import { TWEAKS_TOPIC } from '../tweaks/types';
 import { USAGE_TOPIC } from '../usage/api';
 import { launcherTopicNames, type LauncherTopic } from './launcherApi';
 import type { Scope } from './scopes';
@@ -132,6 +133,8 @@ export const topicRules = Object.freeze({
   [USAGE_TOPIC]: { scope: 'usage', kind: 'state' },
   // What `account.get` answers, told whenever it changes. Never a token.
   [ACCOUNT_TOPIC]: { scope: 'account', kind: 'state' },
+  // Tweaks changed: those holding what `tweaks.list` needs ask again.
+  [TWEAKS_TOPIC]: { scope: 'settings', kind: 'ping' },
   ...launcherRules,
 } satisfies Record<string, TopicRule>) as Readonly<Record<Topic, TopicRule>>;
 
@@ -152,6 +155,7 @@ export type Topic =
   | typeof APP_SHOW_TOPIC
   | typeof USAGE_TOPIC
   | typeof ACCOUNT_TOPIC
+  | typeof TWEAKS_TOPIC
   | LauncherTopic;
 
 export const topicNames: readonly Topic[] = Object.freeze(
