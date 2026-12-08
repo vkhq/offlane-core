@@ -165,6 +165,7 @@ import { Snippets } from './features/snippets';
 import { type AppSettings, BACKUP_JOB, Backups } from './features/backup';
 import { Translate, type TranslationEngine } from './features/translate';
 import { Characters } from './features/characters';
+import { DisplayKeeper } from './features/displayKeeper';
 import { readCharacterNames } from './features/characterNames';
 import { SystemCommands } from './features/system';
 import {
@@ -870,6 +871,14 @@ export function createLauncherService(
     hidden: deps.hidden,
   });
 
+  // The displays, kept arranged as the person saved them.
+  const displays = new DisplayKeeper({
+    native: deps.native,
+    kept: () => store.displays(),
+    keep: (kept) => store.saveDisplays(kept),
+    hidden: deps.hidden,
+  });
+
   /** Has the person choose files, which are held, or added to those held. */
   const chooseFiles = async () => {
     const chosen = await face.choose('files');
@@ -1465,6 +1474,7 @@ export function createLauncherService(
     scripts,
     translate,
     characters,
+    displays,
     ready,
     launches,
     optionsOf,
@@ -1658,6 +1668,7 @@ export function createLauncherService(
     apps = startApps();
     face.syncMenuBar();
     pictureQueue.start();
+    displays.start();
     void syncClipboard();
     snippets
       .start()
@@ -1694,6 +1705,8 @@ export function createLauncherService(
     // back as it was.
     place.drop();
     inputSwitch.hid();
+    // The displays aren't put back while it is off.
+    displays.stop();
     // Its panel, hotkey and pill go for good, not just hidden.
     face.turnOff();
     // No panel shows from here on, so no time in view is counted.
@@ -1944,6 +1957,8 @@ export function createLauncherService(
     // The person's schemes went with the rest: the launcher is drawn by
     // its own colours again.
     schemes.forgotten();
+    // The displays' arrangement went too: they are watched no more.
+    displays.sync();
     setConfirmTime(store.getSettings().confirmSeconds * 1000);
     // The settings are the defaults now, so they are put into effect.
     const { enabled, hotkey } = store.getSettings();
@@ -2486,6 +2501,7 @@ export function createLauncherService(
     stop: () => {
       scheduler.stop();
       system.stop();
+      displays.stop();
       intake.stop();
       apps?.close();
       apps = null;

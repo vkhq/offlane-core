@@ -8,6 +8,7 @@ import {
   type CharacterRow,
 } from './characters/view';
 import type { Separators } from './calc/nl';
+import { FORGET_DISPLAYS_COMMAND, SAVE_DISPLAYS_COMMAND } from './displays';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
@@ -128,6 +129,8 @@ export const APP_COMMANDS = [
   PASTE_PLAIN_COMMAND,
   TRANSLATE_COMMAND,
   CHARACTER_FINDER_COMMAND,
+  SAVE_DISPLAYS_COMMAND,
+  FORGET_DISPLAYS_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',

@@ -110,6 +110,7 @@ import type { ScriptCommands } from './features/scripts';
 import type { Backups } from './features/backup';
 import type { Snippets } from './features/snippets';
 import type { Characters } from './features/characters';
+import type { DisplayKeeper } from './features/displayKeeper';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { Timers } from './features/timers';
@@ -209,6 +210,9 @@ export interface ActionDeps {
   /** Character Finder's grid and its cells out now. Without it no
    *  character is found here. */
   characters?: Characters;
+  /** Keeps the displays arranged as saved. Without it no arrangement is
+   *  saved here. */
+  displays?: Pick<DisplayKeeper, 'save' | 'forget'>;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -1391,6 +1395,10 @@ Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, 
 
 **Character Finder** lists every emoji and symbol in a grid, with those you used lately first. Type a name or a word for one, in English or your Mac’s language, and move with the arrow keys. **↵** pastes the one selected into the app you are in, once Accessibility is allowed in Settings › Launcher, and **⌘C** copies it. **⌘P** shows one group. **⌘K › Choose Skin Tone…** sets the tone for every character that takes one, and **Set Search Words…** gives a character words of your own to find it by.
 
+## Displays
+
+**Save Display Arrangement** remembers where each of your displays is. When the same displays come back arranged another way, after sleep or a cable pulled, Offlane puts them back, while the launcher is on. Other displays are left as they are. **Forget Display Arrangement** stops it.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1533,6 +1541,12 @@ async function runCommand(
     case 'command:character-finder':
       if (!deps.characters) throw new Error('That isn’t offered');
       return deps.characters.open();
+    case 'command:save-display-arrangement':
+      if (!deps.displays) throw new Error('That isn’t offered');
+      return deps.displays.save();
+    case 'command:forget-display-arrangement':
+      if (!deps.displays) throw new Error('That isn’t offered');
+      return deps.displays.forget();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':
