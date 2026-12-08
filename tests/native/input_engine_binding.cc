@@ -7,7 +7,8 @@
 //
 //   parse(rules)          the reason the rules are refused, or null
 //   run(rules, events)    plays events (JSON) through one engine, and gives
-//                         back what it did with each (JSON)
+//                         back what it did with each (JSON): keys, mouse
+//                         buttons, drags and scrolling
 #include <node_api.h>
 
 #include <cstdio>
@@ -69,6 +70,14 @@ std::string Utf8Of(const std::u32string &text) {
     }
   }
   return out;
+}
+
+// A number as JSON: the tests use whole numbers and halves, which print
+// exactly.
+std::string Number(double value) {
+  char text[32];
+  snprintf(text, sizeof text, "%.17g", value);
+  return text;
 }
 
 std::string ModNames(uint32_t mods) {
@@ -141,27 +150,66 @@ napi_value Run(napi_env env, napi_callback_info info) {
       out += "{}";
       continue;
     }
-    input::KeyEvent event;
-    event.type = type == "up" ? input::KeyEvent::kUp : type == "flags" ? input::KeyEvent::kFlags : input::KeyEvent::kDown;
-    event.key = (int)number("key");
-    input::detail::ReadMods(item.Field("mods"), &event.mods);
-    const input::Json *repeat = item.Field("repeat");
-    event.repeat = repeat && repeat->boolean;
-    input::Decode(text("chars"), &event.chars);
-    event.at = number("at");
-    input::Outcome outcome = engine.Key(event, app);
+    input::Outcome outcome;
+    bool scrolled = false;
+    if (type == "mouse-down" || type == "mouse-up" || type == "drag") {
+      input::MouseEvent event;
+      event.type = type == "mouse-down" ? input::MouseEvent::kDown
+                   : type == "mouse-up" ? input::MouseEvent::kUp
+                                        : input::MouseEvent::kDrag;
+      event.button = (int)number("button");
+      input::detail::ReadMods(item.Field("mods"), &event.mods);
+      event.x = number("x");
+      event.y = number("y");
+      event.at = number("at");
+      outcome = engine.Button(event, app);
+    } else if (type == "scroll") {
+      input::ScrollEvent event;
+      event.dx = number("dx");
+      event.dy = number("dy");
+      const input::Json *continuous = item.Field("continuous");
+      event.continuous = continuous && continuous->boolean;
+      event.device = (uint64_t)number("device");
+      input::detail::ReadMods(item.Field("mods"), &event.mods);
+      event.at = number("at");
+      outcome = engine.Scroll(event, app);
+      scrolled = true;
+    } else {
+      input::KeyEvent event;
+      event.type =
+          type == "up" ? input::KeyEvent::kUp : type == "flags" ? input::KeyEvent::kFlags : input::KeyEvent::kDown;
+      event.key = (int)number("key");
+      input::detail::ReadMods(item.Field("mods"), &event.mods);
+      const input::Json *repeat = item.Field("repeat");
+      event.repeat = repeat && repeat->boolean;
+      input::Decode(text("chars"), &event.chars);
+      event.at = number("at");
+      outcome = engine.Key(event, app);
+    }
     out += "{\"action\":";
     out += outcome.action == input::Outcome::kDrop ? "\"drop\"" : outcome.action == input::Outcome::kChange ? "\"change\"" : "\"pass\"";
-    if (outcome.action == input::Outcome::kChange) {
+    if (outcome.action == input::Outcome::kChange && scrolled) {
+      out += std::string(",\"flip\":[") + (outcome.flipX ? "\"x\"" : "") +
+             (outcome.flipX && outcome.flipY ? "," : "") + (outcome.flipY ? "\"y\"" : "") + "]";
+    } else if (outcome.action == input::Outcome::kChange) {
       out += ",\"key\":" + std::to_string(outcome.key) + ",\"mods\":" + ModNames(outcome.mods);
     }
     out += ",\"matches\":[";
     for (size_t i = 0; i < outcome.matches.size(); i++) {
+      const input::Match &match = outcome.matches[i];
       if (i) out += ",";
       out += "[";
-      Quote(outcome.matches[i].kind, &out);
+      Quote(match.kind, &out);
       out += ",";
-      Quote(outcome.matches[i].id, &out);
+      Quote(match.id, &out);
+      if (match.hasPoint) {
+        out += ",{\"x\":" + Number(match.x) + ",\"y\":" + Number(match.y) + "}";
+      }
+      if (match.hasScroll) {
+        out += ",{\"dx\":" + Number(match.dx) + ",\"dy\":" + Number(match.dy) +
+               ",\"continuous\":" + (match.continuous ? "true" : "false") + ",\"device\":\"" +
+               (match.device ? std::to_string(match.device) : std::string()) + "\"}";
+      }
       out += "]";
     }
     out += "],\"typed\":";

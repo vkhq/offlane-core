@@ -57,6 +57,12 @@ struct Report {
   double at = 0;
   bool on = false;
   int count = 0;
+  bool hasPoint = false;
+  double x = 0, y = 0;
+  bool hasScroll = false;
+  double dx = 0, dy = 0;
+  bool continuous = false;
+  uint64_t device = 0;
 };
 
 napi_threadsafe_function gReport = nullptr;
@@ -74,6 +80,18 @@ void CallReport(napi_env env, napi_value fn, void *context, void *data) {
       napi_set_named_property(env, object, "id", TapStr(env, report->id));
       napi_set_named_property(env, object, "app", TapStr(env, report->app));
       napi_set_named_property(env, object, "at", TapNum(env, report->at));
+      if (report->hasPoint) {
+        napi_set_named_property(env, object, "x", TapNum(env, report->x));
+        napi_set_named_property(env, object, "y", TapNum(env, report->y));
+      }
+      if (report->hasScroll) {
+        napi_set_named_property(env, object, "dx", TapNum(env, report->dx));
+        napi_set_named_property(env, object, "dy", TapNum(env, report->dy));
+        napi_set_named_property(env, object, "continuous", TapBool(env, report->continuous));
+        // As a string: a 64-bit id doesn't always fit in a JavaScript number.
+        napi_set_named_property(env, object, "device",
+                                TapStr(env, report->device ? std::to_string(report->device) : std::string()));
+      }
     }
     napi_value undefined; napi_get_undefined(env, &undefined);
     napi_call_function(env, undefined, fn, 1, &object, nullptr);
@@ -163,6 +181,99 @@ std::u32string CharsOf(CGEventRef event) {
   return chars;
 }
 
+void SendMatches(std::vector<input::Match> &matches, const std::string &app) {
+  if (matches.empty()) return;
+  double at = WallMs();
+  for (auto &match : matches) {
+    Report *report = new Report;
+    report->kind = std::move(match.kind);
+    report->id = std::move(match.id);
+    report->app = app;
+    report->at = at;
+    report->hasPoint = match.hasPoint;
+    report->x = match.x;
+    report->y = match.y;
+    report->hasScroll = match.hasScroll;
+    report->dx = match.dx;
+    report->dy = match.dy;
+    report->continuous = match.continuous;
+    report->device = match.device;
+    Send(report);
+  }
+}
+
+// Which button a mouse event is about: the left and right ones by their
+// type, the rest by the number macOS gives them.
+int ButtonOf(CGEventType type, CGEventRef event) {
+  if (type == kCGEventLeftMouseDown || type == kCGEventLeftMouseUp || type == kCGEventLeftMouseDragged) return 0;
+  if (type == kCGEventRightMouseDown || type == kCGEventRightMouseUp || type == kCGEventRightMouseDragged) return 1;
+  return (int)CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
+}
+
+// The device a scroll came from: the registry id of the input device macOS
+// read it from. This field isn't in the public headers, so a macOS update
+// could take it away; it then reads as 0, and the device is said to be
+// unknown rather than anything failing.
+constexpr CGEventField kSenderIdField = (CGEventField)87;
+
+// Turns scrolling round on one axis. Each of the three ways macOS gives the
+// distance is set, lines first, so the others aren't worked out again from
+// it afterwards.
+void FlipAxis(CGEventRef event, CGEventField lines, CGEventField fixed, CGEventField points) {
+  CGEventSetIntegerValueField(event, lines, -CGEventGetIntegerValueField(event, lines));
+  CGEventSetDoubleValueField(event, fixed, -CGEventGetDoubleValueField(event, fixed));
+  CGEventSetIntegerValueField(event, points, -CGEventGetIntegerValueField(event, points));
+}
+
+CGEventRef Clicked(CGEventType type, CGEventRef event) {
+  input::MouseEvent mouse;
+  switch (type) {
+    case kCGEventLeftMouseDown: case kCGEventRightMouseDown: case kCGEventOtherMouseDown:
+      mouse.type = input::MouseEvent::kDown; break;
+    case kCGEventLeftMouseUp: case kCGEventRightMouseUp: case kCGEventOtherMouseUp:
+      mouse.type = input::MouseEvent::kUp; break;
+    default:
+      mouse.type = input::MouseEvent::kDrag; break;
+  }
+  mouse.button = ButtonOf(type, event);
+  mouse.mods = ModsOf(CGEventGetFlags(event));
+  CGPoint point = CGEventGetLocation(event);
+  mouse.x = point.x;
+  mouse.y = point.y;
+  mouse.at = UptimeMs();
+  std::string app = Front();
+  input::Outcome outcome = gEngine.Button(mouse, app);
+  SendMatches(outcome.matches, app);
+  if (gActive && outcome.action == input::Outcome::kDrop) return nullptr;
+  return event;
+}
+
+CGEventRef Scrolled(CGEventRef event) {
+  input::ScrollEvent scroll;
+  scroll.dx = (double)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2);
+  scroll.dy = (double)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1);
+  scroll.continuous = CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous) != 0;
+  scroll.device = (uint64_t)CGEventGetIntegerValueField(event, kSenderIdField);
+  scroll.mods = ModsOf(CGEventGetFlags(event));
+  scroll.at = UptimeMs();
+  std::string app = Front();
+  input::Outcome outcome = gEngine.Scroll(scroll, app);
+  SendMatches(outcome.matches, app);
+  if (!gActive) return event;
+  if (outcome.action == input::Outcome::kDrop) return nullptr;
+  if (outcome.action == input::Outcome::kChange) {
+    if (outcome.flipY) {
+      FlipAxis(event, kCGScrollWheelEventDeltaAxis1, kCGScrollWheelEventFixedPtDeltaAxis1,
+               kCGScrollWheelEventPointDeltaAxis1);
+    }
+    if (outcome.flipX) {
+      FlipAxis(event, kCGScrollWheelEventDeltaAxis2, kCGScrollWheelEventFixedPtDeltaAxis2,
+               kCGScrollWheelEventPointDeltaAxis2);
+    }
+  }
+  return event;
+}
+
 CGEventRef Tapped(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
   if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
     // macOS turns a tap off if it seems slow; it is turned straight back on,
@@ -176,9 +287,15 @@ CGEventRef Tapped(CGEventTapProxy proxy, CGEventType type, CGEventRef event, voi
   }
   // Keys Offlane posts itself, as when it pastes, aren't the person's.
   if (CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID) == getpid()) return event;
-  if (type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown || type == kCGEventOtherMouseDown) {
-    gEngine.Pointer();
-    return event;
+  switch (type) {
+    case kCGEventLeftMouseDown: case kCGEventLeftMouseUp: case kCGEventLeftMouseDragged:
+    case kCGEventRightMouseDown: case kCGEventRightMouseUp: case kCGEventRightMouseDragged:
+    case kCGEventOtherMouseDown: case kCGEventOtherMouseUp: case kCGEventOtherMouseDragged:
+      return Clicked(type, event);
+    case kCGEventScrollWheel:
+      return Scrolled(event);
+    default:
+      break;
   }
   if (type != kCGEventKeyDown && type != kCGEventKeyUp && type != kCGEventFlagsChanged) return event;
 
@@ -194,17 +311,7 @@ CGEventRef Tapped(CGEventTapProxy proxy, CGEventType type, CGEventRef event, voi
   if (type == kCGEventKeyDown) key.chars = CharsOf(event);
   std::string app = Front();
   input::Outcome outcome = gEngine.Key(key, app);
-  if (!outcome.matches.empty()) {
-    double at = WallMs();
-    for (auto &match : outcome.matches) {
-      Report *report = new Report;
-      report->kind = std::move(match.kind);
-      report->id = std::move(match.id);
-      report->app = app;
-      report->at = at;
-      Send(report);
-    }
-  }
+  SendMatches(outcome.matches, app);
   if (!gActive) return event;
   if (outcome.action == input::Outcome::kDrop) return nullptr;
   if (outcome.action == input::Outcome::kChange) {

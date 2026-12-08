@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <string>
@@ -322,6 +323,42 @@ struct Trigger {
   AppFilter apps;
 };
 
+// Mouse buttons are numbered as macOS numbers them: 0 the left, 1 the right,
+// 2 the middle, then the extra ones.
+constexpr int kLeftButton = 0;
+constexpr int kMaxButton = 31;
+
+struct ButtonRule {
+  std::string id;
+  int button = 0;
+  uint32_t mods = 0;
+  bool up = false;    // Also say when it is let go of.
+  bool drop = false;  // The press, its drags and its release never reach the app.
+  AppFilter apps;
+};
+
+struct DragRule {
+  std::string id;
+  int button = 0;
+  uint32_t mods = 0;
+  double ms = 0;  // Said at most this often.
+  AppFilter apps;
+};
+
+struct ScrollRule {
+  enum Change { kWatch, kDrop, kInvert, kInvertX, kInvertY };
+  std::string id;
+  // Only from a trackpad or multi-touch mouse (1), only from a notched wheel
+  // (0), or from either (-1).
+  int continuous = -1;
+  uint32_t mods = 0;
+  Change change = kWatch;
+  double ms = 0;  // For watching: said at most this often.
+  AppFilter apps;
+
+  bool Takes(bool fromContinuous) const { return continuous < 0 || (continuous == 1) == fromContinuous; }
+};
+
 // Every trigger, stored backwards, so that what was just typed is walked from
 // its end and each trigger it ends with is found in one pass.
 class TriggerTrie {
@@ -374,10 +411,22 @@ struct Rules {
   TriggerTrie trie;
   // Triggers match only once one of these follows them; empty for at once.
   std::u32string delimiters;
+  std::vector<ButtonRule> buttons;
+  std::vector<DragRule> drags;
+  std::vector<ScrollRule> scrolls;
 
   // Whether events must be changed or dropped, which needs a tap that may
   // change them, and so Accessibility as well as Input Monitoring.
-  bool Active() const { return !remaps.empty() || !swallow.empty(); }
+  bool Active() const {
+    if (!remaps.empty() || !swallow.empty()) return true;
+    for (const auto &rule : buttons) {
+      if (rule.drop) return true;
+    }
+    for (const auto &rule : scrolls) {
+      if (rule.change != ScrollRule::kWatch) return true;
+    }
+    return false;
+  }
 };
 
 // The limits shared/input/rules.ts holds the core to.
@@ -388,6 +437,9 @@ constexpr size_t kMaxApps = 64;
 constexpr size_t kMaxIdLength = 128;
 constexpr size_t kMaxDelimiters = 16;
 constexpr double kMinDoubleMs = 100, kMaxDoubleMs = 1000;
+// How often a drag or scrolling may be said, and how often when a rule
+// doesn't say.
+constexpr double kMinReportMs = 8, kMaxReportMs = 1000, kDragMs = 50, kScrollMs = 100;
 // What is kept of what was typed in each app.
 constexpr size_t kBufferLength = 64;
 // How many apps' typing is kept at once; the one used longest ago goes.
@@ -458,6 +510,42 @@ inline const Json *List(const Json &root, const char *name, size_t max) {
   const Json *list = root.Field(name);
   if (!list || list->type != Json::Array || list->items.size() > max) return nullptr;
   return list;
+}
+
+inline bool ReadButton(const Json *value, int *button) {
+  if (!value || value->type != Json::Number) return false;
+  double n = value->number;
+  if (n < 0 || n > kMaxButton || n != (double)(int)n) return false;
+  *button = (int)n;
+  return true;
+}
+
+// A time to be said by, or the default where it is left out.
+inline bool ReadReportMs(const Json *value, double fallback, double *ms) {
+  if (!value) {
+    *ms = fallback;
+    return true;
+  }
+  if (value->type != Json::Number || value->number < kMinReportMs || value->number > kMaxReportMs) return false;
+  *ms = value->number;
+  return true;
+}
+
+inline bool ReadFlag(const Json *value, bool *flag) {
+  if (!value) return true;
+  if (value->type != Json::Bool) return false;
+  *flag = value->boolean;
+  return true;
+}
+
+// Whether an object holds only these fields.
+inline bool OnlyFields(const Json &object, std::initializer_list<const char *> known) {
+  for (const auto &field : object.fields) {
+    if (std::find_if(known.begin(), known.end(), [&](const char *k) { return field.first == k; }) == known.end()) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace detail
@@ -578,11 +666,63 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
     rules->triggers.push_back(std::move(trigger));
   }
 
-  // Mouse buttons and scrolling are matched by a later version of these
-  // rules; for now each is an empty object.
-  for (const char *name : {"mouse", "scroll"}) {
-    const Json *part = root.Field(name);
-    if (!part || part->type != Json::Object || !part->fields.empty()) { Fail(error, name); return nullptr; }
+  const Json *mouse = root.Field("mouse");
+  const Json *buttons = mouse && mouse->type == Json::Object ? detail::List(*mouse, "buttons", kMaxRules) : nullptr;
+  const Json *drags = mouse && mouse->type == Json::Object ? detail::List(*mouse, "drags", kMaxRules) : nullptr;
+  if (!buttons || !drags || !detail::OnlyFields(*mouse, {"buttons", "drags"})) { Fail(error, "mouse"); return nullptr; }
+  for (const auto &item : buttons->items) {
+    ButtonRule rule;
+    if (item.type != Json::Object || !detail::ReadId(item, &rule.id) || !fresh(rule.id) ||
+        !detail::ReadButton(item.Field("button"), &rule.button) || !detail::ReadMods(item.Field("mods"), &rule.mods) ||
+        !detail::ReadFlag(item.Field("up"), &rule.up) || !detail::ReadFlag(item.Field("drop"), &rule.drop) ||
+        !detail::ReadApps(item, &rule.apps)) {
+      Fail(error, "mouse");
+      return nullptr;
+    }
+    // A rule that dropped every plain click would leave no way to click.
+    if (rule.drop && rule.button == kLeftButton && !(rule.mods & kExactMods)) { Fail(error, "mouse"); return nullptr; }
+    rules->buttons.push_back(std::move(rule));
+  }
+  for (const auto &item : drags->items) {
+    DragRule rule;
+    if (item.type != Json::Object || !detail::ReadId(item, &rule.id) || !fresh(rule.id) ||
+        !detail::ReadButton(item.Field("button"), &rule.button) || !detail::ReadMods(item.Field("mods"), &rule.mods) ||
+        !detail::ReadReportMs(item.Field("ms"), kDragMs, &rule.ms) || !detail::ReadApps(item, &rule.apps)) {
+      Fail(error, "mouse");
+      return nullptr;
+    }
+    rules->drags.push_back(std::move(rule));
+  }
+
+  const Json *scroll = root.Field("scroll");
+  const Json *scrolls = scroll && scroll->type == Json::Object ? detail::List(*scroll, "rules", kMaxRules) : nullptr;
+  if (!scrolls || !detail::OnlyFields(*scroll, {"rules"})) { Fail(error, "scroll"); return nullptr; }
+  for (const auto &item : scrolls->items) {
+    ScrollRule rule;
+    bool ok = item.type == Json::Object && detail::ReadId(item, &rule.id) && fresh(rule.id) &&
+              detail::ReadMods(item.Field("mods"), &rule.mods) && detail::ReadApps(item, &rule.apps);
+    if (ok) {
+      bool continuous = false;
+      const Json *kind = item.Field("continuous");
+      ok = detail::ReadFlag(kind, &continuous);
+      if (kind) rule.continuous = continuous ? 1 : 0;
+    }
+    if (ok) {
+      const Json *change = item.Field("change");
+      if (change) {
+        // A change isn't said, so it has no time to be said by.
+        ok = change->type == Json::String && !item.Field("ms");
+        if (change->string == "drop") rule.change = ScrollRule::kDrop;
+        else if (change->string == "invert") rule.change = ScrollRule::kInvert;
+        else if (change->string == "invert-x") rule.change = ScrollRule::kInvertX;
+        else if (change->string == "invert-y") rule.change = ScrollRule::kInvertY;
+        else ok = false;
+      } else {
+        ok = detail::ReadReportMs(item.Field("ms"), kScrollMs, &rule.ms);
+      }
+    }
+    if (!ok) { Fail(error, "scroll"); return nullptr; }
+    rules->scrolls.push_back(std::move(rule));
   }
   for (const auto &field : root.fields) {
     static const char *known[] = {"v", "keys", "remaps", "swallow", "expansions", "mouse", "scroll"};
@@ -646,17 +786,56 @@ struct KeyEvent {
   double at = 0;
 };
 
+struct MouseEvent {
+  enum Type { kDown, kUp, kDrag } type = kDown;
+  int button = 0;
+  uint32_t mods = 0;
+  // Where the pointer is, in points from the top left of the main display.
+  double x = 0, y = 0;
+  double at = 0;
+};
+
+struct ScrollEvent {
+  // How far, in points; up and left are positive, as macOS gives them.
+  double dx = 0, dy = 0;
+  // From a trackpad or multi-touch mouse, rather than a notched wheel.
+  bool continuous = false;
+  // The device it came from; 0 where macOS doesn't say.
+  uint64_t device = 0;
+  uint32_t mods = 0;
+  double at = 0;
+};
+
 struct Match {
-  // "down", "up", "double" or "expand".
+  // "down", "up", "double", "expand", "drag" or "scroll".
   std::string kind;
   std::string id;
+  // Mouse buttons and drags: where the pointer was.
+  bool hasPoint = false;
+  double x = 0, y = 0;
+  // Scrolling: how much since it was last said, and from what.
+  bool hasScroll = false;
+  double dx = 0, dy = 0;
+  bool continuous = false;
+  uint64_t device = 0;
+
+  Match(std::string kind, std::string id) : kind(std::move(kind)), id(std::move(id)) {}
+  static Match At(const char *kind, const std::string &id, const MouseEvent &event) {
+    Match match(kind, id);
+    match.hasPoint = true;
+    match.x = event.x;
+    match.y = event.y;
+    return match;
+  }
 };
 
 struct Outcome {
   enum Action { kPass, kDrop, kChange } action = kPass;
-  // For kChange: the key and modifiers it becomes.
+  // For kChange of a key: the key and modifiers it becomes.
   int key = 0;
   uint32_t mods = 0;
+  // For kChange of scrolling: which way round each axis turns.
+  bool flipX = false, flipY = false;
   std::vector<Match> matches;
 };
 
@@ -687,6 +866,126 @@ class Engine {
     swallowed_.clear();
     remapped_.clear();
     watched_.clear();
+    droppedButtons_.clear();
+    watchedButtons_.clear();
+    dragSaid_.clear();
+    scrolled_.clear();
+  }
+
+  // A mouse button pressed, let go of, or held while the pointer moves.
+  Outcome Button(const MouseEvent &event, const std::string &app) {
+    Outcome outcome;
+    if (event.type == MouseEvent::kDown) {
+      // The caret may have moved, and it breaks a double tap.
+      Pointer();
+      dragSaid_.clear();
+    }
+    std::shared_ptr<const Rules> rules = GetRules();
+    if (event.type == MouseEvent::kUp) {
+      // A button held down goes up the way it went down, whatever the rules
+      // are now, so an app never sees a release without its press.
+      auto dropped = droppedButtons_.find(event.button);
+      if (dropped != droppedButtons_.end()) {
+        outcome.action = Outcome::kDrop;
+        outcome.matches.push_back(Match::At("up", dropped->second, event));
+        droppedButtons_.erase(dropped);
+        return outcome;
+      }
+      auto watched = watchedButtons_.find(event.button);
+      if (watched != watchedButtons_.end()) {
+        for (const auto &id : watched->second) outcome.matches.push_back(Match::At("up", id, event));
+        watchedButtons_.erase(watched);
+      }
+      return outcome;
+    }
+    if (event.type == MouseEvent::kDrag) {
+      if (droppedButtons_.count(event.button)) outcome.action = Outcome::kDrop;
+      if (!rules) return outcome;
+      for (const auto &rule : rules->drags) {
+        if (rule.button != event.button || !ModsMatch(rule.mods, event.mods) || !rule.apps.Allows(app)) continue;
+        auto said = dragSaid_.find(rule.id);
+        if (said != dragSaid_.end() && event.at - said->second < rule.ms) continue;
+        dragSaid_[rule.id] = event.at;
+        outcome.matches.push_back(Match::At("drag", rule.id, event));
+      }
+      return outcome;
+    }
+    if (!rules) return outcome;
+    // A press while the same button is still held as dropped (which macOS
+    // shouldn't send) goes the same way.
+    if (droppedButtons_.count(event.button)) {
+      outcome.action = Outcome::kDrop;
+      return outcome;
+    }
+    for (const auto &rule : rules->buttons) {
+      if (!rule.drop || rule.button != event.button || !ModsMatch(rule.mods, event.mods) || !rule.apps.Allows(app)) {
+        continue;
+      }
+      outcome.action = Outcome::kDrop;
+      droppedButtons_[event.button] = rule.id;
+      outcome.matches.push_back(Match::At("down", rule.id, event));
+      return outcome;
+    }
+    for (const auto &rule : rules->buttons) {
+      if (rule.drop || rule.button != event.button || !ModsMatch(rule.mods, event.mods) || !rule.apps.Allows(app)) {
+        continue;
+      }
+      outcome.matches.push_back(Match::At("down", rule.id, event));
+      if (rule.up) watchedButtons_[event.button].push_back(rule.id);
+    }
+    return outcome;
+  }
+
+  // Scrolling: changed by the first rule that changes it, then watched as
+  // the app will see it.
+  Outcome Scroll(const ScrollEvent &event, const std::string &app) {
+    Outcome outcome;
+    std::shared_ptr<const Rules> rules = GetRules();
+    if (!rules) return outcome;
+    double dx = event.dx, dy = event.dy;
+    for (const auto &rule : rules->scrolls) {
+      if (rule.change == ScrollRule::kWatch || !rule.Takes(event.continuous) || !ModsMatch(rule.mods, event.mods) ||
+          !rule.apps.Allows(app)) {
+        continue;
+      }
+      if (rule.change == ScrollRule::kDrop) {
+        outcome.action = Outcome::kDrop;
+        return outcome;
+      }
+      outcome.action = Outcome::kChange;
+      outcome.flipX = rule.change == ScrollRule::kInvert || rule.change == ScrollRule::kInvertX;
+      outcome.flipY = rule.change == ScrollRule::kInvert || rule.change == ScrollRule::kInvertY;
+      if (outcome.flipX) dx = -dx;
+      if (outcome.flipY) dy = -dy;
+      break;
+    }
+    for (const auto &rule : rules->scrolls) {
+      if (rule.change != ScrollRule::kWatch || !rule.Takes(event.continuous) || !ModsMatch(rule.mods, event.mods) ||
+          !rule.apps.Allows(app)) {
+        continue;
+      }
+      Scrolled &sum = scrolled_[rule.id];
+      // What another device scrolled isn't added to this one's.
+      if (sum.started && (sum.device != event.device || sum.continuous != event.continuous)) {
+        sum.dx = sum.dy = 0;
+      }
+      sum.device = event.device;
+      sum.continuous = event.continuous;
+      sum.dx += dx;
+      sum.dy += dy;
+      if (sum.started && event.at - sum.said < rule.ms) continue;
+      Match match("scroll", rule.id);
+      match.hasScroll = true;
+      match.dx = sum.dx;
+      match.dy = sum.dy;
+      match.continuous = event.continuous;
+      match.device = event.device;
+      outcome.matches.push_back(std::move(match));
+      sum.started = true;
+      sum.said = event.at;
+      sum.dx = sum.dy = 0;
+    }
+    return outcome;
   }
 
   // What was typed lately in an app, for the tests.
@@ -748,6 +1047,22 @@ class Engine {
   std::map<int, RemapRule> remapped_;
   // Keys held down that a watching rule saw go down and wants to see go up.
   std::map<int, std::vector<std::string>> watched_;
+  // The same for mouse buttons, by button number: those dropped, with the
+  // rule's id, and those watched.
+  std::map<int, std::string> droppedButtons_;
+  std::map<int, std::vector<std::string>> watchedButtons_;
+  // When each drag rule last said where the pointer was, since its button
+  // went down.
+  std::map<std::string, double> dragSaid_;
+  // What each scroll rule has seen since it last said so.
+  struct Scrolled {
+    bool started = false;
+    double said = 0;
+    double dx = 0, dy = 0;
+    bool continuous = false;
+    uint64_t device = 0;
+  };
+  std::map<std::string, Scrolled> scrolled_;
 
   void Flags(const Rules &rules, const KeyEvent &event, const std::string &app, Outcome *outcome) {
     uint32_t mod = ModOfKey(event.key);

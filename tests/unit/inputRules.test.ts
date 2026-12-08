@@ -14,6 +14,7 @@ import {
   readInputReport,
   rulesAreEmpty,
   type RulesPart,
+  type ScrollRule,
   splitId,
 } from '../../shared/input/rules';
 
@@ -182,6 +183,109 @@ describe('checking the rules', () => {
     assert.match(refused(rules({ keys })), /too many/);
   });
 
+  test('mouse and scroll rules pass as they are', () => {
+    const full = rules({
+      mouse: {
+        buttons: [
+          { id: 'b', button: 2, mods: ['opt'], up: true },
+          { id: 'back', button: 3, drop: true, apps: { except: ['x.y'] } },
+          { id: 'left', button: 0, mods: ['cmd'], drop: true },
+        ],
+        drags: [{ id: 'd', button: 0, ms: 16 }],
+      },
+      scroll: {
+        rules: [
+          { id: 'w', continuous: false, change: 'invert' },
+          { id: 's', continuous: true, mods: ['shift'], ms: 50 },
+          { id: 'y', change: 'invert-y', apps: { only: ['x.y'] } },
+        ],
+      },
+    });
+    const checked = checkInputRules(full);
+    assert.ok(checked.ok, checked.ok ? '' : checked.error);
+    assert.deepEqual(checked.value, full);
+    assert.equal(rulesAreEmpty(checked.value), false);
+  });
+
+  test('refuses bad buttons, times and scroll changes', () => {
+    const button = (rule: Record<string, unknown>) =>
+      rules({ mouse: { buttons: [rule as never], drags: [] } });
+    const drag = (rule: Record<string, unknown>) =>
+      rules({ mouse: { buttons: [], drags: [rule as never] } });
+    const scroll = (rule: Record<string, unknown>) =>
+      rules({ scroll: { rules: [rule as never] } });
+    for (const value of [-1, INPUT_LIMITS.button + 1, 1.5, '2', null]) {
+      refused(button({ id: 'b', button: value }));
+      refused(drag({ id: 'd', button: value }));
+    }
+    refused(button({ id: 'b', button: 2, drop: 'yes' }));
+    refused(button({ id: 'b', button: 2, extra: 1 }));
+    for (const ms of [INPUT_LIMITS.reportMs.min - 1, 1001, Number.NaN, '50']) {
+      refused(drag({ id: 'd', button: 0, ms }));
+      refused(scroll({ id: 's', ms }));
+    }
+    refused(scroll({ id: 's', change: 'reverse' }));
+    refused(scroll({ id: 's', continuous: 'yes' }));
+    refused(scroll({ id: 's', change: 'drop', ms: 100 }));
+    refused(rules({ mouse: { buttons: [] } as never }));
+    refused(rules({ mouse: { buttons: [], drags: [], wheels: [] } as never }));
+    refused(rules({ scroll: {} as never }));
+    refused(rules({ scroll: { rules: [], extra: [] } as never }));
+  });
+
+  test('the left button can’t be dropped without a modifier', () => {
+    const left = (mods?: string[]) =>
+      rules({
+        mouse: {
+          buttons: [{ id: 'l', button: 0, drop: true, mods: mods as never }],
+          drags: [],
+        },
+      });
+    assert.match(refused(left()), /left button/);
+    assert.match(refused(left(['fn'])), /left button/);
+    assert.ok(checkInputRules(left(['cmd'])).ok);
+    // Only watching it is fine.
+    assert.ok(
+      checkInputRules(
+        rules({ mouse: { buttons: [{ id: 'l', button: 0 }], drags: [] } }),
+      ).ok,
+    );
+  });
+
+  test('ids are shared with the mouse and scroll rules', () => {
+    assert.match(
+      refused(
+        rules({
+          keys: [{ id: 'same', key: 1 }],
+          scroll: { rules: [{ id: 'same' }] },
+        }),
+      ),
+      /used twice/,
+    );
+  });
+
+  test('watching the mouse needs Input Monitoring; dropping a button or changing scrolling needs Accessibility too', () => {
+    const access = (part: Partial<InputRules>) => {
+      const checked = checkInputRules(rules(part));
+      assert.ok(checked.ok, checked.ok ? '' : checked.error);
+      return accessNeeded(checked.value);
+    };
+    const mouse = (buttons: unknown[], drags: unknown[] = []) => ({
+      mouse: { buttons: buttons as never, drags: drags as never },
+    });
+    assert.deepEqual(access(mouse([{ id: 'b', button: 2 }])), ['listen']);
+    assert.deepEqual(access(mouse([], [{ id: 'd', button: 0 }])), ['listen']);
+    assert.deepEqual(access({ scroll: { rules: [{ id: 's' }] } }), ['listen']);
+    assert.deepEqual(access(mouse([{ id: 'b', button: 2, drop: true }])), [
+      'listen',
+      'post',
+    ]);
+    assert.deepEqual(
+      access({ scroll: { rules: [{ id: 's', change: 'invert-x' }] } }),
+      ['listen', 'post'],
+    );
+  });
+
   test('watching needs Input Monitoring; changing keys needs Accessibility too', () => {
     const watch = checkInputRules(rules({ keys: [{ id: 'k', key: 1 }] }));
     const drop = checkInputRules(rules({ swallow: [{ id: 's', key: 1 }] }));
@@ -269,6 +373,85 @@ describe('merging each feature’s part', () => {
     assert.ok(merged.ok, merged.ok ? '' : merged.error);
   });
 
+  test('mouse and scroll rules are prefixed too', () => {
+    const merged = mergeRules(
+      new Map<string, RulesPart>([
+        [
+          'mapper',
+          {
+            buttons: [{ id: 'b', button: 3 }],
+            drags: [{ id: 'd', button: 0 }],
+            scroll: [{ id: 's', continuous: false, change: 'invert' }],
+          },
+        ],
+      ]),
+    );
+    assert.ok(merged.ok, merged.ok ? '' : merged.error);
+    assert.equal(merged.value.mouse.buttons[0].id, 'mapper/b');
+    assert.equal(merged.value.mouse.drags[0].id, 'mapper/d');
+    assert.equal(merged.value.scroll.rules[0].id, 'mapper/s');
+  });
+
+  test('two features may not drop the same button, but may both watch it', () => {
+    const part = (drop: boolean, mods?: ('cmd' | 'fn')[]): RulesPart => ({
+      buttons: [{ id: 'b', button: 3, drop, mods }],
+    });
+    assert.deepEqual(
+      mergeRules(
+        new Map([
+          ['one', part(true)],
+          ['two', part(true, ['fn'])],
+        ]),
+      ),
+      { ok: false, error: 'two: button already used by one' },
+    );
+    for (const pair of [
+      [part(true), part(false)],
+      [part(true), part(true, ['cmd'])],
+    ]) {
+      const merged = mergeRules(
+        new Map([
+          ['one', pair[0]],
+          ['two', pair[1]],
+        ]),
+      );
+      assert.ok(merged.ok, merged.ok ? '' : merged.error);
+    }
+  });
+
+  test('two features may not change the same scrolling', () => {
+    const part = (rule: Partial<ScrollRule>): RulesPart => ({
+      scroll: [{ id: 's', ...rule }],
+    });
+    const merge = (a: RulesPart, b: RulesPart) =>
+      mergeRules(
+        new Map([
+          ['one', a],
+          ['two', b],
+        ]),
+      );
+    // Wheels only, and either kind of device, overlap.
+    assert.deepEqual(
+      merge(
+        part({ continuous: false, change: 'invert' }),
+        part({ change: 'drop' }),
+      ),
+      { ok: false, error: 'two: scrolling already changed by one' },
+    );
+    // Wheels and trackpads don't; nor do other modifiers, nor watching.
+    for (const [a, b] of [
+      [
+        part({ continuous: false, change: 'invert' }),
+        part({ continuous: true, change: 'invert-x' }),
+      ],
+      [part({ change: 'invert' }), part({ change: 'invert', mods: ['shift'] })],
+      [part({ change: 'invert' }), part({})],
+    ]) {
+      const merged = merge(a, b);
+      assert.ok(merged.ok, merged.ok ? '' : merged.error);
+    }
+  });
+
   test('two features may not set different delimiters', () => {
     const merged = mergeRules(
       new Map<string, RulesPart>([
@@ -304,8 +487,59 @@ describe('what the tap sends back', () => {
     });
   });
 
+  test('a click carries its point, and scrolling its amount and device', () => {
+    assert.deepEqual(
+      readInputReport({ kind: 'up', id: 'a/b', app: '', at: 1, x: -5, y: 2 }),
+      {
+        type: 'match',
+        kind: 'up',
+        id: 'a/b',
+        app: '',
+        at: 1,
+        point: { x: -5, y: 2 },
+      },
+    );
+    assert.deepEqual(
+      readInputReport({
+        kind: 'scroll',
+        id: 'a/b',
+        app: '',
+        at: 1,
+        dx: 1.5,
+        dy: -3,
+        continuous: true,
+        device: '',
+      }),
+      {
+        type: 'match',
+        kind: 'scroll',
+        id: 'a/b',
+        app: '',
+        at: 1,
+        scroll: { dx: 1.5, dy: -3, continuous: true, device: '' },
+      },
+    );
+  });
+
   test('anything else is ignored', () => {
+    const scroll = {
+      kind: 'scroll',
+      id: 'a/b',
+      app: '',
+      at: 1,
+      dx: 0,
+      dy: 1,
+      continuous: false,
+      device: '12',
+    };
     for (const bad of [
+      { kind: 'drag', id: 'a/b', app: '', at: 1 },
+      { kind: 'down', id: 'a/b', app: '', at: 1, x: 1 },
+      { kind: 'drag', id: 'a/b', app: '', at: 1, x: 1, y: Number.NaN },
+      { ...scroll, dx: undefined },
+      { ...scroll, continuous: 1 },
+      { ...scroll, device: 12 },
+      { ...scroll, device: 'usb:12' },
       null,
       'down',
       { kind: 'typed', id: 'a/b', app: '', at: 1 },
