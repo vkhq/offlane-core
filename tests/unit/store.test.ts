@@ -152,6 +152,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     closeLastWindowQuits: false,
     lastWindowKeep: [],
     dismissNotifications: false,
+    activityHistory: true,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -217,6 +218,7 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     closeLastWindowQuits: false,
     lastWindowKeep: [],
     dismissNotifications: false,
+    activityHistory: true,
   });
 });
 
@@ -282,6 +284,7 @@ test('bad settings on disk fall back to the defaults', () => {
     closeLastWindowQuits: false,
     lastWindowKeep: [],
     dismissNotifications: false,
+    activityHistory: true,
   });
 });
 
@@ -461,6 +464,7 @@ test('reset forgets everything, settings too, at once', () => {
     closeLastWindowQuits: false,
     lastWindowKeep: [],
     dismissNotifications: false,
+    activityHistory: true,
   });
 });
 
@@ -953,6 +957,30 @@ test('the panel’s later settings are kept, and anything else read is as it sta
     read.getSettings(),
     new LauncherStore(newFile(), () => t0).getSettings(),
   );
+});
+
+test('the Activity Board’s history starts on, and only off is kept', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  assert.equal(store.getSettings().activityHistory, true);
+  store.setSettings({ activityHistory: false });
+  store.flush();
+  assert.equal(
+    new LauncherStore(filePath, () => t0).getSettings().activityHistory,
+    false,
+  );
+  for (const bad of ['false', 0, null, {}]) {
+    const other = newFile();
+    writeFileSync(
+      other,
+      JSON.stringify({ v: 1, settings: { activityHistory: bad } }),
+    );
+    assert.equal(
+      new LauncherStore(other, () => t0).getSettings().activityHistory,
+      true,
+      String(bad),
+    );
+  }
 });
 
 test('the two Mac-wide switches and the apps left open are kept, and anything else read is off', () => {

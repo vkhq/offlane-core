@@ -568,6 +568,9 @@ export interface LauncherSettings {
   /** Whether Dismiss All Notifications may close the notifications on
    *  screen. */
   dismissNotifications: boolean;
+  /** Whether the Activity Board keeps a reading every minute, for the last
+   *  day, in memory alone. On as it starts. */
+  activityHistory: boolean;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to

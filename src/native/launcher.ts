@@ -4,6 +4,11 @@ import path from 'node:path';
 
 import type { RunningApp } from '../../shared/launcher/appActions';
 import type {
+  BatteryHealthCounts,
+  DiskCounts,
+  ReportCounters,
+} from '../../shared/system/activity';
+import type {
   CpuTicks,
   InterfaceCounts,
   MemoryCounts,
@@ -256,6 +261,19 @@ export interface LauncherNative {
   /** Does an action of the element at a path of places, the first among
    *  the windows; whether it had that action and it was done. */
   pressNotificationAction?(path: number[], action: string): Promise<boolean>;
+  /** What the Activity Board reads beside the gauges (activity.mm beside
+   *  this), each as counters since the Mac started. These four are missing
+   *  from a native part built before there were any: then the board shows
+   *  each of their parts as not available. Each part's energy and the
+   *  graphics processor's states; null where macOS has no reporting
+   *  counters. */
+  reportCounters?(): ReportCounters | null;
+  /** The battery's health; null for a Mac without one. */
+  batteryHealth?(): BatteryHealthCounts | null;
+  /** macOS's own number for how warm the Mac runs, from 0 to 3. */
+  thermalState?(): number;
+  /** Every disk's bytes read and written; null where none could be read. */
+  diskCounts?(): DiskCounts | null;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

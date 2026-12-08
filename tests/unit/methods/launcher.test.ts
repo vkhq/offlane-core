@@ -73,6 +73,8 @@ const goodParams: Record<string, unknown> = {
   'launcher.jobAction': { id: 'r1', action: 'cancel' },
   'launcher.menu': { hotkey: 'Alt+Space' },
   'launcher.gaugeMenu': { id: 'cpu' },
+  'launcher.activity.watch': { on: true },
+  'launcher.activity.history': { after: 60_000, limit: 100 },
   'launcher.settings.set': { enabled: true },
   'launcher.bindings.remove': { itemId: 'tool:compress-video' },
   'launcher.keys.get': { from: 200 },
@@ -126,6 +128,20 @@ describe('the launcher as methods', () => {
       const outcome = await registry.call(name, app, goodParams[name]);
       assert.ok('result' in outcome, `${name}: ${JSON.stringify(outcome)}`);
     }
+  });
+
+  test('an Activity Board is its own connection’s, and its history comes in pages', async () => {
+    const { registry, calls } = made();
+    await registry.call('launcher.activity.watch', app, { on: true });
+    await registry.call('launcher.activity.watch', app, { on: false });
+    await registry.call('launcher.activity.history', app, undefined);
+    await registry.call('launcher.activity.history', app, { after: 5 });
+    assert.deepEqual(calls, [
+      { name: 'activityWatch', args: ['app1', true] },
+      { name: 'activityWatch', args: ['app1', false] },
+      { name: 'activityHistory', args: [undefined, undefined] },
+      { name: 'activityHistory', args: [5, undefined] },
+    ]);
   });
 
   test('the page of keys and names is asked for in parts, and a change is told to the screen', async () => {
@@ -356,6 +372,17 @@ describe('the launcher as methods', () => {
       ['launcher.gaugeMenu', { id: 'gpu' }],
       ['launcher.gaugeMenu', { id: 'cpu', path: '/Users/someone' }],
       ['launcher.testConnection', { host: 'example.com' }],
+      ['launcher.activity.watch', {}],
+      ['launcher.activity.watch', { on: 'yes' }],
+      ['launcher.activity.watch', { on: true, every: 10 }],
+      ['launcher.activity.history', { after: -1 }],
+      ['launcher.activity.history', { after: '0' }],
+      ['launcher.activity.history', { after: 1.5 }],
+      ['launcher.activity.history', { limit: 0 }],
+      ['launcher.activity.history', { limit: 361 }],
+      ['launcher.activity.history', { limit: 10, before: 5 }],
+      ['launcher.activity.history', []],
+      ['launcher.settings.set', { activityHistory: 'off' }],
       ['launcher.settings.set', { menuBarGauges: ['gpu'] }],
       ['launcher.settings.set', { menuBarGauges: 'cpu' }],
       ['launcher.settings.set', { systemAlerts: { fan: true } }],

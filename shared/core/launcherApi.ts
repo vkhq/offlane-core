@@ -47,6 +47,7 @@ import type {
 } from '../launcher/views';
 import type { WalkStep, Walkthrough } from '../launcher/walkthrough';
 import type { WindowActions } from '../launcher/window';
+import type { ActivityHistoryPage, ActivityLive } from '../system/activity';
 import type { GaugeId, GaugeLine, GaugeMenu } from '../system/gauges';
 import type { JobStatus } from '../types';
 
@@ -340,6 +341,21 @@ export interface LauncherMethods {
    *  which says how it went in a notification. Nothing new starts while one
    *  is under way. */
   'launcher.testConnection': { params: undefined; result: void };
+  /** An Activity Board opens (`on`) or closes. While one is open on any
+   *  connection, the Mac is read every two seconds and each reading is
+   *  told on `launcher:activity`; a connection that closes closes its
+   *  board. The latest reading, if there is one yet. */
+  'launcher.activity.watch': {
+    params: { on: boolean };
+    result: ActivityLive | null;
+  };
+  /** The Activity Board's history: a reading a minute for the last day,
+   *  the oldest first, a page at a time. `after` is the `next` of the page
+   *  before; `limit` at most 360. Empty while the history is off. */
+  'launcher.activity.history': {
+    params: { after?: number; limit?: number };
+    result: ActivityHistoryPage;
+  };
   /** Clipboard history stops keeping copies for a while, or starts again. */
   'launcher.pauseClipboard': { params: undefined; result: void };
   'launcher.resumeClipboard': { params: undefined; result: void };
@@ -543,6 +559,8 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.gauges': true,
   'launcher.gaugeMenu': true,
   'launcher.testConnection': true,
+  'launcher.activity.watch': true,
+  'launcher.activity.history': true,
   'launcher.cancelTimer': true,
   'launcher.pauseClipboard': true,
   'launcher.resumeClipboard': true,
@@ -616,6 +634,9 @@ export interface LauncherTopics {
   /** The menu bar's gauges, each time one changes, is turned on or off,
    *  or the launcher is: the whole list, which is empty with none to show. */
   'launcher:gauges': GaugeLine[];
+  /** A reading of the Activity Board, every two seconds while one is
+   *  open. */
+  'launcher:activity': ActivityLive;
   /** What the core asks of its screen. */
   'launcher:screen': LauncherScreenRequest;
   /** Another connection is the launcher's screen now; this one is not. */
@@ -639,6 +660,7 @@ const topicSet: Record<LauncherTopic, true> = {
   'launcher:schemes': true,
   'launcher:menu': true,
   'launcher:gauges': true,
+  'launcher:activity': true,
   'launcher:screen': true,
   'launcher:detached': true,
   'launcher:native-results': true,

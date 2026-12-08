@@ -313,6 +313,8 @@ void RegisterSystemStats(napi_env env, napi_value exports);
 void RegisterWindowWatch(napi_env env, napi_value exports);
 // Notification Center's notifications (notification_center.mm).
 void RegisterNotificationCenter(napi_env env, napi_value exports);
+// What the Activity Board reads beside the gauges (activity.mm).
+void RegisterActivity(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -338,5 +340,6 @@ NAPI_MODULE_INIT() {
   RegisterSystemStats(env, exports);
   RegisterWindowWatch(env, exports);
   RegisterNotificationCenter(env, exports);
+  RegisterActivity(env, exports);
   return exports;
 }
