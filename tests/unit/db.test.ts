@@ -101,7 +101,7 @@ describe('the launcher database', () => {
     const row = db.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(row.value, '4');
+    assert.equal(row.value, '5');
     db.close();
   });
 
@@ -117,6 +117,11 @@ describe('the launcher database', () => {
       DROP TABLE snippet;
       DROP TABLE screenshot;
       ALTER TABLE clip DROP COLUMN source_app;
+      ALTER TABLE clip DROP COLUMN text;
+      ALTER TABLE clip DROP COLUMN text_state;
+      ALTER TABLE clip DROP COLUMN text_tries;
+      ALTER TABLE clip DROP COLUMN text_retry_at;
+      ALTER TABLE clip DROP COLUMN text_engine;
       UPDATE meta SET value = '1' WHERE key = 'schema';
     `);
     db.close();
@@ -130,7 +135,7 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '4');
+    assert.equal(schema.value, '5');
     again.close();
   });
 
@@ -145,6 +150,11 @@ describe('the launcher database', () => {
     db.sql.exec(`
       DROP TABLE snippet;
       DROP TABLE screenshot;
+      ALTER TABLE clip DROP COLUMN text;
+      ALTER TABLE clip DROP COLUMN text_state;
+      ALTER TABLE clip DROP COLUMN text_tries;
+      ALTER TABLE clip DROP COLUMN text_retry_at;
+      ALTER TABLE clip DROP COLUMN text_engine;
       UPDATE meta SET value = '2' WHERE key = 'schema';
     `);
     db.close();
@@ -168,6 +178,11 @@ describe('the launcher database', () => {
     insertClip(db, 'kept');
     db.sql.exec(`
       DROP TABLE screenshot;
+      ALTER TABLE clip DROP COLUMN text;
+      ALTER TABLE clip DROP COLUMN text_state;
+      ALTER TABLE clip DROP COLUMN text_tries;
+      ALTER TABLE clip DROP COLUMN text_retry_at;
+      ALTER TABLE clip DROP COLUMN text_engine;
       UPDATE meta SET value = '3' WHERE key = 'schema';
     `);
     db.close();
@@ -184,7 +199,7 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '4');
+    assert.equal(schema.value, '5');
     again.close();
   });
 

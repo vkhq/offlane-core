@@ -20,11 +20,17 @@ import type { Clock } from '../scheduler';
 /** A picture to read. */
 export interface QueueItem {
   id: number;
-  /** The picture's file. */
+  /** The picture's file; empty where its source lends one instead. */
   file: string;
   /** What the source knows this version of the picture by, so that text
    *  read from one since replaced isn't kept for the new one. */
   stamp: number;
+}
+
+/** A picture written out to be read, and what takes the file away again. */
+export interface LentPicture {
+  file: string;
+  back(): Promise<void>;
 }
 
 /** Something with pictures to read. */
@@ -33,6 +39,10 @@ export interface QueueSource {
   next(now: number): QueueItem | null;
   /** When the first picture it holds back comes due; null if none. */
   nextDue(): number | null;
+  /** For a source whose pictures aren't kept as files an engine can open:
+   *  writes one out for as long as it is read. Null for one that is gone,
+   *  which counts as the picture's fault. */
+  lend?(item: QueueItem): Promise<LentPicture | null>;
   done(item: QueueItem, text: string, engine: TextEngine): void;
   /** The picture couldn't be read, and it was the picture's fault. */
   failed(item: QueueItem, now: number): void;
@@ -184,13 +194,25 @@ export class ReadQueue {
       const { source, item } = picked;
       const abort = new AbortController();
       this.abort = abort;
-      let outcome: ReadOutcome;
+      let outcome: ReadOutcome = { ok: false, blame: 'picture' };
+      let lent: LentPicture | null = null;
       try {
-        outcome = await this.deps.read(item.file, abort.signal);
+        lent = source.lend
+          ? await source.lend(item)
+          : { file: item.file, back: async () => {} };
+        if (lent) outcome = await this.deps.read(lent.file, abort.signal);
       } catch {
         outcome = { ok: false, blame: 'picture' };
       } finally {
         this.abort = null;
+        // However reading went, and when it was stopped too: a file lent
+        // for it never outlives it.
+        await lent?.back().catch((error) => {
+          console.error(
+            '[launcher] A picture lent to be read stayed behind:',
+            error instanceof Error ? error.message : 'unknown error',
+          );
+        });
       }
       // Stopped while it was read: it stays as it was, to be read later.
       if (abort.signal.aborted) return;

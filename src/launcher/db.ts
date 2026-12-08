@@ -60,7 +60,7 @@ export const DB_PATHS = [
 ] as const;
 
 /** Bumped with each change to the tables. */
-const SCHEMA = 4;
+const SCHEMA = 5;
 
 /** How sealed data starts, so a later format can be told apart. */
 const FORMAT = 1;
@@ -182,8 +182,11 @@ function createTables(sql: DatabaseSync): void {
 
 /**
  * What was copied. Only body is content, and it is sealed: text as itself,
- * an image as its thumbnail, with the image itself in a blob. Exported for
- * clipboard history kept in memory only, which makes the same table there.
+ * an image as its thumbnail, with the image itself in a blob. The text read
+ * from an image is sealed too (text), and how far reading it has got is
+ * plain (text_state, text_tries, text_retry_at, text_engine); text_state is
+ * NULL for what has no text to be read. Exported for clipboard history kept
+ * in memory only, which makes the same table there.
  */
 export const CLIP_TABLE = `
   CREATE TABLE clip (
@@ -198,7 +201,12 @@ export const CLIP_TABLE = `
     hash TEXT NOT NULL UNIQUE,
     body BLOB NOT NULL,
     blob TEXT,
-    source_app TEXT
+    source_app TEXT,
+    text BLOB,
+    text_state TEXT,
+    text_tries INTEGER NOT NULL DEFAULT 0,
+    text_retry_at INTEGER NOT NULL DEFAULT 0,
+    text_engine TEXT
   );
   CREATE INDEX clip_by_use ON clip (pinned, last_used DESC);`;
 
@@ -253,6 +261,18 @@ function migrate(sql: DatabaseSync, version: number): void {
     if (version < 3) sql.exec(SNIPPET_TABLE);
     // Version 4: screenshots and the text read from them.
     if (version < 4) sql.exec(SCREENSHOT_TABLE);
+    // Version 5: the text read from copied pictures. Those kept already
+    // wait to be read.
+    if (version < 5) {
+      sql.exec(`
+        ALTER TABLE clip ADD COLUMN text BLOB;
+        ALTER TABLE clip ADD COLUMN text_state TEXT;
+        ALTER TABLE clip ADD COLUMN text_tries INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE clip ADD COLUMN text_retry_at INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE clip ADD COLUMN text_engine TEXT;
+        UPDATE clip SET text_state = 'waiting' WHERE kind = 'image';
+      `);
+    }
     sql
       .prepare("UPDATE meta SET value = ? WHERE key = 'schema'")
       .run(String(SCHEMA));
