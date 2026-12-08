@@ -122,6 +122,7 @@ import type { DisplayKeeper } from './features/displayKeeper';
 import type { MenuSearch } from './features/menuSearch';
 import type { IdleCloser } from './features/idleCloser';
 import type { Sound } from './features/sound';
+import type { WindowList } from './features/windowList';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
@@ -246,6 +247,9 @@ export interface ActionDeps {
   idleCloser?: Pick<IdleCloser, 'form'>;
   /** Sound outputs and microphones. Without it none is changed here. */
   sound?: Pick<Sound, 'next' | 'form' | 'toggle' | 'unmute'>;
+  /** Window List's lists and their rows out now. Without it no window is
+   *  listed here. */
+  windowList?: WindowList;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -367,6 +371,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.screenshots?.has(id) ?? false) ||
     (deps.menuSearch?.has(id) ?? false) ||
     (deps.windows?.has(id) ?? false) ||
+    (deps.windowList?.has(id) ?? false) ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
 
@@ -543,6 +548,11 @@ export async function runItem(
   if (run.kind === 'menu') {
     if (!deps.menuSearch) throw new Error('That isn’t offered');
     return deps.menuSearch.run(run);
+  }
+  // A window is the app's: nothing of it is learnt.
+  if (run.kind === 'window') {
+    if (!deps.windowList) throw new Error('That isn’t offered');
+    return deps.windowList.run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -1089,6 +1099,10 @@ export function listActions(
     if (!deps.menuSearch) throw new Error('Unknown item');
     return deps.menuSearch.actions(item);
   }
+  if (item.kind === 'window') {
+    if (!deps.windowList) throw new Error('Unknown item');
+    return deps.windowList.actions(item);
+  }
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
   if (item.kind === 'held') {
     const row = deps.held.lookup(item.itemId);
@@ -1561,6 +1575,10 @@ Once Accessibility is allowed in Settings › Launcher, commands such as **Left 
 
 **Mute All Microphones** mutes every microphone, and any you connect later, until you unmute them; the menu bar shows a red sign meanwhile. Run it again, or **Unmute All Microphones**, and each is put back exactly as it was. Give it a hotkey to use it as a switch. Turning the launcher off unmutes them.
 
+## Window List
+
+**Search Windows** lists every open window, on every Space the system reports, the one you used most lately first; the window you were just in comes second, so **↵** on the first goes back to the one before. Type part of a window’s title or its app’s name to find it. **↵** switches to it; **⌘K** closes or minimises it, moves it to another display, or lays it out as a Window Layouts command would. It needs Accessibility, allowed in Settings › Launcher. With Screen Recording allowed too, the windows show as pictures, and those on other Spaces have their names; until then, the last row of the list asks for it.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1751,6 +1769,9 @@ async function runCommand(
     case 'command:unmute-microphones':
       if (!deps.sound) throw new Error('That isn’t offered');
       return deps.sound.unmute();
+    case 'command:search-windows':
+      if (!deps.windowList) throw new Error('That isn’t offered');
+      return deps.windowList.open();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':

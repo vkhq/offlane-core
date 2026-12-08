@@ -118,6 +118,7 @@ const PRIOR: Record<Source, number> = {
   capture: 0,
   menu: 0,
   'window-layout': 0.03,
+  window: 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -145,6 +146,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   capture: 13,
   menu: 13,
   'window-layout': 1,
+  window: 13,
 };
 
 /** The order of scored items: by score, then kind, then title, so the

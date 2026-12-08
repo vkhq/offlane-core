@@ -6,6 +6,7 @@ export const PERMISSIONS = [
   'finder',
   'system-events',
   'bluetooth',
+  'screen-recording',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -35,5 +36,9 @@ export const PERMISSION_TEXT: Record<
   bluetooth: {
     label: 'Bluetooth',
     note: 'To turn Bluetooth off while your Mac sleeps, and back on as it wakes.',
+  },
+  'screen-recording': {
+    label: 'Screen Recording',
+    note: 'To show pictures of your windows in Window List, and the names of those on other Spaces.',
   },
 };

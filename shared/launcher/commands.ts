@@ -18,6 +18,11 @@ import {
   SOUND_OUTPUTS_COMMAND,
   UNMUTE_MICS_COMMAND,
 } from './sound';
+import {
+  WINDOW_LIST_ACTIONS,
+  WINDOW_LIST_COMMAND,
+  windowIdOf,
+} from '../windows/windowList';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
@@ -159,6 +164,7 @@ export const APP_COMMANDS = [
   SOUND_OUTPUTS_COMMAND,
   MUTE_MICS_COMMAND,
   UNMUTE_MICS_COMMAND,
+  WINDOW_LIST_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',
@@ -429,6 +435,10 @@ export const ITEM_ACTIONS = {
   // that asks for Accessibility, and the one that reads a list cut short
   // again, each do only that.
   menu: ['press-menu-item', 'allow-accessibility', 'read-menus-again'],
+  // A row of Window List: a window's own actions, and those of the rows
+  // that ask for a permission or pick a display or a layout for it. Which
+  // a row has is the feature's to say (see WINDOW_LIST_ACTIONS).
+  window: WINDOW_LIST_ACTIONS,
 } as const satisfies Record<Source, readonly ActionId[]>;
 
 /**
@@ -463,6 +473,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   capture: 'reveal',
   menu: null,
   'window-layout': null,
+  window: null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -558,6 +569,14 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'press-menu-item': 'Use Menu Item',
   'allow-accessibility': 'Allow Accessibility',
   'read-menus-again': 'Read the Menus Again',
+  'switch-to-window': 'Switch to Window',
+  'close-window': 'Close Window',
+  'minimise-window': 'Minimise Window',
+  'move-window-to-display': 'Move to Display…',
+  'lay-out-window': 'Lay Out Window…',
+  'allow-screen-recording': 'Allow Screen Recording',
+  'move-window-here': 'Move Window Here',
+  'use-window-layout': 'Use This Layout',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -650,6 +669,12 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'clear-recent-characters': ['forget', 'recent', 'remove'],
   'press-menu-item': ['click', 'choose', 'press', 'run'],
   'allow-accessibility': ['permission', 'system settings'],
+  'switch-to-window': ['focus', 'raise', 'go to', 'show'],
+  'close-window': ['shut', 'remove'],
+  'minimise-window': ['minimize', 'dock', 'hide'],
+  'move-window-to-display': ['screen', 'monitor'],
+  'lay-out-window': ['resize', 'half', 'tile', 'position'],
+  'allow-screen-recording': ['permission', 'system settings', 'pictures'],
   undo: ['trash', 'delete', 'remove'],
 };
 
@@ -777,7 +802,10 @@ export type CheckedItem =
       itemId: string;
       set: 'layout' | 'command';
       id: string;
-    };
+    }
+  /** A row of Window List: a window, or a row of a list of what can be
+   *  done to one, handed out while its view is open. */
+  | { kind: 'window'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -914,6 +942,10 @@ export function checkItemId(
     return known.has(itemId)
       ? { kind: 'window-layout', itemId, set: windowSet.kind, id: windowSet.id }
       : null;
+  }
+  // A row of Window List: one main handed out while its view is open.
+  if (windowIdOf(itemId) !== null) {
+    return known.has(itemId) ? { kind: 'window', itemId } : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
