@@ -21,6 +21,7 @@ import {
   isClipPersist,
   isRetention,
   MAX_EXCLUDED,
+  readExcluded,
 } from '../../shared/launcher/clipboard';
 import {
   isDecimalSetting,
@@ -158,6 +159,7 @@ import { QuickRuns } from './features/quickrun';
 import { Quicklinks } from './features/quicklinks';
 import { ScriptCommands } from './features/scripts';
 import { Snippets } from './features/snippets';
+import { type AppSettings, BACKUP_JOB, Backups } from './features/backup';
 import { SystemCommands } from './features/system';
 import {
   type ReadSystemShortcuts,
@@ -323,6 +325,8 @@ export interface LauncherServiceDeps {
   /** Whether sign-in is on in this run: the Offlane Account command is
    *  listed, and runs, only while it is. */
   accounts?: () => boolean;
+  /** The app's own settings, which a backup carries with the launcher's. */
+  appSettings?: AppSettings;
   /** Downloads, for the Pause and Resume All Downloads commands. */
   manager: DownloadManager;
   /** The tools' jobs, for quick conversions. */
@@ -891,6 +895,7 @@ export function createLauncherService(
     save: (jobs) => store.saveJobs(jobs),
     run: (job) => {
       if (job.kind === SWEEP_JOB) void sweepClipboard();
+      else if (job.kind === BACKUP_JOB) void backups.due();
       else if (!system.due(job)) timers.ended(job);
     },
     changed: () => face.syncMenuBar(),
@@ -1048,6 +1053,65 @@ export function createLauncherService(
       tell: (title, body) => notify(title, body),
       chooseImport: () => chooseOne('snippets-file'),
     },
+  });
+  // Backups of all of it: made when asked for, and each day or week.
+  const backups: Backups = new Backups({
+    dir: path.join(launcherDir, 'backups'),
+    sealer: deps.keys,
+    store,
+    snippets,
+    clips: clipboardFeature,
+    appSettings: deps.appSettings,
+    setLauncherSetting: async (name, value) => {
+      // Those Settings changes in ways of their own, and so does this.
+      if (name === 'quitAllKeep') {
+        store.setSettings({ quitAllKeep: readExcluded(value) ?? [] });
+        return;
+      }
+      if (name === 'clipboardHistory') {
+        // Where copies are kept stays as it is here: changing it deletes
+        // those on disk, which only the person may say.
+        const {
+          persist: _persist,
+          excludedApps,
+          ...change
+        } = {
+          ...(value as Record<string, unknown>),
+        };
+        await set({ clipboardHistory: change });
+        const clip = store.getSettings().clipboardHistory;
+        const known = new Set(clip.excludedApps.map((app) => app.bundleId));
+        const more = (readExcluded(excludedApps) ?? []).filter(
+          (app) => !known.has(app.bundleId),
+        );
+        store.setSettings({
+          clipboardHistory: {
+            ...clip,
+            excludedApps: [...clip.excludedApps, ...more].slice(
+              0,
+              MAX_EXCLUDED,
+            ),
+          },
+        });
+        return;
+      }
+      const state = await set({ [name]: value });
+      if (state.rejected) throw new Error('That hotkey is taken');
+    },
+    restored: () => {
+      bindings.sync();
+      face.syncMenuBar();
+    },
+    scheduler,
+    views,
+    chooseImport: () => chooseOne('backup-file'),
+    saveFolder: deps.getSaveFolder,
+    hidePanel,
+    reveal: async (file) => {
+      await fx.now({ kind: 'reveal', paths: [file] });
+    },
+    tell: (title, body) => notify(title, body),
+    locale: deps.locale,
   });
   // The person's own scripts, as commands.
   const scripts: ScriptCommands = new ScriptCommands({
@@ -1288,6 +1352,7 @@ export function createLauncherService(
         tell: (title, body) => notify(title, body),
       }),
     snippets,
+    backups,
     scripts,
     ready,
     launches,
@@ -1768,6 +1833,9 @@ export function createLauncherService(
     // Clipboard history is off again, and the database is deleted with all
     // that was kept in it.
     await eraseDatabase();
+    // The automatic backups hold what was just forgotten: they go too, and
+    // none is made any more.
+    await backups.reset();
     if (!enabled) turnOff();
     else if (on) {
       if (face.hotkey()?.accelerator !== hotkey) void holdHotkey(hotkey);
@@ -1882,6 +1950,11 @@ export function createLauncherService(
     if (!deps.hidden) {
       scheduler.arm();
       clipboardFeature.keepSweep();
+      backups
+        .keepJob()
+        .catch((error) =>
+          console.error('[launcher] Backups couldn’t be scheduled:', error),
+        );
       // Pictures written out for tools a day or more ago.
       void removeOldImageFiles(clipboardImages);
       // Its wait stands still while the Mac sleeps.

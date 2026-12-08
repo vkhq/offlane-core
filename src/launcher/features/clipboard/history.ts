@@ -13,6 +13,10 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
+  type BackupClip,
+  clipKindOf,
+} from '../../../../shared/launcher/backup';
+import {
   type ClipKind,
   type ClipPersist,
   MAX_CLIP_BYTES,
@@ -504,6 +508,74 @@ export class ClipHistory {
       )
       .run(now, app, row.id);
     return row.id;
+  }
+
+  /** Every text kept, decrypted, the latest first: for a backup. Pictures
+   *  aren't given. Empty while closed. */
+  exportTexts(): BackupClip[] {
+    const db = this.db;
+    if (!db) return [];
+    const rows = db.sql
+      .prepare(
+        `SELECT created, last_used, pinned, body, source_app FROM clip
+           WHERE kind != 'image' ORDER BY last_used DESC, id DESC`,
+      )
+      .all() as {
+      created: number;
+      last_used: number;
+      pinned: number;
+      body: Uint8Array;
+      source_app: string | null;
+    }[];
+    return rows.map((row) => ({
+      text: db.unseal(row.body).toString(),
+      created: row.created,
+      lastUsed: row.last_used,
+      pinned: row.pinned === 1,
+      ...(row.source_app && { app: row.source_app }),
+    }));
+  }
+
+  /** Keeps a backup's copies, with the times they had, leaving out those
+   *  kept already; how many were added. Nothing while closed. What is past
+   *  the limits, or older than is kept, goes as it would have. */
+  restoreTexts(clips: readonly BackupClip[]): number {
+    const db = this.db;
+    if (!db) return 0;
+    const added = db.transaction(() => {
+      const insert = db.sql.prepare(
+        `INSERT INTO clip
+           (kind, created, last_used, pinned, size, hash, body, source_app)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const made: { id: number; text: string }[] = [];
+      // The oldest first, as they were copied: of two used at the same
+      // moment, the later one's row is the later one again.
+      const oldestFirst = [...clips]
+        .reverse()
+        .sort((a, b) => a.lastUsed - b.lastUsed);
+      for (const clip of oldestFirst) {
+        const hash = db.mac('text', clip.text);
+        if (this.has(hash)) continue;
+        const { lastInsertRowid } = insert.run(
+          clipKindOf(clip.text),
+          clip.created,
+          clip.lastUsed,
+          clip.pinned ? 1 : 0,
+          Buffer.byteLength(clip.text),
+          hash,
+          db.seal(clip.text),
+          clip.app ?? null,
+        );
+        made.push({ id: Number(lastInsertRowid), text: clip.text });
+      }
+      return made;
+    });
+    for (const { id, text } of added) {
+      this.index?.set(id, text.slice(0, INDEXED));
+    }
+    if (added.length > 0) this.trim();
+    return added.length;
   }
 
   /** One copy's row, if it is kept. */

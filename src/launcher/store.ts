@@ -177,7 +177,7 @@ export class LauncherStore {
     private readonly now: () => number = Date.now,
   ) {
     this.file = new JsonFile(filePath, 1000);
-    this.data = clean(this.file.read(empty()));
+    this.data = readLauncherData(this.file.read(empty()));
   }
 
   /**
@@ -532,6 +532,52 @@ export class LauncherStore {
     this.file.write(this.data);
   }
 
+  /** The names of the settings changed from how they start. */
+  changedSettings(): string[] {
+    return Object.keys(this.data.settings);
+  }
+
+  /**
+   * What a backup carries of launcher.json: all of it but what belongs to
+   * this Mac as it is now. Timers under way would be long over; the scripts
+   * approved, their key and their folder are never carried, so that no file
+   * can approve a script or turn script commands on.
+   */
+  backup(): Record<string, unknown> {
+    const {
+      jobs: _jobs,
+      scriptApprovals: _approvals,
+      scriptKey: _key,
+      settings: { scriptsFolder: _folder, ...settings },
+      ...rest
+    } = this.snapshot();
+    return { ...rest, settings };
+  }
+
+  /**
+   * Keeps what restoring a backup came to, read as the file on disk is, so
+   * that nothing unsound is kept. The settings, the timers and all to do
+   * with scripts stay as they are here: settings are changed one by one,
+   * each put into effect. The walkthrough and the hints are the backup's
+   * only if `progress` says so. Written at once.
+   */
+  restore(merged: object, progress: boolean): void {
+    const read = readLauncherData({ ...merged, v: 1 });
+    const { jobs, scriptApprovals, scriptKey, settings, hints, walkthrough } =
+      this.data;
+    this.data = {
+      ...read,
+      jobs,
+      scriptApprovals,
+      ...(scriptKey !== undefined && { scriptKey }),
+      settings,
+      ...(!progress && { hints, walkthrough }),
+    };
+    if (scriptKey === undefined) delete this.data.scriptKey;
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
   /** Forgets what use taught it, and the calculations kept (Settings ›
    *  Launcher › Reset), keeping the settings. */
   clearLearning(): void {
@@ -579,7 +625,7 @@ const latest = (table: FrecencyTable) =>
  * not an object at all, starts fresh; entries that aren't [score, time]
  * pairs are dropped. Never throws, so a bad file can't stop the launcher.
  */
-function clean(read: unknown): LauncherData {
+export function readLauncherData(read: unknown): LauncherData {
   if (!isObject(read) || read.v !== 1) return empty();
   const data = empty();
   data.frecency = cleanTable(read.frecency);

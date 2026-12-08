@@ -135,6 +135,31 @@ export const APP_COMMANDS = [
     keywords: ['json', 'load', 'snippets file'],
   },
   {
+    id: 'command:export-snippets',
+    title: 'Export Snippets',
+    keywords: ['backup', 'json', 'save', 'snippets file'],
+  },
+  {
+    id: 'command:export-everything',
+    title: 'Export Everything',
+    keywords: ['backup', 'back up', 'save', 'password', 'move to a new mac'],
+  },
+  {
+    id: 'command:import-backup',
+    title: 'Import Backup',
+    keywords: ['restore', 'load', 'backup file', 'everything'],
+  },
+  {
+    id: 'command:restore-backup',
+    title: 'Restore Backup',
+    keywords: ['automatic', 'earlier', 'bring back', 'undo'],
+  },
+  {
+    id: 'command:automatic-backups',
+    title: 'Automatic Backups',
+    keywords: ['daily', 'weekly', 'schedule', 'back up'],
+  },
+  {
     id: 'command:choose-file',
     title: 'Choose a File…',
     keywords: ['open', 'pick', 'browse', 'hold', 'file'],
