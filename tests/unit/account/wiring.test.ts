@@ -50,7 +50,6 @@ const OTHERS = [
   'account.finishSignIn',
   'account.cancelSignIn',
   'account.signOut',
-  'account.delete',
   'account.refresh',
   'account.manageUrl',
 ];

@@ -15,21 +15,13 @@
 import { rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import type {
-  AccountDeleted,
-  AccountState,
-  AccountUrl,
-} from '../../shared/account/api';
+import type { AccountState, AccountUrl } from '../../shared/account/api';
 import type { CloudConfig } from './cloud';
 import {
-  AccountRestError,
-  errorCodeOf,
-  errorKindOf,
   type FirebaseRestConfig,
   FIRESTORE_BASE,
   IDENTITY_BASE,
   type RestFetch,
-  TIMEOUT_MS,
   TOKEN_BASE,
 } from './firebaseRest';
 import { createPendingSignIn, hostingOrigin } from './pending';
@@ -86,8 +78,6 @@ export type AccountService = {
   cancelSignIn(): Promise<void>;
   /** Forgets the session and everything kept of it on this Mac. */
   signOut(): Promise<void>;
-  /** Deletes the account, on the service and then here. */
-  deleteAccount(): Promise<AccountDeleted>;
   /** Asks the service again now. */
   refresh(): Promise<AccountState>;
   /** The page where the person manages their account. */
@@ -140,7 +130,6 @@ function offService(
     finishSignIn: refuseLater,
     cancelSignIn: refuseLater,
     signOut: refuseLater,
-    deleteAccount: refuseLater,
     refresh: refuseLater,
     manageUrl: refuse,
     // Nothing is held back from anyone, with or without an account.
@@ -150,73 +139,6 @@ function offService(
     stop: () => {},
     settled: async () => {},
   };
-}
-
-/** Whether a refusal to delete means "sign in again first": the service
- *  says so by name, or by one of the two statuses it refuses a sign-in
- *  that is too old, or no longer good, with. Only these words are read;
- *  nothing else of the answer is kept. */
-export function mustSignInAgain(status: number, body: unknown): boolean {
-  if (status === 401) return true;
-  const error: unknown =
-    typeof body === 'object' && body !== null
-      ? (body as { error?: unknown }).error
-      : undefined;
-  if (typeof error !== 'object' || error === null) return false;
-  const said = error as { message?: unknown; status?: unknown };
-  return (
-    said.message === 'signInAgain' ||
-    said.status === 'FAILED_PRECONDITION' ||
-    said.status === 'UNAUTHENTICATED'
-  );
-}
-
-/** Asks the service to delete the account the ID token belongs to, with its
- *  documents. Whatever goes wrong becomes an AccountRestError with a fixed
- *  sentence, as the error `fetch` threw could quote what was sent. */
-async function askToDelete(
-  rest: FirebaseRestConfig,
-  origin: string,
-  idToken: string,
-): Promise<AccountDeleted> {
-  let status: number;
-  let ok: boolean;
-  let raw: string;
-  try {
-    const response = await rest.fetch(`${origin}/api/deleteAccount`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      // The function is a callable one, which takes its input as `data`.
-      body: JSON.stringify({ data: {} }),
-      // An answer that points elsewhere is refused, so the token is never
-      // sent on to an address that wasn't asked.
-      redirect: 'error',
-      signal: AbortSignal.timeout(rest.timeoutMs ?? TIMEOUT_MS),
-    });
-    ({ status, ok } = response);
-    raw = await response.text();
-  } catch {
-    throw new AccountRestError('offline');
-  }
-  let body: unknown;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    body = undefined;
-  }
-  if (ok) {
-    // Only the function's own answer counts as done: a page served at the
-    // same address must never read as an account that was deleted.
-    if (typeof body !== 'object' || body === null || !('result' in body))
-      throw new AccountRestError('other', null, status);
-    return { done: true };
-  }
-  if (mustSignInAgain(status, body)) return { signInAgain: true };
-  const code = errorCodeOf(body);
-  throw new AccountRestError(errorKindOf(status, code), code, status);
 }
 
 /** Makes the account service: the real one, or, while sign-in is off, one
@@ -380,29 +302,6 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
       } finally {
         tell();
       }
-    },
-
-    async deleteAccount() {
-      const before = session.state();
-      if (before.kind !== 'signedIn') throw new Error('You’re not signed in.');
-      let idToken: string;
-      try {
-        idToken = await session.idToken();
-      } catch (error) {
-        // The session is over: only a new sign-in can delete the account.
-        if (error instanceof AccountRestError && error.kind === 'signInAgain')
-          return { signInAgain: true };
-        throw error;
-      }
-      const answer = await askToDelete(rest, origin, idToken);
-      if ('signInAgain' in answer) return answer;
-      // The account is gone, so nothing of it stays on this Mac: unless
-      // someone else signed in here while the service was asked.
-      const after = session.state();
-      if (after.kind === 'signedIn' && after.user.uid === before.user.uid) {
-        await forget();
-      }
-      return answer;
     },
 
     async refresh() {
