@@ -21,7 +21,7 @@ export const PERMISSION_TEXT: Record<
 > = {
   accessibility: {
     label: 'Accessibility',
-    note: 'To paste from Clipboard History straight into the app you are in. Without it, what you pick is only copied.',
+    note: 'To paste from Clipboard History straight into the app you are in, and to search and use its menus. Without it, what you pick is only copied.',
   },
   finder: {
     label: 'Automation: Finder',

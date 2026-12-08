@@ -171,6 +171,7 @@ import { Characters } from './features/characters';
 import { ScreenshotFinder } from './features/screenshotFinder';
 import { DisplayKeeper } from './features/displayKeeper';
 import { readCharacterNames } from './features/characterNames';
+import { MenuSearch } from './features/menuSearch';
 import { SystemCommands } from './features/system';
 import {
   type ReadSystemShortcuts,
@@ -1282,6 +1283,18 @@ export function createLauncherService(
     screenshots.forget();
     await captures.clear();
   };
+  // Menu Search: the commands of the app in front, read through
+  // Accessibility, never before it is first used.
+  const menuSearch = new MenuSearch({
+    native: deps.native,
+    views,
+    trusted: () => face.trusted(false),
+    askAccessibility: () => permissions.request('accessibility'),
+    hidePanel,
+    tell: (title, body) => notify(title, body),
+    strictness: () => store.getSettings().matchStrictness,
+    hidden: deps.hidden,
+  });
   // The person's own scripts, as commands.
   const scripts: ScriptCommands = new ScriptCommands({
     folder: () => store.getSettings().scriptsFolder,
@@ -1545,6 +1558,7 @@ export function createLauncherService(
     screenshots,
     appControl,
     displays,
+    menuSearch,
     ready,
     launches,
     optionsOf,
@@ -1723,6 +1737,7 @@ export function createLauncherService(
     translate.clear();
     characters.clear();
     screenshots.clear();
+    menuSearch.clear();
   };
   // Whether the panel keeps its place while hidden, and for how long.
   const place = new Place({
@@ -2280,6 +2295,9 @@ export function createLauncherService(
       const kept = place.shown();
       counts.shown();
       inputSwitch.shown();
+      // The menus of the app in front, once Menu Search has been used:
+      // ready by the time they are searched. Never waited for.
+      menuSearch.shown();
       // A link deleted since leaves no icon of its site behind.
       void favicons
         .prune()
@@ -2430,6 +2448,7 @@ export function createLauncherService(
       translate.clear();
       characters.clear();
       screenshots.clear();
+      menuSearch.clear();
     },
     // What was searched lately, for ↑ in the empty field: memory only.
     searched: (text) => {

@@ -118,6 +118,7 @@ import type { Snippets } from './features/snippets';
 import type { Characters } from './features/characters';
 import type { ScreenshotFinder } from './features/screenshotFinder';
 import type { DisplayKeeper } from './features/displayKeeper';
+import type { MenuSearch } from './features/menuSearch';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
@@ -226,6 +227,9 @@ export interface ActionDeps {
   /** Keeps the displays arranged as saved. Without it no arrangement is
    *  saved here. */
   displays?: Pick<DisplayKeeper, 'save' | 'forget'>;
+  /** Menu Search's lists and their rows out now. Without it no app's
+   *  menus are searched here. */
+  menuSearch?: MenuSearch;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -342,6 +346,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.translate?.has(id) ?? false) ||
     (deps.characters?.has(id) ?? false) ||
     (deps.screenshots?.has(id) ?? false) ||
+    (deps.menuSearch?.has(id) ?? false) ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
 
@@ -504,6 +509,11 @@ export async function runItem(
     (run.action === 'show-info' || isRunningAppAction(run.action))
   ) {
     return controlApp(run, deps);
+  }
+  // A menu item is the app's: nothing of it is learnt.
+  if (run.kind === 'menu') {
+    if (!deps.menuSearch) throw new Error('That isn’t offered');
+    return deps.menuSearch.run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -1042,6 +1052,10 @@ export function listActions(
     if (!deps.screenshots) throw new Error('Unknown item');
     return deps.screenshots.actions(item);
   }
+  if (item.kind === 'menu') {
+    if (!deps.menuSearch) throw new Error('Unknown item');
+    return deps.menuSearch.actions(item);
+  }
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
   if (item.kind === 'held') {
     const row = deps.held.lookup(item.itemId);
@@ -1477,6 +1491,10 @@ Turned on in Settings › Launcher, **Screenshot Finder** lists the screenshots 
 
 **Save Display Arrangement** remembers where each of your displays is. When the same displays come back arranged another way, after sleep or a cable pulled, Offlane puts them back, while the launcher is on. Other displays are left as they are. **Forget Display Arrangement** stops it.
 
+## Menu Search
+
+**Search Menu Items** lists the menu commands of the app you are in, each with the menus it is in and its shortcut, such as Format › Font · ⌘B. Type any part of a command’s name or its menus to find it; commands the app has turned off for now are dimmed. **↵** uses the one selected, once the launcher has gone. It needs Accessibility, allowed in Settings › Launcher. Once you have used it, the menus of the app in front are read again each time the launcher opens, so they are ready when you search them.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1635,6 +1653,9 @@ async function runCommand(
     case 'command:forget-display-arrangement':
       if (!deps.displays) throw new Error('That isn’t offered');
       return deps.displays.forget();
+    case 'command:search-menus':
+      if (!deps.menuSearch) throw new Error('That isn’t offered');
+      return deps.menuSearch.open();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':
