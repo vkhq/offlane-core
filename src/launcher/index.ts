@@ -203,6 +203,7 @@ import { valuesOf } from './heldRun';
 import { Intake } from './intake';
 import { type NoteWindow, RunNotes } from './notify';
 import { CopiedThings, type PasteClipboard, readPasted } from './pasted';
+import type { PermissionRow } from '../../shared/launcher/permissions';
 import { Permissions } from './permissions';
 import {
   type AppEntry,
@@ -532,6 +533,10 @@ export interface LauncherService {
   isOn(): boolean;
   /** Pad's pages, kept in the launcher's database: for Pad's methods. */
   pad: Pad;
+  /** Saving and forgetting the displays' arrangement, for its tweak. */
+  displays: Pick<DisplayKeeper, 'save' | 'forget'>;
+  /** What macOS lets the launcher do, read without asking. */
+  permissions(): PermissionRow[];
   /** Gets it ready to answer at once, while it is on: the list of apps
    *  scanned again, and the database open for what keeps things in it. */
   warm(): Promise<void>;
@@ -2779,6 +2784,8 @@ export function createLauncherService(
     apps: () => apps,
     isOn: () => on,
     pad,
+    displays,
+    permissions: () => permissions.list(),
     warm: async () => {
       if (!on) return;
       // The database is opened once for every feature using it: snippets

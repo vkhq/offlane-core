@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The tweaks there are, as the pane shows them. Each one's code is in
+// src/tweaks/; this is only what it is called, what it needs and its
+// settings, so the app's pages can load it. A tweak's id never changes once
+// shipped: what the person turned on is kept by it.
+import { EXPIRY_MINUTES } from '../launcher/clipboard/expiry';
+import type { TweakSpec } from './types';
+
+/** Minutes, as the Empty the Clipboard choice says them. */
+const minutes = (count: number): string =>
+  count === 0 ? 'Never' : count === 1 ? '1 minute' : `${count} minutes`;
+
+export const TIDY_LINKS: TweakSpec = {
+  id: 'tidy-links',
+  group: 'clipboard',
+  title: 'Tidy Copied Links',
+  detail:
+    'Takes the tracking parts out of a link as you copy it, while Clipboard History is on.',
+  needs: [],
+};
+
+export const CLIPBOARD_EXPIRY: TweakSpec = {
+  id: 'clipboard-expiry',
+  group: 'clipboard',
+  title: 'Empty the Clipboard',
+  detail:
+    'Empties the clipboard a while after your last copy, or as your Mac sleeps or locks, while Clipboard History is on.',
+  needs: [],
+  options: [
+    {
+      id: 'after',
+      label: 'Empty After',
+      kind: 'dropdown',
+      value: '5',
+      options: EXPIRY_MINUTES.map((count) => ({
+        value: String(count),
+        label: minutes(count),
+      })),
+    },
+    {
+      id: 'onLock',
+      label: 'Empty as the Mac sleeps or locks',
+      kind: 'checkbox',
+      value: false,
+    },
+  ],
+};
+
+export const BLUETOOTH_ASLEEP: TweakSpec = {
+  id: 'bluetooth-asleep',
+  group: 'everyday',
+  title: 'Bluetooth Off While Asleep',
+  detail: 'Turns Bluetooth off as your Mac sleeps, and back on as it wakes.',
+  needs: ['bluetooth'],
+};
+
+export const CLOSE_LAST_WINDOW_QUITS: TweakSpec = {
+  id: 'close-last-window-quits',
+  group: 'windows',
+  title: 'Close Last Window Quits',
+  detail:
+    'Quits an app as you close its last window, except the apps you keep open.',
+  needs: ['accessibility'],
+};
+
+export const DISPLAY_LAYOUT_KEEPER: TweakSpec = {
+  id: 'display-layout-keeper',
+  group: 'displays',
+  title: 'Display Layout Keeper',
+  detail:
+    'Keeps your displays arranged as they are when you turn this on, putting them back after sleep or a cable pulled.',
+  needs: [],
+};
+
+export const DISK_IMAGE_INSTALLER: TweakSpec = {
+  id: 'disk-image-installer',
+  group: 'finder',
+  title: 'Disk Image Installer',
+  detail: 'Offers to move an app into Applications as you open its disk image.',
+  needs: [],
+};
+
+/** Every tweak, in the order the pane lists each group's. */
+export const TWEAK_SPECS: readonly TweakSpec[] = [
+  BLUETOOTH_ASLEEP,
+  TIDY_LINKS,
+  CLIPBOARD_EXPIRY,
+  CLOSE_LAST_WINDOW_QUITS,
+  DISPLAY_LAYOUT_KEEPER,
+  DISK_IMAGE_INSTALLER,
+];

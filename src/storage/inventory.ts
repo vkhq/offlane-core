@@ -196,10 +196,12 @@ const definitions: Definition[] = [
     group: 'App Data',
     name: 'Settings',
     description:
-      'Your preferences: save folder, proxy, speed limit, sign-in browser, whether Download Video is on, and the settings each tool was last run with, such as its quality.',
+      'Your preferences: save folder, proxy, speed limit, sign-in browser, whether Download Video is on, which tweaks are on, and the settings each tool was last run with, such as its quality.',
     paths: [
       'settings.json',
       'settings.json.tmp',
+      'tweaks.json',
+      'tweaks.json.tmp',
       'external-tools.json',
       'external-tools.json.tmp',
       'tool-settings.json',

@@ -11,7 +11,7 @@
 import path from 'node:path';
 
 import { realpathSync, rmSync, statSync } from 'node:fs';
-import { cpus, hostname, tmpdir, totalmem, userInfo } from 'node:os';
+import { cpus, hostname, release, tmpdir, totalmem, userInfo } from 'node:os';
 
 import { version as coreVersion } from '../package.json';
 import { brand } from '../shared/brand';
@@ -89,6 +89,12 @@ import { addLauncherMethods } from './methods/launcher';
 import { addPadMethods } from './methods/pad';
 import { toolRows } from './launcher/ordered';
 import { addMacMethods } from './methods/mac';
+import { addTweaksMethods } from './methods/tweaks';
+import { InputMonitor, inputTapOf } from './input/monitor';
+import { Tweaks } from './tweaks';
+import { launcherTweaks } from './tweaks/launcher';
+import { macosFromDarwin } from '../shared/tweaks/decide';
+import { TWEAKS_TOPIC, type NeedState } from '../shared/tweaks/types';
 import { addDiagnosticsMethods } from './methods/diagnostics';
 import { Diagnostics } from './diagnostics';
 import { macOpen } from './diagnostics/open';
@@ -325,6 +331,9 @@ export const SHUTDOWN_MS = 8000;
 /** How long shutdown waits for cancelled runs to delete what they had half
  *  made, leaving time for what is kept to be written within SHUTDOWN_MS. */
 export const TOOLS_STOP_MS = 4000;
+
+/** How long shutdown waits for the tweaks to stop. */
+export const TWEAKS_STOP_MS = 1000;
 
 /** Each permission's state as the launcher knows it; none where there is
  *  no launcher, or it can't say yet. */
@@ -806,7 +815,9 @@ export function composeCore(options: ComposeOptions): Core {
         launcher: () => launcher?.reset(),
         'clipboard-history': () => launcher?.clearClipboard(),
       }),
-      settings: () => {
+      settings: async () => {
+        // Every tweak is off again, and stops.
+        await tweaks.reset();
         settings.reset();
         // Which folder the Recordings Library is, and its microphone. The
         // recordings are the person's own files, and stay.
@@ -1200,6 +1211,46 @@ export function composeCore(options: ComposeOptions): Core {
     locale: () => electron.app.locale(),
   });
 
+  // The one system-wide input monitor: features that watch keys give it
+  // their rules. Its tap starts only once one does, with macOS allowing it.
+  const input = new InputMonitor({ tap: () => inputTapOf(launcherNative()) });
+  // Tweaks: which are on, and running those that are. What macOS allows is
+  // read as the launcher knows it, and Input Monitoring from the tap;
+  // what can't be read counts as not allowed, so nothing runs on a guess.
+  const launcherNeeds = ['accessibility', 'bluetooth', 'screen-recording'];
+  const tweaks = new Tweaks({
+    file: path.join(userData, 'tweaks.json'),
+    need: (need): NeedState => {
+      if (need === 'input-monitoring') {
+        const status = input.status();
+        if (!status.available) return 'unknown';
+        return status.access.listen ? 'granted' : 'missing';
+      }
+      if (!launcherNeeds.includes(need)) return 'unknown';
+      let state: PermissionRow['state'] | undefined;
+      try {
+        state = launcher?.permissions().find((row) => row.name === need)?.state;
+      } catch {
+        state = undefined;
+      }
+      if (state === 'granted') return 'granted';
+      return state === 'denied' || state === 'unasked' ? 'missing' : 'unknown';
+    },
+    // Only as the person turns a tweak on: macOS asks the first time, and
+    // after that System Settings opens where it is changed.
+    ask: async (need) => {
+      if (need === 'input-monitoring') input.ask('listen');
+      else if (launcherNeeds.includes(need)) {
+        await launcher?.settings.requestPermission(need);
+      }
+    },
+    macos: () =>
+      process.platform === 'darwin' ? macosFromDarwin(release()) : null,
+    input,
+    changed: () => hub.emit(TWEAKS_TOPIC, null),
+  });
+  addTweaksMethods(registry, { tweaks });
+
   // The launcher's service: what it finds, keeps and decides. Its screen
   // joins it later (see CoreLauncher.attach); until then it shows nothing.
   let launcherLife: LauncherLife | null = null;
@@ -1394,6 +1445,9 @@ export function composeCore(options: ComposeOptions): Core {
     });
     // Pad's pages live in the launcher's database, which the service owns.
     addPadMethods(registry, { pad: service.pad });
+    // The switches that changed the Mac before Tweaks, which the launcher
+    // still keeps and runs, are listed with the rest.
+    for (const tweak of launcherTweaks(service)) tweaks.add(tweak);
     return {
       service,
       // Turned on, if it is, only once a screen can answer it.
@@ -1490,6 +1544,10 @@ export function composeCore(options: ComposeOptions): Core {
         .catch((error) =>
           console.error('[toolkits] update check failed:', error),
         );
+      // Last, once everything else is up: the tweaks that are on start.
+      tweaks
+        .start()
+        .catch((error) => console.error('[tweaks] starting failed:', error));
     },
 
     forgetConnection(connection) {
@@ -1558,6 +1616,20 @@ export function composeCore(options: ComposeOptions): Core {
       }
     };
     step('calls', () => registry.close());
+    // Tweaks stop first, the last started first, so nothing they changed
+    // is left changed by a core that won't be there to put it back; then
+    // the input monitor, with nothing left watching.
+    let tweaksLate: NodeJS.Timeout | undefined;
+    await Promise.race([
+      tweaks
+        .stop()
+        .catch((error) => console.error('[quit] tweaks failed:', error)),
+      new Promise<void>((resolve) => {
+        tweaksLate = setTimeout(resolve, TWEAKS_STOP_MS);
+      }),
+    ]);
+    clearTimeout(tweaksLate);
+    step('input', () => input.stop());
     // Runs and installs stopped from here on aren't counted as cancelled.
     usageQuiet = true;
     // Scripts the launcher ran, and what they started, are stopped, and so
