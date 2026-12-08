@@ -256,6 +256,24 @@ export interface LauncherNative {
   /** Does an action of the element at a path of places, the first among
    *  the windows; whether it had that action and it was done. */
   pressNotificationAction?(path: number[], action: string): Promise<boolean>;
+  /** The input monitor's event tap (input_tap.mm beside this), used only
+   *  through src/input/monitor.ts. Whether macOS lets Offlane watch input
+   *  (Input Monitoring) and change it (Accessibility); it isn't asked.
+   *  These five are missing from a native part built before there was a
+   *  tap: then nothing watches input. */
+  inputAccess?(): { listen: boolean; post: boolean };
+  /** Has macOS ask the person, the first time; whether it is allowed. */
+  askInputAccess?(what: 'listen' | 'post'): boolean;
+  /** Starts the tap with these rules (JSON), in place of any before,
+   *  calling `report` with each match and change of state. False, and
+   *  nothing started, if the rules are refused or macOS doesn't already
+   *  allow what they need. */
+  startInputTap?(rules: string, report: (report: unknown) => void): boolean;
+  /** Swaps in new rules whole; false if refused, or if the tap must be
+   *  started again for them. */
+  setInputRules?(rules: string): boolean;
+  /** Stops the tap, and forgets what it kept. */
+  stopInputTap?(): void;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

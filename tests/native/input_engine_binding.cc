@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A small Node-API binding to the input monitor's matching
+// (src/native/input_engine.hpp), for its unit tests: no event tap, no
+// permission, nothing from macOS. tests/unit/inputEngine.test.ts builds it
+// with the C++ compiler there is, on macOS or Linux, and plays recorded
+// events through it.
+//
+//   parse(rules)          the reason the rules are refused, or null
+//   run(rules, events)    plays events (JSON) through one engine, and gives
+//                         back what it did with each (JSON)
+#include <node_api.h>
+
+#include <cstdio>
+#include <string>
+
+#include "../../src/native/input_engine.hpp"
+
+namespace {
+
+std::string ArgString(napi_env env, napi_value value) {
+  size_t length = 0;
+  if (napi_get_value_string_utf8(env, value, nullptr, 0, &length) != napi_ok) return {};
+  std::string text(length + 1, '\0');
+  napi_get_value_string_utf8(env, value, &text[0], length + 1, &length);
+  text.resize(length);
+  return text;
+}
+
+napi_value MakeString(napi_env env, const std::string &text) {
+  napi_value v;
+  napi_create_string_utf8(env, text.data(), text.size(), &v);
+  return v;
+}
+
+void Quote(const std::string &text, std::string *out) {
+  out->push_back('"');
+  for (unsigned char c : text) {
+    if (c == '"' || c == '\\') {
+      out->push_back('\\');
+      out->push_back((char)c);
+    } else if (c < 0x20) {
+      char escaped[8];
+      snprintf(escaped, sizeof escaped, "\\u%04x", c);
+      *out += escaped;
+    } else {
+      out->push_back((char)c);
+    }
+  }
+  out->push_back('"');
+}
+
+std::string Utf8Of(const std::u32string &text) {
+  std::string out;
+  for (char32_t c : text) {
+    if (c < 0x80) {
+      out.push_back((char)c);
+    } else if (c < 0x800) {
+      out.push_back((char)(0xC0 | (c >> 6)));
+      out.push_back((char)(0x80 | (c & 0x3F)));
+    } else if (c < 0x10000) {
+      out.push_back((char)(0xE0 | (c >> 12)));
+      out.push_back((char)(0x80 | ((c >> 6) & 0x3F)));
+      out.push_back((char)(0x80 | (c & 0x3F)));
+    } else {
+      out.push_back((char)(0xF0 | (c >> 18)));
+      out.push_back((char)(0x80 | ((c >> 12) & 0x3F)));
+      out.push_back((char)(0x80 | ((c >> 6) & 0x3F)));
+      out.push_back((char)(0x80 | (c & 0x3F)));
+    }
+  }
+  return out;
+}
+
+std::string ModNames(uint32_t mods) {
+  std::string out = "[";
+  const std::pair<uint32_t, const char *> names[] = {
+      {input::kCmd, "cmd"}, {input::kCtrl, "ctrl"}, {input::kOpt, "opt"}, {input::kShift, "shift"}, {input::kFn, "fn"}};
+  bool first = true;
+  for (const auto &name : names) {
+    if (!(mods & name.first)) continue;
+    if (!first) out += ",";
+    out += std::string("\"") + name.second + "\"";
+    first = false;
+  }
+  return out + "]";
+}
+
+napi_value Parse(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  std::string error;
+  if (argc < 1 || input::ParseRules(ArgString(env, argv[0]), &error)) {
+    napi_value null;
+    napi_get_null(env, &null);
+    return argc < 1 ? MakeString(env, "no rules") : null;
+  }
+  return MakeString(env, error);
+}
+
+napi_value Run(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc < 2) return MakeString(env, "null");
+  input::Engine engine;
+  std::string error;
+  engine.SetRules(input::ParseRules(ArgString(env, argv[0]), &error));
+  input::Json events;
+  if (!input::JsonReader(ArgString(env, argv[1])).Read(&events) || events.type != input::Json::Array) {
+    return MakeString(env, "null");
+  }
+  std::string out = "[";
+  bool first = true;
+  for (const auto &item : events.items) {
+    if (!first) out += ",";
+    first = false;
+    auto text = [&](const char *name) {
+      const input::Json *value = item.Field(name);
+      return value && value->type == input::Json::String ? value->string : std::string();
+    };
+    auto number = [&](const char *name) {
+      const input::Json *value = item.Field(name);
+      return value && value->type == input::Json::Number ? value->number : 0.0;
+    };
+    std::string type = text("type");
+    std::string app = text("app");
+    if (type == "pointer") {
+      engine.Pointer();
+      out += "{}";
+      continue;
+    }
+    if (type == "secure") {
+      const input::Json *on = item.Field("on");
+      engine.SetSecure(on && on->boolean);
+      out += "{}";
+      continue;
+    }
+    if (type == "rules") {
+      engine.SetRules(input::ParseRules(text("rules"), &error));
+      out += "{}";
+      continue;
+    }
+    input::KeyEvent event;
+    event.type = type == "up" ? input::KeyEvent::kUp : type == "flags" ? input::KeyEvent::kFlags : input::KeyEvent::kDown;
+    event.key = (int)number("key");
+    input::detail::ReadMods(item.Field("mods"), &event.mods);
+    const input::Json *repeat = item.Field("repeat");
+    event.repeat = repeat && repeat->boolean;
+    input::Decode(text("chars"), &event.chars);
+    event.at = number("at");
+    input::Outcome outcome = engine.Key(event, app);
+    out += "{\"action\":";
+    out += outcome.action == input::Outcome::kDrop ? "\"drop\"" : outcome.action == input::Outcome::kChange ? "\"change\"" : "\"pass\"";
+    if (outcome.action == input::Outcome::kChange) {
+      out += ",\"key\":" + std::to_string(outcome.key) + ",\"mods\":" + ModNames(outcome.mods);
+    }
+    out += ",\"matches\":[";
+    for (size_t i = 0; i < outcome.matches.size(); i++) {
+      if (i) out += ",";
+      out += "[";
+      Quote(outcome.matches[i].kind, &out);
+      out += ",";
+      Quote(outcome.matches[i].id, &out);
+      out += "]";
+    }
+    out += "],\"typed\":";
+    Quote(Utf8Of(engine.Typed(app)), &out);
+    out += "}";
+  }
+  return MakeString(env, out + "]");
+}
+
+}  // namespace
+
+NAPI_MODULE_INIT() {
+  napi_value fn;
+  napi_create_function(env, "parse", NAPI_AUTO_LENGTH, Parse, nullptr, &fn);
+  napi_set_named_property(env, exports, "parse", fn);
+  napi_create_function(env, "run", NAPI_AUTO_LENGTH, Run, nullptr, &fn);
+  napi_set_named_property(env, exports, "run", fn);
+  return exports;
+}

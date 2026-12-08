@@ -1,0 +1,918 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The input monitor's matching, in plain C++: no macOS, Node or Objective-C,
+// so the same code runs in the event tap (input_tap.mm) and in the unit
+// tests' small binding (tests/native/input_engine_binding.cc), and could move
+// into another process unchanged.
+//
+// The core pushes its rules down as one versioned JSON object, checked first
+// by shared/input/rules.ts. They are read here a second time, defensively,
+// and compiled into lists and a trie that never change once made: a new set
+// is swapped in whole, so the tap never sees half of one. Everything that
+// changes as keys are pressed (what was typed, keys held down, the double-tap
+// timers) is kept by the Engine, which is used only on the tap's own thread.
+//
+// Nothing here runs JavaScript. Only matches go on to the core.
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace input {
+
+// ---- A small JSON reader, enough for the rules
+
+struct Json {
+  enum Type { Null, Bool, Number, String, Array, Object } type = Null;
+  bool boolean = false;
+  double number = 0;
+  std::string string;
+  std::vector<Json> items;
+  std::vector<std::pair<std::string, Json>> fields;
+
+  const Json *Field(const char *name) const {
+    for (const auto &field : fields) {
+      if (field.first == name) return &field.second;
+    }
+    return nullptr;
+  }
+};
+
+class JsonReader {
+ public:
+  explicit JsonReader(const std::string &text) : text_(text) {}
+
+  // Reads the whole text as one value; false if it isn't JSON, nests too
+  // deep, or has anything after the value.
+  bool Read(Json *out) {
+    if (!Value(out, 0)) return false;
+    Space();
+    return at_ == text_.size();
+  }
+
+ private:
+  static constexpr int kMaxDepth = 16;
+  const std::string &text_;
+  size_t at_ = 0;
+
+  void Space() {
+    while (at_ < text_.size() && (text_[at_] == ' ' || text_[at_] == '\t' || text_[at_] == '\n' || text_[at_] == '\r')) at_++;
+  }
+  bool Literal(const char *word) {
+    size_t length = std::char_traits<char>::length(word);
+    if (text_.compare(at_, length, word) != 0) return false;
+    at_ += length;
+    return true;
+  }
+  static void Utf8(uint32_t c, std::string *out) {
+    if (c < 0x80) {
+      out->push_back((char)c);
+    } else if (c < 0x800) {
+      out->push_back((char)(0xC0 | (c >> 6)));
+      out->push_back((char)(0x80 | (c & 0x3F)));
+    } else if (c < 0x10000) {
+      out->push_back((char)(0xE0 | (c >> 12)));
+      out->push_back((char)(0x80 | ((c >> 6) & 0x3F)));
+      out->push_back((char)(0x80 | (c & 0x3F)));
+    } else {
+      out->push_back((char)(0xF0 | (c >> 18)));
+      out->push_back((char)(0x80 | ((c >> 12) & 0x3F)));
+      out->push_back((char)(0x80 | ((c >> 6) & 0x3F)));
+      out->push_back((char)(0x80 | (c & 0x3F)));
+    }
+  }
+  bool Hex4(uint32_t *out) {
+    if (at_ + 4 > text_.size()) return false;
+    uint32_t value = 0;
+    for (int i = 0; i < 4; i++) {
+      char c = text_[at_++];
+      value <<= 4;
+      if (c >= '0' && c <= '9') value |= (uint32_t)(c - '0');
+      else if (c >= 'a' && c <= 'f') value |= (uint32_t)(c - 'a' + 10);
+      else if (c >= 'A' && c <= 'F') value |= (uint32_t)(c - 'A' + 10);
+      else return false;
+    }
+    *out = value;
+    return true;
+  }
+  bool StringValue(std::string *out) {
+    if (at_ >= text_.size() || text_[at_] != '"') return false;
+    at_++;
+    while (at_ < text_.size()) {
+      char c = text_[at_++];
+      if (c == '"') return true;
+      if ((unsigned char)c < 0x20) return false;
+      if (c != '\\') {
+        out->push_back(c);
+        continue;
+      }
+      if (at_ >= text_.size()) return false;
+      char escape = text_[at_++];
+      switch (escape) {
+        case '"': out->push_back('"'); break;
+        case '\\': out->push_back('\\'); break;
+        case '/': out->push_back('/'); break;
+        case 'b': out->push_back('\b'); break;
+        case 'f': out->push_back('\f'); break;
+        case 'n': out->push_back('\n'); break;
+        case 'r': out->push_back('\r'); break;
+        case 't': out->push_back('\t'); break;
+        case 'u': {
+          uint32_t unit = 0;
+          if (!Hex4(&unit)) return false;
+          // A pair of surrogates is one character; one alone is refused.
+          if (unit >= 0xD800 && unit <= 0xDBFF) {
+            uint32_t low = 0;
+            if (!Literal("\\u") || !Hex4(&low) || low < 0xDC00 || low > 0xDFFF) return false;
+            unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+          } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+            return false;
+          }
+          Utf8(unit, out);
+          break;
+        }
+        default: return false;
+      }
+    }
+    return false;
+  }
+  bool NumberValue(double *out) {
+    size_t start = at_;
+    if (at_ < text_.size() && text_[at_] == '-') at_++;
+    while (at_ < text_.size() && ((text_[at_] >= '0' && text_[at_] <= '9') || text_[at_] == '.' || text_[at_] == 'e' ||
+                                  text_[at_] == 'E' || text_[at_] == '+' || text_[at_] == '-')) {
+      at_++;
+    }
+    if (at_ == start) return false;
+    std::string part = text_.substr(start, at_ - start);
+    char *end = nullptr;
+    *out = std::strtod(part.c_str(), &end);
+    return end && *end == '\0';
+  }
+  bool Value(Json *out, int depth) {
+    if (depth > kMaxDepth) return false;
+    Space();
+    if (at_ >= text_.size()) return false;
+    char c = text_[at_];
+    if (c == 'n') { out->type = Json::Null; return Literal("null"); }
+    if (c == 't') { out->type = Json::Bool; out->boolean = true; return Literal("true"); }
+    if (c == 'f') { out->type = Json::Bool; out->boolean = false; return Literal("false"); }
+    if (c == '"') { out->type = Json::String; return StringValue(&out->string); }
+    if (c == '[') {
+      out->type = Json::Array;
+      at_++;
+      Space();
+      if (at_ < text_.size() && text_[at_] == ']') { at_++; return true; }
+      while (true) {
+        out->items.emplace_back();
+        if (!Value(&out->items.back(), depth + 1)) return false;
+        Space();
+        if (at_ >= text_.size()) return false;
+        if (text_[at_] == ',') { at_++; continue; }
+        if (text_[at_] == ']') { at_++; return true; }
+        return false;
+      }
+    }
+    if (c == '{') {
+      out->type = Json::Object;
+      at_++;
+      Space();
+      if (at_ < text_.size() && text_[at_] == '}') { at_++; return true; }
+      while (true) {
+        Space();
+        std::string name;
+        if (!StringValue(&name)) return false;
+        Space();
+        if (at_ >= text_.size() || text_[at_] != ':') return false;
+        at_++;
+        out->fields.emplace_back(std::move(name), Json());
+        if (!Value(&out->fields.back().second, depth + 1)) return false;
+        Space();
+        if (at_ >= text_.size()) return false;
+        if (text_[at_] == ',') { at_++; continue; }
+        if (text_[at_] == '}') { at_++; return true; }
+        return false;
+      }
+    }
+    out->type = Json::Number;
+    return NumberValue(&out->number);
+  }
+};
+
+// ---- Characters
+
+// UTF-8 to code points; false if it isn't valid UTF-8.
+inline bool Decode(const std::string &text, std::u32string *out) {
+  for (size_t i = 0; i < text.size();) {
+    unsigned char c = (unsigned char)text[i];
+    uint32_t code = 0;
+    int more = 0;
+    if (c < 0x80) { code = c; more = 0; }
+    else if ((c & 0xE0) == 0xC0) { code = c & 0x1F; more = 1; }
+    else if ((c & 0xF0) == 0xE0) { code = c & 0x0F; more = 2; }
+    else if ((c & 0xF8) == 0xF0) { code = c & 0x07; more = 3; }
+    else return false;
+    if (i + more >= text.size() && more > 0) return false;
+    for (int k = 1; k <= more; k++) {
+      unsigned char next = (unsigned char)text[i + k];
+      if ((next & 0xC0) != 0x80) return false;
+      code = (code << 6) | (next & 0x3F);
+    }
+    out->push_back(code);
+    i += more + 1;
+  }
+  return true;
+}
+
+// Whether a character is part of a word, for "a trigger starts a word": a
+// letter or a digit in any script, but not punctuation or spaces.
+inline bool IsWordChar(char32_t c) {
+  if (c < 0x80) return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+  if (c < 0xC0) return false;  // Latin-1 punctuation and symbols.
+  if (c == 0xD7 || c == 0xF7) return false;  // × and ÷.
+  if (c >= 0x2000 && c <= 0x2BFF) return false;  // Punctuation, arrows, symbols.
+  if (c >= 0x3000 && c <= 0x303F) return false;  // CJK punctuation.
+  if (c >= 0xFF00 && c <= 0xFF0F) return false;  // Full-width punctuation.
+  return true;
+}
+
+// ---- Modifiers and keys
+
+enum Mod : uint32_t { kCmd = 1, kCtrl = 2, kOpt = 4, kShift = 8, kFn = 16 };
+// The ones that must match exactly. Fn is set by macOS itself on the arrows
+// and function keys, so it is only checked where a rule asks for it.
+constexpr uint32_t kExactMods = kCmd | kCtrl | kOpt | kShift;
+
+inline bool ModsMatch(uint32_t want, uint32_t have) {
+  if ((want & kExactMods) != (have & kExactMods)) return false;
+  return !(want & kFn) || (have & kFn);
+}
+
+// Virtual key codes, which are fixed by the hardware, not the layout.
+constexpr int kKeyReturn = 36, kKeyTab = 48, kKeyDelete = 51, kKeyEscape = 53;
+constexpr int kKeyRightCmd = 54, kKeyCmd = 55, kKeyShift = 56, kKeyCapsLock = 57, kKeyOpt = 58, kKeyCtrl = 59;
+constexpr int kKeyRightShift = 60, kKeyRightOpt = 61, kKeyRightCtrl = 62, kKeyFn = 63;
+
+// Which modifier a modifier key is; 0 for any other key.
+inline uint32_t ModOfKey(int key) {
+  switch (key) {
+    case kKeyCmd: case kKeyRightCmd: return kCmd;
+    case kKeyShift: case kKeyRightShift: return kShift;
+    case kKeyOpt: case kKeyRightOpt: return kOpt;
+    case kKeyCtrl: case kKeyRightCtrl: return kCtrl;
+    case kKeyFn: return kFn;
+    default: return 0;
+  }
+}
+
+// Modifier keys and Caps Lock: only a double tap can be made of them.
+inline bool IsModifierKey(int key) { return ModOfKey(key) != 0 || key == kKeyCapsLock; }
+
+// ---- The rules
+
+struct AppFilter {
+  std::vector<std::string> only;
+  std::vector<std::string> except;
+
+  bool Allows(const std::string &app) const {
+    if (!only.empty() && std::find(only.begin(), only.end(), app) == only.end()) return false;
+    return std::find(except.begin(), except.end(), app) == except.end();
+  }
+};
+
+struct KeyRule {
+  std::string id;
+  int key = 0;
+  uint32_t mods = 0;
+  bool up = false;  // Also say when it is let go of.
+  AppFilter apps;
+};
+
+struct DoubleRule {
+  std::string id;
+  uint32_t mod = 0;
+  double ms = 0;
+  AppFilter apps;
+};
+
+struct RemapRule {
+  std::string id;
+  int fromKey = 0;
+  uint32_t fromMods = 0;
+  int toKey = 0;
+  uint32_t toMods = 0;
+  AppFilter apps;
+};
+
+struct SwallowRule {
+  std::string id;
+  int key = 0;
+  uint32_t mods = 0;
+  AppFilter apps;
+};
+
+struct Trigger {
+  std::string id;
+  std::u32string text;
+  AppFilter apps;
+};
+
+// Every trigger, stored backwards, so that what was just typed is walked from
+// its end and each trigger it ends with is found in one pass.
+class TriggerTrie {
+ public:
+  TriggerTrie() : nodes_(1) {}
+
+  void Add(const std::u32string &text, int trigger) {
+    size_t node = 0;
+    for (auto it = text.rbegin(); it != text.rend(); ++it) {
+      auto found = nodes_[node].next.find(*it);
+      if (found == nodes_[node].next.end()) {
+        nodes_.emplace_back();
+        size_t made = nodes_.size() - 1;
+        nodes_[node].next[*it] = made;
+        node = made;
+      } else {
+        node = found->second;
+      }
+    }
+    nodes_[node].trigger = trigger;
+  }
+
+  // Calls `found(trigger, start)` for each trigger that `typed[0, end)` ends
+  // with, shortest first, where `start` is the place the trigger begins.
+  template <typename Found>
+  void Ending(const std::u32string &typed, size_t end, Found found) const {
+    size_t node = 0;
+    for (size_t at = end; at > 0; at--) {
+      auto next = nodes_[node].next.find(typed[at - 1]);
+      if (next == nodes_[node].next.end()) return;
+      node = next->second;
+      if (nodes_[node].trigger >= 0) found(nodes_[node].trigger, at - 1);
+    }
+  }
+
+ private:
+  struct Node {
+    std::map<char32_t, size_t> next;
+    int trigger = -1;
+  };
+  std::vector<Node> nodes_;
+};
+
+struct Rules {
+  std::vector<KeyRule> keys;
+  std::vector<DoubleRule> doubles;
+  std::vector<RemapRule> remaps;
+  std::vector<SwallowRule> swallow;
+  std::vector<Trigger> triggers;
+  TriggerTrie trie;
+  // Triggers match only once one of these follows them; empty for at once.
+  std::u32string delimiters;
+
+  // Whether events must be changed or dropped, which needs a tap that may
+  // change them, and so Accessibility as well as Input Monitoring.
+  bool Active() const { return !remaps.empty() || !swallow.empty(); }
+};
+
+// The limits shared/input/rules.ts holds the core to.
+constexpr size_t kMaxRules = 256;
+constexpr size_t kMaxTriggers = 4096;
+constexpr size_t kMaxTriggerLength = 32;
+constexpr size_t kMaxApps = 64;
+constexpr size_t kMaxIdLength = 128;
+constexpr size_t kMaxDelimiters = 16;
+constexpr double kMinDoubleMs = 100, kMaxDoubleMs = 1000;
+// What is kept of what was typed in each app.
+constexpr size_t kBufferLength = 64;
+// How many apps' typing is kept at once; the one used longest ago goes.
+constexpr size_t kBufferApps = 16;
+
+namespace detail {
+
+inline bool Fail(std::string *error, const std::string &why) {
+  if (error) *error = why;
+  return false;
+}
+
+inline bool ReadId(const Json &rule, std::string *id) {
+  const Json *value = rule.Field("id");
+  if (!value || value->type != Json::String || value->string.empty() || value->string.size() > kMaxIdLength) return false;
+  *id = value->string;
+  return true;
+}
+
+inline bool ReadKey(const Json *value, int *key) {
+  if (!value || value->type != Json::Number) return false;
+  double n = value->number;
+  if (n < 0 || n > 127 || n != (double)(int)n) return false;
+  *key = (int)n;
+  return true;
+}
+
+inline bool ReadMod(const std::string &name, uint32_t *mod) {
+  if (name == "cmd") *mod = kCmd;
+  else if (name == "ctrl") *mod = kCtrl;
+  else if (name == "opt") *mod = kOpt;
+  else if (name == "shift") *mod = kShift;
+  else if (name == "fn") *mod = kFn;
+  else return false;
+  return true;
+}
+
+inline bool ReadMods(const Json *value, uint32_t *mods) {
+  *mods = 0;
+  if (!value) return true;
+  if (value->type != Json::Array) return false;
+  for (const auto &item : value->items) {
+    uint32_t mod = 0;
+    if (item.type != Json::String || !ReadMod(item.string, &mod) || (*mods & mod)) return false;
+    *mods |= mod;
+  }
+  return true;
+}
+
+inline bool ReadApps(const Json &rule, AppFilter *apps) {
+  const Json *value = rule.Field("apps");
+  if (!value) return true;
+  if (value->type != Json::Object) return false;
+  const Json *only = value->Field("only");
+  const Json *except = value->Field("except");
+  if (only && except) return false;
+  const Json *list = only ? only : except;
+  if (!list) return value->fields.empty();
+  if (list->type != Json::Array || list->items.empty() || list->items.size() > kMaxApps) return false;
+  for (const auto &item : list->items) {
+    if (item.type != Json::String || item.string.empty() || item.string.size() > 255) return false;
+    (only ? apps->only : apps->except).push_back(item.string);
+  }
+  return true;
+}
+
+inline const Json *List(const Json &root, const char *name, size_t max) {
+  const Json *list = root.Field(name);
+  if (!list || list->type != Json::Array || list->items.size() > max) return nullptr;
+  return list;
+}
+
+}  // namespace detail
+
+// Reads and compiles a set of rules; null, with the reason, if they are
+// anything but what shared/input/rules.ts would have let through.
+inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::string *error) {
+  using detail::Fail;
+  Json root;
+  if (text.size() > (1u << 20) || !JsonReader(text).Read(&root) || root.type != Json::Object) {
+    Fail(error, "not JSON");
+    return nullptr;
+  }
+  const Json *version = root.Field("v");
+  if (!version || version->type != Json::Number || version->number != 1) {
+    Fail(error, "unknown version");
+    return nullptr;
+  }
+  auto rules = std::make_shared<Rules>();
+  std::vector<std::string> ids;
+  auto fresh = [&](const std::string &id) {
+    if (std::find(ids.begin(), ids.end(), id) != ids.end()) return false;
+    ids.push_back(id);
+    return true;
+  };
+
+  const Json *keys = detail::List(root, "keys", kMaxRules);
+  if (!keys) { Fail(error, "keys"); return nullptr; }
+  for (const auto &item : keys->items) {
+    std::string id;
+    if (item.type != Json::Object || !detail::ReadId(item, &id) || !fresh(id)) { Fail(error, "keys"); return nullptr; }
+    if (const Json *twice = item.Field("double")) {
+      DoubleRule rule;
+      rule.id = id;
+      const Json *ms = item.Field("ms");
+      if (twice->type != Json::String || !detail::ReadMod(twice->string, &rule.mod) || rule.mod == kFn || !ms ||
+          ms->type != Json::Number || ms->number < kMinDoubleMs || ms->number > kMaxDoubleMs ||
+          !detail::ReadApps(item, &rule.apps)) {
+        Fail(error, "keys");
+        return nullptr;
+      }
+      rule.ms = ms->number;
+      rules->doubles.push_back(std::move(rule));
+      continue;
+    }
+    KeyRule rule;
+    rule.id = id;
+    const Json *up = item.Field("up");
+    if (!detail::ReadKey(item.Field("key"), &rule.key) || !detail::ReadMods(item.Field("mods"), &rule.mods) ||
+        (up && up->type != Json::Bool) || !detail::ReadApps(item, &rule.apps)) {
+      Fail(error, "keys");
+      return nullptr;
+    }
+    rule.up = up && up->boolean;
+    rules->keys.push_back(std::move(rule));
+  }
+
+  const Json *remaps = detail::List(root, "remaps", kMaxRules);
+  if (!remaps) { Fail(error, "remaps"); return nullptr; }
+  for (const auto &item : remaps->items) {
+    RemapRule rule;
+    const Json *from = item.type == Json::Object ? item.Field("from") : nullptr;
+    const Json *to = item.type == Json::Object ? item.Field("to") : nullptr;
+    if (!from || !to || from->type != Json::Object || to->type != Json::Object || !detail::ReadId(item, &rule.id) ||
+        !fresh(rule.id) || !detail::ReadKey(from->Field("key"), &rule.fromKey) ||
+        !detail::ReadMods(from->Field("mods"), &rule.fromMods) || !detail::ReadKey(to->Field("key"), &rule.toKey) ||
+        !detail::ReadMods(to->Field("mods"), &rule.toMods) || !detail::ReadApps(item, &rule.apps) ||
+        IsModifierKey(rule.fromKey) || IsModifierKey(rule.toKey)) {
+      Fail(error, "remaps");
+      return nullptr;
+    }
+    rules->remaps.push_back(std::move(rule));
+  }
+
+  const Json *swallow = detail::List(root, "swallow", kMaxRules);
+  if (!swallow) { Fail(error, "swallow"); return nullptr; }
+  for (const auto &item : swallow->items) {
+    SwallowRule rule;
+    if (item.type != Json::Object || !detail::ReadId(item, &rule.id) || !fresh(rule.id) ||
+        !detail::ReadKey(item.Field("key"), &rule.key) || !detail::ReadMods(item.Field("mods"), &rule.mods) ||
+        !detail::ReadApps(item, &rule.apps) || IsModifierKey(rule.key)) {
+      Fail(error, "swallow");
+      return nullptr;
+    }
+    rules->swallow.push_back(std::move(rule));
+  }
+
+  const Json *expansions = root.Field("expansions");
+  const Json *triggers = expansions && expansions->type == Json::Object ? detail::List(*expansions, "triggers", kMaxTriggers) : nullptr;
+  const Json *delimiter = expansions && expansions->type == Json::Object ? expansions->Field("delimiter") : nullptr;
+  if (!triggers || !delimiter) { Fail(error, "expansions"); return nullptr; }
+  if (delimiter->type == Json::String) {
+    if (!Decode(delimiter->string, &rules->delimiters) || rules->delimiters.empty() ||
+        rules->delimiters.size() > kMaxDelimiters) {
+      Fail(error, "expansions");
+      return nullptr;
+    }
+    for (char32_t c : rules->delimiters) {
+      if (IsWordChar(c)) { Fail(error, "expansions"); return nullptr; }
+    }
+  } else if (delimiter->type != Json::Null) {
+    Fail(error, "expansions");
+    return nullptr;
+  }
+  for (const auto &item : triggers->items) {
+    Trigger trigger;
+    const Json *text = item.type == Json::Object ? item.Field("text") : nullptr;
+    if (!text || text->type != Json::String || !detail::ReadId(item, &trigger.id) || !fresh(trigger.id) ||
+        !Decode(text->string, &trigger.text) || trigger.text.empty() || trigger.text.size() > kMaxTriggerLength ||
+        !detail::ReadApps(item, &trigger.apps)) {
+      Fail(error, "expansions");
+      return nullptr;
+    }
+    for (char32_t c : trigger.text) {
+      if (c < 0x20 || c == 0x7F) { Fail(error, "expansions"); return nullptr; }
+    }
+    rules->trie.Add(trigger.text, (int)rules->triggers.size());
+    rules->triggers.push_back(std::move(trigger));
+  }
+
+  // Mouse buttons and scrolling are matched by a later version of these
+  // rules; for now each is an empty object.
+  for (const char *name : {"mouse", "scroll"}) {
+    const Json *part = root.Field(name);
+    if (!part || part->type != Json::Object || !part->fields.empty()) { Fail(error, name); return nullptr; }
+  }
+  for (const auto &field : root.fields) {
+    static const char *known[] = {"v", "keys", "remaps", "swallow", "expansions", "mouse", "scroll"};
+    if (std::find_if(std::begin(known), std::end(known), [&](const char *k) { return field.first == k; }) == std::end(known)) {
+      Fail(error, "unknown field");
+      return nullptr;
+    }
+  }
+  return rules;
+}
+
+// ---- Double taps of a modifier
+
+// A modifier pressed and let go quickly, alone, then pressed again soon
+// after. A modifier held with another key, or held too long, doesn't count.
+// One of these is kept for each modifier.
+class DoubleTap {
+ public:
+  // The modifier went down, with nothing else held. If that makes a double
+  // tap within `ms`, the slower of the first tap's hold and the gap after
+  // it, so that each rule can hold it to its own window; otherwise -1.
+  double Down(double at, double ms) {
+    if (state_ == kReleased && at - since_ <= ms) {
+      state_ = kIdle;
+      return std::max(held_, at - since_);
+    }
+    state_ = kPressed;
+    since_ = at;
+    return -1;
+  }
+  // The modifier was let go of.
+  void Up(double at, double ms) {
+    if (state_ == kPressed && at - since_ <= ms) {
+      state_ = kReleased;
+      held_ = at - since_;
+      since_ = at;
+    } else {
+      state_ = kIdle;
+    }
+  }
+  // Something else happened in between: a key, another modifier, a click.
+  void Reset() { state_ = kIdle; }
+
+ private:
+  enum State { kIdle, kPressed, kReleased } state_ = kIdle;
+  double since_ = 0;
+  double held_ = 0;
+};
+
+// ---- The engine
+
+struct KeyEvent {
+  enum Type { kDown, kUp, kFlags } type = kDown;
+  int key = 0;
+  // The modifiers held, after this event.
+  uint32_t mods = 0;
+  bool repeat = false;
+  // What it types, as the layout and input method say; empty for none.
+  std::u32string chars;
+  // Milliseconds on a clock that only goes forward.
+  double at = 0;
+};
+
+struct Match {
+  // "down", "up", "double" or "expand".
+  std::string kind;
+  std::string id;
+};
+
+struct Outcome {
+  enum Action { kPass, kDrop, kChange } action = kPass;
+  // For kChange: the key and modifiers it becomes.
+  int key = 0;
+  uint32_t mods = 0;
+  std::vector<Match> matches;
+};
+
+class Engine {
+ public:
+  // Swaps in a new set of rules whole. Keys held down keep what was decided
+  // as they went down, so a key swallowed is also swallowed as it comes up.
+  void SetRules(std::shared_ptr<const Rules> rules) { std::atomic_store(&rules_, std::move(rules)); }
+  std::shared_ptr<const Rules> GetRules() const { return std::atomic_load(&rules_); }
+
+  // Secure input: nothing typed is kept or matched, and what was is forgotten.
+  void SetSecure(bool secure) {
+    secure_ = secure;
+    if (secure) buffers_.clear();
+  }
+  bool Secure() const { return secure_; }
+
+  // A click: the caret may have moved, and it breaks a double tap.
+  void Pointer() {
+    buffers_.clear();
+    for (auto &tap : taps_) tap.second.Reset();
+  }
+
+  // Forgets everything typed and held; for stopping.
+  void Clear() {
+    buffers_.clear();
+    taps_.clear();
+    swallowed_.clear();
+    remapped_.clear();
+    watched_.clear();
+  }
+
+  // What was typed lately in an app, for the tests.
+  std::u32string Typed(const std::string &app) const {
+    for (const auto &buffer : buffers_) {
+      if (buffer.app == app) return buffer.typed;
+    }
+    return {};
+  }
+
+  Outcome Key(const KeyEvent &event, const std::string &app) {
+    Outcome outcome;
+    std::shared_ptr<const Rules> rules = GetRules();
+    if (!rules) return outcome;
+    if (event.type == KeyEvent::kFlags) {
+      Flags(*rules, event, app, &outcome);
+      return outcome;
+    }
+    // Any other key between two taps of a modifier spoils the double tap.
+    if (event.type == KeyEvent::kDown) {
+      for (auto &tap : taps_) tap.second.Reset();
+    }
+
+    // Swallowed first, as the person pressed it.
+    if (Swallow(*rules, event, app, &outcome)) return outcome;
+
+    // Then changed into another key.
+    int key = event.key;
+    uint32_t mods = event.mods;
+    if (Remap(*rules, event, app, &key, &mods)) {
+      outcome.action = Outcome::kChange;
+      outcome.key = key;
+      outcome.mods = mods;
+    }
+
+    // Then watched, as the app will see it.
+    Watch(*rules, event.type, key, mods, event.repeat, app, &outcome);
+
+    // And what it types is kept, unless it was changed into something else.
+    if (event.type == KeyEvent::kDown && outcome.action == Outcome::kPass) Type(*rules, event, app, &outcome);
+    else if (event.type == KeyEvent::kDown) Forget(app);
+    return outcome;
+  }
+
+ private:
+  struct Buffer {
+    std::string app;
+    std::u32string typed;
+  };
+
+  std::shared_ptr<const Rules> rules_;
+  bool secure_ = false;
+  // Most recently typed in first.
+  std::vector<Buffer> buffers_;
+  std::map<uint32_t, DoubleTap> taps_;
+  // Keys held down that were swallowed or changed, by key code, with the id
+  // of the rule, so that they are treated the same as they come up.
+  std::map<int, std::string> swallowed_;
+  std::map<int, RemapRule> remapped_;
+  // Keys held down that a watching rule saw go down and wants to see go up.
+  std::map<int, std::vector<std::string>> watched_;
+
+  void Flags(const Rules &rules, const KeyEvent &event, const std::string &app, Outcome *outcome) {
+    uint32_t mod = ModOfKey(event.key);
+    if (!mod || mod == kFn) {
+      // Caps Lock and Fn: not part of a double tap, but they break one.
+      for (auto &tap : taps_) tap.second.Reset();
+      return;
+    }
+    bool down = (event.mods & mod) != 0;
+    // Another modifier held spoils it for every one.
+    bool alone = (event.mods & kExactMods & ~mod) == 0;
+    for (auto &tap : taps_) {
+      if (tap.first != mod) tap.second.Reset();
+    }
+    double ms = 0;
+    for (const auto &rule : rules.doubles) {
+      if (rule.mod == mod) ms = std::max(ms, rule.ms);
+    }
+    if (ms == 0) return;
+    DoubleTap &tap = taps_[mod];
+    if (!alone) {
+      tap.Reset();
+      return;
+    }
+    if (!down) {
+      tap.Up(event.at, ms);
+      return;
+    }
+    double slowest = tap.Down(event.at, ms);
+    if (slowest < 0) return;
+    // Each rule has its own window inside the longest one.
+    for (const auto &rule : rules.doubles) {
+      if (rule.mod == mod && slowest <= rule.ms && rule.apps.Allows(app)) {
+        outcome->matches.push_back({"double", rule.id});
+      }
+    }
+  }
+
+  bool Swallow(const Rules &rules, const KeyEvent &event, const std::string &app, Outcome *outcome) {
+    if (event.type == KeyEvent::kUp) {
+      auto held = swallowed_.find(event.key);
+      if (held == swallowed_.end()) return false;
+      outcome->action = Outcome::kDrop;
+      outcome->matches.push_back({"up", held->second});
+      swallowed_.erase(held);
+      return true;
+    }
+    auto held = swallowed_.find(event.key);
+    if (held != swallowed_.end()) {
+      // Held down: its repeats go the same way, said only once.
+      outcome->action = Outcome::kDrop;
+      return true;
+    }
+    for (const auto &rule : rules.swallow) {
+      if (rule.key != event.key || !ModsMatch(rule.mods, event.mods) || !rule.apps.Allows(app)) continue;
+      outcome->action = Outcome::kDrop;
+      // A repeat whose first press went through before the rule came is
+      // dropped too, but isn't said to have gone down.
+      if (!event.repeat) {
+        swallowed_[event.key] = rule.id;
+        outcome->matches.push_back({"down", rule.id});
+      }
+      return true;
+    }
+    return false;
+  }
+
+  bool Remap(const Rules &rules, const KeyEvent &event, const std::string &app, int *key, uint32_t *mods) {
+    auto held = remapped_.find(event.key);
+    if (held != remapped_.end()) {
+      *key = held->second.toKey;
+      *mods = (event.mods & ~held->second.fromMods) | held->second.toMods;
+      if (event.type == KeyEvent::kUp) remapped_.erase(held);
+      return true;
+    }
+    if (event.type == KeyEvent::kUp) return false;
+    for (const auto &rule : rules.remaps) {
+      if (rule.fromKey != event.key || !ModsMatch(rule.fromMods, event.mods) || !rule.apps.Allows(app)) continue;
+      remapped_[event.key] = rule;
+      *key = rule.toKey;
+      *mods = (event.mods & ~rule.fromMods) | rule.toMods;
+      return true;
+    }
+    return false;
+  }
+
+  void Watch(const Rules &rules, KeyEvent::Type type, int key, uint32_t mods, bool repeat, const std::string &app,
+             Outcome *outcome) {
+    if (type == KeyEvent::kUp) {
+      auto held = watched_.find(key);
+      if (held == watched_.end()) return;
+      for (const auto &id : held->second) outcome->matches.push_back({"up", id});
+      watched_.erase(held);
+      return;
+    }
+    if (repeat) return;
+    for (const auto &rule : rules.keys) {
+      if (rule.key != key || !ModsMatch(rule.mods, mods) || !rule.apps.Allows(app)) continue;
+      outcome->matches.push_back({"down", rule.id});
+      if (rule.up) watched_[key].push_back(rule.id);
+    }
+  }
+
+  Buffer &BufferFor(const std::string &app) {
+    for (size_t i = 0; i < buffers_.size(); i++) {
+      if (buffers_[i].app != app) continue;
+      if (i > 0) std::rotate(buffers_.begin(), buffers_.begin() + i, buffers_.begin() + i + 1);
+      return buffers_.front();
+    }
+    if (buffers_.size() >= kBufferApps) buffers_.pop_back();
+    buffers_.insert(buffers_.begin(), Buffer{app, {}});
+    return buffers_.front();
+  }
+
+  void Forget(const std::string &app) {
+    for (auto &buffer : buffers_) {
+      if (buffer.app == app) buffer.typed.clear();
+    }
+  }
+
+  void Type(const Rules &rules, const KeyEvent &event, const std::string &app, Outcome *outcome) {
+    if (secure_) return;
+    // A shortcut, Escape, or a key that moves the caret: what was typed
+    // before may no longer be where the caret is.
+    if ((event.mods & (kCmd | kCtrl)) || event.key == kKeyEscape) {
+      Forget(app);
+      return;
+    }
+    if (event.key == kKeyDelete) {
+      Buffer &buffer = BufferFor(app);
+      if (!buffer.typed.empty()) buffer.typed.pop_back();
+      return;
+    }
+    if (event.chars.empty()) return;
+    for (char32_t c : event.chars) {
+      // The arrows and function keys type characters macOS keeps for itself.
+      bool kept = c >= 0x20 && c != 0x7F && !(c >= 0xF700 && c <= 0xF8FF);
+      if (!kept && c != '\t' && c != '\r') {
+        Forget(app);
+        return;
+      }
+    }
+    Buffer &buffer = BufferFor(app);
+    buffer.typed += event.chars;
+    if (buffer.typed.size() > kBufferLength) buffer.typed.erase(0, buffer.typed.size() - kBufferLength);
+    if (rules.triggers.empty()) return;
+
+    size_t end = buffer.typed.size();
+    if (!rules.delimiters.empty()) {
+      // Only once a delimiter follows the trigger.
+      if (rules.delimiters.find(buffer.typed.back()) == std::u32string::npos) return;
+      end--;
+    }
+    // The longest trigger that starts a word, if any.
+    int best = -1;
+    rules.trie.Ending(buffer.typed, end, [&](int index, size_t start) {
+      const Trigger &trigger = rules.triggers[index];
+      bool startsWord = start == 0 || !IsWordChar(trigger.text.front()) || !IsWordChar(buffer.typed[start - 1]);
+      if (startsWord && trigger.apps.Allows(app)) best = index;
+    });
+    if (best < 0) return;
+    outcome->matches.push_back({"expand", rules.triggers[best].id});
+    // It is about to be replaced; it mustn't match again.
+    buffer.typed.clear();
+  }
+};
+
+}  // namespace input
