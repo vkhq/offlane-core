@@ -130,6 +130,18 @@ export interface LauncherNative {
   bluetoothPower?(): boolean | null;
   /** Turns Bluetooth on or off; whether it was done. */
   setBluetoothPower?(on: boolean): boolean;
+  /** Calls `activated` with an app's process id each time it comes to the
+   *  front, in place of any function given before; null stops. Whether it
+   *  now watches (idle_apps.mm beside this). These three are missing from
+   *  a native part built before there were any: then no app is quit for
+   *  being idle. */
+  watchActivations?(activated: ((pid: number) => void) | null): boolean;
+  /** The processes playing sound now, as Core Audio lists them; null
+   *  where it can't say (before macOS 14). */
+  soundPlayers?(): { pid: number; bundleId: string }[] | null;
+  /** Whether any of an app's windows has unsaved changes; null without
+   *  Accessibility, or where the app doesn't answer. */
+  editedDocument?(pid: number): boolean | null;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

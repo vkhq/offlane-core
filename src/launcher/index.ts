@@ -170,6 +170,7 @@ import { Translate, type TranslationEngine } from './features/translate';
 import { Characters } from './features/characters';
 import { ScreenshotFinder } from './features/screenshotFinder';
 import { DisplayKeeper } from './features/displayKeeper';
+import { IdleCloser } from './features/idleCloser';
 import { readCharacterNames } from './features/characterNames';
 import { MenuSearch } from './features/menuSearch';
 import { SystemCommands } from './features/system';
@@ -1362,6 +1363,19 @@ export function createLauncherService(
     versionOf: (app) => appVersion(app.path),
     locale: deps.locale,
   });
+  // The apps the person chose, quit once they are left unused. Offlane's
+  // own is never among them.
+  const idleCloser = new IdleCloser({
+    native: deps.native,
+    kept: () => store.idleCloser(),
+    keep: (kept) => store.saveIdleCloser(kept),
+    trusted: (ask) => face.trusted(ask),
+    views,
+    nameOf: (bundleId) =>
+      apps?.list().find((app) => app.bundleId === bundleId)?.name ?? null,
+    ownBundleId: brand.appBundleId,
+    hidden: deps.hidden,
+  });
   // Items' own aliases and hotkeys.
   const bindings: ItemBindings = new ItemBindings({
     store,
@@ -1573,6 +1587,7 @@ export function createLauncherService(
     appControl,
     displays,
     menuSearch,
+    idleCloser,
     ready,
     launches,
     optionsOf,
@@ -1769,6 +1784,7 @@ export function createLauncherService(
     face.syncMenuBar();
     pictureQueue.start();
     displays.start();
+    idleCloser.start();
     void syncClipboard();
     syncScreenshots().catch((error) =>
       console.error('[launcher] Screenshots couldn’t be looked for:', error),
@@ -1812,6 +1828,8 @@ export function createLauncherService(
     inputSwitch.hid();
     // The displays aren't put back while it is off.
     displays.stop();
+    // Nor are idle apps quit.
+    idleCloser.stop();
     // Its panel, hotkey and pill go for good, not just hidden.
     face.turnOff();
     // No panel shows from here on, so no time in view is counted.
@@ -2103,6 +2121,8 @@ export function createLauncherService(
     schemes.forgotten();
     // The displays' arrangement went too: they are watched no more.
     displays.sync();
+    // So did the apps quit when idle: none is watched or quit.
+    idleCloser.sync();
     setConfirmTime(store.getSettings().confirmSeconds * 1000);
     // The settings are the defaults now, so they are put into effect.
     const { enabled, hotkey } = store.getSettings();
@@ -2665,6 +2685,7 @@ export function createLauncherService(
       displays.stop();
       // Not left off by a core that won't be there to turn it back on.
       bluetoothSleep.stop();
+      idleCloser.stop();
       intake.stop();
       apps?.close();
       apps = null;

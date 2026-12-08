@@ -381,6 +381,7 @@ test('reset forgets everything, settings too, at once', () => {
     characters: { recents: [], own: {}, tone: null },
     schemes: { chosen: 'offlane', appearance: 'dark', custom: [] },
     displays: [],
+    idleCloser: { minutes: 60, apps: [] },
   });
   assert.deepEqual(store.getSettings(), {
     enabled: true,

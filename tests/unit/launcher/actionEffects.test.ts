@@ -377,6 +377,27 @@ describe('each action lists what the old code did, in its order', () => {
     }
   });
 
+  test('Idle App Closer’s command goes to its form, and is refused without it', async () => {
+    let asked = 0;
+    const done = { kind: 'done' as const, hide: false, toast: 'Chosen' };
+    const idleCloser = { form: () => (asked++, done) };
+    const opened = await run(
+      { itemId: 'command:idle-app-closer', action: 'run' },
+      { idleCloser },
+    );
+    assert.deepEqual(opened.result, done);
+    assert.equal(asked, 1);
+    // It shows no window and touches nothing: no effect is asked for.
+    assert.deepEqual(opened.effects, []);
+    await assert.rejects(
+      runItem(
+        { itemId: 'command:idle-app-closer', action: 'run', query: '' },
+        fakeDeps().deps,
+      ),
+      /That isn’t offered/,
+    );
+  });
+
   test('Offlane Account opens Settings on its page, as Settings is opened', async () => {
     const on = { accounts: () => true };
     const account = await run({ itemId: 'command:account', action: 'run' }, on);

@@ -119,6 +119,7 @@ import type { Characters } from './features/characters';
 import type { ScreenshotFinder } from './features/screenshotFinder';
 import type { DisplayKeeper } from './features/displayKeeper';
 import type { MenuSearch } from './features/menuSearch';
+import type { IdleCloser } from './features/idleCloser';
 import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
@@ -230,6 +231,9 @@ export interface ActionDeps {
   /** Menu Search's lists and their rows out now. Without it no app's
    *  menus are searched here. */
   menuSearch?: MenuSearch;
+  /** Quits the apps chosen once they are left unused. Without it none is
+   *  chosen here. */
+  idleCloser?: Pick<IdleCloser, 'form'>;
   /** Runs tools on files with no window. */
   quickRuns: QuickRuns;
   /** Finder's selection, for the row offered when macOS won't let it be
@@ -1495,6 +1499,10 @@ Turned on in Settings › Launcher, **Screenshot Finder** lists the screenshots 
 
 **Search Menu Items** lists the menu commands of the app you are in, each with the menus it is in and its shortcut, such as Format › Font · ⌘B. Type any part of a command’s name or its menus to find it; commands the app has turned off for now are dimmed. **↵** uses the one selected, once the launcher has gone. It needs Accessibility, allowed in Settings › Launcher. Once you have used it, the menus of the app in front are read again each time the launcher opens, so they are ready when you search them.
 
+## Idle App Closer
+
+**Idle App Closer** quits the apps you tick once they haven’t been in front for the time you choose, while the launcher is on. Each is asked to quit as **⌘Q** asks; one playing sound, or with changes not saved, is left open. It needs Accessibility, to see unsaved changes. Untick every app to turn it off.
+
 ## Script Commands
 
 Turned on in Settings › Launcher, your own scripts in one folder become commands. **New Script** writes one to start from and opens it. A script says what it is in a comment near its top: \`# @offlane.title Say Hello\`, and if you like \`# @offlane.mode silent\`, \`compact\`, \`inline\` or \`full\`, \`# @offlane.argument1 {"placeholder": "Name"}\` (up to 3) and \`# @offlane.icon sparkles\`. An inline script’s last line shows in its own row, read again each time the launcher shows, and as often as \`# @offlane.refresh 5m\` says while it stays. With \`# @offlane.fallback true\`, a script is offered for whatever you type, which it is given. Only files in that folder itself are listed, executable, yours, and changeable by you alone. The first time one runs, and whenever it has changed, **↵** says so and a second **↵** trusts it. It runs with no shell, for 30 seconds at most, and quitting Offlane stops it. Offlane never downloads scripts.
@@ -1656,6 +1664,9 @@ async function runCommand(
     case 'command:search-menus':
       if (!deps.menuSearch) throw new Error('That isn’t offered');
       return deps.menuSearch.open();
+    case 'command:idle-app-closer':
+      if (!deps.idleCloser) throw new Error('That isn’t offered');
+      return deps.idleCloser.form();
     case 'command:search-snippets':
       return deps.snippets.view();
     case 'command:search-file-contents':

@@ -299,6 +299,8 @@ void RegisterDisplays(napi_env env, napi_value exports);
 void RegisterMenus(napi_env env, napi_value exports);
 // Bluetooth's power (bluetooth.mm).
 void RegisterBluetooth(napi_env env, napi_value exports);
+// The app in front, what plays sound, and unsaved changes (idle_apps.mm).
+void RegisterIdleApps(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -317,5 +319,6 @@ NAPI_MODULE_INIT() {
   RegisterDisplays(env, exports);
   RegisterMenus(env, exports);
   RegisterBluetooth(env, exports);
+  RegisterIdleApps(env, exports);
   return exports;
 }

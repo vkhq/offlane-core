@@ -10,6 +10,7 @@ import {
 import type { Separators } from './calc/nl';
 import { FORGET_DISPLAYS_COMMAND, SAVE_DISPLAYS_COMMAND } from './displays';
 import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
+import { IDLE_CLOSER_COMMAND } from './idleCloser';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
@@ -143,6 +144,7 @@ export const APP_COMMANDS = [
   SAVE_DISPLAYS_COMMAND,
   FORGET_DISPLAYS_COMMAND,
   MENU_SEARCH_COMMAND,
+  IDLE_CLOSER_COMMAND,
   {
     id: 'command:search-snippets',
     title: 'Search Snippets',
