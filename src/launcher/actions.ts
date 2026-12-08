@@ -101,6 +101,7 @@ import type { ExternalTools } from '../engine/external';
 import type { SessionStore } from '../storage/sessions';
 import type { CopiedLink } from './copiedLink';
 import type { AppControl } from './features/appControl';
+import type { AppRemover } from './features/appRemover';
 import type { ItemBindings } from './features/bindings';
 import { PIN_ACTIONS, type Pins } from './features/pins';
 import type { Hints } from './features/hints';
@@ -272,6 +273,8 @@ export interface ActionDeps {
   /** Hides and quits apps that run, and says which do. Without it no app
    *  is said to run, so none is hidden or quit here. */
   appControl?: AppControl;
+  /** Removes an app and what it left. Without it no app is removed. */
+  appRemover?: AppRemover;
 }
 
 /** For each program that can turn tools on, whether it is on now. */
@@ -502,8 +505,11 @@ export async function runItem(
     if (!deps.screenshots) throw new Error('That isn’t offered');
     return deps.screenshots.run(run);
   }
-  // Nor hiding or quitting an app, or asking what it is: none of that is
-  // using it.
+  // Nor hiding or quitting an app, asking what it is or removing it: none
+  // of that is using it.
+  if (run.kind === 'app' && run.action === 'remove-app') {
+    return removeApp(run, deps);
+  }
   if (
     run.kind === 'app' &&
     (run.action === 'show-info' || isRunningAppAction(run.action))
@@ -1111,14 +1117,17 @@ export function listActions(
     quickFor(pathsOf(item, deps), deps),
   ).filter(({ id }) => deps.pins?.offers(item.itemId, id) ?? true);
   if (item.kind === 'app') {
-    // Hiding and quitting are for an app that runs now.
+    // Hiding and quitting are for an app that runs now, and removing for
+    // one App Remover may take.
     const app = deps.apps.lookup(item.itemId);
     return actions.filter(({ id }) =>
-      !app
-        ? !isRunningAppAction(id)
-        : deps.appControl
-          ? deps.appControl.offers(app, id)
-          : appOffers(id, app, { running: false }) && id !== 'show-info',
+      id === 'remove-app'
+        ? app !== undefined && deps.appRemover?.offers(app) === true
+        : !app
+          ? !isRunningAppAction(id)
+          : deps.appControl
+            ? deps.appControl.offers(app, id)
+            : appOffers(id, app, { running: false }) && id !== 'show-info',
     );
   }
   if (item.kind !== 'quicklink') return actions;
@@ -1197,6 +1206,18 @@ async function controlApp(
     return deps.appControl.run(found, run.action);
   }
   return deps.views.push(await deps.appControl.info(found));
+}
+
+/** Opens App Remover's list for an app: as above, the app is the one main
+ *  found for the id, never taken from the page. */
+async function removeApp(
+  run: Extract<CheckedRun, { kind: 'app' }>,
+  deps: ActionDeps,
+): Promise<RunResult> {
+  const found = deps.apps.lookup(run.itemId);
+  if (!found) throw new Error('Unknown app');
+  if (!deps.appRemover) throw new Error('That can’t be done on this Mac');
+  return deps.appRemover.form(found);
 }
 
 /**
