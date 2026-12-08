@@ -1162,3 +1162,75 @@ describe('an app that runs', () => {
     assert.deepEqual(link.asked, []);
   });
 });
+
+describe('removing an app', () => {
+  const NOTES = 'app:com.maker.notes';
+  const notes = {
+    bundleId: 'com.maker.notes',
+    path: '/Applications/Maker Notes.app',
+    name: 'Maker Notes',
+  };
+  const MAIL = 'app:com.apple.mail';
+  const mail = {
+    bundleId: 'com.apple.mail',
+    path: '/System/Applications/Mail.app',
+    name: 'Mail',
+  };
+
+  /** The deps, with both apps found, and App Remover if given. */
+  function withRemover(remover: boolean) {
+    const opened: string[] = [];
+    const apps = new Map([
+      [NOTES, notes],
+      [MAIL, mail],
+    ]);
+    const fake = fakeDeps({
+      apps: {
+        has: (id: string) => apps.has(id),
+        lookup: (id: string) => apps.get(id),
+        find: (id: string) => apps.get(id),
+        admit: () => {},
+      } as unknown as ActionDeps['apps'],
+      ...(remover && {
+        appRemover: {
+          offers: (app: { bundleId: string }) =>
+            !app.bundleId.startsWith('com.apple.'),
+          form: async (app: { name: string }) => {
+            opened.push(app.name);
+            return { kind: 'push', viewId: 'v1', view: {} } as RunResult;
+          },
+        } as unknown as ActionDeps['appRemover'],
+      }),
+    });
+    return { ...fake, opened };
+  }
+
+  const offered = (itemId: string, deps: ActionDeps) =>
+    listActions({ itemId }, deps).some(({ id }) => id === 'remove-app');
+
+  test('offered for an app App Remover may take, and only then', () => {
+    const fake = withRemover(true);
+    assert.equal(offered(NOTES, fake.deps), true);
+    assert.equal(offered(MAIL, fake.deps), false);
+    assert.equal(offered(NOTES, withRemover(false).deps), false);
+  });
+
+  test('opens its list, and isn’t learnt as using the app', async () => {
+    const fake = withRemover(true);
+    const result = await runItem(
+      { itemId: NOTES, action: 'remove-app', query: '' },
+      fake.deps,
+    );
+    assert.equal(result.kind, 'push');
+    assert.deepEqual(fake.opened, ['Maker Notes']);
+    assert.deepEqual(fake.used, []);
+  });
+
+  test('without App Remover, nothing is removed', async () => {
+    const fake = withRemover(false);
+    await assert.rejects(
+      runItem({ itemId: NOTES, action: 'remove-app', query: '' }, fake.deps),
+      /can’t be done on this Mac/,
+    );
+  });
+});
