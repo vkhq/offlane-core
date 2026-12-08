@@ -231,6 +231,8 @@ describe('app run requests', () => {
         ['Hide Application', undefined, 'main'],
         ['Quit Application', undefined, 'main'],
         ['Restart Application', undefined, 'main'],
+        // Offered only for an app App Remover may take: never Safari.
+        ['Remove App…', undefined, 'main'],
         ['Set Alias…', undefined, 'main'],
         ['Set Hotkey…', undefined, 'main'],
         ['Copy Deep Link', undefined, 'main'],
