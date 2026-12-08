@@ -31,6 +31,7 @@ import {
 import { isExpiryMinutes } from '../../shared/launcher/clipboard/expiry';
 import { scriptIdOf } from '../../shared/launcher/scripts';
 import { snippetIdOf } from '../../shared/launcher/snippets';
+import { padIdOf, padItemId } from '../../shared/launcher/pad';
 import { hostOf } from '../../shared/launcher/urls';
 import { handBackName } from '../../shared/launcher/window';
 import {
@@ -170,6 +171,8 @@ import { QuickRuns } from './features/quickrun';
 import { Quicklinks } from './features/quicklinks';
 import { ScriptCommands } from './features/scripts';
 import { Snippets } from './features/snippets';
+import { Pad } from '../pad/pages';
+import { PadRows } from '../pad/rows';
 import { type AppSettings, BACKUP_JOB, Backups } from './features/backup';
 import { Translate, type TranslationEngine } from './features/translate';
 import { Characters } from './features/characters';
@@ -518,6 +521,8 @@ export interface LauncherService {
   apps(): AppIndex | null;
   /** Whether it is turned on. */
   isOn(): boolean;
+  /** Pad's pages, kept in the launcher's database: for Pad's methods. */
+  pad: Pad;
   /** Gets it ready to answer at once, while it is on: the list of apps
    *  scanned again, and the database open for what keeps things in it. */
   warm(): Promise<void>;
@@ -1316,6 +1321,21 @@ export function createLauncherService(
       chooseImport: () => chooseOne('snippets-file'),
     },
   });
+  // Pad's pages, in the same database, and their rows in main search.
+  const pad = new Pad({
+    database,
+    dir: launcherDir,
+    forget: (id) => store.forget(padItemId(id)),
+  });
+  const padRows = new PadRows({
+    pad,
+    learnt: () => store.learnt(),
+    recordUse: (itemId) => store.recordUse(itemId, '', 1),
+    openPage: (route) => openInMainWindow(route, actionDeps),
+    copy: async (text) => {
+      await fx.now({ kind: 'copy', text });
+    },
+  });
   // Backups of all of it: made when asked for, and each day or week.
   const backups: Backups = new Backups({
     dir: path.join(launcherDir, 'backups'),
@@ -1800,6 +1820,7 @@ export function createLauncherService(
     quickRuns,
     clipboard: clipboardView,
     contents,
+    pad: padRows,
     pastePlain: () =>
       pastePlain({
         has: (format) => deps.pasteboard.has(format),
@@ -2005,6 +2026,7 @@ export function createLauncherService(
     clipboardView.clear();
     contents.clear();
     snippets.clear();
+    padRows.clear();
     scripts.clear();
     translate.clear();
     characters.clear();
@@ -2041,6 +2063,7 @@ export function createLauncherService(
       .catch((error) =>
         console.error('[launcher] Snippets couldn’t be read:', error),
       );
+    void pad.start();
     scripts
       .sync()
       .catch((error) =>
@@ -2067,6 +2090,8 @@ export function createLauncherService(
     clipboardView.clear();
     contents.clear();
     snippets.stop();
+    padRows.clear();
+    pad.stop();
     scripts.stop();
     translate.stop();
     travel.clear();
@@ -2411,8 +2436,10 @@ export function createLauncherService(
     await clipboardFeature.sync(false);
     try {
       await database.erase();
-      // What the launcher learnt of snippets that are gone.
-      store.forgetWhere((itemId) => snippetIdOf(itemId) !== null);
+      // What the launcher learnt of snippets and Pad pages that are gone.
+      store.forgetWhere(
+        (itemId) => snippetIdOf(itemId) !== null || padIdOf(itemId) !== null,
+      );
       await removeOldImageFiles(clipboardImages, Date.now(), true);
       await clipPictures.removeFiles();
       // The captures listed went with the database: no thumbnail of one
@@ -2653,6 +2680,7 @@ export function createLauncherService(
     store,
     apps: () => apps,
     isOn: () => on,
+    pad,
     warm: async () => {
       if (!on) return;
       // The database is opened once for every feature using it: snippets
@@ -2835,6 +2863,7 @@ export function createLauncherService(
         scope === null
           ? [
               ...snippets.search(text),
+              ...padRows.search(text),
               ...scripts.search(text),
               ...translate.search(text),
               ...windows.search(text),
@@ -3077,6 +3106,7 @@ export function createLauncherService(
       apps?.close();
       apps = null;
       snippets.stop();
+      pad.stop();
       scripts.killAll();
       clipboardFeature
         .sync(false)

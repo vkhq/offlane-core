@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -21,6 +22,7 @@ import {
   matchQuery,
   openLauncherDb,
   openSearchIndex,
+  PAD_DIR,
 } from '../../src/launcher/db';
 
 const root = mkdtempSync(path.join(tmpdir(), 'launcher-db-'));
@@ -101,7 +103,7 @@ describe('the launcher database', () => {
     const row = db.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(row.value, '5');
+    assert.equal(row.value, '6');
     db.close();
   });
 
@@ -114,6 +116,8 @@ describe('the launcher database', () => {
       )
       .run(db.seal('kept'));
     db.sql.exec(`
+      DROP TABLE pad_page;
+      DROP TABLE pad_picture;
       DROP TABLE snippet;
       DROP TABLE screenshot;
       ALTER TABLE clip DROP COLUMN source_app;
@@ -135,7 +139,7 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '5');
+    assert.equal(schema.value, '6');
     again.close();
   });
 
@@ -148,6 +152,8 @@ describe('the launcher database', () => {
       )
       .run(db.seal('kept'));
     db.sql.exec(`
+      DROP TABLE pad_page;
+      DROP TABLE pad_picture;
       DROP TABLE snippet;
       DROP TABLE screenshot;
       ALTER TABLE clip DROP COLUMN text;
@@ -177,6 +183,8 @@ describe('the launcher database', () => {
     const db = await open(dir);
     insertClip(db, 'kept');
     db.sql.exec(`
+      DROP TABLE pad_page;
+      DROP TABLE pad_picture;
       DROP TABLE screenshot;
       ALTER TABLE clip DROP COLUMN text;
       ALTER TABLE clip DROP COLUMN text_state;
@@ -199,8 +207,54 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '5');
+    assert.equal(schema.value, '6');
     again.close();
+  });
+
+  test('one from the fifth version gains Pad, and keeps all', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    insertClip(db, 'kept');
+    db.sql.exec(`
+      DROP TABLE pad_page;
+      DROP TABLE pad_picture;
+      UPDATE meta SET value = '5' WHERE key = 'schema';
+    `);
+    db.close();
+    const again = await open(dir);
+    const row = again.sql.prepare('SELECT body FROM clip').get() as {
+      body: Uint8Array;
+    };
+    assert.equal(again.unseal(row.body).toString(), 'kept');
+    again.sql
+      .prepare(
+        "INSERT INTO pad_page (id, title, body, created, updated) VALUES ('a', ?, ?, 1, 1)",
+      )
+      .run(again.seal('t'), again.seal('b'));
+    again.sql
+      .prepare(
+        "INSERT INTO pad_picture (id, page, type, size, created) VALUES ('p', 'a', 'image/png', 1, 1)",
+      )
+      .run();
+    const schema = again.sql
+      .prepare("SELECT value FROM meta WHERE key = 'schema'")
+      .get() as { value: string };
+    assert.equal(schema.value, '6');
+    again.close();
+  });
+
+  test('lost keys aren’t made again over Pad pages', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    db.sql
+      .prepare(
+        "INSERT INTO pad_page (id, title, body, created, updated) VALUES ('a', ?, ?, 1, 1)",
+      )
+      .run(db.seal('t'), db.seal('b'));
+    db.sql.exec("DELETE FROM meta WHERE key = 'keys'");
+    db.close();
+    const opened = await openLauncherDb(dir, sealer);
+    assert.equal(!opened.ok && opened.problem, 'keys');
   });
 
   test('lost keys aren’t made again over screenshots that were read', async () => {
@@ -375,14 +429,17 @@ describe('the launcher database', () => {
     db.close();
   });
 
-  test('erasing deletes the database and its blobs', async () => {
+  test('erasing deletes the database, its blobs and Pad’s pictures', async () => {
     const dir = newDir();
     const db = await open(dir);
     await db.writeBlob(Buffer.from('x'));
     db.close();
+    mkdirSync(path.join(dir, PAD_DIR));
+    writeFileSync(path.join(dir, PAD_DIR, 'a'.repeat(32)), 'x');
     await eraseLauncherDb(dir);
     assert.equal(existsSync(path.join(dir, DB_FILE)), false);
     assert.equal(existsSync(path.join(dir, BLOBS_DIR)), false);
+    assert.equal(existsSync(path.join(dir, PAD_DIR)), false);
   });
 });
 
