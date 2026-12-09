@@ -237,15 +237,18 @@ export function restartCommand(
 /**
  * Starts `command` on its own: detached in a session of its own, with no
  * streams of the core's, and not waited for, so it outlives the core. A
- * program that can't start is noted in the log, and nothing more.
+ * program that can't start is noted in the log, and nothing more. `env`,
+ * when given, is its whole environment; otherwise it has the core's.
  */
 export function startDetached(
   command: Command,
   log: (line: string) => void,
+  env?: NodeJS.ProcessEnv,
 ): void {
   const child = spawn(command.file, command.args, {
     detached: true,
     stdio: 'ignore',
+    ...(env && { env }),
   });
   child.once('error', (error) =>
     log(`Starting a program failed: ${error.message}`),

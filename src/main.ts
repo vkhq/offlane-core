@@ -29,8 +29,8 @@ import { formatWithOptions } from 'node:util';
 
 import { connectionOf, LOCAL_CONNECTION } from '../shared/core/owner';
 import type { OwnerKey } from '../shared/core/owner';
-import type { Principal } from '../shared/core/principal';
-import { APP_SHOW_TOPIC } from '../shared/core/topics';
+import type { Principal, PrincipalKind } from '../shared/core/principal';
+import { APP_OPEN_TOPIC, APP_SHOW_TOPIC } from '../shared/core/topics';
 import { electronHost, type CoreHost } from './electron/process';
 import type { CoreElectron } from './electron/types';
 import {
@@ -57,6 +57,7 @@ import {
   wantsLogin,
   type LoginStatus,
 } from './lifecycle/login';
+import { AppOpener, appCommand, appEnv } from './lifecycle/reopen';
 import { serveSocket, type ServeContext } from './serve';
 import { coreStart } from './usage/emit';
 import {
@@ -343,6 +344,10 @@ export interface CoreServer {
   clients?(): readonly Principal[];
   /** Calls `listener` as each client is let in. */
   onJoin?(listener: (principal: Principal) => void): void;
+  /** Whether a client of `kind` follows `topic` now. */
+  follows?(topic: typeof APP_OPEN_TOPIC, kind: PrincipalKind): boolean;
+  /** Calls `listener` as a client starts following a topic. */
+  onFollow?(listener: (topic: string, principal: Principal) => void): void;
 }
 
 // --- The core's own life ---------------------------------------------------
@@ -453,6 +458,11 @@ export interface RunCoreDeps {
   /** Finds the launcher's own secret in the Keychain: null in a core run
    *  from a checkout, or where a packaged one can't reach it. */
   launcherSecret: (options: OpenOptions) => Promise<LauncherSecret | null>;
+  /** Starts the app on its own, when macOS opened Offlane with no app
+   *  connected to show it (see lifecycle/reopen.ts). */
+  startApp: () => void;
+  /** The clock the app's start is spaced by. */
+  now: () => number;
 }
 
 /** What the bundle's watch is given by the core's process. */
@@ -484,6 +494,8 @@ export interface RunningCore {
   core: Core;
   server: CoreServer | null;
   life: CoreLife | null;
+  /** What macOS asks of Offlane through this process, passed to the app. */
+  opener: AppOpener;
 }
 
 /**
@@ -520,6 +532,15 @@ export async function runCore(
           packaged: host.packaged,
         })),
     launcherSecret: given.launcherSecret ?? openLauncherSecret,
+    startApp:
+      given.startApp ??
+      (() =>
+        startDetached(
+          appCommand(process.execPath, argv),
+          (line) => log.write('warn', line),
+          appEnv(process.env),
+        )),
+    now: given.now ?? Date.now,
   };
   const atLogin = wantsLogin(deps.argv);
   const launchd = startedByLaunchd(deps.env);
@@ -537,6 +558,31 @@ export async function runCore(
 
   const log = deps.openLog(logs);
   deps.route(log);
+
+  // What macOS asks of Offlane through this process, as the app's bundle:
+  // opening it again, a link or files. Hooked before `ready`, as a link or
+  // file that started the process comes before it. Each is passed to the
+  // app, or the app is started to take it; and since being asked may have
+  // brought the process forward, it is kept out of the Dock again.
+  let running = null as RunningCore | null;
+  const opener = new AppOpener({
+    appFollows: () =>
+      running?.server?.follows?.(APP_OPEN_TOPIC, 'app') ?? false,
+    tell: (request) => running?.core.hub.emit(APP_OPEN_TOPIC, request),
+    startApp: deps.startApp,
+    // Never in the tests' hidden mode, and never from a core run from a
+    // checkout, whose binary is Electron's own and not the app.
+    mayStart: host.packaged && deps.env.OFFLANE_HIDDEN !== '1',
+    now: deps.now,
+    log: (line) => log.write('info', line),
+  });
+  host.onOpen((asked) => {
+    host.stayOutOfDock();
+    if (asked.kind === 'reopen') opener.reopen();
+    else if (asked.kind === 'link') opener.link(asked.url);
+    else opener.files([asked.path]);
+  });
+  host.onActive(() => host.stayOutOfDock());
   log.write(
     'info',
     `Offlane's core ${coreVersion} starting (${process.pid})${
@@ -551,7 +597,6 @@ export async function runCore(
   let restartNote: boolean | null = null;
   const restarted = () => (restartNote ??= takeRestartNote(ownFolder));
 
-  let running = null as RunningCore | null;
   let stopping = false;
   let bundle: BundleWatch | null = null;
   let login: LoginStart | null = null;
@@ -666,6 +711,9 @@ export async function runCore(
 
   const start = async (): Promise<RunningCore> => {
     await host.whenReady();
+    // Set again now Electron is ready: macOS may have made the process a
+    // normal app as it finished launching, and only now does that hold.
+    host.stayOutOfDock();
     // The bundle is noted first, before anything is loaded from it.
     bundle = deps.bundle?.(bundleHooks) ?? null;
     // No worker is started from a bundle that is no longer the core's own:
@@ -700,7 +748,7 @@ export async function runCore(
         ? () => launcherSecret.replace()
         : undefined,
     });
-    running = { core, server: null, life: null };
+    running = { core, server: null, life: null, opener };
     // The core's own life, before any client can call core.*. It only
     // listens and waits until there is work, so it can come before the work
     // starts.
@@ -759,6 +807,12 @@ export async function runCore(
       );
     }
     const { life } = running;
+    // The app, once it follows `app:open`, is told what waited for it.
+    running.server?.onFollow?.((topic, principal) => {
+      if (topic === APP_OPEN_TOPIC && principal.kind === 'app') {
+        opener.followed();
+      }
+    });
     running.server?.onJoin?.((principal) => {
       life?.joined(principal);
       // A client connecting is a moment to look at the bundle again: it

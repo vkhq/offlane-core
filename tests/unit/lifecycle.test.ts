@@ -772,6 +772,8 @@ describe('stopped and restarted through Electron’s quit', () => {
       moveProfile: () => {},
       stayOutOfDock: () => {},
       whenReady: async () => {},
+      onOpen: () => {},
+      onActive: () => {},
       onWillQuit: (listener) => void (willQuit = listener),
       exit: (code) => void calls.push(`exit ${code}`),
     };
