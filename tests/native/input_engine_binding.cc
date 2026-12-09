@@ -7,8 +7,8 @@
 //
 //   parse(rules)          the reason the rules are refused, or null
 //   run(rules, events)    plays events (JSON) through one engine, and gives
-//                         back what it did with each (JSON): keys, mouse
-//                         buttons, drags and scrolling
+//                         back what it did with each (JSON): keys, media
+//                         keys, mouse buttons, drags and scrolling
 #include <node_api.h>
 
 #include <cstdio>
@@ -163,6 +163,15 @@ napi_value Run(napi_env env, napi_callback_info info) {
       event.y = number("y");
       event.at = number("at");
       outcome = engine.Button(event, app);
+    } else if (type == "media") {
+      input::MediaEvent event;
+      event.key = (int)number("key");
+      const input::Json *up = item.Field("up");
+      event.down = !(up && up->boolean);
+      const input::Json *repeat = item.Field("repeat");
+      event.repeat = repeat && repeat->boolean;
+      event.at = number("at");
+      outcome = engine.Media(event, app);
     } else if (type == "scroll") {
       input::ScrollEvent event;
       event.dx = number("dx");
