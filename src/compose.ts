@@ -96,6 +96,7 @@ import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
 import { launcherTweaks } from './tweaks/launcher';
 import { playKeyGuardTweak } from './tweaks/playKeyGuard';
+import { splitScrollTweak } from './tweaks/splitScroll';
 import { typedExpansionsTweak } from './tweaks/typedExpansions';
 import { macosFromDarwin } from '../shared/tweaks/decide';
 import { TWEAKS_TOPIC, type NeedState } from '../shared/tweaks/types';
@@ -1255,6 +1256,7 @@ export function composeCore(options: ComposeOptions): Core {
   });
   // The tweaks the core runs itself, each through the one input monitor.
   tweaks.add(playKeyGuardTweak({ native: launcherNative }));
+  tweaks.add(splitScrollTweak());
   addTweaksMethods(registry, { tweaks });
 
   // The launcher's service: what it finds, keeps and decides. Its screen

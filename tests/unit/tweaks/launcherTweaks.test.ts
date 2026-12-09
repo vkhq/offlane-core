@@ -13,6 +13,7 @@ import type { DisplayPlace } from '../../../shared/launcher/displays';
 import type { LauncherSettings } from '../../../shared/launcher/types';
 import {
   PLAY_KEY_GUARD,
+  SPLIT_SCROLL,
   TWEAK_SPECS,
   TYPED_EXPANSIONS,
 } from '../../../shared/tweaks/catalog';
@@ -28,7 +29,10 @@ let files = 0;
 /** The tweaks the launcher keeps: all but those the core runs itself
  *  and those Tweaks itself keeps, as Typed Expansions. */
 const LAUNCHER_SPECS = TWEAK_SPECS.filter(
-  (one) => one !== PLAY_KEY_GUARD && one.id !== TYPED_EXPANSIONS.id,
+  (one) =>
+    one !== PLAY_KEY_GUARD &&
+    one !== SPLIT_SCROLL &&
+    one.id !== TYPED_EXPANSIONS.id,
 );
 
 const place = (id: number, x: number): DisplayPlace => ({
