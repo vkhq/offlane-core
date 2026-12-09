@@ -106,7 +106,11 @@ async function setUp({ dir = newDir() } = {}) {
     use: {
       pasteReady: () => state.ready,
       paste: async (content, back) => {
-        calls.push(`paste ${'text' in content ? content.text : ''} ←${back}`);
+        const formatted =
+          'html' in content && content.html ? ' (formatted)' : '';
+        calls.push(
+          `paste ${'text' in content ? content.text : ''}${formatted} ←${back}`,
+        );
         return state.pastes;
       },
       selectedText: async () => {
@@ -130,12 +134,16 @@ async function setUp({ dir = newDir() } = {}) {
     name: string;
     text: string;
     keyword?: string;
+    tags?: string;
+    format?: 'plain' | 'markdown';
   }) => {
     const form = pushed(await snippets.form());
     return views.submit(form.viewId, {
       name: values.name,
       text: values.text,
       keyword: values.keyword ?? '',
+      tags: values.tags ?? '',
+      format: values.format ?? 'plain',
     });
   };
   /** The ids of those found for what is typed, best first. */
@@ -236,6 +244,36 @@ describe('a snippet’s checks', () => {
       ],
     );
     assert.match(read.leftOut[2].reason, /^Keyword: /);
+  });
+
+  test('an import file’s tags and format are read, and what can’t be is said', () => {
+    const read = readSnippetImport([
+      { name: 'A', text: 'x', tags: ['Work', 'work', ' Email '] },
+      { name: 'B', text: 'x', tags: 'Home, Notes', format: 'markdown' },
+      { name: 'C', text: 'x', tags: [7, 'kept'], format: 'html' },
+      {
+        name: 'D',
+        text: 'x',
+        tags: Array.from({ length: 11 }, (_, i) => `t${i}`),
+      },
+      { name: 'E', text: 'x', tags: ['x'.repeat(31)] },
+    ]);
+    assert.ok(read);
+    assert.deepEqual(
+      read.entries.map(({ name, tags, format }) => [name, tags, format]),
+      [
+        ['A', ['Work', 'Email'], undefined],
+        ['B', ['Home', 'Notes'], 'markdown'],
+        ['C', ['kept'], undefined],
+      ],
+    );
+    assert.deepEqual(
+      read.leftOut.map(({ name, reason }) => [name, reason]),
+      [
+        ['D', 'Tags: Use up to 10 tags'],
+        ['E', 'Tags: Use up to 30 letters in a tag'],
+      ],
+    );
   });
 
   test('the cursor goes back by what is seen, not by code units', () => {
@@ -543,12 +581,14 @@ describe('snippets', () => {
     const fields = (form.view as FormView).fields;
     assert.deepEqual(
       fields.map((field) => ('value' in field ? field.value : null)),
-      ['Old', 'old text', 'old'],
+      ['Old', 'old text', 'old', '', 'plain'],
     );
     await views.submit(form.viewId, {
       name: 'New',
       text: 'new text',
       keyword: '',
+      tags: '',
+      format: 'plain',
     });
     assert.deepEqual(found('new'), ['New']);
     assert.deepEqual(found('old'), []);
@@ -735,6 +775,181 @@ describe('importing snippets', () => {
     };
     assert.equal(n, 1);
     database.release('test');
+    snippets.stop();
+  });
+});
+
+describe('tags, formatting and typed expansions', () => {
+  test('tags are sealed on disk, shown, and found by', async () => {
+    const { dir, create, snippets, found } = await setUp();
+    await create({
+      name: 'Bank details',
+      text: 'Sort code',
+      tags: 'Finance, finance, Private',
+    });
+    assert.deepEqual(found('finance'), ['Bank details']);
+    const [row] = (await snippets.all()).map(({ name, tags, format }) => ({
+      name,
+      tags,
+      format,
+    }));
+    assert.deepEqual(row, {
+      name: 'Bank details',
+      tags: ['Finance', 'Private'],
+      format: undefined,
+    });
+    snippets.stop();
+    const bytes = onDisk(dir);
+    for (const secret of ['Finance', 'Private']) {
+      assert.equal(bytes.includes(Buffer.from(secret)), false, secret);
+    }
+  });
+
+  test('tags and format survive the launcher turning off and on', async () => {
+    const dir = newDir();
+    const first = await setUp({ dir });
+    await first.create({
+      name: 'Formatted',
+      text: '**Hi**',
+      tags: 'Work',
+      format: 'markdown',
+    });
+    first.snippets.stop();
+    const again = await setUp({ dir });
+    const [kept] = await again.snippets.all();
+    assert.deepEqual([kept.tags, kept.format], [['Work'], 'markdown']);
+    const form = pushed(
+      await again.run(again.idOf('Formatted'), 'edit-snippet'),
+    );
+    assert.deepEqual(
+      (form.view as FormView).fields.map((field) =>
+        'value' in field ? field.value : null,
+      ),
+      ['Formatted', '**Hi**', '', 'Work', 'markdown'],
+    );
+    again.snippets.stop();
+  });
+
+  test('a formatted one is pasted with its formatting, its fields never read as marks', async () => {
+    const { create, run, idOf, calls, state, snippets } = await setUp();
+    state.clipboard = '*star*';
+    await create({
+      name: 'Note',
+      text: '**Note:** {clipboard}{cursor}!',
+      format: 'markdown',
+    });
+    await run(idOf('Note'), 'insert-snippet');
+    assert.equal(calls.at(-1), 'paste Note: *star*! (formatted) ←1');
+    snippets.stop();
+  });
+
+  test('keywords are told as they change, and only then', async () => {
+    const { create, snippets, run, idOf } = await setUp();
+    let told = 0;
+    const stop = snippets.onKeywords(() => {
+      told += 1;
+    });
+    await create({ name: 'No keyword', text: 'x' });
+    assert.equal(told, 0);
+    await create({ name: 'Sig', text: 'Best wishes', keyword: 'sig' });
+    assert.equal(told, 1);
+    assert.deepEqual(
+      snippets.keywordEntries().map(({ keyword }) => keyword),
+      ['sig'],
+    );
+    await snippets.setKeyword(idOf('Sig'), 'bw');
+    assert.equal(told, 2);
+    await run(idOf('Sig'), 'delete-snippet');
+    await run(idOf('Sig'), 'delete-snippet');
+    assert.equal(told, 3);
+    assert.deepEqual(snippets.keywordEntries(), []);
+    stop();
+    await create({ name: 'Other', text: 'x', keyword: 'oth' });
+    assert.equal(told, 3);
+    snippets.stop();
+  });
+
+  test('the launcher off, there are no keywords to watch for', async () => {
+    const { create, snippets } = await setUp();
+    await create({ name: 'Sig', text: 'Best', keyword: 'sig' });
+    let told = 0;
+    snippets.onKeywords(() => {
+      told += 1;
+    });
+    snippets.stop();
+    assert.deepEqual(snippets.keywordEntries(), []);
+    assert.equal(told, 1);
+  });
+
+  test('an expansion is filled in and counted as a use', async () => {
+    const { create, snippets, idOf, calls } = await setUp();
+    await create({
+      name: 'Sig',
+      text: 'Copied: {clipboard}{cursor}.',
+      keyword: 'sig',
+    });
+    const id = idOf('Sig');
+    assert.deepEqual(await snippets.expansion(id), {
+      filled: {
+        text: 'Copied: on the clipboard.',
+        format: 'plain',
+        cursorOffset: 24,
+      },
+    });
+    assert.deepEqual(calls, ['read clipboard', `learn ${snippetItemId(id)}`]);
+    snippets.stop();
+  });
+
+  test('one that uses the selection, or asks for something, is refused for typing', async () => {
+    const { create, snippets, idOf, calls } = await setUp();
+    await create({ name: 'Quote', text: '“{selection}”', keyword: 'qq' });
+    await create({
+      name: 'Ask',
+      text: 'Dear {argument name="who"}',
+      keyword: 'dear',
+    });
+    await create({
+      name: 'Default',
+      text: 'Dear {argument name="who" default="all"}',
+      keyword: 'dall',
+    });
+    const quote = await snippets.expansion(idOf('Quote'));
+    assert.match('refused' in quote ? quote.refused : '', /selected text/);
+    const ask = await snippets.expansion(idOf('Ask'));
+    assert.match('refused' in ask ? ask.refused : '', /filled in/);
+    assert.deepEqual(await snippets.expansion(idOf('Default')), {
+      filled: { text: 'Dear all', format: 'plain' },
+    });
+    assert.deepEqual(await snippets.expansion('0'.repeat(32)), {
+      refused: 'That snippet isn’t there any more',
+    });
+    // Nothing was read, and only the one that expanded was counted.
+    assert.equal(calls.includes('read selection'), false);
+    assert.equal(calls.filter((c) => c.startsWith('learn')).length, 1);
+    snippets.stop();
+  });
+
+  test('a formatted one’s fields are escaped for its marks', async () => {
+    const { create, snippets, idOf, state } = await setUp();
+    state.clipboard = 'a*b';
+    await create({
+      name: 'F',
+      text: '**{clipboard}**',
+      keyword: 'ff',
+      format: 'markdown',
+    });
+    assert.deepEqual(await snippets.expansion(idOf('F')), {
+      filled: { text: '**a\\*b**', format: 'markdown' },
+    });
+    snippets.stop();
+  });
+
+  test('{browser-tab} that the browser refuses is refused for typing', async () => {
+    const { create, snippets, idOf, state } = await setUp();
+    state.tab = { kind: 'refused', browser: 'Safari' };
+    await create({ name: 'Link', text: '{browser-tab}', keyword: 'lnk' });
+    const answer = await snippets.expansion(idOf('Link'));
+    assert.ok('refused' in answer);
     snippets.stop();
   });
 });

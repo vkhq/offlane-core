@@ -219,6 +219,11 @@ napi_value Run(napi_env env, napi_callback_info info) {
                ",\"continuous\":" + (match.continuous ? "true" : "false") + ",\"device\":\"" +
                (match.device ? std::to_string(match.device) : std::string()) + "\"}";
       }
+      if (!match.ended.empty()) {
+        out += ",{\"ended\":";
+        Quote(match.ended, &out);
+        out += "}";
+      }
       out += "]";
     }
     out += "],\"typed\":";

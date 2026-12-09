@@ -103,7 +103,7 @@ describe('the launcher database', () => {
     const row = db.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(row.value, '6');
+    assert.equal(row.value, '7');
     db.close();
   });
 
@@ -139,7 +139,7 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '6');
+    assert.equal(schema.value, '7');
     again.close();
   });
 
@@ -186,6 +186,8 @@ describe('the launcher database', () => {
       DROP TABLE pad_page;
       DROP TABLE pad_picture;
       DROP TABLE screenshot;
+      ALTER TABLE snippet DROP COLUMN tags;
+      ALTER TABLE snippet DROP COLUMN format;
       ALTER TABLE clip DROP COLUMN text;
       ALTER TABLE clip DROP COLUMN text_state;
       ALTER TABLE clip DROP COLUMN text_tries;
@@ -207,7 +209,7 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '6');
+    assert.equal(schema.value, '7');
     again.close();
   });
 
@@ -218,6 +220,8 @@ describe('the launcher database', () => {
     db.sql.exec(`
       DROP TABLE pad_page;
       DROP TABLE pad_picture;
+      ALTER TABLE snippet DROP COLUMN tags;
+      ALTER TABLE snippet DROP COLUMN format;
       UPDATE meta SET value = '5' WHERE key = 'schema';
     `);
     db.close();
@@ -239,7 +243,39 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '6');
+    assert.equal(schema.value, '7');
+    again.close();
+  });
+
+  test('one from the sixth version gains snippets’ tags and format, and keeps all', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    db.sql.exec(`
+      ALTER TABLE snippet DROP COLUMN tags;
+      ALTER TABLE snippet DROP COLUMN format;
+      UPDATE meta SET value = '6' WHERE key = 'schema';
+    `);
+    db.sql
+      .prepare(
+        "INSERT INTO snippet (id, name, body, created, updated) VALUES ('a', ?, ?, 1, 1)",
+      )
+      .run(db.seal('n'), db.seal('kept'));
+    db.close();
+    const again = await open(dir);
+    const row = again.sql
+      .prepare('SELECT body, tags, format FROM snippet')
+      .get() as {
+      body: Uint8Array;
+      tags: Uint8Array | null;
+      format: string | null;
+    };
+    assert.equal(again.unseal(row.body).toString(), 'kept');
+    assert.equal(row.tags, null);
+    assert.equal(row.format, null);
+    const schema = again.sql
+      .prepare("SELECT value FROM meta WHERE key = 'schema'")
+      .get() as { value: string };
+    assert.equal(schema.value, '7');
     again.close();
   });
 

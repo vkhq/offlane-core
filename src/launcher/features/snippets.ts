@@ -21,6 +21,15 @@ import {
   type RestoreChoice,
   type SnippetPlan,
 } from '../../../shared/launcher/backup';
+import type {
+  FilledSnippet,
+  KeywordEntry,
+} from '../../../shared/launcher/expansions';
+import {
+  isSnippetFormat,
+  renderMarks,
+  type SnippetFormat,
+} from '../../../shared/launcher/richText';
 import {
   cursorBack,
   keywordKey,
@@ -34,6 +43,8 @@ import {
   type SnippetInput,
   snippetItemId,
   snippetName,
+  snippetTags,
+  tagsOfText,
 } from '../../../shared/launcher/snippets';
 import {
   type ArgumentSpec,
@@ -81,6 +92,8 @@ interface Entry {
   id: string;
   name: string;
   keyword: string | null;
+  tags: string[];
+  format: SnippetFormat;
   created: number;
   updated: number;
   used: number;
@@ -138,6 +151,10 @@ export class Snippets {
   private readonly confirm: Confirm;
   /** Loading under way, so callers share it. */
   private loading: Promise<void> | null = null;
+  /** Told when the keywords there are may have changed. */
+  private readonly keywordWatchers = new Set<() => void>();
+  /** The keywords as last told, to tell only of a change. */
+  private keywordsTold = '[]';
 
   constructor(private readonly deps: SnippetsDeps) {
     this.confirm = new Confirm(deps.now);
@@ -147,6 +164,7 @@ export class Snippets {
       this.entries.clear();
       this.handed.clear();
       this.problem = null;
+      this.tellKeywords();
     });
   }
 
@@ -175,6 +193,7 @@ export class Snippets {
     this.listId = null;
     if (this.db) this.deps.database.release(USER);
     this.db = null;
+    this.tellKeywords();
   }
 
   /** Opens the database, making it only if `create`, and reads every name
@@ -191,12 +210,14 @@ export class Snippets {
     try {
       const rows = db.sql
         .prepare(
-          'SELECT id, name, keyword, created, updated, used FROM snippet',
+          'SELECT id, name, keyword, tags, format, created, updated, used FROM snippet',
         )
         .all() as {
         id: string;
         name: Uint8Array;
         keyword: Uint8Array | null;
+        tags: Uint8Array | null;
+        format: string | null;
         created: number;
         updated: number;
         used: number;
@@ -207,6 +228,8 @@ export class Snippets {
           id: row.id,
           name: db.unseal(row.name).toString(),
           keyword: row.keyword ? db.unseal(row.keyword).toString() : null,
+          tags: row.tags ? readTags(db.unseal(row.tags).toString()) : [],
+          format: isSnippetFormat(row.format) ? row.format : 'plain',
           created: row.created,
           updated: row.updated,
           used: row.used,
@@ -222,6 +245,7 @@ export class Snippets {
     }
     this.problem = null;
     this.db = db;
+    this.tellKeywords();
   }
 
   /** The database, to keep something in: made if there is none yet. */
@@ -272,16 +296,15 @@ export class Snippets {
     );
   }
 
-  /** A snippet's row: its name, and its keyword to find it by. */
+  /** A snippet's row: its name, and its keyword and tags to find it by. */
   private item(entry: Entry): LauncherItem {
+    const keywords = [...(entry.keyword ? [entry.keyword] : []), ...entry.tags];
     return {
       id: snippetItemId(entry.id),
       source: 'snippet',
       title: entry.name,
-      ...(entry.keyword && {
-        alias: entry.keyword,
-        keywords: [entry.keyword],
-      }),
+      ...(entry.keyword && { alias: entry.keyword }),
+      ...(keywords.length > 0 && { keywords }),
       actions: [...ITEM_ACTIONS.snippet],
     };
   }
@@ -304,6 +327,86 @@ export class Snippets {
       if (entry.keyword && keywordKey(entry.keyword) === key) return entry.name;
     }
     return null;
+  }
+
+  /** Those with a keyword, as Typed Expansions watches for them: never a
+   *  snippet's text. Empty while the launcher is off. */
+  keywordEntries(): KeywordEntry[] {
+    return [...this.entries.values()].flatMap(({ id, keyword }) =>
+      keyword ? [{ id, keyword }] : [],
+    );
+  }
+
+  /** Calls `fn` whenever the keywords there are may have changed: one is
+   *  set or cleared, a snippet added or deleted, or all of them read or
+   *  forgotten. Gives back what stops it. */
+  onKeywords(fn: () => void): () => void {
+    this.keywordWatchers.add(fn);
+    return () => this.keywordWatchers.delete(fn);
+  }
+
+  private tellKeywords(): void {
+    const now = JSON.stringify(
+      this.keywordEntries().sort((a, b) => a.id.localeCompare(b.id)),
+    );
+    if (now === this.keywordsTold) return;
+    this.keywordsTold = now;
+    for (const fn of this.keywordWatchers) {
+      try {
+        fn();
+      } catch (error) {
+        console.error('[launcher] A change of keywords failed:', error);
+      }
+    }
+  }
+
+  /**
+   * A snippet filled in to replace its keyword where it was typed, counted
+   * as a use. Refused, with why, where it can't be filled in without the
+   * launcher: it uses what is selected, which typing has just replaced, or
+   * asks for something to be filled in that has no default.
+   */
+  async expansion(
+    id: string,
+  ): Promise<{ filled: FilledSnippet } | { refused: string }> {
+    const entry = this.entries.get(id);
+    if (!entry) return { refused: MISSING };
+    const body = this.body(id);
+    if (usesField(body, 'selection')) {
+      return {
+        refused: `“${entry.name}” uses the selected text, so it can only be pasted from the launcher.`,
+      };
+    }
+    if (fill(body, this.context({}), { encode: 'none' }).missing.length > 0) {
+      return {
+        refused: `“${entry.name}” asks for something to be filled in, so it can only be pasted from the launcher.`,
+      };
+    }
+    let tab: BrowserTab | null = null;
+    if (usesField(body, 'browser-tab')) {
+      const answer = await this.deps.browserTab?.();
+      if (!answer) return { refused: NO_BROWSER };
+      if (answer.kind === 'refused') {
+        return { refused: tabRefused(answer.browser) };
+      }
+      tab = answer.tab;
+    }
+    const clipboard = usesField(body, 'clipboard')
+      ? (await this.deps.use.readClipboard()).trim()
+      : '';
+    const filled = fill(body, this.context({}, clipboard, '', tab), {
+      encode: entry.format === 'markdown' ? 'marks' : 'none',
+    });
+    this.used(id);
+    return {
+      filled: {
+        text: filled.text,
+        format: entry.format,
+        ...(filled.cursorOffset !== undefined && {
+          cursorOffset: filled.cursorOffset,
+        }),
+      },
+    };
   }
 
   /** Those with a keyword, for the page that lists every short name:
@@ -397,6 +500,12 @@ export class Snippets {
           : text,
       metadata: [
         ...(entry.keyword ? [{ label: 'Keyword', value: entry.keyword }] : []),
+        ...(entry.tags.length > 0
+          ? [{ label: 'Tags', value: entry.tags.join(', ') }]
+          : []),
+        ...(entry.format === 'markdown'
+          ? [{ label: 'Format', value: 'Formatted' }]
+          : []),
         {
           label: 'Used',
           value:
@@ -577,15 +686,25 @@ export class Snippets {
     const hidden = paste || wantsSelection;
     if (hidden) await use.hidePanel();
     const selection = wantsSelection ? ((await use.selectedText()) ?? '') : '';
-    const filled = fill(body, this.context(args, clipboard, selection, tab), {
-      encode: 'none',
+    const formatted = this.entries.get(id)?.format === 'markdown';
+    const raw = fill(body, this.context(args, clipboard, selection, tab), {
+      encode: formatted ? 'marks' : 'none',
     });
-    if (filled.missing.length > 0)
+    if (raw.missing.length > 0)
       throw new Error('Something it asks for is missing');
+    // A formatted one is pasted with its formatting, and copied as the
+    // text it comes to.
+    const rendered = formatted
+      ? renderMarks(raw.text, 'as-is', raw.cursorOffset)
+      : null;
+    const filled = rendered ?? raw;
     this.used(id);
     if (paste) {
       const back = cursorBack(filled.text, filled.cursorOffset);
-      if (await use.paste({ text: filled.text }, back)) {
+      const content = rendered
+        ? { text: rendered.text, html: rendered.html, rtf: rendered.rtf }
+        : { text: filled.text };
+      if (await use.paste(content, back)) {
         return { kind: 'done', hide: true };
       }
       await use.writeText(filled.text);
@@ -660,7 +779,27 @@ export class Snippets {
             label: 'Keyword',
             value: entry?.keyword ?? '',
             placeholder: 'sig',
-            hint: 'Optional. Typed alone in the launcher, it puts this snippet first.',
+            hint: 'Optional. Typed alone in the launcher, it puts this snippet first; with Typed Expansions on, typed in any app, it becomes this snippet.',
+          },
+          {
+            id: 'tags',
+            kind: 'tags',
+            label: 'Tags',
+            value: entry?.tags.join(', ') ?? '',
+            placeholder: 'Work, Email',
+          },
+          {
+            id: 'format',
+            kind: 'dropdown',
+            label: 'Format',
+            value: entry?.format ?? 'plain',
+            options: [
+              { value: 'plain', label: 'Plain text' },
+              {
+                value: 'markdown',
+                label: 'Formatted: **bold**, *italic*, [links](https://…)',
+              },
+            ],
           },
         ],
       },
@@ -673,6 +812,8 @@ export class Snippets {
       name: snippetName(String(values.name ?? '')),
       text: String(values.text ?? ''),
       keyword: String(values.keyword ?? '').trim() || undefined,
+      tags: tagsOfText(String(values.tags ?? '')),
+      format: values.format === 'markdown' ? 'markdown' : 'plain',
     };
     const errors: Record<string, string> = { ...snippetErrors(input) };
     if (!errors.keyword && input.keyword) {
@@ -721,25 +862,39 @@ export class Snippets {
     const now = this.now();
     const id = before?.id ?? randomBytes(16).toString('hex');
     const keyword = input.keyword ?? null;
+    const tags = snippetTags(input.tags ?? []);
+    const format = input.format ?? 'plain';
     const sealed = {
       name: db.seal(input.name),
       keyword: keyword === null ? null : db.seal(keyword),
       mac: keyword === null ? null : db.mac('keyword', keywordKey(keyword)),
       body: db.seal(input.text),
+      tags: sealTags(db, tags),
+      format: format === 'plain' ? null : format,
     };
     if (before) {
       db.sql
         .prepare(
           `UPDATE snippet SET name = ?, keyword = ?, keyword_mac = ?, body = ?,
-             updated = ? WHERE id = ?`,
+             tags = ?, format = ?, updated = ? WHERE id = ?`,
         )
-        .run(sealed.name, sealed.keyword, sealed.mac, sealed.body, now, id);
+        .run(
+          sealed.name,
+          sealed.keyword,
+          sealed.mac,
+          sealed.body,
+          sealed.tags,
+          sealed.format,
+          now,
+          id,
+        );
     } else {
       db.sql
         .prepare(
           `INSERT INTO snippet
-             (id, name, keyword, keyword_mac, body, created, updated)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+             (id, name, keyword, keyword_mac, body, tags, format, created,
+              updated)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -747,6 +902,8 @@ export class Snippets {
           sealed.keyword,
           sealed.mac,
           sealed.body,
+          sealed.tags,
+          sealed.format,
           now,
           now,
         );
@@ -755,6 +912,8 @@ export class Snippets {
       id,
       name: input.name,
       keyword,
+      tags,
+      format,
       created: before?.created ?? now,
       updated: now,
       used: before?.used ?? 0,
@@ -774,8 +933,10 @@ export class Snippets {
     return { kind: 'done', hide: false, toast: 'Snippet deleted' };
   }
 
-  /** Search Snippets, as things now are. */
+  /** Search Snippets, as things now are, and Typed Expansions told of any
+   *  change of keywords. */
   private refresh(): void {
+    this.tellKeywords();
     if (this.listId === null) return;
     const open = this.deps.views.patch(this.listId, {
       op: 'set-items',
@@ -825,7 +986,7 @@ export class Snippets {
     const read = await this.withDb(false, (db) => {
       const rows = db.sql
         .prepare(
-          `SELECT id, name, keyword, body, created, updated, used
+          `SELECT id, name, keyword, body, tags, format, created, updated, used
              FROM snippet ORDER BY created, rowid`,
         )
         .all() as {
@@ -833,21 +994,26 @@ export class Snippets {
         name: Uint8Array;
         keyword: Uint8Array | null;
         body: Uint8Array;
+        tags: Uint8Array | null;
+        format: string | null;
         created: number;
         updated: number;
         used: number;
       }[];
-      return rows.map(
-        (row): BackupSnippet => ({
+      return rows.map((row): BackupSnippet => {
+        const tags = row.tags ? readTags(db.unseal(row.tags).toString()) : [];
+        return {
           id: row.id,
           name: db.unseal(row.name).toString(),
           text: db.unseal(row.body).toString(),
           ...(row.keyword && { keyword: db.unseal(row.keyword).toString() }),
+          ...(tags.length > 0 && { tags }),
+          ...(row.format === 'markdown' && { format: 'markdown' as const }),
           created: row.created,
           updated: row.updated,
           used: row.used,
-        }),
-      );
+        };
+      });
     });
     return read ?? [];
   }
@@ -888,14 +1054,17 @@ export class Snippets {
         for (const id of plan.remove) remove.run(id);
         const insert = db.sql.prepare(
           `INSERT INTO snippet
-             (id, name, keyword, keyword_mac, body, created, updated, used)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, name, keyword, keyword_mac, body, tags, format, created,
+              updated, used)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         );
         const made = plan.add.map((snippet): Entry => {
           const entry: Entry = {
             id: snippet.id ?? randomBytes(16).toString('hex'),
             name: snippet.name,
             keyword: snippet.keyword ?? null,
+            tags: snippetTags(snippet.tags ?? []),
+            format: snippet.format ?? 'plain',
             created: snippet.created,
             updated: snippet.updated,
             used: snippet.used,
@@ -908,6 +1077,8 @@ export class Snippets {
               ? null
               : db.mac('keyword', keywordKey(entry.keyword)),
             db.seal(snippet.text),
+            sealTags(db, entry.tags),
+            entry.format === 'plain' ? null : entry.format,
             entry.created,
             entry.updated,
             entry.used,
@@ -1097,4 +1268,21 @@ function optionOf({ options = [], default: first }: ArgumentSpec, given = '') {
   const same = (wanted: string) =>
     options.find((option) => option.toLowerCase() === wanted.toLowerCase());
   return same(given) ?? same(first ?? '') ?? options[0];
+}
+
+/** Tags as they are kept: sealed, as a JSON list; none for none. */
+function sealTags(db: LauncherDb, tags: readonly string[]): Uint8Array | null {
+  return tags.length > 0 ? db.seal(JSON.stringify(tags)) : null;
+}
+
+/** Tags as they were kept; none if they can't be read. */
+function readTags(json: string): string[] {
+  try {
+    const value: unknown = JSON.parse(json);
+    return Array.isArray(value)
+      ? snippetTags(value.filter((tag) => typeof tag === 'string'))
+      : [];
+  } catch {
+    return [];
+  }
 }

@@ -11,10 +11,11 @@ import { after, describe, test } from 'node:test';
 
 import type { DisplayPlace } from '../../../shared/launcher/displays';
 import type { LauncherSettings } from '../../../shared/launcher/types';
-import { PLAY_KEY_GUARD, TWEAK_SPECS } from '../../../shared/tweaks/catalog';
-
-/** The tweaks the launcher keeps: all but those the core runs itself. */
-const LAUNCHER_SPECS = TWEAK_SPECS.filter((one) => one !== PLAY_KEY_GUARD);
+import {
+  PLAY_KEY_GUARD,
+  TWEAK_SPECS,
+  TYPED_EXPANSIONS,
+} from '../../../shared/tweaks/catalog';
 import { checkPatch } from '../../../src/launcher';
 import { LauncherStore } from '../../../src/launcher/store';
 import { type FeatureTweak, Tweaks } from '../../../src/tweaks';
@@ -23,6 +24,12 @@ import { launcherTweaks } from '../../../src/tweaks/launcher';
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'launcher-tweaks-')));
 after(() => rmSync(root, { recursive: true, force: true }));
 let files = 0;
+
+/** The tweaks the launcher keeps: all but those the core runs itself
+ *  and those Tweaks itself keeps, as Typed Expansions. */
+const LAUNCHER_SPECS = TWEAK_SPECS.filter(
+  (one) => one !== PLAY_KEY_GUARD && one.id !== TYPED_EXPANSIONS.id,
+);
 
 const place = (id: number, x: number): DisplayPlace => ({
   id: `0000000${id}-0000-0000-0000-000000000000`,

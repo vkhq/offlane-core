@@ -230,6 +230,25 @@ inline bool Decode(const std::string &text, std::u32string *out) {
   return true;
 }
 
+// One code point as UTF-8, added to `out`.
+inline void Encode(char32_t c, std::string *out) {
+  if (c < 0x80) {
+    out->push_back((char)c);
+  } else if (c < 0x800) {
+    out->push_back((char)(0xC0 | (c >> 6)));
+    out->push_back((char)(0x80 | (c & 0x3F)));
+  } else if (c < 0x10000) {
+    out->push_back((char)(0xE0 | (c >> 12)));
+    out->push_back((char)(0x80 | ((c >> 6) & 0x3F)));
+    out->push_back((char)(0x80 | (c & 0x3F)));
+  } else {
+    out->push_back((char)(0xF0 | (c >> 18)));
+    out->push_back((char)(0x80 | ((c >> 12) & 0x3F)));
+    out->push_back((char)(0x80 | ((c >> 6) & 0x3F)));
+    out->push_back((char)(0x80 | (c & 0x3F)));
+  }
+}
+
 // Whether a character is part of a word, for "a trigger starts a word": a
 // letter or a digit in any script, but not punctuation or spaces.
 inline bool IsWordChar(char32_t c) {
@@ -854,6 +873,10 @@ struct Match {
   double dx = 0, dy = 0;
   bool continuous = false;
   uint64_t device = 0;
+  // An expansion that matched once a delimiter followed it: that delimiter,
+  // as UTF-8, so that it can be typed again after the expansion. Empty for
+  // one that matched as its last character was typed.
+  std::string ended;
 
   Match(std::string kind, std::string id) : kind(std::move(kind)), id(std::move(id)) {}
   static Match At(const char *kind, const std::string &id, const MouseEvent &event) {
@@ -1297,7 +1320,9 @@ class Engine {
       if (startsWord && trigger.apps.Allows(app)) best = index;
     });
     if (best < 0) return;
-    outcome->matches.push_back({"expand", rules.triggers[best].id});
+    Match match("expand", rules.triggers[best].id);
+    if (end < buffer.typed.size()) Encode(buffer.typed.back(), &match.ended);
+    outcome->matches.push_back(std::move(match));
     // It is about to be replaced; it mustn't match again.
     buffer.typed.clear();
   }

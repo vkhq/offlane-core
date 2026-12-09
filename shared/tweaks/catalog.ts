@@ -4,6 +4,7 @@
 // settings, so the app's pages can load it. A tweak's id never changes once
 // shipped: what the person turned on is kept by it.
 import { EXPIRY_MINUTES } from '../launcher/clipboard/expiry';
+import { EXPANSION_OPTIONS } from '../launcher/expansions';
 import type { TweakSpec } from './types';
 
 /** Minutes, as the Empty the Clipboard choice says them. */
@@ -99,12 +100,23 @@ export const PLAY_KEY_GUARD: TweakSpec = {
   ],
 };
 
+export const TYPED_EXPANSIONS: TweakSpec = {
+  id: 'typed-expansions',
+  group: 'keyboard',
+  title: 'Typed Expansions',
+  detail:
+    'Replaces a snippet’s keyword with the snippet as you type it in any app, while the launcher is on.',
+  needs: ['input-monitoring', 'accessibility'],
+  options: EXPANSION_OPTIONS,
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
   TIDY_LINKS,
   CLIPBOARD_EXPIRY,
   PLAY_KEY_GUARD,
+  TYPED_EXPANSIONS,
   CLOSE_LAST_WINDOW_QUITS,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,
