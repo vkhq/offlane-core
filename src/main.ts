@@ -30,7 +30,11 @@ import { formatWithOptions } from 'node:util';
 import { connectionOf, LOCAL_CONNECTION } from '../shared/core/owner';
 import type { OwnerKey } from '../shared/core/owner';
 import type { Principal, PrincipalKind } from '../shared/core/principal';
-import { APP_OPEN_TOPIC, APP_SHOW_TOPIC } from '../shared/core/topics';
+import {
+  APP_OPEN_TOPIC,
+  APP_SHOW_TOPIC,
+  CORE_QUITTING_TOPIC,
+} from '../shared/core/topics';
 import { electronHost, type CoreHost } from './electron/process';
 import type { CoreElectron } from './electron/types';
 import {
@@ -57,7 +61,9 @@ import {
   wantsLogin,
   type LoginStatus,
 } from './lifecycle/login';
+import { FaceWatch, type FaceClock } from './lifecycle/faces';
 import { AppOpener, appCommand, appEnv } from './lifecycle/reopen';
+import { LoginDefault, ranBefore } from './lifecycle/startAtLogin';
 import { serveSocket, type ServeContext } from './serve';
 import { coreStart } from './usage/emit';
 import {
@@ -404,6 +410,7 @@ export function startLife(core: Core, given: LifeGiven): CoreLife {
     signals: process,
     quit: () => electron.app.quit(),
     stopping: given.stopping,
+    quitting: () => core.hub.emit(CORE_QUITTING_TOPIC, {}),
     // Under launchd, launchd starts it again once it ends with the restart
     // code: a copy started here would be ended with its process group.
     relaunch: () => {
@@ -466,6 +473,8 @@ export interface RunCoreDeps {
   startApp: () => void;
   /** The clock the app's start is spaced by. */
   now: () => number;
+  /** The timers the watch for a face looks on; tests give a fake one. */
+  faceClock?: FaceClock;
 }
 
 /** What the bundle's watch is given by the core's process. */
@@ -544,6 +553,7 @@ export async function runCore(
           appEnv(process.env),
         )),
     now: given.now ?? Date.now,
+    faceClock: given.faceClock,
   };
   const atLogin = wantsLogin(deps.argv);
   const launchd = startedByLaunchd(deps.env);
@@ -568,14 +578,15 @@ export async function runCore(
   // app, or the app is started to take it; and since being asked may have
   // brought the process forward, it is kept out of the Dock again.
   let running = null as RunningCore | null;
+  // Never in the tests' hidden mode, and never from a core run from a
+  // checkout, whose binary is Electron's own and not the app.
+  const mayStartApp = host.packaged && deps.env.OFFLANE_HIDDEN !== '1';
   const opener = new AppOpener({
     appFollows: () =>
       running?.server?.follows?.(APP_OPEN_TOPIC, 'app') ?? false,
     tell: (request) => running?.core.hub.emit(APP_OPEN_TOPIC, request),
     startApp: deps.startApp,
-    // Never in the tests' hidden mode, and never from a core run from a
-    // checkout, whose binary is Electron's own and not the app.
-    mayStart: host.packaged && deps.env.OFFLANE_HIDDEN !== '1',
+    mayStart: mayStartApp,
     now: deps.now,
     log: (line) => log.write('info', line),
   });
@@ -603,12 +614,28 @@ export async function runCore(
   let stopping = false;
   let bundle: BundleWatch | null = null;
   let login: LoginStart | null = null;
+  /** While the core runs, the app or the launcher shows it: with neither
+   *  connected for a few seconds, the app is started in the background (see
+   *  lifecycle/faces.ts). */
+  const faces = new FaceWatch({
+    clients: () => running?.server?.clients?.() ?? [],
+    startApp: deps.openApp,
+    mayStart: mayStartApp,
+    stopping: () => stopping || opener.stopped,
+    // A start at login, or Offlane opened again, is already bringing the
+    // app: a second start would be a second app.
+    busy: () => opener.starting || (login?.busy ?? false),
+    now: deps.now,
+    log: (line) => log.write('info', line),
+    clock: deps.faceClock,
+  });
   /** The core is to stop, by any way out: from now on Offlane opened again,
    *  a link or files are ignored, and nothing starts the app, so quitting
    *  everything isn't undone by the core it leaves behind. Said as soon as a
    *  stop is decided, before Electron's quit has begun. */
   const going = () => {
     opener.stop();
+    faces.stop();
     // Not opened now, if it wasn't yet: the core is going.
     login?.cancel();
   };
@@ -737,6 +764,9 @@ export async function runCore(
     // The launcher's own secret, which a packaged core keeps in a Keychain
     // item Offlane's launcher reads too. Found before the core is put
     // together, so erasing Offlane's data can replace it.
+    // Looked at before this run writes anything: a first run is the one
+    // that turns Start at Login on.
+    const firstRun = !ranBefore(userData);
     const launcherSecret = await deps.launcherSecret({
       packaged: host.packaged,
       coreDir: __dirname,
@@ -760,6 +790,20 @@ export async function runCore(
         : undefined,
     });
     running = { core, server: null, life: null, opener };
+    // Start at Login is on by default: the first run turns it on once a
+    // face says it is off, and no later run ever does (see
+    // lifecycle/startAtLogin.ts).
+    const startAtLogin = core.launcher?.startAtLogin;
+    if (startAtLogin) {
+      const loginDefault = new LoginDefault({
+        dir: ownFolder,
+        ranBefore: !firstRun,
+        state: () => startAtLogin.state(),
+        turnOn: () => startAtLogin.turnOn(),
+        log: (line) => log.write('info', line),
+      });
+      startAtLogin.onReported(() => loginDefault.reported());
+    }
     // The core's own life, before any client can call core.*. It only
     // listens and waits until there is work, so it can come before the work
     // starts.
@@ -852,6 +896,7 @@ export async function runCore(
       });
       login.run().catch(() => {});
     }
+    if (!stopping) faces.start();
     return running;
   };
 

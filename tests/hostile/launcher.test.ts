@@ -5,9 +5,11 @@
 // every other method is refused before its params are read, a launcher
 // without the development secret is turned away, and its own methods given
 // params of every wrong shape answer with errors while the server goes on.
-// `core.stop`, `core.restart` and `core.quit`, from a launcher, an AI app's
-// key or a connection that never said hello, never stop, restart or quit
-// anything.
+// `core.stop` and `core.restart`, from a launcher, an AI app's key or a
+// connection that never said hello, never stop or restart anything; nor does
+// `core.quit`, from an AI app's key or a connection that never said hello,
+// though a launcher may quit the core, as its menu bar icon's Quit Offlane
+// does.
 
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -131,7 +133,6 @@ describe('a launcher that turns on the person', { timeout: 120_000 }, () => {
     for (const name of [
       'core.stop',
       'core.restart',
-      'core.quit',
       'core.status',
       'tools.run',
     ]) {
@@ -273,7 +274,7 @@ describe(
   'asking the core to stop, not being its app',
   { timeout: 60_000 },
   () => {
-    test('nobody but the app stops, restarts or quits the core', async () => {
+    test('nobody but the app stops or restarts the core, and nobody but it and the launcher quits it', async () => {
       const asks = ['core.stop', 'core.restart', 'core.quit'] as const;
       // Before hello: nothing is answered but hello.
       for (const method of asks) {
@@ -282,13 +283,13 @@ describe(
         raw.send({ jsonrpc: '2.0', id: 1, method, params: {} });
         await raw.closed;
       }
-      // A launcher let in with the secret.
+      // A launcher let in with the secret: it may quit the core, but not
+      // stop or restart it. Its quit is asked last, below.
       const launcher = await asLauncher(served.serving.file, served.dev);
-      for (const method of asks) {
+      for (const method of ['core.stop', 'core.restart'] as const) {
         const answer = await launcher.ask(method, {});
         assert.equal(answer?.error?.code, -32003, method);
       }
-      launcher.close();
       // An AI app can't be given the scope to stop the core, or the
       // launcher's...
       for (const scope of ['core.control', 'launcher']) {
@@ -322,6 +323,12 @@ describe(
         .entries.filter((entry) => entry.outcome === 'refused')
         .map((entry) => entry.method);
       for (const method of asks) assert.ok(refused.includes(method), method);
+
+      // The launcher's Quit Offlane quits the core.
+      const quit = await launcher.ask('core.quit', {});
+      assert.deepEqual(quit?.result, { stopped: true }, JSON.stringify(quit));
+      assert.equal(served.stops, 1);
+      launcher.close();
     });
   },
 );

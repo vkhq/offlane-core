@@ -280,6 +280,37 @@ describe('at login', () => {
     assert.equal(time.pending(), 0);
   });
 
+  test('is busy until it has opened the app or decided not to, so nothing else starts a second', async () => {
+    let opened!: () => void;
+    const { login } = start({
+      openApp: () => new Promise<void>((resolve) => (opened = resolve)),
+    });
+    assert.equal(login.busy, true);
+    const running = login.run();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(login.step(), 'opening');
+    assert.equal(login.busy, true);
+    opened();
+    await running;
+    assert.equal(login.busy, false);
+    for (const more of [
+      { launcherOn: () => false },
+      { restarted: () => true },
+      {
+        openApp: async () => {
+          throw new Error('no');
+        },
+      },
+    ]) {
+      const other = start(more);
+      await other.login.run();
+      assert.equal(other.login.busy, false);
+    }
+    const cancelled = start();
+    cancelled.login.cancel();
+    assert.equal(cancelled.login.busy, false);
+  });
+
   test('not when the launcher is off', async () => {
     const { login, calls } = start({ launcherOn: () => false });
     await login.run();

@@ -31,10 +31,11 @@ import { EventRouter } from '../../../src/transport/events';
 
 type Told = { topic: LauncherTopic; data: unknown; owner: OwnerKey };
 
-function made(waits: Record<string, number> = {}) {
+function made(waits: Record<string, number> = {}, loginReported?: () => void) {
   const told: Told[] = [];
   const calls: string[] = [];
   const screens = new LauncherScreens({
+    loginReported,
     emit: (topic, data, owner) => void told.push({ topic, data, owner }),
     joined: () => void calls.push('joined'),
     hidden: () => void calls.push('hidden'),
@@ -214,6 +215,33 @@ describe('a screen on a connection', () => {
     // Another connection's say is refused, and changes nothing.
     assert.throws(() => screens.context('c2', { trusted: false }));
     assert.equal(face.trusted(false), true);
+  });
+
+  test('says when it reports Start at Login, so the first-run default can look; nothing else does', () => {
+    const seen: (string | null)[] = [];
+    const { screens, face, last } = made({}, () =>
+      seen.push(face.openAtLogin()),
+    );
+    screens.attachConnection('c1');
+    screens.context('c1', { trusted: true, menuBar: true });
+    assert.deepEqual(seen, []);
+    screens.context('c1', { openAtLogin: 'off' });
+    screens.context('c1', { openAtLogin: 'needs-approval' });
+    assert.deepEqual(seen, ['off', 'needs-approval']);
+    // Another connection's say is refused before anything is told.
+    assert.throws(() => screens.context('c2', { openAtLogin: 'on' }));
+    assert.deepEqual(seen, ['off', 'needs-approval']);
+    // Turning it on is asked of the screen.
+    face.setOpenAtLogin(true);
+    assert.deepEqual(last('c1'), { request: 'openAtLogin', on: true });
+  });
+
+  test('a first-run default that fails is only logged', () => {
+    const { screens } = made({}, () => {
+      throw new Error('no note');
+    });
+    screens.attachConnection('c1');
+    assert.doesNotThrow(() => screens.context('c1', { openAtLogin: 'off' }));
   });
 
   test('its panel shows and hides as it says, never as another connection says', () => {

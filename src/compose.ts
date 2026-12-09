@@ -28,6 +28,7 @@ import {
 import { IPC } from '../shared/ipc';
 import type { ToolInfo, ToolReadiness } from '../shared/launcher/fileTools';
 import type { Launch } from '../shared/launcher/launch';
+import type { OpenAtLogin } from '../shared/launcher/types';
 import { toolkitsForRun } from '../shared/media/engines';
 import { systemAudioReason } from '../shared/media/recordInputs';
 import type { StorageItemId } from '../shared/storage';
@@ -259,6 +260,14 @@ export interface CoreLauncher {
   attach(face: LauncherFace, carryOut: CarryOut): void;
   /** What it is doing on its own, for the core's status. */
   activity(): LauncherActivity;
+  /** Start at Login, as the screen of the moment registers it with macOS:
+   *  whether it is on (null with no screen, or in development), turning it
+   *  on, and being told each time a screen says how it stands. */
+  startAtLogin: {
+    state(): OpenAtLogin | null;
+    turnOn(): void;
+    onReported(listener: () => void): void;
+  };
 }
 
 /**
@@ -1352,6 +1361,8 @@ export function composeCore(options: ComposeOptions): Core {
   // Whichever screen is attached: one in this process, or a connection
   // that said it is the launcher's screen. Made before the service, which
   // asks it; it reaches the service only once the service is made.
+  /** Told each time a screen says whether Offlane opens at login. */
+  const loginListeners = new Set<() => void>();
   const screens = new LauncherScreens({
     emit: (topic, data, owner) => hub.emit(topic, data, owner),
     joined: () => launcherLife?.screenJoined(),
@@ -1367,6 +1378,9 @@ export function composeCore(options: ComposeOptions): Core {
       return launcher.settings.state();
     },
     returnOnFile: () => launcher?.settings.get().returnOnFile ?? 'open',
+    loginReported: () => {
+      for (const listener of loginListeners) listener();
+    },
   });
   const coreLauncher = options.launcher
     ? makeLauncher({
@@ -1624,6 +1638,11 @@ export function composeCore(options: ComposeOptions): Core {
       // Turned on, if it is, only once a screen can answer it.
       attach: (screen, carry) => screens.attach(screen, carry),
       activity: () => life.activity(),
+      startAtLogin: {
+        state: () => screens.face.openAtLogin(),
+        turnOn: () => screens.face.setOpenAtLogin(true),
+        onReported: (listener) => void loginListeners.add(listener),
+      },
     };
   }
 

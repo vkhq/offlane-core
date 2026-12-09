@@ -79,6 +79,25 @@ describe('passing what macOS asks on to the app', () => {
     assert.equal(o.starts.length, 2);
   });
 
+  test('says it is starting the app for 10 s after it did, and never once stopping', () => {
+    const o = opener();
+    assert.equal(o.it.starting, false);
+    o.it.reopen();
+    assert.equal(o.it.starting, true);
+    o.wait(START_EVERY_MS - 1);
+    assert.equal(o.it.starting, true);
+    o.wait(1);
+    assert.equal(o.it.starting, false);
+    o.it.link('offlane://a');
+    assert.equal(o.it.starting, true);
+    o.it.stop();
+    assert.equal(o.it.starting, false);
+    // One that may not start the app never is.
+    const never = opener(false);
+    never.it.reopen();
+    assert.equal(never.it.starting, false);
+  });
+
   test('keeps links and files in order, one reopen, and tells them once the app follows', () => {
     const o = opener();
     o.it.reopen();

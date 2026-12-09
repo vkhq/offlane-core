@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The core itself as methods: how it is, stopping it, restarting it and
-// quitting it for good. Each needs `core.control`, which only Offlane's own
-// app may hold, so no AI app can stop the core under the person or learn who
-// else is connected. What a caller sends is untrusted and checked here first.
+// quitting it for good. All but quitting need `core.control`, which only
+// Offlane's own app may hold, so no AI app can stop the core under the person
+// or learn who else is connected. Quitting needs the launcher's scope, which
+// only the app and the launcher hold, as either may end all of Offlane from
+// its menu bar icon. What a caller sends is untrusted and checked here first.
 //
 // No Electron import.
 import { defineMethod, type Method } from '../api/method';
@@ -98,17 +100,20 @@ export function coreMethods(deps: CoreMethodsDeps): Method<unknown, unknown>[] {
       run: (_ctx, { force, whenIdle }) =>
         whenIdle ? deps.restartWhenIdle() : life.stop({ force, restart: true }),
     }),
-    // Quitting Offlane and its launcher together ends the core too. Refused
-    // while tool jobs or downloads are under way, counting them, unless
-    // forced, so the app can ask the person first. Only the app itself may
-    // quit the core: the scope says so, and so does this check, in case a
-    // scope is ever handed out by mistake.
+    // Quit Offlane ends everything: the core, the app and the launcher.
+    // Refused while tool jobs or downloads are under way, counting them,
+    // unless forced, so the app or the launcher can ask the person first.
+    // Only the app and the launcher may quit the core: the scope says so,
+    // and so does this check, in case a scope is ever handed out by mistake.
     defineMethod<{ force: boolean }, QuitAnswer>({
       name: 'core.quit',
-      scope: 'core.control',
+      scope: 'launcher',
       params: forceParams,
       run: (ctx, { force }) => {
-        if (ctx.principal.kind !== 'app') throw new Error('Forbidden');
+        const { kind } = ctx.principal;
+        if (kind !== 'app' && kind !== 'launcher') {
+          throw new Error('Forbidden');
+        }
         return life.quit({ force });
       },
     }),

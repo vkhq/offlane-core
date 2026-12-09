@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The core itself as methods: only Offlane's own app may ask how it is, stop
-// it, restart it or quit it, never an AI app or a launcher, even one handed
-// the scope by mistake; the scope is checked before anything sent is read;
-// quitting checks its caller again itself; and what is sent is checked before
-// the core's life sees it.
+// it or restart it, and only the app and the launcher may quit it, never an
+// AI app, even one handed the scope by mistake; the scope is checked before
+// anything sent is read; quitting checks its caller again itself; and what is
+// sent is checked before the core's life sees it.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
@@ -37,6 +37,7 @@ const context = (
 });
 
 const app = context({ kind: 'app' });
+const launcher = context({ kind: 'launcher' });
 const grant: Principal = { kind: 'grant', grant: 'grt_1', name: 'Claude' };
 
 const status: CoreStatus = {
@@ -89,20 +90,37 @@ function made(running = 0, downloading = 0) {
 }
 
 describe('the core as methods', () => {
-  test('are these four, each needing core.control', async () => {
-    const { registry } = made();
+  test('are these four: quitting needs the launcher scope, the rest core.control', async () => {
+    const { registry, deps } = made();
     assert.deepEqual(registry.names(), [
       'core.quit',
       'core.restart',
       'core.status',
       'core.stop',
     ]);
-    // With every scope but core.control, the app itself is refused.
-    const without = context(
-      { kind: 'app' },
-      new Set(scopes.filter((scope) => scope !== 'core.control')),
+    assert.deepEqual(
+      Object.fromEntries(
+        coreMethods(deps).map((method) => [method.name, method.scope]),
+      ),
+      {
+        'core.status': 'core.control',
+        'core.stop': 'core.control',
+        'core.restart': 'core.control',
+        'core.quit': 'launcher',
+      },
     );
-    for (const name of registry.names()) {
+    // With every scope but the one a method needs, the app itself is
+    // refused it.
+    for (const [name, needs] of [
+      ['core.status', 'core.control'],
+      ['core.stop', 'core.control'],
+      ['core.restart', 'core.control'],
+      ['core.quit', 'launcher'],
+    ] as const) {
+      const without = context(
+        { kind: 'app' },
+        new Set(scopes.filter((scope) => scope !== needs)),
+      );
       const outcome = await registry.call(name, without, {});
       assert.ok('error' in outcome);
       assert.equal(outcome.error.code, errorCodes.forbidden, name);
@@ -174,7 +192,25 @@ describe('the core as methods', () => {
     }
   });
 
-  test('quitting checks its caller again itself: only the app, whatever scopes it was handed', async () => {
+  test('let the launcher quit the core, with the same answers as the app', async () => {
+    const idle = made();
+    assert.deepEqual(await idle.registry.call('core.quit', launcher, {}), {
+      result: { stopped: true },
+    });
+    assert.deepEqual(idle.asked, [{ force: false, quit: true }]);
+    const busy = made(1, 2);
+    assert.deepEqual(await busy.registry.call('core.quit', launcher, {}), {
+      result: { stopped: false, jobs: 1, downloads: 2 },
+    });
+    assert.deepEqual(
+      await busy.registry.call('core.quit', launcher, { force: true }),
+      { result: { stopped: true } },
+    );
+    // With only its own scopes, which hold no core.control.
+    assert.equal(launcher.scopes.has('core.control'), false);
+  });
+
+  test('quitting checks its caller again itself: only the app and the launcher, whatever scopes it was handed', async () => {
     const { deps, asked } = made();
     const quit = coreMethods(deps).find(
       (method) => method.name === 'core.quit',
@@ -183,7 +219,7 @@ describe('the core as methods', () => {
     // Past the table's check, as a scope handed out by mistake would be.
     for (const caller of [
       context(grant, new Set(scopes)),
-      context({ kind: 'launcher' }, new Set(scopes)),
+      context(grant, new Set(['launcher'] as Scope[])),
     ]) {
       for (const force of [false, true]) {
         await assert.rejects(
@@ -194,18 +230,33 @@ describe('the core as methods', () => {
     }
     assert.deepEqual(asked, []);
     assert.deepEqual(await quit.run(app, { force: false }), { stopped: true });
+    assert.deepEqual(await quit.run(launcher, { force: false }), {
+      stopped: true,
+    });
   });
 
-  test('refuse an AI app and a launcher, even one handed every scope', async () => {
+  test('refuse an AI app every one, even one handed every scope', async () => {
+    const { registry, asked } = made();
+    for (const caller of [context(grant), context(grant, new Set(scopes))]) {
+      for (const name of registry.names()) {
+        for (const params of [{}, { force: 'yes' }, { whenIdle: true }]) {
+          const outcome = await registry.call(name, caller, params);
+          assert.ok('error' in outcome, name);
+          assert.equal(outcome.error.code, errorCodes.forbidden, name);
+        }
+      }
+    }
+    assert.deepEqual(asked, []);
+  });
+
+  test('refuse a launcher all but quitting, even one handed every scope', async () => {
     const { registry, asked } = made();
     const callers = [
-      context(grant),
-      context(grant, new Set(scopes)),
       context({ kind: 'launcher' }),
       context({ kind: 'launcher' }, new Set(scopes)),
     ];
     for (const caller of callers) {
-      for (const name of registry.names()) {
+      for (const name of ['core.status', 'core.stop', 'core.restart']) {
         // Even with params that would be refused, the scope comes first.
         for (const params of [{}, { force: 'yes' }, { whenIdle: true }]) {
           const outcome = await registry.call(name, caller, params);

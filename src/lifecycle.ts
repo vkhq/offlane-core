@@ -5,10 +5,11 @@
 // timer, which signals stop it, and the notifications it posts as work ends.
 //
 // It never stops because a client went, however many go and for however
-// long: only the person (Stop, Restart, or quitting Offlane with its
-// launcher), the system (SIGTERM, logout) or a new version ends it. Stopping
-// goes through Electron's quit, so it runs the same shutdown as every other
-// way out (see main.ts).
+// long: only the person (Stop, Restart, or Quit Offlane), the system
+// (SIGTERM, logout) or a new version ends it. Stopping goes through
+// Electron's quit, so it runs the same shutdown as every other way out (see
+// main.ts). However it stops, unless to restart, the process ends with 0, so
+// launchd leaves it stopped.
 //
 // No Electron import: what it needs comes in as `LifeDeps`, so its tests run
 // under plain Node with a fake clock and fake clients.
@@ -391,6 +392,10 @@ export interface LifeDeps {
   /** Told once, as soon as the core is to stop, before the quit begins: from
    *  then on nothing may start the app. None, where nothing needs telling. */
   stopping?: () => void;
+  /** Tells every client the core is quitting for good (the `core:quitting`
+   *  event), so the app and the launcher quit too: after `core.quit`'s
+   *  answer, before the core closes its connections. */
+  quitting?: () => void;
   /** Starts a new core, once this one has let go of everything. */
   relaunch: () => void;
   /** Makes a notification, not yet shown. */
@@ -438,9 +443,12 @@ export class CoreLife {
     });
 
     // SIGTERM and SIGINT stop it as a quit does, so the shutdown runs with
-    // its hard stop. SIGHUP is ignored: a terminal closed under a core
-    // started from it while developing must not stop it.
+    // its hard stop, and the process ends with 0 so launchd leaves it
+    // stopped: a restart asked for before is dropped. SIGHUP is ignored: a
+    // terminal closed under a core started from it while developing must not
+    // stop it.
     const quit = () => {
+      this.#restart = false;
       this.#goingNow();
       this.#deps.quit();
     };
@@ -536,11 +544,11 @@ export class CoreLife {
   }
 
   /**
-   * Quits the core for good, as the person quitting Offlane and its launcher
-   * asks: refused, with how many tool jobs and downloads would stop, while
-   * any is under way or queued, unless `force`. A restart asked for before
-   * is dropped, so the core doesn't start again. The answer goes back before
-   * the quit starts, so the caller hears it.
+   * Quits the core for good, as Quit Offlane asks: refused, with how many
+   * tool jobs and downloads would stop, while any is under way or queued,
+   * unless `force`. A restart asked for before is dropped, so the core
+   * doesn't start again. The answer goes back first, then every client is
+   * told the core is quitting, and only then does the quit start.
    */
   quit({ force }: { force: boolean }): QuitAnswer {
     if (this.#ended || this.#quitting) return { stopped: true };
@@ -556,7 +564,16 @@ export class CoreLife {
     this.#restart = false;
     this.#deps.log('Quit asked for.');
     this.#goingNow();
-    setImmediate(() => this.#deps.quit());
+    // The answer is sent first, then every client is told, and only then
+    // does the shutdown close the connections they would hear it on.
+    setImmediate(() => {
+      try {
+        this.#deps.quitting?.();
+      } catch (error) {
+        this.#deps.log(`Saying the core quits failed: ${String(error)}`);
+      }
+      this.#deps.quit();
+    });
     return answer;
   }
 

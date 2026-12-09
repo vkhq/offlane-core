@@ -51,6 +51,17 @@ export const APP_SHOW_TOPIC = 'app:show';
  */
 export const APP_OPEN_TOPIC = 'app:open';
 
+/**
+ * Tells the app and the launcher that the core is quitting for good, as the
+ * person asked (`core.quit`): each quits itself, so nothing of Offlane is
+ * left running. Carries `{}`. Sent after the answer, and before the core
+ * closes its connections.
+ */
+export const CORE_QUITTING_TOPIC = 'core:quitting';
+
+/** What `core:quitting` carries. */
+export type CoreQuittingData = Record<string, never>;
+
 /** What `app:open` carries. */
 export type AppOpenRequest =
   /** Offlane was opened again: show the app's window. */
@@ -152,6 +163,9 @@ export const topicRules = Object.freeze({
   // The same: only the app may be asked to show itself or open what the
   // person opened, and a link or files may name what is the person's.
   [APP_OPEN_TOPIC]: { scope: 'core.control', kind: 'stream' },
+  // Only for those that may quit the core: the app and the launcher, which
+  // both hold the launcher's scope, and no AI app, which never can.
+  [CORE_QUITTING_TOPIC]: { scope: 'launcher', kind: 'stream' },
   // What `usage.state` answers, told whenever it changes.
   [USAGE_TOPIC]: { scope: 'usage', kind: 'state' },
   // What `account.get` answers, told whenever it changes. Never a token.
@@ -182,6 +196,7 @@ export type Topic =
   | typeof MAC_IPC.changed
   | typeof APP_SHOW_TOPIC
   | typeof APP_OPEN_TOPIC
+  | typeof CORE_QUITTING_TOPIC
   | typeof USAGE_TOPIC
   | typeof ACCOUNT_TOPIC
   | typeof TWEAKS_TOPIC

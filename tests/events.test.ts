@@ -19,6 +19,7 @@ import { grantableScopes, type Scope } from '../shared/core/scopes';
 import {
   APP_OPEN_TOPIC,
   APP_SHOW_TOPIC,
+  CORE_QUITTING_TOPIC,
   isTopic,
   jobIdOf,
   LAGGED_TOPIC,
@@ -154,6 +155,38 @@ test('says whether the app follows a topic, and tells of each topic newly follow
   assert.equal(followed.length, 2);
   app.close();
   assert.equal(router.follows(APP_OPEN_TOPIC, 'app'), false);
+});
+
+test('the core quitting is told to the app and the launcher, never to an AI app', () => {
+  const { router } = routerWith();
+  assert.deepEqual(topicRules[CORE_QUITTING_TOPIC], {
+    scope: 'launcher',
+    kind: 'stream',
+  });
+  const appSink = fakeSink();
+  const launcherSink = fakeSink();
+  const app = router.attach(follower('c1', APP), appSink);
+  const launcher = router.attach(
+    follower('c2', { kind: 'launcher' }),
+    launcherSink,
+  );
+  assert.ok(subscribe(app, [CORE_QUITTING_TOPIC]));
+  assert.ok(subscribe(launcher, [CORE_QUITTING_TOPIC]));
+  // Not even a grant handed the launcher's scope by mistake.
+  const ai = router.attach(
+    follower('c3', grant('g1'), [...grantableScopes, 'launcher']),
+    fakeSink(),
+  );
+  const refused = subscribe(ai, [CORE_QUITTING_TOPIC]);
+  assert.equal(
+    refused && 'error' in refused && refused.error.code,
+    ErrorCode.forbidden,
+  );
+  router.publish({ topic: CORE_QUITTING_TOPIC, data: {} });
+  assert.deepEqual(appSink.sent, [{ topic: CORE_QUITTING_TOPIC, data: {} }]);
+  assert.deepEqual(launcherSink.sent, [
+    { topic: CORE_QUITTING_TOPIC, data: {} },
+  ]);
 });
 
 test('a grant may follow only topics under scopes a grant may hold', () => {
