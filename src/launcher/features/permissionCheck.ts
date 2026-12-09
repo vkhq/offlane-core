@@ -2,12 +2,15 @@
 // Permission Check: finds out which process macOS gives each permission to.
 // It asks, one at a time, from the core through its native part, then from
 // the Mac helper, and keeps a report in the core's data folder as JSON with
-// a Markdown file beside it, compared with the one before. Permission Check
-// Results lists the newest report, each row opening its Markdown file. Run
-// only by the person, never at start. What is asked, skipped and written is
-// decided in shared/launcher/permissionCheck.ts. No Electron import: the
-// native part, the helper, the files and the clock are passed in, so unit
-// tests can load it.
+// a Markdown file beside it, compared with the one before. While it runs, a
+// note away from the panel says which permission is asked, and from which
+// process; at the end it says where the report is. Each request is given a
+// short limit, so one macOS never answers can't hold the check up.
+// Permission Check Results lists the newest report, each row opening its
+// Markdown file. Run only by the person, never at start. What is asked,
+// skipped and written is decided in shared/launcher/permissionCheck.ts. No
+// Electron import: the native part, the helper, the screen, the files and
+// the clock are passed in, so unit tests can load it.
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -17,18 +20,23 @@ import {
   ALL_REASON_KEYS,
   ASK_LIMIT_MS,
   CORE_PROBES,
+  doneHud,
+  failedHud,
+  HELPER_GRACE_MS,
   HELPER_PROBES,
   lacksReason,
   lostSince,
   markdownOf,
   MAX_REPORT_BYTES,
   newestReport,
+  outcomeOf,
   PERMISSION_RESULTS_COMMAND,
   type ProbeEntry,
   type ProbePermission,
   type ProbeProcess,
   type ProbeReport,
   type ProbeStatus,
+  type ProbeStep,
   readProcess,
   readReasons,
   readReport,
@@ -36,27 +44,33 @@ import {
   reportMarkdown,
   reportNames,
   resultRows,
-  SETTLE_MS,
+  savedWords,
   SETTLE_STEP_MS,
   SETTLED_IN_SETTINGS,
+  stepHud,
 } from '../../../shared/launcher/permissionCheck';
+import type { OverlayView } from '../../../shared/launcher/overlay';
 import type { RunResult } from '../../../shared/launcher/types';
 import type { LauncherView } from '../../../shared/launcher/views';
 import type { LauncherNative } from '../../native/launcher';
 import type { FoundFile } from '../providers/files';
 
-/** What Permission Check asks of the Mac helper. */
+type ProbeFound = HelperResults['permission-probe'];
+
+/** What Permission Check asks of the Mac helper. Aborting `signal` ends
+ *  the request, and its helper with it. */
 export interface PermissionHelper {
   probe(
     permission: ProbePermission,
     ask: boolean,
-  ): Promise<HelperResults['permission-probe']>;
+    signal?: AbortSignal,
+  ): Promise<ProbeFound>;
 }
 
 /** The app's own helper. */
 export const appPermissionHelper: PermissionHelper = {
-  probe: (permission, ask) =>
-    runHelper('permission-probe', { permission, ask }),
+  probe: (permission, ask, signal) =>
+    runHelper('permission-probe', { permission, ask }, { signal }),
 };
 
 /** The files a report is kept in. */
@@ -87,15 +101,29 @@ export interface PermissionCheckDeps {
   versions: { app: string; core: string };
   /** The core's own process, where the native part can't say. */
   self: { pid: number; path: string };
+  /** The person's home folder, shown as ~ in where the report is. */
+  home?: string | null;
   files?: ReportFiles;
   now?: () => number;
   wait?: (ms: number) => Promise<void>;
+  /** Calls `fn` once `ms` have passed, unless the function it gives back
+   *  is called first. It mustn't keep the core up. */
+  timer?: (ms: number, fn: () => void) => () => void;
   hidePanel: () => Promise<void>;
+  /** Shows a note away from the panel; missing where there is no screen. */
+  overlay?: (view: OverlayView) => boolean;
   /** Shows a notification; clicked, it shows `file` in Finder. */
   notify: (title: string, body: string, file?: string) => void;
   push: (view: LauncherView) => RunResult;
   log?: (message: string, error: unknown) => void;
 }
+
+/** A timer that doesn't keep the core up. */
+const realTimer = (ms: number, fn: () => void) => {
+  const timer = setTimeout(fn, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+};
 
 /** Where a run's report was written. */
 export interface ProbeWritten {
@@ -125,6 +153,23 @@ export class PermissionCheck {
     );
   }
 
+  private timer(ms: number, fn: () => void) {
+    return (this.deps.timer ?? realTimer)(ms, fn);
+  }
+
+  /** Shows how far along the run is. A screen that can't show it doesn't
+   *  stop the check. */
+  private show(view: OverlayView) {
+    try {
+      this.deps.overlay?.(view);
+    } catch (error) {
+      (this.deps.log ?? console.error)(
+        '[launcher] Permission Check’s note couldn’t be shown:',
+        error,
+      );
+    }
+  }
+
   /** Whether a check is under way. */
   busy(): boolean {
     return this.running;
@@ -132,8 +177,9 @@ export class PermissionCheck {
 
   /**
    * The command: the panel goes, so macOS's prompts aren't behind it, and
-   * the check runs on; a notification says when it is done. Refused while
-   * one runs already.
+   * the check runs on, with a note saying what it asks as it goes; a note
+   * and a notification say where the report is once it is done. Refused
+   * while one runs already.
    */
   async start(): Promise<RunResult> {
     if (this.running) {
@@ -151,18 +197,21 @@ export class PermissionCheck {
       throw error;
     }
     this.run()
-      .then(({ markdown }) =>
+      .then(({ markdown }) => {
+        const home = this.deps.home ?? null;
+        this.show(doneHud(markdown, home));
         this.deps.notify(
           'Permission Check Done',
-          `Open ${PERMISSION_RESULTS_COMMAND.title} in the launcher to see what macOS answered.`,
+          `${savedWords(markdown, home)}. Open ${PERMISSION_RESULTS_COMMAND.title} in the launcher to see what macOS answered.`,
           markdown,
-        ),
-      )
+        );
+      })
       .catch((error: unknown) => {
         (this.deps.log ?? console.error)(
           '[launcher] Permission Check failed:',
           error,
         );
+        this.show(failedHud());
         this.deps.notify(
           'Permission Check Failed',
           'Its report couldn’t be written.',
@@ -196,11 +245,26 @@ export class PermissionCheck {
     core.pid ??= this.deps.self.pid;
     core.path ??= this.deps.self.path;
     const entries: ProbeEntry[] = [];
+    const total = CORE_PROBES.length + HELPER_PROBES.length;
     for (const permission of CORE_PROBES) {
-      entries.push(await this.inCore(permission, core, reasons));
+      const step: ProbeStep = {
+        permission,
+        role: 'core',
+        index: entries.length,
+        total,
+      };
+      this.show(stepHud(step));
+      entries.push(await this.inCore(step, core, reasons));
     }
     for (const permission of HELPER_PROBES) {
-      entries.push(await this.inHelper(permission, reasons, helper));
+      const step: ProbeStep = {
+        permission,
+        role: 'helper',
+        index: entries.length,
+        total,
+      };
+      this.show(stepHud(step));
+      entries.push(await this.inHelper(step, reasons, helper));
     }
     const macos =
       found !== null && typeof found === 'object'
@@ -271,27 +335,31 @@ export class PermissionCheck {
   }
 
   /** Reads a state again until it differs from `from`, for at most
-   *  SETTLE_MS: the time the person took to answer in System Settings, or
-   *  null if they didn't. */
+   *  `most` ms, what is left of the request's limit: whether it changed,
+   *  and how long that took or was waited. */
   private async settle(
     from: ProbeStatus,
     read: () => Promise<ProbeStatus | null>,
-  ): Promise<number | null> {
+    most: number,
+  ): Promise<{ changed: boolean; ms: number }> {
     const start = this.now();
-    while (this.now() - start < SETTLE_MS) {
+    while (this.now() - start < most) {
       await this.wait(SETTLE_STEP_MS);
       const now = await read();
-      if (now !== null && now !== from) return this.now() - start;
+      if (now !== null && now !== from) {
+        return { changed: true, ms: this.now() - start };
+      }
     }
-    return null;
+    return { changed: false, ms: this.now() - start };
   }
 
   /** One permission, asked from the core. */
   private async inCore(
-    permission: ProbePermission,
+    step: ProbeStep,
     process: ProbeProcess,
     reasons: Set<string> | null,
   ): Promise<ProbeEntry> {
+    const { permission } = step;
     const native = this.deps.native();
     const helper = this.deps.helper();
     const other = async () => {
@@ -306,6 +374,7 @@ export class PermissionCheck {
       skipped: null,
       answer: null,
       ms: null,
+      outcome: null,
       after: 'unknown',
       other: null,
       ...fields,
@@ -332,40 +401,48 @@ export class PermissionCheck {
         other: await other(),
       });
     }
-    let ms = this.now() - start;
+    let timedOut = answered === 'timeout';
+    const answer = answered === 'timeout' ? null : answered;
     if (
+      !timedOut &&
       SETTLED_IN_SETTINGS.includes(permission) &&
       before !== 'granted' &&
-      answered !== 'granted'
+      answer !== 'granted'
     ) {
-      const took = await this.settle(before, async () =>
-        this.coreStatus(permission),
+      this.show(stepHud({ ...step, settings: true }));
+      const settled = await this.settle(
+        before,
+        async () => this.coreStatus(permission),
+        ASK_LIMIT_MS - (this.now() - start),
       );
-      if (took !== null) ms += took;
+      timedOut = !settled.changed;
     }
+    const after = this.coreStatus(permission);
     return entry({
       before,
       requested: true,
-      answer: answered,
-      ms,
-      after: this.coreStatus(permission),
+      answer,
+      ms: this.now() - start,
+      outcome: outcomeOf({ before, answer, after }, timedOut),
+      after,
       other: await other(),
     });
   }
 
   /** Asks the core's native part, and waits for its answer for at most
-   *  ASK_LIMIT_MS; null if it couldn't ask. */
+   *  ASK_LIMIT_MS: 'timeout' if none came by then, null if it couldn't
+   *  ask. */
   private askCore(
     native: Pick<LauncherNative, 'probeAsk'>,
     permission: ProbePermission,
-  ): Promise<ProbeStatus | null> {
+  ): Promise<ProbeStatus | 'timeout' | null> {
     return new Promise((resolve) => {
       let settled = false;
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      const finish = (value: ProbeStatus | null) => {
+      let cancel: (() => void) | null = null;
+      const finish = (value: ProbeStatus | 'timeout' | null) => {
         if (settled) return;
         settled = true;
-        if (timer !== null) clearTimeout(timer);
+        cancel?.();
         resolve(value);
       };
       try {
@@ -377,19 +454,45 @@ export class PermissionCheck {
         finish(null);
       }
       if (settled) return;
-      // An answer that never comes leaves it unknown, and the check goes
-      // on; the timer doesn't keep the core up.
-      timer = setTimeout(() => finish('unknown'), ASK_LIMIT_MS);
-      timer.unref?.();
+      // An answer that never comes is noted as none in time, and the check
+      // goes on; one that comes later is ignored.
+      cancel = this.timer(ASK_LIMIT_MS, () => finish('timeout'));
     });
+  }
+
+  /**
+   * Asks the helper, which gives up by itself at ASK_LIMIT_MS and says it
+   * had no answer. One that hasn't answered a little after that, such as
+   * one older than the limit, is ended: 'timeout'. Null if asking failed.
+   */
+  private async askHelper(
+    helper: PermissionHelper,
+    permission: ProbePermission,
+  ): Promise<ProbeFound | 'timeout' | null> {
+    const stop = new AbortController();
+    let cancel = () => {};
+    const late = new Promise<'timeout'>((resolve) => {
+      cancel = this.timer(ASK_LIMIT_MS + HELPER_GRACE_MS, () => {
+        // Settled before the helper is ended, so its refusal can't win.
+        resolve('timeout');
+        stop.abort();
+      });
+    });
+    const asked = helper.probe(permission, true, stop.signal).catch(() => null);
+    try {
+      return await Promise.race([asked, late]);
+    } finally {
+      cancel();
+    }
   }
 
   /** One permission, asked from the helper. */
   private async inHelper(
-    permission: ProbePermission,
+    step: ProbeStep,
     reasons: Set<string> | null,
     helper: PermissionHelper | null,
   ): Promise<ProbeEntry> {
+    const { permission } = step;
     const inCore = CORE_PROBES.includes(permission);
     const other = () =>
       inCore && this.deps.native()?.probeStatus
@@ -410,17 +513,29 @@ export class PermissionCheck {
       skipped: null,
       answer: null,
       ms: null,
+      outcome: null,
       after: 'unknown',
       other: other(),
       ...fields,
     });
     if (!helper) return entry({ skipped: 'unavailable' });
     const ask = !lacksReason(permission, reasons);
-    let found: HelperResults['permission-probe'];
-    try {
-      found = await helper.probe(permission, ask);
-    } catch {
+    const start = this.now();
+    const found = ask
+      ? await this.askHelper(helper, permission)
+      : await helper.probe(permission, false).catch(() => null);
+    if (found === null) {
       return entry({ skipped: ask ? 'failed' : 'no-reason' });
+    }
+    if (found === 'timeout') {
+      // The helper that asked was ended: what it saw is gone, and only
+      // the state now can be read, by another.
+      return entry({
+        requested: true,
+        ms: this.now() - start,
+        outcome: 'timeout',
+        after: (await this.helperStatus(permission, helper)) ?? 'unknown',
+      });
     }
     const process = readProcess('helper', found.process);
     if (!ask) {
@@ -431,18 +546,25 @@ export class PermissionCheck {
         after: found.after,
       });
     }
-    let ms = found.ms;
+    let ms = found.ms ?? 0;
     let after = found.after;
+    // The helper says it had no answer in time with none.
+    let timedOut = found.answer === null;
     if (
+      !timedOut &&
       SETTLED_IN_SETTINGS.includes(permission) &&
       found.before !== 'granted' &&
       found.answer !== 'granted'
     ) {
-      const took = await this.settle(found.before, () =>
-        this.helperStatus(permission, helper),
+      this.show(stepHud({ ...step, settings: true }));
+      const settled = await this.settle(
+        found.before,
+        () => this.helperStatus(permission, helper),
+        ASK_LIMIT_MS - ms,
       );
-      if (took !== null) {
-        ms = (ms ?? 0) + took;
+      ms += settled.ms;
+      timedOut = !settled.changed;
+      if (settled.changed) {
         after = (await this.helperStatus(permission, helper)) ?? after;
       }
     }
@@ -452,6 +574,10 @@ export class PermissionCheck {
       requested: true,
       answer: found.answer,
       ms,
+      outcome: outcomeOf(
+        { before: found.before, answer: found.answer, after },
+        timedOut,
+      ),
       after,
       other: other(),
     });

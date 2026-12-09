@@ -7,8 +7,9 @@
 // how long that took, the state after, and what the other process sees then.
 // A report is kept as JSON with a readable Markdown file beside it, and is
 // compared with the one before. What is asked, what is skipped, how answers
-// are read and what the report says are decided here. No Electron, Node or
-// React.
+// are read, what the person sees while it runs and what the report says
+// are decided here. No Electron, Node or React.
+import { MAX_OVERLAY_LINE, type OverlayView } from './overlay';
 import type { LauncherItem } from './types';
 
 export const PERMISSION_CHECK_COMMAND = {
@@ -143,8 +144,8 @@ export function readReasons(value: unknown): Set<string> | null {
 
 /**
  * Those asked for in System Settings: macOS's request comes back at once,
- * and the person answers there, so the state is read again for a while to
- * see the answer.
+ * and the person answers there, so the state is read again, within the
+ * request's limit, to see the answer.
  */
 export const SETTLED_IN_SETTINGS: readonly ProbePermission[] = [
   'accessibility',
@@ -152,17 +153,23 @@ export const SETTLED_IN_SETTINGS: readonly ProbePermission[] = [
   'screen-recording',
 ];
 
-/** How long the state of one asked in System Settings is watched for a
- *  change, and how often it is read meanwhile. */
-export const SETTLE_MS = 45_000;
+/** How often the state of one asked in System Settings is read while it
+ *  is watched for a change. */
 export const SETTLE_STEP_MS = 500;
 
-/** The longest one request may wait for the person to answer. */
-export const ASK_LIMIT_MS = 5 * 60_000;
+/**
+ * The longest one request may take, watching System Settings included.
+ * macOS may show no prompt at all, as for Location with Location Services
+ * off, and a check that waited on would look stuck; one not answered by
+ * then is noted as no answer in time, and the check goes on. The helper
+ * keeps to the same limit itself.
+ */
+export const ASK_LIMIT_MS = 30_000;
 
-/** An answer that took this long or more came after a prompt was shown;
- *  one sooner was given at once, with none. */
-export const PROMPT_MS = 800;
+/** How much longer than the limit the core waits for the helper's own
+ *  answer, before it gives up on the helper too: one older than the limit
+ *  may wait much longer. */
+export const HELPER_GRACE_MS = 5_000;
 
 /** What macOS says of a permission. `limited` is less than asked for:
  *  Calendar allowed to add events only. */
@@ -253,6 +260,38 @@ export type ProbeSkip =
   /** Asking failed. */
   | 'failed';
 
+/**
+ * What came of a request, as seen from the states either side of it: a
+ * prompt only where the state changed once it was answered; refused with
+ * no prompt where it was turned down and nothing changed; and no answer in
+ * time where it ran out its limit. Any other answer changed nothing and
+ * needed no prompt, as one already allowed.
+ */
+export type ProbeOutcome = 'prompt' | 'refused' | 'no-prompt' | 'timeout';
+
+const OUTCOMES: readonly ProbeOutcome[] = [
+  'prompt',
+  'refused',
+  'no-prompt',
+  'timeout',
+];
+
+/** The outcome of a request made, from what was seen of it. A state that
+ *  can't be read is never taken as a change. */
+export function outcomeOf(
+  seen: Pick<ProbeEntry, 'before' | 'answer' | 'after'>,
+  timedOut: boolean,
+): ProbeOutcome {
+  if (timedOut) return 'timeout';
+  const { before, answer, after } = seen;
+  if (before !== after && before !== 'unknown' && after !== 'unknown') {
+    return 'prompt';
+  }
+  return answer === 'denied' || answer === 'restricted'
+    ? 'refused'
+    : 'no-prompt';
+}
+
 /** What was seen of one permission in one process. */
 export interface ProbeEntry {
   permission: ProbePermission;
@@ -261,19 +300,19 @@ export interface ProbeEntry {
   /** Whether macOS was asked. */
   requested: boolean;
   skipped: ProbeSkip | null;
-  /** What the request answered; null where none was made. */
+  /** What the request answered; null where none was made, or none came
+   *  in time. */
   answer: ProbeStatus | null;
-  /** How long the answer took, in ms; null where none was made. */
+  /** How long the answer took, in ms, or how long was waited for one;
+   *  null where no request was made. */
   ms: number | null;
+  /** What came of the request; null where none was made. */
+  outcome: ProbeOutcome | null;
   after: ProbeStatus;
   /** What the other process sees once this one has asked; null where it
    *  can't say (only the core's five can be read in the core). */
   other: { role: ProbeRole; status: ProbeStatus } | null;
 }
-
-/** Whether an answer took long enough that a prompt was shown. */
-export const prompted = (entry: ProbeEntry): boolean | null =>
-  entry.ms === null ? null : entry.ms >= PROMPT_MS;
 
 /** One granted in an earlier run that isn't now. */
 export interface ProbeLost {
@@ -386,6 +425,13 @@ function readEntry(value: unknown): ProbeEntry | null {
       : null;
   const other = raw.other as Record<string, unknown> | null | undefined;
   const otherStatus = status(other?.status);
+  // A report written before outcomes were kept has its outcome worked out
+  // again; a time-out then can't be told, and none is taken.
+  const outcome = !raw.requested
+    ? null
+    : OUTCOMES.includes(raw.outcome as ProbeOutcome)
+      ? (raw.outcome as ProbeOutcome)
+      : outcomeOf({ before, answer, after }, false);
   return {
     permission: raw.permission,
     process: readProcess(process.role, process),
@@ -394,6 +440,7 @@ function readEntry(value: unknown): ProbeEntry | null {
     skipped,
     answer,
     ms,
+    outcome,
     after,
     other:
       other && isRole(other.role) && otherStatus
@@ -472,15 +519,17 @@ export function skipWords(entry: ProbeEntry): string | null {
   }
 }
 
+const OUTCOME_WORDS: Record<ProbeOutcome, string> = {
+  prompt: 'Yes, prompt shown',
+  refused: 'Yes, no prompt, refused',
+  'no-prompt': 'Yes, no prompt',
+  timeout: 'Yes, no answer in time',
+};
+
 /** Whether the request was made, and what came of it, in a few words. */
 export function askedWords(entry: ProbeEntry): string {
   if (!entry.requested) return entry.skipped === 'no-reason' ? 'Skipped' : 'No';
-  const shown = prompted(entry);
-  return shown === null
-    ? 'Yes'
-    : shown
-      ? 'Yes, prompt shown'
-      : 'Yes, no prompt';
+  return entry.outcome === null ? 'Yes' : OUTCOME_WORDS[entry.outcome];
 }
 
 /** A cell of a Markdown table: a bar or a line break would end it. */
@@ -494,8 +543,11 @@ export function reportMarkdown(report: ProbeReport): string {
   lines.push(
     `Run at ${report.at}. Offlane ${app}, core ${core}, macOS ${macos ?? 'unknown'}.`,
     '',
-    'A prompt is taken as shown when the answer took more than ' +
-      `${PROMPT_MS / 1000} s. Accessibility, Input Monitoring and Screen ` +
+    'A prompt is taken as shown only when the state changed once the ' +
+      'request was answered; one turned down with no change is refused ' +
+      'with no prompt. Each request is given at most ' +
+      `${ASK_LIMIT_MS / 1000} s, and one with no answer by then is noted ` +
+      'as no answer in time. Accessibility, Input Monitoring and Screen ' +
       'Recording are answered in System Settings, so their time is how ' +
       'long the state took to change there.',
     '',
@@ -607,4 +659,95 @@ export function resultRows(
       actions: [...REPORT_ACTIONS],
     };
   });
+}
+
+// ---- What the person sees while it runs
+
+/** The id of the note Permission Check shows while it runs. */
+export const PERMISSION_HUD_ID = 'permission-check';
+
+/** How long the note at the end stays. */
+export const PERMISSION_DONE_MS = 10_000;
+
+/** One step of a run: a permission, asked from one process. */
+export interface ProbeStep {
+  permission: ProbePermission;
+  role: ProbeRole;
+  /** Counted from 0, of `total`. */
+  index: number;
+  total: number;
+  /** Waiting for the person to answer in System Settings. */
+  settings?: boolean;
+}
+
+/** The note while one is asked: which, from which process, and how far
+ *  along the run is. It lets clicks through, and stays until replaced. */
+export function stepHud(step: ProbeStep): OverlayView {
+  const from = step.role === 'core' ? 'From the core' : 'From the helper';
+  const where = step.settings ? ', answer in System Settings' : '';
+  return {
+    type: 'overlay',
+    id: PERMISSION_HUD_ID,
+    place: { at: 'bottom' },
+    content: {
+      kind: 'hud',
+      title: `Asking for ${PROBE_TITLES[step.permission]}`,
+      detail: `${from}${where} · ${step.index + 1} of ${step.total}`,
+      tone: 'plain',
+      progress: (step.index / step.total) * 100,
+    },
+    clickThrough: true,
+  };
+}
+
+/** A file's path as the person reads it: their home folder as ~. */
+export function homePath(file: string, home: string | null): string {
+  if (!home) return file;
+  const base = home.endsWith('/') ? home.slice(0, -1) : home;
+  return base !== '' && file.startsWith(`${base}/`)
+    ? `~${file.slice(base.length)}`
+    : file;
+}
+
+/** Where the report was saved, in a line: by its path, or by its name
+ *  where the path is too long to show. */
+export function savedWords(markdown: string, home: string | null): string {
+  const said = `Report saved in ${homePath(markdown, home)}`;
+  if (said.length <= MAX_OVERLAY_LINE) return said;
+  const name = markdown.slice(markdown.lastIndexOf('/') + 1);
+  return `Report saved as ${name}`;
+}
+
+/** The note at the end, saying where the report is. */
+export function doneHud(markdown: string, home: string | null): OverlayView {
+  return {
+    type: 'overlay',
+    id: PERMISSION_HUD_ID,
+    place: { at: 'bottom' },
+    content: {
+      kind: 'hud',
+      title: 'Permission Check Done',
+      detail: savedWords(markdown, home),
+      tone: 'done',
+    },
+    clickThrough: true,
+    ms: PERMISSION_DONE_MS,
+  };
+}
+
+/** The note at the end when the report couldn't be written. */
+export function failedHud(): OverlayView {
+  return {
+    type: 'overlay',
+    id: PERMISSION_HUD_ID,
+    place: { at: 'bottom' },
+    content: {
+      kind: 'hud',
+      title: 'Permission Check Failed',
+      detail: 'Its report couldn’t be written.',
+      tone: 'warning',
+    },
+    clickThrough: true,
+    ms: PERMISSION_DONE_MS,
+  };
 }

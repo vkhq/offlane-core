@@ -351,9 +351,10 @@ export type HelperResults = {
   'audio-set': { state: AudioState; failed: string[] };
   /** Whether it is allowed now, once asked if it was to be. */
   'microphone-access': { access: MicrophoneAccess };
-  /** The helper as it ran, the state before, what asking answered (null
-   *  where it didn't ask) and how long that took in ms, and the state
-   *  after. */
+  /** The helper as it ran, the state before, what asking answered and
+   *  how long that took in ms, and the state after. Without `ask` the
+   *  answer and time are null; with it, the answer is null where none
+   *  came within the check's limit, and the time is how long was waited. */
   'permission-probe': {
     process: {
       pid: number;

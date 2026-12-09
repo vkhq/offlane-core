@@ -17,14 +17,21 @@ import { after, describe, test } from 'node:test';
 import type { HelperResults } from '../../shared/helper/protocol';
 import { APP_COMMANDS } from '../../shared/launcher/commands';
 import {
+  ASK_LIMIT_MS,
+  askedWords,
   CORE_PROBES,
+  doneHud,
+  HELPER_GRACE_MS,
   HELPER_PROBES,
+  homePath,
   lacksReason,
   lostSince,
   newestReport,
   PERMISSION_CHECK_COMMAND,
+  outcomeOf,
+  PERMISSION_HUD_ID,
   PERMISSION_RESULTS_COMMAND,
-  PROMPT_MS,
+  PROBE_TITLES,
   type ProbeEntry,
   type ProbePermission,
   type ProbeReport,
@@ -35,8 +42,10 @@ import {
   readStatus,
   reportMarkdown,
   reportNames,
-  SETTLE_MS,
+  savedWords,
+  stepHud,
 } from '../../shared/launcher/permissionCheck';
+import { overlayOf, type OverlayView } from '../../shared/launcher/overlay';
 import type { RunResult } from '../../shared/launcher/types';
 import type { LauncherView, ListView } from '../../shared/launcher/views';
 import { HelperRunner } from '../../src/helper/run';
@@ -80,6 +89,15 @@ function clock(start = Date.UTC(2026, 11, 9, 10, 11, 12)) {
     },
     pass: (ms: number) => {
       now += ms;
+    },
+    /** A limit that runs out once whatever is already waiting has run,
+     *  moving the clock on by it: an answer given at once comes first. */
+    timer: (ms: number, fn: () => void) => {
+      const soon = setImmediate(() => {
+        now += ms;
+        fn();
+      });
+      return () => clearImmediate(soon);
     },
   };
 }
@@ -179,6 +197,7 @@ function check(
   const time = clock();
   const notes: { title: string; body: string; file?: string }[] = [];
   const pushed: LauncherView[] = [];
+  const overlays: OverlayView[] = [];
   let hid = 0;
   const deps: PermissionCheckDeps = {
     native: () => null,
@@ -190,6 +209,10 @@ function check(
     wait: time.wait,
     hidePanel: async () => {
       hid += 1;
+    },
+    overlay: (view) => {
+      overlays.push(view);
+      return true;
     },
     notify: (title, body, file) => notes.push({ title, body, file }),
     push: (view): RunResult => {
@@ -205,6 +228,7 @@ function check(
     time,
     notes,
     pushed,
+    overlays,
     hid: () => hid,
   };
 }
@@ -328,8 +352,136 @@ describe('Permission Check’s rules', () => {
     skipped: null,
     answer: after,
     ms: 10,
+    outcome: outcomeOf({ before: 'not-asked', answer: after, after }, false),
     after,
     other: null,
+  });
+
+  test('a prompt is taken as shown only where the state changed', () => {
+    const seen = (
+      before: ProbeStatus,
+      answer: ProbeStatus | null,
+      after: ProbeStatus,
+    ) => ({ before, answer, after });
+    assert.equal(
+      outcomeOf(seen('not-asked', 'granted', 'granted'), false),
+      'prompt',
+    );
+    assert.equal(
+      outcomeOf(seen('not-asked', 'denied', 'denied'), false),
+      'prompt',
+    );
+    // Refused at once, with nothing changed: no prompt.
+    assert.equal(
+      outcomeOf(seen('denied', 'denied', 'denied'), false),
+      'refused',
+    );
+    assert.equal(
+      outcomeOf(seen('granted', 'granted', 'granted'), false),
+      'no-prompt',
+    );
+    // A state that can't be read is no change.
+    assert.equal(
+      outcomeOf(seen('unknown', 'unknown', 'unknown'), false),
+      'no-prompt',
+    );
+    assert.equal(
+      outcomeOf(seen('unknown', 'granted', 'granted'), false),
+      'no-prompt',
+    );
+    // A time-out is never a prompt, whatever changed meanwhile.
+    assert.equal(
+      outcomeOf(seen('not-asked', null, 'not-asked'), true),
+      'timeout',
+    );
+    assert.equal(
+      outcomeOf(seen('denied', 'denied', 'granted'), true),
+      'timeout',
+    );
+
+    const words = (outcome: ProbeEntry['outcome']) =>
+      askedWords({ ...entry('camera', 'core', 'granted'), outcome });
+    assert.equal(words('prompt'), 'Yes, prompt shown');
+    assert.equal(words('refused'), 'Yes, no prompt, refused');
+    assert.equal(words('no-prompt'), 'Yes, no prompt');
+    assert.equal(words('timeout'), 'Yes, no answer in time');
+  });
+
+  test('an outcome is read back as kept, or worked out for a report without one', () => {
+    const read = readReport({
+      v: 1,
+      at: '2026-12-08T09:00:00.000Z',
+      entries: [
+        { ...entry('camera', 'core', 'not-asked'), outcome: 'timeout' },
+        // Written before outcomes were kept: a long answer is no prompt
+        // unless the state changed.
+        {
+          ...entry('camera', 'helper', 'denied'),
+          before: 'denied',
+          ms: 5000,
+          outcome: undefined,
+        },
+        { ...entry('location', 'helper', 'granted'), outcome: 'maybe' },
+        {
+          ...entry('contacts', 'helper', 'not-asked'),
+          requested: false,
+          outcome: 'prompt',
+        },
+      ],
+    });
+    assert.ok(read);
+    assert.deepEqual(
+      read.entries.map(({ outcome }) => outcome),
+      ['timeout', 'refused', 'prompt', null],
+    );
+  });
+
+  test('while it runs, a note says what is asked and from where; at the end, where the report is', () => {
+    const view = stepHud({
+      permission: 'location',
+      role: 'helper',
+      index: 11,
+      total: 15,
+    });
+    assert.equal(view.id, PERMISSION_HUD_ID);
+    assert.equal(view.clickThrough, true);
+    assert.equal(view.ms, undefined);
+    assert.deepEqual(view.content, {
+      kind: 'hud',
+      title: 'Asking for Location',
+      detail: 'From the helper · 12 of 15',
+      tone: 'plain',
+      progress: (11 / 15) * 100,
+    });
+    assert.equal(overlayOf(view)?.id, PERMISSION_HUD_ID);
+    const settings = stepHud({
+      permission: 'accessibility',
+      role: 'core',
+      index: 0,
+      total: 15,
+      settings: true,
+    });
+    assert.equal(
+      settings.content.kind === 'hud' && settings.content.detail,
+      'From the core, answer in System Settings · 1 of 15',
+    );
+
+    assert.equal(homePath('/Users/a/x/r.md', '/Users/a'), '~/x/r.md');
+    assert.equal(homePath('/Users/ab/r.md', '/Users/a'), '/Users/ab/r.md');
+    assert.equal(homePath('/Users/a/r.md', null), '/Users/a/r.md');
+    const done = doneHud('/Users/a/Data/permission-check-x.md', '/Users/a/');
+    assert.ok(overlayOf(done));
+    assert.equal(
+      done.content.kind === 'hud' && done.content.detail,
+      'Report saved in ~/Data/permission-check-x.md',
+    );
+    // A path too long for the note is said by the file's name alone.
+    const long = `/${'deep/'.repeat(50)}permission-check-x.md`;
+    assert.equal(
+      savedWords(long, null),
+      'Report saved as permission-check-x.md',
+    );
+    assert.ok(overlayOf(doneHud(long, null)));
   });
 
   test('what was granted before and isn’t now is found, process by process', () => {
@@ -399,7 +551,13 @@ describe('Permission Check’s rules', () => {
             id: 'app.offlane',
             team: 'ABCDE12345',
           },
-          ms: PROMPT_MS + 1,
+          ms: 4000,
+        },
+        {
+          ...entry('microphone', 'core', 'not-asked'),
+          answer: null,
+          ms: ASK_LIMIT_MS,
+          outcome: 'timeout',
         },
         {
           ...entry('contacts', 'helper', 'not-asked'),
@@ -418,6 +576,10 @@ describe('Permission Check’s rules', () => {
     assert.match(
       text,
       /\| Camera \| Core \(501\) \| Not asked \| Yes, prompt shown \|/,
+    );
+    assert.match(
+      text,
+      /\| Microphone \| Core \(1\) \| Not asked \| Yes, no answer in time \| — \| 30 s \|/,
     );
     assert.match(
       text,
@@ -468,6 +630,7 @@ describe('a Permission Check run', () => {
     assert.equal(camera.requested, true);
     assert.equal(camera.answer, 'granted');
     assert.equal(camera.ms, 2500);
+    assert.equal(camera.outcome, 'prompt');
     assert.equal(camera.after, 'granted');
     // The helper was looked at once the core had asked: it hadn't been.
     assert.deepEqual(camera.other, { role: 'helper', status: 'not-asked' });
@@ -475,6 +638,12 @@ describe('a Permission Check run', () => {
     const helperCamera = entryOf(report, 'helper', 'camera');
     assert.equal(helperCamera.process.pid, 777);
     assert.equal(helperCamera.ms, 1800);
+    assert.equal(helperCamera.outcome, 'prompt');
+    // What can't be read never changed, so no prompt is claimed.
+    assert.equal(
+      entryOf(report, 'helper', 'system-audio').outcome,
+      'no-prompt',
+    );
     assert.deepEqual(helperCamera.other, { role: 'core', status: 'granted' });
     // Those only the helper asks for have nothing to compare in the core.
     assert.equal(entryOf(report, 'helper', 'calendar').other, null);
@@ -559,9 +728,10 @@ describe('a Permission Check run', () => {
     assert.equal(accessibility.answer, 'denied');
     assert.equal(accessibility.after, 'granted');
     assert.equal(accessibility.ms, 4000);
+    assert.equal(accessibility.outcome, 'prompt');
   });
 
-  test('one left unanswered in System Settings is given up on, with no time', async () => {
+  test('one left unanswered in System Settings is given up on at the limit, as no answer in time', async () => {
     const run = check();
     const core = fakeNative(run.time, {
       states: { 'screen-recording': 'denied' },
@@ -570,10 +740,12 @@ describe('a Permission Check run', () => {
     const before = run.time.now();
     const { report } = await run.feature.run();
     const screen = entryOf(report, 'core', 'screen-recording');
+    assert.equal(screen.answer, 'denied');
     assert.equal(screen.after, 'denied');
-    assert.equal(screen.ms, 0);
+    assert.equal(screen.ms, ASK_LIMIT_MS);
+    assert.equal(screen.outcome, 'timeout');
     // Each of the three is watched no longer than its limit.
-    assert.ok(run.time.now() - before <= 3 * SETTLE_MS + 2 * 2500);
+    assert.ok(run.time.now() - before <= 3 * ASK_LIMIT_MS + 2 * 2500);
   });
 
   test('one already granted isn’t watched, and is said to have needed no prompt', async () => {
@@ -586,10 +758,11 @@ describe('a Permission Check run', () => {
     const { report } = await run.feature.run();
     const accessibility = entryOf(report, 'core', 'accessibility');
     assert.equal(accessibility.ms, 0);
+    assert.equal(accessibility.outcome, 'no-prompt');
     const camera = entryOf(report, 'core', 'camera');
     assert.equal(camera.answer, 'denied');
-    assert.ok((camera.ms ?? 0) < PROMPT_MS);
-    assert.ok(run.time.now() - before < 3 * SETTLE_MS);
+    assert.equal(camera.outcome, 'refused');
+    assert.ok(run.time.now() - before < 3 * ASK_LIMIT_MS);
   });
 
   test('without the native part the core asks nothing, and the helper still does', async () => {
@@ -655,6 +828,103 @@ describe('a Permission Check run', () => {
     assert.equal(entryOf(report, 'core', 'accessibility').requested, true);
   });
 
+  test('a native request macOS never answers is given up on at the limit, and the run goes on', async () => {
+    const run = check({});
+    run.deps.timer = run.time.timer;
+    const core = fakeNative(run.time);
+    run.deps.native = () => ({
+      ...core.native,
+      probeAsk: (permission: string, done: (answer: unknown) => void) =>
+        permission === 'camera' ? true : core.native.probeAsk(permission, done),
+    });
+    const { report } = await run.feature.run();
+    const camera = entryOf(report, 'core', 'camera');
+    assert.equal(camera.requested, true);
+    assert.equal(camera.skipped, null);
+    assert.equal(camera.answer, null);
+    assert.equal(camera.ms, ASK_LIMIT_MS);
+    assert.equal(camera.outcome, 'timeout');
+    assert.equal(camera.after, 'not-asked');
+    assert.equal(entryOf(report, 'core', 'microphone').outcome, 'prompt');
+  });
+
+  test('a helper that never answers is ended a little after the limit, and the run goes on', async () => {
+    const run = check();
+    run.deps.timer = run.time.timer;
+    const core = fakeNative(run.time);
+    run.deps.native = () => core.native;
+    const { helper, calls } = fakeHelper();
+    let ended = 0;
+    run.deps.helper = () => ({
+      probe: (permission, ask, signal) => {
+        if (permission !== 'location' || !ask) {
+          return helper.probe(permission, ask, signal);
+        }
+        calls.push({ permission, ask });
+        // As an older helper waiting on Location: only the end stops it.
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            ended += 1;
+            reject(new Error('Cancelled'));
+          });
+        });
+      },
+    });
+    const { report } = await run.feature.run();
+    assert.equal(ended, 1);
+    const location = entryOf(report, 'helper', 'location');
+    assert.equal(location.requested, true);
+    assert.equal(location.skipped, null);
+    assert.equal(location.answer, null);
+    assert.equal(location.ms, ASK_LIMIT_MS + HELPER_GRACE_MS);
+    assert.equal(location.outcome, 'timeout');
+    // Read again, by another helper, once the one that asked had gone.
+    assert.equal(location.after, 'not-asked');
+    assert.equal(
+      entryOf(report, 'helper', 'speech-recognition').outcome,
+      'prompt',
+    );
+  });
+
+  test('a helper that gave up by itself is noted as no answer in time', async () => {
+    const run = check();
+    const core = fakeNative(run.time);
+    run.deps.native = () => core.native;
+    const { helper } = fakeHelper();
+    run.deps.helper = () => ({
+      probe: async (permission, ask, signal) => {
+        const found = await helper.probe(permission, ask, signal);
+        return permission === 'location' && ask
+          ? { ...found, answer: null, ms: ASK_LIMIT_MS, after: found.before }
+          : found;
+      },
+    });
+    const { report } = await run.feature.run();
+    const location = entryOf(report, 'helper', 'location');
+    assert.equal(location.process.pid, 777);
+    assert.equal(location.answer, null);
+    assert.equal(location.ms, ASK_LIMIT_MS);
+    assert.equal(location.outcome, 'timeout');
+  });
+
+  test('one in System Settings is watched only for what is left of the helper’s limit', async () => {
+    const run = check();
+    const { helper } = fakeHelper({ accessibility: 'denied' });
+    run.deps.helper = () => ({
+      probe: async (permission, ask, signal) => {
+        const found = await helper.probe(permission, ask, signal);
+        // macOS came back denied after 10 s, and nothing changed since.
+        return permission === 'accessibility' && ask
+          ? { ...found, ms: 10_000 }
+          : found;
+      },
+    });
+    const { report } = await run.feature.run();
+    const accessibility = entryOf(report, 'helper', 'accessibility');
+    assert.equal(accessibility.ms, ASK_LIMIT_MS);
+    assert.equal(accessibility.outcome, 'timeout');
+  });
+
   test('a run is compared with the one before it', async () => {
     const dir = folder();
     const first = check({ folder: dir });
@@ -700,8 +970,9 @@ describe('a Permission Check run', () => {
 });
 
 describe('the Permission Check command', () => {
-  test('hides the panel, runs on, and says where its report is', async () => {
+  test('hides the panel, runs on, shows each step, and says where its report is', async () => {
     const run = check();
+    run.deps.home = path.dirname(run.deps.folder);
     const core = fakeNative(run.time);
     run.deps.native = () => core.native;
     const result = await run.feature.start();
@@ -719,7 +990,47 @@ describe('the Permission Check command', () => {
     while (run.feature.busy()) await new Promise((r) => setImmediate(r));
     assert.equal(run.notes.length, 1);
     assert.equal(run.notes[0].title, 'Permission Check Done');
-    assert.match(run.notes[0].file ?? '', /permission-check-.*\.md$/);
+    const file = run.notes[0].file ?? '';
+    assert.match(file, /permission-check-.*\.md$/);
+    const said = `Report saved in ~/${path.relative(path.dirname(run.deps.folder), file)}`;
+    assert.ok(
+      run.notes[0].body.startsWith(`${said}. Open Permission Check Results`),
+    );
+
+    // Each step was shown as it was asked, in order, then where the report is.
+    const huds = run.overlays.map(({ id, content }) => {
+      assert.equal(id, PERMISSION_HUD_ID);
+      assert.equal(content.kind, 'hud');
+      return content.kind === 'hud' ? content : null;
+    });
+    const steps = huds
+      .slice(0, -1)
+      .filter((hud) => !hud?.detail?.includes('System Settings'));
+    assert.deepEqual(
+      steps.map((hud) => `${hud?.title} | ${hud?.detail}`),
+      [
+        ...CORE_PROBES.map((one) => ['core', one]),
+        ...HELPER_PROBES.map((one) => ['helper', one]),
+      ].map(
+        ([role, one], index) =>
+          `Asking for ${PROBE_TITLES[one as ProbePermission]} | From the ${role} · ${index + 1} of ${CORE_PROBES.length + HELPER_PROBES.length}`,
+      ),
+    );
+    // Those answered in System Settings say so while they are watched.
+    assert.ok(
+      huds.some(
+        (hud) =>
+          hud?.title === 'Asking for Accessibility' &&
+          hud.detail?.startsWith('From the core, answer in System Settings'),
+      ),
+    );
+    assert.deepEqual(huds.at(-1), {
+      kind: 'hud',
+      title: 'Permission Check Done',
+      detail: said,
+      tone: 'done',
+    });
+    assert.ok(run.overlays.at(-1)?.ms);
   });
 
   test('a report that can’t be written is said plainly, with no path', async () => {
@@ -734,6 +1045,9 @@ describe('the Permission Check command', () => {
     });
     await run.feature.start();
     while (run.feature.busy()) await new Promise((r) => setImmediate(r));
+    const last = run.overlays.at(-1)?.content;
+    assert.equal(last?.kind === 'hud' && last.title, 'Permission Check Failed');
+    assert.equal(last?.kind === 'hud' && last.tone, 'warning');
     assert.deepEqual(run.notes, [
       {
         title: 'Permission Check Failed',
@@ -787,7 +1101,12 @@ describe('the helper’s side, through the runner', () => {
   test('says what it sees, and asks only when told to', async () => {
     const runner = new HelperRunner({
       program,
-      env: { FAKE_HELPER_PERMISSIONS: JSON.stringify({ contacts: 'denied' }) },
+      env: {
+        FAKE_HELPER_PERMISSIONS: JSON.stringify({
+          contacts: 'denied',
+          location: 'silent',
+        }),
+      },
     });
     try {
       const looked = await runner.run('permission-probe', {
@@ -803,13 +1122,22 @@ describe('the helper’s side, through the runner', () => {
         ask: true,
       });
       assert.equal(asked.answer, 'granted');
-      assert.ok((asked.ms ?? 0) >= PROMPT_MS);
+      assert.equal(asked.ms, 1500);
       const refused = await runner.run('permission-probe', {
         permission: 'contacts',
         ask: true,
       });
       assert.equal(refused.after, 'denied');
-      assert.ok((refused.ms ?? Infinity) < PROMPT_MS);
+      assert.equal(refused.answer, 'denied');
+      // One with no answer in time says so with none, and how long it
+      // waited.
+      const silent = await runner.run('permission-probe', {
+        permission: 'location',
+        ask: true,
+      });
+      assert.equal(silent.answer, null);
+      assert.equal(silent.ms, ASK_LIMIT_MS);
+      assert.equal(silent.after, 'not-asked');
     } finally {
       runner.stop();
     }
