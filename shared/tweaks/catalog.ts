@@ -265,6 +265,16 @@ export const DOCK_CLICK_HIDES: TweakSpec = {
     'Clicking the Dock icon of the app in front hides it, as ⌘H does; hold ⌥ as you click for what macOS does.',
   // Keeping the click from the Dock needs a tap that may drop it, and
   // finding the icon under the pointer needs Accessibility.
+};
+
+export const EDGE_SNAP: TweakSpec = {
+  id: 'edge-snap',
+  group: 'windows',
+  title: 'Drag to the Edge to Snap',
+  detail:
+    'Drag a window by its title bar to the top of the screen to fill it, to a side for half or to a corner for a quarter; hold ⌘ as you drag to leave it be.',
+  // Following the drag needs the tap, and reading and moving the window
+  // need Accessibility. Nothing is kept from any app.
   needs: ['input-monitoring', 'accessibility'],
 };
 
@@ -287,6 +297,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   WINDOW_CYCLER,
   FILL_SCREEN_GREEN_BUTTON,
   DOCK_CLICK_HIDES,
+  EDGE_SNAP,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,
   FINDER_KEYS,

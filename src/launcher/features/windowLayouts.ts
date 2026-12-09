@@ -43,6 +43,11 @@ import {
   type Point,
 } from '../../../shared/tweaks/fillScreen';
 import {
+  SNAP_COMMANDS,
+  snapFrame,
+  type SnapTarget,
+} from '../../../shared/tweaks/edgeSnap';
+import {
   layoutOf,
   WINDOW_MORE_COMMANDS,
   type WindowCommandId,
@@ -147,6 +152,9 @@ const note = (toast: string): RunDone => ({ kind: 'done', hide: false, toast });
 /** What a click on the green button came to: the window filled, or put
  *  back, the button pressed as macOS would have, or nothing. */
 export type GreenButtonDone = 'filled' | 'restored' | 'pressed' | 'nothing';
+
+/** What letting go of a window on an edge came to. */
+export type SnapDone = 'snapped' | 'nothing';
 
 const xy = (point: Point): [number, number] => [point.x, point.y];
 
@@ -432,6 +440,78 @@ export class WindowLayouts {
     this.stack = restored(this.stack, window.pid, window.frame, frame);
     this.last = null;
     return 'restored';
+  }
+
+  // ---- Dragging to an edge
+
+  /** Whether this Mac can tell the window being dragged and snap it. */
+  canSnap(): boolean {
+    const native = this.deps.native();
+    return Boolean(
+      native?.windowAt &&
+      native.focusedWindow &&
+      native.setWindowFrame &&
+      native.screens,
+    );
+  }
+
+  /** The window under a point, as Accessibility reads it; null where
+   *  there is none, or it can't be read. */
+  windowUnder(at: Point): LayoutWindow | null {
+    return readWindow(this.deps.native()?.windowAt?.(at.x, at.y));
+  }
+
+  /** The displays, read now. */
+  displays(): Display[] {
+    return readDisplays(this.deps.native()?.screens?.());
+  }
+
+  /** Where a window snapped to a zone would go, with the gaps chosen: what
+   *  the preview shows. */
+  snapPreview(target: SnapTarget, window: LayoutWindow): Rect {
+    return snapFrame(target, window, this.gaps());
+  }
+
+  /**
+   * A window dragged by its title bar was let go of on a zone: it is laid
+   * out there by the zone's command, on that display. It is found as the
+   * window in front, which pressing its title bar made it, and only if it
+   * is still the one dragged, at the same size; where it was before the
+   * drag is remembered, so Restore puts it back there. What was done.
+   */
+  snap(dragged: LayoutWindow, from: Rect, target: SnapTarget): SnapDone {
+    const native = this.native();
+    if (!native) return 'nothing';
+    const window = readWindow(native.window());
+    if (
+      !window ||
+      window.fullScreen ||
+      window.pid !== dragged.pid ||
+      Math.abs(window.frame.width - dragged.frame.width) > 2 ||
+      Math.abs(window.frame.height - dragged.frame.height) > 2
+    ) {
+      return 'nothing';
+    }
+    // The displays may have changed during the drag: it goes to the one
+    // the pointer was on only if that is still there.
+    const display = native
+      .displays()
+      .find((one) => one.id === target.display.id);
+    if (!display) return 'nothing';
+    const to = snapFrame({ ...target, display }, window, this.gaps());
+    const moved = native.move(window.pid, to);
+    if (!moved) return 'nothing';
+    // An app that wouldn't take the size may have left it off the edge.
+    const inside = settled(moved, display.visible);
+    const frame = (inside && native.move(window.pid, inside)) || moved;
+    this.stack = remember(this.stack, window.pid, from, frame);
+    this.last = {
+      pid: window.pid,
+      command: SNAP_COMMANDS[target.zone],
+      step: 0,
+      frame,
+    };
+    return 'snapped';
   }
 
   // ---- The grid
