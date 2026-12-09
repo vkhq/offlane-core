@@ -38,6 +38,7 @@ import {
   whisperArgs,
   whisperCode,
 } from '../../shared/whisper';
+import { vocabularyPrompt } from '../../shared/launcher/speakText';
 import type { PublishedPart } from '../toolkits/parts';
 import { publishedParts } from '../toolkits/publishedParts';
 import type { HelperRun, HelperRunOptions } from '../helper/run';
@@ -233,7 +234,13 @@ export class Whisper {
       const streamed = await this.spawnWhisper(
         name,
         program,
-        whisperArgs({ model, audio: request.audio, language, out }),
+        whisperArgs({
+          model,
+          audio: request.audio,
+          language,
+          out,
+          prompt: vocabularyPrompt(request.vocabulary ?? []),
+        }),
         folder,
         options,
       );

@@ -367,6 +367,8 @@ describe('the launcher as methods', () => {
       ['launcher.settings.set', { speakToType: 'on' }],
       ['launcher.settings.set', { speakToTypeKey: 'Shift+A' }],
       ['launcher.settings.set', { speakToTypeMicrophone: '' }],
+      ['launcher.settings.set', { speakToTypeEngine: 'ffmpeg' }],
+      ['launcher.settings.set', { speakToTypeVocabulary: [''] }],
       ['launcher.setBrightness', {}],
       [
         'launcher.setBrightness',

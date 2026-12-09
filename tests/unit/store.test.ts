@@ -159,6 +159,8 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     speakToType: false,
     speakToTypeKey: null,
     speakToTypeMicrophone: null,
+    speakToTypeEngine: null,
+    speakToTypeVocabulary: [],
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -244,6 +246,8 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     speakToType: false,
     speakToTypeKey: null,
     speakToTypeMicrophone: null,
+    speakToTypeEngine: null,
+    speakToTypeVocabulary: [],
   });
 });
 
@@ -318,6 +322,8 @@ test('bad settings on disk fall back to the defaults', () => {
     speakToType: false,
     speakToTypeKey: null,
     speakToTypeMicrophone: null,
+    speakToTypeEngine: null,
+    speakToTypeVocabulary: [],
   });
 });
 
@@ -505,6 +511,8 @@ test('reset forgets everything, settings too, at once', () => {
     speakToType: false,
     speakToTypeKey: null,
     speakToTypeMicrophone: null,
+    speakToTypeEngine: null,
+    speakToTypeVocabulary: [],
   });
 });
 
@@ -1130,5 +1138,31 @@ test('Speak to Type is kept with its key and microphone, and anything else read 
     assert.equal(settings.speakToType, false, JSON.stringify(bad));
     assert.equal(settings.speakToTypeKey, null, JSON.stringify(bad));
     assert.equal(settings.speakToTypeMicrophone, null, JSON.stringify(bad));
+  }
+});
+
+test('Speak to Type’s engine and vocabulary are kept, and anything else read is as it starts', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  store.setSettings({
+    speakToTypeEngine: 'whisper-base',
+    speakToTypeVocabulary: ['Offlane', 'Siobhán'],
+  });
+  // What getSettings gives is a copy: changing it changes nothing kept.
+  store.getSettings().speakToTypeVocabulary.push('changed');
+  store.flush();
+  const read = new LauncherStore(filePath, () => t0).getSettings();
+  assert.equal(read.speakToTypeEngine, 'whisper-base');
+  assert.deepEqual(read.speakToTypeVocabulary, ['Offlane', 'Siobhán']);
+  for (const bad of [
+    { speakToTypeEngine: 'tesseract', speakToTypeVocabulary: 'Offlane' },
+    { speakToTypeEngine: 7, speakToTypeVocabulary: ['a\nb'] },
+    { speakToTypeEngine: '', speakToTypeVocabulary: [3] },
+  ]) {
+    const other = newFile();
+    writeFileSync(other, JSON.stringify({ v: 1, settings: bad }));
+    const settings = new LauncherStore(other, () => t0).getSettings();
+    assert.equal(settings.speakToTypeEngine, null, JSON.stringify(bad));
+    assert.deepEqual(settings.speakToTypeVocabulary, [], JSON.stringify(bad));
   }
 });

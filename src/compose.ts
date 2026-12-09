@@ -1369,8 +1369,20 @@ export function composeCore(options: ComposeOptions): Core {
         native: launcherNative,
         // Sound devices, through the Mac helper.
         sound: () => appSoundHelper,
-        // And the microphone, for Speak to Type.
+        // And the microphone, for Speak to Type, whose words are written
+        // by the speech engines Transcribe has: macOS's, or a Whisper
+        // downloaded.
         speech: () => appSpeakHelper,
+        speechEngines: {
+          offers: () => engines.offers('speech', 'Speak to Type'),
+          transcribe: (id, input, runOptions) =>
+            engines.run(
+              'speech',
+              id,
+              { command: 'transcribe', input },
+              runOptions,
+            ),
+        },
         appForLink: (url) => electron.app.appForLink(url),
         images: electron.images,
         notifier: electron.notifier,

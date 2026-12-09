@@ -198,6 +198,17 @@ import {
 } from './features/speakToType';
 import { InputMonitor, inputTapOf } from '../input/monitor';
 import { isMicrophoneUid, isSpeakKey } from '../../shared/launcher/speakToType';
+import {
+  isSpeakEngineId,
+  isVocabulary,
+  vocabularyWords,
+} from '../../shared/launcher/speakText';
+import {
+  SPEAK_KEEP_BYTES,
+  type SpeakEngines,
+  type SpeakTyped,
+  SpeakTypist,
+} from './features/speakTyping';
 import { readCharacterNames } from './features/characterNames';
 import { MenuSearch } from './features/menuSearch';
 import { WindowList } from './features/windowList';
@@ -517,6 +528,11 @@ export interface LauncherServiceDeps {
   /** The Mac helper's microphone, for Speak to Type. Without it nothing
    *  is heard. */
   speech?: () => SpeakHelper | null;
+  /** The speech engines that write what Speak to Type hears. Without them
+   *  nothing is typed. */
+  speechEngines?: SpeakEngines;
+  /** Told of what Speak to Type typed, and where. */
+  spoken?: (said: SpeakTyped) => void;
 }
 
 /**
@@ -1099,9 +1115,50 @@ export function createLauncherService(
     tap: () => (deps.hidden ? null : inputTapOf(deps.native())),
   });
 
+  // What writes what Speak to Type hears as words, and types them into the
+  // app in front, putting the clipboard back after. Never in the tests'
+  // hidden mode, which hears nothing.
+  const speechEngines = deps.hidden ? undefined : deps.speechEngines;
+  const speakTypist = speechEngines
+    ? new SpeakTypist({
+        engines: speechEngines,
+        settings: () => {
+          const settings = store.getSettings();
+          return {
+            engine: settings.speakToTypeEngine,
+            vocabulary: settings.speakToTypeVocabulary,
+          };
+        },
+        locale: deps.locale,
+        pasteboard: {
+          pasteReady: () => face.pasteReady(),
+          paste: (content) => fx.now({ kind: 'paste', content }),
+          copy: async (text) => {
+            await fx.now({ kind: 'copy', text });
+          },
+          read: () => deps.native()?.readItems(SPEAK_KEEP_BYTES) ?? null,
+          write: (items) => void deps.native()?.writeItems(items),
+          changeCount: () => deps.pasteboard.changeCount(),
+          // Neither the words nor what is put back is a copy of the
+          // person's.
+          hold: (holdOn) => watcher.hold(holdOn),
+        },
+        frontApp: () => {
+          const front = deps.native()?.frontmostApp();
+          return front ? { bundleId: front.bundleId, name: front.name } : null;
+        },
+        nameOf: (bundleId) =>
+          apps?.list().find((app) => app.bundleId === bundleId)?.name ?? null,
+        overlay: (view) => face.showOverlay?.(view) ?? false,
+        hideOverlay: (id) => face.hideOverlay?.(id),
+        listening: () => speakToType.isListening(),
+        typed: (said) => deps.spoken?.(said),
+      })
+    : null;
+
   // Speak to Type, if the person turned it on: it listens for its key
   // while the launcher is on.
-  const speakToType = new SpeakToType({
+  const speakToType: SpeakToType = new SpeakToType({
     monitor: inputMonitor,
     helper: () => (deps.hidden ? null : (deps.speech?.() ?? null)),
     settings: () => {
@@ -1116,6 +1173,7 @@ export function createLauncherService(
     active: () => on && !deps.hidden,
     overlay: (view) => face.showOverlay?.(view) ?? false,
     hideOverlay: (id) => face.hideOverlay?.(id),
+    ...(speakTypist && { typist: speakTypist }),
   });
 
   // Apps on disk images, offered for Applications as their images open, if
@@ -2510,6 +2568,8 @@ export function createLauncherService(
       speakToType: speaking,
       speakToTypeKey,
       speakToTypeMicrophone,
+      speakToTypeEngine,
+      speakToTypeVocabulary,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -2691,6 +2751,11 @@ export function createLauncherService(
     if (speakToTypeKey !== undefined) store.setSettings({ speakToTypeKey });
     if (speakToTypeMicrophone !== undefined) {
       store.setSettings({ speakToTypeMicrophone });
+    }
+    if (speakToTypeEngine !== undefined)
+      store.setSettings({ speakToTypeEngine });
+    if (speakToTypeVocabulary !== undefined) {
+      store.setSettings({ speakToTypeVocabulary });
     }
     const speakingChange =
       speaking !== undefined && speaking !== store.getSettings().speakToType;
@@ -3498,8 +3563,14 @@ export function createLauncherService(
       diskImages.stop();
       // Nothing waiting is sent to a display.
       displayBrightness.forget();
-      // Nothing is heard, and no key is taken from the apps.
+      // Nothing is heard, and no key is taken from the apps; nothing still
+      // being written is typed, and no sound is left on disk.
       speakToType.stop();
+      speakTypist
+        ?.stop()
+        .catch((error) =>
+          console.error('[launcher] Speak to Type couldn’t tidy up:', error),
+        );
       inputMonitor.stop();
       // Nothing more is read, and a connection test is stopped.
       gauges.stop();
@@ -3619,6 +3690,8 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     speakToType,
     speakToTypeKey,
     speakToTypeMicrophone,
+    speakToTypeEngine,
+    speakToTypeVocabulary,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (windowGap !== undefined) {
@@ -3721,6 +3794,16 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     )
       throw new Error('Not a microphone');
     checked.speakToTypeMicrophone = speakToTypeMicrophone;
+  }
+  if (speakToTypeEngine !== undefined) {
+    if (speakToTypeEngine !== null && !isSpeakEngineId(speakToTypeEngine))
+      throw new Error('Not a speech engine');
+    checked.speakToTypeEngine = speakToTypeEngine;
+  }
+  if (speakToTypeVocabulary !== undefined) {
+    if (!isVocabulary(speakToTypeVocabulary))
+      throw new Error('That vocabulary can’t be kept');
+    checked.speakToTypeVocabulary = vocabularyWords(speakToTypeVocabulary);
   }
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (decimalSeparator !== undefined) {

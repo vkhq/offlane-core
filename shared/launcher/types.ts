@@ -596,6 +596,13 @@ export interface LauncherSettings {
   speakToTypeKey: string | null;
   /** The microphone it hears, by uid; null for the Mac's default input. */
   speakToTypeMicrophone: string | null;
+  /** The speech engine that writes what it hears, by id ("macos",
+   *  "whisper-base"); null for the first that can: macOS's, else the
+   *  quickest Whisper downloaded. */
+  speakToTypeEngine: string | null;
+  /** Words and names it is likely to hear, spelled as the person spells
+   *  them. */
+  speakToTypeVocabulary: string[];
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to

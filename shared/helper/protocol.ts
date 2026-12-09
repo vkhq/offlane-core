@@ -256,7 +256,9 @@ export type HelperRequests = {
     fast?: boolean;
   };
   'lift-subject': { image: string; out: string; crop: boolean };
-  transcribe: { audio: string; language: string };
+  /** `vocabulary`: words and names the speech is likely to hold, spelled
+   *  as the person spells them. */
+  transcribe: { audio: string; language: string; vocabulary?: string[] };
   'speech-language': { language: string; install: boolean };
   translate: { from: string | null; to: string; texts: string[] };
   'translation-language': { from: string; to: string; install: boolean };

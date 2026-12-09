@@ -42,6 +42,7 @@ import {
   type SpeakHelper,
   type SpeakSettings,
   SpeakToType,
+  type SpeakToTypeDeps,
 } from '../../src/launcher/features/speakToType';
 
 describe('the key', () => {
@@ -284,6 +285,7 @@ describe('Settings’ line', () => {
     key: 'Alt+Space',
     launcherHotkey: 'Control+Alt+Space',
     taken: false,
+    engine: 'Whisper Base' as string | null,
   };
 
   test('all there, nothing is missing', () => {
@@ -292,7 +294,12 @@ describe('Settings’ line', () => {
       key: 'Alt+Space',
       keyLabel: '⌥Space',
       missing: [],
+      engine: 'Whisper Base',
     });
+  });
+
+  test('the engine that writes is named, or none', () => {
+    assert.equal(speakStatus({ ...facts, engine: null }).engine, null);
   });
 
   test('each permission missing is named, with the microphone once known', () => {
@@ -317,6 +324,7 @@ describe('Settings’ line', () => {
       key: 'Alt+Space',
       keyLabel: '⌥Space',
       missing: ['microphone'],
+      engine: 'Whisper Base',
     });
     assert.deepEqual(
       speakStatus({ ...facts, ...none, helper: false }).missing,
@@ -432,6 +440,7 @@ function setUp(
     settings?: Partial<SpeakSettings>;
     helper?: FakeHelper | null;
     tap?: FakeTap;
+    typist?: SpeakToTypeDeps['typist'];
   } = {},
 ) {
   const tap = options.tap ?? new FakeTap();
@@ -471,6 +480,7 @@ function setUp(
     },
     now: () => now,
     log: () => {},
+    ...(options.typist && { typist: options.typist }),
   });
   speak.sync();
   return {
@@ -849,5 +859,102 @@ describe('Speak to Type', () => {
       { uid: 'BuiltInMic', name: 'MacBook Microphone' },
     ]);
     assert.deepEqual(await setUp({ helper: null }).speak.microphones(), []);
+  });
+});
+
+/** A typist that keeps what each go was given. */
+class FakeTypist {
+  goes: {
+    heard: number[];
+    done: SpeakCapture | null;
+    cancelled: boolean;
+  }[] = [];
+  engine: string | null = 'Whisper Base';
+  cancelledAll = 0;
+  begin() {
+    if (this.engine === null) return null;
+    const go = {
+      heard: [] as number[],
+      done: null as SpeakCapture | null,
+      cancelled: false,
+    };
+    this.goes.push(go);
+    return {
+      hear: (samples: Int16Array) => go.heard.push(samples.length),
+      done: (capture: SpeakCapture) => {
+        go.done = capture;
+      },
+      cancel: () => {
+        go.cancelled = true;
+      },
+    };
+  }
+  cancelAll() {
+    this.cancelledAll += 1;
+  }
+  engineName() {
+    return this.engine;
+  }
+}
+
+describe('Speak to Type hands on what it hears', () => {
+  test('as it is heard, the silence of a missing line included, then all of it', async () => {
+    const typist = new FakeTypist();
+    const { tap, helper, speak } = setUp({ typist });
+    tap.press('down', 0);
+    const capture = helper.last;
+    capture.audio(chunk(1600));
+    // A line goes missing: its silence is handed on too, so times agree.
+    capture.listener.onState({
+      type: 'audio',
+      seq: 2,
+      samples: Buffer.from(chunk(1600).buffer).toString('base64'),
+    });
+    assert.deepEqual(typist.goes[0].heard, [1600, 1600, 1600]);
+    tap.press('up', 1000);
+    await settle();
+    assert.equal(typist.goes[0].done?.samples.length, 4800);
+    assert.equal(typist.goes[0].cancelled, false);
+    assert.equal(speak.status().engine, 'Whisper Base');
+  });
+
+  test('with no engine to write it, nothing is heard, with a note', () => {
+    const typist = new FakeTypist();
+    typist.engine = null;
+    const { tap, helper, overlays, speak } = setUp({ typist });
+    tap.press('down', 0);
+    assert.equal(helper.captures.length, 0);
+    assert.equal(
+      lastOverlay(overlays).content.kind === 'hud' &&
+        (lastOverlay(overlays).content as { title: string }).title,
+      'No Speech Engine',
+    );
+    assert.equal(speak.status().engine, null);
+  });
+
+  test('cancelled, or too short, nothing is typed', async () => {
+    const typist = new FakeTypist();
+    const { tap, helper } = setUp({ typist });
+    tap.press('down', 0);
+    helper.last.audio(chunk(1600));
+    tap.press('down', 100, 'speak-to-type/cancel');
+    assert.equal(typist.goes[0].cancelled, true);
+    tap.press('up', 200);
+    tap.press('down', 1000);
+    helper.last.audio(chunk(1600));
+    tap.press('up', 2000);
+    await settle();
+    assert.equal(typist.goes[1].cancelled, true);
+    assert.equal(typist.goes[1].done, null);
+  });
+
+  test('turned off, or the core stopping, types nothing still being written', () => {
+    const typist = new FakeTypist();
+    const { settings, speak } = setUp({ typist });
+    settings.on = false;
+    speak.sync();
+    assert.equal(typist.cancelledAll, 1);
+    speak.stop();
+    assert.equal(typist.cancelledAll, 2);
   });
 });
