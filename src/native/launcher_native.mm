@@ -331,6 +331,8 @@ void RegisterBrightness(napi_env env, napi_value exports);
 void RegisterPlayKey(napi_env env, napi_value exports);
 // Caps Lock's state, for Combo Key (caps_lock.mm).
 void RegisterCapsLock(napi_env env, napi_value exports);
+// The Top-Edge Tray's displays and bookmarks (edge_tray.mm).
+void RegisterEdgeTray(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -362,5 +364,6 @@ NAPI_MODULE_INIT() {
   RegisterBrightness(env, exports);
   RegisterPlayKey(env, exports);
   RegisterCapsLock(env, exports);
+  RegisterEdgeTray(env, exports);
   return exports;
 }

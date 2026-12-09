@@ -191,6 +191,8 @@ import { IdleCloser } from './features/idleCloser';
 import { WorkSessions } from './features/workSessions';
 import { ShelfFeature } from './features/shelf';
 import { ShelfFile } from './shelfFile';
+import { EdgeTray } from './features/edgeTray';
+import { EdgeTrayFile } from './edgeTrayFile';
 import type { WorkSessionLine } from '../../shared/launcher/workSessions';
 import { Sound, type SoundHelper } from './features/sound';
 import {
@@ -729,6 +731,13 @@ export interface LauncherService {
   workSessions: Pick<
     WorkSessions,
     'state' | 'saveList' | 'deleteList' | 'history' | 'forgetHistory'
+  >;
+  /** The Top-Edge Tray, for the face that draws it: what it holds, adding
+   *  and taking out files, what can be done with them, and where it opens
+   *  on each display. Each argument is untrusted. */
+  edgeTray: Pick<
+    EdgeTray,
+    'state' | 'add' | 'remove' | 'clear' | 'act' | 'zones'
   >;
   settings: LauncherSettingsService;
   /** Forgets everything it keeps, settings too, and starts afresh. */
@@ -1916,6 +1925,16 @@ export function createLauncherService(
     hidden: deps.hidden,
     locale: deps.locale,
   });
+  // The Top-Edge Tray: files dropped on the top centre of a display, kept
+  // by where they are, sealed beside the database, until cleared. Sending
+  // them to a tool holds them in the launcher, as a drop on it would.
+  const edgeTray = new EdgeTray({
+    file: new EdgeTrayFile({ dir: launcherDir, database }),
+    native: deps.native,
+    publish: (state) => publish(LAUNCHER_IPC.edgeTray, state),
+    hold: (paths) => intake.files(paths, 'drop', false),
+    views,
+  });
   // Removing an app and what it left; never Offlane's own.
   const appRemover = new AppRemover({
     home: deps.home,
@@ -2220,6 +2239,7 @@ export function createLauncherService(
     idleCloser,
     workSessions,
     shelf,
+    edgeTray,
     sound,
     windowList,
     travel,
@@ -2920,6 +2940,8 @@ export function createLauncherService(
       // is kept either, and its index stops until it is started afresh.
       screenshots.forget();
       await captures.stop();
+      // The tray's file went with it.
+      edgeTray.forgotten();
     } finally {
       await syncClipboard();
       await syncScreenshots();
@@ -3300,6 +3322,7 @@ export function createLauncherService(
       copied.clear();
       finder.clear();
       recent.clear();
+      edgeTray.hidden();
       // A folder being looked in is held with what was found so far.
       intake.hurry();
       // Kept a minute, but nothing handed out for it can be run meanwhile.
@@ -3613,6 +3636,7 @@ export function createLauncherService(
     schemes,
     speakHistory,
     workSessions,
+    edgeTray,
     settings,
     reset,
     clearClipboard,

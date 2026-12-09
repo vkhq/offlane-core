@@ -363,6 +363,7 @@ export const LAUNCHER_IPC = {
   held: 'launcher:held',
   hide: 'launcher:hide',
   dragOut: 'launcher:drag-out',
+  edgeTray: 'launcher:edge-tray',
   holdFiles: 'launcher:hold-files',
   holdLink: 'launcher:hold-link',
   keepOpen: 'launcher:keep-open',

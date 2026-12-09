@@ -124,6 +124,7 @@ import type { MenuSearch } from './features/menuSearch';
 import type { IdleCloser } from './features/idleCloser';
 import type { WorkSessions } from './features/workSessions';
 import type { ShelfFeature } from './features/shelf';
+import type { EdgeTray } from './features/edgeTray';
 import type { Sound } from './features/sound';
 import type { WindowList } from './features/windowList';
 import type { TravelTime } from './features/travel';
@@ -262,6 +263,9 @@ export interface ActionDeps {
   >;
   /** Shelve Everything and Restore. Without it nothing is shelved here. */
   shelf?: Pick<ShelfFeature, 'shelve' | 'restore' | 'view' | 'forget'>;
+  /** The Top-Edge Tray's view and its rows, which are files. Without it
+   *  the tray isn't shown here. */
+  edgeTray?: Pick<EdgeTray, 'view' | 'clearCommand' | 'has' | 'lookup'>;
   /** Sound outputs and microphones. Without it none is changed here. */
   sound?: Pick<Sound, 'next' | 'form' | 'toggle' | 'unmute'>;
   /** Window List's lists and their rows out now. Without it no window is
@@ -385,6 +389,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     deps.quickRuns.offers(id) ||
     (deps.hints?.has(id) ?? false) ||
     (deps.recent?.has(id) ?? false) ||
+    (deps.edgeTray?.has(id) ?? false) ||
     (id === AUTOMATION_REFUSED_ID && deps.system.refused()) ||
     deps.store.calcEntry(id) !== undefined ||
     (deps.colours?.has(id) ?? false) ||
@@ -407,7 +412,8 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
 const fileOf = (itemId: string, deps: ActionDeps): FoundFile | undefined =>
   deps.files.lookup(itemId) ??
   deps.outputs.lookup(itemId) ??
-  deps.recent?.lookup(itemId);
+  deps.recent?.lookup(itemId) ??
+  deps.edgeTray?.lookup(itemId);
 
 /**
  * The files dragged out of the panel: a row's, or (by the hold's id) those
@@ -1846,6 +1852,10 @@ async function runCommand(
       return offered(deps.shelf).view();
     case 'command:forget-shelf':
       return offered(deps.shelf).forget();
+    case 'command:edge-tray':
+      return offered(deps.edgeTray).view();
+    case 'command:clear-edge-tray':
+      return offered(deps.edgeTray).clearCommand();
     case 'command:next-output':
       if (!deps.sound) throw new Error('That isn’t offered');
       return deps.sound.next();

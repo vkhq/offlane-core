@@ -38,6 +38,7 @@ export function fakeLauncherService() {
     lists: [],
     totals: { today: none, week: none, all: none },
   };
+  const tray = { items: [], full: false };
   const service = {
     state: answer('state', {
       enabledExternal: [],
@@ -148,6 +149,14 @@ export function fakeLauncherService() {
       deleteList: answer('workSessions.deleteList'),
       history: answer('workSessions.history', { sessions: [], more: false }),
       forgetHistory: answer('workSessions.forgetHistory'),
+    },
+    edgeTray: {
+      state: answer('edgeTray.state', async () => tray),
+      add: answer('edgeTray.add', async () => tray),
+      remove: answer('edgeTray.remove', async () => tray),
+      clear: answer('edgeTray.clear', async () => tray),
+      act: answer('edgeTray.act', async () => acted(undefined)),
+      zones: answer('edgeTray.zones', []),
     },
     settings: {
       state: answer('settings.state', state),

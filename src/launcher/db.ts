@@ -57,6 +57,10 @@ export const PAD_DIR = 'pad';
  *  own that only the shelf writes; it goes with the database, as nothing
  *  could read it without its key. */
 export const SHELF_FILE = 'shelf';
+/** And where the files in the Top-Edge Tray are, sealed the same way, as
+ *  their names say what the person was working on; only the tray writes
+ *  it. */
+export const EDGE_TRAY_FILE = 'edge-tray';
 
 /** Every file the database is made of, as names in the launcher's folder:
  *  SQLite keeps a write-ahead log and an index of it beside the file. */
@@ -69,6 +73,8 @@ export const DB_PATHS = [
   PAD_DIR,
   SHELF_FILE,
   `${SHELF_FILE}.tmp`,
+  EDGE_TRAY_FILE,
+  `${EDGE_TRAY_FILE}.tmp`,
 ] as const;
 
 /** Bumped with each change to the tables. */

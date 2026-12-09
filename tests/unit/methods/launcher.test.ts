@@ -118,6 +118,9 @@ const goodParams: Record<string, unknown> = {
   'launcher.workSessions.history': { before: 1_700_000_000_000 },
   'launcher.speakToType.history': { before: 40, query: 'invoice', limit: 10 },
   'launcher.speakToType.remove': { id: 3 },
+  'launcher.edgeTray.add': { paths: ['/Users/someone/Report.pdf'] },
+  'launcher.edgeTray.remove': { ids: ['a1b2c3'] },
+  'launcher.edgeTray.act': { action: 'airdrop', ids: ['a1b2c3'] },
 };
 
 describe('the launcher as methods', () => {
@@ -528,6 +531,24 @@ describe('the launcher as methods', () => {
       ['launcher.openPage', { route: '//example.com/' }],
       ['launcher.openPage', { route: '/history\n' }],
       ['launcher.holdFiles', { paths: ['/a'], add: true, via: 'net' }],
+      ['launcher.edgeTray.state', { all: true }],
+      ['launcher.edgeTray.add', {}],
+      ['launcher.edgeTray.add', { paths: [] }],
+      ['launcher.edgeTray.add', { paths: ['Report.pdf'] }],
+      ['launcher.edgeTray.add', { paths: ['/a\0b'] }],
+      ['launcher.edgeTray.add', { paths: '/Users/someone/a.pdf' }],
+      ['launcher.edgeTray.add', { paths: ['/a'], copy: true }],
+      ['launcher.edgeTray.remove', {}],
+      ['launcher.edgeTray.remove', { ids: [] }],
+      ['launcher.edgeTray.remove', { ids: ['/Users/someone/a.pdf'] }],
+      ['launcher.edgeTray.remove', { ids: Array(101).fill('a1') }],
+      ['launcher.edgeTray.clear', { ids: ['a1'] }],
+      ['launcher.edgeTray.act', {}],
+      ['launcher.edgeTray.act', { action: 'delete' }],
+      ['launcher.edgeTray.act', { action: 'drag', ids: 'a1' }],
+      ['launcher.edgeTray.act', { action: 'drag', ids: ['../a'] }],
+      ['launcher.edgeTray.act', { action: 'drag', paths: ['/a'] }],
+      ['launcher.edgeTray.zones', { display: 1 }],
     ];
     for (const [name, params] of refused) {
       test(`${name} ${JSON.stringify(params).slice(0, 60)}`, async () => {
@@ -627,6 +648,28 @@ describe('the launcher as methods', () => {
     });
     assert.deepEqual(calls, [
       { name: 'holdFiles', args: [['/Users/someone/a.mp4'], true, 'drop'] },
+    ]);
+  });
+
+  test('the tray is asked of by its ids and paths, as they came', async () => {
+    const { registry, calls } = made();
+    await registry.call('launcher.edgeTray.add', app, {
+      paths: ['/Users/someone/Report.pdf', '/Users/someone/Photos/'],
+    });
+    await registry.call('launcher.edgeTray.act', app, { action: 'drag' });
+    await registry.call('launcher.edgeTray.act', app, {
+      action: 'tool',
+      ids: ['a1', 'b2'],
+    });
+    await registry.call('launcher.edgeTray.remove', app, { ids: ['a1'] });
+    assert.deepEqual(calls, [
+      {
+        name: 'edgeTray.add',
+        args: [['/Users/someone/Report.pdf', '/Users/someone/Photos/']],
+      },
+      { name: 'edgeTray.act', args: ['drag', undefined] },
+      { name: 'edgeTray.act', args: ['tool', ['a1', 'b2']] },
+      { name: 'edgeTray.remove', args: [['a1']] },
     ]);
   });
 
