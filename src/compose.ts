@@ -96,6 +96,7 @@ import { addTweaksMethods } from './methods/tweaks';
 import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
 import { buttonMapperTweak } from './tweaks/buttonMapper';
+import { fillScreenTweak } from './tweaks/fillScreen';
 import { holdToQuitTweak } from './tweaks/holdToQuit';
 import { windowCyclerTweak } from './tweaks/windowCycler';
 import { launcherTweaks } from './tweaks/launcher';
@@ -1583,6 +1584,9 @@ export function composeCore(options: ComposeOptions): Core {
         hideOverlay: (id) => service.overlays.hide(id),
       }),
     );
+    // Fill Screen on the Green Button fills windows through Window
+    // Layouts, which remembers where each was for a second click.
+    tweaks.add(fillScreenTweak({ windows: () => service.layouts }));
     return {
       service,
       // Turned on, if it is, only once a screen can answer it.

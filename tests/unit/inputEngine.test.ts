@@ -24,11 +24,13 @@ import {
 } from '../../shared/tweaks/buttonMapper';
 import { BUTTON_MAPPER } from '../../shared/tweaks/catalog';
 import { optionsOf } from '../../shared/tweaks/decide';
+import { greenButtonRule } from '../../shared/tweaks/fillScreen';
 import { splitScrollRules } from '../../shared/tweaks/splitScroll';
 
 interface Binding {
   parse(rules: string): string | null;
   run(rules: string, events: string): string;
+  catchesFullScreen(facts: string): boolean;
 }
 
 /** What a mouse match carries: where the pointer was, or how much was
@@ -49,6 +51,8 @@ interface Done {
   press?: { key: number; mods: string[] } | 'caps-lock';
   matches?: Matched[];
   typed?: string;
+  /** How often the engine asked what was under a press. */
+  looked?: number;
 }
 
 type Event =
@@ -65,6 +69,8 @@ type Event =
       type: 'mouse-down' | 'mouse-up' | 'drag';
       button: number;
       mods?: string[];
+      /** What the pointer is on, as the tap would find it. */
+      under?: 'full-screen-button';
       x?: number;
       y?: number;
       at?: number;
@@ -1063,6 +1069,191 @@ describe('mouse buttons', () => {
       { type: 'flags', key: 58, mods: ['opt'], at: 100 },
     ]);
     assert.deepEqual(matches(tapped), []);
+  });
+});
+
+describe('a press kept to the green button', () => {
+  const app = 'com.example.notes';
+  const green = rulesOf({
+    mouse: { buttons: [{ ...greenButtonRule(), id: 'f/green' }], drags: [] },
+  });
+  const click = (
+    more: {
+      mods?: string[];
+      under?: 'full-screen-button';
+      button?: number;
+    } = {},
+  ): Event[] => [
+    { type: 'mouse-down', button: 0, at: 0, x: 30, y: 35, app, ...more },
+    { type: 'drag', button: more.button ?? 0, at: 20, x: 31, y: 35, app },
+    {
+      type: 'mouse-up',
+      button: more.button ?? 0,
+      at: 50,
+      x: 31,
+      y: 36,
+      app,
+    },
+  ];
+
+  it('is read, and refused without drop or with a target it doesn’t know', () => {
+    assert.equal(binding!.parse(green), null);
+    const good = JSON.parse(rulesOf({})) as Record<string, unknown>;
+    for (const button of [
+      { id: 'g', button: 0, target: 'full-screen-button' },
+      { id: 'g', button: 0, drop: true, target: 'dock' },
+      { id: 'g', button: 0, drop: true, target: true },
+    ]) {
+      const text = JSON.stringify({
+        ...good,
+        mouse: { buttons: [button], drags: [] },
+      });
+      assert.notEqual(binding!.parse(text), null, text);
+    }
+  });
+
+  it('a plain click on the button never reaches the app, and is said with where', () => {
+    const done = play(green, click({ under: 'full-screen-button' }));
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['drop', 'drop', 'drop'],
+    );
+    assert.deepEqual(matches(done), [
+      ['down', 'f/green', { x: 30, y: 35 }],
+      ['up', 'f/green', { x: 31, y: 36 }],
+    ]);
+    assert.equal(done[0].looked, 1);
+  });
+
+  it('a click anywhere else goes through, looked under once', () => {
+    const done = play(green, click());
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass', 'pass'],
+    );
+    assert.deepEqual(matches(done), []);
+    assert.equal(done[0].looked, 1);
+    // Its drags and release aren't looked under at all.
+    assert.equal(done[1].looked, undefined);
+    assert.equal(done[2].looked, undefined);
+  });
+
+  it('⌥-click on the button goes through, and nothing is looked for', () => {
+    for (const mods of [['opt'], ['cmd'], ['shift'], ['ctrl', 'opt']]) {
+      const done = play(green, click({ mods, under: 'full-screen-button' }));
+      assert.deepEqual(
+        done.map((d) => d.action),
+        ['pass', 'pass', 'pass'],
+        mods.join(),
+      );
+      assert.deepEqual(matches(done), []);
+      assert.equal(done[0].looked, undefined);
+    }
+  });
+
+  it('other buttons, and apps left out, are never looked under', () => {
+    const right = play(green, [
+      {
+        type: 'mouse-down',
+        button: 1,
+        at: 0,
+        x: 30,
+        y: 35,
+        app,
+        under: 'full-screen-button',
+      },
+    ]);
+    assert.deepEqual(right[0], { action: 'pass', matches: [], typed: '' });
+    const only = rulesOf({
+      mouse: {
+        buttons: [
+          { ...greenButtonRule(), id: 'f/green', apps: { except: [app] } },
+        ],
+        drags: [],
+      },
+    });
+    const left = play(only, click({ under: 'full-screen-button' }));
+    assert.equal(left[0].action, 'pass');
+    assert.equal(left[0].looked, undefined);
+  });
+
+  it('a release kept goes the same way once the rule is gone', () => {
+    const done = play(green, [
+      {
+        type: 'mouse-down',
+        button: 0,
+        at: 0,
+        x: 30,
+        y: 35,
+        app,
+        under: 'full-screen-button',
+      },
+      { type: 'rules', rules: rulesOf({}) },
+      { type: 'mouse-up', button: 0, at: 50, x: 30, y: 35, app },
+    ]);
+    assert.equal(done[0].action, 'drop');
+    assert.equal(done[2].action, 'drop');
+  });
+
+  it('two rules kept to the button look under the press only once', () => {
+    const two = rulesOf({
+      mouse: {
+        buttons: [
+          { ...greenButtonRule(), id: 'f/green', apps: { only: ['x.y'] } },
+          { ...greenButtonRule(), id: 'g/green', apps: { only: [app] } },
+        ],
+        drags: [],
+      },
+    });
+    const done = play(two, click({ under: 'full-screen-button' }));
+    assert.equal(done[0].looked, 1);
+    assert.deepEqual(
+      matches(done).map(([kind, id]) => [kind, id]),
+      [
+        ['down', 'g/green'],
+        ['up', 'g/green'],
+      ],
+    );
+  });
+});
+
+describe('what is under a press', () => {
+  const button = {
+    role: 'AXButton',
+    subrole: 'AXFullScreenButton',
+    inWindow: true,
+    windowSubrole: 'AXStandardWindow',
+    fullScreen: false,
+    sizable: true,
+    movable: true,
+  };
+  const catches = (facts: object) =>
+    binding!.catchesFullScreen(JSON.stringify(facts));
+
+  it('the green button of an ordinary window is caught', () => {
+    assert.equal(catches(button), true);
+  });
+
+  it('anything else is left alone', () => {
+    const others: object[] = [
+      { ...button, subrole: 'AXZoomButton' },
+      { ...button, subrole: 'AXCloseButton' },
+      { ...button, subrole: 'AXMinimizeButton' },
+      { ...button, role: 'AXGroup' },
+      { ...button, inWindow: false },
+      { ...button, windowSubrole: 'AXDialog' },
+      { ...button, windowSubrole: 'AXFloatingWindow' },
+      { ...button, windowSubrole: '' },
+      // In full screen, the button takes it out again.
+      { ...button, fullScreen: true },
+      // A window that couldn't be filled keeps its click.
+      { ...button, sizable: false },
+      { ...button, movable: false },
+      {},
+    ];
+    for (const facts of others) {
+      assert.equal(catches(facts), false, JSON.stringify(facts));
+    }
   });
 });
 

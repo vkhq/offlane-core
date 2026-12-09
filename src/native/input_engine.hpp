@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <map>
@@ -389,12 +390,18 @@ struct WordRule {
 constexpr int kLeftButton = 0;
 constexpr int kMaxButton = 31;
 
+// What a button rule may be kept to, which the tap looks for under the
+// pointer as the button goes down: anywhere, or a window's green button
+// where it would take the window into full screen.
+enum ButtonTarget { kAnywhere = 0, kFullScreenButton = 1 };
+
 struct ButtonRule {
   std::string id;
   int button = 0;
   uint32_t mods = 0;
   bool up = false;    // Also say when it is let go of.
   bool drop = false;  // The press, its drags and its release never reach the app.
+  ButtonTarget target = kAnywhere;  // Only a press on this; it needs drop.
   AppFilter apps;
 };
 
@@ -607,6 +614,17 @@ inline const Json *List(const Json &root, const char *name, size_t max) {
   return list;
 }
 
+// A button rule's target, if it names one.
+inline bool ReadTarget(const Json *value, ButtonTarget *target) {
+  if (!value) return true;
+  if (value->type != Json::String) return false;
+  if (value->string == "full-screen-button") {
+    *target = kFullScreenButton;
+    return true;
+  }
+  return false;
+}
+
 inline bool ReadButton(const Json *value, int *button) {
   if (!value || value->type != Json::Number) return false;
   double n = value->number;
@@ -816,12 +834,18 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
     if (item.type != Json::Object || !detail::ReadId(item, &rule.id) || !fresh(rule.id) ||
         !detail::ReadButton(item.Field("button"), &rule.button) || !detail::ReadMods(item.Field("mods"), &rule.mods) ||
         !detail::ReadFlag(item.Field("up"), &rule.up) || !detail::ReadFlag(item.Field("drop"), &rule.drop) ||
-        !detail::ReadApps(item, &rule.apps)) {
+        !detail::ReadTarget(item.Field("target"), &rule.target) || !detail::ReadApps(item, &rule.apps)) {
       Fail(error, "mouse");
       return nullptr;
     }
-    // A rule that dropped every plain click would leave no way to click.
-    if (rule.drop && rule.button == kLeftButton && !(rule.mods & kExactMods)) { Fail(error, "mouse"); return nullptr; }
+    // A target is looked for only to keep the press from what it is on.
+    if (rule.target != kAnywhere && !rule.drop) { Fail(error, "mouse"); return nullptr; }
+    // A rule that dropped every plain click would leave no way to click;
+    // one kept to a target leaves every other click alone.
+    if (rule.drop && rule.target == kAnywhere && rule.button == kLeftButton && !(rule.mods & kExactMods)) {
+      Fail(error, "mouse");
+      return nullptr;
+    }
     rules->buttons.push_back(std::move(rule));
   }
   for (const auto &item : drags->items) {
@@ -1007,6 +1031,11 @@ struct MouseEvent {
   // Where the pointer is, in points from the top left of the main display.
   double x = 0, y = 0;
   double at = 0;
+  // Whether a target is under the pointer. Asked only as a button goes
+  // down, only for a rule kept to that target that matches otherwise, and
+  // at most once for each target, as it asks macOS and takes time. Left
+  // out, nothing is.
+  std::function<bool(ButtonTarget)> under;
 };
 
 struct ScrollEvent {
@@ -1201,10 +1230,20 @@ class Engine {
       outcome.action = Outcome::kDrop;
       return outcome;
     }
+    // What is under the pointer, asked for once for each target.
+    std::map<ButtonTarget, bool> looked;
+    auto under = [&event, &looked](ButtonTarget target) {
+      auto seen = looked.find(target);
+      if (seen != looked.end()) return seen->second;
+      bool there = event.under && event.under(target);
+      looked[target] = there;
+      return there;
+    };
     for (const auto &rule : rules->buttons) {
       if (!rule.drop || rule.button != event.button || !ModsMatch(rule.mods, event.mods) || !rule.apps.Allows(app)) {
         continue;
       }
+      if (rule.target != kAnywhere && !under(rule.target)) continue;
       outcome.action = Outcome::kDrop;
       droppedButtons_[event.button] = rule.id;
       outcome.matches.push_back(Match::At("down", rule.id, event));

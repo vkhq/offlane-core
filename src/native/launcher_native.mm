@@ -339,6 +339,8 @@ void RegisterButtonMapper(napi_env env, napi_value exports);
 void RegisterWindowCycler(napi_env env, napi_value exports);
 // Where the caret is in the field being typed in (caret.mm).
 void RegisterCaret(napi_env env, napi_value exports);
+// windowAt, setWindowFrameAt and pressFullScreenButtonAt (window_button.mm).
+void RegisterWindowButton(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -374,5 +376,6 @@ NAPI_MODULE_INIT() {
   RegisterButtonMapper(env, exports);
   RegisterWindowCycler(env, exports);
   RegisterCaret(env, exports);
+  RegisterWindowButton(env, exports);
   return exports;
 }

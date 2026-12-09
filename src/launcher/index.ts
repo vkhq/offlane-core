@@ -619,6 +619,9 @@ export interface LauncherService {
   tidy: LauncherTidy;
   /** Saving and forgetting the displays' arrangement, for its tweak. */
   displays: Pick<DisplayKeeper, 'save' | 'forget'>;
+  /** Window Layouts' green button, for its tweak: it fills a window, and
+   *  remembers where it was, as the layout commands do. */
+  layouts: Pick<WindowLayouts, 'canFillAt' | 'greenButton'>;
   /** Overlays on its screen, for tweaks that show a HUD or a list: shown
    *  in place of any with the same id, and whether it was asked for. A
    *  press on one comes to `onPress`, with the row's id or null. */
@@ -3251,6 +3254,7 @@ export function createLauncherService(
     expansions,
     tidy,
     displays,
+    layouts: windows,
     overlays: {
       show: (view, onPress) => face.showOverlay?.(view, onPress) ?? false,
       hide: (id) => face.hideOverlay?.(id),
