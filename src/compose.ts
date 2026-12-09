@@ -97,6 +97,7 @@ import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
 import { buttonMapperTweak } from './tweaks/buttonMapper';
 import { dockClickTweak } from './tweaks/dockClick';
+import { edgeSnapTweak } from './tweaks/edgeSnap';
 import { fillScreenTweak } from './tweaks/fillScreen';
 import { finderKeysTweak } from './tweaks/finderKeys';
 import { holdToQuitTweak } from './tweaks/holdToQuit';
@@ -1599,6 +1600,15 @@ export function composeCore(options: ComposeOptions): Core {
     // Fill Screen on the Green Button fills windows through Window
     // Layouts, which remembers where each was for a second click.
     tweaks.add(fillScreenTweak({ windows: () => service.layouts }));
+    // Drag to the Edge to Snap reads and moves windows through Window
+    // Layouts too, and shows where one will go on the launcher's screen.
+    tweaks.add(
+      edgeSnapTweak({
+        windows: () => service.layouts,
+        overlay: (view) => service.overlays.show(view),
+        hideOverlay: (id) => service.overlays.hide(id),
+      }),
+    );
     return {
       service,
       // Turned on, if it is, only once a screen can answer it.
