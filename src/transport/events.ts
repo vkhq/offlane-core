@@ -11,7 +11,11 @@
 
 import type { CallOutcome, CoreError } from '../../shared/core/errors';
 import { onConnection, type OwnerKey } from '../../shared/core/owner';
-import { mayHold, type Principal } from '../../shared/core/principal';
+import {
+  mayHold,
+  type Principal,
+  type PrincipalKind,
+} from '../../shared/core/principal';
 import type { Scope } from '../../shared/core/scopes';
 import {
   EVENT_METHOD,
@@ -94,6 +98,9 @@ const FORBIDDEN: CoreError = {
   message: 'This connection may not follow one of these topics.',
 };
 
+/** Calls as a connection starts following a topic it didn't before. */
+export type FollowListener = (topic: Topic, principal: Principal) => void;
+
 /** Whether a follower holds `scope`, counting only scopes its kind may
  *  ever hold, as the method table does. */
 const holds = (follower: Follower, scope: Scope) =>
@@ -110,6 +117,7 @@ export class EventRouter {
   /** The last state told of each state topic, as JSON. */
   readonly #lastState = new Map<Topic, string>();
   readonly #unknown = new Set<string>();
+  readonly #followListeners = new Set<FollowListener>();
 
   constructor(options: EventRouterOptions = {}) {
     this.#options = options;
@@ -117,7 +125,38 @@ export class EventRouter {
 
   /** Starts keeping the subscriptions of a connection that was let in. */
   attach = (follower: Follower, sink: EventSink): ConnectionEvents =>
-    new Subscriber(follower, sink, this.#options, this.#byTopic);
+    new Subscriber(follower, sink, this.#options, this.#byTopic, (topic) =>
+      this.#followed(topic, follower.principal),
+    );
+
+  /** Whether a connection of `kind` follows `topic` now and may hear it, so
+   *  an event on it would reach that client rather than no one. */
+  follows(topic: Topic, kind: PrincipalKind): boolean {
+    const scope = topicRules[topic].scope;
+    for (const subscriber of this.#byTopic.get(topic) ?? []) {
+      if (subscriber.principal.kind === kind && subscriber.holds(scope)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Calls `listener` each time a connection starts following a topic; the
+   *  function given back stops that. */
+  onFollow(listener: FollowListener): () => void {
+    this.#followListeners.add(listener);
+    return () => void this.#followListeners.delete(listener);
+  }
+
+  #followed(topic: Topic, principal: Principal) {
+    for (const listener of this.#followListeners) {
+      try {
+        listener(topic, principal);
+      } catch (error) {
+        this.#log(`Telling of a topic followed failed: ${String(error)}`);
+      }
+    }
+  }
 
   /** Connections following at least one topic, for status and tests. */
   get followers(): number {
@@ -192,6 +231,7 @@ class Subscriber implements ConnectionEvents {
   readonly #sink: EventSink;
   readonly #options: EventRouterOptions;
   readonly #byTopic: Map<Topic, Set<Subscriber>>;
+  readonly #onFollow: (topic: Topic) => void;
   readonly #topics = new Set<Topic>();
   /** Jobs it was told of, by family, so it also hears when each goes. */
   readonly #seen = new Map<JobFamily, Set<string>>();
@@ -206,11 +246,23 @@ class Subscriber implements ConnectionEvents {
     sink: EventSink,
     options: EventRouterOptions,
     byTopic: Map<Topic, Set<Subscriber>>,
+    onFollow: (topic: Topic) => void,
   ) {
     this.#follower = follower;
     this.#sink = sink;
     this.#options = options;
     this.#byTopic = byTopic;
+    this.#onFollow = onFollow;
+  }
+
+  /** Who this connection is. */
+  get principal(): Principal {
+    return this.#follower.principal;
+  }
+
+  /** Whether this connection holds `scope`, as an event would be checked. */
+  holds(scope: Scope): boolean {
+    return !this.#closed && !this.#sink.closed && holds(this.#follower, scope);
   }
 
   call(method: string, params: unknown): CallOutcome | null {
@@ -234,7 +286,17 @@ class Subscriber implements ConnectionEvents {
       ) {
         return { error: FORBIDDEN };
       }
-      for (const topic of topics) this.#follow(topic);
+      const added = topics.filter((topic) => this.#follow(topic));
+      // Told once the answer has gone, so an event sent because of it never
+      // reaches the client before the answer to its subscribe.
+      if (added.length > 0) {
+        setImmediate(() => {
+          if (this.#closed) return;
+          for (const topic of added) {
+            if (this.#topics.has(topic)) this.#onFollow(topic);
+          }
+        });
+      }
     } else {
       for (const topic of topics) this.#unfollow(topic);
     }
@@ -351,8 +413,9 @@ class Subscriber implements ConnectionEvents {
     this.#timer = null;
   }
 
-  #follow(topic: Topic) {
-    if (this.#topics.has(topic)) return;
+  /** Follows `topic`; true if it wasn't followed before. */
+  #follow(topic: Topic): boolean {
+    if (this.#topics.has(topic)) return false;
     this.#topics.add(topic);
     let set = this.#byTopic.get(topic);
     if (!set) {
@@ -360,6 +423,7 @@ class Subscriber implements ConnectionEvents {
       this.#byTopic.set(topic, set);
     }
     set.add(this);
+    return true;
   }
 
   #unfollow(topic: Topic) {

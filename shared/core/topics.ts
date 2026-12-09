@@ -42,6 +42,25 @@ export const LAGGED_TOPIC = 'lagged';
 export const APP_SHOW_TOPIC = 'app:show';
 
 /**
+ * Asks the desktop app to do what the person asked of Offlane through macOS:
+ * opening it again from the Dock, the Finder or a launcher, an offlane://
+ * link, or files opened with it. The core is a process of the app's own
+ * bundle, so macOS may hand any of these to the core rather than the app; the
+ * core passes each on here, in the order they came, or starts the app and
+ * passes them on once it follows this topic.
+ */
+export const APP_OPEN_TOPIC = 'app:open';
+
+/** What `app:open` carries. */
+export type AppOpenRequest =
+  /** Offlane was opened again: show the app's window. */
+  | { kind: 'reopen' }
+  /** An offlane:// link was opened. */
+  | { kind: 'link'; url: string }
+  /** Files were opened with Offlane, as full paths, in the order given. */
+  | { kind: 'files'; files: string[] };
+
+/**
  * How a topic is sent.
  * - `job`: one job moved on or went; told only to callers that may see it.
  * - `state`: the whole of something as it is now. The same state twice in a
@@ -130,6 +149,9 @@ export const topicRules = Object.freeze({
   [IPC.sessionsChanged]: { scope: 'history', kind: 'ping' },
   // Only for the app, which alone holds what stops and starts the core.
   [APP_SHOW_TOPIC]: { scope: 'core.control', kind: 'stream' },
+  // The same: only the app may be asked to show itself or open what the
+  // person opened, and a link or files may name what is the person's.
+  [APP_OPEN_TOPIC]: { scope: 'core.control', kind: 'stream' },
   // What `usage.state` answers, told whenever it changes.
   [USAGE_TOPIC]: { scope: 'usage', kind: 'state' },
   // What `account.get` answers, told whenever it changes. Never a token.
@@ -159,6 +181,7 @@ export type Topic =
   | typeof ENGINE_DOWNLOADS_IPC.changed
   | typeof MAC_IPC.changed
   | typeof APP_SHOW_TOPIC
+  | typeof APP_OPEN_TOPIC
   | typeof USAGE_TOPIC
   | typeof ACCOUNT_TOPIC
   | typeof TWEAKS_TOPIC

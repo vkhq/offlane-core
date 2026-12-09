@@ -17,6 +17,8 @@ import { ownerKey, type OwnerKey } from '../shared/core/owner';
 import { scopesFor, type Principal } from '../shared/core/principal';
 import { grantableScopes, type Scope } from '../shared/core/scopes';
 import {
+  APP_OPEN_TOPIC,
+  APP_SHOW_TOPIC,
   isTopic,
   jobIdOf,
   LAGGED_TOPIC,
@@ -116,6 +118,42 @@ test('every topic the core says has a rule, and every rule a known scope', () =>
   }
   assert.ok(!isTopic(LAGGED_TOPIC), 'lagged is told, never followed');
   assert.ok(!isTopic('toString'), 'only the table’s own names');
+});
+
+test('says whether the app follows a topic, and tells of each topic newly followed once answered', async () => {
+  const { router } = routerWith();
+  const followed: string[] = [];
+  router.onFollow((topic, principal) =>
+    followed.push(`${principal.kind} ${topic}`),
+  );
+  assert.equal(router.follows(APP_OPEN_TOPIC, 'app'), false);
+  // A launcher may not follow it at all; a grant neither.
+  const launcher = router.attach(
+    follower('c1', { kind: 'launcher' }),
+    fakeSink(),
+  );
+  const refused = subscribe(launcher, [APP_OPEN_TOPIC]);
+  assert.equal(
+    refused && 'error' in refused && refused.error.code,
+    ErrorCode.forbidden,
+  );
+  const app = router.attach(follower('c2', APP), fakeSink());
+  assert.ok(subscribe(app, [APP_OPEN_TOPIC, APP_SHOW_TOPIC]));
+  // Only after the answer has gone.
+  assert.deepEqual(followed, []);
+  assert.equal(router.follows(APP_OPEN_TOPIC, 'app'), true);
+  assert.equal(router.follows(APP_OPEN_TOPIC, 'launcher'), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(followed, [
+    `app ${APP_OPEN_TOPIC}`,
+    `app ${APP_SHOW_TOPIC}`,
+  ]);
+  // Following again is nothing new.
+  subscribe(app, [APP_OPEN_TOPIC]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(followed.length, 2);
+  app.close();
+  assert.equal(router.follows(APP_OPEN_TOPIC, 'app'), false);
 });
 
 test('a grant may follow only topics under scopes a grant may hold', () => {
