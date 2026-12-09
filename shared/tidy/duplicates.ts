@@ -484,3 +484,26 @@ export function foundText(
       : `${similar.groups === 1 ? '1 group' : `${similar.groups.toLocaleString('en-GB')} groups`} of similar pictures`;
   return `${copies} and ${alike}.`;
 }
+
+/** A scan's answer: what each kind adds up to. The groups are read a page
+ *  at a time with `groups`. */
+export interface DuplicateReport {
+  scannedAt: number;
+  smallest: number;
+  pictures: boolean;
+  places: { place: DuplicatePlace; state: DuplicatePlaceState }[];
+  same: { groups: number; files: number; spareBytes: number };
+  similar: { groups: number; files: number; spareBytes: number };
+  /** False where there was more than one scan looks at. */
+  whole: boolean;
+  text: string;
+  /** Said when macOS kept a place from the scan; null otherwise. */
+  blocked: string | null;
+}
+
+/** A page of groups, the most space won back first. */
+export interface DuplicatePage {
+  groups: DuplicateGroup[];
+  total: number;
+  next: number | null;
+}

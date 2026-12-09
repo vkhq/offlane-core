@@ -52,6 +52,7 @@ import type { CoreElectron } from '../src/electron/types';
 import { addCoreMethods } from '../src/methods/core';
 import { addLauncherMethods } from '../src/methods/launcher';
 import { addPadMethods } from '../src/methods/pad';
+import { addTidyMethods } from '../src/methods/tidy';
 import {
   chooseVerifyPeer,
   DEV_SECRET_FILE,
@@ -1182,6 +1183,14 @@ describe('the API schema', { timeout: 60_000 }, () => {
       pad: new Proxy({} as Parameters<typeof addPadMethods>[1]['pad'], {
         get: () => () => assert.fail('never run'),
       }),
+    });
+    // And Disk Tidy's, which come with it too.
+    const never = new Proxy(
+      {},
+      { get: () => () => assert.fail('never run') },
+    ) as never;
+    addTidyMethods(core.registry, {
+      tidy: { disk: never, duplicates: never, apps: never },
     });
     // So are the core's own, which its process adds with its life.
     addCoreMethods(core.registry, {

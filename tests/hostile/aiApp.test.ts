@@ -388,6 +388,13 @@ describe('a prompt-injected AI app', { timeout: 120_000 }, () => {
       'pad.get',
       'tweaks.list',
       'tweaks.set',
+      'tidy.scan',
+      'tidy.items',
+      'tidy.trash',
+      'tidy.emptyTrash',
+      'tidy.duplicates.trash',
+      'tidy.apps.scan',
+      'tidy.apps.trash',
       'pdf.open',
     ]) {
       if (!served.core.registry.has(name)) continue;

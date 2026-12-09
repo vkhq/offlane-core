@@ -88,6 +88,7 @@ import { addGrantMethods } from './methods/grants';
 import { addJobMethods } from './methods/jobs';
 import { addLauncherMethods } from './methods/launcher';
 import { addPadMethods } from './methods/pad';
+import { addTidyMethods } from './methods/tidy';
 import { toolRows } from './launcher/ordered';
 import { addMacMethods } from './methods/mac';
 import { addTweaksMethods } from './methods/tweaks';
@@ -1452,6 +1453,8 @@ export function composeCore(options: ComposeOptions): Core {
     });
     // Pad's pages live in the launcher's database, which the service owns.
     addPadMethods(registry, { pad: service.pad });
+    // Disk Tidy's parts are the service's, as it knows the apps.
+    addTidyMethods(registry, { tidy: service.tidy });
     // The switches that changed the Mac before Tweaks, which the launcher
     // still keeps and runs, are listed with the rest.
     for (const tweak of launcherTweaks(service)) tweaks.add(tweak);

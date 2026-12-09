@@ -28,12 +28,17 @@ import {
   TIDY_RULES,
   type TidyGroup,
   type TidyItem,
+  type TidyMoved,
+  type TidyPage,
+  type TidyReport,
   type TidyRule,
   type TidyRuleId,
   tickedAtFirst,
   tidyRule,
 } from '../../shared/tidy/rules';
 import { measure } from '../launcher/features/appRemover';
+
+export type { TidyMoved, TidyPage, TidyReport };
 
 /** Most entries counted for one thing's size: past this it is said to be
  *  at least what was counted, so one huge folder never holds the scan up
@@ -59,37 +64,6 @@ export interface DiskTidyDeps {
   /** Empties the Trash, as Finder does. */
   emptyTrash: () => Promise<void>;
   now?: () => number;
-}
-
-/** A scan's answer: one group for each rule, and what they add up to. The
- *  things found are read a page at a time with `items`. */
-export interface TidyReport {
-  scannedAt: number;
-  /** The age, in days, Downloads were found older than. */
-  downloadAge: number;
-  groups: TidyGroup[];
-  count: number;
-  bytes: number;
-  /** What may go now, of that. */
-  movableBytes: number;
-  /** Said when a private place was kept from the scan; null otherwise. */
-  fullDiskAccess: string | null;
-}
-
-/** A page of what a scan found, biggest first within each rule. */
-export interface TidyPage {
-  items: TidyItem[];
-  total: number;
-  /** Where the next page starts; null at the end. */
-  next: number | null;
-}
-
-/** What moving to the Trash did. */
-export interface TidyMoved {
-  moved: number;
-  left: number;
-  bytes: number;
-  text: string;
 }
 
 /** One thing found, with where it is, kept here. */
