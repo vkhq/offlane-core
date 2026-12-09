@@ -107,6 +107,7 @@ import {
   keyChatterFilterTweak,
 } from './tweaks/chatterFilters';
 import { typedExpansionsTweak } from './tweaks/typedExpansions';
+import { characterNamesTweak } from './tweaks/characterNames';
 import { macosFromDarwin } from '../shared/tweaks/decide';
 import { deepLinkFor } from '../shared/launcher/deepLink';
 import { TWEAKS_TOPIC, type NeedState } from '../shared/tweaks/types';
@@ -1551,6 +1552,16 @@ export function composeCore(options: ComposeOptions): Core {
     // Typed Expansions watches for the snippets' keywords, which the
     // launcher keeps; Tweaks keeps whether it is on, and runs it.
     tweaks.add(typedExpansionsTweak(service.expansions));
+    // Characters by name come from Character Finder, which the launcher
+    // keeps, and the list shows on the launcher's screen.
+    tweaks.add(
+      characterNamesTweak({
+        names: service.characterNames,
+        native: launcherNative,
+        overlay: (view, onPress) => service.overlays.show(view, onPress),
+        hideOverlay: (id) => service.overlays.hide(id),
+      }),
+    );
     // Hold to Quit shows its HUD on the launcher's screen, and knows the
     // apps left alone by name from the launcher's list of apps.
     tweaks.add(

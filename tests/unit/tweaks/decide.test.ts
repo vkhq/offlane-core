@@ -226,6 +226,7 @@ describe('the tweaks there are', () => {
       'in',
       'on',
       'for',
+      'by',
       'while',
     ]);
     for (const one of TWEAK_SPECS) {
