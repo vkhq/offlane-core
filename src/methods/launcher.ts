@@ -300,8 +300,8 @@ function accessMethods(
         clearTimeout(timer);
         resolve(granted);
       };
+      // Not unref'd: the call waits on it, and it is cleared on an answer.
       const timer = setTimeout(() => end(false), access?.askMs ?? ASK_MS);
-      timer.unref?.();
       try {
         const asking = part.probeAsk?.('accessibility', (answer) =>
           end(answer === 'granted'),
