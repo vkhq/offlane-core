@@ -218,6 +218,17 @@ export const WINDOW_CYCLER: TweakSpec = {
   ],
 };
 
+export const FILL_SCREEN_GREEN_BUTTON: TweakSpec = {
+  id: 'fill-screen-green-button',
+  group: 'windows',
+  title: 'Fill Screen on the Green Button',
+  detail:
+    'Makes a window’s green button fill the screen instead of going full screen; click it again to put the window back, or hold ⌥ as you click for what macOS does.',
+  // Keeping the click from the app needs a tap that may drop it, and
+  // finding the button and moving the window need Accessibility.
+  needs: ['input-monitoring', 'accessibility'],
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
@@ -234,6 +245,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   CLICK_CHATTER_FILTER,
   CLOSE_LAST_WINDOW_QUITS,
   WINDOW_CYCLER,
+  FILL_SCREEN_GREEN_BUTTON,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,
 ];

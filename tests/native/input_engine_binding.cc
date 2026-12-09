@@ -9,13 +9,20 @@
 //   run(rules, events)    plays events (JSON) through one engine, and gives
 //                         back what it did with each (JSON): keys, media
 //                         keys, mouse buttons, drags and scrolling. The
-//                         first rules are pushed at time 0.
+//                         first rules are pushed at time 0. A press may say
+//                         what is `under` it, and is then said to have
+//                         `looked` as often as the engine asked.
+//   catchesFullScreen(facts)
+//                         whether a click with these facts (JSON) under it
+//                         is caught on a window's green button
+//                         (src/native/window_button.hpp).
 #include <node_api.h>
 
 #include <cstdio>
 #include <string>
 
 #include "../../src/native/input_engine.hpp"
+#include "../../src/native/window_button.hpp"
 
 namespace {
 
@@ -161,6 +168,7 @@ napi_value Run(napi_env env, napi_callback_info info) {
     }
     input::Outcome outcome;
     bool scrolled = false;
+    int looked = 0;
     if (type == "mouse-down" || type == "mouse-up" || type == "drag") {
       input::MouseEvent event;
       event.type = type == "mouse-down" ? input::MouseEvent::kDown
@@ -171,6 +179,11 @@ napi_value Run(napi_env env, napi_callback_info info) {
       event.x = number("x");
       event.y = number("y");
       event.at = number("at");
+      std::string under = text("under");
+      event.under = [&under, &looked](input::ButtonTarget target) {
+        looked++;
+        return target == input::kFullScreenButton && under == "full-screen-button";
+      };
       outcome = engine.Button(event, app);
     } else if (type == "media") {
       input::MediaEvent event;
@@ -247,11 +260,41 @@ napi_value Run(napi_env env, napi_callback_info info) {
       }
       out += "]";
     }
-    out += "],\"typed\":";
+    out += "]";
+    if (looked) out += ",\"looked\":" + std::to_string(looked);
+    out += ",\"typed\":";
     Quote(Utf8Of(engine.Typed(app)), &out);
     out += "}";
   }
   return MakeString(env, out + "]");
+}
+
+napi_value CatchesFullScreen(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  input::Json json;
+  window_button::Facts facts;
+  if (argc >= 1 && input::JsonReader(ArgString(env, argv[0])).Read(&json) && json.type == input::Json::Object) {
+    auto text = [&](const char *name) {
+      const input::Json *value = json.Field(name);
+      return value && value->type == input::Json::String ? value->string : std::string();
+    };
+    auto flag = [&](const char *name) {
+      const input::Json *value = json.Field(name);
+      return value && value->boolean;
+    };
+    facts.role = text("role");
+    facts.subrole = text("subrole");
+    facts.inWindow = flag("inWindow");
+    facts.windowSubrole = text("windowSubrole");
+    facts.fullScreen = flag("fullScreen");
+    facts.sizable = flag("sizable");
+    facts.movable = flag("movable");
+  }
+  napi_value result;
+  napi_get_boolean(env, window_button::CatchesFullScreen(facts), &result);
+  return result;
 }
 
 }  // namespace
@@ -262,5 +305,7 @@ NAPI_MODULE_INIT() {
   napi_set_named_property(env, exports, "parse", fn);
   napi_create_function(env, "run", NAPI_AUTO_LENGTH, Run, nullptr, &fn);
   napi_set_named_property(env, exports, "run", fn);
+  napi_create_function(env, "catchesFullScreen", NAPI_AUTO_LENGTH, CatchesFullScreen, nullptr, &fn);
+  napi_set_named_property(env, exports, "catchesFullScreen", fn);
   return exports;
 }

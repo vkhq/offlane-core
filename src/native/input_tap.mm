@@ -31,6 +31,9 @@
 // Turns Caps Lock on or off, for a combo key pressed alone; in
 // caps_lock.mm.
 bool ToggleCapsLock();
+// Whether a press there is on a window's green button where it would take
+// the window into full screen; in window_button.mm.
+bool FullScreenButtonAt(double x, double y);
 
 namespace {
 
@@ -259,6 +262,10 @@ CGEventRef Clicked(CGEventType type, CGEventRef event) {
   mouse.x = point.x;
   mouse.y = point.y;
   mouse.at = UptimeMs();
+  // Looked for only where a rule kept to it would otherwise match.
+  mouse.under = [point](input::ButtonTarget target) {
+    return target == input::kFullScreenButton && FullScreenButtonAt(point.x, point.y);
+  };
   std::string app = Front();
   input::Outcome outcome = gEngine.Button(mouse, app);
   SendMatches(outcome.matches, app);

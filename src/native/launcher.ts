@@ -103,6 +103,33 @@ export interface LauncherNative {
     frame: { x: number; y: number; width: number; height: number };
     visible: { x: number; y: number; width: number; height: number };
   }[];
+  /** The window under a point, as focusedWindow gives the one in front
+   *  (window_button.mm beside this); null without Accessibility, or with
+   *  no window there. These three are missing from a native part built
+   *  before there were any: then the green button is left alone. */
+  windowAt?(
+    x: number,
+    y: number,
+  ): {
+    pid: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    resizable: boolean;
+    fullScreen: boolean;
+  } | null;
+  /** Moves the window under a point, if it is still that app's; where
+   *  the app then left it, or null. */
+  setWindowFrameAt?(
+    x: number,
+    y: number,
+    pid: number,
+    frame: { x: number; y: number; width: number; height: number },
+  ): { x: number; y: number; width: number; height: number } | null;
+  /** Presses the green button under a point, as a click there would;
+   *  whether there was one to press. */
+  pressFullScreenButtonAt?(x: number, y: number): boolean;
   /** Every app with a place in the Dock that isn't hidden, with its
    *  windows in the order Accessibility lists them; one that can't be laid
    *  out is a null, so that each keeps its place (window_sets.mm beside

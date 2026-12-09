@@ -38,6 +38,11 @@ import {
   startSelection,
 } from '../../../shared/windows/grid';
 import {
+  carriedPoint,
+  greenButtonStep,
+  type Point,
+} from '../../../shared/tweaks/fillScreen';
+import {
   layoutOf,
   WINDOW_MORE_COMMANDS,
   type WindowCommandId,
@@ -101,6 +106,9 @@ export interface WindowLayoutDeps {
     | 'screens'
     | 'appWindows'
     | 'setAppWindowFrame'
+    | 'windowAt'
+    | 'setWindowFrameAt'
+    | 'pressFullScreenButtonAt'
   > | null;
   /** Whether Offlane has Accessibility; has macOS ask, if `ask`. */
   trusted: (ask: boolean) => boolean;
@@ -135,6 +143,12 @@ export interface WindowLayoutDeps {
 }
 
 const note = (toast: string): RunDone => ({ kind: 'done', hide: false, toast });
+
+/** What a click on the green button came to: the window filled, or put
+ *  back, the button pressed as macOS would have, or nothing. */
+export type GreenButtonDone = 'filled' | 'restored' | 'pressed' | 'nothing';
+
+const xy = (point: Point): [number, number] => [point.x, point.y];
 
 const ACCESSIBILITY =
   'Moving windows needs Accessibility. Allow it in Settings › Launcher.';
@@ -355,6 +369,69 @@ export class WindowLayouts {
     this.stack = restored(this.stack, window.pid, window.frame, moved);
     this.last = null;
     return { kind: 'done', hide: true };
+  }
+
+  // ---- The green button
+
+  /** Whether this Mac can fill the window under a green button. */
+  canFillAt(): boolean {
+    const native = this.deps.native();
+    return Boolean(
+      native?.windowAt && native.setWindowFrameAt && native.screens,
+    );
+  }
+
+  /**
+   * A click on the green button at `at` was kept from its app: the window
+   * fills its display's visible part, or goes back to where it was before
+   * it was filled, as the button toggles. Where that can't be done, the
+   * button is pressed, as the click would have, so the click is never
+   * simply lost. What was done.
+   */
+  greenButton(at: Point): GreenButtonDone {
+    const native = this.deps.native();
+    if (!native?.windowAt || !native.setWindowFrameAt || !native.screens) {
+      return 'nothing';
+    }
+    const press = (): GreenButtonDone =>
+      native.pressFullScreenButtonAt?.(at.x, at.y) === true
+        ? 'pressed'
+        : 'nothing';
+    const window = readWindow(native.windowAt(at.x, at.y));
+    if (!window) return press();
+    const step = greenButtonStep(
+      window,
+      readDisplays(native.screens()),
+      this.stack,
+      this.gaps(),
+    );
+    if (step.do === 'press') return press();
+    if (step.do === 'nothing') return 'nothing';
+    const moved = readRect(
+      native.setWindowFrameAt(at.x, at.y, window.pid, step.frame),
+    );
+    if (!moved) return press();
+    // An app that wouldn't take the size may have left it off the edge:
+    // it is put back inside, found by its button where that is now.
+    const inside = settled(moved, step.display.visible);
+    const frame =
+      (inside &&
+        readRect(
+          native.setWindowFrameAt(
+            ...xy(carriedPoint(at, window.frame, moved)),
+            window.pid,
+            inside,
+          ),
+        )) ||
+      moved;
+    if (step.do === 'fill') {
+      this.stack = remember(this.stack, window.pid, window.frame, frame);
+      this.last = { pid: window.pid, command: 'fill', step: 0, frame };
+      return 'filled';
+    }
+    this.stack = restored(this.stack, window.pid, window.frame, frame);
+    this.last = null;
+    return 'restored';
   }
 
   // ---- The grid

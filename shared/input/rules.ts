@@ -134,15 +134,24 @@ export interface WordRule {
  *  usually 3 and 4). */
 export type MouseButton = number;
 
+/** What a button rule may be kept to: a press on a window's green button,
+ *  where it would take the window into full screen. The tap looks under the
+ *  pointer itself, through Accessibility, as the button goes down. */
+export const BUTTON_TARGETS = ['full-screen-button'] as const;
+export type ButtonTarget = (typeof BUTTON_TARGETS)[number];
+
 /** A mouse button watched as it goes down (and, with `up`, as it comes up),
  *  with where the pointer was. With `drop`, the press, its drags and its
- *  release never reach the app, and it is always said going up. */
+ *  release never reach the app, and it is always said going up. With
+ *  `target`, which needs `drop`, only a press on that is matched; every
+ *  other press goes on as if there were no rule. */
 export interface ButtonRule {
   id: string;
   button: MouseButton;
   mods?: Modifier[];
   up?: boolean;
   drop?: boolean;
+  target?: ButtonTarget;
   apps?: AppFilter;
 }
 
@@ -268,7 +277,8 @@ export const INPUT_LIMITS = {
 } as const;
 
 /** The left button. It can't be dropped without a modifier, so that no rule
- *  can leave the person unable to click. */
+ *  can leave the person unable to click, unless the rule is kept to a
+ *  target, which leaves every other click alone. */
 export const LEFT_BUTTON = 0;
 
 /** Virtual key codes of the modifier keys and Caps Lock, which only a
@@ -605,18 +615,37 @@ function readButtonRule(
   ids: Set<string>,
 ): ButtonRule {
   if (!isRecord(value)) refuse(where, 'not an object');
-  onlyFields(value, ['id', 'button', 'mods', 'up', 'drop', 'apps'], where);
+  onlyFields(
+    value,
+    ['id', 'button', 'mods', 'up', 'drop', 'target', 'apps'],
+    where,
+  );
   const id = readId(value.id, where, ids);
   const button = readButton(value.button, where);
   const mods = readMods(value.mods, where);
   const up = readBool(value.up, where, 'up');
   const drop = readBool(value.drop, where, 'drop');
-  if (drop && button === LEFT_BUTTON && !mods?.some((m) => m !== 'fn')) {
+  const target = value.target;
+  if (
+    target !== undefined &&
+    !BUTTON_TARGETS.includes(target as ButtonTarget)
+  ) {
+    refuse(where, 'bad target');
+  }
+  // A target is looked for only to keep the press from what it is on.
+  if (target !== undefined && !drop) refuse(where, 'a target needs drop');
+  if (
+    drop &&
+    target === undefined &&
+    button === LEFT_BUTTON &&
+    !mods?.some((m) => m !== 'fn')
+  ) {
     refuse(where, 'the left button can’t be dropped without a modifier');
   }
   const rule: ButtonRule = withMods({ id, button }, mods);
   if (up) rule.up = true;
   if (drop) rule.drop = true;
+  if (target !== undefined) rule.target = target as ButtonTarget;
   return withApps(rule, readApps(value.apps, where));
 }
 
@@ -1076,11 +1105,16 @@ export function mergeRules(
     }
     for (const rule of part.buttons ?? []) {
       if (rule.drop === true) {
+        // Presses kept to different targets are never on the same thing,
+        // but one kept to none takes every press, a target's too.
         const other = buttonsBy.find(
           (t) =>
             t.owner !== owner &&
             t.rule.button === rule.button &&
-            exactMods(t.rule.mods) === exactMods(rule.mods),
+            exactMods(t.rule.mods) === exactMods(rule.mods) &&
+            (t.rule.target === undefined ||
+              rule.target === undefined ||
+              t.rule.target === rule.target),
         );
         if (other) {
           return {
