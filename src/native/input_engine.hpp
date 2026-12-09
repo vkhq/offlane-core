@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -365,12 +366,21 @@ struct SwallowRule {
   // A media key, matched whatever modifiers are held, in place of `key`;
   // -1 for a key.
   int media = -1;
+  // Whether what was typed lately in the app is forgotten as it goes down.
+  bool forget = false;
   AppFilter apps;
 };
 
 struct Trigger {
   std::string id;
   std::u32string text;
+  AppFilter apps;
+};
+
+// A word that begins with `lead`, followed as it is typed.
+struct WordRule {
+  std::string id;
+  char32_t lead = 0;
   AppFilter apps;
 };
 
@@ -486,6 +496,7 @@ struct Rules {
   // Whether the keys are locked, and how.
   bool locks = false;
   LockRule lock;
+  std::vector<WordRule> words;
 
   // Whether events must be changed or dropped, which needs a tap that may
   // change them, and so Accessibility as well as Input Monitoring.
@@ -519,6 +530,11 @@ constexpr double kMinReportMs = 8, kMaxReportMs = 1000, kDragMs = 50, kScrollMs 
 // long the keys may be locked: never more than two minutes.
 constexpr double kMinChatterMs = 30, kMaxChatterMs = 150;
 constexpr double kMinLockMs = 1000, kMaxLockMs = 120000;
+// How many words can be followed, the longest followed word, and how much
+// of what was typed before its lead is said with it.
+constexpr size_t kMaxWords = 8;
+constexpr size_t kMaxWordLength = 32;
+constexpr size_t kWordBefore = 16;
 // What is kept of what was typed in each app.
 constexpr size_t kBufferLength = 64;
 // How many apps' typing is kept at once; the one used longest ago goes.
@@ -748,8 +764,9 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
       rules->swallow.push_back(std::move(rule));
       continue;
     }
-    if (item.type != Json::Object || !detail::ReadId(item, &rule.id) || !fresh(rule.id) ||
-        !detail::ReadKey(item.Field("key"), &rule.key) || !detail::ReadMods(item.Field("mods"), &rule.mods) ||
+    if (item.type != Json::Object || !detail::OnlyFields(item, {"id", "key", "mods", "forget", "apps"}) ||
+        !detail::ReadId(item, &rule.id) || !fresh(rule.id) || !detail::ReadKey(item.Field("key"), &rule.key) ||
+        !detail::ReadMods(item.Field("mods"), &rule.mods) || !detail::ReadFlag(item.Field("forget"), &rule.forget) ||
         !detail::ReadApps(item, &rule.apps) || IsModifierKey(rule.key)) {
       Fail(error, "swallow");
       return nullptr;
@@ -903,8 +920,26 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
     }
     rules->locks = true;
   }
+  if (const Json *words = root.Field("words")) {
+    const Json *list = words->type == Json::Array && words->items.size() <= kMaxWords ? words : nullptr;
+    if (!list) { Fail(error, "words"); return nullptr; }
+    for (const auto &item : list->items) {
+      WordRule rule;
+      const Json *lead = item.type == Json::Object ? item.Field("lead") : nullptr;
+      std::u32string chars;
+      if (!lead || lead->type != Json::String || !detail::OnlyFields(item, {"id", "lead", "apps"}) ||
+          !detail::ReadId(item, &rule.id) || !fresh(rule.id) || !Decode(lead->string, &chars) || chars.size() != 1 ||
+          chars[0] <= 0x20 || chars[0] == 0x7F || IsWordChar(chars[0]) || !detail::ReadApps(item, &rule.apps)) {
+        Fail(error, "words");
+        return nullptr;
+      }
+      rule.lead = chars[0];
+      rules->words.push_back(std::move(rule));
+    }
+  }
   for (const auto &field : root.fields) {
-    static const char *known[] = {"v", "keys", "remaps", "swallow", "expansions", "mouse", "scroll", "chatter", "lock"};
+    static const char *known[] = {"v",      "keys",   "remaps",  "swallow", "expansions",
+                                  "mouse",  "scroll", "chatter", "lock",    "words"};
     if (std::find_if(std::begin(known), std::end(known), [&](const char *k) { return field.first == k; }) == std::end(known)) {
       Fail(error, "unknown field");
       return nullptr;
@@ -1009,6 +1044,10 @@ struct Match {
   // as UTF-8, so that it can be typed again after the expansion. Empty for
   // one that matched as its last character was typed.
   std::string ended;
+  // A followed word, as UTF-8: what was typed after its lead, and what just
+  // before it. A "word" match without one says the word has ended.
+  bool hasWord = false;
+  std::string text, before;
 
   Match(std::string kind, std::string id) : kind(std::move(kind)), id(std::move(id)) {}
   static Match At(const char *kind, const std::string &id, const MouseEvent &event) {
@@ -1096,6 +1135,7 @@ class Engine {
     chatterButtons_.clear();
     keyUp_.clear();
     buttonUp_.clear();
+    words_.clear();
   }
 
   // A mouse button pressed, let go of, or held while the pointer moves.
@@ -1287,6 +1327,18 @@ class Engine {
   }
 
   Outcome Key(const KeyEvent &pressed, const std::string &app) {
+    Outcome outcome = KeyAlone(pressed, app);
+    // What is typed changes only as a key goes down; each word followed is
+    // looked at again then, whatever became of the key.
+    if (pressed.type == KeyEvent::kDown) {
+      std::shared_ptr<const Rules> rules = GetRules();
+      if (rules) Words(*rules, app, &outcome);
+    }
+    return outcome;
+  }
+
+ private:
+  Outcome KeyAlone(const KeyEvent &pressed, const std::string &app) {
     Outcome outcome;
     // A key that went down while locked, or too soon, goes up the same way,
     // and its repeats with it, whatever the rules are now.
@@ -1348,7 +1400,6 @@ class Engine {
     return outcome;
   }
 
- private:
   struct Buffer {
     std::string app;
     std::u32string typed;
@@ -1372,6 +1423,12 @@ class Engine {
   // of the rule.
   std::map<int, std::string> swallowedMedia_;
   std::map<int, std::vector<std::string>> watchedButtons_;
+  // Each word last said, by its rule's id: in which app, and what it was.
+  struct Word {
+    std::string app;
+    std::u32string text;
+  };
+  std::map<std::string, Word> words_;
   // When each drag rule last said where the pointer was, since its button
   // went down.
   std::map<std::string, double> dragSaid_;
@@ -1561,9 +1618,61 @@ class Engine {
         swallowed_[event.key] = rule.id;
         outcome->matches.push_back({"down", rule.id});
       }
+      if (rule.forget) Forget(app);
       return true;
     }
     return false;
+  }
+
+  // The word a rule follows at the end of what was typed in an app: the
+  // word characters after its lead, and up to kWordBefore characters before
+  // the lead. False if what was typed doesn't end with one.
+  bool WordAt(const WordRule &rule, const std::u32string &typed, std::u32string *text, std::u32string *before) const {
+    size_t start = typed.size();
+    while (start > 0 && IsWordChar(typed[start - 1]) && typed.size() - start <= kMaxWordLength) start--;
+    size_t length = typed.size() - start;
+    if (length == 0 || length > kMaxWordLength || start == 0 || typed[start - 1] != rule.lead) return false;
+    size_t lead = start - 1;
+    size_t from = lead > kWordBefore ? lead - kWordBefore : 0;
+    *text = typed.substr(start);
+    *before = typed.substr(from, lead - from);
+    return true;
+  }
+
+  // Says each followed word that changed since it was last said, and each
+  // that has ended. Nothing is followed under Secure Input, as nothing
+  // typed is kept then.
+  void Words(const Rules &rules, const std::string &app, Outcome *outcome) {
+    // A rule taken away is forgotten without a word.
+    for (auto it = words_.begin(); it != words_.end();) {
+      bool kept = std::any_of(rules.words.begin(), rules.words.end(), [&](const WordRule &r) { return r.id == it->first; });
+      it = kept ? std::next(it) : words_.erase(it);
+    }
+    if (rules.words.empty()) return;
+    std::u32string typed;
+    if (!secure_) {
+      for (const auto &buffer : buffers_) {
+        if (buffer.app == app) typed = buffer.typed;
+      }
+    }
+    for (const auto &rule : rules.words) {
+      std::u32string text, before;
+      bool found = rule.apps.Allows(app) && WordAt(rule, typed, &text, &before);
+      auto said = words_.find(rule.id);
+      if (!found) {
+        if (said == words_.end()) continue;
+        words_.erase(said);
+        outcome->matches.push_back({"word", rule.id});
+        continue;
+      }
+      if (said != words_.end() && said->second.app == app && said->second.text == text) continue;
+      words_[rule.id] = Word{app, text};
+      Match match("word", rule.id);
+      match.hasWord = true;
+      for (char32_t c : text) Encode(c, &match.text);
+      for (char32_t c : before) Encode(c, &match.before);
+      outcome->matches.push_back(std::move(match));
+    }
   }
 
   bool Remap(const Rules &rules, const KeyEvent &event, const std::string &app, int *key, uint32_t *mods) {

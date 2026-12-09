@@ -810,3 +810,105 @@ describe('chatter filters and the lock', () => {
     assert.ok(apart.ok);
   });
 });
+
+describe('words followed as they are typed', () => {
+  test('a lead is one character that can’t be part of a word', () => {
+    const checked = checkInputRules(
+      rules({ words: [{ id: 'w', lead: ':', apps: { except: ['x.y'] } }] }),
+    );
+    assert.ok(checked.ok);
+    assert.deepEqual(checked.value.words, [
+      { id: 'w', lead: ':', apps: { except: ['x.y'] } },
+    ]);
+    for (const lead of ['a', '7', '::', '', ' ', '\t', '\u007f', 3, null]) {
+      refused(rules({ words: [{ id: 'w', lead }] } as never));
+    }
+    refused(rules({ words: [{ id: 'w', lead: ':', extra: 1 }] } as never));
+    refused(
+      rules({
+        words: Array.from({ length: INPUT_LIMITS.words + 1 }, (_, i) => ({
+          id: `w${i}`,
+          lead: ':',
+        })),
+      }),
+    );
+  });
+
+  test('an empty list is left out, and only words need the tap to watch', () => {
+    const none = checkInputRules(rules({ words: [] }));
+    assert.ok(none.ok);
+    assert.equal(none.value.words, undefined);
+    assert.equal(rulesAreEmpty(none.value), true);
+    const some = checkInputRules(rules({ words: [{ id: 'w', lead: ':' }] }));
+    assert.ok(some.ok);
+    assert.equal(rulesAreEmpty(some.value), false);
+    // Following a word only watches.
+    assert.deepEqual(accessNeeded(some.value), ['listen']);
+  });
+
+  test('a swallowed key may forget what was typed', () => {
+    const checked = checkInputRules(
+      rules({ swallow: [{ id: 's', key: 36, forget: true }] }),
+    );
+    assert.ok(checked.ok);
+    assert.deepEqual(checked.value.swallow, [
+      { id: 's', key: 36, forget: true },
+    ]);
+    const off = checkInputRules(
+      rules({ swallow: [{ id: 's', key: 36, forget: false }] }),
+    );
+    assert.ok(off.ok);
+    assert.deepEqual(off.value.swallow, [{ id: 's', key: 36 }]);
+    refused(rules({ swallow: [{ id: 's', key: 36, forget: 1 }] } as never));
+  });
+
+  test('one lead has one owner', () => {
+    const merged = mergeRules(
+      new Map<string, RulesPart>([
+        ['names', { words: [{ id: 'w', lead: ':' }] }],
+        ['other', { words: [{ id: 'w', lead: ';' }] }],
+      ]),
+    );
+    assert.ok(merged.ok);
+    assert.deepEqual(
+      merged.value.words?.map((rule) => rule.id),
+      ['names/w', 'other/w'],
+    );
+    const clash = mergeRules(
+      new Map<string, RulesPart>([
+        ['names', { words: [{ id: 'w', lead: ':' }] }],
+        ['other', { words: [{ id: 'x', lead: ':' }] }],
+      ]),
+    );
+    assert.deepEqual(clash, {
+      ok: false,
+      error: 'other: words already followed by names',
+    });
+  });
+
+  test('a word comes back with its text, or without once it ended', () => {
+    const base = { kind: 'word', id: 'names/w', app: 'x.y', at: 1 };
+    assert.deepEqual(readInputReport({ ...base, text: 'th', before: 'a (' }), {
+      type: 'match',
+      ...base,
+      kind: 'word',
+      word: { text: 'th', before: 'a (' },
+    });
+    assert.deepEqual(readInputReport(base), { type: 'match', ...base });
+    for (const bad of [
+      { text: 'th' },
+      { text: '', before: '' },
+      { text: 'a b', before: '' },
+      { text: 'x'.repeat(INPUT_LIMITS.wordLength + 1), before: '' },
+      { text: 'th', before: 'x'.repeat(INPUT_LIMITS.wordBefore + 1) },
+      { text: '\ud83d', before: '' },
+    ]) {
+      assert.equal(readInputReport({ ...base, ...bad }), null, bad.text);
+    }
+    // Only a word carries one.
+    assert.equal(
+      readInputReport({ ...base, kind: 'down', text: 'th', before: '' }),
+      null,
+    );
+  });
+});

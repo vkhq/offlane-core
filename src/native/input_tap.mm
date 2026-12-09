@@ -69,6 +69,9 @@ struct Report {
   uint64_t device = 0;
   // The delimiter that ended an expansion, if one did.
   std::string ended;
+  // A followed word as it now is; without one, a word that has ended.
+  bool hasWord = false;
+  std::string text, before;
 };
 
 napi_threadsafe_function gReport = nullptr;
@@ -99,6 +102,10 @@ void CallReport(napi_env env, napi_value fn, void *context, void *data) {
                                 TapStr(env, report->device ? std::to_string(report->device) : std::string()));
       }
       if (!report->ended.empty()) napi_set_named_property(env, object, "ended", TapStr(env, report->ended));
+      if (report->hasWord) {
+        napi_set_named_property(env, object, "text", TapStr(env, report->text));
+        napi_set_named_property(env, object, "before", TapStr(env, report->before));
+      }
     }
     napi_value undefined; napi_get_undefined(env, &undefined);
     napi_call_function(env, undefined, fn, 1, &object, nullptr);
@@ -206,6 +213,9 @@ void SendMatches(std::vector<input::Match> &matches, const std::string &app) {
     report->continuous = match.continuous;
     report->device = match.device;
     report->ended = std::move(match.ended);
+    report->hasWord = match.hasWord;
+    report->text = std::move(match.text);
+    report->before = std::move(match.before);
     Send(report);
   }
 }

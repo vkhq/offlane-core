@@ -73,11 +73,15 @@ export function isComboRule(rule: RemapRule | ComboRule): rule is ComboRule {
 }
 
 /** A key that never reaches the app: said as it goes down and as it comes
- *  up, so a feature can time how long it is held. */
+ *  up, so a feature can time how long it is held. With `forget`, what was
+ *  typed lately in that app is forgotten as it goes down, since what the
+ *  feature does with it replaces that text or leaves it be: a word being
+ *  followed ends there. */
 export interface SwallowRule {
   id: string;
   key: number;
   mods?: Modifier[];
+  forget?: boolean;
   apps?: AppFilter;
 }
 
@@ -110,6 +114,18 @@ export function isMediaRule(
 export interface ExpansionTrigger {
   id: string;
   text: string;
+  apps?: AppFilter;
+}
+
+/** A word that begins with `lead`, one character that can't be part of a
+ *  word, followed as it is typed: each time what was typed after the lead
+ *  changes, it is said as a `word` match, with what was typed just before
+ *  the lead. Once it no longer ends what was typed (a space, Escape, a
+ *  click, the lead deleted), that is said once, with no word. The keys go
+ *  on to the app as usual. */
+export interface WordRule {
+  id: string;
+  lead: string;
   apps?: AppFilter;
 }
 
@@ -213,6 +229,9 @@ export interface InputRules {
   chatter?: { keys: KeyChatterRule[]; buttons: ButtonChatterRule[] };
   /** Left out where the keys aren't locked. */
   lock?: LockRule;
+  /** Left out where no word is followed, as rules were before there were
+   *  words to follow. */
+  words?: WordRule[];
 }
 
 /** The limits the native side holds the rules to as well. */
@@ -240,6 +259,11 @@ export const INPUT_LIMITS = {
   /** How long the keys may be locked: never more than two minutes, so the
    *  keyboard always comes back by itself. */
   lockMs: { min: 1000, max: 120_000 },
+  /** How many words can be followed at once, and the most characters a
+   *  followed word and what is said of the text before it hold. */
+  words: 8,
+  wordLength: 32,
+  wordBefore: 16,
   bytes: 1 << 20,
 } as const;
 
@@ -494,14 +518,13 @@ function readSwallow(
       readApps(value.apps, where),
     );
   }
-  onlyFields(value, ['id', 'key', 'mods', 'apps'], where);
+  onlyFields(value, ['id', 'key', 'mods', 'forget', 'apps'], where);
   const id = readId(value.id, where, ids);
   const key = readKey(value.key, where);
   if (MODIFIER_KEYS.has(key)) refuse(where, 'a modifier key can’t be dropped');
-  return withApps(
-    withMods({ id, key }, readMods(value.mods, where)),
-    readApps(value.apps, where),
-  );
+  const rule: SwallowRule = withMods({ id, key }, readMods(value.mods, where));
+  if (readBool(value.forget, where, 'forget')) rule.forget = true;
+  return withApps(rule, readApps(value.apps, where));
 }
 
 function readTrigger(
@@ -710,6 +733,28 @@ function readChatter(
   return { keys, buttons };
 }
 
+/** One character that can't be part of a word, and can be typed. */
+function isLead(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.isWellFormed()) return false;
+  const chars = [...value];
+  if (chars.length !== 1) return false;
+  const c = chars[0].codePointAt(0) ?? 0;
+  return c > 0x20 && c !== 0x7f && !isWordChar(chars[0]);
+}
+
+function readWords(value: unknown, ids: Set<string>): WordRule[] | undefined {
+  if (value === undefined) return undefined;
+  const words = readList(value, 'words', INPUT_LIMITS.words).map((rule, i) => {
+    const where = `words ${i}`;
+    if (!isRecord(rule)) refuse(where, 'not an object');
+    onlyFields(rule, ['id', 'lead', 'apps'], where);
+    const id = readId(rule.id, where, ids);
+    if (!isLead(rule.lead)) refuse(where, 'bad lead');
+    return withApps({ id, lead: rule.lead }, readApps(rule.apps, where));
+  });
+  return words.length > 0 ? words : undefined;
+}
+
 function readLock(value: unknown, ids: Set<string>): LockRule | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value)) refuse('lock', 'not an object');
@@ -761,6 +806,7 @@ export function checkInputRules(value: unknown): Checked<InputRules> {
         'scroll',
         'chatter',
         'lock',
+        'words',
       ],
       'rules',
     );
@@ -809,6 +855,8 @@ export function checkInputRules(value: unknown): Checked<InputRules> {
     if (chatter) rules.chatter = chatter;
     const lock = readLock(value.lock, ids);
     if (lock) rules.lock = lock;
+    const words = readWords(value.words, ids);
+    if (words) rules.words = words;
     if (JSON.stringify(rules).length > INPUT_LIMITS.bytes) {
       refuse('rules', 'too large');
     }
@@ -831,7 +879,8 @@ export function rulesAreEmpty(rules: InputRules): boolean {
     rules.scroll.rules.length === 0 &&
     (rules.chatter?.keys.length ?? 0) === 0 &&
     (rules.chatter?.buttons.length ?? 0) === 0 &&
-    rules.lock === undefined
+    rules.lock === undefined &&
+    (rules.words?.length ?? 0) === 0
   );
 }
 
@@ -876,6 +925,7 @@ export interface RulesPart {
   keyChatter?: KeyChatterRule[];
   buttonChatter?: ButtonChatterRule[];
   lock?: LockRule;
+  words?: WordRule[];
 }
 
 /** The character between a feature's name and its own id. */
@@ -917,12 +967,10 @@ function sameScrolling(a: ScrollRule, b: ScrollRule): boolean {
  * Merges every feature's part into one set of rules, each id prefixed with
  * its feature's name. Refused, naming the feature, if two features would
  * drop or change the same key, hold the same key for modifiers, drop the
- * same media key or mouse button, change the same scrolling, or set
- * different delimiters: each has one owner, so neither silently wins.
- * drop or change the same key or drop the same media key, drop the same mouse button, or change the
- * same scrolling, or set different delimiters, or if two filter keys
- * pressed too soon, filter the same button, or lock the keys: each has one
- * owner, so neither silently wins.
+ * same media key or mouse button, change the same scrolling, set different
+ * delimiters, filter keys pressed too soon, filter the same button, lock
+ * the keys, or follow words with the same lead: each has one owner, so
+ * neither silently wins.
  */
 export function mergeRules(
   parts: ReadonlyMap<string, RulesPart>,
@@ -943,6 +991,8 @@ export function mergeRules(
   let lockOwner: string | null = null;
   const keyChatter: KeyChatterRule[] = [];
   const buttonChatter: ButtonChatterRule[] = [];
+  const words: WordRule[] = [];
+  const leadsBy = new Map<string, string>();
   const prefix = (owner: string, id: unknown) =>
     `${owner}${OWNER_SEPARATOR}${String(id)}`;
   for (const [owner, part] of parts) {
@@ -1093,7 +1143,19 @@ export function mergeRules(
       lockOwner = owner;
       rules.lock = { ...part.lock, id: prefix(owner, part.lock.id) };
     }
+    for (const rule of part.words ?? []) {
+      const other = leadsBy.get(rule.lead);
+      if (other !== undefined && other !== owner) {
+        return {
+          ok: false,
+          error: `${owner}: words already followed by ${other}`,
+        };
+      }
+      leadsBy.set(rule.lead, owner);
+      words.push({ ...rule, id: prefix(owner, rule.id) });
+    }
   }
+  if (words.length > 0) rules.words = words;
   if (keyChatter.length > 0 || buttonChatter.length > 0) {
     rules.chatter = { keys: keyChatter, buttons: buttonChatter };
   }
@@ -1128,8 +1190,16 @@ export interface ScrollAmount {
  *  it happened, in milliseconds since 1970. A mouse button or drag carries
  *  where the pointer was (`point`, in points from the top left of the main
  *  display), and scrolling how much was scrolled (`scroll`). */
+/** A word followed as it is typed: what was typed after the lead, and up
+ *  to `INPUT_LIMITS.wordBefore` characters typed before the lead, as far
+ *  back as what is kept goes. */
+export interface TypedWord {
+  text: string;
+  before: string;
+}
+
 export interface InputMatch {
-  kind: 'down' | 'up' | 'double' | 'expand' | 'drag' | 'scroll';
+  kind: 'down' | 'up' | 'double' | 'expand' | 'drag' | 'scroll' | 'word';
   id: string;
   app: string;
   at: number;
@@ -1138,6 +1208,8 @@ export interface InputMatch {
   /** An expansion that matched once a delimiter followed it: that
    *  delimiter, one character, to be typed again after it. */
   ended?: string;
+  /** A followed word, as it now is; left out once it has ended. */
+  word?: TypedWord;
 }
 
 export type InputReport =
@@ -1155,6 +1227,7 @@ const MATCH_KINDS = new Set([
   'expand',
   'drag',
   'scroll',
+  'word',
 ]);
 
 function isFiniteNumber(value: unknown): value is number {
@@ -1235,5 +1308,24 @@ export function readInputReport(value: unknown): InputReport | null {
     }
     report.ended = ended;
   }
+  if (value.text !== undefined || value.before !== undefined) {
+    const word = wordOf(value.text, value.before);
+    if (report.kind !== 'word' || !word) return null;
+    report.word = word;
+  }
   return report;
+}
+
+/** A followed word as the native side says it: word characters only, and
+ *  no more of either part than it keeps. */
+function wordOf(text: unknown, before: unknown): TypedWord | null {
+  if (typeof text !== 'string' || typeof before !== 'string') return null;
+  if (!text.isWellFormed() || !before.isWellFormed()) return null;
+  const chars = [...text];
+  if (chars.length === 0 || chars.length > INPUT_LIMITS.wordLength) {
+    return null;
+  }
+  if (!chars.every(isWordChar)) return null;
+  if ([...before].length > INPUT_LIMITS.wordBefore) return null;
+  return { text, before };
 }
