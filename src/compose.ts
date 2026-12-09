@@ -94,6 +94,7 @@ import { addMacMethods } from './methods/mac';
 import { addTweaksMethods } from './methods/tweaks';
 import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
+import { holdToQuitTweak } from './tweaks/holdToQuit';
 import { launcherTweaks } from './tweaks/launcher';
 import { playKeyGuardTweak } from './tweaks/playKeyGuard';
 import { splitScrollTweak } from './tweaks/splitScroll';
@@ -1475,6 +1476,16 @@ export function composeCore(options: ComposeOptions): Core {
     // Typed Expansions watches for the snippets' keywords, which the
     // launcher keeps; Tweaks keeps whether it is on, and runs it.
     tweaks.add(typedExpansionsTweak(service.expansions));
+    // Hold to Quit shows its HUD on the launcher's screen, and knows the
+    // apps left alone by name from the launcher's list of apps.
+    tweaks.add(
+      holdToQuitTweak({
+        native: launcherNative,
+        apps: () => service.apps()?.list() ?? [],
+        overlay: (view) => service.overlays.show(view),
+        hideOverlay: (id) => service.overlays.hide(id),
+      }),
+    );
     return {
       service,
       // Turned on, if it is, only once a screen can answer it.

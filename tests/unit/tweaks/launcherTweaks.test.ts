@@ -12,6 +12,7 @@ import { after, describe, test } from 'node:test';
 import type { DisplayPlace } from '../../../shared/launcher/displays';
 import type { LauncherSettings } from '../../../shared/launcher/types';
 import {
+  HOLD_TO_QUIT,
   PLAY_KEY_GUARD,
   SPLIT_SCROLL,
   TWEAK_SPECS,
@@ -32,6 +33,7 @@ const LAUNCHER_SPECS = TWEAK_SPECS.filter(
   (one) =>
     one !== PLAY_KEY_GUARD &&
     one !== SPLIT_SCROLL &&
+    one !== HOLD_TO_QUIT &&
     one.id !== TYPED_EXPANSIONS.id,
 );
 
