@@ -329,6 +329,20 @@ struct RemapRule {
   AppFilter apps;
 };
 
+// One key that, while it is held, adds modifiers to every other key pressed,
+// and never reaches the app itself. Let go of quickly with nothing pressed
+// meanwhile, it presses another key or turns Caps Lock on or off.
+struct ComboRule {
+  enum Alone { kNothing, kKey, kCapsLock };
+  std::string id;
+  int hold = 0;
+  uint32_t mods = 0;
+  Alone alone = kNothing;
+  int aloneKey = 0;
+  uint32_t aloneMods = 0;
+  double ms = 0;
+};
+
 // The media keys, by the number macOS gives each in its system-defined
 // events (NX_KEYTYPE_PLAY and those after it), not a virtual key code.
 constexpr int kMediaPlay = 16, kMediaNext = 17, kMediaPrevious = 18, kMediaFast = 19, kMediaRewind = 20;
@@ -442,6 +456,7 @@ struct Rules {
   std::vector<KeyRule> keys;
   std::vector<DoubleRule> doubles;
   std::vector<RemapRule> remaps;
+  std::vector<ComboRule> combos;
   std::vector<SwallowRule> swallow;
   std::vector<Trigger> triggers;
   TriggerTrie trie;
@@ -454,7 +469,7 @@ struct Rules {
   // Whether events must be changed or dropped, which needs a tap that may
   // change them, and so Accessibility as well as Input Monitoring.
   bool Active() const {
-    if (!remaps.empty() || !swallow.empty()) return true;
+    if (!remaps.empty() || !combos.empty() || !swallow.empty()) return true;
     for (const auto &rule : buttons) {
       if (rule.drop) return true;
     }
@@ -473,6 +488,8 @@ constexpr size_t kMaxApps = 64;
 constexpr size_t kMaxIdLength = 128;
 constexpr size_t kMaxDelimiters = 16;
 constexpr double kMinDoubleMs = 100, kMaxDoubleMs = 1000;
+constexpr size_t kMaxCombos = 1;
+constexpr double kMinComboMs = 100, kMaxComboMs = 1000;
 // How often a drag or scrolling may be said, and how often when a rule
 // doesn't say.
 constexpr double kMinReportMs = 8, kMaxReportMs = 1000, kDragMs = 50, kScrollMs = 100;
@@ -642,6 +659,33 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
   const Json *remaps = detail::List(root, "remaps", kMaxRules);
   if (!remaps) { Fail(error, "remaps"); return nullptr; }
   for (const auto &item : remaps->items) {
+    if (item.type == Json::Object && item.Field("hold")) {
+      ComboRule rule;
+      const Json *ms = item.Field("ms");
+      const Json *alone = item.Field("alone");
+      bool ok = detail::OnlyFields(item, {"id", "hold", "mods", "alone", "ms"}) && detail::ReadId(item, &rule.id) &&
+                fresh(rule.id) && detail::ReadKey(item.Field("hold"), &rule.hold) && !IsModifierKey(rule.hold) &&
+                detail::ReadMods(item.Field("mods"), &rule.mods) && (rule.mods & kExactMods) && ms &&
+                ms->type == Json::Number && ms->number >= kMinComboMs && ms->number <= kMaxComboMs &&
+                rules->combos.size() < kMaxCombos;
+      if (ok && alone) {
+        if (alone->type == Json::String && alone->string == "caps-lock") {
+          rule.alone = ComboRule::kCapsLock;
+        } else {
+          rule.alone = ComboRule::kKey;
+          ok = alone->type == Json::Object && detail::OnlyFields(*alone, {"key", "mods"}) &&
+               detail::ReadKey(alone->Field("key"), &rule.aloneKey) &&
+               detail::ReadMods(alone->Field("mods"), &rule.aloneMods) && !IsModifierKey(rule.aloneKey);
+        }
+      }
+      if (!ok) {
+        Fail(error, "remaps");
+        return nullptr;
+      }
+      rule.ms = ms->number;
+      rules->combos.push_back(std::move(rule));
+      continue;
+    }
     RemapRule rule;
     const Json *from = item.type == Json::Object ? item.Field("from") : nullptr;
     const Json *to = item.type == Json::Object ? item.Field("to") : nullptr;
@@ -771,6 +815,17 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
     if (!ok) { Fail(error, "scroll"); return nullptr; }
     rules->scrolls.push_back(std::move(rule));
   }
+  // A key held for modifiers is that rule's alone.
+  for (const auto &combo : rules->combos) {
+    bool taken = std::any_of(rules->remaps.begin(), rules->remaps.end(),
+                             [&](const RemapRule &rule) { return rule.fromKey == combo.hold; }) ||
+                 std::any_of(rules->swallow.begin(), rules->swallow.end(),
+                             [&](const SwallowRule &rule) { return rule.media < 0 && rule.key == combo.hold; });
+    if (taken) {
+      Fail(error, "remaps");
+      return nullptr;
+    }
+  }
   for (const auto &field : root.fields) {
     static const char *known[] = {"v", "keys", "remaps", "swallow", "expansions", "mouse", "scroll"};
     if (std::find_if(std::begin(known), std::end(known), [&](const char *k) { return field.first == k; }) == std::end(known)) {
@@ -893,6 +948,12 @@ struct Outcome {
   // For kChange of a key: the key and modifiers it becomes.
   int key = 0;
   uint32_t mods = 0;
+  // Something to do as well, after this event: press a key and let it go
+  // (with these modifiers), or turn Caps Lock on or off. Only a combo key
+  // let go of alone asks for one.
+  enum Press { kNoPress, kPressKey, kPressCapsLock } press = kNoPress;
+  int pressKey = 0;
+  uint32_t pressMods = 0;
   // For kChange of scrolling: which way round each axis turns.
   bool flipX = false, flipY = false;
   std::vector<Match> matches;
@@ -912,10 +973,12 @@ class Engine {
   }
   bool Secure() const { return secure_; }
 
-  // A click: the caret may have moved, and it breaks a double tap.
+  // A click: the caret may have moved, and it breaks a double tap. Made
+  // while a combo key is held, it means the key wasn't pressed alone.
   void Pointer() {
     buffers_.clear();
     for (auto &tap : taps_) tap.second.Reset();
+    combo_.used = true;
   }
 
   // Forgets everything typed and held; for stopping.
@@ -930,6 +993,7 @@ class Engine {
     swallowedMedia_.clear();
     dragSaid_.clear();
     scrolled_.clear();
+    combo_ = Held();
   }
 
   // A mouse button pressed, let go of, or held while the pointer moves.
@@ -1089,13 +1153,25 @@ class Engine {
     return {};
   }
 
-  Outcome Key(const KeyEvent &event, const std::string &app) {
+  Outcome Key(const KeyEvent &pressed, const std::string &app) {
     Outcome outcome;
     std::shared_ptr<const Rules> rules = GetRules();
+    // A combo key, held or let go of, whatever the rules are now: one held
+    // down goes up the way it went down.
+    if (pressed.type != KeyEvent::kFlags && Combo(rules.get(), pressed, &outcome)) return outcome;
     if (!rules) return outcome;
-    if (event.type == KeyEvent::kFlags) {
-      Flags(*rules, event, app, &outcome);
+    if (pressed.type == KeyEvent::kFlags) {
+      // A modifier pressed with a combo key held means it wasn't alone.
+      if (combo_.held) combo_.used = true;
+      Flags(*rules, pressed, app, &outcome);
       return outcome;
+    }
+    // While a combo key is held, every other key has its modifiers too, and
+    // is matched as the app will see it.
+    KeyEvent event = pressed;
+    if (combo_.held) {
+      event.mods |= combo_.rule.mods;
+      if (event.type == KeyEvent::kDown) combo_.used = true;
     }
     // Any other key between two taps of a modifier spoils the double tap.
     if (event.type == KeyEvent::kDown) {
@@ -1112,6 +1188,10 @@ class Engine {
       outcome.action = Outcome::kChange;
       outcome.key = key;
       outcome.mods = mods;
+    } else if (event.mods != pressed.mods) {
+      outcome.action = Outcome::kChange;
+      outcome.key = event.key;
+      outcome.mods = event.mods;
     }
 
     // Then watched, as the app will see it.
@@ -1159,6 +1239,52 @@ class Engine {
     uint64_t device = 0;
   };
   std::map<std::string, Scrolled> scrolled_;
+  // The combo key held down, with the rule it went down by, when, and
+  // whether anything else was pressed since.
+  struct Held {
+    bool held = false;
+    ComboRule rule;
+    double since = 0;
+    bool used = false;
+  };
+  Held combo_;
+
+  // A combo key going down, repeating or coming up: dropped, and true. A
+  // key that isn't one: false. Let go of within its time with nothing else
+  // pressed, it asks for what it does alone.
+  bool Combo(const Rules *rules, const KeyEvent &event, Outcome *outcome) {
+    if (combo_.held && event.key == combo_.rule.hold) {
+      outcome->action = Outcome::kDrop;
+      if (event.type == KeyEvent::kUp) {
+        const ComboRule &rule = combo_.rule;
+        if (!combo_.used && event.at - combo_.since <= rule.ms) {
+          if (rule.alone == ComboRule::kKey) {
+            outcome->press = Outcome::kPressKey;
+            outcome->pressKey = rule.aloneKey;
+            outcome->pressMods = rule.aloneMods;
+          } else if (rule.alone == ComboRule::kCapsLock) {
+            outcome->press = Outcome::kPressCapsLock;
+          }
+        }
+        combo_ = Held();
+      }
+      return true;
+    }
+    // A repeat, or a release, whose press went through before the rule came
+    // goes on as it was.
+    if (!rules || event.type != KeyEvent::kDown || event.repeat) return false;
+    for (const auto &rule : rules->combos) {
+      if (rule.hold != event.key) continue;
+      outcome->action = Outcome::kDrop;
+      for (auto &tap : taps_) tap.second.Reset();
+      combo_.held = true;
+      combo_.rule = rule;
+      combo_.since = event.at;
+      combo_.used = false;
+      return true;
+    }
+    return false;
+  }
 
   void Flags(const Rules &rules, const KeyEvent &event, const std::string &app, Outcome *outcome) {
     uint32_t mod = ModOfKey(event.key);

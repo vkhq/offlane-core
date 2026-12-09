@@ -39,6 +39,7 @@ interface Done {
   key?: number;
   mods?: string[];
   flip?: ('x' | 'y')[];
+  press?: { key: number; mods: string[] } | 'caps-lock';
   matches?: Matched[];
   typed?: string;
 }
@@ -1283,5 +1284,184 @@ describe('scrolling', () => {
     });
     const done = play(rules, [...typing('ad'), wheel(0, 10), ...typing('dr')]);
     assert.deepEqual(matches(done), [['expand', 'addr']]);
+  });
+});
+
+describe('a key held for modifiers', () => {
+  const F18 = 79;
+  const ESCAPE = 53;
+  const combo = (extra: Record<string, unknown> = {}) =>
+    rulesOf({
+      remaps: [
+        {
+          id: 'combo/hold',
+          hold: F18,
+          mods: ['ctrl', 'opt', 'cmd'],
+          alone: { key: ESCAPE },
+          ms: 250,
+          ...extra,
+        },
+      ],
+    });
+
+  it('is read, and refused where the checker refuses it', () => {
+    assert.equal(binding!.parse(combo()), null);
+    assert.equal(binding!.parse(combo({ alone: 'caps-lock' })), null);
+    const good = JSON.parse(combo()) as {
+      remaps: Record<string, unknown>[];
+    } & Record<string, unknown>;
+    const rule = good.remaps[0];
+    const bad: unknown[] = [
+      { ...good, remaps: [{ ...rule, hold: 57 }] },
+      { ...good, remaps: [{ ...rule, mods: [] }] },
+      { ...good, remaps: [{ ...rule, mods: ['fn'] }] },
+      { ...good, remaps: [{ ...rule, ms: 50 }] },
+      { ...good, remaps: [{ ...rule, ms: 5000 }] },
+      { ...good, remaps: [{ ...rule, alone: { key: 1, extra: 1 } }] },
+      { ...good, remaps: [{ ...rule, alone: { key: 56 } }] },
+      { ...good, remaps: [{ ...rule, alone: 'shift-lock' }] },
+      { ...good, remaps: [{ ...rule, apps: { only: ['x.y'] } }] },
+      { ...good, remaps: [rule, { ...rule, id: 'combo/two', hold: 80 }] },
+      {
+        ...good,
+        remaps: [rule, { id: 'r', from: { key: F18 }, to: { key: 1 } }],
+      },
+      { ...good, swallow: [{ id: 's', key: F18, mods: ['shift'] }] },
+    ];
+    for (const rules of bad) {
+      const text = JSON.stringify(rules);
+      assert.notEqual(binding!.parse(text), null, text);
+      assert.equal(checkInputRules(rules).ok, false, text);
+    }
+  });
+
+  it('adds its modifiers to the keys pressed while it is held, and never reaches the app', () => {
+    const done = play(combo(), [
+      { type: 'down', key: F18, at: 0 },
+      { type: 'down', key: F18, repeat: true, at: 30 },
+      { type: 'down', key: 40, chars: 'k', at: 50 },
+      { type: 'up', key: 40, at: 80 },
+      { type: 'down', key: 40, mods: ['shift'], chars: 'K', at: 90 },
+      { type: 'up', key: F18, at: 120 },
+      { type: 'down', key: 40, chars: 'k', at: 200 },
+    ]);
+    assert.deepEqual(
+      done.map((d) => [d.action, d.mods, d.press]),
+      [
+        ['drop', undefined, undefined],
+        ['drop', undefined, undefined],
+        ['change', ['cmd', 'ctrl', 'opt'], undefined],
+        ['change', ['cmd', 'ctrl', 'opt'], undefined],
+        ['change', ['cmd', 'ctrl', 'opt', 'shift'], undefined],
+        // Something was pressed while it was held: nothing alone.
+        ['drop', undefined, undefined],
+        ['pass', undefined, undefined],
+      ],
+    );
+  });
+
+  it('pressed and let go of quickly, alone, does what it does alone', () => {
+    const tapped = play(combo(), [
+      { type: 'down', key: F18, at: 0 },
+      { type: 'up', key: F18, at: 120 },
+    ]);
+    assert.deepEqual(tapped[1], {
+      action: 'drop',
+      press: { key: ESCAPE, mods: [] },
+      matches: [],
+      typed: '',
+    });
+    const caps = play(combo({ alone: 'caps-lock' }), [
+      { type: 'down', key: F18, at: 0 },
+      { type: 'up', key: F18, at: 100 },
+    ]);
+    assert.equal(caps[1]?.press, 'caps-lock');
+    // Without anything to do alone, a tap does nothing.
+    const quiet = play(combo({ alone: undefined }), [
+      { type: 'down', key: F18, at: 0 },
+      { type: 'up', key: F18, at: 100 },
+    ]);
+    assert.deepEqual(
+      quiet.map((d) => [d.action, d.press]),
+      [
+        ['drop', undefined],
+        ['drop', undefined],
+      ],
+    );
+  });
+
+  it('held too long, or with a modifier or a click meanwhile, does nothing alone', () => {
+    const cases: Event[][] = [
+      [
+        { type: 'down', key: F18, at: 0 },
+        { type: 'up', key: F18, at: 251 },
+      ],
+      [
+        { type: 'down', key: F18, at: 0 },
+        { type: 'flags', key: 56, mods: ['shift'], at: 20 },
+        { type: 'flags', key: 56, at: 40 },
+        { type: 'up', key: F18, at: 60 },
+      ],
+      [
+        { type: 'down', key: F18, at: 0 },
+        { type: 'pointer' },
+        { type: 'up', key: F18, at: 60 },
+      ],
+    ];
+    for (const events of cases) {
+      const done = play(combo(), events);
+      assert.equal(done.at(-1)?.action, 'drop');
+      assert.equal(done.at(-1)?.press, undefined, JSON.stringify(events));
+    }
+  });
+
+  it('held when its rule goes, still comes up as it went down', () => {
+    const done = play(combo(), [
+      { type: 'down', key: F18, at: 0 },
+      { type: 'rules', rules: rulesOf({}) },
+      { type: 'up', key: F18, at: 100 },
+      { type: 'up', key: F18, at: 200 },
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['drop', undefined, 'drop', 'pass'],
+    );
+    assert.deepEqual(done[2]?.press, { key: ESCAPE, mods: [] });
+  });
+
+  it('a key held for modifiers is matched by rules made for them', () => {
+    const rules = rulesOf({
+      keys: [{ id: 'hk/k', key: 40, mods: ['ctrl', 'opt', 'cmd'] }],
+      remaps: [
+        {
+          id: 'combo/hold',
+          hold: F18,
+          mods: ['ctrl', 'opt', 'cmd'],
+          ms: 250,
+        },
+      ],
+    });
+    const done = play(rules, [
+      { type: 'down', key: F18, at: 0 },
+      { type: 'down', key: 40, chars: 'k', at: 50 },
+    ]);
+    assert.deepEqual(done[1]?.matches, [['down', 'hk/k']]);
+  });
+
+  it('what is typed while it is held isn’t kept as typing', () => {
+    const rules = rulesOf({
+      remaps: [
+        { id: 'combo/hold', hold: F18, mods: ['ctrl', 'opt', 'cmd'], ms: 250 },
+      ],
+      expansions: { triggers: [{ id: 't', text: 'ab' }], delimiter: null },
+    });
+    const done = play(rules, [
+      { type: 'down', key: 0, chars: 'a', at: 0 },
+      { type: 'down', key: F18, at: 10 },
+      { type: 'down', key: 11, chars: 'b', at: 20 },
+      { type: 'up', key: F18, at: 30 },
+      { type: 'down', key: 11, chars: 'b', at: 40 },
+    ]);
+    assert.deepEqual(matches(done), []);
   });
 });

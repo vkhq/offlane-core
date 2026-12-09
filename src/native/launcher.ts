@@ -324,6 +324,11 @@ export interface LauncherNative {
    *  watches. Missing from a native part built before there was one: then
    *  the play key is never kept from macOS. */
   watchPlayback?(changed: (() => void) | null): boolean;
+  /** Whether Caps Lock is on; null where it can't be read (caps_lock.mm
+   *  beside this). */
+  capsLockOn?(): boolean | null;
+  /** Turns Caps Lock on or off; whether it could. */
+  setCapsLock?(on: boolean): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

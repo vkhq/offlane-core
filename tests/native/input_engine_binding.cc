@@ -203,6 +203,11 @@ napi_value Run(napi_env env, napi_callback_info info) {
     } else if (outcome.action == input::Outcome::kChange) {
       out += ",\"key\":" + std::to_string(outcome.key) + ",\"mods\":" + ModNames(outcome.mods);
     }
+    if (outcome.press == input::Outcome::kPressKey) {
+      out += ",\"press\":{\"key\":" + std::to_string(outcome.pressKey) + ",\"mods\":" + ModNames(outcome.pressMods) + "}";
+    } else if (outcome.press == input::Outcome::kPressCapsLock) {
+      out += ",\"press\":\"caps-lock\"";
+    }
     out += ",\"matches\":[";
     for (size_t i = 0; i < outcome.matches.size(); i++) {
       const input::Match &match = outcome.matches[i];
