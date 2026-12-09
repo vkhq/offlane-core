@@ -1,6 +1,6 @@
 // The launcher's hotkey as Electron accelerator text ("Control+Alt+L"):
 // which ones are allowed, how a keypress becomes one, and how one is shown
-// ("⌃⌥L"). No Electron, Node or React imports, so the main process, the
+// ("⌃⌥L"). An item's may also be a modifier tapped twice ("Alt+Alt"). No Electron, Node or React imports, so the main process, the
 // Settings page and the unit tests all load it.
 import type { ComboShown } from '../tweaks/comboKey';
 
@@ -76,6 +76,136 @@ export function isValidAccelerator(text: unknown): text is string {
   return strong || FUNCTION_KEY.test(key);
 }
 
+// ---- Double taps of a modifier
+
+/** A modifier tapped twice quickly, alone, is a hotkey too: written as the
+ *  modifier twice ("Alt+Alt"), shown as "⌥ ⌥". It can't be an accelerator,
+ *  so the input monitor holds it rather than the screen. */
+export type DoubleTap = `${Modifier}+${Modifier}`;
+
+/** How quickly a double tap must be made: each tap let go of, and the
+ *  second begun, within this many milliseconds. The input monitor holds it
+ *  to the same window. */
+export const DOUBLE_TAP_MS = 300;
+
+/** Why a double tap isn't heard: Offlane hears it itself, which only
+ *  Input Monitoring allows, so no other app can be the reason. */
+export const DOUBLE_TAP_REFUSED = 'Offlane needs Input Monitoring to hear it';
+
+/** The modifier a double tap is made of, or null for anything else. */
+export function doubleTapOf(text: unknown): Modifier | null {
+  if (typeof text !== 'string') return null;
+  const [first, second, ...rest] = text.split('+');
+  return rest.length === 0 &&
+    first === second &&
+    MODIFIERS.includes(first as Modifier)
+    ? (first as Modifier)
+    : null;
+}
+
+/** Whether `text` is a hotkey an item may have: an accelerator, or a
+ *  double tap. */
+export function isValidHotkey(text: unknown): text is string {
+  return isValidAccelerator(text) || doubleTapOf(text) !== null;
+}
+
+/** The modifier each key of one is, by KeyboardEvent.code: the left and
+ *  right ones alike. */
+const MODIFIER_CODES: Record<string, Modifier> = {
+  MetaLeft: 'Command',
+  MetaRight: 'Command',
+  ControlLeft: 'Control',
+  ControlRight: 'Control',
+  AltLeft: 'Alt',
+  AltRight: 'Alt',
+  ShiftLeft: 'Shift',
+  ShiftRight: 'Shift',
+};
+
+/** A key going down or up, as the recorder is given it. */
+export interface KeyStroke extends KeyPress {
+  type: 'down' | 'up';
+  /** When, in milliseconds, from any clock that only goes forward. */
+  at: number;
+  /** The key repeating as it is held. */
+  repeat?: boolean;
+}
+
+/** Whether a modifier other than `mod` is held during a stroke. */
+function othersHeld(stroke: KeyStroke, mod: Modifier): boolean {
+  const held: Record<Modifier, boolean> = {
+    Command: stroke.metaKey,
+    Control: stroke.ctrlKey,
+    Alt: stroke.altKey,
+    Shift: stroke.shiftKey,
+  };
+  return MODIFIERS.some((other) => other !== mod && held[other]);
+}
+
+/**
+ * Hears a double tap as a hotkey is recorded, by the same rules as the
+ * input monitor: a modifier pressed alone and let go of within the window,
+ * then pressed again within the window of letting go. Any other key, or
+ * another modifier held with it, spoils it, so ⌥ held to type "å" is never
+ * taken for one. No DOM, so the Settings page and the unit tests share it.
+ */
+export class DoubleTapRecorder {
+  private mod: Modifier | null = null;
+  private state: 'pressed' | 'released' = 'pressed';
+  /** When it last went down, or up once released. */
+  private since = 0;
+
+  constructor(private readonly ms = DOUBLE_TAP_MS) {}
+
+  /** Takes one stroke; the double tap it finishes, if it finishes one. */
+  feed(stroke: KeyStroke): DoubleTap | null {
+    const mod = MODIFIER_CODES[stroke.code];
+    if (!mod) {
+      // A key that isn't a modifier, going down or up, spoils it. Caps
+      // Lock and Fn too, as they do in the monitor.
+      this.reset();
+      return null;
+    }
+    if (stroke.repeat) return null;
+    if (othersHeld(stroke, mod)) {
+      this.reset();
+      return null;
+    }
+    if (stroke.type === 'down') {
+      if (
+        this.mod === mod &&
+        this.state === 'released' &&
+        stroke.at - this.since <= this.ms
+      ) {
+        this.reset();
+        return `${mod}+${mod}`;
+      }
+      this.mod = mod;
+      this.state = 'pressed';
+      this.since = stroke.at;
+      return null;
+    }
+    if (
+      this.mod === mod &&
+      this.state === 'pressed' &&
+      stroke.at - this.since <= this.ms
+    ) {
+      this.state = 'released';
+      this.since = stroke.at;
+    } else {
+      this.reset();
+    }
+    return null;
+  }
+
+  /** Forgets any tap begun: the recorder lost focus, say. */
+  reset(): void {
+    this.mod = null;
+    this.state = 'pressed';
+    this.since = 0;
+  }
+}
+
 /** What a keydown needs, so this works without a DOM. */
 export interface KeyPress {
   code: string;
@@ -139,6 +269,10 @@ export function formatAccelerator(
   accelerator: string,
   combo?: ComboShown | null,
 ): string {
+  // A double tap is the same symbol twice, apart, so it doesn't read as
+  // one key held with another.
+  const tapped = doubleTapOf(accelerator);
+  if (tapped) return `${SYMBOLS[tapped]} ${SYMBOLS[tapped]}`;
   const parts = accelerator.split('+');
   const key = parts.pop() ?? '';
   const shown = KEY_SYMBOLS[key] ?? key;

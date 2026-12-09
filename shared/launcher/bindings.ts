@@ -2,12 +2,13 @@
 // its own. No Electron, Node or React imports, so main, the launcher page,
 // Settings and the unit tests all load it.
 import { hasHotkeyMode, type HotkeyMode, isHotkeyMode } from './appActions';
-import { isValidAccelerator } from './hotkey';
+import { doubleTapOf, isValidAccelerator } from './hotkey';
 import { parseScope } from './query';
 
 export interface Binding {
   alias?: string;
-  /** As accelerator text: "Control+Alt+G". */
+  /** As accelerator text: "Control+Alt+G"; or a modifier tapped twice:
+   *  "Alt+Alt". */
   hotkey?: string;
   /** For an app's hotkey: what it does other than open the app (see
    *  hotkeyDoes in appActions.ts). Kept only with a hotkey. */
@@ -54,8 +55,10 @@ export const sameAlias = (a: string | undefined, b: string) =>
 // Every app has these for itself: taken everywhere, nothing could be copied.
 const EVERYWHERE = /^Command\+(?:[ACFHKMNOPQSTVWXZ]|Tab|Space|,)$/;
 
-/** Why something can't be an item's hotkey; null if it can. */
+/** Why something can't be an item's hotkey; null if it can. A modifier
+ *  tapped twice can be one, ⇧ included: tapped alone, it types nothing. */
 export function hotkeyProblem(hotkey: string): string | null {
+  if (doubleTapOf(hotkey)) return null;
   if (!isValidAccelerator(hotkey)) return 'Use ⌘, ⌃ or ⌥ with another key';
   return EVERYWHERE.test(hotkey) ? 'Every app uses that one' : null;
 }

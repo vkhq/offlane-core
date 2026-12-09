@@ -7,7 +7,7 @@
 // import, so unit tests can load it.
 import type { BindingRow } from '../../../shared/launcher/bindings';
 import { mayHaveHotkey } from '../../../shared/launcher/commands';
-import { isValidAccelerator } from '../../../shared/launcher/hotkey';
+import { doubleTapOf, isValidHotkey } from '../../../shared/launcher/hotkey';
 import {
   type KeysChanged,
   type KeysEntry,
@@ -197,7 +197,7 @@ export class KeysAndNames {
     const errors: NonNullable<KeysChanged['errors']> = {};
     const alias = change.alias === null ? '' : change.alias?.trim();
     const hotkey = change.hotkey === null ? '' : change.hotkey;
-    if (hotkey && !isValidAccelerator(hotkey)) {
+    if (hotkey && !isValidHotkey(hotkey)) {
       errors.hotkey = 'Use ⌘, ⌃ or ⌥ with another key';
     } else if (itemId === LAUNCHER_ROW_ID) {
       if (alias !== undefined) errors.alias = 'The launcher has no short name';
@@ -232,6 +232,8 @@ export class KeysAndNames {
 
   private async setLauncher(hotkey: string): Promise<string | null> {
     if (!hotkey) return 'The launcher needs a hotkey';
+    // The screen holds the launcher's own, and it can hold only keys.
+    if (doubleTapOf(hotkey)) return 'Use ⌘, ⌃ or ⌥ with another key';
     if (this.deps.bindings.hotkeyTaken(hotkey)) return 'An item has that one';
     return (await this.deps.setLauncherHotkey(hotkey))
       ? null
