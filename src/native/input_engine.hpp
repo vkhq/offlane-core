@@ -491,7 +491,6 @@ struct Rules {
   // change them, and so Accessibility as well as Input Monitoring.
   bool Active() const {
     if (!remaps.empty() || !combos.empty() || !swallow.empty()) return true;
-    if (!remaps.empty() || !swallow.empty()) return true;
     if (!keyChatter.empty() || !buttonChatter.empty() || locks) return true;
     for (const auto &rule : buttons) {
       if (rule.drop) return true;
@@ -859,6 +858,7 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
       Fail(error, "remaps");
       return nullptr;
     }
+  }
   // Filters and the lock: either may be left out, for none.
   if (const Json *chatter = root.Field("chatter")) {
     const Json *keyFilters = chatter->type == Json::Object ? detail::List(*chatter, "keys", kMaxRules) : nullptr;
@@ -1290,8 +1290,17 @@ class Engine {
     Outcome outcome;
     // A key that went down while locked, or too soon, goes up the same way,
     // and its repeats with it, whatever the rules are now.
-    if (event.type != KeyEvent::kFlags && Kept(event, &outcome)) return outcome;
+    if (pressed.type != KeyEvent::kFlags && Kept(pressed, &outcome)) return outcome;
     std::shared_ptr<const Rules> rules = GetRules();
+    // While the keys are locked, and for a key pressed again too soon, the
+    // combo key too.
+    if (rules && Locked(*rules, pressed.at) && Lock(pressed, app, &outcome)) return outcome;
+    if (rules && pressed.type == KeyEvent::kDown && !pressed.repeat && !IsModifierKey(pressed.key) &&
+        TooSoon(rules->keyChatter, false, pressed.key, keyUp_, pressed.at, app)) {
+      outcome.action = Outcome::kDrop;
+      chatterKeys_.insert(pressed.key);
+      return outcome;
+    }
     // A combo key, held or let go of, whatever the rules are now: one held
     // down goes up the way it went down.
     if (pressed.type != KeyEvent::kFlags && Combo(rules.get(), pressed, &outcome)) return outcome;
@@ -1300,15 +1309,6 @@ class Engine {
       // A modifier pressed with a combo key held means it wasn't alone.
       if (combo_.held) combo_.used = true;
       Flags(*rules, pressed, app, &outcome);
-    if (Locked(*rules, event.at) && Lock(event, app, &outcome)) return outcome;
-    if (event.type == KeyEvent::kDown && !event.repeat && !IsModifierKey(event.key) &&
-        TooSoon(rules->keyChatter, false, event.key, keyUp_, event.at, app)) {
-      outcome.action = Outcome::kDrop;
-      chatterKeys_.insert(event.key);
-      return outcome;
-    }
-    if (event.type == KeyEvent::kFlags) {
-      Flags(*rules, event, app, &outcome);
       return outcome;
     }
     // While a combo key is held, every other key has its modifiers too, and
@@ -1430,6 +1430,7 @@ class Engine {
     }
     return false;
   }
+
   // When a lock's time is up, on the clock events are timed by.
   struct LockTime {
     std::string id;
