@@ -5,10 +5,12 @@
 // launcher (its list of apps, its database), so the first press of the
 // hotkey answers at once, and then opens the app in the background, so the
 // launcher's panel, hotkey and menu bar item are there. It doesn't when the
-// launcher is turned off (the app would only sit there), nor when the app has
-// already connected (the person opened it first). If the app can't be opened,
-// that is said in the core's status and its log, and not tried again: the
-// person opening it is the next try.
+// launcher is turned off, nor when the app has already connected (the person
+// opened it first). If the app can't be opened, that is said in the core's
+// status and its log, and not tried again here. Whatever it decides, the
+// watch for a face (lifecycle/faces.ts) waits for it, then starts the app
+// itself if neither the app nor the launcher has come, so a core is never
+// left running with nothing showing it.
 //
 // launchd also starts the core again when it ends with a code other than 0.
 // So a core it started never starts a copy of itself to restart, which
@@ -325,6 +327,16 @@ export class LoginStart {
 
   step(): LoginStep {
     return this.#step;
+  }
+
+  /** Whether it may still open the app: until it has, or decided not to,
+   *  nothing else should start a second one. */
+  get busy(): boolean {
+    return (
+      this.#step === 'waiting' ||
+      this.#step === 'warming' ||
+      this.#step === 'opening'
+    );
   }
 
   status(): LoginStatus {

@@ -137,6 +137,9 @@ export interface LauncherScreensDeps {
   /** What ↵ does on a file found, as Settings › Launcher says now; what a
    *  view's rows say in the footer for ↵ follows it. Opening, if not given. */
   returnOnFile?: () => LauncherSettings['returnOnFile'];
+  /** A screen said whether Offlane opens at login: the core's first-run
+   *  default for Start at Login looks (see lifecycle/startAtLogin.ts). */
+  loginReported?: () => void;
   /** For the core's log. */
   log?: (line: string) => void;
   /** For tests: shorter waits. */
@@ -462,6 +465,13 @@ export class LauncherScreens {
     if (selection) screen.check(selection.id, 'selection');
     screen.report(context);
     if (selection) screen.answer(selection.id, 'selection', selection.text);
+    if (context.openAtLogin !== undefined) {
+      try {
+        this.#deps.loginReported?.();
+      } catch (error) {
+        this.#log(`Looking at Start at Login failed: ${String(error)}`);
+      }
+    }
   }
 
   carriedOut(connection: string, id: string, ok: boolean): void {

@@ -122,6 +122,17 @@ export class AppOpener {
     for (const { request } of waiting) this.#tell(request);
   }
 
+  /** Whether it started the app lately, so the app may still be coming:
+   *  the watch for a face (lifecycle/faces.ts) waits for it rather than
+   *  start a second. */
+  get starting(): boolean {
+    return (
+      !this.#stopped &&
+      this.#startedAt !== null &&
+      this.#deps.now() - this.#startedAt < START_EVERY_MS
+    );
+  }
+
   /** What waits for the app now, oldest first, for status and tests. */
   get pending(): readonly AppOpenRequest[] {
     this.#drop();

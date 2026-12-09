@@ -66,6 +66,7 @@ import {
   watchBundle,
   type BundleClock,
 } from '../../src/lifecycle/bundle';
+import { FACE_GRACE_MS } from '../../src/lifecycle/faces';
 import { AGENT_LABEL, RESTART_NOTE } from '../../src/lifecycle/login';
 import type { OpenAsked } from '../../src/electron/process';
 import { addCoreMethods } from '../../src/methods/core';
@@ -500,6 +501,7 @@ describe('quitting', () => {
       const order: string[] = [];
       const fake = fakeLife(undefined, {
         stopping: () => void order.push('stopping'),
+        quitting: () => void order.push('quitting'),
         quit: () => void order.push('quit'),
       });
       fake.setDownloads([...downloads]);
@@ -510,7 +512,7 @@ describe('quitting', () => {
       // Asked again while it goes: the same answer, and nothing twice.
       assert.deepEqual(fake.life.quit({ force: false }), { stopped: true });
       await settle();
-      assert.deepEqual(order, ['stopping', 'answered', 'quit']);
+      assert.deepEqual(order, ['stopping', 'answered', 'quitting', 'quit']);
       assert.ok(fake.logged.includes('Quit asked for.'));
     }
   });
@@ -546,6 +548,35 @@ describe('quitting', () => {
     assert.deepEqual(fake.calls, ['quit']);
   });
 
+  test('every client is told only by a quit: not by a stop, a restart or a signal', async () => {
+    const told: string[] = [];
+    const fake = fakeLife(undefined, {
+      quitting: () => void told.push('quitting'),
+    });
+    fake.life.stop({ force: true, restart: true });
+    fake.signals.emit('SIGTERM');
+    await settle();
+    assert.equal(told.length, 0);
+    const other = fakeLife(undefined, {
+      quitting: () => void told.push('quitting'),
+    });
+    other.life.stop({ force: true });
+    await settle();
+    assert.deepEqual(told, []);
+  });
+
+  test('telling the clients failing still quits', async () => {
+    const fake = fakeLife(undefined, {
+      quitting: () => {
+        throw new Error('no hub');
+      },
+    });
+    fake.life.quit({ force: true });
+    await settle();
+    assert.deepEqual(fake.calls, ['quit']);
+    assert.ok(fake.logged.some((line) => line.includes('no hub')));
+  });
+
   test('SIGTERM says it is stopping too, before the quit', () => {
     const order: string[] = [];
     const fake = fakeLife(undefined, {
@@ -559,6 +590,18 @@ describe('quitting', () => {
 });
 
 describe('signals', () => {
+  test('SIGTERM drops a restart asked for before, so the process ends with 0', () => {
+    for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+      const fake = fakeLife();
+      fake.life.stop({ force: true, restart: true });
+      assert.equal(fake.life.restarting, true);
+      fake.signals.emit(signal);
+      assert.equal(fake.life.restarting, false, signal);
+      fake.life.ended();
+      assert.ok(!fake.calls.includes('relaunch'), signal);
+    }
+  });
+
   test('SIGTERM and SIGINT stop it as a quit does; SIGHUP is ignored', () => {
     const fake = fakeLife();
     fake.signals.emit('SIGHUP');
@@ -897,13 +940,16 @@ describe('stopped and restarted through Electron’s quit', () => {
       argv?: string[];
       /** Holds the shutdown until it settles. */
       shutdown?: Promise<void>;
+      /** A core run from a checkout, whose app isn't packaged. */
+      packaged?: boolean;
     } = {},
   ) {
     const calls: string[] = [];
     let willQuit: ((hold: () => void) => void) | null = null;
     let opened: ((asked: OpenAsked) => void) | null = null;
+    let lookForFace: (() => void) | null = null;
     const host: CoreHost = {
-      packaged: true,
+      packaged: more.packaged ?? true,
       getPath: (name) => path.join(dir, name),
       moveProfile: () => {},
       stayOutOfDock: () => {},
@@ -930,6 +976,7 @@ describe('stopped and restarted through Electron’s quit', () => {
       },
     } as unknown as Core;
     let life: CoreLife | null = null;
+    let signals: EventEmitter | null = null;
     // The bundle's watch, on a clock the test moves on; the bundle itself
     // never changes here.
     const timers: { at: number; fn: () => void }[] = [];
@@ -968,6 +1015,16 @@ describe('stopped and restarted through Electron’s quit', () => {
       // The app's start is spaced on the same clock the test moves.
       now: () => now,
       openApp: async () => void calls.push('openApp'),
+      // The watch for a face looks only when the test says.
+      faceClock: {
+        setInterval: (fn) => {
+          lookForFace = fn;
+          return 1;
+        },
+        clearInterval: () => {
+          lookForFace = null;
+        },
+      },
       launcherSecret: async () => null,
       bundle: (hooks) =>
         watchBundle({
@@ -980,8 +1037,10 @@ describe('stopped and restarted through Electron’s quit', () => {
           quit: () => willQuit?.(() => calls.push('held')),
           relaunch: () => void calls.push('relaunch'),
           stopping: given.stopping,
+          quitting: () => void calls.push('told quitting'),
         });
         life = fake.life;
+        signals = fake.signals;
         addCoreMethods(made.registry, {
           life,
           restartWhenIdle: given.restartWhenIdle,
@@ -991,7 +1050,7 @@ describe('stopped and restarted through Electron’s quit', () => {
     });
     const ctx: CallContext = {
       principal: app,
-      scopes: new Set(['core.control']),
+      scopes: new Set(['core.control', 'launcher']),
       owner: localOwner(1),
       signal: new AbortController().signal,
       audit: () => {},
@@ -1003,7 +1062,20 @@ describe('stopped and restarted through Electron’s quit', () => {
     };
     /** What macOS asks of Offlane through the core's process. */
     const open = (asked: OpenAsked) => opened?.(asked);
-    return { calls, call, life: () => life!, advance, registry, open };
+    /** The watch for a face looks once, if it still watches. */
+    const look = () => lookForFace?.();
+    return {
+      calls,
+      call,
+      life: () => life!,
+      advance,
+      registry,
+      open,
+      look,
+      watching: () => lookForFace !== null,
+      /** The process is sent a signal. */
+      signal: (name: NodeJS.Signals) => signals?.emit(name),
+    };
   }
 
   test('forced, a running job is stopped and its unfinished file deleted', async () => {
@@ -1146,10 +1218,16 @@ describe('stopped and restarted through Electron’s quit', () => {
     assert.deepEqual(core.calls, []);
     assert.equal(queue.list()[0].status, 'running');
     assert.deepEqual(await quit({ force: true }), { stopped: true });
-    // The caller has its answer before anything of the quit has begun.
+    // The caller has its answer before anything of the quit has begun;
+    // every client is told next, before the shutdown closes connections.
     assert.deepEqual(core.calls, []);
     await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
-    assert.deepEqual(core.calls, ['held', 'shutdown', 'exit 0']);
+    assert.deepEqual(core.calls, [
+      'told quitting',
+      'held',
+      'shutdown',
+      'exit 0',
+    ]);
     assert.equal(
       queue.list().find((one) => one.id === job.id)?.status,
       'cancelled',
@@ -1180,7 +1258,12 @@ describe('stopped and restarted through Electron’s quit', () => {
     core.open({ kind: 'file', path: '/Users/a/b.pdf' });
     stopped();
     await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
-    assert.deepEqual(core.calls, ['held', 'shutdown', 'exit 0']);
+    assert.deepEqual(core.calls, [
+      'told quitting',
+      'held',
+      'shutdown',
+      'exit 0',
+    ]);
   });
 
   test('SIGTERM, or any quit, also starts no app while it stops', async () => {
@@ -1223,8 +1306,100 @@ describe('stopped and restarted through Electron’s quit', () => {
     // late: it is not made.
     core.advance(COUNT_EVERY_MS * 4);
     await settle();
-    assert.deepEqual(core.calls, ['held', 'shutdown', 'exit 0']);
+    assert.deepEqual(core.calls, [
+      'told quitting',
+      'held',
+      'shutdown',
+      'exit 0',
+    ]);
     assert.equal(core.life().restarting, false);
     assert.ok(!existsSync(path.join(dir, 'userData', 'core', RESTART_NOTE)));
+  });
+
+  test('SIGTERM ends with 0, and under launchd leaves no restart note, even while a restart stops', async () => {
+    for (const restarting of [false, true]) {
+      const dir = fresh();
+      const { queue } = runningQueue(dir);
+      let stopped!: () => void;
+      const core = await running(dir, queue, {
+        env: { XPC_SERVICE_NAME: AGENT_LABEL },
+        argv: ['/x/Offlane', '--core', '--login'],
+        shutdown: new Promise<void>((resolve) => (stopped = resolve)),
+      });
+      if (restarting) {
+        assert.deepEqual(await core.call('core.restart', { force: true }), {
+          stopping: true,
+        });
+        await waitFor(() => core.calls.includes('shutdown'), 'it stops');
+      }
+      core.signal('SIGTERM');
+      stopped();
+      await waitFor(
+        () => core.calls.some((call) => call.startsWith('exit')),
+        'the core exits',
+      );
+      assert.ok(core.calls.includes('exit 0'), core.calls.join(', '));
+      assert.ok(!core.calls.includes('relaunch'));
+      assert.ok(!existsSync(path.join(dir, 'userData', 'core', RESTART_NOTE)));
+    }
+  });
+
+  test('with no app or launcher connected, the app is started in the background after the grace', async () => {
+    const dir = fresh();
+    const { queue } = runningQueue(dir);
+    const core = await running(dir, queue);
+    assert.equal(core.watching(), true);
+    core.advance(FACE_GRACE_MS - 1);
+    core.look();
+    assert.deepEqual(core.calls, []);
+    core.advance(1);
+    core.look();
+    assert.deepEqual(core.calls, ['openApp']);
+  });
+
+  test('the app is never started to show the core while it stops, nor once quit', async () => {
+    const dir = fresh();
+    const { queue } = runningQueue(dir);
+    let stopped!: () => void;
+    const core = await running(dir, queue, {
+      shutdown: new Promise<void>((resolve) => (stopped = resolve)),
+    });
+    assert.deepEqual(await core.call('core.quit', {}), { stopped: true });
+    assert.equal(core.watching(), false);
+    core.advance(60 * 60_000);
+    core.look();
+    stopped();
+    await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
+    assert.ok(!core.calls.includes('openApp'));
+  });
+
+  test('the app is never started to show the core in the tests’ hidden mode, nor from a checkout', async () => {
+    for (const more of [
+      { env: { OFFLANE_HIDDEN: '1' } },
+      { packaged: false },
+    ]) {
+      const dir = fresh();
+      const { queue } = runningQueue(dir);
+      const core = await running(dir, queue, more);
+      assert.equal(core.watching(), false);
+      core.advance(60 * 60_000);
+      core.look();
+      assert.ok(!core.calls.includes('openApp'));
+    }
+  });
+
+  test('Offlane opened again while no face is connected starts one app, not two', async () => {
+    const dir = fresh();
+    const { queue } = runningQueue(dir);
+    const core = await running(dir, queue);
+    core.advance(FACE_GRACE_MS - 1000);
+    core.open({ kind: 'reopen' });
+    assert.deepEqual(core.calls, ['startApp']);
+    // The app it started is waited for, and the grace counted again after.
+    core.advance(2000);
+    core.look();
+    core.advance(FACE_GRACE_MS);
+    core.look();
+    assert.deepEqual(core.calls, ['startApp']);
   });
 });
