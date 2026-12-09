@@ -29,6 +29,7 @@ import {
 import { isTravelId } from './travel';
 import { DISMISS_NOTIFICATIONS_COMMAND } from './notificationCenter';
 import { WIPE_LOCK_COMMAND } from './wipeLock';
+import { PERMISSION_CHECK_COMMANDS } from './permissionCheck';
 import { BRIGHTER_DISPLAY_COMMAND, DIMMER_DISPLAY_COMMAND } from './brightness';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
@@ -183,6 +184,7 @@ export const APP_COMMANDS = [
   WINDOW_LIST_COMMAND,
   DISMISS_NOTIFICATIONS_COMMAND,
   WIPE_LOCK_COMMAND,
+  ...PERMISSION_CHECK_COMMANDS,
   BRIGHTER_DISPLAY_COMMAND,
   DIMMER_DISPLAY_COMMAND,
   {

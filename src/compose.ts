@@ -71,6 +71,7 @@ import { SpeechLanguages } from './helper/speechLanguages';
 import { launcherNative } from './native/launcher';
 import { appSoundHelper } from './launcher/features/sound';
 import { appSpeakHelper } from './launcher/features/speakToType';
+import { appPermissionHelper } from './launcher/features/permissionCheck';
 import {
   createLauncherService,
   type LauncherFace,
@@ -1461,6 +1462,8 @@ export function composeCore(options: ComposeOptions): Core {
         // by the speech engines Transcribe has: macOS's, or a Whisper
         // downloaded.
         speech: () => appSpeakHelper,
+        // And Permission Check's side in the helper.
+        permissionHelper: () => appPermissionHelper,
         speechEngines: {
           offers: () => engines.offers('speech', 'Speak to Type'),
           transcribe: (id, input, runOptions) =>

@@ -43,6 +43,8 @@ enum Commands {
       return try await MicrophoneCommands.access(request)
     case "capture-microphone":
       return try await MicrophoneCommands.capture(request)
+    case "permission-probe":
+      return try await PermissionCommands.probe(request)
     case "travel-time":
       return try await TravelCommands.travelTime(request)
     default:

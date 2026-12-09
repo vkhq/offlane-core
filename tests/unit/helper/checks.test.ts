@@ -119,6 +119,7 @@ describe('helper requests', () => {
         output: 'BuiltInSpeakers',
       },
       'microphone-access': { ask: true },
+      'permission-probe': { permission: 'camera', ask: true },
       'travel-time': { mode: 'car', from: null, to: 'Heathrow' },
     } as const;
     for (const command of HELPER_COMMANDS) {
@@ -600,6 +601,87 @@ describe('the sound devices, as the helper says them', () => {
         JSON.stringify({ type: 'devices', value: state }),
       ),
       null,
+    );
+  });
+});
+
+describe('a permission probe', () => {
+  const helper = {
+    pid: 4321,
+    path: '/Applications/Offlane.app/Contents/Resources/offlane-helper',
+    id: 'offlane-helper',
+    team: 'ABCDE12345',
+  };
+
+  test('is sent a permission it knows and whether to ask, and nothing else', () => {
+    assert.deepEqual(
+      checkHelperRequest('permission-probe', {
+        permission: 'calendar',
+        ask: false,
+      }),
+      { permission: 'calendar', ask: false },
+    );
+    for (const bad of [
+      {},
+      { permission: 'calendar' },
+      { permission: 'calendar', ask: 'yes' },
+      { permission: 'bluetooth', ask: true },
+      { permission: 'calendar', ask: true, more: 1 },
+    ]) {
+      assert.equal(checkHelperRequest('permission-probe', bad), null);
+    }
+  });
+
+  test('answers with its process and states, and a time only once asked', () => {
+    const asked = { permission: 'camera', ask: true } as const;
+    const looked = { permission: 'camera', ask: false } as const;
+    const answer = {
+      process: helper,
+      before: 'not-asked',
+      answer: 'granted',
+      ms: 3200,
+      after: 'granted',
+    };
+    assert.deepEqual(
+      checkHelperResult('permission-probe', asked, answer),
+      answer,
+    );
+    const unsigned = {
+      ...answer,
+      process: { ...helper, id: null, team: null, path: null },
+    };
+    assert.deepEqual(
+      checkHelperResult('permission-probe', asked, unsigned),
+      unsigned,
+    );
+    const lookedAt = { ...answer, answer: null, ms: null };
+    assert.deepEqual(
+      checkHelperResult('permission-probe', looked, lookedAt),
+      lookedAt,
+    );
+    // An answer it wasn't asked for, or none where it was, is refused.
+    assert.equal(checkHelperResult('permission-probe', looked, answer), null);
+    assert.equal(checkHelperResult('permission-probe', asked, lookedAt), null);
+    for (const bad of [
+      { ...answer, before: 'maybe' },
+      { ...answer, after: undefined },
+      { ...answer, ms: -1 },
+      { ...answer, process: { ...helper, pid: 0 } },
+      { ...answer, process: { ...helper, path: 7 } },
+      { ...answer, process: null },
+    ]) {
+      assert.equal(checkHelperResult('permission-probe', asked, bad), null);
+    }
+  });
+
+  test('asking may wait for the person; looking may not', () => {
+    assert.equal(
+      helperTimeoutMs('permission-probe', { permission: 'camera', ask: true }),
+      10 * BASE_TIMEOUT_MS,
+    );
+    assert.equal(
+      helperTimeoutMs('permission-probe', { permission: 'camera', ask: false }),
+      BASE_TIMEOUT_MS,
     );
   });
 });

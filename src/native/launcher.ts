@@ -394,6 +394,22 @@ export interface LauncherNative {
   focusedRole?(pid: number): { role: string; subrole: string } | null;
   /** How often an app has come to the front since this was first called. */
   activationCount?(): number;
+  /** The core as macOS sees it, for Permission Check: its process id, its
+   *  program's path, its signing identifier and team (null where it isn't
+   *  signed so), and the version of macOS (permission_check.mm beside
+   *  this). These four are missing from a native part built before there
+   *  were any: then the core asks for nothing. */
+  probeProcess?(): unknown;
+  /** Which of these reason keys the app's Info.plist holds, each with
+   *  text. */
+  probeReasons?(keys: string[]): unknown;
+  /** What macOS says of one permission in the core, as
+   *  shared/launcher/permissionCheck.ts names states; it isn't asked. */
+  probeStatus?(permission: string): unknown;
+  /** Asks macOS for one permission and calls `done` once with what it
+   *  answered. Whether it asked: never for one whose reason key the app
+   *  lacks, nor for one the core can't ask for. */
+  probeAsk?(permission: string, done: (answer: unknown) => void): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

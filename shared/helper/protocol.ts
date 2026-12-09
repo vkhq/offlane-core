@@ -10,6 +10,7 @@
 // Paths in requests are absolute and always made by main, never taken from
 // a page. Pure: no Electron, Node or React here.
 
+import type { ProbePermission, ProbeStatus } from '../launcher/permissionCheck';
 import type { TravelAnswer, TravelMode } from '../launcher/travel';
 
 /** What the helper can be asked to do. */
@@ -30,6 +31,7 @@ export type HelperCommand =
   | 'audio-devices'
   | 'audio-set'
   | 'microphone-access'
+  | 'permission-probe'
   | 'travel-time';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
@@ -49,6 +51,7 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'audio-devices',
   'audio-set',
   'microphone-access',
+  'permission-probe',
   'travel-time',
 ];
 
@@ -304,6 +307,10 @@ export type HelperRequests = {
    *  person first if they never were. Asked only as the person turns on
    *  something that needs it. */
   'microphone-access': { ask: boolean };
+  /** What macOS says of one permission in the helper; with `ask`, macOS
+   *  is asked for it first. Only Permission Check asks this, and the core
+   *  sends `ask` only where the app's Info.plist has the reason. */
+  'permission-probe': { permission: ProbePermission; ask: boolean };
   /** How long a journey takes, asked of Apple Maps: from `from`, or from
    *  where the Mac is for null, which macOS asks the person to allow the
    *  first time. */
@@ -344,6 +351,21 @@ export type HelperResults = {
   'audio-set': { state: AudioState; failed: string[] };
   /** Whether it is allowed now, once asked if it was to be. */
   'microphone-access': { access: MicrophoneAccess };
+  /** The helper as it ran, the state before, what asking answered (null
+   *  where it didn't ask) and how long that took in ms, and the state
+   *  after. */
+  'permission-probe': {
+    process: {
+      pid: number;
+      path: string | null;
+      id: string | null;
+      team: string | null;
+    };
+    before: ProbeStatus;
+    answer: ProbeStatus | null;
+    ms: number | null;
+    after: ProbeStatus;
+  };
   /** A journey, or why there is none; Maps that can't be reached is an
    *  error line instead. */
   'travel-time': TravelAnswer;
@@ -433,6 +455,12 @@ export function helperTimeoutMs<C extends HelperCommand>(
     case 'microphone-access': {
       // The person may take a while to answer macOS.
       const { ask } = request as HelperRequests['microphone-access'];
+      return ask ? 10 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
+    }
+    case 'permission-probe': {
+      // The person may take a while to answer macOS, as with the
+      // microphone.
+      const { ask } = request as HelperRequests['permission-probe'];
       return ask ? 10 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
     }
     case 'speech-language':
