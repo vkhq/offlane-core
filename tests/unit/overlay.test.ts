@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
+  LOCK_UNLOCK_ID,
   MAX_OVERLAY_ITEMS,
   MAX_OVERLAY_MS,
   MIN_OVERLAY_MS,
@@ -269,5 +270,46 @@ describe('a grid', () => {
   test('takes no press: what is done on it comes as input', () => {
     assert.equal(overlayPress(grid, null), undefined);
     assert.equal(overlayPress(grid, 'a'), undefined);
+  });
+});
+
+describe('a lock overlay', () => {
+  const lock: OverlayView = {
+    type: 'overlay',
+    id: 'wipe-down-lock',
+    place: { at: 'centre' },
+    content: {
+      kind: 'lock',
+      title: 'Keyboard Locked',
+      detail: 'Wipe it clean.',
+      until: 1_700_000_120_000,
+    },
+    clickThrough: false,
+  };
+
+  test('is taken as it is', () => {
+    assert.deepEqual(overlayOf(lock), lock);
+  });
+
+  test('covers the displays, takes clicks for its button, and stays until it ends', () => {
+    for (const bad of [
+      { ...lock, place: { at: 'pointer' } },
+      { ...lock, place: { frame: { x: 0, y: 0, width: 10, height: 10 } } },
+      { ...lock, clickThrough: true },
+      { ...lock, ms: 5000 },
+      { ...lock, content: { ...lock.content, title: '' } },
+      { ...lock, content: { ...lock.content, until: Number.NaN } },
+      { ...lock, content: { ...lock.content, until: -1 } },
+      { ...lock, content: { kind: 'lock', title: 'Keyboard Locked' } },
+    ]) {
+      assert.equal(overlayOf(bad), null, JSON.stringify(bad));
+    }
+  });
+
+  test('a press is taken only on its Unlock button', () => {
+    assert.equal(overlayPress(lock, LOCK_UNLOCK_ID), LOCK_UNLOCK_ID);
+    assert.equal(overlayPress(lock, null), undefined);
+    assert.equal(overlayPress(lock, 'other'), undefined);
+    assert.equal(overlayPress(lock, 7), undefined);
   });
 });

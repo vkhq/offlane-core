@@ -27,6 +27,7 @@ import {
 } from '../windows/windowList';
 import { isTravelId } from './travel';
 import { DISMISS_NOTIFICATIONS_COMMAND } from './notificationCenter';
+import { WIPE_LOCK_COMMAND } from './wipeLock';
 import { BRIGHTER_DISPLAY_COMMAND, DIMMER_DISPLAY_COMMAND } from './brightness';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
@@ -179,6 +180,7 @@ export const APP_COMMANDS = [
   UNMUTE_MICS_COMMAND,
   WINDOW_LIST_COMMAND,
   DISMISS_NOTIFICATIONS_COMMAND,
+  WIPE_LOCK_COMMAND,
   BRIGHTER_DISPLAY_COMMAND,
   DIMMER_DISPLAY_COMMAND,
   {

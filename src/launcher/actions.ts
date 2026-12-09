@@ -133,6 +133,7 @@ import type { Translate } from './features/translate';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
 import type { ColourSampler } from './features/colourSampler';
+import type { WipeDownLock } from './features/wipeLock';
 import type { Timers } from './features/timers';
 import type { FileContents } from './providers/fileContents';
 import type { FileSearch, FoundFile } from './providers/files';
@@ -270,6 +271,9 @@ export interface ActionDeps {
   travel?: TravelTime;
   /** Closes the notifications on screen. Without it none is closed here. */
   dismissal?: Pick<DismissNotifications, 'run'>;
+  /** Locks the keys while the keyboard is wiped. Without it they aren't
+   *  locked here. */
+  wipeLock?: Pick<WipeDownLock, 'start'>;
   /** External displays' brightness. Without it none is set here. */
   displayBrightness?: Pick<DisplayBrightness, 'step'>;
   /** Runs tools on files with no window. */
@@ -1860,6 +1864,9 @@ async function runCommand(
     case 'command:dismiss-notifications':
       if (!deps.dismissal) throw new Error('That isn’t offered');
       return deps.dismissal.run();
+    case 'command:wipe-down-lock':
+      if (!deps.wipeLock) throw new Error('That isn’t offered');
+      return deps.wipeLock.start();
     case 'command:brighter-display':
       if (!deps.displayBrightness) throw new Error('That isn’t offered');
       return deps.displayBrightness.step(1);

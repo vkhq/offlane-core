@@ -99,6 +99,10 @@ import { launcherTweaks } from './tweaks/launcher';
 import { playKeyGuardTweak } from './tweaks/playKeyGuard';
 import { splitScrollTweak } from './tweaks/splitScroll';
 import { comboKeyTweak, runHidutil } from './tweaks/comboKey';
+import {
+  clickChatterFilterTweak,
+  keyChatterFilterTweak,
+} from './tweaks/chatterFilters';
 import { typedExpansionsTweak } from './tweaks/typedExpansions';
 import { macosFromDarwin } from '../shared/tweaks/decide';
 import { TWEAKS_TOPIC, type NeedState } from '../shared/tweaks/types';
@@ -1269,6 +1273,8 @@ export function composeCore(options: ComposeOptions): Core {
     native: launcherNative,
   });
   tweaks.add(comboKey);
+  tweaks.add(keyChatterFilterTweak());
+  tweaks.add(clickChatterFilterTweak());
   addTweaksMethods(registry, { tweaks });
 
   // The launcher's service: what it finds, keeps and decides. Its screen
@@ -1453,7 +1459,11 @@ export function composeCore(options: ComposeOptions): Core {
   function makeLauncher(
     deps: Parameters<typeof createLauncherService>[0],
   ): CoreLauncher {
-    const service = createLauncherService(deps);
+    // The launcher's features watch keys through the core's one input
+    // monitor, as the tweaks do; never in the tests' hidden mode.
+    const service = createLauncherService(
+      deps.hidden ? deps : { ...deps, input },
+    );
     launcher = service;
     launcherLife = new LauncherLife({
       service,

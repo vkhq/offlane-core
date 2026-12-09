@@ -169,6 +169,7 @@ import { Hints } from './features/hints';
 import { WalkthroughFeature } from './features/walkthrough';
 import { WindowLayouts } from './features/windowLayouts';
 import { ColourSampler } from './features/colourSampler';
+import { WipeDownLock } from './features/wipeLock';
 import { isGap } from '../../shared/windows/layout';
 import { type GridInput, isGridSide } from '../../shared/windows/grid';
 import { Schemes } from './features/schemes';
@@ -487,6 +488,10 @@ export interface LauncherServiceDeps {
   translation?: TranslationEngine;
   /** The launcher's native module: the app in front, Automation. */
   native: () => LauncherNative | null;
+  /** The core's one input monitor, which the launcher's features share
+   *  with the tweaks: there is one tap, so there must be one owner of its
+   *  rules. Without it, the launcher makes its own. */
+  input?: InputMonitor;
   /** The app that opens a link, by its scheme. */
   appForLink: (
     url: string,
@@ -1119,11 +1124,13 @@ export function createLauncherService(
   });
 
   // The one input monitor: every feature that watches keys gives it its
-  // rules, and none makes a tap of its own. In the tests' hidden mode there
-  // is no tap.
-  const inputMonitor = new InputMonitor({
-    tap: () => (deps.hidden ? null : inputTapOf(deps.native())),
-  });
+  // rules, and none makes a tap of its own. The core's, where it gives it;
+  // in the tests' hidden mode there is no tap.
+  const inputMonitor =
+    deps.input ??
+    new InputMonitor({
+      tap: () => (deps.hidden ? null : inputTapOf(deps.native())),
+    });
 
   // What writes what Speak to Type hears as words, and types them into the
   // app in front, putting the clipboard back after. Never in the tests'
@@ -1357,6 +1364,14 @@ export function createLauncherService(
     learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
     recordUse: (itemId, query) => store.recordUse(itemId, query, 1),
     ownBundleId: brand.appBundleId,
+  });
+  // Wipe-Down Lock: the keys are kept from the apps for a while, through
+  // the one input monitor, with an overlay to unlock it by. In the tests'
+  // hidden mode there is no tap, so nothing is locked.
+  const wipeLock = new WipeDownLock({
+    monitor: inputMonitor,
+    overlay: (view, onPress) => face.showOverlay?.(view, onPress) ?? false,
+    hideOverlay: (id) => face.hideOverlay?.(id),
   });
   // Screen Colour Sampler. In the tests' hidden mode nothing is picked.
   const colourSampler = new ColourSampler({
@@ -2183,6 +2198,7 @@ export function createLauncherService(
     windowList,
     travel,
     dismissal,
+    wipeLock,
     displayBrightness,
     ready,
     launches,
@@ -3586,7 +3602,11 @@ export function createLauncherService(
         .catch((error) =>
           console.error('[launcher] Speak to Type couldn’t tidy up:', error),
         );
-      inputMonitor.stop();
+      // The keys are given back at once.
+      wipeLock.stop();
+      // One the core shares keeps the tweaks' rules: each launcher feature
+      // took its own away as it stopped.
+      if (!deps.input) inputMonitor.stop();
       // Nothing more is read, and a connection test is stopped.
       gauges.stop();
       // Nothing more is read for the Activity Board, and nothing is kept.
