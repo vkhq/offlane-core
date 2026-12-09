@@ -32,15 +32,15 @@ let files = 0;
 
 /** The tweaks the launcher keeps: all but those the core runs itself
  *  and those Tweaks itself keeps, as Typed Expansions. */
-const CORE_RUNS = [PLAY_KEY_GUARD, KEY_CHATTER_FILTER, CLICK_CHATTER_FILTER];
+const CORE_RUNS = [
+  PLAY_KEY_GUARD,
+  SPLIT_SCROLL,
+  HOLD_TO_QUIT,
+  COMBO_KEY,
+  KEY_CHATTER_FILTER,
+  CLICK_CHATTER_FILTER,
+];
 const LAUNCHER_SPECS = TWEAK_SPECS.filter(
-  (one) =>
-    one !== PLAY_KEY_GUARD &&
-    one !== SPLIT_SCROLL &&
-    one !== HOLD_TO_QUIT &&
-    one.id !== TYPED_EXPANSIONS.id,
-    one.id !== TYPED_EXPANSIONS.id &&
-    one !== COMBO_KEY,
   (one) => !CORE_RUNS.includes(one) && one.id !== TYPED_EXPANSIONS.id,
 );
 
