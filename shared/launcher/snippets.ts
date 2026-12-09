@@ -4,6 +4,7 @@
 // Node or React imports, so main, the launcher page and the unit tests all
 // load it.
 import { aliasProblem } from './bindings';
+import { isSnippetFormat, type SnippetFormat } from './richText';
 import { templateProblem } from './template';
 import type { ActionId } from './types';
 
@@ -21,6 +22,9 @@ export const MAX_IMPORT_ENTRIES = 10_000;
 export const MAX_CURSOR_BACK = 500;
 /** How much of a text its side pane shows. */
 export const SNIPPET_PREVIEW = 500;
+/** The most tags one may have, and the longest a tag may be. */
+export const MAX_TAGS = 10;
+export const MAX_TAG = 30;
 
 /** What can be done to one, the first being what ↵ does. */
 export const SNIPPET_ACTIONS = [
@@ -35,8 +39,51 @@ export const SNIPPET_ACTIONS = [
 export interface SnippetInput {
   name: string;
   text: string;
-  /** Typed alone in the launcher, it puts the snippet first. */
+  /** Typed alone in the launcher, it puts the snippet first; typed in any
+   *  app with Typed Expansions on, it is replaced by the snippet. */
   keyword?: string;
+  /** Words to group and find it by. */
+  tags?: string[];
+  /** How its text is read; plain if not said. */
+  format?: SnippetFormat;
+}
+
+/** Tags as they are kept: each on one line and trimmed, the same one
+ *  (however it is capitalised) once, in the order given. */
+export function snippetTags(given: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const raw of given) {
+    const tag = snippetName(raw);
+    if (!tag || seen.has(tag.toLowerCase())) continue;
+    seen.add(tag.toLowerCase());
+    tags.push(tag);
+  }
+  return tags;
+}
+
+/** Tags typed in one field, with commas between. */
+export const tagsOfText = (text: string): string[] =>
+  snippetTags(text.split(','));
+
+/**
+ * Tags and format from an import file or a backup, which are untrusted:
+ * tags as a list or as text with commas, and the format if it is one there
+ * is. What can't be read is left out.
+ */
+export function readSnippetExtras(
+  tags: unknown,
+  format: unknown,
+): Pick<SnippetInput, 'tags' | 'format'> {
+  const list = Array.isArray(tags)
+    ? snippetTags(tags.filter((tag): tag is string => typeof tag === 'string'))
+    : typeof tags === 'string'
+      ? tagsOfText(tags)
+      : [];
+  return {
+    ...(list.length > 0 && { tags: list }),
+    ...(isSnippetFormat(format) && format !== 'plain' && { format }),
+  };
 }
 
 // Random: it says nothing of what the snippet holds.
@@ -64,7 +111,7 @@ export const snippetName = (name: string) =>
 /** What is wrong with a snippet's fields, by field; empty if nothing is. */
 export function snippetErrors(
   snippet: SnippetInput,
-): Partial<Record<'name' | 'text' | 'keyword', string>> {
+): Partial<Record<'name' | 'text' | 'keyword' | 'tags', string>> {
   const errors: ReturnType<typeof snippetErrors> = {};
   const name = snippetName(snippet.name);
   if (!name) errors.name = 'Give it a name';
@@ -82,6 +129,11 @@ export function snippetErrors(
   if (keyword) {
     const problem = aliasProblem(keyword);
     if (problem) errors.keyword = problem;
+  }
+  const tags = snippet.tags ?? [];
+  if (tags.length > MAX_TAGS) errors.tags = `Use up to ${MAX_TAGS} tags`;
+  else if (tags.some((tag) => tag.length > MAX_TAG)) {
+    errors.tags = `Use up to ${MAX_TAG} letters in a tag`;
   }
   return errors;
 }
@@ -113,7 +165,10 @@ export function readSnippetImport(
       leftOut.push({ at, reason: 'Not a snippet' });
       return;
     }
-    const { name, text, keyword } = entry as Record<string, unknown>;
+    const { name, text, keyword, tags, format } = entry as Record<
+      string,
+      unknown
+    >;
     const shown =
       typeof name === 'string' && snippetName(name)
         ? snippetName(name).slice(0, MAX_SNIPPET_NAME)
@@ -137,14 +192,17 @@ export function readSnippetImport(
       text,
       ...(typeof keyword === 'string' &&
         keyword.trim() && { keyword: keyword.trim() }),
+      ...readSnippetExtras(tags, format),
     };
     const errors = snippetErrors(snippet);
-    const wrong = errors.name ?? errors.text ?? errors.keyword;
+    const wrong = errors.name ?? errors.text ?? errors.keyword ?? errors.tags;
     if (wrong) {
       said(
         errors.keyword && !errors.name && !errors.text
           ? `Keyword: ${wrong}`
-          : wrong,
+          : errors.tags && wrong === errors.tags
+            ? `Tags: ${wrong}`
+            : wrong,
       );
       return;
     }

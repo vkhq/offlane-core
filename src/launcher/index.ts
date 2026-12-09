@@ -171,6 +171,7 @@ import { QuickRuns } from './features/quickrun';
 import { Quicklinks } from './features/quicklinks';
 import { ScriptCommands } from './features/scripts';
 import { Snippets } from './features/snippets';
+import { TypedExpansions } from './features/expansions';
 import { Pad } from '../pad/pages';
 import { PadRows } from '../pad/rows';
 import { type AppSettings, BACKUP_JOB, Backups } from './features/backup';
@@ -543,6 +544,9 @@ export interface LauncherService {
   isOn(): boolean;
   /** Pad's pages, kept in the launcher's database: for Pad's methods. */
   pad: Pad;
+  /** Typed Expansions, for its tweak: the keywords, and what is done when
+   *  one is typed. */
+  expansions: TypedExpansions;
   /** Saving and forgetting the displays' arrangement, for its tweak. */
   displays: Pick<DisplayKeeper, 'save' | 'forget'>;
   /** What macOS lets the launcher do, read without asking. */
@@ -1410,6 +1414,15 @@ export function createLauncherService(
       tell: (title, body) => notify(title, body),
       chooseImport: () => chooseOne('snippets-file'),
     },
+  });
+  // Typed Expansions: a keyword typed in any app becomes its snippet, once
+  // its tweak is on. The screen carries each out.
+  const expansions = new TypedExpansions({
+    snippets,
+    pasteReady: () => face.pasteReady(),
+    secureInput: () => deps.native()?.secureInput() ?? true,
+    carryOut: (effect) => fx.now(effect),
+    tell: (title, body) => notify(title, body),
   });
   // Pad's pages, in the same database, and their rows in main search.
   const pad = new Pad({
@@ -2859,6 +2872,7 @@ export function createLauncherService(
     apps: () => apps,
     isOn: () => on,
     pad,
+    expansions,
     displays,
     permissions: () => permissions.list(),
     warm: async () => {

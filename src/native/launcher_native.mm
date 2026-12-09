@@ -234,8 +234,10 @@ static bool KeyFor(UniChar letter, CGKeyCode *key) {
   return found;
 }
 
-// postKeys("cmd+v" | "cmd+c" | "left"): to the app in front; whether it was
-// posted. Only these: the page or a template can't choose others.
+// postKeys("cmd+v" | "cmd+c" | "left" | "delete" | "space" | "tab" |
+// "return"): to the app in front; whether it was posted. Only these: the
+// page or a template can't choose others. The last four take back what was
+// typed and type a delimiter again, for a typed expansion.
 static napi_value PostKeys(napi_env env, napi_callback_info info) {
   @autoreleasepool {
     napi_value argv[1];
@@ -245,6 +247,10 @@ static napi_value PostKeys(napi_env env, napi_callback_info info) {
     if ([keys isEqualToString:@"cmd+v"]) { if (!KeyFor('v', &code)) code = kVK_ANSI_V; }
     else if ([keys isEqualToString:@"cmd+c"]) { if (!KeyFor('c', &code)) code = kVK_ANSI_C; }
     else if ([keys isEqualToString:@"left"]) { code = kVK_LeftArrow; flags = 0; }
+    else if ([keys isEqualToString:@"delete"]) { code = kVK_Delete; flags = 0; }
+    else if ([keys isEqualToString:@"space"]) { code = kVK_Space; flags = 0; }
+    else if ([keys isEqualToString:@"tab"]) { code = kVK_Tab; flags = 0; }
+    else if ([keys isEqualToString:@"return"]) { code = kVK_Return; flags = 0; }
     else return Bool(env, false);
     // Its own state: keys the person still holds (the hotkey's) aren't added.
     CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStatePrivate);

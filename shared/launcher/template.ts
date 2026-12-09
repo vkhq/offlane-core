@@ -4,6 +4,7 @@
 // so main, the launcher page and the unit tests all load it.
 import { type BrowserTab, isTabPart, tabPart } from './browserTab';
 import { addMonths, DAY, formatWall, momentOf, wallTime } from './clock';
+import { escapeMarks } from './richText';
 
 /** Something a template asks for. */
 export interface ArgumentSpec {
@@ -34,9 +35,10 @@ export interface FillContext {
 }
 
 export interface FillOptions {
-  /** How values go in: encoded for a link, or as they are. The template's
-   *  own text is never changed. */
-  encode: 'url' | 'none';
+  /** How values go in: encoded for a link, with formatting marks escaped
+   *  for a formatted snippet, or as they are. The template's own text is
+   *  never changed. */
+  encode: 'url' | 'marks' | 'none';
 }
 
 export interface Filled {
@@ -269,7 +271,11 @@ export function fill(
       );
       // Half of a surrogate pair can't be encoded.
       text +=
-        encode === 'url' ? encodeURIComponent(value.toWellFormed()) : value;
+        encode === 'url'
+          ? encodeURIComponent(value.toWellFormed())
+          : encode === 'marks'
+            ? escapeMarks(value)
+            : value;
     }
   }
   text += template.slice(last);

@@ -556,6 +556,23 @@ describe('what the tap sends back', () => {
       readInputReport({ kind: 'expand', id: 'a/b', app: 'com.example', at: 5 }),
       { type: 'match', kind: 'expand', id: 'a/b', app: 'com.example', at: 5 },
     );
+    assert.deepEqual(
+      readInputReport({
+        kind: 'expand',
+        id: 'a/b',
+        app: 'com.example',
+        at: 5,
+        ended: '\t',
+      }),
+      {
+        type: 'match',
+        kind: 'expand',
+        id: 'a/b',
+        app: 'com.example',
+        at: 5,
+        ended: '\t',
+      },
+    );
     assert.deepEqual(readInputReport({ kind: 'secure', on: true }), {
       type: 'secure',
       on: true,
@@ -627,6 +644,14 @@ describe('what the tap sends back', () => {
       { kind: 'down', id: 'a/b', app: '', at: Number.NaN },
       { kind: 'secure', on: 'yes' },
       { kind: 'restarted', count: 0 },
+      // Only an expansion ends with a delimiter, of one character that
+      // isn't part of a word.
+      { kind: 'down', id: 'a/b', app: '', at: 1, ended: ' ' },
+      { kind: 'expand', id: 'a/b', app: '', at: 1, ended: '' },
+      { kind: 'expand', id: 'a/b', app: '', at: 1, ended: '  ' },
+      { kind: 'expand', id: 'a/b', app: '', at: 1, ended: 'a' },
+      { kind: 'expand', id: 'a/b', app: '', at: 1, ended: 7 },
+      { kind: 'expand', id: 'a/b', app: '', at: 1, ended: '\ud800' },
     ]) {
       assert.equal(readInputReport(bad), null, JSON.stringify(bad));
     }

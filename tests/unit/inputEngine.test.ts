@@ -28,7 +28,8 @@ interface Binding {
  *  scrolled and from what. */
 type Extra =
   | { x: number; y: number }
-  | { dx: number; dy: number; continuous: boolean; device: string };
+  | { dx: number; dy: number; continuous: boolean; device: string }
+  | { ended: string };
 
 type Matched = [kind: string, id: string] | [kind: string, id: string, Extra];
 
@@ -315,13 +316,22 @@ describe('expansion triggers', () => {
   it('with a delimiter, only once one follows', () => {
     const rules = triggers(' \t');
     assert.deepEqual(matches(play(rules, typing('addr'))), []);
+    // Each says which delimiter ended it, to be typed again after.
     assert.deepEqual(matches(play(rules, typing('addr '))), [
-      ['expand', 'addr'],
+      ['expand', 'addr', { ended: ' ' }],
     ]);
     assert.deepEqual(matches(play(rules, typing('addr\t'))), [
-      ['expand', 'addr'],
+      ['expand', 'addr', { ended: '\t' }],
     ]);
     assert.deepEqual(matches(play(rules, typing('addr.'))), []);
+  });
+
+  it('with a delimiter, still only at the start of a word', () => {
+    const rules = triggers(' \r');
+    assert.deepEqual(matches(play(rules, typing('xaddr '))), []);
+    assert.deepEqual(matches(play(rules, typing('my addr\r'))), [
+      ['expand', 'addr', { ended: '\r' }],
+    ]);
   });
 
   it('backspace takes back a character', () => {

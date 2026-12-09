@@ -7,10 +7,13 @@ import type { Bindings } from './bindings';
 import { classify, MAX_CLIP_TEXT, MAX_CLIPS } from './clipboard';
 import type { FrecencyTable } from './frecency';
 import type { Quicklink } from './quicklinks';
+import type { SnippetFormat } from './richText';
 import {
   keywordKey,
   MAX_SNIPPETS,
+  readSnippetExtras,
   snippetErrors,
+  type SnippetInput,
   snippetName,
 } from './snippets';
 
@@ -31,6 +34,8 @@ export interface BackupSnippet {
   name: string;
   text: string;
   keyword?: string;
+  tags?: string[];
+  format?: SnippetFormat;
   created: number;
   updated: number;
   used: number;
@@ -82,18 +87,21 @@ export function readBackup(value: unknown): BackupContents | null {
   for (const entry of Array.isArray(value.snippets) ? value.snippets : []) {
     if (snippets.length >= MAX_SNIPPETS) break;
     if (!isObject(entry)) continue;
-    const { id, name, text, keyword, created, updated, used } = entry;
+    const { id, name, text, keyword, tags, format, created, updated, used } =
+      entry;
     if (typeof name !== 'string' || typeof text !== 'string') continue;
-    const snippet = {
+    const snippet: SnippetInput = {
       name: snippetName(name),
       text,
       ...(typeof keyword === 'string' &&
         keyword.trim() && { keyword: keyword.trim() }),
+      ...readSnippetExtras(tags, format),
     };
     const errors = snippetErrors(snippet);
     if (errors.name || errors.text) continue;
-    // One whose keyword can't be had is kept without it.
+    // One whose keyword or tags can't be had is kept without them.
     if (errors.keyword) delete snippet.keyword;
+    if (errors.tags) delete snippet.tags;
     const known = typeof id === 'string' && SNIPPET_ID.test(id) && !ids.has(id);
     if (known) ids.add(id);
     const made = isTime(created) ? created : 0;

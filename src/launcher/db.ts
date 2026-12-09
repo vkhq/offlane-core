@@ -64,7 +64,7 @@ export const DB_PATHS = [
 ] as const;
 
 /** Bumped with each change to the tables. */
-const SCHEMA = 6;
+const SCHEMA = 7;
 
 /** How sealed data starts, so a later format can be told apart. */
 const FORMAT = 1;
@@ -178,6 +178,7 @@ function createTables(sql: DatabaseSync): void {
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       ${CLIP_TABLE}
       ${SNIPPET_TABLE}
+      ${SNIPPET_EXTRAS}
       ${SCREENSHOT_TABLE}
       ${PAD_TABLES}
       INSERT INTO meta (key, value) VALUES ('schema', '${SCHEMA}');
@@ -231,6 +232,15 @@ const SNIPPET_TABLE = `
     updated INTEGER NOT NULL,
     used INTEGER NOT NULL DEFAULT 0
   );`;
+
+/**
+ * What snippets gained later: their tags, sealed as a JSON list, and how
+ * their text is read ('markdown' for formatted; plain if null), which says
+ * nothing of what they hold.
+ */
+const SNIPPET_EXTRAS = `
+  ALTER TABLE snippet ADD COLUMN tags BLOB;
+  ALTER TABLE snippet ADD COLUMN format TEXT;`;
 
 /**
  * Screenshots and screen recordings found on this Mac. A capture's path and
@@ -307,6 +317,8 @@ function migrate(sql: DatabaseSync, version: number): void {
     }
     // Version 6: Pad.
     if (version < 6) sql.exec(PAD_TABLES);
+    // Version 7: snippets' tags and format.
+    if (version < 7) sql.exec(SNIPPET_EXTRAS);
     sql
       .prepare("UPDATE meta SET value = ? WHERE key = 'schema'")
       .run(String(SCHEMA));

@@ -855,6 +855,9 @@ export interface InputMatch {
   at: number;
   point?: { x: number; y: number };
   scroll?: ScrollAmount;
+  /** An expansion that matched once a delimiter followed it: that
+   *  delimiter, one character, to be typed again after it. */
+  ended?: string;
 }
 
 export type InputReport =
@@ -936,6 +939,21 @@ export function readInputReport(value: unknown): InputReport | null {
       continuous: value.continuous,
       device: value.device,
     };
+  }
+  if (value.ended !== undefined) {
+    // Only an expansion ends with a delimiter, and a delimiter is one
+    // character that can't be part of a word.
+    const ended = value.ended;
+    if (
+      report.kind !== 'expand' ||
+      typeof ended !== 'string' ||
+      !ended.isWellFormed() ||
+      [...ended].length !== 1 ||
+      isWordChar(ended)
+    ) {
+      return null;
+    }
+    report.ended = ended;
   }
   return report;
 }

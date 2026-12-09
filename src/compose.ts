@@ -95,6 +95,7 @@ import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
 import { launcherTweaks } from './tweaks/launcher';
 import { playKeyGuardTweak } from './tweaks/playKeyGuard';
+import { typedExpansionsTweak } from './tweaks/typedExpansions';
 import { macosFromDarwin } from '../shared/tweaks/decide';
 import { TWEAKS_TOPIC, type NeedState } from '../shared/tweaks/types';
 import { addDiagnosticsMethods } from './methods/diagnostics';
@@ -1454,6 +1455,9 @@ export function composeCore(options: ComposeOptions): Core {
     // The switches that changed the Mac before Tweaks, which the launcher
     // still keeps and runs, are listed with the rest.
     for (const tweak of launcherTweaks(service)) tweaks.add(tweak);
+    // Typed Expansions watches for the snippets' keywords, which the
+    // launcher keeps; Tweaks keeps whether it is on, and runs it.
+    tweaks.add(typedExpansionsTweak(service.expansions));
     return {
       service,
       // Turned on, if it is, only once a screen can answer it.

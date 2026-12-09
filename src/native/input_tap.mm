@@ -63,6 +63,8 @@ struct Report {
   double dx = 0, dy = 0;
   bool continuous = false;
   uint64_t device = 0;
+  // The delimiter that ended an expansion, if one did.
+  std::string ended;
 };
 
 napi_threadsafe_function gReport = nullptr;
@@ -92,6 +94,7 @@ void CallReport(napi_env env, napi_value fn, void *context, void *data) {
         napi_set_named_property(env, object, "device",
                                 TapStr(env, report->device ? std::to_string(report->device) : std::string()));
       }
+      if (!report->ended.empty()) napi_set_named_property(env, object, "ended", TapStr(env, report->ended));
     }
     napi_value undefined; napi_get_undefined(env, &undefined);
     napi_call_function(env, undefined, fn, 1, &object, nullptr);
@@ -198,6 +201,7 @@ void SendMatches(std::vector<input::Match> &matches, const std::string &app) {
     report->dy = match.dy;
     report->continuous = match.continuous;
     report->device = match.device;
+    report->ended = std::move(match.ended);
     Send(report);
   }
 }
