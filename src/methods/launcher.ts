@@ -21,6 +21,7 @@ import path from 'node:path';
 import {
   type LauncherKeys,
   launcherKeys,
+  launcherKeysMax,
   type LauncherMethodName,
   type LauncherMethods,
   type LauncherScreenContext,
@@ -240,6 +241,14 @@ function keysOf(value: unknown): LauncherKeys {
   return known;
 }
 
+/** One key, or a list of between one and `launcherKeysMax` of them. */
+function keyListOf(value: unknown): LauncherKeys | LauncherKeys[] {
+  if (!Array.isArray(value)) return keysOf(value);
+  if (value.length === 0) throw new Error('No keys to press');
+  if (value.length > launcherKeysMax) throw new Error('Too many keys');
+  return value.map(keysOf);
+}
+
 /** A process id: a whole number macOS could have given. */
 function pidOf(value: unknown): number {
   if (
@@ -314,20 +323,32 @@ function accessMethods(
   return [
     launcherMethod(
       'launcher.postKeys',
-      (raw) => ({ keys: keysOf(only(raw, ['keys']).keys) }),
+      (raw) => ({ keys: keyListOf(only(raw, ['keys']).keys) }),
       ({ keys }, ctx) => {
-        if (!mayUseAccess(ctx) || !allowed(ctx)) return { posted: false };
+        // A list answers how many of its keys were pressed; one key, whether
+        // it was.
+        const list = Array.isArray(keys) ? keys : null;
+        const none = { posted: list ? 0 : false };
+        // A list counts as one call, so a long expansion fits the allowance
+        // while a launcher gone wrong is still held to its cap.
+        if (!mayUseAccess(ctx) || !allowed(ctx)) return none;
         const part = native();
-        if (!part) return { posted: false };
+        if (!part) return none;
+        let posted = 0;
         try {
-          // Never while a password field has the keyboard, whatever the
-          // launcher thinks: the keys would go nowhere the person meant.
-          // The native part checks again as it posts.
-          if (part.secureInput() !== false) return { posted: false };
-          return { posted: part.postKeys(keys) === true };
+          for (const one of list ?? [keys as LauncherKeys]) {
+            // Never while a password field has the keyboard, whatever the
+            // launcher thinks: the keys would go nowhere the person meant.
+            // Asked before each key, as one may take the keyboard part way.
+            // The native part checks again as it posts.
+            if (part.secureInput() !== false) break;
+            if (part.postKeys(one) !== true) break;
+            posted++;
+          }
         } catch {
-          return { posted: false };
+          // A key that throws has failed: those before it were pressed.
         }
+        return { posted: list ? posted : posted === 1 };
       },
     ),
     launcherMethod(
