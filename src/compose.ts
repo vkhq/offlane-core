@@ -96,6 +96,7 @@ import { addTweaksMethods } from './methods/tweaks';
 import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
 import { buttonMapperTweak } from './tweaks/buttonMapper';
+import { dockClickTweak } from './tweaks/dockClick';
 import { fillScreenTweak } from './tweaks/fillScreen';
 import { finderKeysTweak } from './tweaks/finderKeys';
 import { holdToQuitTweak } from './tweaks/holdToQuit';
@@ -1310,6 +1311,9 @@ export function composeCore(options: ComposeOptions): Core {
   tweaks.add(playKeyGuardTweak({ native: launcherNative }));
   tweaks.add(splitScrollTweak());
   tweaks.add(scrollShapingTweak());
+  // Dock Click Hides hides the app in front as the launcher's app commands
+  // do, through the native part.
+  tweaks.add(dockClickTweak({ native: launcherNative }));
   // Button Mapper runs the launcher's commands as their links do, so only
   // one that may run from outside it runs, and none while it is off.
   tweaks.add(

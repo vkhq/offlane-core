@@ -392,9 +392,10 @@ constexpr int kLeftButton = 0;
 constexpr int kMaxButton = 31;
 
 // What a button rule may be kept to, which the tap looks for under the
-// pointer as the button goes down: anywhere, or a window's green button
-// where it would take the window into full screen.
-enum ButtonTarget { kAnywhere = 0, kFullScreenButton = 1 };
+// pointer as the button goes down: anywhere, a window's green button where
+// it would take the window into full screen, or the Dock icon of the app
+// in front while it has a window on screen.
+enum ButtonTarget { kAnywhere = 0, kFullScreenButton = 1, kFrontAppDockIcon = 2 };
 
 struct ButtonRule {
   std::string id;
@@ -633,6 +634,10 @@ inline bool ReadTarget(const Json *value, ButtonTarget *target) {
   if (value->type != Json::String) return false;
   if (value->string == "full-screen-button") {
     *target = kFullScreenButton;
+    return true;
+  }
+  if (value->string == "front-app-dock-icon") {
+    *target = kFrontAppDockIcon;
     return true;
   }
   return false;

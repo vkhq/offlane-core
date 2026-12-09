@@ -24,6 +24,7 @@ import {
 } from '../../shared/tweaks/buttonMapper';
 import { BUTTON_MAPPER } from '../../shared/tweaks/catalog';
 import { optionsOf } from '../../shared/tweaks/decide';
+import { dockIconRule } from '../../shared/tweaks/dockClick';
 import { greenButtonRule } from '../../shared/tweaks/fillScreen';
 import {
   GLIDE_MS_CHOICES,
@@ -36,6 +37,7 @@ interface Binding {
   parse(rules: string): string | null;
   run(rules: string, events: string): string;
   catchesFullScreen(facts: string): boolean;
+  hidesFrontApp(facts: string): boolean;
 }
 
 /** What a mouse match carries: where the pointer was, or how much was
@@ -82,7 +84,7 @@ type Event =
       button: number;
       mods?: string[];
       /** What the pointer is on, as the tap would find it. */
-      under?: 'full-screen-button';
+      under?: 'full-screen-button' | 'front-app-dock-icon';
       x?: number;
       y?: number;
       at?: number;
@@ -1301,6 +1303,146 @@ describe('what is under a press', () => {
     ];
     for (const facts of others) {
       assert.equal(catches(facts), false, JSON.stringify(facts));
+    }
+  });
+});
+
+describe('a press kept to the front app’s Dock icon', () => {
+  const app = 'com.example.notes';
+  const dock = rulesOf({
+    mouse: { buttons: [{ ...dockIconRule(), id: 'd/dock' }], drags: [] },
+  });
+  const click = (
+    more: {
+      mods?: string[];
+      under?: 'full-screen-button' | 'front-app-dock-icon';
+    } = {},
+  ): Event[] => [
+    { type: 'mouse-down', button: 0, at: 0, x: 700, y: 880, app, ...more },
+    { type: 'mouse-up', button: 0, at: 80, x: 701, y: 880, app },
+  ];
+
+  it('is read', () => {
+    assert.equal(binding!.parse(dock), null);
+    const good = JSON.parse(rulesOf({})) as Record<string, unknown>;
+    const text = JSON.stringify({
+      ...good,
+      mouse: {
+        buttons: [{ id: 'd', button: 0, target: 'front-app-dock-icon' }],
+        drags: [],
+      },
+    });
+    // Without drop it is refused, as every target is.
+    assert.notEqual(binding!.parse(text), null);
+  });
+
+  it('a plain click on the icon never reaches the Dock, and is said with where', () => {
+    const done = play(dock, click({ under: 'front-app-dock-icon' }));
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['drop', 'drop'],
+    );
+    assert.deepEqual(matches(done), [
+      ['down', 'd/dock', { x: 700, y: 880 }],
+      ['up', 'd/dock', { x: 701, y: 880 }],
+    ]);
+    assert.equal(done[0].looked, 1);
+  });
+
+  it('a click on any other icon, or anywhere else, goes through', () => {
+    for (const under of [undefined, 'full-screen-button'] as const) {
+      const done = play(dock, click({ under }));
+      assert.deepEqual(
+        done.map((d) => d.action),
+        ['pass', 'pass'],
+      );
+      assert.deepEqual(matches(done), []);
+    }
+  });
+
+  it('⌥-click on the icon goes through, and nothing is looked for', () => {
+    for (const mods of [['opt'], ['cmd'], ['ctrl']]) {
+      const done = play(dock, click({ mods, under: 'front-app-dock-icon' }));
+      assert.equal(done[0].action, 'pass', mods.join());
+      assert.equal(done[0].looked, undefined);
+    }
+  });
+
+  it('beside the green button, each press goes to the rule it is on', () => {
+    const both = rulesOf({
+      mouse: {
+        buttons: [
+          { ...greenButtonRule(), id: 'f/green' },
+          { ...dockIconRule(), id: 'd/dock' },
+        ],
+        drags: [],
+      },
+    });
+    const onDock = play(both, click({ under: 'front-app-dock-icon' }));
+    assert.deepEqual(
+      matches(onDock).map(([kind, id]) => [kind, id]),
+      [
+        ['down', 'd/dock'],
+        ['up', 'd/dock'],
+      ],
+    );
+    // Each target is looked for once.
+    assert.equal(onDock[0].looked, 2);
+    const onGreen = play(both, click({ under: 'full-screen-button' }));
+    assert.deepEqual(
+      matches(onGreen).map(([kind, id]) => [kind, id]),
+      [
+        ['down', 'f/green'],
+        ['up', 'f/green'],
+      ],
+    );
+    const elsewhere = play(both, click());
+    assert.deepEqual(
+      elsewhere.map((d) => d.action),
+      ['pass', 'pass'],
+    );
+  });
+});
+
+describe('what is under a press in the Dock', () => {
+  const icon = {
+    role: 'AXDockItem',
+    subrole: 'AXApplicationDockItem',
+    owner: 'com.apple.dock',
+    item: 'com.apple.Safari',
+    front: 'com.apple.Safari',
+    frontWindows: 1,
+  };
+  const hides = (facts: object) =>
+    binding!.hidesFrontApp(JSON.stringify(facts));
+
+  it('the icon of the app in front, with a window on screen, is caught', () => {
+    assert.equal(hides(icon), true);
+    assert.equal(hides({ ...icon, frontWindows: 3 }), true);
+    // Bundle ids are compared whatever their case.
+    assert.equal(hides({ ...icon, item: 'com.apple.safari' }), true);
+  });
+
+  it('only the front app’s icon: clicks on other icons pass through', () => {
+    const others: object[] = [
+      { ...icon, item: 'com.apple.mail' },
+      { ...icon, item: '' },
+      { ...icon, front: '' },
+      { ...icon, item: '', front: '' },
+      // With no window to hide, the Dock opens one or brings one back.
+      { ...icon, frontWindows: 0 },
+      // The Trash, folders and minimised windows are other subroles.
+      { ...icon, subrole: 'AXTrashDockItem' },
+      { ...icon, subrole: 'AXFolderDockItem' },
+      { ...icon, subrole: 'AXMinimizedWindowDockItem' },
+      { ...icon, role: 'AXButton' },
+      // Something like an icon, in any app but the Dock.
+      { ...icon, owner: 'com.example.dock-like' },
+      { ...icon, owner: '' },
+      {},
+    ];
+    for (const facts of others) {
+      assert.equal(hides(facts), false, JSON.stringify(facts));
     }
   });
 });

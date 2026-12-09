@@ -19,12 +19,16 @@
 //                         whether a click with these facts (JSON) under it
 //                         is caught on a window's green button
 //                         (src/native/window_button.hpp).
+//   hidesFrontApp(facts)  whether a click with these facts (JSON) under it
+//                         is caught on the Dock icon of the app in front
+//                         (src/native/dock_click.hpp).
 #include <node_api.h>
 
 #include <cstdio>
 #include <string>
 
 #include "../../src/native/input_engine.hpp"
+#include "../../src/native/dock_click.hpp"
 #include "../../src/native/window_button.hpp"
 
 namespace {
@@ -192,7 +196,8 @@ napi_value Run(napi_env env, napi_callback_info info) {
       std::string under = text("under");
       event.under = [&under, &looked](input::ButtonTarget target) {
         looked++;
-        return target == input::kFullScreenButton && under == "full-screen-button";
+        return (target == input::kFullScreenButton && under == "full-screen-button") ||
+               (target == input::kFrontAppDockIcon && under == "front-app-dock-icon");
       };
       outcome = engine.Button(event, app);
     } else if (type == "media") {
@@ -310,6 +315,30 @@ napi_value CatchesFullScreen(napi_env env, napi_callback_info info) {
   return result;
 }
 
+napi_value HidesFrontApp(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  input::Json json;
+  dock_click::Facts facts;
+  if (argc >= 1 && input::JsonReader(ArgString(env, argv[0])).Read(&json) && json.type == input::Json::Object) {
+    auto text = [&](const char *name) {
+      const input::Json *value = json.Field(name);
+      return value && value->type == input::Json::String ? value->string : std::string();
+    };
+    const input::Json *windows = json.Field("frontWindows");
+    facts.role = text("role");
+    facts.subrole = text("subrole");
+    facts.owner = text("owner");
+    facts.item = text("item");
+    facts.front = text("front");
+    facts.frontWindows = windows && windows->type == input::Json::Number ? (int)windows->number : 0;
+  }
+  napi_value result;
+  napi_get_boolean(env, dock_click::HidesFrontApp(facts), &result);
+  return result;
+}
+
 }  // namespace
 
 NAPI_MODULE_INIT() {
@@ -320,5 +349,7 @@ NAPI_MODULE_INIT() {
   napi_set_named_property(env, exports, "run", fn);
   napi_create_function(env, "catchesFullScreen", NAPI_AUTO_LENGTH, CatchesFullScreen, nullptr, &fn);
   napi_set_named_property(env, exports, "catchesFullScreen", fn);
+  napi_create_function(env, "hidesFrontApp", NAPI_AUTO_LENGTH, HidesFrontApp, nullptr, &fn);
+  napi_set_named_property(env, exports, "hidesFrontApp", fn);
   return exports;
 }

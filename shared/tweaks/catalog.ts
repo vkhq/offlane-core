@@ -257,6 +257,17 @@ export const FINDER_KEYS: TweakSpec = {
   options: FINDER_KEYS_OPTIONS,
 };
 
+export const DOCK_CLICK_HIDES: TweakSpec = {
+  id: 'dock-click-hides',
+  group: 'windows',
+  title: 'Dock Click Hides',
+  detail:
+    'Clicking the Dock icon of the app in front hides it, as ⌘H does; hold ⌥ as you click for what macOS does.',
+  // Keeping the click from the Dock needs a tap that may drop it, and
+  // finding the icon under the pointer needs Accessibility.
+  needs: ['input-monitoring', 'accessibility'],
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
@@ -275,6 +286,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   CLOSE_LAST_WINDOW_QUITS,
   WINDOW_CYCLER,
   FILL_SCREEN_GREEN_BUTTON,
+  DOCK_CLICK_HIDES,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,
   FINDER_KEYS,

@@ -135,9 +135,13 @@ export interface WordRule {
 export type MouseButton = number;
 
 /** What a button rule may be kept to: a press on a window's green button,
- *  where it would take the window into full screen. The tap looks under the
- *  pointer itself, through Accessibility, as the button goes down. */
-export const BUTTON_TARGETS = ['full-screen-button'] as const;
+ *  where it would take the window into full screen, or on the Dock icon of
+ *  the app in front while it has a window on screen. The tap looks under
+ *  the pointer itself, through Accessibility, as the button goes down. */
+export const BUTTON_TARGETS = [
+  'full-screen-button',
+  'front-app-dock-icon',
+] as const;
 export type ButtonTarget = (typeof BUTTON_TARGETS)[number];
 
 /** A mouse button watched as it goes down (and, with `up`, as it comes up),
