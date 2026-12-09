@@ -333,6 +333,8 @@ void RegisterPlayKey(napi_env env, napi_value exports);
 void RegisterCapsLock(napi_env env, napi_value exports);
 // The Top-Edge Tray's displays and bookmarks (edge_tray.mm).
 void RegisterEdgeTray(napi_env env, napi_value exports);
+// Button Mapper's shortcuts and Mission Control (button_mapper.mm).
+void RegisterButtonMapper(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -365,5 +367,6 @@ NAPI_MODULE_INIT() {
   RegisterPlayKey(env, exports);
   RegisterCapsLock(env, exports);
   RegisterEdgeTray(env, exports);
+  RegisterButtonMapper(env, exports);
   return exports;
 }

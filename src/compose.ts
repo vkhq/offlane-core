@@ -95,6 +95,7 @@ import { addMacMethods } from './methods/mac';
 import { addTweaksMethods } from './methods/tweaks';
 import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
+import { buttonMapperTweak } from './tweaks/buttonMapper';
 import { holdToQuitTweak } from './tweaks/holdToQuit';
 import { launcherTweaks } from './tweaks/launcher';
 import { playKeyGuardTweak } from './tweaks/playKeyGuard';
@@ -106,6 +107,7 @@ import {
 } from './tweaks/chatterFilters';
 import { typedExpansionsTweak } from './tweaks/typedExpansions';
 import { macosFromDarwin } from '../shared/tweaks/decide';
+import { deepLinkFor } from '../shared/launcher/deepLink';
 import { TWEAKS_TOPIC, type NeedState } from '../shared/tweaks/types';
 import { addDiagnosticsMethods } from './methods/diagnostics';
 import { Diagnostics } from './diagnostics';
@@ -1302,6 +1304,17 @@ export function composeCore(options: ComposeOptions): Core {
   // The tweaks the core runs itself, each through the one input monitor.
   tweaks.add(playKeyGuardTweak({ native: launcherNative }));
   tweaks.add(splitScrollTweak());
+  // Button Mapper runs the launcher's commands as their links do, so only
+  // one that may run from outside it runs, and none while it is off.
+  tweaks.add(
+    buttonMapperTweak({
+      native: launcherNative,
+      run: async (itemId) => {
+        if (!launcher) throw new Error('The launcher isn’t running');
+        await launcher.deepLink(deepLinkFor(itemId));
+      },
+    }),
+  );
   // Combo Key, whose ✦ the launcher shows in hotkeys while it runs. In the
   // tests' hidden mode macOS's key mappings are never touched.
   const comboKey = comboKeyTweak({

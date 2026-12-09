@@ -5,6 +5,7 @@
 // shipped: what the person turned on is kept by it.
 import { EXPIRY_MINUTES } from '../launcher/clipboard/expiry';
 import { EXPANSION_OPTIONS } from '../launcher/expansions';
+import { BUTTON_MAPPER_OPTIONS } from './buttonMapper';
 import { COMBO_OPTIONS } from './comboKey';
 import { CLICK_CHATTER_OPTIONS, KEY_CHATTER_OPTIONS } from './chatter';
 import type { TweakSpec } from './types';
@@ -173,6 +174,18 @@ export const KEY_CHATTER_FILTER: TweakSpec = {
   options: KEY_CHATTER_OPTIONS,
 };
 
+export const BUTTON_MAPPER: TweakSpec = {
+  id: 'button-mapper',
+  group: 'mouse',
+  title: 'Button Mapper',
+  detail:
+    'Gives the middle and extra mouse buttons something to do, and makes back and forward work in every app.',
+  // Keeping a button from the app needs a tap that may drop it, and
+  // pressing a shortcut for it needs Accessibility.
+  needs: ['input-monitoring', 'accessibility'],
+  options: BUTTON_MAPPER_OPTIONS,
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
@@ -181,6 +194,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   PLAY_KEY_GUARD,
   TYPED_EXPANSIONS,
   SPLIT_SCROLL,
+  BUTTON_MAPPER,
   HOLD_TO_QUIT,
   COMBO_KEY,
   KEY_CHATTER_FILTER,
