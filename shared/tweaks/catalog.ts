@@ -8,6 +8,7 @@ import { NAME_OPTIONS } from '../launcher/characters/typing';
 import { EXPANSION_OPTIONS } from '../launcher/expansions';
 import { BUTTON_MAPPER_OPTIONS } from './buttonMapper';
 import { COMBO_OPTIONS } from './comboKey';
+import { FINDER_KEYS_OPTIONS } from './finderKeys';
 import { CLICK_CHATTER_OPTIONS, KEY_CHATTER_OPTIONS } from './chatter';
 import type { TweakSpec } from './types';
 
@@ -229,6 +230,20 @@ export const FILL_SCREEN_GREEN_BUTTON: TweakSpec = {
   needs: ['input-monitoring', 'accessibility'],
 };
 
+export const FINDER_KEYS: TweakSpec = {
+  id: 'finder-keys',
+  group: 'finder',
+  title: 'Finder Keys',
+  detail:
+    'In Finder, ⌘X then ⌘V moves files, F2 renames, and ⌘V saves a copied picture as a file, unless you are typing a name.',
+  // Keeping the keys from Finder needs a tap that may drop them, and
+  // pressing others in their place, and telling a name being typed from
+  // the files, need Accessibility. Finder is asked for its folder only to
+  // save a picture, and macOS asks the person about that the first time.
+  needs: ['input-monitoring', 'accessibility'],
+  options: FINDER_KEYS_OPTIONS,
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
@@ -248,4 +263,5 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   FILL_SCREEN_GREEN_BUTTON,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,
+  FINDER_KEYS,
 ];
