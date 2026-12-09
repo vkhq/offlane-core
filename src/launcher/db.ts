@@ -51,6 +51,10 @@ export const BLOBS_DIR = 'blobs';
 /** And Pad's pictures, apart from those: clipboard history deletes every
  *  blob it doesn't know, so no other feature's files may be among them. */
 export const PAD_DIR = 'pad';
+/** And the apps last shelved, sealed with the same key, in a file of their
+ *  own that only the shelf writes; it goes with the database, as nothing
+ *  could read it without its key. */
+export const SHELF_FILE = 'shelf';
 
 /** Every file the database is made of, as names in the launcher's folder:
  *  SQLite keeps a write-ahead log and an index of it beside the file. */
@@ -61,6 +65,8 @@ export const DB_PATHS = [
   `${DB_FILE}-journal`,
   BLOBS_DIR,
   PAD_DIR,
+  SHELF_FILE,
+  `${SHELF_FILE}.tmp`,
 ] as const;
 
 /** Bumped with each change to the tables. */

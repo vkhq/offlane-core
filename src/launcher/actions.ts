@@ -123,6 +123,7 @@ import type { DisplayKeeper } from './features/displayKeeper';
 import type { MenuSearch } from './features/menuSearch';
 import type { IdleCloser } from './features/idleCloser';
 import type { WorkSessions } from './features/workSessions';
+import type { ShelfFeature } from './features/shelf';
 import type { Sound } from './features/sound';
 import type { WindowList } from './features/windowList';
 import type { TravelTime } from './features/travel';
@@ -258,6 +259,8 @@ export interface ActionDeps {
     WorkSessions,
     'form' | 'view' | 'pause' | 'resume' | 'end' | 'listForm' | 'clearHistory'
   >;
+  /** Shelve Everything and Restore. Without it nothing is shelved here. */
+  shelf?: Pick<ShelfFeature, 'shelve' | 'restore' | 'view' | 'forget'>;
   /** Sound outputs and microphones. Without it none is changed here. */
   sound?: Pick<Sound, 'next' | 'form' | 'toggle' | 'unmute'>;
   /** Window List's lists and their rows out now. Without it no window is
@@ -1831,6 +1834,14 @@ async function runCommand(
       return offered(deps.workSessions).listForm();
     case 'command:clear-work-history':
       return offered(deps.workSessions).clearHistory();
+    case 'command:shelve-everything':
+      return offered(deps.shelf).shelve();
+    case 'command:restore-shelf':
+      return offered(deps.shelf).restore();
+    case 'command:shelf':
+      return offered(deps.shelf).view();
+    case 'command:forget-shelf':
+      return offered(deps.shelf).forget();
     case 'command:next-output':
       if (!deps.sound) throw new Error('That isn’t offered');
       return deps.sound.next();
