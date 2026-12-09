@@ -37,6 +37,7 @@ import { engineOption, type Options, secretKeys } from '../shared/tools';
 import { catalog } from '../shared/tools/catalog';
 import { ACCOUNT_TOPIC } from '../shared/account/api';
 import { USAGE_TOPIC } from '../shared/usage/api';
+import { MEETING_LINE_TOPIC, MEETING_TOPIC } from '../shared/meetings/api';
 import type { JobStatus, SessionStatus } from '../shared/types';
 import { groups as toolGroups } from '../tools/groups';
 import { ACCOUNT_DIR, createAccountService } from './account';
@@ -116,6 +117,7 @@ import {
   mediaSources,
 } from './methods/media';
 import { addPdfMethods, type PdfMethods } from './methods/pdf';
+import { addMeetingMethods } from './methods/meetings';
 import { addRecordingMethods } from './methods/recordings';
 import { addRecordingsLibraryMethods } from './methods/recordingsLibrary';
 import { addResultMethods } from './methods/results';
@@ -164,6 +166,7 @@ import { createUsageEmitter, type UsageEmitter } from './usage/emit';
 import { countryOf } from './usage/send';
 import { type ToolHandler, ToolQueue } from './tools/queue';
 import { Recordings } from './tools/recordings';
+import { MeetingRecorder } from './meetings/recorder';
 import {
   LIBRARY_KBPS,
   RecordingsLibrary,
@@ -872,6 +875,41 @@ export function composeCore(options: ComposeOptions): Core {
     },
   });
 
+  /** Record Meeting: the microphone and the Mac's sound as one take, kept
+   *  in the Recordings Library with a transcript beside it, written by the
+   *  speech engines Speak to Type uses, with its engine and vocabulary
+   *  (see meetings/recorder.ts). */
+  const meetings = new MeetingRecorder({
+    recordings,
+    library: recordingsLibrary,
+    saveFile: (file, info) => saveFile(file, info),
+    // The tests' hidden mode hears nothing.
+    engines:
+      env.OFFLANE_HIDDEN === '1'
+        ? null
+        : {
+            offers: () => engines.offers('speech', 'Record Meeting'),
+            transcribe: (id, input, runOptions) =>
+              engines.run(
+                'speech',
+                id,
+                { command: 'transcribe', input },
+                runOptions,
+              ),
+          },
+    settings: () => {
+      const chosen = launcher?.store.getSettings();
+      return {
+        engine: chosen?.speakToTypeEngine ?? null,
+        vocabulary: chosen?.speakToTypeVocabulary ?? [],
+      };
+    },
+    locale: () => electron.app.locale(),
+    dir: path.join(temp, 'offlane-meetings'),
+    changed: (state) => hub.emit(MEETING_TOPIC, state),
+    line: (line) => hub.emit(MEETING_LINE_TOPIC, line),
+  });
+
   /** Tools' previews (see ToolQueue.preview), each deleted once the page
    *  has it; anything left from before is cleared at launch. */
   const previewDir = path.join(userData, 'previews');
@@ -1029,6 +1067,7 @@ export function composeCore(options: ComposeOptions): Core {
     recordings,
     saveFile,
   });
+  addMeetingMethods(registry, { meetings });
 
   // Sessions in History, and the files the page was given, named by tokens
   // from then on.
@@ -1581,6 +1620,10 @@ export function composeCore(options: ComposeOptions): Core {
       recordings.recover();
       // Recordings half made by an edit an earlier core was killed in.
       recordingsLibrary.sweep().catch(() => {});
+      // And a meeting's pieces, and transcripts handed back long ago.
+      meetings
+        .sweep()
+        .catch((error) => console.error('[meeting] sweep failed:', error));
       // Older sessions' History pictures, made again once at the larger
       // size.
       refreshThumbnails({
@@ -1617,6 +1660,8 @@ export function composeCore(options: ComposeOptions): Core {
       launcher?.forgetActivity(connection);
       tools.releaseConnection(connection);
       recordings.forgetConnection(connection);
+      // A meeting it was recording ends, and is kept.
+      meetings.forgetConnection(connection);
       pdfMethods.forgetConnection(connection);
       prepares.forgetConnection(connection);
       usage.forgetConnection(connection);
@@ -1711,6 +1756,12 @@ export function composeCore(options: ComposeOptions): Core {
     });
     // A file being made playable is no use once no one can play it.
     step('playing', () => prepares.stopAll());
+    // A meeting's transcript stops being written, and its pieces go.
+    const meetingStopped = meetings
+      .stop()
+      .catch((error: unknown) =>
+        console.error('[quit] meeting failed:', error),
+      );
     // A model still writing is ended outright: it would hold 4 GB.
     step('llama', () => llama.stop());
     // A translation under way stops with its worker.
@@ -1748,6 +1799,7 @@ export function composeCore(options: ComposeOptions): Core {
     ]);
     clearTimeout(late);
     await shellsStopped;
+    await meetingStopped;
     // Usage events still waiting are sent, for two seconds at most; what
     // doesn't go stays in its file for the next start.
     await usage.shutdown().catch(() => {});

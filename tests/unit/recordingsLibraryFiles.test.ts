@@ -291,6 +291,60 @@ describe('keeping a take', () => {
   });
 });
 
+describe('keeping a transcript beside a recording', () => {
+  test('it is a text file of the recording’s name, never listed', async () => {
+    const { library, folder } = world();
+    put(folder, 'Meeting 2026-12-09 at 10.15.32.m4a', 3, 5);
+    await library.keepText('Meeting 2026-12-09 at 10.15.32', 'Said.\n');
+    assert.equal(
+      readFileSync(
+        path.join(folder, 'Meeting 2026-12-09 at 10.15.32.txt'),
+        'utf8',
+      ),
+      'Said.\n',
+    );
+    assert.deepEqual(titles((await library.list(null, 50)).recordings), [
+      'Meeting 2026-12-09 at 10.15.32',
+    ]);
+  });
+
+  test('a file of that name already there is never written over', async () => {
+    const { library, folder } = world();
+    writeFileSync(path.join(folder, 'Meeting.txt'), 'Mine.');
+    await library.keepText('Meeting', 'Said.');
+    assert.equal(
+      readFileSync(path.join(folder, 'Meeting.txt'), 'utf8'),
+      'Mine.',
+    );
+    assert.equal(
+      readFileSync(path.join(folder, 'Meeting 2.txt'), 'utf8'),
+      'Said.',
+    );
+  });
+
+  test('a link in its place is never written through', async () => {
+    const { library, folder } = world();
+    const outside = path.join(freshDir('outside'), 'target.txt');
+    symlinkSync(outside, path.join(folder, 'Meeting.txt'));
+    await library.keepText('Meeting', 'Said.');
+    assert.equal(existsSync(outside), false);
+    assert.equal(
+      readFileSync(path.join(folder, 'Meeting 2.txt'), 'utf8'),
+      'Said.',
+    );
+  });
+
+  test('with no folder chosen, or a title that can’t be a name, it is refused', async () => {
+    const { library } = world();
+    await assert.rejects(library.keepText('a/b', 'Said.'), /slash|name/i);
+    library.forget();
+    await assert.rejects(
+      library.keepText('Meeting', 'Said.'),
+      /Choose a folder/,
+    );
+  });
+});
+
 describe('what the library remembers', () => {
   test('the folder and the microphone are kept between runs', () => {
     const { library, folder, state } = world();

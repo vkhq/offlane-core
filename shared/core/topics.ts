@@ -14,6 +14,7 @@ import { MAC_IPC } from '../helper/reasons';
 import { IPC } from '../ipc';
 import { TWEAKS_TOPIC } from '../tweaks/types';
 import { USAGE_TOPIC } from '../usage/api';
+import { MEETING_LINE_TOPIC, MEETING_TOPIC } from '../meetings/api';
 import { launcherTopicNames, type LauncherTopic } from './launcherApi';
 import type { Scope } from './scopes';
 
@@ -135,6 +136,11 @@ export const topicRules = Object.freeze({
   [ACCOUNT_TOPIC]: { scope: 'account', kind: 'state' },
   // Tweaks changed: those holding what `tweaks.list` needs ask again.
   [TWEAKS_TOPIC]: { scope: 'settings', kind: 'ping' },
+  // What `meetings.state` answers, and each line of the transcript as it is
+  // written: what was said in a meeting is the person's, as its recording
+  // is, so only for those that may hold their files.
+  [MEETING_TOPIC]: { scope: 'files.tokens', kind: 'state' },
+  [MEETING_LINE_TOPIC]: { scope: 'files.tokens', kind: 'stream' },
   ...launcherRules,
 } satisfies Record<string, TopicRule>) as Readonly<Record<Topic, TopicRule>>;
 
@@ -156,6 +162,8 @@ export type Topic =
   | typeof USAGE_TOPIC
   | typeof ACCOUNT_TOPIC
   | typeof TWEAKS_TOPIC
+  | typeof MEETING_TOPIC
+  | typeof MEETING_LINE_TOPIC
   | LauncherTopic;
 
 export const topicNames: readonly Topic[] = Object.freeze(
