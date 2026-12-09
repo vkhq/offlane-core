@@ -188,8 +188,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
 
   const state = (): AccountState => {
     const waiting = pending.waiting();
+    // The link came back: the person is shown that it is being finished,
+    // from the moment it is believed, through trading its code and keeping
+    // the session.
+    if (waiting?.taken)
+      return { kind: 'signingIn', since: waiting.since, finishing: true };
     if (waiting) return { kind: 'signingIn', since: waiting.since };
-    // The link came back: the person is shown that it is being finished.
     if (adopting)
       return { kind: 'signingIn', since: adopting.since, finishing: true };
     return session.state();
@@ -223,6 +227,7 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
         }
       : {}),
     onExpired: tell,
+    onTaken: tell,
   });
   session.subscribe((next) => {
     // However the session ended, what was read under it goes with it.
@@ -284,7 +289,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
       const mine = { since };
       adopting = mine;
       try {
-        // The link came back: a face may now show the sign-in being finished.
+        // Already told as finishing when the link was taken; this changes
+        // nothing unless the state moved on meanwhile.
         tell();
         await session.adopt(tokens);
       } finally {

@@ -119,6 +119,8 @@ function rig(
     accounts?: 'on' | 'off';
     /** Awaited before the person is looked up, as the session is kept. */
     lookup?: () => Promise<void>;
+    /** Awaited before the code is traded. */
+    exchange?: () => Promise<void>;
   } = {},
 ) {
   const dir = path.join(root, String((made += 1)), 'account');
@@ -136,6 +138,7 @@ function rig(
   const fetch: RestFetch = async (url, init) => {
     requests.push({ url, headers: init.headers, body: init.body ?? '' });
     if (url === `${HOSTING}/api/exchangeDesktopCode`) {
+      await options.exchange?.();
       const sent = JSON.parse(init.body ?? '{}') as { code?: string };
       return sent.code === CODE
         ? answer({ customToken: CUSTOM })
@@ -423,6 +426,81 @@ describe('the account as methods', () => {
     value(await finished);
     assert.equal(told.length, 3);
     assert.equal(told.at(-1)?.kind, 'signedIn');
+  });
+
+  test('finishing is told as the link is taken, before its code is traded', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { call, begin, told, requests } = rig({ exchange: () => held });
+    const { state } = await begin();
+    const finished = call('account.finishSignIn', { code: CODE, state });
+    const finishing = { kind: 'signingIn', since: START, finishing: true };
+    while (requests.length < 1) await new Promise((r) => setImmediate(r));
+    // The trade has been asked for and not answered.
+    assert.equal(requests.length, 1);
+    assert.deepEqual(told, [{ kind: 'signingIn', since: START }, finishing]);
+    assert.deepEqual(value(await call('account.get')), finishing);
+    release();
+    value(await finished);
+    assert.equal(told.length, 3);
+    assert.equal(told.at(-1)?.kind, 'signedIn');
+  });
+
+  test('a link refused before it is taken tells no finishing', async () => {
+    const { call, begin, told, requests } = rig();
+    const { state } = await begin();
+    for (const link of [
+      { code: 'short', state },
+      { code: CODE, state: 'a-state-someone-else-made-up' },
+      { code: CODE, state: 42 },
+    ])
+      errorOf(await call('account.finishSignIn', link));
+    assert.deepEqual(requests, []);
+    assert.deepEqual(told, [{ kind: 'signingIn', since: START }]);
+    assert.deepEqual(value(await call('account.get')), {
+      kind: 'signingIn',
+      since: START,
+    });
+  });
+
+  test('a trade that fails while finishing ends signed out, and tells it', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { call, begin, told } = rig({ exchange: () => held });
+    const { state } = await begin();
+    const finished = call('account.finishSignIn', {
+      code: 'a-code-nobody-was-given',
+      state,
+    });
+    while (told.length < 2) await new Promise((r) => setImmediate(r));
+    release();
+    errorOf(await finished);
+    assert.deepEqual(told, [
+      { kind: 'signingIn', since: START },
+      { kind: 'signingIn', since: START, finishing: true },
+      { kind: 'signedOut' },
+    ]);
+    assert.deepEqual(value(await call('account.get')), { kind: 'signedOut' });
+  });
+
+  test('cancelled while the code is being traded: signed out, and nothing kept', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { call, begin, told, dir } = rig({ exchange: () => held });
+    const { state } = await begin();
+    const finished = call('account.finishSignIn', { code: CODE, state });
+    while (told.length < 2) await new Promise((r) => setImmediate(r));
+    assert.deepEqual(value(await call('account.cancelSignIn')), {});
+    assert.deepEqual(told.at(-1), { kind: 'signedOut' });
+    release();
+    errorOf(await finished);
+    assert.deepEqual(told, [
+      { kind: 'signingIn', since: START },
+      { kind: 'signingIn', since: START, finishing: true },
+      { kind: 'signedOut' },
+    ]);
+    assert.deepEqual(value(await call('account.get')), { kind: 'signedOut' });
+    assert.equal(existsSync(dir), false);
   });
 
   test('a session that can’t be kept ends finishing as it was before', async () => {
