@@ -8,7 +8,8 @@
 //   parse(rules)          the reason the rules are refused, or null
 //   run(rules, events)    plays events (JSON) through one engine, and gives
 //                         back what it did with each (JSON): keys, media
-//                         keys, mouse buttons, drags and scrolling
+//                         keys, mouse buttons, drags and scrolling. The
+//                         first rules are pushed at time 0.
 #include <node_api.h>
 
 #include <cstdio>
@@ -146,7 +147,15 @@ napi_value Run(napi_env env, napi_callback_info info) {
       continue;
     }
     if (type == "rules") {
-      engine.SetRules(input::ParseRules(text("rules"), &error));
+      // Pushed at `at`, which is when a lock in them starts its time.
+      engine.SetRules(input::ParseRules(text("rules"), &error), number("at"));
+      out += "{}";
+      continue;
+    }
+    if (type == "stop") {
+      // The tap stopped, as it does before it starts again.
+      engine.Clear();
+      engine.SetRules(nullptr);
       out += "{}";
       continue;
     }

@@ -165,6 +165,36 @@ export interface ScrollRule {
   apps?: AppFilter;
 }
 
+/** A key pressed again too soon after it was let go of, which a worn
+ *  keyboard does by itself: a press that isn't the key repeating as it is
+ *  held, within `ms` of the same key coming up, never reaches the app, nor
+ *  does its release. Modifier keys aren't filtered. */
+export interface KeyChatterRule {
+  id: string;
+  ms: number;
+  apps?: AppFilter;
+}
+
+/** The same for a mouse button, which a worn one does as a click that
+ *  comes out double: a press within `ms` of the same button coming up,
+ *  with its drags and its release, never reaches the app. */
+export interface ButtonChatterRule {
+  id: string;
+  button: MouseButton;
+  ms: number;
+  apps?: AppFilter;
+}
+
+/** Every key kept from the apps and macOS for `ms`, counted from when the
+ *  tap first has this rule, so that the keyboard can be wiped clean. A
+ *  key already held as it begins still comes up; the mouse still works.
+ *  The tap ends it by itself at the time even if the core never takes it
+ *  away; a lock with another id starts the time again. */
+export interface LockRule {
+  id: string;
+  ms: number;
+}
+
 export interface InputRules {
   v: typeof INPUT_RULES_VERSION;
   keys: (KeyRule | DoubleTapRule)[];
@@ -178,6 +208,11 @@ export interface InputRules {
   };
   mouse: { buttons: ButtonRule[]; drags: DragRule[] };
   scroll: { rules: ScrollRule[] };
+  /** Left out where nothing is filtered, as rules were before there were
+   *  filters. */
+  chatter?: { keys: KeyChatterRule[]; buttons: ButtonChatterRule[] };
+  /** Left out where the keys aren't locked. */
+  lock?: LockRule;
 }
 
 /** The limits the native side holds the rules to as well. */
@@ -199,6 +234,12 @@ export const INPUT_LIMITS = {
   /** How often a drag or scrolling may be said, and how often when a rule
    *  doesn't say. */
   reportMs: { min: 8, max: 1000, drag: 50, scroll: 100 },
+  /** How soon after a key or button comes up a press may be dropped: short
+   *  enough that no one presses that fast on purpose. */
+  chatterMs: { min: 30, max: 150 },
+  /** How long the keys may be locked: never more than two minutes, so the
+   *  keyboard always comes back by itself. */
+  lockMs: { min: 1000, max: 120_000 },
   bytes: 1 << 20,
 } as const;
 
@@ -603,6 +644,80 @@ function readScrollRule(
   return withApps(rule, readApps(value.apps, where));
 }
 
+function readMs(
+  value: unknown,
+  where: string,
+  limits: { min: number; max: number },
+): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < limits.min ||
+    value > limits.max
+  ) {
+    refuse(where, 'bad time');
+  }
+  return value;
+}
+
+function readKeyChatter(
+  value: unknown,
+  where: string,
+  ids: Set<string>,
+): KeyChatterRule {
+  if (!isRecord(value)) refuse(where, 'not an object');
+  onlyFields(value, ['id', 'ms', 'apps'], where);
+  const id = readId(value.id, where, ids);
+  const ms = readMs(value.ms, where, INPUT_LIMITS.chatterMs);
+  return withApps({ id, ms }, readApps(value.apps, where));
+}
+
+function readButtonChatter(
+  value: unknown,
+  where: string,
+  ids: Set<string>,
+): ButtonChatterRule {
+  if (!isRecord(value)) refuse(where, 'not an object');
+  onlyFields(value, ['id', 'button', 'ms', 'apps'], where);
+  const id = readId(value.id, where, ids);
+  const button = readButton(value.button, where);
+  const ms = readMs(value.ms, where, INPUT_LIMITS.chatterMs);
+  return withApps({ id, button, ms }, readApps(value.apps, where));
+}
+
+function readChatter(
+  value: unknown,
+  ids: Set<string>,
+): InputRules['chatter'] | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) refuse('chatter', 'not an object');
+  onlyFields(value, ['keys', 'buttons'], 'chatter');
+  const keys = readList(value.keys, 'chatter keys', INPUT_LIMITS.rules).map(
+    (rule, i) => readKeyChatter(rule, `chatter keys ${i}`, ids),
+  );
+  const buttons = readList(
+    value.buttons,
+    'chatter buttons',
+    INPUT_LIMITS.rules,
+  ).map((rule, i) => readButtonChatter(rule, `chatter buttons ${i}`, ids));
+  // Two filters for the same button would leave it unclear which time
+  // holds.
+  const seen = new Set<number>();
+  for (const rule of buttons) {
+    if (seen.has(rule.button)) refuse('chatter', 'button filtered twice');
+    seen.add(rule.button);
+  }
+  return { keys, buttons };
+}
+
+function readLock(value: unknown, ids: Set<string>): LockRule | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) refuse('lock', 'not an object');
+  onlyFields(value, ['id', 'ms'], 'lock');
+  const id = readId(value.id, 'lock', ids);
+  return { id, ms: readMs(value.ms, 'lock', INPUT_LIMITS.lockMs) };
+}
+
 function readMouse(value: unknown, ids: Set<string>): InputRules['mouse'] {
   if (!isRecord(value)) refuse('mouse', 'not an object');
   onlyFields(value, ['buttons', 'drags'], 'mouse');
@@ -636,7 +751,17 @@ export function checkInputRules(value: unknown): Checked<InputRules> {
     if (!isRecord(value)) refuse('rules', 'not an object');
     onlyFields(
       value,
-      ['v', 'keys', 'remaps', 'swallow', 'expansions', 'mouse', 'scroll'],
+      [
+        'v',
+        'keys',
+        'remaps',
+        'swallow',
+        'expansions',
+        'mouse',
+        'scroll',
+        'chatter',
+        'lock',
+      ],
       'rules',
     );
     if (value.v !== INPUT_RULES_VERSION) refuse('rules', 'unknown version');
@@ -680,6 +805,10 @@ export function checkInputRules(value: unknown): Checked<InputRules> {
       mouse: readMouse(value.mouse, ids),
       scroll: readScroll(value.scroll, ids),
     };
+    const chatter = readChatter(value.chatter, ids);
+    if (chatter) rules.chatter = chatter;
+    const lock = readLock(value.lock, ids);
+    if (lock) rules.lock = lock;
     if (JSON.stringify(rules).length > INPUT_LIMITS.bytes) {
       refuse('rules', 'too large');
     }
@@ -699,7 +828,10 @@ export function rulesAreEmpty(rules: InputRules): boolean {
     rules.expansions.triggers.length === 0 &&
     rules.mouse.buttons.length === 0 &&
     rules.mouse.drags.length === 0 &&
-    rules.scroll.rules.length === 0
+    rules.scroll.rules.length === 0 &&
+    (rules.chatter?.keys.length ?? 0) === 0 &&
+    (rules.chatter?.buttons.length ?? 0) === 0 &&
+    rules.lock === undefined
   );
 }
 
@@ -714,7 +846,11 @@ export function rulesChange(rules: InputRules): boolean {
     rules.remaps.length > 0 ||
     rules.swallow.length > 0 ||
     rules.mouse.buttons.some((rule) => rule.drop === true) ||
-    rules.scroll.rules.some((rule) => rule.change !== undefined)
+    rules.scroll.rules.some((rule) => rule.change !== undefined) ||
+    // Filters and the lock drop what they catch.
+    (rules.chatter?.keys.length ?? 0) > 0 ||
+    (rules.chatter?.buttons.length ?? 0) > 0 ||
+    rules.lock !== undefined
   );
 }
 
@@ -737,6 +873,9 @@ export interface RulesPart {
   buttons?: ButtonRule[];
   drags?: DragRule[];
   scroll?: ScrollRule[];
+  keyChatter?: KeyChatterRule[];
+  buttonChatter?: ButtonChatterRule[];
+  lock?: LockRule;
 }
 
 /** The character between a feature's name and its own id. */
@@ -780,6 +919,10 @@ function sameScrolling(a: ScrollRule, b: ScrollRule): boolean {
  * drop or change the same key, hold the same key for modifiers, drop the
  * same media key or mouse button, change the same scrolling, or set
  * different delimiters: each has one owner, so neither silently wins.
+ * drop or change the same key or drop the same media key, drop the same mouse button, or change the
+ * same scrolling, or set different delimiters, or if two filter keys
+ * pressed too soon, filter the same button, or lock the keys: each has one
+ * owner, so neither silently wins.
  */
 export function mergeRules(
   parts: ReadonlyMap<string, RulesPart>,
@@ -795,6 +938,11 @@ export function mergeRules(
   // The key held for modifiers, whatever else is held with it.
   let heldBy: { key: number; owner: string } | null = null;
   let delimiterOwner: string | null = null;
+  let keyChatterOwner: string | null = null;
+  const chatterButtonsBy = new Map<number, string>();
+  let lockOwner: string | null = null;
+  const keyChatter: KeyChatterRule[] = [];
+  const buttonChatter: ButtonChatterRule[] = [];
   const prefix = (owner: string, id: unknown) =>
     `${owner}${OWNER_SEPARATOR}${String(id)}`;
   for (const [owner, part] of parts) {
@@ -912,6 +1060,42 @@ export function mergeRules(
       }
       rules.scroll.rules.push({ ...rule, id: prefix(owner, rule.id) });
     }
+    if (part.keyChatter?.length) {
+      if (keyChatterOwner !== null && keyChatterOwner !== owner) {
+        return {
+          ok: false,
+          error: `${owner}: keys already filtered by ${keyChatterOwner}`,
+        };
+      }
+      keyChatterOwner = owner;
+      for (const rule of part.keyChatter) {
+        keyChatter.push({ ...rule, id: prefix(owner, rule.id) });
+      }
+    }
+    for (const rule of part.buttonChatter ?? []) {
+      const other = chatterButtonsBy.get(rule.button);
+      if (other !== undefined && other !== owner) {
+        return {
+          ok: false,
+          error: `${owner}: button already filtered by ${other}`,
+        };
+      }
+      chatterButtonsBy.set(rule.button, owner);
+      buttonChatter.push({ ...rule, id: prefix(owner, rule.id) });
+    }
+    if (part.lock) {
+      if (lockOwner !== null) {
+        return {
+          ok: false,
+          error: `${owner}: keys already locked by ${lockOwner}`,
+        };
+      }
+      lockOwner = owner;
+      rules.lock = { ...part.lock, id: prefix(owner, part.lock.id) };
+    }
+  }
+  if (keyChatter.length > 0 || buttonChatter.length > 0) {
+    rules.chatter = { keys: keyChatter, buttons: buttonChatter };
   }
   return checkInputRules(rules);
 }

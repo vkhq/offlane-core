@@ -83,7 +83,8 @@ type Event =
     }
   | { type: 'pointer' }
   | { type: 'secure'; on: boolean }
-  | { type: 'rules'; rules: string };
+  | { type: 'rules'; rules: string; at?: number }
+  | { type: 'stop' };
 
 const root = path.resolve(import.meta.dirname, '../..');
 let folder = '';
@@ -1463,5 +1464,360 @@ describe('a key held for modifiers', () => {
       { type: 'down', key: 11, chars: 'b', at: 40 },
     ]);
     assert.deepEqual(matches(done), []);
+  });
+describe('chatter filters', () => {
+  const app = 'com.example.notes';
+  const E = 14;
+  const keyRules = rulesOf({
+    chatter: { keys: [{ id: 'keys', ms: 50 }], buttons: [] },
+  });
+  const buttonRules = rulesOf({
+    chatter: { keys: [], buttons: [{ id: 'left', button: 0, ms: 80 }] },
+  });
+  const press = (key: number, at: number, repeat = false): Event => ({
+    type: 'down',
+    key,
+    chars: 'e',
+    at,
+    app,
+    ...(repeat && { repeat }),
+  });
+  const release = (key: number, at: number): Event => ({
+    type: 'up',
+    key,
+    at,
+    app,
+  });
+  const click = (
+    type: 'mouse-down' | 'mouse-up' | 'drag',
+    at: number,
+    button = 0,
+  ): Event => ({ type, button, at, x: 10, y: 20, app });
+
+  it('reads filters, and refuses what the checker would refuse', () => {
+    assert.equal(binding!.parse(keyRules), null);
+    assert.equal(binding!.parse(buttonRules), null);
+    const good = JSON.parse(rulesOf({})) as Record<string, unknown>;
+    for (const chatter of [
+      { keys: [{ id: 'k', ms: 29 }], buttons: [] },
+      { keys: [{ id: 'k', ms: 151 }], buttons: [] },
+      { keys: [{ id: 'k', ms: 50, key: 3 }], buttons: [] },
+      { keys: [], buttons: [{ id: 'b', ms: 50 }] },
+      { keys: [], buttons: [{ id: 'b', button: 32, ms: 50 }] },
+      {
+        keys: [],
+        buttons: [
+          { id: 'b', button: 1, ms: 50 },
+          { id: 'c', button: 1, ms: 60 },
+        ],
+      },
+      { keys: [] },
+      { keys: [], buttons: [], other: [] },
+    ]) {
+      assert.notEqual(
+        binding!.parse(JSON.stringify({ ...good, chatter })),
+        null,
+        JSON.stringify(chatter),
+      );
+    }
+  });
+
+  it('a key pressed again too soon after it came up is dropped, with its release', () => {
+    // As a worn key does: one press, a bounce 20 ms after it comes up,
+    // then a real press well after.
+    const done = play(keyRules, [
+      press(E, 0),
+      release(E, 90),
+      press(E, 110),
+      release(E, 115),
+      press(E, 400),
+      release(E, 480),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass', 'drop', 'drop', 'pass', 'pass'],
+    );
+    // Only what reached the app is kept as typed.
+    assert.equal(done.at(-2)?.typed, 'ee');
+  });
+
+  it('typing at a person’s speed, and other keys, go through', () => {
+    const A = 0;
+    const done = play(keyRules, [
+      press(E, 0),
+      release(E, 40),
+      press(A, 45),
+      release(A, 70),
+      // 50 ms after it came up is no longer too soon.
+      press(E, 90),
+      release(E, 120),
+    ]);
+    assert.ok(done.every((d) => d.action === 'pass'));
+  });
+
+  it('a key held down repeats, and a press dropped takes its repeats with it', () => {
+    const done = play(keyRules, [
+      press(E, 0),
+      press(E, 500, true),
+      press(E, 530, true),
+      release(E, 540),
+      press(E, 560),
+      press(E, 1060, true),
+      release(E, 1100),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass', 'pass', 'pass', 'drop', 'drop', 'drop'],
+    );
+  });
+
+  it('a press dropped comes up dropped, even if the filter has gone', () => {
+    const done = play(keyRules, [
+      press(E, 0),
+      release(E, 10),
+      press(E, 20),
+      { type: 'rules', rules: rulesOf({}), at: 25 },
+      release(E, 30),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass', 'drop', undefined, 'drop'],
+    );
+  });
+
+  it('only in its apps', () => {
+    const rules = rulesOf({
+      chatter: {
+        keys: [{ id: 'keys', ms: 50, apps: { except: ['com.example.game'] } }],
+        buttons: [],
+      },
+    });
+    const game = 'com.example.game';
+    const done = play(rules, [
+      { type: 'down', key: E, at: 0, app: game },
+      { type: 'up', key: E, at: 10, app: game },
+      { type: 'down', key: E, at: 20, app: game },
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass', 'pass'],
+    );
+  });
+
+  it('nothing is filtered or said without a filter', () => {
+    const done = play(rulesOf({}), [
+      press(E, 0),
+      release(E, 10),
+      press(E, 20),
+      click('mouse-down', 0),
+      click('mouse-up', 30),
+      click('mouse-down', 40),
+    ]);
+    assert.ok(done.every((d) => d.action === 'pass'));
+    assert.deepEqual(matches(done), []);
+  });
+
+  it('a click that comes out double drops its second press, drags and release', () => {
+    const done = play(buttonRules, [
+      click('mouse-down', 0),
+      click('mouse-up', 70),
+      click('mouse-down', 100),
+      click('drag', 105),
+      click('mouse-up', 110),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass', 'drop', 'drop', 'drop'],
+    );
+    assert.deepEqual(matches(done), []);
+  });
+
+  it('a real double click, and other buttons, go through', () => {
+    const done = play(buttonRules, [
+      click('mouse-down', 0),
+      click('mouse-up', 60),
+      // 80 ms after it came up is no longer too soon.
+      click('mouse-down', 140),
+      click('mouse-up', 200),
+      click('mouse-down', 210, 1),
+      click('mouse-up', 220, 1),
+      click('mouse-down', 230, 1),
+      click('mouse-up', 240, 1),
+    ]);
+    assert.ok(done.every((d) => d.action === 'pass'));
+  });
+
+  it('a click dropped doesn’t forget what was typed', () => {
+    const rules = rulesOf({
+      chatter: { keys: [], buttons: [{ id: 'left', button: 0, ms: 80 }] },
+      expansions: { triggers: [{ id: 'addr', text: 'addr' }], delimiter: null },
+    });
+    const done = play(rules, [
+      click('mouse-down', 0),
+      click('mouse-up', 50),
+      ...typing('ad'),
+      click('mouse-down', 60),
+      click('mouse-up', 65),
+      ...typing('dr'),
+    ]);
+    assert.deepEqual(matches(done), [['expand', 'addr']]);
+  });
+});
+
+describe('the key lock', () => {
+  const app = 'com.example.notes';
+  const A = 0;
+  const CMD = 55;
+  const PLAY = 16;
+  const locked = rulesOf({ lock: { id: 'wipe/1', ms: 2000 } });
+  const press = (key: number, at: number, repeat = false): Event => ({
+    type: 'down',
+    key,
+    chars: 'a',
+    at,
+    app,
+    ...(repeat && { repeat }),
+  });
+  const release = (key: number, at: number): Event => ({
+    type: 'up',
+    key,
+    at,
+    app,
+  });
+
+  it('reads a lock, and refuses what the checker would refuse', () => {
+    assert.equal(binding!.parse(locked), null);
+    const good = JSON.parse(rulesOf({})) as Record<string, unknown>;
+    for (const lock of [
+      { id: 'l', ms: 999 },
+      { id: 'l', ms: 120_001 },
+      { id: 'l' },
+      { ms: 2000 },
+      { id: 'l', ms: 2000, keys: [] },
+      [],
+    ]) {
+      assert.notEqual(
+        binding!.parse(JSON.stringify({ ...good, lock })),
+        null,
+        JSON.stringify(lock),
+      );
+    }
+  });
+
+  it('every key, modifier and media key is dropped, and the mouse still works', () => {
+    const done = play(locked, [
+      press(A, 10),
+      press(A, 500, true),
+      release(A, 520),
+      { type: 'flags', key: CMD, mods: ['cmd'], at: 530, app },
+      { type: 'flags', key: CMD, at: 540, app },
+      { type: 'media', key: PLAY, at: 550, app },
+      { type: 'media', key: PLAY, up: true, at: 560, app },
+      { type: 'mouse-down', button: 0, at: 570, app },
+      { type: 'mouse-up', button: 0, at: 580, app },
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['drop', 'drop', 'drop', 'drop', 'pass', 'drop', 'drop', 'pass', 'pass'],
+    );
+    assert.deepEqual(matches(done), []);
+  });
+
+  it('a key held as the lock began still comes up', () => {
+    const done = play(rulesOf({}), [
+      press(A, 0),
+      { type: 'rules', rules: locked, at: 10 },
+      press(A, 500, true),
+      release(A, 520),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', undefined, 'drop', 'pass'],
+    );
+  });
+
+  it('it always ends at its time, even with the rule still there', () => {
+    const done = play(rulesOf({}), [
+      { type: 'rules', rules: locked, at: 1000 },
+      press(A, 2999),
+      release(A, 3005),
+      press(A, 3010),
+      release(A, 3020),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      [undefined, 'drop', 'drop', 'pass', 'pass'],
+    );
+  });
+
+  it('pushed again, or after the tap starts again, it keeps its time', () => {
+    const done = play(rulesOf({}), [
+      { type: 'rules', rules: locked, at: 0 },
+      { type: 'rules', rules: locked, at: 1500 },
+      { type: 'stop' },
+      { type: 'rules', rules: locked, at: 1800 },
+      press(A, 2100),
+      release(A, 2110),
+    ]);
+    assert.deepEqual(
+      done.slice(-2).map((d) => d.action),
+      ['pass', 'pass'],
+    );
+  });
+
+  it('a new lock starts its time afresh, and taking it away ends it at once', () => {
+    const again = rulesOf({ lock: { id: 'wipe/2', ms: 2000 } });
+    const done = play(rulesOf({}), [
+      { type: 'rules', rules: locked, at: 0 },
+      { type: 'rules', rules: again, at: 1500 },
+      press(A, 3000),
+      release(A, 3010),
+      { type: 'rules', rules: rulesOf({}), at: 3020 },
+      press(A, 3030),
+      release(A, 3040),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      [undefined, undefined, 'drop', 'drop', undefined, 'pass', 'pass'],
+    );
+  });
+
+  it('nothing typed while locked is kept, and swallowed keys still come up dropped', () => {
+    const rules = rulesOf({
+      lock: { id: 'wipe/1', ms: 2000 },
+      swallow: [{ id: 'q', key: 12, mods: ['cmd'] }],
+      expansions: { triggers: [{ id: 'addr', text: 'addr' }], delimiter: null },
+    });
+    const done = play(
+      rulesOf({
+        expansions: {
+          triggers: [{ id: 'addr', text: 'addr' }],
+          delimiter: null,
+        },
+        swallow: [{ id: 'q', key: 12, mods: ['cmd'] }],
+      }),
+      [
+        ...typing('ad'),
+        { type: 'down', key: 12, mods: ['cmd'], at: 0, app },
+        { type: 'rules', rules, at: 0 },
+        { type: 'up', key: 12, mods: ['cmd'], at: 10, app },
+        ...typing('dr').map((e) => ({ ...e, at: 20 })),
+        {
+          type: 'rules',
+          rules: rulesOf({
+            expansions: {
+              triggers: [{ id: 'addr', text: 'addr' }],
+              delimiter: null,
+            },
+          }),
+          at: 30,
+        },
+        ...typing('dr').map((e) => ({ ...e, at: 40 })),
+      ],
+    );
+    assert.deepEqual(matches(done), [
+      ['down', 'q'],
+      ['up', 'q'],
+    ]);
   });
 });

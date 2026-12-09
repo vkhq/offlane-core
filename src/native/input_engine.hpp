@@ -20,6 +20,7 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -409,6 +410,21 @@ struct ScrollRule {
   bool Takes(bool fromContinuous) const { return continuous < 0 || (continuous == 1) == fromContinuous; }
 };
 
+// A press too soon after the same key or button came up, dropped with what
+// follows from it. For keys, `button` is unused.
+struct ChatterRule {
+  std::string id;
+  int button = 0;
+  double ms = 0;
+  AppFilter apps;
+};
+
+// Every key kept from the apps for a while, so the keyboard can be wiped.
+struct LockRule {
+  std::string id;
+  double ms = 0;
+};
+
 // Every trigger, stored backwards, so that what was just typed is walked from
 // its end and each trigger it ends with is found in one pass.
 class TriggerTrie {
@@ -465,11 +481,18 @@ struct Rules {
   std::vector<ButtonRule> buttons;
   std::vector<DragRule> drags;
   std::vector<ScrollRule> scrolls;
+  std::vector<ChatterRule> keyChatter;
+  std::vector<ChatterRule> buttonChatter;
+  // Whether the keys are locked, and how.
+  bool locks = false;
+  LockRule lock;
 
   // Whether events must be changed or dropped, which needs a tap that may
   // change them, and so Accessibility as well as Input Monitoring.
   bool Active() const {
     if (!remaps.empty() || !combos.empty() || !swallow.empty()) return true;
+    if (!remaps.empty() || !swallow.empty()) return true;
+    if (!keyChatter.empty() || !buttonChatter.empty() || locks) return true;
     for (const auto &rule : buttons) {
       if (rule.drop) return true;
     }
@@ -493,6 +516,10 @@ constexpr double kMinComboMs = 100, kMaxComboMs = 1000;
 // How often a drag or scrolling may be said, and how often when a rule
 // doesn't say.
 constexpr double kMinReportMs = 8, kMaxReportMs = 1000, kDragMs = 50, kScrollMs = 100;
+// How soon after a key or button comes up a press may be dropped, and how
+// long the keys may be locked: never more than two minutes.
+constexpr double kMinChatterMs = 30, kMaxChatterMs = 150;
+constexpr double kMinLockMs = 1000, kMaxLockMs = 120000;
 // What is kept of what was typed in each app.
 constexpr size_t kBufferLength = 64;
 // How many apps' typing is kept at once; the one used longest ago goes.
@@ -588,6 +615,13 @@ inline bool ReadFlag(const Json *value, bool *flag) {
   if (!value) return true;
   if (value->type != Json::Bool) return false;
   *flag = value->boolean;
+  return true;
+}
+
+// A time within limits.
+inline bool ReadMs(const Json *value, double min, double max, double *ms) {
+  if (!value || value->type != Json::Number || value->number < min || value->number > max) return false;
+  *ms = value->number;
   return true;
 }
 
@@ -825,9 +859,52 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
       Fail(error, "remaps");
       return nullptr;
     }
+  // Filters and the lock: either may be left out, for none.
+  if (const Json *chatter = root.Field("chatter")) {
+    const Json *keyFilters = chatter->type == Json::Object ? detail::List(*chatter, "keys", kMaxRules) : nullptr;
+    const Json *buttonFilters = chatter->type == Json::Object ? detail::List(*chatter, "buttons", kMaxRules) : nullptr;
+    if (!keyFilters || !buttonFilters || !detail::OnlyFields(*chatter, {"keys", "buttons"})) {
+      Fail(error, "chatter");
+      return nullptr;
+    }
+    for (const auto &item : keyFilters->items) {
+      ChatterRule rule;
+      if (item.type != Json::Object || !detail::ReadId(item, &rule.id) || !fresh(rule.id) ||
+          !detail::OnlyFields(item, {"id", "ms", "apps"}) ||
+          !detail::ReadMs(item.Field("ms"), kMinChatterMs, kMaxChatterMs, &rule.ms) ||
+          !detail::ReadApps(item, &rule.apps)) {
+        Fail(error, "chatter");
+        return nullptr;
+      }
+      rules->keyChatter.push_back(std::move(rule));
+    }
+    for (const auto &item : buttonFilters->items) {
+      ChatterRule rule;
+      if (item.type != Json::Object || !detail::ReadId(item, &rule.id) || !fresh(rule.id) ||
+          !detail::OnlyFields(item, {"id", "button", "ms", "apps"}) ||
+          !detail::ReadButton(item.Field("button"), &rule.button) ||
+          !detail::ReadMs(item.Field("ms"), kMinChatterMs, kMaxChatterMs, &rule.ms) ||
+          !detail::ReadApps(item, &rule.apps)) {
+        Fail(error, "chatter");
+        return nullptr;
+      }
+      for (const auto &other : rules->buttonChatter) {
+        if (other.button == rule.button) { Fail(error, "chatter"); return nullptr; }
+      }
+      rules->buttonChatter.push_back(std::move(rule));
+    }
+  }
+  if (const Json *lock = root.Field("lock")) {
+    if (lock->type != Json::Object || !detail::ReadId(*lock, &rules->lock.id) || !fresh(rules->lock.id) ||
+        !detail::OnlyFields(*lock, {"id", "ms"}) ||
+        !detail::ReadMs(lock->Field("ms"), kMinLockMs, kMaxLockMs, &rules->lock.ms)) {
+      Fail(error, "lock");
+      return nullptr;
+    }
+    rules->locks = true;
   }
   for (const auto &field : root.fields) {
-    static const char *known[] = {"v", "keys", "remaps", "swallow", "expansions", "mouse", "scroll"};
+    static const char *known[] = {"v", "keys", "remaps", "swallow", "expansions", "mouse", "scroll", "chatter", "lock"};
     if (std::find_if(std::begin(known), std::end(known), [&](const char *k) { return field.first == k; }) == std::end(known)) {
       Fail(error, "unknown field");
       return nullptr;
@@ -963,8 +1040,27 @@ class Engine {
  public:
   // Swaps in a new set of rules whole. Keys held down keep what was decided
   // as they went down, so a key swallowed is also swallowed as it comes up.
-  void SetRules(std::shared_ptr<const Rules> rules) { std::atomic_store(&rules_, std::move(rules)); }
+  // `now` is on the clock events are timed by: a lock not seen before
+  // starts its time then. One seen before keeps the time it had, even
+  // across a stop and start, so pushing it again never makes it longer.
+  void SetRules(std::shared_ptr<const Rules> rules, double now = 0) {
+    if (rules && rules->locks) {
+      std::shared_ptr<const LockTime> was = std::atomic_load(&lock_);
+      if (!was || was->id != rules->lock.id) {
+        std::atomic_store(&lock_, std::make_shared<const LockTime>(LockTime{rules->lock.id, now + rules->lock.ms}));
+      }
+    }
+    std::atomic_store(&rules_, std::move(rules));
+  }
   std::shared_ptr<const Rules> GetRules() const { return std::atomic_load(&rules_); }
+
+  // Whether these rules lock the keys at this moment: they have a lock, and
+  // its time isn't up.
+  bool Locked(const Rules &rules, double at) const {
+    if (!rules.locks) return false;
+    std::shared_ptr<const LockTime> lock = std::atomic_load(&lock_);
+    return lock && lock->id == rules.lock.id && at < lock->until;
+  }
 
   // Secure input: nothing typed is kept or matched, and what was is forgotten.
   void SetSecure(bool secure) {
@@ -994,17 +1090,41 @@ class Engine {
     dragSaid_.clear();
     scrolled_.clear();
     combo_ = Held();
+    lockedKeys_.clear();
+    lockedMedia_.clear();
+    chatterKeys_.clear();
+    chatterButtons_.clear();
+    keyUp_.clear();
+    buttonUp_.clear();
   }
 
   // A mouse button pressed, let go of, or held while the pointer moves.
   Outcome Button(const MouseEvent &event, const std::string &app) {
     Outcome outcome;
+    std::shared_ptr<const Rules> rules = GetRules();
+    // A press that came too soon was dropped, and its drags and release go
+    // the same way, whatever the rules are now.
+    if (chatterButtons_.count(event.button)) {
+      outcome.action = Outcome::kDrop;
+      if (event.type == MouseEvent::kUp) {
+        chatterButtons_.erase(event.button);
+        buttonUp_[event.button] = event.at;
+      }
+      return outcome;
+    }
+    if (event.type == MouseEvent::kUp) buttonUp_[event.button] = event.at;
+    if (event.type == MouseEvent::kDown && rules &&
+        TooSoon(rules->buttonChatter, true, event.button, buttonUp_, event.at, app)) {
+      // It never reached the app, so the caret didn't move.
+      outcome.action = Outcome::kDrop;
+      chatterButtons_.insert(event.button);
+      return outcome;
+    }
     if (event.type == MouseEvent::kDown) {
       // The caret may have moved, and it breaks a double tap.
       Pointer();
       dragSaid_.clear();
     }
-    std::shared_ptr<const Rules> rules = GetRules();
     if (event.type == MouseEvent::kUp) {
       // A button held down goes up the way it went down, whatever the rules
       // are now, so an app never sees a release without its press.
@@ -1116,6 +1236,19 @@ class Engine {
   // held down goes up the way it went down, whatever the rules are now.
   Outcome Media(const MediaEvent &event, const std::string &app) {
     Outcome outcome;
+    // One pressed while the keys were locked comes up the same way.
+    if (lockedMedia_.count(event.key)) {
+      outcome.action = Outcome::kDrop;
+      if (!event.down) lockedMedia_.erase(event.key);
+      return outcome;
+    }
+    std::shared_ptr<const Rules> locking = GetRules();
+    if (event.down && locking && Locked(*locking, event.at)) {
+      outcome.action = Outcome::kDrop;
+      // A repeat is of a key held since before the lock.
+      if (!event.repeat) lockedMedia_.insert(event.key);
+      return outcome;
+    }
     auto held = swallowedMedia_.find(event.key);
     if (!event.down) {
       if (held == swallowedMedia_.end()) return outcome;
@@ -1155,6 +1288,9 @@ class Engine {
 
   Outcome Key(const KeyEvent &pressed, const std::string &app) {
     Outcome outcome;
+    // A key that went down while locked, or too soon, goes up the same way,
+    // and its repeats with it, whatever the rules are now.
+    if (event.type != KeyEvent::kFlags && Kept(event, &outcome)) return outcome;
     std::shared_ptr<const Rules> rules = GetRules();
     // A combo key, held or let go of, whatever the rules are now: one held
     // down goes up the way it went down.
@@ -1164,6 +1300,15 @@ class Engine {
       // A modifier pressed with a combo key held means it wasn't alone.
       if (combo_.held) combo_.used = true;
       Flags(*rules, pressed, app, &outcome);
+    if (Locked(*rules, event.at) && Lock(event, app, &outcome)) return outcome;
+    if (event.type == KeyEvent::kDown && !event.repeat && !IsModifierKey(event.key) &&
+        TooSoon(rules->keyChatter, false, event.key, keyUp_, event.at, app)) {
+      outcome.action = Outcome::kDrop;
+      chatterKeys_.insert(event.key);
+      return outcome;
+    }
+    if (event.type == KeyEvent::kFlags) {
+      Flags(*rules, event, app, &outcome);
       return outcome;
     }
     // While a combo key is held, every other key has its modifiers too, and
@@ -1284,6 +1429,74 @@ class Engine {
       return true;
     }
     return false;
+  }
+  // When a lock's time is up, on the clock events are timed by.
+  struct LockTime {
+    std::string id;
+    double until = 0;
+  };
+  std::shared_ptr<const LockTime> lock_;
+  // Keys and media keys that went down while the keys were locked, and keys
+  // and buttons pressed too soon, so that each comes up as it went down.
+  std::set<int> lockedKeys_;
+  std::set<int> lockedMedia_;
+  std::set<int> chatterKeys_;
+  std::set<int> chatterButtons_;
+  // When each key and button last came up.
+  std::map<int, double> keyUp_;
+  std::map<int, double> buttonUp_;
+
+  // Whether a key or button is pressed again too soon after it came up, as
+  // the first filter that takes it in this app says. A key filter takes
+  // every key; a button filter only its own button.
+  static bool TooSoon(const std::vector<ChatterRule> &filters, bool buttons, int which,
+                      const std::map<int, double> &up, double at, const std::string &app) {
+    auto last = up.find(which);
+    if (last == up.end()) return false;
+    for (const auto &rule : filters) {
+      if ((buttons && rule.button != which) || !rule.apps.Allows(app)) continue;
+      return at - last->second < rule.ms;
+    }
+    return false;
+  }
+
+  // A key that went down while locked, or too soon after it came up: its
+  // repeats and its release are dropped too, so an app never sees a key go
+  // up that it didn't see go down. Otherwise a release is noted, for the
+  // filters.
+  bool Kept(const KeyEvent &event, Outcome *outcome) {
+    for (std::set<int> *kept : {&lockedKeys_, &chatterKeys_}) {
+      if (!kept->count(event.key)) continue;
+      outcome->action = Outcome::kDrop;
+      if (event.type == KeyEvent::kUp) {
+        kept->erase(event.key);
+        keyUp_[event.key] = event.at;
+      }
+      return true;
+    }
+    if (event.type == KeyEvent::kUp) keyUp_[event.key] = event.at;
+    return false;
+  }
+
+  // While the keys are locked: every key going down is dropped, and every
+  // modifier pressed. A key or modifier let go of is not, since it went
+  // down before the lock began; it goes on as usual.
+  bool Lock(const KeyEvent &event, const std::string &app, Outcome *outcome) {
+    if (event.type == KeyEvent::kUp) return false;
+    if (event.type == KeyEvent::kFlags) {
+      uint32_t mod = ModOfKey(event.key);
+      if (mod && !(event.mods & mod)) return false;
+    } else if (!event.repeat) {
+      // A repeat is of a key held since before the lock: dropped, but its
+      // release still goes on.
+      lockedKeys_.insert(event.key);
+    }
+    outcome->action = Outcome::kDrop;
+    // What was typed before is no longer where the caret is, and a double
+    // tap can't span the lock.
+    Forget(app);
+    for (auto &tap : taps_) tap.second.Reset();
+    return true;
   }
 
   void Flags(const Rules &rules, const KeyEvent &event, const std::string &app, Outcome *outcome) {
