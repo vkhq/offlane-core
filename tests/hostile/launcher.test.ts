@@ -5,8 +5,9 @@
 // every other method is refused before its params are read, a launcher
 // without the development secret is turned away, and its own methods given
 // params of every wrong shape answer with errors while the server goes on.
-// `core.stop` and `core.restart`, from a launcher, an AI app's key or a
-// connection that never said hello, never stop or restart anything.
+// `core.stop`, `core.restart` and `core.quit`, from a launcher, an AI app's
+// key or a connection that never said hello, never stop, restart or quit
+// anything.
 
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -130,6 +131,7 @@ describe('a launcher that turns on the person', { timeout: 120_000 }, () => {
     for (const name of [
       'core.stop',
       'core.restart',
+      'core.quit',
       'core.status',
       'tools.run',
     ]) {
@@ -271,8 +273,8 @@ describe(
   'asking the core to stop, not being its app',
   { timeout: 60_000 },
   () => {
-    test('nobody but the app stops or restarts the core', async () => {
-      const asks = ['core.stop', 'core.restart'] as const;
+    test('nobody but the app stops, restarts or quits the core', async () => {
+      const asks = ['core.stop', 'core.restart', 'core.quit'] as const;
       // Before hello: nothing is answered but hello.
       for (const method of asks) {
         const raw = await Raw.open(served.serving.file);

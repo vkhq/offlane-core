@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The core itself as methods: how it is, stopping it and restarting it. Each
-// needs `core.control`, which only Offlane's own app may hold, so no AI app
-// can stop the core under the person or learn who else is connected. What a
-// caller sends is untrusted and checked here first.
+// The core itself as methods: how it is, stopping it, restarting it and
+// quitting it for good. Each needs `core.control`, which only Offlane's own
+// app may hold, so no AI app can stop the core under the person or learn who
+// else is connected. What a caller sends is untrusted and checked here first.
 //
 // No Electron import.
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
-import type { CoreLife, CoreStatus, StopAnswer } from '../lifecycle';
+import type {
+  CoreLife,
+  CoreStatus,
+  QuitAnswer,
+  StopAnswer,
+} from '../lifecycle';
 
 export type CoreMethodsDeps = {
-  life: Pick<CoreLife, 'status' | 'stop'>;
+  life: Pick<CoreLife, 'status' | 'stop' | 'quit'>;
   /** Restarts the core once the work under way has ended, as when a new
    *  version of the app is put in place (see lifecycle/bundle.ts). */
   restartWhenIdle: () => StopAnswer;
@@ -92,6 +97,20 @@ export function coreMethods(deps: CoreMethodsDeps): Method<unknown, unknown>[] {
       params: restartParams,
       run: (_ctx, { force, whenIdle }) =>
         whenIdle ? deps.restartWhenIdle() : life.stop({ force, restart: true }),
+    }),
+    // Quitting Offlane and its launcher together ends the core too. Refused
+    // while tool jobs or downloads are under way, counting them, unless
+    // forced, so the app can ask the person first. Only the app itself may
+    // quit the core: the scope says so, and so does this check, in case a
+    // scope is ever handed out by mistake.
+    defineMethod<{ force: boolean }, QuitAnswer>({
+      name: 'core.quit',
+      scope: 'core.control',
+      params: forceParams,
+      run: (ctx, { force }) => {
+        if (ctx.principal.kind !== 'app') throw new Error('Forbidden');
+        return life.quit({ force });
+      },
     }),
   ];
   return methods as Method<unknown, unknown>[];

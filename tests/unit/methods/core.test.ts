@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The core itself as methods: only Offlane's own app may ask how it is, stop
-// it or restart it, never an AI app or a launcher, even one handed the scope
-// by mistake; the scope is checked before anything sent is read; and what is
-// sent is checked before the core's life sees it.
+// it, restart it or quit it, never an AI app or a launcher, even one handed
+// the scope by mistake; the scope is checked before anything sent is read;
+// quitting checks its caller again itself; and what is sent is checked before
+// the core's life sees it.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import type { CallContext } from '../../../src/api/method';
 import { Registry } from '../../../src/api/registry';
-import type { CoreStatus, StopAnswer } from '../../../src/lifecycle';
+import type {
+  CoreStatus,
+  QuitAnswer,
+  StopAnswer,
+} from '../../../src/lifecycle';
 import {
   addCoreMethods,
+  coreMethods,
   forceParams,
   restartParams,
 } from '../../../src/methods/core';
@@ -45,31 +51,48 @@ const status: CoreStatus = {
   appOpenFailed: false,
 };
 
-function made(running = 0) {
-  const asked: { force: boolean; restart?: boolean; whenIdle?: boolean }[] = [];
-  const registry = new Registry({ hidden: [] });
-  addCoreMethods(registry, {
+type Asked = {
+  force: boolean;
+  restart?: boolean;
+  whenIdle?: boolean;
+  quit?: boolean;
+};
+
+/** The core's methods over a life that records what it is asked, with
+ *  `running` tool jobs and `downloading` downloads under way. */
+function made(running = 0, downloading = 0) {
+  const asked: Asked[] = [];
+  const deps = {
     life: {
       status: () => status,
-      stop: (options): StopAnswer => {
+      stop: (options: { force: boolean; restart?: boolean }): StopAnswer => {
         asked.push(options);
         return running > 0 && !options.force
           ? { stopping: false, message: 'x', jobs: [] }
           : { stopping: true };
       },
+      quit: ({ force }: { force: boolean }): QuitAnswer => {
+        asked.push({ force, quit: true });
+        return (running > 0 || downloading > 0) && !force
+          ? { stopped: false, jobs: running, downloads: downloading }
+          : { stopped: true };
+      },
     },
-    restartWhenIdle: () => {
+    restartWhenIdle: (): StopAnswer => {
       asked.push({ force: false, whenIdle: true });
       return { stopping: true, whenIdle: true };
     },
-  });
-  return { registry, asked };
+  };
+  const registry = new Registry({ hidden: [] });
+  addCoreMethods(registry, deps);
+  return { registry, asked, deps };
 }
 
 describe('the core as methods', () => {
-  test('are these three, each needing core.control', async () => {
+  test('are these four, each needing core.control', async () => {
     const { registry } = made();
     assert.deepEqual(registry.names(), [
+      'core.quit',
       'core.restart',
       'core.status',
       'core.stop',
@@ -120,6 +143,59 @@ describe('the core as methods', () => {
     assert.deepEqual(forced, { result: { stopping: true } });
   });
 
+  test('let the app quit the core: at once with nothing under way', async () => {
+    const { registry, asked } = made();
+    for (const params of [undefined, {}, { force: false }, { force: true }]) {
+      assert.deepEqual(await registry.call('core.quit', app, params), {
+        result: { stopped: true },
+      });
+    }
+    assert.deepEqual(asked, [
+      { force: false, quit: true },
+      { force: false, quit: true },
+      { force: false, quit: true },
+      { force: true, quit: true },
+    ]);
+  });
+
+  test('quitting while jobs or downloads are under way stops nothing, counting them, unless forced', async () => {
+    for (const [running, downloading] of [
+      [2, 0],
+      [0, 3],
+      [1, 1],
+    ]) {
+      const { registry } = made(running, downloading);
+      assert.deepEqual(await registry.call('core.quit', app, {}), {
+        result: { stopped: false, jobs: running, downloads: downloading },
+      });
+      assert.deepEqual(await registry.call('core.quit', app, { force: true }), {
+        result: { stopped: true },
+      });
+    }
+  });
+
+  test('quitting checks its caller again itself: only the app, whatever scopes it was handed', async () => {
+    const { deps, asked } = made();
+    const quit = coreMethods(deps).find(
+      (method) => method.name === 'core.quit',
+    );
+    assert.ok(quit);
+    // Past the table's check, as a scope handed out by mistake would be.
+    for (const caller of [
+      context(grant, new Set(scopes)),
+      context({ kind: 'launcher' }, new Set(scopes)),
+    ]) {
+      for (const force of [false, true]) {
+        await assert.rejects(
+          async () => quit.run(caller, { force }),
+          /^Error: Forbidden$/,
+        );
+      }
+    }
+    assert.deepEqual(asked, []);
+    assert.deepEqual(await quit.run(app, { force: false }), { stopped: true });
+  });
+
   test('refuse an AI app and a launcher, even one handed every scope', async () => {
     const { registry, asked } = made();
     const callers = [
@@ -153,7 +229,7 @@ describe('the core as methods', () => {
       new Date(),
       { whenIdle: 'yes' },
     ]) {
-      for (const name of ['core.stop', 'core.restart']) {
+      for (const name of ['core.stop', 'core.restart', 'core.quit']) {
         const outcome = await registry.call(name, app, params);
         assert.ok('error' in outcome, JSON.stringify(params));
         assert.equal(outcome.error.code, errorCodes.badParams);
@@ -165,6 +241,8 @@ describe('the core as methods', () => {
     for (const [name, params] of [
       ['core.restart', { force: true, whenIdle: true }],
       ['core.stop', { whenIdle: true }],
+      ['core.quit', { whenIdle: true }],
+      ['core.quit', { restart: true }],
     ] as const) {
       const outcome = await registry.call(name, app, params);
       assert.ok('error' in outcome, name);

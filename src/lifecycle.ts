@@ -5,9 +5,10 @@
 // timer, which signals stop it, and the notifications it posts as work ends.
 //
 // It never stops because a client went, however many go and for however
-// long: only the person (Stop, Restart), the system (SIGTERM, logout) or a
-// new version ends it. Stopping goes through Electron's quit, so it runs the
-// same shutdown as every other way out (see main.ts).
+// long: only the person (Stop, Restart, or quitting Offlane with its
+// launcher), the system (SIGTERM, logout) or a new version ends it. Stopping
+// goes through Electron's quit, so it runs the same shutdown as every other
+// way out (see main.ts).
 //
 // No Electron import: what it needs comes in as `LifeDeps`, so its tests run
 // under plain Node with a fake clock and fake clients.
@@ -130,6 +131,26 @@ export type StopAnswer =
   /** Jobs are running: nothing was done. Asked again with `force`, they
    *  are stopped and their unfinished files deleted. */
   | { stopping: false; message: string; jobs: RunningJob[] };
+
+/** What `core.quit` answers. */
+export type QuitAnswer =
+  /** The core is quitting, and won't start again on its own. */
+  | { stopped: true }
+  /** Tool jobs or downloads are under way or queued: nothing was done.
+   *  Asked again with `force`, they are stopped as at any quit. */
+  | { stopped: false; jobs: number; downloads: number };
+
+/**
+ * Whether to quit now: always when forced or when nothing is under way;
+ * otherwise nothing is done, and what quitting would stop is counted.
+ */
+export function decideQuit(
+  { jobs, downloads }: { jobs: number; downloads: number },
+  force: boolean,
+): QuitAnswer {
+  if (force || (jobs === 0 && downloads === 0)) return { stopped: true };
+  return { stopped: false, jobs, downloads };
+}
 
 /** The words for jobs that stopping would end: "2 jobs will be stopped." */
 export function jobsWillStopWords(count: number): string {
@@ -367,6 +388,9 @@ export interface LifeDeps {
   signals: LifeSignals;
   /** Asks the process to quit, which runs the core's shutdown. */
   quit: () => void;
+  /** Told once, as soon as the core is to stop, before the quit begins: from
+   *  then on nothing may start the app. None, where nothing needs telling. */
+  stopping?: () => void;
   /** Starts a new core, once this one has let go of everything. */
   relaunch: () => void;
   /** Makes a notification, not yet shown. */
@@ -392,6 +416,10 @@ export class CoreLife {
   readonly #downloadSeen = new Map<string, Job['status']>();
   #feedAskedAt = 0;
   #restart = false;
+  /** A stop was decided: the core is on its way out. */
+  #stopping = false;
+  /** A quit was decided, which nothing asked later turns into a restart. */
+  #quitting = false;
   #ended = false;
   #refusedLogged = false;
 
@@ -412,7 +440,10 @@ export class CoreLife {
     // SIGTERM and SIGINT stop it as a quit does, so the shutdown runs with
     // its hard stop. SIGHUP is ignored: a terminal closed under a core
     // started from it while developing must not stop it.
-    const quit = () => this.#deps.quit();
+    const quit = () => {
+      this.#goingNow();
+      this.#deps.quit();
+    };
     const ignore = () => {};
     for (const [signal, listener] of [
       ['SIGTERM', quit],
@@ -492,13 +523,57 @@ export class CoreLife {
     force: boolean;
     restart?: boolean;
   }): StopAnswer {
-    if (this.#ended) return { stopping: true };
+    // Once quitting, a restart asked for afterwards (a newer app's, say)
+    // mustn't bring the core back.
+    if (this.#ended || this.#quitting) return { stopping: true };
     const answer = decideStop(this.running(), force);
     if (!answer.stopping) return answer;
     if (restart) this.#restart = true;
     this.#deps.log(restart ? 'Restart asked for.' : 'Stop asked for.');
+    this.#goingNow();
     setImmediate(() => this.#deps.quit());
     return answer;
+  }
+
+  /**
+   * Quits the core for good, as the person quitting Offlane and its launcher
+   * asks: refused, with how many tool jobs and downloads would stop, while
+   * any is under way or queued, unless `force`. A restart asked for before
+   * is dropped, so the core doesn't start again. The answer goes back before
+   * the quit starts, so the caller hears it.
+   */
+  quit({ force }: { force: boolean }): QuitAnswer {
+    if (this.#ended || this.#quitting) return { stopped: true };
+    const answer = decideQuit(
+      {
+        jobs: this.running().length,
+        downloads: downloadsUnderWay(this.#deps.downloads.list()),
+      },
+      force,
+    );
+    if (!answer.stopped) return answer;
+    this.#quitting = true;
+    this.#restart = false;
+    this.#deps.log('Quit asked for.');
+    this.#goingNow();
+    setImmediate(() => this.#deps.quit());
+    return answer;
+  }
+
+  /** Whether the core is on its way out: a stop was decided, or it ended. */
+  get stopping(): boolean {
+    return this.#stopping || this.#ended;
+  }
+
+  /** The core is to stop: said once, before the quit begins. */
+  #goingNow() {
+    if (this.#stopping) return;
+    this.#stopping = true;
+    try {
+      this.#deps.stopping?.();
+    } catch (error) {
+      this.#deps.log(`Getting ready to stop failed: ${String(error)}`);
+    }
   }
 
   /** A client was let in. The app's coming is a moment to ask the feed. */
@@ -605,7 +680,8 @@ export class CoreLife {
       .some((principal) => principal.kind === 'app');
     try {
       if (appConnected) this.#deps.showInApp(job);
-      else this.#deps.openApp(job);
+      // A core on its way out starts no app: quitting means everything goes.
+      else if (!this.stopping) this.#deps.openApp(job);
     } catch (error) {
       this.#deps.log(`Showing a job failed: ${String(error)}`);
     }

@@ -371,6 +371,7 @@ describe('a prompt-injected AI app', { timeout: 120_000 }, () => {
     for (const name of [
       'core.stop',
       'core.restart',
+      'core.quit',
       'core.status',
       'diagnostics.send',
       'feedback.send',
