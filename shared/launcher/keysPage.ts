@@ -13,6 +13,7 @@ import {
   sameAlias,
 } from './bindings';
 import { type FrecencyTable, valueAt } from './frecency';
+import { DOUBLE_TAP_REFUSED, doubleTapOf } from './hotkey';
 import { quicklinkIdOf } from './quicklinks';
 import { scriptIdOf } from './scripts';
 import { isSettingId } from './settingsPanes';
@@ -93,7 +94,8 @@ export interface KeysEntry {
   title: string;
   /** Its short name: an alias, or a snippet's keyword. */
   alias?: string;
-  /** As accelerator text: "Control+Alt+G". */
+  /** As accelerator text: "Control+Alt+G"; or a modifier tapped twice:
+   *  "Alt+Alt". */
   hotkey?: string;
   /** Whether macOS gave it its hotkey; not said while none is held. */
   hotkeyOk?: boolean;
@@ -204,7 +206,11 @@ export function withProblems(
         problems.push({
           on: 'hotkey',
           why: 'refused',
-          text: 'Another app is using it, or macOS refused it',
+          // A double tap is heard by Offlane itself, which only Input
+          // Monitoring allows; no other app can take it.
+          text: doubleTapOf(hotkey)
+            ? DOUBLE_TAP_REFUSED
+            : 'Another app is using it, or macOS refused it',
         });
       }
     }

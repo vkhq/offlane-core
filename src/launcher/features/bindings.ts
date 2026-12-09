@@ -21,26 +21,35 @@ import {
   quicklinkIdOf,
   quicklinkItemId,
 } from '../../../shared/launcher/quicklinks';
+import {
+  DOUBLE_TAP_REFUSED,
+  doubleTapOf,
+} from '../../../shared/launcher/hotkey';
 import type { RunDone, RunResult } from '../../../shared/launcher/types';
 import type { FormField, FormResult } from '../../../shared/launcher/views';
 import type { LauncherStore } from '../store';
 import type { Views } from '../views';
 
 export interface HotkeyDeps {
-  /** Whether macOS gave it; `settled`, when given, says so later. */
+  /** Whether macOS gave it; `settled`, when given, says so later, and
+   *  `live`, when given, says so whenever asked (a double tap is heard
+   *  once Input Monitoring is allowed, whenever that is). */
   register: (
     accelerator: string,
     onPress: () => void,
-  ) => { ok: boolean; settled?: Promise<boolean> };
+  ) => { ok: boolean; settled?: Promise<boolean>; live?: () => boolean };
   unregister: (accelerator: string) => void;
   onPress: (itemId: string) => void;
+  /** The person is giving an item this hotkey: macOS may ask them now for
+   *  what it needs. Why it can't be had yet, if it can't. */
+  prepare?: (accelerator: string) => string | null;
 }
 
 /** The hotkeys held for items, and which of them macOS gave. */
 export class ItemHotkeys {
   private readonly held = new Map<
     string,
-    { accelerator: string; ok: boolean }
+    { accelerator: string; ok: boolean; live?: () => boolean }
   >();
 
   constructor(private readonly deps: HotkeyDeps) {}
@@ -57,7 +66,14 @@ export class ItemHotkeys {
 
   /** Whether macOS gave an item its hotkey. */
   ok(itemId: string): boolean {
-    return this.held.get(itemId)?.ok ?? false;
+    const held = this.held.get(itemId);
+    return held?.live?.() ?? held?.ok ?? false;
+  }
+
+  /** The person is giving an item this hotkey; why it can't be had yet, if
+   *  it can't. */
+  prepare(accelerator: string): string | null {
+    return this.deps.prepare?.(accelerator) ?? null;
   }
 
   /** Holds every one held again, for a screen that has just joined and
@@ -74,7 +90,11 @@ export class ItemHotkeys {
     const given = this.deps.register(accelerator, () =>
       this.deps.onPress(itemId),
     );
-    const entry = { accelerator, ok: given.ok };
+    const entry = {
+      accelerator,
+      ok: given.ok,
+      ...(given.live && { live: given.live }),
+    };
     this.held.set(itemId, entry);
     if (!given.settled) {
       if (!given.ok) this.refused(itemId, accelerator);
@@ -101,7 +121,7 @@ export class ItemHotkeys {
   private drop(itemId: string): void {
     const held = this.held.get(itemId);
     // One that wasn't given may be another's: the launcher's own, even.
-    if (held?.ok) this.deps.unregister(held.accelerator);
+    if (held?.ok || held?.live) this.deps.unregister(held.accelerator);
     this.held.delete(itemId);
   }
 }
@@ -253,7 +273,7 @@ export class ItemBindings {
             kind: 'hotkey',
             label: 'Hotkey',
             value: this.deps.store.bindings()[itemId]?.hotkey ?? '',
-            hint: 'Press it, with ⌘, ⌃ or ⌥. It works in every app, without opening the launcher. ⌫ clears it.',
+            hint: 'Press it, with ⌘, ⌃ or ⌥, or tap one of ⌘, ⌃, ⌥ or ⇧ twice. It works in every app, without opening the launcher. ⌫ clears it.',
           },
           // An app's can also show or hide it.
           ...(modes
@@ -320,6 +340,10 @@ export class ItemBindings {
       if (others.length >= MAX_HOTKEYS) {
         return `${MAX_HOTKEYS} items can have a hotkey at most`;
       }
+      if (on() && !this.deps.off?.(itemId)) {
+        const notYet = hotkeys.prepare(hotkey);
+        if (notYet) return notYet;
+      }
     }
     const mode = does ?? this.hotkeyMode(itemId);
     const kept = store.bindings()[itemId]?.does;
@@ -336,7 +360,9 @@ export class ItemBindings {
     ) {
       // Not to be had: as it was.
       this.change(itemId, { hotkey: before, does: kept });
-      return 'Another app is using it, or macOS refused it';
+      return doubleTapOf(hotkey)
+        ? DOUBLE_TAP_REFUSED
+        : 'Another app is using it, or macOS refused it';
     }
     return null;
   }

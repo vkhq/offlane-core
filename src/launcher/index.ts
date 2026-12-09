@@ -80,7 +80,11 @@ import {
   type Reason,
 } from '../../shared/helper/reasons';
 import { confirmTime, setConfirmTime } from '../../shared/launcher/confirm';
-import { isValidAccelerator } from '../../shared/launcher/hotkey';
+import {
+  DOUBLE_TAP_REFUSED,
+  doubleTapOf,
+  isValidAccelerator,
+} from '../../shared/launcher/hotkey';
 import type { ComboShown } from '../../shared/tweaks/comboKey';
 import { parseScope } from '../../shared/launcher/query';
 import { byScore } from '../../shared/launcher/rank';
@@ -153,6 +157,7 @@ import { AppTidy, findAppsWithIds } from '../tidy/apps';
 import { DuplicateFinder } from '../tidy/duplicates';
 import { DiskTidy } from '../tidy/scan';
 import { ItemBindings, ItemHotkeys } from './features/bindings';
+import { DoubleTapHotkeys } from './features/doubleTaps';
 import { type KeysChange, KeysAndNames } from './features/keys';
 import {
   removeOldImageFiles,
@@ -2021,15 +2026,29 @@ export function createLauncherService(
     changed: () => face.syncMenuBar(),
     hidden: deps.hidden,
   });
+  // Items' hotkeys made of a modifier tapped twice, which the input
+  // monitor hears, as the screen can't.
+  const doubleTaps = new DoubleTapHotkeys({ monitor: inputMonitor });
   // Items' own aliases and hotkeys.
   const bindings: ItemBindings = new ItemBindings({
     store,
     views,
     hotkeys: new ItemHotkeys({
       register: (accelerator, onPress) =>
-        face.registerHotkey(accelerator, onPress),
-      unregister: (accelerator) => face.unregisterHotkey(accelerator),
+        doubleTapOf(accelerator)
+          ? doubleTaps.register(accelerator, onPress)
+          : face.registerHotkey(accelerator, onPress),
+      unregister: (accelerator) =>
+        doubleTapOf(accelerator)
+          ? doubleTaps.unregister(accelerator)
+          : face.unregisterHotkey(accelerator),
       onPress: (itemId) => void pressed(itemId),
+      // macOS asks for Input Monitoring only as the person gives an item a
+      // double tap; never in the tests' hidden mode.
+      prepare: (accelerator) =>
+        !doubleTapOf(accelerator) || deps.hidden || doubleTaps.ask()
+          ? null
+          : `${DOUBLE_TAP_REFUSED}. Allow it in System Settings, then try again.`,
     }),
     on: () => on,
     nameOf: (itemId) => nameOf(itemId),
@@ -3665,6 +3684,8 @@ export function createLauncherService(
         );
       // The keys are given back at once.
       wipeLock.stop();
+      // No double tap is listened for.
+      doubleTaps.stop();
       // One the core shares keeps the tweaks' rules: each launcher feature
       // took its own away as it stopped.
       if (!deps.input) inputMonitor.stop();
