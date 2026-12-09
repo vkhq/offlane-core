@@ -1465,6 +1465,8 @@ describe('a key held for modifiers', () => {
     ]);
     assert.deepEqual(matches(done), []);
   });
+});
+
 describe('chatter filters', () => {
   const app = 'com.example.notes';
   const E = 14;
