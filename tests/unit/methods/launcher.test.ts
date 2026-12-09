@@ -116,6 +116,8 @@ const goodParams: Record<string, unknown> = {
   },
   'launcher.workSessions.deleteList': { name: 'Distractions' },
   'launcher.workSessions.history': { before: 1_700_000_000_000 },
+  'launcher.speakToType.history': { before: 40, query: 'invoice', limit: 10 },
+  'launcher.speakToType.remove': { id: 3 },
 };
 
 describe('the launcher as methods', () => {
@@ -440,6 +442,22 @@ describe('the launcher as methods', () => {
       ['launcher.workSessions.history', { before: '1' }],
       ['launcher.workSessions.history', { page: 2 }],
       ['launcher.workSessions.clearHistory', { confirm: true }],
+      ['launcher.speakToType.history', []],
+      ['launcher.speakToType.history', { before: 0 }],
+      ['launcher.speakToType.history', { before: 1.5 }],
+      ['launcher.speakToType.history', { before: '9' }],
+      ['launcher.speakToType.history', { query: 7 }],
+      ['launcher.speakToType.history', { query: 'x'.repeat(201) }],
+      ['launcher.speakToType.history', { limit: 0 }],
+      ['launcher.speakToType.history', { limit: 26 }],
+      ['launcher.speakToType.history', { cursor: 'a' }],
+      ['launcher.speakToType.remove', {}],
+      ['launcher.speakToType.remove', { id: -1 }],
+      ['launcher.speakToType.remove', { id: '1' }],
+      ['launcher.speakToType.remove', { id: 1, all: true }],
+      ['launcher.speakToType.clearHistory', { confirm: true }],
+      ['launcher.speakToType.stats', { days: 7 }],
+      ['launcher.speakToType.clearStats', { all: true }],
       ['launcher.gauges', { id: 'cpu' }],
       ['launcher.gaugeMenu', {}],
       ['launcher.gaugeMenu', { id: 'gpu' }],
@@ -520,6 +538,28 @@ describe('the launcher as methods', () => {
         assert.deepEqual(calls, []);
       });
     }
+  });
+
+  test('Speak to Type’s history is asked for as it was checked', async () => {
+    const { registry, calls } = made();
+    await registry.call('launcher.speakToType.history', app, {});
+    await registry.call('launcher.speakToType.history', app, {
+      before: 40,
+      query: 'invoice',
+      limit: 10,
+    });
+    const removed = await registry.call('launcher.speakToType.remove', app, {
+      id: 3,
+    });
+    assert.deepEqual(removed, { result: { removed: true } });
+    assert.deepEqual(calls, [
+      { name: 'speakHistory.page', args: [{}] },
+      {
+        name: 'speakHistory.page',
+        args: [{ before: 40, query: 'invoice', limit: 10 }],
+      },
+      { name: 'speakHistory.remove', args: [3] },
+    ]);
   });
 
   test('a key or a drag on a grid is passed on with the connection it came on', async () => {

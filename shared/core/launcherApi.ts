@@ -19,6 +19,7 @@ import type { PillView } from '../launcher/pill';
 import type { QuickJob, QuickJobAction } from '../launcher/quickJobs';
 import type { Appearance, SchemeBody } from '../launcher/scheme';
 import type { SchemesView } from '../launcher/schemeList';
+import type { SpeakStats, SpokenPage } from '../launcher/speakHistory';
 import type {
   ActionDescriptor,
   ActionId,
@@ -573,6 +574,30 @@ export interface LauncherMethods {
     params: { folder: string };
     result: LauncherSettingsState;
   };
+  /** A page of what Speak to Type typed, the newest first: those before
+   *  entry `before`, if given, and those with every word of `query` at the
+   *  start of one of theirs, if given; `limit` at most 25. Empty while
+   *  nothing is kept. */
+  'launcher.speakToType.history': {
+    params: { before?: number; query?: string; limit?: number };
+    result: SpokenPage;
+  };
+  /** Deletes one entry of the history; whether it was there. */
+  'launcher.speakToType.remove': {
+    params: { id: number };
+    result: { removed: boolean };
+  };
+  /** Deletes the whole history, leaving nothing of it on disk. A face asks
+   *  the person first. How much was spoken stays. */
+  'launcher.speakToType.clearHistory': { params: undefined; result: void };
+  /** How many words were spoken today, this week and in all, and on each
+   *  of the last 30 days. */
+  'launcher.speakToType.stats': { params: undefined; result: SpeakStats };
+  /** Forgets how much was spoken. A face asks the person first. */
+  'launcher.speakToType.clearStats': {
+    params: undefined;
+    result: SpeakStats;
+  };
   /** Work Sessions: the one running, the lists saved, and the time kept
    *  today, this week and in all. A session is started, paused and ended
    *  by its commands (`command:start-work-session` and the rest). */
@@ -686,6 +711,11 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.scripts.turnOff': true,
   'launcher.fileIndex.addFolder': true,
   'launcher.fileIndex.removeFolder': true,
+  'launcher.speakToType.history': true,
+  'launcher.speakToType.remove': true,
+  'launcher.speakToType.clearHistory': true,
+  'launcher.speakToType.stats': true,
+  'launcher.speakToType.clearStats': true,
   'launcher.workSessions.state': true,
   'launcher.workSessions.saveList': true,
   'launcher.workSessions.deleteList': true,

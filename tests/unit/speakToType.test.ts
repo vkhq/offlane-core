@@ -13,6 +13,7 @@ import type {
 } from '../../shared/helper/protocol';
 import { CAPTURE_CHUNK_MAX } from '../../shared/helper/protocol';
 import type { InputRules } from '../../shared/input/rules';
+import type { LauncherSound } from '../../shared/launcher/effects';
 import type { OverlayView } from '../../shared/launcher/overlay';
 import {
   CaptureBuffer,
@@ -458,6 +459,7 @@ function setUp(
   const hidden: string[] = [];
   const heard: SpeakCapture[] = [];
   const limits: (() => void)[] = [];
+  const sounds: LauncherSound[] = [];
   let now = 0;
   let active = true;
   const speak = new SpeakToType({
@@ -470,6 +472,7 @@ function setUp(
       return true;
     },
     hideOverlay: (id) => hidden.push(id),
+    sound: (sound) => sounds.push(sound),
     heard: (capture) => heard.push(capture),
     later: (fn) => {
       limits.push(fn);
@@ -493,6 +496,7 @@ function setUp(
     hidden,
     heard,
     limits,
+    sounds,
     tick: (ms: number) => {
       now += ms;
     },
@@ -673,6 +677,33 @@ describe('Speak to Type', () => {
     await settle();
     assert.deepEqual(heard, []);
     assert.deepEqual(tap.rules?.swallow.length, 1);
+  });
+
+  test('a sound is asked for as it starts and stops listening', async () => {
+    const { tap, helper, sounds } = setUp();
+    tap.press('down', 0);
+    assert.deepEqual(sounds, ['listen-start']);
+    helper.last.audio(chunk(1600));
+    tap.press('up', 2000);
+    await settle();
+    assert.deepEqual(sounds, ['listen-start', 'listen-stop']);
+    // Cancelled, it stops too.
+    tap.press('down', 3000);
+    tap.press('down', 3100, 'speak-to-type/cancel');
+    assert.deepEqual(sounds, [
+      'listen-start',
+      'listen-stop',
+      'listen-start',
+      'listen-stop',
+    ]);
+  });
+
+  test('refused, it never started, so no sound is asked for', () => {
+    const { tap, sounds } = setUp();
+    tap.report?.({ kind: 'secure', on: true });
+    tap.press('down', 0);
+    tap.press('up', 500);
+    assert.deepEqual(sounds, []);
   });
 
   test('too little heard is taken as a slip', async () => {

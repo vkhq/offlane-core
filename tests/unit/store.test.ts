@@ -161,6 +161,8 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     speakToTypeMicrophone: null,
     speakToTypeEngine: null,
     speakToTypeVocabulary: [],
+    speakToTypeHistory: true,
+    speakToTypeSounds: true,
   });
   store.setSettings({ hotkey: 'Control+Alt+L' });
   store.setSettings({ enabled: false });
@@ -248,6 +250,8 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     speakToTypeMicrophone: null,
     speakToTypeEngine: null,
     speakToTypeVocabulary: [],
+    speakToTypeHistory: true,
+    speakToTypeSounds: true,
   });
 });
 
@@ -324,6 +328,8 @@ test('bad settings on disk fall back to the defaults', () => {
     speakToTypeMicrophone: null,
     speakToTypeEngine: null,
     speakToTypeVocabulary: [],
+    speakToTypeHistory: true,
+    speakToTypeSounds: true,
   });
 });
 
@@ -513,6 +519,8 @@ test('reset forgets everything, settings too, at once', () => {
     speakToTypeMicrophone: null,
     speakToTypeEngine: null,
     speakToTypeVocabulary: [],
+    speakToTypeHistory: true,
+    speakToTypeSounds: true,
   });
 });
 
@@ -1164,5 +1172,27 @@ test('Speak to Type’s engine and vocabulary are kept, and anything else read i
     const settings = new LauncherStore(other, () => t0).getSettings();
     assert.equal(settings.speakToTypeEngine, null, JSON.stringify(bad));
     assert.deepEqual(settings.speakToTypeVocabulary, [], JSON.stringify(bad));
+  }
+});
+
+test('Speak to Type’s history and sounds start on, are kept off, and anything else read is on', () => {
+  const filePath = newFile();
+  const store = new LauncherStore(filePath, () => t0);
+  assert.equal(store.getSettings().speakToTypeHistory, true);
+  assert.equal(store.getSettings().speakToTypeSounds, true);
+  store.setSettings({ speakToTypeHistory: false, speakToTypeSounds: false });
+  store.flush();
+  const read = new LauncherStore(filePath, () => t0).getSettings();
+  assert.equal(read.speakToTypeHistory, false);
+  assert.equal(read.speakToTypeSounds, false);
+  for (const bad of [
+    { speakToTypeHistory: 'false', speakToTypeSounds: 0 },
+    { speakToTypeHistory: null, speakToTypeSounds: 'off' },
+  ]) {
+    const other = newFile();
+    writeFileSync(other, JSON.stringify({ v: 1, settings: bad }));
+    const settings = new LauncherStore(other, () => t0).getSettings();
+    assert.equal(settings.speakToTypeHistory, true, JSON.stringify(bad));
+    assert.equal(settings.speakToTypeSounds, true, JSON.stringify(bad));
   }
 });

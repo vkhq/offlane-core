@@ -545,6 +545,8 @@ describe('a database from before pictures’ text was read', () => {
     sql.exec(`
       DROP TABLE pad_page;
       DROP TABLE pad_picture;
+      DROP TABLE speech;
+      DROP TABLE speech_day;
       ALTER TABLE snippet DROP COLUMN tags;
       ALTER TABLE snippet DROP COLUMN format;
       ALTER TABLE clip DROP COLUMN text;

@@ -211,6 +211,7 @@ import {
   type SpeakTyped,
   SpeakTypist,
 } from './features/speakTyping';
+import { SpeakHistory } from './features/speakHistory';
 import { readCharacterNames } from './features/characterNames';
 import { MenuSearch } from './features/menuSearch';
 import { WindowList } from './features/windowList';
@@ -717,6 +718,12 @@ export interface LauncherService {
     Schemes,
     'view' | 'save' | 'remove' | 'importFrom' | 'switchTo'
   >;
+  /** Speak to Type's history and statistics, for Settings. Each argument
+   *  is untrusted. */
+  speakHistory: Pick<
+    SpeakHistory,
+    'page' | 'remove' | 'clear' | 'stats' | 'clearStats'
+  >;
   /** Work Sessions, for a face's own pages: the state, the lists saved and
    *  the history. Each argument is untrusted. */
   workSessions: Pick<
@@ -1169,7 +1176,14 @@ export function createLauncherService(
         overlay: (view) => face.showOverlay?.(view) ?? false,
         hideOverlay: (id) => face.hideOverlay?.(id),
         listening: () => speakToType.isListening(),
-        typed: (said) => deps.spoken?.(said),
+        typed: (said) => {
+          speakHistory
+            .add(said)
+            .catch((error) =>
+              console.error('[launcher] What was said wasn’t kept:', error),
+            );
+          deps.spoken?.(said);
+        },
       })
     : null;
 
@@ -1190,6 +1204,12 @@ export function createLauncherService(
     active: () => on && !deps.hidden,
     overlay: (view) => face.showOverlay?.(view) ?? false,
     hideOverlay: (id) => face.hideOverlay?.(id),
+    // A sound as it starts and stops listening, unless the person turned
+    // them off; the screen plays it.
+    sound: (sound) => {
+      if (store.getSettings().speakToTypeSounds)
+        fx.add({ kind: 'sound', sound });
+    },
     ...(speakTypist && { typist: speakTypist }),
   });
 
@@ -1395,6 +1415,12 @@ export function createLauncherService(
   const database = new LauncherDatabase({
     dir: launcherDir,
     sealer: deps.keys,
+  });
+  // What Speak to Type typed, while the person keeps it, and how much was
+  // spoken each day.
+  const speakHistory = new SpeakHistory({
+    database,
+    keep: () => store.getSettings().speakToTypeHistory,
   });
   // Reads the text in pictures, one at a time and never in a hurry, for
   // every feature that finds pictures by their text: each adds itself as a
@@ -2596,6 +2622,8 @@ export function createLauncherService(
       speakToTypeMicrophone,
       speakToTypeEngine,
       speakToTypeVocabulary,
+      speakToTypeHistory,
+      speakToTypeSounds,
       ...rest
     } = checkPatch(patch);
     // Refused before anything is changed: an input source this Mac hasn't
@@ -2782,6 +2810,14 @@ export function createLauncherService(
       store.setSettings({ speakToTypeEngine });
     if (speakToTypeVocabulary !== undefined) {
       store.setSettings({ speakToTypeVocabulary });
+    }
+    if (speakToTypeSounds !== undefined)
+      store.setSettings({ speakToTypeSounds });
+    // Off, nothing more is kept, and all that was is deleted before this
+    // answers.
+    if (speakToTypeHistory !== undefined) {
+      store.setSettings({ speakToTypeHistory });
+      if (!speakToTypeHistory) await speakHistory.clear();
     }
     const speakingChange =
       speaking !== undefined && speaking !== store.getSettings().speakToType;
@@ -3575,6 +3611,7 @@ export function createLauncherService(
     walkthroughNext: (from) => walkthrough.next(from),
     walkthroughSkip: () => walkthrough.skip(),
     schemes,
+    speakHistory,
     workSessions,
     settings,
     reset,
@@ -3617,6 +3654,7 @@ export function createLauncherService(
       apps = null;
       snippets.stop();
       pad.stop();
+      speakHistory.stop();
       scripts.killAll();
       // Its database is closed whole, with nothing left half-written.
       fileIndex
@@ -3727,6 +3765,8 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     speakToTypeMicrophone,
     speakToTypeEngine,
     speakToTypeVocabulary,
+    speakToTypeHistory,
+    speakToTypeSounds,
   } = patch as Record<string, unknown>;
   const checked: LauncherSettingsPatch = {};
   if (windowGap !== undefined) {
@@ -3839,6 +3879,16 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (!isVocabulary(speakToTypeVocabulary))
       throw new Error('That vocabulary can’t be kept');
     checked.speakToTypeVocabulary = vocabularyWords(speakToTypeVocabulary);
+  }
+  if (speakToTypeHistory !== undefined) {
+    if (typeof speakToTypeHistory !== 'boolean')
+      throw new Error('speakToTypeHistory is not on or off');
+    checked.speakToTypeHistory = speakToTypeHistory;
+  }
+  if (speakToTypeSounds !== undefined) {
+    if (typeof speakToTypeSounds !== 'boolean')
+      throw new Error('speakToTypeSounds is not on or off');
+    checked.speakToTypeSounds = speakToTypeSounds;
   }
   if (moveKeys !== undefined) checked.moveKeys = checkMoveKeys(moveKeys);
   if (decimalSeparator !== undefined) {

@@ -675,6 +675,8 @@ export class LauncherStore {
       speakToTypeMicrophone = null,
       speakToTypeEngine = null,
       speakToTypeVocabulary = [],
+      speakToTypeHistory = true,
+      speakToTypeSounds = true,
     } = this.data.settings;
     return {
       enabled,
@@ -724,6 +726,8 @@ export class LauncherStore {
       speakToTypeMicrophone,
       speakToTypeEngine,
       speakToTypeVocabulary: [...speakToTypeVocabulary],
+      speakToTypeHistory,
+      speakToTypeSounds,
     };
   }
 
@@ -983,6 +987,8 @@ export function readLauncherData(read: unknown): LauncherData {
       speakToTypeMicrophone,
       speakToTypeEngine,
       speakToTypeVocabulary,
+      speakToTypeHistory,
+      speakToTypeSounds,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -1055,6 +1061,11 @@ export function readLauncherData(read: unknown): LauncherData {
     if (isVocabulary(speakToTypeVocabulary) && speakToTypeVocabulary.length) {
       data.settings.speakToTypeVocabulary = [...speakToTypeVocabulary];
     }
+    // Its history and its sounds start on.
+    if (speakToTypeHistory === false) {
+      data.settings.speakToTypeHistory = false;
+    }
+    if (speakToTypeSounds === false) data.settings.speakToTypeSounds = false;
     const left = readExcluded(lastWindowKeep);
     if (left && left.length > 0) data.settings.lastWindowKeep = left;
     // A file from before there were sets has them as they start.
