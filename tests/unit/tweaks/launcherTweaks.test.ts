@@ -14,6 +14,8 @@ import type { LauncherSettings } from '../../../shared/launcher/types';
 import {
   HOLD_TO_QUIT,
   COMBO_KEY,
+  CLICK_CHATTER_FILTER,
+  KEY_CHATTER_FILTER,
   PLAY_KEY_GUARD,
   SPLIT_SCROLL,
   TWEAK_SPECS,
@@ -30,6 +32,7 @@ let files = 0;
 
 /** The tweaks the launcher keeps: all but those the core runs itself
  *  and those Tweaks itself keeps, as Typed Expansions. */
+const CORE_RUNS = [PLAY_KEY_GUARD, KEY_CHATTER_FILTER, CLICK_CHATTER_FILTER];
 const LAUNCHER_SPECS = TWEAK_SPECS.filter(
   (one) =>
     one !== PLAY_KEY_GUARD &&
@@ -38,6 +41,7 @@ const LAUNCHER_SPECS = TWEAK_SPECS.filter(
     one.id !== TYPED_EXPANSIONS.id,
     one.id !== TYPED_EXPANSIONS.id &&
     one !== COMBO_KEY,
+  (one) => !CORE_RUNS.includes(one) && one.id !== TYPED_EXPANSIONS.id,
 );
 
 const place = (id: number, x: number): DisplayPlace => ({

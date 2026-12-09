@@ -7,6 +7,10 @@
 // screen only puts it there, and never gives it the keys. A press on one
 // whose clicks don't go through comes back as `launcher.overlayPressed`.
 //
+// A lock covers every display while the keyboard is locked, saying until
+// when, with one button that ends it: pressing it comes back as
+// `launcher.overlayPressed` with the button's id.
+//
 // A grid is the one that takes the keys and the pointer: cells drawn over
 // a display for the person to cover. What is pressed on it, an arrow key,
 // ↵, Esc or a drag, comes back as `launcher.overlayInput`, and the service
@@ -75,7 +79,14 @@ export type OverlayContent =
       rows: number;
       selected: GridSpan;
       title: string;
-    };
+    }
+  /** Every display covered while the keyboard is locked: a title, a line
+   *  saying what to do, when it ends by itself (ms since 1970, for a count
+   *  down) and an Unlock button, which presses `LOCK_UNLOCK_ID`. */
+  | { kind: 'lock'; title: string; detail?: string; until: number };
+
+/** The id an overlay's Unlock button presses with. */
+export const LOCK_UNLOCK_ID = 'unlock';
 
 /** An overlay, as the service asks for it. */
 export interface OverlayView {
@@ -231,6 +242,21 @@ function gridOf(value: Record<string, unknown>): OverlayContent | null {
   return { kind: 'grid', columns, rows, selected: span as GridSpan, title };
 }
 
+function lockOf(value: Record<string, unknown>): OverlayContent | null {
+  const { title, detail, until } = value;
+  if (!isLine(title) || title.length === 0) return null;
+  if (detail !== undefined && !isLine(detail)) return null;
+  if (typeof until !== 'number' || !Number.isFinite(until) || until < 0) {
+    return null;
+  }
+  return {
+    kind: 'lock',
+    title,
+    ...(detail !== undefined && { detail }),
+    until: Math.round(until),
+  };
+}
+
 function contentOf(value: unknown): OverlayContent | null {
   if (!isRecord(value)) return null;
   switch (value.kind) {
@@ -242,6 +268,8 @@ function contentOf(value: unknown): OverlayContent | null {
       return listOf(value);
     case 'grid':
       return gridOf(value);
+    case 'lock':
+      return lockOf(value);
     default:
       return null;
   }
@@ -269,6 +297,17 @@ export function overlayOf(data: unknown): OverlayView | null {
   ) {
     return null;
   }
+  // A lock covers every display, so it is placed nowhere in particular; it
+  // takes the pointer for its button, and stays until the lock ends.
+  if (
+    content.kind === 'lock' &&
+    (!('at' in place) ||
+      place.at !== 'centre' ||
+      clickThrough ||
+      ms !== undefined)
+  ) {
+    return null;
+  }
   if (ms !== undefined && (typeof ms !== 'number' || !Number.isFinite(ms))) {
     return null;
   }
@@ -288,14 +327,17 @@ export function overlayOf(data: unknown): OverlayView | null {
  * What a press on an overlay means, as a screen tells it, which is
  * untrusted: the id of a row it lists, or null for a press anywhere else.
  * Undefined for a press that can't have been: on one clicks go through, on
- * a row it doesn't list, or on a grid, which says what was done on it as
- * input instead.
+ * a row it doesn't list, on a grid, which says what was done on it as
+ * input instead, or on a lock anywhere but its button.
  */
 export function overlayPress(
   view: OverlayView,
   itemId: unknown,
 ): string | null | undefined {
   if (view.clickThrough || view.content.kind === 'grid') return undefined;
+  if (view.content.kind === 'lock') {
+    return itemId === LOCK_UNLOCK_ID ? LOCK_UNLOCK_ID : undefined;
+  }
   if (itemId === null) return null;
   if (!isId(itemId) || view.content.kind !== 'list') return undefined;
   return view.content.items.some((item) => item.id === itemId)

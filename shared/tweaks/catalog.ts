@@ -6,6 +6,7 @@
 import { EXPIRY_MINUTES } from '../launcher/clipboard/expiry';
 import { EXPANSION_OPTIONS } from '../launcher/expansions';
 import { COMBO_OPTIONS } from './comboKey';
+import { CLICK_CHATTER_OPTIONS, KEY_CHATTER_OPTIONS } from './chatter';
 import type { TweakSpec } from './types';
 
 /** Minutes, as the Empty the Clipboard choice says them. */
@@ -151,6 +152,27 @@ export const COMBO_KEY: TweakSpec = {
   options: COMBO_OPTIONS,
 };
 
+export const CLICK_CHATTER_FILTER: TweakSpec = {
+  id: 'click-chatter-filter',
+  group: 'mouse',
+  title: 'Double-Click Filter',
+  detail:
+    'Stops a worn mouse turning one click into two, by ignoring a press that comes too soon after the last.',
+  // Keeping a click from the apps needs a tap that may drop it.
+  needs: ['input-monitoring', 'accessibility'],
+  options: CLICK_CHATTER_OPTIONS,
+};
+
+export const KEY_CHATTER_FILTER: TweakSpec = {
+  id: 'key-chatter-filter',
+  group: 'keyboard',
+  title: 'Key Chatter Filter',
+  detail:
+    'Stops a worn key typing twice, by ignoring a press that comes too soon after the same key was let go of.',
+  needs: ['input-monitoring', 'accessibility'],
+  options: KEY_CHATTER_OPTIONS,
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
@@ -161,6 +183,8 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   SPLIT_SCROLL,
   HOLD_TO_QUIT,
   COMBO_KEY,
+  KEY_CHATTER_FILTER,
+  CLICK_CHATTER_FILTER,
   CLOSE_LAST_WINDOW_QUITS,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,
