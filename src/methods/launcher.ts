@@ -18,10 +18,12 @@
 // src/launcher/ordered.ts), with what the panel was told this show.
 import path from 'node:path';
 
-import type {
-  LauncherMethodName,
-  LauncherMethods,
-  LauncherScreenContext,
+import {
+  type LauncherKeys,
+  launcherKeys,
+  type LauncherMethodName,
+  type LauncherMethods,
+  type LauncherScreenContext,
 } from '../../shared/core/launcherApi';
 import { connectionOf, LOCAL_CONNECTION } from '../../shared/core/owner';
 import type {
@@ -73,6 +75,8 @@ import {
 } from '../launcher/ordered';
 import { type LauncherScreens, viewWithRowKeys } from '../launcher/screen';
 import { checkSearch } from '../launcher/search';
+import type { LauncherNative } from '../native/launcher';
+import { type Clock, TokenBucket } from '../transport/limits';
 
 /** What the methods call: the service's own answers, nothing of its store. */
 export type LauncherMethodsService = Pick<
@@ -182,11 +186,190 @@ export type LauncherOrderedDeps = {
   now?: () => number;
 };
 
+/** What the methods that need Accessibility use: the launcher's native
+ *  part, which is null where it doesn't load, and a way to open System
+ *  Settings. */
+export type LauncherAccessDeps = {
+  native: () => LauncherNative | null;
+  openUrl: (url: string) => Promise<void>;
+  /** For tests: the time, from a clock that never goes back. */
+  now?: Clock;
+  /** For tests: how long macOS may take to answer whether it asked. */
+  askMs?: number;
+};
+
 export type LauncherMethodsDeps = {
   service: LauncherMethodsService;
   screens: LauncherScreenMethods;
   ordered?: LauncherOrderedDeps;
+  /** Without it, keys are never posted, nothing selected is read, and
+   *  Offlane is said not to be allowed. */
+  access?: LauncherAccessDeps;
 };
+
+/** Where System Settings lists the apps allowed Accessibility. */
+const ACCESSIBILITY_PANE =
+  'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+
+/** How long macOS may take to say what the person was asked. Accessibility
+ *  is answered at once: the prompt doesn't wait for the person. */
+const ASK_MS = 5_000;
+
+/** Calls that post keys or read a selection that each caller may make in a
+ *  second, and at once after a quiet spell. A typed expansion takes back a
+ *  keyword with a key for each letter, so the burst is generous; a launcher
+ *  gone wrong still can't type into the person's apps without end. */
+const ACCESS_CALLS_PER_SECOND = 50;
+const ACCESS_CALL_BURST = 120;
+
+/** The largest process id macOS gives. */
+const MAX_PID = 2 ** 31 - 1;
+
+/** Only Offlane's own app and its launcher may borrow Offlane's
+ *  Accessibility: anything else could type into the person's apps, or read
+ *  what is selected in them. The scope already says so; this says it again
+ *  where the keys are posted, so that no change to scopes can undo it. */
+function mayUseAccess(ctx: CallContext): boolean {
+  return ctx.principal.kind === 'app' || ctx.principal.kind === 'launcher';
+}
+
+/** One of the keys that may be posted; anything else is refused. */
+function keysOf(value: unknown): LauncherKeys {
+  const known = launcherKeys.find((keys) => keys === value);
+  if (known === undefined) throw new Error('Not a key that may be pressed');
+  return known;
+}
+
+/** A process id: a whole number macOS could have given. */
+function pidOf(value: unknown): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > MAX_PID
+  ) {
+    throw new Error('Not a process');
+  }
+  return value;
+}
+
+/** The methods that use Offlane's Accessibility for a launcher, so that
+ *  the launcher needs none of its own. Each answers false or null, never an
+ *  error, where it can't be done: a launcher takes that as a paste that
+ *  failed. */
+function accessMethods(
+  access: LauncherAccessDeps | undefined,
+): Method<unknown, unknown>[] {
+  const native = () => {
+    try {
+      return access?.native() ?? null;
+    } catch {
+      return null;
+    }
+  };
+  // One allowance for each kind of caller, so a launcher that connects
+  // again doesn't get a full one, and there are only ever two.
+  const buckets = new Map<string, TokenBucket>();
+  const allowed = (ctx: CallContext) => {
+    let bucket = buckets.get(ctx.principal.kind);
+    if (!bucket) {
+      bucket = new TokenBucket(
+        ACCESS_CALLS_PER_SECOND,
+        ACCESS_CALL_BURST,
+        access?.now,
+      );
+      buckets.set(ctx.principal.kind, bucket);
+    }
+    return bucket.take();
+  };
+  /** Whether macOS lets Offlane use Accessibility now; it isn't asked. */
+  const trusted = (part: LauncherNative | null) => {
+    try {
+      return part?.probeStatus?.('accessibility') === 'granted';
+    } catch {
+      return false;
+    }
+  };
+  /** Has macOS ask the person, the first time; whether it is allowed. */
+  const ask = (part: LauncherNative) =>
+    new Promise<boolean>((resolve) => {
+      let done = false;
+      const end = (granted: boolean) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(granted);
+      };
+      const timer = setTimeout(() => end(false), access?.askMs ?? ASK_MS);
+      timer.unref?.();
+      try {
+        const asking = part.probeAsk?.('accessibility', (answer) =>
+          end(answer === 'granted'),
+        );
+        if (asking !== true) end(false);
+      } catch {
+        end(false);
+      }
+    });
+  return [
+    launcherMethod(
+      'launcher.postKeys',
+      (raw) => ({ keys: keysOf(only(raw, ['keys']).keys) }),
+      ({ keys }, ctx) => {
+        if (!mayUseAccess(ctx) || !allowed(ctx)) return { posted: false };
+        const part = native();
+        if (!part) return { posted: false };
+        try {
+          // Never while a password field has the keyboard, whatever the
+          // launcher thinks: the keys would go nowhere the person meant.
+          // The native part checks again as it posts.
+          if (part.secureInput() !== false) return { posted: false };
+          return { posted: part.postKeys(keys) === true };
+        } catch {
+          return { posted: false };
+        }
+      },
+    ),
+    launcherMethod(
+      'launcher.selectedText',
+      (raw) => ({ pid: pidOf(only(raw, ['pid']).pid) }),
+      ({ pid }, ctx) => {
+        if (!mayUseAccess(ctx) || !allowed(ctx)) return { text: null };
+        try {
+          const selected = native()?.selectedText(pid);
+          return {
+            text:
+              typeof selected === 'string' && selected.length <= MAX_SELECTION
+                ? selected
+                : null,
+          };
+        } catch {
+          return { text: null };
+        }
+      },
+    ),
+    launcherMethod(
+      'launcher.accessibility',
+      (raw) => {
+        const { ask: wanted } = only(raw ?? {}, ['ask']);
+        return wanted === undefined ? {} : { ask: yes(wanted) };
+      },
+      async ({ ask: wanted }, ctx) => {
+        if (!mayUseAccess(ctx)) return { trusted: false };
+        const part = native();
+        if (trusted(part)) return { trusted: true };
+        // Asking shows a prompt and opens System Settings, so it is
+        // counted, as posting is; only looking is free.
+        if (!wanted || !part || !allowed(ctx)) return { trusted: false };
+        // The first time macOS asks; after that only Settings can change
+        // it, so its pane opens if Offlane still isn't allowed.
+        if ((await ask(part)) || trusted(part)) return { trusted: true };
+        await access?.openUrl(ACCESSIBILITY_PANE).catch(() => {});
+        return { trusted: false };
+      },
+    ),
+  ];
+}
 
 /** The longest of a page's short ids (a view's, a run's, a pin's), and of
  *  anything else it sends as text: an item id may hold a file's path. */
@@ -525,6 +708,7 @@ export function launcherMethods({
   service,
   screens,
   ordered = { tools: () => [], toolAction: () => undefined },
+  access,
 }: LauncherMethodsDeps): Method<unknown, unknown>[] {
   const { settings } = service;
   const now = ordered.now ?? Date.now;
@@ -1242,6 +1426,7 @@ export function launcherMethods({
     launcherMethod('launcher.edgeTray.zones', none, () =>
       service.edgeTray.zones(),
     ),
+    ...accessMethods(access),
   ];
 }
 

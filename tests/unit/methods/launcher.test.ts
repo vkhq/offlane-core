@@ -121,6 +121,9 @@ const goodParams: Record<string, unknown> = {
   'launcher.edgeTray.add': { paths: ['/Users/someone/Report.pdf'] },
   'launcher.edgeTray.remove': { ids: ['a1b2c3'] },
   'launcher.edgeTray.act': { action: 'airdrop', ids: ['a1b2c3'] },
+  'launcher.postKeys': { keys: 'cmd+v' },
+  'launcher.selectedText': { pid: 501 },
+  'launcher.accessibility': { ask: true },
 };
 
 describe('the launcher as methods', () => {

@@ -665,7 +665,43 @@ export interface LauncherMethods {
   /** Where a drag held over opens the tray on each display (the notch, or
    *  the top centre where there is none), and where the tray shows. */
   'launcher.edgeTray.zones': { params: undefined; result: EdgeTrayZone[] };
+
+  // What needs Accessibility, done by the core for a launcher of its own,
+  // so that only Offlane, never the launcher too, need be allowed it.
+  /** Presses keys in the app in front: false if Offlane isn't allowed
+   *  Accessibility, a password field has the keyboard, or macOS refused. */
+  'launcher.postKeys': {
+    params: { keys: LauncherKeys };
+    result: { posted: boolean };
+  };
+  /** What is selected in an app's focused field: null if Offlane isn't
+   *  allowed Accessibility, or the app doesn't say. */
+  'launcher.selectedText': {
+    params: { pid: number };
+    result: { text: string | null };
+  };
+  /** Whether Offlane is allowed Accessibility. With `ask`, macOS asks the
+   *  person first, and if it still isn't, its pane in System Settings
+   *  opens. */
+  'launcher.accessibility': {
+    params: { ask?: boolean };
+    result: { trusted: boolean };
+  };
 }
+
+/** The keys `launcher.postKeys` presses: ⌘V and ⌘C, and those a typed
+ *  expansion takes back what was typed with. No others. */
+export const launcherKeys = Object.freeze([
+  'cmd+v',
+  'cmd+c',
+  'left',
+  'delete',
+  'space',
+  'tab',
+  'return',
+] as const);
+
+export type LauncherKeys = (typeof launcherKeys)[number];
 
 export type LauncherMethodName = keyof LauncherMethods;
 
@@ -765,6 +801,9 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.edgeTray.clear': true,
   'launcher.edgeTray.act': true,
   'launcher.edgeTray.zones': true,
+  'launcher.postKeys': true,
+  'launcher.selectedText': true,
+  'launcher.accessibility': true,
 };
 
 export const launcherMethodNames = Object.freeze(
