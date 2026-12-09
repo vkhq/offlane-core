@@ -11,6 +11,11 @@
 // when, with one button that ends it: pressing it comes back as
 // `launcher.overlayPressed` with the button's id.
 //
+// A strip of windows is Window Cycler's: each open window, with a picture
+// or its app's icon by a key the screen asks `launcher.icons` for, one of
+// them selected. The keys that move the selection are watched by the core's
+// input monitor, never by the overlay; a click on one picks it.
+//
 // A grid is the one that takes the keys and the pointer: cells drawn over
 // a display for the person to cover. What is pressed on it, an arrow key,
 // ↵, Esc or a drag, comes back as `launcher.overlayInput`, and the service
@@ -56,6 +61,15 @@ export interface OverlayItem {
   detail?: string;
 }
 
+/** One window in a strip of them: its name, what is said under it, and the
+ *  key its picture or its app's icon is asked for by, if it has one. */
+export interface OverlayWindow {
+  id: string;
+  title: string;
+  detail?: string;
+  image?: string;
+}
+
 /** What an overlay shows. */
 export type OverlayContent =
   /** A note: what happened, and how far along it is (0 to 100). */
@@ -70,6 +84,14 @@ export type OverlayContent =
   | { kind: 'frame' }
   /** Rows to pick from, one of them selected. */
   | { kind: 'list'; items: OverlayItem[]; selectedId?: string }
+  /** Windows side by side, one of them selected; `pictures` says whether
+   *  their images are pictures of the windows or their apps' icons. */
+  | {
+      kind: 'windows';
+      items: OverlayWindow[];
+      selectedId: string;
+      pictures: boolean;
+    }
   /** Its frame cut into columns and rows, the cells of `selected` shown
    *  as covered, with a line saying what it takes. It has the keys and the
    *  pointer while it shows. */
@@ -106,6 +128,8 @@ export const MAX_OVERLAYS = 4;
 /** The longest id, line of text and list taken. */
 const MAX_ID = 64;
 const MAX_LINE = 200;
+/** The longest picture key: an app's icon key holds its bundle id. */
+const MAX_IMAGE_KEY = 300;
 export const MAX_OVERLAY_ITEMS = 50;
 /** The least and most time one that goes by itself stays. */
 export const MIN_OVERLAY_MS = 300;
@@ -220,6 +244,42 @@ function listOf(value: Record<string, unknown>): OverlayContent | null {
   };
 }
 
+function windowsOf(value: Record<string, unknown>): OverlayContent | null {
+  const { items, selectedId, pictures } = value;
+  if (typeof pictures !== 'boolean') return null;
+  if (!Array.isArray(items) || items.length === 0) return null;
+  if (items.length > MAX_OVERLAY_ITEMS) return null;
+  const windows: OverlayWindow[] = [];
+  const seen = new Set<string>();
+  for (const item of items as unknown[]) {
+    if (!isRecord(item)) return null;
+    const { id, title, detail, image } = item;
+    if (!isId(id) || seen.has(id)) return null;
+    if (!isLine(title) || title.length === 0) return null;
+    if (detail !== undefined && !isLine(detail)) return null;
+    if (
+      image !== undefined &&
+      (typeof image !== 'string' ||
+        image.length === 0 ||
+        image.length > MAX_IMAGE_KEY ||
+        // A key, never a picture itself nor a line break.
+        /\p{C}/u.test(image))
+    ) {
+      return null;
+    }
+    seen.add(id);
+    windows.push({
+      id,
+      title,
+      ...(detail !== undefined && { detail }),
+      ...(image !== undefined && { image }),
+    });
+  }
+  // There is always one selected, and it is one of those shown.
+  if (!isId(selectedId) || !seen.has(selectedId)) return null;
+  return { kind: 'windows', items: windows, selectedId, pictures };
+}
+
 function gridOf(value: Record<string, unknown>): OverlayContent | null {
   const { columns, rows, selected, title } = value;
   if (!isGridSide(columns) || !isGridSide(rows)) return null;
@@ -266,6 +326,8 @@ function contentOf(value: unknown): OverlayContent | null {
       return hudOf(value);
     case 'list':
       return listOf(value);
+    case 'windows':
+      return windowsOf(value);
     case 'grid':
       return gridOf(value);
     case 'lock':
@@ -339,8 +401,10 @@ export function overlayPress(
     return itemId === LOCK_UNLOCK_ID ? LOCK_UNLOCK_ID : undefined;
   }
   if (itemId === null) return null;
-  if (!isId(itemId) || view.content.kind !== 'list') return undefined;
-  return view.content.items.some((item) => item.id === itemId)
-    ? itemId
-    : undefined;
+  if (!isId(itemId)) return undefined;
+  if (view.content.kind !== 'list' && view.content.kind !== 'windows') {
+    return undefined;
+  }
+  const items: readonly { id: string }[] = view.content.items;
+  return items.some((item) => item.id === itemId) ? itemId : undefined;
 }

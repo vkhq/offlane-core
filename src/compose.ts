@@ -97,6 +97,7 @@ import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
 import { buttonMapperTweak } from './tweaks/buttonMapper';
 import { holdToQuitTweak } from './tweaks/holdToQuit';
+import { windowCyclerTweak } from './tweaks/windowCycler';
 import { launcherTweaks } from './tweaks/launcher';
 import { playKeyGuardTweak } from './tweaks/playKeyGuard';
 import { splitScrollTweak } from './tweaks/splitScroll';
@@ -1557,6 +1558,17 @@ export function composeCore(options: ComposeOptions): Core {
         native: launcherNative,
         apps: () => service.apps()?.list() ?? [],
         overlay: (view) => service.overlays.show(view),
+        hideOverlay: (id) => service.overlays.hide(id),
+      }),
+    );
+    // Window Cycler reads the windows, the order they were used in and
+    // their pictures from Window List, and shows its overlay on the
+    // launcher's screen.
+    tweaks.add(
+      windowCyclerTweak({
+        native: launcherNative,
+        windows: service.windows,
+        overlay: (view, pressed) => service.overlays.show(view, pressed),
         hideOverlay: (id) => service.overlays.hide(id),
       }),
     );
