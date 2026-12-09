@@ -102,6 +102,7 @@ import { holdToQuitTweak } from './tweaks/holdToQuit';
 import { windowCyclerTweak } from './tweaks/windowCycler';
 import { launcherTweaks } from './tweaks/launcher';
 import { playKeyGuardTweak } from './tweaks/playKeyGuard';
+import { scrollShapingTweak } from './tweaks/scrollShaping';
 import { splitScrollTweak } from './tweaks/splitScroll';
 import { comboKeyTweak, runHidutil } from './tweaks/comboKey';
 import {
@@ -1308,6 +1309,7 @@ export function composeCore(options: ComposeOptions): Core {
   // The tweaks the core runs itself, each through the one input monitor.
   tweaks.add(playKeyGuardTweak({ native: launcherNative }));
   tweaks.add(splitScrollTweak());
+  tweaks.add(scrollShapingTweak());
   // Button Mapper runs the launcher's commands as their links do, so only
   // one that may run from outside it runs, and none while it is off.
   tweaks.add(

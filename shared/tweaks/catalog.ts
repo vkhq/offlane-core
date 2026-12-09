@@ -10,6 +10,7 @@ import { BUTTON_MAPPER_OPTIONS } from './buttonMapper';
 import { COMBO_OPTIONS } from './comboKey';
 import { FINDER_KEYS_OPTIONS } from './finderKeys';
 import { CLICK_CHATTER_OPTIONS, KEY_CHATTER_OPTIONS } from './chatter';
+import { SCROLL_SHAPING_OPTIONS } from './scrollShaping';
 import type { TweakSpec } from './types';
 
 /** Minutes, as the Empty the Clipboard choice says them. */
@@ -136,6 +137,18 @@ export const SPLIT_SCROLL: TweakSpec = {
   needs: ['input-monitoring', 'accessibility'],
 };
 
+export const SCROLL_SHAPING: TweakSpec = {
+  id: 'scroll-shaping',
+  group: 'mouse',
+  title: 'Scroll Shaping',
+  detail:
+    'Makes every notch of a mouse wheel scroll the same distance, or glide smoothly, however fast the wheel turns; a trackpad is left as it is.',
+  // Changing scrolling, and gliding in a notch's place, need a tap that
+  // may change and post it.
+  needs: ['input-monitoring', 'accessibility'],
+  options: SCROLL_SHAPING_OPTIONS,
+};
+
 export const HOLD_TO_QUIT: TweakSpec = {
   id: 'hold-to-quit',
   group: 'keyboard',
@@ -253,6 +266,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   TYPED_EXPANSIONS,
   CHARACTER_NAMES,
   SPLIT_SCROLL,
+  SCROLL_SHAPING,
   BUTTON_MAPPER,
   HOLD_TO_QUIT,
   COMBO_KEY,

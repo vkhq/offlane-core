@@ -11,7 +11,10 @@
 //                         keys, mouse buttons, drags and scrolling. The
 //                         first rules are pushed at time 0. A press may say
 //                         what is `under` it, and is then said to have
-//                         `looked` as often as the engine asked.
+//                         `looked` as often as the engine asked. A
+//                         "frame" event asks for a smooth notch's glide at
+//                         its time, and gives back how far it moves and
+//                         whether there is `more`.
 //   catchesFullScreen(facts)
 //                         whether a click with these facts (JSON) under it
 //                         is caught on a window's green button
@@ -159,6 +162,13 @@ napi_value Run(napi_env env, napi_callback_info info) {
       out += "{}";
       continue;
     }
+    if (type == "frame") {
+      int dx = 0, dy = 0;
+      bool more = engine.GlideFrame(number("at"), &dx, &dy);
+      out += "{\"frame\":[" + std::to_string(dx) + "," + std::to_string(dy) + "],\"more\":" +
+             (more ? "true" : "false") + "}";
+      continue;
+    }
     if (type == "stop") {
       // The tap stopped, as it does before it starts again.
       engine.Clear();
@@ -219,12 +229,15 @@ napi_value Run(napi_env env, napi_callback_info info) {
     }
     out += "{\"action\":";
     out += outcome.action == input::Outcome::kDrop ? "\"drop\"" : outcome.action == input::Outcome::kChange ? "\"change\"" : "\"pass\"";
-    if (outcome.action == input::Outcome::kChange && scrolled) {
+    if (outcome.action == input::Outcome::kChange && scrolled && outcome.setLines) {
+      out += ",\"lines\":{\"x\":" + std::to_string(outcome.linesX) + ",\"y\":" + std::to_string(outcome.linesY) + "}";
+    } else if (outcome.action == input::Outcome::kChange && scrolled) {
       out += std::string(",\"flip\":[") + (outcome.flipX ? "\"x\"" : "") +
              (outcome.flipX && outcome.flipY ? "," : "") + (outcome.flipY ? "\"y\"" : "") + "]";
     } else if (outcome.action == input::Outcome::kChange) {
       out += ",\"key\":" + std::to_string(outcome.key) + ",\"mods\":" + ModNames(outcome.mods);
     }
+    if (outcome.glide) out += ",\"glide\":true";
     if (outcome.press == input::Outcome::kPressKey) {
       out += ",\"press\":{\"key\":" + std::to_string(outcome.pressKey) + ",\"mods\":" + ModNames(outcome.pressMods) + "}";
     } else if (outcome.press == input::Outcome::kPressCapsLock) {

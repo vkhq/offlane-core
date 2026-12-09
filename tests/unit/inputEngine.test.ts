@@ -25,6 +25,11 @@ import {
 import { BUTTON_MAPPER } from '../../shared/tweaks/catalog';
 import { optionsOf } from '../../shared/tweaks/decide';
 import { greenButtonRule } from '../../shared/tweaks/fillScreen';
+import {
+  GLIDE_MS_CHOICES,
+  GLIDE_POINTS_PER_LINE,
+  scrollShapingRules,
+} from '../../shared/tweaks/scrollShaping';
 import { splitScrollRules } from '../../shared/tweaks/splitScroll';
 
 interface Binding {
@@ -48,6 +53,13 @@ interface Done {
   key?: number;
   mods?: string[];
   flip?: ('x' | 'y')[];
+  /** A notch made even: the lines it moves on each axis. */
+  lines?: { x: number; y: number };
+  /** A smooth notch: a glide is under way in its place. */
+  glide?: true;
+  /** A frame of the glide: how far it moves, and whether more follow. */
+  frame?: [dx: number, dy: number];
+  more?: boolean;
   press?: { key: number; mods: string[] } | 'caps-lock';
   matches?: Matched[];
   typed?: string;
@@ -95,6 +107,8 @@ type Event =
       app?: string;
     }
   | { type: 'pointer' }
+  /** The tap's timer asking for a frame of a glide. */
+  | { type: 'frame'; at: number }
   | { type: 'secure'; on: boolean }
   | { type: 'rules'; rules: string; at?: number }
   | { type: 'stop' };
@@ -854,6 +868,40 @@ describe('reading mouse and scroll rules', () => {
       scroll({ id: 's', change: 'drop', ms: 100 }),
       scroll({ id: 's', continuous: 1 }),
       scroll({ id: 's', ms: 5000 }),
+      scroll({ id: 's', extra: 1 }),
+      scroll({ id: 'e', change: 'even', lines: 3 }),
+      scroll({ id: 'e', continuous: true, change: 'even', lines: 3 }),
+      scroll({ id: 'e', continuous: false, change: 'even' }),
+      scroll({ id: 'e', continuous: false, change: 'even', lines: 0 }),
+      scroll({ id: 'e', continuous: false, change: 'even', lines: 21 }),
+      scroll({ id: 'e', continuous: false, change: 'even', lines: 1.5 }),
+      scroll({ id: 'e', continuous: false, change: 'even', lines: '3' }),
+      scroll({
+        id: 'e',
+        continuous: false,
+        change: 'even',
+        lines: 3,
+        points: 9,
+      }),
+      scroll({ id: 'i', change: 'invert', lines: 3 }),
+      scroll({ id: 'w', glideMs: 200 }),
+      scroll({ id: 's', continuous: false, change: 'smooth', points: 60 }),
+      scroll({ id: 's', continuous: false, change: 'smooth', glideMs: 200 }),
+      ...[
+        [0, 200],
+        [401, 200],
+        [60.5, 200],
+        [60, 119],
+        [60, 301],
+      ].map(([points, glideMs]) =>
+        scroll({
+          id: 's',
+          continuous: false,
+          change: 'smooth',
+          points,
+          glideMs,
+        }),
+      ),
     ];
     for (const rules of bad) {
       const text = JSON.stringify(rules);
@@ -1521,6 +1569,289 @@ describe('scrolling', () => {
     });
     const done = play(rules, [...typing('ad'), wheel(0, 10), ...typing('dr')]);
     assert.deepEqual(matches(done), [['expand', 'addr']]);
+  });
+});
+
+describe('scrolling shaped', () => {
+  const app = 'com.example.notes';
+  const wheel = (at: number, dy: number, more: Partial<Event> = {}): Event =>
+    ({
+      type: 'scroll',
+      dx: 0,
+      dy,
+      continuous: false,
+      device: 42,
+      at,
+      app,
+      ...more,
+    }) as Event;
+  const pad = (at: number, dx: number, dy: number): Event => ({
+    type: 'scroll',
+    dx,
+    dy,
+    continuous: true,
+    device: 4294969871,
+    at,
+    app,
+  });
+  /** The tap's timer, from one time to another, every `every` ms. */
+  const frames = (from: number, to: number, every = 8): Event[] => {
+    const out: Event[] = [];
+    for (let at = from; at <= to; at += every) out.push({ type: 'frame', at });
+    return out;
+  };
+  /** What every frame moved, added up, and whether the last said more. */
+  const glided = (done: Done[]) => {
+    const all = done.filter((d) => d.frame);
+    return {
+      dx: all.reduce((sum, d) => sum + d.frame![0], 0),
+      dy: all.reduce((sum, d) => sum + d.frame![1], 0),
+      more: all.at(-1)?.more,
+    };
+  };
+  const even = (lines: number) =>
+    rulesOf({
+      scroll: {
+        rules: [
+          { id: 'even', continuous: false, change: 'even', lines },
+          { id: 'watch', ms: 8 },
+        ],
+      },
+    });
+  const smooth = (points: number, glideMs: number) =>
+    rulesOf({
+      scroll: {
+        rules: [
+          {
+            id: 'smooth',
+            continuous: false,
+            change: 'smooth',
+            points,
+            glideMs,
+          },
+          { id: 'watch', ms: 8 },
+        ],
+      },
+    });
+
+  it('Even Steps: every notch moves the same lines, however far macOS took it', () => {
+    const done = play(even(3), [
+      wheel(0, 10),
+      wheel(20, 40),
+      wheel(40, 160),
+      wheel(60, -7),
+      wheel(80, 0.25),
+      wheel(100, 0, { dx: -90 } as Partial<Event>),
+    ]);
+    assert.ok(done.every((d) => d.action === 'change'));
+    assert.deepEqual(
+      done.map((d) => d.lines),
+      [
+        { x: 0, y: 3 },
+        { x: 0, y: 3 },
+        { x: 0, y: 3 },
+        { x: 0, y: -3 },
+        { x: 0, y: 3 },
+        { x: -3, y: 0 },
+      ],
+    );
+    // Watching sees it as the app does.
+    assert.deepEqual(matches(done.slice(2, 4)), [
+      ['scroll', 'watch', { dx: 0, dy: 30, continuous: false, device: '42' }],
+      ['scroll', 'watch', { dx: 0, dy: -30, continuous: false, device: '42' }],
+    ]);
+  });
+
+  it('Smooth: a notch is kept from the app, and glides its distance in eased frames', () => {
+    const done = play(smooth(60, 200), [wheel(0, 40), ...frames(0, 200)]);
+    assert.equal(done[0].action, 'drop');
+    assert.equal(done[0].glide, true);
+    assert.deepEqual(matches([done[0]]), [
+      ['scroll', 'watch', { dx: 0, dy: 60, continuous: false, device: '42' }],
+    ]);
+    const moved = done.slice(1).map((d) => d.frame![1]);
+    assert.equal(
+      moved.reduce((a, b) => a + b, 0),
+      60,
+    );
+    // Eased out: the first frames move more than the last.
+    assert.ok(moved[1] > moved.at(-2)!, moved.join(' '));
+    assert.ok(moved.every((d) => d >= 0));
+    assert.equal(done.at(-1)!.more, false);
+    // Once it has ended, a frame moves nothing.
+    const after = play(smooth(60, 200), [
+      wheel(0, 40),
+      ...frames(0, 200),
+      { type: 'frame', at: 300 },
+    ]);
+    assert.deepEqual(after.at(-1), { frame: [0, 0], more: false });
+  });
+
+  it('the easing sums add up to the distance, for every glide time, however its frames come', () => {
+    for (const glideMs of GLIDE_MS_CHOICES) {
+      for (const points of [1, 7, 60, 200, 400]) {
+        for (const every of [1, 7, 8, 17, 33, 90]) {
+          // A late timer: the last frame comes well after the glide ends.
+          const done = play(smooth(points, glideMs), [
+            wheel(5, -1),
+            ...frames(5, glideMs + 5 + every * 2, every),
+          ]);
+          const sum = glided(done);
+          const what = `${points} points over ${glideMs} ms every ${every}`;
+          assert.equal(sum.dy, -points, what);
+          assert.equal(sum.dx, 0, what);
+          assert.equal(sum.more, false, what);
+        }
+      }
+      // Frames at uneven times, as a busy Mac gives them.
+      const uneven = [0, 3, 30, 31, 80, 81, 82, 150, glideMs];
+      const done = play(smooth(97, glideMs), [
+        wheel(0, 0, { dx: 5 } as Partial<Event>),
+        ...uneven.map((at): Event => ({ type: 'frame', at })),
+      ]);
+      assert.deepEqual(glided(done), { dx: 97, dy: 0, more: false });
+    }
+  });
+
+  it('a notch while one glides adds to what is left, and one the other way leaves it', () => {
+    const on = play(smooth(60, 200), [
+      wheel(0, 10),
+      ...frames(0, 96),
+      wheel(100, 10),
+      ...frames(104, 320),
+    ]);
+    assert.deepEqual(glided(on), { dx: 0, dy: 120, more: false });
+
+    const back = play(smooth(60, 200), [
+      wheel(0, 10),
+      ...frames(0, 96),
+      wheel(100, -10),
+      ...frames(104, 320),
+    ]);
+    const before = glided(back.slice(0, 14)).dy;
+    assert.ok(before > 0 && before < 60, String(before));
+    // What was left of the first is let go: the second moves all its own.
+    assert.deepEqual(glided(back), { dx: 0, dy: before - 60, more: false });
+  });
+
+  it('however fast the wheel turns, a glide never runs away', () => {
+    const notches = Array.from({ length: 200 }, (_, i) => wheel(i, 1));
+    const done = play(smooth(400, 300), [...notches, ...frames(200, 600)]);
+    assert.equal(glided(done).dy, 4000);
+  });
+
+  it('trackpad events are never touched, in either style', () => {
+    for (const style of ['even', 'smooth']) {
+      const rules = rulesOf({
+        scroll: { rules: scrollShapingRules({ style }) },
+      });
+      const mods = [[], ['shift'], ['cmd'], ['ctrl', 'opt']];
+      const done = play(rules, [
+        ...mods.map(
+          (held, i): Event => ({ ...pad(i * 10, 3, -4), mods: held }) as Event,
+        ),
+        { type: 'frame', at: 100 },
+      ]);
+      for (const d of done.slice(0, mods.length)) {
+        assert.deepEqual(d, { action: 'pass', matches: [], typed: '' }, style);
+      }
+      assert.deepEqual(done.at(-1), { frame: [0, 0], more: false }, style);
+    }
+  });
+
+  it('Smooth glides only with nothing held: with a modifier, a notch is made even', () => {
+    const rules = rulesOf({
+      scroll: {
+        rules: scrollShapingRules({
+          style: 'smooth',
+          lines: '4',
+          glideMs: '160',
+        }),
+      },
+    });
+    const held = [['cmd'], ['shift'], ['ctrl', 'opt', 'shift'], ['fn']];
+    const done = play(rules, [
+      ...held.map((mods, i) => wheel(i, 10, { mods } as Partial<Event>)),
+      ...frames(10, 200),
+    ]);
+    for (const i of [0, 1, 2]) {
+      assert.equal(done[i].action, 'change', held[i].join('+'));
+      assert.deepEqual(done[i].lines, { x: 0, y: 4 });
+    }
+    // Fn alone is as nothing held.
+    assert.equal(done[3].action, 'drop');
+    assert.equal(glided(done).dy, 4 * GLIDE_POINTS_PER_LINE);
+  });
+
+  it('a wheel turned round by Split Scroll Direction is shaped the way it then goes', () => {
+    const both = (style: string) =>
+      rulesOf({
+        scroll: {
+          rules: [
+            ...splitScrollRules().map((rule) => ({
+              ...rule,
+              id: `split/${rule.id}`,
+            })),
+            ...scrollShapingRules({ style, lines: '2' }).map((rule) => ({
+              ...rule,
+              id: `shape/${rule.id}`,
+            })),
+          ],
+        },
+      });
+    const evenDone = play(both('even'), [
+      wheel(0, 10, { dx: -3 } as Partial<Event>),
+    ]);
+    assert.deepEqual(evenDone[0].lines, { x: 2, y: -2 });
+    const smoothDone = play(both('smooth'), [wheel(0, 10), ...frames(0, 200)]);
+    assert.equal(smoothDone[0].action, 'drop');
+    assert.equal(glided(smoothDone).dy, -2 * GLIDE_POINTS_PER_LINE);
+  });
+
+  it('a wheel dropped by another rule isn’t shaped or glided', () => {
+    const rules = rulesOf({
+      scroll: {
+        rules: [
+          { id: 'drop', change: 'drop' },
+          {
+            id: 's',
+            continuous: false,
+            change: 'smooth',
+            points: 60,
+            glideMs: 200,
+          },
+        ],
+      },
+    });
+    const done = play(rules, [wheel(0, 10), ...frames(0, 200)]);
+    assert.equal(done[0].action, 'drop');
+    assert.equal(done[0].glide, undefined);
+    assert.deepEqual(glided(done), { dx: 0, dy: 0, more: false });
+  });
+
+  it('stopping the tap ends a glide under way', () => {
+    const rules = smooth(60, 200);
+    const done = play(rules, [
+      wheel(0, 10),
+      ...frames(0, 40),
+      { type: 'stop' },
+      { type: 'frame', at: 48 },
+    ]);
+    assert.deepEqual(done.at(-1), { frame: [0, 0], more: false });
+  });
+
+  it('a glide under way runs out after its rules are taken away, and nothing more glides', () => {
+    const done = play(smooth(60, 200), [
+      wheel(0, 10),
+      ...frames(0, 40),
+      { type: 'rules', rules: rulesOf({}), at: 44 },
+      wheel(46, 10),
+      ...frames(48, 240),
+    ]);
+    // The notch after the rules went reaches the app as it was.
+    const late = done.findIndex((d) => d.action !== undefined && d !== done[0]);
+    assert.deepEqual(done[late], { action: 'pass', matches: [], typed: '' });
+    assert.deepEqual(glided(done), { dx: 0, dy: 60, more: false });
   });
 });
 

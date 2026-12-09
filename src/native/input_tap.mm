@@ -246,6 +246,57 @@ void FlipAxis(CGEventRef event, CGEventField lines, CGEventField fixed, CGEventF
   CGEventSetIntegerValueField(event, points, -CGEventGetIntegerValueField(event, points));
 }
 
+// Sets how far a notch made even moves on one axis, in lines. Each of the
+// three ways macOS gives the distance is set, lines first, as when turning
+// it round.
+void SetAxis(CGEventRef event, CGEventField lines, CGEventField fixed, CGEventField points, int count) {
+  CGEventSetIntegerValueField(event, lines, count);
+  CGEventSetDoubleValueField(event, fixed, count);
+  CGEventSetIntegerValueField(event, points, (int64_t)count * input::kPointsPerLine);
+}
+
+// ---- A smooth notch's glide
+
+// A frame of it about as often as a display refreshes, from a timer on the
+// tap's own thread, which is the only thread that touches the glide. The
+// timer runs only while a glide does.
+constexpr CFTimeInterval kGlideFrame = 1.0 / 120;
+CFRunLoopTimerRef gGlideTimer = nullptr;
+
+void StopGlide() {
+  if (!gGlideTimer) return;
+  CFRunLoopTimerInvalidate(gGlideTimer);
+  CFRelease(gGlideTimer);
+  gGlideTimer = nullptr;
+}
+
+// Posts one frame as the scrolling of a trackpad, in points, so apps move
+// by exactly that much. It carries this process's id, so the tap lets it
+// through as Offlane's own rather than shaping it again.
+void PostGlide(int dx, int dy) {
+  CGEventRef event = CGEventCreateScrollWheelEvent2(nullptr, kCGScrollEventUnitPixel, 2, dy, dx, 0);
+  if (!event) return;
+  CGEventSetIntegerValueField(event, kCGScrollWheelEventIsContinuous, 1);
+  CGEventPost(kCGSessionEventTap, event);
+  CFRelease(event);
+}
+
+void GlideFrame(CFRunLoopTimerRef timer, void *info) {
+  int dx = 0, dy = 0;
+  bool more = gEngine.GlideFrame(UptimeMs(), &dx, &dy);
+  if (dx != 0 || dy != 0) PostGlide(dx, dy);
+  if (!more) StopGlide();
+}
+
+// From the tap's callback, on its thread: the glide's frames begin, if they
+// haven't.
+void StartGlide() {
+  if (gGlideTimer) return;
+  gGlideTimer =
+      CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent(), kGlideFrame, 0, 0, GlideFrame, nullptr);
+  if (gGlideTimer) CFRunLoopAddTimer(CFRunLoopGetCurrent(), gGlideTimer, kCFRunLoopCommonModes);
+}
+
 CGEventRef Clicked(CGEventType type, CGEventRef event) {
   input::MouseEvent mouse;
   switch (type) {
@@ -277,6 +328,10 @@ CGEventRef Scrolled(CGEventRef event) {
   input::ScrollEvent scroll;
   scroll.dx = (double)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2);
   scroll.dy = (double)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1);
+  // A slow notch can come to less than a point; which way it went is then
+  // read from the fraction of a line it moved, so it can still be shaped.
+  if (scroll.dx == 0) scroll.dx = CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis2);
+  if (scroll.dy == 0) scroll.dy = CGEventGetDoubleValueField(event, kCGScrollWheelEventFixedPtDeltaAxis1);
   scroll.continuous = CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous) != 0;
   scroll.device = (uint64_t)CGEventGetIntegerValueField(event, kSenderIdField);
   scroll.mods = ModsOf(CGEventGetFlags(event));
@@ -285,8 +340,14 @@ CGEventRef Scrolled(CGEventRef event) {
   input::Outcome outcome = gEngine.Scroll(scroll, app);
   SendMatches(outcome.matches, app);
   if (!gActive) return event;
+  if (outcome.glide) StartGlide();
   if (outcome.action == input::Outcome::kDrop) return nullptr;
-  if (outcome.action == input::Outcome::kChange) {
+  if (outcome.action == input::Outcome::kChange && outcome.setLines) {
+    SetAxis(event, kCGScrollWheelEventDeltaAxis1, kCGScrollWheelEventFixedPtDeltaAxis1,
+            kCGScrollWheelEventPointDeltaAxis1, outcome.linesY);
+    SetAxis(event, kCGScrollWheelEventDeltaAxis2, kCGScrollWheelEventFixedPtDeltaAxis2,
+            kCGScrollWheelEventPointDeltaAxis2, outcome.linesX);
+  } else if (outcome.action == input::Outcome::kChange) {
     if (outcome.flipY) {
       FlipAxis(event, kCGScrollWheelEventDeltaAxis1, kCGScrollWheelEventFixedPtDeltaAxis1,
                kCGScrollWheelEventPointDeltaAxis1);
@@ -465,6 +526,8 @@ bool StartThread(bool active) {
     // just before it began to wait.
     while (!gStopping) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
     CGEventTapEnable(tap, false);
+    // A glide under way stops with the tap; its frames are on this thread.
+    StopGlide();
     CFRunLoopTimerInvalidate(timer);
     CFRelease(timer);
     CFRunLoopRemoveSource(loop, source, kCFRunLoopCommonModes);

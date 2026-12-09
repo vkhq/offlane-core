@@ -15,6 +15,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -414,7 +415,9 @@ struct DragRule {
 };
 
 struct ScrollRule {
-  enum Change { kWatch, kDrop, kInvert, kInvertX, kInvertY };
+  // kEven and kSmooth shape a notch of a wheel, after any of the others has
+  // dropped it or turned it round.
+  enum Change { kWatch, kDrop, kInvert, kInvertX, kInvertY, kEven, kSmooth };
   std::string id;
   // Only from a trackpad or multi-touch mouse (1), only from a notched wheel
   // (0), or from either (-1).
@@ -422,9 +425,13 @@ struct ScrollRule {
   uint32_t mods = 0;
   Change change = kWatch;
   double ms = 0;  // For watching: said at most this often.
+  int lines = 0;  // For kEven: the lines each notch moves.
+  int points = 0;  // For kSmooth: the points each notch glides.
+  double glideMs = 0;  // For kSmooth: how long a glide takes.
   AppFilter apps;
 
   bool Takes(bool fromContinuous) const { return continuous < 0 || (continuous == 1) == fromContinuous; }
+  bool Shapes() const { return change == kEven || change == kSmooth; }
 };
 
 // A press too soon after the same key or button came up, dropped with what
@@ -537,6 +544,12 @@ constexpr double kMinReportMs = 8, kMaxReportMs = 1000, kDragMs = 50, kScrollMs 
 // long the keys may be locked: never more than two minutes.
 constexpr double kMinChatterMs = 30, kMaxChatterMs = 150;
 constexpr double kMinLockMs = 1000, kMaxLockMs = 120000;
+// How far a shaped notch moves, how long a smooth one glides, and how many
+// points macOS takes a line of a notched wheel to be.
+constexpr int kMinScrollLines = 1, kMaxScrollLines = 20;
+constexpr int kMinScrollPoints = 1, kMaxScrollPoints = 400;
+constexpr double kMinGlideMs = 120, kMaxGlideMs = 300;
+constexpr int kPointsPerLine = 10;
 // How many words can be followed, the longest followed word, and how much
 // of what was typed before its lead is said with it.
 constexpr size_t kMaxWords = 8;
@@ -623,6 +636,15 @@ inline bool ReadTarget(const Json *value, ButtonTarget *target) {
     return true;
   }
   return false;
+}
+
+// A whole number within limits.
+inline bool ReadWhole(const Json *value, int min, int max, int *out) {
+  if (!value || value->type != Json::Number) return false;
+  double n = value->number;
+  if (n < min || n > max || n != (double)(int)n) return false;
+  *out = (int)n;
+  return true;
 }
 
 inline bool ReadButton(const Json *value, int *button) {
@@ -864,8 +886,11 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
   if (!scrolls || !detail::OnlyFields(*scroll, {"rules"})) { Fail(error, "scroll"); return nullptr; }
   for (const auto &item : scrolls->items) {
     ScrollRule rule;
-    bool ok = item.type == Json::Object && detail::ReadId(item, &rule.id) && fresh(rule.id) &&
-              detail::ReadMods(item.Field("mods"), &rule.mods) && detail::ReadApps(item, &rule.apps);
+    bool ok = item.type == Json::Object &&
+              detail::OnlyFields(item, {"id", "continuous", "mods", "change", "ms", "lines", "points", "glideMs",
+                                        "apps"}) &&
+              detail::ReadId(item, &rule.id) && fresh(rule.id) && detail::ReadMods(item.Field("mods"), &rule.mods) &&
+              detail::ReadApps(item, &rule.apps);
     if (ok) {
       bool continuous = false;
       const Json *kind = item.Field("continuous");
@@ -881,9 +906,23 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
         else if (change->string == "invert") rule.change = ScrollRule::kInvert;
         else if (change->string == "invert-x") rule.change = ScrollRule::kInvertX;
         else if (change->string == "invert-y") rule.change = ScrollRule::kInvertY;
+        else if (change->string == "even") rule.change = ScrollRule::kEven;
+        else if (change->string == "smooth") rule.change = ScrollRule::kSmooth;
         else ok = false;
       } else {
         ok = detail::ReadReportMs(item.Field("ms"), kScrollMs, &rule.ms);
+      }
+    }
+    if (ok) {
+      // Each shape takes its own amounts, and no other rule takes any; only
+      // a notched wheel is shaped.
+      bool even = rule.change == ScrollRule::kEven, smooth = rule.change == ScrollRule::kSmooth;
+      ok = (item.Field("lines") != nullptr) == even && (item.Field("points") != nullptr) == smooth &&
+           (item.Field("glideMs") != nullptr) == smooth && (!rule.Shapes() || rule.continuous == 0);
+      if (ok && even) ok = detail::ReadWhole(item.Field("lines"), kMinScrollLines, kMaxScrollLines, &rule.lines);
+      if (ok && smooth) {
+        ok = detail::ReadWhole(item.Field("points"), kMinScrollPoints, kMaxScrollPoints, &rule.points) &&
+             detail::ReadMs(item.Field("glideMs"), kMinGlideMs, kMaxGlideMs, &rule.glideMs);
       }
     }
     if (!ok) { Fail(error, "scroll"); return nullptr; }
@@ -1049,6 +1088,66 @@ struct ScrollEvent {
   double at = 0;
 };
 
+// A smooth notch's glide: the points still to move on each axis, eased out
+// from when the last notch came. A notch while one glides adds to what is
+// left of it and eases from there, so a quick turn of the wheel runs on
+// rather than starting over; one the other way leaves what was left. Every
+// point added is moved, to the point, by the end of the glide, however late
+// or unevenly its frames come. The tap asks for each frame on its own timer.
+constexpr int kMaxGlidePoints = 4000;
+
+class Glide {
+ public:
+  void Add(int dx, int dy, double ms, double at) {
+    x_.Add(dx);
+    y_.Add(dy);
+    start_ = at;
+    ms_ = ms;
+    running_ = x_.total != 0 || y_.total != 0;
+  }
+
+  // How far to move in the frame at `at`, on each axis; whether there is
+  // more to come after it.
+  bool Step(double at, int *dx, int *dy) {
+    *dx = *dy = 0;
+    if (!running_) return false;
+    double t = ms_ > 0 ? (at - start_) / ms_ : 1;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    // Eased out: quick at first, as a notch is, then settling.
+    double eased = 1 - (1 - t) * (1 - t) * (1 - t);
+    *dx = x_.Step(eased);
+    *dy = y_.Step(eased);
+    if (t >= 1) *this = Glide();
+    return running_;
+  }
+
+  bool Running() const { return running_; }
+
+ private:
+  struct Axis {
+    int total = 0;  // What this glide moves, from where it began.
+    int moved = 0;  // What it has moved so far.
+
+    void Add(int d) {
+      int left = total - moved;
+      total = d == 0 || left == 0 || (left > 0) == (d > 0) ? left + d : d;
+      // However fast the wheel turns, a glide never runs away.
+      total = std::max(-kMaxGlidePoints, std::min(kMaxGlidePoints, total));
+      moved = 0;
+    }
+    int Step(double eased) {
+      // At the end, eased is exactly 1, so all of it has been moved.
+      int want = (int)std::lround(total * eased);
+      int d = want - moved;
+      moved = want;
+      return d;
+    }
+  };
+  Axis x_, y_;
+  double start_ = 0, ms_ = 0;
+  bool running_ = false;
+};
+
 // A media key, as macOS sends it in a system-defined event.
 struct MediaEvent {
   int key = 0;
@@ -1099,8 +1198,15 @@ struct Outcome {
   enum Press { kNoPress, kPressKey, kPressCapsLock } press = kNoPress;
   int pressKey = 0;
   uint32_t pressMods = 0;
-  // For kChange of scrolling: which way round each axis turns.
+  // For kChange of scrolling: which way round each axis turns, or, where
+  // a notch is made even, the lines it moves on each axis instead, any
+  // turning round included.
   bool flipX = false, flipY = false;
+  bool setLines = false;
+  int linesX = 0, linesY = 0;
+  // For kDrop of a smooth notch: a glide is under way in its place, and
+  // the tap must ask for its frames (Engine::GlideFrame).
+  bool glide = false;
   std::vector<Match> matches;
 };
 
@@ -1157,6 +1263,7 @@ class Engine {
     swallowedMedia_.clear();
     dragSaid_.clear();
     scrolled_.clear();
+    glide_ = Glide();
     combo_ = Held();
     lockedKeys_.clear();
     lockedMedia_.clear();
@@ -1259,16 +1366,17 @@ class Engine {
     return outcome;
   }
 
-  // Scrolling: changed by the first rule that changes it, then watched as
-  // the app will see it.
+  // Scrolling: dropped or turned round by the first rule that does, then
+  // shaped by the first rule that shapes it, then watched as the app will
+  // see it.
   Outcome Scroll(const ScrollEvent &event, const std::string &app) {
     Outcome outcome;
     std::shared_ptr<const Rules> rules = GetRules();
     if (!rules) return outcome;
     double dx = event.dx, dy = event.dy;
     for (const auto &rule : rules->scrolls) {
-      if (rule.change == ScrollRule::kWatch || !rule.Takes(event.continuous) || !ModsMatch(rule.mods, event.mods) ||
-          !rule.apps.Allows(app)) {
+      if (rule.change == ScrollRule::kWatch || rule.Shapes() || !rule.Takes(event.continuous) ||
+          !ModsMatch(rule.mods, event.mods) || !rule.apps.Allows(app)) {
         continue;
       }
       if (rule.change == ScrollRule::kDrop) {
@@ -1280,6 +1388,31 @@ class Engine {
       outcome.flipY = rule.change == ScrollRule::kInvert || rule.change == ScrollRule::kInvertY;
       if (outcome.flipX) dx = -dx;
       if (outcome.flipY) dy = -dy;
+      break;
+    }
+    for (const auto &rule : rules->scrolls) {
+      if (!rule.Shapes() || !rule.Takes(event.continuous) || !ModsMatch(rule.mods, event.mods) ||
+          !rule.apps.Allows(app)) {
+        continue;
+      }
+      // Only which way it went is kept of a notch: how far macOS took it,
+      // faster as the wheel turns faster, is what is being taken away.
+      int signX = dx > 0 ? 1 : dx < 0 ? -1 : 0, signY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+      if (rule.change == ScrollRule::kEven) {
+        outcome.action = Outcome::kChange;
+        outcome.setLines = true;
+        outcome.linesX = signX * rule.lines;
+        outcome.linesY = signY * rule.lines;
+        dx = outcome.linesX * kPointsPerLine;
+        dy = outcome.linesY * kPointsPerLine;
+      } else if (signX != 0 || signY != 0) {
+        // The notch never reaches the app: the glide moves it instead.
+        outcome.action = Outcome::kDrop;
+        outcome.glide = true;
+        glide_.Add(signX * rule.points, signY * rule.points, rule.glideMs, event.at);
+        dx = signX * rule.points;
+        dy = signY * rule.points;
+      }
       break;
     }
     for (const auto &rule : rules->scrolls) {
@@ -1310,6 +1443,11 @@ class Engine {
     }
     return outcome;
   }
+
+  // The next frame of a smooth notch's glide, at `at`: how far to scroll on
+  // each axis, in points; whether there is more to come.
+  bool GlideFrame(double at, int *dx, int *dy) { return glide_.Step(at, dx, dy); }
+  bool Gliding() const { return glide_.Running(); }
 
   // A media key pressed or let go of: dropped if a rule swallows it. One
   // held down goes up the way it went down, whatever the rules are now.
@@ -1480,6 +1618,8 @@ class Engine {
     uint64_t device = 0;
   };
   std::map<std::string, Scrolled> scrolled_;
+  // A smooth notch's glide under way.
+  Glide glide_;
   // The combo key held down, with the rule it went down by, when, and
   // whether anything else was pressed since.
   struct Held {
