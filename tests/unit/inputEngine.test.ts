@@ -36,7 +36,8 @@ interface Binding {
 type Extra =
   | { x: number; y: number }
   | { dx: number; dy: number; continuous: boolean; device: string }
-  | { ended: string };
+  | { ended: string }
+  | { text: string; before: string };
 
 type Matched = [kind: string, id: string] | [kind: string, id: string, Extra];
 
@@ -1865,5 +1866,170 @@ describe('the key lock', () => {
       ['down', 'q'],
       ['up', 'q'],
     ]);
+  });
+});
+
+describe('words followed as they are typed', () => {
+  const words = (extra: Partial<InputRules> = {}) =>
+    rulesOf({
+      words: [{ id: 'names', lead: ':' }],
+      ...extra,
+    });
+  const notes = 'com.example.notes';
+
+  it('says each change of the word after its lead', () => {
+    assert.deepEqual(matches(play(words(), typing('hi :th'))), [
+      ['word', 'names', { text: 't', before: 'hi ' }],
+      ['word', 'names', { text: 'th', before: 'hi ' }],
+    ]);
+  });
+
+  it('says the lead alone as nothing, and a word that ends once', () => {
+    const done = play(words(), typing(':ab cd'));
+    assert.deepEqual(matches(done), [
+      ['word', 'names', { text: 'a', before: '' }],
+      ['word', 'names', { text: 'ab', before: '' }],
+      ['word', 'names'],
+    ]);
+  });
+
+  it('follows delete: back over the word, then over the lead', () => {
+    const events: Event[] = [
+      ...typing(':ab'),
+      { type: 'down', key: 51, app: notes },
+      { type: 'down', key: 51, app: notes },
+      { type: 'down', key: 51, app: notes },
+      ...typing('c'),
+    ];
+    assert.deepEqual(matches(play(words(), events)), [
+      ['word', 'names', { text: 'a', before: '' }],
+      ['word', 'names', { text: 'ab', before: '' }],
+      ['word', 'names', { text: 'a', before: '' }],
+      ['word', 'names'],
+    ]);
+  });
+
+  it('gives at most 16 characters of what came before', () => {
+    const done = play(words(), typing('0123456789abcdefghij :x'));
+    assert.deepEqual(matches(done), [
+      ['word', 'names', { text: 'x', before: '56789abcdefghij ' }],
+    ]);
+  });
+
+  it('ends with Escape, a shortcut, a click or Secure Input', () => {
+    for (const end of [
+      { type: 'down', key: 53, chars: '\u001b', app: notes },
+      { type: 'down', key: 8, mods: ['cmd'], chars: 'c', app: notes },
+    ] as Event[]) {
+      assert.deepEqual(matches(play(words(), [...typing(':ab'), end])), [
+        ['word', 'names', { text: 'a', before: '' }],
+        ['word', 'names', { text: 'ab', before: '' }],
+        ['word', 'names'],
+      ]);
+    }
+    for (const end of [
+      { type: 'pointer' },
+      { type: 'secure', on: true },
+    ] as Event[]) {
+      const done = play(words(), [...typing(':ab'), end, ...typing('c')]);
+      assert.deepEqual(matches(done).slice(2), [['word', 'names']]);
+    }
+  });
+
+  it('says nothing of what is typed under Secure Input', () => {
+    const done = play(words(), [
+      { type: 'secure', on: true },
+      ...typing(':abc'),
+    ]);
+    assert.deepEqual(matches(done), []);
+  });
+
+  it('is kept to its apps, and ends as another app is typed in', () => {
+    const only = rulesOf({
+      words: [
+        { id: 'names', lead: ':', apps: { except: ['com.example.term'] } },
+      ],
+    });
+    assert.deepEqual(
+      matches(play(only, typing(':ab', 'com.example.term'))),
+      [],
+    );
+    const done = play(only, [
+      ...typing(':a'),
+      ...typing('x', 'com.example.mail'),
+    ]);
+    assert.deepEqual(matches(done), [
+      ['word', 'names', { text: 'a', before: '' }],
+      ['word', 'names'],
+    ]);
+  });
+
+  it('a word too long is no longer followed', () => {
+    const done = play(words(), typing(`:${'a'.repeat(33)}`));
+    const said = matches(done);
+    assert.equal(said.length, 33);
+    assert.deepEqual(said.at(-1), ['word', 'names']);
+  });
+
+  it('a key swallowed with forget ends the word; one without keeps it', () => {
+    const rules = words({
+      swallow: [
+        { id: 'down', key: 125 },
+        { id: 'pick', key: 36, forget: true },
+      ],
+    });
+    const done = play(rules, [
+      ...typing(':ab'),
+      { type: 'down', key: 125, app: notes },
+      { type: 'up', key: 125, app: notes },
+      { type: 'down', key: 36, chars: '\r', app: notes },
+      { type: 'up', key: 36, app: notes },
+      ...typing('c'),
+    ]);
+    assert.deepEqual(matches(done), [
+      ['word', 'names', { text: 'a', before: '' }],
+      ['word', 'names', { text: 'ab', before: '' }],
+      ['down', 'down'],
+      ['up', 'down'],
+      ['down', 'pick'],
+      ['word', 'names'],
+      ['up', 'pick'],
+    ]);
+    assert.equal(done.at(-2)?.typed, 'c');
+  });
+
+  it('a rule taken away is forgotten without a word', () => {
+    const done = play(words(), [
+      ...typing(':a'),
+      { type: 'rules', rules: rulesOf({}) },
+      ...typing('b'),
+      { type: 'rules', rules: words() },
+      ...typing(' '),
+    ]);
+    assert.deepEqual(matches(done), [
+      ['word', 'names', { text: 'a', before: '' }],
+    ]);
+  });
+
+  it('reads only what the checker lets through', () => {
+    assert.equal(binding!.parse(words()), null);
+    const good = JSON.parse(words()) as Record<string, unknown>;
+    for (const lead of ['a', '::', ' ', '', '\u0007', 5]) {
+      const bad = { ...good, words: [{ id: 'w', lead }] };
+      assert.notEqual(binding!.parse(JSON.stringify(bad)), null, String(lead));
+      assert.equal(checkInputRules(bad).ok, false);
+    }
+    const many = {
+      ...good,
+      words: Array.from({ length: 9 }, (_, i) => ({ id: `w${i}`, lead: ':' })),
+    };
+    assert.notEqual(binding!.parse(JSON.stringify(many)), null);
+    assert.equal(checkInputRules(many).ok, false);
+    const forget = {
+      ...good,
+      swallow: [{ id: 's', key: 36, forget: 'yes' }],
+    };
+    assert.notEqual(binding!.parse(JSON.stringify(forget)), null);
+    assert.equal(checkInputRules(forget).ok, false);
   });
 });

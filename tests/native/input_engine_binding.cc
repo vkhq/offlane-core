@@ -238,6 +238,13 @@ napi_value Run(napi_env env, napi_callback_info info) {
         Quote(match.ended, &out);
         out += "}";
       }
+      if (match.hasWord) {
+        out += ",{\"text\":";
+        Quote(match.text, &out);
+        out += ",\"before\":";
+        Quote(match.before, &out);
+        out += "}";
+      }
       out += "]";
     }
     out += "],\"typed\":";
