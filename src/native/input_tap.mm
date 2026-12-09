@@ -28,6 +28,10 @@
 
 #include "input_engine.hpp"
 
+// Turns Caps Lock on or off, for a combo key pressed alone; in
+// caps_lock.mm.
+bool ToggleCapsLock();
+
 namespace {
 
 napi_value TapNull(napi_env env) { napi_value v; napi_get_null(env, &v); return v; }
@@ -305,6 +309,34 @@ CGEventRef MediaPressed(CGEventRef event) {
   }
 }
 
+// ---- What a combo key does alone
+
+// Presses a key and lets it go, just after the event the tap is handling.
+// The events carry this process's id, so the tap lets them through as
+// Offlane's own.
+void PressKey(CGEventTapProxy proxy, int key, uint32_t mods) {
+  CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+  for (bool down : {true, false}) {
+    CGEventRef event = CGEventCreateKeyboardEvent(source, (CGKeyCode)key, down);
+    if (!event) continue;
+    CGEventSetFlags(event, MasksOf(mods));
+    CGEventTapPostEvent(proxy, event);
+    CFRelease(event);
+  }
+  if (source) CFRelease(source);
+}
+
+void Pressed(CGEventTapProxy proxy, const input::Outcome &outcome) {
+  if (outcome.press == input::Outcome::kPressKey) {
+    PressKey(proxy, outcome.pressKey, outcome.pressMods);
+  } else if (outcome.press == input::Outcome::kPressCapsLock) {
+    // Off the tap's thread: the tap mustn't wait on the HID system.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+      ToggleCapsLock();
+    });
+  }
+}
+
 CGEventRef Tapped(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
   if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
     // macOS turns a tap off if it seems slow; it is turned straight back on,
@@ -346,6 +378,7 @@ CGEventRef Tapped(CGEventTapProxy proxy, CGEventType type, CGEventRef event, voi
   input::Outcome outcome = gEngine.Key(key, app);
   SendMatches(outcome.matches, app);
   if (!gActive) return event;
+  Pressed(proxy, outcome);
   if (outcome.action == input::Outcome::kDrop) return nullptr;
   if (outcome.action == input::Outcome::kChange) {
     CGEventSetIntegerValueField(event, kCGKeyboardEventKeycode, outcome.key);

@@ -51,6 +51,27 @@ export interface RemapRule {
   apps?: AppFilter;
 }
 
+/** What a combo key does when it is pressed and let go of quickly, alone:
+ *  presses one key (with any modifiers), or turns Caps Lock on or off. */
+export type ComboAlone = { key: number; mods?: Modifier[] } | 'caps-lock';
+
+/** One key that, while it is held, adds modifiers to every other key
+ *  pressed: never reaching the app itself. Let go of within `ms` with
+ *  nothing pressed meanwhile, it does `alone`, if given. A modifier key
+ *  can't be one, so macOS is first told to send a spare key in its place
+ *  where it should be (src/tweaks/comboKey.ts). */
+export interface ComboRule {
+  id: string;
+  hold: number;
+  mods: Modifier[];
+  alone?: ComboAlone;
+  ms: number;
+}
+
+export function isComboRule(rule: RemapRule | ComboRule): rule is ComboRule {
+  return 'hold' in rule;
+}
+
 /** A key that never reaches the app: said as it goes down and as it comes
  *  up, so a feature can time how long it is held. */
 export interface SwallowRule {
@@ -147,7 +168,7 @@ export interface ScrollRule {
 export interface InputRules {
   v: typeof INPUT_RULES_VERSION;
   keys: (KeyRule | DoubleTapRule)[];
-  remaps: RemapRule[];
+  remaps: (RemapRule | ComboRule)[];
   swallow: (SwallowRule | MediaSwallowRule)[];
   expansions: {
     triggers: ExpansionTrigger[];
@@ -169,6 +190,10 @@ export const INPUT_LIMITS = {
   idLength: 128,
   delimiters: 16,
   doubleMs: { min: 100, max: 1000 },
+  /** Only one key can stand for modifiers at a time. */
+  combos: 1,
+  /** How quickly a combo key must be let go of to count as pressed alone. */
+  comboMs: { min: 100, max: 1000 },
   /** The highest button number macOS gives. */
   button: 31,
   /** How often a drag or scrolling may be said, and how often when a rule
@@ -360,8 +385,45 @@ function readStroke(
   return withMods({ key }, readMods(value.mods, where));
 }
 
-function readRemap(value: unknown, where: string, ids: Set<string>): RemapRule {
+function readCombo(
+  value: Record<string, unknown>,
+  where: string,
+  ids: Set<string>,
+): ComboRule {
+  onlyFields(value, ['id', 'hold', 'mods', 'alone', 'ms'], where);
+  const id = readId(value.id, where, ids);
+  const hold = readKey(value.hold, where);
+  if (MODIFIER_KEYS.has(hold))
+    refuse(where, 'a modifier key can’t be held for others');
+  const mods = readMods(value.mods, where);
+  // Fn alone isn't a combination any app listens for.
+  if (!mods?.some((m) => m !== 'fn')) refuse(where, 'a combo needs modifiers');
+  const ms = value.ms;
+  if (
+    typeof ms !== 'number' ||
+    !Number.isFinite(ms) ||
+    ms < INPUT_LIMITS.comboMs.min ||
+    ms > INPUT_LIMITS.comboMs.max
+  ) {
+    refuse(where, 'bad time');
+  }
+  const rule: ComboRule = { id, hold, mods, ms };
+  if (value.alone === 'caps-lock') rule.alone = 'caps-lock';
+  else if (value.alone !== undefined) {
+    // It may press the key held itself: what Offlane presses goes past the
+    // tap, so it doesn't start holding again.
+    rule.alone = readStroke(value.alone, `${where} alone`);
+  }
+  return rule;
+}
+
+function readRemap(
+  value: unknown,
+  where: string,
+  ids: Set<string>,
+): RemapRule | ComboRule {
   if (!isRecord(value)) refuse(where, 'not an object');
+  if ('hold' in value) return readCombo(value, where, ids);
   onlyFields(value, ['id', 'from', 'to', 'apps'], where);
   const id = readId(value.id, where, ids);
   return withApps(
@@ -588,6 +650,19 @@ export function checkInputRules(value: unknown): Checked<InputRules> {
     const swallow = readList(value.swallow, 'swallow', INPUT_LIMITS.rules).map(
       (rule, i) => readSwallow(rule, `swallow ${i}`, ids),
     );
+    const combos = remaps.filter(isComboRule);
+    if (combos.length > INPUT_LIMITS.combos) {
+      refuse('remaps', 'too many combos');
+    }
+    // A key held for modifiers is that rule's alone: nothing else may
+    // change or drop it.
+    for (const combo of combos) {
+      const taken = [
+        ...remaps.flatMap((rule) => (isComboRule(rule) ? [] : [rule.from.key])),
+        ...swallow.flatMap((rule) => (isMediaRule(rule) ? [] : [rule.key])),
+      ];
+      if (taken.includes(combo.hold)) refuse('remaps', 'combo key used twice');
+    }
     const expansions = value.expansions;
     if (!isRecord(expansions)) refuse('expansions', 'not an object');
     onlyFields(expansions, ['triggers', 'delimiter'], 'expansions');
@@ -654,7 +729,7 @@ export function accessNeeded(rules: InputRules): InputAccess[] {
  *  puts the feature's name in front of each. */
 export interface RulesPart {
   keys?: (KeyRule | DoubleTapRule)[];
-  remaps?: RemapRule[];
+  remaps?: (RemapRule | ComboRule)[];
   swallow?: (SwallowRule | MediaSwallowRule)[];
   triggers?: ExpansionTrigger[];
   /** Only the feature that gives triggers sets this. */
@@ -702,9 +777,9 @@ function sameScrolling(a: ScrollRule, b: ScrollRule): boolean {
 /**
  * Merges every feature's part into one set of rules, each id prefixed with
  * its feature's name. Refused, naming the feature, if two features would
- * drop or change the same key or drop the same media key, drop the same mouse button, or change the
- * same scrolling, or set different delimiters: each has one owner, so
- * neither silently wins.
+ * drop or change the same key, hold the same key for modifiers, drop the
+ * same media key or mouse button, change the same scrolling, or set
+ * different delimiters: each has one owner, so neither silently wins.
  */
 export function mergeRules(
   parts: ReadonlyMap<string, RulesPart>,
@@ -717,12 +792,17 @@ export function mergeRules(
   const mediaBy: { media: MediaKey; owner: string }[] = [];
   const buttonsBy: { rule: ButtonRule; owner: string }[] = [];
   const scrollingBy: { rule: ScrollRule; owner: string }[] = [];
+  // The key held for modifiers, whatever else is held with it.
+  let heldBy: { key: number; owner: string } | null = null;
   let delimiterOwner: string | null = null;
   const prefix = (owner: string, id: unknown) =>
     `${owner}${OWNER_SEPARATOR}${String(id)}`;
   for (const [owner, part] of parts) {
     if (!isOwnerName(owner)) return { ok: false, error: 'bad feature name' };
     const take = (stroke: { key: number; mods?: Modifier[] }) => {
+      if (heldBy && heldBy.owner !== owner && heldBy.key === stroke.key) {
+        return heldBy.owner;
+      }
       const other = takenBy.find(
         (t) => t.owner !== owner && sameStroke(t.stroke, stroke),
       );
@@ -734,6 +814,22 @@ export function mergeRules(
       rules.keys.push({ ...rule, id: prefix(owner, rule.id) });
     }
     for (const rule of part.remaps ?? []) {
+      if (isComboRule(rule)) {
+        // Only one key stands for modifiers, so a second is refused even on
+        // another key.
+        const other =
+          (heldBy && heldBy.owner !== owner ? heldBy : undefined) ??
+          takenBy.find((t) => t.owner !== owner && t.stroke.key === rule.hold);
+        if (other) {
+          return {
+            ok: false,
+            error: `${owner}: key already used by ${other.owner}`,
+          };
+        }
+        heldBy = { key: rule.hold, owner };
+        rules.remaps.push({ ...rule, id: prefix(owner, rule.id) });
+        continue;
+      }
       const other = take(rule.from);
       if (other) {
         return { ok: false, error: `${owner}: key already used by ${other}` };
