@@ -337,6 +337,8 @@ void RegisterEdgeTray(napi_env env, napi_value exports);
 void RegisterButtonMapper(napi_env env, napi_value exports);
 // The modifiers held now, for Window Cycler (window_cycler.mm).
 void RegisterWindowCycler(napi_env env, napi_value exports);
+// Where the caret is in the field being typed in (caret.mm).
+void RegisterCaret(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -371,5 +373,6 @@ NAPI_MODULE_INIT() {
   RegisterEdgeTray(env, exports);
   RegisterButtonMapper(env, exports);
   RegisterWindowCycler(env, exports);
+  RegisterCaret(env, exports);
   return exports;
 }

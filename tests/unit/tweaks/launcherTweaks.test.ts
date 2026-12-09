@@ -14,6 +14,7 @@ import type { LauncherSettings } from '../../../shared/launcher/types';
 import {
   HOLD_TO_QUIT,
   COMBO_KEY,
+  CHARACTER_NAMES,
   CLICK_CHATTER_FILTER,
   KEY_CHATTER_FILTER,
   PLAY_KEY_GUARD,
@@ -43,6 +44,7 @@ const CORE_RUNS = [
   KEY_CHATTER_FILTER,
   CLICK_CHATTER_FILTER,
   WINDOW_CYCLER,
+  CHARACTER_NAMES,
 ];
 const LAUNCHER_SPECS = TWEAK_SPECS.filter(
   (one) => !CORE_RUNS.includes(one) && one.id !== TYPED_EXPANSIONS.id,

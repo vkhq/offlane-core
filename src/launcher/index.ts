@@ -90,7 +90,8 @@ import { parseScope } from '../../shared/launcher/query';
 import { byScore } from '../../shared/launcher/rank';
 import { addSearch } from '../../shared/launcher/pastSearches';
 import { pillView, type PillView } from '../../shared/launcher/pill';
-import type { Acted } from '../../shared/launcher/effects';
+import type { Acted, Effect } from '../../shared/launcher/effects';
+import type { CharacterMatch } from '../../shared/launcher/characters/search';
 import type { OverlayView } from '../../shared/launcher/overlay';
 import {
   type ActionDescriptor,
@@ -618,9 +619,9 @@ export interface LauncherService {
   tidy: LauncherTidy;
   /** Saving and forgetting the displays' arrangement, for its tweak. */
   displays: Pick<DisplayKeeper, 'save' | 'forget'>;
-  /** Overlays on its screen, for tweaks that show a HUD: shown in place of
-   *  any with the same id, and whether it was asked for. A press on one
-   *  whose clicks don't go through calls `onPress`. */
+  /** Overlays on its screen, for tweaks that show a HUD or a list: shown
+   *  in place of any with the same id, and whether it was asked for. A
+   *  press on one comes to `onPress`, with the row's id or null. */
   overlays: {
     show(view: OverlayView, onPress?: (itemId: string | null) => void): boolean;
     hide(id: string): void;
@@ -631,6 +632,18 @@ export interface LauncherService {
     WindowList,
     'byUse' | 'bringForward' | 'cyclerImage' | 'cyclerClosed'
   >;
+  /** Character Finder's characters, for finding one by name while typing
+   *  in another app: what a name finds, remembering one as used, and
+   *  putting one in place of what was typed (an `expand` effect). */
+  characterNames: {
+    find(name: string, limit: number): CharacterMatch[];
+    used(character: string): void;
+    /** Whether keys can be pressed and pasted in the app in front now. */
+    pasteReady(): boolean;
+    /** Whether a password field, say, has the keyboard to itself now. */
+    secureInput(): boolean;
+    carryOut(effect: Extract<Effect, { kind: 'expand' }>): Promise<boolean>;
+  };
   /** What macOS lets the launcher do, read without asking. */
   permissions(): PermissionRow[];
   /** Gets it ready to answer at once, while it is on: the list of apps
@@ -3243,6 +3256,13 @@ export function createLauncherService(
       hide: (id) => face.hideOverlay?.(id),
     },
     windows: windowList,
+    characterNames: {
+      find: (name, limit) => characters.find(name, limit),
+      used: (character) => characters.usedByName(character),
+      pasteReady: () => face.pasteReady(),
+      secureInput: () => deps.native()?.secureInput() ?? true,
+      carryOut: (effect) => fx.now(effect),
+    },
     permissions: () => permissions.list(),
     warm: async () => {
       if (!on) return;

@@ -4,6 +4,7 @@
 // settings, so the app's pages can load it. A tweak's id never changes once
 // shipped: what the person turned on is kept by it.
 import { EXPIRY_MINUTES } from '../launcher/clipboard/expiry';
+import { NAME_OPTIONS } from '../launcher/characters/typing';
 import { EXPANSION_OPTIONS } from '../launcher/expansions';
 import { BUTTON_MAPPER_OPTIONS } from './buttonMapper';
 import { COMBO_OPTIONS } from './comboKey';
@@ -113,6 +114,17 @@ export const TYPED_EXPANSIONS: TweakSpec = {
   options: EXPANSION_OPTIONS,
 };
 
+export const CHARACTER_NAMES: TweakSpec = {
+  id: 'character-names',
+  group: 'keyboard',
+  title: 'Characters by Name',
+  detail:
+    'Type : and two letters of a name in any app to pick an emoji or symbol from a list, while the launcher is on.',
+  // The list's keys are kept from the app, and the character is pasted.
+  needs: ['input-monitoring', 'accessibility'],
+  options: NAME_OPTIONS,
+};
+
 export const SPLIT_SCROLL: TweakSpec = {
   id: 'split-scroll',
   group: 'mouse',
@@ -213,6 +225,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   CLIPBOARD_EXPIRY,
   PLAY_KEY_GUARD,
   TYPED_EXPANSIONS,
+  CHARACTER_NAMES,
   SPLIT_SCROLL,
   BUTTON_MAPPER,
   HOLD_TO_QUIT,

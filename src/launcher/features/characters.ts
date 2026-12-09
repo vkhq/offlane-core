@@ -24,6 +24,10 @@ import {
 } from '../../../shared/launcher/characters/kept';
 import { characterLanguages } from '../../../shared/launcher/characters/language';
 import {
+  type CharacterMatch,
+  searchCharacters,
+} from '../../../shared/launcher/characters/search';
+import {
   CHARACTER_BASE,
   type CharacterSet,
   characterSet,
@@ -349,6 +353,22 @@ export class Characters {
       pop: true,
       toast: words.length > 0 ? 'Search words saved' : 'Search words removed',
     };
+  }
+
+  // ---- Found by name while typing in another app
+
+  /** The characters a name finds, best first, as the grid would find
+   *  them: with the person's own words, tone and those used lately. */
+  find(name: string, limit: number): CharacterMatch[] {
+    return searchCharacters(this.set(), name, this.deps.kept(), limit);
+  }
+
+  /** A character put in place of its name, remembered as used; nothing for
+   *  one Character Finder doesn't list. */
+  usedByName(character: string): void {
+    if (!this.set().byForm.has(character)) return;
+    this.used(character);
+    this.refresh();
   }
 
   // ---- Ending
