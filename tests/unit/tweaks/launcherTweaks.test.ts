@@ -13,6 +13,7 @@ import type { DisplayPlace } from '../../../shared/launcher/displays';
 import type { LauncherSettings } from '../../../shared/launcher/types';
 import {
   HOLD_TO_QUIT,
+  COMBO_KEY,
   PLAY_KEY_GUARD,
   SPLIT_SCROLL,
   TWEAK_SPECS,
@@ -35,6 +36,8 @@ const LAUNCHER_SPECS = TWEAK_SPECS.filter(
     one !== SPLIT_SCROLL &&
     one !== HOLD_TO_QUIT &&
     one.id !== TYPED_EXPANSIONS.id,
+    one.id !== TYPED_EXPANSIONS.id &&
+    one !== COMBO_KEY,
 );
 
 const place = (id: number, x: number): DisplayPlace => ({

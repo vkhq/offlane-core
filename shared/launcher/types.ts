@@ -28,6 +28,7 @@ import type { GaugeId } from '../system/gauges';
 import type { SwitchStatus } from './lastWindow';
 import type { BrightnessStatus } from './brightness';
 import type { SpeakToTypeStatus } from './speakToType';
+import type { ComboShown } from '../tweaks/comboKey';
 import type { FileIndexStatus } from './fileIndex';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
@@ -483,6 +484,9 @@ export interface LauncherState {
   /** The step of the first-run walkthrough to show over the launcher, or
    *  null: it is done, or was skipped. */
   walkthrough: Walkthrough | null;
+  /** While Combo Key runs, hotkeys made of its modifiers are shown with ✦
+   *  (formatAccelerator in hotkey.ts); null while it doesn't. */
+  comboKey: ComboShown | null;
 }
 
 /** The launcher's settings, kept in launcher.json (Settings › Launcher). */
