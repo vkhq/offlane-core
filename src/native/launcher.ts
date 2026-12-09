@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+import type { LauncherKeys } from '../../shared/core/launcherApi';
 import type { RunningApp } from '../../shared/launcher/appActions';
 import type {
   BatteryHealthCounts,
@@ -51,9 +52,7 @@ export interface LauncherNative {
   /** Presses keys in the app in front. The last four are for a typed
    *  expansion, and are missing from a native part built before it: then
    *  it answers false. */
-  postKeys(
-    keys: 'cmd+v' | 'cmd+c' | 'left' | 'delete' | 'space' | 'tab' | 'return',
-  ): boolean;
+  postKeys(keys: LauncherKeys): boolean;
   /** Whether a password field, say, has the keyboard to itself. */
   secureInput(): boolean;
   /** Whether macOS lets Offlane control an app; it isn't asked. */

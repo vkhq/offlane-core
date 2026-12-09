@@ -1558,6 +1558,13 @@ export function composeCore(options: ComposeOptions): Core {
         tools: () => launcherTools,
         toolAction: (toolId) => toolModules.launches.get(toolId)?.action,
       },
+      // A launcher of its own pastes and reads the selection through the
+      // core, which holds Offlane's Accessibility; never in the tests'
+      // hidden mode, where no key may reach the person's apps.
+      access: {
+        native: deps.hidden ? () => null : launcherNative,
+        openUrl: (url) => (options.open ?? macOpen)([url]),
+      },
     });
     // Pad's pages live in the launcher's database, which the service owns.
     addPadMethods(registry, { pad: service.pad });
