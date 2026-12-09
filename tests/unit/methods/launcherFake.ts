@@ -25,6 +25,14 @@ export function fakeLauncherService() {
   const schemes = { schemes: [], chosen: 'offlane', appearance: 'dark' };
   const saved = { view: schemes, id: 'custom-1' };
   const none = { sessions: 0, completed: 0, worked: 0 };
+  const nothingSpoken = { words: 0, goes: 0, ms: 0 };
+  const speakStats = {
+    today: nothingSpoken,
+    week: nothingSpoken,
+    all: nothingSpoken,
+    days: [],
+    perMinute: null,
+  };
   const work = {
     running: null,
     lists: [],
@@ -126,6 +134,13 @@ export function fakeLauncherService() {
       remove: answer('schemes.remove', schemes),
       importFrom: answer('schemes.importFrom', saved),
       switchTo: answer('schemes.switchTo', schemes),
+    },
+    speakHistory: {
+      page: answer('speakHistory.page', { entries: [], more: false }),
+      remove: answer('speakHistory.remove', true),
+      clear: answer('speakHistory.clear'),
+      stats: answer('speakHistory.stats', speakStats),
+      clearStats: answer('speakHistory.clearStats', speakStats),
     },
     workSessions: {
       state: answer('workSessions.state', work),

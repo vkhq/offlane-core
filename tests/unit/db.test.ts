@@ -103,7 +103,7 @@ describe('the launcher database', () => {
     const row = db.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(row.value, '7');
+    assert.equal(row.value, '8');
     db.close();
   });
 
@@ -126,6 +126,8 @@ describe('the launcher database', () => {
       ALTER TABLE clip DROP COLUMN text_tries;
       ALTER TABLE clip DROP COLUMN text_retry_at;
       ALTER TABLE clip DROP COLUMN text_engine;
+      DROP TABLE speech;
+      DROP TABLE speech_day;
       UPDATE meta SET value = '1' WHERE key = 'schema';
     `);
     db.close();
@@ -139,7 +141,7 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '7');
+    assert.equal(schema.value, '8');
     again.close();
   });
 
@@ -161,6 +163,8 @@ describe('the launcher database', () => {
       ALTER TABLE clip DROP COLUMN text_tries;
       ALTER TABLE clip DROP COLUMN text_retry_at;
       ALTER TABLE clip DROP COLUMN text_engine;
+      DROP TABLE speech;
+      DROP TABLE speech_day;
       UPDATE meta SET value = '2' WHERE key = 'schema';
     `);
     db.close();
@@ -193,6 +197,8 @@ describe('the launcher database', () => {
       ALTER TABLE clip DROP COLUMN text_tries;
       ALTER TABLE clip DROP COLUMN text_retry_at;
       ALTER TABLE clip DROP COLUMN text_engine;
+      DROP TABLE speech;
+      DROP TABLE speech_day;
       UPDATE meta SET value = '3' WHERE key = 'schema';
     `);
     db.close();
@@ -209,7 +215,7 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '7');
+    assert.equal(schema.value, '8');
     again.close();
   });
 
@@ -222,6 +228,8 @@ describe('the launcher database', () => {
       DROP TABLE pad_picture;
       ALTER TABLE snippet DROP COLUMN tags;
       ALTER TABLE snippet DROP COLUMN format;
+      DROP TABLE speech;
+      DROP TABLE speech_day;
       UPDATE meta SET value = '5' WHERE key = 'schema';
     `);
     db.close();
@@ -243,7 +251,7 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '7');
+    assert.equal(schema.value, '8');
     again.close();
   });
 
@@ -253,6 +261,8 @@ describe('the launcher database', () => {
     db.sql.exec(`
       ALTER TABLE snippet DROP COLUMN tags;
       ALTER TABLE snippet DROP COLUMN format;
+      DROP TABLE speech;
+      DROP TABLE speech_day;
       UPDATE meta SET value = '6' WHERE key = 'schema';
     `);
     db.sql
@@ -275,8 +285,50 @@ describe('the launcher database', () => {
     const schema = again.sql
       .prepare("SELECT value FROM meta WHERE key = 'schema'")
       .get() as { value: string };
-    assert.equal(schema.value, '7');
+    assert.equal(schema.value, '8');
     again.close();
+  });
+
+  test('one from the seventh version gains Speak to Type’s history, and keeps all', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    insertClip(db, 'kept');
+    db.sql.exec(`
+      DROP TABLE speech;
+      DROP TABLE speech_day;
+      UPDATE meta SET value = '7' WHERE key = 'schema';
+    `);
+    db.close();
+    const again = await open(dir);
+    const row = again.sql.prepare('SELECT body FROM clip').get() as {
+      body: Uint8Array;
+    };
+    assert.equal(again.unseal(row.body).toString(), 'kept');
+    again.sql
+      .prepare('INSERT INTO speech (at, ms, words, body) VALUES (1, 1, 1, ?)')
+      .run(again.seal('said'));
+    again.sql
+      .prepare(
+        'INSERT INTO speech_day (day, words, goes, ms) VALUES (0, 1, 1, 1)',
+      )
+      .run();
+    const schema = again.sql
+      .prepare("SELECT value FROM meta WHERE key = 'schema'")
+      .get() as { value: string };
+    assert.equal(schema.value, '8');
+    again.close();
+  });
+
+  test('lost keys aren’t made again over what was said', async () => {
+    const dir = newDir();
+    const db = await open(dir);
+    db.sql
+      .prepare('INSERT INTO speech (at, ms, words, body) VALUES (1, 1, 1, ?)')
+      .run(db.seal('said'));
+    db.sql.exec("DELETE FROM meta WHERE key = 'keys'");
+    db.close();
+    const opened = await openLauncherDb(dir, sealer);
+    assert.equal(!opened.ok && opened.problem, 'keys');
   });
 
   test('lost keys aren’t made again over Pad pages', async () => {

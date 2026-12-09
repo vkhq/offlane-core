@@ -1,9 +1,11 @@
 // The launcher's own database, userData/launcher/launcher.db, for what it
 // keeps that is private: what was copied (clipboard history), the person's
-// snippets and Pad pages, and the text read from their screenshots. Content is encrypted before it is written, and only metadata
-// (times, kinds, sizes, pin flags, the app's name, counts) is plain, so the
-// file says nothing of what was copied or saved. A snippet's name and keyword
-// are sealed too, as they say as much as its text.
+// snippets and Pad pages, the text read from their screenshots and what
+// Speak to Type heard them say. Content is encrypted before it is written,
+// and only metadata (times, kinds, sizes, pin flags, the app's name,
+// counts) is plain, so the file says nothing of what was copied, saved or
+// said. A snippet's name and keyword are sealed too, as they say as much as
+// its text.
 //
 // Two keys are made at random the first time: one encrypts content
 // (AES-256-GCM), the other gives each item a keyed hash (HMAC-SHA256) to find
@@ -70,7 +72,7 @@ export const DB_PATHS = [
 ] as const;
 
 /** Bumped with each change to the tables. */
-const SCHEMA = 7;
+const SCHEMA = 8;
 
 /** How sealed data starts, so a later format can be told apart. */
 const FORMAT = 1;
@@ -187,6 +189,7 @@ function createTables(sql: DatabaseSync): void {
       ${SNIPPET_EXTRAS}
       ${SCREENSHOT_TABLE}
       ${PAD_TABLES}
+      ${SPEECH_TABLES}
       INSERT INTO meta (key, value) VALUES ('schema', '${SCHEMA}');
     `),
   );
@@ -299,6 +302,29 @@ const PAD_TABLES = `
   );
   CREATE INDEX pad_picture_by_page ON pad_picture (page);`;
 
+/**
+ * What Speak to Type typed, and how much was spoken each day. What was said
+ * is sealed whole, with the app it went to and the engine that wrote it;
+ * what is plain says only that something was said, when, for how long and
+ * in how many words. A day's counts are plain, as they say nothing of what
+ * was said, and are kept apart so that the history can be turned off while
+ * they go on.
+ */
+const SPEECH_TABLES = `
+  CREATE TABLE speech (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    ms INTEGER NOT NULL,
+    words INTEGER NOT NULL,
+    body BLOB NOT NULL
+  );
+  CREATE TABLE speech_day (
+    day INTEGER PRIMARY KEY,
+    words INTEGER NOT NULL,
+    goes INTEGER NOT NULL,
+    ms INTEGER NOT NULL
+  );`;
+
 /** Brings a database of an older version up to this one, keeping all it
  *  holds, in one transaction: all of it is done, or none. */
 function migrate(sql: DatabaseSync, version: number): void {
@@ -325,6 +351,8 @@ function migrate(sql: DatabaseSync, version: number): void {
     if (version < 6) sql.exec(PAD_TABLES);
     // Version 7: snippets' tags and format.
     if (version < 7) sql.exec(SNIPPET_EXTRAS);
+    // Version 8: Speak to Type's history and statistics.
+    if (version < 8) sql.exec(SPEECH_TABLES);
     sql
       .prepare("UPDATE meta SET value = ? WHERE key = 'schema'")
       .run(String(SCHEMA));
@@ -370,7 +398,8 @@ async function unwrapKeys(
     sql.prepare('SELECT 1 FROM clip LIMIT 1').get() ||
     sql.prepare('SELECT 1 FROM snippet LIMIT 1').get() ||
     sql.prepare('SELECT 1 FROM screenshot LIMIT 1').get() ||
-    sql.prepare('SELECT 1 FROM pad_page LIMIT 1').get()
+    sql.prepare('SELECT 1 FROM pad_page LIMIT 1').get() ||
+    sql.prepare('SELECT 1 FROM speech LIMIT 1').get()
   ) {
     return null;
   }

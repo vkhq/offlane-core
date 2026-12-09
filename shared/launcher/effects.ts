@@ -23,6 +23,9 @@ export interface ExpansionContent {
 /** A delimiter typed again after an expansion, as the key that types it. */
 export type ExpansionKey = 'space' | 'tab' | 'return';
 
+/** The sounds a screen plays when asked. */
+export type LauncherSound = 'listen-start' | 'listen-stop';
+
 /** Something only the screen can do. */
 export type Effect =
   /** Hides the panel. */
@@ -73,6 +76,9 @@ export type Effect =
   | { kind: 'dragOut'; files: string[] }
   /** A sound, for a timer nobody was told of. */
   | { kind: 'beep' }
+  /** A short sound that says something began or ended, chosen by the
+   *  screen: Speak to Type starting and stopping to listen. */
+  | { kind: 'sound'; sound: LauncherSound }
   /** A note beside the menu bar icon, for a while. */
   | { kind: 'menuBarNote'; text: string };
 

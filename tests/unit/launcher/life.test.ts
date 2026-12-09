@@ -744,6 +744,8 @@ describe(
         { speakToTypeVocabulary: 'Offlane' },
         { speakToTypeVocabulary: ['a\nb'] },
         { speakToTypeVocabulary: Array(101).fill('word') },
+        { speakToTypeHistory: 'off' },
+        { speakToTypeSounds: 0 },
       ];
       const settled = JSON.stringify(service.store.getSettings());
       for (const patch of bad) {
@@ -785,6 +787,22 @@ describe(
         'Offlane',
         'Siobhán',
       ]);
+      // Its history and sounds are turned off and on; off, the history is
+      // empty.
+      assert.ok(
+        'result' in
+          (await set({ speakToTypeHistory: false, speakToTypeSounds: false })),
+      );
+      assert.equal(service.store.getSettings().speakToTypeHistory, false);
+      assert.equal(service.store.getSettings().speakToTypeSounds, false);
+      assert.deepEqual(
+        await core.registry.call('launcher.speakToType.history', ctx, {}),
+        { result: { entries: [], more: false } },
+      );
+      assert.ok(
+        'result' in
+          (await set({ speakToTypeHistory: true, speakToTypeSounds: true })),
+      );
       // And the launcher's hotkey can't then be that key.
       const taken = await set({ hotkey: 'Control+Alt+K' });
       assert.ok('result' in taken);

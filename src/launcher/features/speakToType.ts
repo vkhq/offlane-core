@@ -18,6 +18,7 @@ import type {
 } from '../../../shared/helper/protocol';
 import { CAPTURE_RATE } from '../../../shared/helper/protocol';
 import type { InputMatch, RulesPart } from '../../../shared/input/rules';
+import type { LauncherSound } from '../../../shared/launcher/effects';
 import type { OverlayView } from '../../../shared/launcher/overlay';
 import {
   CaptureBuffer,
@@ -116,6 +117,9 @@ export interface SpeakToTypeDeps {
   /** Asks the launcher's screen for an overlay; whether it could. */
   overlay: (view: OverlayView) => boolean;
   hideOverlay: (id: string) => void;
+  /** Plays a sound as it starts and stops listening, if the person wants
+   *  them. */
+  sound?: (sound: LauncherSound) => void;
   /** What was heard, once the key is let go. */
   heard?: (capture: SpeakCapture) => void;
   /** What writes what is heard as words, and types them: given the sound
@@ -419,6 +423,15 @@ export class SpeakToType {
     // ⎋ now cancels.
     this.sync();
     this.draw(true);
+    this.play('listen-start');
+  }
+
+  private play(sound: LauncherSound): void {
+    try {
+      this.deps.sound?.(sound);
+    } catch (error) {
+      this.log(`The sound couldn’t be played: ${describe(error)}`);
+    }
   }
 
   private heardLine(go: number, line: CaptureLine): void {
@@ -498,6 +511,7 @@ export class SpeakToType {
     this.finishing.add(listening);
     listening.cancelLimit();
     this.deps.hideOverlay(SPEAK_HUD_ID);
+    this.play('listen-stop');
     // ⎋ goes back to the app.
     this.sync();
     await listening.watch.finish();
@@ -536,6 +550,7 @@ export class SpeakToType {
     listening.typing?.cancel();
     if (why) this.deps.overlay(refusalHud(why));
     else this.deps.hideOverlay(SPEAK_HUD_ID);
+    this.play('listen-stop');
     // ⎋ goes back to the app, if it is still listened for at all.
     if (this.given !== null) this.sync();
   }

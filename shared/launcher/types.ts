@@ -607,6 +607,12 @@ export interface LauncherSettings {
   /** Words and names it is likely to hear, spelled as the person spells
    *  them. */
   speakToTypeVocabulary: string[];
+  /** Whether what it typed is kept, to be read and searched again. On as
+   *  it starts; turned off, all of it is deleted. */
+  speakToTypeHistory: boolean;
+  /** Whether a sound is played as it starts and stops listening. On as it
+   *  starts. */
+  speakToTypeSounds: boolean;
 }
 
 /** Whether Offlane opens at login: macOS keeps it, and may want the person to

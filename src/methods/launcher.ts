@@ -46,6 +46,11 @@ import {
   MAX_SCHEME_TEXT,
 } from '../../shared/launcher/scheme';
 import { isWalkStep } from '../../shared/launcher/walkthrough';
+import {
+  isSpokenId,
+  SPOKEN_PAGE_MAX,
+  SPOKEN_QUERY_MAX,
+} from '../../shared/launcher/speakHistory';
 import { HISTORY_PAGE_MAX } from '../../shared/system/activity';
 import { isGaugeId } from '../../shared/system/gauges';
 import { isDisplayId, isPercent } from '../../shared/launcher/brightness';
@@ -114,6 +119,7 @@ export type LauncherMethodsService = Pick<
   | 'walkthroughNext'
   | 'walkthroughSkip'
   | 'schemes'
+  | 'speakHistory'
   | 'workSessions'
 > & {
   settings: Pick<
@@ -324,6 +330,34 @@ function checkWorkList(raw: unknown): Params<'launcher.workSessions.saveList'> {
 
 /** The most a list to save may hold, as JSON. */
 const MAX_WORK_LIST = 200_000;
+
+/** A page of Speak to Type's history: before an entry, matching a search,
+ *  and no more than a page may hold. */
+function checkSpokenPage(raw: unknown): Params<'launcher.speakToType.history'> {
+  const { before, query, limit } = only(raw ?? {}, [
+    'before',
+    'query',
+    'limit',
+  ]);
+  const checked: Params<'launcher.speakToType.history'> = {};
+  if (before !== undefined) {
+    if (!isSpokenId(before)) throw new Error('Invalid request');
+    checked.before = before;
+  }
+  if (query !== undefined) checked.query = text(query, SPOKEN_QUERY_MAX);
+  if (limit !== undefined) {
+    if (
+      typeof limit !== 'number' ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > SPOKEN_PAGE_MAX
+    ) {
+      throw new Error('Invalid request');
+    }
+    checked.limit = limit;
+  }
+  return checked;
+}
 
 /** A page of the Activity Board's history: after a time, as the page
  *  before said, and at most so many. */
@@ -1098,6 +1132,27 @@ export function launcherMethods({
       'launcher.fileIndex.removeFolder',
       (raw) => ({ folder: text(only(raw, ['folder']).folder, 1024) }),
       ({ folder }) => told(settings.removeIndexFolder(folder)),
+    ),
+    launcherMethod('launcher.speakToType.history', checkSpokenPage, (page) =>
+      service.speakHistory.page(page),
+    ),
+    launcherMethod(
+      'launcher.speakToType.remove',
+      (raw) => {
+        const { id } = only(raw, ['id']);
+        if (!isSpokenId(id)) throw new Error('Invalid request');
+        return { id };
+      },
+      async ({ id }) => ({ removed: await service.speakHistory.remove(id) }),
+    ),
+    launcherMethod('launcher.speakToType.clearHistory', none, () =>
+      service.speakHistory.clear(),
+    ),
+    launcherMethod('launcher.speakToType.stats', none, () =>
+      service.speakHistory.stats(),
+    ),
+    launcherMethod('launcher.speakToType.clearStats', none, () =>
+      service.speakHistory.clearStats(),
     ),
     launcherMethod('launcher.workSessions.state', none, () =>
       service.workSessions.state(),
