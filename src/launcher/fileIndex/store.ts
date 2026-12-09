@@ -150,6 +150,18 @@ export async function openFileIndex(dir: string): Promise<FileIndexDb> {
   return new FileIndexDb(sql);
 }
 
+/**
+ * Prepares `text`; a statement that writes reads its numbers as big ones.
+ * A write to the search table can leave SQLite's last row number at one of
+ * its own, past what a JavaScript number holds, which Node then refuses to
+ * hand back.
+ */
+function writer(sql: DatabaseSync, text: string): StatementSync {
+  const one = sql.prepare(text);
+  if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(text)) one.setReadBigInts(true);
+  return one;
+}
+
 export class FileIndexDb {
   private closed = false;
   private readonly statements = new Map<string, StatementSync>();
@@ -159,7 +171,7 @@ export class FileIndexDb {
   private prepared(text: string): StatementSync {
     let one = this.statements.get(text);
     if (!one) {
-      one = this.sql.prepare(text);
+      one = writer(this.sql, text);
       this.statements.set(text, one);
     }
     return one;
@@ -300,12 +312,11 @@ export class FileIndexDb {
       : '1';
     const params = roots.flatMap((root) => [root, ...inside(root)]);
     this.transaction(() => {
-      this.sql
-        .prepare(
-          `DELETE FROM entry_text WHERE rowid IN (SELECT id FROM entry WHERE ${where})`,
-        )
-        .run(...params);
-      this.sql.prepare(`DELETE FROM entry WHERE ${where}`).run(...params);
+      writer(
+        this.sql,
+        `DELETE FROM entry_text WHERE rowid IN (SELECT id FROM entry WHERE ${where})`,
+      ).run(...params);
+      writer(this.sql, `DELETE FROM entry WHERE ${where}`).run(...params);
     });
   }
 
