@@ -669,10 +669,14 @@ export interface LauncherMethods {
   // What needs Accessibility, done by the core for a launcher of its own,
   // so that only Offlane, never the launcher too, need be allowed it.
   /** Presses keys in the app in front: false if Offlane isn't allowed
-   *  Accessibility, a password field has the keyboard, or macOS refused. */
+   *  Accessibility, a password field has the keyboard, or macOS refused.
+   *  Given a list of up to `launcherKeysMax` keys, it presses them in order
+   *  as one call, stops at the first that fails, and answers how many were
+   *  pressed, so that a long typed expansion isn't cut short by the limit
+   *  on calls. */
   'launcher.postKeys': {
-    params: { keys: LauncherKeys };
-    result: { posted: boolean };
+    params: { keys: LauncherKeys | LauncherKeys[] };
+    result: { posted: boolean | number };
   };
   /** What is selected in an app's focused field: null if Offlane isn't
    *  allowed Accessibility, or the app doesn't say. */
@@ -702,6 +706,10 @@ export const launcherKeys = Object.freeze([
 ] as const);
 
 export type LauncherKeys = (typeof launcherKeys)[number];
+
+/** The most keys one `launcher.postKeys` call may press: enough for a long
+ *  keyword taken back and the cursor moved through a long snippet. */
+export const launcherKeysMax = 1024;
 
 export type LauncherMethodName = keyof LauncherMethods;
 

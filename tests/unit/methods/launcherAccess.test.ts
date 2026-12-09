@@ -16,7 +16,10 @@ import {
 } from '../../../src/methods/launcher';
 import type { LauncherNative } from '../../../src/native/launcher';
 import { errorCodes } from '../../../shared/core/errors';
-import { launcherKeys } from '../../../shared/core/launcherApi';
+import {
+  launcherKeys,
+  launcherKeysMax,
+} from '../../../shared/core/launcherApi';
 import { ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
 import {
@@ -53,6 +56,11 @@ function fakeNative(
   state: {
     trusted?: boolean;
     secure?: boolean;
+    /** The secure input check that first finds a password field, counting
+     *  from one; before it each finds none. */
+    secureFrom?: number;
+    /** The key posted that macOS refuses, counting from one. */
+    failAt?: number;
     selected?: string | null;
     /** What a prompt leaves: allowed or not. */
     grantedOnAsk?: boolean;
@@ -61,6 +69,8 @@ function fakeNative(
 ) {
   const asked: string[] = [];
   let trusted = state.trusted ?? true;
+  let checks = 0;
+  let posts = 0;
   const fail = () => {
     if (state.throws) throw new Error('native part failed');
   };
@@ -68,11 +78,15 @@ function fakeNative(
     secureInput: () => {
       fail();
       asked.push('secureInput');
+      checks++;
+      if (state.secureFrom !== undefined) return checks >= state.secureFrom;
       return state.secure ?? false;
     },
     postKeys: (keys: string) => {
       fail();
       asked.push(`postKeys ${keys}`);
+      posts++;
+      if (posts === state.failAt) return false;
       // As the native part does, it posts nothing unless allowed.
       return trusted;
     },
@@ -222,7 +236,11 @@ describe('pasting and the selection through the core', () => {
       { keys: 'cmd+v ' },
       { keys: 'cmd+shift+v' },
       { keys: 'a' },
-      { keys: ['cmd+v'] },
+      { keys: [] },
+      { keys: ['cmd+v', 'cmd+q'] },
+      { keys: ['cmd+v', 9] },
+      { keys: [['cmd+v']] },
+      { keys: { 0: 'cmd+v', length: 1 } },
       { keys: 9 },
       { keys: 'cmd+v', times: 2 },
       {},
@@ -234,6 +252,154 @@ describe('pasting and the selection through the core', () => {
       assert.equal(outcome.error.code, errorCodes.badParams);
     }
     assert.deepEqual(asked, []);
+  });
+
+  describe('a list of keys', () => {
+    const typed: (typeof launcherKeys)[number][] = [
+      'delete',
+      'delete',
+      'delete',
+      'cmd+v',
+      'left',
+      'left',
+    ];
+
+    for (const [who, ctx] of [
+      ['the app', app],
+      ['a launcher of its own', launcher],
+    ] as const) {
+      test(`is posted in order for ${who}, and says how many`, async () => {
+        const { native, asked } = fakeNative();
+        const { registry } = made(native);
+        const outcome = await registry.call('launcher.postKeys', ctx, {
+          keys: typed,
+        });
+        assert.deepEqual(result(outcome), { posted: typed.length });
+        assert.deepEqual(
+          asked.filter((one) => one.startsWith('postKeys')),
+          typed.map((keys) => `postKeys ${keys}`),
+        );
+      });
+    }
+
+    test('of one key answers a count too', async () => {
+      const { native } = fakeNative();
+      const { registry } = made(native);
+      assert.deepEqual(
+        result(
+          await registry.call('launcher.postKeys', app, { keys: ['cmd+v'] }),
+        ),
+        { posted: 1 },
+      );
+    });
+
+    test('may be as long as the cap, and no longer', async () => {
+      const { native, asked } = fakeNative();
+      const { registry } = made(native);
+      const most = Array.from(
+        { length: launcherKeysMax },
+        (_, at) => launcherKeys[at % launcherKeys.length],
+      );
+      assert.deepEqual(
+        result(await registry.call('launcher.postKeys', app, { keys: most })),
+        { posted: launcherKeysMax },
+      );
+      asked.length = 0;
+      const outcome = await registry.call('launcher.postKeys', app, {
+        keys: [...most, 'delete'],
+      });
+      assert.ok('error' in outcome);
+      assert.equal(outcome.error.code, errorCodes.badParams);
+      assert.deepEqual(asked, []);
+    });
+
+    test('counts as one call against the allowance', async () => {
+      let now = 0;
+      const { native } = fakeNative();
+      const { registry } = made(native, { now: () => now });
+      const keys = Array.from({ length: 1000 }, () => 'delete' as const);
+      // Far more keys than the burst allows one by one, in many calls.
+      for (let call = 0; call < 100; call++) {
+        assert.deepEqual(
+          result(await registry.call('launcher.postKeys', launcher, { keys })),
+          { posted: 1000 },
+          `${call}`,
+        );
+      }
+      // Still held to its cap on calls.
+      let refused = false;
+      for (let call = 0; call < 1_000 && !refused; call++) {
+        const outcome = result(
+          await registry.call('launcher.postKeys', launcher, { keys }),
+        );
+        refused = (outcome as { posted: number }).posted === 0;
+      }
+      assert.ok(refused);
+    });
+
+    test('stops when a password field takes the keyboard part way', async () => {
+      const { native, asked } = fakeNative({ secureFrom: 4 });
+      const { registry } = made(native);
+      const outcome = await registry.call('launcher.postKeys', launcher, {
+        keys: typed,
+      });
+      assert.deepEqual(result(outcome), { posted: 3 });
+      assert.deepEqual(asked, [
+        'secureInput',
+        'postKeys delete',
+        'secureInput',
+        'postKeys delete',
+        'secureInput',
+        'postKeys delete',
+        'secureInput',
+      ]);
+    });
+
+    test('stops at the first key macOS refuses', async () => {
+      const { native, asked } = fakeNative({ failAt: 2 });
+      const { registry } = made(native);
+      const outcome = await registry.call('launcher.postKeys', app, {
+        keys: ['cmd+v', 'left', 'left'],
+      });
+      assert.deepEqual(result(outcome), { posted: 1 });
+      assert.deepEqual(
+        asked.filter((one) => one.startsWith('postKeys')),
+        ['postKeys cmd+v', 'postKeys left'],
+      );
+    });
+
+    test('posts nothing where one key alone wouldn’t be', async () => {
+      for (const native of [
+        null,
+        fakeNative({ throws: true }).native,
+        fakeNative({ trusted: false }).native,
+        fakeNative({ secure: true }).native,
+        {} as unknown as LauncherNative,
+      ]) {
+        const { registry } = made(native);
+        assert.deepEqual(
+          result(
+            await registry.call('launcher.postKeys', launcher, {
+              keys: typed,
+            }),
+          ),
+          { posted: 0 },
+        );
+      }
+    });
+
+    test('is refused to a grant', async () => {
+      const { native, asked } = fakeNative();
+      const { registry } = made(native);
+      const outcome = await registry.call(
+        'launcher.postKeys',
+        context(grantPrincipal, new Set(scopes)),
+        { keys: typed },
+      );
+      assert.ok('error' in outcome);
+      assert.equal(outcome.error.code, errorCodes.forbidden);
+      assert.deepEqual(asked, []);
+    });
   });
 
   test('nothing is posted while a password field has the keyboard', async () => {
