@@ -22,6 +22,7 @@ import {
   CORE_PROBES,
   doneHud,
   HELPER_GRACE_MS,
+  SETTINGS_LIMIT_MS,
   HELPER_PROBES,
   homePath,
   lacksReason,
@@ -742,10 +743,10 @@ describe('a Permission Check run', () => {
     const screen = entryOf(report, 'core', 'screen-recording');
     assert.equal(screen.answer, 'denied');
     assert.equal(screen.after, 'denied');
-    assert.equal(screen.ms, ASK_LIMIT_MS);
+    assert.equal(screen.ms, SETTINGS_LIMIT_MS);
     assert.equal(screen.outcome, 'timeout');
     // Each of the three is watched no longer than its limit.
-    assert.ok(run.time.now() - before <= 3 * ASK_LIMIT_MS + 2 * 2500);
+    assert.ok(run.time.now() - before <= 3 * SETTINGS_LIMIT_MS + 2 * 2500);
   });
 
   test('one already granted isn’t watched, and is said to have needed no prompt', async () => {
@@ -762,7 +763,7 @@ describe('a Permission Check run', () => {
     const camera = entryOf(report, 'core', 'camera');
     assert.equal(camera.answer, 'denied');
     assert.equal(camera.outcome, 'refused');
-    assert.ok(run.time.now() - before < 3 * ASK_LIMIT_MS);
+    assert.ok(run.time.now() - before < 3 * SETTINGS_LIMIT_MS);
   });
 
   test('without the native part the core asks nothing, and the helper still does', async () => {
@@ -921,7 +922,7 @@ describe('a Permission Check run', () => {
     });
     const { report } = await run.feature.run();
     const accessibility = entryOf(report, 'helper', 'accessibility');
-    assert.equal(accessibility.ms, ASK_LIMIT_MS);
+    assert.equal(accessibility.ms, SETTINGS_LIMIT_MS);
     assert.equal(accessibility.outcome, 'timeout');
   });
 

@@ -45,6 +45,7 @@ import {
   reportNames,
   resultRows,
   savedWords,
+  SETTINGS_LIMIT_MS,
   SETTLE_STEP_MS,
   SETTLED_IN_SETTINGS,
   stepHud,
@@ -413,7 +414,7 @@ export class PermissionCheck {
       const settled = await this.settle(
         before,
         async () => this.coreStatus(permission),
-        ASK_LIMIT_MS - (this.now() - start),
+        SETTINGS_LIMIT_MS - (this.now() - start),
       );
       timedOut = !settled.changed;
     }
@@ -560,7 +561,7 @@ export class PermissionCheck {
       const settled = await this.settle(
         found.before,
         () => this.helperStatus(permission, helper),
-        ASK_LIMIT_MS - ms,
+        SETTINGS_LIMIT_MS - ms,
       );
       ms += settled.ms;
       timedOut = !settled.changed;

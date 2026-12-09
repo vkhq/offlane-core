@@ -171,6 +171,14 @@ export const ASK_LIMIT_MS = 30_000;
  *  may wait much longer. */
 export const HELPER_GRACE_MS = 5_000;
 
+/**
+ * The longest one asked for in System Settings is watched, from the
+ * request on: turning a switch on there may first need Touch ID or the
+ * password, which takes longer than a prompt's click. The watch ends as
+ * soon as the switch changes.
+ */
+export const SETTINGS_LIMIT_MS = 90_000;
+
 /** What macOS says of a permission. `limited` is less than asked for:
  *  Calendar allowed to add events only. */
 export type ProbeStatus =
@@ -549,7 +557,8 @@ export function reportMarkdown(report: ProbeReport): string {
       `${ASK_LIMIT_MS / 1000} s, and one with no answer by then is noted ` +
       'as no answer in time. Accessibility, Input Monitoring and Screen ' +
       'Recording are answered in System Settings, so their time is how ' +
-      'long the state took to change there.',
+      'long the state took to change there, watched for at most ' +
+      `${SETTINGS_LIMIT_MS / 1000} s.`,
     '',
     '## Processes',
     '',
