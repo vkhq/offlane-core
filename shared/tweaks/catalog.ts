@@ -5,6 +5,7 @@
 // shipped: what the person turned on is kept by it.
 import { EXPIRY_MINUTES } from '../launcher/clipboard/expiry';
 import { EXPANSION_OPTIONS } from '../launcher/expansions';
+import { COMBO_OPTIONS } from './comboKey';
 import type { TweakSpec } from './types';
 
 /** Minutes, as the Empty the Clipboard choice says them. */
@@ -139,6 +140,17 @@ export const HOLD_TO_QUIT: TweakSpec = {
   ],
 };
 
+export const COMBO_KEY: TweakSpec = {
+  id: 'combo-key',
+  group: 'keyboard',
+  title: 'Combo Key',
+  detail:
+    'Makes one key act as ⌃⌥⌘ held together while you hold it, shown as ✦ in hotkeys.',
+  // Holding a key for others changes what reaches the app.
+  needs: ['input-monitoring', 'accessibility'],
+  options: COMBO_OPTIONS,
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
@@ -148,6 +160,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   TYPED_EXPANSIONS,
   SPLIT_SCROLL,
   HOLD_TO_QUIT,
+  COMBO_KEY,
   CLOSE_LAST_WINDOW_QUITS,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,

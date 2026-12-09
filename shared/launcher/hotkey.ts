@@ -2,6 +2,7 @@
 // which ones are allowed, how a keypress becomes one, and how one is shown
 // ("⌃⌥L"). No Electron, Node or React imports, so the main process, the
 // Settings page and the unit tests all load it.
+import type { ComboShown } from '../tweaks/comboKey';
 
 /** ⌥Space, until the person picks another. */
 export const DEFAULT_HOTKEY = 'Alt+Space';
@@ -125,12 +126,31 @@ const KEY_SYMBOLS: Record<string, string> = {
   Right: '→',
 };
 
-/** An accelerator as macOS shows a shortcut: "Control+Alt+L" → "⌃⌥L". */
-export function formatAccelerator(accelerator: string): string {
+/** How Combo Key's modifiers are shown in a hotkey. */
+export const COMBO_SYMBOL = '✦';
+
+/**
+ * An accelerator as macOS shows a shortcut: "Control+Alt+L" → "⌃⌥L". While
+ * Combo Key is on (`combo`), the modifiers it stands for are shown as one
+ * ✦, as they are pressed with one key: "Control+Alt+Command+L" → "✦L",
+ * with ⇧ before it where ⇧ isn't part of Combo Key but is held too.
+ */
+export function formatAccelerator(
+  accelerator: string,
+  combo?: ComboShown | null,
+): string {
   const parts = accelerator.split('+');
   const key = parts.pop() ?? '';
-  const modifiers = SHOWN_ORDER.filter((modifier) =>
-    parts.includes(modifier),
-  ).map((modifier) => SYMBOLS[modifier]);
-  return modifiers.join('') + (KEY_SYMBOLS[key] ?? key);
+  const shown = KEY_SYMBOLS[key] ?? key;
+  const held = SHOWN_ORDER.filter((modifier) => parts.includes(modifier));
+  const comboHeld: Modifier[] = combo?.shift
+    ? ['Control', 'Alt', 'Shift', 'Command']
+    : ['Control', 'Alt', 'Command'];
+  if (combo && comboHeld.every((modifier) => held.includes(modifier))) {
+    const rest = held.filter((modifier) => !comboHeld.includes(modifier));
+    return (
+      rest.map((modifier) => SYMBOLS[modifier]).join('') + COMBO_SYMBOL + shown
+    );
+  }
+  return held.map((modifier) => SYMBOLS[modifier]).join('') + shown;
 }

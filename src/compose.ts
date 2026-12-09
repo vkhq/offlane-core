@@ -98,6 +98,7 @@ import { holdToQuitTweak } from './tweaks/holdToQuit';
 import { launcherTweaks } from './tweaks/launcher';
 import { playKeyGuardTweak } from './tweaks/playKeyGuard';
 import { splitScrollTweak } from './tweaks/splitScroll';
+import { comboKeyTweak, runHidutil } from './tweaks/comboKey';
 import { typedExpansionsTweak } from './tweaks/typedExpansions';
 import { macosFromDarwin } from '../shared/tweaks/decide';
 import { TWEAKS_TOPIC, type NeedState } from '../shared/tweaks/types';
@@ -1258,6 +1259,16 @@ export function composeCore(options: ComposeOptions): Core {
   // The tweaks the core runs itself, each through the one input monitor.
   tweaks.add(playKeyGuardTweak({ native: launcherNative }));
   tweaks.add(splitScrollTweak());
+  // Combo Key, whose ✦ the launcher shows in hotkeys while it runs. In the
+  // tests' hidden mode macOS's key mappings are never touched.
+  const comboKey = comboKeyTweak({
+    hidutil:
+      env.OFFLANE_HIDDEN === '1'
+        ? () => Promise.reject(new Error('Hidden mode'))
+        : runHidutil,
+    native: launcherNative,
+  });
+  tweaks.add(comboKey);
   addTweaksMethods(registry, { tweaks });
 
   // The launcher's service: what it finds, keeps and decides. Its screen
@@ -1429,6 +1440,7 @@ export function composeCore(options: ComposeOptions): Core {
             if (!stopping) fn();
           }),
         quit: () => electron.app.quit(),
+        comboKey: () => comboKey.shown(),
         finders: options.launcherFinders,
       })
     : null;

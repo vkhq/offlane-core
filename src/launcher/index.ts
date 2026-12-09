@@ -81,6 +81,7 @@ import {
 } from '../../shared/helper/reasons';
 import { confirmTime, setConfirmTime } from '../../shared/launcher/confirm';
 import { isValidAccelerator } from '../../shared/launcher/hotkey';
+import type { ComboShown } from '../../shared/tweaks/comboKey';
 import { parseScope } from '../../shared/launcher/query';
 import { byScore } from '../../shared/launcher/rank';
 import { addSearch } from '../../shared/launcher/pastSearches';
@@ -472,6 +473,9 @@ export interface LauncherServiceDeps {
   version: string;
   home: string;
   locale: () => string;
+  /** How hotkeys made of Combo Key's modifiers are shown, while it runs;
+   *  left out, or null, while it doesn't. */
+  comboKey?: () => ComboShown | null;
   /** Wraps the database's keys with one macOS keeps in the Keychain. */
   keys: KeySealer;
   /** Moves a file to the Trash. */
@@ -3184,6 +3188,7 @@ export function createLauncherService(
         past: [...pastSearches],
         hints: hints.state(),
         walkthrough: walkthrough.state(),
+        comboKey: deps.comboKey?.() ?? null,
       };
     },
     shown: () => {
