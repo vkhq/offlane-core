@@ -657,3 +657,156 @@ describe('what the tap sends back', () => {
     }
   });
 });
+
+describe('chatter filters and the lock', () => {
+  const filters = {
+    chatter: {
+      keys: [{ id: 'keys', ms: 50, apps: { except: ['com.example.game'] } }],
+      buttons: [
+        { id: 'left', button: 0, ms: 80 },
+        { id: 'right', button: 1, ms: 150 },
+      ],
+    },
+  };
+
+  test('filters and a lock within their limits are taken', () => {
+    const checked = checkInputRules(
+      rules({ ...filters, lock: { id: 'wipe', ms: 120_000 } }),
+    );
+    assert.ok(checked.ok);
+    assert.deepEqual(checked.value.chatter, filters.chatter);
+    assert.deepEqual(checked.value.lock, { id: 'wipe', ms: 120_000 });
+  });
+
+  test('left out, there are none, and rules from before still read', () => {
+    const checked = checkInputRules(rules({}));
+    assert.ok(checked.ok);
+    assert.equal('chatter' in checked.value, false);
+    assert.equal('lock' in checked.value, false);
+  });
+
+  test('times out of range, fields unknown and a button filtered twice are refused', () => {
+    const { min, max } = INPUT_LIMITS.chatterMs;
+    for (const chatter of [
+      { keys: [{ id: 'k', ms: min - 1 }], buttons: [] },
+      { keys: [{ id: 'k', ms: max + 1 }], buttons: [] },
+      { keys: [{ id: 'k', ms: Number.NaN }], buttons: [] },
+      { keys: [{ id: 'k', ms: 50, key: 4 }], buttons: [] },
+      { keys: [], buttons: [{ id: 'b', ms: 50 }] },
+      { keys: [], buttons: [{ id: 'b', button: 32, ms: 50 }] },
+      {
+        keys: [],
+        buttons: [
+          { id: 'b', button: 1, ms: 50 },
+          { id: 'c', button: 1, ms: 60 },
+        ],
+      },
+      { keys: [] },
+      { keys: [], buttons: [], mouse: [] },
+      [],
+    ]) {
+      refused(rules({ chatter } as unknown as Partial<InputRules>));
+    }
+    for (const lock of [
+      { id: 'l', ms: INPUT_LIMITS.lockMs.min - 1 },
+      // Never more than two minutes.
+      { id: 'l', ms: INPUT_LIMITS.lockMs.max + 1 },
+      { id: 'l' },
+      { ms: 5000 },
+      { id: 'l', ms: 5000, until: 1 },
+      null,
+    ]) {
+      refused(rules({ lock } as unknown as Partial<InputRules>));
+    }
+  });
+
+  test('an id is used once across filters, the lock and the rest', () => {
+    refused(
+      rules({
+        keys: [{ id: 'x', key: 1 }],
+        lock: { id: 'x', ms: 5000 },
+      }),
+    );
+    refused(
+      rules({
+        chatter: {
+          keys: [{ id: 'x', ms: 50 }],
+          buttons: [{ id: 'x', button: 0, ms: 50 }],
+        },
+      }),
+    );
+  });
+
+  test('they drop what they catch, so they need Accessibility too', () => {
+    for (const part of [
+      { chatter: { keys: [{ id: 'k', ms: 50 }], buttons: [] } },
+      { chatter: { keys: [], buttons: [{ id: 'b', button: 0, ms: 50 }] } },
+      { lock: { id: 'l', ms: 5000 } },
+    ]) {
+      const checked = checkInputRules(rules(part));
+      assert.ok(checked.ok);
+      assert.equal(rulesAreEmpty(checked.value), false);
+      assert.deepEqual(accessNeeded(checked.value), ['listen', 'post']);
+    }
+    const none = checkInputRules(rules({ chatter: { keys: [], buttons: [] } }));
+    assert.ok(none.ok);
+    assert.equal(rulesAreEmpty(none.value), true);
+  });
+
+  test('merged, each id carries its feature’s name', () => {
+    const merged = mergeRules(
+      new Map<string, RulesPart>([
+        ['keys', { keyChatter: [{ id: 'all', ms: 50 }] }],
+        ['clicks', { buttonChatter: [{ id: 'left', button: 0, ms: 80 }] }],
+        ['wipe', { lock: { id: '1', ms: 5000 } }],
+      ]),
+    );
+    assert.ok(merged.ok);
+    assert.deepEqual(merged.value.chatter, {
+      keys: [{ id: 'keys/all', ms: 50 }],
+      buttons: [{ id: 'clicks/left', button: 0, ms: 80 }],
+    });
+    assert.deepEqual(merged.value.lock, { id: 'wipe/1', ms: 5000 });
+  });
+
+  test('merged, no filters or lock leaves them out', () => {
+    const merged = mergeRules(
+      new Map<string, RulesPart>([['a', { keyChatter: [] }]]),
+    );
+    assert.ok(merged.ok);
+    assert.equal('chatter' in merged.value, false);
+  });
+
+  test('two features can’t filter the keys or the same button, or both lock', () => {
+    const keys = mergeRules(
+      new Map<string, RulesPart>([
+        ['a', { keyChatter: [{ id: 'k', ms: 50 }] }],
+        ['b', { keyChatter: [{ id: 'k', ms: 80 }] }],
+      ]),
+    );
+    assert.equal(keys.ok, false);
+    assert.match(keys.ok ? '' : keys.error, /^b: keys already filtered by a/);
+    const button = mergeRules(
+      new Map<string, RulesPart>([
+        ['a', { buttonChatter: [{ id: 'l', button: 0, ms: 50 }] }],
+        ['b', { buttonChatter: [{ id: 'l', button: 0, ms: 80 }] }],
+      ]),
+    );
+    assert.equal(button.ok, false);
+    const lock = mergeRules(
+      new Map<string, RulesPart>([
+        ['a', { lock: { id: '1', ms: 5000 } }],
+        ['b', { lock: { id: '1', ms: 5000 } }],
+      ]),
+    );
+    assert.equal(lock.ok, false);
+    // Different buttons are fine.
+    const apart = mergeRules(
+      new Map<string, RulesPart>([
+        ['a', { buttonChatter: [{ id: 'l', button: 0, ms: 50 }] }],
+        ['b', { buttonChatter: [{ id: 'r', button: 1, ms: 80 }] }],
+      ]),
+    );
+    assert.ok(apart.ok);
+  });
+});

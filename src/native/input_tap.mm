@@ -542,7 +542,7 @@ napi_value StartInputTap(napi_env env, napi_callback_info info) {
                 usingBlock:^(NSNotification *note) {
                   SetFront(note.userInfo[NSWorkspaceApplicationKey]);
                 }];
-    gEngine.SetRules(rules);
+    gEngine.SetRules(rules, UptimeMs());
     gActive = active;
     if (!StartThread(active)) {
       StopAll();
@@ -562,7 +562,7 @@ napi_value SetInputRules(napi_env env, napi_callback_info info) {
   if (argc < 1 || !TapString(env, argv[0], &text) || !gThread.joinable()) return TapBool(env, false);
   std::shared_ptr<const input::Rules> rules = input::ParseRules(text, nullptr);
   if (!rules || rules->Active() != gActive) return TapBool(env, false);
-  gEngine.SetRules(rules);
+  gEngine.SetRules(rules, UptimeMs());
   return TapBool(env, true);
 }
 
