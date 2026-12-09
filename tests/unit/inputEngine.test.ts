@@ -18,6 +18,12 @@ import {
   emptyInputRules,
   type InputRules,
 } from '../../shared/input/rules';
+import {
+  buttonMapperPart,
+  readButtonMap,
+} from '../../shared/tweaks/buttonMapper';
+import { BUTTON_MAPPER } from '../../shared/tweaks/catalog';
+import { optionsOf } from '../../shared/tweaks/decide';
 import { splitScrollRules } from '../../shared/tweaks/splitScroll';
 
 interface Binding {
@@ -924,6 +930,44 @@ describe('mouse buttons', () => {
     assert.deepEqual(
       done.map((d) => d.action),
       ['drop', undefined, 'drop', 'pass', 'pass'],
+    );
+  });
+
+  it('Button Mapper’s rules keep the back and forward buttons from the app, but not with a modifier held, nor any other button', () => {
+    const { buttons } = readButtonMap(optionsOf(BUTTON_MAPPER, undefined));
+    const rules = rulesOf({
+      mouse: { buttons: buttonMapperPart(buttons).buttons ?? [], drags: [] },
+    });
+    const done = play(rules, [
+      ...press(BACK, 0),
+      ...press(BACK + 1, 100),
+      ...press(BACK, 200, { mods: ['cmd'] }),
+      ...press(MIDDLE, 300),
+      ...press(0, 400),
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      [
+        'drop',
+        'drop',
+        'drop',
+        'drop',
+        'pass',
+        'pass',
+        'pass',
+        'pass',
+        'pass',
+        'pass',
+      ],
+    );
+    assert.deepEqual(
+      matches(done).map(([kind, id]) => [kind, id]),
+      [
+        ['down', 'button-3'],
+        ['up', 'button-3'],
+        ['down', 'button-4'],
+        ['up', 'button-4'],
+      ],
     );
   });
 

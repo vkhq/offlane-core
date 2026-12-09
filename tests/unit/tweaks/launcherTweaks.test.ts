@@ -18,6 +18,7 @@ import {
   KEY_CHATTER_FILTER,
   PLAY_KEY_GUARD,
   SPLIT_SCROLL,
+  BUTTON_MAPPER,
   TWEAK_SPECS,
   TYPED_EXPANSIONS,
 } from '../../../shared/tweaks/catalog';
@@ -35,6 +36,7 @@ let files = 0;
 const CORE_RUNS = [
   PLAY_KEY_GUARD,
   SPLIT_SCROLL,
+  BUTTON_MAPPER,
   HOLD_TO_QUIT,
   COMBO_KEY,
   KEY_CHATTER_FILTER,

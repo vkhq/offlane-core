@@ -340,6 +340,14 @@ export interface LauncherNative {
   /** Where the file a bookmark was made of is now; null if it can't be
    *  found. */
   followBookmark?(bookmark: string): string | null;
+  /** Presses a key, by its virtual key code, with these modifiers held and
+   *  no others, in the app in front; whether it was posted. Refused while
+   *  Accessibility isn't allowed (button_mapper.mm beside this). These two
+   *  are missing from a native part built before there were any: then
+   *  Button Mapper can't start. */
+  pressShortcut?(key: number, mods: string[]): boolean;
+  /** Opens Mission Control; whether it was asked to open. */
+  openMissionControl?(): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file
