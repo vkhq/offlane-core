@@ -329,6 +329,17 @@ export interface LauncherNative {
   capsLockOn?(): boolean | null;
   /** Turns Caps Lock on or off; whether it could. */
   setCapsLock?(on: boolean): boolean;
+  /** The displays with their menu bars and notches, as
+   *  shared/launcher/edgeTray.ts reads them (edge_tray.mm beside this).
+   *  These three are missing from a native part built before there were
+   *  any: then the tray's place is worked out as on a display without a
+   *  notch, and a file moved is looked for only in its own folder. */
+  trayDisplays?(): unknown;
+  /** macOS's bookmark of a file, base64; null if none could be made. */
+  fileBookmark?(path: string): string | null;
+  /** Where the file a bookmark was made of is now; null if it can't be
+   *  found. */
+  followBookmark?(bookmark: string): string | null;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

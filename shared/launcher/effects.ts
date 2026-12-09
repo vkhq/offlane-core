@@ -74,6 +74,9 @@ export type Effect =
   | { kind: 'openPage'; request: OpenRequest }
   /** Starts dragging these files out of the panel. */
   | { kind: 'dragOut'; files: string[] }
+  /** Sends these files by AirDrop: macOS's own sheet asks to whom
+   *  (NSSharingService). */
+  | { kind: 'airDrop'; files: string[] }
   /** A sound, for a timer nobody was told of. */
   | { kind: 'beep' }
   /** A short sound that says something began or ended, chosen by the

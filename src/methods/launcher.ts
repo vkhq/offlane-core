@@ -54,6 +54,11 @@ import {
 import { HISTORY_PAGE_MAX } from '../../shared/system/activity';
 import { isGaugeId } from '../../shared/system/gauges';
 import { isDisplayId, isPercent } from '../../shared/launcher/brightness';
+import {
+  isTrayAction,
+  isTrayItemId,
+  MAX_TRAY_ITEMS,
+} from '../../shared/launcher/edgeTray';
 import { type CallContext, defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { LauncherService, LauncherSettingsService } from '../launcher';
@@ -121,6 +126,7 @@ export type LauncherMethodsService = Pick<
   | 'schemes'
   | 'speakHistory'
   | 'workSessions'
+  | 'edgeTray'
 > & {
   settings: Pick<
     LauncherSettingsService,
@@ -326,6 +332,27 @@ function checkWorkList(raw: unknown): Params<'launcher.workSessions.saveList'> {
   return {
     list: list as unknown as Params<'launcher.workSessions.saveList'>['list'],
   };
+}
+
+/** The ids of files in the tray: each one the core could have made, and
+ *  no more than it holds. */
+function trayIds(value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_TRAY_ITEMS ||
+    !value.every(isTrayItemId)
+  ) {
+    throw new Error('Invalid request');
+  }
+  return value as string[];
+}
+
+/** Something to do with the tray's files, and which, if not all. */
+function checkTrayAct(raw: unknown): Params<'launcher.edgeTray.act'> {
+  const { action, ids } = only(raw, ['action', 'ids']);
+  if (!isTrayAction(action)) throw new Error('Invalid request');
+  return { action, ...(ids !== undefined && { ids: trayIds(ids) }) };
 }
 
 /** The most a list to save may hold, as JSON. */
@@ -1192,6 +1219,29 @@ export function launcherMethods({
       service.workSessions.forgetHistory();
       return service.workSessions.state();
     }),
+    launcherMethod('launcher.edgeTray.state', none, () =>
+      service.edgeTray.state(),
+    ),
+    launcherMethod(
+      'launcher.edgeTray.add',
+      // Whole paths, checked again by the tray, which looks at each.
+      (raw) => ({ paths: checkPaths(only(raw, ['paths']).paths) }),
+      ({ paths }) => service.edgeTray.add(paths),
+    ),
+    launcherMethod(
+      'launcher.edgeTray.remove',
+      (raw) => ({ ids: trayIds(only(raw, ['ids']).ids) }),
+      ({ ids }) => service.edgeTray.remove(ids),
+    ),
+    launcherMethod('launcher.edgeTray.clear', none, () =>
+      service.edgeTray.clear(),
+    ),
+    launcherMethod('launcher.edgeTray.act', checkTrayAct, ({ action, ids }) =>
+      service.edgeTray.act(action, ids),
+    ),
+    launcherMethod('launcher.edgeTray.zones', none, () =>
+      service.edgeTray.zones(),
+    ),
   ];
 }
 

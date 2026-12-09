@@ -10,6 +10,11 @@ import type { BrightnessLine } from '../launcher/brightness';
 import type { CalcAnswer } from '../launcher/calc/types';
 import type { Acted, Effect } from '../launcher/effects';
 import type { HeldState } from '../launcher/held';
+import type {
+  EdgeTrayState,
+  EdgeTrayZone,
+  TrayAction,
+} from '../launcher/edgeTray';
 import type { KeysChanged, KeysPage } from '../launcher/keysPage';
 import type { TypedAnswer, TypedRequest } from '../launcher/params';
 import type { OverlayView } from '../launcher/overlay';
@@ -627,6 +632,39 @@ export interface LauncherMethods {
     params: undefined;
     result: WorkSessionsState;
   };
+
+  // The Top-Edge Tray. A face draws it from what it is told: each file by
+  // its name, never its path. Every change is told on `launcher:edge-tray`
+  // too. The tray holds at most 100 files, so its answer never pages.
+  /** What the tray holds, each file looked for first: one moved or
+   *  renamed is found again, one gone is taken out. */
+  'launcher.edgeTray.state': { params: undefined; result: EdgeTrayState };
+  /** Puts files dropped on the tray in it, by where they are. Those not
+   *  there, and those it holds already, are left out; `note` says how many
+   *  were added, or that it is full. Refused if none is there. */
+  'launcher.edgeTray.add': {
+    params: { paths: string[] };
+    result: EdgeTrayState & { note?: string };
+  };
+  /** Takes files out of the tray, by their ids; the files are left alone. */
+  'launcher.edgeTray.remove': {
+    params: { ids: string[] };
+    result: EdgeTrayState;
+  };
+  /** Empties the tray. A face asks the person first. */
+  'launcher.edgeTray.clear': { params: undefined; result: EdgeTrayState };
+  /** Does something with the tray's files, or (`ids`) some of them: drags
+   *  them out (`drag`), sends them by AirDrop (`airdrop`), shows them in
+   *  Finder (`reveal`), opens them (`open`), or holds them in the launcher,
+   *  which shows with the tools for them (`tool`). The tray keeps them all
+   *  the same. */
+  'launcher.edgeTray.act': {
+    params: { action: TrayAction; ids?: string[] };
+    result: Acted<void>;
+  };
+  /** Where a drag held over opens the tray on each display (the notch, or
+   *  the top centre where there is none), and where the tray shows. */
+  'launcher.edgeTray.zones': { params: undefined; result: EdgeTrayZone[] };
 }
 
 export type LauncherMethodName = keyof LauncherMethods;
@@ -721,6 +759,12 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.workSessions.deleteList': true,
   'launcher.workSessions.history': true,
   'launcher.workSessions.clearHistory': true,
+  'launcher.edgeTray.state': true,
+  'launcher.edgeTray.add': true,
+  'launcher.edgeTray.remove': true,
+  'launcher.edgeTray.clear': true,
+  'launcher.edgeTray.act': true,
+  'launcher.edgeTray.zones': true,
 };
 
 export const launcherMethodNames = Object.freeze(
@@ -737,6 +781,8 @@ export interface LauncherTopics {
   'launcher:push-view': { viewId: string; view: LauncherView };
   /** What is held now, or null once it is let go. */
   'launcher:held': HeldState | null;
+  /** What the Top-Edge Tray holds, after each change to it. */
+  'launcher:edge-tray': EdgeTrayState;
   /** The quick conversions to show. */
   'launcher:jobs': QuickJob[];
   /** The rows of runs that ended lately. */
@@ -773,6 +819,7 @@ const topicSet: Record<LauncherTopic, true> = {
   'launcher:view-patch': true,
   'launcher:push-view': true,
   'launcher:held': true,
+  'launcher:edge-tray': true,
   'launcher:jobs': true,
   'launcher:finished': true,
   'launcher:context': true,

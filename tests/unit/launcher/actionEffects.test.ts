@@ -1299,3 +1299,44 @@ describe('removing an app', () => {
     );
   });
 });
+
+describe('the Top-Edge Tray’s rows', () => {
+  const ROW = 'file:tray-abc';
+  const where = '/Users/me/Desktop/notes.txt';
+  const edgeTray = {
+    has: (id: string) => id === ROW,
+    lookup: (id: string) =>
+      id === ROW ? { path: where, mtime: null, folder: false } : undefined,
+    view: async (): Promise<RunResult> => ({ kind: 'done', hide: false }),
+    clearCommand: async () => ({ kind: 'done' as const, hide: false }),
+  };
+
+  test('a row of the tray’s is a file, with what a file’s row does', async () => {
+    const reveal = await run({ itemId: ROW, action: 'reveal' }, {
+      edgeTray,
+    } as Partial<ActionDeps>);
+    assert.deepEqual(reveal.effects, [
+      hide,
+      { kind: 'reveal', paths: [where] },
+    ]);
+  });
+
+  test('one not handed out this show is refused', async () => {
+    await assert.rejects(
+      run({ itemId: 'file:tray-zzz', action: 'reveal' }, {
+        edgeTray,
+      } as Partial<ActionDeps>),
+    );
+  });
+
+  test('its commands need the tray', async () => {
+    await assert.rejects(
+      run({ itemId: 'command:edge-tray', action: 'run' }),
+      /isn’t offered/,
+    );
+    const shown = await run({ itemId: 'command:edge-tray', action: 'run' }, {
+      edgeTray,
+    } as Partial<ActionDeps>);
+    assert.deepEqual(shown.result, { kind: 'done', hide: false });
+  });
+});

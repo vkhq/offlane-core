@@ -231,7 +231,14 @@ describe('the built core', { timeout: 120_000 }, () => {
       for (const name of used) assert.ok(allowed.has(name), `${file}: ${name}`);
       assert.doesNotMatch(
         code,
-        /\b(BrowserWindow|BaseWindow|WebContentsView|BrowserView|globalShortcut|Tray)\b/,
+        /\b(BrowserWindow|BaseWindow|WebContentsView|BrowserView|globalShortcut)\b/,
+        file,
+      );
+      // "Tray" is also a word the launcher says (the Top-Edge Tray), so
+      // only Electron's, as code, is looked for.
+      assert.doesNotMatch(
+        code,
+        /\bnew Tray\b|\bTray\s*[.(]|[{,]\s*Tray\s*[,}]/,
         file,
       );
     }
