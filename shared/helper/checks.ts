@@ -33,6 +33,11 @@ import {
   type ModelAvailability,
   type RecognizedLine,
 } from './protocol';
+import {
+  isProbePermission,
+  PROBE_STATUSES,
+  type ProbeStatus,
+} from '../launcher/permissionCheck';
 import { isTravelMode, MAX_PLACE } from '../launcher/travel';
 
 /** Limits on requests, generous for real use and small enough that a
@@ -330,6 +335,12 @@ const requestChecks: {
     Object.keys(raw).length === 1 && typeof raw.ask === 'boolean'
       ? { ask: raw.ask }
       : null,
+  'permission-probe': (raw) =>
+    Object.keys(raw).length === 2 &&
+    isProbePermission(raw.permission) &&
+    typeof raw.ask === 'boolean'
+      ? { permission: raw.permission, ask: raw.ask }
+      : null,
   'travel-time': (raw) => {
     const from = raw.from === null ? null : place(raw.from);
     const to = place(raw.to);
@@ -577,6 +588,39 @@ const resultChecks: {
       ? { access: raw.access as MicrophoneAccess }
       : null,
 
+  'permission-probe': (raw, request) => {
+    const before = probeStatus(raw.before);
+    const after = probeStatus(raw.after);
+    if (!before || !after || !isObject(raw.process)) return null;
+    const pid = integer(raw.process.pid, 1, 2 ** 31);
+    if (pid === null) return null;
+    // Each a text, or null for one the helper couldn't read; anything
+    // else is undefined, and refused.
+    const optional = (value: unknown) =>
+      value === null ? null : (string(value, LIMITS.path) ?? undefined);
+    const path = optional(raw.process.path);
+    const id = optional(raw.process.id);
+    const team = optional(raw.process.team);
+    if (path === undefined || id === undefined || team === undefined) {
+      return null;
+    }
+    // An answer and its time only where it was asked to ask.
+    if (!request.ask) {
+      if (raw.answer !== null || raw.ms !== null) return null;
+      return {
+        process: { pid, path, id, team },
+        before,
+        answer: null,
+        ms: null,
+        after,
+      };
+    }
+    const answer = probeStatus(raw.answer);
+    const ms = number(raw.ms, 0, 24 * 3_600_000);
+    if (!answer || ms === null) return null;
+    return { process: { pid, path, id, team }, before, answer, ms, after };
+  },
+
   'audio-set': (raw, request) => {
     const state = checkAudioState(raw.state);
     if (!state || !Array.isArray(raw.failed)) return null;
@@ -640,6 +684,12 @@ const resultChecks: {
 function videoMade(raw: Json): { seconds: number } | null {
   const seconds = number(raw.seconds, 0, 1e7);
   return seconds === null ? null : { seconds };
+}
+
+function probeStatus(value: unknown): ProbeStatus | null {
+  return PROBE_STATUSES.includes(value as ProbeStatus)
+    ? (value as ProbeStatus)
+    : null;
 }
 
 function languageStatus(raw: Json): { status: LanguageStatus } | null {

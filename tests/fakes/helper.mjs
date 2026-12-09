@@ -54,6 +54,10 @@
 // Once its stdin closes it writes FAKE_HELPER_CAPTURE_TAIL, a list of
 // samples, if any, and ends well; with FAKE_HELPER=crash it ends badly
 // after the samples instead, and with hang it ignores its stdin closing.
+//
+// permission-probe answers from FAKE_HELPER_PERMISSIONS, a JSON object of
+// each permission's state (default: none asked); asked, one never asked is
+// then granted, after 1.5 seconds as a prompt would take.
 import {
   appendFileSync,
   existsSync,
@@ -412,6 +416,27 @@ async function answer(request) {
         type: 'result',
         value: {
           access: access === 'not-asked' && request.ask ? 'allowed' : access,
+        },
+      });
+    }
+
+    case 'permission-probe': {
+      const states = JSON.parse(process.env.FAKE_HELPER_PERMISSIONS ?? '{}');
+      const before = states[request.permission] ?? 'not-asked';
+      const after = before === 'not-asked' && request.ask ? 'granted' : before;
+      return say({
+        type: 'result',
+        value: {
+          process: {
+            pid: process.pid,
+            path: process.argv[1],
+            id: 'offlane-helper',
+            team: null,
+          },
+          before,
+          answer: request.ask ? after : null,
+          ms: request.ask ? (before === 'not-asked' ? 1500 : 3) : null,
+          after,
         },
       });
     }

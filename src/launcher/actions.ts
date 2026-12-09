@@ -135,6 +135,7 @@ import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
 import type { ColourSampler } from './features/colourSampler';
 import type { WipeDownLock } from './features/wipeLock';
+import type { PermissionCheck } from './features/permissionCheck';
 import type { Timers } from './features/timers';
 import type { FileContents } from './providers/fileContents';
 import type { FileSearch, FoundFile } from './providers/files';
@@ -278,6 +279,9 @@ export interface ActionDeps {
   /** Locks the keys while the keyboard is wiped. Without it they aren't
    *  locked here. */
   wipeLock?: Pick<WipeDownLock, 'start'>;
+  /** Permission Check and its results, whose rows open its report.
+   *  Without it neither is offered here. */
+  permissionCheck?: Pick<PermissionCheck, 'start' | 'view' | 'has' | 'lookup'>;
   /** External displays' brightness. Without it none is set here. */
   displayBrightness?: Pick<DisplayBrightness, 'step'>;
   /** Runs tools on files with no window. */
@@ -390,6 +394,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.hints?.has(id) ?? false) ||
     (deps.recent?.has(id) ?? false) ||
     (deps.edgeTray?.has(id) ?? false) ||
+    (deps.permissionCheck?.has(id) ?? false) ||
     (id === AUTOMATION_REFUSED_ID && deps.system.refused()) ||
     deps.store.calcEntry(id) !== undefined ||
     (deps.colours?.has(id) ?? false) ||
@@ -413,7 +418,8 @@ const fileOf = (itemId: string, deps: ActionDeps): FoundFile | undefined =>
   deps.files.lookup(itemId) ??
   deps.outputs.lookup(itemId) ??
   deps.recent?.lookup(itemId) ??
-  deps.edgeTray?.lookup(itemId);
+  deps.edgeTray?.lookup(itemId) ??
+  deps.permissionCheck?.lookup(itemId);
 
 /**
  * The files dragged out of the panel: a row's, or (by the hold's id) those
@@ -1877,6 +1883,10 @@ async function runCommand(
     case 'command:wipe-down-lock':
       if (!deps.wipeLock) throw new Error('That isn’t offered');
       return deps.wipeLock.start();
+    case 'command:permission-check':
+      return offered(deps.permissionCheck).start();
+    case 'command:permission-check-results':
+      return offered(deps.permissionCheck).view();
     case 'command:brighter-display':
       if (!deps.displayBrightness) throw new Error('That isn’t offered');
       return deps.displayBrightness.step(1);

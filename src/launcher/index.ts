@@ -176,6 +176,11 @@ import { WalkthroughFeature } from './features/walkthrough';
 import { WindowLayouts } from './features/windowLayouts';
 import { ColourSampler } from './features/colourSampler';
 import { WipeDownLock } from './features/wipeLock';
+import {
+  PermissionCheck,
+  type PermissionHelper,
+} from './features/permissionCheck';
+import { version as coreVersion } from '../../package.json';
 import { isGap } from '../../shared/windows/layout';
 import { type GridInput, isGridSide } from '../../shared/windows/grid';
 import { Schemes } from './features/schemes';
@@ -546,6 +551,9 @@ export interface LauncherServiceDeps {
   /** The Mac helper's microphone, for Speak to Type. Without it nothing
    *  is heard. */
   speech?: () => SpeakHelper | null;
+  /** The Mac helper's side of Permission Check. Without it the check asks
+   *  only in the core. */
+  permissionHelper?: () => PermissionHelper | null;
   /** The speech engines that write what Speak to Type hears. Without them
    *  nothing is typed. */
   speechEngines?: SpeakEngines;
@@ -1439,6 +1447,21 @@ export function createLauncherService(
     overlay: (view, onPress) => face.showOverlay?.(view, onPress) ?? false,
     hideOverlay: (id) => face.hideOverlay?.(id),
   });
+  // Permission Check, which asks macOS for each permission from the core
+  // and from the helper, and keeps a report beside launcher.json. Only
+  // when the person runs it; never in the tests' hidden mode.
+  const permissionCheck = deps.hidden
+    ? undefined
+    : new PermissionCheck({
+        native: deps.native,
+        helper: () => deps.permissionHelper?.() ?? null,
+        folder: path.dirname(deps.storeFile),
+        versions: { app: deps.version, core: coreVersion },
+        self: { pid: process.pid, path: process.execPath },
+        hidePanel,
+        notify: (title, body, file) => notify(title, body, file),
+        push: (view) => views.push(view),
+      });
   // Screen Colour Sampler. In the tests' hidden mode nothing is picked.
   const colourSampler = new ColourSampler({
     native: () => (deps.hidden ? null : deps.native()),
@@ -2296,6 +2319,7 @@ export function createLauncherService(
     travel,
     dismissal,
     wipeLock,
+    permissionCheck,
     displayBrightness,
     ready,
     launches,
@@ -3383,6 +3407,7 @@ export function createLauncherService(
       finder.clear();
       recent.clear();
       edgeTray.hidden();
+      permissionCheck?.hidden();
       // A folder being looked in is held with what was found so far.
       intake.hurry();
       // Kept a minute, but nothing handed out for it can be run meanwhile.

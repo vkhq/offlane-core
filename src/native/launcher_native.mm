@@ -343,6 +343,9 @@ void RegisterCaret(napi_env env, napi_value exports);
 void RegisterWindowButton(napi_env env, napi_value exports);
 // focusedRole and activationCount, for Finder Keys (finder_keys.mm).
 void RegisterFinderKeys(napi_env env, napi_value exports);
+// probeProcess, probeReasons, probeStatus and probeAsk, for Permission
+// Check (permission_check.mm).
+void RegisterPermissionCheck(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -380,5 +383,6 @@ NAPI_MODULE_INIT() {
   RegisterCaret(env, exports);
   RegisterWindowButton(env, exports);
   RegisterFinderKeys(env, exports);
+  RegisterPermissionCheck(env, exports);
   return exports;
 }
