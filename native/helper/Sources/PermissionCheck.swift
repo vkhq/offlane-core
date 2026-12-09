@@ -2,11 +2,12 @@
 // Permission Check's part in the helper: `permission-probe` says who the
 // helper is as macOS sees it and what macOS says of one permission here,
 // and with `ask`, asks for it first and says what the request answered and
-// how long that took. It finds out which process macOS gives a permission
-// to, the helper or the core. The core decides what is asked and in what
-// order, and sends `ask` only where the app's Info.plist has the reason
-// macOS needs (shared/launcher/permissionCheck.ts): a request without one
-// would end the helper.
+// how long that took, or no answer where none came within a short limit. It
+// finds out which process macOS gives a permission to, the helper or the
+// core. The core decides what is asked and in what order, and sends `ask`
+// only where the app's Info.plist has the reason macOS needs
+// (shared/launcher/permissionCheck.ts): a request without one would end
+// the helper.
 
 import AVFoundation
 import ApplicationServices
@@ -33,7 +34,7 @@ enum PermissionCommands {
     var ms: Any = NSNull()
     if ask {
       let start = DispatchTime.now().uptimeNanoseconds
-      answer = await self.ask(permission)
+      answer = await self.ask(permission, within: askLimit) ?? NSNull()
       ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     }
     return [
@@ -44,6 +45,12 @@ enum PermissionCommands {
       "after": await status(permission),
     ]
   }
+
+  /** The longest one request waits for macOS to answer, in seconds, as
+   *  ASK_LIMIT_MS in shared/launcher/permissionCheck.ts. macOS may show no
+   *  prompt at all, as for Location with Location Services off, and the
+   *  check mustn't wait on for it. */
+  static let askLimit: TimeInterval = 30
 
   static let known: Set<String> = [
     "accessibility", "input-monitoring", "screen-recording", "camera", "microphone", "calendar",
@@ -150,6 +157,20 @@ enum PermissionCommands {
     }
   }
 
+  /** Asks macOS for one, and gives what it answered, or nil if nothing
+   *  came within `limit` seconds. An answer that comes later is let go:
+   *  the helper ends once it has replied. */
+  static func ask(_ permission: String, within limit: TimeInterval) async -> String? {
+    await withCheckedContinuation { done in
+      let once = FirstAnswer(done)
+      Task {
+        let answer = await PermissionCommands.ask(permission)
+        once.give(answer)
+      }
+      DispatchQueue.global().asyncAfter(deadline: .now() + limit) { once.give(nil) }
+    }
+  }
+
   /** Asks macOS for one, and gives what it answered. Those asked in System
    *  Settings answer at once. */
   static func ask(_ permission: String) async -> String {
@@ -209,8 +230,10 @@ final class LocationAsk: NSObject, CLLocationManagerDelegate {
     return await withCheckedContinuation { done in
       answered = done
       manager.requestWhenInUseAuthorization()
-      // No answer comes where Location Services are off.
-      DispatchQueue.main.asyncAfter(deadline: .now() + 240) { [weak self] in
+      // No answer comes where Location Services are off. The request has
+      // given up by then; this only lets the wait go.
+      let after = PermissionCommands.askLimit + 1
+      DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
         MainActor.assumeIsolated { self?.answer("not-asked") }
       }
     }
@@ -284,6 +307,23 @@ enum SystemAudioAsk {
     let until = Date().addingTimeInterval(3)
     while Date() < until && !heard.value { Thread.sleep(forTimeInterval: 0.05) }
     return heard.value ? "granted" : "unknown"
+  }
+}
+
+/** The first of a request's answer and its limit, given once: whichever
+ *  comes second is let go. */
+final class FirstAnswer: @unchecked Sendable {
+  private let lock = NSLock()
+  private var done: CheckedContinuation<String?, Never>?
+
+  init(_ done: CheckedContinuation<String?, Never>) { self.done = done }
+
+  func give(_ answer: String?) {
+    lock.lock()
+    let waiting = done
+    done = nil
+    lock.unlock()
+    waiting?.resume(returning: answer)
   }
 }
 

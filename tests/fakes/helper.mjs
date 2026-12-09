@@ -57,7 +57,8 @@
 //
 // permission-probe answers from FAKE_HELPER_PERMISSIONS, a JSON object of
 // each permission's state (default: none asked); asked, one never asked is
-// then granted, after 1.5 seconds as a prompt would take.
+// then granted, after 1.5 seconds as a prompt would take. One given as
+// "silent" is never asked, and asking it gets no answer in time.
 import {
   appendFileSync,
   existsSync,
@@ -422,8 +423,29 @@ async function answer(request) {
 
     case 'permission-probe': {
       const states = JSON.parse(process.env.FAKE_HELPER_PERMISSIONS ?? '{}');
-      const before = states[request.permission] ?? 'not-asked';
-      const after = before === 'not-asked' && request.ask ? 'granted' : before;
+      const silent = states[request.permission] === 'silent';
+      const before = silent
+        ? 'not-asked'
+        : (states[request.permission] ?? 'not-asked');
+      const after =
+        before === 'not-asked' && request.ask && !silent ? 'granted' : before;
+      if (silent && request.ask) {
+        return say({
+          type: 'result',
+          value: {
+            process: {
+              pid: process.pid,
+              path: process.argv[1],
+              id: 'offlane-helper',
+              team: null,
+            },
+            before,
+            answer: null,
+            ms: 30_000,
+            after,
+          },
+        });
+      }
       return say({
         type: 'result',
         value: {

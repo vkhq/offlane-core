@@ -615,9 +615,10 @@ const resultChecks: {
         after,
       };
     }
-    const answer = probeStatus(raw.answer);
+    // Asked, the answer is null only where none came in time.
+    const answer = raw.answer === null ? null : probeStatus(raw.answer);
     const ms = number(raw.ms, 0, 24 * 3_600_000);
-    if (!answer || ms === null) return null;
+    if ((answer === null && raw.answer !== null) || ms === null) return null;
     return { process: { pid, path, id, team }, before, answer, ms, after };
   },
 

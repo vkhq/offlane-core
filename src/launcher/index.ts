@@ -8,7 +8,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
-import { release, tmpdir } from 'node:os';
+import { homedir, release, tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { brand } from '../../shared/brand';
@@ -1458,7 +1458,9 @@ export function createLauncherService(
         folder: path.dirname(deps.storeFile),
         versions: { app: deps.version, core: coreVersion },
         self: { pid: process.pid, path: process.execPath },
+        home: homedir(),
         hidePanel,
+        overlay: (view) => face.showOverlay?.(view) ?? false,
         notify: (title, body, file) => notify(title, body, file),
         push: (view) => views.push(view),
       });

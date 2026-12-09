@@ -127,7 +127,7 @@ export interface OverlayView {
 export const MAX_OVERLAYS = 4;
 /** The longest id, line of text and list taken. */
 const MAX_ID = 64;
-const MAX_LINE = 200;
+export const MAX_OVERLAY_LINE = 200;
 /** The longest picture key: an app's icon key holds its bundle id. */
 const MAX_IMAGE_KEY = 300;
 export const MAX_OVERLAY_ITEMS = 50;
@@ -152,7 +152,7 @@ const isCount = (value: unknown, most: number): value is number =>
   value <= most;
 
 const isLine = (value: unknown): value is string =>
-  typeof value === 'string' && value.length <= MAX_LINE;
+  typeof value === 'string' && value.length <= MAX_OVERLAY_LINE;
 
 /** An overlay's id, or a row's, if `value` is one. */
 export const overlayIdOf = (value: unknown): string | null =>
