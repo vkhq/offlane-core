@@ -187,6 +187,8 @@ import { ScreenshotFinder } from './features/screenshotFinder';
 import { DisplayKeeper } from './features/displayKeeper';
 import { IdleCloser } from './features/idleCloser';
 import { WorkSessions } from './features/workSessions';
+import { ShelfFeature } from './features/shelf';
+import { ShelfFile } from './shelfFile';
 import type { WorkSessionLine } from '../../shared/launcher/workSessions';
 import { Sound, type SoundHelper } from './features/sound';
 import {
@@ -1783,6 +1785,28 @@ export function createLauncherService(
     locale: deps.locale,
     front: () => deps.native()?.frontmostApp() ?? null,
   });
+  // Shelve Everything and Restore: every app put away with its windows and
+  // tabs, kept sealed beside the database, and opened again. Offlane's own
+  // is never shelved; in the tests' hidden mode nothing is.
+  const shelf = new ShelfFeature({
+    native: deps.native,
+    trusted: (ask) => face.trusted(ask),
+    views,
+    file: new ShelfFile({ dir: launcherDir, database }),
+    // An app that can't be opened fails the effect, with why.
+    openApp: async (where) => {
+      await fx.now({ kind: 'open', path: where });
+    },
+    pathOf: (bundleId) =>
+      apps?.list().find((app) => app.bundleId === bundleId)?.path ?? null,
+    nameOf: (bundleId) =>
+      apps?.list().find((app) => app.bundleId === bundleId)?.name ?? null,
+    hidePanel,
+    tell: (title, body) => notify(title, body),
+    ownBundleId: brand.appBundleId,
+    hidden: deps.hidden,
+    locale: deps.locale,
+  });
   // Removing an app and what it left; never Offlane's own.
   const appRemover = new AppRemover({
     home: deps.home,
@@ -2086,6 +2110,7 @@ export function createLauncherService(
     menuSearch,
     idleCloser,
     workSessions,
+    shelf,
     sound,
     windowList,
     travel,
@@ -2347,9 +2372,11 @@ export function createLauncherService(
     inputSwitch.hid();
     // The displays aren't put back while it is off.
     displays.stop();
-    // Nor are idle apps quit, nor apps kept away for a work session.
+    // Nor are idle apps quit, nor apps kept away for a work session, nor
+    // is a shelf being restored waited on.
     idleCloser.stop();
     workSessions.stop();
+    shelf.stop();
     // Nor are sound devices watched, and the microphones are put back, as
     // no menu bar sign would say they are muted.
     sound.stop();
@@ -3465,6 +3492,7 @@ export function createLauncherService(
       bluetoothSleep.stop();
       idleCloser.stop();
       workSessions.stop();
+      shelf.stop();
       // The microphones stay muted, if they are, for when it starts again.
       sound.stop();
       diskImages.stop();

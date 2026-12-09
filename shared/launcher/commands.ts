@@ -13,6 +13,7 @@ import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
 import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
 import { WORK_SESSION_COMMANDS } from './workSessions';
+import { SHELF_COMMANDS } from './shelf';
 import {
   MUTE_MICS_COMMAND,
   NEXT_OUTPUT_COMMAND,
@@ -171,6 +172,7 @@ export const APP_COMMANDS = [
   RECENT_COLOURS_COMMAND,
   IDLE_CLOSER_COMMAND,
   ...WORK_SESSION_COMMANDS,
+  ...SHELF_COMMANDS,
   NEXT_OUTPUT_COMMAND,
   SOUND_OUTPUTS_COMMAND,
   MUTE_MICS_COMMAND,
