@@ -4,8 +4,10 @@
 // and forced, a running job is stopped and its unfinished file deleted;
 // SIGTERM and SIGINT stop it and SIGHUP doesn't; the feed and this Mac are
 // asked again on their own; a notification is posted as each job ends and,
-// clicked, shows the job; and a restart starts the new core only once the old
-// one has stopped.
+// clicked, shows the job; a restart starts the new core only once the old
+// one has stopped; and quitting, refused while jobs or downloads are under
+// way unless forced, answers first, starts no app while it stops, and ends
+// the process with 0, so launchd leaves it stopped.
 
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -36,6 +38,7 @@ import type { Core } from '../../src/index';
 import {
   bundleOf,
   CoreLife,
+  decideQuit,
   decideStop,
   downloadNote,
   downloadsUnderWay,
@@ -47,6 +50,7 @@ import {
   MAC_EVERY_MS,
   type Note,
   type PostedNote,
+  type QuitAnswer,
   restartCommand,
   showJobCommand,
   startDetached,
@@ -62,6 +66,8 @@ import {
   watchBundle,
   type BundleClock,
 } from '../../src/lifecycle/bundle';
+import { AGENT_LABEL, RESTART_NOTE } from '../../src/lifecycle/login';
+import type { OpenAsked } from '../../src/electron/process';
 import { addCoreMethods } from '../../src/methods/core';
 import { writeOutput } from '../../src/tools/output';
 import { APP_ITSELF, ToolQueue, type ToolHandler } from '../../src/tools/queue';
@@ -432,6 +438,126 @@ describe('stopping', () => {
   });
 });
 
+describe('quitting', () => {
+  test('goes ahead when forced or with nothing under way; otherwise counts what would stop', () => {
+    assert.deepEqual(decideQuit({ jobs: 0, downloads: 0 }, false), {
+      stopped: true,
+    });
+    assert.deepEqual(decideQuit({ jobs: 2, downloads: 1 }, true), {
+      stopped: true,
+    });
+    assert.deepEqual(decideQuit({ jobs: 2, downloads: 0 }, false), {
+      stopped: false,
+      jobs: 2,
+      downloads: 0,
+    });
+    assert.deepEqual(decideQuit({ jobs: 0, downloads: 3 }, false), {
+      stopped: false,
+      jobs: 0,
+      downloads: 3,
+    });
+  });
+
+  test('a queued or running job, or a download under way, stops nothing without force', async () => {
+    const dir = fresh();
+    const { queue, input, finish } = runningQueue(dir);
+    queue.run('compress-images', { files: [input], links: [], values: {} });
+    const said: string[] = [];
+    const fake = fakeLife(queue, {
+      stopping: () => void said.push('stopping'),
+    });
+    fake.setDownloads([
+      download({ id: 'd1', status: 'downloading' }),
+      download({ id: 'd2', status: 'queued' }),
+      // Neither paused nor ended counts.
+      download({ id: 'd3', status: 'paused' }),
+      download({ id: 'd4', status: 'completed' }),
+    ]);
+    assert.deepEqual(fake.life.quit({ force: false }), {
+      stopped: false,
+      jobs: 1,
+      downloads: 2,
+    });
+    // Downloads alone are enough to ask.
+    finish();
+    await waitFor(() => queue.underWay().length === 0, 'the job finishes');
+    assert.deepEqual(fake.life.quit({ force: false }), {
+      stopped: false,
+      jobs: 0,
+      downloads: 2,
+    });
+    await settle();
+    assert.deepEqual(fake.calls, []);
+    assert.deepEqual(said, []);
+    assert.equal(fake.life.stopping, false);
+  });
+
+  test('forced, or with nothing under way, it answers first, says it is stopping, then quits', async () => {
+    for (const [force, downloads] of [
+      [true, [download({ status: 'downloading' })]],
+      [false, []],
+    ] as const) {
+      const order: string[] = [];
+      const fake = fakeLife(undefined, {
+        stopping: () => void order.push('stopping'),
+        quit: () => void order.push('quit'),
+      });
+      fake.setDownloads([...downloads]);
+      const answer: QuitAnswer = fake.life.quit({ force });
+      order.push('answered');
+      assert.deepEqual(answer, { stopped: true });
+      assert.equal(fake.life.stopping, true);
+      // Asked again while it goes: the same answer, and nothing twice.
+      assert.deepEqual(fake.life.quit({ force: false }), { stopped: true });
+      await settle();
+      assert.deepEqual(order, ['stopping', 'answered', 'quit']);
+      assert.ok(fake.logged.includes('Quit asked for.'));
+    }
+  });
+
+  test('a restart asked for before is dropped, and one asked for after never comes', async () => {
+    const fake = fakeLife();
+    fake.life.stop({ force: true, restart: true });
+    assert.equal(fake.life.restarting, true);
+    assert.deepEqual(fake.life.quit({ force: true }), { stopped: true });
+    assert.equal(fake.life.restarting, false);
+    assert.deepEqual(fake.life.stop({ force: true, restart: true }), {
+      stopping: true,
+    });
+    assert.equal(fake.life.restarting, false);
+    await settle();
+    fake.life.ended();
+    assert.ok(!fake.calls.includes('relaunch'));
+  });
+
+  test('a notification clicked while it stops starts no app', async () => {
+    const emitter = new EventEmitter();
+    const fake = fakeLife({
+      underWay: () => [],
+      ownerOf: () => undefined,
+      on: (event, listener) => emitter.on(event, listener),
+    });
+    emitter.emit('job-updated', toolJob({ id: 'j1', status: 'running' }));
+    emitter.emit('job-updated', toolJob({ id: 'j1', status: 'done' }));
+    assert.equal(fake.notes.length, 1);
+    fake.life.quit({ force: false });
+    fake.notes[0].emit('click');
+    await settle();
+    assert.deepEqual(fake.calls, ['quit']);
+  });
+
+  test('SIGTERM says it is stopping too, before the quit', () => {
+    const order: string[] = [];
+    const fake = fakeLife(undefined, {
+      stopping: () => void order.push('stopping'),
+      quit: () => void order.push('quit'),
+    });
+    fake.signals.emit('SIGTERM');
+    fake.signals.emit('SIGINT');
+    assert.deepEqual(order, ['stopping', 'quit', 'quit']);
+  });
+});
+
 describe('signals', () => {
   test('SIGTERM and SIGINT stop it as a quit does; SIGHUP is ignored', () => {
     const fake = fakeLife();
@@ -763,16 +889,26 @@ describe('stopped and restarted through Electron’s quit', () => {
 
   /** Runs a core whose shutdown stops the real queue, as the real one does,
    *  with Electron's quit leading to will-quit. */
-  async function running(dir: string, queue: ToolQueue) {
+  async function running(
+    dir: string,
+    queue: ToolQueue,
+    more: {
+      env?: Record<string, string>;
+      argv?: string[];
+      /** Holds the shutdown until it settles. */
+      shutdown?: Promise<void>;
+    } = {},
+  ) {
     const calls: string[] = [];
     let willQuit: ((hold: () => void) => void) | null = null;
+    let opened: ((asked: OpenAsked) => void) | null = null;
     const host: CoreHost = {
       packaged: true,
       getPath: (name) => path.join(dir, name),
       moveProfile: () => {},
       stayOutOfDock: () => {},
       whenReady: async () => {},
-      onOpen: () => {},
+      onOpen: (listener) => void (opened = listener),
       onActive: () => {},
       onWillQuit: (listener) => void (willQuit = listener),
       exit: (code) => void calls.push(`exit ${code}`),
@@ -786,6 +922,7 @@ describe('stopped and restarted through Electron’s quit', () => {
         calls.push('shutdown');
         queue.stopAll();
         await waitFor(() => queue.underWay().length === 0, 'jobs stop');
+        await more.shutdown;
       },
       work: {
         underWay: () => ({ runs: queue.underWay().length, resumable: 0 }),
@@ -825,6 +962,13 @@ describe('stopped and restarted through Electron’s quit', () => {
       route: () => {},
       // No socket: the methods are called here directly.
       serve: null,
+      env: more.env ?? {},
+      argv: more.argv ?? ['/x/Offlane', '--core'],
+      startApp: () => void calls.push('startApp'),
+      // The app's start is spaced on the same clock the test moves.
+      now: () => now,
+      openApp: async () => void calls.push('openApp'),
+      launcherSecret: async () => null,
       bundle: (hooks) =>
         watchBundle({
           ...hooks,
@@ -835,6 +979,7 @@ describe('stopped and restarted through Electron’s quit', () => {
         const fake = fakeLife(queue, {
           quit: () => willQuit?.(() => calls.push('held')),
           relaunch: () => void calls.push('relaunch'),
+          stopping: given.stopping,
         });
         life = fake.life;
         addCoreMethods(made.registry, {
@@ -856,7 +1001,9 @@ describe('stopped and restarted through Electron’s quit', () => {
       assert.ok('result' in outcome, JSON.stringify(outcome));
       return outcome.result as StopAnswer;
     };
-    return { calls, call, life: () => life!, advance, registry };
+    /** What macOS asks of Offlane through the core's process. */
+    const open = (asked: OpenAsked) => opened?.(asked);
+    return { calls, call, life: () => life!, advance, registry, open };
   }
 
   test('forced, a running job is stopped and its unfinished file deleted', async () => {
@@ -980,5 +1127,104 @@ describe('stopped and restarted through Electron’s quit', () => {
     await core.call('core.stop', {});
     await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
     assert.ok(!core.calls.includes('relaunch'));
+  });
+
+  test('a quit with a job running stops nothing; forced, it answers, then stops the job and exits with 0', async () => {
+    const dir = fresh();
+    const { queue, input, writing } = runningQueue(dir);
+    const [job] = queue.run('compress-images', {
+      files: [input],
+      links: [],
+      values: {},
+    });
+    await waitFor(() => writing.length === 1, 'the job is writing');
+    const core = await running(dir, queue);
+    const quit = async (params: unknown) =>
+      (await core.call('core.quit', params)) as unknown as QuitAnswer;
+    assert.deepEqual(await quit({}), { stopped: false, jobs: 1, downloads: 0 });
+    await settle();
+    assert.deepEqual(core.calls, []);
+    assert.equal(queue.list()[0].status, 'running');
+    assert.deepEqual(await quit({ force: true }), { stopped: true });
+    // The caller has its answer before anything of the quit has begun.
+    assert.deepEqual(core.calls, []);
+    await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
+    assert.deepEqual(core.calls, ['held', 'shutdown', 'exit 0']);
+    assert.equal(
+      queue.list().find((one) => one.id === job.id)?.status,
+      'cancelled',
+    );
+    assert.equal(existsSync(writing[0]), false);
+  });
+
+  test('while it quits, Offlane opened again, a link or files start no app and are ignored', async () => {
+    const dir = fresh();
+    const { queue } = runningQueue(dir);
+    let stopped!: () => void;
+    const core = await running(dir, queue, {
+      shutdown: new Promise<void>((resolve) => (stopped = resolve)),
+    });
+    // Before: opening it again starts the app, as it always has.
+    core.open({ kind: 'reopen' });
+    assert.deepEqual(core.calls, ['startApp']);
+    core.calls.length = 0;
+    assert.deepEqual(await core.call('core.quit', {}), { stopped: true });
+    // Between the answer and Electron's quit...
+    core.open({ kind: 'reopen' });
+    await waitFor(() => core.calls.includes('shutdown'), 'the shutdown runs');
+    // ...and while the shutdown runs, long after the app could be started
+    // again.
+    core.advance(60_000);
+    core.open({ kind: 'reopen' });
+    core.open({ kind: 'link', url: 'offlane://tool/compress-images' });
+    core.open({ kind: 'file', path: '/Users/a/b.pdf' });
+    stopped();
+    await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
+    assert.deepEqual(core.calls, ['held', 'shutdown', 'exit 0']);
+  });
+
+  test('SIGTERM, or any quit, also starts no app while it stops', async () => {
+    const dir = fresh();
+    const { queue } = runningQueue(dir);
+    let stopped!: () => void;
+    const core = await running(dir, queue, {
+      shutdown: new Promise<void>((resolve) => (stopped = resolve)),
+    });
+    assert.deepEqual(await core.call('core.stop', {}), { stopping: true });
+    core.open({ kind: 'reopen' });
+    await waitFor(() => core.calls.includes('shutdown'), 'the shutdown runs');
+    core.open({ kind: 'reopen' });
+    stopped();
+    await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
+    assert.ok(!core.calls.includes('startApp'));
+  });
+
+  test('started at login by launchd, a quit ends with 0 and leaves no restart note, even after a restart was asked for', async () => {
+    const dir = fresh();
+    const { queue, input, writing } = runningQueue(dir);
+    queue.run('compress-images', { files: [input], links: [], values: {} });
+    await waitFor(() => writing.length === 1, 'the job is writing');
+    const core = await running(dir, queue, {
+      env: { XPC_SERVICE_NAME: AGENT_LABEL },
+      argv: ['/x/Offlane', '--core', '--login'],
+    });
+    // A newer app's restart, waiting for the job...
+    assert.deepEqual(await core.call('core.restart', { whenIdle: true }), {
+      stopping: true,
+      whenIdle: true,
+    });
+    // ...is overtaken by the person quitting everything.
+    assert.deepEqual(
+      (await core.call('core.quit', { force: true })) as unknown,
+      { stopped: true },
+    );
+    await waitFor(() => core.calls.includes('exit 0'), 'the core exits');
+    // The bundle's watch, finding the work gone, asks for its restart too
+    // late: it is not made.
+    core.advance(COUNT_EVERY_MS * 4);
+    await settle();
+    assert.deepEqual(core.calls, ['held', 'shutdown', 'exit 0']);
+    assert.equal(core.life().restarting, false);
+    assert.ok(!existsSync(path.join(dir, 'userData', 'core', RESTART_NOTE)));
   });
 });

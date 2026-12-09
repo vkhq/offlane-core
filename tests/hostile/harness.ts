@@ -275,7 +275,8 @@ export type Served = {
   lines: string[];
   /** The development secret, as a development client reads it. */
   dev: string;
-  /** How often anyone got `core.stop` or `core.restart` to run. */
+  /** How often anyone got `core.stop` (or `core.quit`) or `core.restart`
+   *  to run. */
   readonly stops: number;
   readonly restarts: number;
   /**
@@ -324,6 +325,11 @@ export async function serveHostile(
         if (restart) restarts += 1;
         else stops += 1;
         return refusedToStop;
+      },
+      // A quit is a stop that isn't undone: counted with them.
+      quit: () => {
+        stops += 1;
+        return { stopped: true };
       },
     },
     restartWhenIdle: () => {

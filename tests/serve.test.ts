@@ -1197,6 +1197,7 @@ describe('the API schema', { timeout: 60_000 }, () => {
       life: {
         status: () => assert.fail('never run'),
         stop: () => assert.fail('never run'),
+        quit: () => assert.fail('never run'),
       },
       restartWhenIdle: () => assert.fail('never run'),
     });

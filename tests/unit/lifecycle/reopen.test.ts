@@ -2,8 +2,9 @@
 // What macOS asks of Offlane through the core: passed to the app when it
 // follows `app:open`, or kept in order while the app is started, at most
 // once in 10 s; what is kept is bounded, dropped after 60 s, and checked as
-// untrusted. The app is started as itself: the core's binary less the core's
-// own arguments, and never as launchd's agent.
+// untrusted; once the core is stopping, all of it is ignored. The app is
+// started as itself: the core's binary less the core's own arguments, and
+// never as launchd's agent.
 
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
@@ -124,6 +125,31 @@ describe('passing what macOS asks on to the app', () => {
     o.wait(PENDING_MS);
     o.follow();
     assert.deepEqual(o.told, []);
+  });
+
+  test('once the core is stopping, nothing is kept, told or started', () => {
+    for (const following of [false, true]) {
+      const o = opener();
+      o.it.link('offlane://before');
+      assert.equal(o.starts.length, 1);
+      o.follow(following);
+      o.it.stop();
+      o.it.stop();
+      assert.equal(o.it.stopped, true);
+      o.wait(START_EVERY_MS * 10);
+      o.it.reopen();
+      o.it.link('offlane://after');
+      o.it.files(['/x']);
+      assert.deepEqual(o.it.pending, []);
+      // The app following now is told nothing that waited before the stop.
+      o.follow();
+      assert.equal(o.starts.length, 1);
+      assert.deepEqual(
+        o.told,
+        following ? [{ kind: 'link', url: 'offlane://before' }] : [],
+      );
+      assert.ok(o.log.some((line) => /while its core stops/.test(line)));
+    }
   });
 
   test('a core that may not start the app keeps what comes, and says so once', () => {

@@ -7,7 +7,8 @@
 // running at all. None of these is the core's to answer: each is passed on to
 // the app (the `app:open` event) if the app follows it, and otherwise the app
 // is started and told once it does, so the person's click is never lost to a
-// process with no window.
+// process with no window. Once the core is stopping, nothing is passed on and
+// the app is never started: quitting Offlane must not bring it straight back.
 //
 // No Electron here: main.ts gives it Electron's events and a way to start the
 // app, so its tests run under plain Node.
@@ -68,9 +69,25 @@ export class AppOpener {
   readonly #pending: Pending[] = [];
   #startedAt: number | null = null;
   #saidCantStart = false;
+  #stopped = false;
 
   constructor(deps: AppOpenerDeps) {
     this.#deps = deps;
+  }
+
+  /**
+   * The core is stopping: from now on every request is ignored, what waited
+   * for the app is dropped, and the app is never started. Once.
+   */
+  stop(): void {
+    if (this.#stopped) return;
+    this.#stopped = true;
+    this.#pending.splice(0);
+  }
+
+  /** Whether the core is stopping, so requests are ignored. */
+  get stopped(): boolean {
+    return this.#stopped;
   }
 
   /** Offlane was opened again: the app should show its window. */
@@ -99,7 +116,7 @@ export class AppOpener {
   /** A client started following `app:open`: if it is the app, it is told
    *  what waited for it. */
   followed(): void {
-    if (!this.#deps.appFollows()) return;
+    if (this.#stopped || !this.#deps.appFollows()) return;
     this.#drop();
     const waiting = this.#pending.splice(0);
     for (const { request } of waiting) this.#tell(request);
@@ -112,6 +129,10 @@ export class AppOpener {
   }
 
   #ask(request: AppOpenRequest) {
+    if (this.#stopped) {
+      this.#deps.log('Offlane was opened while its core stops; ignored.');
+      return;
+    }
     if (this.#deps.appFollows()) {
       this.#tell(request);
       return;
@@ -153,6 +174,7 @@ export class AppOpener {
   }
 
   #start() {
+    if (this.#stopped) return;
     if (!this.#deps.mayStart) {
       if (!this.#saidCantStart) {
         this.#saidCantStart = true;

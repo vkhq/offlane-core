@@ -367,15 +367,17 @@ export interface LifeGiven {
   launchd: boolean;
   /** Whether it was started at login, and whether opening the app failed. */
   login: () => LoginStatus;
+  /** The core is to stop: nothing may start the app from now on. */
+  stopping: () => void;
   log: CoreLog;
 }
 
 /**
  * The core's own life in this process (see lifecycle.ts): `core.status`,
- * `core.stop` and `core.restart`, the feed asked daily and this Mac every
- * half hour and on waking, SIGTERM and SIGINT stopping it and SIGHUP
- * ignored, and a notification as each job ends, which, clicked, shows the
- * job in the app.
+ * `core.stop`, `core.restart` and `core.quit`, the feed asked daily and this
+ * Mac every half hour and on waking, SIGTERM and SIGINT stopping it and
+ * SIGHUP ignored, and a notification as each job ends, which, clicked, shows
+ * the job in the app.
  */
 export function startLife(core: Core, given: LifeGiven): CoreLife {
   const { electron, tools, log } = given;
@@ -401,6 +403,7 @@ export function startLife(core: Core, given: LifeGiven): CoreLife {
     },
     signals: process,
     quit: () => electron.app.quit(),
+    stopping: given.stopping,
     // Under launchd, launchd starts it again once it ends with the restart
     // code: a copy started here would be ended with its process group.
     relaunch: () => {
@@ -600,6 +603,15 @@ export async function runCore(
   let stopping = false;
   let bundle: BundleWatch | null = null;
   let login: LoginStart | null = null;
+  /** The core is to stop, by any way out: from now on Offlane opened again,
+   *  a link or files are ignored, and nothing starts the app, so quitting
+   *  everything isn't undone by the core it leaves behind. Said as soon as a
+   *  stop is decided, before Electron's quit has begun. */
+  const going = () => {
+    opener.stop();
+    // Not opened now, if it wasn't yet: the core is going.
+    login?.cancel();
+  };
   /** The life's end, and the code the process ends with: the restart code
    *  for a restart under launchd, which first leaves its note. */
   const ended = (): number => {
@@ -633,8 +645,6 @@ export async function runCore(
       log.write('warn', 'Stopping took too long; ending now.');
       exit(ended());
     }, deps.stopMs);
-    // Not opened now, if it wasn't yet: the core is going.
-    login?.cancel();
     try {
       await running?.server?.close();
     } catch (error) {
@@ -663,6 +673,7 @@ export async function runCore(
   const stopOnce = () => {
     if (stopping) return;
     stopping = true;
+    going();
     started.then(stop, stop).catch(() => exit(0));
   };
   host.onWillQuit((hold) => {
@@ -763,6 +774,7 @@ export async function runCore(
         launchd,
         login: () =>
           login?.status() ?? { startedAtLogin: atLogin, appOpenFailed: false },
+        stopping: going,
         log,
       });
     }
