@@ -34,6 +34,9 @@ bool ToggleCapsLock();
 // Whether a press there is on a window's green button where it would take
 // the window into full screen; in window_button.mm.
 bool FullScreenButtonAt(double x, double y);
+// Whether a press there is on the Dock icon of the app in front, while it
+// has a window on screen; in dock_click.mm.
+bool FrontAppDockIconAt(double x, double y, const std::string &front);
 
 namespace {
 
@@ -313,11 +316,15 @@ CGEventRef Clicked(CGEventType type, CGEventRef event) {
   mouse.x = point.x;
   mouse.y = point.y;
   mouse.at = UptimeMs();
-  // Looked for only where a rule kept to it would otherwise match.
-  mouse.under = [point](input::ButtonTarget target) {
-    return target == input::kFullScreenButton && FullScreenButtonAt(point.x, point.y);
-  };
   std::string app = Front();
+  // Looked for only where a rule kept to it would otherwise match.
+  mouse.under = [point, &app](input::ButtonTarget target) {
+    switch (target) {
+      case input::kFullScreenButton: return FullScreenButtonAt(point.x, point.y);
+      case input::kFrontAppDockIcon: return FrontAppDockIconAt(point.x, point.y, app);
+      default: return false;
+    }
+  };
   input::Outcome outcome = gEngine.Button(mouse, app);
   SendMatches(outcome.matches, app);
   if (gActive && outcome.action == input::Outcome::kDrop) return nullptr;
