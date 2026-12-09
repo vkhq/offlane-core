@@ -125,6 +125,8 @@ export type LauncherChoice =
   | 'backup-file'
   /** The folder of script commands, over the main window. */
   | 'scripts-folder'
+  /** A folder for the file index to look in, over the main window. */
+  | 'index-folder'
   /** An app whose copies clipboard history skips, over the main window. */
   | 'app';
 
@@ -558,6 +560,19 @@ export interface LauncherMethods {
     params: undefined;
     result: LauncherSettingsState;
   };
+  /** Has the person choose a folder for the file index to look in,
+   *  besides the home folder; it is looked through at once while the index
+   *  is on. */
+  'launcher.fileIndex.addFolder': {
+    params: undefined;
+    result: LauncherSettingsState;
+  };
+  /** Takes a folder off the file index's list: all it listed there is
+   *  forgotten. */
+  'launcher.fileIndex.removeFolder': {
+    params: { folder: string };
+    result: LauncherSettingsState;
+  };
   /** Work Sessions: the one running, the lists saved, and the time kept
    *  today, this week and in all. A session is started, paused and ended
    *  by its commands (`command:start-work-session` and the rest). */
@@ -669,6 +684,8 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.scripts.openFolder': true,
   'launcher.scripts.chooseFolder': true,
   'launcher.scripts.turnOff': true,
+  'launcher.fileIndex.addFolder': true,
+  'launcher.fileIndex.removeFolder': true,
   'launcher.workSessions.state': true,
   'launcher.workSessions.saveList': true,
   'launcher.workSessions.deleteList': true,

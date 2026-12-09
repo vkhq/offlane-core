@@ -28,6 +28,7 @@ import type { GaugeId } from '../system/gauges';
 import type { SwitchStatus } from './lastWindow';
 import type { BrightnessStatus } from './brightness';
 import type { SpeakToTypeStatus } from './speakToType';
+import type { FileIndexStatus } from './fileIndex';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
 import type { Strictness } from './rank';
@@ -537,6 +538,13 @@ export interface LauncherSettings {
    *  this Mac are listed and the text in them read, to find them by. Off,
    *  nothing of them is kept. */
   screenshotFinder: boolean;
+  /** Offlane's own file index: whether the home folder, and the folders
+   *  in `fileIndexFolders`, are listed by name and path for when Spotlight
+   *  misses a file. Off, nothing of them is kept. */
+  fileIndex: boolean;
+  /** The folders the file index looks in besides the home folder. Chosen
+   *  in a dialog, not in a settings change. */
+  fileIndexFolders: string[];
   /** The apps Quit All Apps leaves open, besides Finder. Chosen in the
    *  launcher, not in a settings change. */
   quitAllKeep: ExcludedApp[];
@@ -602,6 +610,7 @@ export type LauncherSettingsPatch = Partial<
     | 'scriptsFolder'
     | 'quitAllKeep'
     | 'lastWindowKeep'
+    | 'fileIndexFolders'
     | 'moveKeys'
     | 'noMatchRows'
     | 'systemAlerts'
@@ -655,6 +664,9 @@ export interface LauncherSettingsState extends LauncherSettings {
     /** Pictures that couldn't be read. */
     failed: number;
   };
+  /** The file index: whether it is looking or up to date, how many files
+   *  it lists and the space it takes. Nothing listed while it is off. */
+  fileIndexStatus: FileIndexStatus;
   /** Every row there is to offer for whatever was typed, in the order
    *  kept, each with whether it is listed. */
   noMatchChoices: NoMatchChoice[];

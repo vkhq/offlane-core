@@ -63,6 +63,7 @@ import {
   noMatchChoices,
 } from '../../shared/launcher/fallbacks';
 import { isFaviconSource } from '../../shared/launcher/favicons';
+import { addIndexFolder } from '../../shared/launcher/fileIndex';
 import { isInputSourceId } from '../../shared/launcher/inputSource';
 import type { KeysChanged, KeysPage } from '../../shared/launcher/keysPage';
 import {
@@ -252,6 +253,7 @@ import { ALERTS, type AlertSettings } from '../../shared/system/alerts';
 import { InputSourceSwitch } from './features/inputSource';
 import { Place } from './features/place';
 import { FileContents } from './providers/fileContents';
+import { FileIndexer } from './fileIndex/indexer';
 import { FileSearch, type FileSearchOptions } from './providers/files';
 import { IgnoreFile } from './providers/ignore';
 import {
@@ -727,6 +729,10 @@ export interface LauncherSettingsService {
   openScriptsFolder(): Promise<Acted<LauncherSettingsState>>;
   chooseScriptsFolder(): Promise<LauncherSettingsState>;
   turnOffScripts(): Promise<LauncherSettingsState>;
+  /** Has the person choose a folder for the file index to look in. */
+  addIndexFolder(): Promise<LauncherSettingsState>;
+  /** Takes a folder off the file index's list. */
+  removeIndexFolder(folder: unknown): LauncherSettingsState;
   resetDatabase(): Promise<LauncherSettingsState>;
 }
 
@@ -792,9 +798,19 @@ export function createLauncherService(
   // The person's ignore file: what it names is left out of every list of
   // files found.
   const ignoreFile = new IgnoreFile(deps.home);
+  // Offlane's own index of files, kept only while it is turned on: what it
+  // lists is merged with what Spotlight finds, for when Spotlight misses a
+  // file. It leaves out what the ignore file names too.
+  const fileIndex = new FileIndexer({
+    dir: launcherDir,
+    home: deps.home,
+    folders: () => store.getSettings().fileIndexFolders,
+    keeps: () => ignoreFile.keeps(),
+  });
   const finding: FileSearchOptions = {
     home: deps.home,
     ignore: () => ignoreFile.keeps(),
+    indexed: (text, within) => fileIndex.search(text, within),
     ...deps.finders?.files,
   };
   const files = new FileSearch(
@@ -1625,6 +1641,13 @@ export function createLauncherService(
       await captures.start();
     } else await captures.stop();
   };
+  /** Keeps the file index while it is turned on and the launcher is;
+   *  otherwise not, with what it listed kept for later. */
+  const syncFileIndex = async () => {
+    if (!deps.hidden && on && store.getSettings().fileIndex) {
+      await fileIndex.start();
+    } else await fileIndex.stop();
+  };
   /** Screenshot Finder was turned off: every capture listed and all text
    *  read from them is deleted, and no thumbnail is kept. The files
    *  themselves are untouched. */
@@ -2277,6 +2300,9 @@ export function createLauncherService(
     syncScreenshots().catch((error) =>
       console.error('[launcher] Screenshots couldn’t be looked for:', error),
     );
+    syncFileIndex().catch((error) =>
+      console.error('[launcher] The file index couldn’t be started:', error),
+    );
     snippets
       .start()
       .catch((error) =>
@@ -2346,6 +2372,9 @@ export function createLauncherService(
     syncScreenshots().catch((error) =>
       console.error('[launcher] Screenshots couldn’t be let go of:', error),
     );
+    syncFileIndex().catch((error) =>
+      console.error('[launcher] The file index couldn’t be stopped:', error),
+    );
   };
 
   /** What can't be read, if anything, and what resetting it deletes: the
@@ -2375,6 +2404,7 @@ export function createLauncherService(
       permissions: permissions.list(),
       scripts: scripts.status(),
       screenshots: captures.counts(),
+      fileIndexStatus: fileIndex.status(),
       noMatchChoices: noMatchChoices(
         [...fallbackItems, ...scripts.fallbacks()],
         store.getSettings().noMatchRows,
@@ -2427,6 +2457,7 @@ export function createLauncherService(
       confirmSeconds,
       justNow,
       screenshotFinder,
+      fileIndex: indexOn,
       moveKeys,
       decimalSeparator,
       returnAfter,
@@ -2601,6 +2632,19 @@ export function createLauncherService(
         // stays on, and Settings is told why.
         await forgetScreenshots();
         store.setSettings({ screenshotFinder });
+      }
+    }
+    if (indexOn !== undefined && indexOn !== store.getSettings().fileIndex) {
+      if (indexOn) {
+        store.setSettings({ fileIndex: indexOn });
+        // On, its database is opened before Settings hears back, so a
+        // problem with it is said at once. Looking goes on after.
+        await syncFileIndex();
+      } else {
+        // Off only once what it listed is gone, every part of it: if that
+        // can't be deleted it stays on, and Settings is told why.
+        await fileIndex.clear();
+        store.setSettings({ fileIndex: indexOn });
       }
     }
     // Each as asked: the next ↵, run and second ↵ follow them, and the
@@ -2780,6 +2824,8 @@ export function createLauncherService(
     // Clipboard history is off again, and the database is deleted with all
     // that was kept in it.
     await eraseDatabase();
+    // The file index is off again, and what it listed is deleted.
+    await fileIndex.clear();
     // The automatic backups hold what was just forgotten: they go too, and
     // none is made any more.
     await backups.reset();
@@ -2901,6 +2947,27 @@ export function createLauncherService(
     },
     turnOffScripts: async () => {
       await useScriptsFolder(null);
+      return settingsState();
+    },
+    addIndexFolder: async () => {
+      const chosen = await chooseOne('index-folder');
+      const folders = store.getSettings().fileIndexFolders;
+      const added = addIndexFolder(folders, chosen);
+      if (added.length !== folders.length) {
+        store.setSettings({ fileIndexFolders: added });
+        // Looked through at once, while the index is on.
+        fileIndex.foldersChanged();
+      }
+      return settingsState();
+    },
+    removeIndexFolder: (folder) => {
+      const folders = store.getSettings().fileIndexFolders;
+      const kept = folders.filter((one) => one !== folder);
+      if (kept.length !== folders.length) {
+        store.setSettings({ fileIndexFolders: kept });
+        // What it listed there is forgotten at once.
+        fileIndex.foldersChanged();
+      }
       return settingsState();
     },
     resetDatabase: async () => {
@@ -3417,6 +3484,12 @@ export function createLauncherService(
       snippets.stop();
       pad.stop();
       scripts.killAll();
+      // Its database is closed whole, with nothing left half-written.
+      fileIndex
+        .stop()
+        .catch((error) =>
+          console.error('[launcher] stopping the file index failed:', error),
+        );
       clipboardFeature
         .sync(false)
         .catch((error) =>
@@ -3492,6 +3565,7 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     confirmSeconds,
     justNow,
     screenshotFinder,
+    fileIndex,
     moveKeys,
     decimalSeparator,
     returnAfter,
@@ -3648,6 +3722,11 @@ export function checkPatch(patch: unknown): LauncherSettingsPatch {
     if (typeof screenshotFinder !== 'boolean')
       throw new Error('screenshotFinder is not on or off');
     checked.screenshotFinder = screenshotFinder;
+  }
+  if (fileIndex !== undefined) {
+    if (typeof fileIndex !== 'boolean')
+      throw new Error('fileIndex is not on or off');
+    checked.fileIndex = fileIndex;
   }
   if (returnOnFile !== undefined) {
     if (returnOnFile !== 'open' && returnOnFile !== 'actions')
