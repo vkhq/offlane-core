@@ -386,6 +386,14 @@ export interface LauncherNative {
    *  open, as the tap says nothing of a modifier let go of. Missing from a
    *  native part built before there was one: then no window is cycled. */
   heldModifiers?(): string[];
+  /** The role and subrole of the element that has the keyboard in an app,
+   *  as Accessibility names them, each empty where it has none; null
+   *  without Accessibility, or where the app doesn't answer
+   *  (finder_keys.mm beside this). These two are missing from a native
+   *  part built before there were any: then Finder Keys can't start. */
+  focusedRole?(pid: number): { role: string; subrole: string } | null;
+  /** How often an app has come to the front since this was first called. */
+  activationCount?(): number;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

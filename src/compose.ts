@@ -97,6 +97,7 @@ import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
 import { buttonMapperTweak } from './tweaks/buttonMapper';
 import { fillScreenTweak } from './tweaks/fillScreen';
+import { finderKeysTweak } from './tweaks/finderKeys';
 import { holdToQuitTweak } from './tweaks/holdToQuit';
 import { windowCyclerTweak } from './tweaks/windowCycler';
 import { launcherTweaks } from './tweaks/launcher';
@@ -1330,6 +1331,11 @@ export function composeCore(options: ComposeOptions): Core {
   tweaks.add(comboKey);
   tweaks.add(keyChatterFilterTweak());
   tweaks.add(clickChatterFilterTweak());
+  // Finder Keys reads the clipboard, never writes it: a picture is saved
+  // as a file, and files are moved by Finder itself.
+  tweaks.add(
+    finderKeysTweak({ native: launcherNative, clipboard: electron.clipboard }),
+  );
   addTweaksMethods(registry, { tweaks });
 
   // The launcher's service: what it finds, keeps and decides. Its screen
