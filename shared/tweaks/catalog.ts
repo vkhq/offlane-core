@@ -265,6 +265,7 @@ export const DOCK_CLICK_HIDES: TweakSpec = {
     'Clicking the Dock icon of the app in front hides it, as ⌘H does; hold ⌥ as you click for what macOS does.',
   // Keeping the click from the Dock needs a tap that may drop it, and
   // finding the icon under the pointer needs Accessibility.
+  needs: ['input-monitoring', 'accessibility'],
 };
 
 export const EDGE_SNAP: TweakSpec = {
