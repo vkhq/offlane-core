@@ -6,6 +6,14 @@
 // its tests run under plain Node.
 import { app } from 'electron';
 
+/** What macOS asks of the process as the app's bundle: to open Offlane
+ *  again (from the Dock, the Finder, Spotlight or a launcher), a link, or a
+ *  file. */
+export type OpenAsked =
+  | { kind: 'reopen' }
+  | { kind: 'link'; url: string }
+  | { kind: 'file'; path: string };
+
 /** What the core's own process needs of Electron's app. */
 export interface CoreHost {
   /** A packaged build, rather than one started from a checkout. */
@@ -16,9 +24,16 @@ export interface CoreHost {
   /** Moves Chromium's own profile (its caches, cookies and singleton lock)
    *  to `folder`. Only before `ready`. */
   moveProfile(folder: string): void;
-  /** Keeps the process out of the Dock and ⌘Tab. Only before `ready`. */
+  /** Keeps the process out of the Dock and ⌘Tab. Made before `ready`, and
+   *  again whenever macOS may have brought the process forward. */
   stayOutOfDock(): void;
   whenReady(): Promise<void>;
+  /** Calls `listener` as macOS asks the process to open something (see
+   *  OpenAsked), from before `ready` on. What it asks is taken as handled
+   *  here, so Electron does nothing of its own with it. */
+  onOpen(listener: (asked: OpenAsked) => void): void;
+  /** Calls `listener` each time the process becomes the active app. */
+  onActive(listener: () => void): void;
   /** Calls `listener` as Electron is about to quit (asked to, or sent
    *  SIGTERM, or at logout); `hold()` keeps it from quitting until `exit`. */
   onWillQuit(listener: (hold: () => void) => void): void;
@@ -43,6 +58,20 @@ export function electronHost(): CoreHost {
       app.dock?.hide();
     },
     whenReady: () => app.whenReady(),
+    onOpen: (listener) => {
+      // Sent when Offlane is opened again while this process runs: with two
+      // processes of one bundle, macOS may pick this one.
+      app.on('activate', () => listener({ kind: 'reopen' }));
+      app.on('open-url', (event, url) => {
+        event.preventDefault();
+        listener({ kind: 'link', url });
+      });
+      app.on('open-file', (event, file) => {
+        event.preventDefault();
+        listener({ kind: 'file', path: file });
+      });
+    },
+    onActive: (listener) => app.on('did-become-active', () => listener()),
     onWillQuit: (listener) =>
       app.on('will-quit', (event) => listener(() => event.preventDefault())),
     exit: (code) => app.exit(code),

@@ -25,7 +25,9 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { ownerKey } from '../../shared/core/owner';
-import type { CoreHost } from '../../src/electron/process';
+import type { Principal } from '../../shared/core/principal';
+import { APP_OPEN_TOPIC } from '../../shared/core/topics';
+import type { CoreHost, OpenAsked } from '../../src/electron/process';
 import type { CoreElectron } from '../../src/electron/types';
 import type { ComposeOptions, Core } from '../../src/index';
 import type { CoreLife } from '../../src/lifecycle';
@@ -278,6 +280,8 @@ describe('running the core', () => {
     let ready!: () => void;
     const readied = new Promise<void>((resolve) => (ready = resolve));
     let willQuit: ((hold: () => void) => void) | null = null;
+    let opened: ((asked: OpenAsked) => void) | null = null;
+    let activated: (() => void) | null = null;
     const exits: number[] = [];
     let held = 0;
     const host: CoreHost = {
@@ -292,6 +296,8 @@ describe('running the core', () => {
         calls.push('whenReady');
         return readied;
       },
+      onOpen: (listener) => void (opened = listener),
+      onActive: (listener) => void (activated = listener),
       onWillQuit: (listener) => {
         calls.push('onWillQuit');
         willQuit = listener;
@@ -309,6 +315,10 @@ describe('running the core', () => {
       held: () => held,
       /** What Electron does as it quits: asks, and is held or not. */
       quit: () => willQuit?.(() => (held += 1)),
+      /** What macOS asks of the process as the app's bundle. */
+      open: (asked: OpenAsked) => opened?.(asked),
+      /** The process becoming the active app. */
+      activate: () => activated?.(),
     };
   }
 
@@ -383,8 +393,10 @@ describe('running the core', () => {
       'route',
       'onWillQuit',
     ]);
+    // Kept out of the Dock again once ready, before anything else.
     assert.deepEqual(fake.calls.slice(7), [
       'whenReady',
+      'stayOutOfDock',
       'compose',
       'core.start',
     ]);
@@ -626,6 +638,177 @@ describe('running the core', () => {
     assert.match(text, /Running\./);
     assert.match(text, /Stopped\./);
     assert.ok(existsSync(path.join(data, 'Logs')));
+  });
+
+  describe('opened again through macOS', () => {
+    /** A core whose events are recorded, a server whose app follows
+     *  `app:open` or not, and a clock the test moves. */
+    function opening(
+      more: {
+        packaged?: boolean;
+        env?: Record<string, string | undefined>;
+      } = {},
+    ) {
+      const fake = fakeHost(fresh());
+      (fake.host as { packaged: boolean }).packaged = more.packaged ?? true;
+      const told: unknown[] = [];
+      const starts: number[] = [];
+      let clock = 1_000_000;
+      let appFollows = false;
+      let follow: ((topic: string, principal: Principal) => void) | null = null;
+      const given = deps(fake, {
+        env: more.env ?? {},
+        now: () => clock,
+        startApp: () => void starts.push(clock),
+        compose: () =>
+          ({
+            ...fakeCore(fake.calls),
+            hub: {
+              emit: (topic: string, data: unknown) =>
+                void told.push({ topic, data }),
+            },
+          }) as unknown as Core,
+        serve: async () => ({
+          close: async () => {},
+          clients: () => (appFollows ? [{ kind: 'app' as const }] : []),
+          follows: (topic, kind) =>
+            topic === APP_OPEN_TOPIC && kind === 'app' && appFollows,
+          onFollow: (listener) => void (follow = listener),
+        }),
+      });
+      return {
+        fake,
+        given,
+        told,
+        starts,
+        wait: (ms: number) => void (clock += ms),
+        /** The app connects and follows `app:open`. */
+        appFollows: () => {
+          appFollows = true;
+          follow?.(APP_OPEN_TOPIC, { kind: 'app' });
+        },
+      };
+    }
+
+    test('is kept out of the Dock again once ready, when activated and when opened again', async () => {
+      const it = opening();
+      const count = () =>
+        it.fake.calls.filter((call) => call === 'stayOutOfDock').length;
+      const running = main.runCore(it.given);
+      await settle();
+      assert.equal(count(), 1);
+      it.fake.ready();
+      await running;
+      assert.equal(count(), 2);
+      it.fake.activate();
+      assert.equal(count(), 3);
+      it.fake.open({ kind: 'reopen' });
+      assert.equal(count(), 4);
+      it.fake.open({ kind: 'link', url: 'offlane://tool/x' });
+      it.fake.open({ kind: 'file', path: '/Users/a/b.pdf' });
+      assert.equal(count(), 6);
+    });
+
+    test('with no app connected, opening it again starts the app, at most once in 10 s', async () => {
+      const it = opening();
+      it.fake.ready();
+      await main.runCore(it.given);
+      it.fake.open({ kind: 'reopen' });
+      it.fake.open({ kind: 'reopen' });
+      assert.equal(it.starts.length, 1);
+      it.wait(9_999);
+      it.fake.open({ kind: 'reopen' });
+      assert.equal(it.starts.length, 1);
+      it.wait(1);
+      it.fake.open({ kind: 'reopen' });
+      assert.equal(it.starts.length, 2);
+      assert.deepEqual(it.told, []);
+      // Opened again three times while it started is one window to show.
+      it.appFollows();
+      assert.deepEqual(it.told, [
+        { topic: APP_OPEN_TOPIC, data: { kind: 'reopen' } },
+      ]);
+    });
+
+    test('with the app connected and following, each is passed to it and nothing is started', async () => {
+      const it = opening();
+      it.fake.ready();
+      await main.runCore(it.given);
+      it.appFollows();
+      it.fake.open({ kind: 'reopen' });
+      it.fake.open({ kind: 'link', url: 'offlane://tool/x' });
+      it.fake.open({ kind: 'file', path: '/Users/a/b.pdf' });
+      assert.deepEqual(it.starts, []);
+      assert.deepEqual(it.told, [
+        { topic: APP_OPEN_TOPIC, data: { kind: 'reopen' } },
+        {
+          topic: APP_OPEN_TOPIC,
+          data: { kind: 'link', url: 'offlane://tool/x' },
+        },
+        {
+          topic: APP_OPEN_TOPIC,
+          data: { kind: 'files', files: ['/Users/a/b.pdf'] },
+        },
+      ]);
+    });
+
+    test('links and files that came before the app, even before ready, are passed on in order once it follows', async () => {
+      const it = opening();
+      const running = main.runCore(it.given);
+      // Before ready: the core isn't put together yet.
+      it.fake.open({ kind: 'link', url: 'offlane://one' });
+      it.fake.ready();
+      await running;
+      it.fake.open({ kind: 'file', path: '/a' });
+      it.fake.open({ kind: 'link', url: 'https://elsewhere.example/' });
+      it.fake.open({ kind: 'link', url: 'offlane://two' });
+      assert.equal(it.starts.length, 1);
+      assert.deepEqual(it.told, []);
+      it.appFollows();
+      assert.deepEqual(
+        it.told.map((event) => (event as { data: unknown }).data),
+        [
+          { kind: 'link', url: 'offlane://one' },
+          { kind: 'files', files: ['/a'] },
+          { kind: 'link', url: 'offlane://two' },
+        ],
+      );
+      // Told once: following again tells nothing more.
+      it.appFollows();
+      assert.equal(it.told.length, 3);
+    });
+
+    test('what waits is dropped after 60 s', async () => {
+      const it = opening();
+      it.fake.ready();
+      await main.runCore(it.given);
+      it.fake.open({ kind: 'link', url: 'offlane://old' });
+      it.wait(30_000);
+      it.fake.open({ kind: 'link', url: 'offlane://newer' });
+      it.wait(30_001);
+      it.appFollows();
+      assert.deepEqual(
+        it.told.map((event) => (event as { data: unknown }).data),
+        [{ kind: 'link', url: 'offlane://newer' }],
+      );
+    });
+
+    test('never starts the app in the tests’ hidden mode, nor from a core run from a checkout', async () => {
+      for (const more of [
+        { env: { OFFLANE_HIDDEN: '1' } },
+        { packaged: false },
+      ]) {
+        const it = opening(more);
+        it.fake.ready();
+        await main.runCore(it.given);
+        it.fake.open({ kind: 'reopen' });
+        it.fake.open({ kind: 'link', url: 'offlane://x' });
+        assert.deepEqual(it.starts, []);
+        // A development app that connects is still told.
+        it.appFollows();
+        assert.equal(it.told.length, 2);
+      }
+    });
   });
 
   describe('started at login', () => {

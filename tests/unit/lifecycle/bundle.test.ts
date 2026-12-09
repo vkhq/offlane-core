@@ -528,6 +528,8 @@ describe('the core’s process, beneath a new version or none', () => {
       moveProfile: () => {},
       stayOutOfDock: () => {},
       whenReady: async () => {},
+      onOpen: () => {},
+      onActive: () => {},
       onWillQuit: (listener) => void (willQuit = listener),
       exit: (code) => void calls.push(`exit ${code}`),
     };

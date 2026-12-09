@@ -302,6 +302,8 @@ describe('the built core', { timeout: 120_000 }, () => {
       moveProfile: (folder) => void moved.push(folder),
       stayOutOfDock: () => {},
       whenReady: async () => {},
+      onOpen: () => {},
+      onActive: () => {},
       onWillQuit: (listener) => void (quit = listener),
       exit: (code) => void exits.push(code),
     };
