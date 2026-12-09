@@ -6,7 +6,13 @@
 // stopped, with what it started, by the core's shutdown.
 
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -719,6 +725,7 @@ describe(
         { systemAlerts: { disk: 'off' } },
         { systemAlerts: [true] },
         { activityHistory: 'off' },
+        { fileIndex: 'on' },
         { externalBrightness: 'on' },
         // No native part here: no display can be reached.
         { externalBrightness: true },
@@ -817,6 +824,60 @@ describe(
         brightness: 40,
       });
       assert.ok('error' in refused);
+    });
+
+    test('the file index is turned on from Settings, and off leaves nothing of it', async () => {
+      const { core, dir } = headless(() => {});
+      const { service } = launcherOf(core);
+      const ctx: CallContext = {
+        principal: { kind: 'app' },
+        scopes: new Set(['launcher']),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      };
+      const set = (patch: unknown) =>
+        core.registry.call('launcher.settings.set', ctx, patch);
+      const launcherDir = path.join(dir, 'userData', 'launcher');
+      const indexFiles = () =>
+        readdirSync(launcherDir).filter((name) =>
+          name.startsWith('file-index.db'),
+        );
+      writeFileSync(path.join(dir, 'Plan for Spring.txt'), 'plan');
+      assert.equal(service.settings.state().fileIndexStatus.state, 'off');
+      assert.ok('result' in (await set({ fileIndex: true })));
+      assert.equal(service.store.getSettings().fileIndex, true);
+      assert.ok(
+        await until(
+          () => service.settings.state().fileIndexStatus.state === 'ready',
+        ),
+      );
+      const status = service.settings.state().fileIndexStatus;
+      assert.ok(status.files > 0);
+      assert.ok(status.bytes > 0);
+      assert.deepEqual(status.folders, [dir]);
+      assert.ok(indexFiles().length > 0);
+      assert.ok('result' in (await set({ fileIndex: false })));
+      assert.equal(service.store.getSettings().fileIndex, false);
+      assert.deepEqual(indexFiles(), []);
+      assert.equal(service.settings.state().fileIndexStatus.state, 'off');
+      assert.equal(service.settings.state().fileIndexStatus.files, 0);
+      // A folder added is taken off the list by its path; another is no
+      // matter.
+      service.store.setSettings({ fileIndexFolders: ['/Volumes/Archive'] });
+      const removed = await core.registry.call(
+        'launcher.fileIndex.removeFolder',
+        ctx,
+        { folder: '/Volumes/Other' },
+      );
+      assert.ok('result' in removed);
+      assert.deepEqual(service.store.getSettings().fileIndexFolders, [
+        '/Volumes/Archive',
+      ]);
+      await core.registry.call('launcher.fileIndex.removeFolder', ctx, {
+        folder: '/Volumes/Archive',
+      });
+      assert.deepEqual(service.store.getSettings().fileIndexFolders, []);
     });
 
     test('the panel keeps its place for as long as Settings says, and is told so as it shows', async () => {

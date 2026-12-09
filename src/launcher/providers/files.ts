@@ -232,6 +232,10 @@ export interface FileSearchOptions {
   ignore?: () => Promise<KeepsFile>;
   /** What narrows the search: a kind, a date, a folder. */
   filters?: FileFilters;
+  /** Offlane's own index of files, when it is on: what it lists whose
+   *  name or folders have the words typed, inside `within` if given. Its
+   *  files are merged with Spotlight's, each path once. */
+  indexed?: (text: string, within: string | null) => FoundFile[];
 }
 
 /** The ignore file's say, for one search; everything is listed when there
@@ -306,6 +310,21 @@ export function readFound<File>(
   });
 }
 
+/** What the index lists for a search; none when it is off, or can't be
+ *  read: Spotlight still answers. */
+function indexedFiles(
+  options: FileSearchOptions,
+  text: string,
+  within: string | null,
+): FoundFile[] {
+  try {
+    return options.indexed?.(text, within) ?? [];
+  } catch (error) {
+    console.warn('[launcher] The file index couldn’t be searched:', error);
+    return [];
+  }
+}
+
 /** Files so far (best first, at most MAX_FILES; each answer replaces the
  *  one before), and whether that is all. */
 export type EmitFiles = (
@@ -348,6 +367,22 @@ export async function searchFiles(
   if (signal.aborted) return;
 
   const found: { file: FoundFile; scored: ScoredItem }[] = [];
+  /** Each path found, so that one both Spotlight and the index know of is
+   *  listed once. */
+  const paths = new Set<string>();
+  const take = (file: FoundFile) => {
+    if (paths.has(file.path) || !isListed(file.path, home, wanted.library)) {
+      return false;
+    }
+    // mdfind takes a name or a query, never both, so the filters and the
+    // ignore file are applied to what it finds.
+    if (!keepsFile(file, filters, now()) || !keeps(file)) return false;
+    paths.add(file.path);
+    const item = fileItem(file, home);
+    const score = scoreFile(wanted.name, item, file.mtime, now());
+    found.push({ file, scored: { item, score } });
+    return true;
+  };
   let seen = 0;
   const best = () => {
     found.sort(
@@ -358,10 +393,21 @@ export async function searchFiles(
     return found.slice(0, MAX_FILES);
   };
 
+  // The index answers at once, from its own database: what it has goes out
+  // before Spotlight's first. It looks only where the search does, but
+  // everywhere it lists when that is the whole home folder, as the folders
+  // the person added to it are searched too.
+  let emitted = 0;
+  const within = filters.folder || wanted.library ? wanted.dir : null;
+  for (const file of indexedFiles(options, wanted.name, within)) take(file);
+  if (found.length > 0) {
+    emitted = found.length;
+    emit(best(), false);
+  }
+
   await new Promise<void>((resolve) => {
     const child = spawn(mdfindArgs(wanted.name, wanted.dir));
     const splitter = new NulSplitter();
-    let emitted = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const send = () => {
       timer = null;
@@ -384,13 +430,7 @@ export async function searchFiles(
       if (signal.aborted || seen >= MAX_READ) return;
       for (const record of splitter.push(chunk)) {
         const file = parseRecord(record);
-        if (!file || !isListed(file.path, home, wanted.library)) continue;
-        // mdfind takes a name or a query, never both, so the filters and
-        // the ignore file are applied to what it finds.
-        if (!keepsFile(file, filters, now()) || !keeps(file)) continue;
-        const item = fileItem(file, home);
-        const score = scoreFile(wanted.name, item, file.mtime, now());
-        found.push({ file, scored: { item, score } });
+        if (!file || !take(file)) continue;
         seen += 1;
         if (seen >= MAX_READ) {
           stop();

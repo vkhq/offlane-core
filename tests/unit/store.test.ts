@@ -130,6 +130,8 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     confirmSeconds: 2,
     justNow: false,
     screenshotFinder: false,
+    fileIndex: false,
+    fileIndexFolders: [],
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
@@ -164,6 +166,19 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
   store.setSettings({ showInMenuBar: false });
   store.setSettings({ showOn: 'key-window' });
   store.setSettings({ screenshotFinder: true });
+  store.setSettings({ fileIndex: true });
+  // Each folder kept once, as a clean path: never the whole disk, nor one
+  // that isn't absolute.
+  store.setSettings({
+    fileIndexFolders: [
+      '/Volumes/Archive',
+      '/Volumes/Archive/',
+      '/',
+      'Work',
+      '/Users/someone/../other',
+      '/Users/someone/Work',
+    ],
+  });
   const excludedApps = [{ bundleId: 'com.example.vault', name: 'Vault' }];
   store.setSettings({
     clipboardHistory: {
@@ -200,6 +215,8 @@ test('settings default to on and ⌥Space, and keep what is changed', () => {
     confirmSeconds: 2,
     justNow: false,
     screenshotFinder: true,
+    fileIndex: true,
+    fileIndexFolders: ['/Volumes/Archive', '/Users/someone/Work'],
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
@@ -244,6 +261,8 @@ test('bad settings on disk fall back to the defaults', () => {
         useFinderSelection: 1,
         showInMenuBar: 'no',
         screenshotFinder: 'yes',
+        fileIndex: 'yes',
+        fileIndexFolders: '/Volumes/Archive',
         clipboardHistory: { enabled: 'yes', retentionDays: 7 },
       },
     }),
@@ -270,6 +289,8 @@ test('bad settings on disk fall back to the defaults', () => {
     confirmSeconds: 2,
     justNow: false,
     screenshotFinder: false,
+    fileIndex: false,
+    fileIndexFolders: [],
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',
@@ -455,6 +476,8 @@ test('reset forgets everything, settings too, at once', () => {
     confirmSeconds: 2,
     justNow: false,
     screenshotFinder: false,
+    fileIndex: false,
+    fileIndexFolders: [],
     quitAllKeep: [],
     moveKeys: { ctrlNP: true, ctrlJK: false },
     decimalSeparator: 'system',

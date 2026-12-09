@@ -134,6 +134,8 @@ export type LauncherMethodsService = Pick<
     | 'openScriptsFolder'
     | 'chooseScriptsFolder'
     | 'turnOffScripts'
+    | 'addIndexFolder'
+    | 'removeIndexFolder'
   >;
 };
 
@@ -1088,6 +1090,14 @@ export function launcherMethods({
     ),
     launcherMethod('launcher.scripts.turnOff', none, () =>
       toldAsync(settings.turnOffScripts()),
+    ),
+    launcherMethod('launcher.fileIndex.addFolder', none, () =>
+      toldAsync(settings.addIndexFolder()),
+    ),
+    launcherMethod(
+      'launcher.fileIndex.removeFolder',
+      (raw) => ({ folder: text(only(raw, ['folder']).folder, 1024) }),
+      ({ folder }) => told(settings.removeIndexFolder(folder)),
     ),
     launcherMethod('launcher.workSessions.state', none, () =>
       service.workSessions.state(),

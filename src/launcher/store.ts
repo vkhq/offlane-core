@@ -38,6 +38,10 @@ import {
 } from '../../shared/launcher/clipboard';
 import { isExpiryMinutes } from '../../shared/launcher/clipboard/expiry';
 import {
+  cleanFolder,
+  MAX_INDEX_FOLDERS,
+} from '../../shared/launcher/fileIndex';
+import {
   DEFAULT_HOTKEY,
   isValidAccelerator,
 } from '../../shared/launcher/hotkey';
@@ -249,6 +253,20 @@ const isPath = (value: unknown): value is string =>
   value.startsWith('/') &&
   value.length <= 1024 &&
   !value.includes('\0');
+
+/** The file index's folders as kept: each a clean absolute path, once,
+ *  and no more than may be added. */
+function readIndexFolders(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const folders: string[] = [];
+  for (const one of value) {
+    const folder = cleanFolder(one);
+    if (!folder || folder === '/' || folders.includes(folder)) continue;
+    folders.push(folder);
+    if (folders.length === MAX_INDEX_FOLDERS) break;
+  }
+  return folders;
+}
 
 /** The longest item id kept: anything longer isn't one of ours. */
 const MAX_ID = 512;
@@ -625,6 +643,8 @@ export class LauncherStore {
       confirmSeconds = 2,
       justNow = false,
       screenshotFinder = false,
+      fileIndex = false,
+      fileIndexFolders = [],
       quitAllKeep = [],
       moveKeys = DEFAULT_MOVE_KEYS,
       decimalSeparator = 'system',
@@ -667,6 +687,8 @@ export class LauncherStore {
       confirmSeconds,
       justNow,
       screenshotFinder,
+      fileIndex,
+      fileIndexFolders: [...fileIndexFolders],
       quitAllKeep: [...quitAllKeep],
       moveKeys: { ...moveKeys },
       decimalSeparator,
@@ -925,6 +947,8 @@ export function readLauncherData(read: unknown): LauncherData {
       confirmSeconds,
       justNow,
       screenshotFinder,
+      fileIndex,
+      fileIndexFolders,
       quitAllKeep,
       moveKeys,
       decimalSeparator,
@@ -1024,6 +1048,12 @@ export function readLauncherData(read: unknown): LauncherData {
     if (typeof justNow === 'boolean') data.settings.justNow = justNow;
     // Off as it starts, and isn't kept.
     if (screenshotFinder === true) data.settings.screenshotFinder = true;
+    if (fileIndex === true) data.settings.fileIndex = true;
+    // None besides the home folder is how it starts, and isn't kept.
+    const indexFolders = readIndexFolders(fileIndexFolders);
+    if (indexFolders.length > 0) {
+      data.settings.fileIndexFolders = indexFolders;
+    }
     // The Region's own is the default, and isn't kept.
     if (isDecimalSetting(decimalSeparator) && decimalSeparator !== 'system') {
       data.settings.decimalSeparator = decimalSeparator;
