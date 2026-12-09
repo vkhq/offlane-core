@@ -45,6 +45,9 @@ type Rig = {
   sleep: (ms: number) => void;
   timers: () => number;
   expired: () => number;
+  /** How often a link was taken, each with the waiting sign-in as it was
+   *  seen at that moment. */
+  taken: ({ since: number; taken: boolean } | null)[];
   compared: [string, string][];
   /** Answers held back until `release` is called. */
   hold: () => void;
@@ -60,6 +63,7 @@ function rig(
   let clock = 1_000_000;
   let timers: { at: number; run: () => void }[] = [];
   let expired = 0;
+  const taken: ({ since: number; taken: boolean } | null)[] = [];
   const compared: [string, string][] = [];
   let gate: Promise<void> | null = null;
   let open: () => void = () => {};
@@ -102,6 +106,9 @@ function rig(
     onExpired: () => {
       expired += 1;
     },
+    onTaken: () => {
+      taken.push(pending.waiting());
+    },
   });
   return {
     pending,
@@ -118,6 +125,7 @@ function rig(
     },
     timers: () => timers.length,
     expired: () => expired,
+    taken,
     compared,
     hold() {
       gate = new Promise((resolve) => {
@@ -182,7 +190,10 @@ describe('starting a sign-in', () => {
     assert.equal(parsed.searchParams.get('v'), '2');
     assert.match(parts(url).state, /^[A-Za-z0-9_-]{43}$/);
     assert.match(parts(url).challenge, /^[A-Za-z0-9_-]{43}$/);
-    assert.deepEqual(pending.waiting(), { since: 1_000_000 });
+    assert.deepEqual(pending.waiting(), {
+      since: 1_000_000,
+      taken: false,
+    });
     assert.equal(timers(), 1);
     // Starting asks nothing of the network.
     assert.equal(calls.length, 0);
@@ -290,7 +301,10 @@ describe('finishing a sign-in', () => {
     assert.equal(error.reason, 'notWaiting');
     assertQuiet(error, CODE, OTHER_STATE, state);
     assert.equal(calls.length, 0);
-    assert.deepEqual(pending.waiting(), { since: 1_000_000 });
+    assert.deepEqual(pending.waiting(), {
+      since: 1_000_000,
+      taken: false,
+    });
     // The right link still works afterwards.
     await pending.finish({ code: CODE, state });
     assert.equal(calls.length, 2);
@@ -349,7 +363,10 @@ describe('finishing a sign-in', () => {
       await refusal(pending.finish(link));
     assert.equal(calls.length, 0);
     assert.equal(compared.length, 0);
-    assert.deepEqual(pending.waiting(), { since: 1_000_000 });
+    assert.deepEqual(pending.waiting(), {
+      since: 1_000_000,
+      taken: false,
+    });
   });
 
   test('a second hand-back after a finished one is refused', async () => {
@@ -369,7 +386,7 @@ describe('finishing a sign-in', () => {
     const error = await refusal(r.pending.finish({ code: CODE, state }));
     assert.equal(error.reason, 'notWaiting');
     // Still signing in until the first one ends.
-    assert.deepEqual(r.pending.waiting(), { since: 1_000_000 });
+    assert.deepEqual(r.pending.waiting(), { since: 1_000_000, taken: true });
     r.release();
     await first;
     assert.equal(r.calls.length, 2);
@@ -379,7 +396,10 @@ describe('finishing a sign-in', () => {
     const { pending, calls, advance, expired, timers } = rig();
     const { state } = parts(pending.begin().url);
     advance(SIGN_IN_LIMIT_MS - 1);
-    assert.deepEqual(pending.waiting(), { since: 1_000_000 });
+    assert.deepEqual(pending.waiting(), {
+      since: 1_000_000,
+      taken: false,
+    });
     assert.equal(expired(), 0);
     advance(1);
     assert.equal(pending.waiting(), null);
@@ -433,6 +453,33 @@ describe('finishing a sign-in', () => {
     assert.equal(expired(), 0);
     // Cancelling with nothing waiting is fine.
     pending.cancel();
+  });
+
+  test('a believed link is told at once, before its trade is answered', async () => {
+    const r = rig();
+    const { state } = parts(r.pending.begin().url);
+    r.hold();
+    const finishing = r.pending.finish({ code: CODE, state });
+    // Told synchronously, as the state is taken, with no request answered.
+    assert.deepEqual(r.taken, [{ since: 1_000_000, taken: true }]);
+    assert.deepEqual(r.pending.waiting(), { since: 1_000_000, taken: true });
+    r.release();
+    await finishing;
+    assert.equal(r.taken.length, 1);
+    assert.equal(r.pending.waiting(), null);
+  });
+
+  test('a refused link is never told as taken', async () => {
+    const r = rig();
+    const { state } = parts(r.pending.begin().url);
+    await refusal(r.pending.finish({ code: 'short', state }));
+    await refusal(r.pending.finish({ code: CODE, state: OTHER_STATE }));
+    assert.deepEqual(r.taken, []);
+    assert.deepEqual(r.pending.waiting(), { since: 1_000_000, taken: false });
+    r.sleep(SIGN_IN_LIMIT_MS);
+    await refusal(r.pending.finish({ code: CODE, state }));
+    assert.deepEqual(r.taken, []);
+    assert.equal(r.calls.length, 0);
   });
 
   test('cancelled while the trade is on its way: no session is given', async () => {

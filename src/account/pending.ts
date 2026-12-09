@@ -82,6 +82,10 @@ export type PendingSignInDeps = {
   /** Called when a waiting sign-in runs out of time, which no caller would
    *  otherwise see. Every other end is the answer to a call. */
   onExpired?: () => void;
+  /** Called as soon as a link is believed, before its code is traded, so
+   *  the person can be shown that the sign-in is being finished while the
+   *  slow calls are on their way. */
+  onTaken?: () => void;
 };
 
 /** The one sign-in that may be waiting. */
@@ -95,8 +99,9 @@ export type PendingSignIn = {
   finish: (link: { code: unknown; state: unknown }) => Promise<SessionTokens>;
   /** Forgets the waiting sign-in, if there is one. */
   cancel: () => void;
-  /** Since when a sign-in has been going on, or null. */
-  waiting: () => { since: number } | null;
+  /** Since when a sign-in has been going on, and whether its link has
+   *  come back and is being traded, or null. */
+  waiting: () => { since: number; taken: boolean } | null;
 };
 
 type Waiting = {
@@ -265,6 +270,11 @@ export function createPendingSignIn(deps: PendingSignInDeps): PendingSignIn {
       if (waiting.taken) throw new SignInRefusedError('notWaiting');
       waiting.taken = true;
       waiting.stopTimer();
+      try {
+        deps.onTaken?.();
+      } catch {
+        // A listener's own failure is not the sign-in's: the trade goes on.
+      }
 
       let tokens: SessionTokens;
       try {
@@ -295,7 +305,7 @@ export function createPendingSignIn(deps: PendingSignInDeps): PendingSignIn {
     waiting() {
       if (current === null) return null;
       if (!current.taken && now() >= current.expiresAt) return null;
-      return { since: current.since };
+      return { since: current.since, taken: current.taken };
     },
   };
 }
