@@ -619,11 +619,18 @@ export interface LauncherService {
   /** Saving and forgetting the displays' arrangement, for its tweak. */
   displays: Pick<DisplayKeeper, 'save' | 'forget'>;
   /** Overlays on its screen, for tweaks that show a HUD: shown in place of
-   *  any with the same id, and whether it was asked for. */
+   *  any with the same id, and whether it was asked for. A press on one
+   *  whose clicks don't go through calls `onPress`. */
   overlays: {
-    show(view: OverlayView): boolean;
+    show(view: OverlayView, onPress?: (itemId: string | null) => void): boolean;
     hide(id: string): void;
   };
+  /** Window List's windows, for Window Cycler's tweak: by last use, in the
+   *  order Window List alone keeps, brought forward, and their pictures. */
+  windows: Pick<
+    WindowList,
+    'byUse' | 'bringForward' | 'cyclerImage' | 'cyclerClosed'
+  >;
   /** What macOS lets the launcher do, read without asking. */
   permissions(): PermissionRow[];
   /** Gets it ready to answer at once, while it is on: the list of apps
@@ -3232,9 +3239,10 @@ export function createLauncherService(
     tidy,
     displays,
     overlays: {
-      show: (view) => face.showOverlay?.(view) ?? false,
+      show: (view, onPress) => face.showOverlay?.(view, onPress) ?? false,
       hide: (id) => face.hideOverlay?.(id),
     },
+    windows: windowList,
     permissions: () => permissions.list(),
     warm: async () => {
       if (!on) return;

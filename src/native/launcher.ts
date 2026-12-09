@@ -348,6 +348,12 @@ export interface LauncherNative {
   pressShortcut?(key: number, mods: string[]): boolean;
   /** Opens Mission Control; whether it was asked to open. */
   openMissionControl?(): boolean;
+  /** The modifiers held on the keyboard now, by the names input rules use
+   *  ('cmd', 'ctrl', 'opt', 'shift', 'fn'), as the hardware has them
+   *  (window_cycler.mm beside this). Window Cycler reads it while it is
+   *  open, as the tap says nothing of a modifier let go of. Missing from a
+   *  native part built before there was one: then no window is cycled. */
+  heldModifiers?(): string[];
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file

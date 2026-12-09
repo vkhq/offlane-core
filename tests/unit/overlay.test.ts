@@ -313,3 +313,72 @@ describe('a lock overlay', () => {
     assert.equal(overlayPress(lock, 7), undefined);
   });
 });
+
+describe('a strip of windows', () => {
+  const strip: OverlayView = {
+    type: 'overlay',
+    id: 'window-cycler',
+    place: { at: 'centre' },
+    content: {
+      kind: 'windows',
+      items: [
+        { id: 'window-1', title: 'Docs', detail: 'Safari', image: 'k:1' },
+        { id: 'window-2', title: 'Notes' },
+      ],
+      selectedId: 'window-2',
+      pictures: true,
+    },
+    clickThrough: false,
+    ms: 60_000,
+  };
+
+  test('is taken as it is, with nothing kept that isn’t named', () => {
+    assert.deepEqual(overlayOf(strip), strip);
+    const extra = structuredClone(strip) as unknown as {
+      content: { items: Record<string, unknown>[] };
+    };
+    extra.content.items[0].picture = 'data:image/png;base64,AAAA';
+    assert.deepEqual(overlayOf(extra), strip);
+  });
+
+  test('always has one of its windows selected, and says what its images are', () => {
+    const content = strip.content as Extract<
+      OverlayView['content'],
+      { kind: 'windows' }
+    >;
+    for (const bad of [
+      { ...content, selectedId: 'window-9' },
+      { ...content, selectedId: undefined },
+      { ...content, pictures: 'yes' },
+      { ...content, items: [] },
+      {
+        ...content,
+        items: Array.from({ length: MAX_OVERLAY_ITEMS + 1 }, (_, i) => ({
+          id: `window-${i}`,
+          title: 'A',
+        })),
+      },
+      { ...content, items: [content.items[0], content.items[0]] },
+      { ...content, items: [{ id: 'window-1', title: '' }] },
+      { ...content, items: [{ ...content.items[0], image: '' }] },
+      { ...content, items: [{ ...content.items[0], image: 'a\nb' }] },
+      { ...content, items: [{ ...content.items[0], image: 'x'.repeat(301) }] },
+    ]) {
+      assert.equal(
+        overlayOf({ ...strip, content: bad }),
+        null,
+        JSON.stringify(bad).slice(0, 80),
+      );
+    }
+  });
+
+  test('a press is taken on a window it shows, or anywhere else', () => {
+    assert.equal(overlayPress(strip, 'window-1'), 'window-1');
+    assert.equal(overlayPress(strip, null), null);
+    assert.equal(overlayPress(strip, 'window-9'), undefined);
+    assert.equal(
+      overlayPress({ ...strip, clickThrough: true }, 'window-1'),
+      undefined,
+    );
+  });
+});

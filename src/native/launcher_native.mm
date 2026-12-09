@@ -335,6 +335,8 @@ void RegisterCapsLock(napi_env env, napi_value exports);
 void RegisterEdgeTray(napi_env env, napi_value exports);
 // Button Mapper's shortcuts and Mission Control (button_mapper.mm).
 void RegisterButtonMapper(napi_env env, napi_value exports);
+// The modifiers held now, for Window Cycler (window_cycler.mm).
+void RegisterWindowCycler(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -368,5 +370,6 @@ NAPI_MODULE_INIT() {
   RegisterCapsLock(env, exports);
   RegisterEdgeTray(env, exports);
   RegisterButtonMapper(env, exports);
+  RegisterWindowCycler(env, exports);
   return exports;
 }

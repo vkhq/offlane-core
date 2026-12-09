@@ -20,6 +20,7 @@ import {
   SPLIT_SCROLL,
   BUTTON_MAPPER,
   TWEAK_SPECS,
+  WINDOW_CYCLER,
   TYPED_EXPANSIONS,
 } from '../../../shared/tweaks/catalog';
 import { checkPatch } from '../../../src/launcher';
@@ -41,6 +42,7 @@ const CORE_RUNS = [
   COMBO_KEY,
   KEY_CHATTER_FILTER,
   CLICK_CHATTER_FILTER,
+  WINDOW_CYCLER,
 ];
 const LAUNCHER_SPECS = TWEAK_SPECS.filter(
   (one) => !CORE_RUNS.includes(one) && one.id !== TYPED_EXPANSIONS.id,

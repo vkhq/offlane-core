@@ -52,6 +52,8 @@ import {
   readWindows,
   recentOrder,
   usedNow,
+  cyclerShotKey,
+  cyclerShotOf,
   WINDOW_ACTIONS,
   WINDOW_ALLOW_ACCESSIBILITY_ID,
   WINDOW_ALLOW_SCREEN_ID,
@@ -157,6 +159,9 @@ export class WindowList {
   private readonly rowIds = new Map<number, string>();
   /** The thumbnail keys handed out this show, and the pictures made. */
   private readonly shots = new Map<string, ListedWindow>();
+  /** The picture keys handed to Window Cycler while its overlay shows,
+   *  which outlive the panel's show. */
+  private readonly cyclerShots = new Map<string, ListedWindow>();
   private readonly thumbnails = new Map<string, string>();
   private counter = 0;
   /** Which rows asking for a permission are out this show. */
@@ -319,9 +324,10 @@ export class WindowList {
 
   // ---- Thumbnails
 
-  /** Whether a key is one a window's thumbnail is asked for by. */
+  /** Whether a key is one a window's thumbnail is asked for by: in the
+   *  grid, or in Window Cycler's overlay. */
   static owns(key: unknown): boolean {
-    return windowShotOf(key) !== null;
+    return windowShotOf(key) !== null || cyclerShotOf(key) !== null;
   }
 
   /**
@@ -338,7 +344,7 @@ export class WindowList {
     let length = 0;
     for (const key of keys) {
       if (typeof key !== 'string') continue;
-      const window = this.shots.get(key);
+      const window = this.shots.get(key) ?? this.cyclerShots.get(key);
       if (!window) continue;
       const picture = await this.thumbnail(key, window);
       if (picture === null) continue;
@@ -372,8 +378,9 @@ export class WindowList {
       const icons = await this.deps.appIcons([icon]).catch(() => ({}));
       return (icons as Record<string, string>)[icon] ?? null;
     }
-    // The panel hid while it was made: nothing of the screen is kept.
-    if (!this.shots.has(key)) return null;
+    // The panel hid, or the cycler closed, while it was made: nothing of
+    // the screen is kept.
+    if (!this.shots.has(key) && !this.cyclerShots.has(key)) return null;
     this.thumbnails.set(key, picture);
     if (this.thumbnails.size > THUMBNAILS_KEPT) {
       const [oldest] = this.thumbnails.keys();
@@ -639,6 +646,54 @@ export class WindowList {
     return { kind: 'done', hide: true };
   }
 
+  // ---- Window Cycler
+
+  /**
+   * The windows for Window Cycler, by when they were last used, the one in
+   * front first: the same order Window List keeps, which this alone owns.
+   * Null where they can't be read.
+   */
+  async byUse(): Promise<ListedWindow[] | null> {
+    if (!this.native()) return null;
+    const answer = await this.read();
+    if (!Array.isArray(answer)) return null;
+    const windows = readWindows(answer, this.deps.own);
+    this.recent = recentOrder(
+      this.recent,
+      windows.filter((window) => window.onScreen).map(({ id }) => id),
+    );
+    return orderWindows(windows, this.recent, null);
+  }
+
+  /** Brings a window to the front for Window Cycler; whether it, or at
+   *  least its app, came forward. It is then the one used last. */
+  bringForward(window: ListedWindow): Promise<boolean> {
+    return this.raise(window);
+  }
+
+  /**
+   * The key Window Cycler's overlay asks for a window's image by: a
+   * picture of it where Screen Recording is allowed, otherwise its app's
+   * icon, if the launcher knows the app. Pictures are made only when
+   * asked for, and only until the cycler closes.
+   */
+  cyclerImage(window: ListedWindow): { key?: string; picture: boolean } {
+    if (this.deps.screenRecording()) {
+      const key = cyclerShotKey(window.id);
+      this.cyclerShots.set(key, window);
+      return { key, picture: true };
+    }
+    const key = this.deps.iconOf(window.bundleId);
+    return key ? { key, picture: false } : { picture: false };
+  }
+
+  /** Window Cycler closed: the pictures handed to it go, and none half
+   *  made is kept. */
+  cyclerClosed(): void {
+    for (const key of this.cyclerShots.keys()) this.thumbnails.delete(key);
+    this.cyclerShots.clear();
+  }
+
   // ---- Ending
 
   /** The panel has hidden: its list is gone, and so are the rows and the
@@ -655,6 +710,7 @@ export class WindowList {
   /** Forgets the order of use too: the launcher was turned off. */
   forget(): void {
     this.clear();
+    this.cyclerClosed();
     this.recent = [];
   }
 }

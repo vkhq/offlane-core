@@ -186,6 +186,26 @@ export const BUTTON_MAPPER: TweakSpec = {
   options: BUTTON_MAPPER_OPTIONS,
 };
 
+export const WINDOW_CYCLER: TweakSpec = {
+  id: 'window-cycler',
+  group: 'windows',
+  title: 'Window Cycler',
+  detail:
+    'Hold ⌥ and press Tab to see every open window, and let go to switch to the one picked, with pictures of them when Screen Recording is allowed.',
+  // Keeping ⌥Tab from the app needs a tap that may drop it, and bringing a
+  // window forward needs Accessibility. Screen Recording only adds the
+  // pictures, so it isn't needed to run.
+  needs: ['input-monitoring', 'accessibility'],
+  options: [
+    {
+      id: 'appKey',
+      label: '⌥` cycles the front app’s windows',
+      kind: 'checkbox',
+      value: true,
+    },
+  ],
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
@@ -200,6 +220,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   KEY_CHATTER_FILTER,
   CLICK_CHATTER_FILTER,
   CLOSE_LAST_WINDOW_QUITS,
+  WINDOW_CYCLER,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,
 ];

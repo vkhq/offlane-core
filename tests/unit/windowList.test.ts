@@ -943,3 +943,81 @@ describe('the Screen Recording permission', () => {
     assert.equal(rows.granted('screen-recording'), true);
   });
 });
+
+describe('for Window Cycler', () => {
+  test('the windows come by last use, the one in front first', async () => {
+    const h = harness();
+    const first = await h.list.byUse();
+    // On screen front to back, then the rest in the system's order.
+    assert.deepEqual(ids(first ?? []), [11, 12, 20, 21, 22]);
+  });
+
+  test('a window brought forward keeps its place once it is off screen again', async () => {
+    const h = harness();
+    await h.list.byUse();
+    const terminal = (await h.list.byUse())?.find(({ id }) => id === 22);
+    assert.ok(terminal);
+    assert.equal(await h.list.bringForward(terminal), true);
+    assert.ok(h.calls.includes('raise 810 22'));
+    // It went back to its Space: still ahead of Mail, used less lately,
+    // though the system lists Mail first.
+    assert.deepEqual(ids((await h.list.byUse()) ?? []), [11, 12, 20, 22, 21]);
+    // Window List's own list keeps the same order: it is one order.
+    const opened = await h.list.open();
+    const titles = listRows(opened).map(({ title }) => title);
+    assert.ok(titles.indexOf('build') < titles.indexOf('Inbox'));
+    h.list.clear();
+  });
+
+  test('a window that can’t be brought forward isn’t counted as used', async () => {
+    const h = harness();
+    h.mac.raised = null;
+    const windows = (await h.list.byUse()) ?? [];
+    const terminal = windows.find(({ id }) => id === 22);
+    assert.ok(terminal);
+    assert.equal(await h.list.bringForward(terminal), false);
+    assert.deepEqual(ids((await h.list.byUse()) ?? []), [11, 12, 20, 21, 22]);
+  });
+
+  test('nothing is read where the windows can’t be', async () => {
+    assert.equal(await harness({ hidden: true }).list.byUse(), null);
+    const h = harness();
+    h.mac.windows = () => Promise.reject(new Error('no'));
+    assert.equal(await h.list.byUse(), null);
+    h.mac.windows = 'not a list';
+    assert.equal(await h.list.byUse(), null);
+  });
+
+  test('with Screen Recording, its pictures are made only until it closes', async () => {
+    const h = harness();
+    h.mac.screen = true;
+    const [safari] = (await h.list.byUse()) ?? [];
+    const image = h.list.cyclerImage(safari);
+    assert.equal(image.picture, true);
+    assert.equal(image.key, 'window-cycler:11');
+    assert.equal(WindowList.owns(image.key), true);
+    // The panel hiding doesn't take the cycler's pictures away.
+    h.list.clear();
+    const made = await h.list.thumbnailsFor([image.key, 'window-cycler:99']);
+    assert.deepEqual(Object.keys(made), [image.key]);
+    assert.match(made[image.key], /^data:image\/png;base64,/);
+    h.list.cyclerClosed();
+    assert.deepEqual(await h.list.thumbnailsFor([image.key]), {});
+  });
+
+  test('without Screen Recording, it shows the app’s icon, and no picture is made', async () => {
+    const h = harness();
+    const windows = (await h.list.byUse()) ?? [];
+    const safari = windows.find(({ id }) => id === 11);
+    const notes = windows.find(({ id }) => id === 12);
+    assert.ok(safari && notes);
+    assert.deepEqual(h.list.cyclerImage(safari), {
+      key: 'com.apple.Safari-1',
+      picture: false,
+    });
+    // An app the launcher doesn't know has nothing to show.
+    assert.deepEqual(h.list.cyclerImage(notes), { picture: false });
+    assert.deepEqual(await h.list.thumbnailsFor(['window-cycler:11']), {});
+    assert.ok(!h.calls.some((call) => call.startsWith('picture')));
+  });
+});

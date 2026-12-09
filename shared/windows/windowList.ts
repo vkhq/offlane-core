@@ -428,6 +428,19 @@ export function windowShotOf(key: unknown): number | null {
   return found ? Number(found[1]) : null;
 }
 
+/** The picture key of a window in Window Cycler's overlay: kept apart from
+ *  the grid's, as the overlay shows while the panel is hidden, and the
+ *  grid's go as it hides. */
+const CYCLER_SHOT = /^window-cycler:([0-9]{1,9})$/;
+export const cyclerShotKey = (n: number) => `window-cycler:${n}`;
+
+/** The number in a cycler picture key, or null for a key that isn't one. */
+export function cyclerShotOf(key: unknown): number | null {
+  if (typeof key !== 'string') return null;
+  const found = CYCLER_SHOT.exec(key);
+  return found ? Number(found[1]) : null;
+}
+
 /**
  * The grid's sections for what is typed: one cell for each window found,
  * with its thumbnail asked for by `shotOf`. Only shown when Screen Recording
