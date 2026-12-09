@@ -70,6 +70,14 @@ type Event =
       at?: number;
       app?: string;
     }
+  | {
+      type: 'media';
+      key: number;
+      up?: boolean;
+      repeat?: boolean;
+      at?: number;
+      app?: string;
+    }
   | { type: 'pointer' }
   | { type: 'secure'; on: boolean }
   | { type: 'rules'; rules: string };
@@ -614,6 +622,152 @@ describe('keys watched, swallowed and changed', () => {
       matches(play(rules, [{ type: 'down', key: X, mods: ['cmd'], app }])),
       [['down', 'copy']],
     );
+  });
+});
+
+describe('media keys', () => {
+  const app = 'com.example.notes';
+  // The numbers macOS gives the media keys in its system-defined events.
+  const PLAY = 16;
+  const NEXT = 17;
+  // The Y key's virtual key code, which is the same number as the play key.
+  const Y = 16;
+
+  it('reads media rules, and refuses what the checker would refuse', () => {
+    assert.equal(
+      binding!.parse(
+        rulesOf({
+          swallow: [
+            { id: 'a/play', media: 'play' },
+            { id: 'a/next', media: 'next', apps: { only: ['x.y'] } },
+          ],
+        }),
+      ),
+      null,
+    );
+    const good = JSON.parse(rulesOf({})) as Record<string, unknown>;
+    for (const swallow of [
+      [{ id: 'm', media: 'eject' }],
+      [{ id: 'm', media: 16 }],
+      [{ id: 'm', media: 'play', key: 16 }],
+      [{ id: 'm', media: 'play', mods: ['cmd'] }],
+      [{ media: 'play' }],
+      [
+        { id: 'm', media: 'play' },
+        { id: 'm', media: 'next' },
+      ],
+    ]) {
+      assert.notEqual(
+        binding!.parse(JSON.stringify({ ...good, swallow })),
+        null,
+        JSON.stringify(swallow),
+      );
+    }
+  });
+
+  it('a swallowed media key never goes on, and is said going down and up', () => {
+    const rules = rulesOf({ swallow: [{ id: 'guard', media: 'play' }] });
+    const done = play(rules, [
+      { type: 'media', key: PLAY, app },
+      { type: 'media', key: PLAY, repeat: true, app },
+      { type: 'media', key: PLAY, up: true, app },
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['drop', 'drop', 'drop'],
+    );
+    assert.deepEqual(matches(done), [
+      ['down', 'guard'],
+      ['up', 'guard'],
+    ]);
+  });
+
+  it('other media keys, and apps it is left out of, go through', () => {
+    const rules = rulesOf({
+      swallow: [
+        { id: 'guard', media: 'play', apps: { except: ['com.example.dj'] } },
+      ],
+    });
+    const done = play(rules, [
+      { type: 'media', key: NEXT, app },
+      { type: 'media', key: NEXT, up: true, app },
+      { type: 'media', key: PLAY, app: 'com.example.dj' },
+      { type: 'media', key: PLAY, up: true, app: 'com.example.dj' },
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass', 'pass', 'pass'],
+    );
+    assert.deepEqual(matches(done), []);
+  });
+
+  it('with no rules, every media key goes through', () => {
+    const done = play(rulesOf({}), [
+      { type: 'media', key: PLAY, app },
+      { type: 'media', key: PLAY, up: true, app },
+    ]);
+    assert.deepEqual(
+      done.map((d) => d.action),
+      ['pass', 'pass'],
+    );
+  });
+
+  it('a media rule never takes the key with the same number, nor the other way round', () => {
+    const media = rulesOf({ swallow: [{ id: 'guard', media: 'play' }] });
+    const typed = play(media, [
+      { type: 'down', key: Y, chars: 'y', app },
+      { type: 'up', key: Y, app },
+    ]);
+    assert.deepEqual(
+      typed.map((d) => d.action),
+      ['pass', 'pass'],
+    );
+    assert.equal(typed[1].typed, 'y');
+    const key = rulesOf({ swallow: [{ id: 'y', key: Y }] });
+    assert.deepEqual(
+      play(key, [
+        { type: 'media', key: PLAY, app },
+        { type: 'media', key: PLAY, up: true, app },
+      ]).map((d) => d.action),
+      ['pass', 'pass'],
+    );
+  });
+
+  it('a key held as the rules change goes up the way it went down', () => {
+    const on = rulesOf({ swallow: [{ id: 'guard', media: 'play' }] });
+    const off = rulesOf({});
+    // Swallowed going down, then the rule is taken away: its release is
+    // still kept, so nothing sees a release without its press.
+    const held = play(on, [
+      { type: 'media', key: PLAY, app },
+      { type: 'rules', rules: off },
+      { type: 'media', key: PLAY, up: true, app },
+      { type: 'media', key: PLAY, app },
+    ]);
+    assert.deepEqual(
+      held.map((d) => d.action),
+      ['drop', undefined, 'drop', 'pass'],
+    );
+    // Gone through going down, then the rule comes: its release goes
+    // through as well.
+    const passed = play(off, [
+      { type: 'media', key: PLAY, app },
+      { type: 'rules', rules: on },
+      { type: 'media', key: PLAY, up: true, app },
+    ]);
+    assert.deepEqual(
+      passed.map((d) => d.action),
+      ['pass', undefined, 'pass'],
+    );
+  });
+
+  it('Secure Input doesn’t stop a media key being swallowed', () => {
+    const rules = rulesOf({ swallow: [{ id: 'guard', media: 'play' }] });
+    const done = play(rules, [
+      { type: 'secure', on: true },
+      { type: 'media', key: PLAY, app },
+    ]);
+    assert.equal(done[1].action, 'drop');
   });
 });
 

@@ -274,6 +274,33 @@ CGEventRef Scrolled(CGEventRef event) {
   return event;
 }
 
+// The system-defined events that carry the media keys: their subtype, and
+// how data1 holds the key's number, whether it is going down or up, and
+// whether it repeats.
+constexpr CGEventType kSystemDefined = (CGEventType)14;
+constexpr short kAuxControlButtons = 8;
+constexpr int kMediaDown = 0xA, kMediaUp = 0xB;
+
+CGEventRef MediaPressed(CGEventRef event) {
+  @autoreleasepool {
+    NSEvent *defined = [NSEvent eventWithCGEvent:event];
+    if (!defined || defined.subtype != kAuxControlButtons) return event;
+    NSInteger data = defined.data1;
+    int state = (int)((data & 0xFF00) >> 8);
+    if (state != kMediaDown && state != kMediaUp) return event;
+    input::MediaEvent media;
+    media.key = (int)((data & 0xFFFF0000) >> 16);
+    media.down = state == kMediaDown;
+    media.repeat = (data & 0x1) != 0;
+    media.at = UptimeMs();
+    std::string app = Front();
+    input::Outcome outcome = gEngine.Media(media, app);
+    SendMatches(outcome.matches, app);
+    if (gActive && outcome.action == input::Outcome::kDrop) return nullptr;
+    return event;
+  }
+}
+
 CGEventRef Tapped(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
   if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
     // macOS turns a tap off if it seems slow; it is turned straight back on,
@@ -294,6 +321,8 @@ CGEventRef Tapped(CGEventTapProxy proxy, CGEventType type, CGEventRef event, voi
       return Clicked(type, event);
     case kCGEventScrollWheel:
       return Scrolled(event);
+    case kSystemDefined:
+      return MediaPressed(event);
     default:
       break;
   }
@@ -343,7 +372,7 @@ CGEventMask Watched() {
     mask |= CGEventMaskBit(type);
   }
   // The media keys and others the system defines (NX_SYSDEFINED).
-  mask |= CGEventMaskBit(14);
+  mask |= CGEventMaskBit(kSystemDefined);
   return mask;
 }
 

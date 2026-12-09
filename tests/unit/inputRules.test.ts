@@ -299,6 +299,85 @@ describe('checking the rules', () => {
   });
 });
 
+describe('media keys', () => {
+  test('a media key can be swallowed, in every app or some, and needs Accessibility', () => {
+    const full = rules({
+      swallow: [
+        { id: 'a', media: 'play' },
+        { id: 'b', media: 'next', apps: { except: ['com.example.player'] } },
+      ],
+    });
+    const checked = checkInputRules(full);
+    assert.ok(checked.ok, checked.ok ? '' : checked.error);
+    assert.deepEqual(checked.value, full);
+    assert.deepEqual(accessNeeded(checked.value), ['listen', 'post']);
+  });
+
+  test('refuses a key it doesn’t know, a key code or modifiers beside it, and fields it doesn’t know', () => {
+    for (const rule of [
+      { id: 'a', media: 'eject' },
+      { id: 'a', media: 16 },
+      { id: 'a', media: '' },
+      { id: 'a', media: 'play', key: 16 },
+      { id: 'a', media: 'play', mods: ['cmd'] },
+      { id: 'a', media: 'play', up: true },
+      { id: 'a', media: 'play', apps: { only: [] } },
+      { media: 'play' },
+    ]) {
+      refused(rules({ swallow: [rule as never] }));
+    }
+  });
+
+  test('its id is shared with every other rule', () => {
+    assert.match(
+      refused(
+        rules({
+          keys: [{ id: 'a', key: 16 }],
+          swallow: [{ id: 'a', media: 'play' }],
+        }),
+      ),
+      /used twice/,
+    );
+  });
+
+  test('two features may not swallow the same media key', () => {
+    const merged = mergeRules(
+      new Map<string, RulesPart>([
+        ['one', { swallow: [{ id: 'p', media: 'play' }] }],
+        ['two', { swallow: [{ id: 'p', media: 'play' }] }],
+      ]),
+    );
+    assert.deepEqual(merged, {
+      ok: false,
+      error: 'two: key already used by one',
+    });
+  });
+
+  test('but may take different ones, and a media key never takes a key code', () => {
+    const merged = mergeRules(
+      new Map<string, RulesPart>([
+        ['one', { swallow: [{ id: 'p', media: 'play' }] }],
+        [
+          'two',
+          {
+            swallow: [
+              { id: 'n', media: 'next' },
+              // The Y key's code is the play key's number; they aren't the
+              // same key.
+              { id: 'y', key: 16 },
+            ],
+          },
+        ],
+      ]),
+    );
+    assert.ok(merged.ok, merged.ok ? '' : merged.error);
+    assert.deepEqual(
+      merged.value.swallow.map((rule) => rule.id),
+      ['one/p', 'two/n', 'two/y'],
+    );
+  });
+});
+
 describe('merging each feature’s part', () => {
   test('ids are prefixed with the feature, and split again', () => {
     const merged = mergeRules(

@@ -60,6 +60,31 @@ export interface SwallowRule {
   apps?: AppFilter;
 }
 
+/** The media keys a rule can name: on the keyboard's top row, or a
+ *  headset's buttons. macOS sends them apart from other keys. */
+export const MEDIA_KEYS = [
+  'play',
+  'next',
+  'previous',
+  'fast',
+  'rewind',
+] as const;
+export type MediaKey = (typeof MEDIA_KEYS)[number];
+
+/** A media key that never reaches the app or macOS, whatever modifiers are
+ *  held: said as it goes down and as it comes up. */
+export interface MediaSwallowRule {
+  id: string;
+  media: MediaKey;
+  apps?: AppFilter;
+}
+
+export function isMediaRule(
+  rule: SwallowRule | MediaSwallowRule,
+): rule is MediaSwallowRule {
+  return 'media' in rule;
+}
+
 /** Text that, typed at the start of a word, is said to have been typed. */
 export interface ExpansionTrigger {
   id: string;
@@ -123,7 +148,7 @@ export interface InputRules {
   v: typeof INPUT_RULES_VERSION;
   keys: (KeyRule | DoubleTapRule)[];
   remaps: RemapRule[];
-  swallow: SwallowRule[];
+  swallow: (SwallowRule | MediaSwallowRule)[];
   expansions: {
     triggers: ExpansionTrigger[];
     /** Triggers match only once one of these characters follows them;
@@ -353,8 +378,19 @@ function readSwallow(
   value: unknown,
   where: string,
   ids: Set<string>,
-): SwallowRule {
+): SwallowRule | MediaSwallowRule {
   if (!isRecord(value)) refuse(where, 'not an object');
+  if ('media' in value) {
+    onlyFields(value, ['id', 'media', 'apps'], where);
+    const id = readId(value.id, where, ids);
+    if (!MEDIA_KEYS.includes(value.media as MediaKey)) {
+      refuse(where, 'bad media key');
+    }
+    return withApps(
+      { id, media: value.media as MediaKey },
+      readApps(value.apps, where),
+    );
+  }
   onlyFields(value, ['id', 'key', 'mods', 'apps'], where);
   const id = readId(value.id, where, ids);
   const key = readKey(value.key, where);
@@ -619,7 +655,7 @@ export function accessNeeded(rules: InputRules): InputAccess[] {
 export interface RulesPart {
   keys?: (KeyRule | DoubleTapRule)[];
   remaps?: RemapRule[];
-  swallow?: SwallowRule[];
+  swallow?: (SwallowRule | MediaSwallowRule)[];
   triggers?: ExpansionTrigger[];
   /** Only the feature that gives triggers sets this. */
   delimiter?: string | null;
@@ -666,7 +702,7 @@ function sameScrolling(a: ScrollRule, b: ScrollRule): boolean {
 /**
  * Merges every feature's part into one set of rules, each id prefixed with
  * its feature's name. Refused, naming the feature, if two features would
- * drop or change the same key, drop the same mouse button, or change the
+ * drop or change the same key or drop the same media key, drop the same mouse button, or change the
  * same scrolling, or set different delimiters: each has one owner, so
  * neither silently wins.
  */
@@ -678,6 +714,7 @@ export function mergeRules(
     stroke: { key: number; mods?: Modifier[] };
     owner: string;
   }[] = [];
+  const mediaBy: { media: MediaKey; owner: string }[] = [];
   const buttonsBy: { rule: ButtonRule; owner: string }[] = [];
   const scrollingBy: { rule: ScrollRule; owner: string }[] = [];
   let delimiterOwner: string | null = null;
@@ -704,6 +741,20 @@ export function mergeRules(
       rules.remaps.push({ ...rule, id: prefix(owner, rule.id) });
     }
     for (const rule of part.swallow ?? []) {
+      if (isMediaRule(rule)) {
+        const other = mediaBy.find(
+          (t) => t.owner !== owner && t.media === rule.media,
+        );
+        if (other) {
+          return {
+            ok: false,
+            error: `${owner}: key already used by ${other.owner}`,
+          };
+        }
+        mediaBy.push({ media: rule.media, owner });
+        rules.swallow.push({ ...rule, id: prefix(owner, rule.id) });
+        continue;
+      }
       const other = take(rule);
       if (other) {
         return { ok: false, error: `${owner}: key already used by ${other}` };

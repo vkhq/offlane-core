@@ -310,10 +310,27 @@ struct RemapRule {
   AppFilter apps;
 };
 
+// The media keys, by the number macOS gives each in its system-defined
+// events (NX_KEYTYPE_PLAY and those after it), not a virtual key code.
+constexpr int kMediaPlay = 16, kMediaNext = 17, kMediaPrevious = 18, kMediaFast = 19, kMediaRewind = 20;
+
+// A media key's number from the name rules give it; -1 for none.
+inline int MediaKeyNamed(const std::string &name) {
+  if (name == "play") return kMediaPlay;
+  if (name == "next") return kMediaNext;
+  if (name == "previous") return kMediaPrevious;
+  if (name == "fast") return kMediaFast;
+  if (name == "rewind") return kMediaRewind;
+  return -1;
+}
+
 struct SwallowRule {
   std::string id;
   int key = 0;
   uint32_t mods = 0;
+  // A media key, matched whatever modifiers are held, in place of `key`;
+  // -1 for a key.
+  int media = -1;
   AppFilter apps;
 };
 
@@ -624,6 +641,17 @@ inline std::shared_ptr<const Rules> ParseRules(const std::string &text, std::str
   if (!swallow) { Fail(error, "swallow"); return nullptr; }
   for (const auto &item : swallow->items) {
     SwallowRule rule;
+    const Json *media = item.type == Json::Object ? item.Field("media") : nullptr;
+    if (media) {
+      if (media->type != Json::String || !detail::ReadId(item, &rule.id) || !fresh(rule.id) ||
+          !detail::OnlyFields(item, {"id", "media", "apps"}) || (rule.media = MediaKeyNamed(media->string)) < 0 ||
+          !detail::ReadApps(item, &rule.apps)) {
+        Fail(error, "swallow");
+        return nullptr;
+      }
+      rules->swallow.push_back(std::move(rule));
+      continue;
+    }
     if (item.type != Json::Object || !detail::ReadId(item, &rule.id) || !fresh(rule.id) ||
         !detail::ReadKey(item.Field("key"), &rule.key) || !detail::ReadMods(item.Field("mods"), &rule.mods) ||
         !detail::ReadApps(item, &rule.apps) || IsModifierKey(rule.key)) {
@@ -806,6 +834,14 @@ struct ScrollEvent {
   double at = 0;
 };
 
+// A media key, as macOS sends it in a system-defined event.
+struct MediaEvent {
+  int key = 0;
+  bool down = true;
+  bool repeat = false;
+  double at = 0;
+};
+
 struct Match {
   // "down", "up", "double", "expand", "drag" or "scroll".
   std::string kind;
@@ -868,6 +904,7 @@ class Engine {
     watched_.clear();
     droppedButtons_.clear();
     watchedButtons_.clear();
+    swallowedMedia_.clear();
     dragSaid_.clear();
     scrolled_.clear();
   }
@@ -988,6 +1025,39 @@ class Engine {
     return outcome;
   }
 
+  // A media key pressed or let go of: dropped if a rule swallows it. One
+  // held down goes up the way it went down, whatever the rules are now.
+  Outcome Media(const MediaEvent &event, const std::string &app) {
+    Outcome outcome;
+    auto held = swallowedMedia_.find(event.key);
+    if (!event.down) {
+      if (held == swallowedMedia_.end()) return outcome;
+      outcome.action = Outcome::kDrop;
+      outcome.matches.push_back({"up", held->second});
+      swallowedMedia_.erase(held);
+      return outcome;
+    }
+    if (held != swallowedMedia_.end()) {
+      // Held down: its repeats go the same way, said only once.
+      outcome.action = Outcome::kDrop;
+      return outcome;
+    }
+    std::shared_ptr<const Rules> rules = GetRules();
+    if (!rules) return outcome;
+    for (const auto &rule : rules->swallow) {
+      if (rule.media != event.key || rule.media < 0 || !rule.apps.Allows(app)) continue;
+      outcome.action = Outcome::kDrop;
+      // A repeat whose first press went through before the rule came is
+      // dropped too, but isn't said to have gone down.
+      if (!event.repeat) {
+        swallowedMedia_[event.key] = rule.id;
+        outcome.matches.push_back({"down", rule.id});
+      }
+      return outcome;
+    }
+    return outcome;
+  }
+
   // What was typed lately in an app, for the tests.
   std::u32string Typed(const std::string &app) const {
     for (const auto &buffer : buffers_) {
@@ -1050,6 +1120,9 @@ class Engine {
   // The same for mouse buttons, by button number: those dropped, with the
   // rule's id, and those watched.
   std::map<int, std::string> droppedButtons_;
+  // Media keys held down that were swallowed, by their number, with the id
+  // of the rule.
+  std::map<int, std::string> swallowedMedia_;
   std::map<int, std::vector<std::string>> watchedButtons_;
   // When each drag rule last said where the pointer was, since its button
   // went down.
@@ -1117,7 +1190,7 @@ class Engine {
       return true;
     }
     for (const auto &rule : rules.swallow) {
-      if (rule.key != event.key || !ModsMatch(rule.mods, event.mods) || !rule.apps.Allows(app)) continue;
+      if (rule.media >= 0 || rule.key != event.key || !ModsMatch(rule.mods, event.mods) || !rule.apps.Allows(app)) continue;
       outcome->action = Outcome::kDrop;
       // A repeat whose first press went through before the rule came is
       // dropped too, but isn't said to have gone down.
