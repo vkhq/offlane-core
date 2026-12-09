@@ -737,6 +737,13 @@ describe(
         { speakToTypeKey: 'Alt+L', hotkey: 'Alt+L' },
         { speakToTypeMicrophone: '' },
         { speakToTypeMicrophone: 7 },
+        // An engine for other work, or none at all.
+        { speakToTypeEngine: 'tesseract' },
+        { speakToTypeEngine: 3 },
+        // Words that aren't words on one line, or too many.
+        { speakToTypeVocabulary: 'Offlane' },
+        { speakToTypeVocabulary: ['a\nb'] },
+        { speakToTypeVocabulary: Array(101).fill('word') },
       ];
       const settled = JSON.stringify(service.store.getSettings());
       for (const patch of bad) {
@@ -762,6 +769,22 @@ describe(
       });
       assert.ok('result' in speak);
       assert.equal(service.store.getSettings().speakToTypeKey, 'Control+Alt+K');
+      // Its engine and vocabulary: each word kept once, trimmed.
+      assert.ok(
+        'result' in
+          (await set({
+            speakToTypeEngine: 'whisper-base',
+            speakToTypeVocabulary: [' Offlane ', 'offlane', 'Siobhán'],
+          })),
+      );
+      assert.equal(
+        service.store.getSettings().speakToTypeEngine,
+        'whisper-base',
+      );
+      assert.deepEqual(service.store.getSettings().speakToTypeVocabulary, [
+        'Offlane',
+        'Siobhán',
+      ]);
       // And the launcher's hotkey can't then be that key.
       const taken = await set({ hotkey: 'Control+Alt+K' });
       assert.ok('result' in taken);
@@ -772,6 +795,8 @@ describe(
             speakToType: false,
             speakToTypeKey: null,
             speakToTypeMicrophone: null,
+            speakToTypeEngine: null,
+            speakToTypeVocabulary: [],
           })),
       );
       // Installing from disk images can be turned on and off; in the tests'

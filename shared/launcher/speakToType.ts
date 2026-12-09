@@ -277,7 +277,12 @@ export class CaptureBuffer {
   /** How many lines were missing, filled with silence. */
   missing = 0;
 
-  constructor(private readonly most = SPEAK_MOST_SAMPLES) {}
+  /** `kept` is told of each run of samples as it is kept, silence filled
+   *  in included, so what writes the words hears what this holds. */
+  constructor(
+    private readonly most = SPEAK_MOST_SAMPLES,
+    private readonly kept?: (samples: Int16Array) => void,
+  ) {}
 
   get samples(): number {
     return this.length;
@@ -323,6 +328,7 @@ export class CaptureBuffer {
     const kept = samples.length > room ? samples.subarray(0, room) : samples;
     this.chunks.push(kept);
     this.length += kept.length;
+    this.kept?.(kept);
   }
 
   /** Everything heard, as one run of samples. */
@@ -421,7 +427,8 @@ export type SpeakRefusal =
   | 'microphone-not-allowed'
   | 'not-available'
   | 'microphone-failed'
-  | 'microphone-stopped';
+  | 'microphone-stopped'
+  | 'no-engine';
 
 const REFUSALS: Record<SpeakRefusal, { title: string; detail: string }> = {
   'secure-input': {
@@ -444,6 +451,10 @@ const REFUSALS: Record<SpeakRefusal, { title: string; detail: string }> = {
   'microphone-stopped': {
     title: 'The Microphone Stopped',
     detail: 'What was said wasn’t kept.',
+  },
+  'no-engine': {
+    title: 'No Speech Engine',
+    detail: 'Download Whisper in Settings › Engines.',
   },
 };
 
@@ -472,6 +483,9 @@ export interface SpeakToTypeStatus {
   keyLabel: string;
   /** What macOS hasn't allowed yet, each with its own pane to open. */
   missing: SpeakNeed[];
+  /** The engine that writes what is heard ("macOS", "Whisper Base"); null
+   *  while none can, and nothing is listened for. */
+  engine: string | null;
   /** Why the key can't be listened for, in words. */
   problem?: string;
 }
@@ -486,6 +500,8 @@ export interface SpeakFacts {
   launcherHotkey: string;
   /** The input monitor refused the key: another feature has it. */
   taken: boolean;
+  /** The engine that would write what is heard; null for none. */
+  engine: string | null;
 }
 
 /** Settings' line for Speak to Type, from what is known now. */
@@ -515,6 +531,7 @@ export function speakStatus(facts: SpeakFacts): SpeakToTypeStatus {
     key: facts.key,
     keyLabel,
     missing,
+    engine: facts.engine,
     ...(problem !== undefined && { problem }),
   };
 }

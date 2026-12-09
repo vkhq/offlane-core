@@ -73,26 +73,32 @@ export function appCode(code: unknown): string | null {
 /**
  * What `whisper-cli` is run with: the model, the sound (16 kHz mono WAV),
  * the language, and where its JSON goes (`out`, to which it adds ".json").
- * Its progress is asked for; each line it hears it prints as it goes. The
- * sound comes last but one, after "-f", so no name can be read as a
- * switch: both paths are absolute, made by main.
+ * Its progress is asked for; each line it hears it prints as it goes. With
+ * a `prompt`, it reads that first, as if it had heard it before: words it
+ * then spells as the prompt does. The prompt is one argument of its own
+ * after its switch, so it is never read as one. The sound comes last but
+ * one, after "--file", so no name can be read as a switch: both paths are
+ * absolute, made by main.
  */
 export function whisperArgs({
   model,
   audio,
   language,
   out,
+  prompt,
 }: {
   model: string;
   audio: string;
   language: string;
   out: string;
+  prompt?: string;
 }): string[] {
   return [
     '--model',
     model,
     '--language',
     language,
+    ...(prompt ? ['--prompt', prompt] : []),
     '--output-json',
     '--output-file',
     out,

@@ -74,6 +74,14 @@ enum SpeechCommands {
       locale: locale, transcriptionOptions: [], reportingOptions: [],
       attributeOptions: [.audioTimeRange])
     let analyzer = SpeechAnalyzer(modules: [transcriber])
+    // Words and names the person said it is likely to hold, so they are
+    // heard as the person spells them. Without them it still transcribes.
+    let vocabulary = (request["vocabulary"] as? [String] ?? []).filter { !$0.isEmpty }
+    if !vocabulary.isEmpty {
+      let context = AnalysisContext()
+      context.contextualStrings[.general] = vocabulary
+      try? await analyzer.setContext(context)
+    }
     Output.progress(0)
     // Each finished stretch of speech is said at once, with its times.
     let reading = Task {

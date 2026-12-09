@@ -74,6 +74,7 @@ import { readNoMatchRows } from '../../shared/launcher/fallbacks';
 import { isFaviconSource } from '../../shared/launcher/favicons';
 import { isInputSourceId } from '../../shared/launcher/inputSource';
 import { isMicrophoneUid, isSpeakKey } from '../../shared/launcher/speakToType';
+import { isSpeakEngineId, isVocabulary } from '../../shared/launcher/speakText';
 import {
   isEscapeKey,
   isInterfaceSize,
@@ -672,6 +673,8 @@ export class LauncherStore {
       speakToType = false,
       speakToTypeKey = null,
       speakToTypeMicrophone = null,
+      speakToTypeEngine = null,
+      speakToTypeVocabulary = [],
     } = this.data.settings;
     return {
       enabled,
@@ -719,6 +722,8 @@ export class LauncherStore {
       speakToType,
       speakToTypeKey,
       speakToTypeMicrophone,
+      speakToTypeEngine,
+      speakToTypeVocabulary: [...speakToTypeVocabulary],
     };
   }
 
@@ -976,6 +981,8 @@ export function readLauncherData(read: unknown): LauncherData {
       speakToType,
       speakToTypeKey,
       speakToTypeMicrophone,
+      speakToTypeEngine,
+      speakToTypeVocabulary,
     } = read.settings;
     // Each of these is kept only where it was changed from how it starts,
     // and anything that isn't one of its choices is as it starts.
@@ -1040,6 +1047,13 @@ export function readLauncherData(read: unknown): LauncherData {
     }
     if (isMicrophoneUid(speakToTypeMicrophone)) {
       data.settings.speakToTypeMicrophone = speakToTypeMicrophone;
+    }
+    // The first engine that can, and no words, are how it starts.
+    if (isSpeakEngineId(speakToTypeEngine)) {
+      data.settings.speakToTypeEngine = speakToTypeEngine;
+    }
+    if (isVocabulary(speakToTypeVocabulary) && speakToTypeVocabulary.length) {
+      data.settings.speakToTypeVocabulary = [...speakToTypeVocabulary];
     }
     const left = readExcluded(lastWindowKeep);
     if (left && left.length > 0) data.settings.lastWindowKeep = left;

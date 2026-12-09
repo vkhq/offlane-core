@@ -58,6 +58,9 @@ export const LIMITS = {
   audioDevices: 256,
   audioUid: 512,
   audioName: 256,
+  /** Words and names a transcript is likely to hold. */
+  vocabulary: 100,
+  vocabularyWord: 50,
 } as const;
 
 type Json = Record<string, unknown>;
@@ -210,7 +213,15 @@ const requestChecks: {
   transcribe: (raw) => {
     const audio = checkHelperPath(raw.audio);
     const language = checkLanguageTag(raw.language);
-    return audio && language ? { audio, language } : null;
+    if (!audio || !language) return null;
+    if (raw.vocabulary === undefined) return { audio, language };
+    const vocabulary = texts(
+      raw.vocabulary,
+      LIMITS.vocabulary,
+      LIMITS.vocabularyWord,
+      Infinity,
+    );
+    return vocabulary ? { audio, language, vocabulary } : null;
   },
 
   'speech-language': (raw) => {

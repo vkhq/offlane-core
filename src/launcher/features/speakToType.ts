@@ -8,8 +8,10 @@
 // under way and of its HUD. The key is taken from the app it is pressed in
 // by the monitor's one tap; the microphone is heard by the Mac helper, one
 // capture at a time, started as the key goes down and ended as it is let
-// go. The rules are pure, in shared/launcher/speakToType.ts. No Electron
-// import, so the tests run it with a fake monitor and a fake helper.
+// go. What is heard goes, as it is heard, to what writes it as words and
+// types them (speakTyping.ts). The rules are pure, in
+// shared/launcher/speakToType.ts. No Electron import, so the tests run it
+// with a fake monitor and a fake helper.
 import type {
   CaptureLine,
   MicrophoneAccess,
@@ -52,6 +54,7 @@ import {
   type WatchListener,
 } from '../../helper/watch';
 import type { InputMonitor } from '../../input/monitor';
+import type { SpeakTypist, SpeakTyping } from './speakTyping';
 
 /** A microphone the person can choose. */
 export interface Microphone {
@@ -113,8 +116,12 @@ export interface SpeakToTypeDeps {
   /** Asks the launcher's screen for an overlay; whether it could. */
   overlay: (view: OverlayView) => boolean;
   hideOverlay: (id: string) => void;
-  /** What was heard, to be typed. Without it, what is heard is let go. */
+  /** What was heard, once the key is let go. */
   heard?: (capture: SpeakCapture) => void;
+  /** What writes what is heard as words, and types them: given the sound
+   *  as it comes, so most is written by the time the key is let go.
+   *  Without it, nothing is typed. */
+  typist?: Pick<SpeakTypist, 'begin' | 'cancelAll' | 'engineName'>;
   /** Calls `fn` after `ms`; what it gives back cancels it. */
   later?: (fn: () => void, ms: number) => () => void;
   now?: () => number;
@@ -155,6 +162,8 @@ interface Listening {
   hudAt: number;
   /** Cancels the wait for it to have listened as long as it may. */
   cancelLimit: () => void;
+  /** Where what is heard goes to be typed; null without a typist. */
+  typing: SpeakTyping | null;
 }
 
 export class SpeakToType {
@@ -206,6 +215,8 @@ export class SpeakToType {
     if (!this.wanted()) {
       this.release();
       this.cancel(null);
+      // Nor is anything still being written typed.
+      this.deps.typist?.cancelAll();
       return;
     }
     const stroke = speakStrokeOf(this.key());
@@ -289,6 +300,7 @@ export class SpeakToType {
       key: this.key(),
       launcherHotkey: this.deps.settings().launcherHotkey,
       taken: this.taken,
+      engine: this.deps.typist?.engineName() ?? null,
     });
   }
 
@@ -307,6 +319,7 @@ export class SpeakToType {
   stop(): void {
     this.release();
     this.cancel(null);
+    this.deps.typist?.cancelAll();
   }
 
   private matched(match: InputMatch): void {
@@ -361,8 +374,20 @@ export class SpeakToType {
     if (this.microphone !== null && this.microphone !== 'allowed') {
       return this.refuse('microphone-not-allowed');
     }
+    // Nothing is heard that nothing could write.
+    let typing: SpeakTyping | null = null;
+    if (this.deps.typist) {
+      typing = this.deps.typist.begin();
+      if (!typing) return this.refuse('no-engine');
+    }
     const go = ++this.go;
-    const buffer = new CaptureBuffer();
+    const buffer = new CaptureBuffer(undefined, (samples) => {
+      try {
+        typing?.hear(samples);
+      } catch (error) {
+        this.log(`What was heard couldn’t be handed on: ${describe(error)}`);
+      }
+    });
     const at = match?.at ?? this.now();
     let watch: FinishingWatch;
     try {
@@ -372,6 +397,7 @@ export class SpeakToType {
       });
     } catch (error) {
       this.log(`The microphone couldn’t start: ${describe(error)}`);
+      typing?.cancel();
       return this.refuse('microphone-failed');
     }
     this.listening = {
@@ -388,6 +414,7 @@ export class SpeakToType {
       cancelLimit: (this.deps.later ?? wait)(() => {
         if (this.listening?.go === go) this.step({ type: 'full' }, null);
       }, SPEAK_MOST_MS),
+      typing,
     };
     // ⎋ now cancels.
     this.sync();
@@ -475,8 +502,11 @@ export class SpeakToType {
     this.sync();
     await listening.watch.finish();
     this.finishing.delete(listening);
-    const { buffer } = listening;
-    if (buffer.ms < SPEAK_LEAST_MS) return;
+    const { buffer, typing } = listening;
+    if (buffer.ms < SPEAK_LEAST_MS) {
+      typing?.cancel();
+      return;
+    }
     const capture: SpeakCapture = {
       samples: buffer.take(),
       rate: CAPTURE_RATE,
@@ -485,10 +515,12 @@ export class SpeakToType {
       device: listening.device,
       at: listening.at,
     };
-    try {
-      this.deps.heard?.(capture);
-    } catch (error) {
-      this.log(`What was heard couldn’t be handed on: ${describe(error)}`);
+    for (const handOn of [this.deps.heard, typing?.done.bind(typing)]) {
+      try {
+        handOn?.(capture);
+      } catch (error) {
+        this.log(`What was heard couldn’t be handed on: ${describe(error)}`);
+      }
     }
   }
 
@@ -501,6 +533,7 @@ export class SpeakToType {
     this.listening = null;
     listening.cancelLimit();
     listening.watch.stop();
+    listening.typing?.cancel();
     if (why) this.deps.overlay(refusalHud(why));
     else this.deps.hideOverlay(SPEAK_HUD_ID);
     // ⎋ goes back to the app, if it is still listened for at all.
