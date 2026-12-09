@@ -94,6 +94,7 @@ import { addTweaksMethods } from './methods/tweaks';
 import { InputMonitor, inputTapOf } from './input/monitor';
 import { Tweaks } from './tweaks';
 import { launcherTweaks } from './tweaks/launcher';
+import { playKeyGuardTweak } from './tweaks/playKeyGuard';
 import { macosFromDarwin } from '../shared/tweaks/decide';
 import { TWEAKS_TOPIC, type NeedState } from '../shared/tweaks/types';
 import { addDiagnosticsMethods } from './methods/diagnostics';
@@ -1250,6 +1251,8 @@ export function composeCore(options: ComposeOptions): Core {
     input,
     changed: () => hub.emit(TWEAKS_TOPIC, null),
   });
+  // The tweaks the core runs itself, each through the one input monitor.
+  tweaks.add(playKeyGuardTweak({ native: launcherNative }));
   addTweaksMethods(registry, { tweaks });
 
   // The launcher's service: what it finds, keeps and decides. Its screen

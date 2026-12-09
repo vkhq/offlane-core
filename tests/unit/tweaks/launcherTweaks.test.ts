@@ -11,7 +11,10 @@ import { after, describe, test } from 'node:test';
 
 import type { DisplayPlace } from '../../../shared/launcher/displays';
 import type { LauncherSettings } from '../../../shared/launcher/types';
-import { TWEAK_SPECS } from '../../../shared/tweaks/catalog';
+import { PLAY_KEY_GUARD, TWEAK_SPECS } from '../../../shared/tweaks/catalog';
+
+/** The tweaks the launcher keeps: all but those the core runs itself. */
+const LAUNCHER_SPECS = TWEAK_SPECS.filter((one) => one !== PLAY_KEY_GUARD);
 import { checkPatch } from '../../../src/launcher';
 import { LauncherStore } from '../../../src/launcher/store';
 import { type FeatureTweak, Tweaks } from '../../../src/tweaks';
@@ -105,11 +108,11 @@ function setUp() {
 }
 
 describe('the launcher’s switches as tweaks', () => {
-  test('are every tweak there is, each once, all off to start', () => {
+  test('are every tweak the core doesn’t run itself, each once, all off to start', () => {
     const { modules } = setUp();
     assert.deepEqual(
       modules.map((one) => one.spec.id),
-      TWEAK_SPECS.map((one) => one.id),
+      LAUNCHER_SPECS.map((one) => one.id),
     );
     for (const one of modules)
       assert.equal(one.kept.read().on, false, one.spec.id);
@@ -232,6 +235,6 @@ describe('the launcher’s switches as tweaks', () => {
       [true, { after: '60', onLock: false }],
     );
     const list = await tweaks.list();
-    assert.equal(list.length, TWEAK_SPECS.length);
+    assert.equal(list.length, LAUNCHER_SPECS.length);
   });
 });

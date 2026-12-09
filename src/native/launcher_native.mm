@@ -321,6 +321,8 @@ void RegisterWorkSessions(napi_env env, napi_value exports);
 void RegisterActivity(napi_env env, napi_value exports);
 // External displays' brightness over DDC/CI (brightness.mm).
 void RegisterBrightness(napi_env env, napi_value exports);
+// Play Key Guard's watch on playback and apps (play_key.mm).
+void RegisterPlayKey(napi_env env, napi_value exports);
 
 NAPI_MODULE_INIT() {
   const struct { const char *name; napi_callback fn; } all[] = {
@@ -350,5 +352,6 @@ NAPI_MODULE_INIT() {
   RegisterWorkSessions(env, exports);
   RegisterActivity(env, exports);
   RegisterBrightness(env, exports);
+  RegisterPlayKey(env, exports);
   return exports;
 }
