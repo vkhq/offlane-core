@@ -15,7 +15,15 @@
 // No Electron import: what converts a take and where FFmpeg is are passed
 // in, so tests run under plain Node.
 import { randomUUID } from 'node:crypto';
-import { link, lstat, open, readdir, rename, rm } from 'node:fs/promises';
+import {
+  link,
+  lstat,
+  open,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 
 import { mp4Seconds } from '../../shared/media/mp4Duration';
@@ -541,6 +549,34 @@ export class RecordingsLibrary {
     } finally {
       await rm(partial, { force: true });
     }
+  }
+
+  /**
+   * Keeps `text` beside the recording titled `title`, as a text file of the
+   * same name ("Meeting 2026-12-09 at 10.15.32.txt"), as a meeting's
+   * transcript is kept. Never written over a file already there: the name
+   * is followed by a number instead. Not a recording, so never listed.
+   */
+  async keepText(title: string, text: string): Promise<void> {
+    const folder = this.folder();
+    const wanted = nameForTitle(title);
+    if ('problem' in wanted) throw new Error(wanted.problem);
+    const base = titleOf(wanted.name);
+    for (let count = 1; count <= 100; count++) {
+      const name = count === 1 ? `${base}.txt` : `${base} ${count}.txt`;
+      try {
+        await writeFile(path.join(folder, name), text, {
+          encoding: 'utf8',
+          flag: 'wx',
+        });
+        return;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        // Said without Node's own words, which name the path.
+        throw new Error('Offlane couldn’t save the transcript.');
+      }
+    }
+    throw new Error('Offlane couldn’t save the transcript.');
   }
 
   /**

@@ -252,6 +252,13 @@ export const WIRE_PARAMS: Readonly<Record<string, string>> = {
   'recordings.begin': '{ type: string }',
   // A piece's bytes, as base64: a client sends only JSON.
   'recordings.append': '{ id: string; data: string }',
+  // A piece's samples, as base64, and where in its stream it starts.
+  'meetings.append': `{
+    id: string;
+    source: 'microphone' | 'system';
+    at: number;
+    data: string;
+  }`,
   // The first track, with its picture, is what nothing says.
   'media.prepare': '{ media: PlayRef; track?: number; alone?: boolean }',
   // The whole GIF is what no start says.
