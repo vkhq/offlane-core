@@ -18,6 +18,7 @@ import {
   emptyInputRules,
   type InputRules,
 } from '../../shared/input/rules';
+import { splitScrollRules } from '../../shared/tweaks/splitScroll';
 
 interface Binding {
   parse(rules: string): string | null;
@@ -1194,6 +1195,27 @@ describe('scrolling', () => {
       typed: '',
     });
     assert.equal(done[1].action, 'pass');
+  });
+
+  it('Split Scroll Direction’s rules turn every wheel scroll round, with any modifiers, and never the trackpad’s', () => {
+    const rules = rulesOf({ scroll: { rules: splitScrollRules() } });
+    const held = [[], ['shift'], ['cmd'], ['ctrl', 'opt'], ['fn']];
+    const done = play(rules, [
+      ...held.map((mods, i) =>
+        wheel(i * 10, 10, { dx: 3, mods } as Partial<Event>),
+      ),
+      ...held.map(
+        (mods, i): Event => ({ ...pad(100 + i * 10, 3, 10), mods }) as Event,
+      ),
+    ]);
+    for (const [i, d] of done.entries()) {
+      if (i < held.length) {
+        assert.equal(d.action, 'change', `wheel ${i}`);
+        assert.deepEqual(d.flip, ['x', 'y'], `wheel ${i}`);
+      } else {
+        assert.equal(d.action, 'pass', `trackpad ${i}`);
+      }
+    }
   });
 
   it('one axis alone, or dropped', () => {

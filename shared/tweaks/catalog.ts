@@ -110,6 +110,16 @@ export const TYPED_EXPANSIONS: TweakSpec = {
   options: EXPANSION_OPTIONS,
 };
 
+export const SPLIT_SCROLL: TweakSpec = {
+  id: 'split-scroll',
+  group: 'mouse',
+  title: 'Split Scroll Direction',
+  detail:
+    'Makes a mouse wheel scroll the opposite way to your trackpad, so natural scrolling can stay on for the trackpad alone.',
+  // Turning scrolling round needs a tap that may change it.
+  needs: ['input-monitoring', 'accessibility'],
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
@@ -117,6 +127,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   CLIPBOARD_EXPIRY,
   PLAY_KEY_GUARD,
   TYPED_EXPANSIONS,
+  SPLIT_SCROLL,
   CLOSE_LAST_WINDOW_QUITS,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,
