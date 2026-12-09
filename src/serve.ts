@@ -17,7 +17,8 @@ import { rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { Principal } from '../shared/core/principal';
+import type { Principal, PrincipalKind } from '../shared/core/principal';
+import type { Topic } from '../shared/core/topics';
 import type { Core } from './compose';
 import type { CoreKeychain } from './electron/types';
 import { mcpEndpoint, type McpEndpointOptions } from './mcp/endpoint';
@@ -29,7 +30,7 @@ import {
   type PeerAddon,
   peerAddonPath,
 } from './native/peer';
-import { EventRouter } from './transport/events';
+import { EventRouter, type FollowListener } from './transport/events';
 import { failureNote } from './transport/failure';
 import { excludeFromTimeMachine, socketPath } from './transport/folder';
 import {
@@ -121,6 +122,10 @@ export interface Serving {
   clients(): readonly Principal[];
   /** Calls `listener` as each client is let in. */
   onJoin(listener: (principal: Principal) => void): void;
+  /** Whether a client of `kind` follows `topic` now. */
+  follows(topic: Topic, kind: PrincipalKind): boolean;
+  /** Calls `listener` as a client starts following a topic. */
+  onFollow(listener: FollowListener): void;
   /** Closes every connection and the socket. The core's work goes on. */
   close(): Promise<void>;
 }
@@ -436,6 +441,8 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
     server,
     clients: () => sessions.list().map((info) => info.principal),
     onJoin: (listener) => void joined.add(listener),
+    follows: (topic, kind) => router.follows(topic, kind),
+    onFollow: (listener) => void router.onFollow(listener),
     close: () => (closing ??= close()),
   };
 }
