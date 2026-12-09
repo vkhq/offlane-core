@@ -166,27 +166,53 @@ export interface DragRule {
   apps?: AppFilter;
 }
 
-/** What a scroll rule does to the scrolling it matches: drops it, or turns
- *  it the other way on both axes or on one. */
+/** What a scroll rule does to the scrolling it matches: drops it, turns
+ *  it the other way on both axes or on one, or shapes a notch of a wheel
+ *  (`SCROLL_SHAPES`). */
 export const SCROLL_CHANGES = [
   'drop',
   'invert',
   'invert-x',
   'invert-y',
+  'even',
+  'smooth',
 ] as const;
 export type ScrollChange = (typeof SCROLL_CHANGES)[number];
+
+/** The changes that shape a notch rather than drop it or turn it round:
+ *  `even` moves every notch `lines` lines, however fast the wheel turns,
+ *  and `smooth` keeps the notch from the app and glides `points` points
+ *  in its place, eased over `glideMs`. They are made after any turning
+ *  round, so the two can be had together, and only to a notched wheel. */
+export const SCROLL_SHAPES = ['even', 'smooth'] as const;
+export type ScrollShape = (typeof SCROLL_SHAPES)[number];
+
+export function isScrollShape(change: ScrollChange | undefined): boolean {
+  return change === 'even' || change === 'smooth';
+}
+
+/** How many points macOS takes a line of a notched wheel to be, which the
+ *  tap uses for a notch it makes even, and as what is watched of it. */
+export const POINTS_PER_LINE = 10;
 
 /** Scrolling, from a trackpad or a multi-touch mouse (`continuous`) or from
  *  a wheel that moves in notches (not continuous); left out, from either.
  *  Without `change` it is watched, as the app gets it: what was scrolled
  *  since it was last said is said at most once every `ms`. With one, it is
- *  changed and not said; where two would change it, the first does. */
+ *  changed and not said; where two would drop or turn it, the first does,
+ *  and where two would shape it, the first does. */
 export interface ScrollRule {
   id: string;
   continuous?: boolean;
   mods?: Modifier[];
   change?: ScrollChange;
   ms?: number;
+  /** For `even`: the lines each notch moves. */
+  lines?: number;
+  /** For `smooth`: the points each notch glides. */
+  points?: number;
+  /** For `smooth`: how long a glide takes. */
+  glideMs?: number;
   apps?: AppFilter;
 }
 
@@ -273,6 +299,12 @@ export const INPUT_LIMITS = {
   words: 8,
   wordLength: 32,
   wordBefore: 16,
+  /** How far a shaped notch moves, and how long a smooth one glides: from
+   *  the shortest glide that still looks smooth to the longest that
+   *  doesn't feel late. */
+  scrollLines: { min: 1, max: 20 },
+  scrollPoints: { min: 1, max: 400 },
+  glideMs: { min: 120, max: 300 },
   bytes: 1 << 20,
 } as const;
 
@@ -674,7 +706,17 @@ function readScrollRule(
   if (!isRecord(value)) refuse(where, 'not an object');
   onlyFields(
     value,
-    ['id', 'continuous', 'mods', 'change', 'ms', 'apps'],
+    [
+      'id',
+      'continuous',
+      'mods',
+      'change',
+      'ms',
+      'lines',
+      'points',
+      'glideMs',
+      'apps',
+    ],
     where,
   );
   const id = readId(value.id, where, ids);
@@ -691,9 +733,48 @@ function readScrollRule(
     if (value.ms !== undefined) refuse(where, 'a change has no time');
     rule.change = value.change as ScrollChange;
   }
+  // Each shape takes its own amounts, and no other rule takes any.
+  const wants = {
+    lines: rule.change === 'even',
+    points: rule.change === 'smooth',
+    glideMs: rule.change === 'smooth',
+  };
+  for (const [name, wanted] of Object.entries(wants)) {
+    if ((value[name] !== undefined) !== wanted) {
+      refuse(where, wanted ? `no ${name}` : `a stray ${name}`);
+    }
+  }
+  if (isScrollShape(rule.change)) {
+    // A trackpad's scrolling is already smooth and even: only a notched
+    // wheel's is ever shaped.
+    if (rule.continuous !== false) refuse(where, 'only a wheel is shaped');
+    if (rule.change === 'even') {
+      rule.lines = readWhole(value.lines, where, INPUT_LIMITS.scrollLines);
+    } else {
+      rule.points = readWhole(value.points, where, INPUT_LIMITS.scrollPoints);
+      rule.glideMs = readMs(value.glideMs, where, INPUT_LIMITS.glideMs);
+    }
+  }
   const ms = readReportMs(value.ms, where);
   if (ms !== undefined) rule.ms = ms;
   return withApps(rule, readApps(value.apps, where));
+}
+
+/** A whole number within limits. */
+function readWhole(
+  value: unknown,
+  where: string,
+  limits: { min: number; max: number },
+): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < limits.min ||
+    value > limits.max
+  ) {
+    refuse(where, 'bad amount');
+  }
+  return value;
 }
 
 function readMs(
@@ -1131,8 +1212,13 @@ export function mergeRules(
     }
     for (const rule of part.scroll ?? []) {
       if (rule.change !== undefined) {
+        // Turning scrolling round and shaping a notch are made one after
+        // the other, so one feature may do each to the same scrolling.
         const other = scrollingBy.find(
-          (t) => t.owner !== owner && sameScrolling(t.rule, rule),
+          (t) =>
+            t.owner !== owner &&
+            isScrollShape(t.rule.change) === isScrollShape(rule.change) &&
+            sameScrolling(t.rule, rule),
         );
         if (other) {
           return {

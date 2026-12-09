@@ -233,6 +233,73 @@ describe('checking the rules', () => {
     refused(rules({ scroll: { rules: [], extra: [] } as never }));
   });
 
+  test('a notched wheel’s scrolling may be shaped, evenly or smoothly', () => {
+    const shaped = rules({
+      scroll: {
+        rules: [
+          { id: 'e', continuous: false, change: 'even', lines: 3 },
+          {
+            id: 's',
+            continuous: false,
+            mods: ['shift'],
+            change: 'smooth',
+            points: 60,
+            glideMs: 200,
+          },
+        ],
+      },
+    });
+    const checked = checkInputRules(shaped);
+    assert.ok(checked.ok, checked.ok ? '' : checked.error);
+    assert.deepEqual(checked.value, shaped);
+    // Shaping changes scrolling, so it needs Accessibility too.
+    assert.deepEqual(accessNeeded(checked.value), ['listen', 'post']);
+  });
+
+  test('refuses shaping a trackpad, or shaping without its amounts or with stray ones', () => {
+    const scroll = (rule: Record<string, unknown>) =>
+      rules({ scroll: { rules: [rule as never] } });
+    const even = { id: 'e', continuous: false, change: 'even', lines: 3 };
+    const smooth = {
+      id: 's',
+      continuous: false,
+      change: 'smooth',
+      points: 60,
+      glideMs: 200,
+    };
+    // A trackpad's scrolling, or either kind's, is never shaped.
+    for (const continuous of [true, undefined]) {
+      assert.match(refused(scroll({ ...even, continuous })), /only a wheel/);
+      assert.match(refused(scroll({ ...smooth, continuous })), /only a wheel/);
+    }
+    for (const lines of [0, INPUT_LIMITS.scrollLines.max + 1, 1.5, '3']) {
+      refused(scroll({ ...even, lines }));
+    }
+    for (const points of [0, INPUT_LIMITS.scrollPoints.max + 1, 2.5]) {
+      refused(scroll({ ...smooth, points }));
+    }
+    for (const glideMs of [
+      INPUT_LIMITS.glideMs.min - 1,
+      INPUT_LIMITS.glideMs.max + 1,
+      Number.NaN,
+    ]) {
+      refused(scroll({ ...smooth, glideMs }));
+    }
+    assert.match(refused(scroll({ ...even, lines: undefined })), /no lines/);
+    assert.match(
+      refused(scroll({ ...smooth, glideMs: undefined })),
+      /no glide/,
+    );
+    assert.match(refused(scroll({ ...even, points: 60 })), /stray points/);
+    assert.match(refused(scroll({ ...smooth, lines: 3 })), /stray lines/);
+    assert.match(
+      refused(scroll({ id: 'i', change: 'invert', lines: 3 })),
+      /stray lines/,
+    );
+    assert.match(refused(scroll({ id: 'w', glideMs: 200 })), /stray glideMs/);
+    refused(scroll({ ...even, ms: 100 }));
+  });
+
   test('the left button can’t be dropped without a modifier', () => {
     const left = (mods?: string[]) =>
       rules({
@@ -529,6 +596,42 @@ describe('merging each feature’s part', () => {
       const merged = merge(a, b);
       assert.ok(merged.ok, merged.ok ? '' : merged.error);
     }
+  });
+
+  test('one feature may turn a wheel round while another shapes it, but two may not shape it', () => {
+    const merge = (a: ScrollRule, b: ScrollRule) =>
+      mergeRules(
+        new Map<string, RulesPart>([
+          ['one', { scroll: [a] }],
+          ['two', { scroll: [b] }],
+        ]),
+      );
+    const even: ScrollRule = {
+      id: 'e',
+      continuous: false,
+      change: 'even',
+      lines: 3,
+    };
+    const smooth: ScrollRule = {
+      id: 's',
+      continuous: false,
+      change: 'smooth',
+      points: 60,
+      glideMs: 200,
+    };
+    const flip: ScrollRule = { id: 'f', continuous: false, change: 'invert' };
+    const both = merge(flip, smooth);
+    assert.ok(both.ok, both.ok ? '' : both.error);
+    assert.deepEqual(
+      both.value.scroll.rules.map((rule) => rule.id),
+      ['one/f', 'two/s'],
+    );
+    assert.ok(merge({ ...flip, change: 'drop' }, even).ok);
+    assert.deepEqual(merge(even, smooth), {
+      ok: false,
+      error: 'two: scrolling already changed by one',
+    });
+    assert.ok(merge(even, { ...smooth, mods: ['cmd'] }).ok);
   });
 
   test('two features may not set different delimiters', () => {
