@@ -80,11 +80,31 @@ export const DISK_IMAGE_INSTALLER: TweakSpec = {
   needs: [],
 };
 
+export const PLAY_KEY_GUARD: TweakSpec = {
+  id: 'play-key-guard',
+  group: 'keyboard',
+  title: 'Play Key Guard',
+  detail:
+    'Stops the play key opening Music when nothing is playing and no media app is open.',
+  // Keeping a key from macOS needs a tap that may drop it.
+  needs: ['input-monitoring', 'accessibility'],
+  options: [
+    {
+      id: 'apps',
+      label: 'Other Media Apps',
+      kind: 'tags',
+      value: '',
+      placeholder: 'App names, with commas between',
+    },
+  ],
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
   TIDY_LINKS,
   CLIPBOARD_EXPIRY,
+  PLAY_KEY_GUARD,
   CLOSE_LAST_WINDOW_QUITS,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,

@@ -314,6 +314,12 @@ export interface LauncherNative {
   ddcRead?(id: string, bytes: number[], length: number): Promise<unknown>;
   /** Where the pointer is, as the displays are placed. */
   pointerLocation?(): unknown;
+  /** Calls `changed` each time sound starts or stops on the output, the
+   *  output changes, or an app starts or ends, in place of any function
+   *  given before; null stops (play_key.mm beside this). Whether it now
+   *  watches. Missing from a native part built before there was one: then
+   *  the play key is never kept from macOS. */
+  watchPlayback?(changed: (() => void) | null): boolean;
 }
 
 /** The file's name, in `native/` beside the built core, or beside this file
