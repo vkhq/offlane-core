@@ -455,3 +455,34 @@ export function movedText(moved: number, left: number, bytes: number): string {
   const empty = moved === 0 ? '' : ' Empty the Trash to win the space back.';
   return `${went}${stayed}${empty}`;
 }
+
+/** A scan's answer: one group for each rule, and what they add up to. The
+ *  things found are read a page at a time with `items`. */
+export interface TidyReport {
+  scannedAt: number;
+  /** The age, in days, Downloads were found older than. */
+  downloadAge: number;
+  groups: TidyGroup[];
+  count: number;
+  bytes: number;
+  /** What may go now, of that. */
+  movableBytes: number;
+  /** Said when a private place was kept from the scan; null otherwise. */
+  fullDiskAccess: string | null;
+}
+
+/** A page of what a scan found, biggest first within each rule. */
+export interface TidyPage {
+  items: TidyItem[];
+  total: number;
+  /** Where the next page starts; null at the end. */
+  next: number | null;
+}
+
+/** What moving to the Trash did. */
+export interface TidyMoved {
+  moved: number;
+  left: number;
+  bytes: number;
+  text: string;
+}

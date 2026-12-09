@@ -18,8 +18,10 @@ import {
   type DuplicateFile,
   type DuplicateGroup,
   type DuplicateKind,
+  type DuplicatePage,
   type DuplicatePlace,
   type DuplicatePlaceState,
+  type DuplicateReport,
   duplicatePlaces,
   duplicateSize,
   type FileFacts,
@@ -40,6 +42,8 @@ import {
 } from '../../shared/tidy/duplicates';
 import { insideHome, listable, movedText } from '../../shared/tidy/rules';
 import { type HashPicture, hashPicture } from './pictureHash';
+
+export type { DuplicatePage, DuplicateReport };
 
 /** Most files looked at in one scan: past this the scan says it didn't
  *  see everything, so a huge folder never holds it up for long. */
@@ -65,29 +69,6 @@ export interface DuplicateFinderDeps {
   /** A picture's difference hash; sharp's by default. */
   hashPicture?: HashPicture;
   now?: () => number;
-}
-
-/** A scan's answer: what each kind adds up to. The groups are read a page
- *  at a time with `groups`. */
-export interface DuplicateReport {
-  scannedAt: number;
-  smallest: number;
-  pictures: boolean;
-  places: { place: DuplicatePlace; state: DuplicatePlaceState }[];
-  same: { groups: number; files: number; spareBytes: number };
-  similar: { groups: number; files: number; spareBytes: number };
-  /** False where there was more than one scan looks at. */
-  whole: boolean;
-  text: string;
-  /** Said when macOS kept a place from the scan; null otherwise. */
-  blocked: string | null;
-}
-
-/** A page of groups, the most space won back first. */
-export interface DuplicatePage {
-  groups: DuplicateGroup[];
-  total: number;
-  next: number | null;
 }
 
 /** One file found, with where it is, kept here. */

@@ -145,6 +145,11 @@ import {
 } from './facts';
 import { AppControl } from './features/appControl';
 import { AppRemover } from './features/appRemover';
+import { runAppleScript } from './applescript';
+import { parseLoginItems } from '../../shared/tidy/apps';
+import { AppTidy, findAppsWithIds } from '../tidy/apps';
+import { DuplicateFinder } from '../tidy/duplicates';
+import { DiskTidy } from '../tidy/scan';
 import { ItemBindings, ItemHotkeys } from './features/bindings';
 import { type KeysChange, KeysAndNames } from './features/keys';
 import {
@@ -528,6 +533,29 @@ export interface LauncherFinders {
   captures?: Pick<IndexerDeps, 'find' | 'stat' | 'folder' | 'watch'>;
 }
 
+/** Disk Tidy's parts, each with its own last scan. */
+export interface LauncherTidy {
+  disk: DiskTidy;
+  duplicates: DuplicateFinder;
+  apps: AppTidy;
+}
+
+/** Finder empties the Trash, as its own command does; it may take
+ *  minutes, and shows its own progress. */
+const EMPTY_TRASH = `with timeout of 600 seconds
+  tell application "Finder" to empty trash
+end timeout`;
+
+/** The login items System Events keeps, a line for each: its name and the
+ *  path it opens, apart by a tab. */
+const LOGIN_ITEMS = `set out to ""
+tell application "System Events"
+  repeat with one in login items
+    set out to out & (name of one) & tab & (path of one) & linefeed
+  end repeat
+end tell
+return out`;
+
 /** The launcher's service, as its screen and main use it. */
 export interface LauncherService {
   /** Turns it on, if it is, once its screen can answer what it asks. */
@@ -547,6 +575,10 @@ export interface LauncherService {
   /** Typed Expansions, for its tweak: the keywords, and what is done when
    *  one is typed. */
   expansions: TypedExpansions;
+  /** Disk Tidy's three parts, for its methods: what can go from the home
+   *  folder's caches and the like, copies and similar pictures, and apps,
+   *  what removed ones left and login items. */
+  tidy: LauncherTidy;
   /** Saving and forgetting the displays' arrangement, for its tweak. */
   displays: Pick<DisplayKeeper, 'save' | 'forget'>;
   /** What macOS lets the launcher do, read without asking. */
@@ -1740,6 +1772,68 @@ export function createLauncherService(
     trash: deps.trash,
     tell: (title, body) => notify(title, body),
   });
+  // Disk Tidy. Nothing it finds is ever deleted: it goes to the Trash,
+  // which is only emptied when asked. Offlane's own is kept as if it were
+  // always running. In the tests' hidden mode macOS is never asked for
+  // anything: not which apps run, nor Finder, System Events or Spotlight.
+  const own = { bundleId: brand.appBundleId, name: brand.productName };
+  const runningApps = () =>
+    deps.hidden ? null : (deps.native()?.runningApps?.() ?? null);
+  const tidy: LauncherTidy = {
+    disk: new DiskTidy({
+      home: deps.home,
+      running: runningApps,
+      own: { bundleId: own.bundleId, path: '' },
+      appName: own.name,
+      trash: deps.trash,
+      emptyTrash: async () => {
+        if (deps.hidden) throw new Error('That can’t be done on this Mac');
+        const result = await runAppleScript(EMPTY_TRASH, 610_000);
+        if (result.kind === 'refused') {
+          throw new Error(`${own.name} isn’t allowed to control Finder`);
+        }
+        if (result.kind === 'failed') {
+          console.error('[tidy] The Trash couldn’t be emptied:', result);
+          throw new Error('The Trash couldn’t be emptied');
+        }
+      },
+    }),
+    duplicates: new DuplicateFinder({
+      home: deps.home,
+      appName: own.name,
+      trash: deps.trash,
+    }),
+    apps: new AppTidy({
+      home: deps.home,
+      // The app list while the launcher is on; else the app folders are
+      // read for this scan alone.
+      installed: async () =>
+        apps?.list() ??
+        (deps.finders?.apps
+          ? deps.finders.apps()
+          : scanApps(roots, {
+              extraApps: DEFAULT_EXTRA_APPS,
+              excludeBundleIds: [brand.appBundleId],
+            })),
+      uses: async () => {
+        await usage.refresh();
+        return usage.current();
+      },
+      running: runningApps,
+      own,
+      appName: own.name,
+      ...(!deps.hidden && {
+        appsWithIds: findAppsWithIds,
+        loginItems: async () => {
+          const result = await runAppleScript(LOGIN_ITEMS, 10_000);
+          if (result.kind === 'refused') return 'refused';
+          if (result.kind === 'failed') throw new Error(result.message);
+          return parseLoginItems(result.output);
+        },
+      }),
+      trash: deps.trash,
+    }),
+  };
   // Next Output, the speakers once headphones go, and the microphones. In
   // the tests' hidden mode no device is changed.
   const sound = new Sound({
@@ -2873,6 +2967,7 @@ export function createLauncherService(
     isOn: () => on,
     pad,
     expansions,
+    tidy,
     displays,
     permissions: () => permissions.list(),
     warm: async () => {

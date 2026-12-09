@@ -71,14 +71,14 @@ const lower = (text: string) => text.toLowerCase();
 
 /** Whether a name is a bundle id or one under it ("com.maker.app" and
  *  "com.maker.app.helper" for "com.maker.app"). */
-function under(name: string, id: string): boolean {
+export function under(name: string, id: string): boolean {
   const a = lower(name);
   const b = lower(id);
   return b !== '' && (a === b || a.startsWith(`${b}.`));
 }
 
 /** A name without what it ends with after a bundle id. */
-function stem(name: string): string {
+export function stem(name: string): string {
   const named = lower(name);
   const suffix = SUFFIXES.find((one) => named.endsWith(one));
   return suffix ? name.slice(0, -suffix.length) : name;
@@ -86,7 +86,7 @@ function stem(name: string): string {
 
 /** A group container's name without its team or `group.` prefix: what is
  *  left is usually a bundle id, or the maker's part of one. */
-function groupStem(name: string): string {
+export function groupStem(name: string): string {
   if (/^group\./i.test(name)) return name.slice('group.'.length);
   const team = /^[A-Z0-9]{10}\./.exec(name);
   return team ? name.slice(team[0].length) : name;
