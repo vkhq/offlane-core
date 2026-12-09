@@ -601,6 +601,12 @@ export interface LauncherService {
   tidy: LauncherTidy;
   /** Saving and forgetting the displays' arrangement, for its tweak. */
   displays: Pick<DisplayKeeper, 'save' | 'forget'>;
+  /** Overlays on its screen, for tweaks that show a HUD: shown in place of
+   *  any with the same id, and whether it was asked for. */
+  overlays: {
+    show(view: OverlayView): boolean;
+    hide(id: string): void;
+  };
   /** What macOS lets the launcher do, read without asking. */
   permissions(): PermissionRow[];
   /** Gets it ready to answer at once, while it is on: the list of apps
@@ -3128,6 +3134,10 @@ export function createLauncherService(
     expansions,
     tidy,
     displays,
+    overlays: {
+      show: (view) => face.showOverlay?.(view) ?? false,
+      hide: (id) => face.hideOverlay?.(id),
+    },
     permissions: () => permissions.list(),
     warm: async () => {
       if (!on) return;

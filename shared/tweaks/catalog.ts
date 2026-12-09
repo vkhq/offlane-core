@@ -120,6 +120,25 @@ export const SPLIT_SCROLL: TweakSpec = {
   needs: ['input-monitoring', 'accessibility'],
 };
 
+export const HOLD_TO_QUIT: TweakSpec = {
+  id: 'hold-to-quit',
+  group: 'keyboard',
+  title: 'Hold to Quit',
+  detail:
+    'Quits an app only once you hold ⌘Q for a moment, so a quick press by mistake does nothing.',
+  // Keeping ⌘Q from the app needs a tap that may drop it.
+  needs: ['input-monitoring', 'accessibility'],
+  options: [
+    {
+      id: 'apps',
+      label: 'Apps ⌘Q Goes Straight To',
+      kind: 'tags',
+      value: '',
+      placeholder: 'App names, with commas between',
+    },
+  ],
+};
+
 /** Every tweak, in the order the pane lists each group's. */
 export const TWEAK_SPECS: readonly TweakSpec[] = [
   BLUETOOTH_ASLEEP,
@@ -128,6 +147,7 @@ export const TWEAK_SPECS: readonly TweakSpec[] = [
   PLAY_KEY_GUARD,
   TYPED_EXPANSIONS,
   SPLIT_SCROLL,
+  HOLD_TO_QUIT,
   CLOSE_LAST_WINDOW_QUITS,
   DISPLAY_LAYOUT_KEEPER,
   DISK_IMAGE_INSTALLER,
