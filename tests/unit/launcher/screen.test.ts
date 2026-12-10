@@ -879,6 +879,157 @@ describe('runs, by the screen whose connection made them', () => {
   });
 });
 
+describe('a connection that detaches', () => {
+  /** The desktop app's screen attached first, and the native launcher's
+   *  after it, as when the app stands down for the native launcher. */
+  const standing = () => {
+    const all = made({}, undefined, () => fakeNative().native);
+    all.screens.attachConnection('c1', 'classic');
+    all.screens.attachConnection('n1', 'native');
+    return all;
+  };
+  const effectsOf = (requests: LauncherScreenRequest[]) =>
+    requests.filter((one) => one.request === 'effects');
+
+  test('asks the screen of the moment in its runs from then on, and doesn’t wait', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { screens, asked, last, infos } = standing();
+    // Still a screen, its runs ask it, though it shows no panel.
+    void screens.runFor('c1', () => screens.carryOut([{ kind: 'show' }]));
+    assert.equal(effectsOf(asked('c1')).length, 1);
+    const changes = infos.length;
+    screens.detachConnection('c1');
+    // The native launcher stays the screen of the moment.
+    assert.equal(screens.kind(), 'native');
+    assert.equal(screens.isScreen('n1'), true);
+    assert.equal(infos.length, changes);
+    const ran = screens.runFor('c1', () =>
+      screens.carryOut([{ kind: 'show' }]),
+    );
+    const request = last('n1');
+    assert.deepEqual(request?.request === 'effects' && request.effects, [
+      { kind: 'show' },
+    ]);
+    screens.carriedOut('n1', idOf(request), true);
+    assert.equal(await soon(ran), true);
+    assert.equal(effectsOf(asked('c1')).length, 1);
+    // It may no longer answer as a screen.
+    assert.throws(
+      () => screens.carriedOut('c1', 'x', true),
+      /isn't the launcher's screen/,
+    );
+  });
+
+  test('one that isn’t a screen changes nothing', () => {
+    const { screens, told, calls, infos } = made();
+    screens.attachConnection('c1');
+    const before = { told: told.length, calls: [...calls], infos: [...infos] };
+    screens.detachConnection('x9');
+    screens.detachConnection('c1x');
+    assert.equal(screens.kind(), 'classic');
+    assert.equal(screens.isScreen('c1'), true);
+    assert.equal(told.length, before.told);
+    assert.deepEqual(calls, before.calls);
+    assert.deepEqual(infos, before.infos);
+    // Nor does one that has detached already, a second time.
+    screens.detachConnection('c1');
+    const after = { told: told.length, calls: [...calls], infos: [...infos] };
+    screens.detachConnection('c1');
+    assert.deepEqual(
+      { told: told.length, calls: [...calls], infos: [...infos] },
+      after,
+    );
+  });
+
+  test('the screen of the moment detaching leaves none, and may attach again', async () => {
+    const { screens, face, told, calls, infos } = made();
+    screens.attachConnection('n1', 'native');
+    screens.attachConnection('c1');
+    screens.shown('c1', true);
+    screens.detachConnection('c1');
+    assert.equal(screens.kind(), null);
+    assert.equal(screens.isScreen('c1'), false);
+    assert.equal(face.visible(), false);
+    // Its panel showed: what it showed for is cleared, as when it goes.
+    assert.equal(calls.at(-1), 'hidden');
+    assert.equal(
+      infos.at(-1),
+      '[launcher] The screen is now none, was classic.',
+    );
+    // It asked for this, so it isn't told it was replaced.
+    assert.equal(
+      told.some(
+        (one) =>
+          one.topic === 'launcher:detached' && connectionOf(one.owner) === 'c1',
+      ),
+      false,
+    );
+    assert.equal(await soon(screens.carryOut([{ kind: 'hide' }])), false);
+    assert.throws(
+      () => screens.context('c1', { visible: true }),
+      /isn't the launcher's screen/,
+    );
+    screens.attachConnection('c1');
+    assert.equal(screens.kind(), 'classic');
+    assert.equal(
+      infos.at(-1),
+      '[launcher] The screen is now classic, was none.',
+    );
+  });
+
+  test('a run of its own already under way ends with the safe answers', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const current of [false, true]) {
+      const { screens, face, asked } = made(
+        {},
+        undefined,
+        () => fakeNative().native,
+      );
+      screens.attachConnection('c1');
+      screens.context('c1', {
+        canPaste: true,
+        pasteReady: true,
+        trusted: true,
+      });
+      // Replaced, its runs still ask it what it said.
+      if (!current) screens.attachConnection('n1', 'native');
+      let go = () => {};
+      const gate = new Promise<void>((resolve) => (go = resolve));
+      const waiting = screens.runFor('c1', () =>
+        screens.carryOut([{ kind: 'hide' }]),
+      );
+      const ran = screens.runFor('c1', async () => {
+        await gate;
+        return {
+          hid: await screens.carryOut([{ kind: 'hide' }]),
+          selected: await face.selectedText(),
+          canPaste: face.canPaste(),
+          ready: face.pasteReady(),
+          trusted: face.trusted(false),
+        };
+      });
+      screens.detachConnection('c1');
+      go();
+      assert.equal(await soon(waiting), false, `current: ${current}`);
+      assert.deepEqual(
+        await soon(ran),
+        {
+          hid: false,
+          selected: null,
+          canPaste: false,
+          ready: false,
+          trusted: false,
+        },
+        `current: ${current}`,
+      );
+      // Only what was asked before it detached went to it, and nothing to
+      // the native launcher.
+      assert.equal(effectsOf(asked('c1')).length, 1, `current: ${current}`);
+      assert.deepEqual(effectsOf(asked('n1')), [], `current: ${current}`);
+    }
+  });
+});
+
 describe('the views and the search, by connection', () => {
   test('go when the connection that used them closes, and not before', () => {
     const { screens, calls } = made();

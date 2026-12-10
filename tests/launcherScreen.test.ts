@@ -952,6 +952,35 @@ describe(
       }
     });
 
+    test('once the app’s screen has detached, its files from the Dock go to the panel at once', async () => {
+      // The app was the screen, and stood down as the launcher took over.
+      const given = await dockOnNative(false);
+      await given.app.client.call('launcher.attach');
+      await given.app.next('turnOn');
+      const native = await given.nativeOn();
+      await given.app.client.call('launcher.detach');
+      const giving = given.give();
+      const asked = await native.next('effects');
+      assert.deepEqual(asked.effects, [{ kind: 'show' }]);
+      await native.client.call('launcher.shown');
+      await native.client.call('launcher.carriedOut', {
+        id: asked.id,
+        ok: true,
+      });
+      const answer = await giving;
+      assert.equal(answer.shown, true);
+      assert.equal(answer.label, 'Report.pdf');
+      // The app, which shows no panel, was never asked to show one.
+      assert.equal(
+        given.app.requests().some(({ request }) => request === 'effects'),
+        false,
+      );
+      // Detaching again, or after, changes nothing.
+      await given.app.client.call('launcher.detach');
+      await native.client.call('launcher.shown');
+      assert.ok(await heldRows(native));
+    });
+
     test('with no screen to show it, nothing is held and the answer says so', async () => {
       const given = await dockOnNative(false);
       assert.deepEqual(await given.give(), { shown: false });

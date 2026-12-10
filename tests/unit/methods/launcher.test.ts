@@ -495,6 +495,7 @@ describe('the launcher as methods', () => {
       ['launcher.cancelTimer', { id: 5 }],
       ['launcher.holdHistory', { on: 'yes' }],
       ['launcher.attach', { as: 'screen' }],
+      ['launcher.detach', { as: 'screen' }],
       ['launcher.hotkeyResult', { id: '1', ok: 1 }],
       ['launcher.hotkeyResult', { id: 'x'.repeat(65), ok: true }],
       ['launcher.hotkeyPressed', { accelerator: 'rm -rf' }],
@@ -842,5 +843,75 @@ describe('a run, by the connection that made it', () => {
         })),
       [{ connection: 'n1', effects: [{ kind: 'hide' }] }],
     );
+  });
+
+  test('once the app’s connection detaches, what it asks of a screen goes to the screen of the moment', async () => {
+    const asked: { connection: string; request: LauncherScreenRequest }[] = [];
+    const screens: LauncherScreens = new LauncherScreens({
+      emit: (topic, data, owner) => {
+        if (topic !== 'launcher:screen') return;
+        const request = data as LauncherScreenRequest;
+        const connection = connectionOf(owner);
+        asked.push({ connection, request });
+        // Only the native panel answers: the app has stood down.
+        if (connection === 'n1' && request.request === 'effects') {
+          screens.carriedOut('n1', request.id, true);
+        }
+      },
+      joined: () => {},
+      hidden: () => {},
+      dropViews: () => {},
+      menu: () => {
+        throw new Error('Not asked here.');
+      },
+      settings: () => ({ enabled: true }) as LauncherSettingsState,
+      log: () => {},
+      info: () => {},
+      // Not to be waited out: a request to the app would fail the test.
+      waits: { effects: 60_000 },
+    });
+    const fake = fakeLauncherService();
+    const service = {
+      ...fake.service,
+      run: async () => ({
+        value: {
+          kind: 'done',
+          shown: await screens.carryOut([{ kind: 'show' }]),
+        },
+        effects: [],
+      }),
+    } as unknown as LauncherMethodsService;
+    const registry = new Registry({ hidden: ['/Users/someone'] });
+    addLauncherMethods(registry, { service, screens });
+    const nativeCall: CallContext = {
+      ...context({ kind: 'launcher' }),
+      owner: ownerKey('n1', 0),
+    };
+    const appCall: CallContext = { ...app, owner: ownerKey('app1', 0) };
+    await registry.call('launcher.attach', appCall, undefined);
+    await registry.call('launcher.attach', nativeCall, undefined);
+    const detached = await registry.call('launcher.detach', appCall, undefined);
+    assert.ok('result' in detached, JSON.stringify(detached));
+    assert.equal(screens.kind(), 'native');
+    const outcome = await registry.call(
+      'launcher.run',
+      appCall,
+      goodParams['launcher.run'],
+    );
+    assert.ok('result' in outcome, JSON.stringify(outcome));
+    assert.deepEqual(
+      asked
+        .filter(({ request }) => request.request === 'effects')
+        .map(({ connection }) => connection),
+      ['n1'],
+    );
+  });
+
+  test('detaching is told to the screens with the caller’s connection, outside any run', async () => {
+    const { registry, calls } = made();
+    await registry.call('launcher.detach', app, undefined);
+    assert.deepEqual(calls, [
+      { name: 'screens.detachConnection', args: ['app1'] },
+    ]);
   });
 });

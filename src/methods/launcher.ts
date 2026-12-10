@@ -164,6 +164,7 @@ export type LauncherMethodsService = Pick<
 export type LauncherScreenMethods = Pick<
   LauncherScreens,
   | 'attachConnection'
+  | 'detachConnection'
   | 'shown'
   | 'hotkeyResult'
   | 'hotkeyPressed'
@@ -1141,6 +1142,12 @@ export function launcherMethods({
         ctx.principal.kind === 'launcher' ? 'native' : 'classic',
       );
     }),
+    // The connection stops being a screen and stays open. The screen in the
+    // app's own process never attached by method, so it has nothing here to
+    // let go of.
+    launcherMethod('launcher.detach', none, (_, ctx) =>
+      screens.detachConnection(connection(ctx)),
+    ),
     launcherMethod(
       'launcher.hotkeyResult',
       (raw) => {
@@ -1461,9 +1468,10 @@ export function launcherMethods({
   ];
   // Each call is a run of the connection it came on: what it asks of a
   // screen goes to that connection's own, if it is one, never to another
-  // attached since. Attaching is the exception: it makes the screen.
+  // attached since. Attaching and detaching are the exceptions: they make
+  // the screen and unmake it.
   return methods.map((method) =>
-    method.name === 'launcher.attach'
+    method.name === 'launcher.attach' || method.name === 'launcher.detach'
       ? method
       : defineMethod({
           ...method,

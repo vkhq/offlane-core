@@ -188,6 +188,7 @@ export function fakeLauncherService() {
   } as unknown as LauncherMethodsService;
   const screens: LauncherScreenMethods = {
     attachConnection: answer('screens.attachConnection'),
+    detachConnection: answer('screens.detachConnection'),
     shown: answer('screens.shown'),
     hotkeyResult: answer('screens.hotkeyResult'),
     hotkeyPressed: answer('screens.hotkeyPressed'),
