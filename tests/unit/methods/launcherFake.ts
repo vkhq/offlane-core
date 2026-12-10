@@ -206,6 +206,8 @@ export function fakeLauncherService() {
     refused: answer('screens.refused'),
     // Read, not told: kept out of the calls, as it changes nothing.
     rowContext: () => ({ frontApp: null, returnOnFile: 'open' as const }),
+    // A run is the service's own call, as the method made it.
+    runFor: <T>(_connection: string, fn: () => T) => fn(),
     ordered: answer(
       'screens.ordered',
       (
