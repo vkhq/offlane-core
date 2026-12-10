@@ -26,12 +26,21 @@ import {
 } from '../../../shared/launcher/overlay';
 import type { LauncherSettingsState } from '../../../shared/launcher/types';
 import type { LauncherFace } from '../../../src/launcher';
-import { LauncherScreens, MAX_PENDING } from '../../../src/launcher/screen';
+import {
+  LauncherScreens,
+  MAX_PENDING,
+  MAX_SELECTION,
+  type ScreenNative,
+} from '../../../src/launcher/screen';
 import { EventRouter } from '../../../src/transport/events';
 
 type Told = { topic: LauncherTopic; data: unknown; owner: OwnerKey };
 
-function made(waits: Record<string, number> = {}, loginReported?: () => void) {
+function made(
+  waits: Record<string, number> = {},
+  loginReported?: () => void,
+  native?: () => ScreenNative | null,
+) {
   const told: Told[] = [];
   const calls: string[] = [];
   const screens = new LauncherScreens({
@@ -52,6 +61,7 @@ function made(waits: Record<string, number> = {}, loginReported?: () => void) {
     log: () => {},
     waits,
     firstPaintMs: 50,
+    ...(native && { native }),
   });
   /** The requests made of `connection`'s screen, in order. */
   const asked = (connection: string) =>
@@ -294,6 +304,222 @@ describe('a screen on a connection', () => {
     const menu = told.filter((one) => one.topic === 'launcher:menu').at(-1);
     assert.ok(menu);
     assert.equal((menu.data as { hotkey: string }).hotkey, 'Alt+Space');
+  });
+});
+
+/** The core's native part as the tests set it: whether Accessibility is
+ *  allowed, whether a password field has the keys, what is selected. */
+function fakeNative() {
+  const state = {
+    access: 'granted' as unknown,
+    secure: false,
+    front: { pid: 501, bundleId: 'app.text', name: 'Text' } as {
+      pid: number;
+      bundleId: string;
+      name: string;
+    } | null,
+    selected: 'picked' as string | null,
+    fails: false,
+  };
+  const read: number[] = [];
+  const native: ScreenNative = {
+    probeStatus: (permission) => {
+      if (state.fails) throw new Error('gone');
+      return permission === 'accessibility' ? state.access : 'unknown';
+    },
+    secureInput: () => {
+      if (state.fails) throw new Error('gone');
+      return state.secure;
+    },
+    frontmostApp: () => state.front,
+    selectedText: (pid) => {
+      read.push(pid);
+      if (state.fails) throw new Error('gone');
+      return state.selected;
+    },
+  };
+  return { state, read, native };
+}
+
+describe('the native launcher’s screen, which borrows the core’s Accessibility', () => {
+  /** A native screen attached, with the core's native part given. */
+  const native = (part: ScreenNative | null = fakeNative().native) => {
+    const all = made({}, undefined, () => part);
+    all.screens.attachConnection('n1', 'native');
+    return all;
+  };
+  const answers = (face: LauncherFace) => ({
+    canPaste: face.canPaste(),
+    pasteReady: face.pasteReady(),
+    trusted: face.trusted(false),
+  });
+
+  test('can paste, and is trusted, as the core is', () => {
+    const fake = fakeNative();
+    const { face } = native(fake.native);
+    assert.deepEqual(answers(face), {
+      canPaste: true,
+      pasteReady: true,
+      trusted: true,
+    });
+  });
+
+  test('is told no paste can be made while the core isn’t allowed', () => {
+    for (const access of ['denied', 'unasked', undefined, true, 'Granted']) {
+      const fake = fakeNative();
+      fake.state.access = access;
+      const { face } = native(fake.native);
+      assert.deepEqual(
+        answers(face),
+        { canPaste: false, pasteReady: false, trusted: false },
+        String(access),
+      );
+    }
+  });
+
+  test('isn’t ready to paste while a password field has the keys', () => {
+    const fake = fakeNative();
+    fake.state.secure = true;
+    const { face } = native(fake.native);
+    assert.deepEqual(answers(face), {
+      canPaste: true,
+      pasteReady: false,
+      trusted: true,
+    });
+  });
+
+  test('with no native part, as in the tests’ hidden mode, nothing can be pasted', async () => {
+    const { face, screens, asked } = native(null);
+    assert.deepEqual(answers(face), {
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+    });
+    // What the screen says of itself changes none of it.
+    screens.context('n1', { canPaste: true, pasteReady: true, trusted: true });
+    assert.deepEqual(answers(face), {
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+    });
+    assert.equal(await face.selectedText(), null);
+    assert.equal(
+      asked('n1').some((one) => one.request === 'selection'),
+      false,
+    );
+  });
+
+  test('a native part that fails says no, and nothing else', async () => {
+    const fake = fakeNative();
+    fake.state.fails = true;
+    const { face } = native(fake.native);
+    assert.deepEqual(answers(face), {
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+    });
+    assert.equal(await face.selectedText(), null);
+    const throwing = made({}, undefined, () => {
+      throw new Error('not loaded');
+    });
+    throwing.screens.attachConnection('n2', 'native');
+    assert.equal(throwing.face.pasteReady(), false);
+    assert.equal(await throwing.face.selectedText(), null);
+  });
+
+  test('what it says of pasting is never taken', () => {
+    const fake = fakeNative();
+    fake.state.access = 'denied';
+    const { face, screens } = native(fake.native);
+    screens.context('n1', { canPaste: true, pasteReady: true, trusted: true });
+    assert.deepEqual(answers(face), {
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+    });
+    fake.state.access = 'granted';
+    screens.context('n1', {
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+    });
+    assert.deepEqual(answers(face), {
+      canPaste: true,
+      pasteReady: true,
+      trusted: true,
+    });
+  });
+
+  test('being asked to ask for Accessibility still asks the screen', () => {
+    const { face, last } = native(fakeNative().native);
+    assert.equal(face.trusted(true), true);
+    assert.deepEqual(last('n1'), { request: 'askAccessibility' });
+  });
+
+  test('what is selected is read by the core, from the app in front, and the screen is never asked', async () => {
+    const fake = fakeNative();
+    const { face, asked } = native(fake.native);
+    assert.equal(await face.selectedText(), 'picked');
+    assert.deepEqual(fake.read, [501]);
+    assert.equal(
+      asked('n1').some((one) => one.request === 'selection'),
+      false,
+    );
+  });
+
+  test('nothing selected is read while the core isn’t allowed, and a failure or too much is nothing', async () => {
+    const fake = fakeNative();
+    const { face } = native(fake.native);
+    fake.state.access = 'denied';
+    assert.equal(await face.selectedText(), null);
+    assert.deepEqual(fake.read, []);
+    fake.state.access = 'granted';
+    fake.state.front = null;
+    assert.equal(await face.selectedText(), null);
+    fake.state.front = { pid: 7, bundleId: 'b', name: 'B' };
+    fake.state.selected = null;
+    assert.equal(await face.selectedText(), null);
+    fake.state.selected = 'x'.repeat(MAX_SELECTION);
+    assert.equal(await face.selectedText(), 'x'.repeat(MAX_SELECTION));
+    fake.state.selected = 'x'.repeat(MAX_SELECTION + 1);
+    assert.equal(await face.selectedText(), null);
+    fake.state.selected = 'fine';
+    const reads = fake.read.length;
+    fake.state.fails = true;
+    assert.equal(await face.selectedText(), null);
+    assert.equal(fake.read.length, reads);
+  });
+
+  test('once its connection closes, the safe answers stand', async () => {
+    const fake = fakeNative();
+    const { face, screens } = native(fake.native);
+    screens.forgetConnection('n1');
+    assert.deepEqual(answers(face), {
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+    });
+    assert.equal(await face.selectedText(), null);
+    assert.deepEqual(fake.read, []);
+  });
+
+  test('the desktop app’s screen still says for itself, and is asked what is selected', async () => {
+    const fake = fakeNative();
+    fake.state.access = 'denied';
+    const { face, screens, last } = made({}, undefined, () => fake.native);
+    screens.attachConnection('c1', 'classic');
+    screens.context('c1', { canPaste: true, pasteReady: true, trusted: true });
+    assert.deepEqual(answers(face), {
+      canPaste: true,
+      pasteReady: true,
+      trusted: true,
+    });
+    const selecting = face.selectedText();
+    const request = last('c1');
+    assert.equal(request?.request, 'selection');
+    screens.context('c1', { selection: { id: idOf(request), text: 'mine' } });
+    assert.equal(await selecting, 'mine');
+    assert.deepEqual(fake.read, []);
   });
 });
 

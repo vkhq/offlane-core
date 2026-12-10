@@ -53,6 +53,7 @@ import {
 import {
   afterStop,
   failedStartCode,
+  foundRunningAtLogin,
   LoginStart,
   noteRestart,
   openInBackground,
@@ -905,7 +906,10 @@ export async function runCore(
   try {
     return await starting;
   } catch (error) {
-    log.write('error', `Could not start: ${formatWithOptions({}, error)}`);
+    // Started at login while another core runs: nothing went wrong.
+    const quiet = foundRunningAtLogin(error, atLogin);
+    if (quiet) log.write('info', 'Already running; this one ends.');
+    else log.write('error', `Could not start: ${formatWithOptions({}, error)}`);
     if (!stopping) {
       stopping = true;
       // What did start is stopped as at any quit, then the process ends
@@ -918,7 +922,7 @@ export async function runCore(
       clearTimeout(late);
       // Under launchd, another core already serving isn't a failure to be
       // started again every few seconds: this one ends with 0.
-      exit(failedStartCode(error, launchd));
+      exit(quiet ? 0 : failedStartCode(error, launchd));
     }
     throw error;
   }

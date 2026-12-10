@@ -26,6 +26,7 @@ import {
   AGENT_LABEL,
   backgroundAppCommand,
   failedStartCode,
+  foundRunningAtLogin,
   LoginStart,
   noteRestart,
   RESTART_EXIT_CODE,
@@ -111,6 +112,20 @@ describe('ending', () => {
     assert.equal(failedStartCode(occupied, true), 1);
     assert.equal(failedStartCode(new Error('no data folder'), true), 1);
     assert.equal(failedStartCode(running, false), 1);
+  });
+
+  test('started at login, only another core serving or starting is found running', () => {
+    const running = new ListenError('already-running');
+    const starting = new ListenError('starting');
+    assert.equal(foundRunningAtLogin(running, true), true);
+    assert.equal(foundRunningAtLogin(starting, true), true);
+    assert.equal(foundRunningAtLogin(new ListenError('occupied'), true), false);
+    assert.equal(
+      foundRunningAtLogin(new Error('already-running'), true),
+      false,
+    );
+    assert.equal(foundRunningAtLogin(running, false), false);
+    assert.equal(foundRunningAtLogin(starting, false), false);
   });
 });
 

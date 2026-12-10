@@ -157,7 +157,8 @@ export type LauncherScreenRequest =
   /** Has the person choose, in a dialog. */
   | { request: 'choose'; id: string; choice: LauncherChoice }
   /** What is selected in the app in front, once the panel is out of the
-   *  way: answered by `launcher.context { selection: { id, text } }`. */
+   *  way: answered by `launcher.context { selection: { id, text } }`.
+   *  Never asked of the native launcher: the core reads it itself. */
   | { request: 'selection'; id: string }
   /** macOS is to ask the person for Accessibility. */
   | { request: 'askAccessibility' }
@@ -184,7 +185,9 @@ export type LauncherScreenRequest =
 export interface LauncherScreenContext {
   /** Whether the panel shows now. */
   visible?: boolean;
-  /** Whether pasting can be done on this Mac, and now. */
+  /** Whether pasting can be done on this Mac, and now. The native
+   *  launcher pastes with the core's Accessibility, so for it the core
+   *  answers these three itself, and what it says of them isn't taken. */
   canPaste?: boolean;
   pasteReady?: boolean;
   /** Whether Offlane has Accessibility. */

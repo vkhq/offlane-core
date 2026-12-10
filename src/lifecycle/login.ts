@@ -114,6 +114,21 @@ export function failedStartCode(error: unknown, launchd: boolean): number {
   return 1;
 }
 
+/**
+ * Whether a core started at login found another core already serving (or
+ * starting). That is the usual case when Start at Login is turned on while
+ * Offlane runs: launchd starts a core of its own at once. The one running
+ * serves, so this one ends quietly, with 0, and says so in one plain line
+ * rather than as an error.
+ */
+export function foundRunningAtLogin(error: unknown, atLogin: boolean): boolean {
+  return (
+    atLogin &&
+    error instanceof ListenError &&
+    (error.fault === 'already-running' || error.fault === 'starting')
+  );
+}
+
 /** Arguments that make the binary the core, or say how it was started, and
  *  so are never passed on to the app. */
 const CORE_ONLY = new Set(['--core', LOGIN_ARG]);

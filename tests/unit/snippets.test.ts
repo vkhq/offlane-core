@@ -16,7 +16,13 @@ import { NO_BROWSER, type TabAnswer } from '../../src/launcher/browserTab';
 import { LauncherDatabase } from '../../src/launcher/database';
 import { DB_FILE, type KeySealer } from '../../src/launcher/db';
 import { ClipHistory } from '../../src/launcher/features/clipboard/history';
-import { Snippets } from '../../src/launcher/features/snippets';
+import {
+  Snippets,
+  type SnippetUse,
+} from '../../src/launcher/features/snippets';
+import { LauncherScreens } from '../../src/launcher/screen';
+import type { LauncherSettingsState } from '../../shared/launcher/types';
+import type { LauncherScreenRequest } from '../../shared/core/launcherApi';
 import { LauncherStore } from '../../src/launcher/store';
 import { Views } from '../../src/launcher/views';
 import { checkItemId, checkRunRequest } from '../../shared/launcher/commands';
@@ -59,7 +65,10 @@ const onDisk = (dir: string) =>
       .map((name) => readFileSync(path.join(dir, name))),
   );
 
-async function setUp({ dir = newDir() } = {}) {
+async function setUp({
+  dir = newDir(),
+  use = {},
+}: { dir?: string; use?: Partial<SnippetUse> } = {}) {
   const database = new LauncherDatabase({ dir, sealer });
   const storeFile = path.join(dir, '..', `launcher-${path.basename(dir)}.json`);
   const store = new LauncherStore(storeFile);
@@ -125,6 +134,7 @@ async function setUp({ dir = newDir() } = {}) {
       hidePanel: async () => void calls.push('hide'),
       tell: (title, body) => void calls.push(`tell ${title}: ${body}`),
       chooseImport: async () => state.importFile,
+      ...use,
     },
   });
   await snippets.start();
@@ -181,6 +191,10 @@ async function setUp({ dir = newDir() } = {}) {
     idOf,
   };
 }
+
+const unusedMenu = () => {
+  throw new Error('Not part of this test.');
+};
 
 const pushed = (result: RunResult) => {
   assert.equal(result.kind, 'push');
@@ -479,6 +493,81 @@ describe('snippets', () => {
     await assert.rejects(
       async () => run(idOf('Quote'), 'insert-snippet'),
       /needs Accessibility/,
+    );
+    snippets.stop();
+  });
+
+  test('on the native launcher’s screen, the core reads the selection itself, and it is pasted', async () => {
+    // The core's native part: Accessibility allowed, TextEdit in front with
+    // a word selected.
+    const read: number[] = [];
+    const native = {
+      probeStatus: (permission: string) =>
+        permission === 'accessibility' ? 'granted' : 'unknown',
+      secureInput: () => false,
+      frontmostApp: () => ({ pid: 4242, bundleId: 'app.text', name: 'Text' }),
+      selectedText: (pid: number) => {
+        read.push(pid);
+        return 'the word';
+      },
+    };
+    const requests: LauncherScreenRequest[] = [];
+    // The native panel: it says it can't paste and isn't trusted, as it
+    // holds no Accessibility of its own, and carries out what it is asked.
+    const screens: LauncherScreens = new LauncherScreens({
+      emit: (topic, data) => {
+        if (topic !== 'launcher:screen') return;
+        const request = data as LauncherScreenRequest;
+        requests.push(request);
+        if (request.request === 'effects') {
+          screens.carriedOut('n1', request.id, true);
+        }
+      },
+      joined: () => {},
+      hidden: () => {},
+      dropViews: () => {},
+      menu: unusedMenu,
+      settings: () => ({ enabled: true }) as LauncherSettingsState,
+      native: () => native,
+      log: () => {},
+    });
+    screens.attachConnection('n1', 'native');
+    screens.context('n1', {
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+    });
+    const { face } = screens;
+    const { create, run, idOf, calls, snippets } = await setUp({
+      use: {
+        pasteReady: () => face.pasteReady(),
+        selectedText: () => face.selectedText(),
+        paste: (content, back) =>
+          screens.carryOut([{ kind: 'paste', content, cursorBack: back }]),
+        hidePanel: async () => {
+          await screens.carryOut([{ kind: 'hide' }]);
+        },
+      },
+    });
+    await create({ name: 'Quote', text: '“{selection}”' });
+    const done = await run(idOf('Quote'), 'insert-snippet');
+    assert.deepEqual(done, { kind: 'done', hide: true });
+    assert.deepEqual(read, [4242]);
+    // Never asked of the screen, and pasted, not copied.
+    assert.equal(
+      requests.some((one) => one.request === 'selection'),
+      false,
+    );
+    const effects = requests.flatMap((one) =>
+      one.request === 'effects' ? one.effects : [],
+    );
+    assert.deepEqual(effects, [
+      { kind: 'hide' },
+      { kind: 'paste', content: { text: '“the word”' }, cursorBack: 0 },
+    ]);
+    assert.equal(
+      calls.some((one) => one.startsWith('copy')),
+      false,
     );
     snippets.stop();
   });

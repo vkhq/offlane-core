@@ -91,5 +91,6 @@
   "timer": {
     "typed": "timer 12h bread",
     "name": "bread"
-  }
+  },
+  "selection": "Fixture selection"
 }

@@ -64,6 +64,7 @@ import type { LauncherFinders, LauncherPasteboard } from '.';
 import type { AppEntry } from './providers/apps';
 import { statCapture } from './screenshots/find';
 import type { AppUse } from './providers/usage';
+import type { ScreenNative } from './screen';
 import type { LauncherUsageDeps } from './usage';
 
 // --- The world it serves -----------------------------------------------------
@@ -96,6 +97,9 @@ export type LauncherWorld = {
   /** A timer running from the start, as typed in the launcher: long enough
    *  never to end during a test. */
   timer: { typed: string; name: string };
+  /** What the server says is selected in the app in front, for a snippet
+   *  that uses the selected text on a native launcher's screen. */
+  selection: string;
 };
 
 /**
@@ -170,6 +174,7 @@ export const LAUNCHER_WORLD: LauncherWorld = {
     },
   ],
   timer: { typed: 'timer 12h bread', name: 'bread' },
+  selection: 'Fixture selection',
 };
 
 /** When the fixture files changed, as mdfind writes dates. */
@@ -460,6 +465,25 @@ export type TestServerOptions = {
    *  place of the one beside the server, and the person's user id. */
   peerAddon?: PeerAddon | null;
   uid?: number;
+  /** For tests: what the core says of pasting for a native launcher's
+   *  screen. By default it may paste (see standInAccess). */
+  access?: ScreenNative | null;
+};
+
+/**
+ * What the server's core says of pasting for a native launcher's screen,
+ * which it would otherwise ask this Mac: that Offlane is allowed
+ * Accessibility, that no password field has the keys, and that the world's
+ * selection is selected in a fixture app in front. Every run is the same,
+ * on any Mac or none; whether a paste is then made is still the launcher's
+ * to say, as it carries the paste out.
+ */
+export const STAND_IN_ACCESS: ScreenNative = {
+  probeStatus: (permission) =>
+    permission === 'accessibility' ? 'granted' : 'unknown',
+  secureInput: () => false,
+  frontmostApp: () => ({ pid: 1, bundleId: 'app.fixture', name: 'Fixture' }),
+  selectedText: () => LAUNCHER_WORLD.selection,
 };
 
 /** The server, running. */
@@ -688,6 +712,8 @@ export async function startLauncherTestServer(
       env: {},
       launcherFinders: fixtureFinders(home),
       ...(options.usage && { launcherUsage: options.usage }),
+      launcherAccess: () =>
+        options.access === undefined ? STAND_IN_ACCESS : options.access,
     });
     core.start();
     // Ready to answer at once: the apps found, the database open, and the

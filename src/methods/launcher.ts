@@ -74,7 +74,11 @@ import {
   type ToolRow,
   withRowKeys,
 } from '../launcher/ordered';
-import { type LauncherScreens, viewWithRowKeys } from '../launcher/screen';
+import {
+  type LauncherScreens,
+  MAX_SELECTION,
+  viewWithRowKeys,
+} from '../launcher/screen';
 import { checkSearch } from '../launcher/search';
 import type { LauncherNative } from '../native/launcher';
 import { type Clock, TokenBucket } from '../transport/limits';
@@ -399,10 +403,6 @@ const MAX_TEXT = 4000;
 
 /** The longest id of something the core asked its screen. */
 const MAX_REQUEST_ID = 64;
-
-/** The most text a screen may say is selected: a long selection is taken
- *  whole, well inside what one frame may carry. */
-const MAX_SELECTION = 200_000;
 
 /** The longest note the panel is asked to show. */
 const MAX_NOTE = 500;
