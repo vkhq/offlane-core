@@ -420,6 +420,11 @@ export interface LauncherMethods {
   /** This connection is the launcher's screen from now on, in place of
    *  any other, which is told `launcher:detached`. */
   'launcher.attach': { params: undefined; result: void };
+  /** This connection is no longer the launcher's screen, and stays open:
+   *  what its runs still wait on ends with the safe answers, and its calls
+   *  ask the screen of the moment from now on. If it was the screen of the
+   *  moment there is none now. One that isn't a screen changes nothing. */
+  'launcher.detach': { params: undefined; result: void };
   /** Whether macOS gave the hotkey a request asked for. */
   'launcher.hotkeyResult': {
     params: { id: string; ok: boolean };
@@ -766,6 +771,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.resumeClipboard': true,
   'launcher.holdHistory': true,
   'launcher.attach': true,
+  'launcher.detach': true,
   'launcher.hotkeyResult': true,
   'launcher.hotkeyPressed': true,
   'launcher.overlayPressed': true,

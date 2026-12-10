@@ -14,9 +14,9 @@
 // was made) it answers by method, naming the request's id. Everything else
 // the service asks without waiting (can it paste, is it trusted, does the
 // panel show) is what the screen last reported, the safe answer until it
-// has. When its connection closes, all of that goes: its hotkeys count as
-// let go of, its dialogs as cancelled, what it reported as never said. The
-// service keeps running.
+// has. When its connection closes, or it detaches, all of that goes: its
+// hotkeys count as let go of, its dialogs as cancelled, what it reported as
+// never said. The service keeps running.
 //
 // The native launcher is the exception for pasting. It borrows the core's
 // Accessibility rather than holding its own, so whether a paste can be made,
@@ -29,8 +29,8 @@
 // out part way, what is selected, whether a paste can be made) goes to the
 // screen on the run's own connection, never to the one attached last, which
 // may not be showing. A screen replaced by another's is kept for its own
-// runs until its connection closes; one that has gone ends what its runs
-// ask at once. Work outside a run (timers, hotkeys, the menu) goes to the
+// runs until its connection closes or it detaches; one that has gone ends
+// what its runs ask at once. Work outside a run (timers, hotkeys, the menu) goes to the
 // screen attached last.
 //
 // What the service tells its screen as the panel shows (a copied link, the
@@ -378,6 +378,28 @@ export class LauncherScreens {
     const screen = new ConnectedScreen(connection, owner, this.#deps, kind);
     this.#screens.set(connection, screen);
     this.#join(screen, was);
+  }
+
+  /**
+   * A connection is no longer a screen, though it stays open: the desktop
+   * app standing down for the native launcher. It is let go of as if its
+   * connection had closed, so what its runs ask ends at once with the safe
+   * answers, and its later calls ask the screen of the moment, as those of
+   * a connection that never attached do. If it was the screen of the
+   * moment there is none now. One that isn't a screen changes nothing.
+   */
+  detachConnection(connection: string): void {
+    const screen = this.#screens.get(connection);
+    if (!screen) return;
+    this.#screens.delete(connection);
+    if (this.#current === screen) {
+      this.#current = null;
+      this.#leave(screen, false);
+      this.#changed(screen, null);
+    } else {
+      // One replaced earlier: only its runs were left to it.
+      screen.leave(false);
+    }
   }
 
   // --- What the panel was told this show, and searches answered in order --
@@ -894,8 +916,8 @@ class ConnectedScreen implements Screen {
     };
   }
 
-  /** Whether it has gone: its connection closed, it attached again, or the
-   *  core is stopping. */
+  /** Whether it has gone: its connection closed or detached, it attached
+   *  again, or the core is stopping. */
   get gone(): boolean {
     return this.#gone;
   }
