@@ -18,6 +18,11 @@
 // let go of, its dialogs as cancelled, what it reported as never said. The
 // service keeps running.
 //
+// The native launcher is the exception for pasting. It borrows the core's
+// Accessibility rather than holding its own, so whether a paste can be made,
+// and what is selected, are the core's to know: it answers them itself, from
+// its native part, and what such a screen says of them is not taken.
+//
 // What the service tells its screen as the panel shows (a copied link, the
 // front app, runs that ended, what is held, files found) is also kept here
 // until the panel hides, as the page keeps it, so a search can be answered
@@ -51,6 +56,7 @@ import {
   type OverlayView,
 } from '../../shared/launcher/overlay';
 import type { GridInput } from '../../shared/windows/grid';
+import type { LauncherNative } from '../native/launcher';
 import type {
   LauncherContext,
   LauncherItem,
@@ -83,6 +89,17 @@ export const SCREEN_WAITS_MS = {
   /** A dialog, which the person may take a while over. */
   choose: 15 * 60_000,
 };
+
+/** The most text that is taken as selected: a long selection is taken
+ *  whole, well inside what one frame may carry. */
+export const MAX_SELECTION = 200_000;
+
+/** What the core reads for a screen that borrows its Accessibility: its
+ *  own launcher native part. */
+export type ScreenNative = Pick<
+  LauncherNative,
+  'frontmostApp' | 'secureInput' | 'selectedText' | 'probeStatus'
+>;
 
 /** How long work waiting for the main window's first frame waits at most:
  *  a screen that never says it was drawn doesn't hold it up for good. */
@@ -140,6 +157,10 @@ export interface LauncherScreensDeps {
   /** A screen said whether Offlane opens at login: the core's first-run
    *  default for Start at Login looks (see lifecycle/startAtLogin.ts). */
   loginReported?: () => void;
+  /** The core's native part, for a screen that borrows its Accessibility;
+   *  null where it doesn't load, and in the tests' hidden mode. Without it
+   *  such a screen can't paste, and reads nothing selected. */
+  native?: () => ScreenNative | null;
   /** For the core's log. */
   log?: (line: string) => void;
   /** For tests: shorter waits. */
@@ -659,16 +680,20 @@ class ConnectedScreen implements Screen {
           id,
           choice,
         })),
-      canPaste: () => this.#context.canPaste,
-      pasteReady: () => this.#context.pasteReady,
+      canPaste: () =>
+        this.#borrows() ? this.#coreTrusted() : this.#context.canPaste,
+      pasteReady: () =>
+        this.#borrows() ? this.#corePasteReady() : this.#context.pasteReady,
       selectedText: () =>
-        this.#ask<string | null>('selection', null, (id) => ({
-          request: 'selection',
-          id,
-        })),
+        this.#borrows()
+          ? Promise.resolve(this.#coreSelection())
+          : this.#ask<string | null>('selection', null, (id) => ({
+              request: 'selection',
+              id,
+            })),
       trusted: (ask) => {
         if (ask) this.#request({ request: 'askAccessibility' });
-        return this.#context.trusted;
+        return this.#borrows() ? this.#coreTrusted() : this.#context.trusted;
       },
       openAtLogin: () => this.#context.openAtLogin,
       setOpenAtLogin: (on) => this.#request({ request: 'openAtLogin', on }),
@@ -691,6 +716,60 @@ class ConnectedScreen implements Screen {
         this.#showOverlay(view, onPress, onInput),
       hideOverlay: (id) => this.#hideOverlay(id),
     };
+  }
+
+  /** Whether this screen pastes with the core's Accessibility: the native
+   *  launcher does, so the core answers for it. */
+  #borrows(): boolean {
+    return this.kind === 'native';
+  }
+
+  /** The core's native part; null without one, or if it can't be reached. */
+  #native(): ScreenNative | null {
+    try {
+      return this.#deps.native?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whether macOS lets the core use Accessibility now; it isn't asked. */
+  #coreTrusted(): boolean {
+    if (this.#gone) return false;
+    try {
+      return this.#native()?.probeStatus?.('accessibility') === 'granted';
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether the core could paste now: it is allowed, and no password
+   *  field has the keyboard to itself. */
+  #corePasteReady(): boolean {
+    if (!this.#coreTrusted()) return false;
+    try {
+      return this.#native()?.secureInput() === false;
+    } catch {
+      return false;
+    }
+  }
+
+  /** What is selected in the app in front, read by the core as
+   *  `launcher.selectedText` reads it; null for nothing, for too much, or
+   *  if it can't be read. */
+  #coreSelection(): string | null {
+    if (!this.#coreTrusted()) return null;
+    try {
+      const native = this.#native();
+      const front = native?.frontmostApp();
+      if (!native || !front) return null;
+      const selected = native.selectedText(front.pid);
+      return typeof selected === 'string' && selected.length <= MAX_SELECTION
+        ? selected
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   /** An overlay was pressed: only one it shows, that takes clicks, and on

@@ -81,7 +81,7 @@ import {
 } from './launcher';
 import { systemShortcutsReader } from './launcher/features/systemHotkeys';
 import type { CarryOut } from './launcher/effects';
-import { LauncherScreens } from './launcher/screen';
+import { LauncherScreens, type ScreenNative } from './launcher/screen';
 import type { LauncherUsageDeps } from './launcher/usage';
 import { LauncherLife, type LauncherActivity } from './launcher/life';
 import { addAccountMethods } from './methods/account';
@@ -247,6 +247,10 @@ export interface ComposeOptions {
   /** Where the launcher's use is counted, in place of the core's own
    *  usage service: a test's, to see what would be counted. */
   launcherUsage?: Pick<LauncherUsageDeps, 'record' | 'panel'>;
+  /** What the core says of pasting, and reads as selected, for the native
+   *  launcher's screen, in place of its own native part: a test server's
+   *  stand-in, so a launcher's tests don't hang on this Mac's settings. */
+  launcherAccess?: () => ScreenNative | null;
 }
 
 /** The launcher's service, and how its screen joins it. */
@@ -1381,6 +1385,13 @@ export function composeCore(options: ComposeOptions): Core {
     loginReported: () => {
       for (const listener of loginListeners) listener();
     },
+    // The native launcher pastes with the core's Accessibility, so the core
+    // says whether it can and reads what is selected; never in the tests'
+    // hidden mode, where nothing of the person's apps is read.
+    native:
+      options.launcherAccess ??
+      (() =>
+        !isPackaged && env.OFFLANE_HIDDEN === '1' ? null : launcherNative()),
   });
   const coreLauncher = options.launcher
     ? makeLauncher({

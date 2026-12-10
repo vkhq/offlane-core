@@ -1069,17 +1069,58 @@ describe('running the core', () => {
       assert.deepEqual(fake.exits, [0]);
     });
 
-    test('under launchd, another core already serving ends this one with 0; otherwise with 1', async () => {
+    test('another core already serving ends one started at login with 0, and one info line', async () => {
+      for (const env of [{ XPC_SERVICE_NAME: AGENT_LABEL }, {}]) {
+        for (const fault of ['already-running', 'starting'] as const) {
+          const fake = fakeHost(fresh());
+          fake.ready();
+          const lines: string[] = [];
+          await assert.rejects(
+            main.runCore(
+              loginDeps(fake, {
+                env,
+                openLog: () => ({
+                  write: (level: string, line: string) =>
+                    void lines.push(`${level} ${line}`),
+                  close() {},
+                }),
+                serve: async () => {
+                  throw new ListenError(fault);
+                },
+              }),
+            ),
+          );
+          assert.deepEqual(fake.exits, [0]);
+          assert.ok(!fake.calls.includes('openApp'));
+          assert.ok(!fake.calls.includes('core.start'));
+          // That it ends, once, and no error.
+          assert.deepEqual(
+            lines.filter((line) => line.includes('Already running')),
+            ['info Already running; this one ends.'],
+          );
+          assert.ok(!lines.some((line) => line.startsWith('error')));
+        }
+      }
+    });
+
+    test('any other start that finds a core serving keeps its error: with 1, or with 0 under launchd', async () => {
       for (const [env, code] of [
         [{ XPC_SERVICE_NAME: AGENT_LABEL }, 0],
         [{}, 1],
       ] as const) {
         const fake = fakeHost(fresh());
         fake.ready();
+        const lines: string[] = [];
         await assert.rejects(
           main.runCore(
             loginDeps(fake, {
+              argv: ['/x/Offlane', '--core'],
               env,
+              openLog: () => ({
+                write: (level: string, line: string) =>
+                  void lines.push(`${level} ${line}`),
+                close() {},
+              }),
               serve: async () => {
                 throw new ListenError('already-running');
               },
@@ -1087,8 +1128,31 @@ describe('running the core', () => {
           ),
         );
         assert.deepEqual(fake.exits, [code]);
-        assert.ok(!fake.calls.includes('openApp'));
+        assert.ok(
+          lines.some((line) => line.startsWith('error Could not start')),
+        );
+        assert.ok(!lines.some((line) => line.includes('Already running')));
       }
+      // Started at login, a failure of another kind is still an error.
+      const fake = fakeHost(fresh());
+      fake.ready();
+      const lines: string[] = [];
+      await assert.rejects(
+        main.runCore(
+          loginDeps(fake, {
+            openLog: () => ({
+              write: (level: string, line: string) =>
+                void lines.push(`${level} ${line}`),
+              close() {},
+            }),
+            serve: async () => {
+              throw new ListenError('occupied');
+            },
+          }),
+        ),
+      );
+      assert.deepEqual(fake.exits, [1]);
+      assert.ok(lines.some((line) => line.startsWith('error Could not start')));
     });
 
     test('a quit while it warms opens nothing', async () => {
