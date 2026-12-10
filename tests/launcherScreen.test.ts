@@ -784,6 +784,57 @@ describe('the launcher’s screen over the socket', { timeout: 60_000 }, () => {
   });
 });
 
+/** The app with a file from the Dock, and Offlane's launcher as the
+ *  screen (or none, with `screen` false), which answers nothing itself. */
+async function dockOnNative(screen = true) {
+  let next: PeerCode = 'launcher';
+  const { serving, dir } = await served(() => next);
+  /** Offlane's launcher connects, and is the screen. */
+  const nativeOn = async () => {
+    next = 'launcher';
+    const native = await appOn(serving.file, false, 'launcher');
+    await native.client.call('launcher.attach');
+    await native.next('turnOn');
+    next = 'own';
+    return native;
+  };
+  const native = screen ? await nativeOn() : null;
+  next = 'own';
+  const app = await appOn(serving.file, false);
+  const report = path.join(dir, 'Report.pdf');
+  writeFileSync(report, '%PDF-1.4');
+  return {
+    nativeOn,
+    app,
+    report,
+    native: native as Screen,
+    give: () =>
+      app.client.call('launcher.holdFiles', {
+        paths: [report],
+        add: false,
+        via: 'dock',
+        show: true,
+      }) as Promise<{ shown: boolean; label?: string }>,
+  };
+}
+
+/** What the screen was last told is held, if anything. */
+const heldTold = (screen: Screen) =>
+  screen.events.findLast((event) => event.topic === 'launcher:held')?.data as
+    | { label: string }
+    | null
+    | undefined;
+
+/** Whether the screen's search lists rows for what is held. */
+async function heldRows(screen: Screen): Promise<boolean> {
+  const answer = await screen.client.call<{
+    sections: { items: { id: string }[] }[];
+  }>('launcher.native.search', { text: '', seq: 1 });
+  return answer.sections.some(({ items }) =>
+    items.some(({ id }) => id.startsWith('held:')),
+  );
+}
+
 describe(
   'Offlane’s launcher on a connection of its own',
   { timeout: 60_000 },
@@ -852,6 +903,79 @@ describe(
       launcher.client.close();
       await until(() => serving.sessions.size === 1);
       assert.match((await submit(app)).message, /Not a form that is open/);
+    });
+
+    test('files from the Dock show its panel first, then are held there', async () => {
+      const given = await dockOnNative();
+      const giving = given.give();
+      const asked = await given.native.next('effects');
+      assert.deepEqual(asked.effects, [{ kind: 'show' }]);
+      // Nothing is held before the panel has been shown.
+      assert.equal(heldTold(given.native), undefined);
+      await given.native.client.call('launcher.shown');
+      await given.native.client.call('launcher.carriedOut', {
+        id: asked.id,
+        ok: true,
+      });
+      const answer = await giving;
+      assert.equal(answer.shown, true);
+      assert.equal(answer.label, 'Report.pdf');
+      await until(() => heldTold(given.native)?.label === 'Report.pdf');
+      assert.ok(await heldRows(given.native));
+    });
+
+    test('a panel that says it showed only after the files are held is told them as it does', async () => {
+      for (const visibleFirst of [false, true]) {
+        const given = await dockOnNative();
+        const giving = given.give();
+        const asked = await given.native.next('effects');
+        // Seen as shown, but not yet said to: then the show is forgotten as
+        // it is said, and what is held has to be told again.
+        if (visibleFirst) {
+          await given.native.client.call('launcher.context', {
+            visible: true,
+          });
+        }
+        await given.native.client.call('launcher.carriedOut', {
+          id: asked.id,
+          ok: true,
+        });
+        const answer = await giving;
+        assert.equal(answer.shown, true);
+        assert.equal(answer.label, 'Report.pdf');
+        await given.native.client.call('launcher.shown');
+        assert.ok(
+          await heldRows(given.native),
+          `visible first: ${visibleFirst}`,
+        );
+        assert.equal(heldTold(given.native)?.label, 'Report.pdf');
+      }
+    });
+
+    test('with no screen to show it, nothing is held and the answer says so', async () => {
+      const given = await dockOnNative(false);
+      assert.deepEqual(await given.give(), { shown: false });
+      // Nor does it turn up when a panel next shows.
+      const native = await given.nativeOn();
+      await native.client.call('launcher.shown');
+      assert.equal(await heldRows(native), false);
+    });
+
+    test('files given without asking for the panel are held as before', async () => {
+      const given = await dockOnNative();
+      await given.native.client.call('launcher.shown');
+      const answer = (await given.app.client.call('launcher.holdFiles', {
+        paths: [given.report],
+        add: false,
+        via: 'dock',
+      })) as { label?: string; shown?: boolean };
+      assert.equal(answer.label, 'Report.pdf');
+      assert.equal('shown' in answer, false);
+      assert.ok(await heldRows(given.native));
+      assert.equal(
+        given.native.requests().some(({ request }) => request === 'effects'),
+        false,
+      );
     });
   },
 );

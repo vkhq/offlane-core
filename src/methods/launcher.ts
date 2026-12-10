@@ -979,7 +979,12 @@ export function launcherMethods({
     launcherMethod(
       'launcher.holdFiles',
       (raw) => {
-        const { paths, add, via } = only(raw, ['paths', 'add', 'via']);
+        const { paths, add, via, show } = only(raw, [
+          'paths',
+          'add',
+          'via',
+          'show',
+        ]);
         if (via !== undefined && !VIAS.includes(via)) {
           throw new Error('Invalid request');
         }
@@ -989,9 +994,13 @@ export function launcherMethods({
           ...(via !== undefined && {
             via: via as NonNullable<Params<'launcher.holdFiles'>['via']>,
           }),
+          ...(show !== undefined && { show: yes(show) }),
         };
       },
-      ({ paths, add, via }) => service.holdFiles(paths, add, via ?? 'drop'),
+      // Shown first, the panel is the launcher's screen of the moment, not
+      // the caller's: the app gives the Dock's files to whichever it is.
+      ({ paths, add, via, show }) =>
+        service.holdFiles(paths, add, via ?? 'drop', show ?? false),
     ),
     launcherMethod(
       'launcher.holdLink',

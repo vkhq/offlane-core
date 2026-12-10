@@ -36,6 +36,7 @@ import { hostOf } from '../../shared/launcher/urls';
 import { handBackName } from '../../shared/launcher/window';
 import {
   checkRelease,
+  type HeldShown,
   type HeldState,
   heldItem,
   kindOf,
@@ -689,12 +690,14 @@ export interface LauncherService {
   holdItems(request: unknown): Promise<HeldState | null>;
   release(request: unknown): void;
   /** Holds files or a link given by the screen (dropped, the Dock's, the
-   *  main window's); `paths` and `url` are untrusted. */
+   *  main window's); `paths` and `url` are untrusted. With `show`, the panel
+   *  is shown first, and the files are held only if a screen showed it. */
   holdFiles(
     paths: unknown,
     add: boolean,
     via: 'drop' | 'dock' | 'app',
-  ): Promise<HeldState | null>;
+    show?: boolean,
+  ): Promise<HeldState | HeldShown | null>;
   holdLink(url: unknown): void;
   paste(): Promise<PasteAnswer>;
   chooseFiles(): Promise<void>;
@@ -3540,13 +3543,19 @@ export function createLauncherService(
       // isn't held again this show.
       if (!holding.state()) finder.drop();
     },
-    holdFiles: async (paths, add, via) => {
+    holdFiles: async (paths, add, via, show = false) => {
+      // Shown first, as a hotkey's ask does, so the hold is told to a panel
+      // that is there; a screen that says it showed only after the hold is
+      // told it as it says so. With no screen to show it, nothing is held:
+      // the caller gives the files somewhere else, and a hold nobody saw
+      // would only turn up later, unasked.
+      if (show && !(await fx.now({ kind: 'show' }))) return { shown: false };
       const state = await intake.files(paths, via, add);
       // Only where they came from, for why the panel shows next.
       counts.given(via);
       // Learnt: its hint goes.
       if (via === 'drop') hints.done('drop');
-      return state;
+      return show ? { ...state, shown: true } : state;
     },
     holdLink: (url) => {
       intake.link(url, 'drop');

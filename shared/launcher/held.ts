@@ -48,6 +48,11 @@ export interface HeldState {
   note?: string;
 }
 
+/** Files given with the panel to be shown first: whether a screen showed
+ *  it, and once one did, what is held then. Nothing is held when none did,
+ *  so the files can be given somewhere else. */
+export type HeldShown = (HeldState & { shown: true }) | { shown: boolean };
+
 export interface HeldRow {
   /** "held:<hold>:trim-video", "held:<hold>:convert-audio:mp3": good for
    *  this hold only. */

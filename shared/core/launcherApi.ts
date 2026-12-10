@@ -9,7 +9,7 @@
 import type { BrightnessLine } from '../launcher/brightness';
 import type { CalcAnswer } from '../launcher/calc/types';
 import type { Acted, Effect } from '../launcher/effects';
-import type { HeldState } from '../launcher/held';
+import type { HeldShown, HeldState } from '../launcher/held';
 import type {
   EdgeTrayState,
   EdgeTrayZone,
@@ -331,10 +331,17 @@ export interface LauncherMethods {
     result: HeldState | null;
   };
   /** Holds files dropped on the face, by where they are; or given to it
-   *  from the Dock or the main window. */
+   *  from the Dock or the main window. With `show`, the panel is shown
+   *  first, on whichever screen is the launcher's, and the files are held
+   *  only if one showed it: the answer then says which. */
   'launcher.holdFiles': {
-    params: { paths: string[]; add: boolean; via?: 'drop' | 'dock' | 'app' };
-    result: HeldState | null;
+    params: {
+      paths: string[];
+      add: boolean;
+      via?: 'drop' | 'dock' | 'app';
+      show?: boolean;
+    };
+    result: HeldState | HeldShown | null;
   };
   /** Holds a dropped link. */
   'launcher.holdLink': { params: { url: string }; result: void };
