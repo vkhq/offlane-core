@@ -351,6 +351,8 @@ describe('the launcher as methods', () => {
       ['launcher.holdFiles', { paths: ['relative/a.mp4'], add: false }],
       ['launcher.holdFiles', { paths: ['/a\0b'], add: false }],
       ['launcher.holdFiles', { paths: ['/a'], add: 'yes' }],
+      ['launcher.holdFiles', { paths: ['/a'], add: false, show: 'yes' }],
+      ['launcher.holdFiles', { paths: ['/a'], add: false, show: 1 }],
       [
         'launcher.holdFiles',
         {
@@ -656,7 +658,42 @@ describe('the launcher as methods', () => {
       add: true,
     });
     assert.deepEqual(calls, [
-      { name: 'holdFiles', args: [['/Users/someone/a.mp4'], true, 'drop'] },
+      {
+        name: 'holdFiles',
+        args: [['/Users/someone/a.mp4'], true, 'drop', false],
+      },
+    ]);
+  });
+
+  test('files given from the Dock can ask for the panel first, and get its answer', async () => {
+    const { registry, calls, service } = made();
+    service.holdFiles = async (...args: unknown[]) => {
+      calls.push({ name: 'holdFiles', args });
+      return { shown: false };
+    };
+    const outcome = await registry.call('launcher.holdFiles', app, {
+      paths: ['/Users/someone/a.pdf'],
+      add: false,
+      via: 'dock',
+      show: true,
+    });
+    assert.deepEqual(outcome, { result: { shown: false } });
+    // Saying no is the same as not asking.
+    await registry.call('launcher.holdFiles', app, {
+      paths: ['/Users/someone/a.pdf'],
+      add: false,
+      via: 'dock',
+      show: false,
+    });
+    assert.deepEqual(calls, [
+      {
+        name: 'holdFiles',
+        args: [['/Users/someone/a.pdf'], false, 'dock', true],
+      },
+      {
+        name: 'holdFiles',
+        args: [['/Users/someone/a.pdf'], false, 'dock', false],
+      },
     ]);
   });
 
