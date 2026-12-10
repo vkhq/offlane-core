@@ -52,6 +52,27 @@ test('a packaged core turns away code it does not recognise', () => {
   });
 });
 
+test('why code was not recognised is carried to the log, only if it is fit for it', () => {
+  const note = 'its signature doesn’t hold, status -67061; signer not known';
+  assert.deepEqual(
+    admitPeer({ uid: 501, pid: 9, code: 'unknown', note }, packaged),
+    { admitted: false, why: 'unknown-code', note },
+  );
+  for (const bad of [
+    'line\nbreak',
+    '/Applications/Offlane.app',
+    'x'.repeat(201),
+    '',
+    7,
+  ]) {
+    assert.deepEqual(
+      admitPeer({ uid: 501, pid: 9, code: 'unknown', note: bad }, packaged),
+      { admitted: false, why: 'unknown-code' },
+      JSON.stringify(bad),
+    );
+  }
+});
+
 test('an unpackaged core lets unsigned code on to the handshake', () => {
   assert.equal(
     admitPeer({ uid: 501, pid: 9, code: 'unknown' }, unpackaged).admitted,

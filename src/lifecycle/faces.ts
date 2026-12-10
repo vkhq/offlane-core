@@ -9,9 +9,12 @@
 // launcher as it always does.
 //
 // It is never a loop: the app is started at most a few times in a while, and
-// then the core stops trying and says why in its log. Nothing is started
-// once the core is stopping, in the tests' hidden mode, or by a core run from
-// a checkout, whose binary is Electron's own and not the app.
+// then the core stops trying and says why in its log. A core whose own bundle
+// has been replaced meanwhile doesn't give up: an app started from the new
+// bundle may not be one the old core can admit, so it ends instead, and the
+// next start comes from the new version. Nothing is started once the core is
+// stopping, in the tests' hidden mode, or by a core run from a checkout, whose
+// binary is Electron's own and not the app.
 //
 // No Electron import: what it does comes in as arguments, so its tests run
 // under plain Node with a fake clock.
@@ -67,6 +70,12 @@ export interface FaceWatchDeps {
   /** Whether something else is starting the app now (a start at login, or
    *  Offlane opened again), so this watch waits for that to come. */
   busy?(): boolean;
+  /** Asked as the watch would give up: whether Offlane was updated beneath
+   *  the core, which then ends to start again rather than give up. */
+  updated?(): boolean;
+  /** Asked as the watch gives up: what may have kept the app away, as a
+   *  sentence for the log, or null. */
+  explain?(): string | null;
   now(): number;
   log(line: string): void;
   clock?: FaceClock;
@@ -152,14 +161,32 @@ export class FaceWatch {
     if (this.#starts.length >= STARTS_MAX) {
       this.#gaveUp = true;
       this.stop();
+      const tried = `No app or launcher connected after starting the app ${STARTS_MAX} times in ${
+        START_WINDOW_MS / 60_000
+      } minutes`;
+      if (this.#asked(() => deps.updated?.() ?? false, false)) {
+        deps.log(
+          `${tried}; Offlane was updated, so this core ends to start again from the new version.`,
+        );
+        return;
+      }
+      const why = this.#asked(() => deps.explain?.() ?? null, null);
       deps.log(
-        `No app or launcher connected after starting the app ${STARTS_MAX} times in ${
-          START_WINDOW_MS / 60_000
-        } minutes; it won’t be started again by this core.`,
+        `${tried}; it won’t be started again by this core.${why ? ` ${why}` : ''}`,
       );
       return;
     }
     this.#start(now);
+  }
+
+  /** What `ask` answers, or `otherwise` if it throws: giving up is said
+   *  either way. */
+  #asked<T>(ask: () => T, otherwise: T): T {
+    try {
+      return ask();
+    } catch {
+      return otherwise;
+    }
   }
 
   #start(now: number) {

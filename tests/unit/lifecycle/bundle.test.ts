@@ -35,8 +35,13 @@ import {
   heldWork,
   LOOK_EVERY_MS,
   NEW_WORK,
+  noteUpdate,
+  plistBuild,
   plistVersion,
+  runningVersion,
   SETTLE_MS,
+  takeUpdateNote,
+  UPDATE_NOTE,
   SUSPEND_AFTER_MS,
   UPDATING,
   watchBundle,
@@ -46,6 +51,7 @@ import {
 import type { CoreLife } from '../../../src/lifecycle';
 import * as main from '../../../src/main';
 import type { BundleHooks } from '../../../src/main';
+import type { PeerRefusal } from '../../../src/transport/peer';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
@@ -108,14 +114,28 @@ const v1: BundleIdentity = {
   size: 5000,
   mtimeMs: 1,
   version: '1.2.0',
+  build: '1.2.0',
 };
-const v2: BundleIdentity = { ...v1, ino: 200, version: '1.3.0' };
+const v2: BundleIdentity = {
+  ...v1,
+  ino: 200,
+  version: '1.3.0',
+  build: '1.3.0',
+};
 
-function harness(options: { first?: BundleLook; work?: WorkUnderWay } = {}) {
+function harness(
+  options: {
+    first?: BundleLook;
+    work?: WorkUnderWay;
+    running?: string | null;
+  } = {},
+) {
   const { clock, advance, pending } = fakeClock();
   let seen: BundleLook = options.first ?? { kind: 'here', id: v1 };
   const work: WorkUnderWay = options.work ?? { runs: 0, resumable: 0 };
   const calls: string[] = [];
+  const logged: string[] = [];
+  const updating: (string | null)[] = [];
   /** How many restarts the core's life turns down first. */
   const refusing = { count: 0 };
   let suspended: () => void = () => {};
@@ -134,13 +154,17 @@ function harness(options: { first?: BundleLook; work?: WorkUnderWay } = {}) {
       return false;
     },
     stop: () => calls.push('stop'),
-    log: () => {},
+    log: (line) => logged.push(line),
+    running: options.running,
+    updating: (to) => updating.push(to),
     clock,
   };
   const watch = watchBundle(deps);
   return {
     watch,
     calls,
+    logged,
+    updating,
     work,
     refusing,
     advance,
@@ -160,6 +184,8 @@ describe('telling one copy of the app from another', () => {
       { mtimeMs: 2 },
       { version: '1.2.1' },
       { version: null },
+      { build: '1.2.0.1' },
+      { build: null },
     ]) {
       assert.equal(
         compareBundle(v1, { kind: 'here', id: { ...v1, ...changed } }),
@@ -182,6 +208,31 @@ describe('telling one copy of the app from another', () => {
     assert.equal(plistVersion('bplist00…'), null);
   });
 
+  test('the build is read from Info.plist beside the version', () => {
+    const plist = `<key>CFBundleShortVersionString</key><string>1.3.1</string>
+      <key>CFBundleVersion</key>
+      <string>1.3.1.42</string>`;
+    assert.equal(plistVersion(plist), '1.3.1');
+    assert.equal(plistBuild(plist), '1.3.1.42');
+    assert.equal(
+      plistBuild('<key>CFBundleVersion</key><string>"1"</string>'),
+      null,
+    );
+  });
+
+  test('a bundle that says another version than the one running is replaced, even as first noted', () => {
+    const look: BundleLook = { kind: 'here', id: v2 };
+    assert.equal(compareBundle(v2, look), 'same');
+    assert.equal(compareBundle(v2, look, '1.3.0'), 'same');
+    assert.equal(compareBundle(v2, look, '1.2.0'), 'replaced');
+    // A bundle whose version can't be read is judged by its files alone.
+    const unread: BundleLook = { kind: 'here', id: { ...v2, version: null } };
+    assert.equal(
+      compareBundle({ ...v2, version: null }, unread, '1.2.0'),
+      'same',
+    );
+  });
+
   test('the real bundle: here, replaced by a copy, then gone', () => {
     const root = fresh();
     const contents = path.join(root, 'Offlane.app', 'Contents');
@@ -193,7 +244,7 @@ describe('telling one copy of the app from another', () => {
     writeFileSync(path.join(resources, 'app.asar'), 'old archive');
     writeFileSync(
       path.join(contents, 'Info.plist'),
-      '<key>CFBundleShortVersionString</key><string>1.2.0</string>',
+      '<key>CFBundleShortVersionString</key><string>1.2.0</string><key>CFBundleVersion</key><string>120</string>',
     );
     const bundle = appBundle({ resourcesPath: resources, execPath: binary });
 
@@ -201,6 +252,7 @@ describe('telling one copy of the app from another', () => {
     assert.equal(first.kind, 'here');
     assert.ok(first.kind === 'here');
     assert.equal(first.id.version, '1.2.0');
+    assert.equal(first.id.build, '120');
     assert.equal(compareBundle(first.id, bundle.look()), 'same');
 
     // A new version copied over it: a new file in the old one's place.
@@ -403,6 +455,42 @@ describe('watching the bundle', () => {
     assert.deepEqual(h.calls, ['hold', 'restart']);
   });
 
+  test('started while the bundle was swapped: the old code notes the new files, and still starts again', () => {
+    // The process loaded 1.2.0; by the time it looked, 1.3.0 was in place.
+    const h = harness({ first: { kind: 'here', id: v2 }, running: '1.2.0' });
+    assert.equal(h.watch.changed(), true);
+    assert.deepEqual(h.calls, []);
+    h.advance(SETTLE_MS);
+    assert.deepEqual(h.calls, ['hold', 'restart']);
+    assert.ok(
+      h.logged.includes('Offlane was updated (1.2.0 → 1.3.0); starting again.'),
+      h.logged.join('\n'),
+    );
+    assert.deepEqual(h.updating, ['1.3.0']);
+  });
+
+  test('the version running and on disk agree: nothing to do', () => {
+    const h = harness({ running: '1.2.0' });
+    h.advance(LOOK_EVERY_MS * 5);
+    assert.deepEqual(h.calls, []);
+    assert.equal(h.watch.changed(), false);
+  });
+
+  test('replaced, the log says from which version to which', () => {
+    const h = harness({ running: '1.2.0', work: { runs: 1, resumable: 0 } });
+    h.see({ kind: 'here', id: v2 });
+    h.watch.check();
+    h.advance(SETTLE_MS);
+    assert.deepEqual(h.logged, [
+      'Offlane was updated (1.2.0 → 1.3.0); starting again.',
+      'Waiting for the work under way to end first.',
+    ]);
+  });
+
+  test('it looks every minute', () => {
+    assert.equal(LOOK_EVERY_MS, 60_000);
+  });
+
   test('closed, it looks no more', () => {
     const h = harness();
     h.watch.close();
@@ -548,6 +636,8 @@ describe('the core’s process, beneath a new version or none', () => {
     let changed = false;
     let join: ((principal: Principal) => void) | null = null;
     let restartWhenIdle: (() => unknown) | null = null;
+    let turnedAway: ((why: PeerRefusal) => void) | undefined;
+    let woke: (() => void) | undefined;
     const held: string[] = [];
     const registry = {
       hold: (refuse: (name: string) => unknown) => {
@@ -581,13 +671,17 @@ describe('the core’s process, beneath a new version or none', () => {
       },
       openLog: () => ({ write() {}, close() {} }),
       route: () => {},
-      serve: async () => ({
-        close: async () => void calls.push('server.close'),
-        onJoin: (listener) => void (join = listener),
-      }),
+      serve: async (_core, context) => {
+        turnedAway = context.turnedAway;
+        return {
+          close: async () => void calls.push('server.close'),
+          onJoin: (listener) => void (join = listener),
+        };
+      },
       life: withLife
         ? (_core, given) => {
             restartWhenIdle = given.restartWhenIdle;
+            woke = given.woke;
             return {
               stop: (options: { force: boolean; restart?: boolean }) => {
                 calls.push(`life.stop ${JSON.stringify(options)}`);
@@ -625,6 +719,8 @@ describe('the core’s process, beneath a new version or none', () => {
       forked,
       join: (principal: Principal) => join?.(principal),
       restartWhenIdle: () => restartWhenIdle?.(),
+      turnAway: (why: PeerRefusal) => turnedAway?.(why),
+      wake: () => woke?.(),
       change: () => (changed = true),
     };
   }
@@ -694,6 +790,13 @@ describe('the core’s process, beneath a new version or none', () => {
     assert.deepEqual(r.calls, ['joined app', 'watch.check']);
   });
 
+  test('a connection turned away, or the Mac waking, makes the core look at its bundle again', async () => {
+    const r = await run();
+    r.turnAway('unknown-code');
+    r.wake();
+    assert.deepEqual(r.calls, ['watch.check', 'watch.check']);
+  });
+
   test('work under way, and suspending it, come from the core', async () => {
     const r = await run({ runs: 2, resumable: 1 });
     assert.deepEqual(r.hooks.underWay(), { runs: 2, resumable: 1 });
@@ -732,6 +835,116 @@ describe('the core’s process, beneath a new version or none', () => {
       life: null,
     });
     assert.ok(watched);
+  });
+});
+
+describe('never starting again in a loop', () => {
+  test('the note of the version a core starts again for is read once', () => {
+    const dir = fresh();
+    assert.equal(takeUpdateNote(dir), null);
+    noteUpdate(dir, '1.3.1');
+    assert.equal(takeUpdateNote(dir), '1.3.1');
+    assert.equal(takeUpdateNote(dir), null);
+    // Nothing that isn't a version is written, or believed.
+    noteUpdate(dir, '../1.3.1');
+    assert.equal(takeUpdateNote(dir), null);
+    writeFileSync(path.join(dir, UPDATE_NOTE), 'not a version');
+    assert.equal(takeUpdateNote(dir), null);
+  });
+
+  test('the version running is the one loaded, unless starting again for the one on disk didn’t change it', () => {
+    assert.equal(runningVersion('1.3.0', '1.3.0', null), '1.3.0');
+    // A stale core: it starts again.
+    assert.equal(runningVersion('1.3.0', '1.3.1', null), '1.3.0');
+    assert.equal(runningVersion('1.3.0', '1.3.1', '1.3.0'), '1.3.0');
+    // Started again for 1.3.1, and the new process still says 1.3.0: the
+    // two are written differently, and only the files count from now on.
+    assert.equal(runningVersion('1.3.0', '1.3.1', '1.3.1'), null);
+    assert.equal(runningVersion(null, '1.3.1', null), null);
+    assert.equal(runningVersion('1.3 beta', '1.3.1', null), null);
+  });
+});
+
+describe('the core’s own bundle, watched from its process', () => {
+  /** A bundle on disk that says `version`, made the process's own for the
+   *  length of `fn`. */
+  function asOwnBundle(version: string, fn: (folder: string) => void) {
+    const root = fresh();
+    const contents = path.join(root, 'Offlane.app', 'Contents');
+    const resources = path.join(contents, 'Resources');
+    mkdirSync(resources, { recursive: true });
+    writeFileSync(path.join(resources, 'app.asar'), 'archive');
+    writeFileSync(
+      path.join(contents, 'Info.plist'),
+      `<key>CFBundleShortVersionString</key><string>${version}</string>`,
+    );
+    const own = process as { resourcesPath?: string };
+    const before = own.resourcesPath;
+    own.resourcesPath = resources;
+    try {
+      fn(path.join(root, 'core'));
+    } finally {
+      own.resourcesPath = before;
+    }
+  }
+
+  const hooks = (logged: string[]): BundleHooks => ({
+    underWay: () => ({ runs: 0, resumable: 0 }),
+    holdNewWork: () => {},
+    suspendResumable: async () => {},
+    restart: () => true,
+    stop: () => {},
+    log: (line) => logged.push(line),
+  });
+
+  test('a core that loaded another version than the one on disk is stale from its first look', () => {
+    asOwnBundle('1.3.1', (folder) => {
+      const watch = main.watchOwnBundle(true, hooks([]), {
+        loaded: '1.3.0',
+        folder,
+      });
+      try {
+        assert.equal(watch.changed(), true);
+      } finally {
+        watch.close();
+      }
+    });
+  });
+
+  test('started again for that version and still saying another, it takes them as the same', () => {
+    asOwnBundle('1.3.1', (folder) => {
+      noteUpdate(folder, '1.3.1');
+      const logged: string[] = [];
+      const watch = main.watchOwnBundle(true, hooks(logged), {
+        loaded: '1.3.0',
+        folder,
+      });
+      try {
+        assert.equal(watch.changed(), false);
+        assert.deepEqual(logged, [
+          'Offlane says 1.3.1 on disk and 1.3.0 when loaded; taken as the same version.',
+        ]);
+        // The note counted once.
+        assert.equal(takeUpdateNote(folder), null);
+      } finally {
+        watch.close();
+      }
+    });
+  });
+
+  test('a core run from a checkout notes nothing', () => {
+    asOwnBundle('1.3.1', (folder) => {
+      const watch = main.watchOwnBundle(false, hooks([]), {
+        loaded: '1.3.0',
+        folder,
+      });
+      try {
+        watch.check();
+        assert.equal(watch.changed(), false);
+      } finally {
+        watch.close();
+      }
+    });
   });
 });
 

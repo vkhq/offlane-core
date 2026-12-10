@@ -40,6 +40,9 @@ import type { CoreElectron } from './electron/types';
 import {
   appBundle,
   heldWork,
+  noteUpdate,
+  runningVersion,
+  takeUpdateNote,
   watchBundle,
   workersFromOwnBundle,
   type BundleWatch,
@@ -376,6 +379,8 @@ export interface LifeGiven {
   login: () => LoginStatus;
   /** The core is to stop: nothing may start the app from now on. */
   stopping: () => void;
+  /** Told each time the Mac wakes, besides what the life does then. */
+  woke?: () => void;
   log: CoreLog;
 }
 
@@ -436,6 +441,8 @@ export function startLife(core: Core, given: LifeGiven): CoreLife {
     life,
     restartWhenIdle: given.restartWhenIdle,
   });
+  const { woke } = given;
+  if (woke) electron.onWake(woke);
   return life;
 }
 
@@ -479,26 +486,48 @@ export interface RunCoreDeps {
 }
 
 /** What the bundle's watch is given by the core's process. */
-export type BundleHooks = Omit<BundleWatchDeps, 'look' | 'clock'>;
+export type BundleHooks = Omit<
+  BundleWatchDeps,
+  'look' | 'clock' | 'running' | 'updating'
+>;
 
 /**
  * The watch of the bundle the core runs from. A packaged core finds it from
- * Electron's Resources folder and its own binary; a core run from a checkout
- * has no bundle to note, so it never acts on a look, but a newer client can
- * still ask it to restart once idle.
+ * Electron's Resources folder and its own binary, and compares it with the
+ * version Electron loaded (`loaded`); a core run from a checkout has no
+ * bundle to note, so it never acts on a look, but a newer client can still
+ * ask it to restart once idle. `folder` is the core's own, where the note
+ * against starting again in a loop is kept.
  */
 export function watchOwnBundle(
   packaged: boolean,
   hooks: BundleHooks,
+  { loaded, folder }: { loaded: string | null; folder: string },
 ): BundleWatch {
   const { resourcesPath } = process as { resourcesPath?: string };
   const bundle =
     packaged && resourcesPath
       ? appBundle({ resourcesPath, execPath: process.execPath })
       : null;
+  if (!bundle) {
+    return watchBundle({ ...hooks, look: () => ({ kind: 'unsure' }) });
+  }
+  const first = bundle.look();
+  const onDisk = first.kind === 'here' ? first.id.version : null;
+  const startedAgainFor = takeUpdateNote(folder);
+  const running = runningVersion(loaded, onDisk, startedAgainFor);
+  if (loaded && !running && startedAgainFor) {
+    hooks.log(
+      `Offlane says ${onDisk ?? 'unknown'} on disk and ${loaded} when loaded; taken as the same version.`,
+    );
+  }
   return watchBundle({
     ...hooks,
-    look: () => bundle?.look() ?? { kind: 'unsure' },
+    look: () => bundle.look(),
+    running,
+    updating: (to) => {
+      if (to) noteUpdate(folder, to);
+    },
   });
 }
 
@@ -560,7 +589,11 @@ export async function runCore(
   const launchd = startedByLaunchd(deps.env);
   deps.bundle =
     given.bundle === undefined
-      ? (hooks) => watchOwnBundle(host.packaged, hooks)
+      ? (hooks) =>
+          watchOwnBundle(host.packaged, hooks, {
+            loaded: host.appVersion ?? null,
+            folder: ownFolder,
+          })
       : given.bundle;
 
   // The person's data folder, as Electron names it before the profile is
@@ -615,6 +648,9 @@ export async function runCore(
   let stopping = false;
   let bundle: BundleWatch | null = null;
   let login: LoginStart | null = null;
+  /** The connections turned away since the core started, and the last
+   *  reason, for the log should the app never come. */
+  const turnedAway = { count: 0, last: '' };
   /** While the core runs, the app or the launcher shows it: with neither
    *  connected for a few seconds, the app is started in the background (see
    *  lifecycle/faces.ts). */
@@ -626,6 +662,16 @@ export async function runCore(
     // A start at login, or Offlane opened again, is already bringing the
     // app: a second start would be a second app.
     busy: () => opener.starting || (login?.busy ?? false),
+    // A core that can't admit the app because Offlane was updated beneath it
+    // ends to start again from the new version, rather than give up.
+    updated: () => {
+      bundle?.check();
+      return bundle?.changed() ?? false;
+    },
+    explain: () =>
+      turnedAway.count > 0
+        ? `${turnedAway.count} connection(s) were turned away, the last as ${turnedAway.last}.`
+        : null,
     now: deps.now,
     log: (line) => log.write('info', line),
     clock: deps.faceClock,
@@ -820,6 +866,8 @@ export async function runCore(
         login: () =>
           login?.status() ?? { startedAtLogin: atLogin, appOpenFailed: false },
         stopping: going,
+        // The Mac may have slept through an update.
+        woke: () => bundle?.check(),
         log,
       });
     }
@@ -839,6 +887,13 @@ export async function runCore(
         // Another core took the socket: this one can't be reached any more,
         // so it stops as at any quit.
         lost: stopOnce,
+        // A peer turned away may be an app newer than this core: a moment to
+        // look at the bundle again.
+        turnedAway: (why) => {
+          turnedAway.count += 1;
+          turnedAway.last = why;
+          bundle?.check();
+        },
         env: deps.env,
         launcherSecret: launcherSecret ? () => launcherSecret.get() : undefined,
       });

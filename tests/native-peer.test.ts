@@ -165,6 +165,45 @@ test('a peer is our own binary, the bridge or the launcher only when it passes t
   assert.equal(peer([false, false, true], 1)?.code, 'unknown');
 });
 
+test('code not recognised carries a note of why, for the log', () => {
+  const found = (more: Record<string, unknown>) =>
+    peerFrom({ uid: 501, pid: 812, pidversion: 3, ...more })?.note;
+  assert.equal(
+    found({ valid: false, status: -67061, passes: [false, false, false] }),
+    'its signature doesn’t hold, status -67061; signer not known',
+  );
+  assert.equal(
+    found({
+      valid: true,
+      status: 0,
+      team: TEAM,
+      id: 'app.offlane.desktop',
+      passes: [false, false, false],
+    }),
+    `it meets none of the requirements; signed as app.offlane.desktop by ${TEAM}`,
+  );
+  assert.equal(
+    found({ valid: true, status: 0, passes: [true, true, false] }),
+    'it meets more than one requirement; signer not known',
+  );
+  // What doesn't read as a team and an identifier isn't repeated.
+  assert.equal(
+    found({
+      valid: true,
+      status: 0,
+      team: 'not a team',
+      id: 'x"; rm',
+      passes: [false, false, false],
+    }),
+    'it meets none of the requirements; signer not known',
+  );
+  // A peer that is recognised needs none.
+  assert.equal(
+    found({ valid: true, status: 0, passes: [true, false, false] }),
+    undefined,
+  );
+});
+
 test('a malformed answer about a peer is not read', () => {
   const bad: unknown[] = [
     null,

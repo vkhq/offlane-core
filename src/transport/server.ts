@@ -30,7 +30,12 @@ import {
   MessageReader,
   type Incoming,
 } from './frames';
-import { admitPeer, type PeerInfo, type VerifyPeer } from './peer';
+import {
+  admitPeer,
+  type PeerInfo,
+  type PeerRefusal,
+  type VerifyPeer,
+} from './peer';
 
 /** Connections open at once, across every client. */
 export const MAX_CONNECTIONS = 32;
@@ -137,6 +142,8 @@ export type ListenOptions = {
   beforeListening?: () => Promise<void>;
   /** Told what went wrong in the background, for the core's log. */
   log?: (line: string) => void;
+  /** Told each time a peer is turned away, after it is logged. */
+  onTurnedAway?: (why: PeerRefusal) => void;
   maxConnections?: number;
   watchEveryMs?: number;
   startWaitMs?: number;
@@ -309,8 +316,17 @@ export async function listen(
       packaged: options.packaged,
     });
     if (!verdict.admitted) {
-      log(`A connection was turned away: ${verdict.why}.`);
+      log(
+        `A connection was turned away: ${verdict.why}${
+          verdict.note ? ` (${verdict.note})` : ''
+        }.`,
+      );
       connection.destroy('server');
+      try {
+        options.onTurnedAway?.(verdict.why);
+      } catch (error) {
+        log(`Telling of a connection turned away failed: ${String(error)}`);
+      }
       return;
     }
     if (closing) {
