@@ -28,7 +28,7 @@ import {
 import { IPC } from '../shared/ipc';
 import type { ToolInfo, ToolReadiness } from '../shared/launcher/fileTools';
 import type { Launch } from '../shared/launcher/launch';
-import type { OpenAtLogin } from '../shared/launcher/types';
+import type { OpenAtLogin, OpenRequest } from '../shared/launcher/types';
 import { toolkitsForRun } from '../shared/media/engines';
 import { systemAudioReason } from '../shared/media/recordInputs';
 import type { StorageItemId } from '../shared/storage';
@@ -251,6 +251,10 @@ export interface ComposeOptions {
    *  launcher's screen, in place of its own native part: a test server's
    *  stand-in, so a launcher's tests don't hang on this Mac's settings. */
   launcherAccess?: () => ScreenNative | null;
+  /** Passes a page of the main window to the app (the `app:open` event),
+   *  for a launcher whose screen isn't the app's own: the core's process
+   *  gives it. Without it every page goes to the screen as an effect. */
+  openPageInApp?: (request: OpenRequest) => void;
 }
 
 /** The launcher's service, and how its screen joins it. */
@@ -371,6 +375,28 @@ export const TOOLS_STOP_MS = 4000;
 
 /** How long shutdown waits for the tweaks to stop. */
 export const TWEAKS_STOP_MS = 1000;
+
+/**
+ * How the launcher opens a page of the main window. The app's own screen
+ * (its launcher, on its connection or in this process) opens it as an
+ * effect, as it always has. Any other screen, or none, could only bring
+ * Offlane forward on whatever page it showed: the page goes to the app
+ * itself, which is started for it if it isn't running. Which screen is the
+ * one this call's effects go to, as they would be carried out, so a call
+ * made from the app's own screen still gets its effect while another has
+ * attached since. Without a way to reach the app, every page is an effect.
+ */
+export function pageToApp(
+  screens: Pick<LauncherScreens, 'effectsKind'>,
+  openPageInApp: ((request: OpenRequest) => void) | undefined,
+): ((request: OpenRequest) => boolean) | undefined {
+  if (!openPageInApp) return undefined;
+  return (request) => {
+    if (screens.effectsKind() === 'classic') return false;
+    openPageInApp(request);
+    return true;
+  };
+}
 
 /** Each permission's state as the launcher knows it; none where there is
  *  no launcher, or it can't say yet. */
@@ -1504,6 +1530,7 @@ export function composeCore(options: ComposeOptions): Core {
         notifier: electron.notifier,
         face: screens.face,
         carryOut: screens.carryOut,
+        pageToApp: pageToApp(screens, options.openPageInApp),
         // The launcher's use, counted as whichever launcher is attached.
         usage: {
           ...(options.launcherUsage ?? {

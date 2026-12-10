@@ -542,6 +542,19 @@ export class LauncherScreens {
     return this.#current?.kind ?? null;
   }
 
+  /**
+   * Which launcher's screen the effects of this call go to: in a run, the
+   * run's own screen, however many have attached since, or null if it has
+   * gone; outside one, the screen of the moment, or null with none. The
+   * same choice `carryOut` makes, so what is decided by it is carried out
+   * where it was decided for.
+   */
+  effectsKind(): LauncherKind | null {
+    const run = this.#runs.getStore();
+    if (run?.open) return run.screen.gone ? null : run.screen.kind;
+    return this.kind();
+  }
+
   /** Whether this connection is the launcher's screen now. */
   isScreen(connection: string): boolean {
     const now = this.#current;

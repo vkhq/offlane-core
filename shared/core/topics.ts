@@ -12,6 +12,7 @@ import { ENGINE_DOWNLOADS_IPC } from '../engineDownloads';
 import { ENGINE_IPC } from '../engines';
 import { MAC_IPC } from '../helper/reasons';
 import { IPC } from '../ipc';
+import type { OpenRequest } from '../launcher/types';
 import { TWEAKS_TOPIC } from '../tweaks/types';
 import { USAGE_TOPIC } from '../usage/api';
 import { MEETING_LINE_TOPIC, MEETING_TOPIC } from '../meetings/api';
@@ -44,7 +45,8 @@ export const APP_SHOW_TOPIC = 'app:show';
 /**
  * Asks the desktop app to do what the person asked of Offlane through macOS:
  * opening it again from the Dock, the Finder or a launcher, an offlane://
- * link, or files opened with it. The core is a process of the app's own
+ * link, files opened with it, or a page the launcher opened on a screen
+ * other than the app's. The core is a process of the app's own
  * bundle, so macOS may hand any of these to the core rather than the app; the
  * core passes each on here, in the order they came, or starts the app and
  * passes them on once it follows this topic.
@@ -69,7 +71,11 @@ export type AppOpenRequest =
   /** An offlane:// link was opened. */
   | { kind: 'link'; url: string }
   /** Files were opened with Offlane, as full paths, in the order given. */
-  | { kind: 'files'; files: string[] };
+  | { kind: 'files'; files: string[] }
+  /** The launcher opened a page of the main window (a tool, History,
+   *  Settings) on a screen that isn't the app's own, so the app opens it,
+   *  as it would have for its own screen. */
+  | { kind: 'page'; request: OpenRequest };
 
 /**
  * How a topic is sent.

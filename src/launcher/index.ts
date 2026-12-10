@@ -103,6 +103,7 @@ import {
   type LauncherSettingsState,
   type LauncherState,
   type OpenAtLogin,
+  type OpenRequest,
   type PasteAnswer,
   type RunResult,
   type SearchResponse,
@@ -516,6 +517,9 @@ export interface LauncherServiceDeps {
   face: LauncherFace;
   /** Carries out effects in order (the screen's executor). */
   carryOut: CarryOut;
+  /** Passes a page of the main window to the app itself, where the screen
+   *  this call's effects go to isn't the app's own (see ActionDeps). */
+  pageToApp?: (request: OpenRequest) => boolean;
   /** Where the launcher's use is counted, for a person who shares
    *  anonymous usage data. Without it nothing is counted. */
   usage?: LauncherUsageDeps;
@@ -2340,6 +2344,7 @@ export function createLauncherService(
     // never makes Offlane the active app, so it is still that one.
     cameFrom: () =>
       handBackName(deps.native()?.frontmostApp(), brand.appBundleId),
+    pageToApp: deps.pageToApp,
   };
 
   // What is learnt of files an action's hotkey is pressed on.

@@ -313,6 +313,11 @@ export interface ActionDeps {
   cantRun?: (toolId: string) => CantRun | null;
   /** The app a page opened now goes back to (handBackName), if any. */
   cameFrom?: () => string | null;
+  /** Passes a page of the main window to the app itself, when the screen
+   *  this call's effects go to isn't the app's own: true if it took the
+   *  page (or dropped it, as the core stops), so no `openPage` effect is
+   *  added. Without it, or when it gives false, the screen is asked. */
+  pageToApp?: (request: OpenRequest) => boolean;
   /** What is pinned to the top, and what is never listed. */
   pins?: Pins;
   /** Does what an action's hotkey does (actionHotkey.ts). */
@@ -1983,10 +1988,13 @@ function countNote(jobs: readonly unknown[], verb: string, none: string) {
  * back if it was closed, and its page is told which route to open (a tool
  * in a new tab, History, Settings' modal). Offlane comes to the front,
  * except for a background tab, which opens behind whatever you were doing.
+ * Only the app's own screen can open its page; any other screen could only
+ * bring Offlane forward, on whatever page it was showing, so the page is
+ * passed to the app itself instead, and that screen is asked for nothing.
  */
 export function openInMainWindow(
   path: string,
-  deps: Pick<ActionDeps, 'fx' | 'cameFrom'>,
+  deps: Pick<ActionDeps, 'fx' | 'cameFrom' | 'pageToApp'>,
   {
     background = false,
     items,
@@ -2012,6 +2020,7 @@ export function openInMainWindow(
     ...(link && start && { start }),
     ...(from !== null && { from }),
   };
-  deps.fx.add({ kind: 'openPage', request });
+  // The panel hides either way, as it does for a page its screen opens.
+  if (!deps.pageToApp?.(request)) deps.fx.add({ kind: 'openPage', request });
   return { kind: 'done', hide: true };
 }

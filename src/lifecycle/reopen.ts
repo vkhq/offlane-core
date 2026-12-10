@@ -4,7 +4,8 @@
 // running after the app quits; so opening Offlane again from the Dock, the
 // Finder, Spotlight or a launcher, an offlane:// link, or files opened with
 // it, may reach the core rather than the app, or reach the core with no app
-// running at all. None of these is the core's to answer: each is passed on to
+// running at all. So may a page the core's launcher opened while its screen
+// was not the app's own. None of these is the core's to answer: each is passed on to
 // the app (the `app:open` event) if the app follows it, and otherwise the app
 // is started and told once it does, so the person's click is never lost to a
 // process with no window. Once the core is stopping, nothing is passed on and
@@ -14,6 +15,7 @@
 // app, so its tests run under plain Node.
 
 import type { AppOpenRequest } from '../../shared/core/topics';
+import type { OpenRequest } from '../../shared/launcher/types';
 import type { Command } from '../lifecycle';
 import { AGENT_LABEL, LOGIN_ARG } from './login';
 
@@ -60,7 +62,8 @@ type Pending = { request: AppOpenRequest; at: number };
 
 /**
  * Passes each request on to the app, or keeps it, in order, while the app is
- * started. A link or files kept are told once the app follows `app:open`; a
+ * started. A link, files or a page kept are told once the app follows
+ * `app:open`; a
  * request kept longer than `PENDING_MS`, or pushed out by `PENDING_MAX` newer
  * ones, is dropped.
  */
@@ -111,6 +114,14 @@ export class AppOpener {
     const files = paths.filter(isFullPath).slice(0, FILES_MAX);
     if (files.length === 0) return;
     this.#ask({ kind: 'files', files });
+  }
+
+  /** The launcher opened a page of the main window on a screen that isn't
+   *  the app's own. Each is kept on its own, never merged with another:
+   *  each names its own tool and files. The request is the core's, built
+   *  from checked items, so it is passed on as it is. */
+  page(request: OpenRequest): void {
+    this.#ask({ kind: 'page', request });
   }
 
   /** A client started following `app:open`: if it is the app, it is told
