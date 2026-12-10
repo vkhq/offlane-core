@@ -5,11 +5,17 @@ import type { CallContext } from '../../../src/api/method';
 import { Registry } from '../../../src/api/registry';
 import {
   addLauncherMethods,
+  type LauncherMethodsService,
   launcherMethods,
 } from '../../../src/methods/launcher';
+import { LauncherScreens } from '../../../src/launcher/screen';
 import { errorCodes } from '../../../shared/core/errors';
-import { launcherMethodNames } from '../../../shared/core/launcherApi';
-import { localOwner, ownerKey } from '../../../shared/core/owner';
+import {
+  launcherMethodNames,
+  type LauncherScreenRequest,
+} from '../../../shared/core/launcherApi';
+import { connectionOf, localOwner, ownerKey } from '../../../shared/core/owner';
+import type { LauncherSettingsState } from '../../../shared/launcher/types';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
 import {
   grantableScopes,
@@ -735,6 +741,69 @@ describe('the launcher as methods', () => {
     assert.deepEqual(
       calls.filter((one) => one.name === 'deepLink'),
       [{ name: 'deepLink', args: [url] }],
+    );
+  });
+});
+
+describe('a run, by the connection that made it', () => {
+  test('what launcher.run asks of a screen goes to its caller’s screen, not to one attached after', async () => {
+    const fake = fakeLauncherService();
+    const asked: { connection: string; request: LauncherScreenRequest }[] = [];
+    const screens: LauncherScreens = new LauncherScreens({
+      emit: (topic, data, owner) => {
+        if (topic !== 'launcher:screen') return;
+        const request = data as LauncherScreenRequest;
+        const connection = connectionOf(owner);
+        asked.push({ connection, request });
+        // Only the native panel is showing, and answers.
+        if (connection === 'n1' && request.request === 'effects') {
+          screens.carriedOut('n1', request.id, true);
+        }
+      },
+      joined: () => {},
+      hidden: () => {},
+      dropViews: () => {},
+      menu: () => {
+        throw new Error('Not asked here.');
+      },
+      settings: () => ({ enabled: true }) as LauncherSettingsState,
+      log: () => {},
+      info: () => {},
+    });
+    let hid: boolean | null = null;
+    const service = {
+      ...fake.service,
+      // A run that hides the panel part way, as a snippet that reads the
+      // selection does.
+      run: async () => {
+        hid = await screens.carryOut([{ kind: 'hide' }]);
+        return { value: { kind: 'done', hide: true }, effects: [] };
+      },
+    } as LauncherMethodsService;
+    const registry = new Registry({ hidden: ['/Users/someone'] });
+    addLauncherMethods(registry, { service, screens });
+    const nativeCall: CallContext = {
+      ...context({ kind: 'launcher' }),
+      owner: ownerKey('n1', 0),
+    };
+    const appCall: CallContext = { ...app, owner: ownerKey('app1', 0) };
+    await registry.call('launcher.attach', nativeCall, undefined);
+    await registry.call('launcher.attach', appCall, undefined);
+    const outcome = await registry.call(
+      'launcher.run',
+      nativeCall,
+      goodParams['launcher.run'],
+    );
+    assert.ok('result' in outcome, JSON.stringify(outcome));
+    assert.equal(hid, true);
+    assert.deepEqual(
+      asked
+        .filter(({ request }) => request.request === 'effects')
+        .map(({ connection, request }) => ({
+          connection,
+          effects: request.request === 'effects' ? request.effects : null,
+        })),
+      [{ connection: 'n1', effects: [{ kind: 'hide' }] }],
     );
   });
 });

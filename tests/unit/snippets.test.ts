@@ -23,6 +23,7 @@ import {
 import { LauncherScreens } from '../../src/launcher/screen';
 import type { LauncherSettingsState } from '../../shared/launcher/types';
 import type { LauncherScreenRequest } from '../../shared/core/launcherApi';
+import { connectionOf } from '../../shared/core/owner';
 import { LauncherStore } from '../../src/launcher/store';
 import { Views } from '../../src/launcher/views';
 import { checkItemId, checkRunRequest } from '../../shared/launcher/commands';
@@ -565,6 +566,89 @@ describe('snippets', () => {
       { kind: 'hide' },
       { kind: 'paste', content: { text: '“the word”' }, cursorBack: 0 },
     ]);
+    assert.equal(
+      calls.some((one) => one.startsWith('copy')),
+      false,
+    );
+    snippets.stop();
+  });
+
+  test('run from the native launcher while the desktop app’s screen attached after it, it is pasted there, at once', async (t) => {
+    // No request may wait out its time: with the clock stopped, one that
+    // went to the desktop app's screen, which isn't showing, never ends.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const read: number[] = [];
+    const native = {
+      probeStatus: (permission: string) =>
+        permission === 'accessibility' ? 'granted' : 'unknown',
+      secureInput: () => false,
+      frontmostApp: () => ({ pid: 4242, bundleId: 'app.text', name: 'Text' }),
+      selectedText: (pid: number) => {
+        read.push(pid);
+        return 'the word';
+      },
+    };
+    const requests: { connection: string; request: LauncherScreenRequest }[] =
+      [];
+    // Only the native panel answers: the desktop app's isn't showing.
+    const screens: LauncherScreens = new LauncherScreens({
+      emit: (topic, data, owner) => {
+        if (topic !== 'launcher:screen') return;
+        const request = data as LauncherScreenRequest;
+        const connection = connectionOf(owner);
+        requests.push({ connection, request });
+        if (connection === 'n1' && request.request === 'effects') {
+          screens.carriedOut('n1', request.id, true);
+        }
+      },
+      joined: () => {},
+      hidden: () => {},
+      dropViews: () => {},
+      menu: unusedMenu,
+      settings: () => ({ enabled: true }) as LauncherSettingsState,
+      native: () => native,
+      log: () => {},
+      info: () => {},
+    });
+    screens.attachConnection('n1', 'native');
+    screens.attachConnection('c1', 'classic');
+    // The desktop app's screen says it can't paste: not the native run's say.
+    screens.context('c1', {
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+    });
+    const { face } = screens;
+    const { create, run, idOf, calls, snippets } = await setUp({
+      use: {
+        pasteReady: () => face.pasteReady(),
+        selectedText: () => face.selectedText(),
+        paste: (content, back) =>
+          screens.carryOut([{ kind: 'paste', content, cursorBack: back }]),
+        hidePanel: async () => {
+          await screens.carryOut([{ kind: 'hide' }]);
+        },
+      },
+    });
+    await create({ name: 'Quote', text: '“{selection}”' });
+    const done = await screens.runFor('n1', () =>
+      run(idOf('Quote'), 'insert-snippet'),
+    );
+    assert.deepEqual(done, { kind: 'done', hide: true });
+    assert.deepEqual(read, [4242]);
+    assert.deepEqual(
+      requests.filter(({ connection }) => connection === 'c1'),
+      [],
+    );
+    assert.deepEqual(
+      requests.flatMap(({ request }): unknown[] =>
+        request.request === 'effects' ? request.effects : [request],
+      ),
+      [
+        { kind: 'hide' },
+        { kind: 'paste', content: { text: '“the word”' }, cursorBack: 0 },
+      ],
+    );
     assert.equal(
       calls.some((one) => one.startsWith('copy')),
       false,

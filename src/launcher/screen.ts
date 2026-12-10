@@ -23,6 +23,16 @@
 // and what is selected, are the core's to know: it answers them itself, from
 // its native part, and what such a screen says of them is not taken.
 //
+// A run belongs to the screen that made it. The desktop app's screen may
+// attach after the native launcher's, and the native panel still runs what
+// the person chose in it: what that run asks of a screen (effects carried
+// out part way, what is selected, whether a paste can be made) goes to the
+// screen on the run's own connection, never to the one attached last, which
+// may not be showing. A screen replaced by another's is kept for its own
+// runs until its connection closes; one that has gone ends what its runs
+// ask at once. Work outside a run (timers, hotkeys, the menu) goes to the
+// screen attached last.
+//
 // What the service tells its screen as the panel shows (a copied link, the
 // front app, runs that ended, what is held, files found) is also kept here
 // until the panel hides, as the page keeps it, so a search can be answered
@@ -32,6 +42,7 @@
 // No Electron import: the hub and the service come in as functions, so the
 // tests run under plain Node.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 
 import {
@@ -132,6 +143,23 @@ interface Pending {
   settle: (value: unknown) => void;
   fallback: unknown;
   timer: NodeJS.Timeout;
+  /** Asked for a run of the screen's own connection: it still waits once
+   *  another screen has replaced this one. */
+  forRun: boolean;
+}
+
+/** What a run asks of the screen it belongs to. */
+type RunFace = Pick<
+  LauncherFace,
+  'canPaste' | 'pasteReady' | 'trusted' | 'selectedText'
+> & { carryOut: CarryOut };
+
+/** A run under way for a connection that is a screen. */
+interface Run {
+  screen: ConnectedScreen;
+  /** Until the call that made it has answered: work it started that goes
+   *  on after (a timer it set) is no longer the run's. */
+  open: boolean;
 }
 
 export interface LauncherScreensDeps {
@@ -163,6 +191,9 @@ export interface LauncherScreensDeps {
   native?: () => ScreenNative | null;
   /** For the core's log. */
   log?: (line: string) => void;
+  /** For the core's log, at info: which screen is the launcher's, and what
+   *  a run whose screen has gone didn't wait for. */
+  info?: (line: string) => void;
   /** For tests: shorter waits. */
   waits?: Partial<Waits>;
   firstPaintMs?: number;
@@ -210,6 +241,11 @@ const NOT_ASKED = 'Nothing was asked by that id.';
 export class LauncherScreens {
   readonly #deps: LauncherScreensDeps;
   #current: Screen | null = null;
+  /** Every connection that attached and is still open, by connection: the
+   *  current screen, and those replaced since, kept for their own runs. */
+  readonly #screens = new Map<string, ConnectedScreen>();
+  /** The run under way in this call's async context, if any. */
+  readonly #runs = new AsyncLocalStorage<Run>();
   #closed = false;
   /** The connection the service's views and search are for, if any. */
   #viewsFor: string | null = null;
@@ -223,18 +259,77 @@ export class LauncherScreens {
 
   /** What the service asks: the screen of the moment, or the safe answer. */
   readonly face: LauncherFace;
-  /** Carries effects out on the screen of the moment; with none, nothing is
-   *  carried out, and a paste wasn't made. */
-  readonly carryOut: CarryOut = (effects) =>
-    this.#current ? this.#current.carryOut(effects) : Promise.resolve(false);
+  /** Carries effects out on the screen of the run under way, or else on
+   *  the screen of the moment; with none, nothing is carried out, and a
+   *  paste wasn't made. */
+  readonly carryOut: CarryOut = (effects) => {
+    const run = this.#runFace();
+    if (run) return run.carryOut(effects);
+    return this.#current
+      ? this.#current.carryOut(effects)
+      : Promise.resolve(false);
+  };
+
+  /** What a run whose screen has gone is answered: the safe answers, at
+   *  once, and the log says so. */
+  readonly #lost: RunFace = {
+    canPaste: () => false,
+    pasteReady: () => false,
+    trusted: () => false,
+    selectedText: () => {
+      this.#info("A run's screen has gone: nothing selected is read.");
+      return Promise.resolve(null);
+    },
+    carryOut: () => {
+      this.#info("A run's screen has gone: its effects aren't carried out.");
+      return Promise.resolve(false);
+    },
+  };
 
   constructor(deps: LauncherScreensDeps) {
     this.#deps = deps;
     this.face = faceSlot(
       () => this.#current?.face ?? null,
+      () => this.#runFace(),
       (channel, data) => this.#told(channel, data),
       () => this.rowContext(),
     );
+  }
+
+  /**
+   * Runs `fn`, a call made on `connection`, as that connection's run: if it
+   * is a screen, what the call asks of a screen until it has answered goes
+   * to that screen alone, however many have attached since. A connection
+   * that is no screen asks the screen of the moment, as before. What `fn`
+   * gives back, or throws, is the caller's as it is.
+   */
+  runFor<T>(connection: string, fn: () => T): T {
+    const screen = this.#screens.get(connection);
+    if (!screen) return fn();
+    const run: Run = { screen, open: true };
+    let result: T;
+    try {
+      result = this.#runs.run(run, fn);
+    } catch (error) {
+      run.open = false;
+      throw error;
+    }
+    if (!isThenable(result)) {
+      run.open = false;
+      return result;
+    }
+    // The caller is handed this promise, and so handles its rejection.
+    return Promise.resolve(result).finally(() => {
+      run.open = false;
+    }) as T;
+  }
+
+  /** What the run under way asks: its own screen's answers, the safe ones
+   *  if that screen has gone, or undefined outside a run. */
+  #runFace(): RunFace | undefined {
+    const run = this.#runs.getStore();
+    if (!run?.open) return undefined;
+    return run.screen.gone ? this.#lost : run.screen.forRun;
   }
 
   /** The screen in this process, which answers the service itself. */
@@ -257,6 +352,10 @@ export class LauncherScreens {
     const now = this.#current;
     this.#current = null;
     now?.leave(false);
+    // Those replaced earlier end too: none of their runs waits on.
+    for (const screen of this.#screens.values()) screen.leave(false);
+    this.#screens.clear();
+    if (now) this.#changed(now, null);
   }
 
   /** A connection is the launcher's screen from now on. One already that
@@ -265,12 +364,20 @@ export class LauncherScreens {
   attachConnection(connection: string, kind: LauncherKind = 'classic'): void {
     if (this.#closed) throw new Error('Offlane is closing.');
     const owner = ownerKey(connection, SCREEN_PAGE);
-    const now = this.#current;
-    if (now instanceof ConnectedScreen && now.connection === connection) {
-      this.#current = null;
-      this.#leave(now, false);
+    const was = this.#current;
+    const earlier = this.#screens.get(connection);
+    if (earlier) {
+      // What it was asked under its earlier attach ends: a run of that one
+      // is answered at once, never by the screen started afresh.
+      this.#screens.delete(connection);
+      if (was === earlier) {
+        this.#current = null;
+        this.#leave(earlier, false);
+      } else earlier.leave(false);
     }
-    this.#join(new ConnectedScreen(connection, owner, this.#deps, kind));
+    const screen = new ConnectedScreen(connection, owner, this.#deps, kind);
+    this.#screens.set(connection, screen);
+    this.#join(screen, was);
   }
 
   // --- What the panel was told this show, and searches answered in order --
@@ -424,9 +531,15 @@ export class LauncherScreens {
   forgetConnection(connection: string): void {
     if (this.#ordered?.connection === connection) this.#ordered = null;
     const now = this.#current;
+    const screen = this.#screens.get(connection);
+    this.#screens.delete(connection);
     if (now instanceof ConnectedScreen && now.connection === connection) {
       this.#current = null;
       this.#leave(now, false);
+      this.#changed(now, null);
+    } else {
+      // One replaced earlier: only its runs were left to it.
+      screen?.leave(false);
     }
     if (this.#viewsFor === connection) {
       this.#viewsFor = null;
@@ -479,14 +592,20 @@ export class LauncherScreens {
     this.#screen(connection).answer(id, 'choose', paths ?? []);
   }
 
+  /** What a screen says of itself, and what is selected. A screen since
+   *  replaced may still answer what one of its own runs asked was
+   *  selected; nothing else it says is taken. */
   context(connection: string, context: LauncherScreenContext): void {
-    const screen = this.#screen(connection);
-    // The answer is checked before anything it says is taken.
+    const screen = this.#answering(connection);
     const { selection } = context;
+    if (screen !== this.#current && !selection) {
+      throw new Error(NOT_THE_SCREEN);
+    }
+    // The answer is checked before anything it says is taken.
     if (selection) screen.check(selection.id, 'selection');
     screen.report(context);
     if (selection) screen.answer(selection.id, 'selection', selection.text);
-    if (context.openAtLogin !== undefined) {
+    if (context.openAtLogin !== undefined && screen === this.#current) {
       try {
         this.#deps.loginReported?.();
       } catch (error) {
@@ -495,8 +614,10 @@ export class LauncherScreens {
     }
   }
 
+  /** Effects were carried out: by the screen asked, which may since have
+   *  been replaced, for a run of its own. */
   carriedOut(connection: string, id: string, ok: boolean): void {
-    this.#screen(connection).answer(id, 'effects', ok);
+    this.#answering(connection).answer(id, 'effects', ok);
   }
 
   /** An overlay was pressed, on a row (`itemId`) or not (null): taken only
@@ -514,10 +635,13 @@ export class LauncherScreens {
 
   // ------------------------------------------------------------------------
 
-  #join(screen: Screen) {
+  /** `screen` is the current one from now on, in place of `was`, which the
+   *  log names; one still current is told it is replaced. */
+  #join(screen: Screen, was: Screen | null = this.#current) {
     const before = this.#current;
     this.#current = screen;
     if (before) this.#leave(before, true);
+    this.#changed(was, screen);
     try {
       this.#deps.joined();
       screen.face.publish('launcher:settings', this.#deps.settings());
@@ -556,6 +680,22 @@ export class LauncherScreens {
     return this.#screenOf(connection, true) as ConnectedScreen;
   }
 
+  /** The screen on `connection` that may answer what it was asked: the
+   *  current one, or one replaced since, for its own runs. */
+  #answering(connection: string): ConnectedScreen {
+    const screen = this.#screens.get(connection);
+    if (!screen) throw new Error(NOT_THE_SCREEN);
+    return screen;
+  }
+
+  /** Says in the log which launcher's screen is current now. */
+  #changed(was: Screen | null, now: Screen | null) {
+    if (was === now) return;
+    this.#info(
+      `The screen is now ${now?.kind ?? 'none'}, was ${was?.kind ?? 'none'}.`,
+    );
+  }
+
   #log(line: string) {
     try {
       (this.#deps.log ?? console.error)(`[launcher] ${line}`);
@@ -563,7 +703,21 @@ export class LauncherScreens {
       // A log that fails tells no one less.
     }
   }
+
+  #info(line: string) {
+    try {
+      (this.#deps.info ?? console.info)(`[launcher] ${line}`);
+    } catch {
+      // A log that fails tells no one less.
+    }
+  }
 }
+
+/** Whether a value is a promise, or anything awaited as one. */
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  (typeof value === 'object' || typeof value === 'function') &&
+  value !== null &&
+  typeof (value as { then?: unknown }).then === 'function';
 
 /** The screen in this process: the face and executor it was given. */
 class LocalScreen implements Screen {
@@ -587,6 +741,8 @@ class LocalScreen implements Screen {
 class ConnectedScreen implements Screen {
   readonly face: LauncherFace;
   readonly carryOut: CarryOut;
+  /** What a run of its own connection asks of it, current or not. */
+  readonly forRun: RunFace;
   readonly #owner: OwnerKey;
   readonly #deps: LauncherScreensDeps;
   readonly #waits: Waits;
@@ -609,6 +765,8 @@ class ConnectedScreen implements Screen {
       menuBar: false,
     };
   #painted = false;
+  /** Another screen replaced it: only its own runs still reach it. */
+  #stoodDown = false;
   #gone = false;
 
   constructor(
@@ -620,12 +778,9 @@ class ConnectedScreen implements Screen {
     this.#owner = owner;
     this.#deps = deps;
     this.#waits = { ...SCREEN_WAITS_MS, ...deps.waits };
-    this.carryOut = (effects: Effect[]) =>
-      this.#ask<boolean>('effects', false, (id) => ({
-        request: 'effects',
-        id,
-        effects,
-      }));
+    const asked = this.#pasting(false);
+    this.forRun = this.#pasting(true);
+    this.carryOut = asked.carryOut;
     this.face = {
       publish: (channel, data) => this.#emit(channel as LauncherTopic, data),
       visible: () => this.#context.visible,
@@ -680,21 +835,10 @@ class ConnectedScreen implements Screen {
           id,
           choice,
         })),
-      canPaste: () =>
-        this.#borrows() ? this.#coreTrusted() : this.#context.canPaste,
-      pasteReady: () =>
-        this.#borrows() ? this.#corePasteReady() : this.#context.pasteReady,
-      selectedText: () =>
-        this.#borrows()
-          ? Promise.resolve(this.#coreSelection())
-          : this.#ask<string | null>('selection', null, (id) => ({
-              request: 'selection',
-              id,
-            })),
-      trusted: (ask) => {
-        if (ask) this.#request({ request: 'askAccessibility' });
-        return this.#borrows() ? this.#coreTrusted() : this.#context.trusted;
-      },
+      canPaste: asked.canPaste,
+      pasteReady: asked.pasteReady,
+      selectedText: asked.selectedText,
+      trusted: asked.trusted,
       openAtLogin: () => this.#context.openAtLogin,
       setOpenAtLogin: (on) => this.#request({ request: 'openAtLogin', on }),
       afterFirstPaint: (fn) => {
@@ -716,6 +860,44 @@ class ConnectedScreen implements Screen {
         this.#showOverlay(view, onPress, onInput),
       hideOverlay: (id) => this.#hideOverlay(id),
     };
+  }
+
+  /** Whether a paste can be made, what is selected, and carrying effects
+   *  out: asked of it as the current screen, or for one of its own runs
+   *  (`forRun`), which it is still asked once replaced. */
+  #pasting(forRun: boolean): RunFace {
+    return {
+      canPaste: () =>
+        this.#borrows() ? this.#coreTrusted() : this.#context.canPaste,
+      pasteReady: () =>
+        this.#borrows() ? this.#corePasteReady() : this.#context.pasteReady,
+      selectedText: () =>
+        this.#borrows()
+          ? Promise.resolve(this.#coreSelection())
+          : this.#ask<string | null>(
+              'selection',
+              null,
+              (id) => ({ request: 'selection', id }),
+              forRun,
+            ),
+      trusted: (ask) => {
+        if (ask) this.#request({ request: 'askAccessibility' });
+        return this.#borrows() ? this.#coreTrusted() : this.#context.trusted;
+      },
+      carryOut: (effects: Effect[]) =>
+        this.#ask<boolean>(
+          'effects',
+          false,
+          (id) => ({ request: 'effects', id, effects }),
+          forRun,
+        ),
+    };
+  }
+
+  /** Whether it has gone: its connection closed, it attached again, or the
+   *  core is stopping. */
+  get gone(): boolean {
+    return this.#gone;
   }
 
   /** Whether this screen pastes with the core's Accessibility: the native
@@ -846,9 +1028,10 @@ class ConnectedScreen implements Screen {
     for (const id of this.#overlays.keys()) this.#dropOverlay(id);
   }
 
-  /** What the screen said of itself; the rest stays as it was. */
+  /** What the screen said of itself; the rest stays as it was. Once
+   *  replaced, nothing it says of itself is taken. */
   report(context: LauncherScreenContext): void {
-    if (this.#gone) return;
+    if (this.#gone || this.#stoodDown) return;
     const now = this.#context;
     if (context.visible !== undefined) now.visible = context.visible;
     if (context.canPaste !== undefined) now.canPaste = context.canPaste;
@@ -880,22 +1063,34 @@ class ConnectedScreen implements Screen {
     entry.onPress();
   }
 
+  /**
+   * It is no longer the current screen. Replaced by another (`replaced`),
+   * it stands down: it is told so, and its hotkeys, dialogs and overlays
+   * go, but its own runs may still ask it, and it answers them, until its
+   * connection closes. Otherwise it has gone, and all of it goes.
+   */
   leave(replaced: boolean): void {
     if (this.#gone) return;
     // Told while it is still the one addressed, before all is let go of.
-    if (replaced) this.#emit('launcher:detached', null);
-    this.#gone = true;
+    if (replaced && !this.#stoodDown) this.#emit('launcher:detached', null);
+    if (replaced) this.#stoodDown = true;
+    else this.#gone = true;
     // A map goes on past an entry deleted as it is reached.
-    for (const id of this.#pending.keys()) this.#settle(id, undefined);
+    for (const [id, pending] of this.#pending) {
+      if (this.#gone || !pending.forRun) this.#settle(id, undefined);
+    }
     this.#items.clear();
     this.#hotkey = null;
     // The screen takes its overlays away as it loses the core.
     this.#forgetOverlays();
+    // What it said of pasting stays true of it while its runs may ask.
+    const { canPaste, pasteReady, trusted } = this.#context;
+    const kept = !this.#gone;
     this.#context = {
       visible: false,
-      canPaste: false,
-      pasteReady: false,
-      trusted: false,
+      canPaste: kept && canPaste,
+      pasteReady: kept && pasteReady,
+      trusted: kept && trusted,
       openAtLogin: null,
       menuBar: false,
     };
@@ -931,14 +1126,18 @@ class ConnectedScreen implements Screen {
 
   /**
    * Asks the screen, and waits for its answer: `fallback` if it doesn't
-   * answer in time, or goes first. A screen already gone is not asked.
+   * answer in time, or goes first. A screen already gone is not asked, and
+   * one replaced is asked only for its own runs (`forRun`).
    */
   #ask<T>(
     kind: Kind,
     fallback: T,
     request: (id: string) => LauncherScreenRequest,
+    forRun = false,
   ): Promise<T> {
-    if (this.#gone) return Promise.resolve(fallback);
+    if (this.#gone || (this.#stoodDown && !forRun)) {
+      return Promise.resolve(fallback);
+    }
     // Not to be guessed: only the screen that was asked may answer, and an
     // answer to a dialog can choose the folder scripts run from.
     const id = randomBytes(9).toString('base64url');
@@ -953,6 +1152,7 @@ class ConnectedScreen implements Screen {
         settle: (value) => resolve(value as T),
         fallback,
         timer,
+        forRun,
       });
     });
     // The oldest still waiting goes first.
@@ -987,13 +1187,20 @@ class ConnectedScreen implements Screen {
  * The launcher's screen as the service asks it, before and after one is
  * there: with none, it shows nothing, holds no hotkey and is given no
  * choice, and work that waits for the first paint waits a second, as it
- * would after one.
+ * would after one. Whether a paste can be made, and what is selected, are
+ * asked of the run's own screen during a run (`run`).
  */
 function faceSlot(
   screen: () => LauncherFace | null,
+  run: () => RunFace | undefined,
   told: (channel: string, data: unknown) => void,
   rowContext: () => FooterContext,
 ): LauncherFace {
+  /** The run's own screen, or else the screen of the moment. */
+  const asked = (): Pick<
+    LauncherFace,
+    'canPaste' | 'pasteReady' | 'trusted' | 'selectedText'
+  > | null => run() ?? screen();
   return {
     publish: (channel, data) => {
       // Kept first: what is kept is never more than what was told.
@@ -1017,10 +1224,10 @@ function faceSlot(
     syncMenuBar: () => screen()?.syncMenuBar(),
     menuBarShown: () => screen()?.menuBarShown() ?? false,
     choose: (choice) => screen()?.choose(choice) ?? Promise.resolve([]),
-    canPaste: () => screen()?.canPaste() ?? false,
-    pasteReady: () => screen()?.pasteReady() ?? false,
-    selectedText: () => screen()?.selectedText() ?? Promise.resolve(null),
-    trusted: (ask) => screen()?.trusted(ask) ?? false,
+    canPaste: () => asked()?.canPaste() ?? false,
+    pasteReady: () => asked()?.pasteReady() ?? false,
+    selectedText: () => asked()?.selectedText() ?? Promise.resolve(null),
+    trusted: (ask) => asked()?.trusted(ask) ?? false,
     openAtLogin: (): OpenAtLogin | null => screen()?.openAtLogin() ?? null,
     setOpenAtLogin: (on) => screen()?.setOpenAtLogin(on),
     afterFirstPaint: (fn) => {

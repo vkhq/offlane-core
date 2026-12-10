@@ -43,8 +43,10 @@ function made(
 ) {
   const told: Told[] = [];
   const calls: string[] = [];
+  const infos: string[] = [];
   const screens = new LauncherScreens({
     loginReported,
+    info: (line) => void infos.push(line),
     emit: (topic, data, owner) => void told.push({ topic, data, owner }),
     joined: () => void calls.push('joined'),
     hidden: () => void calls.push('hidden'),
@@ -73,7 +75,7 @@ function made(
       )
       .map((one) => one.data as LauncherScreenRequest);
   const last = (connection: string) => asked(connection).at(-1);
-  return { screens, told, calls, asked, last, face: screens.face };
+  return { screens, told, calls, infos, asked, last, face: screens.face };
 }
 
 const idOf = (request: LauncherScreenRequest | undefined) => {
@@ -620,6 +622,260 @@ describe('a screen going', () => {
     screens.attach(face, async () => true);
     screens.attachConnection('c1');
     assert.ok(told.includes('launcher:detached'));
+  });
+});
+
+/** Whether a promise has settled once all that is due now has run: what
+ *  it gives, or WAITING if it is still waiting (on a timer, say). */
+const WAITING = Symbol('waiting');
+const soon = <T>(promise: Promise<T>) =>
+  Promise.race([
+    promise,
+    new Promise<typeof WAITING>((resolve) => setImmediate(resolve, WAITING)),
+  ]);
+
+describe('runs, by the screen whose connection made them', () => {
+  /** The native launcher attached first, and the desktop app's screen
+   *  after it, as the app takes the screen back when it connects. */
+  const both = (fake = fakeNative()) => {
+    const all = made({}, undefined, () => fake.native);
+    all.screens.attachConnection('n1', 'native');
+    all.screens.attachConnection('c1', 'classic');
+    return { ...all, fake };
+  };
+  const effectsOf = (requests: LauncherScreenRequest[]) =>
+    requests.filter((one) => one.request === 'effects');
+
+  test('a native run’s hide goes to the native screen, and is answered at once, though the desktop app’s attached after', async () => {
+    const { screens, face, asked, fake, told } = both();
+    // The native screen was told it was replaced, as before.
+    assert.ok(
+      told.some(
+        (one) =>
+          one.topic === 'launcher:detached' && connectionOf(one.owner) === 'n1',
+      ),
+    );
+    const ran = screens.runFor('n1', async () => {
+      const hiding = screens.carryOut([{ kind: 'hide' }]);
+      const request = asked('n1').at(-1);
+      assert.deepEqual(request?.request === 'effects' && request.effects, [
+        { kind: 'hide' },
+      ]);
+      screens.carriedOut('n1', idOf(request), true);
+      return { hid: await hiding, selected: await face.selectedText() };
+    });
+    assert.deepEqual(await soon(ran), { hid: true, selected: 'picked' });
+    // What is selected is read by the core, and neither screen is asked.
+    assert.deepEqual(fake.read, [501]);
+    assert.deepEqual(
+      asked('c1').filter(
+        (one) => one.request === 'effects' || one.request === 'selection',
+      ),
+      [],
+    );
+    assert.equal(
+      asked('n1').some((one) => one.request === 'selection'),
+      false,
+    );
+  });
+
+  test('what a run asked is still answered by its screen once another attaches; what wasn’t a run’s ends', async () => {
+    const { screens, face, last } = made(
+      {},
+      undefined,
+      () => fakeNative().native,
+    );
+    screens.attachConnection('n1', 'native');
+    const choosing = face.choose('files');
+    const ran = screens.runFor('n1', () =>
+      screens.carryOut([{ kind: 'paste', content: { text: 'x' } }]),
+    );
+    const id = idOf(last('n1'));
+    screens.attachConnection('c1');
+    assert.deepEqual(await choosing, []);
+    assert.equal(await soon(ran), WAITING);
+    // Another connection can't answer for it, nor it for another's.
+    assert.throws(() => screens.carriedOut('c1', id, true), /Nothing/);
+    assert.throws(() => screens.carriedOut('x9', id, true), /isn't/);
+    screens.carriedOut('n1', id, true);
+    assert.equal(await ran, true);
+    assert.throws(() => screens.carriedOut('n1', id, true), /Nothing/);
+  });
+
+  test('a desktop app run, once the native screen attached after it, asks its own screen what is selected', async () => {
+    const fake = fakeNative();
+    const { screens, face, last } = made({}, undefined, () => fake.native);
+    screens.attachConnection('c1');
+    screens.context('c1', { canPaste: true, pasteReady: true, trusted: true });
+    screens.attachConnection('n1', 'native');
+    fake.state.access = 'denied';
+    const ran = screens.runFor('c1', async () => ({
+      ready: face.pasteReady(),
+      selected: await face.selectedText(),
+    }));
+    const request = last('c1');
+    assert.equal(request?.request, 'selection');
+    // Only the answer is taken from a screen replaced: what it says of
+    // itself is refused, with or without one.
+    assert.throws(
+      () => screens.context('c1', { visible: true }),
+      /isn't the launcher's screen/,
+    );
+    screens.context('c1', {
+      visible: true,
+      selection: { id: idOf(request), text: 'mine' },
+    });
+    assert.deepEqual(await ran, { ready: true, selected: 'mine' });
+    assert.equal(face.visible(), false);
+    assert.deepEqual(fake.read, []);
+  });
+
+  test('a run whose screen has gone is answered at once with the safe answers, never by the screen of the moment', async (t) => {
+    // Nothing may wait out a request's time: with the clock stopped, a
+    // wait would never end.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { screens, face, asked, infos } = both();
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const ran = screens.runFor('n1', async () => {
+      await gate;
+      return {
+        hid: await screens.carryOut([{ kind: 'hide' }]),
+        selected: await face.selectedText(),
+        canPaste: face.canPaste(),
+        ready: face.pasteReady(),
+        trusted: face.trusted(true),
+      };
+    });
+    screens.forgetConnection('n1');
+    go();
+    assert.deepEqual(await soon(ran), {
+      hid: false,
+      selected: null,
+      canPaste: false,
+      ready: false,
+      trusted: false,
+    });
+    assert.deepEqual(effectsOf(asked('c1')), []);
+    assert.deepEqual(asked('c1'), []);
+    assert.equal(
+      infos.filter((line) => /run's screen has gone/.test(line)).length,
+      2,
+    );
+  });
+
+  test('a run’s request waiting as its screen goes, attaches again or the core stops, ends at once', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const going of ['closes', 'attaches again', 'core stops'] as const) {
+      const { screens, asked } = both();
+      const ran = screens.runFor('n1', () =>
+        screens.carryOut([{ kind: 'hide' }]),
+      );
+      assert.equal(effectsOf(asked('n1')).length, 1, going);
+      if (going === 'closes') screens.forgetConnection('n1');
+      if (going === 'attaches again') screens.attachConnection('n1', 'native');
+      if (going === 'core stops') screens.close();
+      assert.equal(await soon(ran), false, going);
+      // The screen started afresh is never asked for the old one's run.
+      assert.equal(effectsOf(asked('n1')).length, 1, going);
+      assert.deepEqual(effectsOf(asked('c1')), [], going);
+    }
+  });
+
+  test('during a native run, whether a paste can be made is the core’s own, even with the desktop app’s screen current', async () => {
+    const { screens, face, fake } = both();
+    screens.context('c1', {
+      canPaste: false,
+      pasteReady: false,
+      trusted: false,
+    });
+    const inRun = () =>
+      screens.runFor('n1', () => ({
+        canPaste: face.canPaste(),
+        ready: face.pasteReady(),
+        trusted: face.trusted(false),
+      }));
+    assert.deepEqual(inRun(), { canPaste: true, ready: true, trusted: true });
+    fake.state.secure = true;
+    assert.deepEqual(inRun(), { canPaste: true, ready: false, trusted: true });
+    fake.state.access = 'denied';
+    assert.deepEqual(inRun(), {
+      canPaste: false,
+      ready: false,
+      trusted: false,
+    });
+    // Outside a run, the desktop app's screen says for itself.
+    fake.state.access = 'granted';
+    fake.state.secure = false;
+    screens.context('c1', { pasteReady: true });
+    assert.equal(face.pasteReady(), true);
+    screens.context('c1', { pasteReady: false });
+    assert.equal(face.pasteReady(), false);
+  });
+
+  test('outside a run, and for a connection that is no screen, the screen of the moment is asked', async () => {
+    const { screens, face, asked, last } = both();
+    const outside = screens.carryOut([{ kind: 'hide' }]);
+    screens.carriedOut('c1', idOf(last('c1')), true);
+    assert.equal(await outside, true);
+    // The app's page on a connection of its own.
+    const page = screens.runFor('p1', () => face.selectedText());
+    assert.equal(last('c1')?.request, 'selection');
+    screens.context('c1', { selection: { id: idOf(last('c1')), text: 'p' } });
+    assert.equal(await page, 'p');
+    // Work a run left behind (a timer it set) goes on after it answered:
+    // that is no longer the run's.
+    let later: Promise<boolean> | null = null;
+    screens.runFor('n1', () => {
+      setImmediate(() => {
+        later = screens.carryOut([{ kind: 'sound', sound: 'listen-stop' }]);
+      });
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(later);
+    assert.equal(effectsOf(asked('c1')).length, 2);
+    assert.deepEqual(effectsOf(asked('n1')), []);
+    screens.carriedOut('c1', idOf(last('c1')), true);
+    assert.equal(await later, true);
+  });
+
+  test('what a run gives back or throws is its caller’s, and a run that threw is over', async () => {
+    const { screens, last, asked } = both();
+    assert.equal(
+      screens.runFor('n1', () => 7),
+      7,
+    );
+    assert.throws(
+      () =>
+        screens.runFor('n1', () => {
+          throw new Error('no');
+        }),
+      /no/,
+    );
+    await assert.rejects(
+      screens.runFor('n1', async () => {
+        throw new Error('later');
+      }),
+      /later/,
+    );
+    // None of them is under way: this goes to the screen of the moment.
+    void screens.carryOut([{ kind: 'hide' }]);
+    assert.equal(last('c1')?.request, 'effects');
+    assert.deepEqual(effectsOf(asked('n1')), []);
+  });
+
+  test('the log says when the screen changes, from which launcher to which', () => {
+    const { screens, infos } = made();
+    screens.attachConnection('n1', 'native');
+    screens.attachConnection('c1');
+    // One replaced going changes nothing current.
+    screens.forgetConnection('n1');
+    screens.forgetConnection('c1');
+    assert.deepEqual(infos, [
+      '[launcher] The screen is now native, was none.',
+      '[launcher] The screen is now classic, was native.',
+      '[launcher] The screen is now none, was classic.',
+    ]);
   });
 });
 

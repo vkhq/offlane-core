@@ -179,6 +179,7 @@ export type LauncherScreenMethods = Pick<
   | 'refused'
   | 'ordered'
   | 'rowContext'
+  | 'runFor'
 >;
 
 /** What the search answered in order needs beside the service: the tools
@@ -744,7 +745,7 @@ export function launcherMethods({
   /** The service keeps one set of views and one search: a call that uses
    *  them makes them its connection's, and they go when it closes. */
   const views = (ctx: CallContext) => screens.usesViews(connection(ctx));
-  return [
+  const methods = [
     launcherMethod('launcher.state', none, () => service.state()),
     launcherMethod('launcher.search', checkSearch, (request, ctx) => {
       views(ctx);
@@ -1449,6 +1450,18 @@ export function launcherMethods({
     ),
     ...accessMethods(access),
   ];
+  // Each call is a run of the connection it came on: what it asks of a
+  // screen goes to that connection's own, if it is one, never to another
+  // attached since. Attaching is the exception: it makes the screen.
+  return methods.map((method) =>
+    method.name === 'launcher.attach'
+      ? method
+      : defineMethod({
+          ...method,
+          run: (ctx, params) =>
+            screens.runFor(connection(ctx), () => method.run(ctx, params)),
+        }),
+  );
 }
 
 /** Adds the launcher's methods to `registry`. */
