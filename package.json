@@ -1,6 +1,6 @@
 {
   "name": "offlane-core",
-  "version": "1.20.4",
+  "version": "1.20.5",
   "private": true,
   "description": "The background process behind Offlane: its tools, jobs and data, served to the app and other clients on this Mac.",
   "license": "GPL-3.0-or-later",
