@@ -235,10 +235,19 @@ export function matchScore(query: string, item: Matchable): number {
 }
 
 /** A fuzzy match of the query in `text`, from 0 to 1: forgives letters
- *  left out ("trnscribe" still finds Transcribe). */
+ *  left out ("trnscribe" still finds Transcribe). Only a match that starts
+ *  a word counts: one begun in the middle of a word and picked out across
+ *  the next ("comp" in "extraCt audiO as MP3") is noise. */
 function fuzzy(query: string, text: string): number {
-  return fuzzysort.single(query, text)?.score ?? 0;
+  const found = fuzzysort.single(query, text);
+  if (!found) return 0;
+  const first = found.indexes[0];
+  return first === undefined || startsWord(text, first) ? found.score : 0;
 }
+
+/** Whether the letter at `at` starts a word of `text`. */
+const startsWord = (text: string, at: number) =>
+  at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]);
 
 /** Whether two short texts are the same but for one slip: a letter wrong,
  *  missing or added, or two neighbours swapped. */
