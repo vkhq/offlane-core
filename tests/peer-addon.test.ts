@@ -311,10 +311,14 @@ test(
       clients.adhoc(socketPath);
       await waitFor(() => turnedAway.length >= 2);
       assert.equal(admitted.length, 1, 'nc and an ad hoc build are not let in');
-      assert.deepEqual(turnedAway, [
-        'A connection was turned away: unknown-code.',
-        'A connection was turned away: unknown-code.',
-      ]);
+      // Each says why its code isn't known; the words depend on the Mac.
+      assert.equal(turnedAway.length, 2);
+      for (const line of turnedAway) {
+        assert.match(
+          line,
+          /^A connection was turned away: unknown-code \(.+\)\.$/,
+        );
+      }
     } finally {
       await core.close();
     }
