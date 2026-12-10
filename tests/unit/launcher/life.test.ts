@@ -304,7 +304,10 @@ let made = 0;
  * The core as its own process puts it together: the launcher's service on,
  * with no screen, starting with the core. `prepare` runs before that start.
  */
-function headless(prepare: (core: Core, dir: string) => void): Headless {
+function headless(
+  prepare: (core: Core, dir: string) => void,
+  env: NodeJS.ProcessEnv = {},
+): Headless {
   const dir = path.join(home, `c${(made += 1)}`);
   mkdirSync(path.join(dir, 'userData'), { recursive: true });
   const shown: string[] = [];
@@ -360,7 +363,7 @@ function headless(prepare: (core: Core, dir: string) => void): Headless {
     pageOpen: (owner) => connectionOf(owner) !== LOCAL_CONNECTION,
     tempDir: dir,
     feed: null,
-    env: {},
+    env,
   });
   cleanups.push(() => core.shutdown());
   prepare(core, dir);
@@ -1018,6 +1021,28 @@ describe(
         hotkey: null,
       });
       assert.ok('result' in menu, 'the menu answers');
+    });
+
+    test('the Offlane Account row is listed while sign-in is on, as it is by default, and not once a run turns it off', async () => {
+      const ctx: CallContext = {
+        principal: { kind: 'app' },
+        scopes: new Set(['launcher']),
+        owner: localOwner(1),
+        signal: new AbortController().signal,
+        audit: () => {},
+      };
+      const listed = async (env: NodeJS.ProcessEnv) => {
+        const { core } = headless(() => {}, env);
+        const found = await core.registry.call('launcher.search', ctx, {
+          requestId: 1,
+          query: 'Offlane Account',
+        });
+        assert.ok('result' in found, JSON.stringify(found));
+        const { items } = found.result as { items: { item: { id: string } }[] };
+        return items.some(({ item }) => item.id === 'command:account');
+      };
+      assert.equal(await listed({}), true);
+      assert.equal(await listed({ OFFLANE_ACCOUNTS: '0' }), false);
     });
   },
 );

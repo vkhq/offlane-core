@@ -145,9 +145,12 @@ describe('the account in the composed core', () => {
   });
 
   for (const packaged of [true, false]) {
-    test(`sign-in is off in a ${packaged ? 'packaged' : 'source'} core: unavailable, the rest refused, nothing asked or kept`, async () => {
+    test(`turned off for a run, sign-in is off in a ${packaged ? 'packaged' : 'source'} core: unavailable, the rest refused, nothing asked or kept`, async () => {
       const network = withoutNetwork();
-      const { core, told, wake, accountDir } = composed({ packaged });
+      const { core, told, wake, accountDir } = composed({
+        packaged,
+        env: { OFFLANE_ACCOUNTS: '0' },
+      });
       try {
         core.start();
         await settle();
@@ -176,13 +179,14 @@ describe('the account in the composed core', () => {
     });
   }
 
-  test('turned on for a run, a source core signs in on staging and a packaged one on the real project', async () => {
+  test('on by default, a source core signs in on staging and a packaged one on the real project', async () => {
     const network = withoutNetwork();
-    const env = { OFFLANE_ACCOUNTS: '1' };
     try {
-      for (const [packaged, project] of [
-        [false, CLOUD_PROJECTS.staging],
-        [true, CLOUD_PROJECTS.prod],
+      for (const [packaged, project, env] of [
+        [false, CLOUD_PROJECTS.staging, {}],
+        [true, CLOUD_PROJECTS.prod, {}],
+        // Asking for it by name, as runs did before it was on, changes nothing.
+        [false, CLOUD_PROJECTS.staging, { OFFLANE_ACCOUNTS: '1' }],
       ] as const) {
         const { core, told, accountDir } = composed({ packaged, env });
         try {
@@ -225,7 +229,7 @@ describe('the account in the composed core', () => {
   test('Erase All leaves nothing of a kept session, with sign-in on or off', async () => {
     const network = withoutNetwork();
     try {
-      for (const env of [{ OFFLANE_ACCOUNTS: '1' }, {}]) {
+      for (const env of [{}, { OFFLANE_ACCOUNTS: '0' }]) {
         const { core, accountDir } = composed({ packaged: false, env });
         try {
           mkdirSync(accountDir, { recursive: true });

@@ -34,7 +34,12 @@ import {
 import { grantableScopes, scopes } from '../../../shared/core/scopes';
 import { isTopic, topicRules } from '../../../shared/core/topics';
 import { createAccountService } from '../../../src/account';
-import { CLOUD_PROJECTS, type CloudConfig } from '../../../src/account/cloud';
+import {
+  CLOUD_PROJECTS,
+  type CloudConfig,
+  type CloudEnv,
+  cloudConfig,
+} from '../../../src/account/cloud';
 import type { RestFetch } from '../../../src/account/firebaseRest';
 import type { SessionSealer } from '../../../src/account/session';
 import type { CallContext } from '../../../src/api/method';
@@ -116,7 +121,8 @@ let made = 0;
  *  fake of the sign-in service; no timer ever fires. */
 function rig(
   options: {
-    accounts?: 'on' | 'off';
+    /** The run's switches; sign-in is on unless they turn it off. */
+    env?: CloudEnv;
     /** Awaited before the person is looked up, as the session is kept. */
     lookup?: () => Promise<void>;
     /** Awaited before the code is traded. */
@@ -169,10 +175,7 @@ function rig(
     throw new Error('Not part of this test.');
   };
   const told: AccountState[] = [];
-  const config: CloudConfig = {
-    ...CLOUD_PROJECTS.staging,
-    accounts: options.accounts ?? 'on',
-  };
+  const config: CloudConfig = cloudConfig(false, options.env ?? {});
   const account = createAccountService({
     config,
     dir,
@@ -624,18 +627,20 @@ describe('the account as methods', () => {
   });
 });
 
+/** The switch a run that must make no account request turns sign-in off
+ *  with. */
+const OFF: CloudEnv = { OFFLANE_ACCOUNTS: '0' };
+
 describe('with sign-in turned off', () => {
   test('the state is unavailable, and the topic says the same', async () => {
-    const { call, account, told } = rig({ accounts: 'off' });
+    const { call, account, told } = rig({ env: OFF });
     await account.start();
     assert.deepEqual(value(await call('account.get')), { kind: 'unavailable' });
     assert.deepEqual(told, [{ kind: 'unavailable' }]);
   });
 
   test('every other method is refused, and nothing is asked, kept or timed', async () => {
-    const { call, account, told, requests, timers, dir } = rig({
-      accounts: 'off',
-    });
+    const { call, account, told, requests, timers, dir } = rig({ env: OFF });
     await account.start();
     for (const name of METHODS.filter((n) => n !== 'account.get')) {
       const error = errorOf(await call(name, GOOD[name]));
@@ -657,7 +662,7 @@ describe('with sign-in turned off', () => {
     await on.account.settled();
     on.account.stop();
     const off = createAccountService({
-      config: { ...CLOUD_PROJECTS.staging, accounts: 'off' },
+      config: cloudConfig(false, OFF),
       dir: on.dir,
       sealer,
       fetch: async () => {
@@ -761,7 +766,7 @@ describe('the account in the API schema', () => {
     const on = rig();
     await on.signIn();
     await on.call('account.signOut');
-    const off = rig({ accounts: 'off' });
+    const off = rig({ env: OFF });
     await off.account.start();
     const states = [...on.told, ...off.told];
     assert.deepEqual([...new Set(states.map((state) => state.kind))].sort(), [

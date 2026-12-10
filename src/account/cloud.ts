@@ -5,9 +5,11 @@
 // never touches real accounts. `OFFLANE_CLOUD=prod|staging` picks one by
 // name for a run.
 //
-// Sign-in ships turned off. `OFFLANE_ACCOUNTS=1` turns it on for one run;
-// without it the account makes no request, keeps no file and starts no
-// timer, and every face is told it is unavailable.
+// Sign-in is on unless `OFFLANE_ACCOUNTS=0` turns it off for one run. The
+// switch is kept for a run that must make no account request at all, such
+// as the tests and the recordings: with it off the account makes no request,
+// keeps no file and starts no timer, and every face is told it is
+// unavailable.
 //
 // Pure: the build and the environment are passed in.
 
@@ -63,9 +65,12 @@ export function cloudName(packaged: boolean, env: CloudEnv): CloudName {
   return packaged ? 'prod' : 'staging';
 }
 
-/** Whether sign-in is on in this run: only when asked for by exactly `1`. */
+/** Whether sign-in is on in this run: always, unless turned off by exactly
+ *  `0`, which a run that must make no account request (the tests, the
+ *  recordings) asks for. Any other value leaves it on, so a mistyped switch
+ *  never takes sign-in away from the person. */
 export function accountsSwitch(env: CloudEnv): 'off' | 'on' {
-  return env.OFFLANE_ACCOUNTS === '1' ? 'on' : 'off';
+  return env.OFFLANE_ACCOUNTS === '0' ? 'off' : 'on';
 }
 
 /** The whole of it for one run. */

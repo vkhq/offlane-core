@@ -116,27 +116,30 @@ describe('where the website is', () => {
 });
 
 describe('the switch for sign-in', () => {
-  test('off unless the run asks with exactly 1', () => {
-    assert.equal(accountsSwitch({}), 'off');
-    for (const odd of ['', '0', 'true', 'on', 'yes', '1 ', '11']) {
-      assert.equal(accountsSwitch({ OFFLANE_ACCOUNTS: odd }), 'off', odd);
-    }
+  test('on unless the run turns it off with exactly 0', () => {
+    assert.equal(accountsSwitch({}), 'on');
     assert.equal(accountsSwitch({ OFFLANE_ACCOUNTS: '1' }), 'on');
+    for (const odd of ['', 'false', 'no', 'off', ' 0', '0 ', '00']) {
+      assert.equal(accountsSwitch({ OFFLANE_ACCOUNTS: odd }), 'on', odd);
+    }
+    assert.equal(accountsSwitch({ OFFLANE_ACCOUNTS: '0' }), 'off');
   });
 
-  test('off in a packaged app and in a run from source alike', () => {
-    assert.equal(cloudConfig(true, {}).accounts, 'off');
-    assert.equal(cloudConfig(false, {}).accounts, 'off');
-    // Choosing a project doesn't turn it on.
-    assert.equal(cloudConfig(true, { OFFLANE_CLOUD: 'prod' }).accounts, 'off');
+  test('on in a packaged app and in a run from source alike', () => {
+    assert.equal(cloudConfig(true, {}).accounts, 'on');
+    assert.equal(cloudConfig(false, {}).accounts, 'on');
+    // Choosing a project doesn't turn it off.
+    assert.equal(cloudConfig(true, { OFFLANE_CLOUD: 'prod' }).accounts, 'on');
+    assert.equal(cloudConfig(true, { OFFLANE_ACCOUNTS: '0' }).accounts, 'off');
+    assert.equal(cloudConfig(false, { OFFLANE_ACCOUNTS: '0' }).accounts, 'off');
   });
 
   test('the whole config for a run', () => {
-    assert.deepEqual(cloudConfig(false, { OFFLANE_ACCOUNTS: '1' }), {
+    assert.deepEqual(cloudConfig(false, {}), {
       ...CLOUD_PROJECTS.staging,
       accounts: 'on',
     });
-    assert.deepEqual(cloudConfig(true, {}), {
+    assert.deepEqual(cloudConfig(true, { OFFLANE_ACCOUNTS: '0' }), {
       ...CLOUD_PROJECTS.prod,
       accounts: 'off',
     });

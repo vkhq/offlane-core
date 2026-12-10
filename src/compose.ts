@@ -1213,8 +1213,8 @@ export function composeCore(options: ComposeOptions): Core {
   });
   addUsageMethods(registry, { usage });
 
-  // The person's Offlane account. Sign-in is off unless this run turns it
-  // on, and while it is off nothing is made: no file, timer or request.
+  // The person's Offlane account. Sign-in is on unless this run turns it
+  // off, and while it is off nothing is made: no file, timer or request.
   // The refresh token is sealed with the Keychain's key and kept in the
   // account's own folder, which only this service writes.
   const account = createAccountService({

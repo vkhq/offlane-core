@@ -709,6 +709,8 @@ export async function startLauncherTestServer(
       tempDir: path.join(folder, 'tmp'),
       feed: null,
       // None of the development switches: the server is the same each run.
+      // Sign-in is on, as in the app, so the Offlane Account row is listed;
+      // nothing is asked of the account's service unless a client signs in.
       env: {},
       launcherFinders: fixtureFinders(home),
       ...(options.usage && { launcherUsage: options.usage }),
