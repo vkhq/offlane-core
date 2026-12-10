@@ -876,3 +876,41 @@ describe('quicklinks by tag', () => {
     );
   });
 });
+
+describe('the row selected as the panel shows', () => {
+  const seenRun: LauncherItem = {
+    id: 'run:r0',
+    source: 'run',
+    title: 'Muted clip.mov',
+    actions: ['open', 'reveal', 'hold', 'copy-file'],
+  };
+  const selected = (fixture: Fixture) =>
+    orderedAnswer(inputs(fixture).core).selected;
+  const main = { items: [app('Safari', 0.9)] };
+
+  test('with nothing typed, the newest run that ended since it last showed', () => {
+    assert.equal(
+      selected({
+        query: '',
+        main,
+        shown: { finished: [finishedRun, seenRun] },
+      }),
+      'run:r1',
+    );
+  });
+
+  test('without one, as it always was', () => {
+    assert.equal(selected({ query: '', main }), undefined);
+    // Rows seen in an earlier show don't take it again.
+    assert.equal(
+      selected({ query: '', main, shown: { finished: [seenRun] } }),
+      undefined,
+    );
+  });
+
+  test('not while something is typed or held', () => {
+    const shown = { finished: [finishedRun] };
+    assert.equal(selected({ query: 'saf', main, shown }), undefined);
+    assert.equal(selected({ query: '', main, shown, held }), undefined);
+  });
+});

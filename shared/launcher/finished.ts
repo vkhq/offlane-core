@@ -100,3 +100,17 @@ export function firstSelected(items: readonly LauncherItem[]): number {
   const at = items.findIndex((item) => item.source !== 'run' || item.fresh);
   return at === -1 ? 0 : at;
 }
+
+/**
+ * The row the empty launcher selects as it shows, by id, when that isn't
+ * simply its first: the newest run that ended since the panel last showed,
+ * so ⌘C copies what it made and ⇥ holds it without ↑ first. Null when
+ * there is none, and the selection is as it always was. Given the rows of
+ * the Just Finished section, newest first.
+ */
+export function freshRunSelected(
+  finished: readonly LauncherItem[],
+): string | null {
+  const newest = finished[0];
+  return newest?.source === 'run' && newest.fresh ? newest.id : null;
+}

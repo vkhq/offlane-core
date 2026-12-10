@@ -18,6 +18,7 @@ import {
   checkRunRequest,
   describeActions,
 } from '../../shared/launcher/commands';
+import { freshRunSelected, runItemId } from '../../shared/launcher/finished';
 import { heldRowId } from '../../shared/launcher/held';
 import { quickJobActions, sizesSaid } from '../../shared/launcher/quickJobs';
 import { namedFacts, quickActions } from '../../shared/launcher/heldRows';
@@ -336,6 +337,67 @@ describe('with the launcher closed', () => {
       quick.list().map(({ state }) => state),
       ['done', 'running'],
     );
+  });
+});
+
+describe('the row selected as the panel next shows', () => {
+  /** The panel shows: what it is handed first, its cards then its rows. */
+  const show = (quick: QuickRuns, state: { open: boolean }) => {
+    state.open = true;
+    quick.list();
+    return freshRunSelected(quick.finished());
+  };
+  const hide = (quick: QuickRuns, state: { open: boolean }) => {
+    state.open = false;
+    quick.closed();
+  };
+
+  test('the newest run that ended since it last showed, once', () => {
+    const { quick, end, state } = setup({ open: true });
+    const first = quick.start({ toolId: 'mute-video', paths: ['/a.mov'] });
+    end('0', { status: 'done' });
+    // Ended with the panel open: its card said so.
+    assert.equal(show(quick, state), null);
+    hide(quick, state);
+    // Shown again: the run's row is first, and selected.
+    assert.equal(show(quick, state), runItemId(first));
+    hide(quick, state);
+    // And again with nothing new: as it always was.
+    assert.equal(show(quick, state), null);
+    assert.equal(quick.finished()[0]?.id, runItemId(first));
+    hide(quick, state);
+    // A newer run ends while the panel shows: next time its row takes the
+    // selection, not the older one's.
+    show(quick, state);
+    const second = quick.start({ toolId: 'mute-video', paths: ['/b.mov'] });
+    end('1', { status: 'done' });
+    quick.list();
+    hide(quick, state);
+    assert.equal(show(quick, state), runItemId(second));
+    assert.deepEqual(
+      quick.finished().map(({ id }) => id),
+      [runItemId(second), runItemId(first)],
+    );
+  });
+
+  test('one that ended while it was hidden: its card first, then its row', () => {
+    const { quick, end, state } = setup({ open: true });
+    const id = quick.start({ toolId: 'mute-video', paths: ['/a.mov'] });
+    hide(quick, state);
+    end('0', { status: 'done' });
+    assert.equal(show(quick, state), null);
+    assert.equal(quick.list()[0].state, 'done');
+    hide(quick, state);
+    assert.equal(show(quick, state), runItemId(id));
+  });
+
+  test('no run ended: as it always was', () => {
+    const { quick, state } = setup();
+    assert.equal(show(quick, state), null);
+    quick.start({ toolId: 'mute-video', paths: ['/a.mov'] });
+    hide(quick, state);
+    // Still going: a card, not a row.
+    assert.equal(show(quick, state), null);
   });
 });
 
