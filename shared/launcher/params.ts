@@ -524,12 +524,13 @@ export interface TypedRequest {
 }
 
 /** Main's answer: rows for the settings it read, for one hold and one
- *  text, each naming the row of a choice it replaces, if any. */
+ *  text, each naming the row of a choice it replaces, if any, or the row
+ *  it gives way to while that is listed. */
 export interface TypedAnswer {
   requestId: number;
   holdId: string | null;
   text: string;
-  rows: { item: LauncherItem; replaces?: string }[];
+  rows: { item: LauncherItem; replaces?: string; yields?: string }[];
   /** Why there is none: "The video is only 0:42 long". */
   note?: string;
 }

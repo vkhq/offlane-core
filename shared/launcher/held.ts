@@ -98,10 +98,16 @@ export interface HeldRow {
 
 /** A section's rows, with those for settings typed first, in Do Now,
  *  which comes first; a choice's row that says the same as one gives way
- *  to it, so nothing is listed twice. */
+ *  to it, so nothing is listed twice. A row typed that would only open its
+ *  tool gives way in turn to that tool's own row in Open to Adjust, while
+ *  that is listed (`yields`). */
 export function withTyped(
   sections: readonly { heading: string; items: LauncherItem[] }[],
-  typed: readonly { item: LauncherItem; replaces?: string }[],
+  typed: readonly {
+    item: LauncherItem;
+    replaces?: string;
+    yields?: string;
+  }[],
 ): { heading: string; items: LauncherItem[] }[] {
   if (typed.length === 0) return [...sections];
   const replaced = new Set(typed.flatMap(({ replaces }) => replaces ?? []));
@@ -112,11 +118,17 @@ export function withTyped(
       ...section,
       items: section.items.filter(({ id }) => !replaced.has(id)),
     }));
+  const listed = new Set(
+    rest.flatMap(({ items }) => items.map(({ id }) => id)),
+  );
+  const kept = typed.filter(
+    ({ yields }) => yields === undefined || !listed.has(yields),
+  );
   return [
     {
       heading: HEADINGS.now,
       items: [
-        ...typed.map(({ item }) => item),
+        ...kept.map(({ item }) => item),
         ...(now?.items ?? []).filter(({ id }) => !replaced.has(id)),
       ],
     },

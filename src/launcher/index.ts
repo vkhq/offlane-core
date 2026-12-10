@@ -3607,9 +3607,10 @@ export function createLauncherService(
         requestId,
         holdId,
         text,
-        rows: rows.map(({ row, replaces }) => ({
+        rows: rows.map(({ row, replaces, yields }) => ({
           item: heldItem(row),
           ...(replaces && { replaces }),
+          ...(yields && { yields }),
         })),
         ...(note && { note }),
       };
