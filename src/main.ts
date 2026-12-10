@@ -832,6 +832,10 @@ export async function runCore(
       launcher: true,
       launcherAlone: true,
       pageOpen: pageOpenInCore,
+      // A page the launcher opens on a screen that isn't the app's (the
+      // native launcher's) is the app's to open: passed on as links and
+      // files are, and dropped once the core is stopping.
+      openPageInApp: (request) => opener.page(request),
       eraseElsewhere: launcherSecret
         ? () => launcherSecret.replace()
         : undefined,

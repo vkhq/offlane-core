@@ -204,6 +204,49 @@ describe('passing what macOS asks on to the app', () => {
     assert.ok(!isFullPath('~/a'));
   });
 
+  test('passes a page on at once when the app follows', () => {
+    const o = opener();
+    o.follow();
+    o.it.page({ path: '/history', from: 'Safari' });
+    assert.deepEqual(o.told, [
+      { kind: 'page', request: { path: '/history', from: 'Safari' } },
+    ]);
+    assert.deepEqual(o.starts, []);
+  });
+
+  test('keeps each page and starts the app, then tells them once it follows', () => {
+    const o = opener();
+    const first = { path: '/video-to-gif', items: [], values: { fps: 10 } };
+    const second = { path: '/history' };
+    o.it.page(first);
+    o.it.page(second);
+    // Two pages are two, never merged as two reopens are.
+    o.it.page(second);
+    assert.equal(o.starts.length, 1);
+    assert.deepEqual(o.told, []);
+    assert.equal(o.it.pending.length, 3);
+    o.follow();
+    assert.deepEqual(o.told, [
+      { kind: 'page', request: first },
+      { kind: 'page', request: second },
+      { kind: 'page', request: second },
+    ]);
+    assert.deepEqual(o.it.pending, []);
+  });
+
+  test('drops a page that waited longer than 60 s', () => {
+    const o = opener();
+    o.it.page({ path: '/history' });
+    o.wait(PENDING_MS + 1);
+    o.follow();
+    assert.deepEqual(o.told, []);
+    // And once the core is stopping, a page is neither kept nor told.
+    o.it.stop();
+    o.it.page({ path: '/settings' });
+    assert.deepEqual(o.told, []);
+    assert.deepEqual(o.it.pending, []);
+  });
+
   test('a tell that throws is noted, and the rest are still told', () => {
     let calls = 0;
     const log: string[] = [];

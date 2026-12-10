@@ -869,6 +869,33 @@ describe('a quick conversion’s card', () => {
 });
 
 describe('opening a page in the main window', () => {
+  test('a page passed to the app is no effect, and the panel still hides', async () => {
+    const passed: unknown[] = [];
+    for (const taken of [true, false]) {
+      const { deps } = fakeDeps({
+        pageToApp: (request) => {
+          passed.push(request);
+          return taken;
+        },
+      });
+      const acted = await deps.fx.collect(() =>
+        openInMainWindow('/x', deps, { items: [], values: { a: 1 } }),
+      );
+      assert.deepEqual(acted.value, { kind: 'done', hide: true });
+      const request = {
+        path: '/x',
+        items: [],
+        values: { a: 1 },
+        from: 'Safari',
+      };
+      assert.deepEqual(
+        acted.effects,
+        taken ? [] : [{ kind: 'openPage', request }],
+      );
+    }
+    assert.equal(passed.length, 2);
+  });
+
   test('carries the files and values only together, and a link’s start', async () => {
     const { deps } = fakeDeps();
     const acted = await deps.fx.collect((): RunResult => {
