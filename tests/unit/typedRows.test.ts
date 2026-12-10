@@ -99,6 +99,28 @@ describe('settings typed, as rows', () => {
     assert.deepEqual(held.typed('mp3').rows, []);
   });
 
+  test('Video to GIF typed gives way to its own row in Open to Adjust', () => {
+    const { held, state } = holding();
+    held.hold(['/v/clip.mov'], 'drop');
+    const [typed] = held.typed('gif').rows;
+    const own = state()?.rows.find(
+      (row) => row.toolId === 'video-to-gif' && row.section === 'adjust',
+    );
+    assert.ok(own);
+    assert.equal(typed.yields, own.id);
+    // Listed as the panel lists it: once, under Open to Adjust.
+    const current = state();
+    assert.ok(current);
+    const listed = withTyped(
+      heldSections(current, 'gif'),
+      [typed].map(({ row, yields }) => ({ item: heldItem(row), yields })),
+    ).filter(({ items }) => items.length > 0);
+    assert.deepEqual(
+      listed.map(({ heading, items }) => [heading, items.map(({ id }) => id)]),
+      [['Open to Adjust', [own.id]]],
+    );
+  });
+
   test('“comp” with a video held lists what compresses, not Extract Audio', () => {
     const { held, state } = holding();
     held.hold(['/v/clip.mov'], 'drop');
@@ -115,6 +137,17 @@ describe('settings typed, as rows', () => {
     );
     assert.ok(found.includes('compress-video'));
     assert.ok(!found.includes('extract-audio'));
+  });
+
+  test('a typed row that runs at once gives way to nothing', () => {
+    const { held } = holding();
+    held.hold(['/v/clip.mov'], 'drop');
+    const [trim] = held.typed('0:10-0:25').rows;
+    assert.equal(trim.row.does, 'run');
+    assert.equal(trim.yields, undefined);
+    const [speed] = held.typed('1.6x').rows;
+    assert.equal(speed.row.does, 'run');
+    assert.equal(speed.yields, undefined);
   });
 
   test('run: with the values main read, never any from the page', async () => {
@@ -193,6 +226,45 @@ describe('where typed rows go', () => {
       ],
     );
     assert.deepEqual(withTyped(sections, []), sections);
+  });
+
+  test('one that only opens goes while its tool’s own row is listed', () => {
+    const sections = [
+      { heading: 'Do Now', items: [item('mute')] },
+      { heading: 'Open to Adjust', items: [item('gif')] },
+    ];
+    const typed = [
+      { item: item('typed-gif'), yields: 'gif' },
+      { item: item('typed-trim') },
+    ];
+    const ids = (listed: ReturnType<typeof withTyped>) =>
+      listed.map(({ heading, items }) => [heading, items.map(({ id }) => id)]);
+    assert.deepEqual(ids(withTyped(sections, typed)), [
+      ['Do Now', ['typed-trim', 'mute']],
+      ['Open to Adjust', ['gif']],
+    ]);
+    // Its tool's row not listed (what was typed doesn't find it): it stays,
+    // so what was typed is still offered.
+    assert.deepEqual(
+      ids(withTyped([{ heading: 'Do Now', items: [item('mute')] }], typed)),
+      [['Do Now', ['typed-gif', 'typed-trim', 'mute']]],
+    );
+  });
+
+  test('a row typed that runs stays beside its tool’s own row', () => {
+    const sections = [
+      { heading: 'Do Now', items: [] },
+      { heading: 'Open to Adjust', items: [item('trim')] },
+    ];
+    assert.deepEqual(
+      withTyped(sections, [{ item: item('typed-trim') }]).map(
+        ({ heading, items }) => [heading, items.map(({ id }) => id)],
+      ),
+      [
+        ['Do Now', ['typed-trim']],
+        ['Open to Adjust', ['trim']],
+      ],
+    );
   });
 
   test('a typed editor runs with what was typed, never with nothing', () => {

@@ -23,6 +23,7 @@ import {
   goneNote,
   heldFileKey,
   heldFileTitle,
+  heldKindOf,
   type HeldFacts,
   type HeldFileAction,
   heldNote,
@@ -452,7 +453,7 @@ export class Held {
    * saying.
    */
   typed(text: string): {
-    rows: { row: HeldRow; replaces?: string }[];
+    rows: { row: HeldRow; replaces?: string; yields?: string }[];
     note?: string;
   } {
     // The same text read again (as what is learnt of the file comes) keeps
@@ -477,6 +478,9 @@ export class Held {
     const offered = this.deps.toolsFor(this.kinds());
     const turn = again ? this.typedTurn : ++this.typedTurn;
     const values = new Map<string, Values | 'length'>();
+    // Rows that would do no more than open their tool, by id, with the
+    // tool they open.
+    const bare = new Map<string, string>();
     const made = settings.flatMap((setting, at): HeldRow[] => {
       const tool = offered.find(({ id }) => id === setting.toolId);
       if (!tool) return [];
@@ -486,6 +490,9 @@ export class Held {
       );
       const id = heldRowId(state.id, typedKey(tool.id, turn, at));
       values.set(id, setting.needsLength ? 'length' : setting.values);
+      if (!setting.needsLength && Object.keys(setting.values).length === 0) {
+        bare.set(id, tool.id);
+      }
       return [
         {
           id,
@@ -540,7 +547,24 @@ export class Held {
             one.toolId === row.toolId &&
             one.choice === row.choice,
         );
-        return { row, ...(same && { replaces: same.id }) };
+        // One that only opens its tool, with nothing typed for it, says no
+        // more than the tool's own row in Open to Adjust, for all the
+        // files: it gives way to that, wherever that is listed.
+        const toolId = bare.get(row.id);
+        const opens =
+          toolId !== undefined && row.does === 'open'
+            ? state.rows.find(
+                (one) =>
+                  one.section === 'adjust' &&
+                  one.toolId === toolId &&
+                  !heldKindOf(one.id),
+              )
+            : undefined;
+        return {
+          row,
+          ...(same && { replaces: same.id }),
+          ...(opens && { yields: opens.id }),
+        };
       }),
       ...(note && { note }),
     };
