@@ -7,6 +7,7 @@ import type { FileKind } from '../../shared/fileKinds';
 import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import {
   heldItem,
+  heldSections,
   type HeldState,
   heldToolOf,
   withTyped,
@@ -96,6 +97,24 @@ describe('settings typed, as rows', () => {
     assert.deepEqual(held.typed('compress').rows, []);
     held.hold(['/v/clip.mov', '/a/song.mp3'], 'drop');
     assert.deepEqual(held.typed('mp3').rows, []);
+  });
+
+  test('“comp” with a video held lists what compresses, not Extract Audio', () => {
+    const { held, state } = holding();
+    held.hold(['/v/clip.mov'], 'drop');
+    const current = state();
+    assert.ok(current);
+    // Extract Audio is offered for the video, as MP3 among others.
+    assert.ok(
+      current.rows.some(
+        (row) => row.toolId === 'extract-audio' && row.choice === 'mp3',
+      ),
+    );
+    const found = heldSections(current, 'comp').flatMap(({ items }) =>
+      items.map(({ id }) => heldToolOf(id)),
+    );
+    assert.ok(found.includes('compress-video'));
+    assert.ok(!found.includes('extract-audio'));
   });
 
   test('run: with the values main read, never any from the page', async () => {

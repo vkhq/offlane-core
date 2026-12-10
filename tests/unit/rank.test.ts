@@ -107,6 +107,19 @@ describe('rank', () => {
     ]);
   });
 
+  test('a fuzzy match counts only where it starts a word', () => {
+    // Letters left out are forgiven at the start of a word...
+    assert.deepEqual(titles(rank('trnscribe', [tool('Transcribe')])), [
+      'Transcribe',
+    ]);
+    // ...but not letters picked out from the middle of one onwards:
+    // "comp" is in "extraCt audiO as MP3" only so.
+    assert.deepEqual(
+      titles(rank('comp', [tool('Extract Audio as MP3'), tool('Compress')])),
+      ['Compress'],
+    );
+  });
+
   test('equal scores are ordered by title', () => {
     assert.deepEqual(titles(rank('trim', items)), ['Trim Audio', 'Trim Video']);
     assert.deepEqual(titles(rank('cut', items)), ['Trim Audio', 'Trim Video']);
