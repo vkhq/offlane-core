@@ -40,7 +40,7 @@ import {
   SECRET_BYTES,
 } from './transport/handshake';
 import { Limits } from './transport/limits';
-import type { PeerInfo, VerifyPeer } from './transport/peer';
+import type { PeerInfo, PeerRefusal, VerifyPeer } from './transport/peer';
 import { type CoreServer, listen } from './transport/server';
 import { Sessions } from './transport/session';
 
@@ -80,6 +80,8 @@ export type ServeOptions = {
   log: (line: string) => void;
   /** Another core now answers where clients look; this one should stop. */
   onLost: () => void;
+  /** Told each time a peer is turned away before anything it sent is read. */
+  onTurnedAway?: (why: PeerRefusal) => void;
   /** The folder the built core runs from, where its native parts are. */
   coreDir?: string;
   /** The MCP tools each AI app's grant may see and call. None if not given. */
@@ -377,6 +379,7 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
       packaged,
       verifyPeer,
       onConnection: sessions.serve,
+      onTurnedAway: options.onTurnedAway,
       onLost: () => {
         lost = true;
         closed = true;
@@ -456,6 +459,8 @@ export type ServeContext = {
   log: (line: string) => void;
   /** Stops the core: another took its socket. */
   lost: () => void;
+  /** Told each time a peer is turned away. */
+  turnedAway?: (why: PeerRefusal) => void;
   /** The environment the core was started with. */
   env?: Readonly<Record<string, string | undefined>>;
   /** The launcher's own secret, in a packaged core that has one. */
@@ -475,6 +480,7 @@ export const serveSocket = (
     keychain: context.keychain,
     log: context.log,
     onLost: context.lost,
+    onTurnedAway: context.turnedAway,
     env: context.env,
     launcherSecret: context.launcherSecret,
   });

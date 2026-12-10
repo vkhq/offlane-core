@@ -24,8 +24,14 @@ const PEER_CODES: ReadonlySet<string> = new Set<PeerCode>([
   'unknown',
 ]);
 
-/** A peer, as the check passed in found it when the connection was accepted. */
-export type PeerInfo = { uid: number; pid: number; code: PeerCode };
+/** A peer, as the check passed in found it when the connection was accepted.
+ *  `note`, for code that is `unknown`, says why for the log. */
+export type PeerInfo = {
+  uid: number;
+  pid: number;
+  code: PeerCode;
+  note?: string;
+};
 
 /**
  * Finds out who a freshly accepted socket belongs to. It runs at once, before
@@ -42,7 +48,15 @@ export type PeerRefusal = 'unreadable' | 'other-user' | 'unknown-code';
 
 export type PeerVerdict =
   | { admitted: true; peer: PeerInfo }
-  | { admitted: false; why: PeerRefusal };
+  | { admitted: false; why: PeerRefusal; note?: string };
+
+/** A note fit for the log: short, on one line, and only of the characters a
+ *  status, a signing identifier or a team id is written with. */
+const isNote = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= 200 &&
+  /^[A-Za-z0-9 .,;:()'’-]+$/.test(value);
 
 const isId = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -65,7 +79,7 @@ export function admitPeer(
   if (typeof found !== 'object' || found === null) {
     return { admitted: false, why: 'unreadable' };
   }
-  const { uid, pid, code } = found as Record<string, unknown>;
+  const { uid, pid, code, note } = found as Record<string, unknown>;
   if (
     !isId(uid) ||
     !isId(pid) ||
@@ -76,7 +90,9 @@ export function admitPeer(
   }
   if (uid !== core.uid) return { admitted: false, why: 'other-user' };
   if (core.packaged && code === 'unknown') {
-    return { admitted: false, why: 'unknown-code' };
+    return isNote(note)
+      ? { admitted: false, why: 'unknown-code', note }
+      : { admitted: false, why: 'unknown-code' };
   }
   return { admitted: true, peer: { uid, pid, code: code as PeerCode } };
 }

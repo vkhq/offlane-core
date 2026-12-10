@@ -331,6 +331,33 @@ test('a packaged core closes code it does not recognise', async () => {
   assert.equal(seen.connections.length, 0);
 });
 
+test('a peer turned away is logged with why, then told of, so the core can look at its bundle', async () => {
+  const file = await place();
+  const logged: string[] = [];
+  const told: string[] = [];
+  await start(file, {
+    verifyPeer: asPeer({
+      code: 'unknown',
+      note: 'it meets none of the requirements; signed as app.offlane.desktop by ABCDE12345',
+    }),
+    log: (line) => logged.push(line),
+    onTurnedAway: (why) => {
+      told.push(why);
+      throw new Error('a listener that fails');
+    },
+  });
+  const client = await dial(file);
+  await client.ended;
+  await until(() => told.length === 1);
+  assert.deepEqual(told, ['unknown-code']);
+  assert.ok(
+    logged.includes(
+      'A connection was turned away: unknown-code (it meets none of the requirements; signed as app.offlane.desktop by ABCDE12345).',
+    ),
+    logged.join('\n'),
+  );
+});
+
 test('an unpackaged core lets unknown code through to be asked for more', async () => {
   const file = await place();
   const { seen } = await start(file, {

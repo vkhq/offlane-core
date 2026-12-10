@@ -169,12 +169,15 @@ const ASKED: readonly Exclude<PeerCode, 'unknown'>[] = [
  * The peer as the first gate sees it, from what the addon's `peerOf` found
  * when asked with `[own, bridge, launcher]`. Its code names a program only
  * when its signature holds and it passes exactly that one requirement;
- * anything else, two or more included, is `unknown`. Null when the answer
- * can't be read.
+ * anything else, two or more included, is `unknown`, with a note of why for
+ * the log. Null when the answer can't be read.
  */
 export function peerFrom(found: unknown): PeerInfo | null {
   if (typeof found !== 'object' || found === null) return null;
-  const { uid, pid, valid, passes } = found as Record<string, unknown>;
+  const { uid, pid, valid, passes, status, team, id } = found as Record<
+    string,
+    unknown
+  >;
   if (!isId(uid) || !isId(pid)) return null;
   if (
     !Array.isArray(passes) ||
@@ -184,9 +187,48 @@ export function peerFrom(found: unknown): PeerInfo | null {
     return null;
   }
   const passed = ASKED.filter((_, i) => passes[i] === true);
-  const code: PeerCode =
-    valid === true && passed.length === 1 ? passed[0] : 'unknown';
-  return { uid, pid, code };
+  if (valid === true && passed.length === 1) {
+    return { uid, pid, code: passed[0] };
+  }
+  return {
+    uid,
+    pid,
+    code: 'unknown',
+    note: unknownNote({ valid, passed: passed.length, status, team, id }),
+  };
+}
+
+/**
+ * Why a peer's code wasn't recognised, for the log: its signature doesn't
+ * hold (with the status macOS gave), or it meets none or more than one of
+ * the requirements. Who signed it is said only as far as it reads as a team
+ * and an identifier.
+ */
+function unknownNote(found: {
+  valid: unknown;
+  passed: number;
+  status: unknown;
+  team: unknown;
+  id: unknown;
+}): string {
+  const signed =
+    typeof found.team === 'string' &&
+    TEAM.test(found.team) &&
+    typeof found.id === 'string' &&
+    found.id.length <= MAX_IDENTIFIER &&
+    IDENTIFIER.test(found.id)
+      ? `signed as ${found.id} by ${found.team}`
+      : 'signer not known';
+  if (found.valid !== true) {
+    const status =
+      typeof found.status === 'number' && Number.isSafeInteger(found.status)
+        ? `, status ${found.status}`
+        : '';
+    return `its signature doesn’t hold${status}; ${signed}`;
+  }
+  return found.passed === 0
+    ? `it meets none of the requirements; ${signed}`
+    : `it meets more than one requirement; ${signed}`;
 }
 
 /**

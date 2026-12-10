@@ -18,6 +18,9 @@ export type OpenAsked =
 export interface CoreHost {
   /** A packaged build, rather than one started from a checkout. */
   readonly packaged: boolean;
+  /** The app's version, as Electron loaded it with the code now running:
+   *  what the bundle on disk is compared with. None where not known. */
+  readonly appVersion?: string;
   /** The folder Offlane keeps its data in, and its logs folder, as Electron
    *  names them now. */
   getPath(name: 'userData' | 'logs'): string;
@@ -44,6 +47,7 @@ export interface CoreHost {
 export function electronHost(): CoreHost {
   return {
     packaged: app.isPackaged,
+    appVersion: app.getVersion(),
     getPath: (name) => app.getPath(name),
     moveProfile: (folder) => {
       // The session's data follows userData unless it was set on its own;

@@ -161,6 +161,51 @@ describe('the watch for a face', () => {
     assert.equal(w.started.length, STARTS_MAX);
   });
 
+  /** Starts the app as often as it may and lets the watch give up. */
+  async function giveUp(w: ReturnType<typeof watched>) {
+    w.watch.start();
+    await w.after(FACE_GRACE_MS);
+    for (let i = 0; i < STARTS_MAX; i += 1) await w.after(START_WAIT_MS);
+    assert.equal(w.watch.gaveUp, true);
+  }
+
+  test('giving up, it says what may have kept the app away', async () => {
+    const w = watched({
+      explain: () =>
+        '12 connection(s) were turned away, the last as unknown-code.',
+    });
+    await giveUp(w);
+    assert.equal(
+      w.logged.at(-1),
+      'No app or launcher connected after starting the app 3 times in 10 minutes; it won’t be started again by this core. 12 connection(s) were turned away, the last as unknown-code.',
+    );
+  });
+
+  test('Offlane updated beneath it, the core ends to start again instead of giving up', async () => {
+    const w = watched({ updated: () => true });
+    await giveUp(w);
+    assert.equal(w.watching(), false);
+    assert.equal(
+      w.logged.at(-1),
+      'No app or launcher connected after starting the app 3 times in 10 minutes; Offlane was updated, so this core ends to start again from the new version.',
+    );
+  });
+
+  test('a question that throws as it gives up doesn’t keep it from saying so', async () => {
+    const w = watched({
+      updated: () => {
+        throw new Error('no bundle');
+      },
+      explain: () => {
+        throw new Error('no count');
+      },
+    });
+    await giveUp(w);
+    assert.ok(
+      w.logged.at(-1)?.endsWith('it won’t be started again by this core.'),
+    );
+  });
+
   test('starts spread over more than ten minutes are not capped', async () => {
     const w = watched();
     w.watch.start();

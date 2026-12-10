@@ -6,10 +6,17 @@
 // older version than the app the person sees, and would start its workers
 // from files that are no longer its own.
 //
-// So the core notes the bundle it started from and looks again every few
-// minutes and whenever a client connects. A change is acted on only once it
-// has been seen twice, some seconds apart, so a copy still being made is
-// never taken for the new version, nor for a bundle that has gone.
+// So the core notes the bundle it started from and looks again every
+// minute, when the Mac wakes, whenever a client connects and whenever one is
+// turned away. A change is acted on only once it has been seen twice, some
+// seconds apart, so a copy still being made is never taken for the new
+// version, nor for a bundle that has gone.
+//
+// What is noted on disk may already be the new version: a core started while
+// the bundle was being swapped runs the old code from memory but finds the
+// new files once it is ready to look. So the version the process loaded is
+// given too, and a bundle on disk that says another counts as replaced from
+// the start.
 //
 // - Replaced: no new job is taken; jobs under way are let finish; after
 //   half an hour, downloads and installs are suspended to carry on after
@@ -26,7 +33,16 @@
 // run under plain Node with a fake clock and a fake bundle; `appBundle` is
 // the real one.
 
-import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  mkdirSync,
+  openSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { errorCodes, type CoreError } from '../../shared/core/errors';
@@ -41,8 +57,12 @@ export interface BundleIdentity {
   ino: number;
   size: number;
   mtimeMs: number;
-  /** As the bundle's Info.plist gives it; null where it can't be read. */
+  /** As the bundle's Info.plist gives it (CFBundleShortVersionString);
+   *  null where it can't be read. */
   version: string | null;
+  /** The bundle's build (CFBundleVersion), which every release changes;
+   *  null where it can't be read. */
+  build: string | null;
 }
 
 /** One look at the bundle: there (with what it is), gone, or not known
@@ -59,7 +79,8 @@ export function sameBundle(a: BundleIdentity, b: BundleIdentity): boolean {
     a.ino === b.ino &&
     a.size === b.size &&
     a.mtimeMs === b.mtimeMs &&
-    a.version === b.version
+    a.version === b.version &&
+    a.build === b.build
   );
 }
 
@@ -69,26 +90,49 @@ export function sameLook(a: BundleLook, b: BundleLook): boolean {
   return a.kind === b.kind;
 }
 
-/** What one look at the bundle means against the copy the core started
- *  from. */
+/**
+ * What one look at the bundle means against the copy the core started from.
+ * `running` is the version the process loaded, where known: a bundle that
+ * says another version has been replaced, even if it is the one first noted.
+ */
 export function compareBundle(
   noted: BundleIdentity,
   look: BundleLook,
+  running: string | null = null,
 ): 'same' | 'replaced' | 'gone' | 'unsure' {
   if (look.kind === 'unsure') return 'unsure';
   if (look.kind === 'gone') return 'gone';
-  return sameBundle(noted, look.id) ? 'same' : 'replaced';
+  if (!sameBundle(noted, look.id)) return 'replaced';
+  if (running && look.id.version && look.id.version !== running) {
+    return 'replaced';
+  }
+  return 'same';
+}
+
+/** Whether `text` reads as a version or a build number, and nothing else. */
+export const isVersion = (text: string): boolean =>
+  text.length > 0 && text.length <= 64 && /^[0-9A-Za-z.+-]+$/.test(text);
+
+/** The string an Info.plist gives for `key`, from its text, if it looks like
+ *  a version. */
+function plistString(text: string, key: string): string | null {
+  const found = new RegExp(
+    `<key>${key}</key>\\s*<string>([^<]{1,64})</string>`,
+  ).exec(text);
+  const value = found?.[1].trim();
+  return value && isVersion(value) ? value : null;
 }
 
 /** The version an Info.plist gives, from its text; null if it gives none
  *  that looks like one. */
 export function plistVersion(text: string): string | null {
-  const found =
-    /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]{1,64})<\/string>/.exec(
-      text,
-    );
-  const version = found?.[1].trim();
-  return version && /^[0-9A-Za-z.+-]+$/.test(version) ? version : null;
+  return plistString(text, 'CFBundleShortVersionString');
+}
+
+/** The build an Info.plist gives (CFBundleVersion), from its text; null if
+ *  it gives none that looks like one. */
+export function plistBuild(text: string): string | null {
+  return plistString(text, 'CFBundleVersion');
 }
 
 /** Errors that mean a file isn't there, rather than that the disk failed. */
@@ -135,8 +179,11 @@ export function appBundle(paths: { resourcesPath: string; execPath: string }): {
         const stats = statSync(archive);
         if (!stats.isFile()) return { kind: 'gone' };
         let version: string | null = null;
+        let build: string | null = null;
         try {
-          version = plistVersion(readStart(plist, PLIST_BYTES));
+          const text = readStart(plist, PLIST_BYTES);
+          version = plistVersion(text);
+          build = plistBuild(text);
         } catch {
           // A bundle without a readable Info.plist is told apart by its
           // archive alone.
@@ -149,6 +196,7 @@ export function appBundle(paths: { resourcesPath: string; execPath: string }): {
             size: stats.size,
             mtimeMs: stats.mtimeMs,
             version,
+            build,
           },
         };
       } catch (error) {
@@ -159,6 +207,72 @@ export function appBundle(paths: { resourcesPath: string; execPath: string }): {
       }
     },
   };
+}
+
+// --- Never in a loop ---------------------------------------------------------
+
+/** The note a core leaves, in its own folder, of the version it is starting
+ *  again for. */
+export const UPDATE_NOTE = 'updated';
+
+/** Leaves the note that the core is starting again for `version`. */
+export function noteUpdate(dir: string, version: string): void {
+  if (!isVersion(version)) return;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const fd = openSync(
+    path.join(dir, UPDATE_NOTE),
+    constants.O_WRONLY |
+      constants.O_CREAT |
+      constants.O_TRUNC |
+      constants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    writeSync(fd, version);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The version the last core started again for, or null; the note is taken
+ *  away either way, so it counts once. */
+export function takeUpdateNote(dir: string): string | null {
+  const file = path.join(dir, UPDATE_NOTE);
+  let text = '';
+  try {
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const buffer = Buffer.alloc(64);
+      text = buffer.subarray(0, readSync(fd, buffer, 0, 64, 0)).toString();
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // None, or a link: nothing to believe.
+  }
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // A folder in its place, say: it can't be a note, and is left alone.
+  }
+  return isVersion(text) ? text : null;
+}
+
+/**
+ * The version a core runs, as its bundle is to be compared with: the one the
+ * process loaded, unless the core before it already started again for the
+ * version now on disk and this one still says another. Then the two are
+ * written differently by design rather than stale, and starting again once
+ * more would only start a loop, so only a change of the bundle itself counts.
+ */
+export function runningVersion(
+  loaded: string | null,
+  onDisk: string | null,
+  startedAgainFor: string | null,
+): string | null {
+  if (!loaded || !isVersion(loaded)) return null;
+  if (onDisk && onDisk !== loaded && startedAgainFor === onDisk) return null;
+  return loaded;
 }
 
 // --- While a restart waits -------------------------------------------------
@@ -215,7 +329,7 @@ export interface WorkUnderWay {
 }
 
 /** How often the bundle is looked at with nothing else asking. */
-export const LOOK_EVERY_MS = 2 * 60_000;
+export const LOOK_EVERY_MS = 60_000;
 /** How long a change must last, seen again, before it is acted on. */
 export const SETTLE_MS = 20_000;
 /** How often work under way is counted while a restart waits for it. */
@@ -244,6 +358,11 @@ export const realClock: BundleClock = {
 export interface BundleWatchDeps {
   /** Looks at the bundle now. */
   look(): BundleLook;
+  /** The version the process loaded and runs; null where it isn't known,
+   *  so only a change from the first look counts. */
+  running?: string | null;
+  /** Told the version a restart onto a new one is for, as it is decided. */
+  updating?(to: string | null): void;
   /** Work under way now. */
   underWay(): WorkUnderWay;
   /** Refuses new work from now on. */
@@ -263,7 +382,8 @@ export interface BundleWatchDeps {
 export type BundleState = 'watching' | 'waiting' | 'restarting' | 'stopping';
 
 export interface BundleWatch {
-  /** Looks again now: a client has connected. */
+  /** Looks again now: a client has connected or been turned away, or the
+   *  Mac has woken. */
   check(): void;
   /** Restarts as if the bundle had been replaced: a newer client asked. */
   restart(): void;
@@ -283,6 +403,7 @@ export function watchBundle(deps: BundleWatchDeps): BundleWatch {
   const clock = deps.clock ?? realClock;
   const first = deps.look();
   const noted = first.kind === 'here' ? first.id : null;
+  const running = deps.running ?? null;
 
   let state: BundleState = 'watching';
   let changed = false;
@@ -394,15 +515,26 @@ export function watchBundle(deps: BundleWatchDeps): BundleWatch {
     deps.log(why);
     deps.holdNewWork();
     count();
+    if (state === 'waiting') {
+      deps.log('Waiting for the work under way to end first.');
+    }
   };
 
   const settle = (look: BundleLook) => {
-    const seen = noted ? compareBundle(noted, look) : 'unsure';
+    const seen = noted ? compareBundle(noted, look, running) : 'unsure';
     if (seen === 'gone') {
       deps.log('Offlane was moved or deleted; stopping.');
       stop();
-    } else if (seen === 'replaced') {
-      wait('A new version of Offlane is in place; restarting once work ends.');
+    } else if (seen === 'replaced' && look.kind === 'here') {
+      if (state !== 'watching' || closed) return;
+      const from = running ?? noted?.version ?? 'unknown';
+      const to = look.id.version ?? 'unknown';
+      try {
+        deps.updating?.(look.id.version);
+      } catch {
+        // Only a note against starting again in a loop; the restart goes on.
+      }
+      wait(`Offlane was updated (${from} → ${to}); starting again.`);
     }
   };
 
@@ -414,7 +546,7 @@ export function watchBundle(deps: BundleWatchDeps): BundleWatch {
     } catch {
       look = { kind: 'unsure' };
     }
-    const seen = compareBundle(noted, look);
+    const seen = compareBundle(noted, look, running);
     if (seen === 'unsure') return;
     changed = seen !== 'same';
     if (seen === 'same') {
@@ -444,6 +576,9 @@ export function watchBundle(deps: BundleWatchDeps): BundleWatch {
   }
 
   scheduleLook();
+  // Looked at again at once: a bundle that already says another version than
+  // the one running is a change, and starts settling now.
+  check();
 
   return {
     check,
