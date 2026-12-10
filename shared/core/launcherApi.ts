@@ -241,6 +241,11 @@ export interface NativeSearchAnswer {
   /** Slim Start: only the search field shows, and there are no rows,
    *  until something is typed. */
   slim?: true;
+  /** The row to select as the answer is first drawn, by id, when it isn't
+   *  the one a face would pick anyway: with nothing typed, the newest run
+   *  that ended since the panel last showed, so ⌘C and ⇥ act on what it
+   *  made at once. Without it, the selection is as it always was. */
+  selected?: string;
 }
 
 /** Each method's params and result. A method with no params takes nothing

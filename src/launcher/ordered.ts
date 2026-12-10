@@ -32,6 +32,7 @@ import {
   DEFAULT_NO_MATCH,
   fallbackItems,
 } from '../../shared/launcher/fallbacks';
+import { freshRunSelected } from '../../shared/launcher/finished';
 import { showsSlim } from '../../shared/launcher/panel';
 import {
   FINDER_REFUSED_ID,
@@ -106,6 +107,9 @@ export const SUGGESTED_TOOL_ORDER = [
   'tool:extract-audio',
   'tool:convert-audio',
 ] as const;
+
+/** The heading of the runs that ended lately, first in the empty launcher. */
+const JUST_FINISHED = 'Just Finished';
 
 /** What the footer calls ↵ on a file when it shows what can be done. */
 export const SHOW_ACTIONS = 'Show What Can Be Done';
@@ -619,7 +623,7 @@ function listedSections(input: OrderedInput): Section[] {
         },
       ]
     : [
-        { heading: 'Just Finished', items: [...shown.finished] },
+        { heading: JUST_FINISHED, items: [...shown.finished] },
         { heading: 'Permission Needed', items: allow },
         {
           heading: 'Clipboard',
@@ -824,6 +828,7 @@ export function orderedAnswer(
   });
   const filesSearched =
     !input.held && input.query.trim() !== '' && (!scope || scope === 'files');
+  const selected = firstSelectedOf(input, sections);
   return {
     done: !filesSearched || input.files.done,
     sections,
@@ -831,7 +836,22 @@ export function orderedAnswer(
     aliases,
     footers,
     secondary,
+    ...(selected !== null && { selected }),
   };
+}
+
+/**
+ * The row selected first, by id, where the rule isn't simply the first row:
+ * with nothing typed and nothing held, the newest run that ended since the
+ * panel last showed. Otherwise null, and a face selects as it always has.
+ */
+function firstSelectedOf(
+  input: OrderedInput,
+  sections: readonly Section[],
+): string | null {
+  if (input.held || input.query.trim() !== '') return null;
+  const finished = sections.find(({ heading }) => heading === JUST_FINISHED);
+  return freshRunSelected(finished?.items ?? []);
 }
 
 /**
