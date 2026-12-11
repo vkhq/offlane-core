@@ -6,14 +6,21 @@ import {
   addIndexFolder,
   belongsInIndex,
   changesToLook,
+  ACCESS_LOST_NOTE,
+  CAPPED_NOTE,
   cleanFolder,
-  hasShortWords,
-  indexQuery,
+  filesNote,
   indexRoots,
   isPackage,
+  leftOutOfHome,
+  listingNote,
+  lookPlan,
   LOW_DISK_BYTES,
   MAX_INDEX_FOLDERS,
+  NO_INDEX_NOTE,
+  NOTHING_YET,
   planFolder,
+  readLookState,
   RESUME_DISK_BYTES,
   rootOf,
   waitsForDisk,
@@ -182,35 +189,107 @@ describe('changes heard of', () => {
   });
 });
 
-describe('what is typed, as the index is asked', () => {
-  test('each word quoted, all of them needed', () => {
-    assert.deepEqual(indexQuery('tax 2024'), {
-      match: '"tax" AND "2024"',
-      narrow: [],
-    });
+describe('the home folder’s Library', () => {
+  test('is left out when reached from home, but not a folder added in it', () => {
+    const roots = [home, `${home}/Library/Mobile Documents/Notes`];
+    assert.ok(leftOutOfHome(`${home}/Library`, home, roots));
+    assert.ok(leftOutOfHome(`${home}/Library/Mail/V10/x.emlx`, home, roots));
+    assert.ok(
+      !leftOutOfHome(
+        `${home}/Library/Mobile Documents/Notes/a.txt`,
+        home,
+        roots,
+      ),
+    );
+    assert.ok(!leftOutOfHome(`${home}/Librarything.txt`, home, roots));
+    assert.ok(!leftOutOfHome(`${home}/Documents/Library/a.txt`, home, roots));
+  });
+});
+
+describe('what the files view says of the index', () => {
+  const progress = { ...NOTHING_YET, state: 'looking' as const, files: 48210 };
+
+  test('how far the first look is, while it runs', () => {
+    assert.equal(listingNote(48210), 'Listing your files… 48,210 so far');
+    assert.equal(
+      filesNote({
+        asked: true,
+        progress: { ...progress, firstLook: true },
+        accessLost: true,
+        capped: true,
+      }),
+      'Listing your files… 48,210 so far',
+    );
   });
 
-  test('nothing typed is taken for FTS5’s own syntax', () => {
-    assert.deepEqual(indexQuery('a"bc OR NEAR(x*'), {
-      match: '"a""bc" AND "NEAR(x*"',
-      narrow: ['or'],
-    });
+  test('then lost access, then too many matches, then nothing', () => {
+    const after = { asked: true, progress, capped: true };
+    assert.equal(filesNote({ ...after, accessLost: true }), ACCESS_LOST_NOTE);
+    assert.equal(filesNote({ ...after, accessLost: false }), CAPPED_NOTE);
+    assert.equal(
+      filesNote({ ...after, accessLost: false, capped: false }),
+      undefined,
+    );
   });
 
-  test('a word too short only narrows what a longer one found', () => {
-    assert.deepEqual(indexQuery('q3 report'), {
-      match: '"report"',
-      narrow: ['q3'],
-    });
-    assert.equal(indexQuery('q3'), null);
-    assert.equal(indexQuery('  '), null);
-    assert.ok(hasShortWords('/Users/me/Q3/report.pdf', ['q3']));
-    assert.ok(!hasShortWords('/Users/me/Q4/report.pdf', ['q3']));
+  test('before it is asked for, how to turn it on', () => {
+    assert.equal(
+      filesNote({
+        asked: false,
+        progress: NOTHING_YET,
+        accessLost: false,
+        capped: false,
+      }),
+      NO_INDEX_NOTE,
+    );
+  });
+});
+
+describe('a look carried on after a stop', () => {
+  const saved = {
+    generation: 1_765_450_000_000,
+    done: ['/Volumes/Archive'],
+    current: home,
+    pending: [`${home}/Documents`, `${home}/Pictures`],
+    unreadable: 2,
+  };
+
+  test('is read back only when whole and as it was written', () => {
+    assert.deepEqual(readLookState(JSON.stringify(saved)), saved);
+    for (const bad of [
+      null,
+      '',
+      'not json',
+      '[]',
+      JSON.stringify({ ...saved, generation: -1 }),
+      JSON.stringify({ ...saved, generation: 1.5 }),
+      JSON.stringify({ ...saved, done: ['relative'] }),
+      JSON.stringify({ ...saved, pending: ['/a/../b'] }),
+      JSON.stringify({ ...saved, pending: '/a' }),
+      JSON.stringify({ ...saved, current: 'x' }),
+      JSON.stringify({ ...saved, unreadable: '2' }),
+    ]) {
+      assert.equal(readLookState(bad), null, String(bad));
+    }
+    assert.deepEqual(
+      readLookState(JSON.stringify({ ...saved, current: null, pending: [] })),
+      { ...saved, current: null, pending: [] },
+    );
   });
 
-  test('a decomposed name matches what is typed composed', () => {
-    const typed = indexQuery('café');
-    assert.equal(typed?.match, '"café"');
-    assert.equal(indexQuery('café')?.match, typed?.match);
+  test('passes over what was done, and starts the folder under way from where it was', () => {
+    assert.deepEqual(
+      lookPlan([home, '/Volumes/Archive', '/Volumes/New'], saved),
+      [
+        { root: home, start: [`${home}/Documents`, `${home}/Pictures`] },
+        { root: '/Volumes/New', start: ['/Volumes/New'] },
+      ],
+    );
+    // Nothing saved: everything, whole.
+    assert.deepEqual(lookPlan([home], null), [{ root: home, start: [home] }]);
+    // A folder still to read that isn't inside its root is dropped.
+    assert.deepEqual(lookPlan([home], { ...saved, pending: ['/elsewhere'] }), [
+      { root: home, start: [home] },
+    ]);
   });
 });

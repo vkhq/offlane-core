@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -15,14 +15,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import type { FileSearchOptions } from '../../src/launcher/providers/files';
-import { searchFiles } from '../../src/launcher/providers/files';
+import { DatabaseSync } from 'node:sqlite';
+
 import {
   IgnoreFile,
   type KeepsFile,
 } from '../../src/launcher/providers/ignore';
 import type { Clock } from '../../src/launcher/scheduler';
-import { crawl } from '../../src/launcher/fileIndex/crawl';
+import { crawl, readFolderFromDisk } from '../../src/launcher/fileIndex/crawl';
 import {
   DISK_EVERY_MS,
   FileIndexer,
@@ -32,10 +32,21 @@ import {
 } from '../../src/launcher/fileIndex/indexer';
 import {
   INDEX_FILE,
+  META,
+  OLDER_FILE,
+} from '../../src/launcher/fileIndex/layout';
+import { openIndexReader } from '../../src/launcher/fileIndex/reader';
+import {
   type IndexEntry,
-  openFileIndex,
-} from '../../src/launcher/fileIndex/store';
+  openIndexWriter,
+} from '../../src/launcher/fileIndex/writer';
 import type { WatchTree } from '../../src/launcher/fileIndex/watch';
+import {
+  BATCHES_PER_SAVE,
+  type FileIndexProgress,
+  readLookState,
+} from '../../shared/launcher/fileIndex';
+import { CANDIDATE_CAP, rankFiles } from '../../shared/launcher/fileRank';
 
 const GB = 1024 ** 3;
 const made: string[] = [];
@@ -119,17 +130,19 @@ const noBreath = async () => {};
 function indexer(
   home: string,
   extra: Partial<FileIndexerDeps> = {},
+  dir = path.join(newDir(), 'launcher'),
 ): {
   index: FileIndexer;
   dir: string;
   clock: ReturnType<typeof fakeClock>;
   watch: ReturnType<typeof fakeWatch>;
   folders: string[];
+  reports: FileIndexProgress[];
 } {
-  const dir = path.join(newDir(), 'launcher');
   const clock = fakeClock();
   const watch = fakeWatch();
   const folders: string[] = [];
+  const reports: FileIndexProgress[] = [];
   const index = new FileIndexer({
     dir,
     home,
@@ -139,17 +152,58 @@ function indexer(
     clock,
     freeSpace: async () => 100 * GB,
     breathe: noBreath,
+    report: (progress) => void reports.push(progress),
     ...extra,
   });
-  return { index, dir, clock, watch, folders };
+  return { index, dir, clock, watch, folders, reports };
 }
 
-/** The paths found for `text`, sorted, from `home`. */
-const found = (index: FileIndexer, text: string, home: string) =>
-  index
-    .search(text, null)
-    .map((one) => path.relative(home, one.path))
-    .sort();
+/** The paths the index in `dir` finds for `text`, sorted, from `home`, as
+ *  the files view reads it: on a connection of its own. */
+function found(dir: string, text: string, home: string): string[] {
+  const reader = openIndexReader(dir);
+  if (!reader) return [];
+  try {
+    return rankFiles(text, reader.search(text, null).found, { base: home })
+      .map((one) => path.relative(home, one.path))
+      .sort();
+  } finally {
+    reader.close();
+  }
+}
+
+/** Makes the file an older Offlane kept in `dir`, of the first layout,
+ *  listing `entries`. */
+function olderIndex(dir: string, entries: IndexEntry[]): void {
+  mkdirSync(dir, { recursive: true });
+  const sql = new DatabaseSync(path.join(dir, OLDER_FILE));
+  sql.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE entry (
+      id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
+      folder INTEGER NOT NULL, mtime INTEGER, seen INTEGER NOT NULL);
+    CREATE VIRTUAL TABLE entry_text USING fts5(
+      name, dir, content = '', contentless_delete = 1,
+      tokenize = 'trigram remove_diacritics 1');
+    INSERT INTO meta (key, value) VALUES ('schema', '1');
+  `);
+  const add = sql.prepare(
+    'INSERT INTO entry (path, folder, mtime, seen) VALUES (?, ?, ?, 1)',
+  );
+  const text = sql.prepare(
+    'INSERT INTO entry_text (rowid, name, dir) VALUES (?, ?, ?)',
+  );
+  for (const one of entries) {
+    const { lastInsertRowid } = add.run(
+      one.path,
+      one.folder ? 1 : 0,
+      one.mtime,
+    );
+    text.run(lastInsertRowid, path.basename(one.path), path.dirname(one.path));
+  }
+  sql.close();
+}
 
 /** The fixture tree most tests look through. */
 const FIXTURE = [
@@ -169,8 +223,31 @@ const FIXTURE = [
 ];
 
 describe('the file index’s database', () => {
+  /** A writer and a reader of a new index in a folder of its own. */
+  async function both() {
+    const dir = newDir();
+    const db = await openIndexWriter(dir, false);
+    const reader = () => {
+      const one = openIndexReader(dir);
+      assert.ok(one);
+      return one;
+    };
+    const names = (text: string, within: string | null = null) => {
+      const read = reader();
+      try {
+        return rankFiles(text, read.search(text, within).found).map(
+          (one) => one.name,
+        );
+      } finally {
+        read.close();
+      }
+    };
+    return { dir, db, reader, names };
+  }
+
   test('a part of a name finds it, whatever its case or accents', async () => {
-    const db = await openFileIndex(newDir());
+    const { db, names } = await both();
+    db.setRoots(['/Users/me']);
     db.put(
       [
         {
@@ -184,20 +261,40 @@ describe('the file index’s database', () => {
       ],
       1,
     );
-    const names = (text: string) =>
-      db.search(text, null).map((one) => path.basename(one.path));
     assert.deepEqual(names('resume'), ['Résumé Final.pdf']);
     assert.deepEqual(names('SUMÉ fin'), ['Résumé Final.pdf']);
     assert.deepEqual(names('café'), ['Café Songs']);
     assert.deepEqual(names('nothing'), []);
-    // A word of the folders above finds what is inside, after a name.
-    assert.deepEqual(names('documents notes'), ['notes.txt']);
-    assert.deepEqual(names('music'), ['Café Songs']);
+    // Names that start with what was typed, even a word too short for the
+    // search inside names.
+    assert.deepEqual(names('no'), ['notes.txt']);
+    db.close();
+  });
+
+  test('a word that names a folder finds what is inside it', async () => {
+    const { db, names } = await both();
+    db.setRoots(['/Users/someone']);
+    db.put(
+      [
+        { path: '/Users/someone/Offlane', folder: true, mtime: 1 },
+        {
+          path: '/Users/someone/Offlane/papers/Plan.md',
+          folder: false,
+          mtime: 1,
+        },
+        { path: '/Users/someone/Other/Plan.md', folder: false, mtime: 1 },
+        { path: '/Users/someone/Offlane/notes.txt', folder: false, mtime: 1 },
+      ],
+      1,
+    );
+    assert.deepEqual(names('offlane plan'), ['Plan.md']);
+    // The folder looked in is never found by its own name: it holds all.
+    assert.deepEqual(names('someone plan'), []);
     db.close();
   });
 
   test('a search looks only inside the folder asked', async () => {
-    const db = await openFileIndex(newDir());
+    const { db, reader } = await both();
     db.put(
       [
         { path: '/Users/me/Documents/plan.txt', folder: false, mtime: 1 },
@@ -206,16 +303,64 @@ describe('the file index’s database', () => {
       ],
       1,
     );
+    const read = reader();
     assert.deepEqual(
-      db.search('plan', '/Users/me/Documents').map((one) => one.path),
+      read.search('plan', '/Users/me/Documents').found.map((one) => one.path),
       ['/Users/me/Documents/plan.txt'],
     );
-    assert.equal(db.search('plan', null).length, 3);
+    assert.equal(read.search('plan', null).found.length, 3);
+    read.close();
+    db.close();
+  });
+
+  test(`at most ${CANDIDATE_CAP} candidates, and it says there were more`, async () => {
+    const { db, reader } = await both();
+    const many: IndexEntry[] = Array.from(
+      { length: CANDIDATE_CAP + 100 },
+      (_, at) => ({
+        path: `/r/${at % 100}/a report ${at}.txt`,
+        folder: false,
+        mtime: at,
+      }),
+    );
+    for (let at = 0; at < many.length; at += 1000) {
+      db.put(many.slice(at, at + 1000), 1);
+    }
+    const read = reader();
+    const { found: some, capped } = read.search('report', null);
+    assert.equal(some.length, CANDIDATE_CAP);
+    assert.equal(capped, true);
+    assert.equal(read.search('report 5099', null).capped, false);
+    read.close();
+    db.close();
+  });
+
+  test('the newest files, never a folder', async () => {
+    const { db, reader } = await both();
+    db.put(
+      [
+        { path: '/r/old.txt', folder: false, mtime: 1 },
+        { path: '/r/new', folder: true, mtime: 9 },
+        { path: '/r/new/newest.txt', folder: false, mtime: 8 },
+        { path: '/r/none.txt', folder: false, mtime: null },
+      ],
+      1,
+    );
+    const read = reader();
+    assert.deepEqual(
+      read.newest(10, null).map((one) => one.name),
+      ['newest.txt', 'old.txt'],
+    );
+    assert.deepEqual(
+      read.newest(10, '/r/new').map((one) => one.name),
+      ['newest.txt'],
+    );
+    read.close();
     db.close();
   });
 
   test('a folder forgotten takes all inside it, and nothing beside it', async () => {
-    const db = await openFileIndex(newDir());
+    const { db, names } = await both();
     const entries: IndexEntry[] = [
       { path: '/a/b', folder: true, mtime: 1 },
       { path: '/a/b/one.txt', folder: false, mtime: 1 },
@@ -224,23 +369,21 @@ describe('the file index’s database', () => {
       { path: '/a/b.txt', folder: false, mtime: 1 },
     ];
     db.put(entries, 1);
+    assert.equal(db.count(), 5);
     db.removeInside('/a/b');
     assert.ok(db.get('/a/b'));
     assert.equal(db.count(), 3);
     db.removeTree('/a/b');
     assert.equal(db.get('/a/b'), null);
-    assert.deepEqual(
-      db.search('three', null).map((one) => one.path),
-      ['/a/bb/three.txt'],
-    );
+    assert.deepEqual(names('three'), ['three.txt']);
     assert.equal(db.count(), 2);
     // Nothing gone is found by its name.
-    assert.deepEqual(db.search('one.txt', null), []);
+    assert.deepEqual(names('one.txt'), []);
     db.close();
   });
 
   test('what a look didn’t see is swept away, but not what it couldn’t read', async () => {
-    const db = await openFileIndex(newDir());
+    const { db } = await both();
     db.put(
       [
         { path: '/r/kept.txt', folder: false, mtime: 1 },
@@ -266,11 +409,39 @@ describe('the file index’s database', () => {
     db.close();
   });
 
+  test('the same batch written twice lists nothing twice', async () => {
+    const { db } = await both();
+    const batch: IndexEntry[] = [
+      { path: '/r/a.txt', folder: false, mtime: 1 },
+      { path: '/r/b', folder: true, mtime: 1 },
+    ];
+    db.put(batch, 1);
+    db.put(batch, 1);
+    assert.equal(db.count(), 2);
+    db.close();
+  });
+
   test('a file that isn’t the index’s own is made afresh', async () => {
     const dir = newDir();
     writeFileSync(path.join(dir, INDEX_FILE), 'not a database');
-    const db = await openFileIndex(dir);
+    const db = await openIndexWriter(dir, false);
     assert.equal(db.count(), 0);
+    db.close();
+  });
+
+  test('the reader writes nothing, and makes nothing when there is none', async () => {
+    const dir = newDir();
+    assert.equal(openIndexReader(dir), null);
+    assert.deepEqual(readdirSync(dir), []);
+    const db = await openIndexWriter(dir, false);
+    db.put([{ path: '/r/a.txt', folder: false, mtime: 1 }], 1);
+    const reader = openIndexReader(dir);
+    assert.ok(reader);
+    // Its connection refuses a write, whatever is asked of it.
+    const sql = (reader as unknown as { sql: DatabaseSync }).sql;
+    assert.throws(() => sql.exec('DELETE FROM entry'));
+    assert.equal(db.count(), 1);
+    reader.close();
     db.close();
   });
 });
@@ -379,25 +550,30 @@ describe('the file index', () => {
     const home = newDir();
     tree(home, FIXTURE);
     const { index, dir } = indexer(home);
-    assert.equal(index.status().state, 'off');
-    assert.deepEqual(index.search('report', null), []);
+    assert.equal(index.progress().state, 'off');
+    assert.equal(existsSync(dir), false);
     assert.ok(await index.start());
     await index.idle();
-    const status = index.status();
-    assert.equal(status.state, 'ready');
-    assert.equal(status.files, 20);
-    assert.ok(status.bytes > 0);
-    assert.deepEqual(status.folders, [home]);
+    const progress = index.progress();
+    assert.equal(progress.state, 'ready');
+    // The fixture's files and folders, without ~/Library and what is
+    // never listed.
+    assert.equal(progress.files, 12);
+    assert.ok(progress.bytes > 0);
+    assert.equal(progress.firstLook, false);
+    assert.equal(progress.answers, 'current');
     assert.ok(readdirSync(dir).includes(INDEX_FILE));
-    assert.deepEqual(found(index, 'tax', home), [
+    assert.deepEqual(found(dir, 'tax', home), [
       'Documents/Tax Return 2024.pdf',
     ]);
     // A package is found as one file; nothing in it is.
-    assert.deepEqual(found(index, 'quarterly', home), [
+    assert.deepEqual(found(dir, 'quarterly', home), [
       'Documents/Work/Quarterly Report.key',
     ]);
-    assert.deepEqual(found(index, 'left-pad', home), []);
-    assert.deepEqual(found(index, 'thumbs', home), []);
+    assert.deepEqual(found(dir, 'left-pad', home), []);
+    assert.deepEqual(found(dir, 'thumbs', home), []);
+    // The home folder's Library holds apps' own files: never listed.
+    assert.deepEqual(found(dir, 'settings', home), []);
     await index.stop();
   });
 
@@ -408,34 +584,58 @@ describe('the file index', () => {
     await index.start();
     await index.idle();
     await index.stop();
-    assert.equal(index.status().state, 'off');
-    assert.deepEqual(index.search('tax', null), []);
-    assert.ok(readdirSync(dir).includes(INDEX_FILE));
+    assert.equal(index.progress().state, 'off');
+    // Still read for searches while it is off.
+    assert.deepEqual(found(dir, 'tax', home), [
+      'Documents/Tax Return 2024.pdf',
+    ]);
     await index.start();
-    assert.equal(index.status().files, 20);
+    assert.equal(index.progress().files, 12);
     await index.idle();
     await index.stop();
   });
 
-  test('cleared, nothing of it is left on disk', async () => {
+  test('erased, nothing of it is left on disk, of any layout', async () => {
     const home = newDir();
     tree(home, FIXTURE);
     const { index, dir, watch } = indexer(home);
     await index.start();
     await index.idle();
-    await index.clear();
-    assert.deepEqual(
-      readdirSync(dir).filter((name) => name.startsWith(INDEX_FILE)),
-      [],
-    );
+    writeFileSync(path.join(dir, 'file-index-3.db'), 'a newer one');
+    writeFileSync(path.join(dir, 'other.json'), '{}');
+    await index.erase();
+    assert.deepEqual(readdirSync(dir), ['other.json']);
     assert.equal(watch.watching.size, 0);
-    assert.deepEqual(index.status(), {
+    assert.deepEqual(index.progress(), {
       state: 'off',
       files: 0,
       bytes: 0,
       unreadable: 0,
-      folders: [home],
+      firstLook: false,
+      answers: null,
     });
+  });
+
+  test('erased during a look, the look stops and nothing is left', async () => {
+    const home = newDir();
+    tree(
+      home,
+      Array.from({ length: 3000 }, (_, at) => `many/${at % 30}/f${at}.txt`),
+    );
+    let erasing: Promise<void> | null = null;
+    let reads = 0;
+    const { index, dir } = indexer(home, {
+      read: async (folder) => {
+        reads += 1;
+        if (reads === 10) erasing = index.erase();
+        return readFolderFromDisk(folder);
+      },
+    });
+    await index.start();
+    await index.idle();
+    await erasing;
+    assert.deepEqual(readdirSync(dir), []);
+    assert.equal(index.progress().state, 'off');
   });
 
   test('turned off while it opens, it never starts', async () => {
@@ -452,11 +652,9 @@ describe('the file index', () => {
     const home = newDir();
     tree(home, FIXTURE);
     let reads = 0;
-    const { index, clock, watch } = indexer(home, {
+    const { index, dir, clock, watch } = indexer(home, {
       read: async (folder) => {
         reads += 1;
-        const { readFolderFromDisk } =
-          await import('../../src/launcher/fileIndex/crawl');
         return readFolderFromDisk(folder);
       },
     });
@@ -482,23 +680,23 @@ describe('the file index', () => {
       path.join(home, 'Projects'),
       // Inside what is never listed: not even looked at.
       path.join(home, 'Library/Caches/com.example/cache.db'),
+      path.join(home, 'Library/Application Support/Example/settings.json'),
     );
     // Nothing is looked at until the changes settle.
-    assert.deepEqual(found(index, 'invoice', home), []);
+    assert.deepEqual(found(dir, 'invoice', home), []);
     clock.advance(SETTLE_MS);
     await index.idle();
-    assert.deepEqual(found(index, 'invoice', home), [
-      'Documents/Invoice 7.pdf',
-    ]);
-    assert.deepEqual(found(index, 'scan-001', home), [
+    assert.deepEqual(found(dir, 'invoice', home), ['Documents/Invoice 7.pdf']);
+    assert.deepEqual(found(dir, 'scan-001', home), [
       'Inbox/Scans/scan-001.png',
     ]);
-    assert.deepEqual(found(index, 'minutes', home), [
+    assert.deepEqual(found(dir, 'minutes', home), [
       'Documents/Work/minutes.txt',
     ]);
-    assert.deepEqual(found(index, 'notes', home), []);
-    assert.deepEqual(found(index, 'index.html', home), []);
-    assert.deepEqual(found(index, 'projects', home), []);
+    assert.deepEqual(found(dir, 'notes', home), []);
+    assert.deepEqual(found(dir, 'index.html', home), []);
+    assert.deepEqual(found(dir, 'projects', home), []);
+    assert.deepEqual(found(dir, 'settings', home), []);
     // Only the new folder was looked through, not the whole home folder.
     assert.equal(reads - before, 2);
     await index.stop();
@@ -507,7 +705,7 @@ describe('the file index', () => {
   test('a folder that became a file keeps nothing listed inside it', async () => {
     const home = newDir();
     tree(home, ['Drafts/one.txt', 'Drafts/two.txt']);
-    const { index, clock, watch } = indexer(home);
+    const { index, dir, clock, watch } = indexer(home);
     await index.start();
     await index.idle();
     rmSync(path.join(home, 'Drafts'), { recursive: true });
@@ -515,16 +713,18 @@ describe('the file index', () => {
     watch.replay(path.join(home, 'Drafts'));
     clock.advance(SETTLE_MS);
     await index.idle();
-    assert.deepEqual(found(index, 'drafts', home), ['Drafts']);
-    assert.equal(index.search('drafts', null)[0]?.folder, false);
-    assert.deepEqual(found(index, 'one.txt', home), []);
+    assert.deepEqual(found(dir, 'drafts', home), ['Drafts']);
+    const reader = openIndexReader(dir);
+    assert.equal(reader?.search('drafts', null).found[0]?.folder, false);
+    reader?.close();
+    assert.deepEqual(found(dir, 'one.txt', home), []);
     await index.stop();
   });
 
   test('too many changes, or one it can’t place, and everything is looked through', async () => {
     const home = newDir();
     tree(home, ['a.txt']);
-    const { index, clock, watch } = indexer(home);
+    const { index, dir, clock, watch } = indexer(home);
     await index.start();
     await index.idle();
     tree(home, ['b.txt']);
@@ -532,7 +732,7 @@ describe('the file index', () => {
     watch.replay(null);
     clock.advance(SETTLE_MS);
     await index.idle();
-    assert.deepEqual(found(index, 'b.txt', home), ['b.txt']);
+    assert.deepEqual(found(dir, 'b.txt', home), ['b.txt']);
     await index.stop();
   });
 
@@ -540,21 +740,21 @@ describe('the file index', () => {
     const home = newDir();
     tree(home, FIXTURE);
     const ignore = new IgnoreFile(home);
-    const { index, clock, watch } = indexer(home, {
+    const { index, dir, clock, watch } = indexer(home, {
       keeps: () => ignore.keeps(),
     });
     await index.start();
     await index.idle();
-    assert.deepEqual(found(index, 'tax', home), [
+    assert.deepEqual(found(dir, 'tax', home), [
       'Documents/Tax Return 2024.pdf',
     ]);
     writeFileSync(path.join(home, '.offlaneignore'), 'Documents/\n');
     watch.replay(path.join(home, '.offlaneignore'));
     clock.advance(SETTLE_MS);
     await index.idle();
-    assert.deepEqual(found(index, 'tax', home), []);
-    assert.deepEqual(found(index, 'documents', home), []);
-    assert.deepEqual(found(index, 'index.html', home), [
+    assert.deepEqual(found(dir, 'tax', home), []);
+    assert.deepEqual(found(dir, 'documents', home), []);
+    assert.deepEqual(found(dir, 'index.html', home), [
       'Projects/site/index.html',
     ]);
     await index.stop();
@@ -563,7 +763,7 @@ describe('the file index', () => {
   test('it looks through everything again each day', async () => {
     const home = newDir();
     tree(home, ['a.txt']);
-    const { index, clock } = indexer(home);
+    const { index, dir, clock } = indexer(home);
     await index.start();
     await index.idle();
     // Made while nothing was heard: the daily look finds it.
@@ -571,8 +771,21 @@ describe('the file index', () => {
     rmSync(path.join(home, 'a.txt'));
     clock.advance(LOOK_EVERY_MS);
     await index.idle();
-    assert.deepEqual(found(index, 'missed', home), ['missed.txt']);
-    assert.deepEqual(found(index, 'a.txt', home), []);
+    assert.deepEqual(found(dir, 'missed', home), ['missed.txt']);
+    assert.deepEqual(found(dir, 'a.txt', home), []);
+    await index.stop();
+  });
+
+  test('asked to look again, it does at once', async () => {
+    const home = newDir();
+    tree(home, ['a.txt']);
+    const { index, dir } = indexer(home);
+    await index.start();
+    await index.idle();
+    tree(home, ['missed.txt']);
+    index.lookAgain();
+    await index.idle();
+    assert.deepEqual(found(dir, 'missed', home), ['missed.txt']);
     await index.stop();
   });
 
@@ -581,23 +794,32 @@ describe('the file index', () => {
     const archive = newDir();
     tree(home, ['a.txt']);
     tree(archive, ['2019/Old Plan.txt']);
-    const { index, folders, watch } = indexer(home);
+    const { index, dir, folders, watch } = indexer(home);
     await index.start();
     await index.idle();
     folders.push(archive);
     index.foldersChanged();
     await index.idle();
-    assert.deepEqual(
-      index.search('old plan', null).map((one) => one.path),
-      [path.join(archive, '2019/Old Plan.txt')],
-    );
+    assert.deepEqual(found(dir, 'old plan', archive), ['2019/Old Plan.txt']);
     assert.ok(watch.watching.has(archive));
-    assert.deepEqual(index.status().folders, [home, archive]);
     folders.pop();
     index.foldersChanged();
     await index.idle();
-    assert.deepEqual(index.search('old plan', null), []);
+    assert.deepEqual(found(dir, 'old plan', archive), []);
     assert.ok(!watch.watching.has(archive));
+    await index.stop();
+  });
+
+  test('a folder added inside the home folder’s Library is looked in', async () => {
+    const home = newDir();
+    tree(home, ['a.txt', 'Library/Mobile Documents/Notes/idea.txt']);
+    const { index, dir, folders } = indexer(home);
+    folders.push(path.join(home, 'Library/Mobile Documents'));
+    await index.start();
+    await index.idle();
+    assert.deepEqual(found(dir, 'idea', home), [
+      'Library/Mobile Documents/Notes/idea.txt',
+    ]);
     await index.stop();
   });
 
@@ -605,9 +827,7 @@ describe('the file index', () => {
     const home = newDir();
     tree(home, ['Mail/inbox.mbox', 'a.txt']);
     let locked = false;
-    const { readFolderFromDisk } =
-      await import('../../src/launcher/fileIndex/crawl');
-    const { index, clock } = indexer(home, {
+    const { index, dir, clock } = indexer(home, {
       read: async (folder) =>
         locked && folder.endsWith('/Mail')
           ? 'unreadable'
@@ -615,12 +835,12 @@ describe('the file index', () => {
     });
     await index.start();
     await index.idle();
-    assert.equal(index.status().unreadable, 0);
+    assert.equal(index.progress().unreadable, 0);
     locked = true;
     clock.advance(LOOK_EVERY_MS);
     await index.idle();
-    assert.equal(index.status().unreadable, 1);
-    assert.deepEqual(found(index, 'inbox', home), ['Mail/inbox.mbox']);
+    assert.equal(index.progress().unreadable, 1);
+    assert.deepEqual(found(dir, 'inbox', home), ['Mail/inbox.mbox']);
     await index.stop();
   });
 
@@ -633,25 +853,25 @@ describe('the file index', () => {
     });
     assert.ok(await index.start());
     await index.idle();
-    assert.equal(index.status().state, 'waiting');
-    assert.equal(index.status().files, 0);
+    assert.equal(index.progress().state, 'waiting');
+    assert.equal(index.progress().files, 0);
     // Nothing is watched while it waits.
     assert.equal(watch.watching.size, 0);
     // A little more isn't enough.
     free = 5.5 * GB;
     clock.advance(DISK_EVERY_MS);
     await index.idle();
-    assert.equal(index.status().state, 'waiting');
+    assert.equal(index.progress().state, 'waiting');
     free = 20 * GB;
     clock.advance(DISK_EVERY_MS);
     await index.idle();
-    assert.equal(index.status().state, 'ready');
-    assert.equal(index.status().files, 20);
+    assert.equal(index.progress().state, 'ready');
+    assert.equal(index.progress().files, 12);
     assert.ok(watch.watching.has(home));
     await index.stop();
   });
 
-  test('the disk filling while it looks stops it there', async () => {
+  test('the disk filling while it looks stops it there, to carry on later', async () => {
     const home = newDir();
     // Enough files that the free space is read again on the way.
     tree(
@@ -659,48 +879,46 @@ describe('the file index', () => {
       Array.from({ length: 25_000 }, (_, at) => `many/${at % 50}/f${at}.txt`),
     );
     let reads = 0;
-    const { index } = indexer(home, {
-      freeSpace: async () => (++reads > 1 ? 1 * GB : 100 * GB),
+    let full = true;
+    const { index, clock } = indexer(home, {
+      freeSpace: async () => (++reads > 1 && full ? 1 * GB : 100 * GB),
     });
     await index.start();
     await index.idle();
-    const status = index.status();
-    assert.equal(status.state, 'waiting');
-    assert.ok(status.files < 25_050, String(status.files));
+    const progress = index.progress();
+    assert.equal(progress.state, 'waiting');
+    assert.ok(progress.files < 25_051, String(progress.files));
+    full = false;
+    clock.advance(DISK_EVERY_MS);
+    await index.idle();
+    assert.equal(index.progress().state, 'ready');
+    assert.equal(index.progress().files, 25_051);
     await index.stop();
   });
 
   test('its own folder is never listed, nor its writes heard of', async () => {
     const home = newDir();
     tree(home, ['a.txt']);
-    const dir = path.join(home, 'Library/Application Support/Offlane/launcher');
+    const own = path.join(home, 'Offlane Data/launcher');
     let stats = 0;
-    const watch = fakeWatch();
-    const clock = fakeClock();
-    const index = new FileIndexer({
-      dir,
+    const { index, clock, watch } = indexer(
       home,
-      folders: () => [],
-      keeps: async () => keepAll,
-      watch: watch.watch,
-      clock,
-      freeSpace: async () => 100 * GB,
-      breathe: noBreath,
-      stat: async (filePath) => {
-        stats += 1;
-        return { path: filePath, folder: false, mtime: 0 };
+      {
+        stat: async (filePath) => {
+          stats += 1;
+          return { path: filePath, folder: false, mtime: 0 };
+        },
       },
-    });
+      own,
+    );
     await index.start();
     await index.idle();
-    assert.deepEqual(found(index, 'file-index', home), []);
-    assert.deepEqual(found(index, 'launcher', home), []);
-    assert.deepEqual(found(index, 'offlane', home), [
-      'Library/Application Support/Offlane',
-    ]);
+    assert.deepEqual(found(own, 'file-index', home), []);
+    assert.deepEqual(found(own, 'launcher', home), []);
+    assert.deepEqual(found(own, 'offlane', home), ['Offlane Data']);
     watch.replay(
-      path.join(dir, INDEX_FILE),
-      path.join(dir, `${INDEX_FILE}-wal`),
+      path.join(own, INDEX_FILE),
+      path.join(own, `${INDEX_FILE}-wal`),
     );
     clock.advance(SETTLE_MS);
     await index.idle();
@@ -708,23 +926,335 @@ describe('the file index', () => {
     await index.stop();
   });
 
-  test('a database that can’t be made says so', async () => {
+  test('a database that can’t be made says so, without a path', async () => {
     const home = newDir();
     const blocked = path.join(newDir(), 'file');
     writeFileSync(blocked, '');
-    const index = new FileIndexer({
-      dir: path.join(blocked, 'launcher'),
-      home,
-      folders: () => [],
-      keeps: async () => keepAll,
-      watch: fakeWatch().watch,
-      clock: fakeClock(),
-      freeSpace: async () => 100 * GB,
-    });
+    const { index } = indexer(home, {}, path.join(blocked, 'launcher'));
     assert.equal(await index.start(), false);
-    assert.equal(index.status().state, 'failed');
-    assert.equal(index.status().message, 'The file index couldn’t be opened.');
-    assert.ok(!index.status().message?.includes(blocked));
+    assert.equal(index.progress().state, 'failed');
+    assert.equal(
+      index.progress().message,
+      'The file index couldn’t be opened.',
+    );
+    assert.ok(!index.progress().message?.includes(blocked));
+  });
+
+  test('it says how it is getting on at once when its state changes, else every 500 ms at most', async () => {
+    const home = newDir();
+    tree(
+      home,
+      Array.from({ length: 5000 }, (_, at) => `many/${at % 10}/f${at}.txt`),
+    );
+    const { index, reports, clock } = indexer(home);
+    await index.start();
+    await index.idle();
+    const states = reports.map((one) => one.state);
+    assert.equal(states[0], 'starting');
+    assert.ok(states.includes('looking'));
+    assert.equal(states.at(-1), 'ready');
+    // The clock didn't move: only changes of state went out, not each of
+    // the five batches.
+    assert.ok(reports.length < 8, String(reports.length));
+    assert.equal(reports.at(-1)?.files, 5011);
+    // The first look's "so far" is said while it runs, and not after.
+    assert.ok(reports.some((one) => one.state === 'looking' && one.firstLook));
+    assert.equal(reports.at(-1)?.firstLook, false);
+    // Half a second on, a batch's count goes out by itself.
+    const before = reports.length;
+    tree(home, ['late.txt']);
+    index.lookAgain();
+    clock.advance(500);
+    await index.idle();
+    assert.ok(reports.length > before);
+    await index.stop();
+  });
+});
+
+describe('a look stopped part way', () => {
+  /** A home folder of 60 folders of 100 files: 6,060 to list, in batches
+   *  of 1,000. */
+  function bigHome(): string {
+    const home = newDir();
+    tree(
+      home,
+      Array.from({ length: 6000 }, (_, at) => `f${at % 60}/file ${at}.txt`),
+    );
+    return home;
+  }
+
+  /** Every path the index lists, as each is listed once. */
+  function listedIn(dir: string): string[] {
+    const sql = new DatabaseSync(path.join(dir, INDEX_FILE), {
+      readOnly: true,
+    });
+    try {
+      return (
+        sql
+          .prepare(
+            "SELECT f.path || '/' || e.name AS p FROM entry e JOIN folder f ON f.id = e.parent",
+          )
+          .all() as { p: string }[]
+      ).map((row) => row.p);
+    } finally {
+      sql.close();
+    }
+  }
+
+  test('carries on from the folders it saved, and lists nothing twice', async () => {
+    const home = bigHome();
+    const dir = path.join(newDir(), 'launcher');
+    let reads = 0;
+    let stopping: Promise<void> | null = null;
+    const first = indexer(
+      home,
+      {
+        read: async (folder) => {
+          reads += 1;
+          return readFolderFromDisk(folder);
+        },
+        // Stopped once three batches are written, as the core stops.
+        breathe: async () => {
+          if (!stopping && first.index.progress().files >= 3000) {
+            stopping = first.index.stop();
+          }
+        },
+      },
+      dir,
+    );
+    await first.index.start();
+    await first.index.idle();
+    await stopping;
+    const listedBefore = listedIn(dir).length;
+    assert.ok(
+      listedBefore >= 3000 && listedBefore < 6060,
+      String(listedBefore),
+    );
+    const readBefore = reads;
+
+    const second = indexer(
+      home,
+      {
+        read: async (folder) => {
+          reads += 1;
+          return readFolderFromDisk(folder);
+        },
+      },
+      dir,
+    );
+    await second.index.start();
+    // Carried on, so the count carries on too.
+    assert.ok(second.index.progress().files >= listedBefore);
+    await second.index.idle();
+    const all = listedIn(dir);
+    assert.equal(all.length, 6060);
+    assert.equal(new Set(all).size, 6060);
+    assert.equal(second.index.progress().files, 6060);
+    // Only the folders not yet read were read again, with the one under way.
+    assert.ok(reads - readBefore < 61 - 25, String(reads - readBefore));
+    // A whole look: nothing is left to carry on.
+    const db = await openIndexWriter(dir, false);
+    assert.equal(db.meta(META.look), null);
+    assert.ok(db.meta(META.looked));
+    db.close();
+    await second.index.stop();
+  });
+
+  test('stopped between a batch and its save, nothing is lost and nothing listed twice', async () => {
+    const home = bigHome();
+    const dir = path.join(newDir(), 'launcher');
+    // Where a look is is saved every BATCHES_PER_SAVE batches: a crash
+    // after a batch but before that save leaves an older saved place.
+    assert.ok(BATCHES_PER_SAVE > 4);
+    let crashed = false;
+    const first = indexer(
+      home,
+      {
+        breathe: async () => {
+          if (!crashed && first.index.progress().files >= 4000) {
+            crashed = true;
+            // As a crash would: the database is closed, nothing more is
+            // saved. The batches written stay.
+            const internal = first.index as unknown as {
+              db: { close(): void } | null;
+              halt(): void;
+            };
+            internal.halt();
+          }
+        },
+      },
+      dir,
+    );
+    await first.index.start();
+    await first.index.idle();
+    const second = indexer(home, {}, dir);
+    await second.index.start();
+    await second.index.idle();
+    const all = listedIn(dir);
+    assert.equal(all.length, 6060);
+    assert.equal(new Set(all).size, 6060);
+    await second.index.stop();
+  });
+
+  test('what it saves is where it can carry on from', async () => {
+    const home = bigHome();
+    const dir = path.join(newDir(), 'launcher');
+    let stopping: Promise<void> | null = null;
+    const first = indexer(
+      home,
+      {
+        breathe: async () => {
+          if (!stopping && first.index.progress().files >= 2000) {
+            stopping = first.index.stop();
+          }
+        },
+      },
+      dir,
+    );
+    await first.index.start();
+    await first.index.idle();
+    await stopping;
+    const db = await openIndexWriter(dir, false);
+    const look = readLookState(db.meta(META.look));
+    db.close();
+    assert.ok(look);
+    assert.equal(look.current, home);
+    assert.ok(look.pending.length > 0);
+    assert.ok(look.pending.every((one) => one.startsWith(`${home}/`)));
+  });
+});
+
+describe('an index an older Offlane kept', () => {
+  test('is copied into the current layout while it still answers, then deleted', async () => {
+    const home = newDir();
+    tree(home, ['Documents/Tax Return 2024.pdf', 'b.txt']);
+    const dir = path.join(newDir(), 'launcher');
+    // The older index lists a file that is no longer there too.
+    olderIndex(dir, [
+      { path: path.join(home, 'Documents'), folder: true, mtime: 1 },
+      {
+        path: path.join(home, 'Documents/Tax Return 2024.pdf'),
+        folder: false,
+        mtime: 1,
+      },
+      { path: path.join(home, 'gone.txt'), folder: false, mtime: 1 },
+    ]);
+    // Before anything starts, the older file answers.
+    const before = openIndexReader(dir);
+    assert.equal(before?.answers, 'older');
+    assert.deepEqual(
+      before?.search('tax', null).found.map((one) => one.name),
+      ['Tax Return 2024.pdf'],
+    );
+    before?.close();
+
+    let duringCopy: { answers?: string; found: string[] } | null = null;
+    const { index, reports } = indexer(
+      home,
+      {
+        breathe: async () => {
+          if (duringCopy || index.progress().state !== 'converting') return;
+          // Copied, but not yet whole: the older file still answers.
+          const reader = openIndexReader(dir);
+          duringCopy = {
+            answers: reader?.answers,
+            found: found(dir, 'tax', home),
+          };
+          reader?.close();
+        },
+      },
+      dir,
+    );
+    await index.start();
+    await index.idle();
+    assert.deepEqual(duringCopy, {
+      answers: 'older',
+      found: ['Documents/Tax Return 2024.pdf'],
+    });
+    assert.ok(reports.some((one) => one.state === 'converting'));
+    // Swapped: the current file answers, and the older one is gone.
+    assert.ok(!existsSync(path.join(dir, OLDER_FILE)));
+    assert.equal(openIndexReader(dir)?.answers, 'current');
+    assert.deepEqual(found(dir, 'tax', home), [
+      'Documents/Tax Return 2024.pdf',
+    ]);
+    // What is no longer on disk went with the look after.
+    assert.deepEqual(found(dir, 'gone', home), []);
+    assert.deepEqual(found(dir, 'b.txt', home), ['b.txt']);
+    // Copied whole: no "so far" for someone who had an index already.
+    assert.ok(!reports.some((one) => one.firstLook));
+    await index.stop();
+  });
+
+  test('copying stopped part way carries on, listing nothing twice', async () => {
+    const home = newDir();
+    tree(home, ['a.txt']);
+    const dir = path.join(newDir(), 'launcher');
+    olderIndex(
+      dir,
+      Array.from({ length: 2500 }, (_, at) => ({
+        path: path.join(home, `old/${at}.txt`),
+        folder: false,
+        mtime: at,
+      })),
+    );
+    let stopping: Promise<void> | null = null;
+    const first = indexer(
+      home,
+      {
+        breathe: async () => {
+          if (!stopping && first.index.progress().state === 'converting') {
+            stopping = first.index.stop();
+          }
+        },
+      },
+      dir,
+    );
+    await first.index.start();
+    await first.index.idle();
+    await stopping;
+    assert.ok(existsSync(path.join(dir, OLDER_FILE)));
+    const db = await openIndexWriter(dir, true);
+    assert.equal(db.meta(META.copiedTo), '1000');
+    assert.equal(db.meta(META.complete), '0');
+    db.close();
+    // Carried on by the next start: copied, swapped, then looked through.
+    const second = indexer(home, {}, dir);
+    await second.index.start();
+    await second.index.idle();
+    assert.ok(!existsSync(path.join(dir, OLDER_FILE)));
+    assert.equal(second.index.progress().files, 1);
+    await second.index.stop();
+  });
+
+  test('one that can’t be read is of no use, and goes once a look has filled the new one', async () => {
+    const home = newDir();
+    tree(home, ['a.txt']);
+    const dir = path.join(newDir(), 'launcher');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, OLDER_FILE), 'not a database');
+    const { index } = indexer(home, {}, dir);
+    await index.start();
+    await index.idle();
+    assert.ok(!existsSync(path.join(dir, OLDER_FILE)));
+    assert.deepEqual(found(dir, 'a.txt', home), ['a.txt']);
+    await index.stop();
+  });
+
+  test('a newer layout’s file is left alone', async () => {
+    const home = newDir();
+    tree(home, ['a.txt']);
+    const dir = path.join(newDir(), 'launcher');
+    olderIndex(dir, [
+      { path: path.join(home, 'a.txt'), folder: false, mtime: 1 },
+    ]);
+    writeFileSync(path.join(dir, 'file-index-3.db'), 'a newer Offlane’s');
+    const { index } = indexer(home, {}, dir);
+    await index.start();
+    await index.idle();
+    await index.stop();
+    assert.ok(readdirSync(dir).includes('file-index-3.db'));
+    assert.ok(!readdirSync(dir).includes(OLDER_FILE));
   });
 });
 
@@ -765,123 +1295,5 @@ describe('watching a folder', () => {
     );
     stop();
     assert.equal(lost, true);
-  });
-});
-
-describe('the index and Spotlight together', () => {
-  const home = '/Users/me';
-  const record = (filePath: string) =>
-    `${filePath}   kMDItemFSContentChangeDate = (null)   kMDItemContentType = public.plain-text\0`;
-  const printing =
-    (out: string): FileSearchOptions['spawn'] =>
-    () =>
-      spawn(
-        process.execPath,
-        [
-          '-e',
-          `process.stdout.write(Buffer.from('${Buffer.from(out).toString('base64')}', 'base64'))`,
-        ],
-        { stdio: ['ignore', 'pipe', 'ignore'] },
-      );
-
-  async function search(
-    query: string,
-    spotlight: string[],
-    indexed: string[],
-    extra: FileSearchOptions = {},
-  ) {
-    const asked: (string | null)[] = [];
-    const answers: { paths: string[]; done: boolean; note?: string }[] = [];
-    await searchFiles(
-      query,
-      new AbortController().signal,
-      (files, done, note) =>
-        answers.push({
-          paths: files.map(({ scored }) => scored.item.id.slice(5)),
-          done,
-          note,
-        }),
-      {
-        home,
-        now: () => 0,
-        debounceMs: 0,
-        spawn: printing(spotlight.map(record).join('')),
-        isOff: async () => true,
-        indexed: (_text, within) => {
-          asked.push(within);
-          return indexed.map((one) => ({ path: one, folder: false, mtime: 0 }));
-        },
-        ...extra,
-      },
-    );
-    return { answers, asked };
-  }
-
-  test('each file once, whichever found it', async () => {
-    const { answers } = await search(
-      'plan',
-      [`${home}/Documents/plan.txt`, `${home}/Desktop/plan.txt`],
-      [`${home}/Documents/plan.txt`, `${home}/Archive/plan.txt`],
-    );
-    const last = answers.at(-1);
-    assert.equal(last?.done, true);
-    assert.deepEqual([...(last?.paths ?? [])].sort(), [
-      `${home}/Archive/plan.txt`,
-      `${home}/Desktop/plan.txt`,
-      `${home}/Documents/plan.txt`,
-    ]);
-  });
-
-  test('what the index has goes out first, before Spotlight answers', async () => {
-    const { answers } = await search(
-      'plan',
-      [`${home}/Desktop/plan.txt`],
-      [`${home}/Archive/plan.txt`],
-    );
-    assert.deepEqual(answers[0], {
-      paths: [`${home}/Archive/plan.txt`],
-      done: false,
-      note: undefined,
-    });
-  });
-
-  test('with Spotlight off, the index alone answers, and no note is needed', async () => {
-    const { answers } = await search('plan', [], [`${home}/Archive/plan.txt`]);
-    assert.deepEqual(answers.at(-1), {
-      paths: [`${home}/Archive/plan.txt`],
-      done: true,
-      note: undefined,
-    });
-  });
-
-  test('the index’s files are narrowed as Spotlight’s are', async () => {
-    const { answers } = await search(
-      'plan',
-      [],
-      [
-        `${home}/Archive/plan.txt`,
-        `${home}/Library/Application Support/plan.txt`,
-        `${home}/site/node_modules/plan.txt`,
-        `${home}/Secret/plan.txt`,
-      ],
-      { ignore: async () => (file) => !file.path.includes('/Secret/') },
-    );
-    assert.deepEqual(answers.at(-1)?.paths, [`${home}/Archive/plan.txt`]);
-  });
-
-  test('it is asked inside a folder only where the search is', async () => {
-    assert.deepEqual((await search('plan', [], [])).asked, [null]);
-    assert.deepEqual((await search('~/Library plan', [], [])).asked, [
-      `${home}/Library`,
-    ]);
-  });
-
-  test('an index that can’t be read stops no search', async () => {
-    const { answers } = await search('plan', [`${home}/Desktop/plan.txt`], [], {
-      indexed: () => {
-        throw new Error('closed');
-      },
-    });
-    assert.deepEqual(answers.at(-1)?.paths, [`${home}/Desktop/plan.txt`]);
   });
 });

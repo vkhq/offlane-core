@@ -1,30 +1,32 @@
-// Files by name, through Spotlight's mdfind, for the launcher's Files
-// section. mdfind gives each file's date and type with its path, so no file
-// is touched: a stat in Desktop, Documents or Downloads could make macOS ask
-// the person for permission while they type. No Electron import, so unit
-// tests can load it.
-import {
-  type ChildProcess,
-  execFile,
-  spawn as spawnChild,
-} from 'node:child_process';
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Files by name, for the launcher's files view ("f ") and a tool picked
+// first, found only in Offlane's own file index (../fileIndex/), never by
+// Spotlight: its answer is one read of a database on this Mac, a few ms,
+// so it goes out at once and whole. With nothing typed, the index's newest
+// files are listed. No file is touched to answer: a stat in Desktop,
+// Documents or Downloads could make macOS ask the person for permission
+// while they type.
+//
+// Spotlight's mdfind is still how files are found by the words inside them
+// (./fileContents.ts) and by when they changed (./recent.ts): what it prints
+// is read here. No Electron import, so unit tests can load it.
+import { type ChildProcess, spawn as spawnChild } from 'node:child_process';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import {
-  ADDED_ATTR,
   type FileFilters,
   isInside,
   keepsFile,
   parseFileFilters,
-  type RecentFile,
-  recentFilesArgs,
-  recentOrder,
-  USED_ATTR,
 } from '../../../shared/launcher/fileFilters';
+import {
+  type FileCandidate,
+  newestFiles,
+  rankFiles,
+} from '../../../shared/launcher/fileRank';
 import { kindOf } from '../../../shared/launcher/held';
-import { matchQuality } from '../../../shared/launcher/rank';
 import type {
   LauncherItem,
   ResultsChunk,
@@ -34,33 +36,22 @@ import type {
 import { stopChild } from '../../signal';
 import type { KeepsFile } from './ignore';
 
-/** Shorter queries match too much of the disk to be of use. */
-const MIN_QUERY = 2;
-/** How long typing must pause before a search starts. */
-const DEBOUNCE_MS = 120;
-/** The first results go out once this many are in, or after this long… */
-const FIRST_COUNT = 8;
-const FIRST_MS = 60;
-/** …and later ones at most this often. */
-const NEXT_MS = 100;
 /** At most this many files in an answer. */
 export const MAX_FILES = 50;
-/** mdfind gives files in no useful order, so this many are read to find the
- *  best; then it is stopped. */
+/** How many of the index's newest are read for the files view with
+ *  nothing typed: enough that filters and the ignore file leave plenty. */
+const NEWEST_READ = 500;
+
+/** mdfind gives files in no useful order, so at most this many are read
+ *  of what it finds; then it is stopped. */
 const MAX_READ = 2000;
-/** A search that takes longer is stopped: "re" alone takes seconds. */
+/** An mdfind that takes longer is stopped. */
 const TIMEOUT_MS = 5000;
-/** How much a file changed just now is lifted, halving every 30 days. */
-const RECENCY_WEIGHT = 0.2;
-const RECENCY_HALF_LIFE = 30 * 24 * 60 * 60 * 1000;
 
 const DATE_ATTR = 'kMDItemFSContentChangeDate';
 const TYPE_ATTR = 'kMDItemContentType';
 
-export const SPOTLIGHT_OFF =
-  'Spotlight indexing is off; file search unavailable.';
-
-/** One file mdfind found. */
+/** One file found, by the index or by mdfind. */
 export interface FoundFile {
   path: string;
   /** When its contents last changed (ms), if Spotlight knows. */
@@ -86,12 +77,10 @@ export class NulSplitter {
 }
 
 /**
- * What to look for and where, or null when it isn't worth asking. Home,
- * unless the query begins with ~/Library, whose files are otherwise hidden.
- *
- * Leading dashes and spaces are dropped: mdfind reads "-live" as an option
- * even straight after -name. A query with no letter or digit is refused, as
- * mdfind answers one such as `"` with nearly every file there is.
+ * What to look for and where, or null when there is nothing to look for:
+ * the home folder, unless the query begins with ~/Library, whose files are
+ * otherwise never listed. Leading dashes, slashes and spaces are dropped,
+ * and a query with no letter or digit finds nothing.
  */
 export function parseFileQuery(
   query: string,
@@ -100,29 +89,12 @@ export function parseFileQuery(
   const library = /^~\/Library(\/|\s|$)/i.test(query.trim());
   const text = library ? query.trim().slice('~/Library'.length) : query;
   const name = text.replace(/^[\s/-]+/, '').trim();
-  if (name.length < MIN_QUERY || !/[\p{L}\p{N}]/u.test(name)) return null;
-  if (name.includes('\0')) return null;
+  if (!/[\p{L}\p{N}]/u.test(name) || name.includes('\0')) return null;
   return { name, dir: library ? path.join(home, 'Library') : home, library };
 }
 
-/** mdfind's arguments, as an array for spawn: there is no shell. */
-export const mdfindArgs = (name: string, dir: string): string[] => [
-  '-0',
-  '-attr',
-  DATE_ATTR,
-  '-attr',
-  TYPE_ATTR,
-  '-name',
-  name,
-  '-onlyin',
-  dir,
-];
-
 const RECORD = new RegExp(
   `^(/[\\s\\S]*) {3}${DATE_ATTR} = (.*?) {3}${TYPE_ATTR} = (.*?)\\s*$`,
-);
-const RECENT_RECORD = new RegExp(
-  `^(/[\\s\\S]*) {3}${DATE_ATTR} = (.*?) {3}${TYPE_ATTR} = (.*?) {3}${USED_ATTR} = (.*?) {3}${ADDED_ATTR} = (.*?)\\s*$`,
 );
 
 /** A date as mdfind prints it, in ms; null for "(null)". */
@@ -143,21 +115,6 @@ export function parseRecord(record: string): FoundFile | null {
     path: filePath,
     mtime: readDate(date),
     folder: type === 'public.folder',
-  };
-}
-
-/** The same, of a record that also says when the file was last opened and
- *  when it came to its folder. */
-export function parseRecentRecord(record: string): RecentFile | null {
-  const match = RECENT_RECORD.exec(record);
-  if (!match) return null;
-  const [, filePath = '', date = '', type = '', used = '', added = ''] = match;
-  return {
-    path: filePath,
-    mtime: readDate(date),
-    folder: type === 'public.folder',
-    used: readDate(used),
-    added: readDate(added),
   };
 }
 
@@ -193,49 +150,39 @@ export function fileItem(file: FoundFile, home: string): LauncherItem {
   };
 }
 
-/** How files rank among themselves: by name, then how lately they changed. */
-function scoreFile(
-  name: string,
-  item: LauncherItem,
-  mtime: number | null,
-  now: number,
-): number {
-  const age = mtime === null ? Infinity : Math.max(0, now - mtime);
-  return (
-    matchQuality(name, item) + RECENCY_WEIGHT * 2 ** (-age / RECENCY_HALF_LIFE)
-  );
-}
-
-/** Whether Spotlight says it isn't indexing the disk home is on. mdutil
- *  can't tell for a folder ("unknown indexing state"), so the data volume
- *  is asked about. */
-function spotlightIsOff(): Promise<boolean> {
-  return new Promise((resolve) =>
-    execFile(
-      '/usr/bin/mdutil',
-      ['-s', '/System/Volumes/Data'],
-      { encoding: 'utf8', timeout: 2000 },
-      (_error, stdout) => resolve(/disabled/i.test(stdout)),
-    ),
-  );
+/** Offlane's file index, as file search reads it (../fileIndex/host.ts). */
+export interface FileIndexSource {
+  /** What may match `text`, unranked, inside `within` when given; and
+   *  whether more matched than were read. */
+  search(
+    text: string,
+    within: string | null,
+  ): { found: FileCandidate[]; capped: boolean };
+  /** The newest files, newest first, inside `within` when given. */
+  newest(limit: number, within: string | null): FileCandidate[];
+  /** The line the files view shows above what was found, if any. */
+  note(capped: boolean): string | undefined;
 }
 
 export interface FileSearchOptions {
   home?: string;
   now?: () => number;
-  debounceMs?: number;
-  /** Starts mdfind; a stub in tests. */
+  /** Starts mdfind, for a search of what is inside files; a stub in
+   *  tests. */
   spawn?: (args: string[]) => ChildProcess;
-  isOff?: () => Promise<boolean>;
+  /** How long typing must pause before a search of what is inside files
+   *  starts. */
+  debounceMs?: number;
   /** Which found files the person's ignore file lets be listed, as it is
    *  when a search starts. */
   ignore?: () => Promise<KeepsFile>;
   /** What narrows the search: a kind, a date, a folder. */
   filters?: FileFilters;
-  /** Offlane's own index of files, when it is on: what it lists whose
-   *  name or folders have the words typed, inside `within` if given. Its
-   *  files are merged with Spotlight's, each path once. */
-  indexed?: (text: string, within: string | null) => FoundFile[];
+  /** Offlane's own index of files: the only place names are looked for.
+   *  Without it nothing is found. */
+  index?: FileIndexSource;
+  /** How much Offlane opened a file lately, by its path, for ranking. */
+  opened?: (filePath: string) => number;
 }
 
 /** The ignore file's say, for one search; everything is listed when there
@@ -310,21 +257,6 @@ export function readFound<File>(
   });
 }
 
-/** What the index lists for a search; none when it is off, or can't be
- *  read: Spotlight still answers. */
-function indexedFiles(
-  options: FileSearchOptions,
-  text: string,
-  within: string | null,
-): FoundFile[] {
-  try {
-    return options.indexed?.(text, within) ?? [];
-  } catch (error) {
-    console.warn('[launcher] The file index couldn’t be searched:', error);
-    return [];
-  }
-}
-
 /** Files so far (best first, at most MAX_FILES; each answer replaces the
  *  one before), and whether that is all. */
 export type EmitFiles = (
@@ -333,12 +265,25 @@ export type EmitFiles = (
   note?: string,
 ) => void;
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Files in their order, as rows: scored only to keep this order wherever
+ *  rows are sorted by score. */
+const inOrder = (files: readonly FoundFile[], home: string) =>
+  files.map((file, index) => ({
+    file,
+    scored: { item: fileItem(file, home), score: 1 - index / (MAX_FILES + 1) },
+  }));
+
+/** A candidate as a found file, with only what a row needs. */
+const foundOf = ({ path: filePath, mtime, folder }: FileCandidate) => ({
+  path: filePath,
+  mtime,
+  folder,
+});
 
 /**
- * Finds files by name, calling `emit` as they come and once more, with
- * `done`, at the end. When `signal` aborts (the next query, or the panel
- * hiding) mdfind is killed and nothing more is emitted.
+ * Finds files by name in the index, best first, and answers once, with
+ * `done`. The filters, the ignore file and ~/Library are applied to what
+ * the index found. Nothing once `signal` aborts.
  */
 export async function searchFiles(
   query: string,
@@ -346,163 +291,65 @@ export async function searchFiles(
   emit: EmitFiles,
   options: FileSearchOptions = {},
 ): Promise<void> {
-  const {
-    home = homedir(),
-    now = Date.now,
-    debounceMs = DEBOUNCE_MS,
-    spawn = startMdfind,
-    isOff = spotlightIsOff,
-    filters = {},
-  } = options;
+  const { home = homedir(), now = Date.now, filters = {}, index } = options;
   if (signal.aborted) return;
   const parsed = parseFileQuery(query, home);
-  if (!parsed) {
-    emit([], true);
+  if (!index || !parsed) {
+    emit([], true, index?.note(false));
     return;
   }
-  const wanted = { ...parsed, ...placeOf(parsed, home, filters) };
-  await wait(debounceMs);
-  if (signal.aborted) return;
+  const wanted = placeOf(parsed, home, filters);
   const keeps = await ignoreOf(options);
   if (signal.aborted) return;
-
-  const found: { file: FoundFile; scored: ScoredItem }[] = [];
-  /** Each path found, so that one both Spotlight and the index know of is
-   *  listed once. */
-  const paths = new Set<string>();
-  const take = (file: FoundFile) => {
-    if (paths.has(file.path) || !isListed(file.path, home, wanted.library)) {
-      return false;
-    }
-    // mdfind takes a name or a query, never both, so the filters and the
-    // ignore file are applied to what it finds.
-    if (!keepsFile(file, filters, now()) || !keeps(file)) return false;
-    paths.add(file.path);
-    const item = fileItem(file, home);
-    const score = scoreFile(wanted.name, item, file.mtime, now());
-    found.push({ file, scored: { item, score } });
-    return true;
-  };
-  let seen = 0;
-  const best = () => {
-    found.sort(
-      (a, b) =>
-        b.scored.score - a.scored.score ||
-        a.file.path.localeCompare(b.file.path),
-    );
-    return found.slice(0, MAX_FILES);
-  };
-
-  // The index answers at once, from its own database: what it has goes out
-  // before Spotlight's first. It looks only where the search does, but
-  // everywhere it lists when that is the whole home folder, as the folders
-  // the person added to it are searched too.
-  let emitted = 0;
+  // It looks only where the search does, but everywhere it lists when that
+  // is the whole home folder, as the folders the person added are searched
+  // too.
   const within = filters.folder || wanted.library ? wanted.dir : null;
-  for (const file of indexedFiles(options, wanted.name, within)) take(file);
-  if (found.length > 0) {
-    emitted = found.length;
-    emit(best(), false);
+  const { found, capped } = index.search(parsed.name, within);
+  const files: FoundFile[] = [];
+  for (const file of rankFiles(parsed.name, found, {
+    opened: options.opened,
+    base: home,
+  })) {
+    if (!isListed(file.path, home, wanted.library)) continue;
+    if (!keepsFile(file, filters, now()) || !keeps(file)) continue;
+    files.push(foundOf(file));
+    if (files.length === MAX_FILES) break;
   }
-
-  await new Promise<void>((resolve) => {
-    const child = spawn(mdfindArgs(wanted.name, wanted.dir));
-    const splitter = new NulSplitter();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const send = () => {
-      timer = null;
-      if (signal.aborted || found.length === emitted) return;
-      emitted = found.length;
-      emit(best(), false);
-    };
-    const stop = () => stopChild(child);
-    const limit = setTimeout(stop, TIMEOUT_MS);
-    const end = () => {
-      clearTimeout(limit);
-      if (timer) clearTimeout(timer);
-      signal.removeEventListener('abort', stop);
-      resolve();
-    };
-    signal.addEventListener('abort', stop);
-    child.on('error', end);
-    child.on('close', end);
-    child.stdout?.on('data', (chunk: Buffer) => {
-      if (signal.aborted || seen >= MAX_READ) return;
-      for (const record of splitter.push(chunk)) {
-        const file = parseRecord(record);
-        if (!file || !take(file)) continue;
-        seen += 1;
-        if (seen >= MAX_READ) {
-          stop();
-          break;
-        }
-      }
-      if (emitted === 0 && found.length >= FIRST_COUNT) {
-        if (timer) clearTimeout(timer);
-        send();
-      } else if (!timer && found.length > emitted) {
-        timer = setTimeout(send, emitted === 0 ? FIRST_MS : NEXT_MS);
-      }
-    });
-  });
-  if (signal.aborted) return;
-  const off = found.length === 0 && (await isOff().catch(() => false));
-  if (signal.aborted) return;
-  emit(best(), true, off ? SPOTLIGHT_OFF : undefined);
+  emit(inOrder(files, home), true, index.note(capped));
 }
 
 /**
- * The files opened lately and what is in Downloads, newest first: what the
- * files view lists before anything is typed. Asked of Spotlight, as a search
- * is, so no folder is opened. One answer, with `done`; nothing once `signal`
+ * The index's newest files, newest first: what the files view lists before
+ * anything is typed. One answer, with `done`; nothing once `signal`
  * aborts.
  */
-export async function recentFiles(
+export async function newestListed(
   signal: AbortSignal,
   emit: EmitFiles,
   options: FileSearchOptions = {},
 ): Promise<void> {
-  const {
-    home = homedir(),
-    now = Date.now,
-    isOff = spotlightIsOff,
-    filters = {},
-  } = options;
+  const { home = homedir(), now = Date.now, filters = {}, index } = options;
   if (signal.aborted) return;
+  if (!index) {
+    emit([], true);
+    return;
+  }
   const keeps = await ignoreOf(options);
   if (signal.aborted) return;
-  const downloads = path.join(home, 'Downloads');
   const place = placeOf({ dir: home, library: false }, home, filters);
-  const keep = (file: RecentFile) =>
-    isListed(file.path, home, place.library) &&
-    keepsFile(file, filters, now()) &&
-    keeps(file);
-  const read = (dir: string, what: 'used' | 'added') =>
-    readFound(recentFilesArgs(dir, what), signal, parseRecentRecord, keep, {
-      spawn: options.spawn,
-    });
-  // Downloads is asked about only where the search reaches it.
-  const reaches = place.dir === downloads || isInside(downloads, place.dir);
-  const [used, added] = await Promise.all([
-    read(place.dir, 'used'),
-    reaches ? read(downloads, 'added') : [],
-  ]);
-  if (signal.aborted) return;
-  const files = recentOrder([...used, ...added], downloads, MAX_FILES);
-  const off = files.length === 0 && (await isOff().catch(() => false));
-  if (signal.aborted) return;
-  emit(
-    // Scored only to keep this order wherever rows are sorted by score.
-    files.map((file, index) => ({
-      file,
-      scored: {
-        item: fileItem(file, home),
-        score: 1 - index / (MAX_FILES + 1),
-      },
-    })),
-    true,
-    off ? SPOTLIGHT_OFF : undefined,
-  );
+  const files = newestFiles(
+    index
+      .newest(NEWEST_READ, filters.folder ?? null)
+      .filter(
+        (file) =>
+          isListed(file.path, home, place.library) &&
+          keepsFile(file, filters, now()) &&
+          keeps(file),
+      ),
+    MAX_FILES,
+  ).map(foundOf);
+  emit(inOrder(files, home), true, index.note(false));
 }
 
 /**
@@ -513,7 +360,8 @@ export async function recentFiles(
 export class FileSearch {
   private running: AbortController | null = null;
   private readonly returned = new Map<string, FoundFile>();
-  /** Files moved to the Trash this show: Spotlight may still list them. */
+  /** Files moved to the Trash this show: the index may still list them,
+   *  until it hears of the move. */
   private readonly gone = new Set<string>();
 
   constructor(
@@ -523,8 +371,9 @@ export class FileSearch {
 
   /** Starts a (checked) search; its results go out through `send`. With
    *  `kinds`, only files of those kinds, and never a folder. In the files
-   *  view (`view`), filters typed among the words narrow it, and with no
-   *  words left the files opened lately and Downloads are listed. */
+   *  view (`view`), filters typed among the words narrow it, with no words
+   *  left the index's newest files are listed, and the index's line (how
+   *  far its first look is) goes with them. */
   search({ requestId, query, kinds }: SearchRequest, view = false): void {
     this.cancel();
     const running = new AbortController();
@@ -548,12 +397,12 @@ export class FileSearch {
         source: 'file',
         items: files.map(({ scored }) => scored),
         done,
-        ...(note && { note }),
+        ...(note && view && { note }),
       });
     };
     void (
       view && !text
-        ? recentFiles(running.signal, emit, options)
+        ? newestListed(running.signal, emit, options)
         : searchFiles(text, running.signal, emit, options)
     ).catch((error) => {
       console.warn('[launcher] File search failed:', error);

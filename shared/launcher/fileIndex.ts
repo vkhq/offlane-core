@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Offlane's own index of files, for when Spotlight misses them: what is
-// looked in, what is never listed, when it waits for disk space, and how
-// what is typed is asked of it. The index itself is kept by the core
-// (src/launcher/fileIndex/); these are its decisions, as pure functions.
-// No Electron, Node or React imports, so main, the app's pages and the
-// unit tests all load it.
+// Offlane's own index of files, which the files view searches: what is
+// looked in, what is never listed, when it waits for disk space, how a look
+// stopped part way is carried on, and what the view and Settings say of it.
+// The index itself is kept by the core (src/launcher/fileIndex/); these are
+// its decisions, as pure functions, and how it ranks is in ./fileRank.ts.
+// No Electron, Node or React imports, so main, the app's pages and the unit
+// tests all load it.
 
 /** Below this much free disk space the index stops growing… */
 export const LOW_DISK_BYTES = 5 * 1024 ** 3;
@@ -14,12 +15,6 @@ export const RESUME_DISK_BYTES = 6 * 1024 ** 3;
 
 /** The most folders a person may add besides their home folder. */
 export const MAX_INDEX_FOLDERS = 20;
-
-/** The shortest word the index can look for: its search is made of runs of
- *  three characters. Shorter words only narrow what longer ones found. */
-export const MIN_INDEX_WORD = 3;
-/** The most words of a search used. */
-const MAX_WORDS = 8;
 
 /**
  * Folders whose insides are another program's own: macOS shows each as one
@@ -159,16 +154,22 @@ export function cleanFolder(folder: unknown): string | null {
 
 /**
  * Every folder looked in: the home folder, then those the person added, in
- * their order. One inside another is left out, as it is looked in already,
- * and so is the top of the disk: that is everything, the system's own
- * files too.
+ * their order. One inside another is left out, as it is looked in already
+ * (but not one in the home folder's Library, which the home folder's look
+ * leaves out), and so is the top of the disk: that is everything, the
+ * system's own files too.
  */
 export function indexRoots(home: string, added: readonly string[]): string[] {
   const roots: string[] = [home];
   for (const raw of added) {
     const folder = cleanFolder(raw);
-    if (!folder || folder === '/') continue;
-    if (rootOf(folder, roots)) continue;
+    if (!folder || folder === '/' || roots.includes(folder)) continue;
+    // One in the home folder's Library is looked in on its own: the home
+    // folder's look leaves Library out.
+    const holder = rootOf(folder, roots);
+    if (holder && !(holder === home && leftOutOfHome(folder, home, [home]))) {
+      continue;
+    }
     // One that holds folders already listed takes their place.
     for (let at = roots.length - 1; at >= 0; at--) {
       if (rootOf(roots[at], [folder])) roots.splice(at, 1);
@@ -227,52 +228,85 @@ export function changesToLook(
   return { paths: [...unique] };
 }
 
-/** What the index is asked for a search: the words it can look for, as an
- *  FTS5 query, and those too short, which only narrow what it found. */
-export interface IndexQuery {
-  match: string;
-  narrow: string[];
-}
-
-/** Text as the index keeps and compares it: composed, so that a name
- *  macOS hands over decomposed still matches what is typed. */
-export const indexText = (text: string): string => text.normalize('NFC');
-
 /**
- * What was typed as a query of the index: each word, found anywhere in a
- * file's name or the folders above it. Null when no word is long enough to
- * look for: the index then has nothing to add to Spotlight's answer. Each
- * word is quoted, so nothing typed is taken for FTS5's own syntax.
+ * Whether a path is left out though it is inside a folder looked in: the
+ * home folder's Library, which holds apps' own files, not the person's (and
+ * Mail's and Messages' among them). Only when it is reached from the home
+ * folder: a folder inside it that the person added is looked in.
  */
-export function indexQuery(text: string): IndexQuery | null {
-  const words = indexText(text)
-    .split(/\s+/u)
-    .filter(Boolean)
-    .slice(0, MAX_WORDS);
-  const long = words.filter((word) => [...word].length >= MIN_INDEX_WORD);
-  if (long.length === 0) return null;
-  return {
-    match: long.map((word) => `"${word.replaceAll('"', '""')}"`).join(' AND '),
-    narrow: words
-      .filter((word) => [...word].length < MIN_INDEX_WORD)
-      .map((word) => word.toLowerCase()),
-  };
+export function leftOutOfHome(
+  filePath: string,
+  home: string,
+  roots: readonly string[],
+): boolean {
+  const library = `${home}/Library`;
+  if (filePath !== library && !filePath.startsWith(`${library}/`)) {
+    return false;
+  }
+  return rootOf(filePath, roots) === home;
 }
 
-/** Whether a path has each of the short words of a search, anywhere, as the
- *  index's own search would find a longer one. */
-export function hasShortWords(filePath: string, narrow: readonly string[]) {
-  if (narrow.length === 0) return true;
-  const text = indexText(filePath).toLowerCase();
-  return narrow.every((word) => text.includes(word));
+/** How long after the core starts the index is opened: the core's own
+ *  start, and the person's first searches, come first. */
+export const START_DELAY_MS = 30_000;
+
+/** The most often the index says how it is getting on. */
+export const REPORT_EVERY_MS = 500;
+
+/** How many batches are written between saves of where a look is. */
+export const BATCHES_PER_SAVE = 20;
+
+/** What the index is doing. */
+export type FileIndexState =
+  /** Not started: never asked for, turned off, or the launcher is off. */
+  | 'off'
+  /** Opening its database. */
+  | 'starting'
+  /** Making its database from one an older Offlane kept, which answers
+   *  searches meanwhile. */
+  | 'converting'
+  /** Looking through the folders. */
+  | 'looking'
+  /** Up to date, and watching the folders. */
+  | 'ready'
+  /** Waiting for disk space. */
+  | 'waiting'
+  /** Its database couldn't be opened. */
+  | 'failed';
+
+/** What the index says of itself as it goes, at most every
+ *  REPORT_EVERY_MS: whoever keeps it never counts its rows. */
+export interface FileIndexProgress {
+  state: FileIndexState;
+  /** Files and folders listed. */
+  files: number;
+  /** The space it takes on disk, in bytes. */
+  bytes: number;
+  /** Folders it couldn't look inside on the last look. */
+  unreadable: number;
+  /** Whether no look through everything has ended yet: the files view
+   *  then says how many are listed so far. */
+  firstLook: boolean;
+  /** Which database answers searches: the current one, one an older
+   *  Offlane kept while the current one is made from it, or none. */
+  answers: 'current' | 'older' | null;
+  /** Why it couldn't start, with `state: 'failed'`. */
+  message?: string;
 }
 
-/** How the index stands, for Settings › Launcher. */
+/** What it says before it has said anything. */
+export const NOTHING_YET: FileIndexProgress = {
+  state: 'off',
+  files: 0,
+  bytes: 0,
+  unreadable: 0,
+  firstLook: false,
+  answers: null,
+};
+
+/** How the index stands, for Settings › Launcher › File Search. */
 export interface FileIndexStatus {
-  /** Off; opening its database; looking through the folders; up to date
-   *  and watching them; waiting for disk space; or its database couldn't
-   *  be opened. */
-  state: 'off' | 'starting' | 'looking' | 'ready' | 'waiting' | 'failed';
+  state: FileIndexState;
   /** Files and folders listed. */
   files: number;
   /** The space it takes on disk, in bytes. */
@@ -282,6 +316,151 @@ export interface FileIndexStatus {
   unreadable: number;
   /** The folders it looks in: the home folder first. */
   folders: string[];
+  /** Whether the index has been asked for: until then nothing is made
+   *  and no folder is read. */
+  asked: boolean;
+  /** Whether the first look through everything is still under way. */
+  firstLook: boolean;
+  /** Whether Offlane has Full Disk Access, as checked when the index last
+   *  started; null when it couldn't be told. */
+  fullDiskAccess: boolean | null;
+  /** Whether Offlane had Full Disk Access and no longer has: some folders
+   *  aren't listed now, though what was listed is kept. */
+  accessLost: boolean;
   /** Why it couldn't start, with `state: 'failed'`. */
   message?: string;
+}
+
+/** The files view's line while the first look runs. */
+export const listingNote = (files: number): string =>
+  `Listing your files… ${files.toLocaleString('en-GB')} so far`;
+
+/** The files view's line once Full Disk Access was taken away. */
+export const ACCESS_LOST_NOTE =
+  'Full Disk Access is off, so some folders aren’t listed';
+
+/** The files view's line when more matched than were ranked. */
+export const CAPPED_NOTE = 'Showing the best of many; type more';
+
+/** The files view's line while there is no index. */
+export const NO_INDEX_NOTE =
+  'Turn on File Search in Settings › Launcher to find files by name';
+
+/** The one line the files view shows above what was found, if any: how
+ *  far the first look is, else lost access, else too many matches. */
+export function filesNote({
+  asked,
+  progress,
+  accessLost,
+  capped,
+}: {
+  asked: boolean;
+  progress: FileIndexProgress;
+  accessLost: boolean;
+  capped: boolean;
+}): string | undefined {
+  if (!asked) return NO_INDEX_NOTE;
+  if (
+    progress.firstLook &&
+    (progress.state === 'looking' || progress.state === 'starting')
+  ) {
+    return listingNote(progress.files);
+  }
+  if (accessLost) return ACCESS_LOST_NOTE;
+  if (capped) return CAPPED_NOTE;
+  return undefined;
+}
+
+/**
+ * Where a look through everything is, saved as it goes and as the index
+ * stops, so that a core started again carries on from there rather than
+ * starting over. Everything listed by this look carries `generation`; at
+ * its end, what doesn't is gone.
+ */
+export interface LookState {
+  generation: number;
+  /** The folders looked in that have been looked through to the end. */
+  done: string[];
+  /** The folder looked in that is under way, and the folders inside it
+   *  still to be read: reading them again lists nothing twice. */
+  current: string | null;
+  pending: string[];
+  /** Folders that couldn't be read so far. */
+  unreadable: number;
+}
+
+/** The most folders a saved look keeps still to read: past that, it is
+ *  started again rather than saved, which lists nothing twice either. */
+export const MAX_PENDING = 200_000;
+
+/** A saved look as read back from the database, checked: null for one that
+ *  isn't whole, which is then started afresh. */
+export function readLookState(text: unknown): LookState | null {
+  if (typeof text !== 'string') return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object') return null;
+  const { generation, done, current, pending, unreadable } = value as Record<
+    string,
+    unknown
+  >;
+  const folders = (list: unknown): string[] | null => {
+    if (!Array.isArray(list) || list.length > MAX_PENDING) return null;
+    const clean: string[] = [];
+    for (const one of list) {
+      const folder = cleanFolder(one);
+      if (folder === null || folder !== one) return null;
+      clean.push(folder);
+    }
+    return clean;
+  };
+  const doneFolders = folders(done);
+  const pendingFolders = folders(pending);
+  if (
+    typeof generation !== 'number' ||
+    !Number.isSafeInteger(generation) ||
+    generation < 0 ||
+    !doneFolders ||
+    !pendingFolders ||
+    (current !== null &&
+      (typeof current !== 'string' || cleanFolder(current) !== current)) ||
+    typeof unreadable !== 'number' ||
+    !Number.isSafeInteger(unreadable) ||
+    unreadable < 0
+  ) {
+    return null;
+  }
+  return {
+    generation,
+    done: doneFolders,
+    current: current as string | null,
+    pending: pendingFolders,
+    unreadable,
+  };
+}
+
+/**
+ * What to read in each folder looked in, carrying on from `saved` if there
+ * is one: those already looked through are passed over; the one under way
+ * starts from its folders still to read; a folder added since is looked
+ * through whole, and one taken off isn't.
+ */
+export function lookPlan(
+  roots: readonly string[],
+  saved: LookState | null,
+): { root: string; start: string[] }[] {
+  const plan: { root: string; start: string[] }[] = [];
+  for (const root of roots) {
+    if (saved?.done.includes(root)) continue;
+    const carried =
+      saved && saved.current === root
+        ? saved.pending.filter((folder) => rootOf(folder, [root]) === root)
+        : null;
+    plan.push({ root, start: carried && carried.length ? carried : [root] });
+  }
+  return plan;
 }

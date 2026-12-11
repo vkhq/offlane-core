@@ -4,8 +4,11 @@
 // listed (shared/launcher/fileIndex.ts) or named by the ignore file is
 // left out, with all inside it. Links are listed but never followed. It
 // waits a moment after each folder, so the core keeps answering while it
-// looks through a whole home folder. No Electron import, so unit tests
-// load it.
+// looks through a whole home folder.
+//
+// With each batch it says which folders, read again, would cover all that
+// isn't written yet, so that a look stopped part way carries on from there.
+// No Electron import, so unit tests load it.
 import type { Dirent } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +16,7 @@ import path from 'node:path';
 import { planFolder } from '../../../shared/launcher/fileIndex';
 import type { KeepsFile } from '../providers/ignore';
 
-import type { IndexEntry } from './store';
+import type { IndexEntry } from './writer';
 
 /** What is in a folder, each with whether it is a folder and when it last
  *  changed; 'gone' for one no longer there, and 'unreadable' for one macOS
@@ -61,8 +64,13 @@ export interface CrawlDeps {
   read?: ReadFolder;
   /** Whether the ignore file lets a path be listed. */
   keeps: KeepsFile;
-  /** Takes a batch of what was found. */
-  put: (entries: IndexEntry[]) => void | Promise<void>;
+  /** Takes a batch of what was found, with the folders that, read again
+   *  once the batch is written, would find all the look has yet to hand
+   *  on: asked for only when it is to be saved. */
+  put: (
+    entries: IndexEntry[],
+    resumeFrom: () => string[],
+  ) => void | Promise<void>;
   /** A folder that couldn't be looked inside: what was listed in it is
    *  kept, for when it can be. */
   unreadable: (folder: string) => void;
@@ -75,25 +83,35 @@ export interface CrawlDeps {
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /**
- * Looks through `start` and everything inside it that is ever listed. The
- * folder `start` itself isn't handed on: it is the folder chosen, or one
+ * Looks through `start` (a folder, or the folders a look stopped part way
+ * had still to read) and everything inside that is ever listed. A folder
+ * started from isn't itself handed on: it is the folder chosen, or one
  * already handed on as it was found. Answers 'done', or 'stopped' if
  * `stopped` said so before the end: then what wasn't seen can't be said to
  * be gone.
  */
 export async function crawl(
-  start: string,
+  start: string | readonly string[],
   deps: CrawlDeps,
 ): Promise<'done' | 'stopped'> {
   const read = deps.read ?? readFolderFromDisk;
   const breathe = deps.breathe ?? nextTurn;
-  const folders = [start];
+  // The last read first, as each folder's own are pushed after it.
+  const folders = typeof start === 'string' ? [start] : [...start].reverse();
+  /** The folder being read, while some of what is in it is still to be
+   *  handed on, and how many folders were left before it was taken. */
+  let current: string | null = null;
+  let before = 0;
   let batch: IndexEntry[] = [];
+  const resumeFrom = () =>
+    current === null
+      ? [...folders].reverse()
+      : [current, ...folders.slice(0, before).reverse()];
   const flush = async () => {
     if (batch.length === 0) return;
     const some = batch;
     batch = [];
-    await deps.put(some);
+    await deps.put(some, resumeFrom);
   };
   while (folders.length > 0) {
     if (deps.stopped()) return 'stopped';
@@ -104,6 +122,8 @@ export async function crawl(
       continue;
     }
     if (found === 'gone') continue;
+    current = folder;
+    before = folders.length;
     const parent = path.basename(folder);
     for (const entry of found) {
       if (!deps.keeps(entry)) continue;
@@ -115,6 +135,7 @@ export async function crawl(
       batch.push(entry);
       if (batch.length >= BATCH) await flush();
     }
+    current = null;
     await breathe();
   }
   await flush();

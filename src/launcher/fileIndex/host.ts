@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The file index as the rest of the core sees it: searched for the files
+// view, and told when to start, look again, stop or be deleted. It only
+// reads the index (./reader.ts). Whatever walks the folders, watches them
+// and writes the database is a worker it is handed, which it tells what to
+// do through five calls and hears from only through its reports. That
+// worker may run in the core or in a process of its own: nothing here
+// changes either way, and nothing here imports it.
+//
+// Nothing is made, read or started until the person has asked for the
+// index. Once they have, it starts START_DELAY_MS after the core does,
+// after the core's own start and the person's first searches, or at once
+// when they turn it on or ask it to look again. No Electron import.
+import {
+  type FileIndexProgress,
+  type FileIndexStatus,
+  filesNote,
+  indexRoots,
+  NOTHING_YET,
+  START_DELAY_MS,
+} from '../../../shared/launcher/fileIndex';
+import type { FileCandidate } from '../../../shared/launcher/fileRank';
+import type { Clock } from '../scheduler';
+
+import { hasFullDiskAccess } from './access';
+import { indexFiles } from './layout';
+import { type IndexFound, type IndexReading, openIndexReader } from './reader';
+
+/** What walks, watches and writes the index, as the host tells it. */
+export interface IndexWorker {
+  /** Opens the index, making it if there is none, and keeps it up to
+   *  date. False if it couldn't be opened. */
+  start(): Promise<boolean>;
+  /** Looks through everything again. */
+  lookAgain(): void;
+  /** The folders to look in changed. */
+  foldersChanged(): void;
+  /** Stops, noting where a look is, so the next start carries on. */
+  stop(): Promise<void>;
+  /** Stops and deletes the index, every file of it. */
+  erase(): Promise<void>;
+}
+
+/** Makes the worker, which tells `report` how it is getting on. */
+export type MakeIndexWorker = (
+  report: (progress: FileIndexProgress) => void,
+) => IndexWorker;
+
+export interface FileIndexHostDeps {
+  /** The launcher's folder, where the index is kept. */
+  dir: string;
+  home: string;
+  /** The folders the person added, besides their home folder. */
+  folders: () => readonly string[];
+  /** Whether the person has asked for the index. */
+  asked: () => boolean;
+  /** Whether Offlane had Full Disk Access when the index last started,
+   *  or the person chose it, and noting that it has now. */
+  hadFullDisk: () => boolean;
+  sawFullDisk: () => void;
+  makeWorker: MakeIndexWorker;
+  /** Whether Offlane has Full Disk Access; null when it can't be told. */
+  checkAccess?: (home: string) => Promise<boolean | null>;
+  openReader?: (dir: string) => IndexReading | null;
+  clock?: Clock;
+  startDelayMs?: number;
+}
+
+const realClock: Clock = {
+  now: Date.now,
+  wait: (ms, then) => {
+    const timer = setTimeout(then, ms);
+    timer.unref();
+    return () => clearTimeout(timer);
+  },
+};
+
+const NONE: IndexFound = { found: [], capped: false };
+
+export class FileIndexHost {
+  private readonly clock: Clock;
+  private readonly bornAt: number;
+  private worker: IndexWorker | null = null;
+  /** Whether the worker has been started and not stopped since. */
+  private running = false;
+  /** Whether the launcher wants it now: on, and not hidden. */
+  private on = false;
+  private delay: (() => void) | null = null;
+  private progress: FileIndexProgress = NOTHING_YET;
+  private reader: IndexReading | null = null;
+  /** While the index is being deleted, nothing opens it. */
+  private erasing = false;
+  private access: boolean | null = null;
+  /** Whether what is left of an index not asked for has been looked for. */
+  private tidied = false;
+
+  constructor(private readonly deps: FileIndexHostDeps) {
+    this.clock = deps.clock ?? realClock;
+    this.bornAt = this.clock.now();
+  }
+
+  /**
+   * Keeps the index going while `on` and asked for; stops it otherwise.
+   * Started at once with `now` (the person just turned it on), else not
+   * before the delay after the core started.
+   */
+  async sync(on: boolean, now = false): Promise<void> {
+    this.on = on;
+    if (!on || !this.deps.asked()) {
+      this.cancelDelay();
+      if (this.running) await this.stopWorker();
+      if (!this.deps.asked()) await this.tidy();
+      return;
+    }
+    if (this.running) return;
+    const wait = now
+      ? 0
+      : this.bornAt +
+        (this.deps.startDelayMs ?? START_DELAY_MS) -
+        this.clock.now();
+    if (wait <= 0) {
+      this.cancelDelay();
+      await this.startWorker();
+      return;
+    }
+    this.delay ??= this.clock.wait(wait, () => {
+      this.delay = null;
+      this.startWorker().catch((error) =>
+        console.error('[launcher] The file index couldn’t be started:', error),
+      );
+    });
+  }
+
+  /**
+   * Deletes what is left of an index that isn't asked for, once a run: the
+   * core quit while deleting it, say. The worker deletes it, as the one
+   * that writes it; it is made only if there is something to delete.
+   */
+  private async tidy(): Promise<void> {
+    if (this.tidied || this.erasing) return;
+    this.tidied = true;
+    if ((await indexFiles(this.deps.dir)).length === 0) return;
+    if (this.deps.asked()) return;
+    await this.erase();
+  }
+
+  private cancelDelay(): void {
+    this.delay?.();
+    this.delay = null;
+  }
+
+  private async startWorker(): Promise<void> {
+    if (this.running || this.erasing || !this.on || !this.deps.asked()) return;
+    this.running = true;
+    this.worker ??= this.deps.makeWorker((progress) => this.heard(progress));
+    // Access is checked at each start, never remembered: an update signed
+    // otherwise, or the person, may have taken it away.
+    void (this.deps.checkAccess ?? hasFullDiskAccess)(this.deps.home)
+      .then((access) => {
+        this.access = access;
+        if (access) this.deps.sawFullDisk();
+      })
+      .catch(() => {
+        this.access = null;
+      });
+    await this.worker.start();
+  }
+
+  private async stopWorker(): Promise<void> {
+    this.running = false;
+    await this.worker?.stop();
+  }
+
+  /** What the worker said of itself. The file that answers may have
+   *  changed: it is opened again at the next search. */
+  private heard(progress: FileIndexProgress): void {
+    const before = this.progress;
+    this.progress = progress;
+    if (before.answers !== progress.answers) this.closeReader();
+  }
+
+  private closeReader(): void {
+    this.reader?.close();
+    this.reader = null;
+  }
+
+  /** The index, open for reading; null when there is none to read, or it
+   *  hasn't been asked for. */
+  private reading(): IndexReading | null {
+    if (this.erasing || !this.deps.asked()) return null;
+    this.reader ??= (this.deps.openReader ?? openIndexReader)(this.deps.dir);
+    return this.reader;
+  }
+
+  /** Whether the index has been asked for, and so may be searched. */
+  asked(): boolean {
+    return this.deps.asked();
+  }
+
+  /** What may match `text`, unranked; inside `within` when given. A file
+   *  that can't be read gives nothing, and is opened again next time. */
+  search(text: string, within: string | null): IndexFound {
+    const reader = this.reading();
+    if (!reader) return NONE;
+    try {
+      return reader.search(text, within);
+    } catch (error) {
+      console.warn('[launcher] The file index couldn’t be searched:', error);
+      this.closeReader();
+      return NONE;
+    }
+  }
+
+  /** The newest files, newest first; inside `within` when given. */
+  newest(limit: number, within: string | null): FileCandidate[] {
+    const reader = this.reading();
+    if (!reader) return [];
+    try {
+      return reader.newest(limit, within);
+    } catch (error) {
+      console.warn('[launcher] The file index couldn’t be read:', error);
+      this.closeReader();
+      return [];
+    }
+  }
+
+  private accessLost(): boolean {
+    return this.access === false && this.deps.hadFullDisk();
+  }
+
+  /** The files view's line above what was found, if any. */
+  note(capped: boolean): string | undefined {
+    return filesNote({
+      asked: this.deps.asked(),
+      progress: this.progress,
+      accessLost: this.accessLost(),
+      capped,
+    });
+  }
+
+  /** How it stands, for Settings › Launcher › File Search. */
+  status(): FileIndexStatus {
+    const progress = this.progress;
+    const asked = this.deps.asked();
+    const state =
+      progress.state === 'off' && asked && this.on && this.delay
+        ? 'starting'
+        : progress.state;
+    return {
+      state,
+      files: progress.files,
+      bytes: progress.bytes,
+      unreadable: progress.unreadable,
+      folders: indexRoots(this.deps.home, this.deps.folders()),
+      asked,
+      firstLook: progress.firstLook,
+      fullDiskAccess: this.access,
+      accessLost: this.accessLost(),
+      ...(progress.message && { message: progress.message }),
+    };
+  }
+
+  /** Looks through everything again: started at once if it isn't. */
+  async lookAgain(): Promise<void> {
+    if (!this.deps.asked()) return;
+    if (this.running) this.worker?.lookAgain();
+    else await this.sync(this.on, true);
+  }
+
+  /** The folders to look in changed. */
+  foldersChanged(): void {
+    if (this.running) this.worker?.foldersChanged();
+  }
+
+  /**
+   * Deletes the index, every file of it: the read connection is closed
+   * first, then the worker stops and deletes. Asking for the index again
+   * starts it afresh.
+   */
+  async erase(): Promise<void> {
+    this.cancelDelay();
+    this.erasing = true;
+    try {
+      this.closeReader();
+      this.running = false;
+      this.worker ??= this.deps.makeWorker((progress) => this.heard(progress));
+      await this.worker.erase();
+    } finally {
+      this.erasing = false;
+      this.progress = NOTHING_YET;
+      this.access = null;
+      this.closeReader();
+    }
+  }
+
+  /** Stops it, as the core stops: a look under way is noted, to carry on
+   *  next time. */
+  async stop(): Promise<void> {
+    this.on = false;
+    this.cancelDelay();
+    this.closeReader();
+    if (this.running) await this.stopWorker();
+  }
+}

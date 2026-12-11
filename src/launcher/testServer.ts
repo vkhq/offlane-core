@@ -49,6 +49,11 @@ import {
 } from '../../shared/core/owner';
 import { scopesFor } from '../../shared/core/principal';
 import type { Acted } from '../../shared/launcher/effects';
+import {
+  type FileCandidate,
+  foldName,
+  newestFiles,
+} from '../../shared/launcher/fileRank';
 import type { RunResult } from '../../shared/launcher/types';
 import type { FormResult, FormValues } from '../../shared/launcher/views';
 import type { CallContext } from '../api/method';
@@ -62,6 +67,7 @@ import { DEV_SECRET_ENV, devSecretFrom } from '../transport/handshake';
 import type { VerifyPeer } from '../transport/peer';
 import type { LauncherFinders, LauncherPasteboard } from '.';
 import type { AppEntry } from './providers/apps';
+import type { FileIndexSource } from './providers/files';
 import { statCapture } from './screenshots/find';
 import type { AppUse } from './providers/usage';
 import type { ScreenNative } from './screen';
@@ -227,6 +233,42 @@ export function fixtureMdfind(
   };
 }
 
+/**
+ * Offlane's file index, over the fixture files: every one is a candidate,
+ * as the index's own search may find more than every word asks, and the
+ * files view ranks and narrows them as it does the index's. Nothing is
+ * listed as being under way.
+ */
+export function fixtureIndex(
+  home: string,
+  files: readonly FixtureFile[],
+): FileIndexSource {
+  const listed: FileCandidate[] = files.map((file) => {
+    const full = path.join(home, file.path.replace(/\/$/, ''));
+    const name = path.basename(full);
+    return {
+      path: full,
+      name,
+      key: foldName(name),
+      dir: path.dirname(full),
+      folder: file.path.endsWith('/'),
+      mtime: Date.parse(`${file.changed.replace(' ', 'T')}Z`),
+    };
+  });
+  const inside = (within: string | null) =>
+    listed.filter(
+      (file) =>
+        within === null ||
+        file.dir === within ||
+        file.dir.startsWith(`${within}/`),
+    );
+  return {
+    search: (_text, within) => ({ found: inside(within), capped: false }),
+    newest: (limit, within) => newestFiles(inside(within), limit),
+    note: () => undefined,
+  };
+}
+
 /** Where apps and files are found: the fixtures, with no app used more than
  *  another, so every machine ranks them alike. */
 export function fixtureFinders(
@@ -254,7 +296,7 @@ export function fixtureFinders(
     files: {
       home,
       spawn: fixtureMdfind(home, world.files),
-      isOff: async () => false,
+      index: fixtureIndex(home, world.files),
     },
     captures: {
       find: async () => [...taken.keys()],

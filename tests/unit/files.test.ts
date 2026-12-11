@@ -1,27 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { describe, test } from 'node:test';
 
 import {
   type EmitFiles,
+  type FileIndexSource,
   FileSearch,
   fileItem,
   type FileSearchOptions,
   isListed,
   MAX_FILES,
-  mdfindArgs,
   NulSplitter,
   parseFileQuery,
-  parseRecentRecord,
   parseRecord,
   searchFiles,
-  SPOTLIGHT_OFF,
 } from '../../src/launcher/providers/files';
-import type { ResultsChunk } from '../../shared/launcher/types';
 import { RecentFiles } from '../../src/launcher/providers/recent';
+import { CAPPED_NOTE } from '../../shared/launcher/fileIndex';
+import { type FileCandidate, foldName } from '../../shared/launcher/fileRank';
+import type { ResultsChunk } from '../../shared/launcher/types';
 
 const home = '/Users/me';
 const now = Date.UTC(2026, 10, 30);
+const DAY = 86_400_000;
 
 const record = (
   filePath: string,
@@ -30,32 +31,70 @@ const record = (
 ) =>
   `${filePath}   kMDItemFSContentChangeDate = ${date}   kMDItemContentType = ${type}\0`;
 
-/** Stands in for mdfind: prints `out`, then stays up for `lingerMs`. */
-const printing =
-  (out: string, lingerMs = 0): FileSearchOptions['spawn'] =>
-  () =>
-    spawn(
-      process.execPath,
-      [
-        '-e',
-        `process.stdout.write(Buffer.from('${Buffer.from(out).toString('base64')}', 'base64'));setTimeout(() => {}, ${lingerMs})`,
-      ],
-      { stdio: ['ignore', 'pipe', 'ignore'] },
-    );
+/** A file as the index lists it; a path ending in "/" is a folder. */
+function listed(filePath: string, mtime: number | null = null): FileCandidate {
+  const folder = filePath.endsWith('/');
+  const full = folder ? filePath.slice(0, -1) : filePath;
+  const name = full.slice(full.lastIndexOf('/') + 1);
+  return {
+    path: full,
+    name,
+    key: foldName(name),
+    dir: full.slice(0, full.lastIndexOf('/')) || '/',
+    folder,
+    mtime,
+  };
+}
 
+/** An index that lists `files`: every one a candidate for any search, as
+ *  the index's own search may find more than every word asks. Each place
+ *  it was asked to look inside is kept. */
+function fakeIndex(
+  files: FileCandidate[],
+  { capped = false, note }: { capped?: boolean; note?: string } = {},
+) {
+  const asked: (string | null)[] = [];
+  const index: FileIndexSource = {
+    search: (_text, within) => {
+      asked.push(within);
+      return {
+        found: files.filter(
+          (file) =>
+            within === null ||
+            file.dir === within ||
+            file.dir.startsWith(`${within}/`),
+        ),
+        capped,
+      };
+    },
+    newest: (limit, within) => {
+      asked.push(within);
+      return files
+        .filter((file) => !file.folder && file.mtime !== null)
+        .filter((file) => within === null || file.path.startsWith(`${within}/`))
+        .sort((a, b) => (b.mtime ?? 0) - (a.mtime ?? 0))
+        .slice(0, limit);
+    },
+    note: (wasCapped) => note ?? (wasCapped ? CAPPED_NOTE : undefined),
+  };
+  return { index, asked };
+}
+
+/** Options for a search of `files`; mdfind is never started for names. */
 const options = (
-  out: string,
+  files: FileCandidate[],
   extra: FileSearchOptions = {},
 ): FileSearchOptions => ({
   home,
   now: () => now,
-  debounceMs: 0,
-  spawn: printing(out),
-  isOff: async () => false,
+  index: fakeIndex(files).index,
+  spawn: () => {
+    throw new Error('Spotlight was asked');
+  },
   ...extra,
 });
 
-/** Runs a search to its end: the titles of each answer, and the last note. */
+/** Runs a search to its end: the titles of each answer, and the note. */
 async function collect(query: string, opts: FileSearchOptions) {
   const answers: { titles: string[]; done: boolean; note?: string }[] = [];
   const emit: EmitFiles = (files, done, note) =>
@@ -67,6 +106,18 @@ async function collect(query: string, opts: FileSearchOptions) {
   await searchFiles(query, new AbortController().signal, emit, opts);
   return answers;
 }
+
+/** The last answer a FileSearch sends for a query typed after "f ". */
+const inFilesView = (query: string, opts: FileSearchOptions) =>
+  new Promise<ResultsChunk>((resolve) => {
+    const search = new FileSearch((chunk) => {
+      if (chunk.done) resolve(chunk);
+    }, opts);
+    search.search({ requestId: 1, query }, true);
+  });
+
+const titles = (chunk: ResultsChunk) =>
+  chunk.items.map(({ item }) => item.title);
 
 describe('NulSplitter', () => {
   test('joins records split anywhere, even inside a character', () => {
@@ -92,39 +143,23 @@ describe('NulSplitter', () => {
 describe('parseFileQuery', () => {
   const name = (query: string) => parseFileQuery(query, home)?.name ?? null;
 
-  test('a leading dash never reaches mdfind, which would take it as an option', () => {
+  test('leading dashes, slashes and spaces are dropped', () => {
     assert.equal(name('-onlyin'), 'onlyin');
     assert.equal(name(' -live'), 'live');
     assert.equal(name('--count x'), 'count x');
-    for (const query of ['-onlyin', '-0', '- -s foo', 'a"b', '$(rm -rf ~)']) {
-      const found = name(query);
-      if (found) assert.ok(!found.startsWith('-') && !found.startsWith(' '));
-    }
+    assert.equal(name('/tax'), 'tax');
   });
 
-  test('odd characters stay in one argument', () => {
-    const odd = 'a"b; rm -rf ~ $(x) -onlyin /';
+  test('odd characters are kept as typed', () => {
+    const odd = 'a"b; rm -rf ~ $(x) NEAR(x*';
     assert.equal(name(odd), odd);
-    const args = mdfindArgs(odd, home);
-    assert.equal(args[args.indexOf('-name') + 1], odd);
-    assert.equal(args.filter((arg) => arg === '-onlyin').length, 1);
   });
 
-  test('too short, or with no letter or digit: not searched', () => {
-    for (const query of [
-      '',
-      'a',
-      ' a ',
-      '"',
-      '""',
-      '__',
-      '*',
-      '-',
-      '-a',
-      '..',
-    ]) {
+  test('with no letter or digit: not searched; one letter is', () => {
+    for (const query of ['', '"', '""', '__', '*', '-', '..', 'a\0b']) {
       assert.equal(name(query), null, JSON.stringify(query));
     }
+    assert.equal(name('a'), 'a');
     assert.equal(name('né'), 'né');
   });
 
@@ -228,114 +263,98 @@ describe('records', () => {
   });
 });
 
-describe('searchFiles', () => {
-  test('best name first, and of equal names the one changed lately', async () => {
+describe('searchFiles, from the index only', () => {
+  test('best name first, then the one changed lately; answered once, whole', async () => {
     const answers = await collect(
       'report',
-      options(
-        record('/Users/me/old/report.txt', '2020-01-01 00:00:00 +0000') +
-          record('/Users/me/my-report-final.txt', '2020-01-01 00:00:00 +0000') +
-          record('/Users/me/new/report.pdf', '2026-11-29 00:00:00 +0000') +
-          record('/Users/me/Library/report.txt'),
-      ),
+      options([
+        listed('/Users/me/old/report.txt', Date.UTC(2020, 0, 1)),
+        listed('/Users/me/my-report-final.txt', Date.UTC(2020, 0, 1)),
+        listed('/Users/me/new/report.pdf', Date.UTC(2026, 10, 29)),
+        listed('/Users/me/Library/report.txt'),
+        listed('/Users/me/Reports/notes.txt'),
+      ]),
     );
-    assert.deepEqual(answers.at(-1), {
-      titles: ['report.pdf', 'report.txt', 'my-report-final.txt'],
-      done: true,
-      note: undefined,
-    });
+    assert.deepEqual(answers, [
+      {
+        titles: ['report.pdf', 'report.txt', 'my-report-final.txt'],
+        done: true,
+        note: undefined,
+      },
+    ]);
   });
 
-  test(`reads past ${MAX_FILES} for the best ${MAX_FILES}`, async () => {
+  test(`ranks every candidate for the best ${MAX_FILES}`, async () => {
     const many = Array.from({ length: 300 }, (_, i) =>
-      record(`/Users/me/a-report-${i}.txt`),
-    ).join('');
+      listed(`/Users/me/a-report-${i}.txt`, i),
+    );
     const answers = await collect(
       'report',
-      options(
-        many + record('/Users/me/report.txt', '2026-11-29 00:00:00 +0000'),
-      ),
+      options([...many, listed('/Users/me/report.txt', 1)]),
     );
     const last = answers.at(-1);
     assert.equal(last?.titles.length, MAX_FILES);
     assert.equal(last?.titles[0], 'report.txt');
   });
 
-  test('sends the first 8 without waiting for the end', async () => {
-    const eight = Array.from({ length: 8 }, (_, i) =>
-      record(`/Users/me/report-${i}.txt`),
-    ).join('');
-    const controller = new AbortController();
-    const first = await new Promise<boolean>((resolve) => {
-      void searchFiles(
-        'report',
-        controller.signal,
-        (_files, done) => resolve(done),
-        options('', { spawn: printing(eight, 30_000) }),
-      );
-    });
-    controller.abort();
-    assert.equal(first, false);
+  test('Spotlight is never asked for names', async () => {
+    let spotlight = 0;
+    await collect(
+      'report',
+      options([listed('/Users/me/report.txt')], {
+        spawn: () => {
+          spotlight += 1;
+          throw new Error('asked');
+        },
+      }),
+    );
+    assert.equal(spotlight, 0);
   });
 
-  test('aborting kills mdfind, and nothing more is sent', async () => {
-    const child = spawn(
-      process.execPath,
-      ['-e', 'setTimeout(() => {}, 30000)'],
-      { stdio: ['ignore', 'pipe', 'ignore'] },
+  test('without an index nothing is found, and nothing else is asked', async () => {
+    const answers = await collect('report', {
+      home,
+      spawn: () => {
+        throw new Error('asked');
+      },
+    });
+    assert.deepEqual(answers, [{ titles: [], done: true, note: undefined }]);
+  });
+
+  test('the index’s line goes with the answer: so far, or too many', async () => {
+    const files = [listed('/Users/me/report.txt')];
+    const sofar = fakeIndex(files, { note: 'Listing your files… 12 so far' });
+    assert.equal(
+      (await collect('report', options(files, { index: sofar.index }))).at(-1)
+        ?.note,
+      'Listing your files… 12 so far',
     );
+    const many = fakeIndex(files, { capped: true });
+    assert.equal(
+      (await collect('report', options(files, { index: many.index }))).at(-1)
+        ?.note,
+      CAPPED_NOTE,
+    );
+  });
+
+  test('aborted before it answers, nothing is sent', async () => {
     const controller = new AbortController();
+    controller.abort();
     let sent = 0;
-    const running = searchFiles(
+    await searchFiles(
       'report',
       controller.signal,
       () => (sent += 1),
-      options('', { spawn: () => child }),
+      options([listed('/Users/me/report.txt')]),
     );
-    setTimeout(() => controller.abort(), 30);
-    await running;
-    assert.equal(child.signalCode, 'SIGTERM');
     assert.equal(sent, 0);
   });
 
-  test('a query abandoned while still typing never starts mdfind', async () => {
-    const controller = new AbortController();
-    let started = false;
-    const running = searchFiles('report', controller.signal, () => {}, {
-      home,
-      debounceMs: 20,
-      spawn: () => {
-        started = true;
-        throw new Error('started');
-      },
-    });
-    controller.abort();
-    await running;
-    assert.equal(started, false);
-  });
-
-  test('a note only when nothing was found and Spotlight is off', async () => {
-    const isOff = async () => true;
-    assert.equal(
-      (await collect('report', options('', { isOff }))).at(-1)?.note,
-      SPOTLIGHT_OFF,
-    );
-    assert.equal(
-      (
-        await collect('report', options(record('/Users/me/report'), { isOff }))
-      ).at(-1)?.note,
-      undefined,
-    );
-  });
-
-  test('mdfind missing ends the search, empty', async () => {
-    const answers = await collect(
-      'report',
-      options('', {
-        spawn: () => spawn('/nonexistent/mdfind', [], { stdio: 'pipe' }),
-      }),
-    );
-    assert.deepEqual(answers, [{ titles: [], done: true, note: undefined }]);
+  test('it is asked inside a folder only where the search is', async () => {
+    const { index, asked } = fakeIndex([]);
+    await collect('plan', options([], { index }));
+    await collect('~/Library plan', options([], { index }));
+    assert.deepEqual(asked, [null, `${home}/Library`]);
   });
 });
 
@@ -351,7 +370,7 @@ describe('FileSearch', () => {
           assert.equal(search.has(id), false);
           resolve(sent);
         },
-        options(record('/Users/me/report.txt')),
+        options([listed('/Users/me/report.txt')]),
       );
       search.search({ requestId: 4, query: 'report' });
     });
@@ -372,7 +391,7 @@ describe('FileSearch', () => {
           assert.equal(search.has(id), false);
           search.search({ requestId: 2, query: 'report' });
         },
-        options(record('/Users/me/report.txt')),
+        options([listed('/Users/me/report.txt')]),
       );
       search.search({ requestId: 1, query: 'report' });
     });
@@ -387,29 +406,46 @@ describe('FileSearch', () => {
           ids.add(chunk.requestId);
           if (chunk.done) resolve();
         },
-        options(record('/Users/me/report.txt')),
+        options([listed('/Users/me/report.txt')]),
       );
       search.search({ requestId: 1, query: 'repo' });
       search.search({ requestId: 2, query: 'report' });
     });
     assert.deepEqual([...ids], [2]);
   });
+
+  test('the index’s line is shown only in the files view', async () => {
+    const files = [listed('/Users/me/report.txt')];
+    const { index } = fakeIndex(files, {
+      note: 'Listing your files… 3 so far',
+    });
+    const outside = await new Promise<ResultsChunk>((resolve) => {
+      const search = new FileSearch(
+        (chunk) => chunk.done && resolve(chunk),
+        options(files, { index }),
+      );
+      search.search({ requestId: 1, query: 'report', kinds: ['file'] });
+    });
+    assert.equal(outside.note, undefined);
+    const inside = await inFilesView('report', options(files, { index }));
+    assert.equal(inside.note, 'Listing your files… 3 so far');
+  });
 });
 
 describe('a tool picked first', () => {
   test('only files of its kinds are listed or known; never a folder', async () => {
-    const out = [
-      record('/Users/me/clip.mov'),
-      record('/Users/me/clip.ts'),
-      record('/Users/me/clip.mp3'),
-      record('/Users/me/clips', '(null)', 'public.folder'),
-    ].join('');
+    const files = [
+      listed('/Users/me/clip.mov'),
+      listed('/Users/me/clip.ts'),
+      listed('/Users/me/clip.mp3'),
+      listed('/Users/me/clips/'),
+    ];
     const chunk = await new Promise<ResultsChunk>((resolve) => {
       const search = new FileSearch((sent) => {
         if (!sent.done) return;
         assert.equal(search.has('file:/Users/me/clip.mp3'), false);
         resolve(sent);
-      }, options(out));
+      }, options(files));
       search.search({ requestId: 1, query: 'clip', kinds: ['video'] });
     });
     // A ".ts" can't be told a video by its name: it isn't offered.
@@ -420,55 +456,24 @@ describe('a tool picked first', () => {
   });
 });
 
-/** A record of the list before anything is typed: with when the file was
- *  last opened and when it came to its folder. */
-const recentRecord = (
-  filePath: string,
-  { used = '(null)', added = '(null)', type = 'public.plain-text' } = {},
-) =>
-  `${filePath}   kMDItemFSContentChangeDate = (null)   kMDItemContentType = ${type}   kMDItemLastUsedDate = ${used}   kMDItemDateAdded = ${added}\0`;
-
-/** Stands in for mdfind, printing what `answer` gives for its arguments,
- *  and keeping each list of arguments it was started with. */
-const answering = (
-  answer: (args: string[]) => string,
-  asked: string[][] = [],
-) =>
-  ((args: string[]) => {
-    asked.push(args);
-    return printing(answer(args))!(args);
-  }) satisfies FileSearchOptions['spawn'];
-
-/** The last answer a FileSearch sends for a query typed after "f ". */
-const inFilesView = (query: string, opts: FileSearchOptions) =>
-  new Promise<ResultsChunk>((resolve) => {
-    const search = new FileSearch((chunk) => {
-      if (chunk.done) resolve(chunk);
-    }, opts);
-    search.search({ requestId: 1, query }, true);
-  });
-
-const titles = (chunk: ResultsChunk) =>
-  chunk.items.map(({ item }) => item.title);
-
 describe('the ignore file and file search', () => {
-  const out = [
-    record('/Users/me/Documents/report.txt'),
-    record('/Users/me/Private/report-secret.txt'),
-    record('/Users/me/Documents/report.log'),
-  ].join('');
+  const files = [
+    listed('/Users/me/Documents/report.txt'),
+    listed('/Users/me/Private/report-secret.txt'),
+    listed('/Users/me/Documents/report.log'),
+  ];
   const ignore: FileSearchOptions['ignore'] = async () => (file) =>
     !file.path.includes('/Private/') && !file.path.endsWith('.log');
 
   test('what it names is left out of the files found by name', async () => {
-    const answers = await collect('report', options(out, { ignore }));
+    const answers = await collect('report', options(files, { ignore }));
     assert.deepEqual(answers.at(-1)?.titles, ['report.txt']);
   });
 
   test('one that can’t be read stops no search', async () => {
     const answers = await collect(
       'report',
-      options(out, {
+      options(files, {
         ignore: async () => {
           throw new Error('EACCES');
         },
@@ -488,7 +493,7 @@ describe('the ignore file and file search', () => {
               known: search.has('file:/Users/me/Private/report-secret.txt'),
             });
           },
-          options(out, { ignore }),
+          options(files, { ignore }),
         );
         search.search({ requestId: 1, query: 'report' });
       },
@@ -517,44 +522,40 @@ describe('the ignore file and file search', () => {
 });
 
 describe('filters typed after "f "', () => {
-  const day = (ago: number) =>
-    new Date(now - ago * 86_400_000)
-      .toISOString()
-      .replace('T', ' ')
-      .replace(/\..*/, ' +0000');
-  const out = [
-    record('/Users/me/Documents/tax 2026.pdf', day(2), 'com.adobe.pdf'),
-    record('/Users/me/Documents/tax 2019.pdf', day(900), 'com.adobe.pdf'),
-    record('/Users/me/Pictures/tax scan.png', day(2), 'public.png'),
-    record('/Users/me/tax', day(2), 'public.folder'),
-  ].join('');
+  const files = [
+    listed('/Users/me/Documents/tax 2026.pdf', now - 2 * DAY),
+    listed('/Users/me/Documents/tax 2019.pdf', now - 900 * DAY),
+    listed('/Users/me/Pictures/tax scan.png', now - 2 * DAY),
+    listed('/Users/me/tax/', now - 2 * DAY),
+  ];
 
   test('a kind and a date narrow what is found by name', async () => {
-    assert.deepEqual(titles(await inFilesView('tax kind:pdf', options(out))), [
-      'tax 2026.pdf',
-      'tax 2019.pdf',
-    ]);
     assert.deepEqual(
-      titles(await inFilesView('tax kind:pdf date:week', options(out))),
+      titles(await inFilesView('tax kind:pdf', options(files))),
+      ['tax 2026.pdf', 'tax 2019.pdf'],
+    );
+    assert.deepEqual(
+      titles(await inFilesView('tax kind:pdf date:week', options(files))),
       ['tax 2026.pdf'],
     );
     assert.deepEqual(
-      titles(await inFilesView('tax kind:folder', options(out))),
+      titles(await inFilesView('tax kind:folder', options(files))),
       ['tax'],
     );
   });
 
-  test('a folder is where mdfind looks, and the name goes alone', async () => {
-    const asked: string[][] = [];
-    await inFilesView(
+  test('a folder is where the index looks, and the name goes alone', async () => {
+    const { index, asked } = fakeIndex(files);
+    const chunk = await inFilesView(
       'tax in:Documents',
-      options('', { spawn: answering(() => out, asked) }),
+      options(files, { index }),
     );
-    assert.deepEqual(asked, [mdfindArgs('tax', '/Users/me/Documents')]);
+    assert.deepEqual(asked, ['/Users/me/Documents']);
+    assert.deepEqual(titles(chunk), ['tax 2026.pdf', 'tax 2019.pdf']);
   });
 
   test('~/Library’s files are listed when the folder asked for is there', async () => {
-    const inLibrary = record('/Users/me/Library/Fonts/tax.ttf');
+    const inLibrary = [listed('/Users/me/Library/Fonts/tax.ttf')];
     assert.deepEqual(titles(await inFilesView('tax', options(inLibrary))), []);
     assert.deepEqual(
       titles(await inFilesView('tax in:~/Library/Fonts', options(inLibrary))),
@@ -563,71 +564,30 @@ describe('filters typed after "f "', () => {
   });
 
   test('outside the files view the same words are only a name', async () => {
-    const asked: string[][] = [];
-    await new Promise<void>((resolve) => {
+    const chunk = await new Promise<ResultsChunk>((resolve) => {
       const search = new FileSearch(
-        (chunk) => chunk.done && resolve(),
-        options('', { spawn: answering(() => '', asked) }),
+        (sent) => sent.done && resolve(sent),
+        options(files),
       );
-      search.search({ requestId: 1, query: 'tax kind:pdf' });
+      search.search({ requestId: 1, query: 'tax kind:pdf', kinds: ['pdf'] });
     });
-    assert.deepEqual(asked, [mdfindArgs('tax kind:pdf', home)]);
+    assert.deepEqual(titles(chunk), []);
   });
 });
 
 describe('the files view with nothing typed', () => {
-  const stamp = (ago: number) =>
-    new Date(now - ago * 60_000)
-      .toISOString()
-      .replace('T', ' ')
-      .replace(/\..*/, ' +0000');
-  const used = [
-    recentRecord('/Users/me/Documents/notes.txt', { used: stamp(30) }),
-    recentRecord('/Users/me/Documents/plan.pdf', { used: stamp(5) }),
-    recentRecord('/Users/me/Library/Caches/x.db', { used: stamp(1) }),
-    recentRecord('/Users/me/Documents', {
-      used: stamp(1),
-      type: 'public.folder',
-    }),
-  ].join('');
-  const added = [
-    recentRecord('/Users/me/Downloads/setup.dmg', { added: stamp(10) }),
-    recentRecord('/Users/me/Downloads/film.mp4.crdownload', {
-      added: stamp(1),
-    }),
-    recentRecord('/Users/me/Downloads/plan.pdf', { added: stamp(60) }),
-  ].join('');
-  const spotlight = (asked: string[][] = []) =>
-    answering(
-      (args) => (args.at(-1)?.startsWith('kMDItemLastUsedDate') ? used : added),
-      asked,
-    );
+  const minutes = (ago: number) => now - ago * 60_000;
+  const files = [
+    listed('/Users/me/Documents/notes.txt', minutes(30)),
+    listed('/Users/me/Documents/plan.pdf', minutes(5)),
+    listed('/Users/me/Library/Caches/x.db', minutes(1)),
+    listed('/Users/me/Documents/', minutes(1)),
+    listed('/Users/me/Downloads/setup.dmg', minutes(10)),
+    listed('/Users/me/Downloads/plan.pdf', minutes(60)),
+  ];
 
-  test('a record with when it was opened and when it came', () => {
-    assert.deepEqual(
-      parseRecentRecord(
-        recentRecord('/Users/me/a   b.txt', {
-          used: '2026-11-29 10:00:00 +0000',
-          added: '2026-11-28 10:00:00 +0000',
-        }).slice(0, -1),
-      ),
-      {
-        path: '/Users/me/a   b.txt',
-        mtime: null,
-        folder: false,
-        used: Date.UTC(2026, 10, 29, 10),
-        added: Date.UTC(2026, 10, 28, 10),
-      },
-    );
-    assert.equal(parseRecentRecord('/Users/me/a.txt'), null);
-  });
-
-  test('lists the files opened lately and Downloads, newest first', async () => {
-    const asked: string[][] = [];
-    const chunk = await inFilesView(
-      '',
-      options('', { spawn: spotlight(asked) }),
-    );
+  test('lists the index’s newest files, newest first, never a folder', async () => {
+    const chunk = await inFilesView('', options(files));
     assert.deepEqual(titles(chunk), [
       'plan.pdf',
       'setup.dmg',
@@ -644,46 +604,29 @@ describe('the files view with nothing typed', () => {
       scores,
       [...scores].sort((a, b) => b - a),
     );
-    assert.deepEqual(
-      asked.map((args) => args.slice(-3)).sort(),
-      [
-        ['-onlyin', '/Users/me', 'kMDItemLastUsedDate >= $time.today(-30)'],
-        [
-          '-onlyin',
-          '/Users/me/Downloads',
-          'kMDItemDateAdded >= $time.today(-30)',
-        ],
-      ].sort(),
-    );
   });
 
   test('its rows are known to main, as a search’s are', async () => {
     const known = await new Promise<boolean>((resolve) => {
-      const search = new FileSearch(
-        (chunk) => {
-          if (chunk.done)
-            resolve(search.has('file:/Users/me/Downloads/setup.dmg'));
-        },
-        options('', { spawn: spotlight() }),
-      );
+      const search = new FileSearch((chunk) => {
+        if (chunk.done)
+          resolve(search.has('file:/Users/me/Downloads/setup.dmg'));
+      }, options(files));
       search.search({ requestId: 1, query: '' }, true);
     });
     assert.equal(known, true);
   });
 
   test('filters and the ignore file narrow it', async () => {
-    assert.deepEqual(
-      titles(
-        await inFilesView('kind:pdf', options('', { spawn: spotlight() })),
-      ),
-      ['plan.pdf', 'plan.pdf'],
-    );
+    assert.deepEqual(titles(await inFilesView('kind:pdf', options(files))), [
+      'plan.pdf',
+      'plan.pdf',
+    ]);
     assert.deepEqual(
       titles(
         await inFilesView(
           '',
-          options('', {
-            spawn: spotlight(),
+          options(files, {
             ignore: async () => (file) => !file.path.endsWith('.pdf'),
           }),
         ),
@@ -692,27 +635,19 @@ describe('the files view with nothing typed', () => {
     );
   });
 
-  test('a folder elsewhere is asked about alone: Downloads isn’t in it', async () => {
-    const asked: string[][] = [];
-    await inFilesView('in:Documents', options('', { spawn: spotlight(asked) }));
-    assert.deepEqual(
-      asked.map((args) => args.slice(-3)),
-      [
-        [
-          '-onlyin',
-          '/Users/me/Documents',
-          'kMDItemLastUsedDate >= $time.today(-30)',
-        ],
-      ],
-    );
+  test('a folder asked for is where the index looks', async () => {
+    const { index, asked } = fakeIndex(files);
+    const chunk = await inFilesView('in:Documents', options(files, { index }));
+    assert.deepEqual(asked, ['/Users/me/Documents']);
+    assert.deepEqual(titles(chunk), ['plan.pdf', 'notes.txt']);
   });
 
   test('outside the files view nothing typed finds nothing, and asks nothing', async () => {
-    const asked: string[][] = [];
+    const { index, asked } = fakeIndex(files);
     const chunk = await new Promise<ResultsChunk>((resolve) => {
       const search = new FileSearch(
         (sent) => sent.done && resolve(sent),
-        options('', { spawn: spotlight(asked) }),
+        options(files, { index }),
       );
       search.search({ requestId: 1, query: '' });
     });
@@ -720,12 +655,17 @@ describe('the files view with nothing typed', () => {
     assert.deepEqual(asked, []);
   });
 
-  test('a note when there is nothing and Spotlight is off', async () => {
+  test('with no index, the view says how to turn it on', async () => {
     const chunk = await inFilesView(
       '',
-      options('', { spawn: answering(() => ''), isOff: async () => true }),
+      options([], {
+        index: {
+          ...fakeIndex([]).index,
+          note: () => 'Turn on File Search in Settings › Launcher',
+        },
+      }),
     );
     assert.deepEqual(chunk.items, []);
-    assert.equal(chunk.note, SPOTLIGHT_OFF);
+    assert.equal(chunk.note, 'Turn on File Search in Settings › Launcher');
   });
 });
