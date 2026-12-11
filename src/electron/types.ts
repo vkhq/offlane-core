@@ -48,15 +48,17 @@ export interface CoreKeychain extends KeySealer {
 }
 
 /** A worker process of the app's own: its file, arguments, the name
- *  Activity Monitor shows, if not the core's own, its environment, and
- *  whether its output is the core's streams or pipes the core reads (see
- *  fork.ts, which always asks for pipes). */
+ *  Activity Monitor shows, if not the core's own, its environment, Node's
+ *  own options for it (such as a smaller heap), and whether its output is
+ *  the core's streams or pipes the core reads (see fork.ts, which always
+ *  asks for pipes). */
 export type CoreFork = (
   file: string,
   args: string[],
   options: {
     serviceName: string;
     env?: NodeJS.ProcessEnv;
+    execArgv?: string[];
     stdio?: 'pipe' | 'inherit';
   },
 ) => UtilityProcess;

@@ -287,8 +287,12 @@ import { ALERTS, type AlertSettings } from '../../shared/system/alerts';
 import { InputSourceSwitch } from './features/inputSource';
 import { Place } from './features/place';
 import { FileContents } from './providers/fileContents';
+import {
+  forkIndexProcess,
+  IndexProcess,
+  type IndexProcessHandle,
+} from './fileIndex/client';
 import { FileIndexHost, type FileIndexHostDeps } from './fileIndex/host';
-import { FileIndexer, type FileIndexerDeps } from './fileIndex/indexer';
 import { FileSearch, type FileSearchOptions } from './providers/files';
 import { IgnoreFile } from './providers/ignore';
 import {
@@ -587,17 +591,13 @@ export interface LauncherFinders {
   /** How files are found: `index` stands in for Offlane's file index,
    *  and `spawn` for mdfind in a search of what is inside them. */
   files?: FileSearchOptions;
-  /** How the file index is kept: what stands in for the disk, the clock
-   *  and the check for Full Disk Access. */
+  /** How the file index is kept: what stands in for the clock, the check
+   *  for Full Disk Access, and the index's own process. */
   fileIndex?: Partial<
     Pick<FileIndexHostDeps, 'checkAccess' | 'clock' | 'startDelayMs'>
   > & {
-    indexer?: Partial<
-      Pick<
-        FileIndexerDeps,
-        'read' | 'stat' | 'watch' | 'freeSpace' | 'clock' | 'breathe'
-      >
-    >;
+    /** Starts the process that keeps the index. */
+    fork?: () => IndexProcessHandle;
   };
   /** How screenshots and screen recordings are found, looked at and
    *  watched for, in place of Spotlight and the folder macOS saves them
@@ -932,8 +932,10 @@ export function createLauncherService(
   // Offlane's own index of files, the only place the files view looks for
   // them by name. Nothing of it is made or read until the person asks for
   // it. It leaves out what the ignore file names too. The service only
-  // reads it; what walks the folders and writes it is the worker made
-  // here, kept in this process for now.
+  // reads it; what walks the folders and writes it is a process of its
+  // own, started only once the index is, so that it never slows the core.
+  const { fork: forkFileIndex, ...fileIndexFinders } =
+    deps.finders?.fileIndex ?? {};
   const fileIndex = new FileIndexHost({
     dir: launcherDir,
     home: deps.home,
@@ -946,15 +948,14 @@ export function createLauncherService(
       }
     },
     makeWorker: (report) =>
-      new FileIndexer({
+      new IndexProcess({
+        fork: forkFileIndex ?? forkIndexProcess,
         dir: launcherDir,
         home: deps.home,
         folders: () => store.getSettings().fileIndexFolders,
-        keeps: () => ignoreFile.keeps(),
         report,
-        ...deps.finders?.fileIndex?.indexer,
       }),
-    ...deps.finders?.fileIndex,
+    ...fileIndexFinders,
   });
   /**
    * Deletes the file index, every part of it, and leaves it as if never
