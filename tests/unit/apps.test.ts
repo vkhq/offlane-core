@@ -225,6 +225,37 @@ describe('scanApps', () => {
     );
   });
 
+  test('never reads an app Spotlight found in a folder macOS asks about', async () => {
+    const home = newTree();
+    const installed = fakeApp(path.join(home, 'Applications', 'Mine.app'), {
+      CFBundleIdentifier: 'mine',
+    });
+    const asked = [
+      path.join(home, 'Downloads', 'Tool.app'),
+      path.join(home, 'Desktop', 'Tool.app'),
+      path.join(home, 'Documents', 'Work', 'Tool.app'),
+      '/Volumes/Stick/Tool.app',
+    ];
+    for (const bundle of asked.filter((one) => one.startsWith(home))) {
+      fakeApp(bundle, { CFBundleIdentifier: 'tool' });
+    }
+    const read: string[] = [];
+    const apps = await scanApps([], {
+      readPlist: async (plistPath) => {
+        read.push(plistPath);
+        return jsonPlist(plistPath);
+      },
+      findBundles: async () =>
+        [...asked, installed].map((bundle) => ({ path: bundle })),
+      home,
+    });
+    assert.deepEqual(
+      apps.map((app) => app.bundleId),
+      ['mine'],
+    );
+    assert.deepEqual(read, [path.join(installed, 'Contents', 'Info.plist')]);
+  });
+
   test('extra apps are listed; a missing root or failing Spotlight is no error', async () => {
     const elsewhere = newTree();
     const finder = fakeApp(path.join(elsewhere, 'Finder.app'), {
