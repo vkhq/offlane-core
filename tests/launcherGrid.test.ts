@@ -30,13 +30,23 @@ before(async () => {
   home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'olc-lg-')));
 });
 after(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
+  // Every server is stopped even if one fails to, then the first failure
+  // is given: one left running would keep this process from ending.
+  const failures: unknown[] = [];
+  for (const cleanup of cleanups.reverse()) {
+    try {
+      await cleanup();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
   await rm(home, {
     recursive: true,
     force: true,
     maxRetries: 10,
     retryDelay: 100,
   });
+  if (failures.length > 0) throw failures[0];
 });
 
 let made = 0;

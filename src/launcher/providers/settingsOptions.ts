@@ -108,13 +108,18 @@ export interface SettingsOptions {
   idle(): Promise<void>;
 }
 
-/** Runs a program and gives what it wrote, refusing more than `limit`. */
-function run(file: string, args: string[]): Promise<string> {
+/** Runs a program and gives what it wrote, refusing more than `limit`.
+ *  It is ended when `signal` is, so that stopping leaves none running. */
+function run(
+  file: string,
+  args: string[],
+  signal: AbortSignal,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       file,
       args,
-      { maxBuffer: MAX_PLIST_BYTES, timeout: READ_TIMEOUT_MS },
+      { maxBuffer: MAX_PLIST_BYTES, timeout: READ_TIMEOUT_MS, signal },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),
     );
   });
@@ -123,10 +128,16 @@ function run(file: string, args: string[]): Promise<string> {
 /** A property list as JSON, by plutil, which reads binary and XML alike.
  *  The files read here hold only text, numbers and dictionaries, which
  *  JSON can hold. */
-const readPlistWithPlutil = async (file: string): Promise<unknown> =>
-  JSON.parse(
-    await run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file]),
-  ) as unknown;
+const readPlistWithPlutil =
+  (signal: AbortSignal) =>
+  async (file: string): Promise<unknown> =>
+    JSON.parse(
+      await run(
+        '/usr/bin/plutil',
+        ['-convert', 'json', '-o', '-', file],
+        signal,
+      ),
+    ) as unknown;
 
 const listWithReaddir = (dir: string) => readdir(dir);
 
@@ -142,7 +153,9 @@ export function createSettingsOptions(
   deps: SettingsOptionsDeps,
 ): SettingsOptions {
   const root = deps.root ?? SETTINGS_EXTENSIONS;
-  const readPlist = deps.readPlist ?? readPlistWithPlutil;
+  // Ends any plutil still running when the provider is stopped.
+  const halt = new AbortController();
+  const readPlist = deps.readPlist ?? readPlistWithPlutil(halt.signal);
   const listDir = deps.listDir ?? listWithReaddir;
   const mtimeOf =
     deps.mtimeOf ?? (async (file: string) => (await stat(file)).mtimeMs);
@@ -156,11 +169,14 @@ export function createSettingsOptions(
       const found = version?.ProductBuildVersion;
       return typeof found === 'string' ? found : '';
     });
+  // The default turn's timer, cleared on stop.
+  let timer: NodeJS.Timeout | null = null;
   const later =
     deps.later ??
     ((task: () => void) => {
       // Never keeps a stopping core alive.
-      setTimeout(task, START_DELAY_MS).unref();
+      timer = setTimeout(task, START_DELAY_MS);
+      timer.unref();
     });
 
   let held: readonly SettingOption[] = [];
@@ -312,14 +328,19 @@ export function createSettingsOptions(
     };
   }
 
+  /** The panes' extensions in the folder, by name; none where there is no
+   *  such folder, as off a Mac. */
+  const bundlesIn = async () =>
+    (await entriesOf(root)).filter((name) => name.endsWith('.appex')).sort();
+
   /** Every pane's options, read from the Mac's files. */
-  async function readAll(language: string): Promise<PaneRead | null> {
+  async function readAll(
+    bundles: readonly string[],
+    language: string,
+  ): Promise<PaneRead | null> {
     const options: SettingOption[] = [];
     const panes: PaneBundle[] = [];
     let unread = 0;
-    const bundles = (await entriesOf(root))
-      .filter((name) => name.endsWith('.appex'))
-      .sort();
     for (const name of bundles) {
       if (stopped) return null;
       const read = await readExtension(path.join(root, name), language);
@@ -340,6 +361,10 @@ export function createSettingsOptions(
   }
 
   async function refresh() {
+    // Where there are no panes to read, as off a Mac, nothing is read,
+    // run, written or held.
+    const bundles = await bundlesIn();
+    if (bundles.length === 0 || stopped) return;
     const language = deps.language();
     const macBuild = await build().catch(() => '');
     const cached = parseIndex(await readCache());
@@ -353,7 +378,7 @@ export function createSettingsOptions(
     if (cached?.language === language && held.length === 0 && !stopped) {
       hold(cached);
     }
-    const read = await readAll(language);
+    const read = await readAll(bundles, language);
     if (!read || stopped) return;
     const index: SettingsIndexFile = {
       reader: SETTINGS_READER_VERSION,
@@ -364,6 +389,7 @@ export function createSettingsOptions(
       panes: read.panes,
     };
     await mkdir(path.dirname(deps.file), { recursive: true });
+    if (stopped) return;
     await writeTextAtomic(deps.file, JSON.stringify(index));
     if (stopped) return;
     hold(index);
@@ -391,6 +417,9 @@ export function createSettingsOptions(
     },
     stop() {
       stopped = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      halt.abort();
     },
     items: () => rows,
     options: () => held,
