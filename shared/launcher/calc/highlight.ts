@@ -8,8 +8,15 @@ import type { Separators } from './nl';
 import { temperatureOf, unitOf } from './units';
 
 /** What a part of a line is. `text` is everything that is none of the
- *  others: words, spaces, the signs between a function's values. */
-export type CalcSpanKind = 'number' | 'unit' | 'operator' | 'text';
+ *  others: words, spaces, the signs between a function's values. A
+ *  `connector` (to, in, as, →) joins what is worked out to the unit it is
+ *  given in; only a card's parts have one, so that a row is read as before. */
+export type CalcSpanKind =
+  | 'number'
+  | 'unit'
+  | 'operator'
+  | 'connector'
+  | 'text';
 
 /** A part of a line. The parts of a line, joined, are the line. */
 export interface CalcSpan {
@@ -26,6 +33,22 @@ export interface CalcParts {
   /** Colours to show beside the answer, each as hex: one for a colour, the
    *  text's and then its ground's for a contrast. */
   swatch?: string[];
+  /** The calculation as a card: what was worked out beside its answer, and
+   *  under each the unit's name in full where there is one. Times, dates
+   *  and colours have none: their rows are their own. */
+  card?: CalcCard;
+}
+
+/** A calculation drawn as a card, in two halves. */
+export interface CalcCard {
+  /** What was worked out: "6 ft to meter", "to" as a connector. */
+  left: CalcSpan[];
+  /** The answer: "1.8288 m". */
+  right: CalcSpan[];
+  /** The unit worked out from, in full: "Feet". */
+  leftName?: string;
+  /** The unit of the answer, in full: "Meters". */
+  rightName?: string;
 }
 
 /** Labels that are units to people though no word the engine knows. */
@@ -93,8 +116,28 @@ function partsOf({ decimal, group }: Separators): RegExp {
   );
 }
 
-/** A line of a calculation, in parts. The parts joined are the line. */
-export function highlight(line: string, separators: Separators): CalcSpan[] {
+/** Words that join an amount to the unit it is wanted in. */
+const CONNECTORS = new Set(['to', 'in', 'as', 'into']);
+
+/** Whether what comes next is a unit: one word, or two run together as
+ *  they are typed ("fl oz", "square meter"). */
+function unitNext(rest: string): boolean {
+  const [first = '', second = ''] = rest.trimStart().split(/\s+/u, 2);
+  return (
+    isUnit(first) || (second !== '' && unitOf(first + second) !== undefined)
+  );
+}
+
+/**
+ * A line of a calculation, in parts. The parts joined are the line. With
+ * `connectors`, the word or arrow between an amount and the unit it is
+ * wanted in is a part of its own.
+ */
+export function highlight(
+  line: string,
+  separators: Separators,
+  { connectors = false }: { connectors?: boolean } = {},
+): CalcSpan[] {
   const spans: CalcSpan[] = [];
   const add = (text: string, kind: CalcSpanKind) => {
     const last = spans.at(-1);
@@ -119,15 +162,31 @@ export function highlight(line: string, separators: Separators): CalcSpan[] {
     const follows =
       before?.kind === 'number' ||
       before?.kind === 'unit' ||
+      before?.kind === 'connector' ||
       before?.text === '→';
+    const amount =
+      before?.kind === 'number' ||
+      before?.kind === 'unit' ||
+      before?.text === ')';
+    // "in" is inches after a number: a connector only after a unit.
+    const joins =
+      connectors &&
+      word !== undefined &&
+      CONNECTORS.has(word.toLowerCase()) &&
+      (word.toLowerCase() === 'in' ? before?.kind === 'unit' : amount) &&
+      unitNext(line.slice(part.lastIndex));
     const kind: CalcSpanKind =
       number !== undefined
         ? 'number'
-        : word === undefined
-          ? 'operator'
-          : follows && isUnit(word)
-            ? 'unit'
-            : 'text';
+        : connectors && text === '→'
+          ? 'connector'
+          : word === undefined
+            ? 'operator'
+            : joins
+              ? 'connector'
+              : follows && isUnit(word)
+                ? 'unit'
+                : 'text';
     add(text, kind);
     before = spans.at(-1);
     at = part.lastIndex;

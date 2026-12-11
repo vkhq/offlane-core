@@ -207,6 +207,37 @@ const CODES: ReadonlySet<string> = new Set([
 /** Whether a word is a currency's code, as an answer writes it. */
 export const isCurrencyCode = (word: string) => CODES.has(word);
 
+/** Small words a name in Title Case keeps in lower case. */
+const SMALL_WORDS = new Set(['of', 'and', 'the']);
+
+/** A currency's name in full, plural and in Title Case, as a card shows it
+ *  under an amount ("US Dollars", "Euros", "Japanese Yen"); undefined for a
+ *  code that names none. */
+export function currencyName(code: string): string | undefined {
+  if (!isCurrencyCode(code)) return undefined;
+  try {
+    const name = new Intl.NumberFormat('en', {
+      style: 'currency',
+      currency: code,
+      currencyDisplay: 'name',
+    })
+      // Two of something takes the plural name in English.
+      .formatToParts(2)
+      .find((part) => part.type === 'currency')?.value;
+    if (!name || name === code) return undefined;
+    return name
+      .split(' ')
+      .map((word) =>
+        SMALL_WORDS.has(word)
+          ? word
+          : word.charAt(0).toUpperCase() + word.slice(1),
+      )
+      .join(' ');
+  } catch {
+    return undefined;
+  }
+}
+
 /** The currency of the Mac's Region, if it is one there may be rates for. */
 export function homeCurrency(locale: string | undefined): string | null {
   let region: string | undefined;
