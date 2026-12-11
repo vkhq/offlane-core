@@ -3,9 +3,9 @@
 // view, and told when to start, look again, stop or be deleted. It only
 // reads the index (./reader.ts). Whatever walks the folders, watches them
 // and writes the database is a worker it is handed, which it tells what to
-// do through five calls and hears from only through its reports. That
-// worker may run in the core or in a process of its own: nothing here
-// changes either way, and nothing here imports it.
+// do through five calls and hears from only through its reports. In the
+// app that worker is the index's own process (./client.ts), so that
+// indexing never slows the core; nothing here imports what it runs.
 //
 // Nothing is made, read or started until the person has asked for the
 // index. Once they have, it starts START_DELAY_MS after the core does,

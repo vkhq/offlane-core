@@ -16,7 +16,6 @@ import { openSqlite, useWal } from '../../storage/sqlite';
 import {
   CACHE_PRAGMA,
   INDEX_FILE,
-  indexFiles,
   inside,
   LAYOUT,
   META,
@@ -35,14 +34,6 @@ export interface IndexEntry {
 
 /** The most folder ids kept in memory to save asking the database. */
 const FOLDER_IDS = 50_000;
-
-/** Deletes every file of the index in `dir`, of every layout, newer ones
- *  too: the person asked for it all to go. Each must be closed first. */
-export async function eraseIndex(dir: string): Promise<void> {
-  for (const { name } of await indexFiles(dir)) {
-    await rm(path.join(dir, name), { force: true });
-  }
-}
 
 /** Deletes the file an older Offlane kept, every part of it, once the
  *  current one no longer needs it. A newer layout's file is never

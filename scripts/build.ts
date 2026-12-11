@@ -37,7 +37,8 @@ export const CORE_SOURCE = 'src/index.ts';
 
 /**
  * What dist/ is made of: the core, and each worker it starts by its file
- * name beside it (pdf/pool.ts, images/pool.ts, compose.ts), so those names
+ * name beside it (pdf/pool.ts, images/pool.ts, compose.ts,
+ * launcher/fileIndex/client.ts), so those names
  * must not change here alone. Workers end in .cjs, so they load as CommonJS
  * whatever the package around them says.
  */
@@ -53,6 +54,8 @@ export const ENTRIES: readonly Entry[] = [
     from: 'src/engines/translationWorkerMain.ts',
     to: 'translation-worker.cjs',
   },
+  // The file index's own process (launcher/fileIndex/client.ts).
+  { from: 'src/launcher/fileIndex/process.ts', to: 'file-index-worker.cjs' },
   // The launcher's test server, for launchers to be tested against: plain
   // Node, with the core and its fixtures bundled in and no Electron.
   {

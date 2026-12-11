@@ -16,6 +16,7 @@ import {
   insideDist,
   officialBuild,
 } from '../scripts/build';
+import { INDEX_WORKER_FILE } from '../src/launcher/fileIndex/client';
 
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(
@@ -147,6 +148,7 @@ test('the core and every worker it starts are built, by the names it uses', () =
       'pdf-worker.cjs',
       'image-worker.cjs',
       'translation-worker.cjs',
+      INDEX_WORKER_FILE,
       'launcher-test-server.js',
     ],
   );

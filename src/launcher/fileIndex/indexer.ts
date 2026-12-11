@@ -9,9 +9,9 @@
 // It is the one writer of the index (./writer.ts): nothing else makes,
 // writes or deletes it. It never reads it for a search either; the files
 // view reads it on a connection of its own (./reader.ts), and learns how it
-// is getting on only from what this reports. So it can run wherever the
-// core puts it, and is told what to do only through `start`, `lookAgain`,
-// `foldersChanged`, `erase` and `stop`.
+// is getting on only from what this reports. It runs in the index's own
+// process (./serve.ts), never in the core, and is told what to do only
+// through `start`, `lookAgain`, `foldersChanged`, `erase` and `stop`.
 //
 // A look through everything notes where it is as it goes, and as it stops,
 // so that a core stopped part way (an update, a quit) carries on from there
@@ -48,10 +48,10 @@ import type { Clock } from '../scheduler';
 
 import { convertOlder } from './convert';
 import { crawl, type ReadFolder } from './crawl';
+import { eraseIndex } from './erase';
 import { indexBytes, META, OLDER_FILE } from './layout';
 import { type WatchTree, watchTree } from './watch';
 import {
-  eraseIndex,
   eraseOlder,
   type IndexEntry,
   type IndexWriter,

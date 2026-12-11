@@ -39,6 +39,8 @@ import {
   type LauncherLifeDeps,
 } from '../../../src/launcher/life';
 import type { LauncherService } from '../../../src/launcher';
+import { INDEX_WORKER_FILE } from '../../../src/launcher/fileIndex/client';
+import { REAL_ENTRY, startIndexChild } from '../../fakes/indexChild';
 
 let home = '';
 before(async () => {
@@ -326,7 +328,13 @@ function headless(prepare: (core: Core, dir: string) => void): Headless {
       quit: () => {},
     },
     keychain: { available: async () => true, ...sealer },
-    fork: unused,
+    // Only the file index's process is started, as a Node child.
+    fork: (file) => {
+      if (path.basename(file) !== INDEX_WORKER_FILE) return unused();
+      return startIndexChild(REAL_ENTRY) as unknown as ReturnType<
+        CoreElectron['fork']
+      >;
+    },
     shell: { trashItem: unused },
     notifier: {
       show: (note) => void shown.push(`${note.title}: ${note.body}`),
