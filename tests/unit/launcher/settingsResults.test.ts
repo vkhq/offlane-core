@@ -10,7 +10,11 @@ import { describe, test } from 'node:test';
 import { checkItemId } from '../../../shared/launcher/commands';
 import type { RunningApp } from '../../../shared/launcher/appActions';
 import type { Effect } from '../../../shared/launcher/effects';
-import { type RankContext, rankScored } from '../../../shared/launcher/rank';
+import {
+  rank,
+  type RankContext,
+  rankScored,
+} from '../../../shared/launcher/rank';
 import {
   optionItem,
   parseIndex,
@@ -22,6 +26,7 @@ import {
   optionEntries,
   SETTING_RESULTS,
 } from '../../../shared/launcher/settingsSearch';
+import { settingItems } from '../../../shared/launcher/settingsPanes';
 import type { LauncherItem } from '../../../shared/launcher/types';
 import {
   type ActionDeps,
@@ -414,6 +419,23 @@ async function open(itemId: string, fake = fakeDeps()) {
 }
 
 const hide: Effect = { kind: 'hide' };
+
+describe('the panes listed by hand', () => {
+  test('firewall finds Network, where the Firewall is', () => {
+    const found = rank('firewall', settingItems);
+    assert.equal(found[0]?.id, 'setting:com.apple.Network-Settings.extension');
+    assert.ok(found.every(({ title }) => title !== 'Privacy & Security'));
+  });
+
+  test('screen saver finds its own pane, not Wallpaper', () => {
+    const found = rank('screen saver', settingItems);
+    assert.equal(
+      found[0]?.id,
+      'setting:com.apple.ScreenSaver-Settings.extension',
+    );
+    assert.ok(found.every(({ title }) => title !== 'Wallpaper'));
+  });
+});
 
 describe('opening an option', () => {
   test('opens its pane at its spot, and is learnt', async () => {
