@@ -551,13 +551,13 @@ describe('the panes listed by hand', () => {
     assert.ok(found.every(({ title }) => title !== 'Privacy & Security'));
   });
 
-  test('screen saver finds its own pane, not Wallpaper', () => {
+  test('screen saver finds Wallpaper, where the screen saver is set', () => {
     const found = rank('screen saver', settingItems);
     assert.equal(
       found[0]?.id,
-      'setting:com.apple.ScreenSaver-Settings.extension',
+      'setting:com.apple.Wallpaper-Settings.extension',
     );
-    assert.ok(found.every(({ title }) => title !== 'Wallpaper'));
+    assert.ok(found.every(({ title }) => title !== 'Screen Saver'));
   });
 });
 

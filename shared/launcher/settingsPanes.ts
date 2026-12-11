@@ -7,7 +7,7 @@ import type { LauncherItem } from './types';
 /** Extension id, name, and other words it is found by. Each word names
  *  something in that pane on the macOS this ships for, as System Settings'
  *  own search places it: the Firewall is in Network, and the screen saver
- *  has a pane of its own. */
+ *  is set in Wallpaper, as it has no pane of its own there. */
 const PANES: readonly (readonly [id: string, name: string, words: string])[] = [
   [
     'com.apple.systempreferences.AppleIDSettings',
@@ -80,8 +80,11 @@ const PANES: readonly (readonly [id: string, name: string, words: string])[] = [
     'Displays',
     'monitor resolution night shift',
   ],
-  ['com.apple.Wallpaper-Settings.extension', 'Wallpaper', 'desktop background'],
-  ['com.apple.ScreenSaver-Settings.extension', 'Screen Saver', ''],
+  [
+    'com.apple.Wallpaper-Settings.extension',
+    'Wallpaper',
+    'desktop background screen saver',
+  ],
   ['com.apple.Notifications-Settings.extension', 'Notifications', 'alerts'],
   [
     'com.apple.Sound-Settings.extension',
