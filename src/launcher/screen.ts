@@ -468,6 +468,7 @@ export class LauncherScreens {
       items: chunk.items.map(({ item }) => item),
       done: chunk.done,
       ...(chunk.note !== undefined && { note: chunk.note }),
+      ...(chunk.access && { access: chunk.access }),
     };
   }
 

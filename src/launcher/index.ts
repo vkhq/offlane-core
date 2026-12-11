@@ -64,6 +64,10 @@ import {
   noMatchChoices,
 } from '../../shared/launcher/fallbacks';
 import { isFaviconSource } from '../../shared/launcher/favicons';
+import {
+  checkFileAccessChoice,
+  type FileAccessAnswer,
+} from '../../shared/launcher/fileAccess';
 import { addIndexFolder } from '../../shared/launcher/fileIndex';
 import { FRECENCY_HALF_LIFE, valueAt } from '../../shared/launcher/frecency';
 import { isInputSourceId } from '../../shared/launcher/inputSource';
@@ -293,6 +297,8 @@ import {
   type IndexProcessHandle,
 } from './fileIndex/client';
 import { FileIndexHost, type FileIndexHostDeps } from './fileIndex/host';
+import { FileAccess } from './fileAccess';
+import { hasFullDiskAccess } from './fileIndex/access';
 import { FileSearch, type FileSearchOptions } from './providers/files';
 import { IgnoreFile } from './providers/ignore';
 import {
@@ -314,7 +320,7 @@ import { drawWithScript, SystemIcons } from './providers/systemIcons';
 import { AppUsage, type AppUses } from './providers/usage';
 import { AppSearch, checkSearch } from './search';
 import { type LauncherTracer, launcherTracer, type SearchTrace } from './trace';
-import { Scheduler } from './scheduler';
+import { type Clock, Scheduler } from './scheduler';
 import { type IndexerDeps, ScreenshotIndexer } from './screenshots/indexer';
 import { type ReadPicture, ReadQueue } from './screenshots/queue';
 import { pictureReader } from './screenshots/read';
@@ -599,6 +605,8 @@ export interface LauncherFinders {
   > & {
     /** Starts the process that keeps the index. */
     fork?: () => IndexProcessHandle;
+    /** The clock of the wait for Full Disk Access, while it is asked for. */
+    accessClock?: Clock;
   };
   /** How screenshots and screen recordings are found, looked at and
    *  watched for, in place of Spotlight and the folder macOS saves them
@@ -833,6 +841,9 @@ export interface LauncherService {
   macChanged(): void;
   /** A note for the page, now or when it next shows. */
   say(note: string): void;
+  /** One of the buttons of the view that asks for access to files;
+   *  `choice` is untrusted. */
+  fileAccess(choice: unknown): Promise<Acted<FileAccessAnswer>>;
 }
 
 /** What Settings › Launcher can do. Every argument is untrusted. */
@@ -942,8 +953,11 @@ export function createLauncherService(
   // it. It leaves out what the ignore file names too. The service only
   // reads it; what walks the folders and writes it is a process of its
   // own, started only once the index is, so that it never slows the core.
-  const { fork: forkFileIndex, ...fileIndexFinders } =
-    deps.finders?.fileIndex ?? {};
+  const {
+    fork: forkFileIndex,
+    accessClock,
+    ...fileIndexFinders
+  } = deps.finders?.fileIndex ?? {};
   const fileIndex = new FileIndexHost({
     dir: launcherDir,
     home: deps.home,
@@ -1922,6 +1936,20 @@ export function createLauncherService(
    *  while after the core starts, or at once with `now`. */
   const syncFileIndex = (now = false) =>
     fileIndex.sync(!deps.hidden && on, now);
+  // Asking for access to files, the first time the files view opens: until
+  // the person answers, the view that asks is shown in its place, and no
+  // index is made. Either answer asks for the index and starts it at once.
+  const fileAccess = new FileAccess({
+    answered: () => store.getSettings().fileIndex,
+    check: () => (fileIndexFinders.checkAccess ?? hasFullDiskAccess)(deps.home),
+    startIndex: async () => {
+      store.setSettings({ fileIndex: true });
+      await syncFileIndex(true);
+    },
+    effects: (...effects) => fx.add(...effects),
+    tell: (answer) => publish('launcher:file-access', answer),
+    ...(accessClock && { clock: accessClock }),
+  });
   /** Screenshot Finder was turned off: every capture listed and all text
    *  read from them is deleted, and no thumbnail is kept. The files
    *  themselves are untouched. */
@@ -3414,7 +3442,20 @@ export function createLauncherService(
     // under way, and says at once that there are none, so a launcher that
     // waits for files before offering the rows for what was typed offers
     // them with the first answer.
-    if (scope === 'files') {
+    const access = scope === 'files' ? fileAccess.view() : null;
+    if (access) {
+      // Until the person has said whether Offlane may list their files,
+      // the view that asks is shown in place of the files view, and
+      // nothing is looked for.
+      files.cancel();
+      publish(LAUNCHER_IPC.results, {
+        requestId,
+        source: 'file',
+        items: [],
+        done: true,
+        access,
+      } satisfies ResultsChunk);
+    } else if (scope === 'files') {
       trace.time('files', () => files.search({ requestId, query: text }, true));
     } else {
       files.cancel();
@@ -3624,6 +3665,8 @@ export function createLauncherService(
       recent.clear();
       edgeTray.hidden();
       permissionCheck?.hidden();
+      // Waiting for Full Disk Access ends: the view asks again next time.
+      fileAccess.hidden();
       // A folder being looked in is held with what was found so far.
       intake.hurry();
       // Kept a minute, but nothing handed out for it can be run meanwhile.
@@ -3937,6 +3980,8 @@ export function createLauncherService(
       pad.stop();
       speakHistory.stop();
       scripts.killAll();
+      // No more waiting for Full Disk Access.
+      fileAccess.stop();
       // Its database is closed whole, with nothing left half-written.
       fileIndex
         .stop()
@@ -3951,6 +3996,12 @@ export function createLauncherService(
     },
     macChanged: () => holding.redim(),
     say,
+    fileAccess: (choice) =>
+      fx.collect(() => {
+        const checked = checkFileAccessChoice(choice);
+        if (!checked) throw new Error('Not one of its buttons');
+        return fileAccess.choose(checked);
+      }),
   };
 }
 

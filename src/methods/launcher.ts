@@ -33,6 +33,7 @@ import type {
   RunResult,
 } from '../../shared/launcher/types';
 import { foldActions } from '../../shared/launcher/actionMenu';
+import { checkFileAccessChoice } from '../../shared/launcher/fileAccess';
 import { checkHoldItems, checkRelease } from '../../shared/launcher/held';
 import { isValidAccelerator } from '../../shared/launcher/hotkey';
 import { checkFrom } from '../../shared/launcher/keysPage';
@@ -93,6 +94,7 @@ export type LauncherMethodsService = Pick<
   | 'searched'
   | 'shown'
   | 'hidden'
+  | 'fileAccess'
   | 'actions'
   | 'run'
   | 'undo'
@@ -1259,6 +1261,15 @@ export function launcherMethods({
       'launcher.say',
       (raw) => ({ note: text(only(raw, ['note']).note, MAX_NOTE) }),
       ({ note }) => service.say(note),
+    ),
+    launcherMethod(
+      'launcher.fileAccess',
+      (raw) => {
+        const choice = checkFileAccessChoice(only(raw, ['choice']).choice);
+        if (!choice) throw new Error('Not one of its buttons');
+        return { choice };
+      },
+      ({ choice }) => service.fileAccess(choice),
     ),
     launcherMethod(
       'launcher.openPage',

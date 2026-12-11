@@ -49,6 +49,11 @@ import {
 } from '../../shared/core/owner';
 import { scopesFor } from '../../shared/core/principal';
 import type { Acted } from '../../shared/launcher/effects';
+import { NOTHING_YET } from '../../shared/launcher/fileIndex';
+import {
+  checkToIndexProcess,
+  type FromIndexProcess,
+} from '../../shared/launcher/fileIndexMessages';
 import {
   type FileCandidate,
   foldName,
@@ -66,6 +71,7 @@ import { MAX_SOCKET_PATH_BYTES } from '../transport/folder';
 import { DEV_SECRET_ENV, devSecretFrom } from '../transport/handshake';
 import type { VerifyPeer } from '../transport/peer';
 import type { LauncherFinders, LauncherPasteboard } from '.';
+import type { IndexProcessHandle } from './fileIndex/client';
 import type { AppEntry } from './providers/apps';
 import type { FileIndexSource } from './providers/files';
 import { statCapture } from './screenshots/find';
@@ -269,6 +275,57 @@ export function fixtureIndex(
   };
 }
 
+/**
+ * What keeps the index, in place of its own process: the fixture index is
+ * whole already, so it says so at once, and nothing walks the home folder.
+ * It answers as the process does, a turn later, and ends once it is told to
+ * stop or delete.
+ */
+export function fixtureIndexKeeper(files: number): IndexProcessHandle {
+  const events = new EventEmitter();
+  let ended = false;
+  const say = (message: FromIndexProcess) =>
+    setImmediate(() => {
+      if (!ended) events.emit('message', message);
+    });
+  const end = () =>
+    setImmediate(() => {
+      if (ended) return;
+      ended = true;
+      events.emit('exit', 0);
+    });
+  return {
+    postMessage: (raw) => {
+      const message = checkToIndexProcess(raw);
+      switch (message?.type) {
+        case 'start':
+          say({
+            type: 'progress',
+            progress: { ...NOTHING_YET, state: 'ready', files, answers: null },
+          });
+          say({ type: 'ready', ok: true });
+          return;
+        case 'ping':
+          say({ type: 'pong' });
+          return;
+        case 'stop':
+          say({ type: 'stopped' });
+          end();
+          return;
+        case 'delete':
+          say({ type: 'deleted' });
+          end();
+          return;
+      }
+    },
+    kill: () => {
+      end();
+    },
+    on: (event: string, listener: (value: never) => void) =>
+      events.on(event, listener as (value: unknown) => void),
+  };
+}
+
 /** Where apps and files are found: the fixtures, with no app used more than
  *  another, so every machine ranks them alike. */
 export function fixtureFinders(
@@ -298,6 +355,7 @@ export function fixtureFinders(
       spawn: fixtureMdfind(home, world.files),
       index: fixtureIndex(home, world.files),
     },
+    fileIndex: { fork: () => fixtureIndexKeeper(world.files.length) },
     captures: {
       find: async () => [...taken.keys()],
       stat: async (file) => {
@@ -645,6 +703,9 @@ async function putInPlace(core: Core, world: LauncherWorld): Promise<void> {
     await call('launcher.settings.set', {
       clipboardHistory: { enabled: true },
     });
+    // Files are searched: the person said Offlane may list those in their
+    // home folder, as the files view asks the first time it opens.
+    await call('launcher.fileAccess', { choice: 'homeOnly' });
     for (const link of world.quicklinks) {
       await fillForm(call, 'command:create-quicklink', {
         template: link.template,

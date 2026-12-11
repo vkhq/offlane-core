@@ -474,6 +474,8 @@ describe('the launcher’s screen over the socket', { timeout: 60_000 }, () => {
     await screen.client.subscribe(['launcher:native-results']);
     await screen.client.call('launcher.attach');
     await screen.client.call('launcher.shown');
+    // Files are looked for once the person has let Offlane list them.
+    await screen.client.call('launcher.fileAccess', { choice: 'homeOnly' });
     const asked = (text: string, seq: number) => ({
       jsonrpc: '2.0' as const,
       id: seq,
@@ -674,6 +676,8 @@ describe('the launcher’s screen over the socket', { timeout: 60_000 }, () => {
     await screen.client.subscribe(['launcher:native-results']);
     await screen.client.call('launcher.attach');
     await screen.client.call('launcher.shown');
+    // Files are looked for once the person has let Offlane list them.
+    await screen.client.call('launcher.fileAccess', { choice: 'homeOnly' });
     const asked = (text: string, seq: number) => ({
       jsonrpc: '2.0' as const,
       id: seq,
