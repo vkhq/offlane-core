@@ -50,12 +50,18 @@ const handWritten = new Map(
   settingItems.map((item) => [item.id.slice('setting:'.length), item.title]),
 );
 
+/** Whether an option was picked from its pane's strings rather than its
+ *  search terms: its spot, if any, is only made from its label. */
+const fromStrings = (option: SettingOption) =>
+  option.id.startsWith(`setting:${option.paneId}/`);
+
 /**
  * Whether an option is the hand-written row of its pane again: the pane's
- * own name, with no spot in it. That row is listed with the apps already.
+ * own name, with no spot of the pane's own in it. That row is listed with
+ * the apps already.
  */
 const isPaneAgain = (option: SettingOption) =>
-  !option.anchor &&
+  (!option.anchor || fromStrings(option)) &&
   isSettingId(`setting:${option.paneId}`) &&
   normalize(option.title) === normalize(handWritten.get(option.paneId) ?? '');
 
