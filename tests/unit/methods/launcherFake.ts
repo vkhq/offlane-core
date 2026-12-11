@@ -129,6 +129,7 @@ export function fakeLauncherService() {
     windowActions: answer('windowActions', async () => ({ rows: [] })),
     launcherPaths: answer('launcherPaths', async () => []),
     say: answer('say'),
+    fileAccess: answer('fileAccess', async () => acted({ next: 'files' })),
     openPage: answer('openPage', async () => acted(undefined)),
     walkthroughNext: answer('walkthroughNext', null),
     walkthroughSkip: answer('walkthroughSkip'),

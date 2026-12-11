@@ -9,6 +9,11 @@
 import type { BrightnessLine } from '../launcher/brightness';
 import type { CalcAnswer } from '../launcher/calc/types';
 import type { Acted, Effect } from '../launcher/effects';
+import type {
+  FileAccessAnswer,
+  FileAccessChoice,
+  FileAccessView,
+} from '../launcher/fileAccess';
 import type { HeldShown, HeldState } from '../launcher/held';
 import type {
   EdgeTrayState,
@@ -241,6 +246,10 @@ export interface NativeSearchAnswer {
   /** Slim Start: only the search field shows, and there are no rows,
    *  until something is typed. */
   slim?: true;
+  /** In the files view, until the person has said whether Offlane may
+   *  list their files: the view to draw in place of the rows (see
+   *  `launcher.fileAccess`). */
+  access?: FileAccessView;
   /** The row to select as the answer is first drawn, by id, when it isn't
    *  the one a face would pick anyway: with nothing typed, the newest run
    *  that ended since the panel last showed, so ⌘C and ⇥ act on what it
@@ -478,6 +487,14 @@ export interface LauncherMethods {
   };
   /** A note for the panel, now or when it next shows. */
   'launcher.say': { params: { note: string }; result: void };
+  /** One of the buttons of the view that asks for access to files, shown
+   *  in place of the files view until the person answers: what to show
+   *  next, and what the screen must do (open System Settings, keep the
+   *  panel open). */
+  'launcher.fileAccess': {
+    params: { choice: FileAccessChoice };
+    result: Acted<FileAccessAnswer>;
+  };
   /** Opens a route of the main window's page. */
   'launcher.openPage': { params: { route: string }; result: Acted<void> };
 
@@ -802,6 +819,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.windowActions': true,
   'launcher.launcherPaths': true,
   'launcher.say': true,
+  'launcher.fileAccess': true,
   'launcher.openPage': true,
   'launcher.settings.get': true,
   'launcher.settings.set': true,
@@ -894,6 +912,10 @@ export interface LauncherTopics {
   /** A later part of a search asked by `launcher.native.search`: the whole
    *  answer again. Told only to the launcher's screen that asked. */
   'launcher:native-results': NativeSearchAnswer;
+  /** The wait for Full Disk Access ended of itself: it was turned on (show
+   *  the files view, whose index has started) or three minutes passed
+   *  (draw the access view as given). */
+  'launcher:file-access': FileAccessAnswer;
 }
 
 export type LauncherTopic = keyof LauncherTopics;
@@ -915,6 +937,7 @@ const topicSet: Record<LauncherTopic, true> = {
   'launcher:screen': true,
   'launcher:detached': true,
   'launcher:native-results': true,
+  'launcher:file-access': true,
 };
 
 export const launcherTopicNames = Object.freeze(

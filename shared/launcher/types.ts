@@ -29,6 +29,7 @@ import type { SwitchStatus } from './lastWindow';
 import type { BrightnessStatus } from './brightness';
 import type { SpeakToTypeStatus } from './speakToType';
 import type { ComboShown } from '../tweaks/comboKey';
+import type { FileAccessView } from './fileAccess';
 import type { FileIndexStatus } from './fileIndex';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
@@ -329,6 +330,10 @@ export interface ResultsChunk {
   done: boolean;
   /** Why there are none, if there is something to say. */
   note?: string;
+  /** In the files view, until the person has said whether Offlane may
+   *  list their files: the view to draw in place of the files, which are
+   *  then not looked for (`launcher.fileAccess` takes its buttons). */
+  access?: FileAccessView;
 }
 
 /** Main's answer to a run request: it is done, or a view to push. */

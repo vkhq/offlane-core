@@ -33,6 +33,7 @@ import {
   fallbackItems,
 } from '../../shared/launcher/fallbacks';
 import { freshRunSelected } from '../../shared/launcher/finished';
+import type { FileAccessView } from '../../shared/launcher/fileAccess';
 import { showsSlim } from '../../shared/launcher/panel';
 import {
   FINDER_REFUSED_ID,
@@ -225,6 +226,9 @@ export interface FilesFound {
   done: boolean;
   /** Why there are none, if there is something to say. */
   note?: string;
+  /** The view that asks for access to files, drawn in place of the files
+   *  until the person answers. */
+  access?: FileAccessView;
 }
 
 /** What the answer is worked out from. */
@@ -760,7 +764,8 @@ export function orderedNotes(input: OrderedInput, rows: number): NativeNote[] {
     ? input.files
     : { items: [], done: true };
   note(files.note);
-  if (searching && rows === 0 && files.done && !files.note) {
+  // The view that asks for access says all there is to say.
+  if (searching && rows === 0 && files.done && !files.note && !files.access) {
     notes.push({
       text:
         scope !== 'files' || fileWords(query).length >= 2
@@ -834,6 +839,9 @@ export function orderedAnswer(
   const filesSearched =
     !input.held && input.query.trim() !== '' && scope === 'files';
   const selected = firstSelectedOf(input, sections);
+  // In the files view, until the person has answered, the view that asks
+  // for access is drawn in place of the files.
+  const access = filesSearched ? input.files.access : undefined;
   return {
     done: !filesSearched || input.files.done,
     sections,
@@ -842,6 +850,7 @@ export function orderedAnswer(
     footers,
     secondary,
     ...(selected !== null && { selected }),
+    ...(access && { access }),
   };
 }
 
