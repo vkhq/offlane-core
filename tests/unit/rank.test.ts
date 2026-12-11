@@ -18,6 +18,7 @@ import {
   type RankContext,
   suggest,
 } from '../../shared/launcher/rank';
+import { squash } from '../../shared/launcher/normalize';
 import { LauncherStore } from '../../src/launcher/store';
 import { allItems, appItems } from './launcherItems';
 import type { LauncherItem } from '../../shared/launcher/types';
@@ -256,5 +257,51 @@ describe('suggest', () => {
       'tool:mute-video': [1, now] as [number, number],
     };
     assert.deepEqual(titles(suggest(allItems, frecency, now)), ['Mute Video']);
+  });
+});
+
+describe('words run together', () => {
+  test('squash takes out what is between letters and digits', () => {
+    assert.equal(squash(normalize('Wi-Fi  & Network 2.4')), 'wifinetwork24');
+  });
+
+  test('menubar finds Menu Bar as its start, wifi finds Wi-Fi', () => {
+    assert.equal(matchScore('menubar', tool('Menu Bar')), 1);
+    assert.equal(matchScore('wifi', tool('Wi-Fi')), 1);
+    assert.equal(matchScore('wi fi', tool('WiFi Scanner')), 1);
+  });
+
+  test('from a later word, it scores as a later word does', () => {
+    assert.equal(
+      matchScore('menubar background', tool('Show menu bar background')),
+      matchScore('menu bar background', tool('Show menu bar background')),
+    );
+  });
+
+  test('a keyword run together counts as a keyword', () => {
+    assert.equal(
+      matchScore('darkmode', tool('Appearance', ['dark mode'])),
+      matchScore('dark', tool('Appearance', ['dark mode'])),
+    );
+  });
+
+  test('only from the start of a word, and not for one letter', () => {
+    assert.equal(matchScore('ubar', tool('Menu Bar')), 0);
+    assert.equal(matchScore('nub', tool('Menu Bar')), 0);
+    assert.equal(matchScore('enuba', tool('Menu Bar')), 0);
+  });
+
+  test('matched strictly too, as no letter is missing', () => {
+    assert.deepEqual(
+      titles(
+        rank('menubar', [tool('Menu Bar'), tool('Members')], {
+          frecency: {},
+          affinity: {},
+          strictness: 'strict',
+          now: 0,
+        }),
+      ),
+      ['Menu Bar'],
+    );
   });
 });

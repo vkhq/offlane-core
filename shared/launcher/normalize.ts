@@ -14,3 +14,12 @@ export function normalize(text: string): string {
     .trim()
     .replace(/\s+/g, ' ');
 }
+
+/**
+ * Normalised text with everything between letters and digits taken out:
+ * spaces, hyphens, dots. It is what lets "menubar" find "menu bar" and
+ * "wifi" find "Wi-Fi", as people often type words run together.
+ */
+export function squash(normalized: string): string {
+  return normalized.replace(/[^\p{L}\p{N}]+/gu, '');
+}

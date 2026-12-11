@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The options inside System Settings' panes, read from the Mac's own files
+// on a background turn after start, and kept in memory for the main search.
+// Reading them takes most of a second, so it is never done on a search's
+// path: a search only reads what is already in memory. What was read is
+// cached in the data folder with the macOS build, the language and the
+// reader's version, and read again only when one of those changes. A new
+// cache is built while the old one still answers, then swapped in whole.
+// `/System` is readable by every app, so this asks for no permission.
+import { execFile } from 'node:child_process';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import {
+  isCurrentIndex,
+  MAX_OPTIONS,
+  optionItem,
+  paneOptions,
+  parseIndex,
+  parseLoctable,
+  parseSearchTerms,
+  pickLanguage,
+  readPane,
+  type PaneStrings,
+  type SearchTerm,
+  SETTINGS_READER_VERSION,
+  type SettingOption,
+  type SettingsIndexFile,
+} from '../../../shared/launcher/settingsOptions';
+import type { LauncherItem } from '../../../shared/launcher/types';
+import { writeTextAtomic } from '../../files';
+
+/** Where macOS keeps System Settings' panes. */
+export const SETTINGS_EXTENSIONS = '/System/Library/ExtensionKit/Extensions';
+
+/** Where macOS says which build it is. */
+const SYSTEM_VERSION = '/System/Library/CoreServices/SystemVersion.plist';
+
+/** How long after start the options are read: after the start's own work. */
+const START_DELAY_MS = 20_000;
+
+/** The largest property list read as JSON: several times the largest table
+ *  a pane has, in every language. */
+const MAX_PLIST_BYTES = 64 * 1024 * 1024;
+
+/** How long one property list may take to read. */
+const READ_TIMEOUT_MS = 15_000;
+
+export interface SettingsOptionsDeps {
+  /** The cache: `userData/launcher/settings-index.json`. */
+  file: string;
+  /** The person's language, as "en-GB". */
+  language: () => string;
+  /** The folder of Settings extensions; macOS's by default. */
+  root?: string;
+  /** Reads a property list, binary or XML, into plain values. */
+  readPlist?: (file: string) => Promise<unknown>;
+  /** A folder's entries, by name. */
+  listDir?: (dir: string) => Promise<string[]>;
+  /** The macOS build ("26A434"). */
+  build?: () => Promise<string>;
+  /** Runs the read on a background turn after start. */
+  later?: (run: () => void) => void;
+  log?: (line: string) => void;
+}
+
+export interface SettingsOptionsStatus {
+  /** Options held, ready for the search. */
+  count: number;
+  /** Files that couldn't be read or understood at the last read. */
+  skipped: number;
+  /** Whether a read of the Mac's files is going on. */
+  reading: boolean;
+}
+
+export interface SettingsOptions {
+  /** Starts the read on a background turn: the cache, if it is current,
+   *  else the Mac's files. Once only. */
+  start(): void;
+  /** Stops a read going on; nothing more is written. */
+  stop(): void;
+  /** The options held now, as launcher rows. Reads nothing from the disk:
+   *  empty until the first read is done. */
+  items(): readonly LauncherItem[];
+  /** The options held now. */
+  options(): readonly SettingOption[];
+  status(): SettingsOptionsStatus;
+  /** The read going on, if any, for tests and for stopping. */
+  idle(): Promise<void>;
+}
+
+/** Runs a program and gives what it wrote, refusing more than `limit`. */
+function run(file: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      file,
+      args,
+      { maxBuffer: MAX_PLIST_BYTES, timeout: READ_TIMEOUT_MS },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    );
+  });
+}
+
+/** A property list as JSON, by plutil, which reads binary and XML alike.
+ *  The files read here hold only text, numbers and dictionaries, which
+ *  JSON can hold. */
+const readPlistWithPlutil = async (file: string): Promise<unknown> =>
+  JSON.parse(
+    await run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file]),
+  ) as unknown;
+
+const listWithReaddir = (dir: string) => readdir(dir);
+
+/** What one extension's files gave, and how many couldn't be read. */
+interface PaneRead {
+  options: SettingOption[];
+  skipped: number;
+}
+
+export function createSettingsOptions(
+  deps: SettingsOptionsDeps,
+): SettingsOptions {
+  const root = deps.root ?? SETTINGS_EXTENSIONS;
+  const readPlist = deps.readPlist ?? readPlistWithPlutil;
+  const listDir = deps.listDir ?? listWithReaddir;
+  const log = deps.log ?? ((line: string) => console.log(line));
+  const build =
+    deps.build ??
+    (async () => {
+      const version = (await readPlist(SYSTEM_VERSION)) as {
+        ProductBuildVersion?: unknown;
+      } | null;
+      const found = version?.ProductBuildVersion;
+      return typeof found === 'string' ? found : '';
+    });
+  const later =
+    deps.later ??
+    ((task: () => void) => {
+      // Never keeps a stopping core alive.
+      setTimeout(task, START_DELAY_MS).unref();
+    });
+
+  let held: readonly SettingOption[] = [];
+  let rows: readonly LauncherItem[] = [];
+  let skipped = 0;
+  let started = false;
+  let stopped = false;
+  let reading: Promise<void> | null = null;
+
+  const hold = (index: SettingsIndexFile) => {
+    held = index.options;
+    rows = index.options.map(optionItem);
+    skipped = index.skipped;
+  };
+
+  /** A folder's entries; none if it can't be listed (it isn't there). */
+  const entries = (dir: string) => listDir(dir).catch(() => [] as string[]);
+
+  /** The search terms in one `.lproj` folder, all its files together. */
+  async function termsIn(
+    resources: string,
+    folder: string | null,
+    count: { skipped: number },
+  ): Promise<SearchTerm[]> {
+    if (folder === null) return [];
+    const dir = path.join(resources, `${folder}.lproj`);
+    const terms: SearchTerm[] = [];
+    for (const name of await entries(dir)) {
+      if (!name.endsWith('.searchTerms')) continue;
+      try {
+        terms.push(...parseSearchTerms(await readPlist(path.join(dir, name))));
+      } catch {
+        count.skipped += 1;
+      }
+    }
+    return terms;
+  }
+
+  /** A property list in `resources` if it is listed there; undefined if
+   *  it isn't, null if it is but can't be read (and counted). */
+  async function readListed(
+    resources: string,
+    listed: readonly string[],
+    name: string,
+    count: { skipped: number },
+  ): Promise<unknown> {
+    if (!listed.includes(name)) return undefined;
+    try {
+      return await readPlist(path.join(resources, name));
+    } catch {
+      count.skipped += 1;
+      return null;
+    }
+  }
+
+  /** One extension's options; none if it isn't a pane that may be opened
+   *  by link. */
+  async function readExtension(
+    bundle: string,
+    language: string,
+  ): Promise<PaneRead> {
+    const count = { skipped: 0 };
+    const contents = path.join(bundle, 'Contents');
+    let info: unknown;
+    try {
+      info = await readPlist(path.join(contents, 'Info.plist'));
+    } catch {
+      return { options: [], skipped: 1 };
+    }
+    const resources = path.join(contents, 'Resources');
+    const listed = await entries(resources);
+    const names = await readListed(
+      resources,
+      listed,
+      'InfoPlist.loctable',
+      count,
+    );
+    const pane = readPane(info, names, language);
+    if (!pane) return { options: [], skipped: count.skipped };
+
+    const folders = listed
+      .filter((name) => name.endsWith('.lproj'))
+      .map((name) => name.slice(0, -'.lproj'.length));
+    const englishFolder = pickLanguage(folders, 'en');
+    const localFolder = pickLanguage(folders, language);
+    const english = await termsIn(resources, englishFolder, count);
+    const local =
+      localFolder === englishFolder
+        ? []
+        : await termsIn(resources, localFolder, count);
+
+    const tables = parseLoctable(
+      await readListed(resources, listed, 'Localizable.loctable', count),
+    );
+    const tableIn = (code: string | null): PaneStrings | undefined =>
+      code === null ? undefined : tables.get(code);
+    const englishTable = pickLanguage(tables.keys(), 'en');
+    const localTable = pickLanguage(tables.keys(), language);
+    const options = paneOptions({
+      pane,
+      terms: { local, english },
+      strings: {
+        english: tableIn(englishTable),
+        local: localTable === englishTable ? undefined : tableIn(localTable),
+      },
+    });
+    return { options, skipped: count.skipped };
+  }
+
+  /** Every pane's options, read from the Mac's files. */
+  async function readAll(language: string): Promise<PaneRead | null> {
+    const options: SettingOption[] = [];
+    let unread = 0;
+    const bundles = (await entries(root))
+      .filter((name) => name.endsWith('.appex'))
+      .sort();
+    for (const name of bundles) {
+      if (stopped) return null;
+      const read = await readExtension(path.join(root, name), language);
+      unread += read.skipped;
+      options.push(...read.options.slice(0, MAX_OPTIONS - options.length));
+    }
+    return { options, skipped: unread };
+  }
+
+  /** The cache as written, or null if it is missing or unreadable. */
+  async function readCache(): Promise<unknown> {
+    try {
+      return JSON.parse(await readFile(deps.file, 'utf8')) as unknown;
+    } catch {
+      return null;
+    }
+  }
+
+  async function refresh() {
+    const language = deps.language();
+    const macBuild = await build().catch(() => '');
+    const cached = parseIndex(await readCache());
+    if (cached && isCurrentIndex(cached, macBuild, language)) {
+      if (!stopped) hold(cached);
+      return;
+    }
+    // A cache of an earlier build still answers while the new one is read:
+    // what it holds is nearly always still right. One of another language
+    // doesn't: its rows would be in words the person no longer reads.
+    if (cached?.language === language && held.length === 0 && !stopped) {
+      hold(cached);
+    }
+    const read = await readAll(language);
+    if (!read || stopped) return;
+    const index: SettingsIndexFile = {
+      reader: SETTINGS_READER_VERSION,
+      build: macBuild,
+      language,
+      skipped: read.skipped,
+      options: read.options,
+    };
+    await mkdir(path.dirname(deps.file), { recursive: true });
+    await writeTextAtomic(deps.file, JSON.stringify(index));
+    if (stopped) return;
+    hold(index);
+    log(
+      `Settings options read: ${read.options.length}, ${read.skipped} files skipped.`,
+    );
+  }
+
+  return {
+    start() {
+      if (started) return;
+      started = true;
+      later(() => {
+        if (stopped) return;
+        reading = refresh()
+          .catch((error: unknown) => {
+            log(
+              `Couldn't read the Settings options (${(error as NodeJS.ErrnoException).code ?? 'error'}).`,
+            );
+          })
+          .finally(() => {
+            reading = null;
+          });
+      });
+    },
+    stop() {
+      stopped = true;
+    },
+    items: () => rows,
+    options: () => held,
+    status: () => ({ count: held.length, skipped, reading: reading !== null }),
+    idle: () => reading ?? Promise.resolve(),
+  };
+}
