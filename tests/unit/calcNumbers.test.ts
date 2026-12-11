@@ -229,7 +229,7 @@ describe('what could be read two ways', () => {
 
   test('what does nothing is no answer, whatever the sign', () => {
     assert.equal(answer('1.234,5', 'comma'), null);
-    assert.equal(sumAnswer('5 km', context('comma'), work), null);
+    assert.equal(sumAnswer('5 GB', context('comma'), work), null);
   });
 
   test('a sum the engine has no value for is no answer', () => {
