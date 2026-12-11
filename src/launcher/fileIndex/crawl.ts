@@ -8,12 +8,16 @@
 //
 // With each batch it says which folders, read again, would cover all that
 // isn't written yet, so that a look stopped part way carries on from there.
-// No Electron import, so unit tests load it.
+//
+// On a Mac the index's process reads each folder whole in a few calls
+// (src/native/file_index.mm), and the slower way, a name at a time, only
+// where that fails. No Electron import, so unit tests load it.
 import type { Dirent } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import { planFolder } from '../../../shared/launcher/fileIndex';
+import type { FileIndexNative } from '../../native/fileIndex';
 import type { KeepsFile } from '../providers/ignore';
 
 import type { IndexEntry } from './writer';
@@ -59,6 +63,45 @@ export const readFolderFromDisk: ReadFolder = async (folder) => {
   }
   return entries;
 };
+
+/**
+ * Reads folders with the native part's bulk read, each name once, and the
+ * slower way (`slow`) where the bulk read fails. What the native part gives
+ * is checked as well: a name that is empty, or holds a slash, is left out.
+ */
+export function readFolderNatively(
+  native: Pick<FileIndexNative, 'readFolder'>,
+  slow: ReadFolder = readFolderFromDisk,
+): ReadFolder {
+  return async (folder) => {
+    // A path the native part refuses throws at once, not in the promise.
+    const found = await Promise.resolve()
+      .then(() => native.readFolder(folder))
+      .catch(() => 'failed' as const);
+    if (found === 'gone' || found === 'unreadable') return found;
+    if (!Array.isArray(found)) return slow(folder);
+    const seen = new Set<string>();
+    const entries: IndexEntry[] = [];
+    for (const one of found) {
+      if (!Array.isArray(one)) continue;
+      const [name, isFolder, mtime] = one;
+      if (typeof name !== 'string' || name === '' || name.includes('/')) {
+        continue;
+      }
+      if (name === '.' || name === '..' || seen.has(name)) continue;
+      seen.add(name);
+      entries.push({
+        path: path.join(folder, name),
+        folder: isFolder === true,
+        mtime:
+          typeof mtime === 'number' && Number.isFinite(mtime)
+            ? Math.round(mtime)
+            : null,
+      });
+    }
+    return entries;
+  };
+}
 
 export interface CrawlDeps {
   read?: ReadFolder;

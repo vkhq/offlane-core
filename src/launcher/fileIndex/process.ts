@@ -4,10 +4,15 @@
 // and writes the index (./serve.ts), so that none of it ever slows the core.
 // Activity Monitor shows it as "Offlane File Index".
 //
-// It runs at the lowest CPU priority, so a walk yields to the person's work
-// as well as to the core. Told to end by a signal (the core stopping, or
-// ending it after it stopped answering), it notes where a look is first,
-// and ends within a second either way.
+// It runs at the lowest CPU priority, and its disk use comes after every
+// other program's, so a walk yields to the person's work as well as to the
+// core. Told to end by a signal (the core stopping, or ending it after it
+// stopped answering), it notes where a look is first, and ends within a
+// second either way.
+//
+// Its native part (src/native/file_index.mm) is loaded here, and nowhere in
+// the core: it reads folders in bulk and hears of changes from FSEvents.
+// Where it doesn't load, folders are read and watched as Node does.
 //
 // Built as its own entry, file-index-worker.cjs, beside the core's (see
 // scripts/build.ts). Imports no Electron value: `process.parentPort` is how
@@ -15,7 +20,11 @@
 // own channel to its parent does the same.
 import os from 'node:os';
 
-import { type IndexChannel, serveIndex } from './serve';
+import { fileIndexNative } from '../../native/fileIndex';
+
+import { readFolderNatively } from './crawl';
+import { type IndexChannel, serveIndex, type ServeIndexOptions } from './serve';
+import { nativeEvents } from './watch';
 
 /** The most it waits, once told to end, for the index to be closed. */
 const END_WITHIN_MS = 1_000;
@@ -46,13 +55,36 @@ try {
   console.warn('[file index] Its priority couldn’t be lowered:', error);
 }
 
+const native = fileIndexNative();
+const onMac: ServeIndexOptions['indexer'] = native
+  ? {
+      read: readFolderNatively(native),
+      events: nativeEvents(native),
+      keepOutOfBackup: (file) => void native.excludeFromBackup(file),
+    }
+  : undefined;
+try {
+  // Its reads and writes wait for every other program's.
+  if (native && !native.throttleDisk()) {
+    console.warn('[file index] Its disk use couldn’t be put behind others’.');
+  }
+} catch (error) {
+  console.warn(
+    '[file index] Its disk use couldn’t be put behind others’:',
+    error,
+  );
+}
+
 const way = channel();
 if (!way) {
   console.error('[file index] It was started with no way to the core.');
   process.exit(1);
 }
 
-const served = serveIndex(way, { exit: (code) => process.exit(code) });
+const served = serveIndex(way, {
+  exit: (code) => process.exit(code),
+  indexer: onMac,
+});
 
 /** Ends once the index is closed, or after END_WITHIN_MS whatever. */
 const end = () => {

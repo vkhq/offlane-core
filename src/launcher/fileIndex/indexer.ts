@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Keeps Offlane's own index of files up to date: the home folder, and any
 // others the person added, listed by name and folder. It looks through them
-// all as it starts and once a day, and in between hears of each change from
-// the folders' watch (FSEvents), so that only what changed is looked at
-// again. It waits while the disk has little space left, and goes on once
-// there is more.
+// all the first time and once a week, and in between hears of each change
+// from the folders' watch (FSEvents), so that only what changed is looked at
+// again. On a Mac it notes the number of the last change it has written,
+// and as it starts hears of all that changed since, rather than looking
+// through everything (shared/launcher/fileEvents.ts). It waits while the
+// disk has little space left, and goes on once there is more.
 //
 // It is the one writer of the index (./writer.ts): nothing else makes,
 // writes or deletes it. It never reads it for a search either; the files
@@ -25,6 +27,16 @@ import { existsSync } from 'node:fs';
 import { lstat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 
+import {
+  type EventsMark,
+  LOOK_EVERY_MS,
+  markHolds,
+  MAX_FOLDER_LOOKS,
+  meaningOf,
+  planStart,
+  readEventsMark,
+  untilWeeklyLook,
+} from '../../../shared/launcher/fileEvents';
 import {
   BATCHES_PER_SAVE,
   belongsInIndex,
@@ -49,8 +61,13 @@ import type { Clock } from '../scheduler';
 import { convertOlder } from './convert';
 import { crawl, type ReadFolder } from './crawl';
 import { eraseIndex } from './erase';
-import { indexBytes, META, OLDER_FILE } from './layout';
-import { type WatchTree, watchTree } from './watch';
+import { INDEX_FILE, indexBytes, META, OLDER_FILE, partsOf } from './layout';
+import {
+  type FileEvent,
+  type FileEvents,
+  type WatchTree,
+  watchTree,
+} from './watch';
 import {
   eraseOlder,
   type IndexEntry,
@@ -62,7 +79,10 @@ import {
  *  and a file being written is looked at once it is whole. */
 export const SETTLE_MS = 1_500;
 /** How often it looks through everything, for changes not heard of. */
-export const LOOK_EVERY_MS = 24 * 3_600_000;
+export { LOOK_EVERY_MS };
+/** How long after the watch stops hearing anything it looks through
+ *  everything, and watches afresh. */
+export const LOST_LOOK_MS = 24 * 3_600_000;
 /** How often the free space is read again while it waits for more. */
 export const DISK_EVERY_MS = 10 * 60_000;
 
@@ -77,7 +97,15 @@ export interface FileIndexerDeps {
   /** A path as it is on disk now; null for one that is gone. */
   stat?: (filePath: string) => Promise<IndexEntry | null>;
   read?: ReadFolder;
+  /** Node's watch, used where `events` isn't given. */
   watch?: WatchTree;
+  /** macOS's numbered changes (FSEvents), where the native part is there:
+   *  then the index carries on from the last change written as it starts,
+   *  rather than looking through everything. */
+  events?: FileEvents;
+  /** Keeps one of the index's files out of Time Machine: it is made again
+   *  from the disk. */
+  keepOutOfBackup?: (file: string) => void;
   /** The free space, in bytes, on the disk the database is on; null when
    *  it can't be read. */
   freeSpace?: (dir: string) => Promise<number | null>;
@@ -151,8 +179,17 @@ export class FileIndexer {
   private bytes = 0;
   /** What stops each thing started. */
   private unwatch: (() => void)[] = [];
+  /** Folders to look through again, all inside them: macOS said too much
+   *  changed there to tell. */
+  private rescan = new Set<string>();
+  /** Where it has got to in macOS's changes, as saved, and the number of
+   *  the latest change heard of since. */
+  private mark: EventsMark | null = null;
+  private heardUpTo = 0;
   private settle: (() => void) | null = null;
-  private daily: (() => void) | null = null;
+  /** The next look through everything waited for, and when it is due. */
+  private lookTimer: (() => void) | null = null;
+  private lookDue = 0;
   private diskCheck: (() => void) | null = null;
   /** What was last reported, when, and the report waiting to go. */
   private reported: { state: FileIndexState; at: number } | null = null;
@@ -233,9 +270,78 @@ export class FileIndexer {
     // A folder taken off the list while it was off. Not while an older
     // index is still to be copied: what it lists is kept to the end.
     if (!this.converting) db.keepOnly(this.roots);
+    this.keepOutOfBackup();
     void this.measure();
+    if (!this.converting && this.carryOn(db)) return true;
     void this.lookEverything();
     return true;
+  }
+
+  /** Whether it can start by hearing what changed since it last stopped,
+   *  rather than by looking: then it starts listening from there. */
+  private carryOn(db: IndexWriter): boolean {
+    const events = this.deps.events;
+    if (!events) return false;
+    this.mark = readEventsMark(db.meta(META.events));
+    const looked = this.lookedAt(db);
+    const now = this.clock.now();
+    const plan = planStart({
+      mark: this.mark,
+      volumes: this.volumesNow(),
+      latest: events.latestId(),
+      looked,
+      lookSaved: db.meta(META.look) !== null,
+      now,
+    });
+    if (plan.look !== 'none') return false;
+    this.watchAll(plan.since);
+    this.lookLater(untilWeeklyLook(looked, now));
+    return true;
+  }
+
+  /** When the last look through everything ended; null if none has. */
+  private lookedAt(db: IndexWriter): number | null {
+    const text = db.meta(META.looked);
+    const at = text === null ? NaN : Number(text);
+    return Number.isFinite(at) ? at : null;
+  }
+
+  /** The volume each folder looked in is on now. */
+  private volumesNow(): Record<string, string | null> {
+    const events = this.deps.events;
+    const volumes: Record<string, string | null> = {};
+    for (const root of this.roots) volumes[root] = events?.volume(root) ?? null;
+    return volumes;
+  }
+
+  /** Saves where it has got to in macOS's changes, or forgets it with
+   *  null, so that the next start looks through everything. */
+  private saveMark(db: IndexWriter, mark: EventsMark | null): void {
+    this.mark = mark;
+    try {
+      db.setMeta(META.events, mark === null ? null : JSON.stringify(mark));
+    } catch (error) {
+      this.mark = null;
+      console.warn(
+        '[launcher] Where the file index is couldn’t be saved:',
+        error,
+      );
+    }
+  }
+
+  /** Keeps the database's files out of Time Machine. */
+  private keepOutOfBackup(): void {
+    const keep = this.deps.keepOutOfBackup;
+    if (!keep) return;
+    for (const name of partsOf(INDEX_FILE)) {
+      const file = path.join(this.deps.dir, name);
+      if (!existsSync(file)) continue;
+      try {
+        keep(file);
+      } catch (error) {
+        console.warn('[launcher] The file index is in Time Machine:', error);
+      }
+    }
   }
 
   /** Turns it off, noting where a look under way is, so that the next
@@ -255,14 +361,17 @@ export class FileIndexer {
     this.unwatch = [];
     this.settle?.();
     this.settle = null;
-    this.daily?.();
-    this.daily = null;
+    this.lookTimer?.();
+    this.lookTimer = null;
     this.diskCheck?.();
     this.diskCheck = null;
     this.reportLater?.();
     this.reportLater = null;
     this.heard.clear();
+    this.rescan.clear();
     this.everything = false;
+    this.mark = null;
+    this.heardUpTo = 0;
     this.waiting = false;
     this.converting = false;
     this.lastSafe = null;
@@ -324,6 +433,7 @@ export class FileIndexer {
     for (const off of this.unwatch) off();
     this.unwatch = [];
     this.heard.clear();
+    this.rescan.clear();
     this.everything = false;
     this.diskCheck?.();
     const db = this.db;
@@ -367,25 +477,23 @@ export class FileIndexer {
         }
         this.lookAgainAfter = false;
         // What was heard of while it looked.
-        if (this.db && (this.heard.size > 0 || this.everything)) {
-          this.later();
-        }
+        if (this.db && this.heardSome()) this.later();
       });
     this.report(true);
     return this.looking;
   }
 
   /** Notes where the look under way is, as of the last batch written. One
-   *  with too many folders still to read is started again instead. */
+   *  with too many folders still to read is started again instead, and so
+   *  is not carried on from macOS's changes either. */
   private saveLook(): void {
     const db = this.db;
     const safe = this.lastSafe;
     if (!db || !safe) return;
     try {
-      db.setMeta(
-        META.look,
-        safe.pending.length > MAX_PENDING ? null : JSON.stringify(safe),
-      );
+      const whole = safe.pending.length <= MAX_PENDING;
+      db.setMeta(META.look, whole ? JSON.stringify(safe) : null);
+      if (!whole && this.deps.events) this.saveMark(db, null);
     } catch (error) {
       console.warn(
         '[launcher] Where the file index is couldn’t be saved:',
@@ -434,18 +542,55 @@ export class FileIndexer {
     if (this.db !== db) return;
     if (!(await this.convert(db))) return;
     if (this.db !== db) return;
-    const saved = readLookState(db.meta(META.look));
+    let saved = readLookState(db.meta(META.look));
+    const events = this.deps.events;
+    /** The change to hear from: one a look carried on began at. */
+    let since: number | null = null;
+    if (events) {
+      const mark = readEventsMark(db.meta(META.events));
+      if (
+        saved &&
+        mark &&
+        markHolds(mark, this.volumesNow(), events.latestId())
+      ) {
+        this.mark = mark;
+        since = mark.id;
+      } else {
+        // On another volume, or another Mac: it starts afresh.
+        saved = null;
+      }
+    }
     const generation =
       saved?.generation ?? Math.max(this.generation + 1, this.clock.now());
     this.generation = generation;
     const keeps = await this.keeping();
+    if (this.db !== db) return;
     let unreadable = saved?.unreadable ?? 0;
     const done = saved
       ? saved.done.filter((one) => this.roots.includes(one))
       : [];
+    if (events && !saved) {
+      // A look afresh hears of what changes from its start. That is saved
+      // only once the look itself is, so a look stopped before it is saved
+      // starts again, and one stopped after carries on from there.
+      this.lastSafe = {
+        generation,
+        done: [],
+        current: null,
+        pending: [],
+        unreadable: 0,
+      };
+      this.saveLook();
+      since = events.latestId();
+      const volumes: Record<string, string> = {};
+      for (const [root, volume] of Object.entries(this.volumesNow())) {
+        if (volume !== null) volumes[root] = volume;
+      }
+      this.saveMark(db, since === null ? null : { id: since, volumes });
+    }
     // A folder taken off the list while it was off, or while it looked.
     db.keepOnly(this.roots);
-    this.watchAll();
+    this.watchAll(since);
     // The list is replaced, never changed in place, as folders are added
     // or taken off: this goes through it as it was when the look began.
     for (const { root, start } of lookPlan(this.roots, saved)) {
@@ -531,15 +676,35 @@ export class FileIndexer {
       await eraseOlder(this.deps.dir);
       this.older = false;
     }
+    this.keepOutOfBackup();
     await this.measure();
-    this.lookDaily();
+    this.lookLater(LOOK_EVERY_MS);
   }
 
-  /** Watches each folder looked in, afresh. */
-  private watchAll(): void {
+  /** Watches each folder looked in, afresh: with macOS's numbered
+   *  changes, from `since` (null: from now). */
+  private watchAll(since: number | null): void {
     for (const off of this.unwatch) off();
     this.unwatch = [];
     const db = this.db;
+    const events = this.deps.events;
+    if (events) {
+      this.heardUpTo = since ?? 0;
+      this.unwatch.push(
+        events.watch(
+          this.roots,
+          since,
+          (list) => {
+            if (this.db === db) this.heardEvents(list);
+          },
+          // Nothing will be heard: a look later watches again.
+          () => {
+            if (this.db === db) this.lookLater(LOST_LOOK_MS);
+          },
+        ),
+      );
+      return;
+    }
     const watch = this.deps.watch ?? watchTree;
     for (const root of this.roots) {
       this.unwatch.push(
@@ -549,11 +714,46 @@ export class FileIndexer {
           // Nothing more is heard from this folder: the next look through
           // everything watches it again.
           () => {
-            if (this.db === db) this.lookDaily();
+            if (this.db === db) this.lookLater(LOST_LOOK_MS);
           },
         ),
       );
     }
+  }
+
+  /** What macOS told of: each path changed, each folder to look through
+   *  again, or everything. */
+  private heardEvents(events: readonly FileEvent[]): void {
+    if (!this.db || this.waiting) return;
+    for (const event of events) {
+      if (event.id > this.heardUpTo) this.heardUpTo = event.id;
+      const meaning = meaningOf(event.flags);
+      if (meaning === 'path') this.heardOf(event.path);
+      else if (meaning === 'folder') this.heardFolder(event.path);
+      else if (meaning === 'everything') this.heardOf(null);
+    }
+  }
+
+  /** Too much changed in a folder to say what: it is looked through
+   *  again, or each folder looked in that it holds. */
+  private heardFolder(folder: string): void {
+    if (!this.db || this.waiting) return;
+    const held = this.roots.filter((root) => rootOf(root, [folder]) === folder);
+    if (held.length > 0) {
+      for (const root of held) this.rescan.add(root);
+    } else {
+      const root = rootOf(folder, this.roots);
+      if (!root || !belongsInIndex(folder, root)) return;
+      if (this.leftOut(folder)) return;
+      this.rescan.add(folder);
+    }
+    if (this.rescan.size > MAX_FOLDER_LOOKS) this.everything = true;
+    this.later();
+  }
+
+  /** Whether anything heard of is still to be looked at. */
+  private heardSome(): boolean {
+    return this.heard.size > 0 || this.rescan.size > 0 || this.everything;
   }
 
   /** A path changed (null: something did, it isn't known what). Only what
@@ -587,13 +787,22 @@ export class FileIndexer {
     if (this.looking) return this.looking;
     if (this.applying) return this.applying;
     const paths = this.heard;
+    const folders = this.rescan;
     const everything = this.everything;
+    /** The latest change these cover: once they are written, the next
+     *  start carries on after it. */
+    const upTo = this.heardUpTo;
     this.heard = new Set();
+    this.rescan = new Set();
     this.everything = false;
     if (everything) return this.lookEverything();
     const changes = changesToLook(paths);
     if ('everything' in changes) return this.lookEverything();
-    this.applying = this.apply(changes.paths)
+    const db = this.db;
+    this.applying = this.apply(changes.paths, [...folders])
+      .then((written) => {
+        if (written && db && this.db === db) this.heardTo(db, upTo);
+      })
       .catch((error) => {
         console.error('[launcher] Changed files couldn’t be listed:', error);
       })
@@ -601,79 +810,156 @@ export class FileIndexer {
         this.applying = null;
         this.report(false);
         // What was heard of while it looked.
-        if (this.db && (this.heard.size > 0 || this.everything)) {
-          this.later();
-        }
+        if (this.db && this.heardSome()) this.later();
       });
     return this.applying;
   }
 
-  private async apply(paths: readonly string[]): Promise<void> {
+  /** Saves that every change up to `id` is written, never before it is. */
+  private heardTo(db: IndexWriter, id: number): void {
+    const mark = this.mark;
+    if (!this.deps.events || !mark || id <= mark.id) return;
+    this.saveMark(db, { id, volumes: mark.volumes });
+  }
+
+  /** Looks at each path changed, and through each folder to look through
+   *  again. Whether all of it was written: false if it was stopped. */
+  private async apply(
+    paths: readonly string[],
+    folders: readonly string[] = [],
+  ): Promise<boolean> {
     const db = this.db;
-    if (!db || paths.length === 0) return;
-    if (await this.checkDisk()) return;
-    const stat = this.deps.stat ?? statOnDisk;
+    if (!db) return false;
+    if (paths.length === 0 && folders.length === 0) return true;
+    if (await this.checkDisk()) return false;
     const keeps = await this.keeping();
     const ignoreFile = path.join(this.deps.home, IGNORE_FILE);
     const stopped = () => this.db !== db || this.waiting;
     for (const filePath of paths) {
-      if (stopped()) return;
+      if (stopped()) return false;
       // The ignore file changed: what it leaves out may have too.
       if (filePath === ignoreFile) {
         void this.lookEverything();
       }
-      const now = await stat(filePath);
-      if (stopped()) return;
-      if (!now) {
-        db.removeTree(filePath);
-        continue;
-      }
-      if (!keeps(now)) {
-        // Left out now: it, and all inside it, goes.
-        db.removeTree(filePath);
-        continue;
-      }
-      const root = rootOf(filePath, this.roots);
-      if (root === filePath) continue;
-      const known = db.get(filePath);
-      db.put([now], this.generation);
-      const enters =
-        now.folder &&
-        planFolder(
-          path.basename(filePath),
-          path.basename(path.dirname(filePath)),
-        ) === 'enter';
-      if (!enters) {
-        // A folder that became a file, or one never looked into: nothing
-        // listed inside it stays.
-        if (known?.folder) db.removeInside(filePath);
-        continue;
-      }
-      // A folder new here (made, or moved in) is looked through; one known
-      // already has had its own changes heard of.
-      if (!known?.folder) {
-        await crawl(filePath, {
-          read: this.deps.read,
-          keeps,
-          breathe: this.deps.breathe,
-          put: (entries) => {
-            if (!stopped()) db.put(entries, this.generation);
-          },
-          unreadable: () => {},
-          stopped,
-        });
-      }
+      await this.applyOne(db, filePath, keeps, stopped);
     }
-    if (stopped()) return;
+    for (const folder of folders) {
+      if (stopped()) return false;
+      await this.lookThrough(db, folder, keeps, stopped);
+    }
+    if (stopped()) return false;
     await this.measure();
+    return !stopped();
   }
 
-  /** Looks through everything again in a day, watching afresh. */
-  private lookDaily(): void {
-    this.daily?.();
+  /** Lists one path as it is now, or forgets it. */
+  private async applyOne(
+    db: IndexWriter,
+    filePath: string,
+    keeps: KeepsFile,
+    stopped: () => boolean,
+  ): Promise<void> {
+    const now = await (this.deps.stat ?? statOnDisk)(filePath);
+    if (stopped()) return;
+    if (!now) {
+      db.removeTree(filePath);
+      return;
+    }
+    if (!keeps(now)) {
+      // Left out now: it, and all inside it, goes.
+      db.removeTree(filePath);
+      return;
+    }
+    const root = rootOf(filePath, this.roots);
+    if (root === filePath) return;
+    const known = db.get(filePath);
+    db.put([now], this.generation);
+    const enters =
+      now.folder &&
+      planFolder(
+        path.basename(filePath),
+        path.basename(path.dirname(filePath)),
+      ) === 'enter';
+    if (!enters) {
+      // A folder that became a file, or one never looked into: nothing
+      // listed inside it stays.
+      if (known?.folder) db.removeInside(filePath);
+      return;
+    }
+    // A folder new here (made, or moved in) is looked through; one known
+    // already has had its own changes heard of.
+    if (!known?.folder) {
+      await crawl(filePath, {
+        read: this.deps.read,
+        keeps,
+        breathe: this.deps.breathe,
+        put: (entries) => {
+          if (!stopped()) db.put(entries, this.generation);
+        },
+        unreadable: () => {},
+        stopped,
+      });
+    }
+  }
+
+  /** Looks through a folder and all inside it again, as a look through
+   *  everything does for a folder looked in: what is there now is listed,
+   *  and what isn't is forgotten. */
+  private async lookThrough(
+    db: IndexWriter,
+    folder: string,
+    keeps: KeepsFile,
+    stopped: () => boolean,
+  ): Promise<void> {
+    const root = rootOf(folder, this.roots);
+    if (!root) return;
+    if (folder !== root) {
+      // The folder itself first: it may be gone, or a file now.
+      await this.applyOne(db, folder, keeps, stopped);
+      if (stopped()) return;
+      const known = db.get(folder);
+      if (!known?.folder) return;
+      const plan = planFolder(
+        path.basename(folder),
+        path.basename(path.dirname(folder)),
+      );
+      if (plan !== 'enter') return;
+    }
+    const generation = Math.max(this.generation + 1, this.clock.now());
+    this.generation = generation;
+    const ended = await crawl(folder, {
+      read: this.deps.read,
+      keeps,
+      breathe: this.deps.breathe,
+      put: (entries) => {
+        if (!stopped()) db.put(entries, generation);
+      },
+      unreadable: (inside) => {
+        if (!stopped()) db.keepTree(inside, generation);
+      },
+      stopped,
+    });
+    if (ended !== 'done' || stopped()) return;
+    db.sweep(
+      folder,
+      generation,
+      this.roots.filter(
+        (one) => one !== folder && rootOf(one, [folder]) === folder,
+      ),
+    );
+  }
+
+  /** Looks through everything again after `ms`, watching afresh, unless
+   *  a look already waited for comes sooner: a watch lost is never put off
+   *  until the weekly look. */
+  private lookLater(ms: number): void {
+    const due = this.clock.now() + ms;
+    if (this.lookTimer && this.lookDue <= due) return;
+    this.lookTimer?.();
     const db = this.db;
-    this.daily = this.clock.wait(LOOK_EVERY_MS, () => {
-      this.daily = null;
+    this.lookDue = due;
+    this.lookTimer = this.clock.wait(ms, () => {
+      this.lookTimer = null;
       if (this.db === db && db) void this.lookEverything();
     });
   }

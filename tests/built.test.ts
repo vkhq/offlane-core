@@ -197,6 +197,18 @@ describe('the built core', { timeout: 120_000 }, () => {
     );
   });
 
+  test('only the file index’s process looks for its native part', () => {
+    const worker = readFileSync(
+      path.join(dist, 'file-index-worker.cjs'),
+      'utf8',
+    );
+    assert.match(worker, /file_index\.node/);
+    for (const name of ['core.js', 'main.js']) {
+      const code = readFileSync(path.join(dist, name), 'utf8');
+      assert.doesNotMatch(code, /file_index\.node/, name);
+    }
+  });
+
   test('runs as its own process from main.js, with the core beside it, not a copy', () => {
     const code = readFileSync(path.join(dist, 'main.js'), 'utf8');
     assert.match(code, /require\("\.\/core\.js"\)/);

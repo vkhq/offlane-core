@@ -31,11 +31,20 @@ export interface IndexChannel {
 export interface ServeIndexOptions {
   /** Ends the process. */
   exit: (code: number) => void;
-  /** What stands in for the disk and the clock, in tests. */
+  /** The native part's ways of reading and watching folders, on a Mac;
+   *  in tests, what stands in for the disk and the clock. */
   indexer?: Partial<
     Pick<
       FileIndexerDeps,
-      'read' | 'stat' | 'watch' | 'freeSpace' | 'clock' | 'breathe' | 'keeps'
+      | 'read'
+      | 'stat'
+      | 'watch'
+      | 'events'
+      | 'keepOutOfBackup'
+      | 'freeSpace'
+      | 'clock'
+      | 'breathe'
+      | 'keeps'
     >
   >;
 }

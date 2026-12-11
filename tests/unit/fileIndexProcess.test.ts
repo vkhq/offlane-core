@@ -721,6 +721,7 @@ describe('what the core loads', () => {
   }
 
   const fileIndex = path.join(root, 'src', 'launcher', 'fileIndex');
+  const NATIVE = path.join(root, 'src', 'native', 'fileIndex.ts');
   const WRITES = ['crawl', 'watch', 'writer', 'indexer', 'convert', 'serve'];
 
   test('the core never loads what walks, watches or writes the index', () => {
@@ -734,13 +735,41 @@ describe('what the core loads', () => {
           `${entry} loads ${name}.ts`,
         );
       }
+      assert.ok(!files.has(NATIVE), `${entry} loads the native part`);
     }
   });
 
-  test('the index’s process loads them', () => {
+  test('the index’s process loads them, and its native part', () => {
     const files = reached(REAL_ENTRY);
     for (const name of WRITES) {
       assert.ok(files.has(path.join(fileIndex, `${name}.ts`)), name);
     }
+    assert.ok(files.has(NATIVE));
+  });
+
+  test('nothing else names the native part’s file', () => {
+    const named: string[] = [];
+    const look = (folder: string) => {
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        const full = path.join(folder, entry.name);
+        if (entry.isDirectory()) look(full);
+        else if (
+          /\.tsx?$/.test(entry.name) &&
+          full !== NATIVE &&
+          /file_index\.node|native\/fileIndex['"]/.test(
+            readFileSync(full, 'utf8'),
+          )
+        ) {
+          named.push(path.relative(root, full));
+        }
+      }
+    };
+    look(path.join(root, 'src'));
+    look(path.join(root, 'shared'));
+    assert.deepEqual(named.sort(), [
+      'src/launcher/fileIndex/crawl.ts',
+      'src/launcher/fileIndex/process.ts',
+      'src/launcher/fileIndex/watch.ts',
+    ]);
   });
 });
