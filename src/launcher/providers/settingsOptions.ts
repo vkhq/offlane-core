@@ -8,13 +8,14 @@
 // cache is built while the old one still answers, then swapped in whole.
 // `/System` is readable by every app, so this asks for no permission.
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
   isCurrentIndex,
   MAX_OPTIONS,
   optionItem,
+  type PaneBundle,
   paneOptions,
   parseIndex,
   parseLoctable,
@@ -27,8 +28,16 @@ import {
   type SettingOption,
   type SettingsIndexFile,
 } from '../../../shared/launcher/settingsOptions';
+import type { RankContext } from '../../../shared/launcher/rank';
+import {
+  findOptions,
+  type OptionEntry,
+  optionEntries,
+} from '../../../shared/launcher/settingsSearch';
 import type { LauncherItem } from '../../../shared/launcher/types';
 import { writeTextAtomic } from '../../files';
+import type { AppEntry } from './apps';
+import { iconKey } from './icons';
 
 /** Where macOS keeps System Settings' panes. */
 export const SETTINGS_EXTENSIONS = '/System/Library/ExtensionKit/Extensions';
@@ -59,6 +68,8 @@ export interface SettingsOptionsDeps {
   listDir?: (dir: string) => Promise<string[]>;
   /** The macOS build ("26A434"). */
   build?: () => Promise<string>;
+  /** When a file last changed, in ms. */
+  mtimeOf?: (file: string) => Promise<number>;
   /** Runs the read on a background turn after start. */
   later?: (run: () => void) => void;
   log?: (line: string) => void;
@@ -84,6 +95,14 @@ export interface SettingsOptions {
   items(): readonly LauncherItem[];
   /** The options held now. */
   options(): readonly SettingOption[];
+  /** The options that match what is typed, best first, at most `limit`,
+   *  as rows with their pane's icon. Reads nothing from the disk. */
+  search(text: string, context: RankContext, limit?: number): LauncherItem[];
+  /** The option held with this id, if any. */
+  find(itemId: string): SettingOption | undefined;
+  /** The panes' extensions, as the icon cache takes apps, so that a row's
+   *  icon is drawn from its pane's. Only those in the folder read. */
+  paneIcons(): readonly AppEntry[];
   status(): SettingsOptionsStatus;
   /** The read going on, if any, for tests and for stopping. */
   idle(): Promise<void>;
@@ -115,6 +134,8 @@ const listWithReaddir = (dir: string) => readdir(dir);
 interface PaneRead {
   options: SettingOption[];
   skipped: number;
+  /** Where the pane's extension is, when it gave options. */
+  panes: PaneBundle[];
 }
 
 export function createSettingsOptions(
@@ -123,6 +144,8 @@ export function createSettingsOptions(
   const root = deps.root ?? SETTINGS_EXTENSIONS;
   const readPlist = deps.readPlist ?? readPlistWithPlutil;
   const listDir = deps.listDir ?? listWithReaddir;
+  const mtimeOf =
+    deps.mtimeOf ?? (async (file: string) => (await stat(file)).mtimeMs);
   const log = deps.log ?? ((line: string) => console.log(line));
   const build =
     deps.build ??
@@ -142,19 +165,49 @@ export function createSettingsOptions(
 
   let held: readonly SettingOption[] = [];
   let rows: readonly LauncherItem[] = [];
+  let entries: readonly OptionEntry[] = [];
+  let byId = new Map<string, SettingOption>();
+  let icons: readonly AppEntry[] = [];
   let skipped = 0;
   let started = false;
   let stopped = false;
   let reading: Promise<void> | null = null;
 
+  /** Takes in what was read: the words each option is searched by are
+   *  worked out here, once, never on a search's path. A pane's icon is
+   *  drawn only from an extension directly in the folder read, whatever
+   *  the cache says. */
   const hold = (index: SettingsIndexFile) => {
+    const names = new Map(
+      index.options.map((option) => [option.paneId, option.pane]),
+    );
+    icons = index.panes
+      .filter(
+        ({ id, bundle }) =>
+          names.has(id) &&
+          path.dirname(bundle) === root &&
+          bundle.endsWith('.appex'),
+      )
+      .map(({ id, bundle, mtime }) => ({
+        bundleId: id,
+        path: bundle,
+        name: names.get(id) ?? id,
+        altNames: [],
+        mtime: Math.round(mtime),
+      }));
+    const keys = new Map(icons.map((pane) => [pane.bundleId, iconKey(pane)]));
     held = index.options;
     rows = index.options.map(optionItem);
+    entries = optionEntries(index.options, (paneId) => {
+      const key = keys.get(paneId);
+      return key === undefined ? undefined : { type: 'cached', key };
+    });
+    byId = new Map(index.options.map((option) => [option.id, option]));
     skipped = index.skipped;
   };
 
   /** A folder's entries; none if it can't be listed (it isn't there). */
-  const entries = (dir: string) => listDir(dir).catch(() => [] as string[]);
+  const entriesOf = (dir: string) => listDir(dir).catch(() => [] as string[]);
 
   /** The search terms in one `.lproj` folder, all its files together. */
   async function termsIn(
@@ -165,7 +218,7 @@ export function createSettingsOptions(
     if (folder === null) return [];
     const dir = path.join(resources, `${folder}.lproj`);
     const terms: SearchTerm[] = [];
-    for (const name of await entries(dir)) {
+    for (const name of await entriesOf(dir)) {
       if (!name.endsWith('.searchTerms')) continue;
       try {
         terms.push(...parseSearchTerms(await readPlist(path.join(dir, name))));
@@ -205,10 +258,10 @@ export function createSettingsOptions(
     try {
       info = await readPlist(path.join(contents, 'Info.plist'));
     } catch {
-      return { options: [], skipped: 1 };
+      return { options: [], skipped: 1, panes: [] };
     }
     const resources = path.join(contents, 'Resources');
-    const listed = await entries(resources);
+    const listed = await entriesOf(resources);
     const names = await readListed(
       resources,
       listed,
@@ -216,7 +269,7 @@ export function createSettingsOptions(
       count,
     );
     const pane = readPane(info, names, language);
-    if (!pane) return { options: [], skipped: count.skipped };
+    if (!pane) return { options: [], skipped: count.skipped, panes: [] };
 
     const folders = listed
       .filter((name) => name.endsWith('.lproj'))
@@ -244,14 +297,27 @@ export function createSettingsOptions(
         local: localTable === englishTable ? undefined : tableIn(localTable),
       },
     });
-    return { options, skipped: count.skipped };
+    // Its icon is drawn as an app's is, and drawn again when it changes.
+    const mtime =
+      options.length > 0
+        ? await mtimeOf(path.join(contents, 'Info.plist')).catch(() => null)
+        : null;
+    return {
+      options,
+      skipped: count.skipped,
+      panes:
+        mtime === null
+          ? []
+          : [{ id: pane.id, bundle, mtime: Math.max(0, Math.round(mtime)) }],
+    };
   }
 
   /** Every pane's options, read from the Mac's files. */
   async function readAll(language: string): Promise<PaneRead | null> {
     const options: SettingOption[] = [];
+    const panes: PaneBundle[] = [];
     let unread = 0;
-    const bundles = (await entries(root))
+    const bundles = (await entriesOf(root))
       .filter((name) => name.endsWith('.appex'))
       .sort();
     for (const name of bundles) {
@@ -259,8 +325,9 @@ export function createSettingsOptions(
       const read = await readExtension(path.join(root, name), language);
       unread += read.skipped;
       options.push(...read.options.slice(0, MAX_OPTIONS - options.length));
+      panes.push(...read.panes);
     }
-    return { options, skipped: unread };
+    return { options, skipped: unread, panes };
   }
 
   /** The cache as written, or null if it is missing or unreadable. */
@@ -294,6 +361,7 @@ export function createSettingsOptions(
       language,
       skipped: read.skipped,
       options: read.options,
+      panes: read.panes,
     };
     await mkdir(path.dirname(deps.file), { recursive: true });
     await writeTextAtomic(deps.file, JSON.stringify(index));
@@ -326,6 +394,10 @@ export function createSettingsOptions(
     },
     items: () => rows,
     options: () => held,
+    search: (text, context, limit) =>
+      findOptions(text, entries, context, limit),
+    find: (itemId) => byId.get(itemId),
+    paneIcons: () => icons,
     status: () => ({ count: held.length, skipped, reading: reading !== null }),
     idle: () => reading ?? Promise.resolve(),
   };

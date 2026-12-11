@@ -309,6 +309,7 @@ import {
 } from './providers/icons';
 import { Outputs } from './providers/outputs';
 import { RecentFiles, screenshotsFolder } from './providers/recent';
+import { createSettingsOptions } from './providers/settingsOptions';
 import { drawWithScript, SystemIcons } from './providers/systemIcons';
 import { AppUsage, type AppUses } from './providers/usage';
 import { AppSearch, checkSearch } from './search';
@@ -923,6 +924,13 @@ export function createLauncherService(
     () => usage.current(),
     () => pins.state(),
   );
+  // The options inside System Settings' panes, read from the Mac's own
+  // files on a background turn once the launcher is on, and searched from
+  // memory.
+  const settingsOptions = createSettingsOptions({
+    file: path.join(launcherDir, 'settings-index.json'),
+    language: deps.locale,
+  });
   const publish = (channel: string, data: unknown) => {
     if (on) face.publish(channel, data);
   };
@@ -1190,7 +1198,8 @@ export function createLauncherService(
   const systemIcons = new SystemIcons(iconsDir, drawWithScript(ICON_PX));
   const icons = new IconCache(
     iconsDir,
-    () => apps?.list() ?? [],
+    // A Settings option's row has its pane's icon, drawn as an app's is.
+    () => [...(apps?.list() ?? []), ...settingsOptions.paneIcons()],
     (entry) =>
       makeAppIcon(
         entry,
@@ -2203,6 +2212,7 @@ export function createLauncherService(
       translate,
       windows,
       catalog: deps.catalog,
+      settingOptions: settingsOptions,
     });
   // Just Now: a screenshot or download made in the last two minutes, asked
   // of Spotlight as the panel shows, only while it is turned on.
@@ -2393,6 +2403,9 @@ export function createLauncherService(
     screenshots,
     appControl,
     appRemover,
+    settingOptions: settingsOptions,
+    // System Settings is asked to quit before an option opens, never ended.
+    quitApp: (pid) => deps.native()?.quitApp?.(pid, false) ?? false,
     displays,
     menuSearch,
     idleCloser,
@@ -2624,6 +2637,7 @@ export function createLauncherService(
       .catch((error) =>
         console.error('[launcher] Snippets couldn’t be read:', error),
       );
+    settingsOptions.start();
     void pad.start();
     scripts
       .sync()
@@ -3458,11 +3472,24 @@ export function createLauncherService(
         : [];
     // The person's scripts that take whatever is typed, after the rest.
     const typed = scope === null && text.trim() ? scripts.fallbacks() : [];
+    // Options inside System Settings' panes, from memory, in a section of
+    // their own after the rest.
+    const settingRows =
+      scope === null && text.trim()
+        ? trace.time('settings', () =>
+            settingsOptions.search(text, {
+              ...store.learnt(),
+              aliases: bindings.aliases(),
+              now: Date.now(),
+            }),
+          )
+        : [];
     return {
       ...appsFound,
       items: [...appsFound.items, ...more].sort(byScore),
       outputs: found,
       ...(typed.length > 0 && { fallbacks: typed }),
+      ...(settingRows.length > 0 && { settings: settingRows }),
     };
   };
 
@@ -3904,6 +3931,8 @@ export function createLauncherService(
       intake.stop();
       apps?.close();
       apps = null;
+      // Nothing more is read from System Settings' files, nor written.
+      settingsOptions.stop();
       snippets.stop();
       pad.stop();
       speakHistory.stop();

@@ -13,14 +13,18 @@ import type { LauncherItem } from './types';
 export const SETTINGS_EXTENSION_POINT = 'com.apple.Settings.extension.ui';
 
 /** The version of how options are read and picked. A change to the rule
- *  below, or to what an option holds, raises it, so a cache written by an
- *  earlier version is built again rather than trusted. */
-export const SETTINGS_READER_VERSION = 1;
+ *  below, or to what an option or the cache holds, raises it, so a cache
+ *  written by an earlier version is built again rather than trusted. 2: the
+ *  cache keeps where each pane's extension is, for its icon. */
+export const SETTINGS_READER_VERSION = 2;
 
 /** The most options kept from one pane, and from all of them: several times
  *  what a Mac gives, so that strange files can't fill the memory. */
 const MAX_PANE_OPTIONS = 1500;
 export const MAX_OPTIONS = 12_000;
+
+/** The most panes kept in the cache: several times what a Mac has. */
+const MAX_PANES = 500;
 
 /** The longest option title kept by any rule, and by the loose one. */
 const MAX_TITLE = 120;
@@ -470,6 +474,17 @@ export const optionItem = (option: SettingOption): LauncherItem => ({
   actions: ['open', 'set-alias', 'set-hotkey', 'reset-ranking'],
 });
 
+/** Where a pane's extension is, so that its icon can be drawn. */
+export interface PaneBundle {
+  /** The pane's id: its extension's bundle id. */
+  id: string;
+  /** The `.appex` bundle. */
+  bundle: string;
+  /** When its Info.plist last changed (ms), so that a new icon is drawn
+   *  after a macOS update changes it. */
+  mtime: number;
+}
+
 /** The cache of options, as written to `launcher/settings-index.json`. */
 export interface SettingsIndexFile {
   reader: number;
@@ -480,6 +495,8 @@ export interface SettingsIndexFile {
   /** Files that couldn't be read or understood while building it. */
   skipped: number;
   options: SettingOption[];
+  /** The extensions of the panes that gave options. */
+  panes: PaneBundle[];
 }
 
 const isStringList = (value: unknown): value is string[] =>
@@ -518,13 +535,33 @@ function cachedOption(value: unknown): SettingOption | null {
   };
 }
 
+/** One pane's extension from the cache, if it has the shape one has: an
+ *  `.appex` bundle, named by a full path with nothing odd in it. */
+function cachedPane(value: unknown): PaneBundle | null {
+  if (!isDict(value)) return null;
+  const { id, bundle, mtime } = value;
+  if (
+    typeof id !== 'string' ||
+    !/^[\w.-]+$/.test(id) ||
+    typeof bundle !== 'string' ||
+    !/^\/[^\p{Cc}]*\.appex$/u.test(bundle) ||
+    bundle.split('/').includes('..') ||
+    typeof mtime !== 'number' ||
+    !Number.isSafeInteger(mtime) ||
+    mtime < 0
+  ) {
+    return null;
+  }
+  return { id, bundle, mtime };
+}
+
 /**
  * The cache read back, if this reader wrote it; null otherwise. Options
- * that don't have an option's shape are dropped.
+ * and panes that don't have their shape are dropped.
  */
 export function parseIndex(value: unknown): SettingsIndexFile | null {
   if (!isDict(value)) return null;
-  const { reader, build, language, options, skipped } = value;
+  const { reader, build, language, options, skipped, panes } = value;
   if (
     reader !== SETTINGS_READER_VERSION ||
     typeof build !== 'string' ||
@@ -547,6 +584,10 @@ export function parseIndex(value: unknown): SettingsIndexFile | null {
       .slice(0, MAX_OPTIONS)
       .map(cachedOption)
       .filter((option): option is SettingOption => option !== null),
+    panes: (Array.isArray(panes) ? panes : [])
+      .slice(0, MAX_PANES)
+      .map(cachedPane)
+      .filter((pane): pane is PaneBundle => pane !== null),
   };
 }
 
