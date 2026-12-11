@@ -15,6 +15,8 @@ on:
       - 'scripts/build-peer-identity.sh'
       - 'scripts/build-launcher-native.sh'
       - 'scripts/build-keychain-item.sh'
+      - 'scripts/build-file-index.sh'
+      - 'tests/native/fileIndex.test.ts'
       - 'src/lifecycle/launcherSecret.ts'
       - 'tests/peer-addon.test.ts'
       - 'tests/native-peer.test.ts'
@@ -48,11 +50,13 @@ jobs:
         run: sh scripts/build-keychain-item.sh native-out
       - name: Build the launcher's native part
         run: bash scripts/build-launcher-native.sh native-out
+      - name: Build the file index's native part
+        run: sh scripts/build-file-index.sh native-out
       - name: Build the Mac helper
         run: bash scripts/build-helper.sh native-out
       - name: What was built
         run: |
-          file native-out/peer_identity.node native-out/keychain_item.node native-out/launcher_native.node native-out/offlane-helper
+          file native-out/peer_identity.node native-out/keychain_item.node native-out/launcher_native.node native-out/file_index.node native-out/offlane-helper
           otool -l native-out/peer_identity.node | grep -A4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN' | head -20
           codesign -dv "$(node -p process.execPath)" 2>&1 | grep -E 'Identifier|TeamIdentifier' || true
       - name: Test it on this Mac
@@ -98,6 +102,10 @@ jobs:
           codesign --force --sign - --entitlements tests/fixtures/keychain/entitlements.plist "$node_copy"
           codesign -d --entitlements - "$node_copy"
           "$node_copy" --import tsx --test tests/keychain-addon.test.ts
+      - name: The file index's native part on this Mac
+        env:
+          OFFLANE_FILE_INDEX_ADDON: ${{ github.workspace }}/native-out/file_index.node
+        run: node --import tsx --test tests/native/fileIndex.test.ts
       - name: The helper starts and answers on this Mac
         run: |
           cp native-out/offlane-helper src/native/offlane-helper

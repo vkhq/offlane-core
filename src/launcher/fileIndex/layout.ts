@@ -94,6 +94,9 @@ export const META = {
   look: 'look',
   /** Folders that couldn't be read on the last whole look. */
   unreadable: 'unreadable',
+  /** Where it has got to in macOS's changes (EventsMark, as JSON): saved
+   *  only once all it covers is written. */
+  events: 'events',
 } as const;
 
 /** SQLite's page cache for the index, per connection: small and fixed,
