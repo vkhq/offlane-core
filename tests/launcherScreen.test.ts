@@ -482,7 +482,7 @@ describe('the launcher’s screen over the socket', { timeout: 60_000 }, () => {
     });
     for (const [text, seq] of [
       ['', 1],
-      ['report', 2],
+      ['f report', 2],
     ] as const) {
       const answer = await screen.client.call<{
         seq: number;
@@ -682,7 +682,7 @@ describe('the launcher’s screen over the socket', { timeout: 60_000 }, () => {
     });
     for (const [text, seq] of [
       ['', 1],
-      ['report', 2],
+      ['f report', 2],
     ] as const) {
       const answer = await screen.client.call<{
         seq: number;

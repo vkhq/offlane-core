@@ -105,6 +105,7 @@ import {
   type OpenAtLogin,
   type OpenRequest,
   type PasteAnswer,
+  type ResultsChunk,
   type RunResult,
   type SearchRequest,
   type SearchResponse,
@@ -3301,8 +3302,9 @@ export function createLauncherService(
   /**
    * Main search for a checked request: apps matching what was typed (or,
    * for nothing typed, those used most), ranked as the page ranks its
-   * tools; each is kept in the item cache. Files take longer, and follow
-   * with `launcher:results`. Each part is timed by `trace`.
+   * tools; each is kept in the item cache. In the files view, files take
+   * longer, and follow with `launcher:results`. Each part is timed by
+   * `trace`.
    */
   const mainSearch = (
     { requestId, query, kinds }: SearchRequest,
@@ -3322,15 +3324,23 @@ export function createLauncherService(
       clipboard: store.getSettings().clipboardHistory.enabled,
     });
     const only = (one: typeof scope) => scope === null || scope === one;
-    // An empty search, if not asked for, still ends the one before.
-    // Under "f ", filters narrow it, and with nothing typed the files
-    // opened lately are listed.
-    trace.time('files', () =>
-      files.search(
-        { requestId, query: only('files') ? text : '' },
-        scope === 'files',
-      ),
-    );
+    // Files are looked for only in the files view ("f "), where filters
+    // narrow the search, and with nothing typed the files opened lately
+    // are listed. Main search never looks for them: it ends a files search
+    // under way, and says at once that there are none, so a launcher that
+    // waits for files before offering the rows for what was typed offers
+    // them with the first answer.
+    if (scope === 'files') {
+      trace.time('files', () => files.search({ requestId, query: text }, true));
+    } else {
+      files.cancel();
+      publish(LAUNCHER_IPC.results, {
+        requestId,
+        source: 'file',
+        items: [],
+        done: true,
+      } satisfies ResultsChunk);
+    }
     // Not those a run that ended lately made: its own row offers them.
     const madeFiles = query.trim()
       ? new Set<string>()

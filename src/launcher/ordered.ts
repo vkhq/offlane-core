@@ -90,9 +90,6 @@ import type { ViewSection } from '../../shared/launcher/views';
 /** The most results listed; the list scrolls. */
 export const MAX_RESULTS = 60;
 
-/** How many files are listed among other results. */
-export const INLINE_FILES = 5;
-
 /** How many suggestions there are, and how many of them are tools at
  *  least. */
 export const SUGGESTIONS = 5;
@@ -269,7 +266,8 @@ export interface OrderedInput {
     clips?: readonly LauncherItem[];
     fallbacks?: readonly LauncherItem[];
   };
-  /** Files found for this search, as far as they have come. */
+  /** Files found for this search, as far as they have come. Only the
+   *  files view ("f ") lists them: main search never looks for files. */
   files: FilesFound;
   shown: ShowContext;
   /** What is held, if anything: then only what can be done with it. */
@@ -520,11 +518,10 @@ function listedSections(input: OrderedInput): Section[] {
     .map(({ item }) => item);
   const suggestions = mixSuggestions(used, suggestedTools, defaults);
 
-  // Files only while something is typed, and only when files are searched.
+  // Files only in the files view: main search never looks for them, so
+  // nothing there waits for them.
   const files: FilesFound =
-    !searching || (scope && scope !== 'files')
-      ? { items: [], done: true }
-      : input.files;
+    scope === 'files' ? input.files : { items: [], done: true };
 
   const copied =
     shown.clipboardHost === null ? null : copiedLinkItem(shown.clipboardHost);
@@ -590,14 +587,6 @@ function listedSections(input: OrderedInput): Section[] {
     ...link,
     ...list.filter(({ id }) => id !== named[0]?.id),
   ];
-  // Whatever was typed can be used some other way, once files have had
-  // their chance if nothing else matches.
-  const ready =
-    timer !== null ||
-    calc !== null ||
-    hits.length > 0 ||
-    files.items.length > 0 ||
-    files.done;
   const suggested = new Set(list.map(({ id }) => id));
   return searching
     ? [
@@ -608,18 +597,17 @@ function listedSections(input: OrderedInput): Section[] {
           items: calc ? [answerItem(calc, state.numbers)] : [],
         },
         { heading: 'Results', items: hits },
-        { heading: 'Files', items: files.items.slice(0, INLINE_FILES) },
         {
           heading: `Use “${text.trim()}” with…`,
+          // Whatever was typed can always be used some other way, in the
+          // first answer, whatever else matches: Search in Files first.
           // The person's scripts that take what is typed come last, unless
           // Settings › Launcher orders the rows another way; rows hidden
           // there are left out.
-          items: ready
-            ? arrangeFallbacks(
-                [...fallbackItems, ...(input.main.fallbacks ?? [])],
-                state.noMatchRows ?? DEFAULT_NO_MATCH,
-              )
-            : [],
+          items: arrangeFallbacks(
+            [...fallbackItems, ...(input.main.fallbacks ?? [])],
+            state.noMatchRows ?? DEFAULT_NO_MATCH,
+          ),
         },
       ]
     : [
@@ -743,7 +731,7 @@ export function orderedNotes(input: OrderedInput, rows: number): NativeNote[] {
   const { scope } = parseScope(query, {
     clipboard: input.state.clipboardHistory,
   });
-  const filesSearched = searching && (!scope || scope === 'files');
+  const filesSearched = searching && scope === 'files';
   if (held) {
     note(input.typed?.note);
     note(held.note);
@@ -786,7 +774,8 @@ export function startsSlim(input: OrderedInput): boolean {
 /**
  * The whole answer for what is typed: sections, notes, the person's aliases
  * of the rows shown, each row's footer and what ⌘↵ runs on it. `done` says
- * whether more may come: files still being looked for.
+ * whether more may come: files still being looked for, in the files view
+ * alone.
  */
 export function orderedAnswer(
   input: OrderedInput,
@@ -827,7 +816,7 @@ export function orderedAnswer(
     clipboard: input.state.clipboardHistory,
   });
   const filesSearched =
-    !input.held && input.query.trim() !== '' && (!scope || scope === 'files');
+    !input.held && input.query.trim() !== '' && scope === 'files';
   const selected = firstSelectedOf(input, sections);
   return {
     done: !filesSearched || input.files.done,

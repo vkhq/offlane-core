@@ -8,7 +8,9 @@
 // plain calls and the page's state passed in. The core's own answer
 // (src/launcher/ordered.ts) is checked against this over the same fixtures,
 // so the two can't drift apart unseen. When the page changes, this copy
-// changes with it.
+// changes with it. One change is ahead of the page: main search lists no
+// files and never waits for them, so the rows for whatever was typed come
+// with the first answer; files are listed only under "f ".
 
 import type { ExternalToolId } from '../../../shared/externalTools';
 import type { NumberStyle } from '../../../shared/launcher/calc/numbers';
@@ -388,9 +390,7 @@ export function pageSearch(input: PageInput) {
   const scoped = parseScope(query, { clipboard: clipboardOn });
   const typed = query.trim() !== '';
   const files: FileResults =
-    !typed || (scoped.scope && scoped.scope !== 'files')
-      ? { items: [], done: true }
-      : input.files;
+    typed && scoped.scope === 'files' ? input.files : { items: [], done: true };
   const { scope, text } = scoped;
   const alias =
     scope || attached || toolFirst ? null : matchAlias(query, quicklinks);
@@ -474,15 +474,9 @@ export function pageSearch(input: PageInput) {
       ...link,
       ...list.filter(({ id }) => id !== named[0]?.id),
     ];
-    const ready =
-      timer !== null ||
-      calc !== null ||
-      hits.length > 0 ||
-      files.items.length > 0 ||
-      files.done;
     const fallbacks = {
       heading: `Use “${text.trim()}” with…`,
-      items: ready ? fallbackItems : [],
+      items: fallbackItems,
     };
     const suggested = new Set(list.map(({ id }) => id));
     return searching
@@ -494,7 +488,6 @@ export function pageSearch(input: PageInput) {
             items: calc ? [answerItem(calc, input.numbers)] : [],
           },
           { heading: 'Results', items: hits },
-          { heading: 'Files', items: files.items.slice(0, 5) },
           fallbacks,
         ]
       : [

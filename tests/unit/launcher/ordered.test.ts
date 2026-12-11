@@ -10,6 +10,7 @@ import { describe, test } from 'node:test';
 
 import type { ExternalToolId } from '../../../shared/externalTools';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
+import { SEARCH_FILES_ID } from '../../../shared/launcher/fallbacks';
 import type { HeldState } from '../../../shared/launcher/held';
 import type { Strictness } from '../../../shared/launcher/rank';
 import type {
@@ -376,11 +377,11 @@ const FIXTURES: Record<string, Fixture> = {
   },
   'a timer': { query: 'timer 25m' },
   'files still coming': {
-    query: 'report',
+    query: 'f report',
     files: { items: [file('report.pdf')], done: false },
   },
   'files found, with more than fit, and ↵ set to show what can be done': {
-    query: 'report',
+    query: 'f report',
     returnOnFile: 'actions',
     files: {
       items: [
@@ -395,8 +396,12 @@ const FIXTURES: Record<string, Fixture> = {
     },
   },
   'nothing found': { query: 'zzqxv', files: { items: [], done: true } },
+  'files found, typed in main search': {
+    query: 'report',
+    files: { items: [file('report.pdf')], done: false },
+  },
   'files that can’t be searched': {
-    query: 'zzqxv',
+    query: 'f zzqxv',
     files: { items: [], done: true, note: 'Spotlight indexing is off.' },
   },
   'only files, with too little typed': {
@@ -556,11 +561,11 @@ describe('the search answered in order', () => {
       false,
     );
     assert.notEqual(folder[0].label, 'Show What Can Be Done');
-    // Only five files among the rest; the rest by Search Files.
+    // The files view lists every file found, folders among them.
     const shownFiles = files.sections.find(
       ({ heading }) => heading === 'Files',
     );
-    assert.equal(shownFiles?.items.length, 5);
+    assert.equal(shownFiles?.items.length, 6);
     const clips = orderedAnswer(
       inputs(FIXTURES['only clipboard history, pasted into the app in front'])
         .core,
@@ -574,12 +579,17 @@ describe('the search answered in order', () => {
     assert.equal(heldRows.secondary['held:h1:compress-video'], 'adjust');
   });
 
-  test('is done at once unless files are still being looked for', () => {
+  test('is done at once unless files are still being looked for, in the files view alone', () => {
     const done = (fixture: Fixture) => orderedAnswer(inputs(fixture).core).done;
     assert.equal(done(FIXTURES['files still coming']), false);
     assert.equal(
-      done({ query: 'report', files: { items: [], done: false } }),
+      done({ query: 'f report', files: { items: [], done: false } }),
       false,
+    );
+    // Main search never waits for files.
+    assert.equal(
+      done({ query: 'report', files: { items: [], done: false } }),
+      true,
     );
     assert.equal(done({ query: '', files: { items: [], done: false } }), true);
     assert.equal(
@@ -590,13 +600,53 @@ describe('the search answered in order', () => {
       done({ query: 'trim', held, files: { items: [], done: false } }),
       true,
     );
-    // Until files have had their chance, nothing that matches is no reason
-    // to offer what else can be done with the text.
-    const waiting = orderedAnswer(
+    // Nothing that matches: what else can be done with the text comes in
+    // the first answer, Search in Files first, whatever files would say.
+    const first = orderedAnswer(
       inputs({ query: 'zzqxv', files: { items: [], done: false } }).core,
     );
-    assert.deepEqual(waiting.sections, []);
-    assert.deepEqual(waiting.notes, []);
+    assert.equal(first.done, true);
+    assert.deepEqual(
+      first.sections.map(({ heading }) => heading),
+      ['Use “zzqxv” with…'],
+    );
+    assert.equal(first.sections[0].items[0].id, SEARCH_FILES_ID);
+    assert.equal(first.sections[0].items[0].title, 'Search in Files');
+    assert.deepEqual(first.notes, []);
+  });
+
+  test('main search lists no files, nor what files would say, and offers Search in Files first', () => {
+    for (const files of [
+      { items: [file('report.pdf')], done: true },
+      { items: [file('report.pdf')], done: false },
+      { items: [], done: true, note: 'Spotlight indexing is off.' },
+    ]) {
+      const answer = orderedAnswer(inputs({ query: 'report', files }).core);
+      assert.ok(
+        answer.sections.every(
+          ({ heading, items }) =>
+            heading !== 'Files' &&
+            items.every(({ source }) => source !== 'file'),
+        ),
+      );
+      assert.deepEqual(answer.notes, []);
+      assert.equal(answer.done, true);
+      assert.equal(answer.sections.at(-1)?.items[0].id, SEARCH_FILES_ID);
+    }
+    // Something matching doesn't take it away.
+    const matched = orderedAnswer(inputs({ query: 'trim' }).core);
+    assert.deepEqual(
+      matched.sections.map(({ heading }) => heading),
+      ['Results', 'Use “trim” with…'],
+    );
+    assert.equal(matched.sections[1].items[0].id, SEARCH_FILES_ID);
+    // Nothing typed: none of these rows.
+    const empty = orderedAnswer(inputs({ query: '' }).core);
+    assert.ok(
+      empty.sections.every(({ items }) =>
+        items.every(({ id }) => id !== SEARCH_FILES_ID),
+      ),
+    );
   });
 });
 
@@ -779,7 +829,7 @@ describe('Settings › Launcher’s later choices', () => {
       files: { items: [], done: true },
     };
     assert.deepEqual(titlesUnder(orderedAnswer(inputs(fixture).core), 'Use'), [
-      'Search Files',
+      'Search in Files',
       'Search Google',
       'Define Word',
       'Search DuckDuckGo',
@@ -797,7 +847,7 @@ describe('Settings › Launcher’s later choices', () => {
     assert.deepEqual(titlesUnder(chosen, 'Use'), [
       'Shout',
       'Search Wikipedia',
-      'Search Files',
+      'Search in Files',
       'Define Word',
       'Search DuckDuckGo',
     ]);
