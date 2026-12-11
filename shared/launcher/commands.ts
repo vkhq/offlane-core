@@ -7,7 +7,7 @@ import {
   characterOf,
   type CharacterRow,
 } from './characters/view';
-import type { Separators } from './calc/nl';
+import type { NumberStyle } from './calc/numbers';
 import { FORGET_DISPLAYS_COMMAND, SAVE_DISPLAYS_COMMAND } from './displays';
 import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
 import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
@@ -638,7 +638,7 @@ export function calcActions(answer: Pick<CalcAnswer, 'copy'>): ActionId[] {
  *  builds the row with this, so that each draws the same. */
 export function calcRow(
   answer: CalcAnswer,
-  separators: Separators,
+  separators: NumberStyle,
 ): Pick<LauncherItem, 'source' | 'title' | 'subtitle' | 'calc' | 'actions'> {
   return {
     source: 'calc',
