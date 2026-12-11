@@ -119,6 +119,21 @@ function madeUpHome(count: number, delayMs = 0): ReadFolder {
   };
 }
 
+/** `read`, held after its first `reads` folders until `held` settles, so
+ *  that a test can stop a look while it is surely part way. */
+function heldAfter(
+  read: ReadFolder,
+  reads: number,
+  held: Promise<void>,
+): ReadFolder {
+  let done = 0;
+  return async (folder) => {
+    done += 1;
+    if (done > reads) await held;
+    return read(folder);
+  };
+}
+
 type Mode = 'ok' | 'crash' | 'deaf' | 'refuse-delete';
 
 /**
@@ -437,11 +452,23 @@ describe('the index’s process, as the core starts and stops it', () => {
   });
 
   test('stop notes where a look is, and the next start carries on, listing nothing twice', async () => {
-    const proc = inProcess({ read: madeUpHome(30_000, 1) });
+    // The look is held after the home and 50 of its 300 folders, until the
+    // process has been told to stop, so the stop always lands part way
+    // however fast or slow the machine is.
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    const proc = inProcess({
+      read: heldAfter(madeUpHome(30_000, 1), 51, held),
+    });
     const { host, dir, last, worker } = hostOver(proc.fork);
     await host.sync(true, true);
     assert.ok(await until(() => (last()?.files ?? 0) >= 3_000));
-    await host.stop();
+    const stopping = host.stop();
+    assert.ok(await until(() => proc.sent.includes('stop')));
+    letGo();
+    await stopping;
     assert.equal(worker()?.alive, false);
     assert.ok(proc.sent.includes('stop'));
     const stopped = listed(dir);
