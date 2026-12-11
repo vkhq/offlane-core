@@ -16,7 +16,7 @@ import {
   type CalcSpan,
   highlight,
 } from './highlight';
-import { type Reading, readCalculation, type Separators } from './nl';
+import { type Reading, readCalculation } from './nl';
 import { type NumberStyle, writeNumber } from './numbers';
 import type { Rates } from './rates';
 import { readTime } from './time';
@@ -155,7 +155,7 @@ function amountOf(spans: CalcSpan[]): { label: string } | null {
  */
 function cardOf(
   answer: CalcAnswer,
-  separators: Separators,
+  separators: NumberStyle,
 ): CalcCard | undefined {
   const right = highlight(answer.result, separators);
   const answered = amountOf(right);
@@ -188,7 +188,7 @@ function cardOf(
  */
 export function calcParts(
   answer: CalcAnswer,
-  separators: Separators,
+  separators: NumberStyle,
 ): CalcParts {
   const parts: CalcParts = {
     title: highlight(answer.result, separators),

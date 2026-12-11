@@ -51,6 +51,26 @@ export function separatorsOf(locale: string | undefined): Separators {
   return { decimal: find('decimal', '.'), group: find('group', ',') };
 }
 
+/** How many digits a locale puts in each group: the last group before the
+ *  decimal sign, then each group before that. Most write threes; India
+ *  writes a three and then twos ("1,00,000"). */
+export interface GroupSizes {
+  primary: number;
+  secondary: number;
+}
+
+/** The group sizes a locale writes numbers with, read from how it writes a
+ *  long one. A locale that groups no digits is read as writing threes, so
+ *  that numbers typed with groups are still read. */
+export function groupSizesOf(locale: string | undefined): GroupSizes {
+  const groups = numberFormat(locale, { useGrouping: true })
+    .formatToParts(123456789012)
+    .filter((part) => part.type === 'integer')
+    .map((part) => part.value.length);
+  if (groups.length < 3) return { primary: 3, secondary: 3 };
+  return { primary: groups.at(-1) ?? 3, secondary: groups.at(-2) ?? 3 };
+}
+
 /** The functions that can be used, by the engine's name for each. */
 const FUNCTIONS: Record<string, string> = {
   sqrt: 'sqrt',

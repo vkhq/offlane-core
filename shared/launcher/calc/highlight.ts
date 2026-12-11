@@ -4,7 +4,8 @@
 // read again here: nothing about it is taken on trust. No Electron, Node or
 // React imports.
 import { isCurrencyCode } from './currency';
-import type { Separators } from './nl';
+import { groupSizesOf } from './nl';
+import type { NumberStyle } from './numbers';
 import { temperatureOf, unitOf } from './units';
 
 /** What a part of a line is. `text` is everything that is none of the
@@ -95,8 +96,10 @@ function isUnit(word: string): boolean {
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** One part at a time: a colour in hex, a time of day, a number, a word
- *  (with the units joined to it: "km/h"), or an operator. */
-function partsOf({ decimal, group }: Separators): RegExp {
+ *  (with the units joined to it: "km/h"), or an operator. Numbers are read
+ *  grouped as the locale writes them, so that "1,00,000" in India is one
+ *  number; without a locale, in threes. */
+function partsOf({ decimal, group, locale }: NumberStyle): RegExp {
   // Any kind of space groups where one does, and either apostrophe.
   const groups = /\s/u.test(group)
     ? '[ \\u00a0\\u202f]'
@@ -106,7 +109,16 @@ function partsOf({ decimal, group }: Separators): RegExp {
   // A point between digits is a decimal sign whatever the style: colours
   // are always written with one.
   const fraction = `(?:(?:${escape(decimal)}|\\.)\\d+)?`;
-  const number = `\\d+(?:${groups}\\d{3}(?!\\d))*${fraction}(?:e[+-]?\\d+)?`;
+  const { primary, secondary } =
+    locale === undefined ? { primary: 3, secondary: 3 } : groupSizesOf(locale);
+  // Groups of the second size come only before one of the first, so that
+  // "1,23" is never read as one number where twos are written; threes alone
+  // ("1,234,567") are still read, as they are often typed that way.
+  const grouped =
+    secondary === primary
+      ? `(?:${groups}\\d{${primary}}(?!\\d))*`
+      : `(?:(?:${groups}\\d{${secondary}})*${groups}\\d{${primary}}(?!\\d))*`;
+  const number = `\\d+${grouped}${fraction}(?:e[+-]?\\d+)?`;
   const word = "[\\p{L}°][\\p{L}°'’]*[²³]?";
   return new RegExp(
     `(#[0-9a-f]{3,8}(?![\\p{L}\\d])|\\d{1,2}:\\d{2}(?::\\d{2})?(?!\\d)|${number})` +
@@ -135,7 +147,7 @@ function unitNext(rest: string): boolean {
  */
 export function highlight(
   line: string,
-  separators: Separators,
+  separators: NumberStyle,
   { connectors = false }: { connectors?: boolean } = {},
 ): CalcSpan[] {
   const spans: CalcSpan[] = [];
