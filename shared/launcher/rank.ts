@@ -289,6 +289,16 @@ export function matchNormalized(
   return 0;
 }
 
+/** Whether a title, normalised, holds a query, normalised, by the prefix
+ *  rules (matchNormalized) without any keyword: a row that matches by its
+ *  name is listed above one that matches only by the words it goes by. */
+export const titleHolds = (q: string, title: string) =>
+  matchNormalized(q, { title, keywords: [] }) > 0;
+
+/** titleHolds, for what is typed and a title as shown. */
+export const matchesTitle = (query: string, title: string) =>
+  titleHolds(normalize(query), normalize(title));
+
 /** A fuzzy match of the query in `text`, from 0 to 1: forgives letters
  *  left out ("trnscribe" still finds Transcribe). Only a match that starts
  *  a word counts: one begun in the middle of a word and picked out across
