@@ -158,6 +158,8 @@ export type LauncherMethodsService = Pick<
     | 'turnOffScripts'
     | 'addIndexFolder'
     | 'removeIndexFolder'
+    | 'lookAgainForFiles'
+    | 'deleteFileIndex'
   >;
 };
 
@@ -1398,6 +1400,12 @@ export function launcherMethods({
       'launcher.fileIndex.removeFolder',
       (raw) => ({ folder: text(only(raw, ['folder']).folder, 1024) }),
       ({ folder }) => told(settings.removeIndexFolder(folder)),
+    ),
+    launcherMethod('launcher.fileIndex.lookAgain', none, () =>
+      toldAsync(settings.lookAgainForFiles()),
+    ),
+    launcherMethod('launcher.fileIndex.delete', none, () =>
+      toldAsync(settings.deleteFileIndex()),
     ),
     launcherMethod('launcher.speakToType.history', checkSpokenPage, (page) =>
       service.speakHistory.page(page),

@@ -601,6 +601,18 @@ export interface LauncherMethods {
     params: { folder: string };
     result: LauncherSettingsState;
   };
+  /** Has the file index look through every folder again, started at once
+   *  if it isn't running. */
+  'launcher.fileIndex.lookAgain': {
+    params: undefined;
+    result: LauncherSettingsState;
+  };
+  /** Deletes the file index, every file of it; it is then as if never
+   *  asked for. */
+  'launcher.fileIndex.delete': {
+    params: undefined;
+    result: LauncherSettingsState;
+  };
   /** A page of what Speak to Type typed, the newest first: those before
    *  entry `before`, if given, and those with every word of `query` at the
    *  start of one of theirs, if given; `limit` at most 25. Empty while
@@ -816,6 +828,8 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.scripts.turnOff': true,
   'launcher.fileIndex.addFolder': true,
   'launcher.fileIndex.removeFolder': true,
+  'launcher.fileIndex.lookAgain': true,
+  'launcher.fileIndex.delete': true,
   'launcher.speakToType.history': true,
   'launcher.speakToType.remove': true,
   'launcher.speakToType.clearHistory': true,

@@ -65,6 +65,7 @@ import {
 } from '../../shared/launcher/fallbacks';
 import { isFaviconSource } from '../../shared/launcher/favicons';
 import { addIndexFolder } from '../../shared/launcher/fileIndex';
+import { FRECENCY_HALF_LIFE, valueAt } from '../../shared/launcher/frecency';
 import { isInputSourceId } from '../../shared/launcher/inputSource';
 import type { KeysChanged, KeysPage } from '../../shared/launcher/keysPage';
 import {
@@ -286,7 +287,8 @@ import { ALERTS, type AlertSettings } from '../../shared/system/alerts';
 import { InputSourceSwitch } from './features/inputSource';
 import { Place } from './features/place';
 import { FileContents } from './providers/fileContents';
-import { FileIndexer } from './fileIndex/indexer';
+import { FileIndexHost, type FileIndexHostDeps } from './fileIndex/host';
+import { FileIndexer, type FileIndexerDeps } from './fileIndex/indexer';
 import { FileSearch, type FileSearchOptions } from './providers/files';
 import { IgnoreFile } from './providers/ignore';
 import {
@@ -582,8 +584,21 @@ export interface LauncherFinders {
   apps?: () => Promise<AppEntry[]>;
   /** How much each app is used, by bundle id. */
   appUses?: () => Promise<AppUses>;
-  /** How files are found by name: `spawn` stands in for mdfind. */
+  /** How files are found: `index` stands in for Offlane's file index,
+   *  and `spawn` for mdfind in a search of what is inside them. */
   files?: FileSearchOptions;
+  /** How the file index is kept: what stands in for the disk, the clock
+   *  and the check for Full Disk Access. */
+  fileIndex?: Partial<
+    Pick<FileIndexHostDeps, 'checkAccess' | 'clock' | 'startDelayMs'>
+  > & {
+    indexer?: Partial<
+      Pick<
+        FileIndexerDeps,
+        'read' | 'stat' | 'watch' | 'freeSpace' | 'clock' | 'breathe'
+      >
+    >;
+  };
   /** How screenshots and screen recordings are found, looked at and
    *  watched for, in place of Spotlight and the folder macOS saves them
    *  in. */
@@ -845,6 +860,10 @@ export interface LauncherSettingsService {
   addIndexFolder(): Promise<LauncherSettingsState>;
   /** Takes a folder off the file index's list. */
   removeIndexFolder(folder: unknown): LauncherSettingsState;
+  /** Has the file index look through every folder again. */
+  lookAgainForFiles(): Promise<LauncherSettingsState>;
+  /** Deletes the file index, every file of it. */
+  deleteFileIndex(): Promise<LauncherSettingsState>;
   resetDatabase(): Promise<LauncherSettingsState>;
 }
 
@@ -907,23 +926,69 @@ export function createLauncherService(
   const publish = (channel: string, data: unknown) => {
     if (on) face.publish(channel, data);
   };
-  // Files by name, sent to the page as Spotlight finds them.
   // The person's ignore file: what it names is left out of every list of
   // files found.
   const ignoreFile = new IgnoreFile(deps.home);
-  // Offlane's own index of files, kept only while it is turned on: what it
-  // lists is merged with what Spotlight finds, for when Spotlight misses a
-  // file. It leaves out what the ignore file names too.
-  const fileIndex = new FileIndexer({
+  // Offlane's own index of files, the only place the files view looks for
+  // them by name. Nothing of it is made or read until the person asks for
+  // it. It leaves out what the ignore file names too. The service only
+  // reads it; what walks the folders and writes it is the worker made
+  // here, kept in this process for now.
+  const fileIndex = new FileIndexHost({
     dir: launcherDir,
     home: deps.home,
     folders: () => store.getSettings().fileIndexFolders,
-    keeps: () => ignoreFile.keeps(),
+    asked: () => store.getSettings().fileIndex,
+    hadFullDisk: () => store.getSettings().fileIndexFullDisk,
+    sawFullDisk: () => {
+      if (!store.getSettings().fileIndexFullDisk) {
+        store.setSettings({ fileIndexFullDisk: true });
+      }
+    },
+    makeWorker: (report) =>
+      new FileIndexer({
+        dir: launcherDir,
+        home: deps.home,
+        folders: () => store.getSettings().fileIndexFolders,
+        keeps: () => ignoreFile.keeps(),
+        report,
+        ...deps.finders?.fileIndex?.indexer,
+      }),
+    ...deps.finders?.fileIndex,
   });
+  /**
+   * Deletes the file index, every part of it, and leaves it as if never
+   * asked for. That is noted first, so that quitting part way leaves
+   * nothing to start again, and what is left goes as the core next starts.
+   * If it can't be deleted it stays on, and Settings is told why.
+   */
+  const eraseFileIndex = async (): Promise<void> => {
+    const { fileIndex: asked, fileIndexFullDisk } = store.getSettings();
+    store.setSettings({ fileIndex: false, fileIndexFullDisk: false });
+    try {
+      await fileIndex.erase();
+    } catch (error) {
+      // Still on, it carries on keeping what is left up to date.
+      store.setSettings({ fileIndex: asked, fileIndexFullDisk });
+      syncFileIndex(true).catch((again) =>
+        console.error('[launcher] The file index couldn’t be started:', again),
+      );
+      throw error;
+    }
+  };
   const finding: FileSearchOptions = {
     home: deps.home,
     ignore: () => ignoreFile.keeps(),
-    indexed: (text, within) => fileIndex.search(text, within),
+    index: {
+      search: (text, within) => fileIndex.search(text, within),
+      newest: (limit, within) => fileIndex.newest(limit, within),
+      note: (capped) => fileIndex.note(capped),
+    },
+    // How much each file was opened through Offlane lately.
+    opened: (filePath) => {
+      const entry = store.learnt().frecency[`file:${filePath}`];
+      return entry ? valueAt(entry, Date.now(), FRECENCY_HALF_LIFE) : 0;
+    },
     ...deps.finders?.files,
   };
   const files = new FileSearch(
@@ -1842,13 +1907,11 @@ export function createLauncherService(
       await captures.start();
     } else await captures.stop();
   };
-  /** Keeps the file index while it is turned on and the launcher is;
-   *  otherwise not, with what it listed kept for later. */
-  const syncFileIndex = async () => {
-    if (!deps.hidden && on && store.getSettings().fileIndex) {
-      await fileIndex.start();
-    } else await fileIndex.stop();
-  };
+  /** Keeps the file index while it has been asked for and the launcher
+   *  is on; otherwise not, with what it listed kept for later. Started a
+   *  while after the core starts, or at once with `now`. */
+  const syncFileIndex = (now = false) =>
+    fileIndex.sync(!deps.hidden && on, now);
   /** Screenshot Finder was turned off: every capture listed and all text
    *  read from them is deleted, and no thumbnail is kept. The files
    *  themselves are untouched. */
@@ -2897,12 +2960,9 @@ export function createLauncherService(
         store.setSettings({ fileIndex: indexOn });
         // On, its database is opened before Settings hears back, so a
         // problem with it is said at once. Looking goes on after.
-        await syncFileIndex();
+        await syncFileIndex(true);
       } else {
-        // Off only once what it listed is gone, every part of it: if that
-        // can't be deleted it stays on, and Settings is told why.
-        await fileIndex.clear();
-        store.setSettings({ fileIndex: indexOn });
+        await eraseFileIndex();
       }
     }
     // Each as asked: the next ↵, run and second ↵ follow them, and the
@@ -3098,7 +3158,7 @@ export function createLauncherService(
     // that was kept in it.
     await eraseDatabase();
     // The file index is off again, and what it listed is deleted.
-    await fileIndex.clear();
+    await eraseFileIndex();
     // The automatic backups hold what was just forgotten: they go too, and
     // none is made any more.
     await backups.reset();
@@ -3241,6 +3301,15 @@ export function createLauncherService(
         // What it listed there is forgotten at once.
         fileIndex.foldersChanged();
       }
+      return settingsState();
+    },
+    lookAgainForFiles: async () => {
+      await fileIndex.lookAgain();
+      return settingsState();
+    },
+    deleteFileIndex: async () => {
+      // As turning it off: the next Search in Files asks again.
+      await eraseFileIndex();
       return settingsState();
     },
     resetDatabase: async () => {

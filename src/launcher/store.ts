@@ -646,6 +646,7 @@ export class LauncherStore {
       screenshotFinder = false,
       fileIndex = false,
       fileIndexFolders = [],
+      fileIndexFullDisk = false,
       quitAllKeep = [],
       moveKeys = DEFAULT_MOVE_KEYS,
       decimalSeparator = 'system',
@@ -694,6 +695,7 @@ export class LauncherStore {
       screenshotFinder,
       fileIndex,
       fileIndexFolders: [...fileIndexFolders],
+      fileIndexFullDisk,
       quitAllKeep: [...quitAllKeep],
       moveKeys: { ...moveKeys },
       decimalSeparator,
@@ -958,6 +960,7 @@ export function readLauncherData(read: unknown): LauncherData {
       screenshotFinder,
       fileIndex,
       fileIndexFolders,
+      fileIndexFullDisk,
       quitAllKeep,
       moveKeys,
       decimalSeparator,
@@ -1073,7 +1076,10 @@ export function readLauncherData(read: unknown): LauncherData {
     if (typeof justNow === 'boolean') data.settings.justNow = justNow;
     // Off as it starts, and isn't kept.
     if (screenshotFinder === true) data.settings.screenshotFinder = true;
+    // An index someone turned on before it was asked for in the launcher
+    // is one they asked for: it is kept, and they are never asked.
     if (fileIndex === true) data.settings.fileIndex = true;
+    if (fileIndexFullDisk === true) data.settings.fileIndexFullDisk = true;
     // None besides the home folder is how it starts, and isn't kept.
     const indexFolders = readIndexFolders(fileIndexFolders);
     if (indexFolders.length > 0) {

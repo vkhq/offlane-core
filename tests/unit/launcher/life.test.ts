@@ -11,6 +11,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
@@ -884,7 +885,7 @@ describe(
       const launcherDir = path.join(dir, 'userData', 'launcher');
       const indexFiles = () =>
         readdirSync(launcherDir).filter((name) =>
-          name.startsWith('file-index.db'),
+          name.startsWith('file-index'),
         );
       writeFileSync(path.join(dir, 'Plan for Spring.txt'), 'plan');
       assert.equal(service.settings.state().fileIndexStatus.state, 'off');
@@ -900,6 +901,53 @@ describe(
       assert.ok(status.bytes > 0);
       assert.deepEqual(status.folders, [dir]);
       assert.ok(indexFiles().length > 0);
+      assert.equal(status.asked, true);
+      // Looking again finds a file added since.
+      writeFileSync(path.join(dir, 'Notes for Autumn.txt'), 'notes');
+      assert.ok(
+        'result' in
+          (await core.registry.call('launcher.fileIndex.lookAgain', ctx, {})),
+      );
+      assert.ok(
+        await until(
+          () => service.settings.state().fileIndexStatus.files > status.files,
+        ),
+      );
+      // Delete Index leaves nothing, and the index is as if never asked for.
+      const deleted = await core.registry.call(
+        'launcher.fileIndex.delete',
+        ctx,
+        {},
+      );
+      assert.ok('result' in deleted);
+      assert.deepEqual(indexFiles(), []);
+      assert.equal(service.store.getSettings().fileIndex, false);
+      assert.equal(service.settings.state().fileIndexStatus.asked, false);
+      assert.equal(service.settings.state().fileIndexStatus.files, 0);
+      // Whether Offlane had Full Disk Access is the core's to note, never a
+      // client's to say.
+      await set({ fileIndexFullDisk: true });
+      assert.equal(service.store.getSettings().fileIndexFullDisk, false);
+      // Asked for again, it is made afresh.
+      assert.ok('result' in (await set({ fileIndex: true })));
+      assert.ok(
+        await until(
+          () => service.settings.state().fileIndexStatus.state === 'ready',
+        ),
+      );
+      assert.ok(indexFiles().length > 0);
+      // A part that can't be deleted: it stays on, and Settings is told.
+      const stuck = path.join(launcherDir, 'file-index.db-shm');
+      mkdirSync(stuck);
+      writeFileSync(path.join(stuck, 'inside'), '');
+      assert.ok('error' in (await set({ fileIndex: false })));
+      assert.equal(service.store.getSettings().fileIndex, true);
+      assert.ok(
+        await until(
+          () => service.settings.state().fileIndexStatus.state === 'ready',
+        ),
+      );
+      rmSync(stuck, { recursive: true });
       assert.ok('result' in (await set({ fileIndex: false })));
       assert.equal(service.store.getSettings().fileIndex, false);
       assert.deepEqual(indexFiles(), []);

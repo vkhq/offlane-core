@@ -187,6 +187,11 @@ export function fakeLauncherService() {
       turnOffScripts: answer('settings.turnOffScripts', async () => state),
       addIndexFolder: answer('settings.addIndexFolder', async () => state),
       removeIndexFolder: answer('settings.removeIndexFolder', state),
+      lookAgainForFiles: answer(
+        'settings.lookAgainForFiles',
+        async () => state,
+      ),
+      deleteFileIndex: answer('settings.deleteFileIndex', async () => state),
     },
   } as unknown as LauncherMethodsService;
   const screens: LauncherScreenMethods = {

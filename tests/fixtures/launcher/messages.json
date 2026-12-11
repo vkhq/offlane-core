@@ -193,6 +193,7 @@
             "justNow": false,
             "screenshotFinder": false,
             "fileIndex": false,
+            "fileIndexFullDisk": false,
             "fileIndexFolders": [],
             "quitAllKeep": [],
             "moveKeys": {
@@ -275,7 +276,11 @@
               "files": 0,
               "bytes": 0,
               "unreadable": 0,
-              "folders": ["/Users/test"]
+              "folders": ["/Users/test"],
+              "asked": false,
+              "firstLook": false,
+              "fullDiskAccess": null,
+              "accessLost": false
             },
             "noMatchChoices": [
               {
@@ -2131,6 +2136,7 @@
             "justNow": false,
             "screenshotFinder": false,
             "fileIndex": false,
+            "fileIndexFullDisk": false,
             "fileIndexFolders": [],
             "quitAllKeep": [],
             "moveKeys": {
@@ -2219,7 +2225,11 @@
               "files": 0,
               "bytes": 0,
               "unreadable": 0,
-              "folders": ["/Users/test"]
+              "folders": ["/Users/test"],
+              "asked": false,
+              "firstLook": false,
+              "fullDiskAccess": null,
+              "accessLost": false
             },
             "noMatchChoices": [
               {
@@ -2594,6 +2604,7 @@
             "justNow": false,
             "screenshotFinder": false,
             "fileIndex": false,
+            "fileIndexFullDisk": false,
             "fileIndexFolders": [],
             "quitAllKeep": [],
             "moveKeys": {
@@ -2676,7 +2687,11 @@
               "files": 0,
               "bytes": 0,
               "unreadable": 0,
-              "folders": ["/Users/test"]
+              "folders": ["/Users/test"],
+              "asked": false,
+              "firstLook": false,
+              "fullDiskAccess": null,
+              "accessLost": false
             },
             "noMatchChoices": [
               {

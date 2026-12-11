@@ -34,9 +34,9 @@ import type { NativeSearchAnswer } from '../shared/core/launcherApi';
 import type { RunResult } from '../shared/launcher/types';
 import type { LauncherView } from '../shared/launcher/views';
 import { version } from '../package.json';
-import { mdfindArgs } from '../src/launcher/providers/files';
 import {
   FixturePasteboard,
+  fixtureIndex,
   fixtureMdfind,
   LAUNCHER_WORLD,
   readArgs,
@@ -929,6 +929,18 @@ describe('its command line', () => {
 });
 
 describe('its stand-in for Spotlight', () => {
+  /** What mdfind is given to find files by name. */
+  const mdfindArgs = (name: string, dir: string) => [
+    '-0',
+    '-attr',
+    'kMDItemFSContentChangeDate',
+    '-attr',
+    'kMDItemContentType',
+    '-name',
+    name,
+    '-onlyin',
+    dir,
+  ];
   const find = (args: string[]) =>
     new Promise<string[]>((resolve) => {
       const child = fixtureMdfind('/Users/test', LAUNCHER_WORLD.files)(args);
@@ -954,6 +966,26 @@ describe('its stand-in for Spotlight', () => {
       '/Users/test/Movies/Holiday.mov',
     ]);
     assert.deepEqual(await find(mdfindArgs('nothing', '/Users/test')), []);
+  });
+
+  test('its file index lists every fixture file, inside the folder asked, newest first', () => {
+    const index = fixtureIndex('/Users/test', LAUNCHER_WORLD.files);
+    assert.equal(
+      index.search('holiday', null).found.length,
+      LAUNCHER_WORLD.files.length,
+    );
+    assert.deepEqual(
+      index
+        .search('holiday', '/Users/test/Movies')
+        .found.map((one) => one.path),
+      LAUNCHER_WORLD.files
+        .filter((file) => file.path.startsWith('Movies/'))
+        .map((file) => `/Users/test/${file.path.replace(/\/$/, '')}`),
+    );
+    const newest = index.newest(2, null);
+    assert.equal(newest.length, 2);
+    assert.ok((newest[0].mtime ?? 0) >= (newest[1].mtime ?? 0));
+    assert.equal(index.note(false), undefined);
   });
 
   test('matches no file name to an app’s name', () => {
