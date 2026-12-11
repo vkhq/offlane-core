@@ -238,9 +238,25 @@ function squashedStart(
 export function matchScore(query: string, item: Matchable): number {
   const q = normalize(query);
   if (!q) return 0;
-  const title = normalize(item.title);
-  const keywords = (item.keywords ?? []).map(normalize);
+  return matchNormalized(q, {
+    title: normalize(item.title),
+    keywords: (item.keywords ?? []).map(normalize),
+  });
+}
 
+/** A title and its words, already normalised: for a list searched on
+ *  every key, normalised once rather than each time. */
+export interface NormalizedMatchable {
+  title: string;
+  keywords: readonly string[];
+}
+
+/** matchScore, for a query and an item both normalised already. */
+export function matchNormalized(
+  q: string,
+  { title, keywords }: NormalizedMatchable,
+): number {
+  if (!q) return 0;
   if (title.startsWith(q)) return SCORE.titlePrefix;
   if (wordStartsWith(title, q)) return SCORE.wordPrefix;
   // The same, with the spaces and hyphens on both sides taken out:
@@ -448,12 +464,15 @@ export function rank(
 export const isAlias = (query: string, alias: string | undefined) =>
   alias !== undefined && normalize(query) === normalize(alias);
 
-/** rank(), with each item's score. */
+/** rank(), with each item's score. `match`, if given, is how well each
+ *  matches, in place of matchQuality: for a list that keeps its words
+ *  normalised. */
 export function rankScored(
   query: string,
   items: readonly LauncherItem[],
   context?: RankContext,
   limit = 8,
+  match?: (item: LauncherItem) => number,
 ): ScoredItem[] {
   if (!normalize(query)) return [];
   const strictness = context?.strictness ?? 'default';
@@ -469,14 +488,18 @@ export function rankScored(
   return items
     .map((item) => {
       const named = isAlias(query, context?.aliases?.[item.id]);
-      const match = named ? 1 : matchQuality(query, item, strictness);
+      const matched = named
+        ? 1
+        : match
+          ? match(item)
+          : matchQuality(query, item, strictness);
       const learnt = context
         ? FRECENCY_WEIGHT * frecencyOf(item.id, context, fMax) +
           AFFINITY_WEIGHT * affinityOf(item.id, query, context)
         : 0;
       const score =
-        match * (1 + learnt) + PRIOR[item.source] + (named ? ALIAS_BONUS : 0);
-      return { item, match, score };
+        matched * (1 + learnt) + PRIOR[item.source] + (named ? ALIAS_BONUS : 0);
+      return { item, match: matched, score };
     })
     .filter(({ match }) => match >= least)
     .map(({ item, score }) => ({ item, score }))

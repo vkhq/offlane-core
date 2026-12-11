@@ -47,6 +47,7 @@ import {
 } from '../../shared/launcher/calc/types';
 import { Confirm } from '../../shared/launcher/confirm';
 import {
+  type AppIdentity,
   appOffers,
   isRunningAppAction,
 } from '../../shared/launcher/appActions';
@@ -59,7 +60,12 @@ import {
   isSystemCommand,
 } from '../../shared/launcher/systemCommands';
 import { isWindowCommand, isWindowMore } from '../../shared/windows/commands';
-import { settingItems, settingUrl } from '../../shared/launcher/settingsPanes';
+import {
+  isSettingId,
+  settingItems,
+  settingUrl,
+} from '../../shared/launcher/settingsPanes';
+import { settingOptionUrl } from '../../shared/launcher/settingsOptions';
 import { FINDER_REFUSED_ID } from '../../shared/launcher/finder';
 import { ACCOUNT_PAGE, accountAllows } from './features/account';
 import {
@@ -107,6 +113,7 @@ import { PIN_ACTIONS, type Pins } from './features/pins';
 import type { Hints } from './features/hints';
 import type { WalkthroughFeature } from './features/walkthrough';
 import type { RecentFiles } from './providers/recent';
+import type { SettingsOptions } from './providers/settingsOptions';
 import { actionItemId, actionOf } from '../../shared/launcher/actionHotkeys';
 import { actionKeyOf } from '../../shared/launcher/pins';
 import type { SavePlace } from '../tools/outputFolder';
@@ -333,6 +340,15 @@ export interface ActionDeps {
   appControl?: AppControl;
   /** Removes an app and what it left. Without it no app is removed. */
   appRemover?: AppRemover;
+  /** The options inside System Settings' panes, by id. Without it only
+   *  the panes listed by hand are opened here. */
+  settingOptions?: Pick<SettingsOptions, 'find'>;
+  /** Asks an app that runs to quit, as ⌘Q does: never by force. Whether
+   *  macOS took the request. Without it no app is quit here. */
+  quitApp?: (pid: number) => boolean;
+  /** The clock System Settings is waited for by, to quit; the real one
+   *  unless a test passes its own. */
+  clock?: { now: () => number; wait: (ms: number) => Promise<void> };
 }
 
 /** For each program that can turn tools on, whether it is on now. */
@@ -415,6 +431,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.windows?.has(id) ?? false) ||
     (deps.windowList?.has(id) ?? false) ||
     (deps.travel?.has(id) ?? false) ||
+    deps.settingOptions?.find(id) !== undefined ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
 
@@ -741,13 +758,21 @@ export function nameOfItem(
     catalog,
     translate,
     windows,
+    settingOptions,
   }: Pick<
     ActionDeps,
-    'apps' | 'quicklinks' | 'scripts' | 'catalog' | 'translate' | 'windows'
+    | 'apps'
+    | 'quicklinks'
+    | 'scripts'
+    | 'catalog'
+    | 'translate'
+    | 'windows'
+    | 'settingOptions'
   >,
 ): string | null {
   const item = checkItemId(itemId, catalog.ids, {
     has: (id) =>
+      settingOptions?.find(id) !== undefined ||
       apps.find(id) !== undefined ||
       quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined ||
       scripts.titleOf(id) !== null ||
@@ -762,7 +787,11 @@ export function nameOfItem(
     case 'app':
       return apps.find(itemId)?.name ?? null;
     case 'setting':
-      return settingItems.find(({ id }) => id === itemId)?.title ?? null;
+      return (
+        settingItems.find(({ id }) => id === itemId)?.title ??
+        settingOptions?.find(itemId)?.title ??
+        null
+      );
     case 'quicklink':
       return quicklinks.get(item.id)?.name ?? null;
     case 'script':
@@ -877,13 +906,19 @@ export function deepLinkItem(
   link: unknown,
   deps: Pick<
     ActionDeps,
-    'apps' | 'quicklinks' | 'scripts' | 'catalog' | 'translate'
+    | 'apps'
+    | 'quicklinks'
+    | 'scripts'
+    | 'catalog'
+    | 'translate'
+    | 'settingOptions'
   >,
 ): string | null {
   const itemId = parseDeepLink(link);
   if (itemId === null || !mayDeepLink(itemId)) return null;
   const item = checkItemId(itemId, deps.catalog.ids, {
     has: (id) =>
+      deps.settingOptions?.find(id) !== undefined ||
       deps.apps.find(id) !== undefined ||
       deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined ||
       deps.scripts.titleOf(id) !== null ||
@@ -1521,9 +1556,80 @@ export async function openFilesInTool(
   return result;
 }
 
-/** A pane of System Settings, one that is listed (checkItemId). */
-const openSetting = (itemId: string, deps: ActionDeps): RunResult =>
-  hideAndOpenUrl(settingUrl(itemId), deps);
+/** System Settings, as macOS lists it while it runs. */
+const SYSTEM_SETTINGS: AppIdentity = {
+  bundleId: 'com.apple.systempreferences',
+  path: '/System/Applications/System Settings.app',
+};
+
+/** How long System Settings is waited for to quit, and how often it is
+ *  looked at meanwhile. */
+const SETTINGS_QUIT_MS = 2000;
+const SETTINGS_QUIT_POLL_MS = 50;
+
+const realClock = {
+  now: () => Date.now(),
+  // Never keeps a stopping core alive.
+  wait: (ms: number) =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, ms).unref();
+    }),
+};
+
+/**
+ * Asks System Settings to quit, as ⌘Q does, and waits up to 2 s for it to
+ * go. A sheet left open there makes it ignore every link to a pane, so it
+ * starts afresh to take one. It is never ended by force: one that won't
+ * quit in time is left as it is, and the link is opened all the same.
+ */
+async function quitSystemSettings(deps: ActionDeps): Promise<void> {
+  const { appControl, quitApp } = deps;
+  if (!appControl || !quitApp) return;
+  const first = appControl.state(SYSTEM_SETTINGS);
+  if (!first.running) return;
+  for (const pid of first.pids) {
+    try {
+      quitApp(pid);
+    } catch (error) {
+      console.warn(
+        '[launcher] System Settings couldn’t be asked to quit:',
+        error,
+      );
+    }
+  }
+  const { now, wait } = deps.clock ?? realClock;
+  const until = now() + SETTINGS_QUIT_MS;
+  while (appControl.state(SYSTEM_SETTINGS).running && now() < until) {
+    await wait(SETTINGS_QUIT_POLL_MS);
+  }
+}
+
+/**
+ * A pane of System Settings, one that is listed (checkItemId), or an
+ * option inside one, at its spot where it has one. The panel goes first;
+ * System Settings, if it runs, is asked to quit before the link opens.
+ */
+async function openSetting(
+  itemId: string,
+  deps: ActionDeps,
+): Promise<RunResult> {
+  let url: string;
+  if (isSettingId(itemId)) {
+    url = settingUrl(itemId);
+  } else {
+    const option = deps.settingOptions?.find(itemId);
+    if (!option) throw new Error('That option isn’t there any more');
+    url = settingOptionUrl(option);
+  }
+  deps.fx.add({ kind: 'hide' });
+  if (deps.appControl?.state(SYSTEM_SETTINGS).running) {
+    // Not left showing while it is waited for.
+    await deps.fx.flush();
+    await quitSystemSettings(deps);
+  }
+  deps.fx.add({ kind: 'open', url });
+  return { kind: 'done', hide: true };
+}
 
 /** System Settings where macOS lists what Offlane may control: Finder. */
 const openAutomationSettings = (deps: ActionDeps): RunResult =>

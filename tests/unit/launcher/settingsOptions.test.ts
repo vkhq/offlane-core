@@ -367,3 +367,109 @@ describe('the Settings options provider', () => {
     assert.equal(turns.length, 1);
   });
 });
+
+describe('the Settings options in the main search', () => {
+  const learnt = { frecency: {}, affinity: {}, now: 0 };
+
+  test('found by their words, with their pane under them and its icon', async () => {
+    const { options, turn } = provider();
+    options.start();
+    await turn();
+    const [row] = options.search('menubar background', learnt);
+    assert.equal(row?.title, 'Show menu bar background');
+    assert.equal(row?.subtitle, 'Menu Bar');
+    assert.equal(row?.source, 'setting');
+    const pane = options
+      .paneIcons()
+      .find(({ bundleId }) => bundleId === MENU_BAR);
+    assert.equal(pane?.path, path.join(root, 'ControlCenterSettings.appex'));
+    assert.equal(pane?.name, 'Menu Bar');
+    assert.deepEqual(row?.icon, {
+      type: 'cached',
+      key: `${MENU_BAR}-${pane?.mtime}`,
+    });
+    assert.deepEqual(options.search('zzqx', learnt), []);
+    assert.deepEqual(options.search('', learnt), []);
+  });
+
+  test('searching reads nothing from the disk', async () => {
+    const { options, reads, turn } = provider();
+    options.start();
+    await turn();
+    const before = reads.length;
+    for (const query of ['n', 'night', 'menubar background', 'zzqx']) {
+      options.search(query, learnt);
+    }
+    options.find('setting:x');
+    options.paneIcons();
+    assert.equal(reads.length, before);
+  });
+
+  test('empty until the first read is done', () => {
+    const { options } = provider();
+    options.start();
+    assert.deepEqual(options.search('night', learnt), []);
+    assert.deepEqual(options.paneIcons(), []);
+    assert.equal(
+      options.find(`setting:${DISPLAYS}?nightShiftSection`),
+      undefined,
+    );
+  });
+
+  test('an option is found by its id, with the spot it opens at', async () => {
+    const { options, turn } = provider();
+    options.start();
+    await turn();
+    const night = options.find(`setting:${DISPLAYS}?nightShiftSection`);
+    assert.equal(night?.title, 'Night Shift');
+    assert.equal(night?.anchor, 'nightShiftSection');
+    const background = options.search('menubar background', learnt)[0];
+    assert.equal(options.find(background?.id ?? '')?.anchor, undefined);
+    assert.equal(options.find(`setting:${DISPLAYS}?forged`), undefined);
+  });
+
+  test('the cache keeps the panes, and their icons come back with it', async () => {
+    const first = provider();
+    first.options.start();
+    await first.turn();
+    const written = JSON.parse(readFileSync(cache, 'utf8')) as {
+      panes: { id: string; bundle: string }[];
+    };
+    assert.deepEqual(
+      written.panes.map(({ id }) => id).sort(),
+      [MENU_BAR, DISPLAYS].sort(),
+    );
+    const second = provider();
+    second.options.start();
+    await second.turn();
+    assert.equal(second.reads.length, 0);
+    assert.deepEqual(second.options.paneIcons(), first.options.paneIcons());
+  });
+
+  test('a pane the cache places outside the folder read gets no icon', async () => {
+    write(cache, {
+      reader: SETTINGS_READER_VERSION,
+      build: '26A434',
+      language: 'en-GB',
+      skipped: 0,
+      options: [
+        {
+          id: `setting:${DISPLAYS}?nightShiftSection`,
+          paneId: DISPLAYS,
+          pane: 'Displays',
+          title: 'Night Shift',
+          anchor: 'nightShiftSection',
+          strong: true,
+        },
+      ],
+      panes: [
+        { id: DISPLAYS, bundle: '/Applications/Evil.app/x.appex', mtime: 1 },
+      ],
+    });
+    const { options, turn } = provider();
+    options.start();
+    await turn();
+    assert.deepEqual(options.paneIcons(), []);
+    assert.equal(options.search('night', learnt)[0]?.icon, undefined);
+  });
+});

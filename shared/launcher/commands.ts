@@ -894,6 +894,10 @@ export function checkItemId(
     return known.has(itemId) ? { kind: 'file', itemId } : null;
   }
   if (isSettingId(itemId)) return { kind: 'setting', itemId };
+  // An option inside a pane: one main holds, read from the Mac's own files.
+  if (itemId.startsWith('setting:')) {
+    return known.has(itemId) ? { kind: 'setting', itemId } : null;
+  }
   if (isFallbackLink(itemId)) return { kind: 'fallback', itemId };
   // A script offered for what was typed: one main listed this show.
   if (scriptFallbackIdOf(itemId) !== null) {

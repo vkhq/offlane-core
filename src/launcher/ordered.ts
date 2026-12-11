@@ -69,6 +69,7 @@ import {
   suggestScored,
 } from '../../shared/launcher/rank';
 import { settingItems } from '../../shared/launcher/settingsPanes';
+import { SETTING_RESULTS } from '../../shared/launcher/settingsSearch';
 import {
   AUTOMATION_REFUSED_ID,
   isSystemCommand,
@@ -265,6 +266,8 @@ export interface OrderedInput {
     outputs?: readonly LauncherItem[];
     clips?: readonly LauncherItem[];
     fallbacks?: readonly LauncherItem[];
+    /** Options inside System Settings' panes, best first. */
+    settings?: readonly LauncherItem[];
   };
   /** Files found for this search, as far as they have come. Only the
    *  files view ("f ") lists them: main search never looks for files. */
@@ -567,8 +570,11 @@ function listedSections(input: OrderedInput): Section[] {
   const timer = alias ? null : readTimer(query, state.locale);
   // What goes by just what is typed comes before even a copied link.
   // Looked for in the whole list: with the apps on top, it needn't be first.
+  // A Settings option goes by its alias too, out of its own section.
   const aliased = searching
-    ? list.find((item) => isAlias(query, state.aliases[item.id] ?? item.alias))
+    ? [...list, ...(input.main.settings ?? [])].find((item) =>
+        isAlias(query, state.aliases[item.id] ?? item.alias),
+      )
     : undefined;
   const exact = aliased ? [aliased] : [];
   const named = alias ? [quicklinkItem(alias.link, alias.text)] : exact;
@@ -597,6 +603,16 @@ function listedSections(input: OrderedInput): Section[] {
           items: calc ? [answerItem(calc, state.numbers)] : [],
         },
         { heading: 'Results', items: hits },
+        // Options inside System Settings, after the apps and commands, as
+        // there are thousands: a few, best first, none already listed.
+        {
+          heading: 'System Settings',
+          items: scope
+            ? []
+            : (input.main.settings ?? [])
+                .filter(({ id }) => !hits.some((hit) => hit.id === id))
+                .slice(0, SETTING_RESULTS),
+        },
         {
           heading: `Use “${text.trim()}” with…`,
           // Whatever was typed can always be used some other way, in the

@@ -313,6 +313,9 @@ export interface SearchResponse {
   /** The person's scripts offered for what was typed, listed after the
    *  rows every search ends with. */
   fallbacks?: LauncherItem[];
+  /** Options inside System Settings' panes that match what was typed,
+   *  best first: listed in a section of their own, after the results. */
+  settings?: LauncherItem[];
 }
 
 /** Results that take main a while to find (files), sent as they come with
