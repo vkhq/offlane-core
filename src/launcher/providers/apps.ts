@@ -9,6 +9,7 @@ import { readdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
+import { inAskedFolder } from '../../../shared/launcher/askedFolders';
 import { JsonFile } from '../../storage/json-file';
 
 /** One installed app. */
@@ -59,6 +60,8 @@ export interface ScanOptions {
   extraApps?: string[];
   /** Bundle ids never listed: Offlane's own. */
   excludeBundleIds?: string[];
+  /** The person's home folder, for the folders macOS asks about. */
+  home?: string;
 }
 
 /** Where apps are installed: the folders a scan looks in. */
@@ -95,6 +98,7 @@ export async function scanApps(
     findBundles = findBundlesWithSpotlight,
     extraApps = [],
     excludeBundleIds = [],
+    home = homedir(),
   } = options;
 
   const fromRoots = (await Promise.all(roots.map(listRoot))).flat();
@@ -105,14 +109,17 @@ export async function scanApps(
     ),
   );
   // In order of preference: when two bundles share an id, the first is
-  // kept, so an app in a scanned folder beats a stray copy elsewhere.
+  // kept, so an app in a scanned folder beats a stray copy elsewhere. One
+  // Spotlight found in Downloads, on the Desktop or on another disk isn't
+  // read: its Info.plist would have macOS ask the person for that folder
+  // as Offlane starts, for an app that isn't installed.
   const paths = [
     ...new Set([
       ...fromRoots,
       ...extraApps,
       ...found
         .map((bundle) => bundle.path)
-        .filter((bundle) => !isStray(bundle)),
+        .filter((bundle) => !isStray(bundle) && !inAskedFolder(bundle, home)),
     ]),
   ].filter((bundle) => !isExcluded(bundle));
 
