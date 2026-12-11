@@ -442,7 +442,11 @@ describe('the Settings options in the main search', () => {
     assert.equal(night?.title, 'Night Shift');
     assert.equal(night?.anchor, 'nightShiftSection');
     const background = options.search('menubar background', learnt)[0];
-    assert.equal(options.find(background?.id ?? '')?.anchor, undefined);
+    // A label opens at the spot its English words name.
+    assert.equal(
+      options.find(background?.id ?? '')?.anchor,
+      'ShowMenuBarBackground',
+    );
     assert.equal(options.find(`setting:${DISPLAYS}?forged`), undefined);
   });
 

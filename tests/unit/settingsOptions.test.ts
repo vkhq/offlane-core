@@ -9,6 +9,7 @@ import { matchScore, rank } from '../../shared/launcher/rank';
 import {
   isCurrentIndex,
   isLinkablePane,
+  labelKey,
   looksLikeOption,
   optionItem,
   optionTitle,
@@ -24,6 +25,7 @@ import {
   type SettingPane,
 } from '../../shared/launcher/settingsOptions';
 import { settingItems } from '../../shared/launcher/settingsPanes';
+import { optionEntries } from '../../shared/launcher/settingsSearch';
 import type { LauncherItem } from '../../shared/launcher/types';
 
 const MENU_BAR_ID = 'com.apple.ControlCenter-Settings.extension';
@@ -289,14 +291,69 @@ describe('a pane’s options', () => {
     );
   });
 
-  test('a string opens the pane alone', () => {
-    const background = englishOptions().find(
-      ({ title }) => title === 'Show menu bar background',
+  test('a string opens at the spot its English label names', () => {
+    const byTitle = new Map(
+      englishOptions().map((option) => [option.title, option]),
     );
-    assert.equal(background?.anchor, undefined);
+    const background = byTitle.get('Show menu bar background');
+    assert.equal(background?.anchor, 'ShowMenuBarBackground');
     assert.equal(
       background && settingOptionUrl(background),
-      `x-apple.systempreferences:${MENU_BAR_ID}`,
+      `x-apple.systempreferences:${MENU_BAR_ID}?ShowMenuBarBackground`,
+    );
+    // Its ellipsis is dropped, and its id is the one it always had.
+    assert.equal(byTitle.get('Clock Options')?.anchor, 'ClockOptions');
+    assert.equal(
+      byTitle.get('Clock Options')?.id,
+      `setting:${MENU_BAR_ID}/CLOCK`,
+    );
+    // In another language, still the English label's spot.
+    const tables = parseLoctable(localizable);
+    const german = paneOptions({
+      pane: { id: MENU_BAR_ID, name: 'Menüleiste' },
+      terms: { local: [], english: [] },
+      strings: { english: tables.get('en'), local: tables.get('de') },
+    }).find(({ title }) => title === 'Menüleistenhintergrund anzeigen');
+    assert.equal(german?.anchor, 'ShowMenuBarBackground');
+    // Read back from the cache with it.
+    const index = parseIndex({
+      reader: SETTINGS_READER_VERSION,
+      build: '27A1',
+      language: 'en',
+      options: englishOptions(),
+    });
+    assert.deepEqual(index?.options, englishOptions());
+  });
+
+  test('a label gives its spot in UpperCamelCase, and only a safe one', () => {
+    assert.equal(labelKey('Hot Corners…'), 'HotCorners');
+    assert.equal(labelKey('Hot Corners...'), 'HotCorners');
+    assert.equal(labelKey('Show menu bar background'), 'ShowMenuBarBackground');
+    assert.equal(labelKey('Wi-Fi & Network'), 'WiFiNetwork');
+    assert.equal(labelKey('Don’t show again'), 'DontShowAgain');
+    assert.equal(labelKey('Allow 3 apps'), 'Allow3Apps');
+    // Nothing that couldn't sit in a link, nor anything at all.
+    assert.equal(labelKey('Café options'), null);
+    assert.equal(labelKey('…'), null);
+    assert.equal(labelKey(' '), null);
+    assert.equal(labelKey('Word '.repeat(30)), null);
+  });
+
+  test('a label that is its pane’s name again is still left to the pane row', () => {
+    const options = paneOptions({
+      pane: { id: MENU_BAR_ID, name: 'Menu Bar' },
+      terms: { local: [], english: [] },
+      strings: {
+        english: { TITLE: 'Menu Bar', BG: 'Show menu bar background' },
+      },
+    });
+    assert.equal(
+      options.find(({ title }) => title === 'Menu Bar')?.anchor,
+      'MenuBar',
+    );
+    assert.deepEqual(
+      optionEntries(options).map(({ item }) => item.title),
+      ['Show menu bar background'],
     );
   });
 

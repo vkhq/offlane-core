@@ -15,8 +15,9 @@ export const SETTINGS_EXTENSION_POINT = 'com.apple.Settings.extension.ui';
 /** The version of how options are read and picked. A change to the rule
  *  below, or to what an option or the cache holds, raises it, so a cache
  *  written by an earlier version is built again rather than trusted. 2: the
- *  cache keeps where each pane's extension is, for its icon. */
-export const SETTINGS_READER_VERSION = 2;
+ *  cache keeps where each pane's extension is, for its icon. 3: an option
+ *  picked from a pane's strings opens at the spot its label names. */
+export const SETTINGS_READER_VERSION = 3;
 
 /** The most options kept from one pane, and from all of them: several times
  *  what a Mac gives, so that strange files can't fill the memory. */
@@ -338,6 +339,26 @@ export interface PaneSources {
   strings: { local?: PaneStrings; english?: PaneStrings };
 }
 
+/** The longest spot made from a label: longer ones name none. */
+const MAX_LABEL_KEY = 80;
+
+/**
+ * The spot a label names, for a string with no search-terms key: the label
+ * in UpperCamelCase, its trailing ellipsis, spaces and punctuation taken
+ * out ("Hot Corners…" is HotCorners), as System Settings keys many of its
+ * spots. Only plain letters and digits, so that it is safe in a link; null
+ * for a label that gives none. An unknown spot is harmless: System
+ * Settings then opens the pane.
+ */
+export function labelKey(label: string): string | null {
+  const key = optionTitle(label)
+    .replace(/['’]/g, '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join('');
+  return /^[A-Za-z0-9]+$/.test(key) && key.length <= MAX_LABEL_KEY ? key : null;
+}
+
 /** A key for an option's id: its characters kept to a safe few. */
 const idPart = (key: string) => key.replace(/[^\w.-]/g, '_').slice(0, 120);
 
@@ -368,7 +389,9 @@ function keywordsFor(title: string, words: readonly string[]) {
  *
  * Which strings are options is decided on the English strings, by key, and
  * each is then titled in the person's language where the pane has it, with
- * the English title as a keyword so that English words find it too.
+ * the English title as a keyword so that English words find it too. A
+ * string has no search-terms key, so it opens at the spot its English label
+ * names (labelKey).
  */
 export function paneOptions({
   pane,
@@ -443,9 +466,13 @@ export function paneOptions({
   ) => {
     const local = shown[key] === undefined ? '' : optionTitle(shown[key]);
     const title = local && showable(local) ? local : judgedTitle;
+    // The spot is made from the label as judged, in English where the pane
+    // has it, as System Settings' keys are.
+    const anchor = labelKey(judgedTitle);
     add({
       id: `setting:${pane.id}/${idPart(key)}`,
       title,
+      ...(anchor ? { anchor } : {}),
       keywords: title === judgedTitle ? undefined : [judgedTitle],
       strong: isStrong,
     });
