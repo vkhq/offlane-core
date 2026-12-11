@@ -332,6 +332,24 @@ describe('the Settings options provider', () => {
     assert.ok(!logs.some((line) => line.startsWith("Couldn't")));
   });
 
+  test('with no panes to read, as off a Mac, nothing is run or written', async () => {
+    let builds = 0;
+    const { options, turn, reads, logs } = provider({
+      root: path.join(dir, 'none'),
+      build: async () => {
+        builds += 1;
+        return '26A434';
+      },
+    });
+    options.start();
+    await turn();
+    assert.equal(builds, 0);
+    assert.deepEqual(reads, []);
+    assert.equal(existsSync(cache), false);
+    assert.deepEqual(logs, []);
+    assert.equal(options.status().reading, false);
+  });
+
   test('stopped while reading, it writes nothing', async () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => {

@@ -1569,10 +1569,12 @@ const SETTINGS_QUIT_POLL_MS = 50;
 
 const realClock = {
   now: () => Date.now(),
-  // Never keeps a stopping core alive.
+  // Held, not unref'd: what is awaited here must come, and the whole wait
+  // is at most two seconds. An unref'd timer would leave the action
+  // waiting for ever wherever nothing else keeps the process going.
   wait: (ms: number) =>
     new Promise<void>((resolve) => {
-      setTimeout(resolve, ms).unref();
+      setTimeout(resolve, ms);
     }),
 };
 

@@ -709,7 +709,15 @@ export async function startLauncherTestServer(
     if (linked) await removeLink(options.socket, linked);
     await serving?.close().catch(() => {});
     await core?.shutdown().catch(() => {});
-    await rm(folder, { recursive: true, force: true });
+    // Retried: work the core let go of may still be finishing a write
+    // there, and a stop that fails would leave the caller's other servers
+    // running, keeping its process from ending.
+    await rm(folder, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   };
 
   let ended = () => {};
