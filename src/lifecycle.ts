@@ -404,6 +404,9 @@ export interface LifeDeps {
   showInApp: (job: string) => void;
   /** Starts the desktop app to show a job. */
   openApp: (job: string) => void;
+  /** Told how many tool jobs are queued or running each time that may have
+   *  changed, never for a job's progress; none, where nothing needs it. */
+  busy?: (jobs: number) => void;
   log: (line: string) => void;
 }
 
@@ -634,6 +637,7 @@ export class CoreLife {
     const before = this.#toolSeen.get(job.id);
     if (toolEnded(job.status)) this.#toolSeen.delete(job.id);
     else this.#toolSeen.set(job.id, job.status);
+    if (before !== job.status) this.#busy();
     if (before === undefined || !toolUnderWay(before)) return;
     const owner = this.#deps.queue.ownerOf(job.id);
     if (owner?.owner === this.#deps.ownRuns) return;
@@ -642,6 +646,18 @@ export class CoreLife {
       by: owner?.by ?? null,
     });
     if (note) this.#post(note, job.id);
+  }
+
+  /** Says how many tool jobs are queued or running. Whatever goes wrong
+   *  there stays there: it is heard from inside the queue's own event. */
+  #busy() {
+    const { busy } = this.#deps;
+    if (!busy || this.#ended) return;
+    try {
+      busy(this.#deps.queue.underWay().length);
+    } catch (error) {
+      this.#deps.log(`Saying the core is busy failed: ${String(error)}`);
+    }
   }
 
   #downloadUpdated(job: Job) {

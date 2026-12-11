@@ -48,6 +48,7 @@ import {
   type BundleWatch,
   type BundleWatchDeps,
 } from './lifecycle/bundle';
+import { BusyFile } from './lifecycle/busy';
 import {
   type LauncherSecret,
   openLauncherSecret,
@@ -381,6 +382,9 @@ export interface LifeGiven {
   stopping: () => void;
   /** Told each time the Mac wakes, besides what the life does then. */
   woke?: () => void;
+  /** Told how many tool jobs are queued or running as that changes (see
+   *  lifecycle/busy.ts). */
+  busy?: (jobs: number) => void;
   log: CoreLog;
 }
 
@@ -436,6 +440,7 @@ export function startLife(core: Core, given: LifeGiven): CoreLife {
     },
     log: write,
     login: given.login,
+    busy: given.busy,
   });
   addCoreMethods(core.registry, {
     life,
@@ -639,6 +644,13 @@ export async function runCore(
   );
   /** The core's own folder, where a restart under launchd leaves its note. */
   const ownFolder = path.join(userData, 'core');
+  /** Says, for what can't ask the core, whether tool jobs are queued or
+   *  running (see lifecycle/busy.ts). Only once the socket is this core's. */
+  const busy = new BusyFile({
+    dir: userData,
+    pid: process.pid,
+    log: (line) => log.write('warn', line),
+  });
 
   /** Whether this start follows a restart under launchd. The note is taken
    *  away as it is read, so it is read once, for everything that asks. */
@@ -681,6 +693,8 @@ export async function runCore(
    *  everything isn't undone by the core it leaves behind. Said as soon as a
    *  stop is decided, before Electron's quit has begun. */
   const going = () => {
+    // Whatever runs now is being stopped: the core is no longer busy.
+    busy.close();
     opener.stop();
     faces.stop();
     // Not opened now, if it wasn't yet: the core is going.
@@ -707,6 +721,7 @@ export async function runCore(
     return code;
   };
   const exit = (code: number) => {
+    busy.close();
     bundle?.close();
     log.close();
     host.exit(code);
@@ -872,6 +887,7 @@ export async function runCore(
         stopping: going,
         // The Mac may have slept through an update.
         woke: () => bundle?.check(),
+        busy: (jobs) => busy.set(jobs),
         log,
       });
     }
@@ -915,6 +931,10 @@ export async function runCore(
     // A quit that came while the socket was being taken stops the core
     // before its work starts, rather than straight after.
     if (!stopping) {
+      // Only now is this the one core, so a file left by one that crashed
+      // is this core's to remove; a core that found another running has
+      // stopped above without touching that one's.
+      busy.open();
       core.start();
       // Counted only if the person shares usage data, which the core's
       // start has just begun to read.
