@@ -384,15 +384,27 @@ describe('the launcher’s test server', { timeout: 120_000 }, () => {
     );
     assert.equal(titlesOf(saf)[0], 'Safari');
 
-    // Files arrive later, as a later part to this screen.
+    // Main search lists no files and waits for none: its first answer is
+    // whole, with Search in Files first among the rows for what was typed.
     const holiday = await launcher.call<NativeSearchAnswer>(
       'launcher.native.search',
       { text: 'holiday', seq: 2 },
     );
     assert.equal(holiday.part, 0);
+    assert.equal(holiday.done, true);
+    assert.ok(!titlesOf(holiday).includes('Holiday Plans.txt'));
+    assert.equal(holiday.sections.at(-1)?.items[0].title, 'Search in Files');
+
+    // In the files view, files arrive later, as a later part to this
+    // screen.
+    const inFiles = await launcher.call<NativeSearchAnswer>(
+      'launcher.native.search',
+      { text: 'f holiday', seq: 3 },
+    );
+    assert.equal(inFiles.part, 0);
     const files = await launcher.event<NativeSearchAnswer>(
       'launcher:native-results',
-      (data) => data.seq === 2 && data.done,
+      (data) => data.seq === 3 && data.done,
     );
     assert.ok(files.part > 0);
     assert.ok(titlesOf(files).includes('Holiday Plans.txt'));
@@ -401,7 +413,7 @@ describe('the launcher’s test server', { timeout: 120_000 }, () => {
     // Run a command: its list view.
     const command = await launcher.call<NativeSearchAnswer>(
       'launcher.native.search',
-      { text: 'clipboard history', seq: 3 },
+      { text: 'clipboard history', seq: 4 },
     );
     const row = command.sections
       .flatMap((section) => section.items)
@@ -442,7 +454,7 @@ describe('the launcher’s test server', { timeout: 120_000 }, () => {
     assert.equal(sent.kind, 'done');
     const found = await launcher.call<NativeSearchAnswer>(
       'launcher.native.search',
-      { text: name, seq: 4 },
+      { text: name, seq: 5 },
     );
     assert.ok(titlesOf(found).includes(name));
 
@@ -450,7 +462,7 @@ describe('the launcher’s test server', { timeout: 120_000 }, () => {
     const typed = 'timer 5m e2e tea';
     const timerRow = await launcher.call<NativeSearchAnswer>(
       'launcher.native.search',
-      { text: typed, seq: 5 },
+      { text: typed, seq: 6 },
     );
     const first = timerRow.sections[0]?.items[0];
     assert.equal(first?.id, 'timer:new');

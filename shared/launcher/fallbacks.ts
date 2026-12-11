@@ -3,8 +3,13 @@
 // launcher page and the unit tests all load it.
 import type { LauncherItem } from './types';
 
-/** Searches files for it, in the launcher itself. */
+/** Searches files for it, in the launcher's files view. Its id stays as it
+ *  was, so where the person moved it, or hid it, still holds. */
 export const SEARCH_FILES_ID = 'fallback:files';
+
+/** What the field holds once Search in Files is chosen: the files view
+ *  ("f "), with what was typed carried over. */
+export const filesViewQuery = (text: string): string => `f ${text.trim()}`;
 
 /** Those that open a link, by item id: the text goes where %s is. */
 const LINKS: Record<string, string> = {
@@ -24,8 +29,10 @@ const item = (id: string, title: string, subtitle?: string): LauncherItem => ({
   actions: ['open'],
 });
 
+/** Every row, in the order they start in: Search in Files first, as main
+ *  search never lists files itself. */
 export const fallbackItems: LauncherItem[] = [
-  item(SEARCH_FILES_ID, 'Search Files', 'File Search'),
+  item(SEARCH_FILES_ID, 'Search in Files', 'File Search'),
   item('fallback:google', 'Search Google'),
   item('fallback:define', 'Define Word', 'Dictionary'),
   item('fallback:duckduckgo', 'Search DuckDuckGo'),

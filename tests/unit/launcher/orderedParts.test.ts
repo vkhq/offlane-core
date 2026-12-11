@@ -120,7 +120,7 @@ describe('a search answered in order', () => {
   test('later parts come in order as files are found, each whole, until one is done', async () => {
     const { screens, found, search, parts } = made();
     screens.attachConnection('c1');
-    const first = await search(on('c1'), 'report', 7);
+    const first = await search(on('c1'), 'f report', 7);
     assert.equal(first.seq, 7);
     assert.equal(first.part, 0);
     assert.equal(first.done, false);
@@ -141,9 +141,7 @@ describe('a search answered in order', () => {
       filesOf(later[1]).map(({ title }) => title),
       ['a.pdf', 'b.pdf'],
     );
-    // Each is the whole answer: what else matched is there again, and the
-    // footers and ⌘↵ of the files.
-    assert.ok(later[1].sections.length > 1);
+    // Each is the whole answer, with the footers and ⌘↵ of the files.
     assert.deepEqual(later[1].secondary['file:/Users/someone/a.pdf'], 'reveal');
     assert.ok(later[1].footers['file:/Users/someone/b.pdf']);
   });
@@ -151,8 +149,8 @@ describe('a search answered in order', () => {
   test('a newer search stops the older one’s parts', async () => {
     const { screens, found, search, parts } = made();
     screens.attachConnection('c1');
-    await search(on('c1'), 'rep', 1);
-    await search(on('c1'), 'report', 2);
+    await search(on('c1'), 'f rep', 1);
+    await search(on('c1'), 'f report', 2);
     found(1, [file('old.pdf')], true);
     assert.deepEqual(parts('c1'), []);
     found(2, [file('new.pdf')], true);
@@ -160,6 +158,17 @@ describe('a search answered in order', () => {
       parts('c1').map(({ seq, part }) => [seq, part]),
       [[2, 1]],
     );
+  });
+
+  test('main search is answered at once, and whole: files come later only in the files view', async () => {
+    const { screens, found, search, allParts } = made();
+    screens.attachConnection('c1');
+    const first = await search(on('c1'), 'report', 9);
+    assert.equal(first.done, true);
+    assert.deepEqual(filesOf(first), []);
+    assert.equal(first.sections.at(-1)?.items[0].id, 'fallback:files');
+    found(9, [file('report.pdf')], true);
+    assert.deepEqual(allParts(), []);
   });
 
   test('is answered at once, and whole, when nothing comes later', async () => {
@@ -189,17 +198,17 @@ describe('a search answered in order', () => {
     screens.attachConnection('c1');
     // A connection that isn't the screen is answered, and told nothing
     // later: not it, nor the screen, which didn't ask.
-    await search(on('c2'), 'report', 1);
+    await search(on('c2'), 'f report', 1);
     found(1, [file('a.pdf')], true);
     assert.deepEqual(allParts(), []);
     // The screen asks; another screen takes over before files come.
-    await search(on('c1'), 'report', 2);
+    await search(on('c1'), 'f report', 2);
     screens.attachConnection('c3');
     found(2, [file('a.pdf')], true);
     assert.deepEqual(parts('c1'), []);
     assert.deepEqual(parts('c3'), []);
     // Its connection closing ends what it asked.
-    await search(on('c3'), 'report', 3);
+    await search(on('c3'), 'f report', 3);
     screens.forgetConnection('c3');
     screens.attachConnection('c3');
     found(3, [file('a.pdf')], true);
@@ -217,7 +226,7 @@ describe('a search answered in order', () => {
       },
       async () => true,
     );
-    await search({ ...on('x'), owner: localOwner(1) }, 'report', 5);
+    await search({ ...on('x'), owner: localOwner(1) }, 'f report', 5);
     found(5, [file('a.pdf')], true);
     const later = heard.filter(
       ({ channel }) => channel === 'launcher:native-results',
@@ -253,7 +262,7 @@ describe('a search answered in order', () => {
     const refused = await search(ctx, '', 2);
     assert.equal(refused.sections[1].heading, 'Permission Needed');
     // Hidden, it is all forgotten, and a search's parts aren't sent.
-    await search(ctx, 'report', 3);
+    await search(ctx, 'f report', 3);
     await registry.call('launcher.hidden', ctx, {});
     found(3, [file('a.pdf')], true);
     const after = await search(ctx, '', 4);

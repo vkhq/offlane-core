@@ -151,8 +151,8 @@ async function session(server: TestServer, principal: Principal) {
   await call('launcher.actions', { itemId: app, filter: 'op' });
   await call<Acted<RunResult>>('launcher.run', run(app, 'open', 'saf'));
 
-  // A file, found a little later than the apps.
-  await call('launcher.search', { requestId: 2, query: 'holiday plans' });
+  // A file, found in the files view a little later than the apps.
+  await call('launcher.search', { requestId: 2, query: 'f holiday plans' });
   await until(() => files.some((chunk) => chunk.requestId === 2 && chunk.done));
   const found = files
     .filter((chunk) => chunk.requestId === 2)
@@ -160,7 +160,7 @@ async function session(server: TestServer, principal: Principal) {
     ?.items.find(({ item }) => item.title === 'Holiday Plans.txt');
   assert.ok(found);
   assert.ok(found.item.id.startsWith('file:'));
-  await call('launcher.run', run(found.item.id, 'open', 'holiday plans'));
+  await call('launcher.run', run(found.item.id, 'open', 'f holiday plans'));
 
   // A quicklink the person made.
   const alias = LAUNCHER_WORLD.quicklinks[0].alias;

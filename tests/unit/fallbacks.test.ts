@@ -6,10 +6,14 @@ import {
   describeActions,
 } from '../../shared/launcher/commands';
 import {
+  arrangeFallbacks,
+  DEFAULT_NO_MATCH,
   fallbackItems,
   fallbackUrl,
+  filesViewQuery,
   SEARCH_FILES_ID,
 } from '../../shared/launcher/fallbacks';
+import { parseScope } from '../../shared/launcher/query';
 import { rank } from '../../shared/launcher/rank';
 import { settingItems, settingUrl } from '../../shared/launcher/settingsPanes';
 
@@ -30,10 +34,40 @@ test('what was typed goes into the link whole', () => {
   }
 });
 
-test('every fallback but Search Files is run by main', () => {
+test('every fallback but Search in Files is run by main', () => {
   for (const { id } of fallbackItems) {
     assert.equal(run(id) !== null, id !== SEARCH_FILES_ID, id);
   }
+});
+
+test('Search in Files keeps its id, comes first by default, and still follows a saved order and hiding', () => {
+  assert.equal(SEARCH_FILES_ID, 'fallback:files');
+  const first = arrangeFallbacks(fallbackItems, DEFAULT_NO_MATCH)[0];
+  assert.equal(first.id, SEARCH_FILES_ID);
+  assert.equal(first.title, 'Search in Files');
+  assert.equal(
+    arrangeFallbacks(fallbackItems, {
+      order: ['fallback:google', SEARCH_FILES_ID],
+      hidden: [],
+    })[1].id,
+    SEARCH_FILES_ID,
+  );
+  assert.ok(
+    arrangeFallbacks(fallbackItems, {
+      order: [],
+      hidden: [SEARCH_FILES_ID],
+    }).every(({ id }) => id !== SEARCH_FILES_ID),
+  );
+});
+
+test('↵ on Search in Files opens the files view with what was typed', () => {
+  for (const typed of ['report', '  budget report.pdf ', 'f a', 'kind:pdf x']) {
+    assert.deepEqual(parseScope(filesViewQuery(typed)), {
+      scope: 'files',
+      text: typed.trim(),
+    });
+  }
+  assert.equal(filesViewQuery('report'), 'f report');
 });
 
 test('a settings pane opens by its own id, and only a listed one', () => {
