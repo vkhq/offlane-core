@@ -5,6 +5,7 @@ import type {
   LauncherScreenMethods,
 } from '../../../src/methods/launcher';
 import { type FilesFound, NO_CONTEXT } from '../../../src/launcher/ordered';
+import { NO_TRACE } from '../../../src/launcher/trace';
 
 /** A service that answers each call with something plain, and keeps what
  *  it was asked, in order. */
@@ -63,6 +64,8 @@ export function fakeLauncherService() {
       requestId: request.requestId,
       items: [],
     })),
+    // Not kept among the calls: the trace is off in tests.
+    traceSearch: () => NO_TRACE,
     cancelSearch: answer('cancelSearch'),
     dropViews: answer('dropViews'),
     searched: answer('searched'),
