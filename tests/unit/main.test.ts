@@ -608,6 +608,55 @@ describe('running the core', () => {
     assert.ok(!fake.calls.includes('core.start'));
   });
 
+  test('a busy file a crashed core left is removed once the socket is this core’s, and this core’s goes as it stops', async () => {
+    const data = fresh();
+    const file = path.join(data, 'core-busy.json');
+    writeFileSync(file, '{"pid":1,"jobs":3}\n');
+    writeFileSync(path.join(data, 'core-busy.json.77.partial'), '{"pid"');
+    const fake = fakeHost(data);
+    fake.ready();
+    await main.runCore(
+      deps(fake, {
+        serve: async () => {
+          // Not yet: until the socket is this core's, another core may run.
+          assert.ok(existsSync(file));
+          return { close: async () => {} };
+        },
+      }),
+    );
+    assert.ok(!existsSync(file));
+    assert.deepEqual(
+      readdirSync(data).filter((name) => name.startsWith('core-busy')),
+      [],
+    );
+    // As though jobs were running as the person quit.
+    writeFileSync(file, `{"pid":${process.pid},"jobs":2}\n`);
+    fake.quit();
+    await settle();
+    await settle();
+    assert.deepEqual(fake.exits, [0]);
+    assert.ok(!existsSync(file));
+  });
+
+  test('a core that finds another running leaves that one’s busy file alone', async () => {
+    const data = fresh();
+    const file = path.join(data, 'core-busy.json');
+    writeFileSync(file, '{"pid":1,"jobs":3}\n');
+    const fake = fakeHost(data);
+    fake.ready();
+    await assert.rejects(
+      main.runCore(
+        deps(fake, {
+          serve: async () => {
+            throw new Error('already running');
+          },
+        }),
+      ),
+    );
+    assert.deepEqual(fake.exits, [1]);
+    assert.equal(readFileSync(file, 'utf8'), '{"pid":1,"jobs":3}\n');
+  });
+
   test('a server that can’t start, over a core that won’t stop, still ends the process', async () => {
     const fake = fakeHost(fresh());
     fake.ready();
