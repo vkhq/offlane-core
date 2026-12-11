@@ -6,6 +6,7 @@
 // OFFLANE_FILE_INDEX_ADDON says, else in native-out/; anywhere else these
 // tests are skipped.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import {
   mkdir,
@@ -20,6 +21,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 
 import { readFolderNatively } from '../../src/launcher/fileIndex/crawl';
 import {
@@ -54,6 +56,13 @@ before(async () => {
 after(async () => {
   if (dir) await rm(dir, { recursive: true, force: true });
 });
+
+/** Makes a file from another process: the stream is told never of its own
+ *  process's writes, which are the index's own, so a file this process
+ *  wrote would never be heard. */
+async function touchElsewhere(file: string): Promise<void> {
+  await promisify(execFile)('/usr/bin/touch', [file]);
+}
 
 /** Waits until `ok` holds, for at most `ms`. */
 async function until(ok: () => boolean, ms = 10_000): Promise<void> {
@@ -137,14 +146,14 @@ test(
       },
     );
     await sleep(500);
-    await writeFile(path.join(folder, 'First.txt'), '1');
+    await touchElsewhere(path.join(folder, 'First.txt'));
     await until(() => heard.some((one) => one.path.endsWith('/First.txt')));
     stop();
     const after = heard.at(-1)?.id ?? 0;
     assert.ok(after > start);
 
     // Made while nothing listened: heard again from the number before it.
-    await writeFile(path.join(folder, 'Second.txt'), '2');
+    await touchElsewhere(path.join(folder, 'Second.txt'));
     await sleep(1000);
     const replayed: FileEvent[] = [];
     const again = events.watch(
