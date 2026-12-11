@@ -106,6 +106,7 @@ import {
   type OpenRequest,
   type PasteAnswer,
   type RunResult,
+  type SearchRequest,
   type SearchResponse,
 } from '../../shared/launcher/types';
 import type { WalkStep, Walkthrough } from '../../shared/launcher/walkthrough';
@@ -304,6 +305,7 @@ import { RecentFiles, screenshotsFolder } from './providers/recent';
 import { drawWithScript, SystemIcons } from './providers/systemIcons';
 import { AppUsage, type AppUses } from './providers/usage';
 import { AppSearch, checkSearch } from './search';
+import { type LauncherTracer, launcherTracer, type SearchTrace } from './trace';
 import { Scheduler } from './scheduler';
 import { type IndexerDeps, ScreenshotIndexer } from './screenshots/indexer';
 import { type ReadPicture, ReadQueue } from './screenshots/queue';
@@ -564,6 +566,9 @@ export interface LauncherServiceDeps {
   speechEngines?: SpeakEngines;
   /** Told of what Speak to Type typed, and where. */
   spoken?: (said: SpeakTyped) => void;
+  /** Times each search part by part, in place of the one the environment
+   *  turns on; for tests. */
+  tracer?: LauncherTracer;
 }
 
 /**
@@ -685,7 +690,12 @@ export interface LauncherService {
   hidden(): void;
   run(request: unknown): Promise<Acted<RunResult>>;
   actions(request: unknown): ActionDescriptor[];
-  search(request: unknown): SearchResponse;
+  /** Searches; `trace`, if given, is the search's trace, which the caller
+   *  ends. Without it the search makes its own, ended as it answers. */
+  search(request: unknown, trace?: SearchTrace): SearchResponse;
+  /** A trace for a search of `query`, beginning now (see trace.ts): one
+   *  that times nothing unless the trace is turned on. */
+  traceSearch(query: string, traceId?: string): SearchTrace;
   cancelSearch(): void;
   /** Forgets the views open and stops the search under way, for a client
    *  that used them and went; nothing else it keeps is touched. */
@@ -866,6 +876,7 @@ export function createLauncherService(
 ): LauncherService {
   const { face } = deps;
   const fx = new Effects(deps.carryOut);
+  const tracer = deps.tracer ?? launcherTracer();
   const store = new LauncherStore(deps.storeFile);
   // The second ↵ takes as long as the person chose.
   setConfirmTime(store.getSettings().confirmSeconds * 1000);
@@ -3287,6 +3298,94 @@ export function createLauncherService(
     face.syncMenuBar();
   };
 
+  /**
+   * Main search for a checked request: apps matching what was typed (or,
+   * for nothing typed, those used most), ranked as the page ranks its
+   * tools; each is kept in the item cache. Files take longer, and follow
+   * with `launcher:results`. Each part is timed by `trace`.
+   */
+  const mainSearch = (
+    { requestId, query, kinds }: SearchRequest,
+    trace: SearchTrace,
+  ): SearchResponse => {
+    // For a tool picked first: its files only, those Offlane made lately
+    // first, and no apps.
+    if (kinds) {
+      trace.time('files', () => files.search({ requestId, query, kinds }));
+      return {
+        requestId,
+        items: [],
+        outputs: trace.time('outputs', () => outputs.search(query, kinds)),
+      };
+    }
+    const { scope, text } = parseScope(query, {
+      clipboard: store.getSettings().clipboardHistory.enabled,
+    });
+    const only = (one: typeof scope) => scope === null || scope === one;
+    // An empty search, if not asked for, still ends the one before.
+    // Under "f ", filters narrow it, and with nothing typed the files
+    // opened lately are listed.
+    trace.time('files', () =>
+      files.search(
+        { requestId, query: only('files') ? text : '' },
+        scope === 'files',
+      ),
+    );
+    // Not those a run that ended lately made: its own row offers them.
+    const madeFiles = query.trim()
+      ? new Set<string>()
+      : quickRuns.finishedFiles();
+    const found = trace.time('outputs', () =>
+      scope === 'outputs'
+        ? outputs.search(text)
+        : query.trim()
+          ? []
+          : outputs
+              .suggested()
+              .filter(({ id }) => !madeFiles.has(id.slice('output:'.length))),
+    );
+    if (scope === 'clipboard') {
+      return {
+        requestId,
+        items: [],
+        clips: trace.time('clipboard', () => clipboardView.search(text)),
+      };
+    }
+    if (!only('apps')) return { requestId, items: [], outputs: found };
+    const appsFound = trace.time('apps', () =>
+      appSearch.search({ requestId, query: text }),
+    );
+    // Snippets and scripts too, ranked as the rest; not under "a ". And
+    // the Offlane Account command, while sign-in is on.
+    const more =
+      scope === null
+        ? [
+            ...trace.time('snippets', () => snippets.search(text)),
+            ...trace.time('pad', () => padRows.search(text)),
+            ...trace.time('scripts', () => scripts.search(text)),
+            ...trace.time('translate', () => translate.search(text)),
+            ...trace.time('windows', () => windows.search(text)),
+            ...trace.time('travel', () => travel.search(text)),
+            ...trace.time('account', () =>
+              accountRows(text, {
+                on: deps.accounts?.() ?? false,
+                learnt: { ...store.learnt(), aliases: bindings.aliases() },
+                pins: pins.state(),
+                now: Date.now(),
+              }),
+            ),
+          ]
+        : [];
+    // The person's scripts that take whatever is typed, after the rest.
+    const typed = scope === null && text.trim() ? scripts.fallbacks() : [];
+    return {
+      ...appsFound,
+      items: [...appsFound.items, ...more].sort(byScore),
+      outputs: found,
+      ...(typed.length > 0 && { fallbacks: typed }),
+    };
+  };
+
   return {
     start,
     screenJoined,
@@ -3451,73 +3550,18 @@ export function createLauncherService(
       counts.actions(request);
       return actions;
     },
-    // Apps matching what was typed (or, for nothing typed, those used
-    // most), ranked as the page ranks its tools; each is kept in the item
-    // cache. Files take longer, and follow with `launcher:results`.
-    search: (request) => {
-      const { requestId, query, kinds } = checkSearch(request);
-      // For a tool picked first: its files only, those Offlane made lately
-      // first, and no apps.
-      if (kinds) {
-        files.search({ requestId, query, kinds });
-        return { requestId, items: [], outputs: outputs.search(query, kinds) };
+    // Main search (see mainSearch), timed while the trace is on.
+    search: (request, given) => {
+      const checked = checkSearch(request);
+      const trace = given ?? tracer.start(checked.query, checked.traceId);
+      try {
+        return mainSearch(checked, trace);
+      } finally {
+        // A search's own trace ends as it answers, or as it fails.
+        if (!given) trace.sent();
       }
-      const { scope, text } = parseScope(query, {
-        clipboard: store.getSettings().clipboardHistory.enabled,
-      });
-      const only = (one: typeof scope) => scope === null || scope === one;
-      // An empty search, if not asked for, still ends the one before.
-      // Under "f ", filters narrow it, and with nothing typed the files
-      // opened lately are listed.
-      files.search(
-        { requestId, query: only('files') ? text : '' },
-        scope === 'files',
-      );
-      // Not those a run that ended lately made: its own row offers them.
-      const madeFiles = query.trim()
-        ? new Set<string>()
-        : quickRuns.finishedFiles();
-      const found =
-        scope === 'outputs'
-          ? outputs.search(text)
-          : query.trim()
-            ? []
-            : outputs
-                .suggested()
-                .filter(({ id }) => !madeFiles.has(id.slice('output:'.length)));
-      if (scope === 'clipboard') {
-        return { requestId, items: [], clips: clipboardView.search(text) };
-      }
-      if (!only('apps')) return { requestId, items: [], outputs: found };
-      const appsFound = appSearch.search({ requestId, query: text });
-      // Snippets and scripts too, ranked as the rest; not under "a ". And
-      // the Offlane Account command, while sign-in is on.
-      const more =
-        scope === null
-          ? [
-              ...snippets.search(text),
-              ...padRows.search(text),
-              ...scripts.search(text),
-              ...translate.search(text),
-              ...windows.search(text),
-              ...travel.search(text),
-              ...accountRows(text, {
-                on: deps.accounts?.() ?? false,
-                learnt: { ...store.learnt(), aliases: bindings.aliases() },
-                pins: pins.state(),
-                now: Date.now(),
-              }),
-            ]
-          : [];
-      // The person's scripts that take whatever is typed, after the rest.
-      const typed = scope === null && text.trim() ? scripts.fallbacks() : [];
-      return {
-        ...appsFound,
-        items: [...appsFound.items, ...more].sort(byScore),
-        outputs: found,
-        ...(typed.length > 0 && { fallbacks: typed }),
-      };
     },
+    traceSearch: (query, traceId) => tracer.start(query, traceId),
     cancelSearch: () => files.cancel(),
     dropViews: () => {
       files.cancel();

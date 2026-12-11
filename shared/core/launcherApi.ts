@@ -273,7 +273,9 @@ export interface LauncherMethods {
    *  `launcher:native-results` to the launcher's screen alone. `text: ""`
    *  answers the empty launcher. */
   'launcher.native.search': {
-    params: { text: string; seq: number };
+    /** `traceId`: the launcher's id for this search, 8 lowercase hex
+     *  characters, repeated in the core's trace line while it is on. */
+    params: { text: string; seq: number; traceId?: string };
     result: NativeSearchAnswer;
   };
   /** Every action for a row, for the ⌘K panel; with `filter`, only those

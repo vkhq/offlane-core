@@ -88,6 +88,7 @@ export type LauncherMethodsService = Pick<
   LauncherService,
   | 'state'
   | 'search'
+  | 'traceSearch'
   | 'cancelSearch'
   | 'searched'
   | 'shown'
@@ -625,13 +626,21 @@ const connection = (ctx: CallContext) => connectionOf(ctx.owner);
 /** A search to answer in order: what is typed, and which search this is,
  *  counted up by the face. */
 function checkNativeSearch(raw: unknown): Params<'launcher.native.search'> {
-  const { text: typed, seq } = only(raw, ['text', 'seq']);
+  const {
+    text: typed,
+    seq,
+    traceId: sentId,
+  } = only(raw, ['text', 'seq', 'traceId']);
   if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) {
     throw new Error('Invalid request');
   }
   // The service's own check of a search, length and all.
-  const { query } = checkSearch({ requestId: seq, query: typed });
-  return { text: query, seq };
+  const { query, traceId } = checkSearch({
+    requestId: seq,
+    query: typed,
+    ...(sentId !== undefined && { traceId: sentId }),
+  });
+  return { text: query, seq, ...(traceId !== undefined && { traceId }) };
 }
 
 /** What comes of a run, with what ⌘↵ runs on a pushed list's rows and what
@@ -755,38 +764,46 @@ export function launcherMethods({
     launcherMethod(
       'launcher.native.search',
       checkNativeSearch,
-      ({ text: query, seq }, ctx) => {
+      ({ text: query, seq, traceId }, ctx) => {
         views(ctx);
-        // Asked of the service as the page asks it; the files it finds
-        // later come with its own request's id, which is this search's.
-        // While something is held nothing is searched for: only what can
-        // be done with it is listed.
-        const state = service.state();
-        const { shown, held } = screens.told();
-        const main = service.search({
-          requestId: seq,
-          query: held ? '' : query,
-        });
-        const typed =
-          held && held.what === 'files' && query.trim()
-            ? service.typed({ requestId: seq, text: query })
-            : null;
-        const tools = ordered.tools();
-        const at = now();
-        return screens.ordered(connection(ctx), seq, seq, (files) =>
-          orderedAnswer({
-            query,
-            now: at,
-            state,
-            tools,
-            main,
-            files,
-            shown,
-            held,
-            typed,
-            toolAction: ordered.toolAction,
-          }),
-        );
+        // Timed from here to the first answer, while the trace is on.
+        const trace = service.traceSearch(query, traceId);
+        try {
+          // Asked of the service as the page asks it; the files it finds
+          // later come with its own request's id, which is this search's.
+          // While something is held nothing is searched for: only what
+          // can be done with it is listed.
+          const state = service.state();
+          const { shown, held } = screens.told();
+          const main = service.search(
+            { requestId: seq, query: held ? '' : query },
+            trace,
+          );
+          const typed =
+            held && held.what === 'files' && query.trim()
+              ? service.typed({ requestId: seq, text: query })
+              : null;
+          const tools = ordered.tools();
+          const at = now();
+          return trace.time('order', () =>
+            screens.ordered(connection(ctx), seq, seq, (files) =>
+              orderedAnswer({
+                query,
+                now: at,
+                state,
+                tools,
+                main,
+                files,
+                shown,
+                held,
+                typed,
+                toolAction: ordered.toolAction,
+              }),
+            ),
+          );
+        } finally {
+          trace.sent();
+        }
       },
     ),
     launcherMethod('launcher.cancel', none, (_, ctx) => {

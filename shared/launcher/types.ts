@@ -295,6 +295,9 @@ export interface SearchRequest {
   /** Only files of these kinds, for a tool picked first: no apps, and no
    *  folders. Checked in main. */
   kinds?: FileKind[];
+  /** The launcher's id for this search, 8 lowercase hex characters,
+   *  repeated in the core's trace line while the trace is on. */
+  traceId?: string;
 }
 
 /** Main's answer: its apps, scored as rank() and suggest() score. */

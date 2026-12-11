@@ -13,6 +13,7 @@ import {
   suggestScored,
 } from '../../shared/launcher/rank';
 import { checkKinds } from '../../shared/launcher/toolFirst';
+import { isTraceId } from '../../shared/launcher/trace';
 import type {
   LauncherItem,
   ScoredItem,
@@ -170,13 +171,19 @@ export class AppSearch {
   }
 }
 
-/** A search request, checked: a whole-number id and a query of sane
- *  length. Anything else is refused. */
+/** A search request, checked: a whole-number id, a query of sane length
+ *  and, if sent, a trace id of its shape. Anything else is refused. */
 export function checkSearch(request: unknown): SearchRequest {
   if (!request || typeof request !== 'object') throw new Error('Not a search');
-  const { requestId, query, kinds } = request as Record<string, unknown>;
+  const { requestId, query, kinds, traceId } = request as Record<
+    string,
+    unknown
+  >;
   if (!Number.isSafeInteger(requestId)) throw new Error('Not a search');
   if (typeof query !== 'string' || query.length > MAX_QUERY) {
+    throw new Error('Not a search');
+  }
+  if (traceId !== undefined && !isTraceId(traceId)) {
     throw new Error('Not a search');
   }
   const only = checkKinds(kinds);
@@ -184,5 +191,6 @@ export function checkSearch(request: unknown): SearchRequest {
     requestId: requestId as number,
     query,
     ...(only && { kinds: only }),
+    ...(traceId !== undefined && { traceId }),
   };
 }
