@@ -11,9 +11,11 @@ import { checkItemId } from '../../../shared/launcher/commands';
 import type { RunningApp } from '../../../shared/launcher/appActions';
 import type { Effect } from '../../../shared/launcher/effects';
 import {
+  normalize,
   rank,
   type RankContext,
   rankScored,
+  titleHolds,
 } from '../../../shared/launcher/rank';
 import {
   optionItem,
@@ -25,6 +27,7 @@ import {
   findOptions,
   optionEntries,
   SETTING_RESULTS,
+  settleSettingRows,
 } from '../../../shared/launcher/settingsSearch';
 import { settingItems } from '../../../shared/launcher/settingsPanes';
 import type { LauncherItem } from '../../../shared/launcher/types';
@@ -43,6 +46,8 @@ import {
   orderedAnswer,
 } from '../../../src/launcher/ordered';
 
+const ACCESSIBILITY = 'com.apple.Accessibility-Settings.extension';
+const DESKTOP = 'com.apple.Desktop-Settings.extension';
 const MENU_BAR = 'com.apple.ControlCenter-Settings.extension';
 const DISPLAYS = 'com.apple.Displays-Settings.extension';
 const TRACKPAD = 'com.apple.Trackpad-Settings.extension';
@@ -71,8 +76,23 @@ const NATURAL = option(TRACKPAD, 'Trackpad', 'Natural scrolling', {
   strong: false,
 });
 
+// A label picked by the loose rule, and a search term that has its words
+// in its index, as macOS 27 gives them.
+const HOT_CORNERS = option(DESKTOP, 'Desktop & Dock', 'Hot Corners', {
+  id: `setting:${DESKTOP}/HOT_CORNERS`,
+  anchor: 'HotCorners',
+  strong: false,
+});
+const DWELL_CORNERS = option(ACCESSIBILITY, 'Accessibility', 'Dwell Corners', {
+  id: `setting:${ACCESSIBILITY}?DwellCorners`,
+  anchor: 'DwellCorners',
+  keywords: ['hot corners', 'dwell'],
+});
+
 const OPTIONS: SettingOption[] = [
   NIGHT_SHIFT,
+  HOT_CORNERS,
+  DWELL_CORNERS,
   BACKGROUND,
   NATURAL,
   option(MENU_BAR, 'Menu Bar', 'Automatically hide and show the menu bar'),
@@ -113,6 +133,34 @@ describe('finding options', () => {
     assert.ok(
       found.indexOf('Tap to click') < found.indexOf('Tracking speed'),
       found.join(', '),
+    );
+  });
+
+  test('one whose title holds what is typed comes above those found by their words', () => {
+    assert.deepEqual(titles(findOptions('hot corners', entries, LEARNT)), [
+      'Hot Corners',
+      'Dwell Corners',
+    ]);
+    // Even where the other is used, and for every limit.
+    const used: RankContext = {
+      ...LEARNT,
+      frecency: { [DWELL_CORNERS.id]: [50, LEARNT.now] },
+    };
+    assert.deepEqual(titles(findOptions('hot corners', entries, used)), [
+      'Hot Corners',
+      'Dwell Corners',
+    ]);
+    assert.deepEqual(titles(findOptions('hot corners', entries, used, 1)), [
+      'Hot Corners',
+    ]);
+    // An alias typed whole still wins.
+    const named: RankContext = {
+      ...LEARNT,
+      aliases: { [DWELL_CORNERS.id]: 'hot corners' },
+    };
+    assert.equal(
+      findOptions('hot corners', entries, named)[0]?.id,
+      DWELL_CORNERS.id,
     );
   });
 
@@ -178,13 +226,31 @@ describe('finding options', () => {
             context.aliases[item.id] === query
               ? score
               : score * 0.8,
+          tier:
+            context.aliases[item.id] === query
+              ? -1
+              : titleHolds(normalize(query), normalize(item.title))
+                ? 0
+                : 1,
         }))
         .sort(
           (a, b) =>
-            b.score - a.score || a.item.title.localeCompare(b.item.title),
+            a.tier - b.tier ||
+            b.score - a.score ||
+            a.item.title.localeCompare(b.item.title),
         )
         .map(({ item }) => item.id);
-    for (const query of ['s', 'sh', 'menu bar', 'menubar', 'mb', 'zz', '7']) {
+    for (const query of [
+      's',
+      'sh',
+      'menu bar',
+      'menubar',
+      'mb',
+      'zz',
+      '7',
+      'more',
+      'sound more',
+    ]) {
       for (const limit of [1, 5, 40]) {
         assert.deepEqual(
           findOptions(query, index, context, limit).map(({ id }) => id),
@@ -239,8 +305,11 @@ describe('the System Settings section', () => {
       'System Settings',
       'Use “night” with…',
     ]);
+    // Displays has "night shift" among its words: it follows the option
+    // whose title starts with what is typed.
     assert.deepEqual(titles(found.sections.at(-2)?.items ?? []), [
       'Night Shift',
+      'Displays',
     ]);
     assert.ok(found.footers[NIGHT_SHIFT.id]);
 
@@ -252,6 +321,61 @@ describe('the System Settings section', () => {
       withApps.sections.map(({ heading }) => heading),
       ['Results', 'System Settings', 'Use “displays” with…'],
     );
+  });
+
+  test('an option whose title holds what is typed comes above a pane found by its words', () => {
+    // Displays has "night shift" among its words; the option is titled so.
+    const found = answer('night shift', {
+      items: [],
+      settings: settings('night shift'),
+    });
+    const rows = found.sections.flatMap(({ items }) => items);
+    const night = rows.findIndex(({ id }) => id === NIGHT_SHIFT.id);
+    const displays = rows.findIndex(({ id }) => id === `setting:${DISPLAYS}`);
+    assert.ok(night >= 0 && displays > night, titles(rows).join(', '));
+    assert.deepEqual(
+      titles(
+        found.sections.find(({ heading }) => heading === 'System Settings')
+          ?.items ?? [],
+      ),
+      ['Night Shift', 'Displays'],
+    );
+    assert.ok(found.footers[`setting:${DISPLAYS}`]);
+  });
+
+  test('a pane found by its words stays in the results where no option’s title holds what is typed', () => {
+    const found = answer('monitor', { items: [], settings: [] });
+    assert.equal(found.sections[0].heading, 'Results');
+    assert.ok(
+      found.sections[0].items.some(({ id }) => id === `setting:${DISPLAYS}`),
+    );
+    // Nor is it moved below an option found only by its words.
+    const { results, options } = settleSettingRows(
+      'night shift',
+      settingItems.filter(({ id }) => id === `setting:${DISPLAYS}`),
+      [optionItem({ ...NIGHT_SHIFT, title: 'Colour temperature' })],
+    );
+    assert.deepEqual(titles(results), ['Displays']);
+    assert.deepEqual(titles(options), ['Colour temperature']);
+  });
+
+  test('a pane whose title holds what is typed stays above the options', () => {
+    const found = answer('displays', {
+      items: [],
+      settings: [optionItem(NIGHT_SHIFT)],
+    });
+    assert.equal(found.sections[0].items[0]?.id, `setting:${DISPLAYS}`);
+  });
+
+  test('a pane whose alias is typed whole is never moved', () => {
+    const { results, options } = settleSettingRows(
+      'night shift',
+      settingItems.filter(({ id }) => id === `setting:${DISPLAYS}`),
+      [optionItem(NIGHT_SHIFT)],
+      `setting:${DISPLAYS}`,
+    );
+    assert.deepEqual(titles(results), ['Displays']);
+    assert.deepEqual(titles(options), ['Night Shift']);
   });
 
   test('lists five at most', () => {

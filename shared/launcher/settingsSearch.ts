@@ -12,13 +12,15 @@ import {
   byScore,
   isAlias,
   matchNormalized,
+  matchesTitle,
   MIN_MATCH,
   type RankContext,
   rankScored,
+  titleHolds,
 } from './rank';
 import { optionItem, type SettingOption } from './settingsOptions';
 import { isSettingId, settingItems } from './settingsPanes';
-import type { LauncherItem, ScoredItem } from './types';
+import type { LauncherItem } from './types';
 
 /** How many options the main search lists, at most. */
 export const SETTING_RESULTS = 5;
@@ -128,8 +130,10 @@ function learntIds(text: string, context: RankContext): Set<string> {
  * The options that match what is typed, best first, at most `limit`: by
  * the prefix rules (matchNormalized), raised by use as every row is
  * (rankScored), one picked by the loose rule counting less than one that
- * isn't. An option whose alias is typed whole comes first. None for
- * nothing typed.
+ * isn't. An option whose alias is typed whole comes first; then those whose
+ * title holds what is typed, above those found only by their words,
+ * whatever their weight or use ("hot corners" lists Hot Corners above an
+ * option that has it among its words). None for nothing typed.
  *
  * There may be thousands, so only those that could match are matched, and
  * only those use has raised, with the best few of the rest, are ranked in
@@ -147,9 +151,12 @@ export function findOptions(
   const squashed = squash(query);
   const learnt = learntIds(text, context);
   const weight = (entry: OptionEntry) => (entry.strong ? 1 : WEAK_WEIGHT);
+  // 0 for an option whose title holds what is typed, 1 for one found only
+  // by its words: compared before the score.
+  const tier = (entry: OptionEntry) => (titleHolds(query, entry.title) ? 0 : 1);
 
   const raised: OptionEntry[] = [];
-  const plain: { entry: OptionEntry; score: number }[] = [];
+  const plain: { entry: OptionEntry; tier: number; score: number }[] = [];
   for (const entry of entries) {
     if (learnt.has(entry.item.id)) {
       raised.push(entry);
@@ -157,16 +164,21 @@ export function findOptions(
     }
     if (!couldMatch(entry, query, squashed)) continue;
     const match = matchNormalized(query, entry);
-    if (match >= MIN_MATCH) plain.push({ entry, score: match * weight(entry) });
+    if (match >= MIN_MATCH) {
+      plain.push({ entry, tier: tier(entry), score: match * weight(entry) });
+    }
   }
   const best = plain
-    .sort((a, b) => b.score - a.score || a.entry.order - b.entry.order)
+    .sort(
+      (a, b) =>
+        a.tier - b.tier || b.score - a.score || a.entry.order - b.entry.order,
+    )
     .slice(0, limit)
     .map(({ entry }) => entry);
 
   const chosen = [...raised, ...best];
   const byItem = new Map(chosen.map((entry) => [entry.item, entry]));
-  const scored: ScoredItem[] = rankScored(
+  const scored = rankScored(
     text,
     chosen.map(({ item }) => item),
     { ...context, strictness: 'strict' },
@@ -180,10 +192,46 @@ export function findOptions(
     const entry = byItem.get(item);
     // Typed whole, an alias wins whatever the option is.
     const named = isAlias(text, context.aliases?.[item.id]);
-    return { item, score: entry && !named ? score * weight(entry) : score };
+    return {
+      item,
+      score: entry && !named ? score * weight(entry) : score,
+      tier: named || !entry ? -1 : tier(entry),
+    };
   });
   return scored
-    .sort(byScore)
+    .sort((a, b) => a.tier - b.tier || byScore(a, b))
     .slice(0, limit)
     .map(({ item }) => item);
+}
+
+/**
+ * The results and the System Settings section, with every row whose title
+ * holds what is typed above every row found only by its words: a pane
+ * listed by hand that is found only by its words ("night shift" finds
+ * Displays) leaves the results for the section, after the options whose
+ * title holds it (Night Shift) and before the rest. Where no option's title
+ * holds it, nothing moves. `keep` is a row that stays where it is, as one
+ * whose alias was typed whole does.
+ */
+export function settleSettingRows(
+  text: string,
+  results: readonly LauncherItem[],
+  options: readonly LauncherItem[],
+  keep?: string,
+): { results: LauncherItem[]; options: LauncherItem[] } {
+  const titled = options.filter(({ title }) => matchesTitle(text, title));
+  if (titled.length === 0)
+    return { results: [...results], options: [...options] };
+  const moved = results.filter(
+    ({ id, title }) =>
+      id !== keep && isSettingId(id) && !matchesTitle(text, title),
+  );
+  return {
+    results: results.filter((item) => !moved.includes(item)),
+    options: [
+      ...titled,
+      ...moved,
+      ...options.filter((item) => !titled.includes(item)),
+    ],
+  };
 }

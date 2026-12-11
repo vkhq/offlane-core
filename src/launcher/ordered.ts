@@ -70,7 +70,10 @@ import {
   suggestScored,
 } from '../../shared/launcher/rank';
 import { settingItems } from '../../shared/launcher/settingsPanes';
-import { SETTING_RESULTS } from '../../shared/launcher/settingsSearch';
+import {
+  SETTING_RESULTS,
+  settleSettingRows,
+} from '../../shared/launcher/settingsSearch';
 import {
   AUTOMATION_REFUSED_ID,
   isSystemCommand,
@@ -592,11 +595,25 @@ function listedSections(input: OrderedInput): Section[] {
         },
       ]
     : [];
-  const hits = [
+  const found = [
     ...named,
     ...link,
     ...list.filter(({ id }) => id !== named[0]?.id),
   ];
+  // Options inside System Settings, after the apps and commands, as there
+  // are thousands: a few, best first, none already listed. A pane listed by
+  // hand that is found only by its words goes after the options whose title
+  // holds what is typed.
+  const { results: hits, options } = settleSettingRows(
+    text,
+    found,
+    scope
+      ? []
+      : (input.main.settings ?? [])
+          .filter(({ id }) => !found.some((hit) => hit.id === id))
+          .slice(0, SETTING_RESULTS),
+    named[0]?.id,
+  );
   const suggested = new Set(list.map(({ id }) => id));
   return searching
     ? [
@@ -607,16 +624,7 @@ function listedSections(input: OrderedInput): Section[] {
           items: calc ? [answerItem(calc, state.numbers)] : [],
         },
         { heading: 'Results', items: hits },
-        // Options inside System Settings, after the apps and commands, as
-        // there are thousands: a few, best first, none already listed.
-        {
-          heading: 'System Settings',
-          items: scope
-            ? []
-            : (input.main.settings ?? [])
-                .filter(({ id }) => !hits.some((hit) => hit.id === id))
-                .slice(0, SETTING_RESULTS),
-        },
+        { heading: 'System Settings', items: options },
         {
           heading: `Use “${text.trim()}” with…`,
           // Whatever was typed can always be used some other way, in the
