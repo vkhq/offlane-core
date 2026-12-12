@@ -16,6 +16,9 @@ export type RunOptions = {
   /** Folders to put at the front of PATH. */
   prependPath?: string[];
   cwd?: string;
+  /** The signal a stop sends first: SIGINT unless said. A program that
+   *  tidies up on SIGTERM (offlane-raw) is sent that. */
+  stopSignal?: NodeJS.Signals;
 };
 
 export type RunResult = {
@@ -30,6 +33,11 @@ export type RunResult = {
 const stderrLimit = 50;
 
 /** Buffers a byte stream into lines, even when a chunk splits a character. */
+/** The longest line kept whole: a program that writes more without a
+ *  newline has it given as lines of this length, so what is held while
+ *  waiting for one never grows without end. */
+const MAX_LINE = 1024 * 1024;
+
 function lineSplitter(onLine: (line: string) => void) {
   const decoder = new StringDecoder('utf8');
   let carry = '';
@@ -41,6 +49,10 @@ function lineSplitter(onLine: (line: string) => void) {
         const line = carry.slice(0, nl).replace(/\r/g, '');
         carry = carry.slice(nl + 1);
         if (line.length > 0) onLine(line);
+      }
+      while (carry.length > MAX_LINE) {
+        onLine(carry.slice(0, MAX_LINE).replace(/\r/g, ''));
+        carry = carry.slice(MAX_LINE);
       }
     },
     end() {
@@ -54,10 +66,13 @@ function lineSplitter(onLine: (line: string) => void) {
 /**
  * Kills a process and everything it started. On Windows `taskkill /T` walks
  * the tree; elsewhere the child leads its own process group, so signalling
- * the negative pid reaches the group. SIGINT first, so yt-dlp stops like
- * Ctrl+C with its .part files intact; SIGKILL after 3 s.
+ * the negative pid reaches the group. SIGINT first (or `first`), so yt-dlp
+ * stops like Ctrl+C with its .part files intact; SIGKILL after 3 s.
  */
-export function killTree(child: ChildProcess): void {
+export function killTree(
+  child: ChildProcess,
+  first: NodeJS.Signals = 'SIGINT',
+): void {
   const pid = child.pid;
   if (pid === undefined || child.exitCode !== null) return;
 
@@ -74,7 +89,7 @@ export function killTree(child: ChildProcess): void {
       // Already gone.
     }
   };
-  signalGroup('SIGINT');
+  signalGroup(first);
   const force = setTimeout(() => signalGroup('SIGKILL'), 3000);
   force.unref();
   child.once('exit', () => clearTimeout(force));
@@ -133,7 +148,7 @@ export function run(
 
     const abort = () => {
       killed = true;
-      killTree(child);
+      killTree(child, opts.stopSignal);
     };
     if (opts.signal) {
       if (opts.signal.aborted) abort();

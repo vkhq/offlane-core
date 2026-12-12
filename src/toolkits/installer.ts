@@ -14,11 +14,18 @@
 // small marker, <root>/.resume-<id>, naming the variant, and the next launch
 // starts it again (see `interrupted`). Its partial files are swept then too.
 //
+// An archive marked optional (offlane-raw, in the Media toolkit) is fetched,
+// checked and run on its own, in a folder of its own, and only then put
+// with the rest: if any of that fails, the toolkit is installed without it,
+// and its state says so in words. A build that lacks only such a program
+// can be brought up to date by fetching just that archive (`addPrograms`):
+// the build in use is copied into a new folder, never changed where it is.
+//
 // No Electron import, so the integration tests can use it with plain Node.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { constants, createReadStream, createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -176,18 +183,90 @@ export class ToolkitInstaller extends EventEmitter<{
 
   /**
    * Installs `variant` of a toolkit from the first of `releases` that
-   * answers; resolves with what is now installed.
+   * answers; resolves with what is now installed. One of its optional
+   * programs that couldn't be had is left out, and the state says so.
    */
   async install(
     id: ToolkitId,
     variant: string,
     releases: ToolkitRelease[],
   ): Promise<InstalledToolkit> {
-    if (this.controllers.has(id)) {
-      throw new Error('This toolkit is already being installed.');
-    }
     if (releases.length === 0) {
       throw new Error('This toolkit isn’t offered for this computer.');
+    }
+    return this.staged(id, variant, (staging, signal) =>
+      this.installFrom(id, variant, releases, staging, signal),
+    );
+  }
+
+  /**
+   * Brings the build in use up to `release` by adding the programs it
+   * lacks, `missing`, from only the archives that give them: for a build
+   * of the same variant and version that came without them. Anything
+   * short of all of them installed is an error, and the build in use is
+   * left as it was.
+   */
+  async addPrograms(
+    id: ToolkitId,
+    release: ToolkitRelease,
+    current: InstalledToolkit,
+    missing: readonly string[],
+  ): Promise<InstalledToolkit> {
+    return this.staged(id, current.variant, async (staging, signal) => {
+      const dir = path.join(staging, randomUUID());
+      const out = path.join(dir, 'out');
+      await fs.mkdir(dir, { recursive: true });
+      // A copy of the build in use, cloned where the disk can, so the
+      // programs it has aren't downloaded again.
+      await fs.cp(current.dir, out, {
+        recursive: true,
+        verbatimSymlinks: true,
+        errorOnExist: true,
+        force: false,
+        mode: constants.COPYFILE_FICLONE,
+      });
+      const archives = release.archives.filter((archive) =>
+        archive.provides?.some((name) => missing.includes(name)),
+      );
+      if (archives.length === 0) throw new Error('There is nothing to add.');
+      const fetched = await this.fetchArchives(
+        id,
+        release,
+        archives,
+        dir,
+        out,
+        signal,
+      );
+      // An update that couldn't add what it was for changes nothing.
+      const skipped = fetched.skipped[0];
+      if (skipped) throw new Error(addedWords(skipped.archive, skipped.why));
+      const added = Object.fromEntries(
+        fetched.provided.map((name) => [name, release.binaries[name]]),
+      );
+      return {
+        installed: await this.activate(id, current.variant, release, out, {
+          ...current.binaries,
+          ...added,
+        }),
+        left: null,
+      };
+    });
+  }
+
+  /**
+   * Runs `work` with a staging folder and a way to cancel it, noted so a
+   * quit resumes it, and clears up after it however it ends.
+   */
+  private async staged(
+    id: ToolkitId,
+    variant: string,
+    work: (
+      staging: string,
+      signal: AbortSignal,
+    ) => Promise<{ installed: InstalledToolkit; left: string | null }>,
+  ): Promise<InstalledToolkit> {
+    if (this.controllers.has(id)) {
+      throw new Error('This toolkit is already being installed.');
     }
     const controller = new AbortController();
     this.controllers.set(id, controller);
@@ -197,14 +276,11 @@ export class ToolkitInstaller extends EventEmitter<{
       // Removed again however this ends, unless the app is quitting. Written
       // whole, so a core killed as it writes it still resumes the variant.
       await writeTextAtomic(this.resumeFile(id), variant);
-      const installed = await this.installFrom(
+      const { installed, left } = await work(staging, controller.signal);
+      this.setState(
         id,
-        variant,
-        releases,
-        staging,
-        controller.signal,
+        left ? { state: 'error', message: left } : { state: 'idle' },
       );
-      this.setState(id, { state: 'idle' });
       return installed;
     } catch (error) {
       const canceled = controller.signal.aborted;
@@ -241,14 +317,32 @@ export class ToolkitInstaller extends EventEmitter<{
     releases: ToolkitRelease[],
     staging: string,
     signal: AbortSignal,
-  ) {
+  ): Promise<{ installed: InstalledToolkit; left: string | null }> {
     let lastError: unknown = null;
     for (const release of releases) {
       const dir = path.join(staging, randomUUID());
       try {
-        const out = await this.fetchRelease(id, release, dir, signal);
+        const out = path.join(dir, 'out');
+        await fs.mkdir(out, { recursive: true });
+        const fetched = await this.fetchArchives(
+          id,
+          release,
+          release.archives,
+          dir,
+          out,
+          signal,
+        );
         await this.check(id, release, out, signal);
-        return await this.activate(id, variant, release, out);
+        // A program left out is left out of the pointer too.
+        const binaries = Object.fromEntries(
+          Object.entries(release.binaries).filter(
+            ([name]) => !fetched.leftOut.includes(name),
+          ),
+        );
+        return {
+          installed: await this.activate(id, variant, release, out, binaries),
+          left: fetched.left,
+        };
       } catch (error) {
         if (!(error instanceof SourceGone)) throw error;
         lastError = error;
@@ -257,73 +351,145 @@ export class ToolkitInstaller extends EventEmitter<{
     throw lastError ?? new Error('No download source answered.');
   }
 
-  /** Downloads, checks and unpacks every archive of a release; resolves with
-   *  the folder laid out as the toolkit will be. */
-  private async fetchRelease(
+  /**
+   * Downloads, checks and unpacks `archives` of a release into `out`, laid
+   * out as the toolkit will be. An optional one that can't be had is left
+   * out, with the programs it provides (`leftOut`) and the words why
+   * (`left`); one that is had is run first, in a folder of its own, and
+   * its programs are `provided`.
+   */
+  private async fetchArchives(
     id: ToolkitId,
     release: ToolkitRelease,
+    archives: readonly ToolkitArchive[],
     dir: string,
+    out: string,
     signal: AbortSignal,
-  ): Promise<string> {
+  ): Promise<{
+    leftOut: string[];
+    left: string | null;
+    provided: string[];
+    skipped: { archive: ToolkitArchive; why: Skipped['skipped'] }[];
+  }> {
     const downloads = path.join(dir, 'downloads');
     await fs.mkdir(downloads, { recursive: true });
 
-    const total = release.archives.reduce((sum, item) => sum + item.size, 0);
+    const total = archives.reduce((sum, item) => sum + item.size, 0);
     let received = 0;
     this.setState(id, { state: 'downloading', received, total });
-    const files: string[] = [];
-    for (const [index, archive] of release.archives.entries()) {
+    /** Each archive's file, or why an optional one was left out. */
+    const files: (string | Skipped)[] = [];
+    for (const [index, archive] of archives.entries()) {
       const file = path.join(
         downloads,
         `${index}-${path.basename(new URL(archive.url).pathname)}`,
       );
-      await this.download(archive.url, file, signal, (bytes) => {
-        received += bytes;
-        this.setState(id, { state: 'downloading', received, total });
-      });
-      files.push(file);
+      try {
+        await this.download(archive.url, file, signal, (bytes) => {
+          received += bytes;
+          this.setState(id, { state: 'downloading', received, total });
+        });
+        files.push(file);
+      } catch (error) {
+        if (signal.aborted || !archive.optional) throw error;
+        console.error('[toolkits] an optional download failed:', error);
+        files.push({ skipped: 'download' });
+      }
     }
 
     this.setState(id, { state: 'verifying' });
-    for (const [index, archive] of release.archives.entries()) {
-      const expected = await this.expectedHash(archive, signal);
-      const actual = await sha256File(files[index]);
-      if (actual !== expected) {
-        throw new Error(
-          `The download from ${release.host} didn’t match its checksum, so it wasn’t installed.`,
-        );
+    for (const [index, archive] of archives.entries()) {
+      const file = files[index];
+      if (typeof file !== 'string') continue;
+      const expected = await this.expectedHash(archive, signal).catch(
+        (error: unknown) => {
+          if (signal.aborted || !archive.optional) throw error;
+          return null;
+        },
+      );
+      const actual = await sha256File(file);
+      if (actual === expected) continue;
+      if (archive.optional) {
+        files[index] = { skipped: 'checksum' };
+        continue;
       }
+      throw new Error(
+        `The download from ${release.host} didn’t match its checksum, so it wasn’t installed.`,
+      );
     }
 
     this.setState(id, { state: 'extracting' });
-    const out = path.join(dir, 'out');
-    await fs.mkdir(out);
-    for (const [index, archive] of release.archives.entries()) {
+    const optionalChecks = new Set(
+      archives.flatMap((archive) => archive.provides ?? []),
+    );
+    for (const [index, archive] of archives.entries()) {
       if (signal.aborted) throw new InstallCanceled();
+      const file = files[index];
+      if (typeof file !== 'string') continue;
       const unpacked = path.join(dir, 'unpacked', String(index));
       await fs.mkdir(unpacked, { recursive: true });
-      await unpack(files[index], unpacked);
-      await place(archive, unpacked, out);
+      if (!archive.optional) {
+        await unpack(file, unpacked);
+        await place(archive, unpacked, out);
+        continue;
+      }
+      // Laid out, made runnable and run in a folder of its own, then put
+      // with the rest only if all of that went well.
+      const own = path.join(dir, 'own', String(index));
+      await fs.mkdir(own, { recursive: true });
+      try {
+        await unpack(file, unpacked);
+        await place(archive, unpacked, own);
+        await runnable(release.binaries, archive.provides ?? [], own);
+        this.setState(id, { state: 'checking' });
+        for (const check of release.checks) {
+          if (!archive.provides?.includes(check.binary)) continue;
+          await runCheck(check, release.binaries, own, signal);
+        }
+        await mergeInto(own, out);
+      } catch (error) {
+        if (signal.aborted) throw new InstallCanceled();
+        console.error('[toolkits] an optional program was left out:', error);
+        files[index] = { skipped: 'run' };
+      }
+      this.setState(id, { state: 'extracting' });
     }
 
-    for (const file of Object.values(release.binaries)) {
-      const full = inside(out, file);
-      try {
-        await fs.access(full);
-      } catch {
-        throw new Error(`The download has no ${path.basename(file)}.`);
+    const leftOut: string[] = [];
+    const provided: string[] = [];
+    const skipped: { archive: ToolkitArchive; why: Skipped['skipped'] }[] = [];
+    for (const [index, archive] of archives.entries()) {
+      const file = files[index];
+      const names = archive.provides ?? [];
+      if (typeof file === 'string') {
+        provided.push(...names);
+        continue;
       }
-      if (process.platform !== 'win32') await fs.chmod(full, 0o755);
+      leftOut.push(...names);
+      skipped.push({ archive, why: file.skipped });
     }
+    const left = skipped[0]
+      ? leftOutWords(skipped[0].archive, skipped[0].why)
+      : null;
+    await runnable(
+      release.binaries,
+      Object.keys(release.binaries).filter(
+        (name) =>
+          !leftOut.includes(name) &&
+          (!optionalChecks.has(name) || provided.includes(name)),
+      ),
+      out,
+    );
     if (process.platform === 'darwin') {
       // Only set when a browser saved the file, but cleared anyway: a
       // quarantined program (or library it loads) is refused when spawned.
       spawnSync('xattr', ['-dr', 'com.apple.quarantine', out]);
     }
-    return out;
+    return { leftOut, left, provided, skipped };
   }
 
-  /** Runs each program as the release says, before anything switches. */
+  /** Runs each program as the release says, before anything switches: all
+   *  but those an optional archive gives, which were run on their own. */
   private async check(
     id: ToolkitId,
     release: ToolkitRelease,
@@ -331,18 +497,26 @@ export class ToolkitInstaller extends EventEmitter<{
     signal: AbortSignal,
   ) {
     this.setState(id, { state: 'checking' });
+    const own = new Set(
+      release.archives
+        .filter((archive) => archive.optional)
+        .flatMap((archive) => archive.provides ?? []),
+    );
     for (const check of release.checks) {
+      if (own.has(check.binary)) continue;
       if (signal.aborted) throw new InstallCanceled();
       await runCheck(check, release.binaries, out, signal);
     }
   }
 
-  /** Moves the checked build into place and switches jobs over to it. */
+  /** Moves the checked build into place and switches jobs over to it, as
+   *  having `binaries`. */
   private async activate(
     id: ToolkitId,
     variant: string,
     release: ToolkitRelease,
     out: string,
+    binaries: Record<string, string>,
   ): Promise<InstalledToolkit> {
     const folder = `${variant}-${release.version.replace(/[^\w.-]/g, '_')}-${Date.now()}`;
     const target = path.join(this.store.dirOf(id), folder);
@@ -352,7 +526,7 @@ export class ToolkitInstaller extends EventEmitter<{
       variant,
       version: release.version,
       dir: folder,
-      binaries: release.binaries,
+      binaries,
       size,
     });
     // A job under way may still be using the old build: it is deleted by
@@ -507,6 +681,73 @@ function keepStreamsResumable(_entry: unknown, zipfile: ZipFile) {
     });
     return stream;
   };
+}
+
+/** Why an optional archive was left out. */
+type Skipped = { skipped: 'download' | 'checksum' | 'run' };
+
+const skippedWhy: Record<Skipped['skipped'], string> = {
+  download: 'couldn’t be downloaded',
+  checksum: 'didn’t match its checksum when downloaded',
+  run: 'doesn’t run on this Mac',
+};
+
+/** What an install that left out an optional archive says: it worked, and
+ *  what it is without. */
+export const leftOutWords = (
+  archive: ToolkitArchive,
+  why: Skipped['skipped'],
+) =>
+  `Installed without ${archive.label ?? 'one of its programs'}, which ${skippedWhy[why]}. Everything else works as before.`;
+
+/** What an update that was to add an optional archive's programs says
+ *  when it can't: nothing changed. */
+export const addedWords = (archive: ToolkitArchive, why: Skipped['skipped']) =>
+  `Nothing changed: ${archive.label ?? 'the new program'} ${skippedWhy[why]}.`;
+
+/** Makes the programs `names` of `binaries` runnable in `out`; throws, in
+ *  words, if one isn't there. */
+async function runnable(
+  binaries: Record<string, string>,
+  names: readonly string[],
+  out: string,
+) {
+  for (const name of names) {
+    const file = binaries[name];
+    if (file === undefined) continue;
+    const full = inside(out, file);
+    try {
+      // Only a plain file: a link could point anywhere.
+      if (!(await fs.lstat(full)).isFile()) throw new Error('Not a file');
+    } catch {
+      throw new Error(`The download has no ${path.basename(file)}.`);
+    }
+    await fs.chmod(full, 0o755);
+  }
+}
+
+/**
+ * Moves everything in `from` into `to`, folder by folder, as one archive's
+ * files join the toolkit's (offlane-raw's licences beside FFmpeg's). A file
+ * already there is never replaced: if any would be, nothing is moved.
+ */
+export async function mergeInto(from: string, to: string): Promise<void> {
+  const moves: [string, string][] = [];
+  const plan = async (source: string, target: string) => {
+    for (const entry of await fs.readdir(source, { withFileTypes: true })) {
+      const there = path.join(target, entry.name);
+      const existing = await fs.lstat(there).catch(() => null);
+      if (!existing) {
+        moves.push([path.join(source, entry.name), there]);
+      } else if (entry.isDirectory() && existing.isDirectory()) {
+        await plan(path.join(source, entry.name), there);
+      } else {
+        throw new Error(`The download has two files called ${entry.name}.`);
+      }
+    }
+  };
+  await plan(from, to);
+  for (const [source, target] of moves) await fs.rename(source, target);
 }
 
 /** Moves an unpacked archive's files into the toolkit's folder. */

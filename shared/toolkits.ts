@@ -48,6 +48,12 @@ export type ToolkitVariantOffer = {
   license?: { name: string; url: string };
   /** Installed when no variant is named. */
   default: boolean;
+  /**
+   * What of `size` is a program the toolkit can do without, which comes
+   * with it on some Macs (LibRaw, the camera RAW reader, in the Media
+   * toolkit on Apple silicon): each by name, in bytes.
+   */
+  extras?: { name: string; size: number }[];
 };
 
 /** One toolkit, as Settings, the splash screen and the tool pages show it. */
@@ -73,8 +79,15 @@ export type ToolkitStatus = {
   } | null;
   /** The builds offered for this computer; empty if none is. */
   offers: ToolkitVariantOffer[];
-  /** The installed variant has a newer version on offer. */
+  /** The installed variant has a newer version on offer, or the build on
+   *  offer has a program the installed one lacks. */
   updateAvailable: boolean;
+  /**
+   * While an update is available: what it downloads, in bytes, and what it
+   * adds that the installed build lacks, by name ("LibRaw"). An update that
+   * only adds a program downloads only that program.
+   */
+  update?: { size: number; adds: string[] };
   install: ToolkitInstallState;
 };
 
