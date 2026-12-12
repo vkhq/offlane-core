@@ -12,12 +12,15 @@
 // after the core's own start and the person's first searches, or at once
 // when they turn it on or ask it to look again. No Electron import.
 import {
+  DELETED_LINE,
   type FileIndexProgress,
   type FileIndexStatus,
   filesNote,
   indexRoots,
+  lookLine,
   NOTHING_YET,
   START_DELAY_MS,
+  statusTelling,
 } from '../../../shared/launcher/fileIndex';
 import type { FileCandidate } from '../../../shared/launcher/fileRank';
 import type { Clock } from '../scheduler';
@@ -64,6 +67,12 @@ export interface FileIndexHostDeps {
   openReader?: (dir: string) => IndexReading | null;
   clock?: Clock;
   startDelayMs?: number;
+  /** How it stands changed: a Settings page open on it is told. Called at
+   *  once for a new state; while only its counts change, at most once a
+   *  second during a look and less often otherwise (statusTelling). */
+  changed?: () => void;
+  /** Writes a line to the core's log. */
+  log?: (line: string) => void;
 }
 
 const realClock: Clock = {
@@ -93,6 +102,16 @@ export class FileIndexHost {
   private access: boolean | null = null;
   /** Whether what is left of an index not asked for has been looked for. */
   private tidied = false;
+  /** How it stood when Settings was last told, or first looked at, and
+   *  when it was told. */
+  private told: FileIndexStatus | null = null;
+  private toldAt = Number.NEGATIVE_INFINITY;
+  /** Telling Settings of counts that changed since, once it is time. */
+  private tellLater: (() => void) | null = null;
+  /** When the look under way was seen to start, for the log. */
+  private lookStartedAt: number | null = null;
+  /** Stopped with the core: Settings is told nothing more. */
+  private quiet = false;
 
   constructor(private readonly deps: FileIndexHostDeps) {
     this.clock = deps.clock ?? realClock;
@@ -105,11 +124,16 @@ export class FileIndexHost {
    * before the delay after the core started.
    */
   async sync(on: boolean, now = false): Promise<void> {
+    // How it stands before the first change is what the screen was given
+    // as it joined: only what changes from here is told.
+    this.told ??= this.status();
     this.on = on;
+    this.quiet = false;
     if (!on || !this.deps.asked()) {
       this.cancelDelay();
       if (this.running) await this.stopWorker();
       if (!this.deps.asked()) await this.tidy();
+      this.tellChange();
       return;
     }
     if (this.running) return;
@@ -129,6 +153,7 @@ export class FileIndexHost {
         console.error('[launcher] The file index couldn’t be started:', error),
       );
     });
+    this.tellChange();
   }
 
   /**
@@ -162,7 +187,9 @@ export class FileIndexHost {
       })
       .catch(() => {
         this.access = null;
-      });
+      })
+      // Found on, or lost, it is told at once.
+      .finally(() => this.tellChange());
     await this.worker.start();
   }
 
@@ -177,6 +204,65 @@ export class FileIndexHost {
     const before = this.progress;
     this.progress = progress;
     if (before.answers !== progress.answers) this.closeReader();
+    const now = this.clock.now();
+    const took = this.lookStartedAt === null ? null : now - this.lookStartedAt;
+    const line = lookLine(before, progress, took);
+    if (line) this.write(line);
+    if (progress.state !== 'looking') this.lookStartedAt = null;
+    else if (before.state !== 'looking') this.lookStartedAt = now;
+    this.tellChange();
+  }
+
+  private write(line: string): void {
+    try {
+      (this.deps.log ?? ((one) => console.info(`[launcher] ${one}`)))(line);
+    } catch {
+      // A log that can't be written never stops the index.
+    }
+  }
+
+  /**
+   * Tells Settings how the index stands, if that changed since it was last
+   * told: at once for a new state, else once the wait statusTelling gives
+   * has passed since the last telling, so that a look's every batch, or
+   * every file the person saves, isn't told.
+   */
+  private tellChange(): void {
+    const changed = this.deps.changed;
+    if (!changed || this.quiet) return;
+    const status = this.status();
+    // Never synced, as when deleted with the launcher off: nothing to
+    // compare with, and so nothing new.
+    if (!this.told) {
+      this.told = status;
+      return;
+    }
+    const after = statusTelling(this.told, status);
+    if (after === null) return;
+    const wait = after === 0 ? 0 : this.toldAt + after - this.clock.now();
+    if (wait > 0) {
+      this.tellLater ??= this.clock.wait(wait, () => {
+        this.tellLater = null;
+        this.tellChange();
+      });
+      return;
+    }
+    this.cancelTellLater();
+    this.told = status;
+    this.toldAt = this.clock.now();
+    try {
+      changed();
+    } catch (error) {
+      console.warn(
+        '[launcher] Settings couldn’t be told of the file index:',
+        error,
+      );
+    }
+  }
+
+  private cancelTellLater(): void {
+    this.tellLater?.();
+    this.tellLater = null;
   }
 
   private closeReader(): void {
@@ -265,6 +351,7 @@ export class FileIndexHost {
     if (!this.deps.asked()) return;
     if (this.running) this.worker?.lookAgain();
     else await this.sync(this.on, true);
+    this.tellChange();
   }
 
   /** The folders to look in changed. */
@@ -285,11 +372,14 @@ export class FileIndexHost {
       this.running = false;
       this.worker ??= this.deps.makeWorker((progress) => this.heard(progress));
       await this.worker.erase();
+      this.write(DELETED_LINE);
     } finally {
       this.erasing = false;
       this.progress = NOTHING_YET;
       this.access = null;
+      this.lookStartedAt = null;
       this.closeReader();
+      this.tellChange();
     }
   }
 
@@ -298,6 +388,9 @@ export class FileIndexHost {
   async stop(): Promise<void> {
     this.on = false;
     this.cancelDelay();
+    // Nothing more is told as the core stops.
+    this.cancelTellLater();
+    this.quiet = true;
     this.closeReader();
     if (this.running) await this.stopWorker();
   }

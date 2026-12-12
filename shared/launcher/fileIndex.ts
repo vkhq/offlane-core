@@ -331,6 +331,85 @@ export interface FileIndexStatus {
   message?: string;
 }
 
+/** The least time between two tellings of how the index stands while only
+ *  its counts change during a look: a Settings page open on it keeps up
+ *  without being told of every batch. */
+export const STATUS_EVERY_MS = 1_000;
+
+/** The same while it only watches the folders: the person's own work may
+ *  change files all the time, and a count a few seconds old is fine. */
+export const STATUS_WATCHING_EVERY_MS = 10_000;
+
+/**
+ * How long after the last telling a change from `before` to `after` is
+ * told, in ms; null if it isn't worth telling. A new state, access found
+ * or lost, a message or other folders are told at once (0); counts alone
+ * wait their turn, as a look changes them with every batch it writes and
+ * the person's work with every file it saves.
+ */
+export function statusTelling(
+  before: FileIndexStatus,
+  after: FileIndexStatus,
+): number | null {
+  if (
+    before.state !== after.state ||
+    before.asked !== after.asked ||
+    before.fullDiskAccess !== after.fullDiskAccess ||
+    before.accessLost !== after.accessLost ||
+    before.message !== after.message ||
+    before.folders.length !== after.folders.length ||
+    before.folders.some((folder, at) => folder !== after.folders[at])
+  ) {
+    return 0;
+  }
+  if (
+    before.files !== after.files ||
+    before.bytes !== after.bytes ||
+    before.unreadable !== after.unreadable ||
+    before.firstLook !== after.firstLook
+  ) {
+    return after.state === 'looking' || after.state === 'converting'
+      ? STATUS_EVERY_MS
+      : STATUS_WATCHING_EVERY_MS;
+  }
+  return null;
+}
+
+const counted = (count: number): string => count.toLocaleString('en-GB');
+
+/** The log's line when the index is deleted. */
+export const DELETED_LINE = 'File index: deleted';
+
+/**
+ * The log's line for a look starting, ending or stopping part way, if the
+ * change from `before` to `after` is one of those. `tookMs` is how long
+ * the look ran, when its start was seen. Counts only: never a path or a
+ * name, as the log may be sent with a report.
+ */
+export function lookLine(
+  before: FileIndexProgress,
+  after: FileIndexProgress,
+  tookMs: number | null,
+): string | null {
+  const was = before.state === 'looking';
+  const is = after.state === 'looking';
+  if (!was && is) {
+    return after.firstLook
+      ? 'File index: looking (first look)'
+      : 'File index: looking again';
+  }
+  if (!was || is) return null;
+  if (after.state === 'ready') {
+    const took =
+      tookMs === null ? '' : ` in ${(Math.max(0, tookMs) / 1000).toFixed(1)} s`;
+    const folders = after.unreadable === 1 ? 'folder' : 'folders';
+    return `File index: looked, ${counted(after.files)} listed${took}, ${counted(after.unreadable)} ${folders} unreadable`;
+  }
+  // Failing is said where it happens, with why.
+  if (after.state === 'failed') return null;
+  return `File index: look stopped part way, ${counted(before.files)} listed so far`;
+}
+
 /** The files view's line while the first look runs. */
 export const listingNote = (files: number): string =>
   `Listing your files… ${files.toLocaleString('en-GB')} so far`;

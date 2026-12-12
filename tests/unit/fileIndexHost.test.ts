@@ -387,3 +387,246 @@ describe('an index left behind', () => {
     assert.deepEqual(log, ['made', 'start']);
   });
 });
+
+describe('Settings told as the index changes', () => {
+  /** A host whose Settings tellings and log lines are counted: each
+   *  telling notes how the index stood when it was made. */
+  function watched(
+    extra: Partial<Omit<FileIndexHostDeps, 'asked'>> & { asked?: boolean } = {},
+  ) {
+    const told: { state: string; files: number; accessLost: boolean }[] = [];
+    const lines: string[] = [];
+    let made: ReturnType<typeof host> | null = null;
+    made = host({
+      changed: () => {
+        const status = made?.index.status();
+        if (status) {
+          told.push({
+            state: status.state,
+            files: status.files,
+            accessLost: status.accessLost,
+          });
+        }
+      },
+      log: (line) => void lines.push(line),
+      ...extra,
+    });
+    return { ...made, told, lines };
+  }
+
+  test('a look’s count at most once a second, and the last always told', async () => {
+    const { index, report, clock, told } = watched();
+    await index.sync(true, true);
+    await settle();
+    // Full Disk Access, found on as it started.
+    told.length = 0;
+    report({ state: 'looking', firstLook: true, answers: 'current' });
+    assert.equal(told.length, 1);
+    for (let files = 1000; files <= 5000; files += 1000) {
+      clock.advance(200);
+      report({
+        state: 'looking',
+        files,
+        firstLook: true,
+        answers: 'current',
+      });
+    }
+    // 1,000 ms after the first telling, with the count reached by then;
+    // the count that came at that same moment waits for the next turn.
+    assert.deepEqual(told.at(-1), {
+      state: 'looking',
+      files: 4000,
+      accessLost: false,
+    });
+    assert.equal(told.length, 2);
+    clock.advance(999);
+    assert.equal(told.length, 2);
+    clock.advance(1);
+    assert.equal(told.length, 3);
+    assert.equal(told.at(-1)?.files, 5000);
+    // Nothing more changed: nothing more told.
+    clock.advance(5000);
+    assert.equal(told.length, 3);
+  });
+
+  test('while it only watches, counts are told every ten seconds at most', async () => {
+    const { index, report, clock, told } = watched();
+    await index.sync(true, true);
+    await settle();
+    report({ state: 'ready', files: 100, answers: 'current' });
+    told.length = 0;
+    for (let files = 101; files <= 110; files += 1) {
+      clock.advance(1000);
+      report({ state: 'ready', files, answers: 'current' });
+    }
+    // Ten seconds after the state was told, with the count by then; the
+    // last count, ten seconds after that.
+    assert.deepEqual(
+      told.map(({ files }) => files),
+      [109],
+    );
+    clock.advance(9999);
+    assert.equal(told.length, 1);
+    clock.advance(1);
+    assert.deepEqual(
+      told.map(({ files }) => files),
+      [109, 110],
+    );
+  });
+
+  test('a new state is told at once, even straight after a count', async () => {
+    const { index, report, clock, told } = watched();
+    await index.sync(true, true);
+    await settle();
+    told.length = 0;
+    report({ state: 'looking', files: 10, answers: 'current' });
+    report({ state: 'looking', files: 20, answers: 'current' });
+    report({ state: 'ready', files: 30, answers: 'current' });
+    assert.deepEqual(
+      told.map(({ state, files }) => `${state} ${files}`),
+      ['looking 10', 'ready 30'],
+    );
+    // The count held back was told with the state: nothing follows.
+    clock.advance(2000);
+    assert.equal(told.length, 2);
+  });
+
+  test('access lost is told as soon as it is found', async () => {
+    const { index, told, setHadFullDisk } = watched({
+      checkAccess: async () => false,
+    });
+    setHadFullDisk(true);
+    await index.sync(true, true);
+    await settle();
+    assert.equal(told.at(-1)?.accessLost, true);
+  });
+
+  test('access still on, as before, tells nothing new', async () => {
+    const { index, told, setHadFullDisk } = watched();
+    setHadFullDisk(true);
+    await index.sync(true, true);
+    await settle();
+    // Found on: a change from not yet known, told once.
+    assert.equal(told.length, 1);
+    await index.sync(false);
+    await index.sync(true, true);
+    await settle();
+    assert.ok(told.every(({ accessLost }) => !accessLost));
+  });
+
+  test('the wait before the index starts, and failing, are told', async () => {
+    const { index, report, told, clock } = watched({
+      checkAccess: async () => null,
+    });
+    await index.sync(true);
+    assert.equal(told.at(-1)?.state, 'starting');
+    clock.advance(START_DELAY_MS);
+    await settle();
+    report({ state: 'failed', message: 'The file index stopped working.' });
+    assert.equal(told.at(-1)?.state, 'failed');
+  });
+
+  test('looking again, and deleting, are told', async () => {
+    const { index, report, told, lines } = watched();
+    await index.sync(true, true);
+    await settle();
+    report({ state: 'ready', files: 10, answers: 'current' });
+    const before = told.length;
+    await index.lookAgain();
+    report({ state: 'looking', files: 10, answers: 'current' });
+    assert.equal(told.at(-1)?.state, 'looking');
+    await index.erase();
+    assert.ok(told.length > before + 1);
+    assert.deepEqual(told.at(-1), {
+      state: 'off',
+      files: 0,
+      accessLost: false,
+    });
+    assert.equal(lines.at(-1), 'File index: deleted');
+  });
+
+  test('a delete that fails isn’t logged as done', async () => {
+    const lines: string[] = [];
+    const { index } = host({
+      makeWorker: () => ({
+        start: async () => true,
+        lookAgain: () => {},
+        foldersChanged: () => {},
+        stop: async () => {},
+        erase: async () => {
+          throw new Error('Not deleted');
+        },
+      }),
+      log: (line) => void lines.push(line),
+    });
+    await index.sync(true, true);
+    await assert.rejects(index.erase());
+    assert.deepEqual(lines, []);
+  });
+
+  test('never asked for: nothing told as the launcher turns on and off', async () => {
+    const { index, told } = watched({ asked: false });
+    await index.sync(true);
+    await index.sync(false);
+    await index.sync(true);
+    assert.deepEqual(told, []);
+  });
+
+  test('nothing told once the core stops, not even a count held back', async () => {
+    const { index, report, clock, told } = watched();
+    await index.sync(true, true);
+    await settle();
+    report({ state: 'looking', files: 1, answers: 'current' });
+    report({ state: 'looking', files: 2, answers: 'current' });
+    const before = told.length;
+    await index.stop();
+    clock.advance(5000);
+    assert.equal(told.length, before);
+  });
+
+  test('a look’s start and end in the log, with counts and its time', async () => {
+    const { index, report, clock, lines } = watched();
+    await index.sync(true, true);
+    await settle();
+    report({ state: 'looking', firstLook: true, answers: 'current' });
+    clock.advance(4600);
+    report({
+      state: 'looking',
+      files: 90_000,
+      firstLook: true,
+      answers: 'current',
+    });
+    report({
+      state: 'ready',
+      files: 92_735,
+      unreadable: 0,
+      answers: 'current',
+    });
+    report({ state: 'looking', files: 92_735, answers: 'current' });
+    clock.advance(300);
+    report({
+      state: 'ready',
+      files: 92_736,
+      unreadable: 2,
+      answers: 'current',
+    });
+    assert.deepEqual(lines, [
+      'File index: looking (first look)',
+      'File index: looked, 92,735 listed in 4.6 s, 0 folders unreadable',
+      'File index: looking again',
+      'File index: looked, 92,736 listed in 0.3 s, 2 folders unreadable',
+    ]);
+  });
+
+  test('a Settings page that throws doesn’t stop the index', async () => {
+    const { index, report } = host({
+      changed: () => {
+        throw new Error('gone');
+      },
+    });
+    await index.sync(true, true);
+    await settle();
+    report({ state: 'looking', files: 5, answers: 'current' });
+    assert.equal(index.status().files, 5);
+  });
+});

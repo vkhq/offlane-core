@@ -9,11 +9,14 @@ import {
   ACCESS_LOST_NOTE,
   CAPPED_NOTE,
   cleanFolder,
+  DELETED_LINE,
+  type FileIndexStatus,
   filesNote,
   indexRoots,
   isPackage,
   leftOutOfHome,
   listingNote,
+  lookLine,
   lookPlan,
   LOW_DISK_BYTES,
   MAX_INDEX_FOLDERS,
@@ -23,6 +26,9 @@ import {
   readLookState,
   RESUME_DISK_BYTES,
   rootOf,
+  STATUS_EVERY_MS,
+  STATUS_WATCHING_EVERY_MS,
+  statusTelling,
   waitsForDisk,
 } from '../../shared/launcher/fileIndex';
 
@@ -291,5 +297,121 @@ describe('a look carried on after a stop', () => {
     assert.deepEqual(lookPlan([home], { ...saved, pending: ['/elsewhere'] }), [
       { root: home, start: [home] },
     ]);
+  });
+});
+
+describe('telling Settings how the index stands', () => {
+  const status: FileIndexStatus = {
+    state: 'ready',
+    files: 10,
+    bytes: 4096,
+    unreadable: 0,
+    folders: ['/Users/me'],
+    asked: true,
+    firstLook: false,
+    fullDiskAccess: true,
+    accessLost: false,
+  };
+
+  test('nothing changed: nothing told', () => {
+    assert.equal(statusTelling(status, { ...status }), null);
+  });
+
+  test('a new state, access, message or folder is told at once', () => {
+    for (const change of [
+      { state: 'looking' },
+      { state: 'failed', message: 'It stopped working.' },
+      { asked: false },
+      { fullDiskAccess: false },
+      { fullDiskAccess: null },
+      { accessLost: true },
+      { folders: ['/Users/me', '/Volumes/Work'] },
+      { folders: ['/Users/you'] },
+    ] as Partial<FileIndexStatus>[]) {
+      assert.equal(statusTelling(status, { ...status, ...change }), 0);
+    }
+  });
+
+  test('counts alone wait their turn: a second during a look, longer while it watches', () => {
+    for (const change of [
+      { files: 11 },
+      { bytes: 8192 },
+      { unreadable: 2 },
+      { firstLook: true },
+    ] as Partial<FileIndexStatus>[]) {
+      assert.equal(
+        statusTelling(status, { ...status, ...change }),
+        STATUS_WATCHING_EVERY_MS,
+      );
+      for (const state of ['looking', 'converting'] as const) {
+        assert.equal(
+          statusTelling({ ...status, state }, { ...status, state, ...change }),
+          STATUS_EVERY_MS,
+        );
+      }
+    }
+  });
+});
+
+describe('a look in the log', () => {
+  const looking = { ...NOTHING_YET, state: 'looking' as const };
+
+  test('its start, first or again', () => {
+    assert.equal(
+      lookLine(NOTHING_YET, { ...looking, firstLook: true }, null),
+      'File index: looking (first look)',
+    );
+    assert.equal(
+      lookLine({ ...NOTHING_YET, state: 'ready' }, looking, null),
+      'File index: looking again',
+    );
+  });
+
+  test('its end, with counts and how long it took', () => {
+    assert.equal(
+      lookLine(
+        { ...looking, files: 90_000 },
+        { ...NOTHING_YET, state: 'ready', files: 92_735 },
+        4_612,
+      ),
+      'File index: looked, 92,735 listed in 4.6 s, 0 folders unreadable',
+    );
+    assert.equal(
+      lookLine(
+        looking,
+        { ...NOTHING_YET, state: 'ready', unreadable: 1 },
+        null,
+      ),
+      'File index: looked, 0 listed, 1 folder unreadable',
+    );
+  });
+
+  test('stopped part way, with the count so far', () => {
+    assert.equal(
+      lookLine({ ...looking, files: 48_210 }, NOTHING_YET, 900),
+      'File index: look stopped part way, 48,210 listed so far',
+    );
+  });
+
+  test('nothing for a look going on, a failure or other changes', () => {
+    assert.equal(lookLine(looking, { ...looking, files: 5 }, 10), null);
+    assert.equal(
+      lookLine(looking, { ...NOTHING_YET, state: 'failed' }, 10),
+      null,
+    );
+    assert.equal(
+      lookLine(NOTHING_YET, { ...NOTHING_YET, state: 'ready' }, null),
+      null,
+    );
+  });
+
+  test('never a path or a name', () => {
+    const lines = [
+      lookLine(NOTHING_YET, { ...looking, firstLook: true }, null),
+      lookLine(looking, { ...NOTHING_YET, state: 'ready' }, 1),
+      lookLine(looking, NOTHING_YET, 1),
+      DELETED_LINE,
+    ];
+    for (const line of lines) assert.doesNotMatch(line ?? '', /\//);
   });
 });
