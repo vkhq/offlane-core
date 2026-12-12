@@ -768,10 +768,13 @@ describe('the check of what the probe found', () => {
     assert.equal(optionsFloor('15.8.3'), 1475);
     assert.equal(optionsFloor('26.7.3'), 1539);
     assert.equal(optionsFloor('27.0.1'), 1544);
+    // 13 and 14 were counted from Apple's installers.
+    assert.equal(optionsFloor('13.7.8'), 1145);
+    assert.equal(optionsFloor('14.8.9'), 1325);
     // A newer macOS is held to the newest known, an older to the oldest.
     assert.equal(optionsFloor('28.0'), 1544);
-    assert.equal(optionsFloor('13.7'), 1475);
-    assert.equal(optionsFloor(null), 1475);
+    assert.equal(optionsFloor('12.7'), 1145);
+    assert.equal(optionsFloor(null), 1145);
     assert.equal(majorOf('26.7.3'), 26);
     assert.equal(majorOf(undefined), null);
   });
