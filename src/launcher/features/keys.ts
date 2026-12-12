@@ -24,6 +24,7 @@ import {
   quicklinkIdOf,
   quicklinkItemId,
 } from '../../../shared/launcher/quicklinks';
+import { settingTitleFromId } from '../../../shared/launcher/settingsPanes';
 import { snippetIdOf, snippetItemId } from '../../../shared/launcher/snippets';
 import type { LauncherStore } from '../store';
 import type { ItemBindings } from './bindings';
@@ -45,6 +46,9 @@ export interface KeysDeps {
   nameOf: (itemId: string) => string | null;
   /** Whether an item was hidden or disabled. */
   off: (itemId: string) => boolean;
+  /** Whether System Settings' panes and options are known as this Mac has
+   *  them now, so that one not named is truly gone from it. */
+  settingsKnown?: () => boolean;
   /** Whether macOS gave the launcher its hotkey; true while it holds none. */
   launcherHotkeyOk: () => boolean;
   /** Takes this as the launcher's hotkey, if it can be had; whether it
@@ -77,11 +81,11 @@ const SUGGESTED = new Set([
 ]);
 
 /** What something that isn't there any more is called: an app by its
- *  file's name, anything else by no name at all, as its id may be a path
- *  or a random number. */
+ *  file's name, a System Settings row by what its id says, anything else by
+ *  no name at all, as its id may be a path or a random number. */
 function missingTitle(itemId: string): string {
   const app = /^app:.*?([^/]+?)(?:\.app)?\/?$/.exec(itemId);
-  return app ? app[1] : 'No Longer There';
+  return app ? app[1] : (settingTitleFromId(itemId) ?? 'No Longer There');
 }
 
 export class KeysAndNames {
@@ -129,16 +133,24 @@ export class KeysAndNames {
   /** A row for an item with an alias or a hotkey of its own. */
   private entry(row: BindingRow, name: string | null): KeysEntry {
     const { itemId, alias, hotkey, hotkeyOk, off } = row;
+    const kind = keysKindOf(itemId);
+    // Said only once the Mac's settings are known: until then, one not
+    // named may only not have been read yet.
+    const missing =
+      name === null &&
+      kind === 'setting' &&
+      (this.deps.settingsKnown?.() ?? false);
     return {
       itemId,
       // One that isn't there keeps its kind where its id says it, so the
       // apps stay together while they are still being read.
-      kind: keysKindOf(itemId),
+      kind,
       title: name ?? missingTitle(itemId),
       ...(alias && { alias }),
       ...(hotkey && { hotkey }),
       ...(hotkeyOk !== undefined && { hotkeyOk }),
       ...((off || name === null) && { off: true }),
+      ...(missing && { missing: true }),
       can:
         name === null
           ? { alias: false, hotkey: false, remove: true }

@@ -787,13 +787,11 @@ export function nameOfItem(
     case 'app':
       return apps.find(itemId)?.name ?? null;
     case 'setting':
-      // The Mac's own name for it first: a pane may be named otherwise on
-      // this version of macOS than in the table.
-      return (
-        settingOptions?.find(itemId)?.title ??
-        settingItems.find(({ id }) => id === itemId)?.title ??
-        null
-      );
+      // As the Mac names it, where its panes are read: a pane may be named
+      // otherwise on this version of macOS than in the table, or be gone.
+      return settingOptions
+        ? (settingOptions.find(itemId)?.title ?? null)
+        : (settingItems.find(({ id }) => id === itemId)?.title ?? null);
     case 'quicklink':
       return quicklinks.get(item.id)?.name ?? null;
     case 'script':

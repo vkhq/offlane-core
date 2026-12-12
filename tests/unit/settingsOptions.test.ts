@@ -301,11 +301,11 @@ describe('a pane’s options', () => {
       background && settingOptionUrl(background),
       `x-apple.systempreferences:${MENU_BAR_ID}?ShowMenuBarBackground`,
     );
-    // Its ellipsis is dropped, and its id is the one it always had.
+    // Its ellipsis is dropped, and its id is made from its title.
     assert.equal(byTitle.get('Clock Options')?.anchor, 'ClockOptions');
     assert.equal(
       byTitle.get('Clock Options')?.id,
-      `setting:${MENU_BAR_ID}/CLOCK`,
+      `setting:${MENU_BAR_ID}/clock-options`,
     );
     // In another language, still the English label's spot.
     const tables = parseLoctable(localizable);
@@ -315,6 +315,8 @@ describe('a pane’s options', () => {
       strings: { english: tables.get('en'), local: tables.get('de') },
     }).find(({ title }) => title === 'Menüleistenhintergrund anzeigen');
     assert.equal(german?.anchor, 'ShowMenuBarBackground');
+    // And the same id as in English, so pins and names hold.
+    assert.equal(german?.id, background?.id);
     // Read back from the cache with it.
     const index = parseIndex({
       reader: SETTINGS_READER_VERSION,

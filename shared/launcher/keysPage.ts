@@ -16,7 +16,7 @@ import { type FrecencyTable, valueAt } from './frecency';
 import { DOUBLE_TAP_REFUSED, doubleTapOf } from './hotkey';
 import { quicklinkIdOf } from './quicklinks';
 import { scriptIdOf } from './scripts';
-import { isSettingId } from './settingsPanes';
+import { isSettingRowId } from './settingsPanes';
 import { snippetIdOf } from './snippets';
 import { type SystemHotkey, systemUse } from './systemHotkeys';
 import { pairOf } from './translate';
@@ -67,7 +67,7 @@ export function keysKindOf(itemId: string): KeysKind {
   if (actionOf(itemId)) return 'action';
   if (itemId.startsWith('command:')) return 'command';
   if (itemId.startsWith('app:')) return 'app';
-  if (isSettingId(itemId)) return 'setting';
+  if (isSettingRowId(itemId)) return 'setting';
   if (quicklinkIdOf(itemId) !== null) return 'quicklink';
   if (snippetIdOf(itemId) !== null) return 'snippet';
   if (scriptIdOf(itemId) !== null) return 'script';
@@ -101,6 +101,10 @@ export interface KeysEntry {
   hotkeyOk?: boolean;
   /** Its item was hidden or disabled: neither works until it is back. */
   off?: boolean;
+  /** A System Settings pane or option this Mac no longer has, as after a
+   *  macOS update: kept, in case a later one brings it back, and listed
+   *  nowhere else. The page says "Not in System Settings on this Mac". */
+  missing?: boolean;
   /** What the page may change: a snippet has no hotkey, and the launcher
    *  no short name, nor may its hotkey be removed. */
   can: { alias: boolean; hotkey: boolean; remove: boolean };
