@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Lists what System Settings is made of on each macOS image GitHub offers,
+# and what the core's reader of Settings options finds there, so that what
+# each macOS version uses is known from its own files. It runs weekly, so a
+# new image (a beta included, when GitHub has one) is seen before people
+# upgrade to it, and when asked. Each job uploads its findings as JSON and
+# writes a short table to its summary. It reads only, and uses no secrets.
+name: Settings probe
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Mondays, early, when the runners are quiet.
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every macOS image GitHub lists for Apple silicon, which is all
+        # Offlane runs on; the Intel images have the same macOS files. The
+        # Xcode 27 image is on the newest macOS GitHub has. macos-13 and
+        # macos-14 are no longer offered.
+        image: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 20
+    env:
+      # The probe never starts Electron, so its binary isn't downloaded.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Probe
+        run: npx tsx tools/settings-probe.mjs --out "settings-probe-${{ matrix.image }}.json" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: settings-probe-${{ matrix.image }}
+          path: settings-probe-${{ matrix.image }}.json
+          if-no-files-found: warn
