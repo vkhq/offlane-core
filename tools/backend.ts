@@ -916,7 +916,10 @@ export { workFolderPrefix, writeOutput } from '../src/tools/output';
 // does its own work with it.
 export { runImage } from '../src/images/run';
 export { imageRunner } from '../src/images/pool';
-export { convertFormats, sniffImage } from '../src/images/formats';
+export { convertFormats } from '../src/images/formats';
+// What kind of picture a file is, camera RAW files included: the one
+// decision every tool makes before it opens a picture or hands it on.
+export { imageKindOf } from '../src/images/kind';
 export { turnOf, widthOf, type ImageOp } from '../src/images/plan';
 
 // macOS's own engines, or a downloaded one, for the tool's Engine option

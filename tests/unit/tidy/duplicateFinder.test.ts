@@ -23,6 +23,7 @@ import {
   DuplicateFinder,
 } from '../../../src/tidy/duplicates';
 import { hashPicture, type PictureHash } from '../../../src/tidy/pictureHash';
+import { dngLike } from '../../fixtures/tiff';
 
 // The temporary folder is reached through a link on macOS: resolved, so
 // paths compare as the finder sees them.
@@ -618,6 +619,13 @@ describe('the picture hash', () => {
     assert.equal(telling(plain.hash), false);
     assert.equal(await hashPicture(file('broken.jpg')), null);
     assert.equal(await hashPicture(file('missing.png')), null);
+    // A DNG named as a TIFF would be read by sharp as its small preview:
+    // it is a camera RAW file, and isn't hashed at all.
+    writeFileSync(
+      file('phone.tif'),
+      dngLike({ preview: { width: 160, height: 120 } }),
+    );
+    assert.equal(await hashPicture(file('phone.tif')), null);
   });
 
   test('a picture turned by its camera is measured the way it is seen', async () => {

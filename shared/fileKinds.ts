@@ -1,5 +1,6 @@
 // What kind of file something is, by its extension: what a tool takes in, and
 // what its outputs can be passed on to. No Electron, Node or React import.
+import { RAW_EXTENSIONS } from './images/raw';
 
 export type FileKind = 'video' | 'audio' | 'image' | 'pdf' | 'file';
 
@@ -42,6 +43,8 @@ const extensions: Record<Exclude<FileKind, 'file'>, string[]> = {
     'tiff',
     'bmp',
     'avif',
+    // Camera RAW files are opened by the image tools too.
+    ...RAW_EXTENSIONS,
   ],
   pdf: ['pdf'],
 };

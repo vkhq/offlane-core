@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -10,9 +10,9 @@ import {
   type SheetPlan,
   type HandlerContext,
   defineHandler,
+  imageKindOf,
   imageRunner,
   pdf,
-  sniffImage,
   workFolderPrefix,
 } from '../../backend';
 import { options } from './options';
@@ -24,29 +24,14 @@ const NOT_A_CHOICE = 'Offlane can’t lay pictures out that way.';
 const shownName = (file: string) =>
   path.basename(file).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 
-/** A file's first bytes, enough to tell what kind of picture it is; empty
- *  if it can't be read. */
-async function head(file: string): Promise<Uint8Array> {
-  try {
-    const handle = await open(file, 'r');
-    try {
-      const bytes = new Uint8Array(512);
-      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-      return bytes.subarray(0, bytesRead);
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return new Uint8Array();
-  }
-}
-
 /**
  * The pictures as the PDF job takes them: JPEGs and PNGs as they are, and
  * every other kind (HEIC, WebP, TIFF, GIF, AVIF, BMP) made into a PNG by
  * the image worker first, stood the right way up, in `work()`, a folder
- * made when it is first needed. A file that isn't a picture, or one the
- * worker can't read, fails the run, by its name.
+ * made when it is first needed. A camera RAW file is made into a JPEG at
+ * high quality instead, as a photo is best kept in a PDF. A file that
+ * isn't a picture, or one the worker can't read, fails the run, by its
+ * name.
  */
 async function readyPictures(
   context: HandlerContext<unknown>,
@@ -54,7 +39,7 @@ async function readyPictures(
 ): Promise<string[]> {
   const ready: string[] = [];
   for (const [index, input] of context.inputs.entries()) {
-    const kind = sniffImage(await head(input));
+    const kind = (await imageKindOf(input)).format;
     if (kind === 'jpeg' || kind === 'png') {
       ready.push(input);
       continue;
@@ -72,7 +57,7 @@ async function readyPictures(
       {
         input: path.resolve(input),
         dir: path.resolve(dir),
-        op: { kind: 'convert', format: 'png' },
+        op: { kind: 'convert', format: kind === 'raw' ? 'jpeg' : 'png' },
       },
       { signal: context.signal },
     );

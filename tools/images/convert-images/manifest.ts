@@ -16,5 +16,12 @@ export default defineTool({
     'tiff',
     'photos',
     'change format',
+    'raw',
+    'dng',
+    'cr3',
+    'cr2',
+    'nef',
+    'arw',
+    'raf',
   ],
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -7,45 +7,28 @@ import {
   readStamp,
   type HandlerContext,
   defineHandler,
+  imageKindOf,
   imageRunner,
   pdf,
   pdfPasswords,
-  sniffImage,
   workFolderPrefix,
 } from '../../backend';
 import { options } from './options';
 import { NO_PICTURE, NOT_A_PICTURE, PICTURE_UNREADABLE, SUFFIX } from './work';
 
-/** A file's first bytes, enough to tell what kind of picture it is; empty
- *  if it can't be read. */
-async function head(file: string): Promise<Uint8Array> {
-  try {
-    const handle = await open(file, 'r');
-    try {
-      const bytes = new Uint8Array(512);
-      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-      return bytes.subarray(0, bytesRead);
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return new Uint8Array();
-  }
-}
-
 /**
  * The picture as the PDF job takes it: a PNG as it is, and any other kind
- * (JPEG, HEIC, WebP, TIFF, GIF and the rest) made into a PNG by the image
- * worker first, stood the right way up, in `work()`, a folder made when it
- * is needed. A file that isn't a picture, or one the worker can't read,
- * fails the run.
+ * (JPEG, HEIC, WebP, TIFF, GIF, camera RAW and the rest) made into a PNG
+ * by the image worker first, stood the right way up, in `work()`, a folder
+ * made when it is needed. A file that isn't a picture, or one the worker
+ * can't read, fails the run.
  */
 async function readyPicture(
   context: HandlerContext<unknown>,
   file: string,
   work: () => Promise<string>,
 ): Promise<string> {
-  const kind = sniffImage(await head(file));
+  const kind = (await imageKindOf(file)).format;
   if (kind === 'png') return path.resolve(file);
   if (kind === null || kind === 'svg') throw new Error(NOT_A_PICTURE);
   const dir = path.join(await work(), 'picture');

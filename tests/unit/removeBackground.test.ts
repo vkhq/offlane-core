@@ -48,6 +48,8 @@ import {
 import handler from '../../tools/images/remove-background/handler';
 import { options } from '../../tools/images/remove-background/options';
 
+import { dngLike, tiff } from '../fixtures/tiff';
+
 // The temporary folder is reached through a link on macOS.
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'remove-bg-')));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -58,6 +60,7 @@ const fakeHelper = path.resolve(__dirname, '../fakes/helper.mjs');
 const noOs: OsImage = {
   available: () => false,
   decode: () => Promise.reject(new Error('No sips here.')),
+  decodeRaw: () => Promise.reject(new Error('No sips here.')),
   encodeHeic: () => Promise.reject(new Error('No sips here.')),
 };
 
@@ -374,6 +377,33 @@ describe('the image worker’s part', () => {
       (await work(small, { kind: 'cutout-source', longest: 256 })).file!,
     ).metadata();
     assert.deepEqual([kept.width, kept.height], [30, 20]);
+  });
+
+  test('a camera RAW file is decoded by macOS first, never read as its preview', async () => {
+    const decoded: string[] = [];
+    const rawOs: OsImage = {
+      ...noOs,
+      available: () => true,
+      decodeRaw: async (input, output) => {
+        decoded.push(path.basename(input));
+        writeFileSync(
+          output,
+          tiff({ picture: { width: 64, height: 48 }, fields: [] }),
+        );
+      },
+    };
+    const input = saved('Phone.dng', dngLike());
+    const result = await processImage(
+      {
+        input,
+        dir: freshDir('job'),
+        op: { kind: 'cutout-source', longest: null },
+      },
+      { os: rawOs },
+    );
+    assert.deepEqual(decoded, ['source.dng']);
+    const meta = await sharp(result.file!).metadata();
+    assert.deepEqual([meta.format, meta.width, meta.height], ['png', 64, 48]);
   });
 
   test('what isn’t a picture is refused in words', async () => {
