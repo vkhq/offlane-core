@@ -977,6 +977,9 @@ export function createLauncherService(
         folders: () => store.getSettings().fileIndexFolders,
         report,
       }),
+    // A Settings page open on File Search follows it as it changes: a
+    // look's count, its state, and access found or lost.
+    changed: () => face.publish('launcher:settings', settingsState()),
     ...fileIndexFinders,
   });
   /**

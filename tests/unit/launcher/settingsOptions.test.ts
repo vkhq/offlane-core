@@ -386,6 +386,103 @@ describe('the Settings options provider', () => {
   });
 });
 
+describe('the Settings options straight after a start', () => {
+  /** A cache written by a first provider, for the Mac and language given. */
+  async function cached(overrides: Partial<SettingsOptionsDeps> = {}) {
+    const first = provider(overrides);
+    first.options.start();
+    await first.turn();
+    return titles(first.options.items());
+  }
+
+  test('the cache is held at once, before the background turn, reading nothing of the Mac’s', async () => {
+    const before = await cached();
+    const { options, reads, turns } = provider();
+    options.start();
+    await options.idle();
+    assert.equal(turns.length, 1, 'the turn is still to come');
+    assert.equal(reads.length, 0);
+    assert.deepEqual(titles(options.items()), before);
+    assert.equal(
+      options.search('menubar background', {
+        frecency: {},
+        affinity: {},
+        now: 0,
+      })[0]?.title,
+      'Show menu bar background',
+    );
+    assert.ok(options.paneIcons().length > 0);
+  });
+
+  test('a cache of another build is held at once, then read again on its turn', async () => {
+    const before = await cached();
+    const { options, reads, turn } = provider({ build: async () => '26B100' });
+    options.start();
+    await options.idle();
+    assert.deepEqual(titles(options.items()), before);
+    assert.equal(reads.length, 0);
+    await turn();
+    assert.ok(reads.length > 0);
+    const written = JSON.parse(readFileSync(cache, 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    assert.equal(written.build, '26B100');
+  });
+
+  test('a cache of the right build is still checked on its turn, and kept', async () => {
+    const before = await cached();
+    const { options, reads, turn } = provider();
+    options.start();
+    await turn();
+    assert.equal(reads.length, 0);
+    assert.deepEqual(titles(options.items()), before);
+  });
+
+  test('a cache of another language isn’t held', async () => {
+    await cached();
+    const { options } = provider({ language: () => 'de-DE' });
+    options.start();
+    await options.idle();
+    assert.deepEqual(options.items(), []);
+  });
+
+  test('a cache of another reader isn’t held', async () => {
+    await cached();
+    const written = JSON.parse(readFileSync(cache, 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    write(cache, { ...written, reader: SETTINGS_READER_VERSION + 1 });
+    const { options } = provider();
+    options.start();
+    await options.idle();
+    assert.deepEqual(options.items(), []);
+  });
+
+  test('no cache, or one that isn’t JSON: nothing held, nothing said', async () => {
+    const none = provider();
+    none.options.start();
+    await none.options.idle();
+    assert.deepEqual(none.options.items(), []);
+    write(cache, '{not json');
+    const broken = provider();
+    broken.options.start();
+    await broken.options.idle();
+    assert.deepEqual(broken.options.items(), []);
+    assert.deepEqual([...none.logs, ...broken.logs], []);
+  });
+
+  test('stopped before the cache is read, nothing is held', async () => {
+    await cached();
+    const { options } = provider();
+    options.start();
+    options.stop();
+    await options.idle();
+    assert.deepEqual(options.items(), []);
+  });
+});
+
 describe('the Settings options in the main search', () => {
   const learnt = { frecency: {}, affinity: {}, now: 0 };
 

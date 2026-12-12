@@ -4,8 +4,11 @@
 // Reading them takes most of a second, so it is never done on a search's
 // path: a search only reads what is already in memory. What was read is
 // cached in the data folder with the macOS build, the language and the
-// reader's version, and read again only when one of those changes. A new
-// cache is built while the old one still answers, then swapped in whole.
+// reader's version, and read again only when one of those changes. The
+// cache is taken in as soon as the provider starts, so that the options are
+// found from the first search; whether it still holds for this Mac is
+// checked later, on the background turn. A new cache is built while the
+// old one still answers, then swapped in whole.
 // `/System` is readable by every app, so this asks for no permission.
 import { execFile } from 'node:child_process';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
@@ -85,7 +88,8 @@ export interface SettingsOptionsStatus {
 }
 
 export interface SettingsOptions {
-  /** Starts the read on a background turn: the cache, if it is current,
+  /** Takes in the cache at once, if it is of this language, and starts
+   *  the read on a background turn: the cache again, if it is current,
    *  else the Mac's files. Once only. */
   start(): void;
   /** Stops a read going on; nothing more is written. */
@@ -188,6 +192,11 @@ export function createSettingsOptions(
   let started = false;
   let stopped = false;
   let reading: Promise<void> | null = null;
+  // The cache read as the provider starts, before the background turn.
+  let early: Promise<void> | null = null;
+  // How many times what is held was replaced: the cache read at start is
+  // taken only if nothing newer was held meanwhile.
+  let holds = 0;
 
   /** Takes in what was read: the words each option is searched by are
    *  worked out here, once, never on a search's path. A pane's icon is
@@ -220,7 +229,20 @@ export function createSettingsOptions(
     });
     byId = new Map(index.options.map((option) => [option.id, option]));
     skipped = index.skipped;
+    holds += 1;
   };
+
+  /** The cache, taken in as the provider starts if it is of the person's
+   *  language, whatever build it was read on: what it holds is nearly
+   *  always still right, and the background turn reads the Mac's files
+   *  again if it isn't. Only the cache is read here, never `/System`. */
+  async function holdCache(): Promise<void> {
+    const before = holds;
+    const cached = parseIndex(await readCache());
+    if (stopped || holds !== before || !cached) return;
+    if (cached.language !== deps.language()) return;
+    hold(cached);
+  }
 
   /** A folder's entries; none if it can't be listed (it isn't there). */
   const entriesOf = (dir: string) => listDir(dir).catch(() => [] as string[]);
@@ -402,6 +424,15 @@ export function createSettingsOptions(
     start() {
       if (started) return;
       started = true;
+      early = holdCache()
+        .catch((error: unknown) => {
+          log(
+            `Couldn't read the Settings options' cache (${(error as NodeJS.ErrnoException).code ?? 'error'}).`,
+          );
+        })
+        .finally(() => {
+          early = null;
+        });
       later(() => {
         if (stopped) return;
         reading = refresh()
@@ -428,6 +459,9 @@ export function createSettingsOptions(
     find: (itemId) => byId.get(itemId),
     paneIcons: () => icons,
     status: () => ({ count: held.length, skipped, reading: reading !== null }),
-    idle: () => reading ?? Promise.resolve(),
+    idle: async () => {
+      await early;
+      await reading;
+    },
   };
 }
