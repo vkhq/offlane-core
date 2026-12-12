@@ -174,6 +174,11 @@ export type Setting = (
    *  recorder (see RecordInput.choice), never in the options bar; still
    *  in the summary, as any other choice. */
   inList?: boolean;
+  /** Shown only while the files chosen include a camera RAW file (see
+   *  `isRawName`): a choice that means nothing for other pictures. While
+   *  it is hidden its value still goes to the handler, which uses it only
+   *  for RAW files. */
+  rawOnly?: boolean;
 };
 
 export type SettingValue = string | number | boolean;
@@ -295,6 +300,15 @@ function summarize(setting: Setting, value: SettingValue): string | null {
 export const inList = <S extends Setting>(setting: S): S => ({
   ...setting,
   inList: true,
+});
+
+/** `setting`, shown only while a camera RAW file is among the files
+ *  chosen (see `Setting.rawOnly`). */
+export const rawOnly = <S extends Setting>(
+  setting: S,
+): S & { rawOnly: true } => ({
+  ...setting,
+  rawOnly: true,
 });
 
 /** `setting`, shown only while option `option` is one of `is`. */

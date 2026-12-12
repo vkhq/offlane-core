@@ -62,7 +62,12 @@ const MAX_VALUE = 4096;
 export const MAX_EXIF = 60_000;
 
 /** One field, with its value's bytes, in the file's own byte order. */
-type Entry = { tag: number; type: number; count: number; value: Uint8Array };
+export type Entry = {
+  tag: number;
+  type: number;
+  count: number;
+  value: Uint8Array;
+};
 
 type Reader = {
   little: boolean;
@@ -149,7 +154,7 @@ class Writer {
  * sit in their entries. `links` gives, for a directory, the pointer tags
  * whose values are filled in with where a later directory was put.
  */
-function write(
+export function write(
   little: boolean,
   directories: Entry[][],
   links: { from: number; tag: number; to: number }[],

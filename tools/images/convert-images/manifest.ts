@@ -23,5 +23,9 @@ export default defineTool({
     'nef',
     'arw',
     'raf',
+    'cull',
+    'preview',
+    'embedded jpeg',
+    'raw to jpg',
   ],
 });

@@ -920,6 +920,13 @@ export { convertFormats } from '../src/images/formats';
 // What kind of picture a file is, camera RAW files included: the one
 // decision every tool makes before it opens a picture or hands it on.
 export { imageKindOf } from '../src/images/kind';
+export {
+  cameraPreview,
+  jobRawReader,
+  withPreviewOffer,
+} from '../src/images/raw/cameraPreview';
+export { RAW_PROGRAM } from '../src/toolkits/catalog';
+export { isRawName } from '../shared/images/raw';
 export { turnOf, widthOf, type ImageOp } from '../src/images/plan';
 
 // macOS's own engines, or a downloaded one, for the tool's Engine option
