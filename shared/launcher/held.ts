@@ -4,6 +4,7 @@
 // Electron, Node or React imports, so main, the launcher page and the unit
 // tests all load it.
 import { type FileKind, fileKindOf } from '../fileKinds';
+import { megapixelsText, takenText } from '../images/camera';
 import { normalize } from './normalize';
 import { rankScored } from './rank';
 import type { ActionId, LauncherItem } from './types';
@@ -593,6 +594,14 @@ export interface HeldFacts {
   pages?: number;
   /** Whether a PDF needs its password to be opened at all. */
   locked?: boolean;
+  /** A camera RAW file's details, where the camera RAW reader is
+   *  installed: the camera ("Canon EOS R5"), the lens, the exposure ("1/250
+   *  s · f/4 · ISO 400") and when it was taken, by the camera's own clock
+   *  ("2026-12-12T09:30:05"). Its width and height are the full picture's. */
+  camera?: string;
+  lens?: string;
+  exposure?: string;
+  taken?: string;
 }
 
 /** A size as the footer says it: "248 MB", "1.2 GB", "900 KB". */
@@ -631,13 +640,26 @@ export function factsDetails(facts: HeldFacts): string | undefined {
           `${facts.count} files`,
           facts.size !== undefined && sizeText(facts.size),
         ]
-      : [
-          facts.locked && 'Locked',
-          facts.pages !== undefined && pagesText(facts.pages),
-          facts.duration !== undefined && durationText(facts.duration),
-          facts.size !== undefined && sizeText(facts.size),
-          facts.width && facts.height && `${facts.width} × ${facts.height}`,
-        ];
+      : facts.camera !== undefined
+        ? [
+            // A RAW file read by the camera RAW reader: what a photographer
+            // looks for first.
+            facts.camera,
+            facts.lens,
+            facts.exposure,
+            facts.width &&
+              facts.height &&
+              megapixelsText(facts.width, facts.height),
+            takenText(facts.taken),
+            facts.size !== undefined && sizeText(facts.size),
+          ]
+        : [
+            facts.locked && 'Locked',
+            facts.pages !== undefined && pagesText(facts.pages),
+            facts.duration !== undefined && durationText(facts.duration),
+            facts.size !== undefined && sizeText(facts.size),
+            facts.width && facts.height && `${facts.width} × ${facts.height}`,
+          ];
   const said = parts.filter((part): part is string => !!part);
   return said.length > (facts.count > 1 ? 1 : 0) ? said.join(' · ') : undefined;
 }

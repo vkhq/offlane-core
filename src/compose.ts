@@ -58,6 +58,11 @@ import { EngineDownloads } from './engines/downloads';
 import { InstalledEngines } from './engines/installed';
 import { LlamaEngine, QWEN } from './engines/llama';
 import { SubjectEngine } from './engines/subject';
+import {
+  installedRawReader,
+  offeredRawReader,
+  setRawProgram,
+} from './engines/libraw';
 import { Tesseract } from './engines/tesseract';
 import {
   ENGINE_PART as TRANSLATION_ENGINE,
@@ -161,6 +166,7 @@ import { SessionStore } from './storage/sessions';
 import { defaultSettings, SettingsStore } from './storage/settings';
 import { ToolSettings } from './storage/tool-settings';
 import { refreshThumbnails } from './thumbnails';
+import { RAW_PROGRAM } from './toolkits/catalog';
 import { FEED, type FeedSource } from './toolkits/feed';
 import { publishedParts } from './toolkits/publishedParts';
 import { Toolkits } from './toolkits/service';
@@ -481,6 +487,9 @@ export function composeCore(options: ComposeOptions): Core {
   }
   // A GPL FFmpeg installed before toolkits existed becomes the Media toolkit.
   migrateLegacyFfmpeg(path.join(userData, 'ffmpeg'), toolkitStore);
+  // The camera RAW reader comes with the Media toolkit, where it does:
+  // Batch Rename and the launcher read RAW files' details with it.
+  setRawProgram(() => toolkitStore.findBinary('media', RAW_PROGRAM));
   const toolkits = new Toolkits({
     store: toolkitStore,
     target,
@@ -676,6 +685,7 @@ export function composeCore(options: ComposeOptions): Core {
     getFfmpeg: () => resolveFfmpeg(toolkitStore),
     requirements,
     assertToolkits: (ids) => toolkits.assertInstalled(ids),
+    program: (toolkit, name) => toolkits.program(toolkit, name),
     getOutputDir: () => settings.get().downloadDir,
     // Beside the file run on, if the person chose that in Settings ›
     // Launcher.
@@ -1080,7 +1090,9 @@ export function composeCore(options: ComposeOptions): Core {
     download: (id) => manager.get(id),
     secrets: pdfSecrets(),
     noteSettings: (toolId, values) => toolSettings.note(toolId, values),
-    renameInfo,
+    // The handler asks with the same reader, so the list and the job read
+    // each photo's date the same way.
+    renameInfo: (files) => renameInfo(files, { reader: offeredRawReader() }),
     // Looked up as each run is asked for, by which time the grants below
     // are loaded.
     grantOf: (id) => grants.active(id),
@@ -1447,6 +1459,7 @@ export function composeCore(options: ComposeOptions): Core {
         ffmpegTools,
         // A held PDF's pages, or that it is locked, from the PDF reader.
         readPdf: pdfFound,
+        rawReader: installedRawReader(),
         sessionsChanged,
         // Only those the engine a run would use needs: none of FFmpeg's on
         // macOS's media engine.
