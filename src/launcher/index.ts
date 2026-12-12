@@ -600,9 +600,7 @@ export interface LauncherFinders {
   files?: FileSearchOptions;
   /** How the file index is kept: what stands in for the clock, the check
    *  for Full Disk Access, and the index's own process. */
-  fileIndex?: Partial<
-    Pick<FileIndexHostDeps, 'checkAccess' | 'clock' | 'startDelayMs'>
-  > & {
+  fileIndex?: Partial<Pick<FileIndexHostDeps, 'checkAccess' | 'clock'>> & {
     /** Starts the process that keeps the index. */
     fork?: () => IndexProcessHandle;
     /** The clock of the wait for Full Disk Access, while it is asked for. */
@@ -1935,8 +1933,8 @@ export function createLauncherService(
     } else await captures.stop();
   };
   /** Keeps the file index while it has been asked for and the launcher
-   *  is on; otherwise not, with what it listed kept for later. Started a
-   *  while after the core starts, or at once with `now`. */
+   *  is on; otherwise not, with what it listed kept for later. Started on
+   *  the turn after the core's own start, or at once with `now`. */
   const syncFileIndex = (now = false) =>
     fileIndex.sync(!deps.hidden && on, now);
   // Asking for access to files, the first time the files view opens: until
@@ -3528,12 +3526,17 @@ export function createLauncherService(
             }),
           )
         : [];
+    // While the index looks through the person's files for the first
+    // time, or as they asked, main search says so above the rest. Not in
+    // the files view, which has its own line, nor in the other views.
+    const preparing = scope === null ? fileIndex.preparing() : null;
     return {
       ...appsFound,
       items: [...appsFound.items, ...more].sort(byScore),
       outputs: found,
       ...(typed.length > 0 && { fallbacks: typed }),
       ...(settingRows.length > 0 && { settings: settingRows }),
+      ...(preparing && { preparing }),
     };
   };
 

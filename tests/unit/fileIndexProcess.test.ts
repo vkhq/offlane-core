@@ -257,7 +257,6 @@ function hostOver(
     hadFullDisk: () => false,
     sawFullDisk: () => {},
     checkAccess: async () => null,
-    startDelayMs: 0,
     clock: options.clock,
     makeWorker: (report) => {
       worker = new IndexProcess({

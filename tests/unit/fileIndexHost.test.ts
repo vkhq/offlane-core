@@ -23,7 +23,9 @@ import {
   type FileIndexProgress,
   NO_INDEX_NOTE,
   NOTHING_YET,
-  START_DELAY_MS,
+  PREPARING_TITLE,
+  preparingItem,
+  preparingLine,
 } from '../../shared/launcher/fileIndex';
 import { type FileCandidate, foldName } from '../../shared/launcher/fileRank';
 
@@ -147,7 +149,8 @@ describe('the file index before it is asked for', () => {
   test('nothing is started, made or read, and the view says how to turn it on', async () => {
     const { index, log, clock, opened } = host({ asked: false });
     await index.sync(true);
-    clock.advance(START_DELAY_MS * 10);
+    clock.advance(60_000);
+    await settle();
     await index.sync(true, true);
     await index.lookAgain();
     assert.deepEqual(index.search('plan', null), { found: [], capped: false });
@@ -180,14 +183,13 @@ describe('the file index before it is asked for', () => {
 });
 
 describe('starting the file index', () => {
-  test(`waits ${START_DELAY_MS / 1000} s after the core starts`, async () => {
+  test('starts on the turn after the core’s own start, with no wait', async () => {
     const { index, log, clock } = host();
     await index.sync(true);
+    // Not while the core starts: whatever called it finishes first.
     assert.deepEqual(log, []);
     assert.equal(index.status().state, 'starting');
-    clock.advance(START_DELAY_MS - 1);
-    assert.deepEqual(log, []);
-    clock.advance(1);
+    clock.advance(0);
     await settle();
     assert.deepEqual(log, ['made', 'start']);
     // Asked again: it is running already.
@@ -201,11 +203,11 @@ describe('starting the file index', () => {
     assert.deepEqual(log, ['made', 'start']);
   });
 
-  test('the launcher turned off before the delay ends: never started', async () => {
+  test('the launcher turned off before that turn: never started', async () => {
     const { index, log, clock } = host();
     await index.sync(true);
     await index.sync(false);
-    clock.advance(START_DELAY_MS);
+    clock.advance(0);
     await settle();
     assert.deepEqual(log, []);
   });
@@ -520,7 +522,7 @@ describe('Settings told as the index changes', () => {
     });
     await index.sync(true);
     assert.equal(told.at(-1)?.state, 'starting');
-    clock.advance(START_DELAY_MS);
+    clock.advance(0);
     await settle();
     report({ state: 'failed', message: 'The file index stopped working.' });
     assert.equal(told.at(-1)?.state, 'failed');
@@ -628,5 +630,97 @@ describe('Settings told as the index changes', () => {
     await settle();
     report({ state: 'looking', files: 5, answers: 'current' });
     assert.equal(index.status().files, 5);
+  });
+});
+
+describe('“Preparing Offlane” in main search', () => {
+  test('said with the count while the first look runs, and gone as it ends', async () => {
+    const { index, report } = host();
+    await index.sync(true, true);
+    assert.equal(index.preparing(), null);
+    report({ state: 'looking', firstLook: true, files: 0 });
+    assert.deepEqual(index.preparing(), { files: 0 });
+    report({ state: 'looking', firstLook: true, files: 34_000 });
+    assert.deepEqual(index.preparing(), { files: 34_000 });
+    report({ state: 'ready', files: 92_735, answers: 'current' });
+    assert.equal(index.preparing(), null);
+  });
+
+  test('said for a look the person asked for, until it ends', async () => {
+    const { index, report } = host();
+    await index.sync(true, true);
+    report({ state: 'ready', files: 10, answers: 'current' });
+    await index.lookAgain();
+    // Not yet looking, as the worker may say it is ready once more first:
+    // nothing is said, and the look still counts as asked for.
+    assert.equal(index.preparing(), null);
+    report({ state: 'ready', files: 10, answers: 'current' });
+    report({ state: 'looking', files: 10, answers: 'current' });
+    assert.deepEqual(index.preparing(), { files: 10 });
+    report({ state: 'ready', files: 12, answers: 'current' });
+    assert.equal(index.preparing(), null);
+    // The next look, by the index itself, isn't said.
+    report({ state: 'looking', files: 12, answers: 'current' });
+    assert.equal(index.preparing(), null);
+  });
+
+  test('asked while the index looks by itself: said until the look after it ends', async () => {
+    const { index, report } = host();
+    await index.sync(true, true);
+    report({ state: 'looking', files: 500, answers: 'current' });
+    await index.lookAgain();
+    assert.deepEqual(index.preparing(), { files: 500 });
+    // The worker ends that look and starts the one asked for.
+    report({ state: 'ready', files: 510, answers: 'current' });
+    report({ state: 'looking', files: 510, answers: 'current' });
+    assert.deepEqual(index.preparing(), { files: 510 });
+    report({ state: 'ready', files: 520, answers: 'current' });
+    assert.equal(index.preparing(), null);
+  });
+
+  test('a look the index makes by itself isn’t said', async () => {
+    const { index, report } = host();
+    await index.sync(true, true);
+    report({ state: 'looking', files: 500, answers: 'current' });
+    assert.equal(index.preparing(), null);
+  });
+
+  test('never asked for, turned off, stopped or deleted: nothing is said', async () => {
+    const none = host({ asked: false });
+    await none.index.sync(true, true);
+    assert.equal(none.index.preparing(), null);
+
+    const { index, report } = host();
+    await index.sync(true, true);
+    report({ state: 'looking', firstLook: true, files: 5 });
+    await index.sync(false);
+    assert.equal(index.preparing(), null);
+
+    await index.sync(true, true);
+    await index.lookAgain();
+    report({ state: 'looking', files: 5, answers: 'current' });
+    await index.stop();
+    assert.equal(index.preparing(), null);
+
+    const deleting = host();
+    await deleting.index.sync(true, true);
+    deleting.report({ state: 'looking', firstLook: true, files: 5 });
+    await deleting.index.erase();
+    assert.equal(deleting.index.preparing(), null);
+  });
+
+  test('waiting for disk space, or making the index from an older one, isn’t a look', () => {
+    for (const state of ['waiting', 'converting', 'starting'] as const) {
+      assert.equal(
+        preparingItem({ ...NOTHING_YET, state, firstLook: true }, true),
+        null,
+      );
+    }
+  });
+
+  test('its words', () => {
+    assert.equal(PREPARING_TITLE, 'Preparing Offlane…');
+    assert.equal(preparingLine(34_000), 'Listing your files · 34,000 so far');
+    assert.equal(preparingLine(1), 'Listing your files · 1 so far');
   });
 });

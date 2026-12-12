@@ -8,9 +8,11 @@
 // indexing never slows the core; nothing here imports what it runs.
 //
 // Nothing is made, read or started until the person has asked for the
-// index. Once they have, it starts START_DELAY_MS after the core does,
-// after the core's own start and the person's first searches, or at once
-// when they turn it on or ask it to look again. No Electron import.
+// index. Once they have, it starts as soon as the core is running: on
+// the turn after the core's own start, so that start never waits for it,
+// or at once when they turn it on or ask it to look again. It runs in a
+// process of its own at the lowest priority, so the person's first
+// searches don't wait for it either. No Electron import.
 import {
   DELETED_LINE,
   type FileIndexProgress,
@@ -19,7 +21,8 @@ import {
   indexRoots,
   lookLine,
   NOTHING_YET,
-  START_DELAY_MS,
+  type PreparingItem,
+  preparingItem,
   statusTelling,
 } from '../../../shared/launcher/fileIndex';
 import type { FileCandidate } from '../../../shared/launcher/fileRank';
@@ -66,7 +69,6 @@ export interface FileIndexHostDeps {
   checkAccess?: (home: string) => Promise<boolean | null>;
   openReader?: (dir: string) => IndexReading | null;
   clock?: Clock;
-  startDelayMs?: number;
   /** How it stands changed: a Settings page open on it is told. Called at
    *  once for a new state; while only its counts change, at most once a
    *  second during a look and less often otherwise (statusTelling). */
@@ -88,12 +90,12 @@ const NONE: IndexFound = { found: [], capped: false };
 
 export class FileIndexHost {
   private readonly clock: Clock;
-  private readonly bornAt: number;
   private worker: IndexWorker | null = null;
   /** Whether the worker has been started and not stopped since. */
   private running = false;
   /** Whether the launcher wants it now: on, and not hidden. */
   private on = false;
+  /** A start waiting for the core's own start to finish. */
   private delay: (() => void) | null = null;
   private progress: FileIndexProgress = NOTHING_YET;
   private reader: IndexReading | null = null;
@@ -112,16 +114,22 @@ export class FileIndexHost {
   private lookStartedAt: number | null = null;
   /** Stopped with the core: Settings is told nothing more. */
   private quiet = false;
+  /** Whether the person asked for a look that hasn't ended yet: main
+   *  search says so while it runs. */
+  private askedToLook = false;
+  /** Asked while a look already ran: the worker looks again once that one
+   *  ends, and that next look is the one asked for. */
+  private askedAfter = false;
 
   constructor(private readonly deps: FileIndexHostDeps) {
     this.clock = deps.clock ?? realClock;
-    this.bornAt = this.clock.now();
   }
 
   /**
    * Keeps the index going while `on` and asked for; stops it otherwise.
-   * Started at once with `now` (the person just turned it on), else not
-   * before the delay after the core started.
+   * Started at once with `now` (the person just turned it on), else on the
+   * next turn, once whatever called this, such as the core's own start,
+   * has finished.
    */
   async sync(on: boolean, now = false): Promise<void> {
     // How it stands before the first change is what the screen was given
@@ -137,17 +145,12 @@ export class FileIndexHost {
       return;
     }
     if (this.running) return;
-    const wait = now
-      ? 0
-      : this.bornAt +
-        (this.deps.startDelayMs ?? START_DELAY_MS) -
-        this.clock.now();
-    if (wait <= 0) {
+    if (now) {
       this.cancelDelay();
       await this.startWorker();
       return;
     }
-    this.delay ??= this.clock.wait(wait, () => {
+    this.delay ??= this.clock.wait(0, () => {
       this.delay = null;
       this.startWorker().catch((error) =>
         console.error('[launcher] The file index couldn’t be started:', error),
@@ -195,6 +198,8 @@ export class FileIndexHost {
 
   private async stopWorker(): Promise<void> {
     this.running = false;
+    this.askedToLook = false;
+    this.askedAfter = false;
     await this.worker?.stop();
   }
 
@@ -208,8 +213,15 @@ export class FileIndexHost {
     const took = this.lookStartedAt === null ? null : now - this.lookStartedAt;
     const line = lookLine(before, progress, took);
     if (line) this.write(line);
-    if (progress.state !== 'looking') this.lookStartedAt = null;
-    else if (before.state !== 'looking') this.lookStartedAt = now;
+    if (progress.state !== 'looking') {
+      // The look the person asked for has ended, or stopped part way;
+      // or the one before it has, and theirs comes next.
+      if (before.state === 'looking') {
+        this.askedToLook = this.askedAfter;
+        this.askedAfter = false;
+      }
+      this.lookStartedAt = null;
+    } else if (before.state !== 'looking') this.lookStartedAt = now;
     this.tellChange();
   }
 
@@ -324,6 +336,13 @@ export class FileIndexHost {
     });
   }
 
+  /** What main search shows first while the index looks for the person,
+   *  if it does: the first look, or one they asked for. */
+  preparing(): PreparingItem | null {
+    if (this.erasing || !this.deps.asked() || !this.running) return null;
+    return preparingItem(this.progress, this.askedToLook);
+  }
+
   /** How it stands, for Settings › Launcher › File Search. */
   status(): FileIndexStatus {
     const progress = this.progress;
@@ -349,8 +368,13 @@ export class FileIndexHost {
   /** Looks through everything again: started at once if it isn't. */
   async lookAgain(): Promise<void> {
     if (!this.deps.asked()) return;
-    if (this.running) this.worker?.lookAgain();
-    else await this.sync(this.on, true);
+    if (this.running) {
+      // Said in main search until the look ends. A start, below, only
+      // carries on a first look, which is said anyway.
+      this.askedToLook = true;
+      this.askedAfter = this.progress.state === 'looking';
+      this.worker?.lookAgain();
+    } else await this.sync(this.on, true);
     this.tellChange();
   }
 
@@ -378,6 +402,8 @@ export class FileIndexHost {
       this.progress = NOTHING_YET;
       this.access = null;
       this.lookStartedAt = null;
+      this.askedToLook = false;
+      this.askedAfter = false;
       this.closeReader();
       this.tellChange();
     }
