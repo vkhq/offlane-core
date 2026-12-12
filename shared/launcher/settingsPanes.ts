@@ -149,7 +149,15 @@ const paneRow = (
   subtitle: 'System Settings',
   keywords: keywordsOf(phrases),
   ...(icon && { icon }),
-  actions: ['open', 'set-alias', 'set-hotkey', 'reset-ranking'],
+  actions: [
+    'open',
+    'set-alias',
+    'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
+    'reset-ranking',
+  ],
 });
 
 /** The words each pane of the table gets where only the table is known. */

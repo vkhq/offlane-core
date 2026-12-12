@@ -567,7 +567,15 @@ export const optionItem = (option: SettingOption): LauncherItem => ({
   title: option.title,
   subtitle: option.pane,
   keywords: option.keywords,
-  actions: ['open', 'set-alias', 'set-hotkey', 'reset-ranking'],
+  actions: [
+    'open',
+    'set-alias',
+    'set-hotkey',
+    'pin',
+    'unpin',
+    'hide-item',
+    'reset-ranking',
+  ],
 });
 
 /** A pane the Mac has: its name, and where its extension is, so that its

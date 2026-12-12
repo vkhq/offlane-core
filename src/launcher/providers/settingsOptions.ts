@@ -127,6 +127,12 @@ export interface SettingsOptions {
   /** The option held with this id, if any, or the pane, as an option
    *  with no spot of its own. */
   find(itemId: string): SettingOption | undefined;
+  /** The rows of those of `ids` that are options held now, in their
+   *  order, with their pane's icon, for the empty launcher's Pinned
+   *  section. Panes are left to `panes()`, and an id held by neither is
+   *  left out: a pin waits while the options are being read, and while
+   *  its option is away from this Mac. Reads nothing from the disk. */
+  pinned(ids: readonly string[]): LauncherItem[];
   /** The panes' extensions, as the icon cache takes apps, so that a row's
    *  icon is drawn from its pane's. Only those in the folder read. */
   paneIcons(): readonly AppEntry[];
@@ -237,6 +243,8 @@ export function createSettingsOptions(
   let entries: readonly OptionEntry[] = [];
   let byId = new Map<string, SettingOption>();
   let icons: readonly AppEntry[] = [];
+  // A pane's icon, as the options held were drawn with.
+  let iconOfPane: (paneId: string) => LauncherItem['icon'] = () => undefined;
   let skipped = 0;
   let started = false;
   let stopped = false;
@@ -269,6 +277,7 @@ export function createSettingsOptions(
       const key = keys.get(paneId);
       return key === undefined ? undefined : { type: 'cached', key };
     };
+    iconOfPane = iconOf;
     const found = index.panes.map(({ id, name }) => ({ id, name }));
     const macos = macosOfBuild(index.build);
     paneRows = paneItems(found, iconOf, index.options, macos);
@@ -601,6 +610,14 @@ export function createSettingsOptions(
     search: (text, context, limit) =>
       findOptions(text, entries, context, limit),
     find: (itemId) => byId.get(itemId) ?? paneById.get(itemId),
+    pinned: (ids) =>
+      ids.flatMap((id) => {
+        const option = byId.get(id);
+        if (!option) return [];
+        const icon = iconOfPane(option.paneId);
+        const item = optionItem(option);
+        return [icon ? { ...item, icon } : item];
+      }),
     paneIcons: () => icons,
     status: () => ({ count: held.length, skipped, reading: reading !== null }),
     current: () => isCurrent,

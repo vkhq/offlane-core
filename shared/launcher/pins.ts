@@ -20,10 +20,37 @@ export const MAX_HIDDEN = 200;
 const ITEM =
   /^(?:tool:[a-z0-9-]{1,64}|command:[a-z0-9-]{1,64}|app:[A-Za-z0-9._-]{1,255}|folder:[a-z-]{1,32})$/;
 
-/** Whether an item may be pinned or hidden: a tool, a command, an app or
- *  a folder everyone has. */
+/** A System Settings pane, by its extension's bundle id, or an option
+ *  inside one, with one part after a single `/` (its title) or `?` (its
+ *  spot). Both parts are from the same few characters, so the one slash
+ *  can never start or make a path. */
+const SETTING =
+  /^setting:([A-Za-z0-9._-]{1,255})(?:[/?]([A-Za-z0-9._-]{1,160}))?$/;
+
+/** Whether an id is a System Settings pane's or option's that may be kept:
+ *  neither part is `..` or holds it, so nothing that reads as a path
+ *  outside its folder is ever kept, even as text. */
+const isSettingPin = (itemId: string): boolean => {
+  const parts = SETTING.exec(itemId);
+  return (
+    parts !== null && parts.slice(1).every((part) => !part?.includes('..'))
+  );
+};
+
+/** Whether an item may be pinned or hidden: a tool, a command, an app, a
+ *  folder everyone has, or a System Settings pane or option. */
 export const pinnable = (itemId: unknown): boolean =>
-  typeof itemId === 'string' && ITEM.test(itemId);
+  typeof itemId === 'string' && (ITEM.test(itemId) || isSettingPin(itemId));
+
+/**
+ * Whether a pin or hide is kept while what it names isn't there. A System
+ * Settings pane or option can leave with one macOS update and come back
+ * with the next, and the options aren't known until they are read after
+ * start, so one of those is never let go of: it is just not listed while
+ * it is away. Anything else that is gone is let go of, as before.
+ */
+export const keptWhenGone = (itemId: string): boolean =>
+  itemId.startsWith('setting:') && pinnable(itemId);
 
 /** The same, as a check of what was read. */
 const isPinnable = (itemId: unknown): itemId is string => pinnable(itemId);
@@ -94,7 +121,12 @@ export function pinRows(
 }
 
 /** The sources whose items can be hidden: their rows go wherever listed. */
-const HIDES: readonly LauncherItem['source'][] = ['tool', 'command', 'app'];
+const HIDES: readonly LauncherItem['source'][] = [
+  'tool',
+  'command',
+  'app',
+  'setting',
+];
 
 /**
  * The launcher's sections as they are shown: hidden items left out of
