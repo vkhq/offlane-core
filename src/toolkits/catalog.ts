@@ -35,6 +35,17 @@ export type ToolkitArchive = {
   pick?: { name: string; as?: string; optional?: boolean }[];
   /** Renames inside `into` once unpacked, such as "yt-dlp_macos" to "yt-dlp". */
   rename?: Record<string, string>;
+  /**
+   * The release's programs this archive alone gives. An `optional` archive
+   * that can't be had (gone, damaged, or its program won't run) is left
+   * out, with these programs, and the rest of the toolkit is installed
+   * without it: no other program waits on it.
+   */
+  provides?: string[];
+  optional?: boolean;
+  /** What it is, as an install that had to leave it out says: "the camera
+   *  RAW reader". */
+  label?: string;
 };
 
 /** A program run after unpacking, which must start and answer as expected. */
@@ -94,6 +105,93 @@ export function currentTarget(
 
 const gh = (repo: string, tag: string, asset: string) =>
   `https://github.com/${repo}/releases/download/${tag}/${asset}`;
+
+// --- The camera RAW reader -------------------------------------------------
+
+/**
+ * offlane-raw: this project's own small program over LibRaw (LGPL-2.1),
+ * which reads a camera RAW file's details and takes out the picture the
+ * camera saved in it. It comes with the Media toolkit, as one more archive,
+ * on the Macs it is built for, and is optional there: video and audio never
+ * need it, and the toolkit installs and works without it.
+ *
+ * Pinned by the hash and size of the release's own zip: one that doesn't
+ * match is refused, and the Media toolkit installs without it.
+ */
+export const RAW_RELEASE = {
+  tag: 'raw-0.22.3-r1',
+  file: 'offlane-raw-0.22.3-r1-mac-arm64.zip',
+  sha256: '18b6761c86f08ba3b099738bbd1152b6a6f5d4e981524b5308a49c94819960a4',
+  size: 606_952,
+} as const;
+
+/** The program's name, as a toolkit's programs are named. */
+export const RAW_PROGRAM = 'offlane-raw';
+
+/** A program that comes with a toolkit on some targets, added to every
+ *  release offered there that doesn't already have it. */
+export type ToolkitAddition = {
+  toolkit: ToolkitId;
+  targets: readonly string[];
+  /** What `contents` calls it. */
+  name: string;
+  /** Its archive, which must be `optional` and say what it `provides`. */
+  archive: ToolkitArchive;
+  binaries: Record<string, string>;
+  checks: ToolkitCheck[];
+};
+
+/** offlane-raw, added to the Media toolkit on Apple silicon. Its zip holds
+ *  the program at the top and its licences in licenses/, which go beside
+ *  FFmpeg's. */
+export const rawAddition: ToolkitAddition = {
+  toolkit: 'media',
+  targets: ['mac-arm64'],
+  name: 'LibRaw',
+  archive: {
+    url: gh('vkhq/offlane-core', RAW_RELEASE.tag, RAW_RELEASE.file),
+    sha256: RAW_RELEASE.sha256,
+    size: RAW_RELEASE.size,
+    provides: [RAW_PROGRAM],
+    optional: true,
+    label: 'the camera RAW reader',
+  },
+  binaries: { [RAW_PROGRAM]: RAW_PROGRAM },
+  checks: [
+    {
+      binary: RAW_PROGRAM,
+      args: ['--version'],
+      // The first version of the program's answers is the one read here.
+      expect: '^offlane-raw 1 \\(LibRaw ',
+      message: 'The downloaded camera RAW reader isn’t the expected build.',
+    },
+  ],
+};
+
+/** Programs a toolkit may be without and still count as installed: they
+ *  come only on some Macs, or their download may have failed. */
+export const optionalPrograms: Partial<Record<ToolkitId, readonly string[]>> = {
+  media: [RAW_PROGRAM],
+};
+
+/**
+ * `release` with `addition` added: its archive, programs and checks. A
+ * release that already gives one of its programs (a signed feed's own
+ * build of it) is left as it is.
+ */
+export function withAddition(
+  release: ToolkitRelease,
+  addition: ToolkitAddition,
+): ToolkitRelease {
+  if (Object.keys(addition.binaries).some((name) => name in release.binaries))
+    return release;
+  return {
+    ...release,
+    archives: [...release.archives, addition.archive],
+    binaries: { ...release.binaries, ...addition.binaries },
+    checks: [...release.checks, ...addition.checks],
+  };
+}
 
 // --- Media: FFmpeg and FFprobe -------------------------------------------
 
@@ -297,10 +395,14 @@ export type ReleaseOverlay = Partial<
 
 /**
  * Every toolkit with the releases of `overlays` (in order of preference)
- * put first, ahead of those pinned above.
+ * put first, ahead of those pinned above, and `additions` added to every
+ * release of their toolkit and targets, wherever it comes from: so a newer
+ * release from the feed that doesn't list offlane-raw still brings it,
+ * rather than taking it away from the Macs that have it.
  */
 export function buildCatalog(
   overlays: ReleaseOverlay[] = [published],
+  additions: readonly ToolkitAddition[] = [rawAddition],
 ): ToolkitDefinition[] {
   return definitions.map((definition) => ({
     ...definition,
@@ -313,15 +415,31 @@ export function buildCatalog(
         ),
       ]);
       for (const target of names) {
+        const added = additions.filter(
+          (addition) =>
+            addition.toolkit === definition.id &&
+            addition.targets.includes(target),
+        );
         targets[target] = [
           ...overlays.flatMap((overlay) => {
             const release = overlay[definition.id]?.[variant.id]?.[target];
             return release ? [release] : [];
           }),
           ...(variant.targets[target] ?? []),
-        ];
+        ].map((release) => added.reduce(withAddition, release));
       }
       return { ...variant, targets };
     }),
   }));
 }
+
+/** What a toolkit's `contents` names for the additions in `release`. */
+export const additionNames = (
+  release: ToolkitRelease,
+  additions: readonly ToolkitAddition[] = [rawAddition],
+) =>
+  additions
+    .filter((addition) =>
+      Object.keys(addition.binaries).every((name) => name in release.binaries),
+    )
+    .map((addition) => addition.name);

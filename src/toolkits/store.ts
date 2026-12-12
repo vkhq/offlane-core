@@ -18,6 +18,7 @@ import path from 'node:path';
 
 import { type ToolkitId, toolkitNames } from '../../shared/toolkits';
 import { exeName, isFile, writeJsonAtomic } from '../files';
+import { optionalPrograms } from './catalog';
 
 export type InstalledToolkit = {
   id: ToolkitId;
@@ -42,10 +43,17 @@ export type ToolkitPointer = {
   size: number | null;
 };
 
-/** A job needs a toolkit that isn't installed. */
+/** A job needs a toolkit that isn't installed, or (`update`) a program
+ *  that only a newer build of the installed one has. Either way installing
+ *  the toolkit again puts it right. */
 export class ToolkitMissingError extends Error {
-  constructor(readonly toolkit: ToolkitId) {
-    super(`Install the ${toolkitNames[toolkit]} toolkit to use this.`);
+  constructor(
+    readonly toolkit: ToolkitId,
+    readonly update = false,
+  ) {
+    super(
+      `${update ? 'Update' : 'Install'} the ${toolkitNames[toolkit]} toolkit to use this.`,
+    );
     this.name = 'ToolkitMissingError';
   }
 }
@@ -111,18 +119,28 @@ export class ToolkitStore {
           String(file),
         ]),
       );
-      const names = Object.keys(binaries);
-      const present = Object.values(binaries).every((file) => {
+      // A program the toolkit can be without (see optionalPrograms) is
+      // only left out when it is gone: the rest still work.
+      const optional = optionalPrograms[id] ?? [];
+      const there = (file: string) => {
         const full = path.resolve(dir, file);
         return isInside(dir, full) && isFile(full);
-      });
-      if (names.length === 0 || !present) return null;
+      };
+      const kept = Object.fromEntries(
+        Object.entries(binaries).filter(
+          ([name, file]) => !optional.includes(name) || there(file),
+        ),
+      );
+      const names = Object.keys(kept);
+      const present = Object.values(kept).every(there);
+      if (names.every((name) => optional.includes(name)) || !present)
+        return null;
       return {
         id,
         variant: String(parsed.variant ?? ''),
         version: String(parsed.version ?? ''),
         dir,
-        binaries,
+        binaries: kept,
         size: typeof parsed.size === 'number' ? parsed.size : null,
         source: 'user',
       };

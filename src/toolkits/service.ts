@@ -13,14 +13,22 @@ import type {
 } from '../../shared/toolkits';
 import {
   type ReleaseOverlay,
+  type ToolkitAddition,
   type ToolkitDefinition,
+  type ToolkitRelease,
   type ToolkitVariant,
+  additionNames,
   buildCatalog,
+  rawAddition,
 } from './catalog';
 import { type FeedSource, fetchFeed } from './feed';
 import { ToolkitInstaller } from './installer';
 import { published } from './published';
-import { ToolkitMissingError, type ToolkitStore } from './store';
+import {
+  type InstalledToolkit,
+  ToolkitMissingError,
+  type ToolkitStore,
+} from './store';
 
 export type ToolkitsDeps = {
   store: ToolkitStore;
@@ -30,6 +38,9 @@ export type ToolkitsDeps = {
   feed?: FeedSource | null;
   /** Releases besides the pinned ones (./published.ts); for tests. */
   overlays?: ReleaseOverlay[];
+  /** Programs that come with a toolkit on some Macs (offlane-raw); for
+   *  tests. */
+  additions?: readonly ToolkitAddition[];
   /** Why toolkit `id` can't be removed or change variant now, naming the
    *  queued or running jobs that need it; null when none does. */
   inUse?: (id: ToolkitId) => string | null;
@@ -60,10 +71,95 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
 
   private build() {
     // The feed's releases first: they are the newest.
-    return buildCatalog([
-      ...(this.feedOverlay ? [this.feedOverlay] : []),
-      ...(this.deps.overlays ?? [published]),
-    ]);
+    return buildCatalog(
+      [
+        ...(this.feedOverlay ? [this.feedOverlay] : []),
+        ...(this.deps.overlays ?? [published]),
+      ],
+      this.additions(),
+    );
+  }
+
+  private additions() {
+    return this.deps.additions ?? [rawAddition];
+  }
+
+  /** The release an install of `variant` would come from here, if any. */
+  private releaseOf(variant: ToolkitVariant): ToolkitRelease | undefined {
+    return variant.targets[this.deps.target]?.[0];
+  }
+
+  /**
+   * The programs of `release` the installed build lacks, when that is all
+   * that keeps it from being that release: the same variant and version,
+   * the programs it has where the release has them, and each one missing
+   * given by an archive of its own. Null when an update would have to
+   * install the release whole, or there is nothing to add.
+   */
+  private addable(
+    installed: InstalledToolkit,
+    variant: string,
+    release: ToolkitRelease,
+  ): string[] | null {
+    if (
+      installed.source !== 'user' ||
+      installed.variant !== variant ||
+      installed.version !== release.version
+    ) {
+      return null;
+    }
+    const missing = Object.keys(release.binaries).filter(
+      (name) => !(name in installed.binaries),
+    );
+    const givenAlone = new Set(
+      release.archives.flatMap((archive) => archive.provides ?? []),
+    );
+    const same = Object.entries(installed.binaries).every(
+      ([name, file]) => release.binaries[name] === file,
+    );
+    return missing.length > 0 &&
+      same &&
+      missing.every((name) => givenAlone.has(name))
+      ? missing
+      : null;
+  }
+
+  /** The archives that give `names`, and what they come to in bytes. */
+  private static bytesFor(release: ToolkitRelease, names: readonly string[]) {
+    return release.archives
+      .filter((archive) =>
+        archive.provides?.some((name) => names.includes(name)),
+      )
+      .reduce((sum, archive) => sum + archive.size, 0);
+  }
+
+  /**
+   * The path of program `name` of toolkit `id`, for a job that needs it.
+   * Throws ToolkitMissingError while the toolkit isn't installed, or it is
+   * and the build on offer here has the program its build lacks (an
+   * update puts it right); else, in words, that this Mac has no build of
+   * it.
+   */
+  program(id: ToolkitId, name: string): string {
+    const found = this.store.findBinary(id, name);
+    if (found) return found;
+    const definition = this.catalog.find((item) => item.id === id);
+    const has = (variant: ToolkitVariant) =>
+      this.releaseOf(variant)?.binaries[name] !== undefined;
+    const installed = this.store.installed(id);
+    if (!installed) {
+      if (definition?.variants.some(has)) throw new ToolkitMissingError(id);
+    } else {
+      const variant = definition?.variants.find(
+        (one) => one.id === installed.variant,
+      );
+      if (variant && has(variant)) throw new ToolkitMissingError(id, true);
+    }
+    throw new Error(
+      name === rawAddition.archive.provides?.[0]
+        ? 'Camera’s Preview needs a Mac with Apple silicon.'
+        : 'This isn’t offered for this Mac.',
+    );
   }
 
   /** Tells listeners every toolkit's status. */
@@ -87,8 +183,14 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
 
   private offers(definition: ToolkitDefinition): ToolkitVariantOffer[] {
     return definition.variants.flatMap((variant) => {
-      const [release] = variant.targets[this.deps.target] ?? [];
+      const release = this.releaseOf(variant);
       if (!release) return [];
+      const extras = this.additions().flatMap((addition) =>
+        addition.toolkit === definition.id &&
+        release.archives.includes(addition.archive)
+          ? [{ name: addition.name, size: addition.archive.size }]
+          : [],
+      );
       return [
         {
           id: variant.id,
@@ -99,22 +201,68 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
           host: release.host,
           ...(variant.license && { license: variant.license }),
           default: variant.default === true,
+          ...(extras.length > 0 && { extras }),
         },
       ];
     });
   }
 
+  /** What an update of the installed build would download and add; null
+   *  when there is none. A development checkout's vendor/ build never has
+   *  one: it is whatever `npm run fetch-binaries` fetched. */
+  private update(
+    definition: ToolkitDefinition,
+    installed: InstalledToolkit | null,
+  ): { size: number; adds: string[] } | null {
+    if (installed?.source !== 'user') return null;
+    const variant = definition.variants.find(
+      (one) => one.id === installed.variant,
+    );
+    const release = variant && this.releaseOf(variant);
+    if (!release) return null;
+    const additions = this.additions();
+    const adds = additionNames(release, additions).filter(
+      (name) =>
+        !additionNames(
+          { ...release, binaries: installed.binaries },
+          additions,
+        ).includes(name),
+    );
+    const missing = this.addable(installed, installed.variant, release);
+    if (missing) {
+      return { size: Toolkits.bytesFor(release, missing), adds };
+    }
+    // The same version, laid out otherwise, with a program this build
+    // lacks: installed whole again, rather than never offered.
+    const lacks = Object.keys(release.binaries).some(
+      (name) => !(name in installed.binaries),
+    );
+    if (release.version === installed.version && !lacks) return null;
+    return {
+      size: release.archives.reduce((sum, item) => sum + item.size, 0),
+      adds,
+    };
+  }
+
   private status(definition: ToolkitDefinition): ToolkitStatus {
     const installed = this.store.installed(definition.id);
     const offers = this.offers(definition);
-    const current = installed
-      ? offers.find((offer) => offer.id === installed.variant)
-      : undefined;
+    const offered = definition.variants.flatMap((variant) => {
+      const release = this.releaseOf(variant);
+      return release ? [release] : [];
+    });
+    // LibRaw is named among the contents where it comes with the toolkit.
+    const added = [
+      ...new Set(
+        offered.flatMap((release) => additionNames(release, this.additions())),
+      ),
+    ];
+    const update = this.update(definition, installed);
     return {
       id: definition.id,
       name: definition.name,
       description: definition.description,
-      contents: definition.contents,
+      contents: [...definition.contents, ...added],
       planned: definition.variants.length === 0,
       installed: installed && {
         variant: installed.variant,
@@ -123,12 +271,8 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
         source: installed.source,
       },
       offers,
-      // A development checkout's vendor/ build is never "out of date": it
-      // is whatever `npm run fetch-binaries` fetched.
-      updateAvailable:
-        installed?.source === 'user' &&
-        current !== undefined &&
-        current.version !== installed.version,
+      updateAvailable: update !== null,
+      ...(update && { update }),
       install: this.installer.state(definition.id),
     };
   }
@@ -181,11 +325,23 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
     variant: ToolkitVariant,
   ): Promise<void> {
     try {
-      await this.installer.install(
-        id,
-        variant.id,
-        variant.targets[this.deps.target] ?? [],
-      );
+      // A build that lacks only a program the one on offer has gets just
+      // that program: the rest isn't downloaded again.
+      const installed = this.store.installed(id);
+      const release = this.releaseOf(variant);
+      const missing =
+        installed && release
+          ? this.addable(installed, variant.id, release)
+          : null;
+      if (installed && release && missing) {
+        await this.installer.addPrograms(id, release, installed, missing);
+      } else {
+        await this.installer.install(
+          id,
+          variant.id,
+          variant.targets[this.deps.target] ?? [],
+        );
+      }
     } finally {
       this.changed();
     }

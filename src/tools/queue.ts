@@ -125,6 +125,10 @@ export type HandlerContext<V> = {
   outputFolder?: (name: string) => string;
   /** The FFmpeg in use; throws if there is none. */
   ffmpeg: () => { ffmpeg: string; ffprobe: string };
+  /** The path of a toolkit's program, as `ToolHandler.programs` named it;
+   *  throws, as the run's check did, if it isn't there now. Absent only
+   *  in tests that build a context of their own. */
+  program?: (toolkit: ToolkitId, name: string) => string;
   /** Runs a program with an argv array, never a shell (engine/runner.ts). */
   run: typeof run;
   /** What the tool's list showed of its inputs, in their order, when it was
@@ -149,6 +153,17 @@ export type ToolHandler<O extends Options = Options> = {
   /** Changes its inputs where they are and saves nothing: no save folder
    *  is looked for, so nothing is said of one. */
   inPlace?: boolean;
+  /**
+   * The toolkit programs a run with these values on these files needs,
+   * beyond its tool's toolkits: Convert Images' Camera's Preview needs the
+   * Media toolkit's offlane-raw, and only for RAW files. Checked as the
+   * run is added, so a missing one is offered as a missing toolkit is, and
+   * held while it runs, so the toolkit isn't removed under it.
+   */
+  programs?: (
+    values: OptionValues<O>,
+    inputs: readonly string[],
+  ) => readonly { toolkit: ToolkitId; name: string }[];
   /** Can be run as a preview (see ToolQueue.preview): its page shows what
    *  it will make before it is run, as Video to GIF does. */
   previews?: boolean;
@@ -168,6 +183,10 @@ export type QueueDeps = {
   requirements?: Map<string, readonly ToolkitId[]>;
   /** Throws ToolkitMissingError for the first of `ids` not installed. */
   assertToolkits?: (ids: readonly ToolkitId[]) => void;
+  /** The path of a toolkit's program; throws ToolkitMissingError, or why
+   *  in words, if there is none (see Toolkits.program). Without this, no
+   *  run that names one can be added. */
+  program?: (toolkit: ToolkitId, name: string) => string;
   /** Where outputs are saved: the app's save folder. */
   getOutputDir: () => string;
   /** Where results go unless a run says: the save folder, or beside the
@@ -576,11 +595,15 @@ export class ToolQueue extends EventEmitter<{
   underWay(): {
     job: ToolJob;
     engine: { area: EngineArea; id: string } | null;
+    toolkits: ToolkitId[];
   }[] {
     return [...this.entries.values()].flatMap((entry) => {
       if (finished(entry.job.status)) return [];
       const option = engineOption(entry.handler.options);
       const id = option && entry.values[option[0]];
+      // The toolkits of the programs it runs, besides its tool's.
+      const programs =
+        entry.handler.programs?.(entry.values, entry.inputs) ?? [];
       return [
         {
           job: entry.job,
@@ -588,6 +611,7 @@ export class ToolQueue extends EventEmitter<{
             option && typeof id === 'string'
               ? { area: option[1].area, id }
               : null,
+          toolkits: [...new Set(programs.map((need) => need.toolkit))],
         },
       ];
     });
@@ -754,6 +778,8 @@ export class ToolQueue extends EventEmitter<{
           : '';
     }
 
+    this.checkPrograms(handler, values, files);
+
     const groups = handler.combines ? [inputs] : inputs.map((one) => [one]);
     const jobs = groups.map((group): ToolJob => {
       const names = group.map((input) =>
@@ -800,6 +826,26 @@ export class ToolQueue extends EventEmitter<{
     });
     this.pump();
     return jobs;
+  }
+
+  /** Throws, as Toolkits.program does, for the first program a run of
+   *  `handler` with `values` on `files` needs that isn't there. */
+  private checkPrograms(
+    handler: ToolHandler,
+    values: Record<string, unknown>,
+    files: readonly string[],
+  ) {
+    for (const need of handler.programs?.(
+      values as OptionValues<Options>,
+      files,
+    ) ?? []) {
+      this.programPath(need.toolkit, need.name);
+    }
+  }
+
+  private programPath(toolkit: ToolkitId, name: string): string {
+    if (!this.deps.program) throw new ToolkitMissingError(toolkit);
+    return this.deps.program(toolkit, name);
   }
 
   /**
@@ -855,6 +901,7 @@ export class ToolQueue extends EventEmitter<{
           ? checkFile(attached)
           : '';
     }
+    this.checkPrograms(handler, values, [file]);
     mkdirSync(dir, { recursive: true });
     const outputs: string[] = [];
     const name = baseName(file);
@@ -894,6 +941,7 @@ export class ToolQueue extends EventEmitter<{
         if (!found) throw new ToolkitMissingError('media');
         return { ffmpeg: found.ffmpeg, ffprobe: found.ffprobe };
       },
+      program: (toolkit, name) => this.programPath(toolkit, name),
       run,
     };
     try {
@@ -1209,6 +1257,7 @@ export class ToolQueue extends EventEmitter<{
         if (!found) throw new ToolkitMissingError('media');
         return { ffmpeg: found.ffmpeg, ffprobe: found.ffprobe };
       },
+      program: (toolkit, name) => this.programPath(toolkit, name),
       run,
       ...(entry.shown && { shown: entry.shown }),
       ...(entry.handler.inPlace && {

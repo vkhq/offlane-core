@@ -30,6 +30,8 @@ import { toolkitInstallAction, type UsageEmitter } from '../usage/emit';
 export type RunUnderWay = {
   job: { toolId: string; input: string };
   engine: { area: EngineArea; id: string } | null;
+  /** Toolkits its programs come from, besides its tool's own. */
+  toolkits?: readonly ToolkitId[];
 };
 
 /** A job under way, by its tool's name and what it runs on, with the
@@ -61,7 +63,7 @@ export function runNeeds(
     catalog: readonly PartOf[];
   },
 ): RunNeeds[] {
-  return runs.map(({ job, engine }) => {
+  return runs.map(({ job, engine, toolkits }) => {
     const definition = engine
       ? ENGINES.find((one) => one.area === engine.area && one.id === engine.id)
       : undefined;
@@ -80,6 +82,7 @@ export function runNeeds(
         ...new Set([
           ...deps.requires(job.toolId),
           ...(definition?.toolkit ? [definition.toolkit] : []),
+          ...(toolkits ?? []),
         ]),
       ],
       parts: [...new Set([...(definition?.parts ?? []), ...languages])],
