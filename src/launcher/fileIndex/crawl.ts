@@ -107,6 +107,9 @@ export interface CrawlDeps {
   read?: ReadFolder;
   /** Whether the ignore file lets a path be listed. */
   keeps: KeepsFile;
+  /** Whether Offlane has Full Disk Access, as the host found it: only then
+   *  are the media apps' libraries looked into (planFolder). */
+  fullDisk?: boolean;
   /** Takes a batch of what was found, with the folders that, read again
    *  once the batch is written, would find all the look has yet to hand
    *  on: asked for only when it is to be saved. */
@@ -171,7 +174,11 @@ export async function crawl(
     for (const entry of found) {
       if (!deps.keeps(entry)) continue;
       if (entry.folder) {
-        const plan = planFolder(path.basename(entry.path), parent);
+        const plan = planFolder(
+          path.basename(entry.path),
+          parent,
+          deps.fullDisk === true,
+        );
         if (plan === 'skip') continue;
         if (plan === 'enter') folders.push(entry.path);
       }

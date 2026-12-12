@@ -35,10 +35,12 @@ import { type IndexFound, type IndexReading, openIndexReader } from './reader';
 /** What walks, watches and writes the index, as the host tells it. */
 export interface IndexWorker {
   /** Opens the index, making it if there is none, and keeps it up to
-   *  date. False if it couldn't be opened. */
-  start(): Promise<boolean>;
-  /** Looks through everything again. */
-  lookAgain(): void;
+   *  date. False if it couldn't be opened. `fullDisk` is whether Offlane
+   *  has Full Disk Access: only then does it look inside the media apps'
+   *  libraries, as reading there without it makes macOS ask. */
+  start(fullDisk: boolean): Promise<boolean>;
+  /** Looks through everything again, with Full Disk Access as it is now. */
+  lookAgain(fullDisk: boolean): void;
   /** The folders to look in changed. */
   foldersChanged(): void;
   /** Stops, noting where a look is, so the next start carries on. */
@@ -182,18 +184,27 @@ export class FileIndexHost {
     this.running = true;
     this.worker ??= this.deps.makeWorker((progress) => this.heard(progress));
     // Access is checked at each start, never remembered: an update signed
-    // otherwise, or the person, may have taken it away.
-    void (this.deps.checkAccess ?? hasFullDiskAccess)(this.deps.home)
-      .then((access) => {
-        this.access = access;
-        if (access) this.deps.sawFullDisk();
-      })
-      .catch(() => {
-        this.access = null;
-      })
-      // Found on, or lost, it is told at once.
-      .finally(() => this.tellChange());
-    await this.worker.start();
+    // otherwise, or the person, may have taken it away. The worker is told,
+    // as what it looks inside depends on it.
+    const fullDisk = await this.checkAccess();
+    // Stopped, or being deleted, while it was checked.
+    if (!this.running) return;
+    await this.worker.start(fullDisk);
+  }
+
+  /** Whether Offlane has Full Disk Access now: noted for Settings, and
+   *  told at once if found on or lost. False where it can't be told. */
+  private async checkAccess(): Promise<boolean> {
+    try {
+      this.access = await (this.deps.checkAccess ?? hasFullDiskAccess)(
+        this.deps.home,
+      );
+    } catch {
+      this.access = null;
+    }
+    if (this.access) this.deps.sawFullDisk();
+    this.tellChange();
+    return this.access === true;
   }
 
   private async stopWorker(): Promise<void> {
@@ -365,7 +376,9 @@ export class FileIndexHost {
     };
   }
 
-  /** Looks through everything again: started at once if it isn't. */
+  /** Looks through everything again: started at once if it isn't. Access
+   *  is checked again first, so a look asked for once the person has given
+   *  Full Disk Access looks where it now allows. */
   async lookAgain(): Promise<void> {
     if (!this.deps.asked()) return;
     if (this.running) {
@@ -373,7 +386,8 @@ export class FileIndexHost {
       // carries on a first look, which is said anyway.
       this.askedToLook = true;
       this.askedAfter = this.progress.state === 'looking';
-      this.worker?.lookAgain();
+      const fullDisk = await this.checkAccess();
+      if (this.running) this.worker?.lookAgain(fullDisk);
     } else await this.sync(this.on, true);
     this.tellChange();
   }

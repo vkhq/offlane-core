@@ -326,8 +326,31 @@ describe('the messages between the core and the index’s process', () => {
         dir: '/Users/a/Library/Application Support/Offlane/launcher',
         home: '/Users/a',
         folders: ['/Volumes/Archive'],
+        fullDisk: false,
       },
     );
+    // Full Disk Access is a plain yes or it is no: anything else never
+    // lets the process look inside the media libraries.
+    for (const [fullDisk, said] of [
+      [true, true],
+      [false, false],
+      ['true', false],
+      [1, false],
+      [undefined, false],
+    ] as const) {
+      const start = checkToIndexProcess({
+        type: 'start',
+        dir: '/Users/a/Library/Application Support/Offlane/launcher',
+        home: '/Users/a',
+        folders: [],
+        fullDisk,
+      });
+      assert.equal(start?.type === 'start' && start.fullDisk, said);
+      assert.deepEqual(checkToIndexProcess({ type: 'lookAgain', fullDisk }), {
+        type: 'lookAgain',
+        fullDisk: said,
+      });
+    }
     for (const bad of [
       'relative/path',
       '/a/../etc',
@@ -555,6 +578,55 @@ describe('the index’s process, as the core starts and stops it', () => {
     await host.lookAgain();
     await settle();
     assert.equal(proc.forks(), 5);
+  });
+
+  test('a process started again is told the same Full Disk Access', async () => {
+    const clock = fakeClock();
+    const starts: unknown[] = [];
+    let forks = 0;
+    const fork = (): IndexProcessHandle => {
+      forks += 1;
+      const exits: ((code: number) => void)[] = [];
+      return {
+        postMessage(message) {
+          const { type } = message as { type: string };
+          if (type === 'start' || type === 'lookAgain') starts.push(message);
+          // The first ends as it is told to start.
+          if (type === 'start' && forks === 1) {
+            queueMicrotask(() => {
+              for (const one of exits) one(1);
+            });
+          }
+        },
+        kill: () => true,
+        on(event: 'message' | 'exit', listener: (value: never) => void) {
+          if (event === 'exit') exits.push(listener as never);
+          return this;
+        },
+      };
+    };
+    const worker = new IndexProcess({
+      fork,
+      dir: '/nowhere/launcher',
+      home: '/nowhere',
+      folders: () => [],
+      report: () => {},
+      clock,
+    });
+    void worker.start(true);
+    await settle();
+    clock.advance(RESTART_AFTER_MS[0]);
+    await settle();
+    assert.equal(forks, 2);
+    worker.lookAgain(false);
+    assert.deepEqual(
+      starts.map((one) => (one as { fullDisk: boolean }).fullDisk),
+      [true, true, false],
+    );
+    assert.deepEqual(
+      starts.map((one) => (one as { type: string }).type),
+      ['start', 'start', 'lookAgain'],
+    );
   });
 
   test('one that stops answering is ended and started again', async () => {

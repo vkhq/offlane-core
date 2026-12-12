@@ -16,12 +16,21 @@ import {
 /** The core to the process. */
 export type ToIndexProcess =
   /** Open the index in `dir`, making it if there is none, and keep it up
-   *  to date: `home` and `folders` are where to look. */
-  | { type: 'start'; dir: string; home: string; folders: string[] }
+   *  to date: `home` and `folders` are where to look. `fullDisk` is
+   *  whether Offlane has Full Disk Access, as the core found it: only then
+   *  are the media apps' libraries looked into. */
+  | {
+      type: 'start';
+      dir: string;
+      home: string;
+      folders: string[];
+      fullDisk: boolean;
+    }
   /** The folders to look in, besides the home folder, changed. */
   | { type: 'folders'; folders: string[] }
-  /** Look through everything again. */
-  | { type: 'lookAgain' }
+  /** Look through everything again, with Full Disk Access as the core
+   *  found it just now. */
+  | { type: 'lookAgain'; fullDisk: boolean }
   /** Note where a look is, close the index and end. */
   | { type: 'stop' }
   /** Stop, delete every file of the index in `dir`, and end. */
@@ -96,6 +105,9 @@ export function checkToIndexProcess(raw: unknown): ToIndexProcess | null {
             dir: message.dir,
             home: message.home,
             folders: [...message.folders],
+            // Anything but a plain yes is no: the media libraries are then
+            // never looked into, so macOS asks nothing.
+            fullDisk: message.fullDisk === true,
           }
         : null;
     case 'folders':
@@ -107,6 +119,7 @@ export function checkToIndexProcess(raw: unknown): ToIndexProcess | null {
         ? { type: 'delete', dir: message.dir }
         : null;
     case 'lookAgain':
+      return { type: 'lookAgain', fullDisk: message.fullDisk === true };
     case 'stop':
     case 'ping':
       return { type: message.type };

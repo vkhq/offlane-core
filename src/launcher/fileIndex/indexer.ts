@@ -20,6 +20,13 @@
 // rather than starting over. An index an older Offlane kept is copied into
 // the current layout first, while it still answers searches.
 //
+// The media apps' libraries (Music › Music, Music › iTunes, Movies › TV) are
+// looked into only when the core says Offlane has Full Disk Access; it is
+// never probed for here, as reading inside them without it is what makes
+// macOS ask. A change of access is seen at the next start, or Look Again,
+// and the next look follows it: inside them once given, and without what
+// was listed in them once lost.
+//
 // It only ever reads the disk: no file is changed, moved or deleted from
 // here but the index's own. Everything that touches the Mac is passed in,
 // so unit tests run it with fakes. No Electron import.
@@ -177,6 +184,8 @@ export class FileIndexer {
   private roots: string[] = [];
   private unreadable = 0;
   private bytes = 0;
+  /** Whether Offlane has Full Disk Access, as the core last said. */
+  private fullDisk = false;
   /** What stops each thing started. */
   private unwatch: (() => void)[] = [];
   /** Folders to look through again, all inside them: macOS said too much
@@ -228,10 +237,12 @@ export class FileIndexer {
    * an older Offlane's index into it if there is one, looks through every
    * folder, carrying on from where a look stopped, and starts watching
    * them. False if the database couldn't be opened. Settles once it is
-   * open: the rest goes on after.
+   * open: the rest goes on after. `fullDisk` is whether Offlane has Full
+   * Disk Access, as the core found it.
    */
-  start(): Promise<boolean> {
+  start(fullDisk = false): Promise<boolean> {
     this.wanted = true;
+    this.access(fullDisk);
     if (this.db) return Promise.resolve(true);
     if (this.starting) return this.starting;
     this.starting = this.startNow().finally(() => {
@@ -272,9 +283,31 @@ export class FileIndexer {
     if (!this.converting) db.keepOnly(this.roots);
     this.keepOutOfBackup();
     void this.measure();
-    if (!this.converting && this.carryOn(db)) return true;
+    // Access given or lost since the last look: only a look follows it.
+    if (
+      !this.converting &&
+      this.listedWith(db) === this.fullDisk &&
+      this.carryOn(db)
+    ) {
+      return true;
+    }
     void this.lookEverything();
     return true;
+  }
+
+  /** Whether what is listed was looked for with Full Disk Access, inside
+   *  the media apps' libraries. An older Offlane always looked there. */
+  private listedWith(db: IndexWriter): boolean {
+    return db.meta(META.fullDisk) !== '0';
+  }
+
+  /** The core says whether Offlane has Full Disk Access. If that changed
+   *  while the index is open, everything is looked through again, so the
+   *  media apps' libraries are listed, or forgotten, as it now allows. */
+  private access(fullDisk: boolean): void {
+    const changed = this.fullDisk !== fullDisk;
+    this.fullDisk = fullDisk;
+    if (changed && this.db && !this.starting) void this.lookEverything();
   }
 
   /** Whether it can start by hearing what changed since it last stopped,
@@ -411,8 +444,10 @@ export class FileIndexer {
     void this.lookEverything();
   }
 
-  /** Looks through everything again, as the person asked. */
-  lookAgain(): void {
+  /** Looks through everything again, as the person asked, with Full Disk
+   *  Access as the core found it just now. */
+  lookAgain(fullDisk = this.fullDisk): void {
+    this.fullDisk = fullDisk;
     if (this.db) void this.lookEverything();
   }
 
@@ -543,6 +578,11 @@ export class FileIndexer {
     if (!(await this.convert(db))) return;
     if (this.db !== db) return;
     let saved = readLookState(db.meta(META.look));
+    // Fixed for the whole look, so that what it lists follows one access.
+    const fullDisk = this.fullDisk;
+    // A look begun with other access is started afresh: carried on, what
+    // it listed inside the media libraries would be kept, or never read.
+    if (saved && this.listedWith(db) !== fullDisk) saved = null;
     const events = this.deps.events;
     /** The change to hear from: one a look carried on began at. */
     let since: number | null = null;
@@ -588,6 +628,10 @@ export class FileIndexer {
       }
       this.saveMark(db, since === null ? null : { id: since, volumes });
     }
+    // Noted only now, in the same turn as the look itself was saved: a core
+    // stopped before then finds the access it last listed with, and so
+    // looks again rather than carrying on from macOS's changes.
+    db.setMeta(META.fullDisk, fullDisk ? '1' : '0');
     // A folder taken off the list while it was off, or while it looked.
     db.keepOnly(this.roots);
     this.watchAll(since);
@@ -608,6 +652,7 @@ export class FileIndexer {
       const ended = await crawl(start, {
         read: this.deps.read,
         keeps,
+        fullDisk,
         breathe: this.deps.breathe,
         put: async (entries, resumeFrom) => {
           if (stopped()) return;
@@ -743,7 +788,7 @@ export class FileIndexer {
       for (const root of held) this.rescan.add(root);
     } else {
       const root = rootOf(folder, this.roots);
-      if (!root || !belongsInIndex(folder, root)) return;
+      if (!root || !belongsInIndex(folder, root, this.fullDisk)) return;
       if (this.leftOut(folder)) return;
       this.rescan.add(folder);
     }
@@ -763,7 +808,7 @@ export class FileIndexer {
     if (filePath === null) this.everything = true;
     else {
       const root = rootOf(filePath, this.roots);
-      if (!root || !belongsInIndex(filePath, root)) return;
+      if (!root || !belongsInIndex(filePath, root, this.fullDisk)) return;
       if (this.leftOut(filePath)) return;
       this.heard.add(filePath);
       if (this.heard.size > MAX_CHANGES) this.everything = true;
@@ -879,6 +924,7 @@ export class FileIndexer {
       planFolder(
         path.basename(filePath),
         path.basename(path.dirname(filePath)),
+        this.fullDisk,
       ) === 'enter';
     if (!enters) {
       // A folder that became a file, or one never looked into: nothing
@@ -892,6 +938,7 @@ export class FileIndexer {
       await crawl(filePath, {
         read: this.deps.read,
         keeps,
+        fullDisk: this.fullDisk,
         breathe: this.deps.breathe,
         put: (entries) => {
           if (!stopped()) db.put(entries, this.generation);
@@ -922,6 +969,7 @@ export class FileIndexer {
       const plan = planFolder(
         path.basename(folder),
         path.basename(path.dirname(folder)),
+        this.fullDisk,
       );
       if (plan !== 'enter') return;
     }
@@ -930,6 +978,7 @@ export class FileIndexer {
     const ended = await crawl(folder, {
       read: this.deps.read,
       keeps,
+      fullDisk: this.fullDisk,
       breathe: this.deps.breathe,
       put: (entries) => {
         if (!stopped()) db.put(entries, generation);

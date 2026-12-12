@@ -137,7 +137,7 @@ export function serveIndex(
         folders = message.folders;
         indexer ??= make(message.dir, message.home);
         indexer
-          .start()
+          .start(message.fullDisk)
           .then((ok) => send({ type: 'ready', ok }))
           .catch((error) => {
             console.error('[file index] It couldn’t be started:', error);
@@ -150,7 +150,7 @@ export function serveIndex(
         indexer?.foldersChanged();
         return;
       case 'lookAgain':
-        indexer?.lookAgain();
+        indexer?.lookAgain(message.fullDisk);
         return;
       case 'stop':
         void stop();
