@@ -24,6 +24,10 @@ import {
   orderActions,
   secondaryOf,
 } from '../../shared/launcher/commands';
+import {
+  type CommonFolder,
+  commonFolderOf,
+} from '../../shared/launcher/commonFolders';
 import { runIdOf } from '../../shared/launcher/finished';
 import {
   DEEP_LINK_KINDS,
@@ -343,6 +347,9 @@ export interface ActionDeps {
   /** The options inside System Settings' panes, by id. Without it only
    *  the panes listed by hand are opened here. */
   settingOptions?: Pick<SettingsOptions, 'find'>;
+  /** Where one of the folders everyone has is on this Mac, looked at as it
+   *  runs; null where it isn't. Without it none is opened. */
+  commonFolders?: { pathOf: (folder: CommonFolder) => string | null };
   /** Asks an app that runs to quit, as ⌘Q does: never by force. Whether
    *  macOS took the request. Without it no app is quit here. */
   quitApp?: (pid: number) => boolean;
@@ -443,6 +450,16 @@ const fileOf = (itemId: string, deps: ActionDeps): FoundFile | undefined =>
   deps.edgeTray?.lookup(itemId) ??
   deps.permissionCheck?.lookup(itemId);
 
+/** Where one of the folders everyone has is, by its row's id, if it is
+ *  one and it is on this Mac. */
+const commonFolderPath = (
+  itemId: string,
+  deps: ActionDeps,
+): string | undefined => {
+  const folder = commonFolderOf(itemId);
+  return (folder && deps.commonFolders?.pathOf(folder)) ?? undefined;
+};
+
 /**
  * The files dragged out of the panel: a row's, or (by the hold's id) those
  * held. Only what main has handed out this show, and only those still
@@ -458,7 +475,12 @@ export function filesToDrag(id: unknown, deps: ActionDeps): string[] {
         : []
       : runIdOf(id) !== null
         ? (deps.quickRuns.rowOf(id)?.outputs ?? [])
-        : [fileOf(id, deps)?.path ?? deps.screenshots?.fileOf(id) ?? ''];
+        : [
+            fileOf(id, deps)?.path ??
+              deps.screenshots?.fileOf(id) ??
+              commonFolderPath(id, deps) ??
+              '',
+          ];
   const there = files.filter((file) => file !== '' && existsSync(file));
   // All or none: part of them dropped elsewhere would mislead.
   return there.length === files.length ? there : [];
@@ -638,7 +660,9 @@ export async function runItem(
         ? await runApp(run, deps)
         : run.kind === 'setting'
           ? await openSetting(run.itemId, deps)
-          : await runCommand(run, deps);
+          : run.kind === 'folder'
+            ? runFolder(run, deps)
+            : await runCommand(run, deps);
   // Not for only being asked, or refused.
   if (result.kind === 'done' && (result.confirm || result.refused)) {
     return result;
@@ -786,6 +810,8 @@ export function nameOfItem(
       return APP_COMMANDS.find(({ id }) => id === item.id)?.title ?? null;
     case 'app':
       return apps.find(itemId)?.name ?? null;
+    case 'folder':
+      return item.folder.title;
     case 'setting':
       // As the Mac names it, where its panes are read: a pane may be named
       // otherwise on this version of macOS than in the table, or be gone.
@@ -1400,6 +1426,36 @@ async function runFile(
       return { kind: 'done', hide: false, toast: 'Moved to Trash' };
     default:
       throw new Error('Not an action for a file');
+  }
+}
+
+/**
+ * Opens one of the folders everyone has in Finder, shows it there, or
+ * copies its path or name. Its path is worked out here from its id, never
+ * taken from the page, and only once it is seen to be on this Mac.
+ */
+function runFolder(
+  run: Extract<CheckedRun, { kind: 'folder' }>,
+  deps: ActionDeps,
+): RunResult {
+  const where = deps.commonFolders?.pathOf(run.folder) ?? null;
+  if (where === null) throw new Error('That folder isn’t on this Mac');
+  switch (run.action) {
+    case 'open':
+      // The Trash opens as Finder's Trash: Finder shows its own folder so.
+      return hideAndOpen(where, deps);
+    case 'reveal':
+      return hideAndReveal([where], deps);
+    case 'quick-look':
+      // The panel stays, behind the preview.
+      deps.fx.add({ kind: 'quickLook', path: where });
+      return { kind: 'done', hide: false };
+    case 'copy-path':
+      return copyText(where, deps);
+    case 'copy-name':
+      return copyText(run.folder.title, deps);
+    default:
+      throw new Error('Not an action for a folder');
   }
 }
 
