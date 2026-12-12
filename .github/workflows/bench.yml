@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The launcher's speed bench, run only when asked. It makes the same home of
+# about half a million files and folders for two commits of the core (by
+# default the last one before files left the main search, and main), lets
+# each one's file index finish its first look, and times searches in the
+# files view and the main search, idle and while a second look runs. Each
+# commit is checked out and installed in a folder of its own, and run from
+# its own source. The tables go to the job's summary and the figures to a
+# JSON artifact. It reports and never fails a build: a commit that can't be
+# driven is said so in the summary.
+name: Speed bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      before:
+        description: The commit measured first
+        default: e36a8e7
+      after:
+        description: The commit measured second
+        default: main
+      entries:
+        description: Files and folders in the made-up home
+        default: '500000'
+      runs:
+        description: Warm runs of each query
+        default: '30'
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      # Nothing here starts Electron, so its binary isn't downloaded.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      BEFORE: ${{ inputs.before }}
+      AFTER: ${{ inputs.after }}
+      ENTRIES: ${{ inputs.entries }}
+      RUNS: ${{ inputs.runs }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: driver
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: driver/package-lock.json
+      - name: Install the bench
+        working-directory: driver
+        run: npm ci
+      - name: Check out and install each commit
+        working-directory: driver
+        run: |
+          for side in before after; do
+            if [ "$side" = before ]; then ref="$BEFORE"; else ref="$AFTER"; fi
+            commit="$(git rev-parse --verify --quiet --end-of-options "origin/$ref^{commit}" || git rev-parse --verify --quiet --end-of-options "$ref^{commit}" || true)"
+            if [ -z "$commit" ]; then
+              echo "No commit named $ref." >&2
+              continue
+            fi
+            if ! git worktree add --detach "../$side" "$commit"; then
+              echo "$ref couldn't be checked out." >&2
+              continue
+            fi
+            (cd "../$side" && npm ci) || echo "Installing $ref failed." >&2
+            # The file index's native part, where the commit has one: read
+            # by the index's process from beside its loader.
+            if [ -f "../$side/scripts/build-file-index.sh" ]; then
+              (cd "../$side" && sh scripts/build-file-index.sh) || echo "The native part of $ref wasn't built." >&2
+            fi
+          done
+      - name: Run the bench
+        working-directory: driver
+        run: |
+          case "$ENTRIES" in *[!0-9]*|'') bad=1 ;; esac
+          case "$RUNS" in *[!0-9]*|'') bad=1 ;; esac
+          if [ -n "${bad:-}" ]; then
+            printf '### Speed bench\n\nEntries and runs must be whole numbers.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          refs=""
+          for side in before after; do
+            [ -d "../$side" ] && refs="$refs --ref $side=../$side"
+          done
+          if [ -z "$refs" ]; then
+            printf '### Speed bench\n\nNeither commit could be checked out.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # shellcheck disable=SC2086
+          node --import tsx tools/bench/run.ts --work "$RUNNER_TEMP/bench" $refs \
+            --entries "$ENTRIES" --runs "$RUNS" \
+            --json "$RUNNER_TEMP/bench.json" --markdown "$RUNNER_TEMP/bench.md" \
+            --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: speed-bench
+          path: |
+            ${{ runner.temp }}/bench.json
+            ${{ runner.temp }}/bench.md
+          if-no-files-found: warn
