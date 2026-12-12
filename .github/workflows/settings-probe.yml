@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Lists what System Settings is made of on each macOS image GitHub offers,
-# and what the core's reader of Settings options finds there, so that what
-# each macOS version uses is known from its own files. It runs weekly, so a
-# new image (a beta included, when GitHub has one) is seen before people
+# and what the launcher's Settings search finds there, so that what each
+# macOS version uses is known from its own files. It runs weekly, so a new
+# image (a beta included, when GitHub has one) is seen before people
 # upgrade to it, and when asked. Each job uploads its findings as JSON and
-# writes a short table to its summary. It reads only, and uses no secrets.
+# writes a short table to its summary, and fails if Settings search doesn't
+# hold up on its image. A weekly run that fails opens an issue, or adds to
+# the one already open, naming each image and what failed there. The probe
+# itself reads only, and uses no secrets.
 name: Settings probe
 
 on:
@@ -31,6 +34,7 @@ jobs:
     env:
       # The probe never starts Electron, so its binary isn't downloaded.
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      IMAGE: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,11 +44,60 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      - name: Probe
-        run: npx tsx tools/settings-probe.mjs --out "settings-probe-${{ matrix.image }}.json" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Probe and check
+        run: npx tsx tools/settings-probe.mjs --image "$IMAGE" --out "settings-probe-$IMAGE.json" --check "settings-check-$IMAGE.md" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Say so where the probe didn't finish
+        if: failure()
+        run: |
+          if [ ! -s "settings-check-$IMAGE.md" ]; then
+            printf '### Settings probe did not finish on `%s`\n\nSee the run for why.\n' "$IMAGE" > "settings-check-$IMAGE.md"
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: settings-probe-${{ matrix.image }}
-          path: settings-probe-${{ matrix.image }}.json
+          path: |
+            settings-probe-${{ matrix.image }}.json
+            settings-check-${{ matrix.image }}.md
           if-no-files-found: warn
+
+  # Only a weekly run opens an issue: one started by hand is being watched.
+  report:
+    needs: probe
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: settings-probe-*
+          path: found
+          merge-multiple: true
+      - name: Open or add to the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='Settings search fails on a macOS image'
+          {
+            printf 'The weekly Settings probe failed: %s\n\n' "$RUN"
+            for file in found/settings-check-*.md; do
+              [ -f "$file" ] || continue
+              if ! grep -q '^### Settings search check passed' "$file"; then
+                cat "$file"
+                printf '\n'
+              fi
+            done
+          } > body.md
+          printf '\n---\n_Opened by the Settings probe workflow._\n' >> body.md
+          number="$(gh api -X GET "repos/$REPO/issues" -f state=open -f creator='github-actions[bot]' -f per_page=100 \
+            --jq ".[] | select(.pull_request == null and .title == \"$title\") | .number" | head -n 1)"
+          if [ -n "$number" ]; then
+            gh api "repos/$REPO/issues/$number/comments" -F body=@body.md > /dev/null
+          else
+            gh api "repos/$REPO/issues" -f title="$title" -F body=@body.md > /dev/null
+          fi
