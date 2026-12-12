@@ -30,7 +30,7 @@ import type { BrightnessStatus } from './brightness';
 import type { SpeakToTypeStatus } from './speakToType';
 import type { ComboShown } from '../tweaks/comboKey';
 import type { FileAccessView } from './fileAccess';
-import type { FileIndexStatus } from './fileIndex';
+import type { FileIndexStatus, PreparingItem } from './fileIndex';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
 import type { Strictness } from './rank';
@@ -317,6 +317,15 @@ export interface SearchResponse {
   /** Options inside System Settings' panes that match what was typed,
    *  best first: listed in a section of their own, after the results. */
   settings?: LauncherItem[];
+  /** While Offlane's file index looks through the person's files for the
+   *  first time, or as they asked with Look Again: a status shown first,
+   *  above the results, in a part of its own with no heading. Titled
+   *  PREPARING_TITLE, with preparingLine(files) under it. It is no result:
+   *  it can't be selected and does nothing, so ↵, ⌘K and the arrow keys
+   *  pass over it. In main search only, with or without a query; gone as
+   *  the look ends. Asked again on `launcher:settings`, told as its count
+   *  changes. */
+  preparing?: PreparingItem;
 }
 
 /** Results that take main a while to find (files), sent as they come with

@@ -246,10 +246,6 @@ export function leftOutOfHome(
   return rootOf(filePath, roots) === home;
 }
 
-/** How long after the core starts the index is opened: the core's own
- *  start, and the person's first searches, come first. */
-export const START_DELAY_MS = 30_000;
-
 /** The most often the index says how it is getting on. */
 export const REPORT_EVERY_MS = 500;
 
@@ -413,6 +409,35 @@ export function lookLine(
 /** The files view's line while the first look runs. */
 export const listingNote = (files: number): string =>
   `Listing your files… ${files.toLocaleString('en-GB')} so far`;
+
+/** What main search shows first while the index looks through the
+ *  person's files for them: how many are listed so far. */
+export interface PreparingItem {
+  files: number;
+}
+
+/** The title main search shows while the index looks. */
+export const PREPARING_TITLE = 'Preparing Offlane…';
+
+/** The line under it. */
+export const preparingLine = (files: number): string =>
+  `Listing your files · ${files.toLocaleString('en-GB')} so far`;
+
+/**
+ * What main search shows while the index looks, if it is looking: the
+ * first look through everything, or one the person asked for with Look
+ * Again. A look the index makes by itself (the weekly one, or after
+ * macOS lost track of changes) is the index's own business, and the
+ * launcher says nothing of it.
+ */
+export function preparingItem(
+  progress: FileIndexProgress,
+  askedToLook: boolean,
+): PreparingItem | null {
+  if (progress.state !== 'looking') return null;
+  if (!progress.firstLook && !askedToLook) return null;
+  return { files: progress.files };
+}
 
 /** The files view's line once Full Disk Access was taken away. */
 export const ACCESS_LOST_NOTE =
