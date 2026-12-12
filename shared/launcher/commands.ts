@@ -57,6 +57,11 @@ import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
 import { isLibraryId } from './quicklinks-library';
 import { NEW_TIMER_ID } from './timers';
 import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
+import {
+  COMMON_FOLDER_ACTIONS,
+  type CommonFolder,
+  commonFolderOf,
+} from './commonFolders';
 import { isSettingId } from './settingsPanes';
 import { SCRIPT_ACTIONS, scriptFallbackIdOf, scriptIdOf } from './scripts';
 import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
@@ -283,6 +288,10 @@ export const APP_COMMANDS = [
 
 export type CommandId = (typeof APP_COMMANDS)[number]['id'];
 
+/** The kinds of item a run names: a row's source, or one of the folders
+ *  everyone has, which is drawn as a file row but kept as apps are. */
+export type CheckedKind = Source | 'folder';
+
 /** What can be done to each kind of item, the first being what ↵ does. */
 export const ITEM_ACTIONS = {
   tool: [
@@ -466,14 +475,17 @@ export const ITEM_ACTIONS = {
   travel: ['show-travel-time', 'copy-travel-time', 'open-in-maps'],
   // A Pad page opens in Pad; its text can be copied, or it put in the bin.
   pad: PAD_ACTIONS,
-} as const satisfies Record<Source, readonly ActionId[]>;
+  // One of the folders everyone has, offered by name (commonFolders.ts):
+  // a file row's actions, but never Move to Trash, and kept as apps are.
+  folder: COMMON_FOLDER_ACTIONS,
+} as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
  * What ⌘↵ does to each kind of item, if anything. Not simply the second
  * action: for a command that would be Reset Ranking, which a shortcut
  * shouldn't do by surprise.
  */
-export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
+export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   tool: 'open-background',
   command: null,
   app: 'reveal',
@@ -503,6 +515,7 @@ export const SECONDARY_ACTION: Record<Source, ActionId | null> = {
   window: null,
   travel: 'open-in-maps',
   pad: 'copy-pad-page',
+  folder: 'reveal',
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -761,9 +774,16 @@ function groupOf(
 /** An action's name, as the footer and the ⌘K panel show it: Open is
  *  "Open Application" on an app, just that on a file, and what it opens on a
  *  row offered for what was noticed. */
-export const actionTitle = (action: ActionId, source?: Source, itemId = '') => {
+export const actionTitle = (
+  action: ActionId,
+  source?: CheckedKind,
+  itemId = '',
+) => {
   if (action === 'open' && source === 'app') return 'Open Application';
-  if (action === 'open' && (source === 'file' || source === 'output')) {
+  if (
+    action === 'open' &&
+    (source === 'file' || source === 'output' || source === 'folder')
+  ) {
     return 'Open';
   }
   if (action === 'open' && source === 'quicklink') return 'Open Quicklink';
@@ -811,6 +831,9 @@ export type CheckedItem =
   | { kind: 'command'; itemId: CommandId; id: CommandId }
   | { kind: 'app'; itemId: string }
   | { kind: 'file'; itemId: string }
+  /** One of the folders everyone has, by its own id ("folder:downloads"),
+   *  never its path. */
+  | { kind: 'folder'; itemId: string; folder: CommonFolder }
   | { kind: 'setting'; itemId: string }
   | { kind: 'fallback'; itemId: string }
   | { kind: 'context'; itemId: string }
@@ -893,6 +916,10 @@ export function checkItemId(
   if (itemId.startsWith('file:') || itemId.startsWith('output:')) {
     return known.has(itemId) ? { kind: 'file', itemId } : null;
   }
+  // A folder everyone has: one of a fixed few, so any show may name it, as
+  // a hotkey or a link does. Whether it is on this Mac is asked as it runs.
+  const folder = commonFolderOf(itemId);
+  if (folder) return { kind: 'folder', itemId, folder };
   if (isSettingId(itemId)) return { kind: 'setting', itemId };
   // An option inside a pane: one main holds, read from the Mac's own files.
   if (itemId.startsWith('setting:')) {
