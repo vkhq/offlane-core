@@ -32,6 +32,8 @@ import {
   HelperError,
   defineHandler,
   helperPaths,
+  imageKindOf,
+  imageRunner,
   pdf,
   pdfJobs,
   pdfPassword,
@@ -100,6 +102,42 @@ async function checkPictureSize(input: string, name: string): Promise<void> {
   }
   const problem = pictureTooLarge(name, pictureSize(start));
   if (problem) throw new Error(problem);
+}
+
+/**
+ * The picture `input` as the recognition engines take it, and what to do
+ * once it is read: a camera RAW file, which neither engine should open
+ * itself, is first made into a PNG by the image worker, upright, in a
+ * folder of the run's own that `done` deletes; any other picture is
+ * checked for size and given as it is.
+ */
+async function readablePicture(
+  input: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<{ file: string; done: () => Promise<void> }> {
+  if ((await imageKindOf(input)).format !== 'raw') {
+    await checkPictureSize(input, name);
+    return { file: input, done: async () => {} };
+  }
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'offlane-text-'));
+  const done = () =>
+    rm(folder, { recursive: true, force: true }).catch(() => {});
+  try {
+    const made = await imageRunner().run(
+      {
+        input: path.resolve(input),
+        dir: folder,
+        op: { kind: 'convert', format: 'png' },
+      },
+      { signal },
+    );
+    if (!made.file) throw new Error(`${name} can’t be read as a picture.`);
+    return { file: made.file, done };
+  } catch (error) {
+    await done();
+    throw error;
+  }
 }
 
 type Values = { engine: string; language: string };
@@ -455,10 +493,15 @@ export default defineHandler({
     if (isPdf) {
       text = await readPdf(context, name, layout);
     } else {
-      await checkPictureSize(input, name);
       // Until the first line is read, macOS may still be getting ready.
       context.progress(null);
-      const picture = await helperPaths([input]);
+      const readable = await readablePicture(input, name, context.signal);
+      const picture = await helperPaths([readable.file]).catch(
+        async (error: unknown) => {
+          await readable.done();
+          throw error;
+        },
+      );
       try {
         const [lines] = await recognize(
           picture.paths,
@@ -471,6 +514,7 @@ export default defineHandler({
         text = context.signal.aborted ? null : layoutText(lines ?? [], layout);
       } finally {
         await picture.done();
+        await readable.done();
       }
     }
     if (text === null || context.signal.aborted) return;

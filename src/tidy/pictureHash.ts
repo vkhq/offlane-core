@@ -5,6 +5,7 @@
 // picture is hashed, so the core doesn't load it until Disk Tidy looks for
 // similar pictures. No Electron import.
 import { DHASH_HEIGHT, DHASH_WIDTH, dHash } from '../../shared/tidy/duplicates';
+import { imageKindOf } from '../images/kind';
 
 /** The most pixels a picture may have to be hashed: past this it is left
  *  out rather than decoded, as a huge one would hold the scan up. */
@@ -19,7 +20,14 @@ export interface PictureHash {
 /** A picture's hash and size, or null when it can't be read as one. */
 export type HashPicture = (file: string) => Promise<PictureHash | null>;
 
+/** The kinds hashed: those sharp reads as they are. A camera RAW file
+ *  named like a TIFF would be read as its small preview, so it isn't
+ *  hashed. */
+const HASHED = new Set(['jpeg', 'png', 'webp', 'gif', 'tiff', 'avif']);
+
 export const hashPicture: HashPicture = async (file) => {
+  const { format } = await imageKindOf(file);
+  if (!format || !HASHED.has(format)) return null;
   const { default: sharp } = await import('sharp');
   try {
     const image = sharp(file, {

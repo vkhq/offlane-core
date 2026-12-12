@@ -47,6 +47,10 @@ function fakeOs(available = true) {
         .png()
         .toFile(output);
     },
+    decodeRaw: async (input) => {
+      calls.push(`decodeRaw ${path.basename(input)}`);
+      throw new Error('No RAW here.');
+    },
     encodeHeic: async (input, output, quality) => {
       calls.push(`encode ${path.basename(input)} ${quality}`);
       copyFileSync(input, output);

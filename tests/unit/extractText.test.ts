@@ -6,6 +6,7 @@
 // text, and never shows the helper's own words.
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -19,6 +20,10 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import { Engines, setEngines } from '../../src/engines';
+import { type OsImage, RAW_UNREADABLE } from '../../src/images/os-image';
+import { ImageError } from '../../src/images/plan';
+import { setImageRunner } from '../../src/images/pool';
+import { processImage } from '../../src/images/work';
 import { HelperRunner } from '../../src/helper/run';
 import { LIMITS } from '../../shared/helper/checks';
 import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
@@ -39,6 +44,7 @@ import handler, {
 } from '../../tools/text/extract-text/handler';
 import launch from '../../tools/text/extract-text/launch';
 import { options } from '../../tools/text/extract-text/options';
+import { dngLike, tiff } from '../fixtures/tiff';
 
 /** A line of `text` with its box: left, top, width, and a height that
  *  stands for the size of its text. */
@@ -395,6 +401,64 @@ describe('Extract Text, run on the fake helper', () => {
         request: { images: [picture], languages: 'auto' },
       },
     ]);
+  });
+
+  test('a camera RAW file is made a picture first, so no engine opens it', async () => {
+    // sips stood in for: it decodes any RAW file to a 64 × 48 TIFF.
+    const decoded: string[] = [];
+    const rawOs: OsImage = {
+      available: () => true,
+      decode: () => Promise.reject(new Error('Not this.')),
+      decodeRaw: async (input, output) => {
+        decoded.push(path.basename(input));
+        writeFileSync(
+          output,
+          tiff({ picture: { width: 64, height: 48 }, fields: [] }),
+        );
+      },
+      encodeHeic: () => Promise.reject(new Error('Not this.')),
+    };
+    const made: string[] = [];
+    setImageRunner({
+      run: async (job, { signal }) => {
+        const result = await processImage(job, { os: rawOs, signal });
+        if (result.file) made.push(result.file);
+        return result;
+      },
+    });
+    try {
+      const raw = path.join(root, 'Whiteboard.DNG');
+      writeFileSync(raw, dngLike());
+      const { job, outputs, sent } = await extract(raw);
+      assert.equal(job.status, 'done', job.error ?? '');
+      assert.deepEqual(decoded, ['source.dng']);
+      assert.equal(made.length, 1);
+      // The engine was given the PNG made of it, which is gone afterwards.
+      assert.deepEqual(sent[0].request.images, [made[0]]);
+      assert.equal(path.extname(made[0]), '.png');
+      assert.ok(!existsSync(made[0]));
+      assert.deepEqual(
+        outputs.map((one) => path.basename(one)),
+        ['Whiteboard.txt'],
+      );
+      // One macOS can't read is said plainly, and nothing reaches an engine.
+      const refusing: OsImage = {
+        ...rawOs,
+        decodeRaw: () => Promise.reject(new ImageError(RAW_UNREADABLE)),
+      };
+      setImageRunner({
+        run: (job, { signal }) => processImage(job, { os: refusing, signal }),
+      });
+      const failed = await extract(raw);
+      assert.equal(failed.job.status, 'failed');
+      assert.equal(
+        failed.job.error,
+        'macOS can’t open this camera’s RAW files yet.',
+      );
+      assert.deepEqual(failed.sent, []);
+    } finally {
+      setImageRunner(null);
+    }
   });
 
   test('Markdown, in the language chosen', async () => {

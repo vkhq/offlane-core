@@ -18,6 +18,13 @@ import {
  *  path or a stack. */
 export class ImageError extends Error {}
 
+/** Said of a picture that can't be decoded as a whole. */
+export const damaged = 'This image is damaged or incomplete.';
+
+/** Said of a picture over `maxPixels`. */
+export const tooLarge =
+  'This image is too large to open: over 268 million pixels.';
+
 /** One image tool's work on one picture, with its checked choices. */
 export type ImageOp =
   | { kind: 'convert'; format: ImageFormat }
@@ -117,6 +124,8 @@ export function faithful(format: ImageFormat): Encoding {
       return { format, quality: 90 };
     case 'bmp':
       throw new ImageError('Offlane can’t make BMP files.');
+    case 'raw':
+      throw new ImageError('Offlane can’t make camera RAW files.');
   }
 }
 
@@ -178,6 +187,8 @@ export function compressEncodings(
       throw new ImageError(
         'BMP files can’t be made smaller. Convert Images can turn this into a PNG or JPEG.',
       );
+    case 'raw':
+      throw new ImageError('Offlane can’t make camera RAW files.');
   }
 }
 
@@ -202,13 +213,17 @@ function lost(
   ].filter((note): note is string => Boolean(note));
 }
 
-/** A note for a BMP saved as another format. */
+/** A note for a BMP or camera RAW file saved as another format. */
 const savedAs = (facts: ImageFacts, out: ImageFormat) =>
   facts.format !== out
     ? [
         `Saved as ${nameOf[out]}, as Offlane can’t make ${nameOf[facts.format]} files.`,
       ]
     : [];
+
+/** Remove Metadata's note for a camera RAW file, which is never written:
+ *  what it saves is a new picture. */
+export const RAW_CLEAN_COPY = 'RAW files aren’t changed. This is a clean copy.';
 
 /** What a tool makes of a picture with these facts. Throws a sentence a
  *  person can act on when it can't be done at all. */
@@ -254,11 +269,15 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
     }
     case 'resize': {
       if (!(op.width > 0)) throw new ImageError('Choose a width to resize to.');
-      if (facts.width <= op.width) {
+      const wide = facts.width.toLocaleString('en-GB');
+      const narrow = facts.width <= op.width;
+      // A RAW file is never kept as it is: one no wider is saved as a
+      // JPEG at its own size.
+      if (narrow && facts.format !== 'raw') {
         return {
           copy: true,
           notes: [
-            `Already ${facts.width.toLocaleString('en-GB')} px wide, so it was kept as it is, not enlarged.`,
+            `Already ${wide} px wide, so it was kept as it is, not enlarged.`,
           ],
         };
       }
@@ -268,23 +287,31 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
         out,
         animated: facts.pages > 1 && holdsAnimation(out),
         flatten: facts.hasAlpha && !holdsAlpha(out),
-        width: op.width,
+        ...(!narrow && { width: op.width }),
         encodings: [faithful(out)],
         notes: [
           ...savedAs(facts, out),
+          ...(narrow
+            ? [`Already ${wide} px wide, so it wasn’t enlarged.`]
+            : []),
           ...lost(facts, out, { keepsExif: true }),
         ],
       };
     }
     case 'compress': {
-      const out = facts.format;
+      // A RAW file is compressed into a JPEG at the quality chosen; a BMP
+      // is refused, in words, by compressEncodings.
+      const out = facts.format === 'raw' ? 'jpeg' : facts.format;
       return {
         ...base,
         out,
         animated: facts.pages > 1 && holdsAnimation(out),
         encodings: compressEncodings(out, op.quality),
         mustShrink: true,
-        notes: lost(facts, out, { keepsExif: true }),
+        notes: [
+          ...savedAs(facts, out),
+          ...lost(facts, out, { keepsExif: true }),
+        ],
       };
     }
     case 'rotate': {
@@ -327,7 +354,7 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
           all || !facts.hasExif || facts.pages > 1 ? 'none' : { redact: drop },
         encodings: [faithful(out)],
         notes: [
-          ...savedAs(facts, out),
+          ...(facts.format === 'raw' ? [RAW_CLEAN_COPY] : savedAs(facts, out)),
           ...lost(facts, out, { keepsExif: !all }),
           ...(!all && facts.hasExif && facts.pages > 1
             ? ['In an animation, all the other details are removed too.']

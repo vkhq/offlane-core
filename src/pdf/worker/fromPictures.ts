@@ -27,7 +27,7 @@ import {
   seenSize,
 } from '../../../shared/pdf/sheets';
 import type { Turn } from '../../../shared/pdf/types';
-import { sniffImage } from '../../images/formats';
+import { bytesSource, detectImage } from '../../images/raw/detect';
 import { CANCELLED, type PdfJobResult } from '../messages';
 import { type JobWork, WorkFailure } from './context';
 import { type Engine, loadEngine } from './engine';
@@ -69,7 +69,12 @@ export interface Picture {
  */
 export async function readPicture(file: string): Promise<Picture | null> {
   const bytes = await readFile(file);
-  const kind = sniffImage(bytes.subarray(0, 64));
+  // Told as the image tools tell any picture, so nothing but a JPEG or PNG
+  // goes into the PDF as it is.
+  const { format: kind } = await detectImage(
+    bytesSource(bytes),
+    path.basename(file),
+  );
   if (kind !== 'jpeg' && kind !== 'png') return null;
   let meta;
   try {

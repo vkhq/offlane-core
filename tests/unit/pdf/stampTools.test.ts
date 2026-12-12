@@ -370,6 +370,34 @@ describe('saving numbered and watermarked copies', () => {
     assert.deepEqual(readdirSync(save), ['Lease-watermarked.pdf']);
   });
 
+  test('a camera RAW picture is made a PNG by the image worker, never taken as it is', async () => {
+    const ops: { op: ImageOp; input: string }[] = [];
+    setImageRunner({
+      run: async (job) => {
+        ops.push({ op: job.op as ImageOp, input: job.input });
+        const file = path.join(job.dir, 'made.png');
+        writeFileSync(file, 'made');
+        return { file, ext: 'png' };
+      },
+    });
+    const jobs = catchJobs();
+    // A CR3, which has a mark of its own and was once no picture at all.
+    const cr3 = new Uint8Array(1024);
+    cr3.set([0, 0, 0, 24, ...Buffer.from('ftypcrx '), 0, 0, 0, 1]);
+    const raw = path.join(root, 'IMG_0001.CR3');
+    writeFileSync(raw, cr3);
+    const stamp = { ...FIRST_WATERMARK, text: '' };
+    const { job } = await runTool('add-watermark', watermarkValues(stamp, ''), {
+      picture: raw,
+    });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.deepEqual(ops, [
+      { op: { kind: 'convert', format: 'png' }, input: raw },
+    ]);
+    assert.ok(jobs[0].kind === 'stamp');
+    assert.notEqual(jobs[0].picture, raw);
+  });
+
   test('a picture watermark without a picture, or with a file that isn’t one, fails plainly', async () => {
     const jobs = catchJobs();
     const stamp = { ...FIRST_WATERMARK, text: '' };

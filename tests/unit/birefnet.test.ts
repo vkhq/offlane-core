@@ -559,6 +559,7 @@ describe('Remove Background on BiRefNet Lite', () => {
   const noOs: OsImage = {
     available: () => false,
     decode: () => Promise.reject(new Error('No sips here.')),
+    decodeRaw: () => Promise.reject(new Error('No sips here.')),
     encodeHeic: () => Promise.reject(new Error('No sips here.')),
   };
 

@@ -37,6 +37,7 @@ import {
 import { type ToolJob, summarizeOptions } from '../../../shared/tools';
 import handler from '../../../tools/pdf/images-to-pdf/handler';
 import { options } from '../../../tools/pdf/images-to-pdf/options';
+import { dngLike, tiff } from '../../fixtures/tiff';
 
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'images-to-pdf-')));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -68,12 +69,24 @@ function inProcess(
 const noOs: OsImage = {
   available: () => false,
   decode: () => Promise.reject(new Error('No sips here.')),
+  decodeRaw: () => Promise.reject(new Error('No sips here.')),
   encodeHeic: () => Promise.reject(new Error('No sips here.')),
+};
+
+/** sips for camera RAW files only: it decodes any to a 64 × 48 TIFF. */
+const rawOs: OsImage = {
+  ...noOs,
+  available: () => true,
+  decodeRaw: async (_input, output) =>
+    writeFileSync(
+      output,
+      tiff({ picture: { width: 64, height: 48 }, fields: [] }),
+    ),
 };
 
 /** The real job runner and image worker, in this process; the PDF jobs run
  *  and the pictures made over are kept. */
-function useWorkers() {
+function useWorkers(os: OsImage = noOs) {
   const jobs: PdfJob[] = [];
   const converted: string[] = [];
   const runner = new PdfJobs({ fork: () => inProcess(serveJob) });
@@ -86,7 +99,7 @@ function useWorkers() {
   setImageRunner({
     run: (job, { signal }) => {
       converted.push(job.input);
-      return processImage(job, { os: noOs, signal });
+      return processImage(job, { os, signal });
     },
   });
   return { jobs, converted };
@@ -248,6 +261,24 @@ describe('a run', () => {
       'Sticker.webp',
       'save',
     ]);
+  });
+
+  test('puts a camera RAW file in as a JPEG at its full size, never its preview', async () => {
+    const { jobs, converted } = useWorkers(rawOs);
+    // A DNG named as a TIFF, whose first picture is an 8 × 6 preview.
+    const { save, inputs } = setup([['Proof.tif', dngLike()]]);
+    const job = await runTool(inputs, save, {
+      pageSize: 'Fit Picture',
+      margins: 'None',
+      orientation: 'Automatic',
+      turns: writeTurns([0]),
+    });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.deepEqual(converted, inputs);
+    const [made] = jobs;
+    assert.ok(made.kind === 'from-pictures');
+    assert.equal(path.extname(made.inputs[0]), '.jpg');
+    assert.deepEqual(await sizes(path.join(save, 'Proof.pdf')), [[64, 48]]);
   });
 
   test('is named as the person typed, on the paper chosen', async () => {

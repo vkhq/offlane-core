@@ -25,16 +25,20 @@ import {
   extensionOf,
   sniffImage,
 } from './formats';
+import { decodeRaw, openRaw } from './raw/decode';
+import { bytesSource, detectImage, rawSignature } from './raw/detect';
 import type { ImageJob, ImageResult } from './messages';
 import type { OsImage } from './os-image';
 import {
   type Encoding,
   ImageError,
   type ImageFacts,
+  damaged,
   faithful,
   maxPixels,
   planImage,
   sharpTurn,
+  tooLarge,
   worthKeeping,
 } from './plan';
 
@@ -88,7 +92,10 @@ export async function readInput(file: string): Promise<Buffer> {
       if (bytesRead === 0) break;
       read += bytesRead;
     }
-    refuseUnreadable(sniffImage(bytes.subarray(0, read)));
+    // RAW kinds with a mark of their own aren't pictures sharp knows; the
+    // decision on what the file is comes once it is all read (decode).
+    const start = bytes.subarray(0, read);
+    if (!rawSignature(start)) refuseUnreadable(sniffImage(start));
     while (read < info.size) {
       const { bytesRead } = await handle.read(
         bytes,
@@ -138,18 +145,27 @@ const fromSharp: Record<string, ImageFormat> = {
 };
 
 /**
- * Opens the bytes as a picture sharp can work on: as they are, or, for
- * HEIC and BMP, decoded by the operating system to a lossless PNG first.
- * Returns the bytes to work on, the format the file is in, and its facts.
+ * Opens the bytes of the file `name` as a picture sharp can work on: as
+ * they are, or, for HEIC and BMP, decoded by the operating system to a
+ * lossless PNG first, and for camera RAW, decoded by it and made into an
+ * upright PNG with the RAW file's details (raw/decode.ts). A RAW file's
+ * own bytes never reach sharp. Returns the bytes to work on, the format
+ * the file is in, and its facts.
  */
 async function decode(
   bytes: Buffer,
+  name: string,
   dir: string,
   deps: WorkDeps,
 ): Promise<{ pixels: Buffer; facts: ImageFacts; timing: Timing }> {
-  const sniffed = refuseUnreadable(sniffImage(bytes.subarray(0, 512)));
+  const kind = await detectImage(bytesSource(bytes), name);
+  const sniffed = refuseUnreadable(kind.format);
   let pixels = bytes;
-  if (sniffed === 'heic' || sniffed === 'bmp') {
+  if (sniffed === 'raw') {
+    const { tiff } = await decodeRaw(bytes, kind, dir, deps);
+    checkCancelled(deps.signal);
+    pixels = await openRaw(tiff);
+  } else if (sniffed === 'heic' || sniffed === 'bmp') {
     if (!deps.os.available()) {
       throw new ImageError(
         `${sniffed === 'heic' ? 'HEIC' : 'BMP'} images can only be opened on a Mac.`,
@@ -208,9 +224,6 @@ async function decode(
 
 /** An animation's frame delays (ms) and how many times it plays. */
 type Timing = { delay?: number[]; loop?: number };
-
-const damaged = 'This image is damaged or incomplete.';
-const tooLarge = 'This image is too large to open: over 268 million pixels.';
 
 /** A PNG's chunk of `type`, as where its data starts and its length. */
 function pngChunk(png: Buffer, type: string) {
@@ -308,9 +321,14 @@ async function work(job: ImageJob, deps: WorkDeps): Promise<ImageResult> {
   const bytes = await readInput(job.input);
   checkCancelled(deps.signal);
   if (op.kind === 'cutout-source' || op.kind === 'cutout') {
-    return cutoutWork(bytes, dir, op, deps);
+    return cutoutWork(bytes, path.basename(job.input), dir, op, deps);
   }
-  const { pixels, facts, timing } = await decode(bytes, dir, deps);
+  const { pixels, facts, timing } = await decode(
+    bytes,
+    path.basename(job.input),
+    dir,
+    deps,
+  );
   checkCancelled(deps.signal);
   deps.progress?.(25);
   const plan = planImage(op, facts);
@@ -433,11 +451,12 @@ async function work(job: ImageJob, deps: WorkDeps): Promise<ImageResult> {
  */
 async function cutoutWork(
   bytes: Buffer,
+  name: string,
   dir: string,
   op: CutoutOp,
   deps: WorkDeps,
 ): Promise<ImageResult> {
-  const { pixels } = await decode(bytes, dir, deps);
+  const { pixels } = await decode(bytes, name, dir, deps);
   checkCancelled(deps.signal);
   deps.progress?.(25);
 
@@ -504,7 +523,12 @@ async function cutoutWork(
 
   // The preview: the picture as it is on the left, as it will be on the
   // right, the same part of each, so the page can lay one over the other.
-  const before = await decode(await readInput(op.before), dir, deps);
+  const before = await decode(
+    await readInput(op.before),
+    path.basename(op.before),
+    dir,
+    deps,
+  );
   checkCancelled(deps.signal);
   const [left, right] = await Promise.all([
     sharp(before.pixels, readOptions(false))

@@ -3,35 +3,14 @@
 // writeOutput. What the worker says of it becomes the job's note.
 //
 // No Electron import, so it can be driven by plain Node in tests.
-import { open } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { HandlerContext } from '../tools/queue';
 import { writeOutput } from '../tools/output';
-import {
-  type ImageFormat,
-  extensionOf,
-  sameFormatOut,
-  sniffImage,
-} from './formats';
+import { type ImageFormat, extensionOf, sameFormatOut } from './formats';
+import { imageKindOf } from './kind';
 import type { ImageOp } from './plan';
 import { imageRunner } from './pool';
-
-/** A file's first bytes, enough to tell its format; empty if unreadable. */
-async function head(file: string): Promise<Uint8Array> {
-  try {
-    const handle = await open(file, 'r');
-    try {
-      const bytes = new Uint8Array(512);
-      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-      return bytes.subarray(0, bytesRead);
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return new Uint8Array();
-  }
-}
 
 /**
  * The extension the output will most likely have, to name it before the
@@ -51,8 +30,8 @@ export async function runImage(
   context: HandlerContext<unknown>,
   { op, suffix }: { op: ImageOp; suffix: string },
 ): Promise<void> {
-  const sniffed = sniffImage(await head(context.input));
-  const input = sniffed === 'svg' ? null : sniffed;
+  const { format } = await imageKindOf(context.input);
+  const input = format === 'svg' ? null : format;
   await writeOutput(
     context,
     suffix,

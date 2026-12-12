@@ -6,8 +6,9 @@
 //
 // No Electron, sharp or Node import: tests and both processes load it.
 
-/** The image formats Offlane reads. HEIC and BMP are opened through the
- *  operating system (see os-image.ts); the rest by sharp. */
+/** The image formats Offlane reads. HEIC, BMP and camera RAW are opened
+ *  through the operating system (see os-image.ts); the rest by sharp. RAW
+ *  is read and never written. */
 export type ImageFormat =
   | 'jpeg'
   | 'png'
@@ -16,7 +17,8 @@ export type ImageFormat =
   | 'tiff'
   | 'avif'
   | 'heic'
-  | 'bmp';
+  | 'bmp'
+  | 'raw';
 
 /** The formats Convert Images makes, as its options name them. */
 export const convertFormats = {
@@ -47,6 +49,10 @@ const avifBrands = ['avif', 'avis'];
 /**
  * The format of an image from its first bytes (64 are plenty), or 'svg', or
  * null. A HEIF file is AVIF if any of its brands says so, else HEIC.
+ *
+ * These bytes alone can't tell a camera RAW file from a TIFF, as many RAW
+ * kinds are TIFF files inside: the image tools ask raw/detect.ts, which
+ * reads further and looks at the name too, and never this directly.
  */
 export function sniffImage(bytes: Uint8Array): Sniffed {
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
@@ -56,6 +62,8 @@ export function sniffImage(bytes: Uint8Array): Sniffed {
   if (ascii(bytes, 0, 'RIFF') && ascii(bytes, 8, 'WEBP')) return 'webp';
   if (ascii(bytes, 0, 'GIF87a') || ascii(bytes, 0, 'GIF89a')) return 'gif';
   if (ascii(bytes, 0, 'II*\0') || ascii(bytes, 0, 'MM\0*')) return 'tiff';
+  // BigTIFF: the same, with room for files over 4 GB.
+  if (ascii(bytes, 0, 'II+\0') || ascii(bytes, 0, 'MM\0+')) return 'tiff';
   if (ascii(bytes, 0, 'BM') && bytes.length >= 26) return 'bmp';
   if (ascii(bytes, 4, 'ftyp')) {
     const size = readUint32(bytes, 0, false);
@@ -112,6 +120,8 @@ export const extensionOf: Record<ImageFormat, string> = {
   avif: 'avif',
   heic: 'heic',
   bmp: 'bmp',
+  // Never written: only the name a RAW file is copied to for macOS to read.
+  raw: 'dng',
 };
 
 /** A format's name as a person reads it. */
@@ -124,6 +134,7 @@ export const nameOf: Record<ImageFormat, string> = {
   avif: 'AVIF',
   heic: 'HEIC',
   bmp: 'BMP',
+  raw: 'RAW',
 };
 
 /** The formats Offlane's sharp can write; HEIC is written by the operating
@@ -150,6 +161,7 @@ export const holdsExif = (format: ImageFormat) =>
   format !== 'tiff' && format !== 'gif' && format !== 'bmp';
 
 /** The format a tool that keeps the format writes for `input`: the same,
- *  but PNG for a BMP, which Offlane can't write. */
+ *  but PNG for a BMP, which Offlane can't write, and a JPEG for a camera
+ *  RAW file, which is never written. */
 export const sameFormatOut = (input: ImageFormat): ImageFormat =>
-  input === 'bmp' ? 'png' : input;
+  input === 'bmp' ? 'png' : input === 'raw' ? 'jpeg' : input;
