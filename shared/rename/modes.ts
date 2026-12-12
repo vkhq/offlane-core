@@ -7,7 +7,13 @@
 
 export type RenameMode = 'replace' | 'add' | 'format';
 export type RenameCase = 'unchanged' | 'lower' | 'upper' | 'title';
-export type FormatKind = 'index' | 'counter' | 'date';
+export type FormatKind =
+  | 'index'
+  | 'counter'
+  | 'date'
+  | 'taken'
+  | 'camera'
+  | 'lens';
 export type Where = 'before' | 'after';
 
 /** Every field of every mode, kept together so switching modes in the page
@@ -42,6 +48,17 @@ export interface RenameFile {
   isFolder?: boolean;
   created?: number | null;
   modified?: number | null;
+  /** When the photo was taken, from its details, by the camera's own
+   *  clock: the clock's reading as milliseconds since 1970 in UTC, so it
+   *  is shown as the camera said it, wherever this Mac is. */
+  taken?: number | null;
+  /** The camera that took it, as people say it ("Canon EOS R5"). */
+  camera?: string | null;
+  /** The lens it was taken with ("RF24-105mm F4 L IS USM"). */
+  lens?: string | null;
+  /** A camera RAW file whose date only the camera RAW reader could read,
+   *  which isn't installed. */
+  rawUnread?: boolean;
   /** Main found it moved or changed since it was added. */
   gone?: boolean;
 }
@@ -136,6 +153,32 @@ export function dateForName(ms: number, options: NameOptions = {}): string {
     .replaceAll(':', '.');
 }
 
+const validDate = (ms: number | null | undefined): ms is number =>
+  ms != null && Number.isFinite(ms);
+
+/** A camera's or lens's name made fit for a file name: "/" and ":" can't
+ *  be in one (Finder shows ":" as "/"), so they become "-". */
+export function cameraForName(
+  camera: string | null | undefined,
+): string | null {
+  if (!camera) return null;
+  const name = camera
+    .replace(/[/:]/g, '-')
+    .replace(/\p{Cc}/gu, '')
+    .trim();
+  return name === '' ? null : name;
+}
+
+/**
+ * Whether `file`'s name, in Format's Name and Date Taken, uses the file's
+ * own date for want of the date it was taken: its row says so.
+ */
+export const usesFileDate = (file: RenameFile, settings: RenameSettings) =>
+  settings.mode === 'format' &&
+  settings.format === 'taken' &&
+  !file.isFolder &&
+  !validDate(file.taken);
+
 /** Special characters escaped, so what the person types is found as typed. */
 const escapeForPattern = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -162,10 +205,22 @@ function formatText(
   options: NameOptions,
 ): string | null {
   let mark: string;
-  if (settings.format === 'date') {
+  if (settings.format === 'taken' && validDate(file.taken)) {
+    // The camera's clock, as it read: never moved by this Mac's time zone.
+    mark = dateForName(file.taken, { ...options, timeZone: 'UTC' });
+  } else if (settings.format === 'date' || settings.format === 'taken') {
+    // A file with no date taken gets its own date, and its row says so.
     const when = file.created ?? file.modified;
-    if (when == null || !Number.isFinite(when)) return null;
+    if (!validDate(when)) return null;
     mark = dateForName(when, options);
+  } else if (settings.format === 'camera' || settings.format === 'lens') {
+    const camera = cameraForName(
+      settings.format === 'camera' ? file.camera : file.lens,
+    );
+    if (!camera) return null;
+    const digits = numberDigits('index', settings.startAt, count);
+    const number = String(startNumber(settings.startAt) + position);
+    mark = `${camera} ${number.padStart(digits, '0')}`;
   } else {
     const digits = numberDigits(settings.format, settings.startAt, count);
     mark = String(startNumber(settings.startAt) + position).padStart(
@@ -212,7 +267,8 @@ export function applyCase(
 
 /**
  * The new name of `file`, at `position` (from 0) of `count` files in the
- * order chosen; null when Name and Date has no date to use. When nothing
+ * order chosen; null when Name and Date has no date to use, or Name and
+ * Camera or Lens nothing to name it by. When nothing
  * would change but how the name's letters are composed, the old name is
  * given back exactly, so it doesn't count as a change.
  */

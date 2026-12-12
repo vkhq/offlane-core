@@ -18,6 +18,17 @@ export interface RenameFileInfo {
   /** Milliseconds since 1970, or null where the disk has none. */
   created: number | null;
   modified: number | null;
+  /** When the photo was taken, by the camera's own clock, as milliseconds
+   *  since 1970 read as if that clock were UTC (see `RenameFile.taken`);
+   *  null if it says none. Absent from an older core. */
+  taken?: number | null;
+  /** The camera that took it ("Canon EOS R5"), or null. */
+  camera?: string | null;
+  /** The lens it was taken with, or null. */
+  lens?: string | null;
+  /** A camera RAW file whose date only the camera RAW reader, not
+   *  installed, could read: its row says the Media toolkit would. */
+  rawUnread?: boolean;
   /** Changes when the file is changed or another put in its place: which
    *  file it is, its size and when it was last changed, as opaque text. */
   stamp: string;
@@ -108,6 +119,10 @@ export function renameFiles(
       isFolder: found.isFolder,
       created: found.created,
       modified: found.modified,
+      taken: found.taken ?? null,
+      camera: found.camera ?? null,
+      lens: found.lens ?? null,
+      rawUnread: found.rawUnread === true,
       gone: first !== undefined && first !== found.stamp,
     };
   });

@@ -6,6 +6,7 @@
 
 import {
   newNames,
+  usesFileDate,
   type NameOptions,
   type RenameFile,
   type RenameSettings,
@@ -14,6 +15,8 @@ import {
 export type RenameProblem =
   | 'gone'
   | 'no-date'
+  | 'no-camera'
+  | 'no-lens'
   | 'empty'
   | 'dots'
   | 'slash'
@@ -34,7 +37,12 @@ export interface RenameRow {
    *  are composed, which a disk that ignores both sees as the same name: it
    *  has to go through a temporary name first. */
   twoSteps: boolean;
+  /** Something the row says besides its new name: that it uses the file's
+   *  own date, having no date taken (see `noteWords`). */
+  note?: RenameNote | null;
 }
+
+export type RenameNote = 'file-date' | 'raw-date';
 
 /** The most a name may take on a Mac's disks, counted in UTF-8 bytes with
  *  its letters decomposed, as the disk keeps them. */
@@ -102,6 +110,8 @@ export function checkRenames(
   files: readonly RenameFile[],
   names: readonly (string | null)[],
   existing: ReadonlyMap<string, readonly string[]> = new Map(),
+  /** Why a file has no new name, where `names` has none for it. */
+  missing: 'no-date' | 'no-camera' | 'no-lens' = 'no-date',
 ): RenameRow[] {
   const rows: RenameRow[] = files.map((file, index) => {
     const wanted = names[index] ?? null;
@@ -114,8 +124,7 @@ export function checkRenames(
     };
     if (file.gone)
       return { ...row, newName: file.name, status: 'problem', problem: 'gone' };
-    if (wanted === null)
-      return { ...row, status: 'problem', problem: 'no-date' };
+    if (wanted === null) return { ...row, status: 'problem', problem: missing };
     if (wanted === file.name) return { ...row, status: 'unchanged' };
     const problem = nameProblem(wanted, file.name);
     if (problem) return { ...row, status: 'problem', problem };
@@ -194,7 +203,26 @@ export function planRenames(
   existing?: ReadonlyMap<string, readonly string[]>,
   options: NameOptions = {},
 ): RenameRow[] {
-  return checkRenames(files, newNames(files, settings, options), existing);
+  const missing =
+    settings.mode !== 'format'
+      ? 'no-date'
+      : settings.format === 'camera'
+        ? 'no-camera'
+        : settings.format === 'lens'
+          ? 'no-lens'
+          : 'no-date';
+  const rows = checkRenames(
+    files,
+    newNames(files, settings, options),
+    existing,
+    missing,
+  );
+  for (const row of rows) {
+    if (row.status !== 'problem' && usesFileDate(row.file, settings)) {
+      row.note = row.file.rawUnread ? 'raw-date' : 'file-date';
+    }
+  }
+  return rows;
 }
 
 /** What the list's foot says: "2 of 4 will change · 1 problem". */
@@ -218,6 +246,8 @@ export function renameCounts(rows: readonly RenameRow[]): {
 const WORDS: Record<RenameProblem, string> = {
   gone: 'Moved or changed since it was added',
   'no-date': 'Has no date to use',
+  'no-camera': 'Has no camera details',
+  'no-lens': 'Has no lens details',
   empty: 'A name can’t be empty',
   dots: 'A name can’t be only dots',
   slash: 'A name can’t contain /',
@@ -231,3 +261,12 @@ const WORDS: Record<RenameProblem, string> = {
 
 /** A row's problem in words, as its row shows it. */
 export const problemWords = (problem: RenameProblem): string => WORDS[problem];
+
+const NOTES: Record<RenameNote, string> = {
+  'file-date': 'No date taken: uses the file’s date',
+  'raw-date':
+    'Uses the file’s date: the Media toolkit can read when this was taken',
+};
+
+/** A row's note in words, as its row shows it beside the new name. */
+export const noteWords = (note: RenameNote): string => NOTES[note];

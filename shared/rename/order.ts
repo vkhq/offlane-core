@@ -1,10 +1,11 @@
 // The order Batch Rename numbers files in: as they were added (and then
-// dragged), by name, or by date. Shared by the rename list and the job so
-// both number the same file the same way. No React, Node or Electron here.
+// dragged), by name, by when a photo was taken, or by date. Shared by the
+// rename list and the job so both number the same file the same way. No
+// React, Node or Electron here.
 
 import type { RenameFile } from './modes';
 
-export type RenameOrder = 'added' | 'name' | 'created' | 'modified';
+export type RenameOrder = 'added' | 'name' | 'taken' | 'created' | 'modified';
 
 const collators = new Map<string, Intl.Collator>();
 
@@ -53,6 +54,20 @@ export function orderFiles<T extends RenameFile>(
       const compare = collator(locale);
       return list.sort((a, b) => compare.compare(a.name, b.name));
     }
+    case 'taken':
+      // Photos by when they were taken; the rest after them by their own
+      // date, as Name and Date Taken names them.
+      return list.sort(
+        (a, b) =>
+          compareDates(
+            a.taken == null ? null : 0,
+            b.taken == null ? null : 0,
+          ) ||
+          compareDates(
+            a.taken ?? a.created ?? a.modified,
+            b.taken ?? b.created ?? b.modified,
+          ),
+      );
     case 'created':
       return list.sort((a, b) => compareDates(a.created, b.created));
     case 'modified':

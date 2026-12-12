@@ -9,6 +9,7 @@ import {
   planRenames,
   heldToShown,
   inputsProblem,
+  offeredRawReader,
   defineHandler,
   renameAll,
   renameInfo,
@@ -51,7 +52,11 @@ export default defineHandler({
 
     // The list's own reckoning, done again here with what main finds now.
     const ids = inputs.map((_, index) => String(index));
-    const known = addAnswer(nothingKnown, ids, await renameInfo(inputs));
+    const known = addAnswer(
+      nothingKnown,
+      ids,
+      await renameInfo(inputs, { reader: offeredRawReader() }),
+    );
     const seen = new Map(ids.map((id, at) => [id, shown.files[at].stamp]));
     const files = renameFiles(
       inputs.map((input, at) => ({ id: ids[at], name: path.basename(input) })),
