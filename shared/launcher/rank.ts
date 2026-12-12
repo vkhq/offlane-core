@@ -352,10 +352,12 @@ export function leadOf(query: string, item: Matchable): number {
 
 /** Where a kind of row leads among those named surely, first to last:
  *  what the person made (quicklinks, scripts, snippets), then the folders
- *  the launcher offers of its own, then tools, commands and every other
- *  kind, then apps. A file row in the main search is one of those folders:
- *  it lists no other file. */
-const LEAD_KIND = { made: 0, folder: 1, tool: 2, app: 3 } as const;
+ *  the launcher offers of its own, then tools, then apps, then commands,
+ *  settings and every other kind. A file row in the main search is one of
+ *  those folders: it lists no other file. Commands and settings come after
+ *  apps so that a command whose title starts with what is typed ("Safe Mode
+ *  Help" for "saf") never pushes down the app the person meant. */
+const LEAD_KIND = { made: 0, folder: 1, tool: 2, app: 3, other: 4 } as const;
 
 function leadKind(source: Source): number {
   switch (source) {
@@ -365,10 +367,12 @@ function leadKind(source: Source): number {
       return LEAD_KIND.made;
     case 'file':
       return LEAD_KIND.folder;
+    case 'tool':
+      return LEAD_KIND.tool;
     case 'app':
       return LEAD_KIND.app;
     default:
-      return LEAD_KIND.tool;
+      return LEAD_KIND.other;
   }
 }
 
@@ -380,11 +384,13 @@ function leadKind(source: Source): number {
  *
  * Among the first, what the person made comes first, then the launcher's
  * own folders, however each was named: "apps" puts Applications, which
- * goes by it, above the Apps app. Then tools and commands, then apps, with
- * those whose whole title was typed ahead of those named only by a word,
- * so "music" still lists the Music app above a tool that goes by "music",
- * while "trim" lists Trim Audio above Trimmer. Each kind keeps the order
- * given (best first), so use still breaks ties.
+ * goes by it, above the Apps app. Then the rest by kind (LEAD_KIND: tools,
+ * apps, then commands, settings and every other kind), with those whose
+ * whole title was typed ahead of those named only by a word, so "music"
+ * still lists the Music app above a tool that goes by "music", while
+ * "trim" lists Trim Audio above Trimmer and "saf" lists Safari above a
+ * command called "Safe Mode Help". Each kind keeps the order given (best
+ * first), so use still breaks ties.
  */
 export function leadersFirst<T extends Matchable & { source: Source }>(
   query: string,
@@ -407,18 +413,18 @@ export function leadersFirst<T extends Matchable & { source: Source }>(
   return [
     ...made,
     ...folders,
-    ...toolsFirst(titled),
-    ...toolsFirst(named),
+    ...byLeadKind(titled),
+    ...byLeadKind(named),
     ...appsFirst(rest),
   ];
 }
 
-/** Tools, commands and every other kind before apps, each kept in the
- *  order given. */
-const toolsFirst = <T extends { source: Source }>(items: readonly T[]): T[] => [
-  ...items.filter(({ source }) => source !== 'app'),
-  ...items.filter(({ source }) => source === 'app'),
-];
+/** Rows in their LEAD_KIND order, each kind kept in the order given. */
+const byLeadKind = <T extends { source: Source }>(items: readonly T[]): T[] =>
+  items
+    .map((item, at) => ({ item, at, kind: leadKind(item.source) }))
+    .sort((a, b) => a.kind - b.kind || a.at - b.at)
+    .map(({ item }) => item);
 
 /** Whether a title, normalised, holds a query, normalised, by the prefix
  *  rules (matchNormalized) without any keyword: a row that matches by its
