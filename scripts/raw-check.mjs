@@ -5,33 +5,36 @@
 // time, as Convert Images converts it (macOS's sips, then sharp), and a
 // line is printed for it:
 //
-//   name   width × height (megapixels)   EXIF   orientation   seconds   upright
+//   name   width × height (megapixels)   EXIF   seconds
 //
 // "EXIF" means the JPEG kept the camera's details: its maker, or when the
-// photo was taken.
-// "orientation" is the RAW file's own, as macOS reads it; "upright" says
-// whether the JPEG is the way round that orientation says it should be, so
-// a picture turned twice, or not at all, shows. The JPEG is written in a
-// temporary folder and deleted; the RAW files are only read.
+// photo was taken. The JPEG is written in a temporary folder and deleted;
+// the RAW files are only read. Which way up a picture is isn't checked: sips
+// doesn't say which way a RAW file is stored, so look at one taken sideways.
 //
 // It exits 1 if any JPEG is under one megapixel (a preview, not the
-// photo), if any comes out the wrong way round, or if any file fails.
+// photo), or if any file fails.
 //
 //   node scripts/raw-check.mjs ~/Pictures/RAW
-import { execFile } from 'node:child_process';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 
 import sharp from 'sharp';
 // The image work is TypeScript: it is loaded as the tests load it.
 import 'tsx';
 
-const { processImage } = await import('../src/images/work.ts');
-const { sipsImage, sipsPath } = await import('../src/images/os-image.ts');
-const { isRawName } = await import('../shared/images/raw.ts');
-const { listExif } = await import('../src/images/exif.ts');
+/** A module's exports, whichever way this version of Node hands over
+ *  TypeScript compiled to CommonJS: by name, or all under `default`. */
+const load = async (file) => {
+  const found = await import(file);
+  return { ...found.default, ...found };
+};
+
+const { processImage } = await load('../src/images/work.ts');
+const { sipsImage } = await load('../src/images/os-image.ts');
+const { isRawName } = await load('../shared/images/raw.ts');
+const { listExif } = await load('../src/images/exif.ts');
 
 /** Whether a JPEG's EXIF holds the camera's details (its maker, or when
  *  the photo was taken), not only what sharp writes into any JPEG. */
@@ -40,47 +43,6 @@ function hasCameraDetails(exif) {
   return Boolean(
     listed && (listed.ifd0.includes(0x010f) || listed.exif.includes(0x9003)),
   );
-}
-
-const run = promisify(execFile);
-
-/** What macOS says of a RAW file as it is stored: its size and the way up
- *  its camera saw it. Null for what sips can't say. */
-async function stored(file) {
-  try {
-    const { stdout } = await run(sipsPath, [
-      '-g',
-      'pixelWidth',
-      '-g',
-      'pixelHeight',
-      '-g',
-      'orientation',
-      file,
-    ]);
-    const value = (key) => {
-      const found = new RegExp(`^\\s*${key}: (\\d+)`, 'm').exec(stdout);
-      return found ? Number(found[1]) : null;
-    };
-    return {
-      width: value('pixelWidth'),
-      height: value('pixelHeight'),
-      orientation: value('orientation') ?? 1,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** Whether a picture of `width` × `height` is the right way round for a
- *  RAW file stored as `raw`: turned on its side when its orientation says
- *  so (5 to 8), else as stored. Null when it can't be told. */
-function upright(raw, width, height) {
-  if (!raw?.width || !raw?.height || raw.width === raw.height) return null;
-  if (width === height) return null;
-  const sideways = raw.orientation >= 5 && raw.orientation <= 8;
-  const storedWide = raw.width > raw.height;
-  const madeWide = width > height;
-  return sideways ? storedWide !== madeWide : storedWide === madeWide;
 }
 
 const folder = process.argv[2];
@@ -118,18 +80,14 @@ for (const name of names) {
     const meta = await sharp(result.file).metadata();
     const { width = 0, height = 0 } = meta;
     const megapixels = (width * height) / 1e6;
-    const raw = await stored(input);
-    const right = upright(raw, width, height);
     const small = megapixels < 1;
-    if (small || right === false) failed++;
+    if (small) failed++;
     console.log(
       [
         name,
         `${width} × ${height} (${megapixels.toFixed(1)} MP)`,
         hasCameraDetails(meta.exif) ? 'EXIF' : 'no EXIF',
-        `orientation ${raw?.orientation ?? '?'}`,
         `${seconds.toFixed(1)} s`,
-        right === null ? 'upright ?' : right ? 'upright' : 'TURNED WRONG',
         small ? 'UNDER 1 MP' : '',
       ]
         .filter(Boolean)
@@ -147,7 +105,7 @@ for (const name of names) {
 }
 console.log(
   failed === 0
-    ? `All ${names.length} converted at full size, the right way round.`
+    ? `All ${names.length} converted at full size.`
     : `${failed} of ${names.length} need a look.`,
 );
 process.exit(failed === 0 ? 0 : 1);
