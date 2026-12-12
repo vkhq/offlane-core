@@ -501,7 +501,9 @@ function listedSections(input: OrderedInput): Section[] {
 
   // What matches what is typed: the tools, commands and quicklinks ranked
   // here and the service's apps, merged by score; then what is named by its
-  // title or a word it goes by on top, and the apps on top of the rest.
+  // title or a word it goes by on top (what the person made, then the
+  // launcher's folders, then tools, then apps), and the apps on top of the
+  // rest.
   const local = scope
     ? []
     : rankScored(text, items, { ...learnt, now: input.now }, MAX_RESULTS);

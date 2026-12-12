@@ -531,7 +531,7 @@ describe('where a folder shows', () => {
     actions: ['open'],
   };
 
-  test('among the results, after an app and before System Settings', () => {
+  test('among the results, first, and before System Settings', () => {
     const folders = search('down');
     const found = answer(
       'down',
@@ -544,10 +544,14 @@ describe('where a folder shows', () => {
       headings.indexOf('Results') < headings.indexOf('System Settings'),
     );
     const results = found.sections.find(({ heading }) => heading === 'Results');
-    // Commands whose names hold it come after, as it starts with it.
-    assert.deepEqual(
-      results?.items.slice(0, 2).map(({ id }) => id),
-      ['app:com.example.downloader', 'folder:downloads'],
+    const ids = (results?.items ?? []).map(({ id }) => id);
+    // The launcher's own folder leads the rows named as surely; commands
+    // with a word starting with it come next, then the app that starts
+    // with it.
+    assert.equal(ids[0], 'folder:downloads');
+    assert.ok(
+      ids.indexOf('command:system-shut-down') <
+        ids.indexOf('app:com.example.downloader'),
     );
   });
 

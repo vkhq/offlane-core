@@ -352,8 +352,13 @@ const FIXTURES: Record<string, Fixture> = {
     main: { items: [app('Safari', 1.2), app('Safe Exam', 0.6)] },
     files: { items: [], done: true },
   },
-  'apps first, above a tool that matches better': {
+  'a tool before an app named as surely': {
     query: 'compress',
+    main: { items: [app('Compressor', 0.4)] },
+    files: { items: [], done: true },
+  },
+  'apps first among weaker matches, above a tool that matches better': {
+    query: 'ompress',
     main: { items: [app('Compressor', 0.4)] },
     files: { items: [], done: true },
   },
@@ -485,11 +490,19 @@ describe('the search answered in order', () => {
         'Commands',
       ],
     );
-    const first = orderedAnswer(
-      inputs(FIXTURES['apps first, above a tool that matches better']).core,
-    ).sections.find(({ heading }) => heading === 'Results');
+    const sources = (name: string) =>
+      orderedAnswer(inputs(FIXTURES[name]).core)
+        .sections.find(({ heading }) => heading === 'Results')
+        ?.items.slice(0, 2)
+        .map(({ source }) => source);
+    assert.deepEqual(sources('a tool before an app named as surely'), [
+      'tool',
+      'app',
+    ]);
     assert.deepEqual(
-      first?.items.slice(0, 2).map(({ source }) => source),
+      sources(
+        'apps first among weaker matches, above a tool that matches better',
+      ),
       ['app', 'tool'],
     );
     // The person's scripts that take what was typed come after the rows
