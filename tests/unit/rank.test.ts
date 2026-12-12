@@ -59,9 +59,27 @@ describe('matchScore', () => {
 
   test('a keyword starts with the query: 0.85', () => {
     assert.equal(
-      matchScore('cut', tool('Trim Video', ['cut', 'shorten'])),
+      matchScore('shor', tool('Trim Video', ['cut', 'shorten'])),
       0.85,
     );
+  });
+
+  test('a keyword typed whole: 0.91, above initials', () => {
+    const downloads = tool('Downloads', ['dl', 'download']);
+    assert.equal(matchScore('dl', downloads), 0.91);
+    assert.equal(matchScore('DL', downloads), 0.91);
+    // Above initials, below a later word of a title that starts with it.
+    assert.ok(matchScore('dl', downloads) > matchScore('dl', tool('Do Lots')));
+    assert.ok(
+      matchScore('trash', tool('Clear Out', ['trash'])) <
+        matchScore('trash', tool('Empty Trash')),
+    );
+    // Run together or spaced out, it is the same keyword.
+    const appearance = tool('Appearance', ['dark mode']);
+    assert.equal(matchScore('darkmode', appearance), 0.91);
+    assert.equal(matchScore('dark  mode', appearance), 0.91);
+    // A keyword of no letters is typed as it is.
+    assert.equal(matchScore('~', tool('Home', ['~'])), 0.91);
   });
 
   test('the title contains the query: 0.7', () => {
@@ -280,8 +298,12 @@ describe('words run together', () => {
 
   test('a keyword run together counts as a keyword', () => {
     assert.equal(
-      matchScore('darkmode', tool('Appearance', ['dark mode'])),
+      matchScore('darkmo', tool('Appearance', ['dark mode'])),
       matchScore('dark', tool('Appearance', ['dark mode'])),
+    );
+    assert.equal(
+      matchScore('darkmode', tool('Appearance', ['dark mode'])),
+      matchScore('dark mode', tool('Appearance', ['dark mode'])),
     );
   });
 
