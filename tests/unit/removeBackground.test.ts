@@ -584,8 +584,19 @@ describe('runs through the queue, on the fake helper', () => {
     change: Record<string, unknown>,
     env: Record<string, string> = {},
     state = mac(),
+    note?: string,
   ) {
     current = useEngines(env, state);
+    // The worker saying how it made the picture, as it does of a RAW file
+    // LibRaw made.
+    if (note) {
+      setImageRunner({
+        run: async (job, { signal }) => {
+          const result = await processImage(job, { os: noOs, signal });
+          return job.op.kind === 'cutout-source' ? { ...result, note } : result;
+        },
+      });
+    }
     const save = freshDir('save');
     const queue = queueFor(save, current.engines);
     const jobs = queue.run('remove-background', {
@@ -610,6 +621,15 @@ describe('runs through the queue, on the fake helper', () => {
     const corner = await pixelAt(out, 0, 0);
     // JPEG is close, not exact.
     assert.ok(corner[0] < 20 && corner[1] > 235 && corner[2] < 20, `${corner}`);
+  });
+
+  test('how the worker made the picture is said with the result', async () => {
+    const input = saved('Camera.png', png);
+    const said =
+      'Made with LibRaw, as macOS can’t open this camera’s files yet.';
+    const { done } = await runTool([input], {}, {}, mac(), said);
+    assert.equal(done[0].status, 'done', done[0].error ?? '');
+    assert.equal(done[0].note, said);
   });
 
   test('Transparent, cropped: only the subject is kept', async () => {

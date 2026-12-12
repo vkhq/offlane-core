@@ -7,9 +7,13 @@
 //
 // No Electron, sharp or Node import.
 
-/** A RAW file decoded: the TIFF made, in the job's folder, and anything
- *  the person should be told about how it was made. */
-export type DecodedRaw = { tiff: string; note?: string };
+/** A RAW file decoded: the TIFF made, in the job's folder, with the
+ *  details to keep if they aren't the TIFF's own; or the camera's own JPEG,
+ *  with its details in it. Each with anything the person should be told
+ *  about how it was made. */
+export type DecodedRaw =
+  | { tiff: string; exif?: Uint8Array; note?: string }
+  | { jpeg: Uint8Array; note: string };
 
 /** The kinds of picture a RAW file can carry besides its own: a JPEG, a
  *  bitmap, or another (H.265, JPEG XL), which is never asked for. */

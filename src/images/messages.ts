@@ -14,11 +14,19 @@ import {
   type Rgb,
 } from '../../shared/images/cutout';
 import type { ExifDrop } from './exif';
+import type { RawAccess } from './raw/access';
 import { type ImageFormat, convertFormats } from './formats';
 import type { ImageOp } from './plan';
 
-/** One picture's work: the file, the folder to write in, what to do. */
-export type ImageJob = { input: string; dir: string; op: ImageOp | CutoutOp };
+/** One picture's work: the file, the folder to write in, what to do; and,
+ *  added by the pool as it starts, LibRaw for a RAW file macOS can't open
+ *  (see raw/access.ts). */
+export type ImageJob = {
+  input: string;
+  dir: string;
+  op: ImageOp | CutoutOp;
+  raw?: RawAccess;
+};
 
 /** What came of it: the file made (in the job's folder) and its extension,
  *  or no file when there was nothing worth keeping, with what to tell the
@@ -131,17 +139,35 @@ export function checkOp(raw: unknown): ImageOp | CutoutOp | null {
   }
 }
 
+/** LibRaw as main said it for a job, from untrusted data; undefined if it
+ *  isn't one of the shapes it can be. */
+export function checkRawAccess(value: unknown): RawAccess | undefined {
+  if (value === null || value === undefined) return null;
+  const access = record(value);
+  if (!access) return undefined;
+  const keys = Object.keys(access);
+  if (keys.length !== 1) return undefined;
+  if (isPath(access.program)) return { program: access.program };
+  if (access.offer === 'install' || access.offer === 'update') {
+    return { offer: access.offer };
+  }
+  return undefined;
+}
+
 /** What main sent, as the worker checks it, or null. */
 export function checkToWorker(raw: unknown): ToWorker | null {
   const message = record(raw);
   const job = record(message?.job);
   if (message?.type !== 'run' || !isId(message.id) || !job) return null;
   const op = checkOp(job.op);
-  if (!op || !isPath(job.input) || !isPath(job.dir)) return null;
+  const access = checkRawAccess(job.raw);
+  if (!op || !isPath(job.input) || !isPath(job.dir) || access === undefined) {
+    return null;
+  }
   return {
     type: 'run',
     id: message.id,
-    job: { input: job.input, dir: job.dir, op },
+    job: { input: job.input, dir: job.dir, op, raw: access },
   };
 }
 

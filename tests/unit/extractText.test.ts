@@ -441,6 +441,19 @@ describe('Extract Text, run on the fake helper', () => {
         outputs.map((one) => path.basename(one)),
         ['Whiteboard.txt'],
       );
+      // How the worker made it, as of a RAW file LibRaw made, is said
+      // with the text.
+      const said =
+        'Made with LibRaw, as macOS can’t open this camera’s files yet.';
+      setImageRunner({
+        run: async (job, { signal }) => ({
+          ...(await processImage(job, { os: rawOs, signal })),
+          note: said,
+        }),
+      });
+      const noted = await extract(raw);
+      assert.equal(noted.job.status, 'done', noted.job.error ?? '');
+      assert.equal(noted.job.note, said);
       // One macOS can't read is said plainly, and nothing reaches an engine.
       const refusing: OsImage = {
         ...rawOs,

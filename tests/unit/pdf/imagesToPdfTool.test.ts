@@ -86,7 +86,7 @@ const rawOs: OsImage = {
 
 /** The real job runner and image worker, in this process; the PDF jobs run
  *  and the pictures made over are kept. */
-function useWorkers(os: OsImage = noOs) {
+function useWorkers(os: OsImage = noOs, note?: string) {
   const jobs: PdfJob[] = [];
   const converted: string[] = [];
   const runner = new PdfJobs({ fork: () => inProcess(serveJob) });
@@ -97,9 +97,12 @@ function useWorkers(os: OsImage = noOs) {
     },
   });
   setImageRunner({
-    run: (job, { signal }) => {
+    run: async (job, { signal }) => {
       converted.push(job.input);
-      return processImage(job, { os, signal });
+      const result = await processImage(job, { os, signal });
+      // The worker saying how it made the picture, as it does of a RAW
+      // file LibRaw made.
+      return note ? { ...result, note } : result;
     },
   });
   return { jobs, converted };
@@ -279,6 +282,25 @@ describe('a run', () => {
     assert.ok(made.kind === 'from-pictures');
     assert.equal(path.extname(made.inputs[0]), '.jpg');
     assert.deepEqual(await sizes(path.join(save, 'Proof.pdf')), [[64, 48]]);
+  });
+
+  test('how the worker made a picture is said once with the PDF', async () => {
+    const said =
+      'Made with LibRaw, as macOS can’t open this camera’s files yet.';
+    useWorkers(rawOs, said);
+    const { save, inputs } = setup([
+      ['One.dng', dngLike()],
+      ['Two.dng', dngLike()],
+    ]);
+    const job = await runTool(inputs, save, {
+      pageSize: 'Fit Picture',
+      margins: 'None',
+      orientation: 'Automatic',
+      turns: writeTurns([0, 0]),
+    });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.ok(job.note?.startsWith(said), String(job.note));
+    assert.equal(job.note?.split(said).length, 2);
   });
 
   test('is named as the person typed, on the paper chosen', async () => {

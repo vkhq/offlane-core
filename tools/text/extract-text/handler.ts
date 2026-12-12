@@ -108,14 +108,15 @@ async function checkPictureSize(input: string, name: string): Promise<void> {
  * The picture `input` as the recognition engines take it, and what to do
  * once it is read: a camera RAW file, which neither engine should open
  * itself, is first made into a PNG by the image worker, upright, in a
- * folder of the run's own that `done` deletes; any other picture is
- * checked for size and given as it is.
+ * folder of the run's own that `done` deletes, with the worker's note on
+ * how it was made, if any; any other picture is checked for size and given
+ * as it is.
  */
 async function readablePicture(
   input: string,
   name: string,
   signal: AbortSignal,
-): Promise<{ file: string; done: () => Promise<void> }> {
+): Promise<{ file: string; done: () => Promise<void>; note?: string }> {
   if ((await imageKindOf(input)).format !== 'raw') {
     await checkPictureSize(input, name);
     return { file: input, done: async () => {} };
@@ -133,7 +134,7 @@ async function readablePicture(
       { signal },
     );
     if (!made.file) throw new Error(`${name} can’t be read as a picture.`);
-    return { file: made.file, done };
+    return { file: made.file, done, ...(made.note && { note: made.note }) };
   } catch (error) {
     await done();
     throw error;
@@ -490,12 +491,14 @@ export default defineHandler({
       keepLineBreaks: values.keepLineBreaks,
     };
     let text: string | null;
+    let made: string | undefined;
     if (isPdf) {
       text = await readPdf(context, name, layout);
     } else {
       // Until the first line is read, macOS may still be getting ready.
       context.progress(null);
       const readable = await readablePicture(input, name, context.signal);
+      made = readable.note;
       const picture = await helperPaths([readable.file]).catch(
         async (error: unknown) => {
           await readable.done();
@@ -519,7 +522,10 @@ export default defineHandler({
     }
     if (text === null || context.signal.aborted) return;
     if (!text) throw new Error(`No text was found in ${name}.`);
-    if (save.note) context.note(save.note);
+    // Only the job's last note is kept: how the picture was made, then
+    // what the format says.
+    const notes = [made, save.note].filter(Boolean);
+    if (notes.length > 0) context.note(notes.join(' '));
     const out = context.outputPath('', save.text === 'Markdown' ? 'md' : 'txt');
     // A new file only: never one that is there.
     await writeFile(out, text, { flag: 'wx' });

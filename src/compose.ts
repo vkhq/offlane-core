@@ -63,6 +63,7 @@ import {
   offeredRawReader,
   setRawProgram,
 } from './engines/libraw';
+import { setRawAccess } from './images/raw/access';
 import { Tesseract } from './engines/tesseract';
 import {
   ENGINE_PART as TRANSLATION_ENGINE,
@@ -172,6 +173,7 @@ import { publishedParts } from './toolkits/publishedParts';
 import { Toolkits } from './toolkits/service';
 import {
   migrateLegacyFfmpeg,
+  ToolkitMissingError,
   ToolkitStore,
   vendorToolkits,
 } from './toolkits/store';
@@ -496,6 +498,20 @@ export function composeCore(options: ComposeOptions): Core {
     feed: options.feed === undefined ? FEED : options.feed,
     // Not removed, or switched for another variant, under a job using it.
     inUse: (id) => toolkitInUse(id),
+  });
+  // A RAW file macOS can't open is made by LibRaw where the Media toolkit
+  // has it; where it could but doesn't, the person is told to install or
+  // update it. Looked up as each image job starts.
+  setRawAccess(() => {
+    try {
+      return { program: toolkits.program('media', RAW_PROGRAM) };
+    } catch (error) {
+      if (error instanceof ToolkitMissingError) {
+        return { offer: error.update ? 'update' : 'install' };
+      }
+      // No build of it for this Mac.
+      return null;
+    }
   });
 
   // Demo links (https://demo.test/…) run predefined flows offline; see

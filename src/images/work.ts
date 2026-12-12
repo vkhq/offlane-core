@@ -25,7 +25,7 @@ import {
   extensionOf,
   sniffImage,
 } from './formats';
-import { decodeRaw, openRaw } from './raw/decode';
+import { type RawDeps, rawPicture } from './raw/decode';
 import { bytesSource, detectImage, rawSignature } from './raw/detect';
 import type { ImageJob, ImageResult } from './messages';
 import type { OsImage } from './os-image';
@@ -47,7 +47,7 @@ export type WorkDeps = {
   signal?: AbortSignal;
   /** 0–100. */
   progress?: (percent: number) => void;
-};
+} & Pick<RawDeps, 'raw' | 'run' | 'libRawOnly' | 'onTone'>;
 
 /** The largest file Offlane opens as an image. */
 export const maxImageBytes = 1024 * 1024 * 1024;
@@ -157,14 +157,18 @@ async function decode(
   name: string,
   dir: string,
   deps: WorkDeps,
-): Promise<{ pixels: Buffer; facts: ImageFacts; timing: Timing }> {
+): Promise<{
+  pixels: Buffer;
+  facts: ImageFacts;
+  timing: Timing;
+  note?: string;
+}> {
   const kind = await detectImage(bytesSource(bytes), name);
   const sniffed = refuseUnreadable(kind.format);
   let pixels = bytes;
+  let note: string | undefined;
   if (sniffed === 'raw') {
-    const { tiff } = await decodeRaw(bytes, kind, dir, deps);
-    checkCancelled(deps.signal);
-    pixels = await openRaw(tiff);
+    ({ pixels, note } = await rawPicture(bytes, kind, dir, deps));
   } else if (sniffed === 'heic' || sniffed === 'bmp') {
     if (!deps.os.available()) {
       throw new ImageError(
@@ -205,6 +209,7 @@ async function decode(
   if (!width || !height) throw new ImageError(damaged);
   return {
     pixels,
+    ...(note && { note }),
     timing: { delay: meta.delay, loop: meta.loop },
     facts: {
       format: sniffed,
@@ -312,8 +317,10 @@ export async function processImage(
   }
 }
 
-async function work(job: ImageJob, deps: WorkDeps): Promise<ImageResult> {
+async function work(job: ImageJob, given: WorkDeps): Promise<ImageResult> {
   const { dir, op } = job;
+  // LibRaw as main said for this job, unless the caller gave its own.
+  const deps: WorkDeps = { ...given, raw: given.raw ?? job.raw ?? null };
   if (!path.isAbsolute(dir) || !(await stat(dir)).isDirectory()) {
     throw new ImageError('There’s nowhere to save it.');
   }
@@ -323,12 +330,8 @@ async function work(job: ImageJob, deps: WorkDeps): Promise<ImageResult> {
   if (op.kind === 'cutout-source' || op.kind === 'cutout') {
     return cutoutWork(bytes, path.basename(job.input), dir, op, deps);
   }
-  const { pixels, facts, timing } = await decode(
-    bytes,
-    path.basename(job.input),
-    dir,
-    deps,
-  );
+  const decoded = await decode(bytes, path.basename(job.input), dir, deps);
+  const { pixels, facts, timing } = decoded;
   checkCancelled(deps.signal);
   deps.progress?.(25);
   const plan = planImage(op, facts);
@@ -345,7 +348,8 @@ async function work(job: ImageJob, deps: WorkDeps): Promise<ImageResult> {
     return { file, ext, ...note() };
   }
 
-  const extra: string[] = [];
+  // How a RAW file was made, after what the plan says, before the rest.
+  const extra: string[] = decoded.note ? [decoded.note] : [];
   let source = pixels;
   if (typeof plan.keep === 'object') {
     const made = await redacted(pixels, plan.keep.redact);
@@ -456,7 +460,7 @@ async function cutoutWork(
   op: CutoutOp,
   deps: WorkDeps,
 ): Promise<ImageResult> {
-  const { pixels } = await decode(bytes, name, dir, deps);
+  const { pixels, note } = await decode(bytes, name, dir, deps);
   checkCancelled(deps.signal);
   deps.progress?.(25);
 
@@ -477,7 +481,7 @@ async function cutoutWork(
     const file = path.join(dir, 'picture.png');
     await image.png({ compressionLevel: 1 }).toFile(file);
     deps.progress?.(100);
-    return { file, ext: 'png' };
+    return { file, ext: 'png', ...(note && { note }) };
   }
 
   const meta = await sharp(pixels, readOptions(false)).metadata();

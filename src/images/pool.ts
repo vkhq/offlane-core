@@ -15,6 +15,7 @@ import { brand } from '../../shared/brand';
 import { checkFromWorker, type ImageJob, type ImageResult } from './messages';
 import { appProcesses } from '../appProcesses';
 import { ImageError } from './plan';
+import { type RawAccess, currentRawAccess } from './raw/access';
 
 /** A started worker, as Electron's UtilityProcess is. */
 export type WorkerHandle = {
@@ -44,6 +45,9 @@ export type PoolDeps = {
   idleMs?: number;
   /** How long one job may take before its worker is stopped, in ms. */
   timeoutMs?: number;
+  /** LibRaw as it is when a job starts, sent with it, so the worker can
+   *  turn to it for a RAW file macOS can't open; none without. */
+  raw?: () => RawAccess;
   /** For tests with a fake clock. */
   setTimer?: (run: () => void, ms: number) => Timer;
   clearTimer?: (timer: Timer) => void;
@@ -164,7 +168,13 @@ export class ImagePool implements ImageRunner {
         () => this.fail(slot, tooLong),
         this.deps.timeoutMs ?? 10 * 60_000,
       );
-      worker.postMessage({ type: 'run', id: task.id, job: task.job });
+      // Said by main alone, never by whoever asked for the job.
+      const raw = this.deps.raw?.() ?? null;
+      worker.postMessage({
+        type: 'run',
+        id: task.id,
+        job: { ...task.job, raw },
+      });
     }
   }
 
@@ -286,6 +296,7 @@ function appPool(): ImagePool {
   // Built beside the core's own bundle.
   const worker = path.join(__dirname, 'image-worker.cjs');
   const pool = new ImagePool({
+    raw: currentRawAccess,
     fork: () =>
       app.fork(worker, [], {
         serviceName: `${brand.productName} Images`,

@@ -2,9 +2,9 @@
 //
 // The camera RAW reader: offlane-raw, our own small program over LibRaw,
 // which comes with the Media toolkit on Apple silicon. It reads a RAW
-// file's details (`identify`) and takes out the JPEG the camera saved in
-// it, byte for byte (`preview`). Nothing here renders a RAW file: macOS
-// does that.
+// file's details (`identify`), takes out the JPEG the camera saved in it,
+// byte for byte (`preview`), and, for a file macOS can't open, renders the
+// picture to a 16-bit TIFF (`render`, see images/raw/render.ts).
 //
 // The program is run with argument lists only, never a shell, each path
 // absolute (so none can be read as an option), with a time limit, and is
@@ -19,7 +19,12 @@ import path from 'node:path';
 
 import { cameraName } from '../../shared/images/camera';
 import { run as runProgram } from '../engine/runner';
-import { MAX_ANSWER, parseIdentify, parsePreview } from '../images/raw/answers';
+import {
+  MAX_ANSWER,
+  parseIdentify,
+  parsePreview,
+  parseRender,
+} from '../images/raw/answers';
 import type { RawFacts, RawPreview } from '../images/raw/types';
 
 /** Why the reader couldn't do what it was asked, by kind. */
@@ -56,6 +61,9 @@ const EXIT: Record<number, RawErrorCode> = {
 const IDENTIFY_MS = 30_000;
 /** How long `preview` may take: it copies one picture out. */
 const PREVIEW_MS = 60_000;
+/** How long `render` may take: as long as the program's own limit on its
+ *  time, with room to tidy up. */
+const RENDER_MS = 330_000;
 
 /** Kinds of file LibRaw knows the camera of but can't decode yet, by its
  *  own name for how it would, said after the camera's name. */
@@ -201,6 +209,35 @@ export class RawReader {
       return said;
     } catch (error) {
       // Whatever it left, if anything: the folder is the caller's own.
+      await rm(out, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
+  /**
+   * Renders `file` to `out`, a new file: a 16-bit sRGB TIFF, upright and
+   * cropped to the camera's frame, without LibRaw's own brightening. What
+   * it says of the picture is given, if it says; the TIFF itself is for
+   * the caller to check (tiff16.ts). Anything left behind by a failure is
+   * deleted.
+   */
+  async render(
+    file: string,
+    out: string,
+    signal?: AbortSignal,
+  ): Promise<{ width: number; height: number } | null> {
+    checkPath(file);
+    checkPath(out);
+    try {
+      const said = parseRender(
+        await this.command(['render', file, out], {
+          signal,
+          timeoutMs: RENDER_MS,
+        }),
+      );
+      if (said === undefined) throw new RawError('failed', rawWords('failed'));
+      return said;
+    } catch (error) {
       await rm(out, { force: true }).catch(() => {});
       throw error;
     }
