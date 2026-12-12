@@ -964,8 +964,18 @@ export class FileIndexer {
     });
   }
 
+  /** Measures the index on disk, and says so if its size changed: at a
+   *  start it is measured off the start's own path, and lands after the
+   *  start was reported, so nothing else would say it until the next
+   *  change. */
   private async measure(): Promise<void> {
-    this.bytes = await indexBytes(this.deps.dir).catch(() => this.bytes);
+    const db = this.db;
+    const before = this.bytes;
+    const bytes = await indexBytes(this.deps.dir).catch(() => before);
+    // Stopped or deleted meanwhile: what was measured is no longer so.
+    if (!db || this.db !== db) return;
+    this.bytes = bytes;
+    if (bytes !== before) this.report(true);
   }
 
   private state(): FileIndexState {

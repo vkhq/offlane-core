@@ -516,6 +516,40 @@ describe('Settings told as the index changes', () => {
     assert.ok(told.every(({ accessLost }) => !accessLost));
   });
 
+  test('an index on disk: its size is told as soon as it is measured', async () => {
+    const sizes: number[] = [];
+    const { index, report, clock } = watched({
+      changed: () => void sizes.push(index.status().bytes),
+    });
+    await index.sync(true, true);
+    await settle();
+    // Started over what was listed before: the counts come at once, the
+    // size a moment later, measured off the start's path.
+    report({ state: 'ready', files: 92_749, answers: 'current' });
+    assert.equal(sizes.at(-1), 0);
+    clock.advance(100);
+    report({
+      state: 'ready',
+      files: 92_749,
+      bytes: 26 * 1024 ** 2,
+      answers: 'current',
+    });
+    // Told without waiting for the next telling's turn.
+    assert.equal(sizes.at(-1), 26 * 1024 ** 2);
+    // A size that changes after that waits its turn, as counts do.
+    const told = sizes.length;
+    clock.advance(100);
+    report({
+      state: 'ready',
+      files: 92_750,
+      bytes: 27 * 1024 ** 2,
+      answers: 'current',
+    });
+    assert.equal(sizes.length, told);
+    clock.advance(10_000);
+    assert.equal(sizes.at(-1), 27 * 1024 ** 2);
+  });
+
   test('the wait before the index starts, and failing, are told', async () => {
     const { index, report, told, clock } = watched({
       checkAccess: async () => null,

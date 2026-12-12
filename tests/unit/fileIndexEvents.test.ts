@@ -219,6 +219,10 @@ function listed(dir: string, home: string): string[] {
 
 const markOf = (dir: string) => readEventsMark(meta(dir, META.events));
 
+/** Waits `ms` of real time. */
+const delay = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** A home looked through once, by a first index that was then stopped. */
 async function lookedThrough(files: string[]) {
   const home = path.join(newDir(), 'home');
@@ -324,6 +328,60 @@ describe('starting again', () => {
     assert.equal(markOf(dir)?.id, last);
     assert.equal(again.reads.length, 0);
     await again.index.stop();
+  });
+
+  test('its size is said once measured, with nothing else to say', async () => {
+    const { home, dir, fake } = await lookedThrough(['Notes.txt']);
+    const reports: { state: string; bytes: number }[] = [];
+    let sizeSaid: () => void = () => {};
+    const sizeLanded = new Promise<void>((resolve) => {
+      sizeSaid = resolve;
+    });
+    const again = indexer(home, dir, fake, {
+      report: ({ state, bytes }) => {
+        reports.push({ state, bytes });
+        if (bytes > 0) sizeSaid();
+      },
+    });
+    await again.index.start();
+    await again.index.idle();
+    // Measured off the start's path, it lands a moment later: the whole
+    // suite runs at once, so that moment is given room.
+    let guard: NodeJS.Timeout | undefined;
+    const waited = await Promise.race([
+      sizeLanded.then(() => true),
+      new Promise<false>((resolve) => {
+        guard = setTimeout(() => resolve(false), 10_000);
+      }),
+    ]);
+    clearTimeout(guard);
+    assert.ok(waited, 'the size was never said');
+    // Carried on from macOS's changes: no look, which would say it too.
+    assert.equal(again.reads.length, 0);
+    // Started with no size yet, then said again, with it, unprompted.
+    assert.equal(reports[0].bytes, 0);
+    const sized = reports.find(({ bytes }) => bytes > 0);
+    assert.equal(sized?.state, 'ready');
+    // Said once: nothing more while nothing changes.
+    const said = reports.length;
+    await delay(200);
+    assert.equal(reports.length, said);
+    await again.index.stop();
+  });
+
+  test('stopped before its size lands, nothing more is said', async () => {
+    const { home, dir, fake } = await lookedThrough(['Notes.txt']);
+    const reports: { state: string; bytes: number }[] = [];
+    const again = indexer(home, dir, fake, {
+      report: ({ state, bytes }) => void reports.push({ state, bytes }),
+    });
+    await again.index.start();
+    await again.index.stop();
+    const said = reports.length;
+    await delay(500);
+    assert.equal(reports.length, said);
+    assert.equal(reports.at(-1)?.state, 'off');
+    assert.equal(again.index.progress().bytes, 0);
   });
 
   test('the number is saved only once what it covers is written', async () => {
