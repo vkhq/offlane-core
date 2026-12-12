@@ -377,7 +377,7 @@ describe('saving numbered and watermarked copies', () => {
         ops.push({ op: job.op as ImageOp, input: job.input });
         const file = path.join(job.dir, 'made.png');
         writeFileSync(file, 'made');
-        return { file, ext: 'png' };
+        return { file, ext: 'png', note: 'Made with LibRaw.' };
       },
     });
     const jobs = catchJobs();
@@ -396,6 +396,8 @@ describe('saving numbered and watermarked copies', () => {
     ]);
     assert.ok(jobs[0].kind === 'stamp');
     assert.notEqual(jobs[0].picture, raw);
+    // How the worker made it is said with the result.
+    assert.ok(job.note?.startsWith('Made with LibRaw.'), String(job.note));
   });
 
   test('a picture watermark without a picture, or with a file that isn’t one, fails plainly', async () => {

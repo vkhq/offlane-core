@@ -20,16 +20,17 @@ import { NO_PICTURE, NOT_A_PICTURE, PICTURE_UNREADABLE, SUFFIX } from './work';
  * The picture as the PDF job takes it: a PNG as it is, and any other kind
  * (JPEG, HEIC, WebP, TIFF, GIF, camera RAW and the rest) made into a PNG
  * by the image worker first, stood the right way up, in `work()`, a folder
- * made when it is needed. A file that isn't a picture, or one the worker
- * can't read, fails the run.
+ * made when it is needed, with the worker's note on how it was made, if
+ * any. A file that isn't a picture, or one the worker can't read, fails
+ * the run.
  */
 async function readyPicture(
   context: HandlerContext<unknown>,
   file: string,
   work: () => Promise<string>,
-): Promise<string> {
+): Promise<{ file: string; note?: string }> {
   const kind = (await imageKindOf(file)).format;
-  if (kind === 'png') return path.resolve(file);
+  if (kind === 'png') return { file: path.resolve(file) };
   if (kind === null || kind === 'svg') throw new Error(NOT_A_PICTURE);
   const dir = path.join(await work(), 'picture');
   await mkdir(dir);
@@ -42,7 +43,10 @@ async function readyPicture(
     { signal: context.signal },
   );
   if (!result.file) throw new Error(PICTURE_UNREADABLE);
-  return path.resolve(result.file);
+  return {
+    file: path.resolve(result.file),
+    ...(result.note && { note: result.note }),
+  };
 }
 
 /**
@@ -75,12 +79,19 @@ export default defineHandler({
       return folder;
     };
     try {
-      const picture = wantsPicture
+      const ready = wantsPicture
         ? await readyPicture(context, values.picture, work)
         : undefined;
+      const picture = ready?.file;
       if (context.signal.aborted) return;
+      // How the picture was made (a RAW file made by LibRaw), before
+      // anything the PDF's own work says: only a job's last note is kept.
+      const made = ready?.note;
+      if (made) context.note(made);
       await pdf(
-        context,
+        made
+          ? { ...context, note: (text) => context.note(`${made} ${text}`) }
+          : context,
         {
           kind: 'stamp',
           input: context.input,

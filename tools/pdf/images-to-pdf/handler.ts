@@ -29,13 +29,14 @@ const shownName = (file: string) =>
  * every other kind (HEIC, WebP, TIFF, GIF, AVIF, BMP) made into a PNG by
  * the image worker first, stood the right way up, in `work()`, a folder
  * made when it is first needed. A camera RAW file is made into a JPEG at
- * high quality instead, as a photo is best kept in a PDF. A file that
- * isn't a picture, or one the worker can't read, fails the run, by its
- * name.
+ * high quality instead, as a photo is best kept in a PDF. What the worker
+ * says of how it made one is added to `notes`. A file that isn't a picture,
+ * or one the worker can't read, fails the run, by its name.
  */
 async function readyPictures(
   context: HandlerContext<unknown>,
   work: () => Promise<string>,
+  notes: Set<string>,
 ): Promise<string[]> {
   const ready: string[] = [];
   for (const [index, input] of context.inputs.entries()) {
@@ -64,6 +65,7 @@ async function readyPictures(
     if (!result.file) {
       throw new Error(`“${shownName(input)}” couldn’t be read.`);
     }
+    if (result.note) notes.add(result.note);
     ready.push(result.file);
   }
   return ready;
@@ -102,12 +104,19 @@ export default defineHandler({
     };
     try {
       context.progress(null);
-      const ready = await readyPictures(context, work);
+      // What the worker said of how a picture was made (a RAW file made
+      // by LibRaw), once each, before anything the PDF's own work says:
+      // only a job's last note is kept.
+      const notes = new Set<string>();
+      const ready = await readyPictures(context, work, notes);
       if (context.signal.aborted) return;
+      const said = [...notes];
+      if (said.length > 0) context.note(said.join(' '));
+      const note = (text: string) => context.note([...said, text].join(' '));
 
       if (!values.each || inputs.length === 1) {
         await pdf(
-          { ...context, inputs: ready },
+          { ...context, inputs: ready, note },
           {
             kind: 'from-pictures',
             inputs: ready,
@@ -126,6 +135,7 @@ export default defineHandler({
             ...context,
             input,
             inputs: [ready[index]],
+            note,
             progress: (percent) =>
               context.progress(
                 percent === null

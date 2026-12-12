@@ -214,3 +214,25 @@ export function parsePreview(output: string): RawPreview | null {
     return null;
   }
 }
+
+/**
+ * What `render` printed, checked: the picture's size, if it says, or null
+ * if it says nothing of it; undefined if it isn't an answer the program
+ * gives. The TIFF it wrote is checked on its own, whatever this says.
+ */
+export function parseRender(
+  output: string,
+): { width: number; height: number } | null | undefined {
+  if (output.trim() === '') return null;
+  try {
+    const answer = oneObject(output);
+    const width = number(answer.width, MAX_SIDE, { whole: true });
+    const height = number(answer.height, MAX_SIDE, { whole: true });
+    if (width === null && height === null) return null;
+    if (width === null || height === null) return undefined;
+    if (width * height > MAX_RAW_PIXELS) return undefined;
+    return { width, height };
+  } catch {
+    return undefined;
+  }
+}

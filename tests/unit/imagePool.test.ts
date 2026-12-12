@@ -92,7 +92,8 @@ describe('the image worker pool', () => {
     assert.equal(workers.length, 1);
     const [worker] = workers;
     assert.equal(worker.last.type, 'run');
-    assert.deepEqual(worker.last.job, job());
+    // With LibRaw as main says it, which is nothing without a Media toolkit.
+    assert.deepEqual(worker.last.job, { ...job(), raw: null });
     const seen: number[] = [];
     const second = pool.run(job('b.jpg'), {
       signal: new AbortController().signal,
@@ -274,7 +275,11 @@ describe('the image worker pool', () => {
 describe('messages to and from the image worker', () => {
   test('a job is checked before the worker runs it', () => {
     const ok = { type: 'run', id: 'job-1', job: job() };
-    assert.deepEqual(checkToWorker(ok), ok);
+    // LibRaw, unsaid, is none.
+    assert.deepEqual(checkToWorker(ok), {
+      ...ok,
+      job: { ...ok.job, raw: null },
+    });
     for (const bad of [
       null,
       'run',

@@ -77,6 +77,8 @@ async function cutOut(
       { signal, onProgress: stage(0, 15) },
     );
     if (!source.file) throw new Error(`Offlane couldn’t read ${name}.`);
+    // How a RAW file was made, if it was: said with what was cut out.
+    if (source.note) context.note(source.note);
 
     // The engine writes the subject, on a transparent picture the size of
     // the one it was given, into a folder of its own. Cutting down to the
