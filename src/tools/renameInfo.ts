@@ -3,12 +3,22 @@
 // names already in its folder, so the list can say before anything happens
 // which new names are taken. Only names leave here, never a path.
 //
+// A photo's date taken and camera are read from its details too: by the
+// EXIF reader here, and, for a camera RAW file it reads nothing from, by
+// the camera RAW reader where the Media toolkit has it. Without that, the
+// file's own date is used, and the list says so.
+//
 // No Electron import, so it can be driven by plain Node in tests.
 import { createHmac, randomBytes } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
 import { lstat, opendir } from 'node:fs/promises';
 import path from 'node:path';
 
+import { cameraName, shownText } from '../../shared/images/camera';
+import { isRawName } from '../../shared/images/raw';
+import type { RawReader } from '../engines/libraw';
+import { withFileSource } from '../images/kind';
+import { photoFacts } from '../images/photoFacts';
 import {
   MAX_FOLDER_NAMES,
   type RenameFileInfo,
@@ -21,6 +31,71 @@ const secret = randomBytes(32);
 
 const keyOf = (text: string) =>
   createHmac('sha256', secret).update(text).digest('hex').slice(0, 24);
+
+/** How many files' details are read at once: each holds a descriptor
+ *  open, and the RAW reader is a program of its own. */
+const DETAILS_AT_ONCE = 8;
+const RAW_AT_ONCE = 2;
+
+/** "YYYY-MM-DDTHH:MM:SS" by the camera's clock, as that clock's reading in
+ *  milliseconds since 1970 in UTC. */
+function takenMs(taken: string | null | undefined): number | null {
+  if (!taken) return null;
+  const ms = Date.parse(`${taken}Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Runs `work` on each of `items`, `most` at a time. */
+async function eachAtOnce<T>(
+  items: readonly T[],
+  most: number,
+  work: (item: T, index: number) => Promise<void>,
+) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      await work(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: most }, worker));
+}
+
+/** Adds each found file's date taken and camera, read from its details. */
+async function addDetails(
+  files: readonly (string | null)[],
+  found: (RenameFileInfo | null)[],
+  reader: RawReader | null,
+) {
+  const unread: number[] = [];
+  await eachAtOnce(files, DETAILS_AT_ONCE, async (file, index) => {
+    const info = found[index];
+    if (!file || !info || info.isFolder) return;
+    const facts = await withFileSource(file, photoFacts).catch(() => null);
+    info.taken = takenMs(facts?.taken);
+    info.camera = facts ? cameraName(facts.make, facts.model) : null;
+    info.lens = shownText(facts?.lens);
+    if (info.taken === null && isRawName(info.name)) unread.push(index);
+  });
+  if (unread.length === 0) return;
+  if (!reader) return;
+  if (!reader.available()) {
+    // Said only where the reader can be had: the Media toolkit would read
+    // these dates.
+    for (const index of unread) found[index]!.rawUnread = true;
+    return;
+  }
+  await eachAtOnce(unread, RAW_AT_ONCE, async (index) => {
+    const info = found[index]!;
+    const facts = await reader
+      .identify(path.resolve(files[index]!))
+      .catch(() => null);
+    if (!facts) return;
+    info.taken = takenMs(facts.takenAt);
+    info.camera ??= cameraName(facts.make, facts.model);
+    info.lens ??= shownText(facts.lens);
+  });
+}
 
 /** How many folders are read at once: each holds a descriptor open. */
 const FOLDERS_AT_ONCE = 8;
@@ -88,9 +163,17 @@ export async function renameInfo(
   {
     most = MAX_FOLDER_NAMES,
     total = MAX_NAMES,
-  }: { most?: number; total?: number } = {},
+    reader = null,
+  }: {
+    most?: number;
+    total?: number;
+    /** The camera RAW reader, for RAW files the EXIF reader can't read;
+     *  null where it isn't offered. */
+    reader?: RawReader | null;
+  } = {},
 ): Promise<RenameInfo> {
   const found = await Promise.all(files.map(fileInfo));
+  await addDetails(files, found, reader);
   // Each folder once, under the key its files were given.
   const folders = new Map<string, string>();
   files.forEach((file, index) => {

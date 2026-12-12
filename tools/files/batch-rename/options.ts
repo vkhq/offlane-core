@@ -22,9 +22,22 @@ import {
 
 const MODES = ['Replace Text', 'Add Text', 'Format'];
 const WHERE = ['After Name', 'Before Name'];
-const FORMATS = ['Name and Index', 'Name and Counter', 'Name and Date'];
+const FORMATS = [
+  'Name and Index',
+  'Name and Counter',
+  'Name and Date',
+  'Name and Date Taken',
+  'Name and Camera',
+  'Name and Lens',
+];
 const CASES = ['Unchanged', 'lowercase', 'UPPERCASE', 'Title Case'];
-const ORDERS = ['As Added', 'Name', 'Date Created', 'Date Modified'];
+const ORDERS = [
+  'As Added',
+  'Name',
+  'Date Created',
+  'Date Modified',
+  'Date Taken',
+];
 
 const inMode = <S extends Parameters<typeof inList>[0]>(
   setting: S,
@@ -73,7 +86,7 @@ export function renameSettings(values: RenameValues): RenameSettings {
     addWhere: pick<Where>(WHERE, ['after', 'before'], values.addWhere),
     format: pick<FormatKind>(
       FORMATS,
-      ['index', 'counter', 'date'],
+      ['index', 'counter', 'date', 'taken', 'camera', 'lens'],
       values.format,
     ),
     customFormat: values.name,
@@ -92,6 +105,6 @@ export function renameSettings(values: RenameValues): RenameSettings {
 export const renameOrder = (values: RenameValues): RenameOrder =>
   pick<RenameOrder>(
     ORDERS,
-    ['added', 'name', 'created', 'modified'],
+    ['added', 'name', 'created', 'modified', 'taken'],
     values.order,
   );

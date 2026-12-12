@@ -975,6 +975,7 @@ export { SignatureGone, signaturePng } from '../src/pdf/signatures';
 // Renaming files in place (Batch Rename): what the page's list was told of
 // them, and the renames themselves, all or none, kept for Undo.
 export { renameInfo, stampOf } from '../src/tools/renameInfo';
+export { offeredRawReader } from '../src/engines/libraw';
 export { renameAll } from '../src/tools/journal';
 
 // Archives (Create Archive, Extract Archive): the argument lists the archive

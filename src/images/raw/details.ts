@@ -69,7 +69,7 @@ export type Entry = {
   value: Uint8Array;
 };
 
-type Reader = {
+export type Reader = {
   little: boolean;
   size: number;
   read: ByteSource['read'];
@@ -98,7 +98,10 @@ const u32 = (bytes: Uint8Array, at: number, little: boolean) =>
 /** A directory's entries at `at`, with their values; null if it isn't
  *  wholly inside the file. Entries of unknown types, or too long, are left
  *  out. */
-async function entriesAt(reader: Reader, at: number): Promise<Entry[] | null> {
+export async function entriesAt(
+  reader: Reader,
+  at: number,
+): Promise<Entry[] | null> {
   const { little, size } = reader;
   if (at < 8 || at + 2 > size) return null;
   const count = u16(await reader.read(at, 2), 0, little);
@@ -130,7 +133,7 @@ async function entriesAt(reader: Reader, at: number): Promise<Entry[] | null> {
 }
 
 /** Where a pointer entry points, if it is one. */
-function pointer(entries: Entry[], tag: number, little: boolean) {
+export function pointer(entries: Entry[], tag: number, little: boolean) {
   const entry = entries.find((one) => one.tag === tag);
   if (!entry || entry.count !== 1 || entry.value.length !== 4) return null;
   return u32(entry.value, 0, little);
