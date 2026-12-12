@@ -19,7 +19,7 @@ import {
   titleHolds,
 } from './rank';
 import { optionItem, type SettingOption } from './settingsOptions';
-import { isSettingId, settingItems } from './settingsPanes';
+import { isPaneId, settingItems, tableName } from './settingsPanes';
 import type { LauncherItem } from './types';
 
 /** How many options the main search lists, at most. */
@@ -47,34 +47,46 @@ export interface OptionEntry {
   order: number;
 }
 
-/** The pane of a hand-written row, by its extension's id. */
-const handWritten = new Map(
-  settingItems.map((item) => [item.id.slice('setting:'.length), item.title]),
-);
-
 /** Whether an option was picked from its pane's strings rather than its
  *  search terms: its spot, if any, is only made from its label. */
 const fromStrings = (option: SettingOption) =>
   option.id.startsWith(`setting:${option.paneId}/`);
 
+/** The name of a pane's row as the hand-written table lists it, where the
+ *  Mac's panes aren't known. */
+const tablePaneName = (paneId: string) =>
+  settingItems.some(({ id }) => id === `setting:${paneId}`)
+    ? tableName(paneId)
+    : undefined;
+
 /**
- * Whether an option is the hand-written row of its pane again: the pane's
- * own name, with no spot of the pane's own in it. That row is listed with
- * the apps already.
+ * Whether an option is the row of its pane again: the name the pane's row
+ * has (`paneName`), with no spot of the pane's own in it. That row is
+ * listed with the apps already.
  */
-const isPaneAgain = (option: SettingOption) =>
-  (!option.anchor || fromStrings(option)) &&
-  isSettingId(`setting:${option.paneId}`) &&
-  normalize(option.title) === normalize(handWritten.get(option.paneId) ?? '');
+const isPaneAgain = (
+  option: SettingOption,
+  paneName: (paneId: string) => string | undefined,
+) => {
+  const name = paneName(option.paneId);
+  return (
+    name !== undefined &&
+    (!option.anchor || fromStrings(option)) &&
+    normalize(option.title) === normalize(name)
+  );
+};
 
 /** The options as they are searched, made once as they are taken in. Each
- *  row may carry `icon`, its pane's, given by `iconOf`. */
+ *  row may carry `icon`, its pane's, given by `iconOf`. `paneName` gives
+ *  the name of each pane's own row: the Mac's panes', where they are known,
+ *  else the hand-written table's. */
 export function optionEntries(
   options: readonly SettingOption[],
   iconOf: (paneId: string) => LauncherItem['icon'] = () => undefined,
+  paneName: (paneId: string) => string | undefined = tablePaneName,
 ): OptionEntry[] {
   const entries = options
-    .filter((option) => !isPaneAgain(option))
+    .filter((option) => !isPaneAgain(option, paneName))
     .map((option): OptionEntry => {
       const icon = iconOf(option.paneId);
       const item = optionItem(option);
@@ -224,7 +236,7 @@ export function settleSettingRows(
     return { results: [...results], options: [...options] };
   const moved = results.filter(
     ({ id, title }) =>
-      id !== keep && isSettingId(id) && !matchesTitle(text, title),
+      id !== keep && isPaneId(id) && !matchesTitle(text, title),
   );
   return {
     results: results.filter((item) => !moved.includes(item)),

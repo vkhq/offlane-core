@@ -8,7 +8,9 @@
 // cache is taken in as soon as the provider starts, so that the options are
 // found from the first search; whether it still holds for this Mac is
 // checked later, on the background turn. A new cache is built while the
-// old one still answers, then swapped in whole.
+// old one still answers, then swapped in whole. The panes themselves are
+// read in the same turn and kept in the same cache: which the Mac has, and
+// what it calls them, change with macOS.
 // `/System` is readable by every app, so this asks for no permission.
 import { execFile } from 'node:child_process';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
@@ -23,7 +25,9 @@ import {
   parseIndex,
   parseLoctable,
   parseSearchTerms,
+  parseStrings,
   pickLanguage,
+  isLinkablePane,
   readPane,
   type PaneStrings,
   type SearchTerm,
@@ -32,6 +36,7 @@ import {
   type SettingsIndexFile,
 } from '../../../shared/launcher/settingsOptions';
 import type { RankContext } from '../../../shared/launcher/rank';
+import { paneItems } from '../../../shared/launcher/settingsPanes';
 import {
   findOptions,
   type OptionEntry,
@@ -97,12 +102,17 @@ export interface SettingsOptions {
   /** The options held now, as launcher rows. Reads nothing from the disk:
    *  empty until the first read is done. */
   items(): readonly LauncherItem[];
+  /** The panes this Mac has, as launcher rows with their icons. Reads
+   *  nothing from the disk: the hand-written table's panes until the first
+   *  read is done, and where no pane could be read. */
+  panes(): readonly LauncherItem[];
   /** The options held now. */
   options(): readonly SettingOption[];
   /** The options that match what is typed, best first, at most `limit`,
    *  as rows with their pane's icon. Reads nothing from the disk. */
   search(text: string, context: RankContext, limit?: number): LauncherItem[];
-  /** The option held with this id, if any. */
+  /** The option held with this id, if any, or the pane, as an option
+   *  with no spot of its own. */
   find(itemId: string): SettingOption | undefined;
   /** The panes' extensions, as the icon cache takes apps, so that a row's
    *  icon is drawn from its pane's. Only those in the folder read. */
@@ -149,7 +159,7 @@ const listWithReaddir = (dir: string) => readdir(dir);
 interface PaneRead {
   options: SettingOption[];
   skipped: number;
-  /** Where the pane's extension is, when it gave options. */
+  /** The pane, with where its extension is, when it is one. */
   panes: PaneBundle[];
 }
 
@@ -185,6 +195,8 @@ export function createSettingsOptions(
 
   let held: readonly SettingOption[] = [];
   let rows: readonly LauncherItem[] = [];
+  let paneRows: readonly LauncherItem[] = paneItems([]);
+  let paneById = new Map<string, SettingOption>();
   let entries: readonly OptionEntry[] = [];
   let byId = new Map<string, SettingOption>();
   let icons: readonly AppEntry[] = [];
@@ -203,30 +215,49 @@ export function createSettingsOptions(
    *  drawn only from an extension directly in the folder read, whatever
    *  the cache says. */
   const hold = (index: SettingsIndexFile) => {
-    const names = new Map(
-      index.options.map((option) => [option.paneId, option.pane]),
-    );
     icons = index.panes
       .filter(
-        ({ id, bundle }) =>
-          names.has(id) &&
-          path.dirname(bundle) === root &&
-          bundle.endsWith('.appex'),
+        ({ bundle }) =>
+          path.dirname(bundle) === root && bundle.endsWith('.appex'),
       )
-      .map(({ id, bundle, mtime }) => ({
+      .map(({ id, name, bundle, mtime }) => ({
         bundleId: id,
         path: bundle,
-        name: names.get(id) ?? id,
+        name,
         altNames: [],
         mtime: Math.round(mtime),
       }));
     const keys = new Map(icons.map((pane) => [pane.bundleId, iconKey(pane)]));
-    held = index.options;
-    rows = index.options.map(optionItem);
-    entries = optionEntries(index.options, (paneId) => {
+    const iconOf = (paneId: string): LauncherItem['icon'] => {
       const key = keys.get(paneId);
       return key === undefined ? undefined : { type: 'cached', key };
-    });
+    };
+    paneRows = paneItems(
+      index.panes.map(({ id, name }) => ({ id, name })),
+      iconOf,
+    );
+    // Each pane row's name, as an option of the same name is that row
+    // again.
+    const paneNames = new Map(
+      paneRows.map((row) => [row.id.slice('setting:'.length), row.title]),
+    );
+    paneById = new Map(
+      paneRows.map((row) => [
+        row.id,
+        {
+          id: row.id,
+          paneId: row.id.slice('setting:'.length),
+          pane: row.title,
+          title: row.title,
+          strong: true,
+        },
+      ]),
+    );
+    held = index.options;
+    rows = index.options.map(optionItem);
+    entries = optionEntries(index.options, iconOf, (paneId) =>
+      paneNames.get(paneId),
+    );
     byId = new Map(index.options.map((option) => [option.id, option]));
     skipped = index.skipped;
     holds += 1;
@@ -284,8 +315,23 @@ export function createSettingsOptions(
     }
   }
 
-  /** One extension's options; none if it isn't a pane that may be opened
-   *  by link. */
+  /** A property list in a `.lproj` folder, if the folder has it: as
+   *  readListed, and undefined where there is no such folder. */
+  async function readInFolder(
+    resources: string,
+    folder: string | null,
+    name: string,
+    count: { skipped: number },
+  ): Promise<unknown> {
+    if (folder === null) return undefined;
+    const dir = path.join(resources, `${folder}.lproj`);
+    return readListed(dir, await entriesOf(dir), name, count);
+  }
+
+  /** One extension's pane and options; none if it isn't a pane that may be
+   *  opened by link. The strings are read from its `.loctable` where it
+   *  has one, else from the `.strings` file in each language's folder, as
+   *  older versions of macOS keep them. */
   async function readExtension(
     bundle: string,
     language: string,
@@ -300,53 +346,97 @@ export function createSettingsOptions(
     }
     const resources = path.join(contents, 'Resources');
     const listed = await entriesOf(resources);
+    const folders = listed
+      .filter((name) => name.endsWith('.lproj'))
+      .map((name) => name.slice(0, -'.lproj'.length));
+    const englishFolder = pickLanguage(folders, 'en');
+    const localFolder = pickLanguage(folders, language);
+    const otherFolder = localFolder === englishFolder ? null : localFolder;
+
     const names = await readListed(
       resources,
       listed,
       'InfoPlist.loctable',
       count,
     );
-    const pane = readPane(info, names, language);
+    // Only a Settings pane's folders are read for its older names.
+    const older =
+      names === undefined && isLinkablePane(info)
+        ? {
+            local: await readInFolder(
+              resources,
+              otherFolder,
+              'InfoPlist.strings',
+              count,
+            ),
+            english: await readInFolder(
+              resources,
+              englishFolder,
+              'InfoPlist.strings',
+              count,
+            ),
+          }
+        : {};
+    const pane = readPane(info, names, language, older);
     if (!pane) return { options: [], skipped: count.skipped, panes: [] };
 
-    const folders = listed
-      .filter((name) => name.endsWith('.lproj'))
-      .map((name) => name.slice(0, -'.lproj'.length));
-    const englishFolder = pickLanguage(folders, 'en');
-    const localFolder = pickLanguage(folders, language);
     const english = await termsIn(resources, englishFolder, count);
-    const local =
-      localFolder === englishFolder
-        ? []
-        : await termsIn(resources, localFolder, count);
+    const local = await termsIn(resources, otherFolder, count);
 
-    const tables = parseLoctable(
-      await readListed(resources, listed, 'Localizable.loctable', count),
+    const loctable = await readListed(
+      resources,
+      listed,
+      'Localizable.loctable',
+      count,
     );
-    const tableIn = (code: string | null): PaneStrings | undefined =>
-      code === null ? undefined : tables.get(code);
-    const englishTable = pickLanguage(tables.keys(), 'en');
-    const localTable = pickLanguage(tables.keys(), language);
+    let strings: { english?: PaneStrings; local?: PaneStrings };
+    if (loctable === undefined) {
+      const stringsIn = async (folder: string | null) => {
+        const found = await readInFolder(
+          resources,
+          folder,
+          'Localizable.strings',
+          count,
+        );
+        return found === undefined || found === null
+          ? undefined
+          : parseStrings(found);
+      };
+      strings = {
+        english: await stringsIn(englishFolder),
+        local: await stringsIn(otherFolder),
+      };
+    } else {
+      const tables = parseLoctable(loctable);
+      const tableIn = (code: string | null): PaneStrings | undefined =>
+        code === null ? undefined : tables.get(code);
+      const englishTable = pickLanguage(tables.keys(), 'en');
+      const localTable = pickLanguage(tables.keys(), language);
+      strings = {
+        english: tableIn(englishTable),
+        local: localTable === englishTable ? undefined : tableIn(localTable),
+      };
+    }
     const options = paneOptions({
       pane,
       terms: { local, english },
-      strings: {
-        english: tableIn(englishTable),
-        local: localTable === englishTable ? undefined : tableIn(localTable),
-      },
+      strings,
     });
     // Its icon is drawn as an app's is, and drawn again when it changes.
-    const mtime =
-      options.length > 0
-        ? await mtimeOf(path.join(contents, 'Info.plist')).catch(() => null)
-        : null;
+    const mtime = await mtimeOf(path.join(contents, 'Info.plist')).catch(
+      () => 0,
+    );
     return {
       options,
       skipped: count.skipped,
-      panes:
-        mtime === null
-          ? []
-          : [{ id: pane.id, bundle, mtime: Math.max(0, Math.round(mtime)) }],
+      panes: [
+        {
+          id: pane.id,
+          name: pane.name,
+          bundle,
+          mtime: Math.max(0, Math.round(mtime)),
+        },
+      ],
     };
   }
 
@@ -453,10 +543,11 @@ export function createSettingsOptions(
       halt.abort();
     },
     items: () => rows,
+    panes: () => paneRows,
     options: () => held,
     search: (text, context, limit) =>
       findOptions(text, entries, context, limit),
-    find: (itemId) => byId.get(itemId),
+    find: (itemId) => byId.get(itemId) ?? paneById.get(itemId),
     paneIcons: () => icons,
     status: () => ({ count: held.length, skipped, reading: reading !== null }),
     idle: async () => {
