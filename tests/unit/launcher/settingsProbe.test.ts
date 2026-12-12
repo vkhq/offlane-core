@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -26,6 +27,7 @@ import {
   handWrittenDifferences,
   inventory,
   majorOf,
+  OPTIONS_SEEN,
   optionsFloor,
   paneOfRow,
   parseBinaryPlist,
@@ -38,6 +40,13 @@ import {
   runReader,
   summaryMarkdown,
 } from '../../../tools/settings-probe.mjs';
+import {
+  BUILDS,
+  isOlder,
+  type MacVersion,
+  PANES,
+  writeVersion,
+} from './settingsVersions';
 
 const MENU_BAR = 'com.example.Menu-Settings.extension';
 
@@ -237,6 +246,7 @@ test('the hand-written panes this Mac lacks, and the ones it doesn’t know', ()
 describe('the inventory of a Mac’s panes', () => {
   let root: string;
   let extensions: string;
+  let plugIns: string;
   let preferencePanes: string;
 
   /** Writes a file under `root`, making its folders. */
@@ -251,6 +261,7 @@ describe('the inventory of a Mac’s panes', () => {
       mkdtempSync(path.join(tmpdir(), 'settings-probe-test-')),
     );
     extensions = path.join(root, 'Extensions');
+    plugIns = path.join(root, 'PlugIns');
     preferencePanes = path.join(root, 'PreferencePanes');
 
     // The newest layout: binary Info.plist and loctables.
@@ -339,7 +350,12 @@ describe('the inventory of a Mac’s panes', () => {
   const read = (file: string) => readPlistFile(file);
 
   test('lists each pane with its name’s source and its files', async () => {
-    const found = await inventory({ extensions, preferencePanes, read });
+    const found = await inventory({
+      extensions,
+      plugIns,
+      preferencePanes,
+      read,
+    });
     assert.equal(found.otherExtensions, 1);
     const byBundle = new Map(found.panes.map((pane) => [pane.bundle, pane]));
     assert.deepEqual(
@@ -446,6 +462,7 @@ describe('the inventory of a Mac’s panes', () => {
   test('finds nothing, and throws nothing, where there are no panes', async () => {
     const found = await inventory({
       extensions: path.join(root, 'missing'),
+      plugIns: path.join(root, 'missing as well'),
       preferencePanes: path.join(root, 'missing too'),
       read,
     });
@@ -454,7 +471,7 @@ describe('the inventory of a Mac’s panes', () => {
 
   test('runs the core’s reader over the same panes', async () => {
     const found = await runReader({
-      root: extensions,
+      roots: [extensions],
       readPlist: async (file: string) => (await readPlistFile(file)).value,
       queries: [
         'menubar background',
@@ -489,8 +506,8 @@ describe('the inventory of a Mac’s panes', () => {
   });
 
   test('gives the whole probe, and a summary of it', async () => {
-    const found = await probe({ extensions, preferencePanes });
-    assert.equal(found.probe, 2);
+    const found = await probe({ extensions, plugIns, preferencePanes });
+    assert.equal(found.probe, 3);
     assert.equal(found.system.arch, process.arch);
     assert.equal(found.panes.length, 4);
     assert.equal(found.reader.queries.length, 16);
@@ -581,7 +598,7 @@ describe('the whole Settings search on a Mac shaped like a real one', () => {
 
   test('finds panes by their hand-written words, and options by theirs', async () => {
     const found = await runReader({
-      root,
+      roots: [root],
       readPlist: async (file: string) => (await readPlistFile(file)).value,
       queries: ['firewall', 'screen saver', 'proxies'],
     });
@@ -764,6 +781,32 @@ describe('the check of what the probe found', () => {
     ]);
   });
 
+  test('expects a word for what came later to go nowhere on an older macOS, and only there', () => {
+    const keywords = [
+      { words: 'apple intelligence', since: 15, target: null, listed: false },
+      { words: 'erase', target: null, listed: false },
+    ];
+    // On 13 the first is expected to go nowhere; the second, which every
+    // version should have, still fails.
+    assert.deepEqual(
+      checkProbe(probed({ version: '13.7.8', keywords })).failures,
+      ['The words "erase" go to nothing on this Mac.'],
+    );
+    // From its first version on, going nowhere is a failure again.
+    assert.deepEqual(
+      checkProbe(probed({ version: '15.0', keywords })).failures,
+      [
+        'The words "apple intelligence" go to nothing on this Mac.',
+        'The words "erase" go to nothing on this Mac.',
+      ],
+    );
+    // As it is where the version isn't known.
+    assert.equal(
+      checkProbe(probed({ version: null, keywords })).failures.length,
+      2,
+    );
+  });
+
   test('holds each version to half what it had, or its nearest', () => {
     assert.equal(optionsFloor('15.8.3'), 1475);
     assert.equal(optionsFloor('26.7.3'), 1539);
@@ -799,5 +842,113 @@ describe('the check of what the probe found', () => {
     assert.equal(paneOfRow(`setting:${NETWORK}?Firewall`), NETWORK);
     assert.equal(paneOfRow(`setting:${NETWORK}/turn-firewall-on`), NETWORK);
     assert.equal(paneOfRow('app:com.example'), null);
+  });
+});
+
+describe('the check on 13 and 14, as their installers lay them out', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = realpathSync(
+      mkdtempSync(path.join(tmpdir(), 'settings-probe-versions-')),
+    );
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  /** What the probe finds on a version's panes: the reader's searches for
+   *  `queries` and where each word goes, and the panes as the inventory
+   *  lists them. The fixtures hold a few dozen options rather than the
+   *  thousands a Mac has, so they are counted as that version had. */
+  const probeVersion = async (
+    version: MacVersion,
+    queries: string[],
+    drop: (id: string) => boolean = () => false,
+  ) => {
+    const extensions = path.join(root, version, 'Extensions');
+    const plugIns = path.join(root, version, 'PlugIns');
+    writeVersion(extensions, version, plugIns);
+    for (const pane of PANES[version].filter(({ id }) => drop(id))) {
+      rmSync(path.join(pane.plugIn ? plugIns : extensions, pane.bundle), {
+        recursive: true,
+      });
+    }
+    const reader = await runReader({
+      roots: [extensions, plugIns],
+      readPlist: async (file: string) =>
+        JSON.parse(readFileSync(file, 'utf8')) as unknown,
+      build: async () => BUILDS[version],
+      queries,
+      macos: Number(version),
+    });
+    const panes = PANES[version]
+      .filter(({ id }) => !drop(id))
+      .map((pane) => ({
+        kind: 'extension',
+        id: pane.id,
+        name: pane.name,
+        urlScheme: pane.link !== false,
+      }));
+    return {
+      system: {
+        name: 'macOS',
+        version: `${version}.7`,
+        build: BUILDS[version],
+        arch: 'installer',
+      },
+      panes,
+      reader: {
+        ...reader,
+        count: (OPTIONS_SEEN as Record<number, number>)[Number(version)] ?? 0,
+      },
+    };
+  };
+
+  for (const version of ['13', '14'] as const) {
+    test(`passes on macOS ${version}`, async () => {
+      assert.ok(isOlder(version));
+      const found = await probeVersion(version, [
+        'key repeat',
+        'firewall',
+        'night shift',
+      ]);
+      assert.deepEqual(checkProbe(found).failures, []);
+      const words = new Map(
+        found.reader.keywords.map((each) => [each.words, each]),
+      );
+      // Expected to go nowhere, as it came later; not a failure.
+      assert.equal(words.get('apple intelligence')?.target, null);
+      assert.equal(
+        words.get('erase')?.target,
+        'setting:com.apple.systempreferences.GeneralSettings',
+      );
+      assert.equal(
+        words.get('search indexing')?.target,
+        'setting:com.apple.Siri-Settings.extension',
+      );
+      const repeat = found.reader.queries.find(
+        ({ query }) => query === 'key repeat',
+      );
+      assert.ok(
+        repeat?.top.some(
+          ({ title }: { title: string }) => title === 'Keyboard sensitivity',
+        ),
+      );
+    });
+  }
+
+  test('still fails on 13 for a word that should go somewhere and doesn’t', async () => {
+    // Without Siri & Spotlight, as when its folder isn't read, Spotlight's
+    // words have nowhere to go, and Siri's own only come later.
+    const found = await probeVersion(
+      '13',
+      ['key repeat'],
+      (id) => id === 'com.apple.Siri-Settings.extension',
+    );
+    assert.deepEqual(checkProbe(found).failures, [
+      'The words "search indexing" go to nothing on this Mac.',
+    ]);
   });
 });

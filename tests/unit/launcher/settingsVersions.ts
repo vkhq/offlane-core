@@ -5,9 +5,14 @@
 // probe found on GitHub's Mac images: binary `.loctable` files (written here
 // as the JSON plutil turns them into), `.searchTerms` in each language's
 // folder, General an extension only on 27, Control Center named Menu Bar from
-// 26, a Screen Saver pane only on 15. No image of 13 or 14 could be probed,
-// so theirs are what those versions are expected to have: the older
-// `NSExtension` form and a `.strings` file in each language's folder. No
+// 26, a Screen Saver pane only on 15. 13 and 14 follow what the probe read
+// from Apple's installers of them: no Spotlight pane, its options in Siri &
+// Spotlight, which on 13 is in System Settings' own folder of panes rather
+// than with the others; Transfer or Reset not opened by link, as it is
+// reached from General; and several search-terms entries under one spot in
+// Keyboard. Their strings are written here in the older form, the
+// `NSExtension` declaration and a `.strings` file in each language's
+// folder, which the reader still takes where a pane has no `.loctable`. No
 // Apple file is copied here; every string is written for the tests.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -31,6 +36,25 @@ export const GAME_CONTROLLERS = 'com.apple.Game-Controller-Settings.extension';
 export const HOME = 'com.apple.Home-Settings.extension';
 export const SECURITY_IMPROVEMENTS =
   'com.apple.BackgroundSecurityImprovements-Settings.extension';
+export const SIRI = 'com.apple.Siri-Settings.extension';
+export const SPOTLIGHT = 'com.apple.Spotlight-Settings.extension';
+export const TRANSFER_RESET = 'com.apple.Transfer-Reset-Settings.extension';
+export const KEYBOARD = 'com.apple.Keyboard-Settings.extension';
+
+/** A build of each version, as the reader is told it. */
+export const BUILDS: Record<MacVersion, string> = {
+  '13': '22H730',
+  '14': '23J631',
+  '15': '24G325',
+  '26': '25A1',
+  '27': '26A434',
+};
+
+/** A search-terms entry: its title and its words. */
+export interface FixtureTerm {
+  title: string;
+  index?: string;
+}
 
 /** A pane as a version has it. */
 export interface FixturePane {
@@ -39,8 +63,10 @@ export interface FixturePane {
   name: string;
   /** Whether it may be opened by link: all but Home. */
   link?: boolean;
-  /** Its search terms, by spot: a title and its words. */
-  terms?: Record<string, { title: string; index?: string }>;
+  /** Whether it is in System Settings' own folder of panes. */
+  plugIn?: boolean;
+  /** Its search terms, by spot: an entry, or several. */
+  terms?: Record<string, FixtureTerm | FixtureTerm[]>;
   /** Its strings, by key, in English. */
   strings?: Record<string, string>;
 }
@@ -74,11 +100,6 @@ const COMMON: FixturePane[] = [
   ['Sharing', 'com.apple.Sharing-Settings.extension', 'Sharing'],
   ['StartupDisk', 'com.apple.Startup-Disk-Settings.extension', 'Startup Disk'],
   ['TimeMachine', 'com.apple.Time-Machine-Settings.extension', 'Time Machine'],
-  [
-    'TransferReset',
-    'com.apple.Transfer-Reset-Settings.extension',
-    'Transfer or Reset',
-  ],
   ['Profiles', 'com.apple.Profiles-Settings.extension', 'Device Management'],
   [
     'Accessibility',
@@ -86,8 +107,6 @@ const COMMON: FixturePane[] = [
     'Accessibility',
   ],
   ['Appearance', APPEARANCE, 'Appearance'],
-  ['Siri', 'com.apple.Siri-Settings.extension', 'Siri'],
-  ['Spotlight', 'com.apple.Spotlight-Settings.extension', 'Spotlight'],
   ['Desktop', DESKTOP, 'Desktop & Dock'],
   ['Wallpaper', WALLPAPER, 'Wallpaper'],
   [
@@ -113,7 +132,6 @@ const COMMON: FixturePane[] = [
   ],
   ['GameCenter', 'com.apple.Game-Center-Settings.extension', 'Game Center'],
   ['Wallet', 'com.apple.WalletSettingsExtension', 'Wallet & Apple Pay'],
-  ['Keyboard', 'com.apple.Keyboard-Settings.extension', 'Keyboard'],
   ['Mouse', 'com.apple.Mouse-Settings.extension', 'Mouse'],
   ['Trackpad', 'com.apple.Trackpad-Settings.extension', 'Trackpad'],
   [
@@ -124,6 +142,48 @@ const COMMON: FixturePane[] = [
   // One the hand-written table doesn't know, on every version.
   ['GameControllers', GAME_CONTROLLERS, 'Game Controllers'],
 ].map(([bundle, id, name]) => ({ bundle: `${bundle}.appex`, id, name }));
+
+/** Transfer or Reset: a pane of its own, opened by link, from 15. */
+const transferReset = (link: boolean): FixturePane => ({
+  bundle: 'TransferResetExtension.appex',
+  id: TRANSFER_RESET,
+  name: 'Transfer or Reset',
+  link,
+});
+
+/** Siri's pane, by the name each version gives it; on 13 in System
+ *  Settings' own folder. */
+const siri = (name: string, plugIn = false): FixturePane => ({
+  bundle: 'SiriPreferenceExtension.appex',
+  id: SIRI,
+  name,
+  plugIn,
+});
+
+const spotlight: FixturePane = {
+  bundle: 'Spotlight.appex',
+  id: SPOTLIGHT,
+  name: 'Spotlight',
+};
+
+/** Keyboard, with two entries under one spot, as every version has; and
+ *  from 14 the key repeat rate among its strings too. */
+const keyboard = (repeatRate: boolean): FixturePane => ({
+  bundle: 'KeyboardSettings.appex',
+  id: KEYBOARD,
+  name: 'Keyboard',
+  terms: {
+    Keyboard: [
+      { title: 'Set up Bluetooth keyboard', index: 'Bluetooth, devices' },
+      {
+        title: 'Keyboard sensitivity',
+        index: 'keys, delay, key repeat, repeat, rate',
+      },
+    ],
+    Dictation: { title: 'Dictation', index: 'dictate, listen' },
+  },
+  ...(repeatRate && { strings: { RATE: 'Key repeat rate' } }),
+});
 
 const network: FixturePane = {
   bundle: 'Network.appex',
@@ -192,6 +252,9 @@ export const PANES: Record<MacVersion, FixturePane[]> = {
     menuBar('Control Center', false),
     airDrop('AirDrop & Handoff'),
     screenSaver,
+    transferReset(false),
+    siri('Siri & Spotlight', true),
+    keyboard(false),
   ],
   '14': [
     ...COMMON,
@@ -200,9 +263,16 @@ export const PANES: Record<MacVersion, FixturePane[]> = {
     menuBar('Control Center', false),
     airDrop('AirDrop & Handoff'),
     screenSaver,
+    transferReset(false),
+    siri('Siri & Spotlight'),
+    keyboard(true),
   ],
   '15': [
     ...COMMON,
+    transferReset(true),
+    siri('Apple Intelligence & Siri'),
+    spotlight,
+    keyboard(true),
     network,
     displays,
     menuBar('Control Center', false),
@@ -211,6 +281,10 @@ export const PANES: Record<MacVersion, FixturePane[]> = {
   ],
   '26': [
     ...COMMON,
+    transferReset(true),
+    siri('Apple Intelligence & Siri'),
+    spotlight,
+    keyboard(true),
     network,
     displays,
     menuBar('Menu Bar', true),
@@ -220,6 +294,10 @@ export const PANES: Record<MacVersion, FixturePane[]> = {
   ],
   '27': [
     ...COMMON,
+    transferReset(true),
+    siri('Apple Intelligence & Siri'),
+    spotlight,
+    keyboard(true),
     network,
     displays,
     menuBar('Menu Bar', true),
@@ -283,19 +361,31 @@ export function writePane(
     });
     write(path.join(resources, 'Localizable.loctable'), { en: strings });
   }
-  for (const [key, { title, index }] of Object.entries(pane.terms ?? {})) {
+  if (pane.terms) {
     write(
       path.join(
         resources,
         'en.lproj',
         `${pane.bundle.split('.')[0]}.searchTerms`,
       ),
-      { [key]: { localizableStrings: [{ title, index }] } },
+      Object.fromEntries(
+        Object.entries(pane.terms).map(([key, entries]) => [
+          key,
+          { localizableStrings: [entries].flat() },
+        ]),
+      ),
     );
   }
 }
 
-/** Every pane of `version`, under `root`. */
-export function writeVersion(root: string, version: MacVersion) {
-  for (const pane of PANES[version]) writePane(root, version, pane);
+/** Every pane of `version`, under `root`, and those in System Settings'
+ *  own folder under `plugIns` (`root` too where it isn't given). */
+export function writeVersion(
+  root: string,
+  version: MacVersion,
+  plugIns = root,
+) {
+  for (const pane of PANES[version]) {
+    writePane(pane.plugIn ? plugIns : root, version, pane);
+  }
 }

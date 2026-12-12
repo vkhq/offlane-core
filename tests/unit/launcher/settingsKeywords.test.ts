@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import { keysKindOf } from '../../../shared/launcher/keysPage';
 import { rank } from '../../../shared/launcher/rank';
 import {
+  macosOfBuild,
   SETTING_KEYWORDS,
   settingWords,
   type SettingKeyword,
@@ -30,22 +31,31 @@ import {
   type SettingsOptionsDeps,
 } from '../../../src/launcher/providers/settingsOptions';
 import {
+  BUILDS,
   DISPLAYS,
+  KEYBOARD,
   MENU_BAR,
   SCREEN_SAVER,
+  SIRI,
+  SPOTLIGHT,
+  TRANSFER_RESET,
   VERSIONS,
   WALLPAPER,
   writePane,
   writeVersion,
 } from './settingsVersions';
 
+const GENERAL = 'com.apple.systempreferences.GeneralSettings';
+
 let dir = '';
 let root = '';
+let plugIns = '';
 let cache = '';
 
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'settings-words-')));
   root = path.join(dir, 'Extensions');
+  plugIns = path.join(dir, 'PlugIns');
   cache = path.join(dir, 'settings-index.json');
 });
 
@@ -73,11 +83,17 @@ function provider(overrides: Partial<SettingsOptionsDeps> = {}) {
   return { options, turn };
 }
 
+/** A version's panes, read as on a Mac of that version: from both folders
+ *  of panes, with its build. */
 async function readVersion(version: (typeof VERSIONS)[number]) {
   rmSync(root, { recursive: true, force: true });
+  rmSync(plugIns, { recursive: true, force: true });
   rmSync(cache, { force: true });
-  writeVersion(root, version);
-  const { options, turn } = provider();
+  writeVersion(root, version, plugIns);
+  const { options, turn } = provider({
+    roots: [root, plugIns],
+    build: async () => BUILDS[version],
+  });
   options.start();
   await turn();
   return options;
@@ -103,11 +119,18 @@ describe('every hand-written word, on every version’s layout', () => {
       const here = new Set(
         options.panes().map(({ id }) => id.slice('setting:'.length)),
       );
+      const macos = macosOfBuild(BUILDS[version]);
       for (const keyword of SETTING_KEYWORDS) {
-        const goes = [...settingWords(here, options.options(), [keyword])];
+        const goes = [
+          ...settingWords(here, options.options(), [keyword], macos),
+        ];
         assert.ok(goes.length <= 1, keyword.words);
         if (goes.length === 0) {
           // Dropped: no row carries it as this keyword's.
+          assert.ok(
+            !rowsOf(options).some((row) => hasWords(row, keyword.words)),
+            keyword.words,
+          );
           continue;
         }
         const [id] = goes[0]!;
@@ -141,8 +164,9 @@ describe('every hand-written word, on every version’s layout', () => {
       const here = new Set(
         options.panes().map(({ id }) => id.slice('setting:'.length)),
       );
+      const macos = macosOfBuild(BUILDS[version]);
       for (const keyword of SETTING_KEYWORDS) {
-        if (settingWords(here, options.options(), [keyword]).size > 0) {
+        if (settingWords(here, options.options(), [keyword], macos).size > 0) {
           reached.add(keyword.words);
         }
       }
@@ -236,6 +260,121 @@ describe('every hand-written word, on every version’s layout', () => {
     assert.ok(!settingItems.some(({ id }) => id === `setting:${SCREEN_SAVER}`));
     // Lock Screen keeps its own words only.
     assert.ok(!hasWords(find('Lock Screen'), 'screen saver'));
+  });
+});
+
+describe('macOS 13 and 14, as their installers have them', () => {
+  /** The row a word goes to on a version, if any. */
+  const goesTo = async (
+    version: (typeof VERSIONS)[number],
+    words: string,
+  ): Promise<string | null> => {
+    const options = await readVersion(version);
+    const row = rowsOf(options).find((each) => hasWords(each, words));
+    return row?.id ?? null;
+  };
+
+  test('“erase”: Transfer or Reset where it opens by link, else General', async () => {
+    assert.equal(await goesTo('13', 'erase'), `setting:${GENERAL}`);
+    assert.equal(await goesTo('14', 'erase'), `setting:${GENERAL}`);
+    for (const version of ['15', '26', '27'] as const) {
+      assert.equal(await goesTo(version, 'erase'), `setting:${TRANSFER_RESET}`);
+    }
+  });
+
+  test('“search indexing”: Spotlight where it has a pane, else Siri & Spotlight', async () => {
+    for (const version of ['13', '14'] as const) {
+      const options = await readVersion(version);
+      // On 13 the pane is read from System Settings' own folder.
+      const siri = options.panes().find(({ id }) => id === `setting:${SIRI}`);
+      assert.equal(siri?.title, 'Siri & Spotlight', version);
+      assert.ok(hasWords(siri, 'search indexing'), version);
+      assert.equal(
+        rank('search indexing', options.panes())[0]?.id,
+        `setting:${SIRI}`,
+        version,
+      );
+      assert.ok(
+        !options.panes().some(({ id }) => id === `setting:${SPOTLIGHT}`),
+      );
+    }
+    assert.equal(await goesTo('15', 'search indexing'), `setting:${SPOTLIGHT}`);
+  });
+
+  test('“apple intelligence”: nowhere before macOS 15, Siri’s pane from it', async () => {
+    assert.equal(await goesTo('13', 'apple intelligence'), null);
+    assert.equal(await goesTo('14', 'apple intelligence'), null);
+    assert.equal(await goesTo('15', 'apple intelligence'), `setting:${SIRI}`);
+    assert.equal(await goesTo('27', 'apple intelligence'), `setting:${SIRI}`);
+  });
+
+  test('“key repeat”: every entry under one spot is kept', async () => {
+    const options = await readVersion('13');
+    const found = options.search('key repeat', learnt);
+    assert.equal(found[0]?.title, 'Keyboard sensitivity');
+    assert.equal(found[0]?.id, `setting:${KEYBOARD}/keyboard-sensitivity`);
+    // The first entry keeps its spot as its id, so what was pinned holds.
+    const first = options.find(`setting:${KEYBOARD}?Keyboard`);
+    assert.equal(first?.title, 'Set up Bluetooth keyboard');
+    // Both open at that spot.
+    assert.equal(options.find(found[0]!.id)?.anchor, 'Keyboard');
+    assert.equal(first?.anchor, 'Keyboard');
+    // On 14 the strings' option leads, and the entry is there too.
+    const newer = await readVersion('14');
+    const titles = newer.search('key repeat', learnt).map(({ title }) => title);
+    assert.ok(titles.includes('Key repeat rate'));
+    assert.ok(titles.includes('Keyboard sensitivity'));
+  });
+
+  test('a pane in both folders is read once, from the first', async () => {
+    writeVersion(root, '14');
+    writePane(plugIns, '14', {
+      bundle: 'SiriPreferenceExtension.appex',
+      id: SIRI,
+      name: 'Siri (older copy)',
+      terms: { Old: { title: 'Older Siri option' } },
+    });
+    const { options, turn } = provider({
+      roots: [root, plugIns],
+      build: async () => BUILDS['14'],
+    });
+    options.start();
+    await turn();
+    const siri = options.panes().filter(({ id }) => id === `setting:${SIRI}`);
+    assert.deepEqual(
+      siri.map(({ title }) => title),
+      ['Siri & Spotlight'],
+    );
+    assert.ok(
+      !options.options().some(({ title }) => title === 'Older Siri option'),
+    );
+  });
+
+  test('the major version of a build', () => {
+    assert.equal(macosOfBuild('20G1427'), 11);
+    assert.equal(macosOfBuild('22H730'), 13);
+    assert.equal(macosOfBuild('23J631'), 14);
+    assert.equal(macosOfBuild('24G325'), 15);
+    assert.equal(macosOfBuild('25A1'), 26);
+    assert.equal(macosOfBuild('26A434'), 27);
+    for (const odd of ['', '19H2', '7', 'abc', '2A1']) {
+      assert.equal(macosOfBuild(odd), null, odd);
+    }
+  });
+
+  test('a word for what came later goes nowhere on an older macOS, and where the version isn’t known, it goes', () => {
+    const later: SettingKeyword = {
+      words: 'later',
+      targets: [{ pane: DISPLAYS }],
+      since: 15,
+    };
+    const here = new Set([DISPLAYS]);
+    assert.equal(settingWords(here, [], [later], 14).size, 0);
+    assert.deepEqual(
+      settingWords(here, [], [later], 15).get(`setting:${DISPLAYS}`),
+      ['later'],
+    );
+    assert.equal(settingWords(here, [], [later], null).size, 1);
   });
 });
 

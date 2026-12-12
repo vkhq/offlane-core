@@ -873,6 +873,23 @@ describe('what is taken from the system', () => {
         `${EXTENSIONS}/A.appex/Contents/Resources/fr.lproj/X.strings`,
       ),
     );
+    // System Settings' own folder of panes, where macOS 13 keeps Siri &
+    // Spotlight's.
+    const plugIns =
+      'System/Library/PrivateFrameworks/Settings.framework/PlugIns';
+    assert.ok(wantedFile(`${plugIns}/Siri.appex/Contents/Info.plist`));
+    assert.ok(
+      wantedFile(
+        `${plugIns}/Siri.appex/Contents/Resources/en.lproj/Siri.searchTerms`,
+      ),
+    );
+    assert.ok(wantedFolder(`${plugIns}/Siri.appex/Contents/Resources`));
+    assert.ok(
+      !wantedFile(
+        'System/Library/PrivateFrameworks/Other.framework/PlugIns/A.appex/Contents/Info.plist',
+      ),
+    );
+    assert.ok(!wantedFile(`${plugIns}/Siri.appex/Contents/MacOS/Siri`));
     assert.ok(!wantedFile(`${EXTENSIONS}/A.appex/Contents/MacOS/A`));
     assert.ok(!wantedFile('System/Library/Other/A.appex/Contents/Info.plist'));
     assert.ok(

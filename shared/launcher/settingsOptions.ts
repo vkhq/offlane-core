@@ -25,8 +25,10 @@ export const SETTINGS_EXTENSION_POINT = 'com.apple.Settings.extension.ui';
  *  cache keeps every pane the Mac has, with its name, and strings are read
  *  from `.strings` files where a pane has no `.loctable`. 5: an option
  *  picked from a pane's strings is known by its title rather than its
- *  string's key. */
-export const SETTINGS_READER_VERSION = 5;
+ *  string's key. 6: every search-terms entry is kept, where a pane has
+ *  several under one spot, and System Settings' own folder of panes is
+ *  read too. */
+export const SETTINGS_READER_VERSION = 6;
 
 /** The most options kept from one pane, and from all of them: several times
  *  what a Mac gives, so that strange files can't fill the memory. */
@@ -428,7 +430,10 @@ function keywordsFor(title: string, words: readonly string[]) {
  * 1. Strong: every search-terms title, with its `index` words as keywords
  *    and its key as the spot it opens at; and every string `X` for which the
  *    pane also has `Change X` (in English, matched in any case), titled as
- *    the pane spells it.
+ *    the pane spells it. A pane may list several entries under one spot
+ *    ("Keyboard sensitivity" is under Keyboard's `Keyboard`, after "Set up
+ *    Bluetooth keyboard"): each is kept, the first known by its spot and
+ *    the others by their English title, and each opens at that spot.
  * 2. Weak: every other string that looksLikeOption.
  *
  * Which strings are options is decided on the English strings, by key, and
@@ -460,31 +465,49 @@ export function paneOptions({
     });
   };
 
-  const englishTerms = new Map<string, SearchTerm>();
+  // Each spot's English entries, in order: the person's language's entries
+  // under a spot are matched to them by their place among the spot's.
+  const englishTerms = new Map<string, SearchTerm[]>();
   for (const term of terms.english) {
-    if (!englishTerms.has(term.key)) englishTerms.set(term.key, term);
+    englishTerms.set(term.key, [...(englishTerms.get(term.key) ?? []), term]);
   }
-  // The person's language's entries first, each with its English words;
-  // then English entries the person's language has no entry for.
-  const localKeys = new Set<string>();
-  const termOption = (term: SearchTerm, english?: SearchTerm) => {
+  /** An entry's id: its spot for the first entry under it, and its title,
+   *  in English where there is one, for each after, so that it is the same
+   *  whatever the person's language. */
+  const termId = (term: SearchTerm, place: number, english?: SearchTerm) => {
+    if (place === 0) return `setting:${pane.id}?${idPart(term.key)}`;
+    const titled = titleIdPart(english?.title ?? term.title);
+    return titled === null
+      ? `setting:${pane.id}?${idPart(term.key)}-${place}`
+      : `setting:${pane.id}/${titled}`;
+  };
+  const termOption = (
+    term: SearchTerm,
+    place: number,
+    english?: SearchTerm,
+  ) => {
     const words = english
       ? [...term.words, english.title, ...english.words]
       : term.words;
     add({
-      id: `setting:${pane.id}?${idPart(term.key)}`,
+      id: termId(term, place, english),
       title: term.title,
       anchor: term.key,
       keywords: keywordsFor(term.title, words),
       strong: true,
     });
   };
+  // The person's language's entries first, each with its English words;
+  // then the English entries the person's language has none in place of.
+  const localCount = new Map<string, number>();
   for (const term of terms.local) {
-    localKeys.add(term.key);
-    termOption(term, englishTerms.get(term.key));
+    const place = localCount.get(term.key) ?? 0;
+    localCount.set(term.key, place + 1);
+    termOption(term, place, englishTerms.get(term.key)?.[place]);
   }
-  for (const term of terms.english) {
-    if (!localKeys.has(term.key)) termOption(term);
+  for (const [key, list] of englishTerms) {
+    const from = localCount.get(key) ?? 0;
+    list.slice(from).forEach((term, at) => termOption(term, from + at));
   }
 
   // Strings are judged in English where the pane has English, so that the
