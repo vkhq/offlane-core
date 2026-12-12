@@ -176,15 +176,16 @@ export function panesHere(found: readonly PaneName[]): Set<string> {
  * calls it that). Panes the table marks as built in are added where the Mac
  * has no extension for them. Where nothing was found, as when the Mac's
  * panes couldn't be read, the table's rows. `iconOf` gives a pane's icon,
- * if it has one.
+ * if it has one, and `macos` is the Mac's major version, where known.
  */
 export function paneItems(
   found: readonly PaneName[],
   iconOf: (paneId: string) => LauncherItem['icon'] = () => undefined,
   options: readonly OptionPlace[] = [],
+  macos: number | null = null,
 ): LauncherItem[] {
   if (found.length === 0) return settingItems;
-  const words = settingWords(panesHere(found), options);
+  const words = settingWords(panesHere(found), options, undefined, macos);
   const rows: LauncherItem[] = [];
   const seen = new Set<string>();
   const add = (id: string, name: string) => {

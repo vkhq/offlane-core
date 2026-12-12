@@ -16,8 +16,8 @@
 // that a new macOS that breaks Settings search is seen before people
 // upgrade to it.
 //
-// It only reads: the Settings extensions, the old preference panes, and
-// `sw_vers`, or the same files taken from an installer. The reader's cache
+// It only reads: the Settings extensions, System Settings' own folder of
+// them, the old preference panes, and `sw_vers`, or the same files taken from an installer. The reader's cache
 // goes to a temporary folder, deleted after.
 // Apple documents none of these files, so each is read as untrusted, and one
 // that can't be read is reported and skipped.
@@ -54,16 +54,20 @@ import {
   SETTINGS_EXTENSION_POINT,
 } from '../shared/launcher/settingsOptions';
 import {
+  isOnMacos,
   SETTING_KEYWORDS,
   settingWords,
 } from '../shared/launcher/settingsKeywords';
 import { panesHere, settingItems } from '../shared/launcher/settingsPanes';
 
 /** What this probe's output looks like; raised when its shape changes. */
-export const PROBE_VERSION = 2;
+export const PROBE_VERSION = 3;
 
-/** Where macOS keeps System Settings' panes, and its older ones. */
+/** Where macOS keeps System Settings' panes, the ones System Settings
+ *  keeps itself (Siri & Spotlight's on macOS 13), and its older ones. */
 export const EXTENSIONS = '/System/Library/ExtensionKit/Extensions';
+export const SETTINGS_PLUGINS =
+  '/System/Library/PrivateFrameworks/Settings.framework/PlugIns';
 export const PREFERENCE_PANES = '/System/Library/PreferencePanes';
 
 /** The searches run against the reader: the ones that must keep working. */
@@ -788,26 +792,29 @@ export async function inventoryBundle(bundle, kind, read) {
 }
 
 /**
- * Every Settings pane under the two folders: the extensions that declare
- * Settings' extension point, and the old preference panes. Other
- * extensions are only counted.
+ * Every Settings pane under the three folders: the extensions that declare
+ * Settings' extension point, in either folder of them, and the old
+ * preference panes. Other extensions are only counted.
  */
 export async function inventory({
   extensions = EXTENSIONS,
+  plugIns = SETTINGS_PLUGINS,
   preferencePanes = PREFERENCE_PANES,
   read,
 }) {
   const panes = [];
   let otherExtensions = 0;
-  for (const name of await entriesOf(extensions)) {
-    if (!name.endsWith('.appex')) continue;
-    const found = await inventoryBundle(
-      path.join(extensions, name),
-      'extension',
-      read,
-    );
-    if (found) panes.push(found);
-    else otherExtensions += 1;
+  for (const folder of [extensions, plugIns]) {
+    for (const name of await entriesOf(folder)) {
+      if (!name.endsWith('.appex')) continue;
+      const found = await inventoryBundle(
+        path.join(folder, name),
+        'extension',
+        read,
+      );
+      if (found) panes.push(found);
+      else otherExtensions += 1;
+    }
   }
   for (const name of await entriesOf(preferencePanes)) {
     if (!name.endsWith('.prefPane')) continue;
@@ -924,17 +931,22 @@ export function settingsSearch(query, reader, ordered) {
 /**
  * Where each hand-written word goes on this Mac, and whether searching for
  * it lists that row: the row of the first of its targets the Mac has, as
- * the reader gives the words out, or null where it has none. `found` is the
+ * the reader gives the words out, or null where it has none or the Mac's
+ * major version, `macos`, is older than the word's `since`. `found` is the
  * panes the reader found.
  */
-export function keywordTargets(found, reader, search) {
+export function keywordTargets(found, reader, search, macos = null) {
   const here = found.length > 0 ? panesHere(found) : new Set();
   return SETTING_KEYWORDS.map((keyword) => {
-    const [target = null] = settingWords(here, reader.options(), [
-      keyword,
-    ]).keys();
+    const [target = null] = settingWords(
+      here,
+      reader.options(),
+      [keyword],
+      macos,
+    ).keys();
     return {
       words: keyword.words,
+      ...(keyword.since === undefined ? {} : { since: keyword.since }),
       target,
       listed:
         target !== null &&
@@ -948,18 +960,22 @@ export function keywordTargets(found, reader, search) {
  * its cache in a temporary folder, and gives how many options it found, how
  * many files it skipped, how long it took, the panes it found, the best
  * three System Settings rows main search lists for each probe query, and
- * where each hand-written word goes. `readPlist` replaces the reader's own
- * (plutil) in tests and off a Mac, and `build` the build it reads from the
- * Mac where the files are another macOS's.
+ * where each hand-written word goes. `roots` are the folders of extensions
+ * it reads. `readPlist` replaces the reader's own (plutil) in tests and off
+ * a Mac, and `build` the build it reads from the Mac where the files are
+ * another macOS's. `macos` is the major version the files are of, where
+ * known.
  *
- * @param {{ root?: string, readPlist?: (file: string) => Promise<unknown>,
- *   build?: () => Promise<string>, queries?: string[] }} [options]
+ * @param {{ roots?: string[], readPlist?: (file: string) => Promise<unknown>,
+ *   build?: () => Promise<string>, queries?: string[],
+ *   macos?: number | null }} [options]
  */
 export async function runReader({
-  root = EXTENSIONS,
+  roots = [EXTENSIONS, SETTINGS_PLUGINS],
   readPlist,
   build,
   queries = PROBE_QUERIES,
+  macos = null,
 } = {}) {
   const { createSettingsOptions } =
     await import('../src/launcher/providers/settingsOptions');
@@ -971,7 +987,7 @@ export async function runReader({
     const reader = createSettingsOptions({
       file: path.join(folder, 'settings-index.json'),
       language: () => 'en',
-      root,
+      roots,
       ...(readPlist ? { readPlist } : {}),
       ...(build ? { build } : {}),
       later: (task) => task(),
@@ -990,7 +1006,7 @@ export async function runReader({
     const found = reader
       .paneIcons()
       .map(({ bundleId, name }) => ({ id: bundleId, name }));
-    const keywords = keywordTargets(found, reader, search);
+    const keywords = keywordTargets(found, reader, search, macos);
     reader.stop();
     return {
       count,
@@ -1052,8 +1068,9 @@ const quoteText = (value) =>
  * Mac. Each failure is a line a person reads: a probe query with no row in
  * its best three that is in a pane this Mac has (a query listed in
  * QUERY_SINCE isn't asked of an older version), a hand-written word that
- * goes to nothing here or whose row isn't listed when it is searched for,
- * and fewer options than the floor. The panes this Mac has are those of its
+ * goes to nothing here (unless it is for something that came after this
+ * version) or whose row isn't listed when it is searched for, and fewer
+ * options than the floor. The panes this Mac has are those of its
  * extensions that may be opened by link, with the ones System Settings
  * builds in.
  */
@@ -1083,7 +1100,9 @@ export function checkProbe(found) {
         : `"${query}" finds nothing in a pane this Mac has: ${listed.join(', ')}.`,
     );
   }
-  for (const { words, target, listed } of found.reader.keywords) {
+  for (const { words, since, target, listed } of found.reader.keywords) {
+    const absent = !isOnMacos({ words, targets: [], since }, major);
+    if (target === null && absent) continue;
     if (target === null) {
       failures.push(`The words "${words}" go to nothing on this Mac.`);
     } else if (!listed) {
@@ -1147,8 +1166,9 @@ export const INSTALLER_CATALOG =
 const APPLE_HOSTS = ['swscan.apple.com', 'swdist.apple.com', 'swcdn.apple.com'];
 
 /** How files are taken from the installer; raised when what is taken, or
- *  how, changes, so that a tree cached by an older way is read again. */
-export const STATIC_VERSION = 1;
+ *  how, changes, so that a tree cached by an older way is read again. 2:
+ *  System Settings' own folder of panes is taken too. */
+export const STATIC_VERSION = 2;
 
 /** The most read in one piece, and the most any file read whole may be. */
 const MAX_READ_BYTES = 64 * 1024 * 1024;
@@ -1881,7 +1901,7 @@ export function yaaHeader(header) {
 
 /** The bundles whose files the probe reads, under the system's root. */
 const BUNDLE =
-  '(?:System/Library/ExtensionKit/Extensions/[^/]+\\.appex|System/Library/PreferencePanes/[^/]+\\.prefPane)/Contents';
+  '(?:System/Library/ExtensionKit/Extensions/[^/]+\\.appex|System/Library/PrivateFrameworks/Settings\\.framework/PlugIns/[^/]+\\.appex|System/Library/PreferencePanes/[^/]+\\.prefPane)/Contents';
 const STRINGS_FILE = '[^/]+\\.(?:loctable|searchTerms|strings|stringsdict)';
 const WANTED_FILES = new RegExp(
   `^(?:System/Library/CoreServices/SystemVersion\\.plist|${BUNDLE}/Info\\.plist|${BUNDLE}/Resources/${STRINGS_FILE}|${BUNDLE}/Resources/(?:${LISTED_FOLDERS.join('|')})\\.lproj/${STRINGS_FILE}|${BUNDLE}/Resources/[^/]+\\.lproj/[^/]+\\.searchTerms)$`,
@@ -2239,19 +2259,24 @@ const STATIC_NOTE = (taken) =>
 /** Everything the probe finds on this Mac. */
 export async function probe({
   extensions = EXTENSIONS,
+  plugIns = SETTINGS_PLUGINS,
   preferencePanes = PREFERENCE_PANES,
 } = {}) {
   const plutil = await hasPlutil();
   const read = (file) => readPlistFile(file, { plutil });
-  const found = await inventory({ extensions, preferencePanes, read });
+  const found = await inventory({ extensions, plugIns, preferencePanes, read });
+  const mac = await system();
   const probed = {
     probe: PROBE_VERSION,
-    system: await system(),
+    system: mac,
     otherExtensions: found.otherExtensions,
     panes: found.panes,
     formats: formatSummary(found.panes),
     handWritten: handWrittenDifferences(found.panes),
-    reader: await runReader({ root: extensions }),
+    reader: await runReader({
+      roots: [extensions, plugIns],
+      macos: majorOf(mac.version),
+    }),
   };
   return { ...probed, check: checkProbe(probed) };
 }
@@ -2267,6 +2292,10 @@ export async function probeStatic(root) {
   const plutil = await hasPlutil();
   const read = (file) => readPlistFile(file, { plutil });
   const extensions = path.join(root, 'System/Library/ExtensionKit/Extensions');
+  const plugIns = path.join(
+    root,
+    'System/Library/PrivateFrameworks/Settings.framework/PlugIns',
+  );
   const preferencePanes = path.join(root, 'System/Library/PreferencePanes');
   const version = await read(
     path.join(root, 'System/Library/CoreServices/SystemVersion.plist'),
@@ -2282,12 +2311,13 @@ export async function probeStatic(root) {
     () => ({}),
   );
   const build = text(version.ProductBuildVersion) ?? text(taken.build);
-  const found = await inventory({ extensions, preferencePanes, read });
+  const found = await inventory({ extensions, plugIns, preferencePanes, read });
+  const macVersion = text(version.ProductVersion) ?? text(taken.version);
   const probed = {
     probe: PROBE_VERSION,
     system: {
       name: text(version.ProductName) ?? 'macOS',
-      version: text(version.ProductVersion) ?? text(taken.version),
+      version: macVersion,
       extra: null,
       build,
       arch: 'installer',
@@ -2301,7 +2331,8 @@ export async function probeStatic(root) {
     formats: formatSummary(found.panes),
     handWritten: handWrittenDifferences(found.panes),
     reader: await runReader({
-      root: extensions,
+      roots: [extensions, plugIns],
+      macos: majorOf(macVersion),
       build: async () => build ?? '',
       ...(plutil
         ? {}

@@ -36,7 +36,10 @@ import {
   type SettingsIndexFile,
 } from '../../../shared/launcher/settingsOptions';
 import type { RankContext } from '../../../shared/launcher/rank';
-import { settingWords } from '../../../shared/launcher/settingsKeywords';
+import {
+  macosOfBuild,
+  settingWords,
+} from '../../../shared/launcher/settingsKeywords';
 import { paneItems, panesHere } from '../../../shared/launcher/settingsPanes';
 import {
   findOptions,
@@ -50,6 +53,11 @@ import { iconKey } from './icons';
 
 /** Where macOS keeps System Settings' panes. */
 export const SETTINGS_EXTENSIONS = '/System/Library/ExtensionKit/Extensions';
+
+/** Where System Settings keeps panes of its own: on macOS 13, Siri &
+ *  Spotlight's is here rather than with the others. */
+export const SETTINGS_PLUGINS =
+  '/System/Library/PrivateFrameworks/Settings.framework/PlugIns';
 
 /** Where macOS says which build it is. */
 const SYSTEM_VERSION = '/System/Library/CoreServices/SystemVersion.plist';
@@ -71,6 +79,10 @@ export interface SettingsOptionsDeps {
   language: () => string;
   /** The folder of Settings extensions; macOS's by default. */
   root?: string;
+  /** The folders of Settings extensions, read in order, where a pane found
+   *  in an earlier one is passed over in a later one. macOS's two by
+   *  default; `root` alone where that is given. */
+  roots?: readonly string[];
   /** Reads a property list, binary or XML, into plain values. */
   readPlist?: (file: string) => Promise<unknown>;
   /** A folder's entries, by name. */
@@ -171,7 +183,11 @@ interface PaneRead {
 export function createSettingsOptions(
   deps: SettingsOptionsDeps,
 ): SettingsOptions {
-  const root = deps.root ?? SETTINGS_EXTENSIONS;
+  const roots =
+    deps.roots ??
+    (deps.root === undefined
+      ? [SETTINGS_EXTENSIONS, SETTINGS_PLUGINS]
+      : [deps.root]);
   // Ends any plutil still running when the provider is stopped.
   const halt = new AbortController();
   const readPlist = deps.readPlist ?? readPlistWithPlutil(halt.signal);
@@ -232,14 +248,14 @@ export function createSettingsOptions(
   let holds = 0;
 
   /** Takes in what was read: the words each option is searched by are
-   *  worked out here, once, never on a search's path. A pane's icon is
-   *  drawn only from an extension directly in the folder read, whatever
-   *  the cache says. */
+   *  worked out here, once, never on a search's path, for the macOS the
+   *  cache was read on. A pane's icon is drawn only from an extension
+   *  directly in a folder read, whatever the cache says. */
   const hold = (index: SettingsIndexFile) => {
     icons = index.panes
       .filter(
         ({ bundle }) =>
-          path.dirname(bundle) === root && bundle.endsWith('.appex'),
+          roots.includes(path.dirname(bundle)) && bundle.endsWith('.appex'),
       )
       .map(({ id, name, bundle, mtime }) => ({
         bundleId: id,
@@ -254,9 +270,15 @@ export function createSettingsOptions(
       return key === undefined ? undefined : { type: 'cached', key };
     };
     const found = index.panes.map(({ id, name }) => ({ id, name }));
-    paneRows = paneItems(found, iconOf, index.options);
+    const macos = macosOfBuild(index.build);
+    paneRows = paneItems(found, iconOf, index.options, macos);
     // The hand-written words that go to an option on this Mac.
-    const words = settingWords(panesHere(found), index.options);
+    const words = settingWords(
+      panesHere(found),
+      index.options,
+      undefined,
+      macos,
+    );
     const options = index.options.map((option) => {
       const more = words.get(option.id);
       return more
@@ -454,23 +476,36 @@ export function createSettingsOptions(
     };
   }
 
-  /** The panes' extensions in the folder, by name; none where there is no
-   *  such folder, as off a Mac. */
-  const bundlesIn = async () =>
-    (await entriesOf(root)).filter((name) => name.endsWith('.appex')).sort();
+  /** The panes' extensions in the folders, by path, each folder's by
+   *  name; none where there is no such folder, as off a Mac. */
+  const bundlesIn = async () => {
+    const bundles: string[] = [];
+    for (const root of roots) {
+      const names = (await entriesOf(root))
+        .filter((name) => name.endsWith('.appex'))
+        .sort();
+      bundles.push(...names.map((name) => path.join(root, name)));
+    }
+    return bundles;
+  };
 
-  /** Every pane's options, read from the Mac's files. */
+  /** Every pane's options, read from the Mac's files. A pane already read
+   *  from an earlier extension is passed over, options and all, so that
+   *  one found in two folders is listed once. */
   async function readAll(
     bundles: readonly string[],
     language: string,
   ): Promise<PaneRead | null> {
     const options: SettingOption[] = [];
     const panes: PaneBundle[] = [];
+    const seen = new Set<string>();
     let unread = 0;
-    for (const name of bundles) {
+    for (const bundle of bundles) {
       if (stopped) return null;
-      const read = await readExtension(path.join(root, name), language);
+      const read = await readExtension(bundle, language);
       unread += read.skipped;
+      if (read.panes.some(({ id }) => seen.has(id))) continue;
+      for (const { id } of read.panes) seen.add(id);
       options.push(...read.options.slice(0, MAX_OPTIONS - options.length));
       panes.push(...read.panes);
     }
