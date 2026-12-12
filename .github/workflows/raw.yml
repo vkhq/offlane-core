@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds offlane-raw, the Media toolkit's camera RAW reader (native/raw), on a
+# Mac with Apple silicon, checks it there on real RAW files beside macOS's own
+# answers, and fuzzes it on Linux with Clang's sanitizers. It runs when any of
+# its parts change.
+#
+# Run by hand on main with "publish", it releases that build as
+# raw-<LibRaw's version>-r<build>, for src/toolkits/catalog.ts to pin by hash.
+# That release is never marked the latest: the app takes the latest release
+# here as the core's. No secrets: the program is signed ad hoc, as the Media
+# toolkit's FFmpeg is, and the app checks its hash.
+name: Camera RAW reader
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'native/raw/**'
+      - 'scripts/build-raw-mac.sh'
+      - 'scripts/check-raw.mjs'
+      - '.github/workflows/raw.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Release this build (main only)
+        type: boolean
+        default: false
+      build:
+        description: The release's build number
+        default: '1'
+
+permissions:
+  contents: read
+
+env:
+  LIBRAW_VERSION: '0.22.3'
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Ninja
+        run: command -v ninja || brew install ninja
+      - name: Build
+        run: scripts/build-raw-mac.sh
+      - uses: actions/cache@v5
+        with:
+          path: vendor/.cache/raw-files
+          key: raw-files-${{ hashFiles('scripts/check-raw.mjs') }}
+          restore-keys: raw-files-
+      - name: Check it on real and damaged files
+        run: node scripts/check-raw.mjs
+      - name: Pack
+        run: |
+          cd vendor/.raw
+          zip -qry "$RUNNER_TEMP/offlane-raw.zip" offlane-raw licenses
+          unzip -l "$RUNNER_TEMP/offlane-raw.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: offlane-raw-mac-arm64
+          path: ${{ runner.temp }}/offlane-raw.zip
+          if-no-files-found: error
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build zlib1g-dev clang
+      - name: Build and check without real files
+        run: |
+          scripts/build-raw-mac.sh
+          node scripts/check-raw.mjs --offline
+      - name: Build the fuzzer
+        run: scripts/build-raw-mac.sh --fuzz
+      - uses: actions/cache@v5
+        with:
+          path: vendor/.cache/raw-files
+          key: raw-files-${{ hashFiles('scripts/check-raw.mjs') }}
+          restore-keys: raw-files-
+      - name: Ten minutes from real files
+        run: |
+          node scripts/check-raw.mjs --fetch
+          mkdir -p corpus found
+          # The start of each, which holds what is parsed and some picture.
+          for file in vendor/.cache/raw-files/*; do
+            for size in 65536 1500000; do
+              head -c "$size" "$file" > "corpus/$(basename "$file").$size"
+            done
+          done
+          export UBSAN_OPTIONS=print_stacktrace=1
+          export ASAN_OPTIONS=allocator_may_return_null=1:detect_leaks=0
+          vendor/.raw-fuzz/offlane-raw corpus -artifact_prefix=found/ \
+            -max_total_time=600 -max_len=1500000 -timeout=60 \
+            -rss_limit_mb=6000 -jobs="$(nproc)" -workers="$(nproc)" > fuzz.log 2>&1 ||
+            { tail -n 120 fuzz-*.log fuzz.log; exit 1; }
+          grep -hE '^#.*(DONE|pulse)' fuzz-*.log | tail -n 8
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-found
+          path: |
+            found/
+            fuzz-*.log
+          if-no-files-found: ignore
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: [mac, fuzz]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # To create the release and attach its files.
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: offlane-raw-mac-arm64
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          [[ "$BUILD" =~ ^[0-9]+$ ]] || { echo "Not a build number: $BUILD" >&2; exit 1; }
+          tag="raw-$LIBRAW_VERSION-r$BUILD"
+          zip="offlane-$tag-mac-arm64.zip"
+          mv offlane-raw.zip "$zip"
+          sha256sum "$zip" | tee "$zip.sha256"
+          gh release create "$tag" "$zip" "$zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Camera RAW reader (LibRaw $LIBRAW_VERSION, build $BUILD)" \
+            --notes "offlane-raw for Apple silicon, part of the Media toolkit. It contains LibRaw $LIBRAW_VERSION, under LGPL-2.1; its sources and how to rebuild it are in licenses/."
