@@ -4,9 +4,13 @@
 // more words, and the key of the spot in the pane) and its own strings, of
 // which the ones that name an option are picked out by the rule below.
 // Apple documents none of these files, so everything here takes what it is
-// given as untrusted and keeps what has the expected shape. No Electron, Node
-// or React imports: this only parses values main has already read.
-import { isSettingId, settingItems } from './settingsPanes';
+// given as untrusted and keeps what has the expected shape. The strings come
+// in one `.loctable` per file holding every language, or, on older versions
+// of macOS, in a `.strings` file in each language's `.lproj` folder; plutil
+// turns either, binary or text, into the plain values parsed here. No
+// Electron, Node or React imports: this only parses values main has already
+// read.
+import { tableName } from './settingsPanes';
 import type { LauncherItem } from './types';
 
 /** The extension point a Settings pane declares. */
@@ -16,8 +20,10 @@ export const SETTINGS_EXTENSION_POINT = 'com.apple.Settings.extension.ui';
  *  below, or to what an option or the cache holds, raises it, so a cache
  *  written by an earlier version is built again rather than trusted. 2: the
  *  cache keeps where each pane's extension is, for its icon. 3: an option
- *  picked from a pane's strings opens at the spot its label names. */
-export const SETTINGS_READER_VERSION = 3;
+ *  picked from a pane's strings opens at the spot its label names. 4: the
+ *  cache keeps every pane the Mac has, with its name, and strings are read
+ *  from `.strings` files where a pane has no `.loctable`. */
+export const SETTINGS_READER_VERSION = 4;
 
 /** The most options kept from one pane, and from all of them: several times
  *  what a Mac gives, so that strange files can't fill the memory. */
@@ -146,22 +152,26 @@ export function isLinkablePane(info: unknown): boolean {
   );
 }
 
-/** The hand-written name of a pane, if it is one listed there. */
-const handWrittenName = (id: string) =>
-  isSettingId(`setting:${id}`)
-    ? settingItems.find((item) => item.id === `setting:${id}`)?.title
-    : undefined;
+/** A pane's names from an older version of macOS: its `InfoPlist.strings`
+ *  in the person's language's `.lproj` folder and in English's, each as
+ *  read, either missing. */
+export interface PaneNameStrings {
+  local?: unknown;
+  english?: unknown;
+}
 
 /**
  * A pane from its extension's Info.plist and the names in its
- * `InfoPlist.loctable`: null unless it is a Settings pane that may be opened
- * by link and has an id. Its name is the person's language's, else
- * English's, else the hand-written one, else the bundle's own.
+ * `InfoPlist.loctable`, or failing that its `InfoPlist.strings`: null unless
+ * it is a Settings pane that may be opened by link and has an id. Its name
+ * is the person's language's, else English's, else the hand-written one,
+ * else the bundle's own.
  */
 export function readPane(
   info: unknown,
   names: unknown,
   language: string,
+  older: PaneNameStrings = {},
 ): SettingPane | null {
   if (!isLinkablePane(info) || !isDict(info)) return null;
   const id = text(info.CFBundleIdentifier);
@@ -171,13 +181,31 @@ export function readPane(
   const english = pickLanguage(tables.keys(), 'en');
   const nameIn = (code: string | null) =>
     code === null ? null : text(tables.get(code)?.CFBundleDisplayName);
+  const olderName = (value: unknown) =>
+    text(parseStrings(value).CFBundleDisplayName);
   const name =
     nameIn(local) ??
     nameIn(english) ??
-    handWrittenName(id) ??
+    olderName(older.local) ??
+    olderName(older.english) ??
+    tableName(id) ??
     text(info.CFBundleDisplayName) ??
     text(info.CFBundleName);
   return name && showable(name) ? { id, name } : null;
+}
+
+/**
+ * A `.strings` file, as plutil gives it: one dictionary of strings by key,
+ * in one language. Values that aren't text are skipped; anything that isn't
+ * a dictionary gives none.
+ */
+export function parseStrings(value: unknown): PaneStrings {
+  const strings: Record<string, string> = {};
+  if (!isDict(value)) return strings;
+  for (const [key, string] of Object.entries(value)) {
+    if (typeof string === 'string') strings[key] = string;
+  }
+  return strings;
 }
 
 /**
@@ -189,12 +217,7 @@ export function parseLoctable(value: unknown): Map<string, PaneStrings> {
   const tables = new Map<string, PaneStrings>();
   if (!isDict(value)) return tables;
   for (const [language, table] of Object.entries(value)) {
-    if (!isDict(table)) continue;
-    const strings: Record<string, string> = {};
-    for (const [key, string] of Object.entries(table)) {
-      if (typeof string === 'string') strings[key] = string;
-    }
-    tables.set(language, strings);
+    if (isDict(table)) tables.set(language, parseStrings(table));
   }
   return tables;
 }
@@ -501,10 +524,13 @@ export const optionItem = (option: SettingOption): LauncherItem => ({
   actions: ['open', 'set-alias', 'set-hotkey', 'reset-ranking'],
 });
 
-/** Where a pane's extension is, so that its icon can be drawn. */
+/** A pane the Mac has: its name, and where its extension is, so that its
+ *  icon can be drawn. */
 export interface PaneBundle {
   /** The pane's id: its extension's bundle id. */
   id: string;
+  /** Its name, in the language the cache was read for. */
+  name: string;
   /** The `.appex` bundle. */
   bundle: string;
   /** When its Info.plist last changed (ms), so that a new icon is drawn
@@ -522,7 +548,8 @@ export interface SettingsIndexFile {
   /** Files that couldn't be read or understood while building it. */
   skipped: number;
   options: SettingOption[];
-  /** The extensions of the panes that gave options. */
+  /** Every pane the Mac has that may be opened by link, whether or not it
+   *  gave options. */
   panes: PaneBundle[];
 }
 
@@ -562,14 +589,18 @@ function cachedOption(value: unknown): SettingOption | null {
   };
 }
 
-/** One pane's extension from the cache, if it has the shape one has: an
- *  `.appex` bundle, named by a full path with nothing odd in it. */
+/** One pane's extension from the cache, if it has the shape one has: a
+ *  name a row can show, and an `.appex` bundle, named by a full path with
+ *  nothing odd in it. */
 function cachedPane(value: unknown): PaneBundle | null {
   if (!isDict(value)) return null;
-  const { id, bundle, mtime } = value;
+  const { id, name, bundle, mtime } = value;
   if (
     typeof id !== 'string' ||
     !/^[\w.-]+$/.test(id) ||
+    typeof name !== 'string' ||
+    !name.trim() ||
+    !showable(name) ||
     typeof bundle !== 'string' ||
     !/^\/[^\p{Cc}]*\.appex$/u.test(bundle) ||
     bundle.split('/').includes('..') ||
@@ -579,7 +610,7 @@ function cachedPane(value: unknown): PaneBundle | null {
   ) {
     return null;
   }
-  return { id, bundle, mtime };
+  return { id, name, bundle, mtime };
 }
 
 /**

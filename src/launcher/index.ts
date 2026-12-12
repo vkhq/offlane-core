@@ -3610,6 +3610,7 @@ export function createLauncherService(
         hints: hints.state(),
         walkthrough: walkthrough.state(),
         comboKey: deps.comboKey?.() ?? null,
+        settingPanes: [...settingsOptions.panes()],
       };
     },
     shown: () => {

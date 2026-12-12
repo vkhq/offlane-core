@@ -731,17 +731,30 @@ describe('the cache’s panes', () => {
       skipped: 0,
       options: [],
       panes: [
-        { id: DISPLAYS, bundle: '/System/Library/X/Displays.appex', mtime: 5 },
-        { id: 'bad id!', bundle: '/x.appex', mtime: 1 },
-        { id: DISPLAYS, bundle: 'relative.appex', mtime: 1 },
-        { id: DISPLAYS, bundle: '/a/../b.appex', mtime: 1 },
-        { id: DISPLAYS, bundle: '/a/b.app', mtime: 1 },
-        { id: DISPLAYS, bundle: '/a/b.appex', mtime: -1 },
+        {
+          id: DISPLAYS,
+          name: 'Displays',
+          bundle: '/System/Library/X/Displays.appex',
+          mtime: 5,
+        },
+        { id: 'bad id!', name: 'X', bundle: '/x.appex', mtime: 1 },
+        { id: DISPLAYS, name: 'X', bundle: 'relative.appex', mtime: 1 },
+        { id: DISPLAYS, name: 'X', bundle: '/a/../b.appex', mtime: 1 },
+        { id: DISPLAYS, name: 'X', bundle: '/a/b.app', mtime: 1 },
+        { id: DISPLAYS, name: 'X', bundle: '/a/b.appex', mtime: -1 },
+        { id: DISPLAYS, bundle: '/a/b.appex', mtime: 1 },
+        { id: DISPLAYS, name: ' ', bundle: '/a/b.appex', mtime: 1 },
+        { id: DISPLAYS, name: 'Two\nlines', bundle: '/a/b.appex', mtime: 1 },
         'junk',
       ],
     });
     assert.deepEqual(index?.panes, [
-      { id: DISPLAYS, bundle: '/System/Library/X/Displays.appex', mtime: 5 },
+      {
+        id: DISPLAYS,
+        name: 'Displays',
+        bundle: '/System/Library/X/Displays.appex',
+        mtime: 5,
+      },
     ]);
     const old = parseIndex({
       reader: SETTINGS_READER_VERSION,

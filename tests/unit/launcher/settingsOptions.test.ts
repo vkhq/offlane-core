@@ -582,7 +582,12 @@ describe('the Settings options in the main search', () => {
         },
       ],
       panes: [
-        { id: DISPLAYS, bundle: '/Applications/Evil.app/x.appex', mtime: 1 },
+        {
+          id: DISPLAYS,
+          name: 'Displays',
+          bundle: '/Applications/Evil.app/x.appex',
+          mtime: 1,
+        },
       ],
     });
     const { options, turn } = provider();

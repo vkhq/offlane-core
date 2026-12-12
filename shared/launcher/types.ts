@@ -508,6 +508,10 @@ export interface LauncherState {
   /** While Combo Key runs, hotkeys made of its modifiers are shown with ✦
    *  (formatAccelerator in hotkey.ts); null while it doesn't. */
   comboKey: ComboShown | null;
+  /** System Settings' panes as this Mac has them, as rows to rank with the
+   *  rest: read from the Mac, under its own names. A page that isn't told
+   *  lists the hand-written table's (settingItems). */
+  settingPanes?: LauncherItem[];
 }
 
 /** The launcher's settings, kept in launcher.json (Settings › Launcher). */

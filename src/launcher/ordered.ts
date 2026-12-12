@@ -256,6 +256,7 @@ export interface OrderedInput {
     | 'pins'
     | 'returnOnFile'
     | 'hints'
+    | 'settingPanes'
   > &
     // Settings › Launcher's later choices: as they start, where not given.
     Partial<
@@ -491,7 +492,7 @@ function listedSections(input: OrderedInput): Section[] {
       (row) => withReason(row, state.cantRun),
     ),
     ...commands,
-    ...settingItems,
+    ...(state.settingPanes ?? settingItems),
     ...state.quicklinks.map((link) => quicklinkItem(link)),
   ];
   const fromMain = input.main.items;
@@ -685,7 +686,7 @@ export function orderedSections(input: OrderedInput): Section[] {
         isAlias(query, input.state.aliases[id]),
       ).map((row) => withReason(row, input.state.cantRun)),
       ...commandItemsFor(input),
-      ...settingItems,
+      ...(input.state.settingPanes ?? settingItems),
       ...input.state.quicklinks.map((link) => quicklinkItem(link)),
       ...input.main.items.map(({ item }) => item),
     ],
