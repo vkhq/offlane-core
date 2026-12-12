@@ -1,0 +1,19 @@
+{
+  "branch": "ci/a0baff9d90",
+  "commit": "6b6bc2da7555a766180ddfa4c63e168de7ef15f5",
+  "result": "success",
+  "time": "2026-12-09T09:57:34Z",
+  "workflows": [
+    {
+      "name": "Checks",
+      "result": "success",
+      "url": "https://github.com/vkhq/offlane-core/actions/runs/48275221597"
+    },
+    {
+      "name": "Native",
+      "result": "success",
+      "url": "https://github.com/vkhq/offlane-core/actions/runs/48275221598"
+    }
+  ],
+  "log": "none"
+}
