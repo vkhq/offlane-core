@@ -19,10 +19,7 @@
         "id": 1,
         "method": "hello",
         "params": {
-          "protocol": [
-            1,
-            1
-          ],
+          "protocol": [1, 1],
           "client": "launcher",
           "version": "0.0.0-e2e",
           "build": "development",
@@ -42,10 +39,7 @@
             "kind": "launcher",
             "name": "Offlane Launcher"
           },
-          "scopes": [
-            "catalog.read",
-            "launcher"
-          ],
+          "scopes": ["catalog.read", "launcher"],
           "connection": "GV-xvgEZS8NB_ijn"
         }
       }
@@ -282,9 +276,7 @@
               "files": 6,
               "bytes": 0,
               "unreadable": 0,
-              "folders": [
-                "/Users/test"
-              ],
+              "folders": ["/Users/test"],
               "asked": true,
               "firstLook": false,
               "fullDiskAccess": null,
@@ -454,11 +446,7 @@
                   "source": "command",
                   "title": "Stay Awake for 1 Hour",
                   "subtitle": "System",
-                  "keywords": [
-                    "keep awake",
-                    "no sleep",
-                    "prevent sleep"
-                  ],
+                  "keywords": ["keep awake", "no sleep", "prevent sleep"],
                   "actions": [
                     "run",
                     "set-alias",
@@ -475,11 +463,7 @@
                   "source": "command",
                   "title": "Stay Awake for 15 Minutes",
                   "subtitle": "System",
-                  "keywords": [
-                    "keep awake",
-                    "no sleep",
-                    "prevent sleep"
-                  ],
+                  "keywords": ["keep awake", "no sleep", "prevent sleep"],
                   "actions": [
                     "run",
                     "set-alias",
@@ -496,11 +480,7 @@
                   "source": "command",
                   "title": "Stay Awake for 3 Hours",
                   "subtitle": "System",
-                  "keywords": [
-                    "keep awake",
-                    "no sleep",
-                    "prevent sleep"
-                  ],
+                  "keywords": ["keep awake", "no sleep", "prevent sleep"],
                   "actions": [
                     "run",
                     "set-alias",
@@ -517,12 +497,7 @@
                   "source": "command",
                   "title": "Show Save Folder",
                   "subtitle": "Offlane",
-                  "keywords": [
-                    "downloads",
-                    "output",
-                    "finder",
-                    "reveal"
-                  ],
+                  "keywords": ["downloads", "output", "finder", "reveal"],
                   "actions": [
                     "run",
                     "set-alias",
@@ -567,58 +542,44 @@
                   "source": "fallback",
                   "title": "Search in Files",
                   "subtitle": "File Search",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:google",
                   "source": "fallback",
                   "title": "Search Google",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:define",
                   "source": "fallback",
                   "title": "Define Word",
                   "subtitle": "Dictionary",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:duckduckgo",
                   "source": "fallback",
                   "title": "Search DuckDuckGo",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:youtube",
                   "source": "fallback",
                   "title": "Search YouTube",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:wikipedia",
                   "source": "fallback",
                   "title": "Search Wikipedia",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:maps",
                   "source": "fallback",
                   "title": "Search Maps",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 }
               ]
             }
@@ -629,203 +590,135 @@
             "app:com.apple.Safari": [
               {
                 "label": "Open Application",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Reveal in Finder",
-                "keys": [
-                  "⌘",
-                  "↵"
-                ]
+                "keys": ["⌘", "↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "command:system-stay-awake-1h": [
               {
                 "label": "Run Command",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "command:system-stay-awake-15m": [
               {
                 "label": "Run Command",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "command:system-stay-awake-3h": [
               {
                 "label": "Run Command",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "command:show-save-folder": [
               {
                 "label": "Run Command",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "command:search-file-contents": [
               {
                 "label": "Run Command",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:files": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:google": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:define": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:duckduckgo": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:youtube": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:wikipedia": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:maps": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ]
           },
@@ -865,58 +758,44 @@
                   "source": "fallback",
                   "title": "Search in Files",
                   "subtitle": "File Search",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:google",
                   "source": "fallback",
                   "title": "Search Google",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:define",
                   "source": "fallback",
                   "title": "Define Word",
                   "subtitle": "Dictionary",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:duckduckgo",
                   "source": "fallback",
                   "title": "Search DuckDuckGo",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:youtube",
                   "source": "fallback",
                   "title": "Search YouTube",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:wikipedia",
                   "source": "fallback",
                   "title": "Search Wikipedia",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:maps",
                   "source": "fallback",
                   "title": "Search Maps",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 }
               ]
             }
@@ -927,106 +806,71 @@
             "fallback:files": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:google": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:define": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:duckduckgo": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:youtube": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:wikipedia": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:maps": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ]
           },
@@ -1119,57 +963,37 @@
               "file:/Users/test/Movies/Holiday.mov": [
                 {
                   "label": "Open",
-                  "keys": [
-                    "↵"
-                  ]
+                  "keys": ["↵"]
                 },
                 {
                   "label": "Reveal in Finder",
-                  "keys": [
-                    "⌘",
-                    "↵"
-                  ]
+                  "keys": ["⌘", "↵"]
                 },
                 {
                   "label": "Hold",
-                  "keys": [
-                    "⇥"
-                  ]
+                  "keys": ["⇥"]
                 },
                 {
                   "label": "Actions",
-                  "keys": [
-                    "⌘",
-                    "K"
-                  ]
+                  "keys": ["⌘", "K"]
                 }
               ],
               "file:/Users/test/Documents/Holiday Plans.txt": [
                 {
                   "label": "Open",
-                  "keys": [
-                    "↵"
-                  ]
+                  "keys": ["↵"]
                 },
                 {
                   "label": "Reveal in Finder",
-                  "keys": [
-                    "⌘",
-                    "↵"
-                  ]
+                  "keys": ["⌘", "↵"]
                 },
                 {
                   "label": "Hold",
-                  "keys": [
-                    "⇥"
-                  ]
+                  "keys": ["⇥"]
                 },
                 {
                   "label": "Actions",
-                  "keys": [
-                    "⌘",
-                    "K"
-                  ]
+                  "keys": ["⌘", "K"]
                 }
               ]
             },
@@ -1211,12 +1035,7 @@
                   "source": "command",
                   "title": "Clipboard History",
                   "subtitle": "Offlane",
-                  "keywords": [
-                    "copied",
-                    "copy",
-                    "paste",
-                    "pasteboard"
-                  ],
+                  "keywords": ["copied", "copy", "paste", "pasteboard"],
                   "actions": [
                     "run",
                     "set-alias",
@@ -1238,58 +1057,44 @@
                   "source": "fallback",
                   "title": "Search in Files",
                   "subtitle": "File Search",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:google",
                   "source": "fallback",
                   "title": "Search Google",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:define",
                   "source": "fallback",
                   "title": "Define Word",
                   "subtitle": "Dictionary",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:duckduckgo",
                   "source": "fallback",
                   "title": "Search DuckDuckGo",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:youtube",
                   "source": "fallback",
                   "title": "Search YouTube",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:wikipedia",
                   "source": "fallback",
                   "title": "Search Wikipedia",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:maps",
                   "source": "fallback",
                   "title": "Search Maps",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 }
               ]
             }
@@ -1300,121 +1105,81 @@
             "command:clipboard-history": [
               {
                 "label": "Run Command",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:files": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:google": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:define": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:duckduckgo": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:youtube": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:wikipedia": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:maps": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ]
           },
@@ -1660,9 +1425,7 @@
                   "id": "quicklink:536ddf44-6562-4530-ba92-240df90016ac",
                   "source": "quicklink",
                   "title": "e2ece438b",
-                  "keywords": [
-                    "e2ece438b"
-                  ],
+                  "keywords": ["e2ece438b"],
                   "symbol": "globe",
                   "actions": [
                     "open",
@@ -1685,58 +1448,44 @@
                   "source": "fallback",
                   "title": "Search in Files",
                   "subtitle": "File Search",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:google",
                   "source": "fallback",
                   "title": "Search Google",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:define",
                   "source": "fallback",
                   "title": "Define Word",
                   "subtitle": "Dictionary",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:duckduckgo",
                   "source": "fallback",
                   "title": "Search DuckDuckGo",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:youtube",
                   "source": "fallback",
                   "title": "Search YouTube",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:wikipedia",
                   "source": "fallback",
                   "title": "Search Wikipedia",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:maps",
                   "source": "fallback",
                   "title": "Search Maps",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 }
               ]
             }
@@ -1749,121 +1498,81 @@
             "quicklink:536ddf44-6562-4530-ba92-240df90016ac": [
               {
                 "label": "Open Quicklink",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:files": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:google": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:define": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:duckduckgo": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:youtube": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:wikipedia": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:maps": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ]
           },
@@ -1901,9 +1610,7 @@
                   "source": "new-timer",
                   "title": "Start Timer for 5 min",
                   "subtitle": "e2e tea",
-                  "actions": [
-                    "start-timer"
-                  ]
+                  "actions": ["start-timer"]
                 }
               ]
             },
@@ -1915,58 +1622,44 @@
                   "source": "fallback",
                   "title": "Search in Files",
                   "subtitle": "File Search",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:google",
                   "source": "fallback",
                   "title": "Search Google",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:define",
                   "source": "fallback",
                   "title": "Define Word",
                   "subtitle": "Dictionary",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:duckduckgo",
                   "source": "fallback",
                   "title": "Search DuckDuckGo",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:youtube",
                   "source": "fallback",
                   "title": "Search YouTube",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:wikipedia",
                   "source": "fallback",
                   "title": "Search Wikipedia",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 },
                 {
                   "id": "fallback:maps",
                   "source": "fallback",
                   "title": "Search Maps",
-                  "actions": [
-                    "open"
-                  ]
+                  "actions": ["open"]
                 }
               ]
             }
@@ -1977,121 +1670,81 @@
             "timer:new": [
               {
                 "label": "Start Timer",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:files": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:google": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:define": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:duckduckgo": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:youtube": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:wikipedia": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ],
             "fallback:maps": [
               {
                 "label": "Open",
-                "keys": [
-                  "↵"
-                ]
+                "keys": ["↵"]
               },
               {
                 "label": "Actions",
-                "keys": [
-                  "⌘",
-                  "K"
-                ]
+                "keys": ["⌘", "K"]
               }
             ]
           },
@@ -2400,23 +2053,15 @@
                     "clip:1": [
                       {
                         "label": "Paste",
-                        "keys": [
-                          "↵"
-                        ]
+                        "keys": ["↵"]
                       },
                       {
                         "label": "Copy to Clipboard",
-                        "keys": [
-                          "⌘",
-                          "↵"
-                        ]
+                        "keys": ["⌘", "↵"]
                       },
                       {
                         "label": "Actions",
-                        "keys": [
-                          "⌘",
-                          "K"
-                        ]
+                        "keys": ["⌘", "K"]
                       }
                     ]
                   }
@@ -2580,9 +2225,7 @@
               "files": 6,
               "bytes": 0,
               "unreadable": 0,
-              "folders": [
-                "/Users/test"
-              ],
+              "folders": ["/Users/test"],
               "asked": true,
               "firstLook": false,
               "fullDiskAccess": null,
@@ -3044,9 +2687,7 @@
               "files": 6,
               "bytes": 0,
               "unreadable": 0,
-              "folders": [
-                "/Users/test"
-              ],
+              "folders": ["/Users/test"],
               "asked": true,
               "firstLook": false,
               "fullDiskAccess": null,
