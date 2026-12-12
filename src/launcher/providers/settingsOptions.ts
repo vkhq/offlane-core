@@ -36,7 +36,8 @@ import {
   type SettingsIndexFile,
 } from '../../../shared/launcher/settingsOptions';
 import type { RankContext } from '../../../shared/launcher/rank';
-import { paneItems } from '../../../shared/launcher/settingsPanes';
+import { settingWords } from '../../../shared/launcher/settingsKeywords';
+import { paneItems, panesHere } from '../../../shared/launcher/settingsPanes';
 import {
   findOptions,
   type OptionEntry,
@@ -118,6 +119,10 @@ export interface SettingsOptions {
    *  icon is drawn from its pane's. Only those in the folder read. */
   paneIcons(): readonly AppEntry[];
   status(): SettingsOptionsStatus;
+  /** Whether what is held was read for this Mac as it is now (its build,
+   *  the person's language, this reader), so that a pane or option not
+   *  held is truly not on it. False until the background turn says so. */
+  current(): boolean;
   /** The read going on, if any, for tests and for stopping. */
   idle(): Promise<void>;
 }
@@ -195,8 +200,24 @@ export function createSettingsOptions(
 
   let held: readonly SettingOption[] = [];
   let rows: readonly LauncherItem[] = [];
+  /** Each pane row as an option with no spot of its own, for find. */
+  const asOptions = (panes: readonly LauncherItem[]) =>
+    new Map(
+      panes.map((row): [string, SettingOption] => [
+        row.id,
+        {
+          id: row.id,
+          paneId: row.id.slice('setting:'.length),
+          pane: row.title,
+          title: row.title,
+          strong: true,
+        },
+      ]),
+    );
   let paneRows: readonly LauncherItem[] = paneItems([]);
-  let paneById = new Map<string, SettingOption>();
+  let paneById = asOptions(paneRows);
+  // Whether what is held is this Mac's as it is now.
+  let isCurrent = false;
   let entries: readonly OptionEntry[] = [];
   let byId = new Map<string, SettingOption>();
   let icons: readonly AppEntry[] = [];
@@ -232,33 +253,26 @@ export function createSettingsOptions(
       const key = keys.get(paneId);
       return key === undefined ? undefined : { type: 'cached', key };
     };
-    paneRows = paneItems(
-      index.panes.map(({ id, name }) => ({ id, name })),
-      iconOf,
-    );
+    const found = index.panes.map(({ id, name }) => ({ id, name }));
+    paneRows = paneItems(found, iconOf, index.options);
+    // The hand-written words that go to an option on this Mac.
+    const words = settingWords(panesHere(found), index.options);
+    const options = index.options.map((option) => {
+      const more = words.get(option.id);
+      return more
+        ? { ...option, keywords: [...(option.keywords ?? []), ...more] }
+        : option;
+    });
     // Each pane row's name, as an option of the same name is that row
     // again.
     const paneNames = new Map(
       paneRows.map((row) => [row.id.slice('setting:'.length), row.title]),
     );
-    paneById = new Map(
-      paneRows.map((row) => [
-        row.id,
-        {
-          id: row.id,
-          paneId: row.id.slice('setting:'.length),
-          pane: row.title,
-          title: row.title,
-          strong: true,
-        },
-      ]),
-    );
-    held = index.options;
-    rows = index.options.map(optionItem);
-    entries = optionEntries(index.options, iconOf, (paneId) =>
-      paneNames.get(paneId),
-    );
-    byId = new Map(index.options.map((option) => [option.id, option]));
+    paneById = asOptions(paneRows);
+    held = options;
+    rows = options.map(optionItem);
+    entries = optionEntries(options, iconOf, (paneId) => paneNames.get(paneId));
+    byId = new Map(options.map((option) => [option.id, option]));
     skipped = index.skipped;
     holds += 1;
   };
@@ -481,7 +495,10 @@ export function createSettingsOptions(
     const macBuild = await build().catch(() => '');
     const cached = parseIndex(await readCache());
     if (cached && isCurrentIndex(cached, macBuild, language)) {
-      if (!stopped) hold(cached);
+      if (!stopped) {
+        hold(cached);
+        isCurrent = true;
+      }
       return;
     }
     // A cache of an earlier build still answers while the new one is read:
@@ -505,6 +522,7 @@ export function createSettingsOptions(
     await writeTextAtomic(deps.file, JSON.stringify(index));
     if (stopped) return;
     hold(index);
+    isCurrent = true;
     log(
       `Settings options read: ${read.options.length}, ${read.skipped} files skipped.`,
     );
@@ -550,6 +568,7 @@ export function createSettingsOptions(
     find: (itemId) => byId.get(itemId) ?? paneById.get(itemId),
     paneIcons: () => icons,
     status: () => ({ count: held.length, skipped, reading: reading !== null }),
+    current: () => isCurrent,
     idle: async () => {
       await early;
       await reading;

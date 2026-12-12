@@ -47,6 +47,7 @@ function setup({
     off: new Set<string>(),
     launcherOk: true,
     reads: 0,
+    settingsKnown: false,
   };
   const nameOf = (itemId: string) =>
     state.gone.has(itemId)
@@ -114,6 +115,7 @@ function setup({
     }),
     nameOf,
     off: (itemId) => state.off.has(itemId),
+    settingsKnown: () => state.settingsKnown,
     launcherHotkeyOk: () => state.launcherOk,
     setLauncherHotkey: async (hotkey) => {
       if (taken.includes(hotkey)) return false;
@@ -419,6 +421,55 @@ describe('what the page refuses', () => {
     const odd = rowOf(await keys.page(), 'file:/Users/someone/secret.txt');
     assert.equal(odd.kind, 'gone');
     assert.equal(odd.title, 'No Longer There');
+  });
+});
+
+describe('a System Settings row an update took away', () => {
+  const OPTION =
+    'setting:com.apple.ControlCenter-Settings.extension/show-menu-bar-background';
+
+  test('is marked missing once the Mac’s settings are known, and may still be removed', async () => {
+    const { keys, store, state } = setup();
+    await keys.set({ itemId: OPTION, alias: 'mbb' });
+    assert.equal(rowOf(await keys.page(), OPTION).kind, 'setting');
+    state.gone.add(OPTION);
+
+    // Not yet read: it may only not be there yet, so nothing is said.
+    const early = rowOf(await keys.page(), OPTION);
+    assert.equal(early.missing, undefined);
+    assert.equal(early.kind, 'setting');
+    assert.equal(early.title, 'Show menu bar background');
+
+    state.settingsKnown = true;
+    const row = rowOf(await keys.page(), OPTION);
+    assert.equal(row.missing, true);
+    assert.equal(row.kind, 'setting');
+    assert.equal(row.title, 'Show menu bar background');
+    assert.deepEqual(row.can, { alias: false, hotkey: false, remove: true });
+    // Kept, in case a later update brings it back.
+    assert.deepEqual(store.bindings()[OPTION], { alias: 'mbb' });
+    await assert.rejects(
+      keys.set({ itemId: OPTION, alias: 'other' }),
+      /That isn’t there any more/,
+    );
+
+    // Back again: no longer marked.
+    state.gone.delete(OPTION);
+    assert.equal(rowOf(await keys.page(), OPTION).missing, undefined);
+
+    // Gone again, and removed.
+    state.gone.add(OPTION);
+    await keys.set({ itemId: OPTION, alias: null });
+    assert.equal(store.bindings()[OPTION], undefined);
+  });
+
+  test('only a settings row is marked so', async () => {
+    const { keys, state } = setup();
+    const app = 'app:/Applications/Old Notes.app';
+    await keys.set({ itemId: app, alias: 'on' });
+    state.gone.add(app);
+    state.settingsKnown = true;
+    assert.equal(rowOf(await keys.page(), app).missing, undefined);
   });
 });
 

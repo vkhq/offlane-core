@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Other words System Settings' rows are found by, written by hand: the words
+// people use for a pane or an option that its own name doesn't hold. Each
+// names what it is for (a pane, or an option inside one by its spot) and,
+// where that differs between versions of macOS, what stands in for it. On a
+// given Mac a word goes to the first of these the Mac has, and to nothing if
+// it has none, so it never points at something that isn't there. No
+// Electron, Node or React imports, so main, the pages and the tests load it.
+
+/** What a word may point at: a pane by its extension's id, or an option in
+ *  it by the spot it opens at. */
+export interface SettingTarget {
+  pane: string;
+  key?: string;
+}
+
+/** Words, and what they are for, best first. */
+export interface SettingKeyword {
+  words: string;
+  targets: readonly SettingTarget[];
+}
+
+const ACCESSIBILITY = 'com.apple.Accessibility-Settings.extension';
+const APPEARANCE = 'com.apple.Appearance-Settings.extension';
+const LOCK_SCREEN = 'com.apple.Lock-Screen-Settings.extension';
+const NETWORK = 'com.apple.Network-Settings.extension';
+const SCREEN_SAVER = 'com.apple.ScreenSaver-Settings.extension';
+const WALLPAPER = 'com.apple.Wallpaper-Settings.extension';
+
+/** Words for one pane, on every version that has it. */
+const pane = (id: string, words: string): SettingKeyword => ({
+  words,
+  targets: [{ pane: id }],
+});
+
+/** The words, in no particular order. */
+export const SETTING_KEYWORDS: readonly SettingKeyword[] = [
+  pane('com.apple.systempreferences.AppleIDSettings', 'icloud apple id'),
+  pane('com.apple.Family-Settings.extension', 'sharing'),
+  pane('com.apple.wifi-settings-extension', 'wifi wireless internet'),
+  pane('com.apple.BluetoothSettings', 'headphones airpods'),
+  pane(NETWORK, 'ethernet internet dns proxy'),
+  // The firewall is set in Network on every version Offlane runs on.
+  pane(NETWORK, 'firewall'),
+  pane('com.apple.Battery-Settings.extension', 'energy power charging'),
+  pane('com.apple.SystemProfiler.AboutExtension', 'mac version serial'),
+  pane('com.apple.Software-Update-Settings.extension', 'macos upgrade'),
+  pane('com.apple.settings.Storage', 'disk space'),
+  pane('com.apple.AirDrop-Handoff-Settings.extension', 'handoff airplay'),
+  pane('com.apple.LoginItems-Settings.extension', 'startup launch'),
+  pane('com.apple.Localization-Settings.extension', 'locale'),
+  pane('com.apple.Date-Time-Settings.extension', 'clock timezone'),
+  pane('com.apple.Sharing-Settings.extension', 'file sharing remote login'),
+  pane('com.apple.Startup-Disk-Settings.extension', 'boot'),
+  pane('com.apple.Time-Machine-Settings.extension', 'backup'),
+  pane('com.apple.Transfer-Reset-Settings.extension', 'erase'),
+  pane('com.apple.Profiles-Settings.extension', 'profiles mdm'),
+  pane(ACCESSIBILITY, 'voiceover zoom'),
+  pane(APPEARANCE, 'dark mode light accent'),
+  pane('com.apple.ControlCenter-Settings.extension', 'control center'),
+  pane('com.apple.Siri-Settings.extension', 'apple intelligence'),
+  pane('com.apple.Spotlight-Settings.extension', 'search indexing'),
+  pane('com.apple.Desktop-Settings.extension', 'mission control stage manager'),
+  pane(
+    'com.apple.Displays-Settings.extension',
+    'monitor resolution night shift',
+  ),
+  pane(WALLPAPER, 'desktop background'),
+  // A pane of its own on older versions of macOS; later, set from
+  // Wallpaper's Screen Saver… button, or failing that in Wallpaper or Lock
+  // Screen.
+  {
+    words: 'screen saver',
+    targets: [
+      { pane: SCREEN_SAVER },
+      { pane: WALLPAPER, key: 'ScreenSaver' },
+      { pane: WALLPAPER },
+      { pane: LOCK_SCREEN },
+    ],
+  },
+  pane('com.apple.Notifications-Settings.extension', 'alerts'),
+  pane(
+    'com.apple.Sound-Settings.extension',
+    'volume audio output input microphone',
+  ),
+  pane('com.apple.Focus-Settings.extension', 'do not disturb'),
+  pane('com.apple.Screen-Time-Settings.extension', 'limits'),
+  pane(LOCK_SCREEN, 'sleep password'),
+  pane('com.apple.settings.PrivacySecurity.extension', 'permissions filevault'),
+  pane('com.apple.Touch-ID-Settings.extension', 'fingerprint login'),
+  pane('com.apple.Users-Groups-Settings.extension', 'accounts'),
+  pane(
+    'com.apple.Internet-Accounts-Settings.extension',
+    'mail google exchange',
+  ),
+  pane('com.apple.WalletSettingsExtension', 'cards payment'),
+  pane('com.apple.Keyboard-Settings.extension', 'shortcuts dictation input'),
+  pane('com.apple.Mouse-Settings.extension', 'scroll pointer'),
+  pane('com.apple.Trackpad-Settings.extension', 'gestures scroll'),
+  pane('com.apple.Print-Scan-Settings.extension', 'printing'),
+];
+
+/** An option as the words are given to it: its id, and where it is. */
+export interface OptionPlace {
+  id: string;
+  paneId: string;
+  anchor?: string;
+}
+
+/**
+ * The row each word goes to on this Mac, by its id, with the words it gets:
+ * the first target the Mac has. A pane target needs the pane among `panes`;
+ * an option target needs an option of that pane opened at that spot. A
+ * word with no target here goes nowhere.
+ */
+export function settingWords(
+  panes: ReadonlySet<string>,
+  options: readonly OptionPlace[] = [],
+  keywords: readonly SettingKeyword[] = SETTING_KEYWORDS,
+): Map<string, string[]> {
+  const spots = new Map<string, string>();
+  for (const option of options) {
+    if (option.anchor === undefined) continue;
+    const place = `${option.paneId}?${option.anchor}`;
+    if (!spots.has(place)) spots.set(place, option.id);
+  }
+  const words = new Map<string, string[]>();
+  for (const keyword of keywords) {
+    if (!keyword.words.trim()) continue;
+    for (const target of keyword.targets) {
+      const id =
+        target.key === undefined
+          ? panes.has(target.pane)
+            ? `setting:${target.pane}`
+            : undefined
+          : spots.get(`${target.pane}?${target.key}`);
+      if (id === undefined) continue;
+      words.set(id, [...(words.get(id) ?? []), keyword.words]);
+      break;
+    }
+  }
+  return words;
+}

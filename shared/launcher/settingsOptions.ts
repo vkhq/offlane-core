@@ -10,6 +10,7 @@
 // turns either, binary or text, into the plain values parsed here. No
 // Electron, Node or React imports: this only parses values main has already
 // read.
+import { normalize } from './normalize';
 import { tableName } from './settingsPanes';
 import type { LauncherItem } from './types';
 
@@ -22,8 +23,10 @@ export const SETTINGS_EXTENSION_POINT = 'com.apple.Settings.extension.ui';
  *  cache keeps where each pane's extension is, for its icon. 3: an option
  *  picked from a pane's strings opens at the spot its label names. 4: the
  *  cache keeps every pane the Mac has, with its name, and strings are read
- *  from `.strings` files where a pane has no `.loctable`. */
-export const SETTINGS_READER_VERSION = 4;
+ *  from `.strings` files where a pane has no `.loctable`. 5: an option
+ *  picked from a pane's strings is known by its title rather than its
+ *  string's key. */
+export const SETTINGS_READER_VERSION = 5;
 
 /** The most options kept from one pane, and from all of them: several times
  *  what a Mac gives, so that strange files can't fill the memory. */
@@ -385,6 +388,24 @@ export function labelKey(label: string): string | null {
 /** A key for an option's id: its characters kept to a safe few. */
 const idPart = (key: string) => key.replace(/[^\w.-]/g, '_').slice(0, 120);
 
+/**
+ * The part of an option's id made from its title, for one picked from its
+ * pane's strings: the title as it is compared (normalised), its letters and
+ * digits kept and joined by `-` ("Show menu bar background" is
+ * show-menu-bar-background). The strings' own keys may change from one
+ * version of macOS to the next while the option stays, so an id made from
+ * the title keeps what was pinned, named or hidden across an update. Null
+ * for a title with no plain letters or digits.
+ */
+export function titleIdPart(title: string): string | null {
+  const part = normalize(title)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120)
+    .replace(/-+$/, '');
+  return part || null;
+}
+
 /** Words, without repeats (compared in lower case) and without the title,
  *  at most MAX_KEYWORDS of them. */
 function keywordsFor(title: string, words: readonly string[]) {
@@ -493,7 +514,9 @@ export function paneOptions({
     // has it, as System Settings' keys are.
     const anchor = labelKey(judgedTitle);
     add({
-      id: `setting:${pane.id}/${idPart(key)}`,
+      // By its title as judged, in English where the pane has it, so that
+      // the id is the same whatever the person's language.
+      id: `setting:${pane.id}/${titleIdPart(judgedTitle) ?? idPart(key)}`,
       title,
       ...(anchor ? { anchor } : {}),
       keywords: title === judgedTitle ? undefined : [judgedTitle],

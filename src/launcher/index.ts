@@ -3229,6 +3229,7 @@ export function createLauncherService(
     system: new SystemHotkeys(deps.systemShortcuts),
     nameOf: (itemId) => nameOf(itemId),
     off: (itemId) => pins.isOff(itemId),
+    settingsKnown: () => settingsOptions.current(),
     launcherHotkeyOk: () => face.hotkey()?.ok ?? true,
     setLauncherHotkey: async (hotkey) =>
       (await changeHotkey(hotkey)) === undefined,
