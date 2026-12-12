@@ -32,12 +32,12 @@ export type RunResult = {
 
 const stderrLimit = 50;
 
-/** Buffers a byte stream into lines, even when a chunk splits a character. */
 /** The longest line kept whole: a program that writes more without a
  *  newline has it given as lines of this length, so what is held while
  *  waiting for one never grows without end. */
 const MAX_LINE = 1024 * 1024;
 
+/** Buffers a byte stream into lines, even when a chunk splits a character. */
 function lineSplitter(onLine: (line: string) => void) {
   const decoder = new StringDecoder('utf8');
   let carry = '';

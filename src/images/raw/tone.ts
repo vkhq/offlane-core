@@ -9,8 +9,9 @@
 // linear between them, each from 0 to 1.1 (what goes over 1 is clipped).
 // Fitted per photo, this came closer to the camera's own picture, across
 // many cameras, than one fixed curve for all of them. It is fitted on
-// small copies of both pictures, by coordinate descent from the identity,
-// to the least mean CIEDE2000 difference.
+// small copies of both pictures, by coordinate descent from the curve that
+// gives the render the preview's spread of tones (quantileCurve), to the
+// least mean CIEDE2000 difference.
 //
 // The fit is quick because each step changes little: moving one knot
 // changes only the samples with a channel between its neighbours, so only
@@ -392,14 +393,12 @@ export function blurred(picture: Picture): Picture {
 }
 
 /** The small copy the fit compares: the middle of `picture` at `aspect`,
- *  SMALL_WIDTH wide, blurred by a pixel. */
+ *  SMALL_WIDTH wide, blurred by a pixel. Its height follows from `aspect`
+ *  alone, so two pictures cropped to one aspect are of one size, whatever
+ *  a pixel's rounding does to each crop. */
 export function smallCopy(picture: Picture, aspect: number): Picture {
-  const cropped = centreCrop(picture, aspect);
-  const height = Math.max(
-    1,
-    Math.round((SMALL_WIDTH * cropped.height) / cropped.width),
-  );
-  return blurred(resized(cropped, SMALL_WIDTH, height));
+  const height = Math.max(1, Math.round(SMALL_WIDTH / aspect));
+  return blurred(resized(centreCrop(picture, aspect), SMALL_WIDTH, height));
 }
 
 /** Each pixel's luma. */
@@ -514,7 +513,6 @@ export function matchPreview(
     anyAspect = true;
     const small = smallCopy(turn, aspect);
     const ours = smallCopy(render, aspect);
-    if (ours.height !== small.height) continue;
     if (
       spread(lumaOf(small)) < MIN_SPREAD ||
       spread(lumaOf(ours)) < MIN_SPREAD
@@ -593,7 +591,11 @@ export function fitTone(
   const touched = touches.map((list) => Int32Array.from(list));
   const all = Int32Array.from({ length: count }, (_, n) => n);
 
-  const knots = identityTone().knots;
+  // From whichever of the two starts nearer. One knot moves at a time and
+  // the curve must rise at every step, so a dark render, whose low knots all
+  // have to go up past the next, would be stuck if it began at the identity.
+  const starts = [identityTone().knots, quantileCurve(render, preview)];
+  const knots = starts[0];
   let saturation = 1;
   const out = [0, 0, 0];
   /** One sample's ΔE under the knots and saturation as they are. */
@@ -631,6 +633,16 @@ export function fitTone(
     total += errors[n];
   }
   const before = total / count;
+  const held = [...knots];
+  starts[1].forEach((value, k) => (knots[k] = value));
+  const others = Float64Array.from({ length: count }, (_, n) => sampleError(n));
+  const other = others.reduce((sum, error) => sum + error, 0);
+  if (other < total) {
+    errors.set(others);
+    total = other;
+  } else {
+    held.forEach((value, k) => (knots[k] = value));
+  }
   const bends = () => {
     let sum = 0;
     for (let k = 1; k < KNOTS - 1; k++) {
@@ -710,21 +722,56 @@ export function fitTone(
 }
 
 /**
- * A gentle stretch of `render`'s tones (a small copy of it), where there
- * is no preview to match: its darkest and lightest half percent are moved
- * towards black and white, by at most half again its contrast, never less
- * than it had. Saturation stays as LibRaw made it.
+ * The curve that gives `render` the lightness `preview` has, tone by tone:
+ * each knot goes to the preview's luma at the place among its pixels that
+ * the knot has among the render's. Above the render's lightest and below its
+ * darkest it goes on as steeply as the identity.
+ */
+export function quantileCurve(render: Picture, preview: Picture): number[] {
+  const from = lumaOf(render).sort();
+  const to = lumaOf(preview).sort();
+  const last = from.length - 1;
+  const knots = identityTone().knots.map((x) => {
+    if (x <= from[0]) return to[0] - (from[0] - x);
+    if (x >= from[last]) return to[last] + (x - from[last]);
+    let low = 0;
+    let high = last;
+    while (high - low > 1) {
+      const middle = (low + high) >> 1;
+      if (from[middle] <= x) low = middle;
+      else high = middle;
+    }
+    return to[low];
+  });
+  return allowedCurve(knots);
+}
+
+/** What cameras do to a plain render, as ten of them did it: the mean of
+ *  the curves fitted to their own previews. */
+const TYPICAL = [
+  0.01, 0.12, 0.31, 0.5, 0.65, 0.79, 0.89, 0.95, 1, 1.03, 1.06, 1.09,
+] as const;
+/** The luma the lightest fiftieth of a picture may be given before the
+ *  curve is used less. */
+const LIGHTEST = 0.99;
+
+/**
+ * A curve for `render` (a small copy of it) where there is no preview to
+ * match: what cameras usually do, mixed with the identity just as far as
+ * the picture's lightest parts allow, so a render that is light already
+ * isn't blown out. Saturation stays as LibRaw made it.
  */
 export function stretchTone(render: Picture): Tone {
-  const luma = Array.from(lumaOf(render)).sort((a, b) => a - b);
+  const luma = lumaOf(render).sort();
   const at = (fraction: number) =>
     luma[Math.min(luma.length - 1, Math.floor(luma.length * fraction))] ?? 0;
-  const lo = at(0.005);
-  const hi = at(0.995);
-  const black = Math.min(lo, 0.02);
-  const gain =
-    hi - lo > 1e-6 ? Math.min(1.5, Math.max(1, (0.97 - black) / (hi - lo))) : 1;
-  const knots = identityTone().knots.map((x) => black + (x - lo) * gain);
+  const light = at(0.98);
+  const typical = curveAt(TYPICAL, light);
+  const most =
+    typical > light
+      ? Math.min(1, Math.max(0, (LIGHTEST - light) / (typical - light)))
+      : 0;
+  const knots = identityTone().knots.map((x, k) => x + (TYPICAL[k] - x) * most);
   return { knots: allowedCurve(knots), saturation: 1 };
 }
 
