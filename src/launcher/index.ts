@@ -117,6 +117,7 @@ import {
   type PasteAnswer,
   type ResultsChunk,
   type RunResult,
+  type ScoredItem,
   type SearchRequest,
   type SearchResponse,
 } from '../../shared/launcher/types';
@@ -3581,12 +3582,24 @@ export function createLauncherService(
     const settingRows =
       scope === null && text.trim()
         ? trace.time('settings', () =>
-            settingsOptions.search(text, {
-              ...store.learnt(),
-              aliases: bindings.aliases(),
-              now: Date.now(),
-            }),
+            settingsOptions
+              .search(text, {
+                ...store.learnt(),
+                aliases: bindings.aliases(),
+                now: Date.now(),
+              })
+              // Hidden from the launcher, an option is listed nowhere.
+              .filter(({ id }) => !pins.isOff(id)),
           )
+        : [];
+    // With nothing typed, the options pinned that are held now, for the
+    // Pinned section; never as suggestions. One not held yet, as while the
+    // options are read at start, or gone with a macOS update, waits.
+    const pinnedSettings: ScoredItem[] =
+      scope === null && !text.trim()
+        ? settingsOptions
+            .pinned(pins.state().pinned)
+            .map((item) => ({ item, score: 0 }))
         : [];
     // While the index looks through the person's files for the first
     // time, or as they asked, main search says so above the rest. Not in
@@ -3602,6 +3615,7 @@ export function createLauncherService(
           deps.home,
         ),
         ...folders,
+        ...pinnedSettings,
       ].sort(byScore),
       outputs: found,
       ...(typed.length > 0 && { fallbacks: typed }),

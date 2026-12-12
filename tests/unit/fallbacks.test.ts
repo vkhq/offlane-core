@@ -89,6 +89,9 @@ test('a settings pane opens by its own id, and only a listed one', () => {
       'Set Alias…',
       'Set Hotkey…',
       'Copy Deep Link',
+      'Pin',
+      'Unpin',
+      'Hide from Launcher',
       'Reset Ranking',
     ],
   );

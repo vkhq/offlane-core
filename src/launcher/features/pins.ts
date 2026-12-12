@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pins and Hide from Launcher: the one owner of what is kept at the top and
-// what is never listed, in launcher.json. Items (tools, commands, apps) are
-// pinned to the empty launcher; actions offered for held files are pinned
-// for their kind of file. The page names items by id and held rows by the
-// ids main handed out; both are checked here. No Electron import, so unit
-// tests can load it.
+// what is never listed, in launcher.json. Items (tools, commands, apps,
+// folders, and System Settings' panes and options) are pinned to the empty
+// launcher; actions offered for held files are pinned for their kind of
+// file. The page names items by id and held rows by the ids main handed
+// out; both are checked here. No Electron import, so unit tests can load
+// it.
 import type { FileKind } from '../../../shared/fileKinds';
 import {
   commonKind,
@@ -13,12 +14,14 @@ import {
 } from '../../../shared/launcher/held';
 import {
   actionKeyOf,
+  keptWhenGone,
   MAX_HIDDEN,
   MAX_PINS,
   pinnable,
   type PinRow,
   type PinState,
 } from '../../../shared/launcher/pins';
+import { settingTitleFromId } from '../../../shared/launcher/settingsPanes';
 import type {
   ActionId,
   RunDone,
@@ -220,7 +223,10 @@ export class Pins {
   rows(): PinRow[] {
     const { items, actions } = this.deps.store.pins();
     const hidden = this.deps.store.hidden();
-    const name = (id: string) => this.deps.nameOf(id) ?? `${id} (not found)`;
+    // A setting away from this Mac is still named, from its id, as no more
+    // of it is kept.
+    const name = (id: string) =>
+      this.deps.nameOf(id) ?? `${settingTitleFromId(id) ?? id} (not found)`;
     const action = (key: string) =>
       this.deps.actionName(key) ?? `${key} (not found)`;
     return [
@@ -277,11 +283,13 @@ export class Pins {
    * Lets go quietly of what no longer exists: an item `exists` says isn't
    * there (false; undefined while that can't be known yet, as for apps
    * before they are read), and an action whose tool no longer offers it.
+   * A System Settings pane or option is kept whatever is said of it now
+   * (keptWhenGone), so that it comes back with the setting.
    */
   prune(exists: (itemId: string) => boolean | undefined): void {
     const { items, actions } = this.deps.store.pins();
     const hidden = this.deps.store.hidden();
-    const there = (id: string) => exists(id) !== false;
+    const there = (id: string) => keptWhenGone(id) || exists(id) !== false;
     const offered = (key: string) => this.deps.actionName(key) !== null;
     const pins: Kept = {
       items: items.filter(there),
