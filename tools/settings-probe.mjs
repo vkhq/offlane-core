@@ -7,12 +7,22 @@
 // workflow on each of GitHub's macOS images, so that what each macOS
 // version uses is known from its own files rather than guessed.
 //
+// The searches go through the whole of the launcher's Settings search, as
+// main search lists it: the panes with their words, and the options inside
+// them. Then the probe checks what it found: that each search finds
+// something in a pane this Mac has, that every hand-written word goes to a
+// row this Mac has, and that about as many options were read as before on
+// this version. A check that fails makes the probe end with an error, so
+// that a new macOS that breaks Settings search is seen before people
+// upgrade to it.
+//
 // It only reads: the Settings extensions, the old preference panes, and
 // `sw_vers`. The reader's cache goes to a temporary folder, deleted after.
 // Apple documents none of these files, so each is read as untrusted, and one
 // that can't be read is reported and skipped.
 //
 //   npx tsx tools/settings-probe.mjs [--out probe.json] [--summary notes.md]
+//     [--check failures.md] [--image macos-26]
 import { execFile } from 'node:child_process';
 import {
   appendFile,
@@ -34,10 +44,14 @@ import {
   pickLanguage,
   SETTINGS_EXTENSION_POINT,
 } from '../shared/launcher/settingsOptions';
-import { settingItems } from '../shared/launcher/settingsPanes';
+import {
+  SETTING_KEYWORDS,
+  settingWords,
+} from '../shared/launcher/settingsKeywords';
+import { panesHere, settingItems } from '../shared/launcher/settingsPanes';
 
 /** What this probe's output looks like; raised when its shape changes. */
-export const PROBE_VERSION = 1;
+export const PROBE_VERSION = 2;
 
 /** Where macOS keeps System Settings' panes, and its older ones. */
 export const EXTENSIONS = '/System/Library/ExtensionKit/Extensions';
@@ -62,6 +76,19 @@ export const PROBE_QUERIES = [
   'login items',
   'full disk access',
 ];
+
+/** The first macOS version on which a probe query has something to find,
+ *  where that isn't every version: the menu bar's background option came
+ *  with macOS 26. Before it, finding nothing is right. */
+export const QUERY_SINCE = { 'menubar background': 26 };
+
+/** How many rows of each search must hold a hit. */
+export const TOP = 3;
+
+/** How many options the reader found on each macOS version, when what each
+ *  version has was first listed. Fewer than half of these means the reader
+ *  has stopped understanding that version's files. */
+export const OPTIONS_SEEN = { 15: 2950, 26: 3079, 27: 3089 };
 
 /** The largest file read: several times the largest strings table a pane
  *  has, in every language. */
@@ -813,12 +840,100 @@ export function handWrittenDifferences(panes) {
 // ---------------------------------------------------------------------------
 // The core's own reader, on this Mac.
 
+/** The pane a System Settings row is in, by its id: a pane's row is the
+ *  pane, and an option's adds its spot after `?` or its title after `/`. */
+export const paneOfRow = (id) =>
+  /^setting:([^?/]+)/.exec(String(id))?.[1] ?? null;
+
+/**
+ * The System Settings rows main search lists for `query`, in its order: the
+ * panes, found by their names and words among the rest of the results, and
+ * the options inside them in their own section after. It is the launcher's
+ * own ordering, given what the core's main search gives it, with no apps,
+ * tools or use learnt, so that only Settings' rows decide what is found.
+ * `ordered` is the core's ordered.ts, and `reader` its reader, read.
+ */
+export function settingsSearch(query, reader, ordered) {
+  const learnt = { frecency: {}, affinity: {}, aliases: {} };
+  const sections = ordered.orderedSections({
+    query,
+    now: Date.now(),
+    state: {
+      enabledExternal: [],
+      ready: [],
+      cantRun: {},
+      ...learnt,
+      quicklinks: [],
+      locale: 'en-GB',
+      numbers: { decimal: '.', group: ',', locale: 'en-GB' },
+      clipboardHistory: false,
+      pins: { pinned: [], hidden: [] },
+      returnOnFile: 'open',
+      hints: [],
+      settingPanes: [...reader.panes()],
+    },
+    tools: [],
+    main: {
+      items: [],
+      // As the core's main search asks the reader.
+      settings: query.trim()
+        ? reader.search(query, { ...learnt, now: Date.now() })
+        : [],
+    },
+    files: { items: [], done: true },
+    shown: ordered.NO_CONTEXT,
+    held: null,
+    typed: null,
+    calc: null,
+  });
+  const names = new Map(
+    reader.panes().map((row) => [paneOfRow(row.id), row.title]),
+  );
+  return sections.flatMap(({ heading, items }) =>
+    items
+      .filter((item) => item.source === 'setting')
+      .map((item) => {
+        const paneId = paneOfRow(item.id);
+        return {
+          id: item.id,
+          title: item.title,
+          pane: names.get(paneId) ?? item.subtitle ?? null,
+          paneId,
+          section: heading,
+        };
+      }),
+  );
+}
+
+/**
+ * Where each hand-written word goes on this Mac, and whether searching for
+ * it lists that row: the row of the first of its targets the Mac has, as
+ * the reader gives the words out, or null where it has none. `found` is the
+ * panes the reader found.
+ */
+export function keywordTargets(found, reader, search) {
+  const here = found.length > 0 ? panesHere(found) : new Set();
+  return SETTING_KEYWORDS.map((keyword) => {
+    const [target = null] = settingWords(here, reader.options(), [
+      keyword,
+    ]).keys();
+    return {
+      words: keyword.words,
+      target,
+      listed:
+        target !== null &&
+        search(keyword.words).some(({ id }) => id === target),
+    };
+  });
+}
+
 /**
  * Runs the core's reader of Settings options over `root`, in English, with
  * its cache in a temporary folder, and gives how many options it found, how
- * many files it skipped, how long it took, and the best three rows for
- * each probe query. `readPlist` replaces the reader's own (plutil) only in
- * tests.
+ * many files it skipped, how long it took, the panes it found, the best
+ * three System Settings rows main search lists for each probe query, and
+ * where each hand-written word goes. `readPlist` replaces the reader's own
+ * (plutil) only in tests.
  *
  * @param {{ root?: string, readPlist?: (file: string) => Promise<unknown>,
  *   queries?: string[] }} [options]
@@ -830,6 +945,7 @@ export async function runReader({
 } = {}) {
   const { createSettingsOptions } =
     await import('../src/launcher/providers/settingsOptions');
+  const ordered = await import('../src/launcher/ordered');
   const folder = await realpath(
     await mkdtemp(path.join(tmpdir(), 'settings-probe-')),
   );
@@ -847,20 +963,145 @@ export async function runReader({
     await reader.idle();
     const ms = Math.round(performance.now() - began);
     const { count, skipped } = reader.status();
-    const context = { frecency: {}, affinity: {}, now: Date.now() };
+    const search = (query) => settingsSearch(query, reader, ordered);
     const results = queries.map((query) => ({
       query,
-      top: reader.search(query, context, 3).map((row) => ({
-        id: row.id,
-        title: row.title,
-        pane: row.subtitle,
-      })),
+      top: search(query).slice(0, TOP),
     }));
+    const found = reader
+      .paneIcons()
+      .map(({ bundleId, name }) => ({ id: bundleId, name }));
+    const keywords = keywordTargets(found, reader, search);
     reader.stop();
-    return { count, skipped, ms, queries: results };
+    return {
+      count,
+      skipped,
+      ms,
+      panes: found.map(({ id }) => id),
+      queries: results,
+      keywords,
+    };
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+}
+
+// ---------------------------------------------------------------------------
+// What must hold on every macOS.
+
+/** The major version in "15.8.3"; null where there is none. */
+export const majorOf = (version) => {
+  const found = /^(\d+)/.exec(String(version ?? ''));
+  return found ? Number(found[1]) : null;
+};
+
+/**
+ * The fewest options the reader may find on this macOS: half of what it
+ * found on the same version before, or on the nearest version listed for
+ * one not listed (a newer macOS is held to the newest's); for an unknown
+ * version, the lowest of them.
+ */
+export function optionsFloor(version, seen = OPTIONS_SEEN) {
+  const known = Object.keys(seen)
+    .map(Number)
+    .sort((a, b) => a - b);
+  if (known.length === 0) return 0;
+  const major = majorOf(version);
+  const nearest =
+    major === null
+      ? null
+      : known.reduce((best, each) =>
+          Math.abs(each - major) < Math.abs(best - major) ||
+          (Math.abs(each - major) === Math.abs(best - major) && each > best)
+            ? each
+            : best,
+        );
+  const count =
+    nearest === null ? Math.min(...known.map((k) => seen[k])) : seen[nearest];
+  return Math.floor(count / 2);
+}
+
+/** Text from the Mac's files, made safe to write into Markdown: no pipes
+ *  to break a table, no backticks to end a code span, and no line breaks. */
+const quoteText = (value) =>
+  `\`${String(value)
+    .replace(/[`\r\n]+/g, ' ')
+    .replace(/\|/g, '\\|')}\``;
+
+/**
+ * Whether what the probe found would keep Settings search working on this
+ * Mac. Each failure is a line a person reads: a probe query with no row in
+ * its best three that is in a pane this Mac has (a query listed in
+ * QUERY_SINCE isn't asked of an older version), a hand-written word that
+ * goes to nothing here or whose row isn't listed when it is searched for,
+ * and fewer options than the floor. The panes this Mac has are those of its
+ * extensions that may be opened by link, with the ones System Settings
+ * builds in.
+ */
+export function checkProbe(found) {
+  const linkable = found.panes
+    .filter((pane) => pane.kind === 'extension' && pane.urlScheme && pane.id)
+    .map((pane) => ({ id: pane.id, name: pane.name ?? pane.id }));
+  const here = linkable.length > 0 ? panesHere(linkable) : new Set();
+  const major = majorOf(found.system.version);
+  const failures = [];
+  if (linkable.length === 0) {
+    failures.push('No Settings pane that opens by link was found.');
+  }
+  for (const { query, top } of found.reader.queries) {
+    const since = Object.hasOwn(QUERY_SINCE, query)
+      ? QUERY_SINCE[query]
+      : undefined;
+    if (since !== undefined && major !== null && major < since) continue;
+    if (top.some((row) => here.has(row.paneId))) continue;
+    const listed = top.map(
+      (row) =>
+        `${quoteText(row.title)} in ${quoteText(row.pane ?? row.paneId)}`,
+    );
+    failures.push(
+      top.length === 0
+        ? `"${query}" finds nothing.`
+        : `"${query}" finds nothing in a pane this Mac has: ${listed.join(', ')}.`,
+    );
+  }
+  for (const { words, target, listed } of found.reader.keywords) {
+    if (target === null) {
+      failures.push(`The words "${words}" go to nothing on this Mac.`);
+    } else if (!listed) {
+      failures.push(
+        `The words "${words}" go to ${quoteText(target)}, which searching for them doesn’t list.`,
+      );
+    }
+  }
+  const floor = optionsFloor(found.system.version);
+  if (found.reader.count < floor) {
+    failures.push(
+      `Only ${found.reader.count} options were read, fewer than ${floor}.`,
+    );
+  }
+  return { ok: failures.length === 0, floor, failures };
+}
+
+/** The check's account, in Markdown: what an issue about a failing image
+ *  says, and what the workflow's summary ends with. `image` is the runner
+ *  image's label, where known. */
+export function checkMarkdown(found, check, image) {
+  const mac = found.system;
+  const where = [
+    image ? `\`${image}\`` : null,
+    `${mac.name ?? 'macOS'} ${mac.version ?? 'unknown'} (${mac.build ?? 'no build'}, ${mac.arch})`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  if (check.ok) {
+    return `### Settings search check passed on ${where}\n\n${found.reader.count} options read (at least ${check.floor} wanted).\n`;
+  }
+  return [
+    `### Settings search check failed on ${where}`,
+    '',
+    ...check.failures.map((line) => `- ${line}`),
+    '',
+  ].join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -935,7 +1176,7 @@ export async function probe({
   const plutil = await hasPlutil();
   const read = (file) => readPlistFile(file, { plutil });
   const found = await inventory({ extensions, preferencePanes, read });
-  return {
+  const probed = {
     probe: PROBE_VERSION,
     system: await system(),
     otherExtensions: found.otherExtensions,
@@ -944,6 +1185,7 @@ export async function probe({
     handWritten: handWrittenDifferences(found.panes),
     reader: await runReader({ root: extensions }),
   };
+  return { ...probed, check: checkProbe(probed) };
 }
 
 /** The value after `flag` on the command line, if given. */
@@ -958,10 +1200,19 @@ async function main(args) {
   const out = option(args, '--out');
   if (out) await writeFile(out, json);
   else process.stdout.write(json);
+  const account = checkMarkdown(found, found.check, option(args, '--image'));
   const summary = option(args, '--summary');
-  if (summary) await appendFile(summary, summaryMarkdown(found));
+  if (summary)
+    await appendFile(summary, `${summaryMarkdown(found)}\n${account}`);
+  const failures = option(args, '--check');
+  if (failures) await writeFile(failures, account);
   if (found.panes.length === 0) {
     process.stderr.write('No Settings panes were found: run this on a Mac.\n');
+    process.exitCode = 1;
+  } else if (!found.check.ok) {
+    process.stderr.write(
+      `Settings search check failed:\n${found.check.failures.join('\n')}\n`,
+    );
     process.exitCode = 1;
   }
 }

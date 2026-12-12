@@ -17,17 +17,23 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import {
+  checkMarkdown,
+  checkProbe,
   countLoctable,
   countSearchTerms,
   decodeText,
   formatSummary,
   handWrittenDifferences,
   inventory,
+  majorOf,
+  optionsFloor,
+  paneOfRow,
   parseBinaryPlist,
   parseSwVers,
   parseTextPlist,
   plistFormat,
   probe,
+  PROBE_QUERIES,
   readPlistFile,
   runReader,
   summaryMarkdown,
@@ -450,21 +456,41 @@ describe('the inventory of a Mac’s panes', () => {
     const found = await runReader({
       root: extensions,
       readPlist: async (file: string) => (await readPlistFile(file)).value,
-      queries: ['menubar background', 'recent documents', 'no such thing'],
+      queries: [
+        'menubar background',
+        'recent documents',
+        'no such thing',
+        'menu bar',
+      ],
     });
     assert.ok(found.count >= 2);
     assert.equal(found.queries[0].top[0]?.title, 'Show menu bar background');
     assert.equal(found.queries[0].top[0]?.pane, 'Menu Bar');
+    assert.equal(found.queries[0].top[0]?.paneId, MENU_BAR);
+    assert.equal(found.queries[0].top[0]?.section, 'System Settings');
     assert.equal(
       found.queries[1].top[0]?.id,
       `setting:${MENU_BAR}?RecentItems`,
     );
     assert.deepEqual(found.queries[2].top, []);
+    // A pane is found by its name, as main search lists it: among the
+    // results, before the options.
+    assert.deepEqual(found.queries[3].top[0], {
+      id: `setting:${MENU_BAR}`,
+      title: 'Menu Bar',
+      pane: 'Menu Bar',
+      paneId: MENU_BAR,
+      section: 'Results',
+    });
+    assert.deepEqual(found.panes, [
+      MENU_BAR,
+      'com.example.Older-Settings.extension',
+    ]);
   });
 
   test('gives the whole probe, and a summary of it', async () => {
     const found = await probe({ extensions, preferencePanes });
-    assert.equal(found.probe, 1);
+    assert.equal(found.probe, 2);
     assert.equal(found.system.arch, process.arch);
     assert.equal(found.panes.length, 4);
     assert.equal(found.reader.queries.length, 16);
@@ -484,5 +510,291 @@ describe('the inventory of a Mac’s panes', () => {
     assert.match(notes, /\| extension \.loctable \| xml 1, binary 1 \|/);
     assert.match(notes, /Pipe \\\| Title \(P\)/);
     assert.match(notes, /\| none \| \*\*nothing\*\* \|/);
+    // Its panes aren't Apple's, so the hand-written words go nowhere and
+    // the check says so.
+    assert.equal(found.check.ok, false);
+    assert.ok(
+      found.check.failures.includes(
+        'The words "firewall" go to nothing on this Mac.',
+      ),
+    );
+  });
+});
+
+describe('the whole Settings search on a Mac shaped like a real one', () => {
+  const NETWORK = 'com.apple.Network-Settings.extension';
+  const WALLPAPER = 'com.apple.Wallpaper-Settings.extension';
+  let root: string;
+
+  /** A Settings pane that opens by link, with its English name and the
+   *  search terms given, as macOS 27 lays one out. */
+  const pane = (
+    folder: string,
+    id: string,
+    name: string,
+    terms: Record<string, string>,
+  ) => {
+    const contents = path.join(root, `${folder}.appex`, 'Contents');
+    mkdirSync(path.join(contents, 'Resources', 'en.lproj'), {
+      recursive: true,
+    });
+    writeFileSync(
+      path.join(contents, 'Info.plist'),
+      xml(
+        `<dict><key>CFBundleIdentifier</key><string>${id}</string>` +
+          '<key>EXAppExtensionAttributes</key><dict><key>EXExtensionPointIdentifier</key><string>com.apple.Settings.extension.ui</string></dict>' +
+          '<key>SettingsExtensionAttributes</key><dict><key>allowsXAppleSystemPreferencesURLScheme</key><true/></dict></dict>',
+      ),
+    );
+    writeFileSync(
+      path.join(contents, 'Resources', 'InfoPlist.loctable'),
+      xml(
+        `<dict><key>en</key><dict><key>CFBundleDisplayName</key><string>${name}</string></dict></dict>`,
+      ),
+    );
+    writeFileSync(
+      path.join(contents, 'Resources', 'en.lproj', `${folder}.searchTerms`),
+      xml(
+        `<dict>${Object.entries(terms)
+          .map(
+            ([key, title]) =>
+              `<key>${key}</key><dict><key>localizableStrings</key><array><dict><key>title</key><string>${title}</string></dict></array></dict>`,
+          )
+          .join('')}</dict>`,
+      ),
+    );
+  };
+
+  beforeEach(() => {
+    root = realpathSync(
+      mkdtempSync(path.join(tmpdir(), 'settings-probe-search-')),
+    );
+    pane('Network', NETWORK, 'Network', { Proxies: 'Proxies' });
+    pane('Wallpaper', WALLPAPER, 'Wallpaper', {
+      ScreenSaver: 'Screen Saver',
+    });
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test('finds panes by their hand-written words, and options by theirs', async () => {
+    const found = await runReader({
+      root,
+      readPlist: async (file: string) => (await readPlistFile(file)).value,
+      queries: ['firewall', 'screen saver', 'proxies'],
+    });
+    const [firewall, saver, proxies] = found.queries;
+    // "firewall" is only a word of Network's.
+    assert.equal(firewall.top[0]?.id, `setting:${NETWORK}`);
+    assert.equal(firewall.top[0]?.section, 'Results');
+    // With no Screen Saver pane, it is Wallpaper's option.
+    assert.equal(saver.top[0]?.id, `setting:${WALLPAPER}?ScreenSaver`);
+    assert.equal(saver.top[0]?.pane, 'Wallpaper');
+    assert.equal(proxies.top[0]?.id, `setting:${NETWORK}?Proxies`);
+
+    const byWords = new Map(found.keywords.map((k) => [k.words, k]));
+    assert.deepEqual(byWords.get('firewall'), {
+      words: 'firewall',
+      target: `setting:${NETWORK}`,
+      listed: true,
+    });
+    assert.deepEqual(byWords.get('screen saver'), {
+      words: 'screen saver',
+      target: `setting:${WALLPAPER}?ScreenSaver`,
+      listed: true,
+    });
+    // A pane this Mac lacks gets no words.
+    assert.equal(byWords.get('wifi wireless internet')?.target, null);
+  });
+});
+
+describe('the check of what the probe found', () => {
+  const NETWORK = 'com.apple.Network-Settings.extension';
+  const GENERAL = 'com.apple.systempreferences.GeneralSettings';
+
+  /** A probe of a Mac with the Network pane, where every query finds
+   *  Network and every word goes to it, with `more` over it. */
+  const probed = (more: {
+    version?: string | null;
+    count?: number;
+    panes?: unknown[];
+    queries?: unknown[];
+    keywords?: unknown[];
+  }) => ({
+    system: {
+      name: 'macOS',
+      version: more.version === undefined ? '26.7.3' : more.version,
+      build: '25G342',
+      arch: 'arm64',
+    },
+    panes: more.panes ?? [
+      { kind: 'extension', id: NETWORK, name: 'Network', urlScheme: true },
+    ],
+    reader: {
+      count: more.count ?? 3000,
+      queries:
+        more.queries ??
+        PROBE_QUERIES.map((query) => ({
+          query,
+          top: [
+            {
+              id: `setting:${NETWORK}`,
+              title: 'Network',
+              pane: 'Network',
+              paneId: NETWORK,
+            },
+          ],
+        })),
+      keywords: more.keywords ?? [
+        { words: 'firewall', target: `setting:${NETWORK}`, listed: true },
+      ],
+    },
+  });
+
+  test('passes where every search and word finds a pane this Mac has', () => {
+    const check = checkProbe(probed({}));
+    assert.deepEqual(check, { ok: true, floor: 1539, failures: [] });
+    assert.match(
+      checkMarkdown(probed({}), check, 'macos-26'),
+      /^### Settings search check passed on `macos-26`, macOS 26\.7\.3/,
+    );
+  });
+
+  test('fails a search that finds nothing, or only panes this Mac lacks', () => {
+    const check = checkProbe(
+      probed({
+        queries: [
+          { query: 'wifi', top: [] },
+          {
+            query: 'bluetooth',
+            top: [
+              {
+                id: 'setting:com.apple.BluetoothSettings',
+                title: 'Bluetooth | Pairing',
+                pane: 'Bluetooth`',
+                paneId: 'com.apple.BluetoothSettings',
+              },
+            ],
+          },
+          // General is built into System Settings, extension or not.
+          {
+            query: 'general',
+            top: [
+              {
+                id: `setting:${GENERAL}`,
+                title: 'General',
+                pane: 'General',
+                paneId: GENERAL,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    assert.equal(check.ok, false);
+    assert.deepEqual(check.failures, [
+      '"wifi" finds nothing.',
+      '"bluetooth" finds nothing in a pane this Mac has: `Bluetooth \\| Pairing` in `Bluetooth `.',
+    ]);
+  });
+
+  test('fails a hand-written word that goes to nothing, or isn’t listed', () => {
+    const check = checkProbe(
+      probed({
+        keywords: [
+          { words: 'wifi wireless internet', target: null, listed: false },
+          {
+            words: 'firewall',
+            target: `setting:${NETWORK}`,
+            listed: false,
+          },
+        ],
+      }),
+    );
+    assert.deepEqual(check.failures, [
+      'The words "wifi wireless internet" go to nothing on this Mac.',
+      'The words "firewall" go to `setting:com.apple.Network-Settings.extension`, which searching for them doesn’t list.',
+    ]);
+  });
+
+  test('fails too few options for the version, and no pane at all', () => {
+    assert.deepEqual(checkProbe(probed({ count: 1500 })).failures, [
+      'Only 1500 options were read, fewer than 1539.',
+    ]);
+    const empty = checkProbe(probed({ panes: [], count: 0 }));
+    assert.equal(empty.ok, false);
+    assert.equal(
+      empty.failures[0],
+      'No Settings pane that opens by link was found.',
+    );
+    // Nothing found counts as no pane, whatever the rows say.
+    assert.ok(
+      empty.failures.includes(
+        '"wifi" finds nothing in a pane this Mac has: `Network` in `Network`.',
+      ),
+    );
+    // A preference pane, or a pane that won't open by link, isn't one.
+    assert.equal(
+      checkProbe(
+        probed({
+          panes: [
+            { kind: 'preferencePane', id: NETWORK, urlScheme: true },
+            { kind: 'extension', id: NETWORK, urlScheme: false },
+          ],
+        }),
+      ).failures[0],
+      'No Settings pane that opens by link was found.',
+    );
+  });
+
+  test('doesn’t ask an older macOS for what came later', () => {
+    const queries = [{ query: 'menubar background', top: [] }];
+    assert.deepEqual(
+      checkProbe(probed({ version: '15.8.3', queries })).failures,
+      [],
+    );
+    assert.deepEqual(
+      checkProbe(probed({ version: '26.0', queries })).failures,
+      ['"menubar background" finds nothing.'],
+    );
+    assert.deepEqual(checkProbe(probed({ version: null, queries })).failures, [
+      '"menubar background" finds nothing.',
+    ]);
+  });
+
+  test('holds each version to half what it had, or its nearest', () => {
+    assert.equal(optionsFloor('15.8.3'), 1475);
+    assert.equal(optionsFloor('26.7.3'), 1539);
+    assert.equal(optionsFloor('27.0.1'), 1544);
+    // A newer macOS is held to the newest known, an older to the oldest.
+    assert.equal(optionsFloor('28.0'), 1544);
+    assert.equal(optionsFloor('13.7'), 1475);
+    assert.equal(optionsFloor(null), 1475);
+    assert.equal(majorOf('26.7.3'), 26);
+    assert.equal(majorOf(undefined), null);
+  });
+
+  test('says which image failed and why, in Markdown', () => {
+    const found = probed({ count: 10, queries: [{ query: 'wifi', top: [] }] });
+    const notes = checkMarkdown(found, checkProbe(found), 'xcode-27');
+    assert.equal(
+      notes,
+      [
+        '### Settings search check failed on `xcode-27`, macOS 26.7.3 (25G342, arm64)',
+        '',
+        '- "wifi" finds nothing.',
+        '- Only 10 options were read, fewer than 1539.',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  test('a row’s pane is read from its id', () => {
+    assert.equal(paneOfRow(`setting:${NETWORK}`), NETWORK);
+    assert.equal(paneOfRow(`setting:${NETWORK}?Firewall`), NETWORK);
+    assert.equal(paneOfRow(`setting:${NETWORK}/turn-firewall-on`), NETWORK);
+    assert.equal(paneOfRow('app:com.example'), null);
   });
 });
