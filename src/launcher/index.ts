@@ -7,6 +7,7 @@
 // No Electron import: what it needs of Electron is passed in.
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { homedir, release, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -94,6 +95,10 @@ import {
 import type { ComboShown } from '../../shared/tweaks/comboKey';
 import { parseScope } from '../../shared/launcher/query';
 import { byScore } from '../../shared/launcher/rank';
+import {
+  searchCommonFolders,
+  withoutSameFolders,
+} from '../../shared/launcher/commonFolders';
 import { addSearch } from '../../shared/launcher/pastSearches';
 import { pillView, type PillView } from '../../shared/launcher/pill';
 import type { Acted, Effect } from '../../shared/launcher/effects';
@@ -506,6 +511,9 @@ export interface LauncherServiceDeps {
   version: string;
   home: string;
   locale: () => string;
+  /** Whether a folder is there, for the folders everyone has; a fake in
+   *  tests. Asked only as one is searched for or run, never at start. */
+  folderExists?: (where: string) => boolean;
   /** How hotkeys made of Combo Key's modifiers are shown, while it runs;
    *  left out, or null, while it doesn't. */
   comboKey?: () => ComboShown | null;
@@ -883,6 +891,10 @@ const JOBS_MS = 250;
 /** The most files read directly inside a folder given, of every kind
  *  together: past that only the first of each kind are offered. */
 const TOP_FILES = 10_000;
+
+/** How long what was seen of the folders everyone has is trusted while
+ *  typing: one made or removed since shows on the next search after it. */
+const FOLDERS_SEEN_MS = 30_000;
 
 /** What to do about something macOS won't let Offlane do. */
 const OPEN_SETTINGS_HINT =
@@ -2233,6 +2245,31 @@ export function createLauncherService(
     keywordOwner: snippetOwner,
     off: (itemId) => pins.isOff(itemId),
   });
+  // Whether one of the folders everyone has is there. Only the folder
+  // itself is looked at, never what is in it, and only once something
+  // typed matches its name, so nothing is read at start.
+  const folderExists =
+    deps.folderExists ??
+    ((where: string) => {
+      try {
+        return (
+          statSync(where, { throwIfNoEntry: false })?.isDirectory() ?? false
+        );
+      } catch {
+        return false;
+      }
+    });
+  // What was seen of each a moment ago, so typing doesn't look again at
+  // every key.
+  const foldersSeen = new Map<string, { at: number; there: boolean }>();
+  const folderListed = (where: string) => {
+    const now = Date.now();
+    const seen = foldersSeen.get(where);
+    if (seen && now - seen.at < FOLDERS_SEEN_MS) return seen.there;
+    const there = folderExists(where);
+    foldersSeen.set(where, { at: now, there });
+    return there;
+  };
   const nameOf = (itemId: string) =>
     nameOfItem(itemId, {
       apps: appSearch,
@@ -2433,6 +2470,13 @@ export function createLauncherService(
     appControl,
     appRemover,
     settingOptions: settingsOptions,
+    // Looked at again as it runs: it may have gone since it was listed.
+    commonFolders: {
+      pathOf: (folder) => {
+        const where = folder.where(deps.home);
+        return folderExists(where) ? where : null;
+      },
+    },
     // System Settings is asked to quit before an option opens, never ended.
     quitApp: (pid) => deps.native()?.quitApp?.(pid, false) ?? false,
     displays,
@@ -3513,6 +3557,23 @@ export function createLauncherService(
             ),
           ]
         : [];
+    // The folders everyone has, by name, ranked among the rest; with
+    // nothing typed, only those pinned, for the Pinned section.
+    const folders =
+      scope === null
+        ? trace.time('folders', () =>
+            searchCommonFolders(text, {
+              home: deps.home,
+              learnt: {
+                ...store.learnt(),
+                aliases: bindings.aliases(),
+                now: Date.now(),
+              },
+              ...pins.state(),
+              exists: folderListed,
+            }),
+          )
+        : [];
     // The person's scripts that take whatever is typed, after the rest.
     const typed = scope === null && text.trim() ? scripts.fallbacks() : [];
     // Options inside System Settings' panes, from memory, in a section of
@@ -3533,7 +3594,15 @@ export function createLauncherService(
     const preparing = scope === null ? fileIndex.preparing() : null;
     return {
       ...appsFound,
-      items: [...appsFound.items, ...more].sort(byScore),
+      // A folder listed by name isn't listed again by its path.
+      items: [
+        ...withoutSameFolders(
+          [...appsFound.items, ...more],
+          folders.map(({ item }) => item),
+          deps.home,
+        ),
+        ...folders,
+      ].sort(byScore),
       outputs: found,
       ...(typed.length > 0 && { fallbacks: typed }),
       ...(settingRows.length > 0 && { settings: settingRows }),

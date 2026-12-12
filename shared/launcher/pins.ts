@@ -14,12 +14,14 @@ export const MAX_PINS = 5;
 /** The most items, and the most actions, hidden. */
 export const MAX_HIDDEN = 200;
 
-/** What can be pinned or hidden, as kept: a tool, a command or an app, by
- *  its id; none of them has a slash in it, so no path is ever kept. */
+/** What can be pinned or hidden, as kept: a tool, a command, an app or one
+ *  of the folders everyone has, by its id; none of them has a slash in it,
+ *  so no path is ever kept. */
 const ITEM =
-  /^(?:tool:[a-z0-9-]{1,64}|command:[a-z0-9-]{1,64}|app:[A-Za-z0-9._-]{1,255})$/;
+  /^(?:tool:[a-z0-9-]{1,64}|command:[a-z0-9-]{1,64}|app:[A-Za-z0-9._-]{1,255}|folder:[a-z-]{1,32})$/;
 
-/** Whether an item may be pinned or hidden: a tool, a command or an app. */
+/** Whether an item may be pinned or hidden: a tool, a command, an app or
+ *  a folder everyone has. */
 export const pinnable = (itemId: unknown): boolean =>
   typeof itemId === 'string' && ITEM.test(itemId);
 

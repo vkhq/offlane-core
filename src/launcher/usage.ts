@@ -42,6 +42,8 @@ const KIND_BY_PREFIX: readonly (readonly [prefix: string, kind: ItemKind])[] = [
   ['quicklink:', 'quicklink'],
   ['script:', 'script'],
   ['file:', 'file'],
+  // One of the folders everyone has, by name: a folder like any other.
+  ['folder:', 'file'],
   // What Offlane made is a file like any other.
   ['output:', 'file'],
   ['clip:', 'clip'],
