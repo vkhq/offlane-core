@@ -21,6 +21,11 @@ export { normalize };
 const SCORE = {
   titlePrefix: 1,
   wordPrefix: 0.92,
+  /** One of the words it goes by, typed whole ("dl" for Downloads): above
+   *  initials and every weaker match, but under a word of a title that
+   *  starts with it, as those words are often generic ("trash" finds Empty
+   *  Trash before a command that goes by "trash"). */
+  keywordWhole: 0.91,
   initials: 0.9,
   keywordPrefix: 0.85,
   titleContains: 0.7,
@@ -91,12 +96,16 @@ const AFFINITY_WEIGHT = 0.6;
 
 /** A small lift by kind of item, and the order kinds tie-break in. Less than
  *  the step from a name that starts with the query to one with a later word
- *  that does, so an app that starts with it isn't put below that. */
+ *  that does, so an app that starts with it isn't put below that. A file
+ *  row ranked here is one of the folders everyone has (the main search
+ *  lists no other file), lifted as a tool is: what it goes by ("apps" for
+ *  Applications) names it, where a command's title merely ends with it
+ *  (Hide All Apps). */
 const PRIOR: Record<Source, number> = {
   tool: 0.05,
   command: 0.03,
   app: 0,
-  file: 0,
+  file: 0.05,
   output: 0,
   setting: 0,
   fallback: 0,
@@ -265,6 +274,12 @@ export function matchNormalized(
   const titleRunTogether = squashedStart(title, squashed);
   if (titleRunTogether === 'start') return SCORE.titlePrefix;
   if (titleRunTogether === 'word') return SCORE.wordPrefix;
+  // A word it goes by, typed whole ("dl" for Downloads), names it more
+  // surely than initials or letters found inside a name, which a short
+  // word often is in many other titles.
+  if (keywords.some((keyword) => isWholeKeyword(keyword, q, squashed))) {
+    return SCORE.keywordWhole;
+  }
   // "cv" → Convert Video, "vtg" → Video to GIF. Spaces in the query are
   // ignored here, and one letter is left to the prefix rules above.
   const compact = q.replace(/ /g, '');
@@ -287,6 +302,77 @@ export function matchNormalized(
     return SCORE.keywordContains;
   }
   return 0;
+}
+
+/** Whether a keyword, normalised, is all of what is typed, normalised: as
+ *  it is, or with the spaces on both sides taken out ("nightshift" is
+ *  "night shift"). A keyword with no letters or digits ("~") must be typed
+ *  as it is. */
+function isWholeKeyword(keyword: string, q: string, squashed: string) {
+  return keyword === q || (squashed !== '' && squash(keyword) === squashed);
+}
+
+/** How surely what is typed names an item, by its words alone. */
+const LEAD = {
+  /** It is the item's title ("downloads", "wifi" for Wi-Fi). */
+  title: 2,
+  /** The item's title, or a later word of it, starts with it ("saf" for
+   *  Safari, "trash" for Empty Trash), or it is one of the words the item
+   *  goes by ("dl" for Downloads). */
+  named: 1,
+  none: 0,
+} as const;
+
+/**
+ * How surely what is typed names an item, from the item's own words: its
+ * title typed whole; then the start of its title or of a word of it,
+ * letter for letter, or one of its keywords typed whole; 0 for any weaker
+ * match, words run together ("apps" in "App Store") among them. What it
+ * scores is left to rankScored: this only says which rows lead the list
+ * (leadersFirst).
+ */
+export function leadOf(query: string, item: Matchable): number {
+  const q = normalize(query);
+  if (!q) return LEAD.none;
+  const title = normalize(item.title);
+  const squashed = squash(q);
+  if (title === q || (squashed !== '' && squash(title) === squashed)) {
+    return LEAD.title;
+  }
+  if (
+    wordStartsWith(title, q) ||
+    (item.keywords ?? []).some((keyword) =>
+      isWholeKeyword(normalize(keyword), q, squashed),
+    )
+  ) {
+    return LEAD.named;
+  }
+  return LEAD.none;
+}
+
+/**
+ * Search results as they are listed: the rows that what is typed names
+ * surely (leadOf) first, whatever their kind, those it is the title of
+ * first; then the rest. Within each, the apps first and then everything
+ * else, each kind kept in the order given (best first), as appsFirst lists
+ * them. So "dl" puts the Downloads folder, which goes by "dl", above every
+ * app that merely holds the letters, while "saf" still puts Safari above a
+ * command whose name starts the same way.
+ */
+export function leadersFirst<T extends Matchable & { source: Source }>(
+  query: string,
+  items: readonly T[],
+): T[] {
+  const levels = new Map<number, T[]>();
+  for (const item of items) {
+    const lead = leadOf(query, item);
+    const level = levels.get(lead);
+    if (level) level.push(item);
+    else levels.set(lead, [item]);
+  }
+  return [LEAD.title, LEAD.named, LEAD.none].flatMap((lead) =>
+    appsFirst(levels.get(lead) ?? []),
+  );
 }
 
 /** Whether a title, normalised, holds a query, normalised, by the prefix

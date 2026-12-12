@@ -10,7 +10,10 @@
 // so the two can't drift apart unseen. When the page changes, this copy
 // changes with it. One change is ahead of the page: main search lists no
 // files and never waits for them, so the rows for whatever was typed come
-// with the first answer; files are listed only under "f ".
+// with the first answer; files are listed only under "f ". Another is too:
+// a row named by its title or a word it goes by, typed whole, or by its
+// title's start, is listed above weaker matches of every kind, not only
+// after the apps (leadersFirst in place of appsFirst).
 
 import type { ExternalToolId } from '../../../shared/externalTools';
 import type { NumberStyle } from '../../../shared/launcher/calc/numbers';
@@ -47,9 +50,9 @@ import {
   type QuicklinkSummary,
 } from '../../../shared/launcher/quicklinks';
 import {
-  appsFirst,
   byScore,
   isAlias,
+  leadersFirst,
   rankScored,
   suggestScored,
 } from '../../../shared/launcher/rank';
@@ -246,7 +249,8 @@ function useSearch(
   const local = scope
     ? []
     : rankScored(text, items, { ...learnt, now }, MAX_RESULTS);
-  return appsFirst(
+  return leadersFirst(
+    text,
     [...local, ...(scope && scope !== 'apps' ? [] : fromMain)]
       .sort(byScore)
       .slice(0, MAX_RESULTS)

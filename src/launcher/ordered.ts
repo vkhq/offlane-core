@@ -61,9 +61,9 @@ import {
   tagQuery,
 } from '../../shared/launcher/quicklinks';
 import {
-  appsFirst,
   byScore,
   isAlias,
+  leadersFirst,
   matchQuality,
   MIN_MATCH,
   rankScored,
@@ -500,11 +500,13 @@ function listedSections(input: OrderedInput): Section[] {
   const clips = [...(input.main.clips ?? [])];
 
   // What matches what is typed: the tools, commands and quicklinks ranked
-  // here and the service's apps, merged by score; then the apps on top.
+  // here and the service's apps, merged by score; then what is named by its
+  // title or a word it goes by on top, and the apps on top of the rest.
   const local = scope
     ? []
     : rankScored(text, items, { ...learnt, now: input.now }, MAX_RESULTS);
-  const results = appsFirst(
+  const results = leadersFirst(
+    text,
     [...local, ...(scope && scope !== 'apps' ? [] : fromMain)]
       .sort(byScore)
       .slice(0, MAX_RESULTS)
