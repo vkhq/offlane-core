@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A word a row goes by, typed whole, puts it first in the main search: "dl"
 // lists the Downloads folder above every app that merely holds the letters,
-// though apps are otherwise listed before the other kinds. Checked over the
-// real tools, commands and System Settings panes, with the apps a Mac has
-// scored as the service scores them, so everyday searches are seen not to
-// get worse.
+// though apps are otherwise listed before the other kinds. Among the rows
+// named so, what the person made leads, then the launcher's own folders,
+// then tools and commands, then apps. Checked over the real tools, commands
+// and System Settings panes, with the apps a Mac has scored as the service
+// scores them, so everyday searches are seen not to get worse.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
@@ -80,8 +81,14 @@ function fromService(query: string, frecency: Frecency): ScoredItem[] {
   ];
 }
 
+type Quicklinks = OrderedInput['state']['quicklinks'];
+
 /** The ids of the Results section for `query`, in order. */
-function results(query: string, frecency: Frecency = {}): string[] {
+function results(
+  query: string,
+  frecency: Frecency = {},
+  quicklinks: Quicklinks = [],
+): string[] {
   const answer = orderedAnswer({
     query,
     now: NOW,
@@ -92,7 +99,7 @@ function results(query: string, frecency: Frecency = {}): string[] {
       frecency,
       affinity: {},
       aliases: {},
-      quicklinks: [],
+      quicklinks,
       locale: 'en-GB',
       numbers: { decimal: '.', group: ',', locale: 'en-GB' },
       clipboardHistory: true,
@@ -129,12 +136,61 @@ describe('an exact keyword leads the main search', () => {
     assert.equal(results('icloud')[0], 'folder:icloud-drive');
   });
 
-  test('an app whose name starts with what is typed still comes first', () => {
+  test('an app named surely comes first when nothing else is', () => {
     assert.equal(results('saf')[0], appId('Safari'));
-    assert.equal(results('trim')[0], appId('Trimmer'));
-    assert.equal(results('music')[0], appId('Music'));
-    assert.equal(results('photos')[0], appId('Photos'));
-    assert.equal(results('s')[0], appId('Safari'));
+    assert.equal(results('chrome')[0], appId('Google Chrome'));
+    assert.equal(results('notes')[0], appId('Notes'));
+  });
+
+  test('a folder comes before an app named as surely', () => {
+    // Both are named by their whole title.
+    const music = results('music');
+    assert.equal(music[0], 'folder:music');
+    assert.equal(music[1], appId('Music'));
+    // A word it goes by names the folder as surely as a title does.
+    const photos = results('photos');
+    assert.equal(photos[0], 'folder:pictures');
+    assert.equal(photos[1], appId('Photos'));
+  });
+
+  test('a tool comes before an app named as surely', () => {
+    const trim = results('trim');
+    assert.equal(trim[0], 'tool:trim-audio');
+    assert.ok(trim.indexOf('tool:trim-video') < trim.indexOf(appId('Trimmer')));
+  });
+
+  test('a whole title typed still puts an app above a tool going by it', () => {
+    const music = results('music');
+    assert.ok(
+      music.indexOf(appId('Music')) < music.indexOf('tool:extract-audio'),
+    );
+    const photos = results('photos');
+    assert.ok(
+      photos.indexOf(appId('Photos')) < photos.indexOf('tool:compress-images'),
+    );
+    assert.equal(results('mail')[0], appId('Mail'));
+  });
+
+  test('a quicklink the person made leads a folder named the same', () => {
+    const links: Quicklinks = [
+      { id: 'q1', name: 'Downloads Page', arguments: [], icon: 'link' },
+      {
+        id: 'q2',
+        name: 'Share Drive',
+        tags: ['dl'],
+        arguments: [],
+        icon: 'link',
+      },
+    ];
+    const downloads = results('downloads', {}, links);
+    assert.equal(downloads[0], 'quicklink:q1');
+    assert.equal(downloads[1], 'folder:downloads');
+    // Named only by a word it goes by (a tag), it still leads.
+    const dl = results('dl', {}, links);
+    assert.equal(dl[0], 'quicklink:q2');
+    assert.equal(dl[1], 'folder:downloads');
+    // Not named by what is typed, it doesn't.
+    assert.equal(results('docs', {}, links)[0], 'folder:documents');
   });
 
   test('typical searches don’t get worse', () => {
@@ -152,13 +208,21 @@ describe('an exact keyword leads the main search', () => {
     assert.equal(leadOf('night shift', { title: '', keywords: [] }), 0);
   });
 
-  test('use still breaks ties among rows named alike', () => {
+  test('use still breaks ties among rows of a kind named alike', () => {
     const plain = results('d');
-    const used = results('d', {
-      [appId('Disk Utility')]: [20, NOW],
-    });
-    assert.equal(used[0], appId('Disk Utility'));
-    assert.notEqual(plain[0], appId('Disk Utility'));
+    assert.equal(plain[0], 'folder:desktop');
+    const used = results('d', { 'folder:downloads': [20, NOW] });
+    assert.equal(used[0], 'folder:downloads');
+    // Among the apps, too, below every row of another kind named alike.
+    const apps = (found: string[]) =>
+      found.filter((id) => id.startsWith('app:'));
+    assert.notEqual(apps(plain)[0], appId('Disk Utility'));
+    const usedApp = results('d', { [appId('Disk Utility')]: [20, NOW] });
+    assert.equal(apps(usedApp)[0], appId('Disk Utility'));
+    assert.ok(
+      usedApp.indexOf('tool:delete-pages') <
+        usedApp.indexOf(appId('Disk Utility')),
+    );
   });
 });
 
@@ -199,18 +263,73 @@ describe('leadersFirst', () => {
     keywords?: string[],
   ) => ({ id, source, title, keywords });
 
-  test('rows named surely come first, apps first among each', () => {
+  const ids = (query: string, given: ReturnType<typeof item>[]) =>
+    leadersFirst(query, given).map(({ id }) => id);
+
+  test('rows named surely come first, by kind', () => {
     const given = [
       item('t1', 'tool', 'Download Video'),
       item('a1', 'app', 'IDLE'),
-      item('f1', 'file', 'Downloads', ['dl']),
       item('a2', 'app', 'DL Manager'),
+      item('t2', 'tool', 'Get Video', ['dl']),
+      item('f1', 'file', 'Downloads', ['dl']),
       item('c1', 'command', 'Dl'),
     ];
-    assert.deepEqual(
-      leadersFirst('dl', given).map(({ id }) => id),
-      ['c1', 'a2', 'f1', 'a1', 't1'],
-    );
+    // The folder, by a word it goes by, above the command it is the title
+    // of; then the tool going by "dl", then the app it starts, then the
+    // rest, apps first.
+    assert.deepEqual(ids('dl', given), ['f1', 'c1', 't2', 'a2', 'a1', 't1']);
+  });
+
+  test('"dl": Downloads above a tool going by it, above IDLE', () => {
+    const given = [
+      item('a1', 'app', 'IDLE'),
+      item('t1', 'tool', 'Get Video', ['dl']),
+      item('f1', 'file', 'Downloads', ['dl', 'download']),
+    ];
+    assert.deepEqual(ids('dl', given), ['f1', 't1', 'a1']);
+  });
+
+  test('"apps": Applications above the Apps app and App Store', () => {
+    const given = [
+      item('a1', 'app', 'Apps'),
+      item('a2', 'app', 'App Store'),
+      item('f1', 'file', 'Applications', ['apps']),
+    ];
+    assert.deepEqual(ids('apps', given), ['f1', 'a1', 'a2']);
+  });
+
+  test('what the person made leads, however it is named', () => {
+    const given = [
+      item('a1', 'app', 'Music'),
+      item('f1', 'file', 'Music'),
+      item('t1', 'tool', 'Music'),
+      item('n1', 'snippet', 'Signature', ['music']),
+      item('s1', 'script', 'Music Mood'),
+      item('q1', 'quicklink', 'Music Charts'),
+    ];
+    assert.deepEqual(ids('music', given), ['n1', 's1', 'q1', 'f1', 't1', 'a1']);
+  });
+
+  test('among tools and apps, a whole title leads a word', () => {
+    const given = [
+      item('t1', 'tool', 'Extract Audio', ['music']),
+      item('a2', 'app', 'Music Box'),
+      item('a1', 'app', 'Music'),
+      item('c1', 'command', 'Music Player'),
+    ];
+    // The app it is the title of; then the tool and the command, named by a
+    // word, in the order given; then the app named by a word.
+    assert.deepEqual(ids('music', given), ['a1', 't1', 'c1', 'a2']);
+  });
+
+  test('a row matched weakly never leads one named surely', () => {
+    const given = [
+      item('q1', 'quicklink', 'Wireless Safety'),
+      item('a1', 'app', 'Safari'),
+    ];
+    assert.deepEqual(ids('saf', given), ['q1', 'a1']);
+    assert.deepEqual(ids('afe', given), ['a1', 'q1']);
   });
 
   test('with nothing named surely, it is appsFirst', () => {

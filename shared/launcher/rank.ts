@@ -350,30 +350,75 @@ export function leadOf(query: string, item: Matchable): number {
   return LEAD.none;
 }
 
+/** Where a kind of row leads among those named surely, first to last:
+ *  what the person made (quicklinks, scripts, snippets), then the folders
+ *  the launcher offers of its own, then tools, commands and every other
+ *  kind, then apps. A file row in the main search is one of those folders:
+ *  it lists no other file. */
+const LEAD_KIND = { made: 0, folder: 1, tool: 2, app: 3 } as const;
+
+function leadKind(source: Source): number {
+  switch (source) {
+    case 'quicklink':
+    case 'script':
+    case 'snippet':
+      return LEAD_KIND.made;
+    case 'file':
+      return LEAD_KIND.folder;
+    case 'app':
+      return LEAD_KIND.app;
+    default:
+      return LEAD_KIND.tool;
+  }
+}
+
 /**
  * Search results as they are listed: the rows that what is typed names
- * surely (leadOf) first, whatever their kind, those it is the title of
- * first; then the rest. Within each, the apps first and then everything
- * else, each kind kept in the order given (best first), as appsFirst lists
- * them. So "dl" puts the Downloads folder, which goes by "dl", above every
- * app that merely holds the letters, while "saf" still puts Safari above a
- * command whose name starts the same way.
+ * surely (leadOf: their title, the start of it or of a word of it, or a
+ * word they go by typed whole) first, whatever their kind; then the rest,
+ * as appsFirst lists them.
+ *
+ * Among the first, what the person made comes first, then the launcher's
+ * own folders, however each was named: "apps" puts Applications, which
+ * goes by it, above the Apps app. Then tools and commands, then apps, with
+ * those whose whole title was typed ahead of those named only by a word,
+ * so "music" still lists the Music app above a tool that goes by "music",
+ * while "trim" lists Trim Audio above Trimmer. Each kind keeps the order
+ * given (best first), so use still breaks ties.
  */
 export function leadersFirst<T extends Matchable & { source: Source }>(
   query: string,
   items: readonly T[],
 ): T[] {
-  const levels = new Map<number, T[]>();
+  const made: T[] = [];
+  const folders: T[] = [];
+  const titled: T[] = [];
+  const named: T[] = [];
+  const rest: T[] = [];
   for (const item of items) {
     const lead = leadOf(query, item);
-    const level = levels.get(lead);
-    if (level) level.push(item);
-    else levels.set(lead, [item]);
+    const kind = leadKind(item.source);
+    if (lead === LEAD.none) rest.push(item);
+    else if (kind === LEAD_KIND.made) made.push(item);
+    else if (kind === LEAD_KIND.folder) folders.push(item);
+    else if (lead === LEAD.title) titled.push(item);
+    else named.push(item);
   }
-  return [LEAD.title, LEAD.named, LEAD.none].flatMap((lead) =>
-    appsFirst(levels.get(lead) ?? []),
-  );
+  return [
+    ...made,
+    ...folders,
+    ...toolsFirst(titled),
+    ...toolsFirst(named),
+    ...appsFirst(rest),
+  ];
 }
+
+/** Tools, commands and every other kind before apps, each kept in the
+ *  order given. */
+const toolsFirst = <T extends { source: Source }>(items: readonly T[]): T[] => [
+  ...items.filter(({ source }) => source !== 'app'),
+  ...items.filter(({ source }) => source === 'app'),
+];
 
 /** Whether a title, normalised, holds a query, normalised, by the prefix
  *  rules (matchNormalized) without any keyword: a row that matches by its
