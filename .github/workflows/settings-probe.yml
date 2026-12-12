@@ -8,6 +8,14 @@
 # hold up on its image. A weekly run that fails opens an issue, or adds to
 # the one already open, naming each image and what failed there. The probe
 # itself reads only, and uses no secrets.
+#
+# GitHub has no image of macOS 13 or 14 any more. For those, the newest
+# full installer Apple lists is read by range on a macOS 15 runner, never
+# installed nor downloaded whole, and only System Settings' files are taken
+# from it. They are cached by the installer's build, so a weekly run reads
+# the installer again only when Apple publishes a new one. The same probe
+# and checks then run on those files; opening a pane can't be checked
+# without that macOS running.
 name: Settings probe
 
 on:
@@ -27,14 +35,24 @@ jobs:
         # Every macOS image GitHub lists for Apple silicon, which is all
         # Offlane runs on; the Intel images have the same macOS files. The
         # Xcode 27 image is on the newest macOS GitHub has. macos-13 and
-        # macos-14 are no longer offered.
+        # macos-14 are no longer offered, so they are read from Apple's
+        # installers instead, on a macos-15 runner.
         image: [macos-15, macos-26, xcode-27]
-    runs-on: ${{ matrix.image }}
-    timeout-minutes: 20
+        include:
+          - image: static-13
+            runner: macos-15
+            major: 13
+          - image: static-14
+            runner: macos-15
+            major: 14
+    runs-on: ${{ matrix.runner || matrix.image }}
+    # Reading an installer the first time takes several minutes more.
+    timeout-minutes: ${{ matrix.major && 60 || 20 }}
     env:
       # The probe never starts Electron, so its binary isn't downloaded.
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       IMAGE: ${{ matrix.image }}
+      MAJOR: ${{ matrix.major }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,8 +62,31 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
+      - name: Find Apple's installer
+        id: installer
+        if: matrix.major
+        run: npx tsx tools/settings-probe.mjs --find-installer "$MAJOR" --github-output "$GITHUB_OUTPUT"
+      - name: Use the files already taken from it
+        id: taken
+        if: matrix.major
+        uses: actions/cache@v5
+        with:
+          path: static-macos
+          key: ${{ steps.installer.outputs.key }}
+      - name: Take System Settings' files from the installer
+        if: matrix.major && steps.taken.outputs.cache-hit != 'true'
+        env:
+          BUILD: ${{ steps.installer.outputs.build }}
+        run: |
+          # The installer's pieces are xz; the image may not have it.
+          command -v xz > /dev/null || brew install xz
+          npx tsx tools/settings-probe.mjs --fetch-installer "$MAJOR" --build "$BUILD" --to static-macos
+          du -sh static-macos
       - name: Probe and check
-        run: npx tsx tools/settings-probe.mjs --image "$IMAGE" --out "settings-probe-$IMAGE.json" --check "settings-check-$IMAGE.md" --summary "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -- --image "$IMAGE" --out "settings-probe-$IMAGE.json" --check "settings-check-$IMAGE.md" --summary "$GITHUB_STEP_SUMMARY"
+          if [ -n "$MAJOR" ]; then set -- "$@" --static static-macos; fi
+          npx tsx tools/settings-probe.mjs "$@"
       - name: Say so where the probe didn't finish
         if: failure()
         run: |
