@@ -4,12 +4,37 @@
 // reader. Looked at after the page is told what is held, never holding it
 // up: at most two at a time, each stopped after two seconds or when the
 // files are let go. Without the toolkit, only the size of video and audio
-// is known. No Electron import, so unit tests can load it.
+// is known.
+//
+// A camera RAW file is read by the camera RAW reader, where the Media
+// toolkit has it: its camera, lens, exposure, full size and date taken,
+// and the chip's picture from the JPEG the camera saved in it. Without the
+// reader, it is looked at as any other picture.
+//
+// No Electron import, so unit tests can load it.
 import { spawn as spawnChild } from 'node:child_process';
-import { open as openFile, stat as statFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import {
+  mkdtemp,
+  open as openFile,
+  readFile,
+  rm,
+  stat as statFile,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { FileKind } from '../../shared/fileKinds';
+import {
+  cameraName,
+  exposureText,
+  shownText,
+} from '../../shared/images/camera';
+import { isRawName } from '../../shared/images/raw';
+import type { RawReader } from '../engines/libraw';
+import { exifFromFacts, jpegWithExif } from '../images/raw/previewJpeg';
+import type { RawFacts } from '../images/raw/types';
 import {
   factsDetails,
   type HeldFacts,
@@ -223,9 +248,56 @@ export interface FactsDeps {
   ffmpeg: () => { ffmpeg: string; ffprobe: string } | null;
   /** How a PDF is looked at; without it, only a PDF's size is known. */
   pdf?: ReadPdf;
+  /** The camera RAW reader; without it, or while it isn't installed, a
+   *  RAW file is looked at as any other picture. */
+  raw?: RawReader;
   run?: RunProgram;
   stat?: (file: string) => Promise<{ size: number; mtimeMs: number }>;
 }
+
+/** What the camera RAW reader says of a RAW file, as HeldFacts' fields. */
+export function rawHeldFacts(
+  found: RawFacts,
+): Pick<
+  HeldFacts,
+  'camera' | 'lens' | 'exposure' | 'taken' | 'width' | 'height'
+> {
+  return {
+    // Said even when the file doesn't name it, so the RAW file's own line
+    // is shown, not a plain picture's.
+    camera: cameraName(found.make, found.model) ?? '',
+    ...(shownText(found.lens) && { lens: shownText(found.lens)! }),
+    ...(exposureText(found) && { exposure: exposureText(found)! }),
+    ...(found.takenAt && { taken: found.takenAt }),
+    ...(found.width &&
+      found.height && {
+        width: found.width,
+        height: found.height,
+      }),
+  };
+}
+
+/** The largest camera preview read to draw a chip's picture from. */
+const MAX_PREVIEW_BYTES = 64 * 1024 * 1024;
+
+/** No details but the orientation, for a picture only drawn. */
+const NOTHING_KNOWN: RawFacts = {
+  make: null,
+  model: null,
+  lens: null,
+  iso: null,
+  shutter: null,
+  aperture: null,
+  focalLength: null,
+  takenAt: null,
+  gps: null,
+  width: null,
+  height: null,
+  orientation: null,
+  previews: [],
+  decodable: null,
+  decoder: null,
+};
 
 /** One file to look at, as it is held. */
 export interface LookedFile {
@@ -241,6 +313,8 @@ export interface LookedFile {
 export class Facts {
   private readonly slots = new Slots();
   private readonly known = new Map<string, HeldFacts>();
+  /** Chip pictures drawn from a RAW file's preview, by the same key. */
+  private readonly pictures = new Map<string, string | null>();
   private readonly run: RunProgram;
   private readonly stat: NonNullable<FactsDeps['stat']>;
 
@@ -260,11 +334,16 @@ export class Facts {
     };
     const info = await this.stat(file.path).catch(() => null);
     if (!info) return base;
-    const key = `${file.kind}\0${file.path}\0${info.size}\0${info.mtimeMs}`;
+    // Installing the reader, or removing it, changes what is known.
+    const raw = this.rawReader(file);
+    const key = `${file.kind}\0${file.path}\0${info.size}\0${info.mtimeMs}\0${raw ? 'raw' : ''}`;
     const kept = this.known.get(key);
     if (kept) return kept;
     let facts: HeldFacts = { ...base, size: info.size };
-    if (file.kind === 'image') {
+    const read = raw ? await this.lookInRaw(raw, file.path, signal) : null;
+    if (read) {
+      facts = { ...facts, ...read };
+    } else if (file.kind === 'image') {
       // Read by macOS's own tool, apart from main: decoding a large picture
       // here would hold up everything else.
       const output = await this.slots.run(() =>
@@ -285,6 +364,86 @@ export class Facts {
     // Stopped part way, it is read again next time.
     if (!signal.aborted) this.known.set(key, facts);
     return facts;
+  }
+
+  /** The camera RAW reader, for a held RAW file while it is installed. */
+  private rawReader(file: LookedFile): RawReader | null {
+    const raw = this.deps.raw;
+    return raw &&
+      file.kind === 'image' &&
+      !file.folder &&
+      isRawName(path.basename(file.path)) &&
+      raw.available()
+      ? raw
+      : null;
+  }
+
+  /** A RAW file's details from the reader; null if it can't say within
+   *  LOOK_MS, or fails, so it is looked at as any picture. */
+  private async lookInRaw(
+    raw: RawReader,
+    file: string,
+    signal: AbortSignal,
+  ): Promise<ReturnType<typeof rawHeldFacts> | null> {
+    const stop = AbortSignal.any([signal, AbortSignal.timeout(LOOK_MS)]);
+    const found = await this.slots
+      .run(async () =>
+        stop.aborted ? null : raw.identify(path.resolve(file), stop),
+      )
+      .catch(() => null);
+    return found && !stop.aborted ? rawHeldFacts(found) : null;
+  }
+
+  /**
+   * A RAW file's picture for the chip, from the JPEG the camera saved in
+   * it, the right way up, drawn by `draw` (Quick Look) and kept by path,
+   * size and when it changed; null without the reader, or if there is no
+   * such JPEG, so it is drawn as any picture.
+   */
+  async rawPicture(
+    file: string,
+    signal: AbortSignal,
+    draw: (jpeg: string) => Promise<string | null>,
+  ): Promise<string | null> {
+    const raw = this.rawReader({ path: file, kind: 'image' });
+    const info = raw ? await this.stat(file).catch(() => null) : null;
+    if (!raw || !info) return null;
+    const key = `${file}\0${info.size}\0${info.mtimeMs}`;
+    const kept = this.pictures.get(key);
+    if (kept !== undefined) return kept;
+    const stop = AbortSignal.any([signal, AbortSignal.timeout(LOOK_MS)]);
+    let dir: string | null = null;
+    try {
+      dir = await mkdtemp(path.join(tmpdir(), 'offlane-raw-'));
+      const work = dir;
+      const drawn = await this.slots.run(async () => {
+        if (stop.aborted) return null;
+        const taken = path.join(work, 'preview.jpg');
+        const preview = await raw.preview(path.resolve(file), taken, stop);
+        if (preview.bytes > MAX_PREVIEW_BYTES) return null;
+        const handle = await openFile(
+          taken,
+          constants.O_RDONLY | constants.O_NOFOLLOW,
+        );
+        const bytes = await readFile(handle).finally(() => handle.close());
+        const upright = jpegWithExif(
+          bytes,
+          exifFromFacts(NOTHING_KNOWN, preview.orientation),
+          preview,
+        );
+        if (!upright) return null;
+        const out = path.join(work, 'upright.jpg');
+        await writeFile(out, upright, { flag: 'wx' });
+        return stop.aborted ? null : draw(out);
+      });
+      // One stopped or out of time is tried again next time.
+      if (!stop.aborted) this.pictures.set(key, drawn);
+      return drawn;
+    } catch {
+      return null;
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 
   /** A PDF's pages, or that it is locked; nothing if the reader can't say
@@ -323,6 +482,7 @@ export class Facts {
   /** What is held was let go: nothing read is kept. */
   clear(): void {
     this.known.clear();
+    this.pictures.clear();
   }
 }
 
@@ -434,9 +594,15 @@ export async function describeHeld(
     say({ facts: looked });
   }
   if (signal.aborted) return;
+  // A RAW file's from the camera's own preview where the reader can, as
+  // Quick Look doesn't know every camera; else as any picture.
   const thumbnail =
     first.kind === 'image'
-      ? await picture?.(first.path).catch(() => null)
+      ? ((picture &&
+          (await facts.rawPicture(first.path, signal, (jpeg) =>
+            picture(jpeg).catch(() => null),
+          ))) ??
+        (await picture?.(first.path).catch(() => null)))
       : first.kind === 'video'
         ? await facts.frame(first.path, signal)
         : null;

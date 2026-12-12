@@ -153,6 +153,7 @@ import {
   toolsForFiles,
   usedFor,
 } from './actions';
+import type { RawReader } from '../engines/libraw';
 import { ActionHotkeys } from './actionHotkey';
 import { CopiedLink } from './copiedLink';
 import { LauncherDatabase } from './database';
@@ -485,6 +486,9 @@ export interface LauncherServiceDeps {
   /** Opens a held PDF to say its pages, or that it is locked. Without, only
    *  a PDF's size is known. */
   readPdf?: ReadPdf;
+  /** The camera RAW reader: a held RAW file's camera, exposure and date,
+   *  and its picture from the camera's preview, while it is installed. */
+  rawReader?: RawReader;
   /** History has changed. */
   sessionsChanged: () => void;
   /** The toolkit a tool needs that isn't installed, by name ("Media"), or
@@ -1121,6 +1125,7 @@ export function createLauncherService(
   const facts = new Facts({
     ffmpeg: deps.ffmpegTools ?? (() => null),
     pdf: deps.readPdf,
+    raw: deps.rawReader,
   });
   // What the rows for files are worked out from, wherever they were given:
   // held here, or dropped on the main window.
@@ -2514,6 +2519,7 @@ export function createLauncherService(
   const hotkeyFacts = new Facts({
     ffmpeg: deps.ffmpegTools ?? (() => null),
     pdf: deps.readPdf,
+    raw: deps.rawReader,
   });
   /** The files' sizes, added up; one that can't be read counts nothing. */
   const sizeOf = async (paths: readonly string[]) =>
@@ -2624,6 +2630,7 @@ export function createLauncherService(
   const windowFacts = new Facts({
     ffmpeg: deps.ffmpegTools ?? (() => null),
     pdf: deps.readPdf,
+    raw: deps.rawReader,
   });
 
   /** The app list: the cached one at once, scanned again in the
