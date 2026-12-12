@@ -490,6 +490,44 @@ describe('looking through a folder', () => {
     assert.ok(seen.every((one) => typeof one.mtime === 'number'));
   });
 
+  test('never reads inside the Music or TV app’s library', async () => {
+    const home = newDir();
+    tree(home, [
+      'Music/Mixes/Summer.mp3',
+      'Music/Music/Music Library.musiclibrary/Library.musicdb',
+      'Music/Music/Media.localized/Music/Artist/Song.m4a',
+      'Music/iTunes/iTunes Library.itl',
+      'Movies/TV/TV Library.tvlibrary/Library.tvdb',
+      'Movies/Holiday.mov',
+    ]);
+    const reads: string[] = [];
+    const seen: string[] = [];
+    await crawl(home, {
+      read: (folder) => {
+        reads.push(path.relative(home, folder));
+        return readFolderFromDisk(folder);
+      },
+      keeps: keepAll,
+      put: (entries) =>
+        void seen.push(...entries.map((one) => path.relative(home, one.path))),
+      unreadable: () => {},
+      stopped: () => false,
+      breathe: noBreath,
+    });
+    // Each library's folder is found by name, and nothing in it is read.
+    assert.deepEqual(reads.sort(), ['', 'Movies', 'Music', 'Music/Mixes']);
+    assert.deepEqual(seen.sort(), [
+      'Movies',
+      'Movies/Holiday.mov',
+      'Movies/TV',
+      'Music',
+      'Music/Mixes',
+      'Music/Mixes/Summer.mp3',
+      'Music/Music',
+      'Music/iTunes',
+    ]);
+  });
+
   test('what the ignore file names is left out, with all inside it', async () => {
     const home = newDir();
     tree(home, [...FIXTURE, '.offlaneignore']);

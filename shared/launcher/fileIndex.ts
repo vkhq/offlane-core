@@ -67,6 +67,16 @@ const PACKAGES = new Set([
  *  themselves, in their thousands. */
 const NEVER = new Set(['node_modules', '.git', '.Trash', '.Trashes']);
 
+/**
+ * The folders the Music and TV apps keep their libraries in, as each folder
+ * inside its parent ("Music/Music" is ~/Music/Music). macOS guards what is
+ * inside them as the media library: a look reading there without Full Disk
+ * Access made it ask the person to let Offlane use "your music, video
+ * activity and media library". Offlane never needs that, so each is listed
+ * as one folder and never looked into, whatever access it has.
+ */
+const MEDIA_LIBRARIES = new Set(['Music/Music', 'Music/iTunes', 'Movies/TV']);
+
 /** What the index does with a folder it comes to. */
 export type FolderPlan =
   /** Lists it and looks inside. */
@@ -88,13 +98,15 @@ export function isPackage(name: string): boolean {
  * What to do with the folder `name`, found inside the folder `parent` (its
  * name alone). Library caches, node_modules, .git and the Trash are never
  * listed. A package is listed but not looked into, and so is a hidden
- * folder: those hold a program's own files, not the person's.
+ * folder or a media app's library: those hold a program's own files, not
+ * the person's.
  */
 export function planFolder(name: string, parent: string): FolderPlan {
   if (NEVER.has(name)) return 'skip';
   // ~/Library/Caches, and the same in each app's container.
   if (name === 'Caches' && parent === 'Library') return 'skip';
   if (isPackage(name) || name.startsWith('.')) return 'list';
+  if (MEDIA_LIBRARIES.has(`${parent}/${name}`)) return 'list';
   return 'enter';
 }
 
@@ -339,9 +351,11 @@ export const STATUS_WATCHING_EVERY_MS = 10_000;
 /**
  * How long after the last telling a change from `before` to `after` is
  * told, in ms; null if it isn't worth telling. A new state, access found
- * or lost, a message or other folders are told at once (0); counts alone
- * wait their turn, as a look changes them with every batch it writes and
- * the person's work with every file it saves.
+ * or lost, a message or other folders are told at once (0), and so is the
+ * size once it is first known, as it is measured just after a start and
+ * Settings would show "under 1 KB" until it is told. Counts alone wait
+ * their turn, as a look changes them with every batch it writes and the
+ * person's work with every file it saves.
  */
 export function statusTelling(
   before: FileIndexStatus,
@@ -353,6 +367,7 @@ export function statusTelling(
     before.fullDiskAccess !== after.fullDiskAccess ||
     before.accessLost !== after.accessLost ||
     before.message !== after.message ||
+    (before.bytes === 0 && after.bytes > 0) ||
     before.folders.length !== after.folders.length ||
     before.folders.some((folder, at) => folder !== after.folders[at])
   ) {

@@ -69,6 +69,29 @@ describe('what the file index looks into', () => {
     assert.ok(!belongsInIndex(`${home}/.config/tool/settings.json`, home));
   });
 
+  test('the Music and TV apps’ libraries are listed, but never looked into', () => {
+    assert.equal(planFolder('Music', 'Music'), 'list');
+    assert.equal(planFolder('iTunes', 'Music'), 'list');
+    assert.equal(planFolder('TV', 'Movies'), 'list');
+    assert.equal(planFolder('Music Library.musiclibrary', 'Music'), 'list');
+    assert.equal(planFolder('TV Library.tvlibrary', 'TV'), 'list');
+    // The person's own Music and Movies folders are looked into.
+    assert.equal(planFolder('Music', 'me'), 'enter');
+    assert.equal(planFolder('Movies', 'me'), 'enter');
+    assert.equal(planFolder('Mixes', 'Music'), 'enter');
+    assert.equal(planFolder('TV', 'Projects'), 'enter');
+    assert.ok(belongsInIndex(`${home}/Music/Music`, home));
+    assert.ok(belongsInIndex(`${home}/Music/Mixes/Summer.mp3`, home));
+    for (const inside of [
+      'Music/Music/Music Library.musiclibrary',
+      'Music/Music/Media.localized/Music/Song.m4a',
+      'Music/iTunes/iTunes Library.itl',
+      'Movies/TV/Media.localized/Movies/Film.m4v',
+    ]) {
+      assert.ok(!belongsInIndex(`${home}/${inside}`, home), inside);
+    }
+  });
+
   test('a name is a package only by its extension', () => {
     assert.ok(isPackage('Notes.rtfd'));
     assert.ok(!isPackage('.app'));
@@ -330,6 +353,23 @@ describe('telling Settings how the index stands', () => {
     ] as Partial<FileIndexStatus>[]) {
       assert.equal(statusTelling(status, { ...status, ...change }), 0);
     }
+  });
+
+  test('the size, once first measured, is told at once', () => {
+    const unmeasured = { ...status, bytes: 0 };
+    assert.equal(statusTelling(unmeasured, { ...unmeasured, bytes: 8192 }), 0);
+    assert.equal(
+      statusTelling(
+        { ...unmeasured, state: 'looking' },
+        { ...unmeasured, state: 'looking', bytes: 8192 },
+      ),
+      0,
+    );
+    // Gone back to nothing, as when deleted, it is told with the state.
+    assert.equal(
+      statusTelling(status, { ...status, bytes: 0 }),
+      STATUS_WATCHING_EVERY_MS,
+    );
   });
 
   test('counts alone wait their turn: a second during a look, longer while it watches', () => {
