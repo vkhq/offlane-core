@@ -311,16 +311,52 @@ describe('leadersFirst', () => {
     assert.deepEqual(ids('music', given), ['n1', 's1', 'q1', 'f1', 't1', 'a1']);
   });
 
-  test('among tools and apps, a whole title leads a word', () => {
+  test('a whole title leads a word, then tools, apps and commands', () => {
     const given = [
       item('t1', 'tool', 'Extract Audio', ['music']),
       item('a2', 'app', 'Music Box'),
+      item('c2', 'command', 'Music Player'),
       item('a1', 'app', 'Music'),
-      item('c1', 'command', 'Music Player'),
+      item('c1', 'command', 'Music'),
     ];
-    // The app it is the title of; then the tool and the command, named by a
-    // word, in the order given; then the app named by a word.
-    assert.deepEqual(ids('music', given), ['a1', 't1', 'c1', 'a2']);
+    // The app, then the command, it is the title of; then those named by a
+    // word: the tool, the app, then the command.
+    assert.deepEqual(ids('music', given), ['a1', 'c1', 't1', 'a2', 'c2']);
+  });
+
+  test('"saf": Safari above a command that starts so', () => {
+    const given = [
+      item('c1', 'command', 'Safe Mode Help'),
+      item('a1', 'app', 'Safari'),
+    ];
+    assert.deepEqual(ids('saf', given), ['a1', 'c1']);
+  });
+
+  test('"trim": Trim Audio, a tool, above Trimmer, an app', () => {
+    const given = [
+      item('a1', 'app', 'Trimmer'),
+      item('t1', 'tool', 'Trim Audio'),
+    ];
+    assert.deepEqual(ids('trim', given), ['t1', 'a1']);
+  });
+
+  test('"downloads": the folder, then the commands that hold the word', () => {
+    const given = [
+      item('c1', 'command', 'Show Downloads'),
+      item('c2', 'command', 'Clear Downloads'),
+      item('f1', 'file', 'Downloads', ['dl', 'download']),
+    ];
+    assert.deepEqual(ids('downloads', given), ['f1', 'c1', 'c2']);
+  });
+
+  test('named as surely, settings and commands come after apps', () => {
+    const given = [
+      item('s1', 'setting', 'Display Resolution'),
+      item('c1', 'command', 'Display Off'),
+      item('a1', 'app', 'Display Menu'),
+      item('t1', 'tool', 'Display Video', ['display']),
+    ];
+    assert.deepEqual(ids('display', given), ['t1', 'a1', 's1', 'c1']);
   });
 
   test('a row matched weakly never leads one named surely', () => {

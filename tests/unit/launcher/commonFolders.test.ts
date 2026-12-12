@@ -545,13 +545,13 @@ describe('where a folder shows', () => {
     );
     const results = found.sections.find(({ heading }) => heading === 'Results');
     const ids = (results?.items ?? []).map(({ id }) => id);
-    // The launcher's own folder leads the rows named as surely; commands
-    // with a word starting with it come next, then the app that starts
+    // The launcher's own folder leads the rows named as surely; the app
+    // that starts with it comes next, then commands with a word starting
     // with it.
     assert.equal(ids[0], 'folder:downloads');
     assert.ok(
-      ids.indexOf('command:system-shut-down') <
-        ids.indexOf('app:com.example.downloader'),
+      ids.indexOf('app:com.example.downloader') <
+        ids.indexOf('command:system-shut-down'),
     );
   });
 
