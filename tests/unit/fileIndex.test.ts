@@ -92,6 +92,36 @@ describe('what the file index looks into', () => {
     }
   });
 
+  test('with Full Disk Access, the Music and TV apps’ libraries are looked into', () => {
+    assert.equal(planFolder('Music', 'Music', true), 'enter');
+    assert.equal(planFolder('iTunes', 'Music', true), 'enter');
+    assert.equal(planFolder('TV', 'Movies', true), 'enter');
+    // What is never looked into stays so, whatever the access.
+    assert.equal(
+      planFolder('Music Library.musiclibrary', 'Music', true),
+      'list',
+    );
+    assert.equal(planFolder('TV Library.tvlibrary', 'TV', true), 'list');
+    assert.equal(planFolder('.cache', 'Music', true), 'list');
+    assert.equal(planFolder('node_modules', 'Music', true), 'skip');
+    assert.equal(planFolder('Caches', 'Library', true), 'skip');
+    for (const inside of [
+      'Music/Music/Media.localized/Music/Song.m4a',
+      'Music/iTunes/iTunes Library.itl',
+      'Movies/TV/Media.localized/Movies/Film.m4v',
+    ]) {
+      assert.ok(belongsInIndex(`${home}/${inside}`, home, true), inside);
+      assert.ok(!belongsInIndex(`${home}/${inside}`, home, false), inside);
+    }
+    assert.ok(
+      !belongsInIndex(
+        `${home}/Music/Music/Music Library.musiclibrary/Library.musicdb`,
+        home,
+        true,
+      ),
+    );
+  });
+
   test('a name is a package only by its extension', () => {
     assert.ok(isPackage('Notes.rtfd'));
     assert.ok(!isPackage('.app'));

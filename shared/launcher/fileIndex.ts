@@ -72,8 +72,10 @@ const NEVER = new Set(['node_modules', '.git', '.Trash', '.Trashes']);
  * inside its parent ("Music/Music" is ~/Music/Music). macOS guards what is
  * inside them as the media library: a look reading there without Full Disk
  * Access made it ask the person to let Offlane use "your music, video
- * activity and media library". Offlane never needs that, so each is listed
- * as one folder and never looked into, whatever access it has.
+ * activity and media library". Offlane never asks for that, so without Full
+ * Disk Access each is listed as one folder and never looked into. With it,
+ * macOS asks nothing, and the person's own tracks and films in them are
+ * listed like any other files.
  */
 const MEDIA_LIBRARIES = new Set(['Music/Music', 'Music/iTunes', 'Movies/TV']);
 
@@ -98,15 +100,20 @@ export function isPackage(name: string): boolean {
  * What to do with the folder `name`, found inside the folder `parent` (its
  * name alone). Library caches, node_modules, .git and the Trash are never
  * listed. A package is listed but not looked into, and so is a hidden
- * folder or a media app's library: those hold a program's own files, not
- * the person's.
+ * folder: those hold a program's own files, not the person's. A media
+ * app's library is looked into only with Full Disk Access (`fullDisk`), as
+ * the host found it: probing inside to find out is what made macOS ask.
  */
-export function planFolder(name: string, parent: string): FolderPlan {
+export function planFolder(
+  name: string,
+  parent: string,
+  fullDisk = false,
+): FolderPlan {
   if (NEVER.has(name)) return 'skip';
   // ~/Library/Caches, and the same in each app's container.
   if (name === 'Caches' && parent === 'Library') return 'skip';
   if (isPackage(name) || name.startsWith('.')) return 'list';
-  if (MEDIA_LIBRARIES.has(`${parent}/${name}`)) return 'list';
+  if (!fullDisk && MEDIA_LIBRARIES.has(`${parent}/${name}`)) return 'list';
   return 'enter';
 }
 
@@ -115,8 +122,13 @@ export function planFolder(name: string, parent: string): FolderPlan {
  * way to it, from the folder looked in (`root`), is one it looks inside, and
  * it is not one that is never listed. `root` itself is always looked in, as
  * the person chose it. Both are absolute, with no slash at the end.
+ * `fullDisk` is whether Offlane has Full Disk Access, as for planFolder.
  */
-export function belongsInIndex(filePath: string, root: string): boolean {
+export function belongsInIndex(
+  filePath: string,
+  root: string,
+  fullDisk = false,
+): boolean {
   if (filePath === root) return true;
   if (!filePath.startsWith(root === '/' ? '/' : `${root}/`)) return false;
   const parts = filePath
@@ -126,7 +138,7 @@ export function belongsInIndex(filePath: string, root: string): boolean {
   if (parts.length === 0) return false;
   let parent = root.slice(root.lastIndexOf('/') + 1);
   for (let at = 0; at < parts.length; at++) {
-    const plan = planFolder(parts[at], parent);
+    const plan = planFolder(parts[at], parent, fullDisk);
     if (plan === 'skip') return false;
     // A package or hidden folder is listed, but nothing inside it is.
     if (plan === 'list' && at < parts.length - 1) return false;

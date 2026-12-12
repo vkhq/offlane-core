@@ -758,3 +758,75 @@ describe('“Preparing Offlane” in main search', () => {
     assert.equal(preparingLine(1), 'Listing your files · 1 so far');
   });
 });
+
+describe('the worker told of Full Disk Access', () => {
+  /** A host whose worker notes the access it was told of. */
+  function told(access: () => Promise<boolean | null>) {
+    const said: string[] = [];
+    const worker: IndexWorker = {
+      start: async (fullDisk) => {
+        said.push(`start ${fullDisk}`);
+        return true;
+      },
+      lookAgain: (fullDisk) => void said.push(`lookAgain ${fullDisk}`),
+      foldersChanged: () => {},
+      stop: async () => void said.push('stop'),
+      erase: async () => void said.push('erase'),
+    };
+    const { index } = host({
+      makeWorker: () => worker,
+      checkAccess: access,
+    });
+    return { index, said };
+  }
+
+  test('as found at the start: only a plain yes lets it look into the media libraries', async () => {
+    for (const [found, fullDisk] of [
+      [true, true],
+      [false, false],
+      [null, false],
+    ] as const) {
+      const { index, said } = told(async () => found);
+      await index.sync(true, true);
+      assert.deepEqual(said, [`start ${fullDisk}`], String(found));
+      assert.equal(index.status().fullDiskAccess, found);
+    }
+    // A check that fails is no access either.
+    const { index, said } = told(async () => {
+      throw new Error('unreadable');
+    });
+    await index.sync(true, true);
+    assert.deepEqual(said, ['start false']);
+    assert.equal(index.status().fullDiskAccess, null);
+  });
+
+  test('Look Again checks again, so access given since is followed', async () => {
+    let access: boolean | null = false;
+    const { index, said } = told(async () => access);
+    await index.sync(true, true);
+    access = true;
+    await index.lookAgain();
+    assert.deepEqual(said, ['start false', 'lookAgain true']);
+    assert.equal(index.status().fullDiskAccess, true);
+    access = false;
+    await index.lookAgain();
+    assert.deepEqual(said.at(-1), 'lookAgain false');
+    assert.equal(index.status().accessLost, true);
+  });
+
+  test('stopped while access is checked, the worker isn’t started', async () => {
+    let answer: (found: boolean) => void = () => {};
+    const { index, said } = told(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const starting = index.sync(true, true);
+    await settle();
+    await index.sync(false);
+    answer(true);
+    await starting;
+    assert.deepEqual(said, ['stop']);
+  });
+});

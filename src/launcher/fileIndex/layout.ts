@@ -97,6 +97,11 @@ export const META = {
   /** Where it has got to in macOS's changes (EventsMark, as JSON): saved
    *  only once all it covers is written. */
   events: 'events',
+  /** '1' if the last look through everything, or the one under way, had
+   *  Full Disk Access and so looked inside the media apps' libraries; '0'
+   *  if it didn't. None in an index an older Offlane made, which looked
+   *  inside them whatever its access. */
+  fullDisk: 'fullDisk',
 } as const;
 
 /** SQLite's page cache for the index, per connection: small and fixed,

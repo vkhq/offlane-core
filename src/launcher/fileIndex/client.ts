@@ -136,6 +136,9 @@ export class IndexProcess implements IndexWorker {
   private restartLater: (() => void) | null = null;
   /** What it last said of the index, kept across its restarts. */
   private last: FileIndexProgress = NOTHING_YET;
+  /** Whether Offlane has Full Disk Access, as the host last said: a
+   *  process started again is told the same. */
+  private fullDisk = false;
 
   constructor(private readonly deps: IndexProcessDeps) {
     this.clock = deps.clock ?? realClock;
@@ -327,6 +330,7 @@ export class IndexProcess implements IndexWorker {
       dir: this.deps.dir,
       home: this.deps.home,
       folders: [...this.deps.folders()],
+      fullDisk: this.fullDisk,
     });
     const said = await ready;
     if (!said && this.running === running && !running.ending) {
@@ -337,21 +341,27 @@ export class IndexProcess implements IndexWorker {
   }
 
   /** Opens the index in its process, and keeps it up to date. */
-  start(): Promise<boolean> {
+  start(fullDisk: boolean): Promise<boolean> {
     this.wanted = true;
+    this.fullDisk = fullDisk;
     // Asked for afresh: restarts lately are no reason not to try.
     this.restarts = [];
     this.cancelRestart();
     return this.open();
   }
 
-  lookAgain(): void {
+  lookAgain(fullDisk: boolean): void {
+    this.fullDisk = fullDisk;
     if (this.running) {
-      this.send(this.running, { type: 'lookAgain' });
+      this.send(this.running, { type: 'lookAgain', fullDisk });
       return;
     }
     // Left stopped after failing: the person asking tries again.
-    if (!this.restartLater) void this.start();
+    if (!this.restartLater) {
+      this.start(fullDisk).catch((error) =>
+        console.error('[launcher] The file index couldn’t restart:', error),
+      );
+    }
   }
 
   foldersChanged(): void {

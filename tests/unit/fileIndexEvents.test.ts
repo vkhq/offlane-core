@@ -37,6 +37,7 @@ import {
 import { INDEX_FILE, META } from '../../src/launcher/fileIndex/layout';
 import type { FileEvent, FileEvents } from '../../src/launcher/fileIndex/watch';
 import type { IndexEntry } from '../../src/launcher/fileIndex/writer';
+import type { KeepsFile } from '../../src/launcher/providers/ignore';
 import type { Clock } from '../../src/launcher/scheduler';
 
 const GB = 1024 ** 3;
@@ -761,5 +762,237 @@ describe('deleting the index', () => {
     // Made afresh, from a look.
     assert.ok(fresh.reads.includes(home));
     await fresh.index.stop();
+  });
+});
+
+describe('the media apps’ libraries follow Full Disk Access', () => {
+  const LIBRARY = [
+    'Music/Mixes/Summer.mp3',
+    'Music/Music/Media.localized/Music/Artist/Song.m4a',
+    'Music/iTunes/iTunes Library.itl',
+    'Movies/TV/Media.localized/Movies/Film.m4v',
+  ];
+  /** What is listed inside the three libraries. */
+  const INSIDE = [
+    'Movies/TV/Media.localized',
+    'Movies/TV/Media.localized/Movies',
+    'Movies/TV/Media.localized/Movies/Film.m4v',
+    'Music/Music/Media.localized',
+    'Music/Music/Media.localized/Music',
+    'Music/Music/Media.localized/Music/Artist',
+    'Music/Music/Media.localized/Music/Artist/Song.m4a',
+    'Music/iTunes/iTunes Library.itl',
+  ];
+  const insideLibrary = (home: string) => (folder: string) =>
+    ['Music/Music', 'Music/iTunes', 'Movies/TV'].some((library) =>
+      folder.startsWith(`${path.join(home, library)}/`),
+    ) ||
+    ['Music/Music', 'Music/iTunes', 'Movies/TV'].some(
+      (library) => folder === path.join(home, library),
+    );
+
+  /** A home with media libraries, looked through once with or without
+   *  access, by a first index that was then stopped. */
+  async function lookedWith(fullDisk: boolean) {
+    const home = path.join(newDir(), 'home');
+    tree(home, LIBRARY);
+    const dir = path.join(newDir(), 'launcher');
+    const fake = fakeEvents();
+    const first = indexer(home, dir, fake);
+    await first.index.start(fullDisk);
+    await first.index.idle();
+    await first.index.stop();
+    return { home, dir, fake, first };
+  }
+
+  /** Another indexer of the same, started a minute later: each look is
+   *  numbered by the clock, and what a look didn't see is what an earlier
+   *  number marks. */
+  function later(
+    home: string,
+    dir: string,
+    fake: ReturnType<typeof fakeEvents>,
+    extra: Partial<FileIndexerDeps> = {},
+  ) {
+    const again = indexer(home, dir, fake, extra);
+    again.clock.advance(60_000);
+    return again;
+  }
+
+  test('without it, each is listed by name and nothing inside is read', async () => {
+    const { home, dir, first } = await lookedWith(false);
+    assert.deepEqual(first.reads.filter(insideLibrary(home)), []);
+    const all = listed(dir, home);
+    for (const library of ['Music/Music', 'Music/iTunes', 'Movies/TV']) {
+      assert.ok(all.includes(library), library);
+    }
+    assert.ok(all.includes('Music/Mixes/Summer.mp3'));
+    assert.deepEqual(
+      all.filter((one) => INSIDE.includes(one)),
+      [],
+    );
+    assert.equal(meta(dir, META.fullDisk), '0');
+  });
+
+  test('with it, the tracks and films in them are listed', async () => {
+    const { home, dir, first } = await lookedWith(true);
+    assert.ok(first.reads.includes(path.join(home, 'Music/Music')));
+    const all = listed(dir, home);
+    for (const one of INSIDE) assert.ok(all.includes(one), one);
+    assert.equal(meta(dir, META.fullDisk), '1');
+  });
+
+  test('given since the last look, the next start looks inside them', async () => {
+    const { home, dir, fake } = await lookedWith(false);
+    const again = later(home, dir, fake);
+    await again.index.start(true);
+    await again.index.idle();
+    // Not carried on from macOS's changes: those never told of what is
+    // inside, as it wasn't listed.
+    assert.ok(again.reads.includes(path.join(home, 'Music/Music')));
+    const all = listed(dir, home);
+    for (const one of INSIDE) assert.ok(all.includes(one), one);
+    assert.equal(meta(dir, META.fullDisk), '1');
+    await again.index.stop();
+  });
+
+  test('lost since the last look, the next start drops what was in them, unread', async () => {
+    const { home, dir, fake } = await lookedWith(true);
+    const again = later(home, dir, fake);
+    await again.index.start(false);
+    await again.index.idle();
+    assert.ok(again.reads.includes(home), 'it looked');
+    assert.deepEqual(again.reads.filter(insideLibrary(home)), []);
+    const all = listed(dir, home);
+    assert.deepEqual(
+      all.filter((one) => INSIDE.includes(one)),
+      [],
+    );
+    assert.ok(all.includes('Music/Music'));
+    assert.ok(all.includes('Music/Mixes/Summer.mp3'));
+    assert.equal(meta(dir, META.fullDisk), '0');
+    await again.index.stop();
+  });
+
+  test('unchanged, a start carries on from macOS’s changes as before', async () => {
+    for (const fullDisk of [false, true]) {
+      const { home, dir, fake } = await lookedWith(fullDisk);
+      const again = later(home, dir, fake);
+      await again.index.start(fullDisk);
+      await again.index.idle();
+      assert.deepEqual(again.reads, [], String(fullDisk));
+      await again.index.stop();
+    }
+  });
+
+  test('a change heard inside a library is looked at only with access', async () => {
+    const { home, dir, fake } = await lookedWith(false);
+    const again = later(home, dir, fake, {
+      stat: async (filePath) => {
+        throw new Error(`${filePath} was looked at`);
+      },
+    });
+    await again.index.start(false);
+    await again.index.idle();
+    fake.tell(path.join(home, 'Music/Music/Media.localized/Music/New.m4a'));
+    again.clock.advance(SETTLE_MS);
+    await again.index.idle();
+    assert.deepEqual(again.reads, []);
+    await again.index.stop();
+  });
+
+  test('an index an older Offlane made, which looked inside them, is looked through once without access', async () => {
+    for (const fullDisk of [true, false]) {
+      const { home, dir, fake } = await lookedWith(true);
+      const sql = new DatabaseSync(path.join(dir, INDEX_FILE));
+      sql.prepare('DELETE FROM meta WHERE key = ?').run(META.fullDisk);
+      sql.close();
+      const again = later(home, dir, fake);
+      await again.index.start(fullDisk);
+      await again.index.idle();
+      assert.equal(again.reads.length > 0, !fullDisk, String(fullDisk));
+      assert.deepEqual(again.reads.filter(insideLibrary(home)), []);
+      const kept = listed(dir, home).filter((one) => INSIDE.includes(one));
+      assert.equal(kept.length, fullDisk ? INSIDE.length : 0);
+      await again.index.stop();
+    }
+  });
+
+  test('a look stopped part way with access is started afresh without it', async () => {
+    const { home, dir, fake } = await lookedWith(true);
+    // Stopped as it was about to read inside the Music library: carried on
+    // as saved, it would read there.
+    const sql = new DatabaseSync(path.join(dir, INDEX_FILE));
+    const generation = Number(meta(dir, META.looked));
+    sql.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(
+      META.look,
+      JSON.stringify({
+        generation,
+        done: [],
+        current: home,
+        pending: [path.join(home, 'Music/Music/Media.localized')],
+        unreadable: 0,
+      }),
+    );
+    sql.close();
+    assert.ok(readLookState(meta(dir, META.look)), 'the saved look is valid');
+    const again = later(home, dir, fake);
+    await again.index.start(false);
+    await again.index.idle();
+    assert.ok(again.reads.includes(home), 'started afresh');
+    assert.deepEqual(again.reads.filter(insideLibrary(home)), []);
+    assert.deepEqual(
+      listed(dir, home).filter((one) => INSIDE.includes(one)),
+      [],
+    );
+    assert.equal(meta(dir, META.look), null);
+    await again.index.stop();
+  });
+
+  test('stopped before a look with new access is saved, the next start still looks', async () => {
+    const { home, dir, fake } = await lookedWith(true);
+    let ready: (keeps: KeepsFile) => void = () => {};
+    const halted = later(home, dir, fake, {
+      keeps: () =>
+        new Promise((resolve) => {
+          ready = resolve;
+        }),
+    });
+    await halted.index.start(false);
+    // Stopped while the look reads the ignore file, before it is saved.
+    const stopping = halted.index.stop();
+    ready(() => true);
+    await stopping;
+    assert.equal(meta(dir, META.fullDisk), '1');
+    const again = later(home, dir, fake);
+    await again.index.start(false);
+    await again.index.idle();
+    assert.ok(again.reads.includes(home), 'it looked');
+    assert.deepEqual(
+      listed(dir, home).filter((one) => INSIDE.includes(one)),
+      [],
+    );
+    await again.index.stop();
+  });
+
+  test('Look Again follows access as the core found it just now', async () => {
+    const { home, dir, fake } = await lookedWith(false);
+    const again = later(home, dir, fake);
+    await again.index.start(false);
+    await again.index.idle();
+    again.index.lookAgain(true);
+    await again.index.idle();
+    for (const one of INSIDE) {
+      assert.ok(listed(dir, home).includes(one), one);
+    }
+    const before = again.reads.length;
+    again.index.lookAgain(false);
+    await again.index.idle();
+    assert.deepEqual(again.reads.slice(before).filter(insideLibrary(home)), []);
+    assert.deepEqual(
+      listed(dir, home).filter((one) => INSIDE.includes(one)),
+      [],
+    );
+    await again.index.stop();
   });
 });
