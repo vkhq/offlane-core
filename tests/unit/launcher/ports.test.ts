@@ -21,6 +21,7 @@ import {
 } from '../../../shared/launcher/portsView';
 import { isProcessItemId } from '../../../shared/launcher/processRows';
 import { readPhrase } from '../../../shared/launcher/systemPhrases';
+import { CONFIRM_MS } from '../../../shared/launcher/confirm';
 import type { RunResult } from '../../../shared/launcher/types';
 import type { GridSection, ViewPatch } from '../../../shared/launcher/views';
 import {
@@ -149,6 +150,7 @@ function setup() {
   const awake: number[] = [];
   const patches: ViewPatch[] = [];
   const ticks: (() => void)[] = [];
+  const laters = new Set<{ fn: () => void; ms: number }>();
   let stopped = 0;
   let alive = new Set(processes.map(({ pid }) => pid));
   const kill = (pid: number) => {
@@ -208,6 +210,11 @@ function setup() {
       };
     },
     now: () => NOW,
+    later: (fn, ms) => {
+      const one = { fn, ms };
+      laters.add(one);
+      return () => void laters.delete(one);
+    },
   });
   const lists = new ProcessLists([ports]);
   const run = async (
@@ -229,6 +236,7 @@ function setup() {
     awake,
     patches,
     ticks,
+    laters,
     stopped: () => stopped,
     set: (next: { entries?: PortShown[]; processes?: ProcessInfo[] }) => {
       entries = next.entries ?? entries;
@@ -596,6 +604,29 @@ describe('the view', () => {
     });
     assert.deepEqual(one.signals, [[701, 'SIGTERM']]);
     await one.ender.idle();
+  });
+
+  test('the question goes once a second press no longer counts', async () => {
+    const one = setup();
+    const { cells } = pushedCells(await one.ports.open());
+    const id = cells.get('3000')?.id ?? '';
+    await one.run(id, 'end-process');
+    const asks = () => {
+      const patch = one.patches.at(-1);
+      assert.ok(patch?.op === 'set-cells');
+      return cellsOf(patch.payload).get('3000')?.asks;
+    };
+    assert.ok(asks());
+    const [lapse] = one.laters;
+    assert.equal(lapse.ms, CONFIRM_MS);
+    lapse.fn();
+    assert.equal(asks(), undefined);
+    // The panel hiding leaves no timer behind.
+    one.laters.clear();
+    await one.run(cells.get('5432')?.id ?? '', 'end-process');
+    assert.equal(one.laters.size, 1);
+    one.ports.clear();
+    assert.equal(one.laters.size, 0);
   });
 
   test('a press elsewhere between the two asks again', async () => {
