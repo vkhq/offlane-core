@@ -1,12 +1,15 @@
-// Which files are selected in Finder, asked of Finder itself through
-// AppleScript. macOS asks the person first, once, whether Offlane may; so
-// it's only done when they turned it on in Settings › Launcher. No Electron
-// import, so unit tests can load it.
+// Which files are selected in Finder, asked of Finder itself: by an Apple
+// event from the core where macOS already allows it, which costs no program
+// started, and through AppleScript otherwise. macOS asks the person first,
+// once, whether Offlane may; so it's only done when they turned it on in
+// Settings › Launcher, and only AppleScript lets that question be shown. No
+// Electron import, so unit tests can load it.
 import path from 'node:path';
 
 import { type FileKind, fileKindOf } from '../../../shared/fileKinds';
 import type { ToolInfo } from '../../../shared/launcher/fileTools';
 import { FINDER_REFUSED_ID } from '../../../shared/launcher/finder';
+import type { LauncherNative } from '../../native/launcher';
 import { isRefusal, runOsascript, type RunScript } from '../applescript';
 
 /** More than this isn't offered: opening them would be slow, and is hardly
@@ -43,12 +46,136 @@ export async function finderSelection(
 ): Promise<string[] | 'refused' | null> {
   const { stdout, failure } = await run(SCRIPT, timeout);
   if (failure) return isRefusal(failure) ? 'refused' : null;
-  const paths = stdout
-    .replace(/\n$/, '')
-    .split('\0')
-    .filter((found) => found.startsWith('/'));
+  return keptSelection(stdout.replace(/\n$/, '').split('\0'));
+}
+
+/** What of a selection is offered: none if there are too many, or a folder
+ *  or an app among them (their paths end in "/"), as no tool takes those. */
+export function keptSelection(found: readonly string[]): string[] {
+  const paths = found.filter((one) => one.startsWith('/'));
   if (paths.length > MAX_SELECTED) return [];
-  return paths.some((found) => found.endsWith('/')) ? [] : paths;
+  return paths.some((one) => one.endsWith('/')) ? [] : paths;
+}
+
+export const FINDER_BUNDLE_ID = 'com.apple.finder';
+
+/** What of the native part Finder is asked through. */
+export type FinderNative = Pick<
+  LauncherNative,
+  'automation' | 'finderSelection'
+>;
+
+/**
+ * How Finder is asked, by what macOS says now of Offlane controlling it:
+ * by an Apple event from the core where it may; not at all where it may
+ * not; and through AppleScript where macOS would ask the person first, or
+ * can't say, as only that lets its question be shown.
+ */
+export function finderWay(
+  permission: ReturnType<LauncherNative['automation']>,
+  native: boolean,
+): 'native' | 'refused' | 'script' {
+  if (permission === 'denied') return 'refused';
+  return permission === 'granted' && native ? 'native' : 'script';
+}
+
+/** What the native question answered, as finderSelection gives it; 'script'
+ *  to ask through AppleScript instead, for any failure but a refusal or a
+ *  timeout. A question still under way, held up by Finder, isn't waited
+ *  for nor asked again. */
+export function readNativeAnswer(
+  answer: unknown,
+): string[] | 'refused' | null | 'script' {
+  if (Array.isArray(answer) && answer.every((one) => typeof one === 'string')) {
+    return keptSelection(answer);
+  }
+  if (answer === 'refused') return 'refused';
+  return answer === 'timeout' || answer === 'busy' ? null : 'script';
+}
+
+/** Which permission macOS gives Offlane over Finder; 'unknown' where the
+ *  native part can't say. */
+const finderPermission = (native: FinderNative | null) => {
+  try {
+    return native?.automation(FINDER_BUNDLE_ID) ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+};
+
+/**
+ * Finder's selection, asked without starting a program where macOS already
+ * lets Offlane, and through AppleScript otherwise, as before: the same
+ * answers as finderSelection.
+ */
+export function selectFinder(
+  native: () => FinderNative | null,
+  run: RunScript = runOsascript,
+  timeout = TIMEOUT_MS,
+): () => Promise<string[] | 'refused' | null> {
+  return async () => {
+    const mac = native();
+    const ask = mac?.finderSelection?.bind(mac);
+    const way = finderWay(finderPermission(mac), ask !== undefined);
+    if (way === 'refused') return 'refused';
+    if (way === 'native' && ask) {
+      // One that throws rather than answer is a failure like any other.
+      const answer = readNativeAnswer(
+        await (async () => ask(MAX_SELECTED + 1, timeout))().catch(
+          () => 'failed',
+        ),
+      );
+      if (answer !== 'script') return answer;
+    }
+    return finderSelection(run, timeout);
+  };
+}
+
+/** How long after the launcher is turned on Finder is first asked. */
+export const WARM_AFTER_MS = 5000;
+
+/**
+ * Finder answers its first question slowest: asked once, quietly, a little
+ * after the launcher is turned on, so that the person's first show doesn't
+ * pay for it. Only while asking Finder is turned on, macOS already allows
+ * it, and Finder runs (it is never started); the answer is for nothing.
+ */
+export class FinderWarmUp {
+  private timer: unknown = null;
+  private done = false;
+
+  constructor(
+    private readonly wanted: () => boolean,
+    private readonly native: () => FinderNative | null,
+    private readonly setTimer: (fn: () => void, ms: number) => unknown = (
+      fn,
+      ms,
+    ) => setTimeout(fn, ms).unref(),
+    private readonly clearTimer: (timer: unknown) => void = (timer) =>
+      clearTimeout(timer as ReturnType<typeof setTimeout>),
+  ) {}
+
+  start(): void {
+    if (this.done || this.timer !== null) return;
+    this.timer = this.setTimer(() => {
+      this.timer = null;
+      this.warm();
+    }, WARM_AFTER_MS);
+  }
+
+  stop(): void {
+    if (this.timer !== null) this.clearTimer(this.timer);
+    this.timer = null;
+  }
+
+  private warm(): void {
+    if (!this.wanted()) return;
+    const mac = this.native();
+    if (!mac?.finderSelection || finderPermission(mac) !== 'granted') return;
+    this.done = true;
+    const ask = mac.finderSelection.bind(mac);
+    void (async () => ask(1, TIMEOUT_MS, true))().catch(() => undefined);
+  }
 }
 
 /** Has macOS ask the person now, as they turn the setting on, rather than

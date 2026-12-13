@@ -8,6 +8,9 @@
 #import <Carbon/Carbon.h>
 #include <node_api.h>
 
+#include <string>
+#include <vector>
+
 // ---- Node-API helpers
 
 static napi_value Null(napi_env env) { napi_value v; napi_get_null(env, &v); return v; }
@@ -293,6 +296,175 @@ static napi_value Automation(napi_env env, napi_callback_info info) {
   }
 }
 
+// ---- What is selected in Finder
+
+// One question at a time: a Finder that hangs holds one worker thread for
+// the timeout at most, and further questions are answered "busy" meanwhile
+// rather than queued behind it. Set and cleared on Node's thread only.
+static bool finderAsking = false;
+
+struct FinderAsk {
+  pid_t pid = 0;
+  long ticks = 0;
+  NSUInteger max = 0;
+  std::vector<std::string> paths;
+  // Why there are no paths: "refused", "timeout" or "failed"; null with them.
+  const char *why = nullptr;
+  napi_deferred deferred = nullptr;
+  napi_async_work work = nullptr;
+};
+
+// Finder's `selection` property of the application itself, as an object
+// specifier, which is what `get selection` sends.
+static NSAppleEventDescriptor *FinderSelectionSpecifier() {
+  NSAppleEventDescriptor *record = [NSAppleEventDescriptor recordDescriptor];
+  [record setDescriptor:[NSAppleEventDescriptor descriptorWithTypeCode:cProperty] forKeyword:keyAEDesiredClass];
+  [record setDescriptor:[NSAppleEventDescriptor nullDescriptor] forKeyword:keyAEContainer];
+  [record setDescriptor:[NSAppleEventDescriptor descriptorWithEnumCode:formPropertyID] forKeyword:keyAEKeyForm];
+  // 'sele' is the selection property.
+  [record setDescriptor:[NSAppleEventDescriptor descriptorWithTypeCode:'sele'] forKeyword:keyAEKeyData];
+  return [record coerceToDescriptorType:typeObjectSpecifier];
+}
+
+// On a worker thread: NSAppleScript isn't safe off the main thread, so the
+// event is built by hand. Sent to Finder's process, never by its bundle id,
+// so it can't start Finder; never lets macOS ask the person anything.
+static void AskFinder(napi_env env, void *data) {
+  FinderAsk *ask = static_cast<FinderAsk *>(data);
+  @autoreleasepool {
+    NSAppleEventDescriptor *target = [NSAppleEventDescriptor descriptorWithProcessIdentifier:ask->pid];
+    NSAppleEventDescriptor *specifier = FinderSelectionSpecifier();
+    if (!target || !specifier) { ask->why = "failed"; return; }
+    NSAppleEventDescriptor *event = [NSAppleEventDescriptor appleEventWithEventClass:kAECoreSuite
+                                                                             eventID:kAEGetData
+                                                                    targetDescriptor:target
+                                                                            returnID:kAutoGenerateReturnID
+                                                                       transactionID:kAnyTransactionID];
+    [event setParamDescriptor:specifier forKeyword:keyDirectObject];
+    // As an alias list ('alst'), as `selection as alias list` asks: each
+    // item a file, not Finder's own description of one.
+    [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithTypeCode:'alst'] forKeyword:keyAERequestedType];
+    AppleEvent reply = {typeNull, nullptr};
+    OSStatus sent = AESendMessage(event.aeDesc, &reply,
+                                  kAEWaitReply | kAENeverInteract | kAEDoNotPromptForUserConsent, ask->ticks);
+    // Owns the reply from here, and disposes of it.
+    NSAppleEventDescriptor *answer = [[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:&reply];
+    if (sent == noErr) {
+      NSAppleEventDescriptor *error = [answer paramDescriptorForKeyword:keyErrorNumber];
+      if (error) sent = error.int32Value;
+    }
+    if (sent == errAEEventNotPermitted) { ask->why = "refused"; return; }
+    if (sent == errAETimeout) { ask->why = "timeout"; return; }
+    if (sent != noErr) { ask->why = "failed"; return; }
+    // An answer with nothing in it: nothing is selected.
+    NSAppleEventDescriptor *list = [answer paramDescriptorForKeyword:keyDirectObject];
+    if (!list) return;
+    // One file may come on its own, not in a list.
+    bool isList = list.descriptorType == typeAEList;
+    NSInteger count = isList ? list.numberOfItems : 1;
+    for (NSInteger at = 1; at <= count && (NSUInteger)(at - 1) < ask->max; at++) {
+      NSAppleEventDescriptor *item = isList ? [list descriptorAtIndex:at] : list;
+      NSURL *url = item.fileURLValue;
+      NSString *path = url.path;
+      if (!path.length || !path.UTF8String) { ask->why = "failed"; ask->paths.clear(); return; }
+      // A folder or an app ends in "/", as AppleScript gives it, so the
+      // rule against them is kept in one place, beside the script's.
+      NSNumber *folder = nil;
+      bool isFolder = url.hasDirectoryPath ||
+                      ([url getResourceValue:&folder forKey:NSURLIsDirectoryKey error:nil] && folder.boolValue);
+      std::string one(path.UTF8String);
+      if (isFolder && one.back() != '/') one += '/';
+      ask->paths.push_back(one);
+    }
+  }
+}
+
+static void AskedFinder(napi_env env, napi_status status, void *data) {
+  FinderAsk *ask = static_cast<FinderAsk *>(data);
+  napi_value answer;
+  const char *why = status != napi_ok ? "failed" : ask->why;
+  if (why) {
+    napi_create_string_utf8(env, why, NAPI_AUTO_LENGTH, &answer);
+  } else {
+    napi_create_array_with_length(env, ask->paths.size(), &answer);
+    uint32_t place = 0;
+    for (const std::string &one : ask->paths) {
+      napi_value path;
+      napi_create_string_utf8(env, one.c_str(), one.size(), &path);
+      napi_set_element(env, answer, place++, path);
+    }
+  }
+  napi_resolve_deferred(env, ask->deferred, answer);
+  napi_delete_async_work(env, ask->work);
+  finderAsking = false;
+  delete ask;
+}
+
+// finderSelection(max, timeoutMs, warm): a promise of the paths selected in
+// Finder, at most `max`, each folder's ending in "/"; none unless Finder is
+// in front; or of why not: "refused", "timeout", "busy" or "failed". With
+// `warm`, Finder is asked whether or not it is in front, only if it runs,
+// to have the first question's cost paid early. Doesn't ask macOS whether
+// Offlane may: automation() says that first.
+static napi_value FinderSelection(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    napi_value argv[3];
+    size_t argc = Args(env, info, argv, 3);
+    FinderAsk *ask = new FinderAsk();
+    napi_value promise;
+    napi_create_promise(env, &ask->deferred, &promise);
+    double max = 0, timeout = 0;
+    bool warm = false;
+    bool ok = argc >= 2 && napi_get_value_double(env, argv[0], &max) == napi_ok && max >= 1 &&
+              napi_get_value_double(env, argv[1], &timeout) == napi_ok && timeout > 0;
+    if (ok && argc >= 3) napi_get_value_bool(env, argv[2], &warm);
+    if (ok) {
+      ask->max = max < 10000 ? (NSUInteger)max : 10000;
+      // Never longer than ten seconds, whatever is asked; in ticks, a
+      // sixtieth of a second each.
+      double ms = timeout < 10000 ? timeout : 10000;
+      ask->ticks = (long)(ms * 60 / 1000) > 0 ? (long)(ms * 60 / 1000) : 1;
+    }
+    const char *why = !ok ? "failed" : finderAsking ? "busy" : nullptr;
+    if (!why) {
+      // Asked here, on Node's thread, as frontmostApp is: Finder isn't
+      // asked at all unless it is in front, or, to warm up, running.
+      NSRunningApplication *finder = nil;
+      if (warm) {
+        finder = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.finder"].firstObject;
+      } else {
+        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+        if ([front.bundleIdentifier isEqualToString:@"com.apple.finder"]) finder = front;
+      }
+      ask->pid = finder ? finder.processIdentifier : 0;
+    }
+    if (!why && ask->pid <= 0) {
+      napi_value none;
+      napi_create_array(env, &none);
+      napi_resolve_deferred(env, ask->deferred, none);
+      delete ask;
+      return promise;
+    }
+    napi_value name;
+    napi_create_string_utf8(env, "finderSelection", NAPI_AUTO_LENGTH, &name);
+    if (!why && (napi_create_async_work(env, nullptr, name, AskFinder, AskedFinder, ask, &ask->work) != napi_ok ||
+                 napi_queue_async_work(env, ask->work) != napi_ok)) {
+      if (ask->work) napi_delete_async_work(env, ask->work);
+      why = "failed";
+    }
+    if (why) {
+      napi_value answer;
+      napi_create_string_utf8(env, why, NAPI_AUTO_LENGTH, &answer);
+      napi_resolve_deferred(env, ask->deferred, answer);
+      delete ask;
+      return promise;
+    }
+    // Cleared as the answer is given, on this thread too.
+    finderAsking = true;
+    return promise;
+  }
+}
+
 // The keyboard's input sources (input_source.mm).
 void RegisterInputSource(napi_env env, napi_value exports);
 // The apps that run, and hiding and quitting one (app_control.mm).
@@ -352,7 +524,7 @@ NAPI_MODULE_INIT() {
       {"changeCount", ChangeCount}, {"readItems", ReadItems}, {"writeItems", WriteItems}, {"filePaths", FilePaths},
       {"frontmostApp", FrontmostApp}, {"windowBounds", WindowBounds}, {"activate", Activate}, {"dragState", DragState},
       {"selectedText", SelectedText}, {"postKeys", PostKeys}, {"secureInput", SecureInput},
-      {"automation", Automation}};
+      {"automation", Automation}, {"finderSelection", FinderSelection}};
   for (const auto &one : all) {
     napi_value fn;
     napi_create_function(env, one.name, NAPI_AUTO_LENGTH, one.fn, nullptr, &fn);

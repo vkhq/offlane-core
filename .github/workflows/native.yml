@@ -17,6 +17,7 @@ on:
       - 'scripts/build-keychain-item.sh'
       - 'scripts/build-file-index.sh'
       - 'tests/native/fileIndex.test.ts'
+      - 'tests/native/launcherNative.test.ts'
       - 'src/lifecycle/launcherSecret.ts'
       - 'tests/peer-addon.test.ts'
       - 'tests/native-peer.test.ts'
@@ -106,6 +107,10 @@ jobs:
         env:
           OFFLANE_FILE_INDEX_ADDON: ${{ github.workspace }}/native-out/file_index.node
         run: node --import tsx --test tests/native/fileIndex.test.ts
+      - name: The launcher's native part on this Mac
+        env:
+          OFFLANE_LAUNCHER_ADDON: ${{ github.workspace }}/native-out/launcher_native.node
+        run: node --import tsx --test tests/native/launcherNative.test.ts
       - name: The helper starts and answers on this Mac
         run: |
           cp native-out/offlane-helper src/native/offlane-helper

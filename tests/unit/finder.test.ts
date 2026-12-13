@@ -3,10 +3,17 @@ import { describe, test } from 'node:test';
 
 import {
   askForFinder,
+  type FinderNative,
   FinderSelection,
   finderSelection,
+  FinderWarmUp,
+  finderWay,
+  keptSelection,
   MAX_SELECTED,
+  readNativeAnswer,
+  selectFinder,
   selectionForTool,
+  WARM_AFTER_MS,
 } from '../../src/launcher/providers/finder';
 import type { RunScript } from '../../src/launcher/applescript';
 import { actionTitle, checkRunRequest } from '../../shared/launcher/commands';
@@ -232,4 +239,231 @@ test('the row that helps when macOS refused', () => {
   const request = { itemId: FINDER_REFUSED_ID, action: 'open', query: '' };
   assert.equal(checkRunRequest(request, new Set()), null);
   assert.ok(checkRunRequest(request, new Set(), new Set([FINDER_REFUSED_ID])));
+});
+
+describe('asking Finder without starting a program', () => {
+  type Permission = 'granted' | 'denied' | 'unasked' | 'unknown';
+  /** A native part that answers as told, and counts what it was asked. */
+  const fake = (
+    permission: Permission,
+    answer: unknown = ['/a/one.png'],
+    has = true,
+  ) => {
+    const asked: { max: number; timeout: number; warm?: boolean }[] = [];
+    const native: FinderNative = {
+      automation: () => permission,
+      ...(has && {
+        finderSelection: async (
+          max: number,
+          timeout: number,
+          warm?: boolean,
+        ) => {
+          asked.push({ max, timeout, ...(warm !== undefined && { warm }) });
+          if (answer instanceof Error) throw answer;
+          return answer;
+        },
+      }),
+    };
+    return { native, asked };
+  };
+  /** AppleScript, counted. */
+  const script = (stdout = '/a/script.png\0') => {
+    const runs = { count: 0 };
+    const run: RunScript = async () => {
+      runs.count += 1;
+      return { stdout, failure: null };
+    };
+    return { run, runs };
+  };
+
+  test('each permission answer has its own way', () => {
+    assert.equal(finderWay('granted', true), 'native');
+    assert.equal(finderWay('granted', false), 'script');
+    assert.equal(finderWay('denied', true), 'refused');
+    assert.equal(finderWay('denied', false), 'refused');
+    assert.equal(finderWay('unasked', true), 'script');
+    assert.equal(finderWay('unknown', true), 'script');
+  });
+
+  test('allowed: asked in the core, and AppleScript isn’t started', async () => {
+    const { native, asked } = fake('granted');
+    const { run, runs } = script();
+    assert.deepEqual(await selectFinder(() => native, run)(), ['/a/one.png']);
+    assert.deepEqual(asked, [{ max: MAX_SELECTED + 1, timeout: 1500 }]);
+    assert.equal(runs.count, 0);
+  });
+
+  test('refused by macOS: Finder isn’t asked at all', async () => {
+    const { native, asked } = fake('denied');
+    const { run, runs } = script();
+    assert.equal(await selectFinder(() => native, run)(), 'refused');
+    assert.deepEqual([asked.length, runs.count], [0, 0]);
+  });
+
+  test('not asked yet, or unknown: AppleScript, as before', async () => {
+    for (const permission of ['unasked', 'unknown'] as const) {
+      const { native, asked } = fake(permission);
+      const { run, runs } = script();
+      assert.deepEqual(await selectFinder(() => native, run)(), [
+        '/a/script.png',
+      ]);
+      assert.deepEqual([asked.length, runs.count], [0, 1]);
+    }
+  });
+
+  test('no native part, or an older one: AppleScript', async () => {
+    const { run, runs } = script();
+    assert.deepEqual(await selectFinder(() => null, run)(), ['/a/script.png']);
+    const { native } = fake('granted', [], false);
+    assert.deepEqual(await selectFinder(() => native, run)(), [
+      '/a/script.png',
+    ]);
+    assert.equal(runs.count, 2);
+  });
+
+  test('any other failure falls back to AppleScript', async () => {
+    for (const answer of ['failed', 'what', 42, null, new Error('no')]) {
+      const { native, asked } = fake('granted', answer);
+      const { run, runs } = script();
+      assert.deepEqual(await selectFinder(() => native, run)(), [
+        '/a/script.png',
+      ]);
+      assert.deepEqual([asked.length, runs.count], [1, 1]);
+    }
+    const throwing: FinderNative = {
+      automation: () => {
+        throw new Error('no');
+      },
+    };
+    const { run, runs } = script();
+    assert.deepEqual(await selectFinder(() => throwing, run)(), [
+      '/a/script.png',
+    ]);
+    assert.equal(runs.count, 1);
+  });
+
+  test('a native part that throws rather than answer: AppleScript', async () => {
+    const native: FinderNative = {
+      automation: () => 'granted',
+      finderSelection: () => {
+        throw new Error('no');
+      },
+    };
+    const { run, runs } = script();
+    assert.deepEqual(await selectFinder(() => native, run)(), [
+      '/a/script.png',
+    ]);
+    assert.equal(runs.count, 1);
+  });
+
+  test('a refusal, a timeout, or a question still under way: no fallback', async () => {
+    for (const [answer, wanted] of [
+      ['refused', 'refused'],
+      ['timeout', null],
+      ['busy', null],
+    ] as const) {
+      const { native } = fake('granted', answer);
+      const { run, runs } = script();
+      assert.equal(await selectFinder(() => native, run)(), wanted);
+      // A Finder that hangs isn't asked again another way meanwhile.
+      assert.equal(runs.count, 0);
+    }
+  });
+
+  test('the same rule against folders, apps and too many', () => {
+    assert.deepEqual(readNativeAnswer(['/a/b.png', '/a/c.pdf']), [
+      '/a/b.png',
+      '/a/c.pdf',
+    ]);
+    assert.deepEqual(readNativeAnswer(['/a/b.png', '/a/folder/']), []);
+    assert.deepEqual(readNativeAnswer(['/Applications/Mail.app/']), []);
+    assert.deepEqual(
+      readNativeAnswer(Array(MAX_SELECTED + 1).fill('/a/b.png')),
+      [],
+    );
+    assert.equal(
+      (readNativeAnswer(Array(MAX_SELECTED).fill('/a/b.png')) as string[])
+        .length,
+      MAX_SELECTED,
+    );
+    assert.deepEqual(readNativeAnswer([]), []);
+    assert.equal(readNativeAnswer(['/a', 3]), 'script');
+    assert.deepEqual(keptSelection(['', '/a.png', 'relative']), ['/a.png']);
+  });
+});
+
+describe('FinderWarmUp', () => {
+  const make = (
+    permission: 'granted' | 'denied' | 'unasked' | 'unknown',
+    state = { on: true },
+    has = true,
+  ) => {
+    const timers: { fn: () => void; ms: number; cleared: boolean }[] = [];
+    const asked: unknown[][] = [];
+    const native: FinderNative = {
+      automation: () => permission,
+      ...(has && {
+        finderSelection: async (...args: unknown[]) => {
+          asked.push(args);
+          return [];
+        },
+      }),
+    };
+    const warm = new FinderWarmUp(
+      () => state.on,
+      () => native,
+      (fn, ms) => {
+        const timer = { fn, ms, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      (timer) => {
+        (timer as { cleared: boolean }).cleared = true;
+      },
+    );
+    const fire = () => {
+      for (const timer of timers.splice(0)) if (!timer.cleared) timer.fn();
+    };
+    return { warm, timers, asked, fire };
+  };
+
+  test('asks once, quietly, a little after it starts', () => {
+    const { warm, timers, asked, fire } = make('granted');
+    warm.start();
+    warm.start();
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0]!.ms, WARM_AFTER_MS);
+    assert.equal(asked.length, 0);
+    fire();
+    // Only one, of Finder only if it runs, and for one item.
+    assert.deepEqual(asked, [[1, 1500, true]]);
+    warm.stop();
+    warm.start();
+    assert.equal(timers.length, 0);
+  });
+
+  test('not unless asking Finder is on and macOS allows it', () => {
+    for (const permission of ['denied', 'unasked', 'unknown'] as const) {
+      const { warm, asked, fire } = make(permission);
+      warm.start();
+      fire();
+      assert.equal(asked.length, 0);
+    }
+    const off = make('granted', { on: false });
+    off.warm.start();
+    off.fire();
+    assert.equal(off.asked.length, 0);
+    const old = make('granted', { on: true }, false);
+    old.warm.start();
+    old.fire();
+    assert.equal(old.asked.length, 0);
+  });
+
+  test('turned off before it is due: nothing is asked', () => {
+    const { warm, asked, fire } = make('granted');
+    warm.start();
+    warm.stop();
+    fire();
+    assert.equal(asked.length, 0);
+  });
 });
