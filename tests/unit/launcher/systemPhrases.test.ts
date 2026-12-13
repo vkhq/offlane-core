@@ -183,7 +183,8 @@ const NOT: string[] = [
   'laptop',
   'sleep',
   'sleep displays',
-  'sleep in 30 min',
+  // Sleep Later's needs a time it can read.
+  'sleep in soon',
   'awake now please',
   'keep',
   'portrait',

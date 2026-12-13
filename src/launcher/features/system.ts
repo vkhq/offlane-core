@@ -315,6 +315,20 @@ export class SystemCommands {
     }
   }
 
+  // ---- Asked for earlier: Sleep Later, as it comes due
+
+  /** Puts the Mac to sleep now, with nothing asked. */
+  async sleepNow(): Promise<void> {
+    await this.program('/usr/bin/pmset', ['sleepnow']);
+  }
+
+  /** Shuts the Mac down now, with nothing asked: Offlane quits first, as
+   *  Shut Down's own row does. */
+  shutDownNow(): void {
+    this.scriptApart(ENDINGS['command:system-shut-down'].script);
+    this.deps.quit();
+  }
+
   /** One of the app's own windows, once the panel is out of its way. */
   private async openWindow(window: AppWindow): Promise<RunDone> {
     const { openWindow } = this.deps;

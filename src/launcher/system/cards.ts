@@ -12,6 +12,7 @@ import { DISK_SPACE } from './diskSpace';
 import { MY_IP } from './myIp';
 import { UPTIME } from './uptime';
 import { UUID } from './uuid';
+import { SLEEP_LATER } from './sleepLater';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -27,4 +28,6 @@ export const CARDS: readonly Card[] = [
   UPTIME,
   BATTERY,
   UUID,
+  // Small actions.
+  SLEEP_LATER,
 ];
