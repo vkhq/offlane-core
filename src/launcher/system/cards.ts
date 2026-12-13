@@ -22,6 +22,7 @@ import { CHECKSUM } from './checksum';
 import { MAC_DETAILS } from './macDetails';
 import { IS_DOWN } from './isDown';
 import { CAME_FROM } from './cameFrom';
+import { WAKES } from './wakes';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -49,4 +50,5 @@ export const CARDS: readonly Card[] = [
   // Questions about the network and the Mac.
   IS_DOWN,
   CAME_FROM,
+  WAKES,
 ];
