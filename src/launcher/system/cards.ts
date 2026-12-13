@@ -34,6 +34,7 @@ import { SAME_FILES } from './sameFiles';
 import { FILE_SWITCHES_CARD } from './fileSwitches';
 import { RESHAPE } from './reshape';
 import { READ_ALOUD } from './readAloud';
+import { TIMED_SCREENSHOT } from './timedScreenshot';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -73,4 +74,5 @@ export const CARDS: readonly Card[] = [
   FILE_SWITCHES_CARD,
   RESHAPE,
   READ_ALOUD,
+  TIMED_SCREENSHOT,
 ];
