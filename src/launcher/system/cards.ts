@@ -32,6 +32,7 @@ import { SERVERS } from './servers';
 import { RESET_PERMISSION } from './resetPermission';
 import { SAME_FILES } from './sameFiles';
 import { FILE_SWITCHES_CARD } from './fileSwitches';
+import { RESHAPE } from './reshape';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -69,4 +70,5 @@ export const CARDS: readonly Card[] = [
   RESET_PERMISSION,
   SAME_FILES,
   FILE_SWITCHES_CARD,
+  RESHAPE,
 ];
