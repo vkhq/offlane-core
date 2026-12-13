@@ -523,3 +523,45 @@ describe('moving a cut to the quietest moment near it', () => {
     assert.ok(MIN_KEPT > 0);
   });
 });
+
+describe('a sound the engine passed over, before a cut', () => {
+  // "one", a pause, an "um" it didn't name, a pause, "two", "three".
+  const words = [word('one', 0, 0.5), word('two', 2, 2.5), word('three', 3, 4)];
+  const rate = 200;
+  const levelsWith = (...loud: [number, number][]) => ({
+    rate,
+    levels: Float32Array.from({ length: 4 * rate }, (_, index) =>
+      loud.some(([from, to]) => index / rate >= from && index / rate < to)
+        ? 0.2
+        : 0.001,
+    ),
+  });
+  const said: [number, number][] = [
+    [0, 0.5],
+    [2, 2.5],
+    [3, 4],
+  ];
+
+  test('goes with the words deleted after it', () => {
+    const [kept] = keptRanges(words, [1], 4, levelsWith(...said, [1, 1.4]));
+    assert.ok(kept.end > 0.5 && kept.end <= 1, String(kept.end));
+  });
+
+  test('stays where the word after it is kept', () => {
+    const kept = keptRanges(words, [2], 4, levelsWith(...said, [1, 1.4]));
+    assert.equal(kept.length, 1);
+    assert.ok(kept[0].end >= 2.5, String(kept[0].end));
+  });
+
+  test('is nothing where the pause is quiet, or too short to be one', () => {
+    for (const click of [[], [[1, 1.02]]] as [number, number][][]) {
+      const [kept] = keptRanges(words, [1], 4, levelsWith(...said, ...click));
+      assert.ok(kept.end >= 1.9, String(kept.end));
+    }
+  });
+
+  test('isn’t guessed at where nothing parts it from the word before', () => {
+    const [kept] = keptRanges(words, [1], 4, levelsWith([0, 4]));
+    assert.ok(kept.end >= 1.9, String(kept.end));
+  });
+});
