@@ -29,6 +29,7 @@ import { NEARBY } from './nearby';
 import { PRINTING } from './printing';
 import { SSH_KEY } from './sshKey';
 import { SERVERS } from './servers';
+import { RESET_PERMISSION } from './resetPermission';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -63,4 +64,5 @@ export const CARDS: readonly Card[] = [
   PRINTING,
   SSH_KEY,
   SERVERS,
+  RESET_PERMISSION,
 ];
