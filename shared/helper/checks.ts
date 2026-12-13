@@ -64,6 +64,16 @@ import {
   checkRecordRequest,
   recordLine,
 } from '../capture/recordChecks';
+import {
+  checkAccessRequest,
+  checkAccessResult,
+  checkAddRequest,
+  checkAddResult,
+  checkEventsRequest,
+  checkEventsResult,
+  checkListRequest,
+  checkListResult,
+} from '../agenda/checks';
 
 /** Limits on requests, generous for real use and small enough that a
  *  mistake can't hand the helper something enormous. */
@@ -406,6 +416,10 @@ const requestChecks: {
   'capture-pick': (raw) => checkPickRequest(raw),
   'capture-take': (raw) => checkTakeRequest(raw, checkHelperPath),
   'join-recording': (raw) => checkJoinRequest(raw, checkHelperPath),
+  'calendar-access': (raw) => checkAccessRequest(raw),
+  'calendar-list': (raw) => checkListRequest(raw),
+  'calendar-events': (raw) => checkEventsRequest(raw),
+  'calendar-add': (raw) => checkAddRequest(raw),
 };
 
 /** A place's name, as asked about or as Maps calls it, or undefined. */
@@ -796,6 +810,10 @@ const resultChecks: {
   'capture-pick': (raw, request) => checkPicked(raw, request),
   'capture-take': (raw, request) => checkTaken(raw, request),
   'join-recording': (raw) => checkJoined(raw),
+  'calendar-access': (raw) => checkAccessResult(raw),
+  'calendar-list': (raw) => checkListResult(raw),
+  'calendar-events': (raw) => checkEventsResult(raw),
+  'calendar-add': (raw) => checkAddResult(raw),
 };
 
 /** A video the helper made: how long it lasts. */

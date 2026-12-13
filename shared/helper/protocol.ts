@@ -10,6 +10,12 @@
 // Paths in requests are absolute and always made by main, never taken from
 // a page. Pure: no Electron, Node or React here.
 
+import type {
+  CalendarAccess,
+  CalendarInfo,
+  EventWhen,
+  HelperEvent,
+} from '../agenda/types';
 import type { ScrollLine, ScrollRequest } from '../capture/scroll';
 import type { RecordingEnd } from '../capture/recording';
 import type { Rect } from '../capture/types';
@@ -41,7 +47,11 @@ export type HelperCommand =
   | 'travel-time'
   | 'capture-pick'
   | 'capture-take'
-  | 'join-recording';
+  | 'join-recording'
+  | 'calendar-access'
+  | 'calendar-list'
+  | 'calendar-events'
+  | 'calendar-add';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
@@ -68,6 +78,10 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capture-pick',
   'capture-take',
   'join-recording',
+  'calendar-access',
+  'calendar-list',
+  'calendar-events',
+  'calendar-add',
 ];
 
 /** What the helper can be asked to watch: it then writes a line each time
@@ -491,6 +505,23 @@ export type HelperRequests = {
   /** The parts of a recording, in order, joined into one file at `out`
    *  without making the picture or sound again. */
   'join-recording': { parts: string[]; out: string };
+  /** Whether Offlane may use the person's calendars; with `ask`, macOS
+   *  asks the person first, if they never were or allowed adding only.
+   *  Sent only when the person asks for it. */
+  'calendar-access': { ask: boolean };
+  /** The person's calendars. Never asks. */
+  'calendar-list': Record<string, never>;
+  /** Every event from `from` to `to` (ms since 1970) in the calendars
+   *  with these ids, or in all of them for null. Never asks. */
+  'calendar-events': { from: number; to: number; calendars: string[] | null };
+  /** Adds one event, to the calendar with this id, or to the one macOS
+   *  adds new events to for null. Never asks. */
+  'calendar-add': {
+    title: string;
+    location: string | null;
+    when: EventWhen;
+    calendar: string | null;
+  };
 };
 
 /** What a capture takes: an area of a display, in points from its top
@@ -583,6 +614,13 @@ export type HelperResults = {
   };
   /** How long the file made lasts. */
   'join-recording': { seconds: number };
+  'calendar-access': { access: CalendarAccess };
+  'calendar-list': { calendars: CalendarInfo[] };
+  /** In the order they start. `truncated` where there were more than one
+   *  answer can hold. */
+  'calendar-events': { events: HelperEvent[]; truncated: boolean };
+  /** The id EventKit gave the event, and the calendar it went to. */
+  'calendar-add': { id: string; calendar: string };
 };
 
 /** The longest line main reads from the helper, in bytes. */
@@ -673,6 +711,15 @@ export function helperTimeoutMs<C extends HelperCommand>(
       const { ask } = request as HelperRequests['microphone-access'];
       return ask ? 10 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
     }
+    case 'calendar-access': {
+      // The person may take a while to answer macOS, as with the
+      // microphone.
+      const { ask } = request as HelperRequests['calendar-access'];
+      return ask ? 10 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
+    }
+    case 'calendar-events':
+      // The first read after the Mac starts waits for Calendar's own store.
+      return 2 * BASE_TIMEOUT_MS;
     case 'capture-pick':
       // The person picks at their own pace.
       return 20 * BASE_TIMEOUT_MS;

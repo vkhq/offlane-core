@@ -187,7 +187,7 @@ const HOLIDAYS: Record<string, [number, number]> = {
 };
 
 /** Which year a date without one is in. */
-type Lean = 'next' | 'last' | 'this';
+export type Lean = 'next' | 'last' | 'this';
 
 /** A date that there is: not 31 February. */
 function dateAt(year: number, month: number, day: number): Day | null {
@@ -237,7 +237,7 @@ const fullYear = (text: string) =>
   text.length === 2 ? 2000 + Number(text) : Number(text);
 
 /** The day some text names; null if it names none. */
-function dateOf(
+export function dateOf(
   text: string,
   today: Day,
   locale: string | undefined,

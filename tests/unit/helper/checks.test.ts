@@ -137,6 +137,15 @@ describe('helper requests', () => {
         ],
         out: '/a/0b6c3f1e-7a1d-4c3e-9f5a-2b8d4e6f1a2c.mov',
       },
+      'calendar-access': { ask: false },
+      'calendar-list': {},
+      'calendar-events': { from: 0, to: 86_400_000, calendars: ['A-1'] },
+      'calendar-add': {
+        title: 'Lunch',
+        location: null,
+        when: { kind: 'all-day', day: '2026-12-25', days: 1 },
+        calendar: null,
+      },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(

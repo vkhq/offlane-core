@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // offlane-helper: gives Offlane macOS's own text recognition, subject
-// lifting, speech, translation, on-device language model, sound devices and
-// Maps' travel times. Started once per request as `offlane-helper <command>`;
+// lifting, speech, translation, on-device language model, sound devices,
+// Maps' travel times and the person's calendars. Started once per request as `offlane-helper <command>`;
 // the request is one JSON line on stdin, and the answers are JSON lines on
 // stdout (see
 // shared/helper/protocol.ts): progress, segments, then one result or one
