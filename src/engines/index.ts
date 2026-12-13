@@ -182,3 +182,13 @@ export function firstEngineFor(
 ): EngineOffer | null {
   return current ? current.first(area, name) : null;
 }
+
+/**
+ * Every engine `area`'s work could run on now for the tool called `name`,
+ * as firstEngineFor chooses from, for a tool that needs a particular kind
+ * (Cut Silences hears "um" and "uh" with Whisper only). None while engines
+ * aren't ready.
+ */
+export function engineOffersFor(area: EngineArea, name: string): EngineOffer[] {
+  return current ? current.offers(area, name) : [];
+}

@@ -177,6 +177,7 @@ import { addResultMethods } from './methods/results';
 import { addSessionMethods } from './methods/sessions';
 import { addSettingsMethods } from './methods/settings';
 import { addSignatureMethods } from './methods/signatures';
+import { addSilenceMethods } from './methods/silences';
 import { addStorageMethods } from './methods/storage';
 import {
   addToolkitMethods,
@@ -1203,6 +1204,11 @@ export function composeCore(options: ComposeOptions): Core {
     ffmpeg: () => ffmpegTools()?.ffmpeg ?? null,
     ffprobe: () => ffmpegTools()?.ffprobe ?? null,
   });
+  // Where Cut Silences would cut a file, for its page.
+  const silenceReads = addSilenceMethods(registry, {
+    ...mediaFrom,
+    ffmpeg: () => ffmpegTools()?.ffmpeg ?? null,
+  });
   // Playing a file: made playable here, served by whoever shows it. What a
   // page or connection waited for stops when it goes, unless another waits.
   const prepares = new MediaPrepares(player);
@@ -2193,6 +2199,7 @@ export function composeCore(options: ComposeOptions): Core {
     });
     // A file being made playable is no use once no one can play it.
     step('playing', () => prepares.stopAll());
+    step('pauses', () => silenceReads.stopAll());
     // A meeting's transcript stops being written, and its pieces go.
     const meetingStopped = meetings
       .stop()

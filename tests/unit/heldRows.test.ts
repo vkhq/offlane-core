@@ -98,6 +98,9 @@ describe('the rows offered', () => {
     // is for any file, and Make Easier to Follow only works on a recording
     // made in Offlane, so they may be left to typing when the rows are
     // full.
+    // second file chosen in the tool, Transcribe a language, Cut Silences
+    // its cuts looked at, and Batch Rename is for any file, so they may be
+    // left to typing when the rows are full.
     const mayWait = [
       'easier-to-follow',
       'merge-videos',
@@ -105,6 +108,7 @@ describe('the rows offered', () => {
       'burn-in-subtitles',
       'transcribe',
       'batch-rename',
+      'cut-silences',
     ];
     for (const { id } of toolsForKinds(['video'], ready, [], {}, 0)) {
       if (!mayWait.includes(id)) assert.ok(offered.has(id), id);
@@ -127,6 +131,7 @@ describe('the rows offered', () => {
       'now · Transcribe as VTT · run · typed',
       'adjust · Convert Audio… · open',
       'adjust · Trim Audio · open',
+      'adjust · Cut Silences · open',
       'adjust · Transcribe… · open',
       'adjust · Batch Rename · open',
     ]);
@@ -273,6 +278,7 @@ describe('what would change nothing', () => {
         'Transcribe as SRT',
         'Convert Audio…',
         'Trim Audio',
+        'Cut Silences',
         'Transcribe…',
         'Batch Rename',
       ],
@@ -346,7 +352,7 @@ describe('what would change nothing', () => {
     const later = dimRows(rowsFor(['video']), video({ audioTracks: 0 }), (id) =>
       launches.get(id),
     );
-    const sound = ['extract-audio', 'mute-video', 'transcribe'];
+    const sound = ['extract-audio', 'mute-video', 'transcribe', 'cut-silences'];
     const refused = later.filter(({ toolId }) => sound.includes(toolId ?? ''));
     assert.ok(refused.some(({ toolId }) => toolId === 'mute-video'));
     assert.ok(refused.length > 2);

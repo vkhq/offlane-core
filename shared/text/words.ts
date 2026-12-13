@@ -472,6 +472,26 @@ export function keptRanges(
     }
     if (to > from) cuts.push({ start: from, end: to });
   }
+  return keptBetween(cuts, length);
+}
+
+/**
+ * The stretches of a file `length` seconds long that are left once `cuts`
+ * are taken out: cuts that touch or overlap are joined, and a sliver
+ * shorter than MIN_KEPT left between two, or at either end, is cut too.
+ * What keptRanges and Cut Silences both keep.
+ */
+export function keptBetween(
+  given: readonly TimeRange[],
+  length: number,
+): TimeRange[] {
+  if (!(length > 0)) return [];
+  const cuts = given
+    .map((cut) => ({
+      start: Math.min(length, Math.max(0, cut.start)),
+      end: Math.min(length, Math.max(0, cut.end)),
+    }))
+    .filter((cut) => cut.end > cut.start);
 
   // Joined where they touch or overlap, or leave too little between them.
   cuts.sort((a, b) => a.start - b.start);

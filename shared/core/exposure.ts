@@ -95,6 +95,7 @@ export const toolExposure: Readonly<Record<string, ToolExposure>> = {
   'crop-video': on,
   // It reads the shortcuts noted as the person recorded their screen.
   'easier-to-follow': never,
+  'cut-silences': on,
   'merge-videos': on,
   'mute-video': on,
   'replace-audio': on,

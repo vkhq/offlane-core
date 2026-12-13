@@ -84,6 +84,12 @@ export {
   SPACE_CHOICES as BACKDROP_SPACES,
   backdropOfValues,
 } from '../shared/images/backdrop';
+export {
+  FILLER_LANGUAGES,
+  FILLERS_ABOUT,
+  PAUSE_LEFT,
+  SHORTEST_PAUSE,
+} from '../shared/media/silences';
 export { FFMPEG_ONLY } from '../shared/media/engines';
 export { RECORD_INPUTS } from '../shared/media/recordInputs';
 export { volumes } from '../shared/media/replaceAudio';
