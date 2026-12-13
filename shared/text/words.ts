@@ -68,6 +68,13 @@ export const SNAP_STEP = 0.005;
  *  too: it would only be heard as a click. */
 export const MIN_KEPT = 0.02;
 
+/** Below this share of how loud the words are, a moment is quiet. */
+const QUIET_SHARE = 0.1;
+/** The quiet that parts a word from a sound after it that the engine didn't
+ *  name, in seconds, and the least such a sound lasts. */
+const APART = 0.1;
+const LEAST_SOUND = 0.05;
+
 /** Languages written without spaces between words, where each piece an
  *  engine hears is a word of its own. */
 const UNSPACED = new Set(['zh', 'yue', 'ja', 'th', 'lo', 'km', 'my', 'bo']);
@@ -342,6 +349,52 @@ export function loudnessOf(samples: ArrayLike<number>, rate: number): Loudness {
   return { rate: rate / size, levels };
 }
 
+/** How loud the words are, taken at the middle one: what a moment is
+ *  weighed against to say it is quiet. */
+function spokenLevel(words: readonly TimedWord[], loudness: Loudness): number {
+  const heard: number[] = [];
+  for (const { start, end } of words) {
+    const level =
+      loudness.levels[Math.floor(((start + end) / 2) * loudness.rate)];
+    if (Number.isFinite(level)) heard.push(level);
+  }
+  heard.sort((a, b) => a - b);
+  return heard[heard.length >> 1] ?? 0;
+}
+
+/**
+ * Where a sound the engine didn't name starts between the word before a cut
+ * (ending at `from`) and the cut (at `to`): an "um" some engines pass over
+ * would otherwise be left behind on its own. It is only taken where quiet
+ * parts it from the word before; with none, as over music, the cut stays at
+ * `to`.
+ */
+function unnamedSound(
+  loudness: Loudness,
+  quiet: number,
+  from: number,
+  to: number,
+): number {
+  const { rate, levels } = loudness;
+  const last = Math.min(levels.length, Math.floor(to * rate));
+  let silent = 0;
+  let parted = false;
+  let sound = 0;
+  for (let index = Math.max(0, Math.ceil(from * rate)); index < last; index++) {
+    if (levels[index] > quiet) {
+      silent = 0;
+      if (!parted) continue;
+      sound += 1;
+      if (sound >= LEAST_SOUND * rate) return (index + 1 - sound) / rate;
+    } else {
+      sound = 0;
+      silent += 1;
+      if (silent >= APART * rate) parted = true;
+    }
+  }
+  return to;
+}
+
 /**
  * The stretches of a file to keep once the words at `deleted` (indexes into
  * `words`) are taken out: what the cuts in Cut Silences and Cut by Words
@@ -381,6 +434,7 @@ export function keptRanges(
     .sort((a, b) => a.word.start - b.word.start || a.index - b.index);
   const clamp = (value: number) => Math.min(length, Math.max(0, value));
 
+  const quiet = loudness ? spokenLevel(words, loudness) * QUIET_SHARE : 0;
   const cuts: TimeRange[] = [];
   let at = 0;
   while (at < order.length) {
@@ -390,7 +444,11 @@ export function keptRanges(
     }
     const first = at;
     while (at < order.length && gone.has(order[at].index)) at += 1;
-    const rawFrom = first === 0 ? 0 : clamp(order[first].word.start);
+    let rawFrom = first === 0 ? 0 : clamp(order[first].word.start);
+    if (loudness && quiet > 0 && first > 0) {
+      const before = clamp(order[first - 1].word.end);
+      rawFrom = unnamedSound(loudness, quiet, before, rawFrom);
+    }
     const rawTo = at < order.length ? clamp(order[at].word.start) : length;
     let from = rawFrom;
     let to = rawTo;
