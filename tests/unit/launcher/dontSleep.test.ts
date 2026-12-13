@@ -163,7 +163,7 @@ function setup() {
       'dont-sleep': dontSleepFeature({
         stayAwake: (request) => system.stayAwake(request),
         letSleep: () => system.run('command:system-stay-awake-stop'),
-        chooseApp: () => system.run('command:system-stay-awake-app'),
+        chooseUntil: () => system.run('command:system-stay-awake-app'),
         state: () => system.awakeState(),
         now: () => now,
         timeZone: () => 'Europe/London',
@@ -221,7 +221,7 @@ describe('Don’t Sleep’s rows', () => {
         [
           'phrase:dont-sleep:until',
           'Until Something Finishes…',
-          'Choose an app',
+          'Choose a command or an app',
           ['stay-awake'],
         ],
       ],
@@ -281,7 +281,7 @@ describe('Don’t Sleep’s rows', () => {
       [
         ['Let the Mac Sleep Again', 'Staying Awake Until 12:35'],
         ['For 2 Hours', 'Until 13:35'],
-        ['Until Something Finishes…', 'Choose an app'],
+        ['Until Something Finishes…', 'Choose a command or an app'],
       ],
     );
     assert.equal(

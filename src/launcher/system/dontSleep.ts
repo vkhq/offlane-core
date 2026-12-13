@@ -66,8 +66,9 @@ export interface DontSleepDeps {
   stayAwake: (request: AwakeRequest) => RunDone;
   /** Lets the Mac sleep again, and says so. */
   letSleep: () => Promise<RunResult>;
-  /** Asks which app to stay awake for: until something finishes. */
-  chooseApp: () => Promise<RunResult>;
+  /** Asks which command or app to stay awake for: until something
+   *  finishes. */
+  chooseUntil: () => Promise<RunResult>;
   /** How it is being kept awake now; null while it isn't. */
   state: () => AwakeState | null;
   now: () => number;
@@ -119,7 +120,7 @@ export function dontSleepFeature(deps: DontSleepDeps): PhraseFeature {
                 id: UNTIL_ROW,
                 source: 'phrase' as const,
                 title: 'Until Something Finishes…',
-                subtitle: 'Choose an app',
+                subtitle: 'Choose a command or an app',
                 actions: ['stay-awake' as const],
               },
             ]
@@ -128,7 +129,7 @@ export function dontSleepFeature(deps: DontSleepDeps): PhraseFeature {
     },
     run: (run, match, row) => {
       if (row.id === STOP_ROW) return deps.letSleep();
-      if (row.id === UNTIL_ROW) return deps.chooseApp();
+      if (row.id === UNTIL_ROW) return deps.chooseUntil();
       const { dial, lengths } = awakeDial(match, clock());
       const at = run.stop ?? dial.at;
       if (!stopOf(dial, at)) {
