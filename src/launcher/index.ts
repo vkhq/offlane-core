@@ -339,6 +339,8 @@ import { readAloudFeature } from './system/readAloud';
 import { timedScreenshotFeature } from './system/timedScreenshot';
 import { terminalHereFeature } from './system/terminalHere';
 import { secureInputFeature } from './system/secureInput';
+import { certificateFeature } from './system/certificate';
+import { readCertificate } from '../system/certificate';
 import {
   IOREG_ARGS,
   IOREG_FILE,
@@ -2866,6 +2868,21 @@ export function createLauncherService(
         ending,
         openSetting: openSettingPane,
         list: secureInputList,
+      }),
+      // Certificate: only the host typed is asked, once its row is run,
+      // and never in the tests' hidden mode.
+      certificate: certificateFeature({
+        read: async (host, port, timeoutMs) => {
+          if (deps.hidden) throw new Error('Nothing is asked here');
+          return readCertificate(host, port, timeoutMs);
+        },
+        now: Date.now,
+        day: (at) =>
+          new Intl.DateTimeFormat(deps.locale(), {
+            dateStyle: 'medium',
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          }).format(at),
+        views,
       }),
     },
     locale: deps.locale,
