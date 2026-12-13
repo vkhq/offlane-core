@@ -338,6 +338,13 @@ import { reshapeFeature } from './system/reshape';
 import { readAloudFeature } from './system/readAloud';
 import { timedScreenshotFeature } from './system/timedScreenshot';
 import { terminalHereFeature } from './system/terminalHere';
+import { secureInputFeature } from './system/secureInput';
+import {
+  IOREG_ARGS,
+  IOREG_FILE,
+  SECURE_INPUT_LIMIT_MS,
+  SECURE_INPUT_MAX_BYTES,
+} from '../../shared/system/secureInput';
 import {
   foldersNamed,
   readFinderFolder,
@@ -2134,6 +2141,7 @@ export function createLauncherService(
   const nearbyList = readList();
   const serversList = readList();
   const sshKeyList = readList();
+  const secureInputList = readList('Apps can only be quit from the launcher');
   const fileSwitchesList = readList(
     'Files can only be locked, hidden or made runnable from the launcher',
   );
@@ -2374,6 +2382,7 @@ export function createLauncherService(
     printingList,
     serversList,
     sshKeyList,
+    secureInputList,
     resetList,
     fileSwitchesList,
     backgroundServices,
@@ -2414,6 +2423,7 @@ export function createLauncherService(
     printingList.clear();
     serversList.clear();
     sshKeyList.clear();
+    secureInputList.clear();
     resetList.clear();
     fileSwitchesList.clear();
     backgroundServices.clear();
@@ -2835,6 +2845,27 @@ export function createLauncherService(
           return { kind: 'done', hide: true };
         },
         home: deps.home,
+      }),
+      // Why Don't My Shortcuts Work: macOS asked who holds the keyboard
+      // only once its row is run, and never in the tests' hidden mode.
+      'secure-input': secureInputFeature({
+        read: () =>
+          readOutput(
+            IOREG_FILE,
+            IOREG_ARGS,
+            SECURE_INPUT_LIMIT_MS,
+            SECURE_INPUT_MAX_BYTES,
+          ),
+        processes: () => machine.list({ scripts: false }),
+        appPath: (pid) =>
+          openAppsNow()?.find((app) => app.pid === pid)?.path || null,
+        showApp: async (appPath) => {
+          await fx.now({ kind: 'open', path: appPath });
+          return { kind: 'done', hide: true };
+        },
+        ending,
+        openSetting: openSettingPane,
+        list: secureInputList,
       }),
     },
     locale: deps.locale,
