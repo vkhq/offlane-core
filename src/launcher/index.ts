@@ -216,6 +216,8 @@ import {
   appReadCodes,
   ScreenText,
 } from './features/screenText';
+import { CaptureCommands } from '../capture/launcher';
+import type { Captures } from '../capture/captures';
 import { ReadAloud, appSpeaking, appVoices } from './features/readAloud';
 import { appDrawQr, QrCodes } from './features/qrCode';
 import { WipeDownLock } from './features/wipeLock';
@@ -806,6 +808,9 @@ export interface LauncherServiceDeps {
   /** The Mac helper's side of Permission Check. Without it the check asks
    *  only in the core. */
   permissionHelper?: () => PermissionHelper | null;
+  /** Captures of the screen, which the core keeps. Without them none is
+   *  taken here. */
+  captures?: () => Pick<Captures, 'take'> | null;
   /** The speech engines that write what Speak to Type hears. Without them
    *  nothing is typed. */
   speechEngines?: SpeakEngines;
@@ -3219,6 +3224,11 @@ export function createLauncherService(
     overlay: (view) => face.showOverlay?.(view) ?? false,
     push: (view) => views.push(view),
   });
+  const captureCommands = new CaptureCommands({
+    captures: () => deps.captures?.() ?? null,
+    hidePanel,
+    overlay: (view) => face.showOverlay?.(view) ?? false,
+  });
   screenText
     .clearLeftovers()
     .catch((error) =>
@@ -3883,6 +3893,7 @@ export function createLauncherService(
     windows,
     colours: colourSampler,
     screenText,
+    captureCommands,
     qrCodes,
     readAloud,
     bindings,
