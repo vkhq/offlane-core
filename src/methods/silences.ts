@@ -91,9 +91,10 @@ export function checkPauses(raw: unknown) {
 /** A time to the millisecond. */
 const ms = (seconds: number) => Math.round(seconds * 1000) / 1000;
 
-/** One read of a file's loudness, and who waits for it. */
-type Read = {
-  loudness: Promise<Loudness | null>;
+/** One read of a file's loudness (or of anything else read once and
+ *  shared, such as its words), and who waits for it. */
+type Read<T> = {
+  loudness: Promise<T>;
   stop: AbortController;
   waiting: number;
   done: boolean;
@@ -105,18 +106,18 @@ type Read = {
  * cancelled, its connection went) is answered "Cancelled" at once, and the
  * read stops only once no caller waits, so one caller never stops
  * another's. A failed or stopped read isn't kept, so it can be asked for
- * again.
+ * again. Cut by Words keeps a file's words heard the same way.
  */
-export class LoudnessReads {
-  readonly #reads = new Map<string, Read>();
+export class LoudnessReads<T = Loudness | null> {
+  readonly #reads = new Map<string, Read<T>>();
 
   /** The loudness of what `key` names, read by `start` unless a read of it
    *  is kept or under way, until `signal` says to stop. */
   get(
     key: string,
-    start: (signal: AbortSignal) => Promise<Loudness | null>,
+    start: (signal: AbortSignal) => Promise<T>,
     signal: AbortSignal,
-  ): Promise<Loudness | null> {
+  ): Promise<T> {
     if (signal.aborted) return Promise.reject(new Error('Cancelled'));
     let read = this.#reads.get(key);
     if (read) {
@@ -125,7 +126,7 @@ export class LoudnessReads {
       this.#reads.set(key, read);
     } else {
       const stop = new AbortController();
-      let loudness: Promise<Loudness | null>;
+      let loudness: Promise<T>;
       try {
         loudness = start(stop.signal);
       } catch (error) {
@@ -133,7 +134,7 @@ export class LoudnessReads {
           error instanceof Error ? error : new Error(String(error)),
         );
       }
-      const made: Read = {
+      const made: Read<T> = {
         loudness,
         stop,
         waiting: 0,
@@ -160,7 +161,7 @@ export class LoudnessReads {
     const current = read;
     if (current.done) return current.loudness;
     current.waiting += 1;
-    return new Promise<Loudness | null>((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       let left = false;
       const leave = () => {
         if (left) return false;
@@ -189,6 +190,13 @@ export class LoudnessReads {
         },
       );
     });
+  }
+
+  /** What was read for `key`, if a read of it is kept and done; never
+   *  starts one. */
+  done(key: string): Promise<T> | null {
+    const read = this.#reads.get(key);
+    return read?.done ? read.loudness : null;
   }
 
   /** Stops every read: the core is stopping. */

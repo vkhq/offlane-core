@@ -511,6 +511,33 @@ describe('moving a cut to the quietest moment near it', () => {
     assert.ok(kept[0].end <= 1.04 && kept[1].start >= kept[0].end);
   });
 
+  test('a word an engine starts late, after a pause, keeps its first sounds', () => {
+    // "Thank" sounds from 2.9, and is said to start at 3; a quieter moment
+    // inside it, at 3.1, must not draw the cut into the word.
+    const words = [
+      word('terrible', 1, 2),
+      word('week', 2, 3),
+      word('Thank', 3, 4),
+    ];
+    const levels = sound(5, [[2.5, 2.9]]);
+    levels.levels[Math.round(3.1 * levels.rate)] = 0;
+    const [, after] = keptRanges(words, [1], 5, levels);
+    assert.ok(after.start >= 2.5 && after.start <= 2.9, String(after.start));
+    near(after.start, 2.88);
+  });
+
+  test('a pause before the word cut is not taken for the one after it', () => {
+    // "well [pause] a thank": only the short "a" is cut, so the pause before
+    // it is no place to start from again.
+    const words = [
+      word('well', 0, 1),
+      word('a', 1.5, 1.6),
+      word('thank', 1.6, 3),
+    ];
+    const kept = keptRanges(words, [1], 3, sound(3, [[1, 1.5]]));
+    assert.ok(kept[1].start >= 1.55, String(kept[1].start));
+  });
+
   test('loudness is weighed in 5 ms steps', () => {
     const rate = 16_000;
     const samples = new Int16Array(rate / 10).fill(16_384);

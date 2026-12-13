@@ -186,6 +186,8 @@ import { addSessionMethods } from './methods/sessions';
 import { addSettingsMethods } from './methods/settings';
 import { addSignatureMethods } from './methods/signatures';
 import { addSilenceMethods } from './methods/silences';
+import { addCutWordsMethods } from './methods/cutWords';
+import { FileWords, setFileWords } from './media/fileWords';
 import { addStorageMethods } from './methods/storage';
 import {
   addToolkitMethods,
@@ -1253,6 +1255,39 @@ export function composeCore(options: ComposeOptions): Core {
     ...mediaFrom,
     ffmpeg: () => ffmpegTools()?.ffmpeg ?? null,
   });
+  // The words Cut by Words cuts by: kept beside a library recording, or
+  // heard as Search Recordings hears one, once the person asks.
+  const cutWordsDir = path.join(temp, 'offlane-cut-words-sound');
+  sweepHeard(cutWordsDir).catch(() => {});
+  const fileWords = new FileWords({
+    libraryFolder: () => recordingsLibrary.state().folder,
+    ffmpeg: () => ffmpegTools()?.ffmpeg ?? null,
+    // The tests' hidden mode hears nothing.
+    engines:
+      env.OFFLANE_HIDDEN === '1'
+        ? null
+        : {
+            offers: () => engines.offers('speech', 'Cut by Words'),
+            transcribe: (id, input, runOptions) =>
+              engines.run(
+                'speech',
+                id,
+                { command: 'transcribe', input },
+                runOptions,
+              ),
+          },
+    settings: () => {
+      const chosen = launcher?.store.getSettings();
+      return {
+        engine: chosen?.speakToTypeEngine ?? null,
+        vocabulary: chosen?.speakToTypeVocabulary ?? [],
+      };
+    },
+    locale: () => electron.app.locale(),
+    dir: cutWordsDir,
+  });
+  setFileWords(fileWords);
+  addCutWordsMethods(registry, { ...mediaFrom, words: fileWords });
   // Playing a file: made playable here, served by whoever shows it. What a
   // page or connection waited for stops when it goes, unless another waits.
   const prepares = new MediaPrepares(player);
@@ -2291,6 +2326,7 @@ export function composeCore(options: ComposeOptions): Core {
     // A file being made playable is no use once no one can play it.
     step('playing', () => prepares.stopAll());
     step('pauses', () => silenceReads.stopAll());
+    step('words', () => fileWords.stopAll());
     // A meeting's transcript stops being written, and its pieces go.
     const meetingStopped = meetings
       .stop()

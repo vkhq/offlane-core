@@ -91,6 +91,8 @@ import convertVideoManifest from '../../tools/video/convert-video/manifest';
 import { options as convertVideoOptions } from '../../tools/video/convert-video/options';
 import cropVideoManifest from '../../tools/video/crop-video/manifest';
 import { options as cropVideoOptions } from '../../tools/video/crop-video/options';
+import cutByWordsManifest from '../../tools/video/cut-by-words/manifest';
+import { options as cutByWordsOptions } from '../../tools/video/cut-by-words/options';
 import cutSilencesManifest from '../../tools/video/cut-silences/manifest';
 import { options as cutSilencesOptions } from '../../tools/video/cut-silences/options';
 import downloadVideoManifest from '../../tools/video/download-video/manifest';
@@ -265,6 +267,7 @@ export const catalog: readonly CatalogEntry[] = [
     options: convertVideoOptions,
   },
   { group: 'video', manifest: cropVideoManifest, options: cropVideoOptions },
+  { group: 'video', manifest: cutByWordsManifest, options: cutByWordsOptions },
   {
     group: 'video',
     manifest: cutSilencesManifest,
