@@ -72,6 +72,20 @@ export interface WindowActionsApi {
   }): Promise<void>;
 }
 
+/** Parts of macOS that can be in front for a moment, as while a question of
+ *  its own is on screen, and are no app to go back to by name. */
+const MAC_PARTS: ReadonlySet<string> = new Set([
+  'com.apple.UserNotificationCenter',
+  'com.apple.notificationcenterui',
+  'com.apple.SecurityAgent',
+  'com.apple.accessibility.universalAccessAuthWarn',
+  'com.apple.coreservices.uiagent',
+  'com.apple.controlcenter',
+  'com.apple.dock',
+  'com.apple.loginwindow',
+  'com.apple.Spotlight',
+]);
+
 /**
  * What a tool opened from the launcher says it goes back to: the app that
  * was in front as the launcher showed, by name; "" where its name isn't
@@ -83,6 +97,7 @@ export function handBackName(
 ): string | null {
   if (!front) return '';
   if (front.bundleId === ownBundleId) return null;
+  if (MAC_PARTS.has(front.bundleId)) return '';
   const name = front.name.trim();
   return name.length > 0 && name.length <= 64 && !/[\p{C}]/u.test(name)
     ? name
