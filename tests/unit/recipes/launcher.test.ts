@@ -53,6 +53,7 @@ import type {
   RecipeSummary,
   Values,
 } from '../../../shared/recipes/types';
+import type { RecipeRunView } from '../../../shared/recipes/run';
 import type { Options } from '../../../shared/tools';
 import { LauncherDatabase } from '../../../src/launcher/database';
 import type { KeySealer } from '../../../src/launcher/db';
@@ -791,6 +792,55 @@ describe('a recipe’s run, as a launcher card', () => {
       () => none.quick.startRecipe(recipe(), { paths: ['/v/a.mov'] }),
       /can’t be run now/,
     );
+  });
+});
+
+describe('what a recipe does with its results, run from the launcher', () => {
+  const view = (change: Partial<RecipeRunView>): RecipeRunView => ({
+    id: 'run1',
+    recipeId: A,
+    name: 'Video for Email',
+    state: 'done',
+    step: 1,
+    steps: 1,
+    progress: 100,
+    files: 1,
+    results: ['/v/a small.mov'],
+    failed: [],
+    then: ['copy', 'tray'],
+    startedAt: 0,
+    ...change,
+  });
+  /** What was delivered once a run begun here said these. */
+  const delivered = (...said: RecipeRunView[]) => {
+    const events = new EventEmitter();
+    const chains: QuickChains = {
+      start: () => 'run1',
+      cancel: () => {},
+      on: (event, listener) => events.on(event, listener),
+    };
+    const given: [readonly string[], readonly string[]][] = [];
+    const { quick } = runs({
+      chains,
+      deliver: (then, files) => given.push([then, files]),
+    });
+    quick.startRecipe(recipe(), { paths: ['/v/a.mov'] });
+    for (const one of said) events.emit('run-updated', one);
+    return given;
+  };
+
+  test('once, as it ends', () => {
+    assert.deepEqual(
+      delivered(view({ state: 'running', results: [] }), view({})),
+      [[['copy', 'tray'], ['/v/a small.mov']]],
+    );
+  });
+
+  test('not when stopped, nothing was saved, nothing is asked, or another face’s', () => {
+    assert.deepEqual(delivered(view({ state: 'cancelled' })), []);
+    assert.deepEqual(delivered(view({ state: 'failed', results: [] })), []);
+    assert.deepEqual(delivered(view({ then: [] })), []);
+    assert.deepEqual(delivered(view({ id: 'run2' })), []);
   });
 });
 

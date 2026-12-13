@@ -46,7 +46,11 @@ import {
 } from '../../../shared/launcher/quickJobs';
 import type { LauncherItem } from '../../../shared/launcher/types';
 import { type RecipeRunView, recipeValues } from '../../../shared/recipes/run';
-import { type Recipe, RECIPE_VERSION } from '../../../shared/recipes/types';
+import {
+  type Recipe,
+  RECIPE_VERSION,
+  type RecipeThen,
+} from '../../../shared/recipes/types';
 import type { Options, ToolJob } from '../../../shared/tools';
 import { pastTense, progressive } from '../../../shared/verbs';
 import type { RecipeStart } from '../../recipes/runner';
@@ -93,6 +97,9 @@ export interface QuickDeps {
   queue: QuickQueue;
   /** Runs two steps one after the other; without it, they aren't offered. */
   chains?: QuickChains;
+  /** Does with a recipe's results what it says to once they are saved:
+   *  copies them, shows them in Finder, puts them in the Top-Edge Tray. */
+  deliver?: (then: readonly RecipeThen[], files: readonly string[]) => void;
   /** Whether a tool is ready, as everywhere else in the launcher. */
   ready: (toolId: string) => boolean;
   /** How each tool runs from the launcher (its launch.ts), by id. */
@@ -732,6 +739,14 @@ export class QuickRuns {
     });
     if (status === 'running') return this.deps.changed();
     batch.outputs.push(...run.results);
+    // One stopped on purpose leaves the clipboard and Finder alone.
+    if (
+      run.state !== 'cancelled' &&
+      run.results.length > 0 &&
+      run.then.length > 0
+    ) {
+      this.deps.deliver?.(run.then, run.results);
+    }
     const look = this.deps.look;
     if (look) {
       batch.looking.push(

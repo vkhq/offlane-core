@@ -2818,6 +2818,18 @@ export function createLauncherService(
       face.runsChanged();
     },
     notify: (note) => runNotes.ended(note),
+    deliver: (then, files) => {
+      const paths = [...files];
+      if (then.includes('reveal')) fx.add({ kind: 'reveal', paths });
+      if (then.includes('copy')) fx.add({ kind: 'copy', files: paths });
+      if (then.includes('tray')) {
+        edgeTray
+          .add(paths)
+          .catch((error) =>
+            console.error('[launcher] Results weren’t put in the tray:', error),
+          );
+      }
+    },
     // What a run made is looked at as it ends, and again on Undo, which
     // moves it to the Trash.
     look: async (file) => {
