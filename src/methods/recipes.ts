@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Recipes as methods: listing, checking, keeping and deleting them, and
-// reading one from a file or writing one to a file. Every one needs
+// reading one from a file or writing one to a file, and running one on
+// files, following, cancelling and undoing its runs. Every one needs
 // `launcher`, which only Offlane's own app holds and no grant ever may: a
 // recipe names the person's tools and folders, and is kept in the
 // launcher's encrypted database.
@@ -12,23 +13,37 @@
 import { type FileHandle, open, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import type { RecipeRunView } from '../../shared/recipes/run';
 import {
   isRecipeId,
+  MAX_STEPS,
   MAX_RECIPE_BYTES,
   type Recipe,
   RECIPE_EXTENSION,
   type RecipeProblem,
+  type Values,
 } from '../../shared/recipes/types';
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
+import { MAX_RECIPE_FILES, type RecipeRunner } from '../recipes/runner';
 import { RecipeError, type RecipeStore } from '../recipes/store';
 import { checkFileRef, fileFor } from './tools';
 
 export type RecipeMethodsDeps = {
   store: Pick<
     RecipeStore,
-    'list' | 'get' | 'check' | 'save' | 'remove' | 'preview' | 'exported'
+    | 'list'
+    | 'get'
+    | 'check'
+    | 'save'
+    | 'remove'
+    | 'preview'
+    | 'exported'
+    | 'runnable'
+    | 'noteUsed'
   >;
+  /** Runs them; without it, a recipe can't be run here. */
+  runs?: Pick<RecipeRunner, 'start' | 'get' | 'list' | 'cancel' | 'undo'>;
   /** Where a saved file's token points, or null. */
   fileOfToken: (token: string) => string | null;
   /** The folder an exported recipe is written in: the save folder. */
@@ -59,6 +74,35 @@ const idOf = (value: unknown): string => {
 };
 
 const byId = (raw: unknown) => ({ id: idOf(fields(raw, ['id']).id) });
+
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const byRun = (raw: unknown) => {
+  const { run } = fields(raw, ['run']);
+  if (typeof run !== 'string' || !RUN_ID.test(run)) {
+    throw new Error('Invalid request');
+  }
+  return { run };
+};
+
+/** The values asked for at each run, by step: only their shape is looked at
+ *  here, as the runner checks each against its tool. */
+function askedOf(raw: unknown): (Values | undefined)[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_STEPS) {
+    throw new Error('Invalid request');
+  }
+  return raw.map((values) => {
+    if (values === null || values === undefined) return undefined;
+    if (typeof values !== 'object' || Array.isArray(values)) {
+      throw new Error('Invalid request');
+    }
+    const entries = Object.entries(values as Record<string, unknown>);
+    if (entries.length > 64) throw new Error('Invalid request');
+    // Built afresh, so a key such as __proto__ is only ever a key.
+    return Object.fromEntries(entries) as Values;
+  });
+}
 
 /** A recipe as sent: only its size is looked at here; the store reads the
  *  rest as untrusted. */
@@ -182,6 +226,72 @@ export function recipeMethods(
         );
         return { path: file };
       },
+    }),
+    // Runs a kept recipe on files the person chose, checked again as it is
+    // now: answers with the run, which is then told on its topic as it
+    // moves on.
+    defineMethod({
+      name: 'recipes.run',
+      scope: 'launcher',
+      params: (raw) => {
+        const { id, files, asked } = fields(raw, ['id', 'files', 'asked']);
+        if (
+          !Array.isArray(files) ||
+          files.length === 0 ||
+          files.length > MAX_RECIPE_FILES
+        ) {
+          throw new Error('Invalid request');
+        }
+        return {
+          id: idOf(id),
+          files: files.map(checkFileRef),
+          asked: askedOf(asked),
+        };
+      },
+      run: async (ctx, { id, files, asked }): Promise<RecipeRunView> => {
+        const runs = deps.runs;
+        if (!runs) throw new Error('Recipes can’t be run now');
+        const recipe = await store.runnable(id);
+        const paths = files.map((ref) => {
+          const file = fileFor(ctx, ref, deps.fileOfToken);
+          if (!file) throw new Error('That file isn’t there any more');
+          return file;
+        });
+        const run = runs.start(recipe, { paths, asked, recipeId: id });
+        store
+          .noteUsed(id)
+          .catch((error) =>
+            console.error('[recipes] A recipe’s use wasn’t noted:', error),
+          );
+        const view = runs.get(run);
+        if (!view) throw new Error('The recipe couldn’t be started');
+        return view;
+      },
+    }),
+    // The runs kept, newest first: those under way, and those lately ended.
+    defineMethod({
+      name: 'recipes.runs',
+      scope: 'launcher',
+      params: (raw) => fields(raw, []),
+      run: () => ({ runs: deps.runs?.list() ?? [] }),
+    }),
+    defineMethod({
+      name: 'recipes.cancelRun',
+      scope: 'launcher',
+      params: byRun,
+      run: (_ctx, { run }) => {
+        deps.runs?.cancel(run);
+        return {};
+      },
+    }),
+    // Moves to the Trash what a run saved, unchanged since; says how many
+    // went and how many were left.
+    defineMethod({
+      name: 'recipes.undoRun',
+      scope: 'launcher',
+      params: byRun,
+      run: async (_ctx, { run }) =>
+        (await deps.runs?.undo(run)) ?? { moved: 0, left: 0 },
     }),
   ];
   return methods as Method<unknown, unknown>[];

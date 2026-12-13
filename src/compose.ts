@@ -125,6 +125,7 @@ import { typedExpansionsTweak } from './tweaks/typedExpansions';
 import { characterNamesTweak } from './tweaks/characterNames';
 import { macosFromDarwin } from '../shared/tweaks/decide';
 import { deepLinkFor } from '../shared/launcher/deepLink';
+import { RECIPE_RUN_TOPIC } from '../shared/recipes/run';
 import { TWEAKS_TOPIC, type NeedState } from '../shared/tweaks/types';
 import { addDiagnosticsMethods } from './methods/diagnostics';
 import { Diagnostics } from './diagnostics';
@@ -1673,12 +1674,17 @@ export function composeCore(options: ComposeOptions): Core {
     });
     // Pad's pages live in the launcher's database, which the service owns.
     addPadMethods(registry, { pad: service.pad });
-    // So are recipes; an exported one is written in the save folder.
+    // So are recipes; an exported one is written in the save folder. Each
+    // run is told as it moves on.
     addRecipeMethods(registry, {
       store: service.recipes,
+      runs: service.recipeRuns,
       fileOfToken,
       saveFolder: () => settings.get().downloadDir,
     });
+    service.recipeRuns.on('run-updated', (run) =>
+      hub.emit(RECIPE_RUN_TOPIC, run),
+    );
     // Disk Tidy's parts are the service's, as it knows the apps.
     addTidyMethods(registry, { tidy: service.tidy });
     // The switches that changed the Mac before Tweaks, which the launcher
@@ -1800,6 +1806,12 @@ export function composeCore(options: ComposeOptions): Core {
       // Results half made by runs under way when an earlier core was killed
       // are deleted, now that this is the one core.
       tools.clearLeftovers();
+      // And what recipes running then had made along the way.
+      launcher?.recipeRuns
+        .clearLeftovers()
+        .catch((error) =>
+          console.error('[recipes] clearing old runs failed:', error),
+        );
       // With no screen in this process, the launcher's service starts now:
       // what it does by itself runs whether or not a face is connected.
       if (options.launcherAlone) launcherLife?.start();

@@ -13,6 +13,7 @@ import { ENGINE_IPC } from '../engines';
 import { MAC_IPC } from '../helper/reasons';
 import { IPC } from '../ipc';
 import type { OpenRequest } from '../launcher/types';
+import { RECIPE_RUN_TOPIC } from '../recipes/run';
 import { TWEAKS_TOPIC } from '../tweaks/types';
 import { USAGE_TOPIC } from '../usage/api';
 import { MEETING_LINE_TOPIC, MEETING_TOPIC } from '../meetings/api';
@@ -183,6 +184,9 @@ export const topicRules = Object.freeze({
   // is, so only for those that may hold their files.
   [MEETING_TOPIC]: { scope: 'files.tokens', kind: 'state' },
   [MEETING_LINE_TOPIC]: { scope: 'files.tokens', kind: 'stream' },
+  // Each recipe run as it moves on: it names the person's files and where
+  // they were saved, and recipes are the app's alone.
+  [RECIPE_RUN_TOPIC]: { scope: 'launcher', kind: 'stream' },
   ...launcherRules,
 } satisfies Record<string, TopicRule>) as Readonly<Record<Topic, TopicRule>>;
 
@@ -208,6 +212,7 @@ export type Topic =
   | typeof TWEAKS_TOPIC
   | typeof MEETING_TOPIC
   | typeof MEETING_LINE_TOPIC
+  | typeof RECIPE_RUN_TOPIC
   | LauncherTopic;
 
 export const topicNames: readonly Topic[] = Object.freeze(
