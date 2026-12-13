@@ -23,14 +23,20 @@ import { DB_FILE, type KeySealer } from '../../../src/launcher/db';
 import {
   addRecipeMethods,
   recipeFileName,
+  type RecipeMethodsDeps,
   recipeMethods,
 } from '../../../src/methods/recipes';
 import { RecipeStore } from '../../../src/recipes/store';
 import { errorCodes } from '../../../shared/core/errors';
+import { topicRules } from '../../../shared/core/topics';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
 import { grantableScopes, type Scope } from '../../../shared/core/scopes';
 import type { RecipeTools } from '../../../shared/recipes/check';
+import {
+  RECIPE_RUN_TOPIC,
+  type RecipeRunView,
+} from '../../../shared/recipes/run';
 import {
   MAX_RECIPES,
   type Recipe,
@@ -60,7 +66,10 @@ const context = (
 const app = context({ kind: 'app' });
 
 /** A store in a folder of its own, its methods, and its tools as said. */
-function setUp(tools: { now: RecipeTools } = { now: realTools }) {
+function setUp(
+  tools: { now: RecipeTools } = { now: realTools },
+  runs?: RecipeMethodsDeps['runs'],
+) {
   const dir = path.join(root, String((dirs += 1)));
   const saved = path.join(dir, 'Downloads');
   mkdirSync(saved, { recursive: true });
@@ -77,6 +86,7 @@ function setUp(tools: { now: RecipeTools } = { now: realTools }) {
   const registry = new Registry({ hidden: [] });
   addRecipeMethods(registry, {
     store,
+    ...(runs && { runs }),
     fileOfToken: (token) => tokens.get(token) ?? null,
     saveFolder: () => saved,
   });
@@ -386,6 +396,10 @@ describe('who may reach them', () => {
     'recipes.remove',
     'recipes.import',
     'recipes.export',
+    'recipes.run',
+    'recipes.runs',
+    'recipes.cancelRun',
+    'recipes.undoRun',
   ];
 
   test('every one needs the launcher scope, which no grant holds', () => {
@@ -424,6 +438,19 @@ describe('who may reach them', () => {
       ['recipes.save', { recipe: 'text' }],
       ['recipes.save', { recipe: { name: 'x'.repeat(70_000) } }],
       ['recipes.import', { file: { token: 't', path: '/x' } }],
+      ['recipes.run', { id: 'a'.repeat(32), files: [] }],
+      ['recipes.run', { id: 'a'.repeat(32), files: [{ path: 'x.mov' }] }],
+      ['recipes.run', { id: 'a'.repeat(32), files: 'x', asked: [] }],
+      [
+        'recipes.run',
+        { id: 'a'.repeat(32), files: [{ path: '/x.mov' }], asked: 'x' },
+      ],
+      [
+        'recipes.run',
+        { id: 'a'.repeat(32), files: [{ path: '/x.mov' }], asked: [[1]] },
+      ],
+      ['recipes.cancelRun', { run: '../x' }],
+      ['recipes.undoRun', { run: 1 }],
     ] as const) {
       const outcome = await registry.call(name, app, params);
       assert.ok('error' in outcome, `${name} ${JSON.stringify(params)}`);
@@ -438,4 +465,88 @@ test('no file is left in the launcher’s folder but the database’s', async ()
   for (const name of readdirSync(path.join(dir, 'launcher'))) {
     assert.match(name, /^launcher\.db/);
   }
+});
+
+describe('running a kept recipe', () => {
+  const view = (id: string): RecipeRunView => ({
+    id,
+    name: 'Phone videos',
+    state: 'running',
+    progress: 0,
+    step: 1,
+    steps: 2,
+    files: 1,
+    results: [],
+    failed: [],
+    // oxlint-disable-next-line unicorn/no-thenable
+    then: [],
+    startedAt: 0,
+  });
+  const runId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+  test('started on the files given, as the recipe is now, and noted as used', async () => {
+    const started: unknown[] = [];
+    const cancelled: string[] = [];
+    const { call, tokens, store } = setUp(undefined, {
+      start: (recipe, start) => {
+        started.push({ name: recipe.name, ...start });
+        return runId;
+      },
+      get: (id) => (id === runId ? view(id) : null),
+      list: () => [view(runId)],
+      cancel: (id) => cancelled.push(id),
+      undo: async () => ({ moved: 1, left: 0 }),
+    });
+    const { recipe } = await call<Answer>('recipes.save', {
+      recipe: made({ end: { save: 'settings' } }),
+    });
+    tokens.set('t1', '/Users/me/clip.mov');
+    const run = await call<RecipeRunView>('recipes.run', {
+      id: recipe.id,
+      files: [{ token: 't1' }],
+    });
+    assert.equal(run.id, runId);
+    assert.deepEqual(started, [
+      {
+        name: 'Phone videos',
+        paths: ['/Users/me/clip.mov'],
+        asked: [],
+        recipeId: recipe.id,
+      },
+    ]);
+    assert.deepEqual(await call('recipes.runs'), { runs: [view(runId)] });
+    await call('recipes.cancelRun', { run: runId });
+    assert.deepEqual(cancelled, [runId]);
+    assert.deepEqual(await call('recipes.undoRun', { run: runId }), {
+      moved: 1,
+      left: 0,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const [listed] = await store.list();
+    assert.equal(listed.used, 1);
+  });
+
+  test('a recipe that isn’t kept, or a file not given, isn’t run', async () => {
+    const { registry } = setUp(undefined, {
+      start: () => assert.fail('nothing starts'),
+      get: () => null,
+      list: () => [],
+      cancel: () => {},
+      undo: async () => ({ moved: 0, left: 0 }),
+    });
+    for (const files of [[{ token: 'unknown' }], [{ path: '/x.mov' }]]) {
+      const outcome = await registry.call('recipes.run', app, {
+        id: 'a'.repeat(32),
+        files,
+      });
+      assert.ok('error' in outcome);
+    }
+  });
+
+  test('its runs are told only to those holding the launcher scope', () => {
+    assert.deepEqual(topicRules[RECIPE_RUN_TOPIC], {
+      scope: 'launcher',
+      kind: 'stream',
+    });
+  });
 });

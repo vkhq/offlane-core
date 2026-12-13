@@ -1,0 +1,581 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, test } from 'node:test';
+
+import {
+  LIMIT_REACHED,
+  RecipeRunner,
+  type RecipeRunnerDeps,
+  type RunnerQueue,
+} from '../../../src/recipes/runner';
+import type { RecipeRunView } from '../../../shared/recipes/run';
+import type { Recipe, RecipeStep } from '../../../shared/recipes/types';
+import type { ToolJob } from '../../../shared/tools';
+import { realTools } from './tools';
+
+const folders: string[] = [];
+afterEach(() => {
+  for (const dir of folders.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** A folder of its own, as the Mac names it. */
+function tempDir(): string {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'recipe-run-')));
+  folders.push(dir);
+  return dir;
+}
+
+/** Every file under `dir`, by path from it. */
+function filesIn(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)))
+    .sort();
+}
+
+const stemOf = (file: string) => path.parse(file).name;
+
+/** What each fake tool makes of its files, in `dir`. */
+const makes: Record<string, (files: string[], dir: string) => string[]> = {
+  'pdf-to-images': ([file], dir) =>
+    [1, 2, 3].map((page) => path.join(dir, `${stemOf(file)}-${page}.png`)),
+  'merge-pdfs': (_files, dir) => [path.join(dir, 'Merged.pdf')],
+  'images-to-pdf': (_files, dir) => [path.join(dir, 'Images.pdf')],
+};
+
+/** A queue whose jobs write a file for each output, one after the other,
+ *  unless held, or told to fail. */
+function fakeQueue() {
+  const events = new EventEmitter();
+  const jobs = new Map<string, ToolJob & { files: string[]; dir: string }>();
+  const outputs = new Map<string, string[]>();
+  const state = {
+    hold: false,
+    /** A job on these files fails with this. */
+    fail: null as null | ((toolId: string, files: string[]) => string | null),
+    /** A tool that makes nothing of these. */
+    nothing: null as null | ((toolId: string) => boolean),
+    started: [] as { toolId: string; files: string[]; values: unknown }[],
+    cancelled: [] as string[],
+    removed: [] as string[],
+  };
+  let next = 0;
+  const emit = (id: string, change: Partial<ToolJob>) => {
+    const job = { ...jobs.get(id)!, ...change };
+    jobs.set(id, job);
+    events.emit('job-updated', job);
+  };
+  const finish = (id: string) => {
+    const job = jobs.get(id);
+    if (!job || (job.status !== 'queued' && job.status !== 'running')) return;
+    const why = state.fail?.(job.toolId, job.files) ?? null;
+    if (why) return emit(id, { status: 'failed', error: why });
+    if (state.nothing?.(job.toolId)) return emit(id, { status: 'done' });
+    const made = (
+      makes[job.toolId] ??
+      (([file], dir) => [
+        path.join(dir, `${stemOf(file)}-${job.toolId}${path.extname(file)}`),
+      ])
+    )(job.files, job.dir);
+    for (const file of made) {
+      writeFileSync(file, `${job.toolId} of ${job.files.length}`);
+    }
+    outputs.set(id, made);
+    emit(id, {
+      status: 'done',
+      progress: 100,
+      outputs: made.map((file) => path.basename(file)),
+    });
+  };
+  const queue: RunnerQueue = {
+    run(toolId, { files, values, saveDir }) {
+      assert.ok(saveDir, 'a recipe’s step saves in its own folder');
+      state.started.push({ toolId, files: [...files], values });
+      const id = `job${next++}`;
+      const job = {
+        id,
+        toolId,
+        input: path.basename(files[0]),
+        status: 'queued' as const,
+        progress: null,
+        outputs: [],
+        createdAt: 0,
+        files: [...files],
+        dir: saveDir,
+      };
+      jobs.set(id, job);
+      setImmediate(() => {
+        if (jobs.get(id)?.status !== 'queued') return;
+        emit(id, { status: 'running', progress: 50 });
+        if (!state.hold) setImmediate(() => finish(id));
+      });
+      return [job];
+    },
+    cancel(id) {
+      state.cancelled.push(id);
+      const job = jobs.get(id);
+      if (job && (job.status === 'queued' || job.status === 'running')) {
+        // A cancelled tool deletes what it half made, as the queue does.
+        emit(id, { status: 'cancelled' });
+      }
+    },
+    remove(id) {
+      state.removed.push(id);
+    },
+    outputsOf: (id) => outputs.get(id) ?? [],
+    on: (event, listener) => events.on(event, listener),
+  };
+  /** Lets held jobs end. */
+  const release = () => {
+    state.hold = false;
+    for (const [id, job] of jobs) {
+      if (job.status === 'running') finish(id);
+    }
+  };
+  return { queue, state, release, jobs };
+}
+
+function setup(more: Partial<RecipeRunnerDeps> = {}) {
+  const root = tempDir();
+  const work = path.join(root, 'work');
+  const save = path.join(root, 'Saved');
+  const inbox = path.join(root, 'Inbox');
+  mkdirSync(save);
+  mkdirSync(inbox);
+  const fake = fakeQueue();
+  const recorded: RecipeRunView[] = [];
+  const trashed: string[] = [];
+  const runner = new RecipeRunner({
+    queue: fake.queue,
+    tools: realTools,
+    workDir: work,
+    saveDir: () => save,
+    look: async (file) =>
+      existsSync(file)
+        ? {
+            size: readFileSync(file).length,
+            mtimeMs: 1,
+            ino: 1,
+            file: true,
+          }
+        : null,
+    trash: async (file) => {
+      trashed.push(file);
+      rmSync(file);
+    },
+    record: (run) => recorded.push(run),
+    ...more,
+  });
+  const given = (...names: string[]) =>
+    names.map((name) => {
+      const file = path.join(inbox, name);
+      writeFileSync(file, name);
+      return file;
+    });
+  const run = async (recipe: Recipe, paths: string[]) => {
+    const id = runner.start(recipe, { paths });
+    await runner.ended(id);
+    return runner.get(id)!;
+  };
+  return { runner, fake, work, save, inbox, recorded, trashed, given, run };
+}
+
+const step = (toolId: string, values = {}): RecipeStep => ({
+  toolId,
+  values,
+});
+
+const recipe = (
+  steps: RecipeStep[],
+  end: Recipe['end'] = { save: 'settings' },
+): Recipe => ({
+  v: 1,
+  id: '',
+  name: 'Tidy Scans',
+  accepts: ['pdf'],
+  steps,
+  end,
+});
+
+describe('a run', () => {
+  test('one file, two steps: only the last step’s file is kept', async () => {
+    const { run, given, save, work, recorded, inbox, fake } = setup();
+    const ended = await run(
+      recipe([
+        step('compress-pdf'),
+        step('remove-pdf-metadata', { author: false }),
+      ]),
+      given('Scan.pdf'),
+    );
+    assert.equal(ended.state, 'done');
+    assert.equal(ended.progress, 100);
+    assert.deepEqual(filesIn(save), [
+      'Scan-compress-pdf-remove-pdf-metadata.pdf',
+    ]);
+    assert.deepEqual(ended.results, [
+      path.join(save, 'Scan-compress-pdf-remove-pdf-metadata.pdf'),
+    ]);
+    // What was made along the way is gone, and the file run on is as it was.
+    assert.deepEqual(filesIn(work), []);
+    assert.deepEqual(filesIn(inbox), ['Scan.pdf']);
+    assert.equal(
+      readFileSync(path.join(inbox, 'Scan.pdf'), 'utf8'),
+      'Scan.pdf',
+    );
+    // Each step ran with the values the recipe holds, and each job is the
+    // run's, off the queue's list.
+    assert.deepEqual(fake.state.started[1].values, { author: false });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(fake.state.removed.length, 2);
+    assert.equal(recorded.length, 1);
+  });
+
+  test('fifty files go down the steps each on its own', async () => {
+    const { run, given, save, work } = setup();
+    const names = Array.from({ length: 50 }, (_, at) => `Page ${at + 1}.pdf`);
+    const ended = await run(
+      recipe([step('compress-pdf'), step('remove-pdf-metadata')]),
+      given(...names),
+    );
+    assert.equal(ended.state, 'done');
+    assert.equal(ended.files, 50);
+    assert.equal(filesIn(save).length, 50);
+    assert.deepEqual(filesIn(work), []);
+  });
+
+  test('a join in the middle takes every file together, once', async () => {
+    const { run, given, save, fake } = setup();
+    const ended = await run(
+      recipe([step('compress-pdf'), step('merge-pdfs'), step('compress-pdf')]),
+      given('a.pdf', 'b.pdf', 'c.pdf'),
+    );
+    assert.equal(ended.state, 'done');
+    const merges = fake.state.started.filter(
+      ({ toolId }) => toolId === 'merge-pdfs',
+    );
+    assert.equal(merges.length, 1);
+    // In the order the files were given.
+    assert.deepEqual(
+      merges[0].files.map((file) => path.basename(file)),
+      ['a-compress-pdf.pdf', 'b-compress-pdf.pdf', 'c-compress-pdf.pdf'],
+    );
+    assert.deepEqual(filesIn(save), ['Merged-compress-pdf.pdf']);
+  });
+
+  test('a step that makes many of one: each goes on, named as the recipe says', async () => {
+    const { run, given, save } = setup();
+    const ended = await run(
+      recipe([step('pdf-to-images'), step('compress-images')], {
+        save: 'settings',
+        name: 'Page',
+      }),
+      given('Scan.pdf'),
+    );
+    assert.equal(ended.state, 'done');
+    assert.deepEqual(filesIn(save), ['Page 1.png', 'Page 2.png', 'Page 3.png']);
+  });
+
+  test('a join at the end of a split: one file from many', async () => {
+    const { run, given, save } = setup();
+    await run(
+      recipe([step('pdf-to-images'), step('images-to-pdf')]),
+      given('a.pdf', 'b.pdf'),
+    );
+    assert.deepEqual(filesIn(save), ['Images.pdf']);
+    assert.equal(
+      readFileSync(path.join(save, 'Images.pdf'), 'utf8'),
+      'images-to-pdf of 6',
+    );
+  });
+
+  test('a file whose step had nothing to do goes on as it was, and is never moved', async () => {
+    const { run, given, save, inbox, fake } = setup();
+    fake.state.nothing = (toolId) => toolId === 'remove-pdf-metadata';
+    const passed = await run(
+      recipe([step('remove-pdf-metadata'), step('compress-pdf')]),
+      given('a.pdf'),
+    );
+    assert.deepEqual(filesIn(save), ['a-compress-pdf.pdf']);
+    assert.equal(passed.state, 'done');
+    // The last step made nothing: there is nothing to save, and the file
+    // run on stays where it was.
+    const nothing = await run(
+      recipe([step('remove-pdf-metadata')]),
+      given('b.pdf'),
+    );
+    assert.equal(nothing.state, 'done');
+    assert.deepEqual(nothing.results, []);
+    assert.deepEqual(filesIn(inbox), ['a.pdf', 'b.pdf']);
+  });
+
+  test('never over a file that is there', async () => {
+    const { run, given, save } = setup();
+    writeFileSync(path.join(save, 'a-compress-pdf.pdf'), 'mine');
+    await run(recipe([step('compress-pdf')]), given('a.pdf'));
+    assert.deepEqual(filesIn(save), [
+      'a-compress-pdf (2).pdf',
+      'a-compress-pdf.pdf',
+    ]);
+    assert.equal(
+      readFileSync(path.join(save, 'a-compress-pdf.pdf'), 'utf8'),
+      'mine',
+    );
+  });
+
+  test('beside each file, or in the recipe’s folder', async () => {
+    const beside = setup();
+    await beside.run(
+      recipe([step('compress-pdf')], { save: 'beside' }),
+      beside.given('a.pdf'),
+    );
+    assert.deepEqual(filesIn(beside.inbox), ['a-compress-pdf.pdf', 'a.pdf']);
+    const chosen = setup();
+    const folder = path.join(chosen.inbox, 'Out');
+    mkdirSync(folder);
+    await chosen.run(
+      recipe([step('compress-pdf')], { save: { folder } }),
+      chosen.given('a.pdf'),
+    );
+    assert.deepEqual(filesIn(folder), ['a-compress-pdf.pdf']);
+  });
+});
+
+describe('what fails', () => {
+  // What b.pdf is called as it reaches each step.
+  const atStep = [
+    'b.pdf',
+    'b-compress-pdf.pdf',
+    'b-compress-pdf-remove-pdf-metadata.pdf',
+  ];
+  for (const [index, name] of atStep.entries()) {
+    test(`one file failing at step ${index + 1} leaves the others be`, async () => {
+      const { run, given, save, work, fake } = setup();
+      fake.state.fail = (_toolId, files) =>
+        path.basename(files[0]) === name ? 'That file is broken.' : null;
+      const ended = await run(
+        recipe([
+          step('compress-pdf'),
+          step('remove-pdf-metadata'),
+          step('compress-pdf'),
+        ]),
+        given('a.pdf', 'b.pdf'),
+      );
+      assert.equal(ended.state, 'done');
+      assert.deepEqual(filesIn(save), [
+        'a-compress-pdf-remove-pdf-metadata-compress-pdf.pdf',
+      ]);
+      assert.deepEqual(ended.failed, [
+        { file: name, step: index + 1, error: 'That file is broken.' },
+      ]);
+      assert.deepEqual(filesIn(work), []);
+    });
+  }
+
+  test('every file failing: the run failed, and nothing is left', async () => {
+    const { run, given, save, work, fake } = setup();
+    fake.state.fail = (toolId) =>
+      toolId === 'remove-pdf-metadata'
+        ? 'There isn’t enough space on the disk.'
+        : null;
+    const ended = await run(
+      recipe([step('compress-pdf'), step('remove-pdf-metadata')]),
+      given('a.pdf', 'b.pdf'),
+    );
+    assert.equal(ended.state, 'failed');
+    assert.deepEqual(
+      ended.failed.map(({ step: at, error }) => [at, error]),
+      [
+        [2, 'There isn’t enough space on the disk.'],
+        [2, 'There isn’t enough space on the disk.'],
+      ],
+    );
+    assert.deepEqual(filesIn(save), []);
+    assert.deepEqual(filesIn(work), []);
+  });
+
+  test('a disk full as results are saved: said plainly, nothing half saved', async () => {
+    const { run, given, save, work } = setup({
+      place: async () => {
+        throw Object.assign(new Error(`ENOSPC: no space, write '/x'`), {
+          code: 'ENOSPC',
+        });
+      },
+    });
+    const ended = await run(recipe([step('compress-pdf')]), given('a.pdf'));
+    assert.equal(ended.state, 'failed');
+    assert.equal(
+      ended.failed[0].error,
+      'There isn’t enough space on the disk.',
+    );
+    assert.ok(!ended.failed[0].error.includes('/'));
+    assert.deepEqual(filesIn(save), []);
+    assert.deepEqual(filesIn(work), []);
+  });
+
+  test('a join whose files all failed before it never runs', async () => {
+    const { run, given, fake } = setup();
+    fake.state.fail = (toolId) =>
+      toolId === 'compress-pdf' ? 'Broken.' : null;
+    const ended = await run(
+      recipe([step('compress-pdf'), step('merge-pdfs')]),
+      given('a.pdf', 'b.pdf'),
+    );
+    assert.equal(ended.state, 'failed');
+    assert.ok(
+      !fake.state.started.some(({ toolId }) => toolId === 'merge-pdfs'),
+    );
+  });
+
+  test('today’s free uses running out half-way: the files past it stop there', async () => {
+    let left = 3;
+    const { run, given, save } = setup({
+      take: (toolId) => (toolId === 'remove-pdf-metadata' ? left-- > 0 : true),
+    });
+    const ended = await run(
+      recipe([step('compress-pdf'), step('remove-pdf-metadata')]),
+      given('a.pdf', 'b.pdf', 'c.pdf', 'd.pdf', 'e.pdf'),
+    );
+    assert.equal(filesIn(save).length, 3);
+    assert.equal(ended.failed.length, 2);
+    assert.ok(ended.failed.every(({ step: at }) => at === 2));
+    assert.ok(ended.failed.every(({ error }) => error === LIMIT_REACHED));
+  });
+});
+
+describe('stopping it', () => {
+  test('cancelled half-way: nothing saved, nothing left, not in History', async () => {
+    const { runner, given, save, work, fake, recorded } = setup();
+    fake.state.hold = true;
+    const id = runner.start(
+      recipe([step('compress-pdf'), step('remove-pdf-metadata')]),
+      { paths: given('a.pdf', 'b.pdf') },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(runner.get(id)?.state, 'running');
+    runner.cancel(id);
+    await runner.ended(id);
+    assert.equal(runner.get(id)?.state, 'cancelled');
+    assert.equal(fake.state.cancelled.length, 2);
+    assert.deepEqual(filesIn(save), []);
+    assert.deepEqual(filesIn(work), []);
+    assert.equal(recorded.length, 0);
+    // Nothing more starts once it is cancelled.
+    const count = fake.state.started.length;
+    fake.release();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(fake.state.started.length, count);
+  });
+
+  test('a core stopped half-way: the next deletes what the run had made', async () => {
+    const { runner, work } = setup();
+    const left = path.join(work, 'an-earlier-run', '1');
+    mkdirSync(left, { recursive: true });
+    writeFileSync(path.join(left, 'half.pdf'), 'half');
+    await runner.clearLeftovers();
+    assert.deepEqual(readdirSync(work), []);
+  });
+
+  test('a run under way keeps its folder as leftovers are cleared', async () => {
+    const { runner, given, work, fake } = setup();
+    fake.state.hold = true;
+    const id = runner.start(recipe([step('compress-pdf')]), {
+      paths: given('a.pdf'),
+    });
+    await runner.clearLeftovers();
+    assert.deepEqual(readdirSync(work), [id]);
+    fake.release();
+    await runner.ended(id);
+    assert.equal(runner.get(id)?.state, 'done');
+  });
+
+  test('Undo moves to the Trash only what the run saved, unchanged, once', async () => {
+    const { runner, given, save, inbox, trashed } = setup();
+    const id = runner.start(recipe([step('compress-pdf')]), {
+      paths: given('a.pdf', 'b.pdf'),
+    });
+    await runner.ended(id);
+    // One was changed since: it stays.
+    writeFileSync(path.join(save, 'b-compress-pdf.pdf'), 'changed since');
+    assert.deepEqual(await runner.undo(id), { moved: 1, left: 1 });
+    assert.deepEqual(trashed, [path.join(save, 'a-compress-pdf.pdf')]);
+    assert.deepEqual(filesIn(inbox), ['a.pdf', 'b.pdf']);
+    assert.deepEqual(await runner.undo(id), { moved: 0, left: 0 });
+  });
+
+  test('one progress across every step and file', async () => {
+    const { runner, given, fake } = setup();
+    const seen: number[] = [];
+    runner.on('run-updated', (run) => seen.push(run.progress));
+    const id = runner.start(
+      recipe([step('compress-pdf'), step('remove-pdf-metadata')]),
+      { paths: given('a.pdf', 'b.pdf') },
+    );
+    await runner.ended(id);
+    assert.equal(seen.at(-1), 100);
+    for (const [at, value] of seen.entries()) {
+      if (at > 0) assert.ok(value >= seen[at - 1], `${seen}`);
+    }
+    assert.ok(seen.some((value) => value > 0 && value < 100));
+    void fake;
+  });
+});
+
+describe('what is refused before anything starts', () => {
+  test('each, saying why', async () => {
+    const { runner, given, work, inbox } = setup({
+      canWrite: (dir) => !dir.endsWith('Locked'),
+    });
+    const [file] = given('a.pdf');
+    const sound = recipe([step('compress-pdf')]);
+    const refused = (made: Recipe, paths: string[], message: RegExp) =>
+      assert.throws(() => runner.start(made, { paths }), message);
+    refused(recipe([step('sign-pdf')]), [file], /can’t be in a recipe/);
+    refused(recipe([step('no-such-tool')]), [file], /isn’t in this version/);
+    refused(sound, [], /Nothing to work on/);
+    refused(sound, ['a.pdf'], /Can’t read a\.pdf/);
+    refused(sound, [path.join(inbox, 'gone.pdf')], /Can’t read gone\.pdf/);
+    refused(sound, given('a.mov'), /doesn’t take a\.mov/);
+    refused(sound, Array(1001).fill(file), /1,000 files at most/);
+    refused(
+      recipe([step('compress-pdf')], {
+        save: { folder: path.join(inbox, 'Locked') },
+      }),
+      [file],
+      /folder isn’t there/,
+    );
+    assert.throws(
+      () => runner.start(sound, { paths: [file], asked: [{ quality: 'low' }] }),
+      /isn’t asked for/,
+    );
+    assert.equal(existsSync(work), false);
+  });
+
+  test('a value asked at each run is checked like any other', () => {
+    const { runner, given } = setup();
+    const asking = recipe([{ ...step('compress-pdf'), ask: ['preset'] }]);
+    assert.throws(
+      () =>
+        runner.start(asking, {
+          paths: given('a.pdf'),
+          asked: [{ preset: 'Sideways' }],
+        }),
+      /no longer offers that/,
+    );
+  });
+});

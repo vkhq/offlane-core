@@ -3,7 +3,9 @@
 // choice picked), worked out here and never taken from the page. The
 // launcher shows how it is going; if it isn't open by the end, a
 // notification says so. The jobs are the same ones the tool's page would
-// start. No Electron import, so unit tests can load it.
+// start. Two runs done one after the other are offered again as one, run
+// as a recipe is (src/recipes/runner.ts): the one way tools are chained. No
+// Electron import, so unit tests can load it.
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
@@ -43,8 +45,11 @@ import {
   sizesSaid,
 } from '../../../shared/launcher/quickJobs';
 import type { LauncherItem } from '../../../shared/launcher/types';
+import { type RecipeRunView, recipeValues } from '../../../shared/recipes/run';
+import { type Recipe, RECIPE_VERSION } from '../../../shared/recipes/types';
 import type { Options, ToolJob } from '../../../shared/tools';
 import { pastTense, progressive } from '../../../shared/verbs';
+import type { RecipeStart } from '../../recipes/runner';
 import type { SavePlace } from '../../tools/outputFolder';
 import type { QuickRecord } from './quickHistory';
 
@@ -68,6 +73,13 @@ export interface QuickQueue {
   on(event: 'job-removed', listener: (jobId: string) => void): unknown;
 }
 
+/** What it needs of the recipe runner, which runs tools one after another. */
+export interface QuickChains {
+  start(recipe: Recipe, start: RecipeStart): string;
+  cancel(runId: string): void;
+  on(event: 'run-updated', listener: (run: RecipeRunView) => void): unknown;
+}
+
 export interface QuickNote {
   title: string;
   body: string;
@@ -79,6 +91,8 @@ export interface QuickNote {
 
 export interface QuickDeps {
   queue: QuickQueue;
+  /** Runs two steps one after the other; without it, they aren't offered. */
+  chains?: QuickChains;
   /** Whether a tool is ready, as everywhere else in the launcher. */
   ready: (toolId: string) => boolean;
   /** How each tool runs from the launcher (its launch.ts), by id. */
@@ -169,10 +183,10 @@ interface Batch {
   looking: Promise<void>[];
   /** It was undone, or is being: never twice. */
   undone: boolean;
-  /** A second step, started on what it made once it ends, if it made
-   *  anything. */
-  next?: Step;
-  /** It was cancelled: no second step follows, whatever it made. */
+  /** It is a run of two steps one after the other, by the recipe runner:
+   *  its one job is that run, by the run's id. */
+  chain?: true;
+  /** It was cancelled. */
   cancelled?: true;
   startedAt: number;
   /** Its session in History, if it is recorded there. */
@@ -226,6 +240,7 @@ export class QuickRuns {
     this.confirm = new Confirm(deps.now ?? Date.now);
     deps.queue.on('job-updated', (job) => this.update(job));
     // Taken off the list: told of no more.
+    deps.chains?.on('run-updated', (run) => this.chainUpdated(run));
     deps.queue.on('job-removed', (id) => {
       const batch = this.batchOf(id);
       if (!batch) return;
@@ -543,6 +558,7 @@ export class QuickRuns {
    */
   againFor(kind: FileKind, paths: readonly string[]): string | null {
     const offer = this.offer;
+    if (!this.deps.chains) return null;
     if (!offer || offer.kind !== kind || paths.length === 0) return null;
     if (paths.some((file) => offer.files.has(file))) return null;
     const first = this.stepTitle(offer.first);
@@ -551,17 +567,126 @@ export class QuickRuns {
     return `Do the same again: ${first}, then ${second}`;
   }
 
-  /** Starts the first of the two runs offered again on these files; the
-   *  second starts on what it made, if it made anything. */
+  /**
+   * Runs the two offered again on these files, as one run of two steps:
+   * each file goes through both, and only what the second makes is kept.
+   * Each step's values are worked out as they would be now, the files'
+   * own facts for the first.
+   */
   startAgain(start: Omit<QuickStart, 'toolId'>, kind: FileKind): string {
     const offer = this.offer;
-    if (!offer || this.againFor(kind, start.paths) === null) {
+    const chains = this.deps.chains;
+    const title = this.againFor(kind, start.paths);
+    if (!offer || !chains || title === null) {
       throw new Error('That isn’t offered any more');
     }
-    const id = this.start({ ...offer.first, ...start });
-    const batch = this.batches.find((one) => one.id === id);
-    if (batch) batch.next = { ...offer.second };
-    return id;
+    const steps = [offer.first, offer.second].map((step, at) => {
+      const options = this.deps.queue.optionsOf(step.toolId);
+      const values = this.valuesFor({
+        ...step,
+        ...(at === 0 && start.facts && { facts: start.facts }),
+      });
+      if (!options || !values) throw needsPage();
+      return { toolId: step.toolId, values: recipeValues(options, values) };
+    });
+    const name = title.replace(/^Do the same again: /, '');
+    const recipe: Recipe = {
+      v: RECIPE_VERSION,
+      id: '',
+      name,
+      accepts: [kind],
+      steps,
+      end: { save: start.place === 'beside' ? 'beside' : 'settings' },
+    };
+    const paths = [...start.paths];
+    const runId = chains.start(recipe, { paths });
+    const label =
+      start.label ??
+      (paths.length === 1
+        ? displayName(path.basename(paths[0]))
+        : filesOf(paths.length));
+    const job: ToolJob = {
+      id: runId,
+      toolId: offer.second.toolId,
+      input: label,
+      status: 'queued',
+      progress: null,
+      outputs: [],
+      createdAt: (this.deps.now ?? Date.now)(),
+    };
+    const batch: Batch = {
+      id: randomUUID(),
+      startedAt: (this.deps.now ?? Date.now)(),
+      toolId: offer.first.toolId,
+      label,
+      words: { doing: 'Working on', done: 'Finished' },
+      action: name,
+      jobs: new Map([[runId, job]]),
+      waiting: new Set([runId]),
+      outputs: [],
+      folders: [],
+      ended: false,
+      seen: false,
+      carded: true,
+      rowShown: false,
+      rowSeen: false,
+      paths,
+      jobFiles: new Map([[runId, paths]]),
+      start: { ...offer.first, ...start, paths },
+      values: steps[0].values,
+      // Tried again, it would be its first step alone.
+      retried: true,
+      made: new Map(),
+      looking: [],
+      undone: false,
+      chain: true,
+    };
+    this.batches = [batch, ...this.batches];
+    this.keepFew();
+    this.deps.changed();
+    return batch.id;
+  }
+
+  /** A run of two steps has moved on: its card follows it as it would a
+   *  job's. */
+  private chainUpdated(run: RecipeRunView): void {
+    const batch = this.batchOf(run.id);
+    const job = batch?.jobs.get(run.id);
+    if (!batch || !job) return;
+    const [failed] = run.failed;
+    const status: ToolJob['status'] =
+      run.state === 'running'
+        ? 'running'
+        : run.state === 'cancelled'
+          ? 'cancelled'
+          : run.results.length > 0 || !failed
+            ? 'done'
+            : 'failed';
+    const note =
+      failed && status === 'done'
+        ? `${filesOf(run.failed.length)} failed. ${failed.file}: ${failed.error}`
+        : undefined;
+    batch.jobs.set(run.id, {
+      ...job,
+      status,
+      progress: status === 'running' ? run.progress : null,
+      outputs: run.results.map((file) => path.basename(file)),
+      ...(status === 'failed' && { error: failed?.error }),
+      ...(note && { note }),
+    });
+    if (status === 'running') return this.deps.changed();
+    batch.outputs.push(...run.results);
+    const look = this.deps.look;
+    if (look) {
+      batch.looking.push(
+        Promise.all(
+          run.results.map(async (file) => {
+            batch.made.set(file, await look(file).catch(() => null));
+          }),
+        ).then(() => undefined),
+      );
+    }
+    this.leave(batch, run.id);
   }
 
   /** A step's name: its choice's title, or its tool's action. */
@@ -607,8 +732,10 @@ export class QuickRuns {
         };
       }
       batch.cancelled = true;
-      batch.next = undefined;
-      for (const jobId of batch.waiting) this.deps.queue.cancel(jobId);
+      for (const jobId of batch.waiting) {
+        if (batch.chain) this.deps.chains?.cancel(jobId);
+        else this.deps.queue.cancel(jobId);
+      }
     } else if (asked !== 'background' && asked !== 'copy') {
       // Opened, shown or put away: no more to say of it. Its text copied,
       // it stays, to be opened or shown too.
@@ -764,17 +891,6 @@ export class QuickRuns {
     if (endedOf(batch).length === 0) return this.drop(batch);
     batch.ended = true;
     batch.endedAt = (this.deps.now ?? Date.now)();
-    // The second of two steps, on what the first made: only if it made
-    // something.
-    if (batch.next && !batch.cancelled && batch.outputs.length > 0) {
-      const next = batch.next;
-      batch.next = undefined;
-      try {
-        this.start({ ...next, paths: [...batch.outputs] });
-      } catch (error) {
-        console.warn('[launcher] The second step couldn’t start:', error);
-      }
-    }
     if (!this.deps.visible()) {
       const { title, detail } = show(batch);
       this.deps.notify({

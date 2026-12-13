@@ -131,6 +131,7 @@ import type { SessionStore } from '../storage/sessions';
 import type { ToolSettings } from '../storage/tool-settings';
 import type { ToolQueue } from '../tools/queue';
 import type { RecipeTools } from '../../shared/recipes/check';
+import { RecipeRunner } from '../recipes/runner';
 import { RecipeStore } from '../recipes/store';
 import { resolveOutputs } from '../tools/outputs';
 import { PastedImages } from '../pageFiles';
@@ -677,6 +678,8 @@ export interface LauncherService {
   pad: Pad;
   /** Recipes, kept in the launcher's database: for their methods. */
   recipes: RecipeStore;
+  /** Runs recipes, and the two steps "Do the same again" runs. */
+  recipeRuns: RecipeRunner;
   /** Typed Expansions, for its tweak: the keywords, and what is done when
    *  one is typed. */
   expansions: TypedExpansions;
@@ -1869,6 +1872,27 @@ export function createLauncherService(
     database,
     tools: deps.recipeTools ?? (() => undefined),
   });
+  // What a run makes along the way is kept beside the launcher's own data,
+  // in a folder only the runner writes, and gone once the run ends.
+  const recipeRuns = new RecipeRunner({
+    queue: deps.tools,
+    tools: deps.recipeTools ?? (() => undefined),
+    workDir: path.join(path.dirname(deps.storeFile), 'recipe-runs'),
+    saveDir: deps.getSaveFolder,
+    savePlace: () => store.getSettings().saveResults ?? 'folder',
+    look: async (file) => {
+      const info = await lstat(file).catch(() => null);
+      return info
+        ? {
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+            ino: info.ino,
+            file: info.isFile(),
+          }
+        : null;
+    },
+    trash: deps.trash,
+  });
   const padRows = new PadRows({
     pad,
     learnt: () => store.learnt(),
@@ -2458,6 +2482,7 @@ export function createLauncherService(
   });
   const quickRuns: QuickRuns = new QuickRuns({
     queue: deps.tools,
+    chains: recipeRuns,
     ready: (toolId) => ready.has(toolId),
     launchOf: (toolId) => launches.get(toolId),
     remembered: (toolId) => deps.toolSettings?.get(toolId),
@@ -3738,6 +3763,7 @@ export function createLauncherService(
     isOn: () => on,
     pad,
     recipes,
+    recipeRuns,
     expansions,
     tidy,
     displays,
