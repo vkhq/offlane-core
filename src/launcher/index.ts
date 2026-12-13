@@ -278,6 +278,8 @@ import { ProcessLists } from './system/processLists';
 import { PortsList } from './features/ports';
 import { UntilFinished } from './features/untilFinished';
 import { SleepHolders } from './features/sleepHolders';
+import { KillByName } from './features/killByName';
+import { killFeature } from './system/kill';
 import { awakeWhyFeature } from './system/awakeWhy';
 import { TopList } from './features/top';
 import {
@@ -1755,12 +1757,21 @@ export function createLauncherService(
     copy: (text) => fx.add({ kind: 'copy', text }),
     views,
   });
+  // Kill by Name: what runs with a name, listed to end by hand.
+  const killByName = new KillByName({
+    processes: machine,
+    ending,
+    endContext,
+    copy: (text) => fx.add({ kind: 'copy', text }),
+    views,
+  });
   // Every list of processes, as the launcher's actions reach their rows.
   const processLists = new ProcessLists([
     portsList,
     topList,
     untilFinished,
     sleepHolders,
+    killByName,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -1773,6 +1784,7 @@ export function createLauncherService(
     topList.clear();
     untilFinished.clear();
     sleepHolders.clear();
+    killByName.clear();
     ender.clear();
   };
   // The rows offered for a phrase that names one of the Mac's commands
@@ -1797,6 +1809,7 @@ export function createLauncherService(
         () => topList.open(),
         () => system.run('command:system-activity-board'),
       ),
+      kill: killFeature((name) => killByName.open(name)),
     },
     locale: deps.locale,
   });
