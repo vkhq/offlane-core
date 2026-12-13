@@ -9,6 +9,7 @@ import type { HandlerContext } from '../tools/queue';
 import { writeOutput } from '../tools/output';
 import { type ImageFormat, extensionOf, sameFormatOut } from './formats';
 import { imageKindOf } from './kind';
+import type { MarkupOp } from '../../shared/images/markup';
 import type { ImageOp } from './plan';
 import { imageRunner } from './pool';
 
@@ -16,7 +17,10 @@ import { imageRunner } from './pool';
  * The extension the output will most likely have, to name it before the
  * work: the worker decides for certain, from the bytes it reads.
  */
-export function plannedExtension(input: ImageFormat | null, op: ImageOp) {
+export function plannedExtension(
+  input: ImageFormat | null,
+  op: ImageOp | MarkupOp,
+) {
   if (op.kind === 'convert') return extensionOf[op.format];
   return input ? extensionOf[sameFormatOut(input)] : 'png';
 }

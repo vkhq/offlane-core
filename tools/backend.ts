@@ -916,7 +916,7 @@ export { workFolderPrefix, writeOutput } from '../src/tools/output';
 // Images, worked on in their own process (src/images). `imageRunner`
 // is that process, for a handler that needs a picture made over before it
 // does its own work with it.
-export { runImage } from '../src/images/run';
+export { plannedExtension, runImage } from '../src/images/run';
 export { fitImage } from '../src/images/fit';
 export { imageRunner } from '../src/images/pool';
 export { convertFormats } from '../src/images/formats';

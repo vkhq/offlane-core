@@ -69,6 +69,11 @@ export {
   FIRST_COLOUR,
 } from '../shared/images/cutout';
 export type { CutoutValues } from '../shared/images/cutout';
+export {
+  SUFFIX as MARK_UP_SUFFIX,
+  UNREADABLE as MARK_UP_UNREADABLE,
+  readWork as readMarkUpWork,
+} from '../shared/images/markup';
 export { FFMPEG_ONLY } from '../shared/media/engines';
 export { RECORD_INPUTS } from '../shared/media/recordInputs';
 export { volumes } from '../shared/media/replaceAudio';

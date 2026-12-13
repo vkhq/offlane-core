@@ -27,6 +27,8 @@ import compressImagesManifest from '../../tools/images/compress-images/manifest'
 import { options as compressImagesOptions } from '../../tools/images/compress-images/options';
 import convertImagesManifest from '../../tools/images/convert-images/manifest';
 import { options as convertImagesOptions } from '../../tools/images/convert-images/options';
+import markUpImageManifest from '../../tools/images/mark-up-image/manifest';
+import { options as markUpImageOptions } from '../../tools/images/mark-up-image/options';
 import removeBackgroundManifest from '../../tools/images/remove-background/manifest';
 import { options as removeBackgroundOptions } from '../../tools/images/remove-background/options';
 import removeMetadataManifest from '../../tools/images/remove-metadata/manifest';
@@ -160,6 +162,11 @@ export const catalog: readonly CatalogEntry[] = [
     group: 'images',
     manifest: convertImagesManifest,
     options: convertImagesOptions,
+  },
+  {
+    group: 'images',
+    manifest: markUpImageManifest,
+    options: markUpImageOptions,
   },
   {
     group: 'images',

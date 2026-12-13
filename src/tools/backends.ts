@@ -14,6 +14,7 @@ import createArchiveHandler from '../../tools/files/create-archive/handler';
 import extractArchiveHandler from '../../tools/files/extract-archive/handler';
 import compressImagesHandler from '../../tools/images/compress-images/handler';
 import convertImagesHandler from '../../tools/images/convert-images/handler';
+import markUpImageHandler from '../../tools/images/mark-up-image/handler';
 import removeBackgroundHandler from '../../tools/images/remove-background/handler';
 import removeMetadataHandler from '../../tools/images/remove-metadata/handler';
 import resizeImagesHandler from '../../tools/images/resize-images/handler';
@@ -61,6 +62,7 @@ import createArchiveLaunch from '../../tools/files/create-archive/launch';
 import extractArchiveLaunch from '../../tools/files/extract-archive/launch';
 import compressImagesLaunch from '../../tools/images/compress-images/launch';
 import convertImagesLaunch from '../../tools/images/convert-images/launch';
+import markUpImageLaunch from '../../tools/images/mark-up-image/launch';
 import removeBackgroundLaunch from '../../tools/images/remove-background/launch';
 import removeMetadataLaunch from '../../tools/images/remove-metadata/launch';
 import resizeImagesLaunch from '../../tools/images/resize-images/launch';
@@ -111,6 +113,7 @@ export const handlers: readonly (readonly [string, ToolHandler])[] = [
   ['extract-archive', extractArchiveHandler],
   ['compress-images', compressImagesHandler],
   ['convert-images', convertImagesHandler],
+  ['mark-up-image', markUpImageHandler],
   ['remove-background', removeBackgroundHandler],
   ['remove-metadata', removeMetadataHandler],
   ['resize-images', resizeImagesHandler],
@@ -162,6 +165,7 @@ export const launches: readonly (readonly [string, Launch])[] = [
   ['extract-archive', extractArchiveLaunch],
   ['compress-images', compressImagesLaunch],
   ['convert-images', convertImagesLaunch],
+  ['mark-up-image', markUpImageLaunch],
   ['remove-background', removeBackgroundLaunch],
   ['remove-metadata', removeMetadataLaunch],
   ['resize-images', resizeImagesLaunch],
