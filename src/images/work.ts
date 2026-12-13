@@ -331,11 +331,18 @@ async function work(job: ImageJob, given: WorkDeps): Promise<ImageResult> {
   if (op.kind === 'cutout-source' || op.kind === 'cutout') {
     return cutoutWork(bytes, path.basename(job.input), dir, op, deps);
   }
-  if (op.kind === 'markup') {
+  if (op.kind === 'markup' || op.kind === 'backdrop') {
     const decoded = await decode(bytes, path.basename(job.input), dir, deps);
     checkCancelled(deps.signal);
     deps.progress?.(25);
-    return markupWork(op.work, decoded, dir, {
+    // A backdrop alone is Mark Up with nothing marked, at the size the
+    // picture is.
+    const { width, height } = decoded.facts;
+    const work =
+      op.kind === 'markup'
+        ? op.work
+        : { width, height, marks: [], crop: null, backdrop: op.backdrop };
+    return markupWork(work, decoded, dir, {
       ...deps,
       open: (pixels) =>
         sharp(pixels, readOptions(false)).timeout({ seconds: timeoutSeconds }),
