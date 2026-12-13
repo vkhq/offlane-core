@@ -25,6 +25,7 @@ import {
 } from '../../shared/recipes/types';
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
+import type { FinderActions } from '../recipes/finderActions';
 import { MAX_RECIPE_FILES, type RecipeRunner } from '../recipes/runner';
 import { RecipeError, type RecipeStore } from '../recipes/store';
 import { checkFileRef, fileFor } from './tools';
@@ -48,6 +49,8 @@ export type RecipeMethodsDeps = {
   fileOfToken: (token: string) => string | null;
   /** The folder an exported recipe is written in: the save folder. */
   saveFolder: () => string;
+  /** Recipes in Finder's right-click menu; without it, none can be. */
+  finder?: Pick<FinderActions, 'shown' | 'set' | 'removeAll'> | null;
 };
 
 /** A recipe checked, or why it isn't sound. */
@@ -266,6 +269,42 @@ export function recipeMethods(
         const view = runs.get(run);
         if (!view) throw new Error('The recipe couldn’t be started');
         return view;
+      },
+    }),
+    // Which recipes Finder's right-click menu shows, by id.
+    defineMethod({
+      name: 'recipes.finder',
+      scope: 'launcher',
+      params: (raw) => fields(raw, []),
+      run: async () => ({ ids: (await deps.finder?.shown()) ?? [] }),
+    }),
+    // Shows a kept recipe in Finder's right-click menu, under its name, or
+    // takes it out. Only a recipe that is kept: its id is all the menu
+    // item names.
+    defineMethod({
+      name: 'recipes.setFinder',
+      scope: 'launcher',
+      params: (raw) => {
+        const { id, on } = fields(raw, ['id', 'on']);
+        if (typeof on !== 'boolean') throw new Error('Invalid request');
+        return { id: idOf(id), on };
+      },
+      run: async (_ctx, { id, on }) => {
+        const finder = deps.finder;
+        if (!finder) throw new Error('Recipes can’t be shown in Finder here');
+        const { recipe } = await store.get(id);
+        await finder.set({ id, name: recipe.name }, on);
+        return {};
+      },
+    }),
+    // Takes every recipe out of Finder's menu, as Offlane is uninstalled.
+    defineMethod({
+      name: 'recipes.removeFromFinder',
+      scope: 'launcher',
+      params: (raw) => fields(raw, []),
+      run: async () => {
+        await deps.finder?.removeAll();
+        return {};
       },
     }),
     // The runs kept, newest first: those under way, and those lately ended.

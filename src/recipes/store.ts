@@ -61,6 +61,11 @@ export interface RecipeRestore {
   refused: number;
 }
 
+/** What changed: `erased` when every recipe went with the database. */
+export interface RecipeChange {
+  erased: boolean;
+}
+
 export interface RecipeStoreDeps {
   database: Pick<LauncherDatabase, 'open' | 'release' | 'state' | 'onErase'>;
   /** The tools this core runs, which each recipe is checked against. */
@@ -76,27 +81,28 @@ export class RecipeStore {
   private problem: string | null = null;
   private opening: Promise<LauncherDb | null> | null = null;
   /** Told when the recipes kept, or how much each was used, change. */
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<(change: RecipeChange) => void>();
 
   constructor(private readonly deps: RecipeStoreDeps) {
     // Erased with everything else in the database: nothing read is kept.
     deps.database.onErase(() => {
       this.drop();
-      this.changed();
+      this.changed({ erased: true });
     });
   }
 
   /** Calls `listener` whenever recipes are kept, deleted, restored or
-   *  run, or erased with the database; what it returns stops that. */
-  onChange(listener: () => void): () => void {
+   *  run, or erased with the database; what it returns stops that. An
+   *  erase says so, as the database is closing and can't be read then. */
+  onChange(listener: (change: RecipeChange) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  private changed(): void {
+  private changed(change: RecipeChange = { erased: false }): void {
     for (const listener of this.listeners) {
       try {
-        listener();
+        listener(change);
       } catch (error) {
         console.error('[recipes] A change wasn’t told:', error);
       }

@@ -136,6 +136,7 @@ import { RecipeRunner } from '../recipes/runner';
 import { RecipeStore } from '../recipes/store';
 import { RulesFile } from '../rules/file';
 import { FolderRules } from '../rules/watcher';
+import { FinderActions } from '../recipes/finderActions';
 import { RecipeRows } from './features/recipes';
 import { resolveOutputs } from '../tools/outputs';
 import { PastedImages } from '../pageFiles';
@@ -721,6 +722,9 @@ export interface LauncherService {
   recipeRuns: RecipeRunner;
   /** Folder rules, which run recipes on files arriving in folders. */
   folderRules: FolderRules;
+  /** Recipes in Finder's right-click menu; none in the tests' hidden
+   *  mode, which never writes outside its own folders. */
+  finderActions: FinderActions | null;
   /** Typed Expansions, for its tweak: the keywords, and what is done when
    *  one is typed. */
   expansions: TypedExpansions;
@@ -2876,8 +2880,34 @@ export function createLauncherService(
     recordUse: (itemId) => store.recordUse(itemId, '', 1),
     forget: (itemId) => store.forget(itemId),
   });
-  recipes.onChange(() => {
+  // Recipes in Finder's right-click menu, as Quick Actions in the
+  // person's ~/Library/Services, read again by macOS after each change.
+  const finderActions = deps.hidden
+    ? null
+    : new FinderActions({
+        dir: path.join(deps.home, 'Library', 'Services'),
+        refresh: () =>
+          new Promise<void>((resolve) =>
+            execFile(
+              '/System/Library/CoreServices/pbs',
+              ['-update'],
+              { timeout: 10_000 },
+              () => resolve(),
+            ),
+          ),
+      });
+  recipes.onChange(({ erased }) => {
     void recipeRows.refresh();
+    // A recipe deleted leaves Finder's menu, and one renamed is shown by
+    // its new name; with them all erased (a reset) none is left. Otherwise
+    // only once every recipe was read: one that couldn't be may be back.
+    if (finderActions) {
+      void (erased ? Promise.resolve([]) : recipes.list())
+        .then((kept) => finderActions.sync(kept))
+        .catch((error) =>
+          console.error('[launcher] Finder’s menu didn’t follow:', error),
+        );
+    }
   });
   const actionDeps: ActionDeps = {
     fx,
@@ -4140,6 +4170,7 @@ export function createLauncherService(
     recipes,
     recipeRuns,
     folderRules,
+    finderActions,
     expansions,
     tidy,
     displays,
