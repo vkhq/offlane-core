@@ -306,8 +306,8 @@ describe('Shortcuts’ actions', () => {
     // Two files of one name keep it, each in a place of its own.
     assert.equal(state.results?.length, 2);
     assert.deepEqual(used, [KEPT]);
-    const saved = readdirSync(save).sort();
-    assert.equal(saved.length, 2);
+    // Shortcuts is handed them, so none is left where results are saved.
+    assert.deepEqual(readdirSync(save), []);
     const both = await Promise.all(
       [0, 1].map((at) => tasks.read(task, at, 0, 64)),
     );
@@ -315,10 +315,31 @@ describe('Shortcuts’ actions', () => {
       both.map(({ bytes }) => Buffer.from(bytes).toString()).sort(),
       ['mute-video:one', 'mute-video:two'],
     );
+    await tasks.end(task);
+    assert.deepEqual(readdirSync(folder), []);
+    assert.deepEqual(readdirSync(save), []);
+  });
+
+  test('a recipe with a folder of its own still saves there', async () => {
+    const { tasks, dir, folder, save, recipes } = setUp();
+    const chosen = path.join(dir, 'Chosen');
+    mkdirSync(chosen);
+    recipes.runnable = async () => ({
+      ...keptRecipe,
+      end: { save: { folder: chosen } },
+    });
+    const task = await tasks.begin();
+    await hand(tasks, task, 'One.mov', 'one');
+    await tasks.runRecipe(task, KEPT, []);
+    const state = await finished(tasks, task);
+    assert.equal(state.results?.length, 1);
+    const { bytes } = await tasks.read(task, 0, 0, 64);
+    assert.equal(Buffer.from(bytes).toString(), 'mute-video:one');
     // Ending the task takes its own files; what the recipe saved stays.
     await tasks.end(task);
     assert.deepEqual(readdirSync(folder), []);
-    assert.deepEqual(readdirSync(save).sort(), saved);
+    assert.equal(readdirSync(chosen).length, 1);
+    assert.deepEqual(readdirSync(save), []);
   });
 
   test('a run that takes ten minutes is followed to its end', async () => {

@@ -9,8 +9,10 @@
 // Closing the extension's connection cancels its waiting, never its run:
 // a run outlives the action that started it, and its task is cleared once
 // nothing has asked about it for a while. Everything in the folder is the
-// core's own, so a task is removed whole; results a kept recipe saved in
-// the person's folders are theirs, and are only ever read.
+// core's own, so a task is removed whole; results a kept recipe saved in a
+// folder chosen for it are the person's, and are only ever read. A recipe
+// with no folder of its own saves nowhere else: Shortcuts is handed what it
+// made, and a copy left in Downloads would be one nobody asked for.
 //
 // No Electron import, so unit tests run it on a temporary folder.
 import { randomBytes } from 'node:crypto';
@@ -230,8 +232,9 @@ export class ShortcutTasks {
     task.kind = kind;
   }
 
-  /** Runs a kept recipe on the files given, as it is kept, with the
-   *  values it asks for at each run. */
+  /** Runs a kept recipe on the files given, with the values it asks for
+   *  at each run. What it makes goes in its own folder if it has one, and
+   *  is otherwise kept in the task, for Shortcuts alone. */
   async runRecipe(
     id: string,
     recipeId: string,
@@ -239,7 +242,13 @@ export class ShortcutTasks {
   ): Promise<void> {
     const task = this.task(id);
     const paths = this.paths(task);
-    const recipe = await this.deps.recipes.runnable(recipeId);
+    const kept = await this.deps.recipes.runnable(recipeId);
+    let recipe = kept;
+    if (typeof kept.end.save !== 'object') {
+      const out = path.join(task.dir, 'out');
+      await mkdir(out, { recursive: true, mode: 0o700 });
+      recipe = { ...kept, end: { ...kept.end, save: { folder: out } } };
+    }
     // Looked at again: the task may have been started or ended meanwhile.
     this.task(id);
     this.start(task, 'recipe', recipe, { paths, asked, recipeId });
