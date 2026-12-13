@@ -217,6 +217,10 @@ export interface FolderRulesDeps {
   timer?: (fn: () => void, ms: number) => () => void;
 }
 
+/** Why a rule turned off when its recipe was deleted. */
+export const RECIPE_DELETED =
+  'Its recipe was deleted. Choose another to turn it on again.';
+
 /** How many files one rule's recipe runs on at once. */
 const AT_ONCE = 2;
 
@@ -883,8 +887,21 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     this.emit(CHANGED);
   }
 
-  /** A rule turns itself off, and says why. */
-  private stopItself(live: Live, why: string): void {
+  /** The recipes kept now, by id: a rule whose recipe was deleted turns
+   *  off at once, rather than fail on each file that arrives. */
+  async recipesKept(ids: ReadonlySet<string>): Promise<void> {
+    await this.ready();
+    if (this.problem) return;
+    for (const live of this.live.values()) {
+      const { rule } = live.kept;
+      if (!rule.on || ids.has(rule.recipeId)) continue;
+      this.stopItself(live, RECIPE_DELETED, true);
+    }
+  }
+
+  /** A rule turns itself off, and says why. `quiet` leaves out the
+   *  notification, for what the person did themselves. */
+  private stopItself(live: Live, why: string, quiet = false): void {
     const { kept } = live;
     kept.rule = { ...kept.rule, on: false };
     kept.stopped = why;
@@ -892,6 +909,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     live.queue = [];
     this.setState(live, 'off', why);
     this.keep();
+    if (quiet) return;
     try {
       this.deps.tell?.('Folder Rule Stopped', why);
     } catch (error) {

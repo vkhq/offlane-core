@@ -25,6 +25,7 @@ import {
 } from '../../../shared/launcher/deepLink';
 import { toolsForKinds } from '../../../shared/launcher/fileTools';
 import {
+  heldItem,
   heldOnlyDone,
   heldRecipeKey,
   heldRecipeOf,
@@ -296,6 +297,8 @@ describe('recipes offered for files held', () => {
     assert.equal(first.title, 'Also Videos');
     assert.equal(first.section, 'now');
     assert.equal(first.does, 'run');
+    // Its row in the list says it runs, as a tool's that runs does.
+    assert.equal(heldItem(first).does, 'run');
     // A recipe's row is no tool's, and is only ever done.
     assert.equal(heldRecipeOf(first.id), E);
     assert.equal(heldToolOf(first.id), null);

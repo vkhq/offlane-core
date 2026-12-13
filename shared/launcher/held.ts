@@ -428,7 +428,9 @@ const rowItem = (row: HeldRow): LauncherItem => ({
   ...((row.blocked?.short ?? row.detail) && {
     subtitle: row.blocked?.short ?? row.detail,
   }),
-  ...(row.toolId && { does: row.does }),
+  // What ↵ does, for a row that can open instead; a recipe and two runs
+  // done again are only ever run.
+  ...((row.toolId || row.recipe || row.again) && { does: row.does }),
   ...(row.blocked && { dimmed: row.blocked.reason }),
   actions: heldActions(row),
 });
