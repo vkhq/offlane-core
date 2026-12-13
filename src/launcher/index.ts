@@ -1576,6 +1576,15 @@ export function createLauncherService(
     ownBundleId: brand.appBundleId,
     changed: () => face.syncMenuBar(),
     locale: deps.locale,
+    openWindow: (window) => fx.add({ kind: 'openWindow', window }),
+    // Not in the tests' hidden mode, where nothing is run.
+    ...(!deps.hidden && {
+      testConnection: () => {
+        const running = gauges.testing();
+        gauges.testConnection();
+        return running ? 'running' : 'started';
+      },
+    }),
   });
   // Window Layouts. In the tests' hidden mode no window is ever moved.
   const windows = new WindowLayouts({

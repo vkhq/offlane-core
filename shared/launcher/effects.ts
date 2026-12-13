@@ -83,7 +83,13 @@ export type Effect =
    *  screen: Speak to Type starting and stopping to listen. */
   | { kind: 'sound'; sound: LauncherSound }
   /** A note beside the menu bar icon, for a while. */
-  | { kind: 'menuBarNote'; text: string };
+  | { kind: 'menuBarNote'; text: string }
+  /** Opens one of the app's own windows, bringing Offlane forward. */
+  | { kind: 'openWindow'; window: AppWindow };
+
+/** The app's own windows a command opens: the Activity Board, and Disk
+ *  Tidy. */
+export type AppWindow = 'activity' | 'tidy';
 
 /** What a call did, and what is left for the screen to do. */
 export interface Acted<T> {
