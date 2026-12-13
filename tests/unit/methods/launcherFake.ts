@@ -122,6 +122,7 @@ export function fakeLauncherService() {
     microphones: answer('microphones', () => [{ uid: 'mic', name: 'Mic' }]),
     setBrightness: answer('setBrightness'),
     cancelTimer: answer('cancelTimer'),
+    readAloud: answer('readAloud', async () => ({ note: null })),
     pauseClipboard: answer('pauseClipboard'),
     resumeClipboard: answer('resumeClipboard'),
     holdHistory: answer('holdHistory'),

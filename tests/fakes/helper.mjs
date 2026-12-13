@@ -26,7 +26,8 @@
 // capabilities outright. FAKE_HELPER_LINES, a JSON list of recognized
 // lines, is what recognize-text finds on every picture ([] for none);
 // FAKE_HELPER_CODES, a JSON list of codes, what read-codes finds (none by
-// default).
+// default); FAKE_HELPER_VOICES, a JSON list, the voices listed (by
+// default, one English and one Hindi).
 // FAKE_HELPER_LOG names a file each request is
 // added to, as "<command> <request JSON>", so tests can see what was sent.
 // FAKE_HELPER_TRANSLATION_MISSING, a JSON list, names translation languages
@@ -290,6 +291,29 @@ async function answer(request) {
       return say({ type: 'result', value: { codes } });
     }
 
+    case 'voices':
+      return say({
+        type: 'result',
+        value: {
+          voices: process.env.FAKE_HELPER_VOICES
+            ? JSON.parse(process.env.FAKE_HELPER_VOICES)
+            : [
+                {
+                  id: 'com.apple.voice.compact.en-GB.Daniel',
+                  name: 'Daniel',
+                  language: 'en-GB',
+                  quality: 'default',
+                },
+                {
+                  id: 'com.apple.voice.compact.hi-IN.Lekha',
+                  name: 'Lekha',
+                  language: 'hi-IN',
+                  quality: 'default',
+                },
+              ],
+        },
+      });
+
     case 'make-qr': {
       // A one-pixel PNG: what it says isn't drawn here.
       const png =
@@ -529,6 +553,31 @@ function samplesOf(list) {
 
 /** capture-microphone: started, the samples, then what is held once stdin
  *  closes. */
+/** Reads aloud as the helper does: a line for each word, FAKE_HELPER_STEP_MS
+ *  apart, then one once all is said, and an end at once when stdin closes.
+ *  Each word's start is appended to FAKE_HELPER_LOG, if set, as it goes. */
+async function speak() {
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  const request = await new Promise((resolve) => {
+    process.stdin.on('data', (chunk) => {
+      input += chunk;
+      const at = input.indexOf('\n');
+      if (at >= 0) resolve(JSON.parse(input.slice(0, at)));
+    });
+  });
+  process.stdin.on('end', () => process.exit(0));
+  for (const word of request.text.matchAll(/\S+/g)) {
+    if (process.env.FAKE_HELPER_LOG) {
+      appendFileSync(process.env.FAKE_HELPER_LOG, `speak ${word.index}\n`);
+    }
+    say({ type: 'speaking', from: word.index, length: word[0].length });
+    await sleep(step);
+  }
+  say({ type: 'spoken' });
+  process.exit(0);
+}
+
 async function captureMicrophone() {
   let input = '';
   let seq = 0;
@@ -584,6 +633,7 @@ async function captureMicrophone() {
 async function main() {
   if (command === 'watch-audio') return watchAudio();
   if (command === 'capture-microphone') return captureMicrophone();
+  if (command === 'speak') return speak();
   let input = '';
   for await (const chunk of process.stdin) input += chunk;
   const request = JSON.parse(input);

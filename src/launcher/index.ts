@@ -199,6 +199,7 @@ import {
   appReadCodes,
   ScreenText,
 } from './features/screenText';
+import { ReadAloud, appSpeaking, appVoices } from './features/readAloud';
 import { appDrawQr, QrCodes } from './features/qrCode';
 import { WipeDownLock } from './features/wipeLock';
 import {
@@ -258,6 +259,7 @@ import { LastWindowQuits } from './features/lastWindow';
 import { DismissNotifications } from './features/dismissNotifications';
 import { DisplayBrightness } from './features/brightness';
 import type { BrightnessLine } from '../../shared/launcher/brightness';
+import type { ReadingLine } from '../../shared/launcher/readAloud';
 import { SystemCommands } from './features/system';
 import { CARDS } from './system/cards';
 import { PhraseRows } from './system/phrases';
@@ -821,6 +823,8 @@ export interface LauncherService {
   /** The microphones Speak to Type can hear, to choose from. */
   microphones(): Promise<Microphone[]>;
   cancelTimer(id: string): void;
+  /** Reads a text result aloud; the note is for the person, or null. */
+  readAloud(text: string): Promise<{ note: string | null }>;
   /** Whether clipboard history is recording, paused, or neither. */
   clipboardState(): 'off' | 'on' | 'paused';
   pauseClipboard(): void;
@@ -862,6 +866,8 @@ export interface LauncherService {
   settings: LauncherSettingsService;
   /** Forgets everything it keeps, settings too, and starts afresh. */
   reset(): Promise<void>;
+  /** Stops reading aloud at once, as a recording starts. */
+  interruptReading(): void;
   /** Deletes clipboard history, and starts it afresh if it is on. */
   clearClipboard(): Promise<void>;
   /** Stops every script running, and what each started: on quit. */
@@ -1445,6 +1451,8 @@ export function createLauncherService(
     // A sound as it starts and stops listening, unless the person turned
     // them off; the screen plays it.
     sound: (sound) => {
+      // Nothing is read aloud over the person speaking.
+      if (sound === 'listen-start') readAloud.interrupt();
       if (store.getSettings().speakToTypeSounds)
         fx.add({ kind: 'sound', sound });
     },
@@ -1814,6 +1822,7 @@ export function createLauncherService(
       imageTools,
       ...(!deps.hidden && {
         showQrCode: (text: string) => qrCodes.show({ kind: 'text', text }),
+        readAloud: (text: string) => readAloud.read(text),
       }),
       openImageIn: async (toolId, png) => {
         const tool = imageTools().find(({ id }) => id === toolId);
@@ -2059,6 +2068,17 @@ export function createLauncherService(
     saveFolder: deps.getSaveFolder,
     reveal: (file) =>
       fx.add({ kind: 'hide' }, { kind: 'reveal', paths: [file] }),
+  });
+  // Read Aloud, in the Mac's own voices. In the tests' hidden mode
+  // nothing is spoken.
+  const readAloud = new ReadAloud({
+    voices: appVoices,
+    speak: deps.hidden ? null : appSpeaking,
+    preferred: () => deps.mac?.preferred() ?? [deps.locale()],
+    selectedText: () => face.selectedText(),
+    clipboardText: () => deps.pasteboard.readText(),
+    changed: () => face.syncMenuBar(),
+    tell: (title, body) => notify(title, body),
   });
   // Character Finder, in a grid of its own.
   const characters = new Characters({
@@ -2603,6 +2623,7 @@ export function createLauncherService(
     colours: colourSampler,
     screenText,
     qrCodes,
+    readAloud,
     bindings,
     timers,
     quickRuns,
@@ -2920,6 +2941,7 @@ export function createLauncherService(
     phrases.clear();
     screenText.stop();
     qrCodes.stop();
+    readAloud.interrupt();
     screenshots.clear();
     // No place is kept for a panel that is gone, and the keyboard is put
     // back as it was.
@@ -4169,6 +4191,8 @@ export function createLauncherService(
       ...workSessionOf(workSessions.menuLine()),
       // Only while the displays' brightness can be set.
       ...(displayBrightness.shown() && { brightness: true as const }),
+      // Only while something is read aloud, or paused.
+      ...readingOf(readAloud.menuLine()),
       hotkey,
       downloads: deps.manager.list(),
       runs: quickRuns
@@ -4213,6 +4237,11 @@ export function createLauncherService(
     edgeTray,
     settings,
     reset,
+    interruptReading: () => readAloud.interrupt(),
+    readAloud: async (text) => {
+      const done = await readAloud.read(text);
+      return { note: (done.kind === 'done' && done.toast) || null };
+    },
     clearClipboard,
     stopScripts: () => scripts.killAll(),
     stop: () => {
@@ -4220,6 +4249,8 @@ export function createLauncherService(
       system.stop();
       // An area being picked is let go of, and its picture deleted.
       screenText.stop();
+      // Nothing goes on speaking for a core that is going.
+      readAloud.interrupt();
       displays.stop();
       // Not left off by a core that won't be there to turn it back on.
       bluetoothSleep.stop();
@@ -4287,6 +4318,8 @@ export function createLauncherService(
 
 /** The menu's line for a Mac kept awake, where there is one. */
 const awakeOf = (awake: string | null) => (awake === null ? {} : { awake });
+const readingOf = (reading: ReadingLine | null) =>
+  reading === null ? {} : { reading };
 
 /** The menu's work session, only while one runs. */
 const workSessionOf = (line: WorkSessionLine | null) =>

@@ -27,6 +27,7 @@ import type { GridInput } from '../windows/grid';
 import type { Permission } from '../launcher/permissions';
 import type { PillView } from '../launcher/pill';
 import type { QuickJob, QuickJobAction } from '../launcher/quickJobs';
+import type { ReadingLine } from '../launcher/readAloud';
 import type { Appearance, SchemeBody } from '../launcher/scheme';
 import type { SchemesView } from '../launcher/schemeList';
 import type { SpeakStats, SpokenPage } from '../launcher/speakHistory';
@@ -105,6 +106,13 @@ export interface LauncherMenu {
    *  its contrast where it has one, asked for with `launcher.brightness`
    *  as the menu opens. Absent while it is off. */
   brightness?: true;
+  /** While Read Aloud reads, or is paused: the first words of what it
+   *  reads, whether it is paused, and its speed ("1.25×"). The commands
+   *  Pause or Resume Reading (`command:pause-reading`), Stop Reading
+   *  (`command:stop-reading`), Read Faster (`command:read-faster`) and
+   *  Read Slower (`command:read-slower`) act on it. Absent while nothing
+   *  is read. */
+  reading?: ReadingLine;
   /** What the core is doing in the background, each line as the menu
    *  shows it. Absent where the service doesn't run in the core. */
   background?: {
@@ -382,6 +390,13 @@ export interface LauncherMethods {
   /** When the next timer ends, for the menu bar; null with none. */
   'launcher.nextTimer': { params: undefined; result: number | null };
   'launcher.cancelTimer': { params: { id: string }; result: void };
+  /** Reads a text result aloud, in place of anything read before. The
+   *  answer's `note` is for the person ("Reading the first part"), or null.
+   *  It is refused when no voice speaks the text's language. */
+  'launcher.readAloud': {
+    params: { text: string };
+    result: { note: string | null };
+  };
   /** The menu bar's gauges as they are drawn now, each one the person
    *  chose to show, in order; none while the launcher is off. A face draws
    *  each as an item of its own beside Offlane's icon, and is told of
@@ -803,6 +818,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.microphones': true,
   'launcher.setBrightness': true,
   'launcher.cancelTimer': true,
+  'launcher.readAloud': true,
   'launcher.pauseClipboard': true,
   'launcher.resumeClipboard': true,
   'launcher.holdHistory': true,

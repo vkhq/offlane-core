@@ -149,6 +149,7 @@ import type { WipeDownLock } from './features/wipeLock';
 import type { PermissionCheck } from './features/permissionCheck';
 import type { ScreenText } from './features/screenText';
 import type { QrCodes } from './features/qrCode';
+import type { ReadAloud } from './features/readAloud';
 import type { Timers } from './features/timers';
 import type { PhraseRows } from './system/phrases';
 import type { FileContents } from './providers/fileContents';
@@ -300,6 +301,9 @@ export interface ActionDeps {
     QrCodes,
     'start' | 'wifi' | 'show' | 'has' | 'actions' | 'run'
   >;
+  /** Read Aloud, and its pause, stop and speed. Without it nothing is
+   *  read aloud here. */
+  readAloud?: Pick<ReadAloud, 'start' | 'pauseOrResume' | 'stop' | 'speed'>;
   /** Closes the notifications on screen. Without it none is closed here. */
   dismissal?: Pick<DismissNotifications, 'run'>;
   /** Locks the keys while the keyboard is wiped. Without it they aren't
@@ -2071,6 +2075,21 @@ async function runCommand(
     case 'command:wifi-qr-code':
       if (!deps.qrCodes) throw new Error('That isn’t offered');
       return deps.qrCodes.wifi();
+    case 'command:read-aloud':
+      if (!deps.readAloud) throw new Error('That isn’t offered');
+      return deps.readAloud.start();
+    case 'command:pause-reading':
+      if (!deps.readAloud) throw new Error('That isn’t offered');
+      return deps.readAloud.pauseOrResume();
+    case 'command:stop-reading':
+      if (!deps.readAloud) throw new Error('That isn’t offered');
+      return deps.readAloud.stop();
+    case 'command:read-faster':
+    case 'command:read-slower':
+      if (!deps.readAloud) throw new Error('That isn’t offered');
+      return deps.readAloud.speed(
+        id === 'command:read-faster' ? 'faster' : 'slower',
+      );
     case 'command:idle-app-closer':
       if (!deps.idleCloser) throw new Error('That isn’t offered');
       return deps.idleCloser.form();

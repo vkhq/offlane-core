@@ -186,7 +186,8 @@ export type ActionId =
   | 'show-qr-code'
   | 'copy-qr-code'
   | 'save-qr-code'
-  | 'copy-qr-text';
+  | 'copy-qr-text'
+  | 'read-aloud';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be

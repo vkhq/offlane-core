@@ -67,6 +67,8 @@ export interface ClipUse {
   openImageIn(toolId: string, png: Buffer): Promise<RunResult>;
   /** Shows text as a QR code; none where codes can't be made. */
   showQrCode?(text: string): Promise<RunResult>;
+  /** Reads text aloud; none where it can't be. */
+  readAloud?(text: string): Promise<RunResult>;
 }
 
 export interface ClipboardViewDeps {
@@ -234,6 +236,10 @@ export class ClipboardView {
       this.deps.use.showQrCode
         ? (['show-qr-code'] as const)
         : []),
+      ...((row.kind === 'text' || row.kind === 'link') &&
+      this.deps.use.readAloud
+        ? (['read-aloud'] as const)
+        : []),
       row.pinned ? 'unpin' : 'pin',
       'delete-clip',
       'delete-all-clips',
@@ -332,6 +338,17 @@ export class ClipboardView {
           throw new Error('That copy can’t be shown as a QR code');
         }
         return this.deps.use.showQrCode(text);
+      }
+      case 'read-aloud': {
+        const text = this.deps.history.body(row.id)?.toString();
+        if (
+          (row.kind !== 'text' && row.kind !== 'link') ||
+          !text ||
+          !this.deps.use.readAloud
+        ) {
+          throw new Error('That copy can’t be read aloud');
+        }
+        return this.deps.use.readAloud(text);
       }
       case 'download-video':
         if (!this.deps.use.canDownload()) {

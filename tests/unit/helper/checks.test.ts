@@ -123,6 +123,7 @@ describe('helper requests', () => {
       'travel-time': { mode: 'car', from: null, to: 'Heathrow' },
       'read-codes': { image: '/a/screen.png' },
       'make-qr': { text: 'https://example.com/' },
+      voices: {},
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(
