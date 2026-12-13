@@ -97,6 +97,9 @@ export interface RecipeStart {
   asked?: readonly (Values | undefined)[];
   /** The kept recipe's id, if it is one. */
   recipeId?: string;
+  /** Whose run it is, for a caller that may follow only its own: an AI
+   *  app's connection. Never shown. */
+  owner?: string;
 }
 
 /** The most files one run takes, as a tool's run does. */
@@ -129,6 +132,7 @@ interface Chain {
 interface Run {
   id: string;
   recipeId?: string;
+  owner?: string;
   name: string;
   steps: RecipeStep[];
   end: Recipe['end'];
@@ -253,6 +257,7 @@ export class RecipeRunner extends EventEmitter<{
     const run: Run = {
       id,
       ...(start.recipeId && { recipeId: start.recipeId }),
+      ...(start.owner && { owner: start.owner }),
       name: checked.recipe.name,
       // A step's values are the recipe's with those asked for this run.
       steps: checked.recipe.steps.map((step, at) => ({
@@ -566,6 +571,12 @@ export class RecipeRunner extends EventEmitter<{
   get(id: string): RecipeRunView | null {
     const run = this.runs.find((one) => one.id === id);
     return run ? this.view(run) : null;
+  }
+
+  /** Whose a run is, as it was started; undefined for one started without
+   *  an owner, or one no longer kept. */
+  ownerOf(id: string): string | undefined {
+    return this.runs.find((one) => one.id === id)?.owner;
   }
 
   /** Every run kept, newest first. */
