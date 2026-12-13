@@ -36,7 +36,14 @@ import { PERMISSION_CHECK_COMMANDS } from './permissionCheck';
 import { BRIGHTER_DISPLAY_COMMAND, DIMMER_DISPLAY_COMMAND } from './brightness';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
-import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
+import {
+  CLIP_IMAGE_TOOLS,
+  clipIdOf,
+  PASTE_PLAIN_COMMAND,
+  RESHAPE_COMMAND,
+  reshapeIdOfItem,
+} from './clipboard';
+import type { ReshapeId } from '../text/reshape';
 import { IN_ORDER_COMMANDS, isJoinWith, NOT_LINKED } from './clipboard/inOrder';
 import {
   ALL_CAPTURE_TOOLS,
@@ -174,6 +181,7 @@ export const APP_COMMANDS = [
   },
   PASTE_PLAIN_COMMAND,
   ...IN_ORDER_COMMANDS,
+  RESHAPE_COMMAND,
   TRANSLATE_COMMAND,
   CHARACTER_FINDER_COMMAND,
   SCREENSHOT_FINDER_COMMAND,
@@ -405,6 +413,7 @@ export const ITEM_ACTIONS = {
     'pick-clip',
     'paste-in-order',
     'paste-together',
+    'reshape-clip',
   ],
   snippet: SNIPPET_ACTIONS,
   script: SCRIPT_ACTIONS,
@@ -500,6 +509,8 @@ export const ITEM_ACTIONS = {
   // One of the folders everyone has, offered by name (commonFolders.ts):
   // a file row's actions, but never Move to Trash, and kept as apps are.
   folder: COMMON_FOLDER_ACTIONS,
+  // A row of Reshape Text: its result is pasted, or copied.
+  reshape: ['paste-reshaped', 'copy-reshaped'],
 } as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
@@ -540,6 +551,7 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   'qr-code': 'save-qr-code',
   pad: 'copy-pad-page',
   folder: 'reveal',
+  reshape: 'copy-reshaped',
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -608,6 +620,9 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'paste-in-order': 'Paste in Order',
   // The clipboard view names each by how it joins them.
   'paste-together': 'Paste All Together',
+  'reshape-clip': 'Reshape…',
+  'paste-reshaped': 'Paste',
+  'copy-reshaped': 'Copy to Clipboard',
   'insert-snippet': 'Paste Snippet',
   'copy-snippet': 'Copy to Clipboard',
   'edit-snippet': 'Edit Snippet',
@@ -727,6 +742,7 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'copy-snippet': ['clipboard'],
   'paste-clip': ['insert'],
   'pick-clip': ['paste in order', 'queue', 'sequence'],
+  'reshape-clip': ['uppercase', 'lowercase', 'sort', 'json', 'base64'],
   'insert-snippet': ['paste'],
   'delete-clip': ['remove', 'forget'],
   'delete-all-clips': ['remove', 'clear', 'forget'],
@@ -908,7 +924,9 @@ export type CheckedItem =
   /** A row of what Copy Text from Screen found, while main has it. */
   | { kind: 'screen-code'; itemId: string }
   /** The QR code shown, while main has it. */
-  | { kind: 'qr-code'; itemId: string };
+  | { kind: 'qr-code'; itemId: string }
+  /** A row of Reshape Text, by the reshape's id, while its view is open. */
+  | { kind: 'reshape'; itemId: string; id: ReshapeId };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -1009,6 +1027,11 @@ export function checkItemId(
   const clip = clipIdOf(itemId);
   if (clip !== null) {
     return known.has(itemId) ? { kind: 'clip', itemId, id: clip } : null;
+  }
+  // A row of Reshape Text: one main listed for the view open now.
+  const reshaped = reshapeIdOfItem(itemId);
+  if (reshaped !== null) {
+    return known.has(itemId) ? { kind: 'reshape', itemId, id: reshaped } : null;
   }
   // A snippet, by its random id: one main listed this show.
   const snippet = snippetIdOf(itemId);

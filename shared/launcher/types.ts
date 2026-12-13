@@ -66,7 +66,8 @@ export type Source =
   | 'travel'
   | 'screen-code'
   | 'qr-code'
-  | 'pad';
+  | 'pad'
+  | 'reshape';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -133,6 +134,9 @@ export type ActionId =
   | 'pick-clip'
   | 'paste-in-order'
   | 'paste-together'
+  | 'reshape-clip'
+  | 'paste-reshaped'
+  | 'copy-reshaped'
   | 'insert-snippet'
   | 'copy-snippet'
   | 'edit-snippet'

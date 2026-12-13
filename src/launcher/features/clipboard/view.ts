@@ -34,6 +34,7 @@ import type { PasteContent } from '../../../../shared/launcher/effects';
 import type { Views } from '../../views';
 import type { ClipHistory, ClipRow } from './history';
 import type { PasteInOrder } from './inOrder';
+import type { ReshapeText } from './reshape';
 import { JOIN_WITH } from '../../../../shared/launcher/clipboard/inOrder';
 
 /** The most rows in each section of the view. */
@@ -102,6 +103,9 @@ export interface ClipboardViewDeps {
     PasteInOrder,
     'pick' | 'placeOf' | 'picked' | 'pasteInOrder' | 'together' | 'clearPicks'
   >;
+  /** Reshape Text, which a copied text opens in. Without it, it isn't
+   *  offered. */
+  reshape?: Pick<ReshapeText, 'open'>;
   now?: () => number;
 }
 
@@ -253,6 +257,9 @@ export class ClipboardView {
       ...((row.kind === 'text' || row.kind === 'link') &&
       this.deps.use.readAloud
         ? (['read-aloud'] as const)
+        : []),
+      ...(this.deps.reshape && row.kind !== 'image'
+        ? (['reshape-clip'] as const)
         : []),
       ...(inOrder ? (['pick-clip'] as const) : []),
       ...(picked ? (['paste-in-order', 'paste-together'] as const) : []),
@@ -408,6 +415,14 @@ export class ClipboardView {
             ? `Added to Paste in Order: ${this.deps.inOrder.picked().length}`
             : 'Removed from Paste in Order',
         };
+      }
+      case 'reshape-clip': {
+        const text =
+          row.kind === 'image' ? null : this.deps.history.body(row.id);
+        if (!this.deps.reshape || !text) {
+          throw new Error('Only a copied text can be reshaped');
+        }
+        return this.deps.reshape.open(text.toString());
       }
       case 'paste-in-order':
         if (!this.deps.inOrder) throw new Error('Not an action for a copy');

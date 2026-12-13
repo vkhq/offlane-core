@@ -190,6 +190,7 @@ import { ClipHistory } from './features/clipboard/history';
 import { ClipPictures } from './features/clipboard/pictureText';
 import { pastePlain } from './features/clipboard/plain';
 import { PasteInOrder } from './features/clipboard/inOrder';
+import { ReshapeText } from './features/clipboard/reshape';
 import { PASTE_NEXT_ID } from '../../shared/launcher/clipboard/inOrder';
 import { ClipboardView } from './features/clipboard/view';
 import { ClipboardWatcher } from './features/clipboard/watcher';
@@ -1805,6 +1806,27 @@ export function createLauncherService(
       (id) => tools.find((tool) => tool.id === id) ?? [],
     );
   };
+  // Reshape Text: a view of what a text can be made into, for a copy or
+  // the selected text. Only which reshapes were used last is kept.
+  const reshape = new ReshapeText({
+    views,
+    kept: () => store.reshapes(),
+    keep: (used) => store.saveReshapes(used),
+    locale: deps.locale,
+    use: {
+      canPaste: () => face.canPaste(),
+      pasteReady: () => face.pasteReady(),
+      paste: (content) => fx.now({ kind: 'paste', content }),
+      selectedText: () => face.selectedText(),
+      has: (format) => deps.pasteboard.has(format),
+      readText: () => deps.pasteboard.readText(),
+      writeText: async (text) => {
+        await fx.now({ kind: 'copy', text });
+      },
+      hidePanel,
+      tell: (title, body) => notify(title, body),
+    },
+  });
   // Clipboard History in the panel.
   const clipboardView = new ClipboardView({
     history,
@@ -1813,6 +1835,7 @@ export function createLauncherService(
     memoryOnly: () => store.getSettings().clipboardHistory.persist === 'memory',
     locale: deps.locale,
     inOrder,
+    reshape,
     use: {
       writeText: async (text) => {
         await fx.now({ kind: 'copy', text });
@@ -2647,6 +2670,7 @@ export function createLauncherService(
     contents,
     pad: padRows,
     inOrder,
+    reshape,
     pastePlain: () =>
       pastePlain({
         has: (format) => deps.pasteboard.has(format),
@@ -2869,6 +2893,7 @@ export function createLauncherService(
     outputs.clear();
     views.clear();
     clipboardView.clear();
+    reshape.clear();
     contents.clear();
     snippets.clear();
     padRows.clear();
@@ -2945,6 +2970,7 @@ export function createLauncherService(
     windows.forget();
     windowList.forget();
     clipboardView.clear();
+    reshape.clear();
     contents.clear();
     snippets.stop();
     padRows.clear();
