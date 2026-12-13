@@ -21,9 +21,7 @@ import { after, before, describe, test } from 'node:test';
 import { Engines, setEngines } from '../../src/engines';
 import type { HelperRun } from '../../src/helper/run';
 import { setImageRunner } from '../../src/images/pool';
-import type { ImageOp } from '../../src/images/plan';
-import type { CutoutOp } from '../../shared/images/cutout';
-import type { MarkupOp } from '../../shared/images/markup';
+import type { ImageJob } from '../../src/images/messages';
 import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import {
   checkLaunch,
@@ -100,6 +98,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'remove-metadata': { kind: 'instant' },
   'remove-background': { kind: 'instant' },
   'mark-up-image': { kind: 'editor' },
+  'add-backdrop': { kind: 'instant' },
   'convert-video': {
     kind: 'choice',
     first: ['Convert to MP4', 'Convert to MOV'],
@@ -163,7 +162,7 @@ describe('every tool with a back end', () => {
 /** A folder with stand-ins for ffmpeg and ffprobe, and the files run on. */
 let root = '';
 let log = '';
-const ops: (ImageOp | CutoutOp | MarkupOp)[] = [];
+const ops: ImageJob['op'][] = [];
 
 before(() => {
   root = realpathSync(mkdtempSync(path.join(tmpdir(), 'launch-runs-')));
@@ -375,7 +374,7 @@ after(() => {
 async function runTool(
   tool: ToolFiles,
   values: Values,
-): Promise<{ job: ToolJob; args: string; op?: ImageOp | CutoutOp | MarkupOp }> {
+): Promise<{ job: ToolJob; args: string; op?: ImageJob['op'] }> {
   const handler = (
     require(path.join(tool.dir, 'handler.ts')) as { default: ToolHandler }
   ).default;
@@ -419,10 +418,7 @@ async function runTool(
 /** What a run of each choice must have asked for, to have done something. */
 const proof: Record<
   string,
-  (
-    run: { args: string; op?: ImageOp | CutoutOp | MarkupOp },
-    values: Values,
-  ) => boolean
+  (run: { args: string; op?: ImageJob['op'] }, values: Values) => boolean
 > = {
   'compress-video': ({ args }) => /\n-b:v\n/.test(args),
   'mute-video': ({ args }) => /\n-an\n/.test(args) && /\ncopy\n/.test(args),
@@ -476,6 +472,10 @@ const proof: Record<
     args.includes(`translate\n{"from":null,"to":"${String(to)}"`),
   summarize: ({ args }) =>
     args.includes('generate\n') && args.includes('one paragraph'),
+  'add-backdrop': ({ op }) =>
+    op?.kind === 'backdrop' &&
+    op.backdrop.fill === 'sky' &&
+    op.backdrop.shadow === 'soft',
   'remove-metadata': ({ op }) =>
     op?.kind === 'strip' &&
     op.drop.location &&

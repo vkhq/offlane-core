@@ -9,6 +9,7 @@ import type { HandlerContext } from '../tools/queue';
 import { writeOutput } from '../tools/output';
 import { type ImageFormat, extensionOf, sameFormatOut } from './formats';
 import { imageKindOf } from './kind';
+import type { BackdropOp } from '../../shared/images/backdrop';
 import type { MarkupOp } from '../../shared/images/markup';
 import type { ImageOp } from './plan';
 import { imageRunner } from './pool';
@@ -19,7 +20,7 @@ import { imageRunner } from './pool';
  */
 export function plannedExtension(
   input: ImageFormat | null,
-  op: ImageOp | MarkupOp,
+  op: ImageOp | MarkupOp | BackdropOp,
 ) {
   if (op.kind === 'convert') return extensionOf[op.format];
   return input ? extensionOf[sameFormatOut(input)] : 'png';
@@ -32,7 +33,7 @@ export function plannedExtension(
  */
 export async function runImage(
   context: HandlerContext<unknown>,
-  { op, suffix }: { op: ImageOp; suffix: string },
+  { op, suffix }: { op: ImageOp | BackdropOp; suffix: string },
 ): Promise<void> {
   const { format } = await imageKindOf(context.input);
   const input = format === 'svg' ? null : format;

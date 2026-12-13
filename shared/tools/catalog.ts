@@ -23,6 +23,8 @@ import createArchiveManifest from '../../tools/files/create-archive/manifest';
 import { options as createArchiveOptions } from '../../tools/files/create-archive/options';
 import extractArchiveManifest from '../../tools/files/extract-archive/manifest';
 import { options as extractArchiveOptions } from '../../tools/files/extract-archive/options';
+import addBackdropManifest from '../../tools/images/add-backdrop/manifest';
+import { options as addBackdropOptions } from '../../tools/images/add-backdrop/options';
 import compressImagesManifest from '../../tools/images/compress-images/manifest';
 import { options as compressImagesOptions } from '../../tools/images/compress-images/options';
 import convertImagesManifest from '../../tools/images/convert-images/manifest';
@@ -152,6 +154,11 @@ export const catalog: readonly CatalogEntry[] = [
     group: 'files',
     manifest: extractArchiveManifest,
     options: extractArchiveOptions,
+  },
+  {
+    group: 'images',
+    manifest: addBackdropManifest,
+    options: addBackdropOptions,
   },
   {
     group: 'images',

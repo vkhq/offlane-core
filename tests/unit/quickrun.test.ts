@@ -76,6 +76,7 @@ test('⌘K runs on a file what runs on several at once, as it is or its first ch
     'Mute Video',
   ]);
   assert.deepEqual(of('d.png', 'image'), [
+    'Add Backdrop',
     'Compress Images',
     'Convert to JPEG (jpeg)',
     'Remove Background',

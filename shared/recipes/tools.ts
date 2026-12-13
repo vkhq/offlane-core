@@ -54,6 +54,7 @@ export const recipeUses: Readonly<Record<string, RecipeUse>> = {
   },
 
   // Images.
+  'add-backdrop': same,
   'compress-images': same,
   'convert-images': same,
   'mark-up-image': { refused: BY_HAND },

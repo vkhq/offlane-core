@@ -12,6 +12,7 @@ import trimAudioHandler from '../../tools/audio/trim-audio/handler';
 import batchRenameHandler from '../../tools/files/batch-rename/handler';
 import createArchiveHandler from '../../tools/files/create-archive/handler';
 import extractArchiveHandler from '../../tools/files/extract-archive/handler';
+import addBackdropHandler from '../../tools/images/add-backdrop/handler';
 import compressImagesHandler from '../../tools/images/compress-images/handler';
 import convertImagesHandler from '../../tools/images/convert-images/handler';
 import markUpImageHandler from '../../tools/images/mark-up-image/handler';
@@ -60,6 +61,7 @@ import trimAudioLaunch from '../../tools/audio/trim-audio/launch';
 import batchRenameLaunch from '../../tools/files/batch-rename/launch';
 import createArchiveLaunch from '../../tools/files/create-archive/launch';
 import extractArchiveLaunch from '../../tools/files/extract-archive/launch';
+import addBackdropLaunch from '../../tools/images/add-backdrop/launch';
 import compressImagesLaunch from '../../tools/images/compress-images/launch';
 import convertImagesLaunch from '../../tools/images/convert-images/launch';
 import markUpImageLaunch from '../../tools/images/mark-up-image/launch';
@@ -111,6 +113,7 @@ export const handlers: readonly (readonly [string, ToolHandler])[] = [
   ['batch-rename', batchRenameHandler],
   ['create-archive', createArchiveHandler],
   ['extract-archive', extractArchiveHandler],
+  ['add-backdrop', addBackdropHandler],
   ['compress-images', compressImagesHandler],
   ['convert-images', convertImagesHandler],
   ['mark-up-image', markUpImageHandler],
@@ -163,6 +166,7 @@ export const launches: readonly (readonly [string, Launch])[] = [
   ['batch-rename', batchRenameLaunch],
   ['create-archive', createArchiveLaunch],
   ['extract-archive', extractArchiveLaunch],
+  ['add-backdrop', addBackdropLaunch],
   ['compress-images', compressImagesLaunch],
   ['convert-images', convertImagesLaunch],
   ['mark-up-image', markUpImageLaunch],

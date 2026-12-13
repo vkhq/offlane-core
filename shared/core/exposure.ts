@@ -48,6 +48,7 @@ export const toolExposure: Readonly<Record<string, ToolExposure>> = {
   'extract-archive': never,
 
   // Images.
+  'add-backdrop': on,
   'compress-images': on,
   'convert-images': on,
   // What is drawn on a picture, and where, is the person's to allow.
