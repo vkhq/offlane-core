@@ -17,6 +17,7 @@ import {
   tmpdir,
   totalmem,
   uptime as upSeconds,
+  userInfo,
 } from 'node:os';
 import path from 'node:path';
 
@@ -303,6 +304,17 @@ import { wakesFeature } from './system/wakes';
 import { crashesFeature } from './system/crashes';
 import { intelAppsFeature } from './system/intelApps';
 import { nearbyFeature } from './system/nearby';
+import { printingFeature } from './system/printing';
+import {
+  CANCEL_FILE,
+  JOBS_ARGS,
+  LPSTAT_FILE,
+  PRINT_LIMIT_MS,
+  PRINT_MAX_BYTES,
+  PRINTERS_ARGS,
+  readJobs,
+  readPausedPrinters,
+} from '../../shared/system/printing';
 import {
   ARP_ARGS,
   ARP_FILE,
@@ -1932,6 +1944,9 @@ export function createLauncherService(
   const crashesList = readList();
   const intelAppsList = readList();
   const nearbyList = readList();
+  const printingList = readList(
+    'Print jobs can only be cancelled from the launcher',
+  );
   /** Opens a file, and the panel goes. */
   const openFile = async (file: string): Promise<RunResult> => {
     await fx.now({ kind: 'open', path: file });
@@ -1979,6 +1994,7 @@ export function createLauncherService(
     crashesList,
     intelAppsList,
     nearbyList,
+    printingList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -2002,6 +2018,7 @@ export function createLauncherService(
     crashesList.clear();
     intelAppsList.clear();
     nearbyList.clear();
+    printingList.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2242,6 +2259,42 @@ export function createLauncherService(
         copy: copyAnswer,
         open: openAddress,
         list: nearbyList,
+      }),
+      // Stuck Printer: the print queue, read only once its row is run; only
+      // the person's own jobs are ever cancelled, and never in the tests'
+      // hidden mode.
+      printer: printingFeature({
+        read: async () => {
+          if (deps.hidden) throw new Error('Nothing is run here');
+          const options = {
+            timeoutMs: PRINT_LIMIT_MS,
+            maxBytes: PRINT_MAX_BYTES,
+          };
+          // With no printer set up, lpstat ends with an error and says
+          // nothing on its output: that is no jobs, and none paused.
+          const [jobs, printers] = await Promise.all([
+            runProgram(LPSTAT_FILE, JOBS_ARGS, options),
+            runProgram(LPSTAT_FILE, PRINTERS_ARGS, options),
+          ]);
+          if (jobs.code !== 0 && jobs.stdout.trim() !== '') {
+            throw new Error(`lpstat ended with ${jobs.code}`);
+          }
+          return {
+            jobs: readJobs(jobs.stdout),
+            paused: readPausedPrinters(printers.stdout),
+          };
+        },
+        cancel: async (id) => {
+          if (deps.hidden) return;
+          const out = await runProgram(CANCEL_FILE, [id], {
+            timeoutMs: PRINT_LIMIT_MS,
+            maxBytes: PRINT_MAX_BYTES,
+          });
+          if (out.code !== 0) throw new Error(`cancel ended with ${out.code}`);
+        },
+        user: () => userInfo().username,
+        openSetting: openSettingPane,
+        list: printingList,
       }),
     },
     locale: deps.locale,
