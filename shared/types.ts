@@ -413,6 +413,16 @@ export type MediaRef =
   | { source: 'file'; token: string }
   | { source: 'tool' | 'download'; jobId: string; index: number };
 
+/** What was noted of a screen recording as it was made: whether shortcuts
+ *  were, how many clicks and shortcuts, and the zooms on its clicks, from
+ *  and to in seconds, by the number each is turned off by. */
+export type NotedOfRecording = {
+  keys: 'on' | 'off' | 'refused';
+  clicks: number;
+  shortcuts: number;
+  zooms: { number: number; from: number; to: number }[];
+};
+
 /** The API the preload exposes as `window.media`: a file's video to play,
  *  its frames and its sound, for an editor such as Trim Video's. */
 export type MediaApi = {
@@ -422,6 +432,9 @@ export type MediaApi = {
   cancelPlay(ref: MediaRef): Promise<void>;
   /** A picture whole, as bytes the page can draw, the right way up. */
   picture(ref: MediaRef): Promise<{ bytes: Uint8Array; type: string }>;
+  /** What was noted of a screen recording made in Offlane; null for any
+   *  other file. */
+  noted(ref: MediaRef): Promise<NotedOfRecording | null>;
   /** Its frame `seconds` in, `height` pixels tall, as a data: URL. */
   frame(ref: MediaRef, seconds: number, height: number): Promise<string | null>;
   /** How loud its audio track `track` (the first by default) is along its
