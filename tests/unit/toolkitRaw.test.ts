@@ -38,6 +38,9 @@ import { ToolkitMissingError, ToolkitStore } from '../../src/toolkits/store';
 const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), 'toolkit-raw-')));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
+/** Where the program is in the Media toolkit's folder. */
+const RAW_PATH = 'offlane-raw/bin/offlane-raw';
+
 const releasesOf = (target: string, variant: string, overlays = []) =>
   buildCatalog(overlays)
     .find((definition) => definition.id === 'media')!
@@ -57,7 +60,7 @@ const plain = (version: string): ToolkitRelease => ({
 describe('which Media builds bring offlane-raw', () => {
   test('every build offered on Apple silicon, and none elsewhere', () => {
     for (const release of releasesOf('mac-arm64', 'gpl')) {
-      assert.equal(release.binaries[RAW_PROGRAM], RAW_PROGRAM);
+      assert.equal(release.binaries[RAW_PROGRAM], RAW_PATH);
       assert.ok(release.archives.includes(rawAddition.archive));
       assert.ok(release.checks.some((one) => one.binary === RAW_PROGRAM));
     }
@@ -77,7 +80,7 @@ describe('which Media builds bring offlane-raw', () => {
     assert.deepEqual(archive.provides, [RAW_PROGRAM]);
     assert.equal(
       archive.url,
-      'https://github.com/vkhq/offlane-core/releases/download/raw-0.22.3-r1/offlane-raw-0.22.3-r1-mac-arm64.zip',
+      'https://github.com/vkhq/offlane-toolkits/releases/download/raw-0.22.3-r1/raw-0.22.3-r1-mac-arm64.zip',
     );
     const pattern = new RegExp(checks[0].expect!, 'm');
     assert.ok(pattern.test('offlane-raw 1 (LibRaw 0.22.3)'));
@@ -89,7 +92,7 @@ describe('which Media builds bring offlane-raw', () => {
       { media: { lgpl: { 'mac-arm64': plain('9.1') } } },
     ] as never);
     assert.equal(release.version, '9.1');
-    assert.equal(release.binaries[RAW_PROGRAM], RAW_PROGRAM);
+    assert.equal(release.binaries[RAW_PROGRAM], RAW_PATH);
   });
 
   test('a newer feed build that doesn’t list it still brings it; one that does keeps its own', () => {
@@ -115,7 +118,7 @@ describe('which Media builds bring offlane-raw', () => {
     });
     const [newest] = releasesOf('mac-arm64', 'gpl', [feed] as never);
     assert.equal(newest.version, '9.2');
-    assert.equal(newest.binaries[RAW_PROGRAM], RAW_PROGRAM);
+    assert.equal(newest.binaries[RAW_PROGRAM], RAW_PATH);
     assert.ok(newest.archives.includes(rawAddition.archive));
 
     const own: ToolkitRelease = {
@@ -253,7 +256,7 @@ describe(
       'LICENSE.txt': 'GPL',
     };
     const rawFiles = {
-      'offlane-raw': '#!/bin/sh\necho "offlane-raw 1 (LibRaw 0.22.3)"\n',
+      'bin/offlane-raw': '#!/bin/sh\necho "offlane-raw 1 (LibRaw 0.22.3)"\n',
       'licenses/LibRaw-LICENSE.txt': 'LGPL-2.1',
     };
 
@@ -278,7 +281,7 @@ describe(
               raw === 'wrong-program'
                 ? {
                     ...rawFiles,
-                    'offlane-raw': '#!/bin/sh\necho "something else"\n',
+                    'bin/offlane-raw': '#!/bin/sh\necho "something else"\n',
                   }
                 : rawFiles,
             );
@@ -338,16 +341,16 @@ describe(
       assert.deepEqual(media(intel).contents, ['FFmpeg', 'FFprobe']);
     });
 
-    test('a fresh install brings it, its licences beside FFmpeg’s', async () => {
+    test('a fresh install brings it, in a folder of its own with its licences', async () => {
       const { toolkits } = service();
       await toolkits.install('media', 'gpl');
       const installed = toolkits.store.installed('media')!;
-      assert.equal(installed.binaries[RAW_PROGRAM], RAW_PROGRAM);
+      assert.equal(installed.binaries[RAW_PROGRAM], RAW_PATH);
       assert.ok(toolkits.program('media', RAW_PROGRAM).endsWith(RAW_PROGRAM));
-      assert.deepEqual(readdirSync(path.join(installed.dir, 'licenses')), [
-        'FFmpeg-LICENSE.txt',
-        'LibRaw-LICENSE.txt',
-      ]);
+      const licences = (dir: string) =>
+        readdirSync(path.join(installed.dir, dir, 'licenses'));
+      assert.deepEqual(licences('.'), ['FFmpeg-LICENSE.txt']);
+      assert.deepEqual(licences('offlane-raw'), ['LibRaw-LICENSE.txt']);
       const status = media(toolkits);
       assert.equal(status.updateAvailable, false);
       assert.deepEqual(status.install, { state: 'idle' });
@@ -438,10 +441,12 @@ describe(
         readFileSync(path.join(installed.dir, 'ffmpeg'), 'utf8'),
         ffmpegFiles.ffmpeg,
       );
-      assert.deepEqual(
-        readdirSync(path.join(installed.dir, 'licenses')).sort(),
-        ['FFmpeg-LICENSE.txt', 'LibRaw-LICENSE.txt'],
-      );
+      for (const [dir, file] of [
+        ['.', 'FFmpeg-LICENSE.txt'],
+        ['offlane-raw', 'LibRaw-LICENSE.txt'],
+      ]) {
+        assert.ok(existsSync(path.join(installed.dir, dir, 'licenses', file)));
+      }
       // The old build goes, as no job is using it.
       assert.ok(!existsSync(old));
       assert.equal(media(toolkits).updateAvailable, false);
