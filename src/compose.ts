@@ -108,6 +108,8 @@ import { addCaptureCardMethods } from './methods/captureCard';
 import { CaptureCards } from './capture/card';
 import { Agenda, helperAgenda } from './agenda/agenda';
 import { AgendaStore } from './agenda/store';
+import { addNotesMethods } from './methods/notes';
+import { NotesFolder } from './notes/folder';
 import { Captures } from './capture/captures';
 import { withCaptures } from './capture/finder';
 import { pictureReader } from './launcher/screenshots/read';
@@ -1559,6 +1561,15 @@ export function composeCore(options: ComposeOptions): Core {
     log: (message) => console.error(`[agenda] ${message}`),
   });
   addAgendaMethods(registry, { agenda });
+
+  // The Notes Folder: the person's folder of Markdown notes, which Offlane
+  // only ever adds lines to the end of.
+  addNotesMethods(registry, {
+    notes: new NotesFolder({
+      file: path.join(userData, 'notes.json'),
+      home: electron.app.home,
+    }),
+  });
 
   // The launcher's service: what it finds, keeps and decides. Its screen
   // joins it later (see CoreLauncher.attach); until then it shows nothing.
