@@ -134,6 +134,8 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
   private var bubble: CameraBubble?
   private var state = State.recording
   private var output: SCRecordingOutput?
+  /** The part whose length is being read. */
+  private var measuring: SCRecordingOutput?
   private var part = 0
   /** How long each part that ended lasts, in seconds. */
   private var lasted: [Double] = []
@@ -475,15 +477,30 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     }
   }
 
-  /** On the queue: a part is written out. */
+  /** On the queue: a part is written out. Its length is read from its own
+   *  file, as macOS's recorder gives it in whole seconds only. */
   private func written(_ ended: SCRecordingOutput) {
+    guard output === ended, measuring !== ended else { return }
+    measuring = ended
+    let said = ended.recordedDuration.seconds
+    let file = URL(fileURLWithPath: "\(stem)\(part).mov")
+    Task { [self] in
+      let read = try? await AVURLAsset(url: file).load(.duration).seconds
+      queue.async { [self] in measured(ended, seconds: read ?? said) }
+    }
+    // A file that can't be read in time is as long as macOS said.
+    queue.asyncAfter(deadline: .now() + 3) { [self] in measured(ended, seconds: said) }
+  }
+
+  /** On the queue: a part's length is known, once. */
+  private func measured(_ ended: SCRecordingOutput, seconds: Double) {
     guard output === ended else { return }
-    let seconds = ended.recordedDuration.seconds
     lasted.append(seconds.isFinite ? max(0, seconds) : 0)
     if let number = numbers[ObjectIdentifier(ended)] {
       notes?.partEnded(number.part, seconds: lasted.last ?? 0, started: number.asked)
     }
     output = nil
+    measuring = nil
     let then = whenWritten
     whenWritten = nil
     then?()

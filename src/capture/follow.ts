@@ -133,7 +133,7 @@ export async function followWork(
     const drawn = pointerSvg(POINTER_POINTS * scale);
     tip = drawn.tip;
     await png('pointer.png', drawn.svg);
-    steady = steadyPath(events.pointer, scale);
+    steady = steadyPath(events.pointer, scale, events.clicks);
     pointer = input(['-loop', '1', '-i', path.join(folder, 'pointer.png')]);
   }
 
