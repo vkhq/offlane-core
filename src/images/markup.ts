@@ -27,6 +27,7 @@ import {
   markupSvg,
   pixelBox,
 } from '../../shared/images/markup';
+import { type Canvas, withBackdrop } from './backdrop';
 import { extensionOf, holdsAlpha, nameOf, sameFormatOut } from './formats';
 import { appLetters, noLetter } from './letters';
 import type { ImageResult } from './messages';
@@ -52,9 +53,6 @@ export type MarkupDeps = {
   /** The letters text is drawn in; the app's own unless a test says. */
   letters?: () => Promise<Letters>;
 };
-
-/** A picture held as its pixels: red, green, blue and alpha, a byte each. */
-type Canvas = { data: Buffer; width: number; height: number };
 
 const RAW = (canvas: Canvas) => ({
   raw: { width: canvas.width, height: canvas.height, channels: 4 as const },
@@ -202,15 +200,19 @@ export async function markupWork(
     throw new ImageError(SIZE_CHANGED);
   }
   const used = lettersUsed(work.marks);
-  const letters = await (deps.letters ?? appLetters)().catch(
-    (error: unknown) => {
-      throw new ImageError(
-        error instanceof Error ? error.message : String(error),
-      );
-    },
-  );
+  const layers = layersOf(work.marks);
+  // Only drawn marks need the letters: a backdrop alone, or blur and cover
+  // alone, never reads them.
+  const drawing = layers.some((layer) => 'drawn' in layer);
+  const letters = await (
+    drawing ? (deps.letters ?? appLetters)() : Promise.resolve(null)
+  ).catch((error: unknown) => {
+    throw new ImageError(
+      error instanceof Error ? error.message : String(error),
+    );
+  });
   for (const letter of used) {
-    if (!/\s/u.test(letter) && letters.outline(letter) === null) {
+    if (!/\s/u.test(letter) && letters?.outline(letter) === null) {
       throw new ImageError(noLetter(letter));
     }
   }
@@ -233,29 +235,38 @@ export async function markupWork(
   cancelled(deps.signal);
   deps.progress?.(30);
 
-  const layers = layersOf(work.marks);
   for (const [i, layer] of layers.entries()) {
-    if ('drawn' in layer) canvas = await draw(canvas, layer.drawn, letters);
-    else if (layer.region.kind === 'cover') {
+    if ('drawn' in layer) {
+      // Always there when something is drawn: loaded above.
+      if (letters) canvas = await draw(canvas, layer.drawn, letters);
+    } else if (layer.region.kind === 'cover') {
       cover(canvas, layer.region.box, layer.region.colour);
     } else await blur(canvas, layer.region.box);
     cancelled(deps.signal);
     deps.progress?.(30 + (50 * (i + 1)) / layers.length);
   }
 
-  const out = sameFormatOut(facts.format);
-  const flatten = facts.hasAlpha && !holdsAlpha(out);
-  let image = sharp(canvas.data, RAW(canvas));
   if (work.crop) {
     const [left, top, width, height] = work.crop;
-    image = sharp(
-      await image.extract({ left, top, width, height }).raw().toBuffer(),
-      { raw: { width, height, channels: 4 }, limitInputPixels: maxPixels },
-    );
+    const data = await sharp(canvas.data, RAW(canvas))
+      .extract({ left, top, width, height })
+      .raw()
+      .toBuffer();
+    canvas = { data, width, height };
   }
+  // The backdrop goes under what is kept, and fills what was transparent.
+  if (work.backdrop) {
+    canvas = await withBackdrop(canvas, work.backdrop, deps.signal);
+    deps.progress?.(90);
+  }
+  const transparent = facts.hasAlpha && !work.backdrop;
+
+  const out = sameFormatOut(facts.format);
+  const flatten = transparent && !holdsAlpha(out);
+  let image = sharp(canvas.data, RAW(canvas));
   // A picture with no transparency gets none from its marks.
   if (flatten) image = image.flatten({ background: '#ffffff' });
-  else if (!facts.hasAlpha) image = image.removeAlpha();
+  else if (!transparent) image = image.removeAlpha();
   // Written with no metadata: sharp keeps none unless told to.
   const ext = extensionOf[out];
   // A PNG is written whole, never reduced to a palette: a cover's colour
@@ -279,7 +290,7 @@ export async function markupWork(
   const notes = [
     decoded.note,
     facts.pages > 1 &&
-      'Only the first frame was kept, as a marked-up picture doesn’t move.',
+      'Only the first frame was kept, as the picture saved doesn’t move.',
     flatten &&
       `${nameOf[out]} has no transparency, so the transparent parts are white.`,
     facts.hasExif &&

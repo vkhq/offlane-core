@@ -10,6 +10,8 @@
 // replace the pixels under them, in the core, so nothing of what was there
 // is left in the file.
 
+import { type Backdrop, readBackdrop } from './backdrop';
+
 /** A place on the picture: across, then down. */
 export type Point = readonly [number, number];
 
@@ -83,13 +85,16 @@ export type DrawnMark = Exclude<Mark, RegionMark>;
 /**
  * One picture's marks, as a save sends them: the size of the picture they
  * were made on, the marks in the order they were made (later ones over
- * earlier ones), and the part of the picture kept, or null for all of it.
+ * earlier ones), the part of the picture kept, or null for all of it, and
+ * the backdrop put under what is kept, if any (see ./backdrop.ts). A page
+ * that doesn't know backdrops leaves it out.
  */
 export type MarkUp = {
   width: number;
   height: number;
   marks: Mark[];
   crop: Box | null;
+  backdrop?: Backdrop | null;
 };
 
 /** What the image worker is asked to do for Mark Up Image. */
@@ -177,7 +182,7 @@ export const SIZE_CHANGED =
 
 /** Why the save button is off with nothing marked or cropped. */
 export const NOTHING_MARKED =
-  'Mark the picture first: draw on it, add text or steps, blur or crop it.';
+  'Mark the picture first: draw on it, add text or steps, blur or crop it, or give it a backdrop.';
 
 /** Added to the file's name when nothing else is typed. */
 export const SUFFIX = '-marked';
@@ -372,8 +377,8 @@ export const isWholePicture = (
 /**
  * What a page sent, checked whole: a picture's size, at most MOST_MARKS
  * marks of the kinds above with every number in range, and a crop at least
- * NARROWEST_CROP along each side. Blur, cover and the crop are kept to the
- * picture, in whole pixels. Null for anything else, or when nothing would
+ * NARROWEST_CROP along each side, and a backdrop as ./backdrop.ts takes
+ * one. Blur, cover and the crop are kept to the picture, in whole pixels. Null for anything else, or when nothing would
  * change: the page may be hostile, and only what a screen makes gets
  * through.
  */
@@ -411,8 +416,13 @@ export function readMarkUp(value: unknown): MarkUp | null {
     }
     crop = isWholePicture(kept, width, height) ? null : kept;
   }
-  if (marks.length === 0 && crop === null) return null;
-  return { width, height, marks, crop };
+  let backdrop: Backdrop | null = null;
+  if (raw.backdrop !== null && raw.backdrop !== undefined) {
+    backdrop = readBackdrop(raw.backdrop);
+    if (!backdrop) return null;
+  }
+  if (marks.length === 0 && crop === null && backdrop === null) return null;
+  return { width, height, marks, crop, ...(backdrop && { backdrop }) };
 }
 
 /** What a run was sent, as text: null if it isn't marks a screen makes. */
@@ -435,7 +445,9 @@ export const runValues = (work: MarkUp, name: string) => ({
 
 /** Why the save button is off, or '' when it can be pressed. */
 export const saveReason = (work: MarkUp): string =>
-  work.marks.length > 0 || !isWholePicture(work.crop, work.width, work.height)
+  work.marks.length > 0 ||
+  !isWholePicture(work.crop, work.width, work.height) ||
+  Boolean(work.backdrop)
     ? ''
     : NOTHING_MARKED;
 

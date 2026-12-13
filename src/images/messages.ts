@@ -13,6 +13,7 @@ import {
   MAX_SIDE,
   type Rgb,
 } from '../../shared/images/cutout';
+import { type BackdropOp, readBackdrop } from '../../shared/images/backdrop';
 import { type MarkupOp, readMarkUp } from '../../shared/images/markup';
 import type { ExifDrop } from './exif';
 import type { RawAccess } from './raw/access';
@@ -25,7 +26,7 @@ import type { ImageOp } from './plan';
 export type ImageJob = {
   input: string;
   dir: string;
-  op: ImageOp | CutoutOp | MarkupOp;
+  op: ImageOp | CutoutOp | MarkupOp | BackdropOp;
   raw?: RawAccess;
 };
 
@@ -72,9 +73,15 @@ const isRgb = (value: unknown): value is Rgb =>
   value.every((part) => Number.isInteger(part) && part >= 0 && part <= 255);
 
 /** An operation from untrusted data, or null. */
-export function checkOp(raw: unknown): ImageOp | CutoutOp | MarkupOp | null {
+export function checkOp(
+  raw: unknown,
+): ImageOp | CutoutOp | MarkupOp | BackdropOp | null {
   const op = record(raw);
   switch (op?.kind) {
+    case 'backdrop': {
+      const backdrop = readBackdrop(op.backdrop);
+      return backdrop ? { kind: 'backdrop', backdrop } : null;
+    }
     case 'markup': {
       // Checked whole again here, as anything a worker is sent is.
       const work = readMarkUp(op.work);
