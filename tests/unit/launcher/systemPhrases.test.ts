@@ -93,7 +93,8 @@ const NAMED: [string, string, PhraseBlanks?][] = [
   ['memory', 'top'],
   ["what's slowing my mac", 'top'],
   ['whats slowing my mac', 'top'],
-  ['why is my mac slow', 'top'],
+  ['why is my mac slow', 'slow'],
+  ['what is slowing my mac', 'top'],
   // Ports.
   ['ports', 'ports'],
   ['running ports', 'ports'],

@@ -12,6 +12,8 @@ export const SLOW = card({
   id: 'slow',
   title: 'My Mac Is Slow',
   phrases: [
+    'why is my mac slow',
+    'why is my mac so slow',
     'my mac is slow',
     'my mac is so slow',
     'my mac is running slow',
