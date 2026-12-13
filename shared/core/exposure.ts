@@ -50,6 +50,8 @@ export const toolExposure: Readonly<Record<string, ToolExposure>> = {
   // Images.
   'compress-images': on,
   'convert-images': on,
+  // What is drawn on a picture, and where, is the person's to allow.
+  'mark-up-image': off,
   'remove-background': on,
   'remove-metadata': on,
   'resize-images': on,
