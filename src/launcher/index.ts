@@ -309,6 +309,7 @@ import { serversFeature } from './system/servers';
 import { resetPermissionFeature } from './system/resetPermission';
 import { sameFilesFeature } from './system/sameFiles';
 import { fileSwitchesFeature } from './system/fileSwitches';
+import { reshapeFeature } from './system/reshape';
 import {
   CHFLAGS_FILE,
   chflagsArgs,
@@ -2414,6 +2415,9 @@ export function createLauncherService(
         },
         list: fileSwitchesList,
       }),
+      // Phrases for what is already there: Reshape Text, on the text
+      // selected or copied, read only once its row is run.
+      reshape: reshapeFeature((first) => reshape.openSelected(first)),
     },
     locale: deps.locale,
   });
