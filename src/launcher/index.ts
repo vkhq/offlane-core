@@ -271,6 +271,9 @@ import { CARDS } from './system/cards';
 import { PhraseRows } from './system/phrases';
 import { dontSleepFeature } from './system/dontSleep';
 import { topFeature } from './system/top';
+import { Ending, quitAppWith } from './system/ending';
+import { ProcessLists } from './system/processLists';
+import { PortsList } from './features/ports';
 import {
   type ReadSystemShortcuts,
   SystemHotkeys,
@@ -304,9 +307,14 @@ import { SystemAlerts } from '../system/alerts';
 import { type FetchAddress, runCommand, SystemGauges } from '../system/gauges';
 import { Sampler } from '../system/sample';
 import { ActivityBoard } from '../system/activity';
-import type {
-  ActivityHistoryPage,
-  ActivityLive,
+import { isAlive, ProcessEnder, sendSignal } from '../system/endProcess';
+import { Ports } from '../system/ports';
+import { Processes, type RunProgram } from '../system/processes';
+import { shownName } from '../../shared/system/processes';
+import {
+  type ActivityHistoryPage,
+  type ActivityLive,
+  appPathOf,
 } from '../../shared/system/activity';
 import {
   GAUGE_NAMES,
@@ -1622,11 +1630,73 @@ export function createLauncherService(
       },
     }),
   });
+  // The Mac's processes and what listens on its ports, read only once a
+  // row is run or while a list of them is open. In the tests' hidden mode
+  // nothing is read, and nothing is ever signalled or asked to quit.
+  const nothingRun: RunProgram = () =>
+    Promise.reject(new Error('Nothing is run here'));
+  const uid = process.getuid?.() ?? -1;
+  const ownApp = appPathOf({ path: process.execPath });
+  const machine = new Processes({
+    ...(deps.hidden && { run: nothingRun }),
+    ownApps: () => (ownApp ? [ownApp] : []),
+  });
+  const ports = new Ports({
+    processes: machine,
+    uid,
+    ...(deps.hidden && { run: nothingRun }),
+  });
+  // One ender for every list, which owns every rule for ending a process,
+  // and tells each list how its endings went.
+  const ending = new Ending();
+  const ender = new ProcessEnder({
+    processes: machine,
+    uid,
+    // The core and what it started; the app's processes are known by
+    // their bundle (ownApps).
+    ownPids: () => new Set([process.pid]),
+    signal: deps.hidden ? () => false : sendSignal,
+    alive: deps.hidden ? () => false : isAlive,
+    quitApp: quitAppWith(() => (deps.hidden ? null : deps.native())),
+    listeners: (port) => ports.listeners(port),
+    tell: (news) => ending.told(news),
+  });
+  ending.use(ender);
+  const endContext = () => ({ uid, ownPids: new Set([process.pid]) });
+  // Ports: every server listening, one port, and a port to free.
+  const portsList = new PortsList({
+    ports,
+    ending,
+    endContext,
+    views,
+    open: async (url) => {
+      await fx.now({ kind: 'open', url });
+    },
+    hidePanel,
+    copy: (text) => fx.add({ kind: 'copy', text }),
+    stayAwakeUntil: async (one) =>
+      system.stayAwake({ app: { pid: one.pid, name: shownName(one) } }),
+    tell: (title, body) => notify(title, body),
+  });
+  // Every list of processes, as the launcher's actions reach their rows.
+  const processLists = new ProcessLists([portsList]);
+  /** The lists that read the Mac while they are open: they stop. */
+  const stopLiveLists = () => {
+    portsList.stop();
+  };
+  /** The panel has hidden: no process row runs again. */
+  const clearProcessLists = () => {
+    portsList.clear();
+    ender.clear();
+  };
   // The rows offered for a phrase that names one of the Mac's commands
   // ("don't sleep 2h", "top"), each by its card's feature.
   const phrases = new PhraseRows({
     cards: CARDS,
     features: {
+      ports: portsList.all,
+      port: portsList.one,
+      'free-port': portsList.free,
       'dont-sleep': dontSleepFeature({
         stayAwake: (request) => system.stayAwake(request),
         letSleep: () => system.run('command:system-stay-awake-stop'),
@@ -2767,6 +2837,7 @@ export function createLauncherService(
     windowList,
     travel,
     phrases,
+    processes: processLists,
     dismissal,
     wipeLock,
     permissionCheck,
@@ -2958,6 +3029,7 @@ export function createLauncherService(
     windowList.clear();
     travel.clear();
     phrases.clear();
+    clearProcessLists();
   };
   // Whether the panel keeps its place while hidden, and for how long.
   const place = new Place({
@@ -3037,6 +3109,7 @@ export function createLauncherService(
     screenText.stop();
     qrCodes.stop();
     readAloud.interrupt();
+    clearProcessLists();
     screenshots.clear();
     // No place is kept for a panel that is gone, and the keyboard is put
     // back as it was.
@@ -3903,6 +3976,9 @@ export function createLauncherService(
     // time, or as they asked, main search says so above the rest. Not in
     // the files view, which has its own line, nor in the other views.
     const preparing = scope === null ? fileIndex.preparing() : null;
+    // Back in the main search: no list of processes is seen any more, so
+    // none reads the Mac again.
+    stopLiveLists();
     // A phrase that names one of the Mac's commands: its rows, above the
     // rest. Only read, never run, as it is typed.
     const phrase =
@@ -4124,6 +4200,7 @@ export function createLauncherService(
       windowList.clear();
       travel.clear();
       phrases.clear();
+      clearProcessLists();
     },
     // What was searched lately, for ↑ in the empty field: memory only.
     searched: (text) => {

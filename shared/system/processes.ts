@@ -357,9 +357,14 @@ export function readFolders(text: string): Map<number, string> {
   return folders;
 }
 
+/** Scripts that are a package manager's own, which go by its name. */
+const MANAGER_SCRIPT = /^(npm|npx|yarn|pnpm|pnpx|corepack)(?:-cli)?\.[cm]?js$/;
+
 /** What a process is called in a list: its app for an app's own program,
- *  its script for one that runs one, else its program's name. */
+ *  its script for one that runs one ("npm" for npm's own), else its
+ *  program's name. */
 export function shownName(process: ProcessInfo): string {
   if (process.isApp && process.app) return process.app;
-  return process.script ?? process.name;
+  if (process.script === null) return process.name;
+  return MANAGER_SCRIPT.exec(process.script)?.[1] ?? process.script;
 }
