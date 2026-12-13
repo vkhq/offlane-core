@@ -23,7 +23,8 @@ const LISTED = [
   'enabled\tactive\tteamID\tbundleID (version)\tname\t[state]',
   '*\t*\tABCDE12345\tcom.example.vpn.tunnel (2.4.1/2401)\tExample VPN\t[activated enabled]',
   '\t\tABCDE12345\tcom.example.vpn.filter (2.4.1/2401)\tExample Filter\t[activated waiting for user]',
-  '--- com.apple.system_extension.driver_extension',
+  // As newer macOS writes it, with where to change them.
+  "--- com.apple.system_extension.driver_extension (Go to 'System Settings > General > Login Items & Extensions > Driver Extensions' to modify these system extension(s))",
   'enabled\tactive\tteamID\tbundleID (version)\tname\t[state]',
   '*\t\tFGHIJ67890\tcom.other.driver (1.0/1)\tOther Driver\t[terminated waiting to uninstall on reboot]',
   '',
@@ -43,6 +44,7 @@ describe('the list', () => {
       name: 'Example VPN',
       state: 'activated enabled',
     });
+    assert.equal(found[2].kind, 'com.apple.system_extension.driver_extension');
     assert.deepEqual(found.map(stateText), [
       'On',
       'Waiting for you to allow it',

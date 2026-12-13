@@ -40,7 +40,11 @@ export function readExtensions(text: string): SystemExtension[] {
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
     if (line.startsWith('---')) {
-      kind = line.replace(/^-+\s*/, '').trim();
+      // Newer macOS adds "(Go to 'System Settings > …')" after the kind.
+      kind = line
+        .replace(/^-+\s*/, '')
+        .trim()
+        .split(/\s/)[0];
       continue;
     }
     const fields = line.split('\t');
