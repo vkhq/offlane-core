@@ -33,6 +33,8 @@ import type { ViewSection } from '../../../../shared/launcher/views';
 import type { PasteContent } from '../../../../shared/launcher/effects';
 import type { Views } from '../../views';
 import type { ClipHistory, ClipRow } from './history';
+import type { PasteInOrder } from './inOrder';
+import { JOIN_WITH } from '../../../../shared/launcher/clipboard/inOrder';
 
 /** The most rows in each section of the view. */
 const LISTED = 100;
@@ -94,6 +96,12 @@ export interface ClipboardViewDeps {
   memoryOnly?: () => boolean;
   /** How dates are written, as macOS is set. */
   locale: () => string;
+  /** Paste in Order: the copies picked here, and pasting them. Without
+   *  it, nothing is offered for it. */
+  inOrder?: Pick<
+    PasteInOrder,
+    'pick' | 'placeOf' | 'picked' | 'pasteInOrder' | 'together' | 'clearPicks'
+  >;
   now?: () => number;
 }
 
@@ -198,10 +206,14 @@ export class ClipboardView {
           ]
         : []),
     ];
+    const inOrder = this.deps.inOrder?.placeOf(row.id);
     return {
       id,
       source: 'clip',
       clip: row.kind,
+      ...(inOrder && {
+        subtitle: `Paste in Order: ${inOrder.place} of ${inOrder.total}`,
+      }),
       title:
         row.kind === 'image'
           ? `Image (${row.width} × ${row.height})`
@@ -225,6 +237,8 @@ export class ClipboardView {
    *  downloaded, and Pin or Unpin, as it is. */
   private actionsOf(row: ClipRow): ActionId[] {
     const link = row.kind === 'link';
+    const inOrder = this.deps.inOrder;
+    const picked = (inOrder?.picked().length ?? 0) > 0;
     return [
       ...(this.deps.use.canPaste() ? (['paste-clip'] as const) : []),
       'copy-clip',
@@ -240,6 +254,8 @@ export class ClipboardView {
       this.deps.use.readAloud
         ? (['read-aloud'] as const)
         : []),
+      ...(inOrder ? (['pick-clip'] as const) : []),
+      ...(picked ? (['paste-in-order', 'paste-together'] as const) : []),
       row.pinned ? 'unpin' : 'pin',
       'delete-clip',
       'delete-all-clips',
@@ -289,11 +305,26 @@ export class ClipboardView {
     const row = this.deps.history.get(item.id);
     if (!row) throw new Error('That copy has been deleted');
     const own = this.actionsOf(row);
+    const picked = this.deps.inOrder?.placeOf(row.id) ?? null;
     const actions = describeActions(item)
       .filter(({ id }) => own.includes(id))
       .map((action, place) =>
         place === 0 ? { ...action, shortcut: '↵' } : action,
-      );
+      )
+      .flatMap((action): ActionDescriptor[] => {
+        if (action.id === 'pick-clip' && picked) {
+          return [{ ...action, title: 'Remove from Paste in Order' }];
+        }
+        // One for each way of joining them, by its choice.
+        if (action.id === 'paste-together') {
+          return Object.entries(JOIN_WITH).map(([choice, { title }]) => ({
+            ...action,
+            title,
+            choice,
+          }));
+        }
+        return [action];
+      });
     const afterCopy = actions.findIndex(({ id }) => id === 'copy-clip') + 1;
     if (row.kind !== 'image') return actions;
     // After Copy: the tools a picture can be opened in.
@@ -366,6 +397,24 @@ export class ClipboardView {
         if (!png) throw new Error('That picture has been deleted');
         return this.deps.use.openImageIn(tool.id, png);
       }
+      case 'pick-clip': {
+        if (!this.deps.inOrder) throw new Error('Not an action for a copy');
+        const picked = this.deps.inOrder.pick(row.id);
+        this.refresh();
+        return {
+          kind: 'done',
+          hide: false,
+          toast: picked
+            ? `Added to Paste in Order: ${this.deps.inOrder.picked().length}`
+            : 'Removed from Paste in Order',
+        };
+      }
+      case 'paste-in-order':
+        if (!this.deps.inOrder) throw new Error('Not an action for a copy');
+        return this.deps.inOrder.pasteInOrder();
+      case 'paste-together':
+        if (!this.deps.inOrder) throw new Error('Not an action for a copy');
+        return this.deps.inOrder.together(run.inChoice);
       case 'pin':
       case 'unpin':
         this.deps.history.setPinned(run.id, run.action === 'pin');
@@ -485,5 +534,6 @@ export class ClipboardView {
   clear(): void {
     this.handed.clear();
     this.viewId = null;
+    this.deps.inOrder?.clearPicks();
   }
 }
