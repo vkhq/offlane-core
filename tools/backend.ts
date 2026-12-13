@@ -939,7 +939,12 @@ export { turnOf, widthOf, type ImageOp } from '../src/images/plan';
 
 // macOS's own engines, or a downloaded one, for the tool's Engine option
 // (src/engines): a handler names the work, never a program.
-export { EngineError, firstEngineFor, runEngine } from '../src/engines';
+export {
+  EngineError,
+  engineOffersFor,
+  firstEngineFor,
+  runEngine,
+} from '../src/engines';
 export { HelperError } from '../src/helper/run';
 // A person's files as the helper takes them: a name with a line break in it
 // is given as a link with a plain name.
@@ -1021,6 +1026,7 @@ export {
 export { engineDefinition, MACOS } from '../shared/engines';
 export type {
   HelperErrorCode,
+  HelperWord,
   LanguageStatus,
   RecognizedLine,
 } from '../shared/helper/protocol';
@@ -1126,6 +1132,21 @@ export {
 export type { Segment, TranscriptFormat } from '../shared/text/subtitles';
 export { batchesOf, translateDocument } from '../shared/text/translateJoin';
 export type { TranslatedKind } from '../shared/text/translateJoin';
+
+// Cutting a recording's pauses, and "um" and "uh" from its words, joined
+// with short fades (Cut Silences).
+export { readLoudness } from '../src/media/loudness';
+export { joinGraph, keptSeconds, onFrames } from '../shared/media/cuts';
+export {
+  FILLER_LANGUAGES,
+  FILLERS_NEED_WHISPER,
+  fillerEngine,
+  fillerPrompt,
+  pauseSettings,
+  planSilences,
+  silencesNote,
+} from '../shared/media/silences';
+export { tidyWords } from '../shared/text/words';
 
 // Speech, heard as timed lines: Transcribe's job, which Burn In Subtitles
 // also runs when its subtitles are heard from the video. The engine's
@@ -1249,7 +1270,8 @@ async function takeSound(
  * else by FFmpeg. The bar moves through `span`: the sound takes its first
  * tenth, as it takes seconds even for an hour. Each line is handed to
  * `onSegment` as it is heard. With `onWords`, the engine is asked for each
- * word and its times too, which are handed to it as they come. Sound
+ * word and its times too, which are handed to it as they come; with
+ * `vocabulary`, the engine is told those words are likely. Sound
  * longer than can be heard in one go is refused, in words, before any work
  * where its length is known (macOS always says it), and else once made, of
  * which FFmpeg never writes more than that.
@@ -1265,6 +1287,7 @@ export async function transcribeSpeech(
     span = [0, 100],
     onSegment,
     onWords,
+    vocabulary,
   }: {
     engine: string;
     language: string;
@@ -1276,6 +1299,7 @@ export async function transcribeSpeech(
     span?: [number, number];
     onSegment?: (segment: Segment, all: readonly Segment[]) => void;
     onWords?: (words: HelperWord[]) => void;
+    vocabulary?: string[];
   },
 ): Promise<Segment[]> {
   const [from, to] = span;
@@ -1301,7 +1325,12 @@ export async function transcribeSpeech(
     engine,
     {
       command: 'transcribe',
-      input: { audio: sound, language, ...(onWords && { words: true }) },
+      input: {
+        audio: sound,
+        language,
+        ...(onWords && { words: true }),
+        ...(vocabulary?.length && { vocabulary }),
+      },
     },
     {
       signal: context.signal,

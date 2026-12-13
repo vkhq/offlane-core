@@ -46,6 +46,7 @@ import changeSpeedHandler from '../../tools/video/change-speed/handler';
 import compressVideoHandler from '../../tools/video/compress-video/handler';
 import convertVideoHandler from '../../tools/video/convert-video/handler';
 import cropVideoHandler from '../../tools/video/crop-video/handler';
+import cutSilencesHandler from '../../tools/video/cut-silences/handler';
 import easierToFollowHandler from '../../tools/video/easier-to-follow/handler';
 import mergeVideosHandler from '../../tools/video/merge-videos/handler';
 import muteVideoHandler from '../../tools/video/mute-video/handler';
@@ -96,6 +97,7 @@ import changeSpeedLaunch from '../../tools/video/change-speed/launch';
 import compressVideoLaunch from '../../tools/video/compress-video/launch';
 import convertVideoLaunch from '../../tools/video/convert-video/launch';
 import cropVideoLaunch from '../../tools/video/crop-video/launch';
+import cutSilencesLaunch from '../../tools/video/cut-silences/launch';
 import easierToFollowLaunch from '../../tools/video/easier-to-follow/launch';
 import mergeVideosLaunch from '../../tools/video/merge-videos/launch';
 import muteVideoLaunch from '../../tools/video/mute-video/launch';
@@ -149,6 +151,7 @@ export const handlers: readonly (readonly [string, ToolHandler])[] = [
   ['compress-video', compressVideoHandler],
   ['convert-video', convertVideoHandler],
   ['crop-video', cropVideoHandler],
+  ['cut-silences', cutSilencesHandler],
   ['easier-to-follow', easierToFollowHandler],
   ['merge-videos', mergeVideosHandler],
   ['mute-video', muteVideoHandler],
@@ -203,6 +206,7 @@ export const launches: readonly (readonly [string, Launch])[] = [
   ['compress-video', compressVideoLaunch],
   ['convert-video', convertVideoLaunch],
   ['crop-video', cropVideoLaunch],
+  ['cut-silences', cutSilencesLaunch],
   ['easier-to-follow', easierToFollowLaunch],
   ['merge-videos', mergeVideosLaunch],
   ['mute-video', muteVideoLaunch],
