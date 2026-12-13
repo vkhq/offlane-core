@@ -65,6 +65,14 @@ enum Commands {
       return try await RecordingCommands.record(request)
     case "join-recording":
       return try await RecordingCommands.join(request)
+    case "calendar-access":
+      return try await CalendarCommands.access(request)
+    case "calendar-list":
+      return try await CalendarCommands.list(request)
+    case "calendar-events":
+      return try await CalendarCommands.events(request)
+    case "calendar-add":
+      return try await CalendarCommands.add(request)
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")
     }

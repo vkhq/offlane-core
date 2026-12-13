@@ -102,9 +102,12 @@ import { addPadMethods } from './methods/pad';
 import { addRecipeMethods } from './methods/recipes';
 import { addAppRecipeMethods } from './methods/recipesForApps';
 import { addRuleMethods } from './methods/rules';
+import { addAgendaMethods } from './methods/agenda';
 import { addCaptureMethods } from './methods/capture';
 import { addCaptureCardMethods } from './methods/captureCard';
 import { CaptureCards } from './capture/card';
+import { Agenda, helperAgenda } from './agenda/agenda';
+import { AgendaStore } from './agenda/store';
 import { Captures } from './capture/captures';
 import { withCaptures } from './capture/finder';
 import { pictureReader } from './launcher/screenshots/read';
@@ -1533,6 +1536,19 @@ export function composeCore(options: ComposeOptions): Core {
       return (await launcher.sendCapture({ to: 'tool' }, file)).effects;
     },
   });
+
+  // The Agenda: the person's events, read from Calendar by the Mac helper
+  // only when a face asks, and never in the tests' hidden mode. Calendar
+  // access is asked for only as the person asks for it.
+  const agendaHelper = helperAgenda(runHelper);
+  const agenda = new Agenda({
+    helper: () =>
+      !isPackaged && env.OFFLANE_HIDDEN === '1' ? null : agendaHelper,
+    store: new AgendaStore(path.join(userData, 'agenda.json')),
+    locale: () => electron.app.locale(),
+    log: (message) => console.error(`[agenda] ${message}`),
+  });
+  addAgendaMethods(registry, { agenda });
 
   // The launcher's service: what it finds, keeps and decides. Its screen
   // joins it later (see CoreLauncher.attach); until then it shows nothing.
