@@ -247,7 +247,9 @@ import { type AppSettings, BACKUP_JOB, Backups } from './features/backup';
 import { Translate, type TranslationEngine } from './features/translate';
 import { QuickAddView } from './features/quickAdd';
 import { AgendaRows } from './features/agenda';
+import { agendaAndToday, TodayRows } from './features/today';
 import type { Agenda } from '../agenda/agenda';
+import type { Today } from '../agenda/today';
 import type { QuickAdd } from '../agenda/quickAdd';
 import { browserFor } from '../../shared/launcher/browserTab';
 import { Characters } from './features/characters';
@@ -767,6 +769,12 @@ export interface LauncherServiceDeps {
   /** The core's Agenda, for its view and the Next Event row. Without it
    *  no event is listed. */
   agenda?: Pick<Agenda, 'week' | 'allow'>;
+  /** The core's Today, for its view. Without it, or the Agenda, no day is
+   *  shown. */
+  today?: Pick<
+    Today,
+    'day' | 'allowReminders' | 'tick' | 'moveToTomorrow' | 'focus'
+  >;
   /** The launcher's native module: the app in front, Automation. */
   native: () => LauncherNative | null;
   /** The core's one input monitor, which the launcher's features share
@@ -1087,10 +1095,11 @@ export interface LauncherService {
     'page' | 'remove' | 'clear' | 'stats' | 'clearStats'
   >;
   /** Work Sessions, for a face's own pages: the state, the lists saved and
-   *  the history. Each argument is untrusted. */
+   *  the history; and starting one, for Today's Focus on This. Each
+   *  argument is untrusted. */
   workSessions: Pick<
     WorkSessions,
-    'state' | 'saveList' | 'deleteList' | 'history' | 'forgetHistory'
+    'state' | 'saveList' | 'deleteList' | 'history' | 'forgetHistory' | 'begin'
   >;
   /** The Top-Edge Tray, for the face that draws it: what it holds, adding
    *  and taking out files, what can be done with them, and where it opens
@@ -3227,6 +3236,17 @@ export function createLauncherService(
         log: (message) => console.error(`[agenda] ${message}`),
       })
     : undefined;
+  // Today, in a view of its own: the day's events, reminders and free time.
+  const todayRows =
+    deps.agenda && deps.today
+      ? new TodayRows({
+          today: deps.today,
+          agenda: deps.agenda,
+          views,
+          fx,
+          locale: deps.locale,
+        })
+      : undefined;
   // Translate, in a view of its own; nothing translated is kept.
   const translate = new Translate({
     engine: deps.translation ?? {
@@ -4030,7 +4050,8 @@ export function createLauncherService(
     scripts,
     translate,
     quickAdd: quickAddView,
-    agenda: agendaRows,
+    agenda: agendaAndToday(agendaRows, todayRows),
+    today: todayRows,
     characters,
     screenshots,
     appControl,
@@ -4243,6 +4264,7 @@ export function createLauncherService(
     translate.clear();
     quickAddView?.clear();
     agendaRows?.clear();
+    todayRows?.clear();
     characters.clear();
     screenshots.clear();
     menuSearch.clear();
@@ -4327,6 +4349,7 @@ export function createLauncherService(
     translate.stop();
     quickAddView?.clear();
     agendaRows?.clear();
+    todayRows?.clear();
     travel.clear();
     phrases.clear();
     screenText.stop();

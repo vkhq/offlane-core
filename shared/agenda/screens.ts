@@ -47,7 +47,7 @@ export const ALLOW_CALENDAR_ID = 'agenda:allow';
  *  EventKit's own id. */
 export const eventRowId = (n: number) => `agenda:e${String(n)}`;
 
-const ROW_ID = /^agenda:(?:next|allow|e\d{1,6}|[a-z]\d{1,6})$/;
+const ROW_ID = /^agenda:(?:next|allow|allow-reminders|[a-z]\d{1,6})$/;
 
 /** Whether an item id is one of the Agenda's, by its shape alone. */
 export const isAgendaId = (itemId: string) => ROW_ID.test(itemId);

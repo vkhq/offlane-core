@@ -85,6 +85,12 @@ enum Commands {
       return try await ReminderCommands.add(request)
     case "reminder-remove":
       return try await ReminderCommands.remove(request)
+    case "reminder-day":
+      return try await ReminderCommands.day(request)
+    case "reminder-done":
+      return try await ReminderCommands.done(request)
+    case "reminder-move":
+      return try await ReminderCommands.move(request)
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")
     }

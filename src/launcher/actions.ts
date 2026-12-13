@@ -159,6 +159,7 @@ import type { QrCodes } from './features/qrCode';
 import type { ReadAloud } from './features/readAloud';
 import type { QuickAddView } from './features/quickAdd';
 import type { AgendaRows } from './features/agenda';
+import type { TodayRows } from './features/today';
 import type { Timers } from './features/timers';
 import type { PhraseRows } from './system/phrases';
 import type { ProcessLists } from './system/processLists';
@@ -328,6 +329,8 @@ export interface ActionDeps {
   quickAdd?: Pick<QuickAddView, 'open' | 'has' | 'actions' | 'run'>;
   /** The Agenda's view and rows. Without it no event is listed here. */
   agenda?: Pick<AgendaRows, 'open' | 'has' | 'actions' | 'run'>;
+  /** Today's view; its rows are run through `agenda`. */
+  today?: Pick<TodayRows, 'open'>;
   /** Read Aloud, and its pause, stop and speed. Without it nothing is
    *  read aloud here. */
   readAloud?: Pick<ReadAloud, 'start' | 'pauseOrResume' | 'stop' | 'speed'>;
@@ -2169,6 +2172,9 @@ async function runCommand(
     case 'command:agenda':
       if (!deps.agenda) throw new Error('That isn’t offered');
       return deps.agenda.open();
+    case 'command:today':
+      if (!deps.today) throw new Error('That isn’t offered');
+      return deps.today.open();
     case 'command:character-finder':
       if (!deps.characters) throw new Error('That isn’t offered');
       return deps.characters.open();
