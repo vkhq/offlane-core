@@ -48,6 +48,12 @@ import {
   type ProbeStatus,
 } from '../launcher/permissionCheck';
 import { isTravelMode, MAX_PLACE } from '../launcher/travel';
+import {
+  checkPicked,
+  checkPickRequest,
+  checkTaken,
+  checkTakeRequest,
+} from '../capture/checks';
 
 /** Limits on requests, generous for real use and small enough that a
  *  mistake can't hand the helper something enormous. */
@@ -382,6 +388,8 @@ const requestChecks: {
     }
     return { mode: raw.mode, from, to };
   },
+  'capture-pick': (raw) => checkPickRequest(raw),
+  'capture-take': (raw) => checkTakeRequest(raw, checkHelperPath),
 };
 
 /** A place's name, as asked about or as Maps calls it, or undefined. */
@@ -768,6 +776,9 @@ const resultChecks: {
         return null;
     }
   },
+
+  'capture-pick': (raw, request) => checkPicked(raw, request),
+  'capture-take': (raw, request) => checkTaken(raw, request),
 };
 
 /** A video the helper made: how long it lasts. */

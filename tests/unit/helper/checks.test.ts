@@ -124,6 +124,12 @@ describe('helper requests', () => {
       'read-codes': { image: '/a/screen.png' },
       'make-qr': { text: 'https://example.com/' },
       voices: {},
+      'capture-pick': { mode: 'area', leaveOut: ['app.offlane.desktop'] },
+      'capture-take': {
+        target: { kind: 'window', window: 42, shadow: false },
+        out: '/a/capture.png',
+        leaveOut: [],
+      },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(

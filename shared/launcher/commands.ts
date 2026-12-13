@@ -12,6 +12,7 @@ import { FORGET_DISPLAYS_COMMAND, SAVE_DISPLAYS_COMMAND } from './displays';
 import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
 import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
 import { isScreenTextId, SCREEN_TEXT_COMMAND } from './screenText';
+import { CAPTURE_COMMANDS } from '../capture/types';
 import { isQrId, QR_CODE_COMMAND, WIFI_QR_COMMAND } from './qrCode';
 import { READ_ALOUD_COMMANDS } from './readAloud';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
@@ -196,6 +197,7 @@ export const APP_COMMANDS = [
   PICK_COLOUR_COMMAND,
   RECENT_COLOURS_COMMAND,
   SCREEN_TEXT_COMMAND,
+  ...CAPTURE_COMMANDS,
   QR_CODE_COMMAND,
   WIFI_QR_COMMAND,
   ...READ_ALOUD_COMMANDS,
