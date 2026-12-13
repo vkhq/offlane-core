@@ -42,7 +42,7 @@ const count = (amount: number, unit: string) =>
 // ---- Times of day
 
 /** Minutes into the day: "5pm", "17:30", "noon". */
-function timeOf(text: string): number | null {
+export function timeOf(text: string): number | null {
   if (/^noon$/i.test(text)) return 12 * 60;
   if (/^midnight$/i.test(text)) return 0;
   const match = /^(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)?$/i.exec(text);

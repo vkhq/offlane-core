@@ -78,6 +78,7 @@ import {
   AUTOMATION_REFUSED_ID,
   isSystemCommand,
 } from '../../shared/launcher/systemCommands';
+import type { PhraseSection } from '../../shared/launcher/systemPhrases';
 import { inWindowLayouts } from '../../shared/windows/commands';
 import { newTimerItem, readTimer } from '../../shared/launcher/timers';
 import type {
@@ -276,6 +277,8 @@ export interface OrderedInput {
     fallbacks?: readonly LauncherItem[];
     /** Options inside System Settings' panes, best first. */
     settings?: readonly LauncherItem[];
+    /** The rows for a phrase that names one of the Mac's commands. */
+    phrase?: PhraseSection;
   };
   /** Files found for this search, as far as they have come. Only the
    *  files view ("f ") lists them: main search never looks for files. */
@@ -580,6 +583,9 @@ function listedSections(input: OrderedInput): Section[] {
   const alias = matchAlias(query, state.quicklinks);
   const calc = alias ? null : (input.calc ?? null);
   const timer = alias ? null : readTimer(query, state.locale);
+  // A phrase's rows, under its command's title, above the results they
+  // never take the place of.
+  const phrase = alias || scope ? null : (input.main.phrase ?? null);
   // What goes by just what is typed comes before even a copied link.
   // Looked for in the whole list: with the apps on top, it needn't be first.
   // A Settings option goes by its alias too, out of its own section.
@@ -623,6 +629,9 @@ function listedSections(input: OrderedInput): Section[] {
   return searching
     ? [
         { heading: 'Permission Needed', items: allow },
+        ...(phrase
+          ? [{ heading: phrase.title, items: [...phrase.items] }]
+          : []),
         { heading: 'Timer', items: timer ? [newTimerItem(timer)] : [] },
         {
           heading: 'Calculator',

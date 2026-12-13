@@ -56,6 +56,7 @@ import { CHOICE_ID } from './launch';
 import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
 import { isLibraryId } from './quicklinks-library';
 import { NEW_TIMER_ID } from './timers';
+import { phraseRowOf } from './systemPhrases';
 import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import {
   COMMON_FOLDER_ACTIONS,
@@ -481,6 +482,9 @@ export const ITEM_ACTIONS = {
   // One of the folders everyone has, offered by name (commonFolders.ts):
   // a file row's actions, but never Move to Trash, and kept as apps are.
   folder: COMMON_FOLDER_ACTIONS,
+  // A row offered for a phrase: each offers only what fits it, as its
+  // feature says. None has a hotkey or a link: it is for what was typed.
+  phrase: ['run'],
 } as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
@@ -519,6 +523,7 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   travel: 'open-in-maps',
   pad: 'copy-pad-page',
   folder: 'reveal',
+  phrase: null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -802,6 +807,7 @@ export const actionTitle = (
     if (action === 'delete-window-set') return 'Delete Layout';
   }
   if (action === 'open' && source === 'hint') return 'Turn On';
+  if (action === 'run' && source === 'phrase') return 'Open';
   if (action === 'reveal' && (source === 'run' || source === 'capture')) {
     return 'Show in Finder';
   }
@@ -872,7 +878,9 @@ export type CheckedItem =
    *  done to one, handed out while its view is open. */
   | { kind: 'window'; itemId: string }
   /** The journey typed in the search, or the row of its view. */
-  | { kind: 'travel'; itemId: string };
+  | { kind: 'travel'; itemId: string }
+  /** A row offered for a phrase this show, by its card and its row. */
+  | { kind: 'phrase'; itemId: string; card: string; row: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -1031,6 +1039,12 @@ export function checkItemId(
   // one out.
   if (isTravelId(itemId)) {
     return known.has(itemId) ? { kind: 'travel', itemId } : null;
+  }
+  // A row offered for a phrase: one main handed out this show, which is
+  // read again from what is typed before it runs.
+  const phrase = phraseRowOf(itemId);
+  if (phrase !== null) {
+    return known.has(itemId) ? { kind: 'phrase', itemId, ...phrase } : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {

@@ -34,6 +34,7 @@ import type { FileIndexStatus, PreparingItem } from './fileIndex';
 import type { InputSource } from './inputSource';
 import type { EscapeKey, InterfaceSize, ReturnAfter, ShowOn } from './panel';
 import type { Strictness } from './rank';
+import type { PhraseSection } from './systemPhrases';
 
 /** Where an item came from. */
 export type Source =
@@ -64,7 +65,8 @@ export type Source =
   | 'window-layout'
   | 'window'
   | 'travel'
-  | 'pad';
+  | 'pad'
+  | 'phrase';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -346,6 +348,10 @@ export interface SearchResponse {
   /** Options inside System Settings' panes that match what was typed,
    *  best first: listed in a section of their own, after the results. */
   settings?: LauncherItem[];
+  /** The rows for a phrase that names one of the Mac's commands ("don't
+   *  sleep 2h"), in a section of their own above the results, which it
+   *  never takes the place of. */
+  phrase?: PhraseSection;
   /** While Offlane's file index looks through the person's files for the
    *  first time, or as they asked with Look Again: a status shown first,
    *  above the results, in a part of its own with no heading. Titled
