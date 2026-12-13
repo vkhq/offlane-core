@@ -297,6 +297,15 @@ import { SleepLater } from './features/sleepLater';
 import { sleepLaterFeature } from './system/sleepLater';
 import { lookUpFeature } from './system/lookUp';
 import { isDownFeature } from './system/isDown';
+import { ReadList } from './system/readList';
+import { cameFromFeature } from './system/cameFrom';
+import {
+  CAME_FROM_LIMIT_MS,
+  CAME_FROM_MAX_BYTES,
+  cameFromArgs,
+  MDLS_FILE,
+  readWhereFroms,
+} from '../../shared/system/cameFrom';
 import { NetworkUseList } from './features/networkUse';
 import { networkUseFeature } from './system/networkUse';
 import { checksumFeature } from './system/checksum';
@@ -1896,6 +1905,15 @@ export function createLauncherService(
         : system.run('command:system-restart'),
     views,
   });
+  // The lists that read the Mac once they open, each with its own rows.
+  const readList = (byHand = 'That can only be done from the launcher') =>
+    new ReadList({ views, byHand });
+  const cameFromList = readList();
+  /** Opens a web address, and the panel goes. */
+  const openAddress = async (url: string): Promise<RunResult> => {
+    await fx.now({ kind: 'open', url });
+    return { kind: 'done', hide: true };
+  };
   // Every list of processes, as the launcher's actions reach their rows.
   const processLists = new ProcessLists([
     portsList,
@@ -1907,6 +1925,7 @@ export function createLauncherService(
     fixSomething,
     hiddenSwitches,
     macSlow,
+    cameFromList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -1925,6 +1944,7 @@ export function createLauncherService(
     fixSomething.clear();
     hiddenSwitches.clear();
     macSlow.clear();
+    cameFromList.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2071,6 +2091,24 @@ export function createLauncherService(
         run: deps.hidden ? nothingRun : runProgram,
         online: () => localAddresses(networkInterfaces()).length > 0,
         views,
+      }),
+      // Where Did This Come From: a held or chosen file's Spotlight data,
+      // read only once its row is run, and never in the tests' hidden mode.
+      'came-from': cameFromFeature({
+        held: () => holding.paths(),
+        choose: () => chooseOne('file-or-folder'),
+        whereFroms: async (file) => {
+          if (deps.hidden) throw new Error('Nothing is run here');
+          const out = await runProgram(MDLS_FILE, cameFromArgs(file), {
+            timeoutMs: CAME_FROM_LIMIT_MS,
+            maxBytes: CAME_FROM_MAX_BYTES,
+          });
+          if (out.code !== 0) throw new Error(`mdls ended with ${out.code}`);
+          return readWhereFroms(out.stdout);
+        },
+        open: openAddress,
+        copy: copyAnswer,
+        list: cameFromList,
       }),
     },
     locale: deps.locale,
