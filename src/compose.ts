@@ -109,6 +109,8 @@ import { CaptureCards } from './capture/card';
 import { Agenda, helperAgenda } from './agenda/agenda';
 import { AgendaStore } from './agenda/store';
 import { addNotesMethods } from './methods/notes';
+import { addMeetingNotesMethods } from './methods/meetingNotes';
+import { MeetingNotesMaker } from './meetings/notes';
 import { NotesFolder } from './notes/folder';
 import { addBreakMethods } from './methods/breaks';
 import { BreakNudges } from './breaks/nudges';
@@ -1628,12 +1630,44 @@ export function composeCore(options: ComposeOptions): Core {
 
   // The Notes Folder: the person's folder of Markdown notes, which Offlane
   // only ever adds lines to the end of.
-  addNotesMethods(registry, {
-    notes: new NotesFolder({
-      file: path.join(userData, 'notes.json'),
-      home: electron.app.home,
-    }),
+  const notesFolder = new NotesFolder({
+    file: path.join(userData, 'notes.json'),
+    home: electron.app.home,
   });
+  addNotesMethods(registry, { notes: notesFolder });
+
+  // Make Notes: a meeting's notes, written by the model Summarize uses, on
+  // this Mac. Off until the person turns it on; nothing goes to Reminders,
+  // the Notes Folder or Pad until the person chooses it.
+  const meetingNotes = new MeetingNotesMaker({
+    file: path.join(userData, 'meeting-notes.json'),
+    library: recordingsLibrary,
+    engines:
+      env.OFFLANE_HIDDEN === '1'
+        ? null
+        : {
+            offers: () => engines.offers('model', 'Summarize'),
+            generate: (id, input, signal) =>
+              engines.run(
+                'model',
+                id,
+                { command: 'generate', input },
+                { signal },
+              ),
+            countTokens: (id, text, signal) =>
+              engines.run(
+                'model',
+                id,
+                { command: 'count-tokens', input: { text } },
+                { signal },
+              ),
+          },
+    quickAdd,
+    folder: notesFolder,
+    pad: () => launcher?.pad ?? null,
+    log: (message) => console.error(message),
+  });
+  addMeetingNotesMethods(registry, { notes: meetingNotes });
 
   // Break nudges: off until the person turns them on, and held back while
   // a meeting or the screen is being recorded, or any app uses a
@@ -2263,6 +2297,8 @@ export function composeCore(options: ComposeOptions): Core {
       .catch((error: unknown) =>
         console.error('[quit] meeting failed:', error),
       );
+    // Notes being made stop before the model they ask is ended.
+    step('meeting notes', () => meetingNotes.stop());
     // A model still writing is ended outright: it would hold 4 GB.
     step('llama', () => llama.stop());
     // A translation under way stops with its worker.
