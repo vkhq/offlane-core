@@ -154,6 +154,7 @@ import type { QrCodes } from './features/qrCode';
 import type { ReadAloud } from './features/readAloud';
 import type { Timers } from './features/timers';
 import type { PhraseRows } from './system/phrases';
+import type { ProcessLists } from './system/processLists';
 import type { FileContents } from './providers/fileContents';
 import type { FileSearch, FoundFile } from './providers/files';
 import { lookedKinds } from './facts';
@@ -310,6 +311,9 @@ export interface ActionDeps {
   /** Read Aloud, and its pause, stop and speed. Without it nothing is
    *  read aloud here. */
   readAloud?: Pick<ReadAloud, 'start' | 'pauseOrResume' | 'stop' | 'speed'>;
+  /** The lists that name the Mac's processes (Ports, Top), whose rows are
+   *  handed out this show. Without it none is offered here. */
+  processes?: Pick<ProcessLists, 'has' | 'run' | 'actions'>;
   /** Closes the notifications on screen. Without it none is closed here. */
   dismissal?: Pick<DismissNotifications, 'run'>;
   /** Locks the keys while the keyboard is wiped. Without it they aren't
@@ -467,6 +471,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.screenText?.has(id) ?? false) ||
     (deps.qrCodes?.has(id) ?? false) ||
     (deps.reshape?.has(id) ?? false) ||
+    (deps.processes?.has(id) ?? false) ||
     deps.settingOptions?.find(id) !== undefined ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
@@ -541,6 +546,9 @@ const ACTIVE: readonly JobStatus[] = [
 export async function runItem(
   request: unknown,
   deps: ActionDeps,
+  /** Where it came from: a press in the panel, a hotkey or a link. Only
+   *  the panel may end a process. */
+  from: 'panel' | 'hotkey' | 'link' = 'panel',
 ): Promise<RunResult> {
   const run = checkRunRequest(request, deps.catalog.ids, knownTo(deps));
   if (!run) throw new Error('Unknown item or action');
@@ -697,6 +705,11 @@ export async function runItem(
   if (run.kind === 'reshape') {
     if (!deps.reshape) throw new Error('That isn’t offered');
     return deps.reshape.run(run);
+  }
+  // Nor a process's: it is in a list for one show, and may be ended.
+  if (run.kind === 'process') {
+    if (!deps.processes) throw new Error('That isn’t offered');
+    return deps.processes.run(run, from);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -954,6 +967,7 @@ export async function runHotkey(
   return runItem(
     { itemId, action: ITEM_ACTIONS[item.kind][0], query: '' },
     deps,
+    how,
   );
 }
 
@@ -1289,6 +1303,10 @@ export function listActions(
   if (item.kind === 'phrase') {
     if (!deps.phrases) throw new Error('Unknown item');
     return deps.phrases.actions(item);
+  }
+  if (item.kind === 'process') {
+    if (!deps.processes) throw new Error('Unknown item');
+    return deps.processes.actions(item);
   }
   if (item.kind === 'held') {
     const row = deps.held.lookup(item.itemId);

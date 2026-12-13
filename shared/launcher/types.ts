@@ -70,7 +70,10 @@ export type Source =
   | 'screen-code'
   | 'qr-code'
   | 'pad'
-  | 'reshape';
+  | 'reshape'
+  /** A process in one of the lists of the Mac's commands (Ports, Top),
+   *  handed out for one show of the panel under a new id. */
+  | 'process';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -88,7 +91,9 @@ export type Source =
  *  minimised or moved, and any but a file can have its ranking reset. Main
  *  item of the app in front used, a journey's travel time shown, copied or
  *  opened in Maps, a Pad page opened, copied or put in the bin, the Mac
- *  kept awake (its screen too, or not) or let sleep again, and any but a
+ *  kept awake (its screen too, or not) or let sleep again, a process
+ *  ended (asked twice), its server opened, its address or number copied,
+ *  or the Mac kept awake until it ends, and any but a
  *  file can have its ranking reset. Main
  *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
@@ -195,7 +200,18 @@ export type ActionId =
   | 'copy-qr-code'
   | 'save-qr-code'
   | 'copy-qr-text'
-  | 'read-aloud';
+  | 'read-aloud'
+  | 'end-process'
+  | 'force-end-process'
+  | 'end-parent'
+  | 'open-local'
+  | 'copy-address'
+  | 'copy-free-port'
+  | 'copy-pid'
+  | 'stay-awake-until'
+  | 'switch-to-app'
+  | 'open-airplay-setting'
+  | 'open-activity-board';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
