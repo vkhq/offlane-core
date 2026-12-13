@@ -30,6 +30,7 @@ import { PRINTING } from './printing';
 import { SSH_KEY } from './sshKey';
 import { SERVERS } from './servers';
 import { RESET_PERMISSION } from './resetPermission';
+import { SAME_FILES } from './sameFiles';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -65,4 +66,5 @@ export const CARDS: readonly Card[] = [
   SSH_KEY,
   SERVERS,
   RESET_PERMISSION,
+  SAME_FILES,
 ];
