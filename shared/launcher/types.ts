@@ -67,7 +67,8 @@ export type Source =
   | 'travel'
   | 'pad'
   | 'phrase'
-  | 'screen-code';
+  | 'screen-code'
+  | 'qr-code';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -181,7 +182,11 @@ export type ActionId =
   | 'stay-awake'
   | 'stay-awake-screen-off'
   | 'let-sleep'
-  | 'copy-screen-text';
+  | 'copy-screen-text'
+  | 'show-qr-code'
+  | 'copy-qr-code'
+  | 'save-qr-code'
+  | 'copy-qr-text';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be

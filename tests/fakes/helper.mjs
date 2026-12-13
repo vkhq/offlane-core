@@ -290,6 +290,13 @@ async function answer(request) {
       return say({ type: 'result', value: { codes } });
     }
 
+    case 'make-qr': {
+      // A one-pixel PNG: what it says isn't drawn here.
+      const png =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      return say({ type: 'result', value: { png, size: 1000 } });
+    }
+
     case 'lift-subject': {
       if (!existsSync(request.image)) {
         return fail('unreadable', "Can't open the picture.");

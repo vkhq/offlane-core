@@ -18,6 +18,7 @@ export type HelperCommand =
   | 'capabilities'
   | 'recognize-text'
   | 'read-codes'
+  | 'make-qr'
   | 'lift-subject'
   | 'transcribe'
   | 'speech-language'
@@ -39,6 +40,7 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
   'recognize-text',
   'read-codes',
+  'make-qr',
   'lift-subject',
   'transcribe',
   'speech-language',
@@ -284,6 +286,9 @@ export type HelperRequests = {
   };
   /** The QR codes and barcodes in one picture. */
   'read-codes': { image: string };
+  /** A QR code saying `text`, as its UTF-8 bytes, with medium error
+   *  correction. */
+  'make-qr': { text: string };
   'lift-subject': { image: string; out: string; crop: boolean };
   /** `vocabulary`: words and names the speech is likely to hold, spelled
    *  as the person spells them. */
@@ -351,6 +356,9 @@ export type HelperResults = {
   };
   /** In the order Vision found them, each once. */
   'read-codes': { codes: FoundCode[] };
+  /** The code as a black and white PNG, in base64, `size` pixels a side,
+   *  with a quiet border of four modules. */
+  'make-qr': { png: string; size: number };
   /** The picture, a PNG with alpha, is written at the request's `out`. */
   'lift-subject': { width: number; height: number; subjects: number };
   /** Its segments come before it, as `segment` lines. */

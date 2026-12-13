@@ -12,6 +12,7 @@ import { FORGET_DISPLAYS_COMMAND, SAVE_DISPLAYS_COMMAND } from './displays';
 import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
 import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
 import { isScreenTextId, SCREEN_TEXT_COMMAND } from './screenText';
+import { isQrId, QR_CODE_COMMAND, WIFI_QR_COMMAND } from './qrCode';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
 import { WORK_SESSION_COMMANDS } from './workSessions';
 import { SHELF_COMMANDS } from './shelf';
@@ -182,6 +183,8 @@ export const APP_COMMANDS = [
   PICK_COLOUR_COMMAND,
   RECENT_COLOURS_COMMAND,
   SCREEN_TEXT_COMMAND,
+  QR_CODE_COMMAND,
+  WIFI_QR_COMMAND,
   IDLE_CLOSER_COMMAND,
   ...WORK_SESSION_COMMANDS,
   ...SHELF_COMMANDS,
@@ -391,6 +394,7 @@ export const ITEM_ACTIONS = {
     'copy-clip',
     'open-link',
     'download-video',
+    'show-qr-code',
     'pin',
     'unpin',
     'delete-clip',
@@ -483,6 +487,8 @@ export const ITEM_ACTIONS = {
   // What Copy Text from Screen found: a link is opened or copied, other
   // text only copied; the row that asks for Screen Recording only asks.
   'screen-code': ['open-link', 'copy-screen-text', 'allow-screen-recording'],
+  // A QR code made: its picture copied or saved, and its text copied.
+  'qr-code': ['copy-qr-code', 'save-qr-code', 'copy-qr-text'],
   // A Pad page opens in Pad; its text can be copied, or it put in the bin.
   pad: PAD_ACTIONS,
   // One of the folders everyone has, offered by name (commonFolders.ts):
@@ -528,6 +534,7 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   window: null,
   travel: 'open-in-maps',
   'screen-code': 'copy-screen-text',
+  'qr-code': 'save-qr-code',
   pad: 'copy-pad-page',
   folder: 'reveal',
   // Don't Sleep's dial: the screen may turn off meanwhile.
@@ -645,6 +652,10 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'stay-awake-screen-off': 'Screen May Turn Off',
   'let-sleep': 'Let the Mac Sleep',
   'copy-screen-text': 'Copy to Clipboard',
+  'show-qr-code': 'Show as QR Code',
+  'copy-qr-code': 'Copy Picture',
+  'save-qr-code': 'Save as PNG',
+  'copy-qr-text': 'Copy Text',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -897,7 +908,9 @@ export type CheckedItem =
   /** A row offered for a phrase this show, by its card and its row. */
   | { kind: 'phrase'; itemId: string; card: string; row: string }
   /** A row of what Copy Text from Screen found, while main has it. */
-  | { kind: 'screen-code'; itemId: string };
+  | { kind: 'screen-code'; itemId: string }
+  /** The QR code shown, while main has it. */
+  | { kind: 'qr-code'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -1067,6 +1080,9 @@ export function checkItemId(
   }
   if (isScreenTextId(itemId)) {
     return known.has(itemId) ? { kind: 'screen-code', itemId } : null;
+  }
+  if (isQrId(itemId)) {
+    return known.has(itemId) ? { kind: 'qr-code', itemId } : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
