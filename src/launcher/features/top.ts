@@ -140,8 +140,11 @@ export class TopList implements ProcessList {
       },
       (query, filter) => {
         session.query = query;
-        session.mode = topModeOf(filter);
-        session.hold.key();
+        const mode = topModeOf(filter);
+        // Another order was asked for, so the one shown isn't held.
+        if (mode === session.mode) session.hold.key();
+        else session.hold.clear();
+        session.mode = mode;
         return this.sections(session);
       },
     );
