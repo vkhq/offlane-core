@@ -35,6 +35,7 @@ import {
   type EndSignal,
   isAlive,
   ProcessEnder,
+  type QuitAnswer,
   sendSignal,
 } from '../../../src/system/endProcess';
 import { PS_ARGS, PS_TABLE } from '../../fixtures/processes';
@@ -183,6 +184,16 @@ describe('the family', () => {
     assert.equal(endsForGood(1101, all, CONTEXT)?.pid, 1101);
   });
 
+  test('never up into an app’s helper, which runs other things too', () => {
+    const server = { ...find(all, 1001), pid: 1300, ppid: 615 };
+    const now = [...all, server];
+    assert.equal(endsForGood(1300, now, CONTEXT)?.pid, 1300);
+    assert.deepEqual(
+      familyOf(1300, now, CONTEXT).filter((step) => step.end),
+      [{ name: 'server.js', end: true }],
+    );
+  });
+
   test('from the terminal down, the one that ends it marked', () => {
     assert.deepEqual(familyOf(801, all, CONTEXT), [
       { name: 'Terminal' },
@@ -214,7 +225,6 @@ describe('the family', () => {
 /** An ender over fake processes, signals, ports and clock. */
 function made(
   options: {
-    quitApp?: boolean;
     withPorts?: boolean;
     wait?: (ms: number) => Promise<void>;
   } = {},
@@ -260,15 +270,11 @@ function made(
       return true;
     },
     alive: (pid) => state.all.some((one) => one.pid === pid),
-    ...(options.quitApp
-      ? {
-          quitApp: (pid: number, force: boolean) => {
-            quits.push([pid, force]);
-            gone(pid);
-            return true;
-          },
-        }
-      : {}),
+    quitApp: (pid, force) => {
+      quits.push([pid, force]);
+      gone(pid);
+      return 'asked';
+    },
     ...(options.withPorts === false
       ? {}
       : { listeners: async (port: number) => state.ports.get(port) ?? [] }),
@@ -311,6 +317,9 @@ describe('handing out', () => {
       processes: { list: async () => [] },
       uid: UID,
       ownPids: () => new Set(),
+      quitApp: () => 'refused',
+      signal: () => false,
+      alive: () => false,
     });
     const all = processesNow();
     const one = ender.hand(find(all, 900), all);
@@ -447,7 +456,7 @@ describe('ending', () => {
   });
 
   test('an app is asked to quit, so it can offer to save', async () => {
-    const { ender, hand, signals, quits } = made({ quitApp: true });
+    const { ender, hand, signals, quits } = made();
     const id = hand(612);
     await ender.end(id, { from: 'panel' });
     await ender.end(id, { from: 'panel' });
@@ -581,28 +590,48 @@ describe('ending', () => {
 });
 
 describe('when it can’t be done', () => {
-  test('an app that doesn’t take the request is said plainly', async () => {
+  /** An ender over the fixtures whose app answers as given, and what it
+   *  was asked and sent. */
+  const withApp = (answer: QuitAnswer) => {
     const all = processesNow();
     const quits: number[] = [];
+    const signals: [number, EndSignal][] = [];
     const ender = new ProcessEnder({
       processes: { list: async () => all },
       uid: UID,
       ownPids: () => new Set(),
       quitApp: (pid) => {
         quits.push(pid);
+        return answer;
+      },
+      signal: (pid, signal) => {
+        signals.push([pid, signal]);
         return false;
       },
       alive: () => true,
       log: () => {},
     });
-    const id = ender.hand(find(all, 612), all);
+    return { ender, quits, signals, id: ender.hand(find(all, 612), all) };
+  };
+
+  test('an app that can’t be asked is never sent a signal instead', async () => {
+    const { ender, quits, signals, id } = withApp('refused');
     await ender.end(id, { from: 'panel' });
     assert.deepEqual(await ender.end(id, { from: 'panel' }), {
       kind: 'refused',
       why: COULDNT_END,
     });
     assert.deepEqual(quits, [612]);
+    assert.deepEqual(signals, []);
     assert.equal(ender.has(id), true);
+  });
+
+  test('an app macOS doesn’t list is sent the signal', async () => {
+    const { ender, quits, signals, id } = withApp('not-an-app');
+    await ender.end(id, { from: 'panel' });
+    await ender.end(id, { from: 'panel' });
+    assert.deepEqual(quits, [612]);
+    assert.deepEqual(signals, [[612, 'SIGTERM']]);
   });
 
   test('a signal that fails is said plainly, and logged without its name', async () => {
@@ -612,6 +641,7 @@ describe('when it can’t be done', () => {
       processes: { list: async () => all },
       uid: UID,
       ownPids: () => new Set(),
+      quitApp: () => 'refused',
       signal: () => {
         throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
       },

@@ -102,6 +102,15 @@ describe('ps', () => {
       'Visual Studio Code',
     );
     assert.equal(appIn('/usr/bin/python3'), null);
+    // Tools an app or a framework carries aren't the app.
+    for (const tool of [
+      '/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python',
+      '/Applications/Xcode.app/Contents/Developer/usr/bin/git',
+      '/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python',
+    ]) {
+      assert.equal(appIn(tool), null, tool);
+      assert.equal(isAppProgram(tool), false, tool);
+    }
     assert.equal(
       isAppProgram('/Applications/Safari.app/Contents/MacOS/Safari'),
       true,
