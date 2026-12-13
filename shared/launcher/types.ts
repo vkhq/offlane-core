@@ -1,5 +1,6 @@
 // The launcher's shared types, used by the main process and the launcher page.
 // No Electron, Node or React imports, since both sides load this.
+import type { SaidMoment } from '../recordings/said';
 import type { ExternalToolId } from '../externalTools';
 import type { FileKind } from '../fileKinds';
 import type { SettingValue } from '../tools';
@@ -76,7 +77,9 @@ export type Source =
   | 'process'
   | 'recipe'
   /** A row of Quick Add's view. */
-  | 'quick-add';
+  | 'quick-add'
+  /** A passage of Search Recordings, handed out while its view is open. */
+  | 'said';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -214,7 +217,10 @@ export type ActionId =
   | 'stay-awake-until'
   | 'switch-to-app'
   | 'open-airplay-setting'
-  | 'open-activity-board';
+  | 'open-activity-board'
+  | 'open-moment'
+  | 'leave-out'
+  | 'show-more';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
@@ -900,4 +906,8 @@ export interface OpenRequest {
   /** The app it was opened from, which it offers to go back to once it
    *  has run: by name, or "" where that isn't known. */
   from?: string;
+  /** A recording to play from a moment, found by Search Recordings: one of
+   *  the Recordings Library's, by its id, or a transcribed file's run in
+   *  History, by the run's id. */
+  moment?: SaidMoment;
 }

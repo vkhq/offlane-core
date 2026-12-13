@@ -153,6 +153,8 @@ import type { PermissionCheck } from './features/permissionCheck';
 import type { ScreenText } from './features/screenText';
 import type { CaptureCommands } from '../capture/launcher';
 import type { RecordCommands } from '../capture/recordLauncher';
+import type { SearchRecordings } from './features/searchRecordings';
+import type { SaidMoment } from '../../shared/recordings/said';
 import type { QrCodes } from './features/qrCode';
 import type { ReadAloud } from './features/readAloud';
 import type { QuickAddView } from './features/quickAdd';
@@ -252,6 +254,8 @@ export interface ActionDeps {
   reshape?: Pick<ReshapeText, 'has' | 'run' | 'actions' | 'openSelected'>;
   /** The recipes kept, as items. Without it, none is offered. */
   recipes?: Pick<RecipeRows, 'has' | 'titleOf' | 'run' | 'runFiles'>;
+  /** Search Recordings: what was said in recordings. */
+  searchRecordings?: Pick<SearchRecordings, 'open' | 'has' | 'actions' | 'run'>;
   /** The person's snippets, and those handed the page this show. */
   snippets: Snippets;
   /** Pad's pages found by main search this show. */
@@ -487,6 +491,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.reshape?.has(id) ?? false) ||
     (deps.processes?.has(id) ?? false) ||
     (deps.recipes?.has(id) ?? false) ||
+    (deps.searchRecordings?.has(id) ?? false) ||
     deps.settingOptions?.find(id) !== undefined ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
@@ -737,6 +742,11 @@ export async function runItem(
   if (run.kind === 'recipe') {
     if (!deps.recipes) throw new Error('That isn’t offered');
     return deps.recipes.run(run);
+  }
+  // Nor a passage found in a recording: what is searched for is best not
+  // kept.
+  if (run.kind === 'said') {
+    return offered(deps.searchRecordings).run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -1320,6 +1330,10 @@ export function listActions(
   if (item.kind === 'menu') {
     if (!deps.menuSearch) throw new Error('Unknown item');
     return deps.menuSearch.actions(item);
+  }
+  if (item.kind === 'said') {
+    if (!deps.searchRecordings) throw new Error('Unknown item');
+    return deps.searchRecordings.actions(item);
   }
   if (item.kind === 'window') {
     if (!deps.windowList) throw new Error('Unknown item');
@@ -2178,6 +2192,8 @@ async function runCommand(
     case 'command:pause-recording':
     case 'command:stop-recording':
       return offered(deps.recordCommands).run(id);
+    case 'command:search-recordings':
+      return offered(deps.searchRecordings).open();
     case 'command:show-qr-code':
       if (!deps.qrCodes) throw new Error('That isn’t offered');
       return deps.qrCodes.start();
@@ -2362,12 +2378,14 @@ export function openInMainWindow(
     values,
     link,
     start,
+    moment,
   }: {
     background?: boolean;
     items?: SavedFile[];
     values?: Values;
     link?: string;
     start?: true;
+    moment?: SaidMoment;
   } = {},
 ): RunResult {
   // Before Offlane comes forward: the app the page can go back to.
@@ -2379,6 +2397,7 @@ export function openInMainWindow(
     ...(items && values && { values }),
     ...(link && { link }),
     ...(link && start && { start }),
+    ...(moment && { moment }),
     ...(from !== null && { from }),
   };
   // The panel hides either way, as it does for a page its screen opens.
