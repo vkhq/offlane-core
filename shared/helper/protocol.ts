@@ -19,6 +19,7 @@ export type HelperCommand =
   | 'recognize-text'
   | 'read-codes'
   | 'make-qr'
+  | 'voices'
   | 'lift-subject'
   | 'transcribe'
   | 'speech-language'
@@ -41,6 +42,7 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'recognize-text',
   'read-codes',
   'make-qr',
+  'voices',
   'lift-subject',
   'transcribe',
   'speech-language',
@@ -63,12 +65,15 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
  *  what it watches changes, and goes on until main ends it or closes its
  *  stdin. Never a result. `capture-microphone` is a watch too: what it
  *  watches is the microphone, and each line is the sound heard since the
- *  one before. */
-export type HelperWatchCommand = 'watch-audio' | 'capture-microphone';
+ *  one before. So is `speak`: it reads text aloud, writes a line as each
+ *  word is spoken and one once all is, and stops speaking at once when
+ *  its stdin closes. */
+export type HelperWatchCommand = 'watch-audio' | 'capture-microphone' | 'speak';
 
 export const HELPER_WATCHES: readonly HelperWatchCommand[] = [
   'watch-audio',
   'capture-microphone',
+  'speak',
 ];
 
 /** What each watch is sent, as its one line on stdin. */
@@ -77,7 +82,22 @@ export type HelperWatchRequests = {
   /** The input device to hear, by its uid; null, or one that isn't
    *  connected, for the Mac's default input. */
   'capture-microphone': { device: string | null };
+  /** Text read aloud by the voice with this identifier, or the Mac's own
+   *  default where null, at `speed` times its usual pace. */
+  speak: { text: string; voice: string | null; speed: number };
 };
+
+/** The slowest and fastest a voice is asked to read, as a share of its
+ *  usual pace. */
+export const SPEAK_SPEED_MIN = 0.5;
+export const SPEAK_SPEED_MAX = 2.5;
+
+/** What reading aloud tells of: the word being spoken, as where it starts
+ *  in the text and how long it is, in UTF-16 units as JavaScript counts
+ *  them; and, once, that all of it has been spoken. */
+export type SpeakLine =
+  | { type: 'speaking'; from: number; length: number }
+  | { type: 'spoken' };
 
 /** The sound a capture writes: 16 kHz, one channel, signed 16-bit samples,
  *  little-endian, as speech recognition wants it. */
@@ -98,6 +118,7 @@ export type CaptureLine =
 export type HelperWatchStates = {
   'watch-audio': AudioState;
   'capture-microphone': CaptureLine;
+  speak: SpeakLine;
 };
 
 /** Whether macOS lets Offlane use the microphone: allowed, refused by the
@@ -213,6 +234,7 @@ export interface AudioChange {
 export type HelperWatchLine =
   | { type: 'devices'; value: AudioState }
   | CaptureLine
+  | SpeakLine
   | { type: 'error'; code: HelperErrorCode; message: string };
 
 /** One line the helper writes. */
@@ -276,6 +298,24 @@ export type FoundCode = {
   box: [number, number, number, number];
 };
 
+/** How good a voice sounds, as macOS ranks them. */
+export type VoiceQuality = 'default' | 'enhanced' | 'premium';
+
+export const VOICE_QUALITIES: readonly VoiceQuality[] = [
+  'default',
+  'enhanced',
+  'premium',
+];
+
+/** A voice on this Mac that can read text aloud. */
+export type Voice = {
+  id: string;
+  name: string;
+  /** Its language, as a BCP 47 tag: "en-GB", "hi-IN". */
+  language: string;
+  quality: VoiceQuality;
+};
+
 /** What each command is sent. */
 export type HelperRequests = {
   capabilities: Record<string, never>;
@@ -289,6 +329,8 @@ export type HelperRequests = {
   /** A QR code saying `text`, as its UTF-8 bytes, with medium error
    *  correction. */
   'make-qr': { text: string };
+  /** The voices that can read aloud, novelty voices left out. */
+  voices: Record<string, never>;
   'lift-subject': { image: string; out: string; crop: boolean };
   /** `vocabulary`: words and names the speech is likely to hold, spelled
    *  as the person spells them. */
@@ -359,6 +401,7 @@ export type HelperResults = {
   /** The code as a black and white PNG, in base64, `size` pixels a side,
    *  with a quiet border of four modules. */
   'make-qr': { png: string; size: number };
+  voices: { voices: Voice[] };
   /** The picture, a PNG with alpha, is written at the request's `out`. */
   'lift-subject': { width: number; height: number; subjects: number };
   /** Its segments come before it, as `segment` lines. */

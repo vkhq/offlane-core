@@ -984,7 +984,11 @@ export function composeCore(options: ComposeOptions): Core {
     },
     locale: () => electron.app.locale(),
     dir: path.join(temp, 'offlane-meetings'),
-    changed: (state) => hub.emit(MEETING_TOPIC, state),
+    changed: (state) => {
+      // Nothing is read aloud over a recording.
+      if (state.recording) launcher?.interruptReading();
+      hub.emit(MEETING_TOPIC, state);
+    },
     line: (line) => hub.emit(MEETING_LINE_TOPIC, line),
   });
 

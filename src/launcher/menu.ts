@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the menu bar icon's menu lists, as the launcher's service says it;
 // the screen draws it (../screen/trayMenu.ts). Types only.
+import type { ReadingLine } from '../../shared/launcher/readAloud';
 import type { WorkSessionLine } from '../../shared/launcher/workSessions';
 import type { JobStatus } from '../../shared/types';
 
@@ -23,4 +24,6 @@ export interface TrayState {
   workSession?: WorkSessionLine;
   /** While External Display Brightness is on. */
   brightness?: true;
+  /** While something is read aloud, or paused. */
+  reading?: ReadingLine;
 }

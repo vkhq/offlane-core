@@ -13,6 +13,10 @@ enum Commands {
       return try VisionCommands.recognizeText(request)
     case "read-codes":
       return try VisionCommands.readCodes(request)
+    case "voices":
+      return VoiceCommands.voices(request)
+    case "speak":
+      return try await VoiceCommands.speak(request)
     case "make-qr":
       return try VisionCommands.makeQR(request)
     case "lift-subject":

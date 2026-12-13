@@ -35,6 +35,7 @@ import type {
 import { foldActions } from '../../shared/launcher/actionMenu';
 import { checkFileAccessChoice } from '../../shared/launcher/fileAccess';
 import { checkHoldItems, checkRelease } from '../../shared/launcher/held';
+import { MAX_READ_CHARS } from '../../shared/launcher/readAloud';
 import { isValidAccelerator } from '../../shared/launcher/hotkey';
 import { checkFrom } from '../../shared/launcher/keysPage';
 import { checkTypedRequest } from '../../shared/launcher/params';
@@ -125,6 +126,7 @@ export type LauncherMethodsService = Pick<
   | 'microphones'
   | 'setBrightness'
   | 'cancelTimer'
+  | 'readAloud'
   | 'pauseClipboard'
   | 'resumeClipboard'
   | 'holdHistory'
@@ -1135,6 +1137,11 @@ export function launcherMethods({
       (raw) => ({ id: text(only(raw, ['id']).id, MAX_ID) }),
       // Only a timer the scheduler has is cancelled.
       ({ id }) => service.cancelTimer(id),
+    ),
+    launcherMethod(
+      'launcher.readAloud',
+      (raw) => ({ text: text(only(raw, ['text']).text, MAX_READ_CHARS) }),
+      ({ text: given }) => service.readAloud(given),
     ),
     launcherMethod('launcher.pauseClipboard', none, () =>
       service.pauseClipboard(),

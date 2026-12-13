@@ -13,6 +13,7 @@ import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
 import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
 import { isScreenTextId, SCREEN_TEXT_COMMAND } from './screenText';
 import { isQrId, QR_CODE_COMMAND, WIFI_QR_COMMAND } from './qrCode';
+import { READ_ALOUD_COMMANDS } from './readAloud';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
 import { WORK_SESSION_COMMANDS } from './workSessions';
 import { SHELF_COMMANDS } from './shelf';
@@ -183,6 +184,7 @@ export const APP_COMMANDS = [
   SCREEN_TEXT_COMMAND,
   QR_CODE_COMMAND,
   WIFI_QR_COMMAND,
+  ...READ_ALOUD_COMMANDS,
   IDLE_CLOSER_COMMAND,
   ...WORK_SESSION_COMMANDS,
   ...SHELF_COMMANDS,
@@ -393,6 +395,7 @@ export const ITEM_ACTIONS = {
     'open-link',
     'download-video',
     'show-qr-code',
+    'read-aloud',
     'pin',
     'unpin',
     'delete-clip',
@@ -646,6 +649,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'copy-qr-code': 'Copy Picture',
   'save-qr-code': 'Save as PNG',
   'copy-qr-text': 'Copy Text',
+  'read-aloud': 'Read Aloud',
 };
 
 /** The actions that copy an answer that is a colour, and the format each

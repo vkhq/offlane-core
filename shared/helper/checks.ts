@@ -35,6 +35,12 @@ import {
   type MicrophoneAccess,
   type ModelAvailability,
   type RecognizedLine,
+  SPEAK_SPEED_MAX,
+  SPEAK_SPEED_MIN,
+  type SpeakLine,
+  type Voice,
+  VOICE_QUALITIES,
+  type VoiceQuality,
 } from './protocol';
 import {
   isProbePermission,
@@ -75,6 +81,12 @@ export const LIMITS = {
   codeText: 8000,
   /** Characters of base64 in a QR code made: well under a line's limit. */
   qrPng: 900_000,
+  /** Voices listed: macOS has a few hundred with every one downloaded. */
+  voices: 2000,
+  voiceId: 512,
+  voiceName: 256,
+  /** Characters read aloud at once: a long article, and more. */
+  speakText: 200_000,
 } as const;
 
 type Json = Record<string, unknown>;
@@ -224,6 +236,8 @@ const requestChecks: {
     const text = string(raw.text, LIMITS.codeText);
     return text && Object.keys(raw).length === 1 ? { text } : null;
   },
+
+  voices: (raw) => (Object.keys(raw).length === 0 ? {} : null),
 
   'lift-subject': (raw) => {
     const image = checkHelperPath(raw.image);
@@ -535,6 +549,20 @@ function recognizedLine(raw: unknown): RecognizedLine | null {
   return { text, box: where, confidence };
 }
 
+/** A voice as the helper lists it, or null. */
+function checkVoice(raw: unknown): Voice | null {
+  if (!isObject(raw)) return null;
+  const id = string(raw.id, LIMITS.voiceId);
+  const name = string(raw.name, LIMITS.voiceName);
+  const language = checkLanguageTag(raw.language);
+  const quality = raw.quality as VoiceQuality;
+  if (!id || !name || !language || CONTROL.test(id) || CONTROL.test(name)) {
+    return null;
+  }
+  if (!VOICE_QUALITIES.includes(quality)) return null;
+  return { id, name, language, quality };
+}
+
 function foundCode(raw: unknown): FoundCode | null {
   if (!isObject(raw)) return null;
   const type = raw.type as CodeType;
@@ -585,6 +613,19 @@ const resultChecks: {
       codes.push(code);
     }
     return { codes };
+  },
+
+  voices: (raw) => {
+    if (!Array.isArray(raw.voices) || raw.voices.length > LIMITS.voices) {
+      return null;
+    }
+    const voices: Voice[] = [];
+    for (const item of raw.voices) {
+      const voice = checkVoice(item);
+      if (!voice) return null;
+      voices.push(voice);
+    }
+    return { voices };
   },
 
   'make-qr': (raw) => {
@@ -842,11 +883,40 @@ export function checkWatchRequest<C extends HelperWatchCommand>(
       | HelperWatchRequests[C]
       | null;
   }
+  if (command === 'speak') {
+    return checkSpeakRequest(raw) as HelperWatchRequests[C] | null;
+  }
   if (Object.keys(raw).some((key) => key !== 'device')) return null;
   const device =
     raw.device === null ? null : string(raw.device, LIMITS.audioUid);
   if (device === '' || (device === null && raw.device !== null)) return null;
   return { device } as HelperWatchRequests[C];
+}
+
+/** What reading aloud is sent: some text, a voice or the default, and a
+ *  speed within reason. */
+function checkSpeakRequest(raw: Json): HelperWatchRequests['speak'] | null {
+  if (
+    Object.keys(raw).some((key) => !['text', 'voice', 'speed'].includes(key))
+  ) {
+    return null;
+  }
+  const text = string(raw.text, LIMITS.speakText);
+  const voice = raw.voice === null ? null : string(raw.voice, LIMITS.voiceId);
+  const speed = number(raw.speed, SPEAK_SPEED_MIN, SPEAK_SPEED_MAX);
+  if (!text || text.trim() === '' || speed === null) return null;
+  if (raw.voice !== null && (!voice || CONTROL.test(voice))) return null;
+  return { text, voice, speed };
+}
+
+/** A line reading aloud writes, or null. A word is where the text has
+ *  one; the helper is never sent more than LIMITS.speakText. */
+function speakLine(raw: Json): SpeakLine | null {
+  if (raw.type === 'spoken') return { type: 'spoken' };
+  const from = integer(raw.from, 0, LIMITS.speakText);
+  const length = integer(raw.length, 0, LIMITS.speakText);
+  if (from === null || length === null) return null;
+  return { type: 'speaking', from, length };
 }
 
 // Standard base64, padded, as Foundation writes it.
@@ -897,6 +967,9 @@ export function parseWatchLine(
     case 'started':
     case 'audio':
       return command === 'capture-microphone' ? captureLine(raw) : null;
+    case 'speaking':
+    case 'spoken':
+      return command === 'speak' ? speakLine(raw) : null;
     case 'devices': {
       if (command !== 'watch-audio') return null;
       const value = checkAudioState(raw.value);

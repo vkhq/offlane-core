@@ -227,7 +227,7 @@
       "expectTop": ["tool:convert-video"]
     },
     {
-      "about": "Heavy use can't lift a weak match above a much better one: Resume (0.6, via its keyword unpause) used 20 times stays under Pause (1.0).",
+      "about": "Heavy use can't lift a weak match above a much better one: Resume (0.6, via its keyword unpause) used 20 times stays under Pause Downloads and Pause or Resume Reading (1.0).",
       "uses": [
         {
           "id": "command:resume-downloads",
@@ -237,7 +237,11 @@
         }
       ],
       "query": "pause",
-      "expectTop": ["command:pause-downloads", "command:resume-downloads"]
+      "expectTop": [
+        "command:pause-downloads",
+        "command:pause-reading",
+        "command:resume-downloads"
+      ]
     },
     {
       "about": "Old use fades: 10 uses two months ago lose to 2 today.",
