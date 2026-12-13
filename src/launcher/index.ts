@@ -90,6 +90,7 @@ import { confirmTime, setConfirmTime } from '../../shared/launcher/confirm';
 import {
   DOUBLE_TAP_REFUSED,
   doubleTapOf,
+  formatAccelerator,
   isValidAccelerator,
 } from '../../shared/launcher/hotkey';
 import type { ComboShown } from '../../shared/tweaks/comboKey';
@@ -188,6 +189,8 @@ import { ClipboardFeature, SWEEP_JOB } from './features/clipboard/feature';
 import { ClipHistory } from './features/clipboard/history';
 import { ClipPictures } from './features/clipboard/pictureText';
 import { pastePlain } from './features/clipboard/plain';
+import { PasteInOrder } from './features/clipboard/inOrder';
+import { PASTE_NEXT_ID } from '../../shared/launcher/clipboard/inOrder';
 import { ClipboardView } from './features/clipboard/view';
 import { ClipboardWatcher } from './features/clipboard/watcher';
 import { Hints } from './features/hints';
@@ -1699,6 +1702,32 @@ export function createLauncherService(
     unread: () => pictureQueue.poke(),
   });
   const clipPictures = new ClipPictures({ history, dir: clipboardReading });
+  // Paste in Order: copies picked or collected, pasted back one by one by
+  // a hotkey, with a count at the top of the screen. It keeps only their
+  // numbers, in memory, and ends as clipboard history is turned off.
+  const inOrder = new PasteInOrder({
+    history,
+    enabled: () => store.getSettings().clipboardHistory.enabled,
+    ownCopy: (hash, kind) => watcher.ownCopy(hash, kind),
+    pasteReady: () => face.pasteReady(),
+    secureInput: () => deps.native()?.secureInput() ?? true,
+    paste: (content) => fx.now({ kind: 'paste', content }),
+    writeText: async (text) => {
+      await fx.now({ kind: 'copy', text });
+    },
+    writeImage: async (png) => {
+      await fx.now({ kind: 'copy', png });
+    },
+    hidePanel,
+    tell: (title, body) => notify(title, body),
+    overlay: (view) => face.showOverlay?.(view) ?? false,
+    hideOverlay: (id) => face.hideOverlay?.(id),
+    monitor: inputMonitor,
+    hotkey: () => {
+      const hotkey = store.bindings()[PASTE_NEXT_ID]?.hotkey;
+      return hotkey ? formatAccelerator(hotkey) : null;
+    },
+  });
   pictureQueue.addSource(clipPictures);
   // The screenshots and screen recordings on this Mac, kept track of only
   // while Screenshot Finder is turned on: their pictures are read on that
@@ -1715,7 +1744,21 @@ export function createLauncherService(
       readImage: (max) => deps.pasteboard.readImage(max),
       changeCount: () => deps.pasteboard.changeCount(),
     },
-    history,
+    // Each copy kept is offered to Paste in Order, which takes it only
+    // while collecting.
+    history: {
+      mac: (kind, content) => history.mac(kind, content),
+      addText: (...copy) => {
+        const id = history.addText(...copy);
+        inOrder.copied(id);
+        return id;
+      },
+      addImage: async (...copy) => {
+        const id = await history.addImage(...copy);
+        inOrder.copied(id);
+        return id;
+      },
+    },
     thumbnail: (png) => deps.images.clipThumbnail(png),
     frontApp: () => deps.native()?.frontmostApp() ?? null,
     excluded: (bundleId) =>
@@ -1769,6 +1812,7 @@ export function createLauncherService(
     enabled: () => store.getSettings().clipboardHistory.enabled,
     memoryOnly: () => store.getSettings().clipboardHistory.persist === 'memory',
     locale: deps.locale,
+    inOrder,
     use: {
       writeText: async (text) => {
         await fx.now({ kind: 'copy', text });
@@ -1802,10 +1846,13 @@ export function createLauncherService(
     },
   });
   /** Watches the clipboard while it is turned on and the launcher is. */
-  const syncClipboard = () =>
-    clipboardFeature.sync(
-      !deps.hidden && on && store.getSettings().clipboardHistory.enabled,
-    );
+  const syncClipboard = () => {
+    const wanted =
+      !deps.hidden && on && store.getSettings().clipboardHistory.enabled;
+    // Nothing is left waiting to be pasted, nor its note on screen.
+    if (!wanted) inOrder.turnedOff();
+    return clipboardFeature.sync(wanted);
+  };
   // Text the person saved, to insert.
   const snippets: Snippets = new Snippets({
     database,
@@ -2599,6 +2646,7 @@ export function createLauncherService(
     clipboard: clipboardView,
     contents,
     pad: padRows,
+    inOrder,
     pastePlain: () =>
       pastePlain({
         has: (format) => deps.pasteboard.has(format),
@@ -4230,6 +4278,8 @@ export function createLauncherService(
         );
       // The keys are given back at once.
       wipeLock.stop();
+      // Nothing is left waiting to be pasted, and Esc isn't listened for.
+      inOrder.turnedOff();
       // No double tap is listened for.
       doubleTaps.stop();
       // One the core shares keeps the tweaks' rules: each launcher feature

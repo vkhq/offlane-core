@@ -142,6 +142,7 @@ import type { TravelTime } from './features/travel';
 import type { DismissNotifications } from './features/dismissNotifications';
 import type { DisplayBrightness } from './features/brightness';
 import type { Translate } from './features/translate';
+import type { PasteInOrder } from './features/clipboard/inOrder';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
 import type { ColourSampler } from './features/colourSampler';
@@ -238,6 +239,8 @@ export interface ActionDeps {
   contents: Pick<FileContents, 'open' | 'more'>;
   /** Pastes what was copied as its text alone, into the app in front. */
   pastePlain: () => Promise<RunResult>;
+  /** Paste in Order: its commands. Without it they aren't offered. */
+  inOrder?: Pick<PasteInOrder, 'next' | 'collect' | 'stop'>;
   /** The person's snippets, and those handed the page this show. */
   snippets: Snippets;
   /** Pad's pages found by main search this show. */
@@ -1799,6 +1802,8 @@ With files held, rows marked **Run**, such as Compress Video or Convert to MP3, 
 
 Turned on in Settings › Launcher, it keeps what you copy, encrypted on this Mac, and skips what password managers mark as secret. Clipboard History lists it: **↵** pastes one into the app you are in, once Accessibility is allowed in Settings › Launcher, and **⌘↵** copies it; **⌘K** opens a link, downloads its video, or opens a picture in a tool. **⌘P** shows one kind, **⌘⇧P** pins a copy so it is never deleted, and **⌃X** deletes one.
 
+**Paste in Order:** pick copies with **⌘K › Add to Paste in Order**, then choose **Paste in Order**, or run **Start Collecting** and copy as usual. Each press of **Paste Next in Order**'s hotkey pastes the next one, with a count at the top of the screen. It ends with the last one, after 10 minutes unused, or on **Esc**. **Paste All Together** pastes the picked texts as one, with a line break, comma or space between.
+
 ## Snippets
 
 Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, \`{selection}\`, \`{browser-tab}\` for the page in front in your browser, \`{date}\`, \`{cursor}\` for where the cursor goes after, or \`{argument name="to"}\` to fill in. Give one a keyword and type it alone to put it first. **↵** pastes it into the app you are in, once Accessibility is allowed in Settings › Launcher, and **⌘↵** copies it. Search Snippets lists them, and **⌘K** edits or deletes one. Import Snippets reads a JSON list of \`{ "name", "text", "keyword" }\`. They are kept on this Mac only, encrypted, names and keywords too.
@@ -2024,6 +2029,15 @@ async function runCommand(
       return deps.clipboard.open();
     case 'command:paste-plain-text':
       return deps.pastePlain();
+    case 'command:paste-next-in-order':
+    case 'command:collect-copies':
+    case 'command:stop-paste-in-order':
+      if (!deps.inOrder) throw new Error('That isn’t offered');
+      return run.id === 'command:paste-next-in-order'
+        ? deps.inOrder.next()
+        : run.id === 'command:collect-copies'
+          ? deps.inOrder.collect()
+          : deps.inOrder.stop();
     case 'command:translate':
       if (!deps.translate) throw new Error('That isn’t offered');
       return deps.translate.open();

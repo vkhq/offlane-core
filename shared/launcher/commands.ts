@@ -37,6 +37,7 @@ import { BRIGHTER_DISPLAY_COMMAND, DIMMER_DISPLAY_COMMAND } from './brightness';
 import type { ColourFormat } from './calc/colour';
 import { CALC_ANSWER_ID, type CalcAnswer, checkAnswer } from './calc/types';
 import { CLIP_IMAGE_TOOLS, clipIdOf, PASTE_PLAIN_COMMAND } from './clipboard';
+import { IN_ORDER_COMMANDS, isJoinWith, NOT_LINKED } from './clipboard/inOrder';
 import {
   ALL_CAPTURE_TOOLS,
   CAPTURE_ACTIONS,
@@ -172,6 +173,7 @@ export const APP_COMMANDS = [
     keywords: ['copied', 'copy', 'paste', 'pasteboard'],
   },
   PASTE_PLAIN_COMMAND,
+  ...IN_ORDER_COMMANDS,
   TRANSLATE_COMMAND,
   CHARACTER_FINDER_COMMAND,
   SCREENSHOT_FINDER_COMMAND,
@@ -400,6 +402,9 @@ export const ITEM_ACTIONS = {
     'unpin',
     'delete-clip',
     'delete-all-clips',
+    'pick-clip',
+    'paste-in-order',
+    'paste-together',
   ],
   snippet: SNIPPET_ACTIONS,
   script: SCRIPT_ACTIONS,
@@ -599,6 +604,10 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'save-elsewhere': 'Run and Save Elsewhere',
   'delete-clip': 'Delete',
   'delete-all-clips': 'Delete All',
+  'pick-clip': 'Add to Paste in Order',
+  'paste-in-order': 'Paste in Order',
+  // The clipboard view names each by how it joins them.
+  'paste-together': 'Paste All Together',
   'insert-snippet': 'Paste Snippet',
   'copy-snippet': 'Copy to Clipboard',
   'edit-snippet': 'Edit Snippet',
@@ -717,6 +726,7 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'copy-clip': ['clipboard'],
   'copy-snippet': ['clipboard'],
   'paste-clip': ['insert'],
+  'pick-clip': ['paste in order', 'queue', 'sequence'],
   'insert-snippet': ['paste'],
   'delete-clip': ['remove', 'forget'],
   'delete-all-clips': ['remove', 'clear', 'forget'],
@@ -1112,6 +1122,12 @@ export function checkRunRequest(
     if (!toolIds.has(toolId)) return null;
     return { ...item, action, query, inTool: toolId };
   }
+  // The copies picked, joined in one of a few ways, named by its choice.
+  if (item.kind === 'clip' && action === 'paste-together') {
+    return isJoinWith(choice)
+      ? { ...item, action, query, inChoice: choice }
+      : null;
+  }
   // A screenshot or recording, in one of the tools for it; main checks
   // the tool is one for its kind.
   if (item.kind === 'capture' && action === 'open-in-tool') {
@@ -1177,7 +1193,9 @@ const unlisted = new Set<string>(
  *  a hotkey's does, so not one that is asked for twice, and not a command
  *  that isn't listed. */
 export const mayDeepLink = (itemId: string) =>
-  mayHaveHotkey(itemId) && !unlisted.has(itemId);
+  mayHaveHotkey(itemId) &&
+  !unlisted.has(itemId) &&
+  !NOT_LINKED.includes(itemId);
 
 /** Every action for a checked item, as the ⌘K panel lists them, in its
  *  groups (orderActions); for files, with what can be run on them at once
