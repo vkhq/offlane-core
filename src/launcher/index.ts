@@ -301,6 +301,9 @@ import { ReadList } from './system/readList';
 import { cameFromFeature } from './system/cameFrom';
 import { wakesFeature } from './system/wakes';
 import { crashesFeature } from './system/crashes';
+import { intelAppsFeature } from './system/intelApps';
+import { HEADER_BYTES } from '../../shared/system/intelApps';
+import { readStart } from '../system/fileStart';
 import { REPORTS_FOLDER } from '../../shared/system/crashes';
 import {
   PMSET_LOG_ARGS,
@@ -1919,6 +1922,7 @@ export function createLauncherService(
   const cameFromList = readList();
   const wakesList = readList();
   const crashesList = readList();
+  const intelAppsList = readList();
   /** Opens a file, and the panel goes. */
   const openFile = async (file: string): Promise<RunResult> => {
     await fx.now({ kind: 'open', path: file });
@@ -1964,6 +1968,7 @@ export function createLauncherService(
     cameFromList,
     wakesList,
     crashesList,
+    intelAppsList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -1985,6 +1990,7 @@ export function createLauncherService(
     cameFromList.clear();
     wakesList.clear();
     crashesList.clear();
+    intelAppsList.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2186,6 +2192,28 @@ export function createLauncherService(
         timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
         locale: deps.locale,
         list: crashesList,
+      }),
+      // Intel Apps: each installed app's program read from its start, only
+      // once its row is run, and never in the tests' hidden mode.
+      'intel-apps': intelAppsFeature({
+        apps: () => (deps.hidden ? [] : (apps?.list() ?? [])),
+        program: async (app) => {
+          const info = await readPlistWithPlutil(
+            path.join(app, 'Contents', 'Info.plist'),
+          );
+          const named =
+            info && typeof info === 'object'
+              ? (info as Record<string, unknown>).CFBundleExecutable
+              : undefined;
+          return typeof named === 'string' && named.trim()
+            ? path.join(app, 'Contents', 'MacOS', path.basename(named.trim()))
+            : null;
+        },
+        header: (file) => readStart(file, HEADER_BYTES),
+        appleSilicon: () => /\bapple\b/i.test(cpus()[0]?.model ?? ''),
+        reveal: revealFile,
+        open: openFile,
+        list: intelAppsList,
       }),
     },
     locale: deps.locale,
