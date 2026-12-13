@@ -132,6 +132,11 @@ import {
   readKeptSwitches,
 } from '../../shared/system/switches';
 import {
+  type KeptService,
+  readKeptServices,
+} from '../../shared/system/services';
+import { type HeldProcess, readHeld } from '../../shared/system/holds';
+import {
   readSound,
   SOUND_OFF,
   type SoundKept,
@@ -208,6 +213,12 @@ export interface LauncherData {
   /** Hidden Switches: each key's value before Offlane first changed it,
    *  "not set" included, so it can be put back exactly. */
   switches?: KeptSwitch[];
+  /** Background Services: whether launchd had each loaded before Offlane
+   *  first stopped or started it, so it can be put back exactly. */
+  services?: KeptService[];
+  /** Slow Down and Pause: each process paused or slowed, so that all of
+   *  it is let go even after a crash. */
+  held?: HeldProcess[];
 }
 
 export interface Pins {
@@ -256,6 +267,8 @@ const empty = (): LauncherData => ({
   sound: { ...SOUND_OFF, cycle: [], saved: [] },
   windowSets: { layouts: [], commands: [] },
   switches: [],
+  services: [],
+  held: [],
 });
 
 /** The most scripts' approvals kept. */
@@ -771,8 +784,8 @@ export class LauncherStore {
   /**
    * What a backup carries of launcher.json: all of it but what belongs to
    * this Mac as it is now. Timers under way would be long over, its
-   * displays, sound devices and the settings Hidden Switches puts back are
-   * no other Mac's, and no file turns on quitting apps or mutes
+   * displays, sound devices and what Hidden Switches and Background
+   * Services put back are no other Mac's, and no file turns on quitting apps or mutes
    * microphones. A work session under way stays here, as no file starts
    * one; its lists and history go. The scripts
    * approved, their key and their folder are never carried, so that no
@@ -787,6 +800,8 @@ export class LauncherStore {
       idleCloser: _idleCloser,
       sound: _sound,
       switches: _switches,
+      services: _services,
+      held: _held,
       workSessions: { running: _running, ...workSessions },
       settings: { scriptsFolder: _folder, ...settings },
       ...rest
@@ -798,7 +813,7 @@ export class LauncherStore {
    * Keeps what restoring a backup came to, read as the file on disk is, so
    * that nothing unsound is kept. The settings, the timers, the displays'
    * arrangement, the apps quit when idle, a work session under way, sound,
-   * what Hidden Switches puts back and all to do with scripts stay as they
+   * what Hidden Switches and Background Services put back, what is paused and all to do with scripts stay as they
    * are here: settings are changed one by one, each put into effect. The walkthrough and the hints are the backup's
    * only if `progress` says so. Written at once.
    */
@@ -815,6 +830,8 @@ export class LauncherStore {
       idleCloser,
       sound,
       switches,
+      services,
+      held,
       workSessions,
     } = this.data;
     this.data = {
@@ -824,6 +841,8 @@ export class LauncherStore {
       idleCloser,
       sound,
       switches,
+      services,
+      held,
       workSessions: { ...read.workSessions, running: workSessions.running },
       scriptApprovals,
       ...(scriptKey !== undefined && { scriptKey }),
@@ -897,6 +916,33 @@ export class LauncherStore {
    *  is made by hand. */
   saveWindowSets(sets: WindowSets): void {
     this.data = { ...this.data, windowSets: readWindowSets(sets) };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** What Background Services keeps: how each was before Offlane first
+   *  stopped or started it. Read only. */
+  services(): readonly KeptService[] {
+    return this.data.services ?? [];
+  }
+
+  /** Keeps them, checked as they would be read; written at once, as what
+   *  runs on the Mac must be put back even if the core stops next. */
+  saveServices(kept: readonly KeptService[]): void {
+    this.data = { ...this.data, services: readKeptServices(kept) };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** What Slow Down and Pause hold now. Read only. */
+  held(): readonly HeldProcess[] {
+    return this.data.held ?? [];
+  }
+
+  /** Keeps them, checked as they would be read; written at once, before a
+   *  process is paused, so a crash can never leave an app frozen. */
+  saveHeld(held: readonly HeldProcess[]): void {
+    this.data = { ...this.data, held: readHeld(held) };
     this.file.write(this.data);
     this.file.flush();
   }
@@ -1257,6 +1303,8 @@ export function readLauncherData(read: unknown): LauncherData {
   data.sound = readSound(read.sound);
   data.windowSets = readWindowSets(read.windowSets);
   data.switches = readKeptSwitches(read.switches);
+  data.services = readKeptServices(read.services);
+  data.held = readHeld(read.held);
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
     for (const entry of read.calcHistory as unknown[]) {

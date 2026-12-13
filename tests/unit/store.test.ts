@@ -470,6 +470,8 @@ test('reset forgets everything, settings too, at once', () => {
     sound: { cycle: [], speakerVolume: null, micsMuted: false, saved: [] },
     windowSets: { layouts: [], commands: [] },
     switches: [],
+    services: [],
+    held: [],
   });
   assert.deepEqual(store.getSettings(), {
     enabled: true,

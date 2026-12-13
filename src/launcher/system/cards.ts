@@ -35,6 +35,13 @@ import { FILE_SWITCHES_CARD } from './fileSwitches';
 import { RESHAPE } from './reshape';
 import { READ_ALOUD } from './readAloud';
 import { TIMED_SCREENSHOT } from './timedScreenshot';
+import { SERVICES } from './services';
+import { VPN } from './vpn';
+import { BIG_FOLDERS } from './bigFolders';
+import { WHATS_USING } from './whatsUsing';
+import { BACK_UP_NOW } from './backUpNow';
+import { SECURITY_CHECK } from './securityCheck';
+import { SOFTWARE_UPDATES } from './softwareUpdates';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -75,4 +82,12 @@ export const CARDS: readonly Card[] = [
   RESHAPE,
   READ_ALOUD,
   TIMED_SCREENSHOT,
+  // Larger lists.
+  SERVICES,
+  VPN,
+  BIG_FOLDERS,
+  WHATS_USING,
+  BACK_UP_NOW,
+  SECURITY_CHECK,
+  SOFTWARE_UPDATES,
 ];
