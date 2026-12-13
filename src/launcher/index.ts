@@ -312,6 +312,8 @@ import {
   askForFinder,
   FinderSelection,
   finderSelection,
+  FinderWarmUp,
+  selectFinder,
 } from './providers/finder';
 import {
   ICON_PX,
@@ -1195,8 +1197,14 @@ export function createLauncherService(
       if (holding.asksFinder()) holding.hold(paths, 'finder', { kinds });
     },
     () => sendContext({ finder: 'refused' }),
-    undefined,
+    selectFinder(deps.native),
     (paths) => lookedKinds(paths),
+  );
+  // Finder's first answer is its slowest: asked once a little after the
+  // launcher is turned on, so the first show doesn't wait for it.
+  const finderWarmUp = new FinderWarmUp(
+    () => store.getSettings().useFinderSelection,
+    deps.native,
   );
   // A web link on the clipboard, looked for on each show.
   const copiedLink = new CopiedLink(
@@ -2720,6 +2728,7 @@ export function createLauncherService(
       );
     settingsOptions.start();
     void pad.start();
+    finderWarmUp.start();
     scripts
       .sync()
       .catch((error) =>
@@ -2734,6 +2743,7 @@ export function createLauncherService(
     outputs.clear();
     copiedLink.clear();
     finder.clear();
+    finderWarmUp.stop();
     intake.stop();
     holding.release();
     pastSearches = [];

@@ -57,6 +57,19 @@ export interface LauncherNative {
   secureInput(): boolean;
   /** Whether macOS lets Offlane control an app; it isn't asked. */
   automation(bundleId: string): 'granted' | 'denied' | 'unasked' | 'unknown';
+  /** The paths selected in Finder, at most `max`, each folder's or app's
+   *  ending in "/"; none unless Finder is in front. Asked by an Apple event
+   *  on a worker thread, one question at a time, without macOS ever asking
+   *  the person; or why not: 'refused', 'timeout', 'busy' (a question is
+   *  still under way) or 'failed'. With `warm`, Finder is asked only if it
+   *  runs, in front or not, and the answer is for nothing. Missing from a
+   *  native part built before there was one: then Finder is asked through
+   *  AppleScript. */
+  finderSelection?(
+    max: number,
+    timeoutMs: number,
+    warm?: boolean,
+  ): Promise<unknown>;
   /** The keyboard layouts and input methods turned on in System Settings
    *  (input_source.mm beside this). These three are missing from a native
    *  part built before there were any: then no input source is switched. */
