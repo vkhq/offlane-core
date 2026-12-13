@@ -167,10 +167,17 @@ export function readPsTable(text: string): PsRow[] {
 /** A path's last part. */
 const lastPart = (path: string) => path.split('/').at(-1) ?? path;
 
-/** A program's file name; a login shell's "-zsh" is "zsh". */
+/**
+ * A program's file name; a login shell's "-zsh" is "zsh". A program can
+ * give itself any title in place of its path, its whole command line
+ * included ("npm exec serve --token=…"), so of what isn't a full path only
+ * the first word is ever kept.
+ */
 export function programName(program: string): string {
-  const name = lastPart(program.replace(/\/+$/, '')).replace(/^-/, '');
-  return name || program;
+  const path = program.startsWith('/')
+    ? program.replace(/\/+$/, '')
+    : (program.trim().split(/\s+/)[0] ?? '').replace(/:+$/, '');
+  return lastPart(path).replace(/^-/, '') || 'Unknown';
 }
 
 /** Programs that are in an app's folders without being part of an app a
