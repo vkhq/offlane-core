@@ -13,6 +13,7 @@ import {
   MAX_SIDE,
   type Rgb,
 } from '../../shared/images/cutout';
+import { type MarkupOp, readMarkUp } from '../../shared/images/markup';
 import type { ExifDrop } from './exif';
 import type { RawAccess } from './raw/access';
 import { type ImageFormat, convertFormats } from './formats';
@@ -24,7 +25,7 @@ import type { ImageOp } from './plan';
 export type ImageJob = {
   input: string;
   dir: string;
-  op: ImageOp | CutoutOp;
+  op: ImageOp | CutoutOp | MarkupOp;
   raw?: RawAccess;
 };
 
@@ -71,9 +72,14 @@ const isRgb = (value: unknown): value is Rgb =>
   value.every((part) => Number.isInteger(part) && part >= 0 && part <= 255);
 
 /** An operation from untrusted data, or null. */
-export function checkOp(raw: unknown): ImageOp | CutoutOp | null {
+export function checkOp(raw: unknown): ImageOp | CutoutOp | MarkupOp | null {
   const op = record(raw);
   switch (op?.kind) {
+    case 'markup': {
+      // Checked whole again here, as anything a worker is sent is.
+      const work = readMarkUp(op.work);
+      return work ? { kind: 'markup', work } : null;
+    }
     case 'cutout-source':
       return op.longest === null ||
         (Number.isInteger(op.longest) &&
