@@ -106,9 +106,11 @@ import type { ComboShown } from '../../shared/tweaks/comboKey';
 import { parseScope } from '../../shared/launcher/query';
 import { byScore } from '../../shared/launcher/rank';
 import {
+  COMMON_FOLDERS,
   searchCommonFolders,
   withoutSameFolders,
 } from '../../shared/launcher/commonFolders';
+import { foldName } from '../../shared/launcher/fileRank';
 import { addSearch } from '../../shared/launcher/pastSearches';
 import { pillView, type PillView } from '../../shared/launcher/pill';
 import type { Acted, Effect } from '../../shared/launcher/effects';
@@ -335,6 +337,14 @@ import { fileSwitchesFeature } from './system/fileSwitches';
 import { reshapeFeature } from './system/reshape';
 import { readAloudFeature } from './system/readAloud';
 import { timedScreenshotFeature } from './system/timedScreenshot';
+import { terminalHereFeature } from './system/terminalHere';
+import {
+  foldersNamed,
+  readFinderFolder,
+  TERMINAL_LIMIT_MS,
+  TERMINAL_MAX_BYTES,
+  terminalProgram,
+} from '../../shared/system/terminalHere';
 import {
   screencaptureArgs,
   screenshotName,
@@ -547,6 +557,7 @@ import { IgnoreFile } from './providers/ignore';
 import {
   askForFinder,
   FinderSelection,
+  finderFolder,
   finderSelection,
   FinderWarmUp,
   selectFinder,
@@ -2157,6 +2168,15 @@ export function createLauncherService(
     }
     return out.stdout;
   };
+  /** Whether a path is a folder that is there now. Only it is looked at,
+   *  never what is in it. */
+  const isFolderNow = (where: string): boolean => {
+    try {
+      return statSync(where, { throwIfNoEntry: false })?.isDirectory() ?? false;
+    } catch {
+      return false;
+    }
+  };
   /** Opens a web address, and the panel goes. */
   const openAddress = async (url: string): Promise<RunResult> => {
     await fx.now({ kind: 'open', url });
@@ -2777,6 +2797,45 @@ export function createLauncherService(
       'back-up-now': backUpNowFeature(() => backUpNow.open()),
       'security-check': securityCheckFeature(() => securityCheck.open()),
       'software-updates': softwareUpdatesFeature(() => softwareUpdates.open()),
+      // Open Terminal Here: Finder is asked, and a folder chosen, only once
+      // its row is run; Terminal is never opened in the tests' hidden mode.
+      'terminal-here': terminalHereFeature({
+        held: () => holding.paths(),
+        isFolder: isFolderNow,
+        named: (name) => {
+          const key = foldName(name);
+          const common = COMMON_FOLDERS.filter(
+            (one) => foldName(one.title) === key || one.key === key,
+          )
+            .map((one) => one.where(deps.home))
+            .filter(isFolderNow);
+          return [
+            ...common,
+            ...foldersNamed(fileIndex.search(name, null).found, name),
+          ].filter((one, at, all) => all.indexOf(one) === at);
+        },
+        finderFolder: async () => {
+          if (deps.hidden || !store.getSettings().useFinderSelection) {
+            return null;
+          }
+          const shown = readFinderFolder((await finderFolder()) ?? '');
+          if (!shown) return null;
+          return shown.folder ? shown.path : path.dirname(shown.path);
+        },
+        choose: () => chooseOne('file-or-folder'),
+        open: async (folder) => {
+          if (deps.hidden) return { kind: 'done', hide: false };
+          const { file, args } = terminalProgram(folder);
+          await hidePanel();
+          const out = await runProgram(file, args, {
+            timeoutMs: TERMINAL_LIMIT_MS,
+            maxBytes: TERMINAL_MAX_BYTES,
+          });
+          if (out.code !== 0) throw new Error(`open ended with ${out.code}`);
+          return { kind: 'done', hide: true };
+        },
+        home: deps.home,
+      }),
     },
     locale: deps.locale,
   });

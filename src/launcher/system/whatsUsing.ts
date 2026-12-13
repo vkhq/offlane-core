@@ -50,7 +50,7 @@ const heldRow = (path: string) =>
   phraseItemId(WHATS_USING.id, `held-${hashOf(path)}`);
 
 /** FNV-1a, 32 bits, as hex. */
-function hashOf(text: string): string {
+export function hashOf(text: string): string {
   let hash = 0x811c9dc5;
   for (let at = 0; at < text.length; at += 1) {
     hash ^= text.charCodeAt(at);
