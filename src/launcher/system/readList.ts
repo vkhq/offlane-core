@@ -30,7 +30,9 @@ import {
 export interface ListOffer {
   action: ActionId;
   title: string;
-  run: () => Promise<RunResult> | RunResult;
+  /** Does it; `from` says where the press came from, for an offer that
+   *  checks that for itself. */
+  run: (from: EndFrom) => Promise<RunResult> | RunResult;
   /** It changes the Mac, so it is done only for a press in the panel,
    *  asked twice: what the first press says ("Press ↵ again to…"). */
   asks?: string;
@@ -225,7 +227,7 @@ export class ReadList implements ProcessList {
         return { kind: 'done', hide: false, confirm: true, toast: offer.asks };
       }
     }
-    return offer.run();
+    return offer.run(from);
   }
 
   /** The panel has hidden: no row runs again, and a read under way is
