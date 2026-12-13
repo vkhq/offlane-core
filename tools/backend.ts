@@ -1,15 +1,17 @@
 // Everything a tool's handler.ts uses, in one place. Main process only: no
 // React, and nothing a page imports.
-import { stat } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { MACOS } from '../shared/engines';
+import { joinGraph, keptSeconds, onFrames } from '../shared/media/cuts';
 import type { HelperWord, LanguageStatus } from '../shared/helper/protocol';
 import type { Segment } from '../shared/text/subtitles';
 import {
   MAX_SPEECH_SECONDS,
   speechTooLong,
 } from '../shared/text/speechProblems';
+import type { TimeRange } from '../shared/text/words';
 import type { Options } from '../shared/tools';
 import { undecodableName } from '../shared/undecodable';
 import {
@@ -1147,6 +1149,125 @@ export {
   silencesNote,
 } from '../shared/media/silences';
 export { tidyWords } from '../shared/text/words';
+
+// Cutting a recording by its words: the page's plan checked, each cut
+// moved to the quiet, and the subtitles of what is kept (Cut by Words).
+export {
+  type CutPlan,
+  cutCues,
+  NOTHING_STRUCK,
+  readCutPlan,
+  snapSpans,
+  spansByWords,
+  subtitlesFile,
+  wordsPrint,
+} from '../shared/media/cutWords';
+export { knownWordsOf } from '../src/media/fileWords';
+export type { TimeRange } from '../shared/text/words';
+
+// The cutter Cut Silences and Cut by Words share: a recording made again
+// from the stretches of it that are kept, joined in order by FFmpeg (see
+// shared/media/cuts.ts). A video's picture and sound are cut alike, so they
+// stay together however many cuts there are, and re-encoded as H.264 and
+// AAC in MP4; a sound file comes back in the format it came in.
+/** The longest filter graph given to FFmpeg as an argument, in characters;
+ *  a longer one is written to a file it reads. */
+export const INLINE_GRAPH = 64 * 1024;
+
+/** Said where the cuts would leave nothing. */
+export const NOTHING_LEFT = 'Cutting these would leave nothing of the file.';
+
+/** How a file is to be cut: as a video, or as sound in its own format. */
+export type CutFormat = {
+  /** The format a sound file is kept in; null for a video. */
+  sound: { ext: string; args: string[]; note: string | null } | null;
+  /** The extension of what is made. */
+  ext: string;
+};
+
+/**
+ * How `input` is cut: a video as MP4, a sound file in its own format.
+ * Worked out before any work, so a format that can't be kept is said at
+ * once.
+ */
+export async function cutFormat(
+  context: HandlerContext<unknown>,
+  input: string,
+  media: MediaInfo,
+): Promise<CutFormat> {
+  const sound = media.video
+    ? null
+    : await sameAudioFormat(context, input, media);
+  // Its maps are swapped for the graph's: the sound comes from there.
+  if (sound && (sound.args[0] !== '-map' || sound.args[1] !== '0:a:0')) {
+    throw new Error('The sound’s format couldn’t be kept.');
+  }
+  return { sound, ext: sound?.ext ?? 'mp4' };
+}
+
+/**
+ * Writes `input` with only the stretches `kept` of it, `length` seconds
+ * long, into `dir`, as `format` says, the bar moving through `span`. A
+ * video's stretches are first moved to whole frames. Answers the file made
+ * and the stretches as they were cut, for anything timed to match (its
+ * subtitles). Throws NOTHING_LEFT where nothing is kept.
+ */
+export async function cutKept(
+  context: HandlerContext<unknown>,
+  {
+    input,
+    media,
+    format,
+    kept: given,
+    length,
+    dir,
+    span,
+  }: {
+    input: string;
+    media: MediaInfo;
+    format: CutFormat;
+    kept: readonly TimeRange[];
+    length: number;
+    dir: string;
+    span: [number, number];
+  },
+): Promise<{ file: string; ext: string; kept: TimeRange[] }> {
+  const picture = media.video;
+  const kept = picture
+    ? onFrames(given, picture.fps, length)
+    : given.map((range) => ({ ...range }));
+  const graph = joinGraph(kept, length, { video: picture !== null });
+  if (!graph) throw new Error(NOTHING_LEFT);
+  let graphArgs = ['-filter_complex', graph];
+  if (graph.length > INLINE_GRAPH) {
+    const file = path.join(dir, 'cuts.txt');
+    await writeFile(file, graph, 'utf8');
+    graphArgs = ['-/filter_complex', file];
+  }
+  const { sound, ext } = format;
+  const out = path.join(dir, `cut.${ext}`);
+  const outputArgs = sound
+    ? [
+        '-map',
+        '[a]',
+        ...sound.args.slice(2),
+        ...(ext === 'm4a' ? ['-movflags', '+faststart'] : []),
+      ]
+    : [
+        '-map',
+        '[v]',
+        '-map',
+        '[a]',
+        ...(await h264Args(context, sourceVideoBitrate(media))),
+      ];
+  await runFfmpeg(
+    context,
+    ['-i', fileInput(input), ...graphArgs, ...outputArgs, out],
+    keptSeconds(kept),
+    { span },
+  );
+  return { file: out, ext, kept };
+}
 
 // Speech, heard as timed lines: Transcribe's job, which Burn In Subtitles
 // also runs when its subtitles are heard from the video. The engine's

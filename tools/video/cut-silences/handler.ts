@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { rm, writeFile } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -7,23 +7,17 @@ import {
   FILLERS_NEED_WHISPER,
   HelperError,
   type HelperWord,
+  cutFormat,
+  cutKept,
   defineHandler,
   engineOffersFor,
-  fileInput,
   fillerEngine,
   fillerPrompt,
-  h264Args,
-  joinGraph,
-  keptSeconds,
-  onFrames,
   pauseSettings,
   planSilences,
   probeMedia,
   readLoudness,
-  runFfmpeg,
-  sameAudioFormat,
   silencesNote,
-  sourceVideoBitrate,
   tidyWords,
   transcribeProblem,
   transcribeSpeech,
@@ -34,15 +28,10 @@ import { options } from './options';
 /** Said for a file with no sound: pauses are found by how loud it is. */
 export const NO_SOUND = 'This file has no sound, so it has no pauses to find.';
 
-/** Said where the cuts would leave nothing. */
-export const NOTHING_LEFT = 'Cutting these would leave nothing of the file.';
+export { INLINE_GRAPH, NOTHING_LEFT } from '../../backend';
 
 /** Said where "um" and "uh" were asked for but none was heard. */
 export const NO_FILLERS = 'No “um” or “uh” was heard.';
-
-/** The longest filter graph given to FFmpeg as an argument, in characters;
- *  a longer one is written to a file it reads. */
-export const INLINE_GRAPH = 64 * 1024;
 
 /** What the tool is called where engines are offered for it. */
 const NAME = 'Cut Silences';
@@ -71,13 +60,8 @@ export default defineHandler({
 
     const media = await probeMedia(context, input);
     if (!media.audio) throw new Error(NO_SOUND);
-    const picture = media.video;
-    const sound = picture ? null : await sameAudioFormat(context, input, media);
-    // Its maps are swapped for the graph's: the sound comes from there.
-    if (sound && (sound.args[0] !== '-map' || sound.args[1] !== '0:a:0')) {
-      throw new Error('The sound’s format couldn’t be kept.');
-    }
-    const ext = sound?.ext ?? 'mp4';
+    const format = await cutFormat(context, input, media);
+    const { sound, ext } = format;
     // The bar: weighing the sound, then hearing the words if asked, then
     // joining what is kept, which takes longest.
     const weighed = whisper ? 10 : 15;
@@ -126,38 +110,15 @@ export default defineHandler({
         words,
         language,
       });
-      const kept = picture
-        ? onFrames(plan.kept, picture.fps, length)
-        : plan.kept;
-      const graph = joinGraph(kept, length, { video: picture !== null });
-      if (!graph) throw new Error(NOTHING_LEFT);
-      let graphArgs = ['-filter_complex', graph];
-      if (graph.length > INLINE_GRAPH) {
-        const file = path.join(dir, 'cuts.txt');
-        await writeFile(file, graph, 'utf8');
-        graphArgs = ['-/filter_complex', file];
-      }
-      const out = path.join(dir, `cut.${ext}`);
-      const outputArgs = sound
-        ? [
-            '-map',
-            '[a]',
-            ...sound.args.slice(2),
-            ...(ext === 'm4a' ? ['-movflags', '+faststart'] : []),
-          ]
-        : [
-            '-map',
-            '[v]',
-            '-map',
-            '[a]',
-            ...(await h264Args(context, sourceVideoBitrate(media))),
-          ];
-      await runFfmpeg(
-        context,
-        ['-i', fileInput(input), ...graphArgs, ...outputArgs, out],
-        keptSeconds(kept),
-        { span: [heard, 100] },
-      );
+      const cut = await cutKept(context, {
+        input,
+        media,
+        format,
+        kept: plan.kept,
+        length,
+        dir,
+        span: [heard, 100],
+      });
 
       note = [
         silencesNote(plan),
@@ -166,7 +127,7 @@ export default defineHandler({
       ]
         .filter(Boolean)
         .join(' ');
-      return { file: out, ext };
+      return { file: cut.file, ext: cut.ext };
     });
     if (written && note) context.note(note);
   },

@@ -74,6 +74,11 @@ const QUIET_SHARE = 0.1;
  *  name, in seconds, and the least such a sound lasts. */
 const APART = 0.1;
 const LEAST_SOUND = 0.05;
+/** How late an engine may start a word that follows a pause, in seconds. */
+const MOST_LATE = 0.3;
+/** How far from the end of a pause a cut is kept, in seconds, so the first
+ *  breath of the word after it is never clipped. */
+const LEAD_IN = 0.02;
 
 /** Languages written without spaces between words, where each piece an
  *  engine hears is a word of its own. */
@@ -396,6 +401,35 @@ function unnamedSound(
 }
 
 /**
+ * The place for a cut to end at before a kept word that an engine starts at
+ * `to`: in the pause the word follows, as close to `to` as that pause goes,
+ * so a word the engine starts late keeps its first sounds. Only a pause
+ * ending after `from` counts, which is past the start of the word cut
+ * before it, and no more than MOST_LATE before `to`. Null where there is no
+ * such pause, as in quick speech or over music.
+ */
+function pauseBefore(
+  loudness: Loudness,
+  quiet: number,
+  from: number,
+  to: number,
+): number | null {
+  const { rate, levels } = loudness;
+  const isQuiet = (index: number) => levels[index] <= quiet;
+  const earliest = Math.max(from, to - MOST_LATE);
+  // Back from the word over any sound of its own, to where quiet ends.
+  let end = Math.min(levels.length, Math.floor(to * rate));
+  while (end > 0 && end / rate > earliest && !isQuiet(end - 1)) end -= 1;
+  if (end <= 0 || end / rate <= earliest) return null;
+  let start = end;
+  while (start > 0 && isQuiet(start - 1)) start -= 1;
+  // The quiet may go on past the engine's time, where it starts one early.
+  while (end < levels.length && isQuiet(end)) end += 1;
+  if (end - start < APART * rate) return null;
+  return Math.max(start / rate, Math.min(to, end / rate - LEAD_IN));
+}
+
+/**
  * The stretches of a file to keep once the words at `deleted` (indexes into
  * `words`) are taken out: what the cuts in Cut Silences and Cut by Words
  * both come from.
@@ -406,7 +440,8 @@ function unnamedSound(
  * from the very start, and one at the end to the very end. With
  * `loudness`, each cut moves to the quietest moment from SNAP_BEFORE before
  * to SNAP_AFTER after the engine's time, never past the other end of its
- * own cut. Cuts that touch or overlap are joined, and a sliver shorter than
+ * own cut; before a kept word that follows a pause, it ends in that pause
+ * instead, even where the engine starts the word late. Cuts that touch or overlap are joined, and a sliver shorter than
  * MIN_KEPT left between two is cut too. Deleting nothing keeps the whole
  * file; deleting everything keeps nothing.
  */
@@ -462,12 +497,22 @@ export function keptRanges(
         );
       }
       if (at < order.length) {
-        to = quietestNear(
-          rawTo,
-          loudness,
-          Math.max(from, clamp(rawTo - SNAP_BEFORE)),
-          clamp(rawTo + SNAP_AFTER),
-        );
+        const lastCut = order[at - 1].word;
+        to =
+          (quiet > 0
+            ? pauseBefore(
+                loudness,
+                quiet,
+                Math.max(from, lastCut.start + APART),
+                rawTo,
+              )
+            : null) ??
+          quietestNear(
+            rawTo,
+            loudness,
+            Math.max(from, clamp(rawTo - SNAP_BEFORE)),
+            clamp(rawTo + SNAP_AFTER),
+          );
       }
     }
     if (to > from) cuts.push({ start: from, end: to });

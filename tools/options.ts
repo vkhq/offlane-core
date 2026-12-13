@@ -90,6 +90,7 @@ export {
   PAUSE_LEFT,
   SHORTEST_PAUSE,
 } from '../shared/media/silences';
+export { CUT_SUBTITLES } from '../shared/media/cutWords';
 export { FFMPEG_ONLY } from '../shared/media/engines';
 export { RECORD_INPUTS } from '../shared/media/recordInputs';
 export { volumes } from '../shared/media/replaceAudio';

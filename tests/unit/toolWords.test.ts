@@ -15,7 +15,8 @@ const FINDS: [query: string, oneOf: string[]][] = [
   ['ocr', ['tool:extract-text']],
   ['heic', ['tool:convert-images']],
   ['faster', ['tool:change-speed']],
-  ['cut', ['tool:trim-video']],
+  // Trimming, or cutting by words or pauses: each a cut.
+  ['cut', ['tool:trim-video', 'tool:trim-audio', 'tool:cut-by-words']],
 ];
 
 describe('the words people type for a tool', () => {

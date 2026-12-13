@@ -70,6 +70,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'trim-video': { kind: 'editor' },
   'trim-audio': { kind: 'editor' },
   'cut-silences': { kind: 'editor' },
+  'cut-by-words': { kind: 'editor' },
   'record-audio': { kind: 'editor' },
   'crop-video': { kind: 'editor' },
   'video-to-gif': { kind: 'editor' },
