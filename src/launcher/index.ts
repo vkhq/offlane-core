@@ -299,6 +299,12 @@ import { lookUpFeature } from './system/lookUp';
 import { isDownFeature } from './system/isDown';
 import { ReadList } from './system/readList';
 import { cameFromFeature } from './system/cameFrom';
+import { wakesFeature } from './system/wakes';
+import {
+  PMSET_LOG_ARGS,
+  WAKES_LIMIT_MS,
+  WAKES_MAX_BYTES,
+} from '../../shared/system/wakes';
 import {
   CAME_FROM_LIMIT_MS,
   CAME_FROM_MAX_BYTES,
@@ -1909,6 +1915,23 @@ export function createLauncherService(
   const readList = (byHand = 'That can only be done from the launcher') =>
     new ReadList({ views, byHand });
   const cameFromList = readList();
+  const wakesList = readList();
+  /** What a reading program prints, once a row is run; never in the
+   *  tests' hidden mode. It rejects where the program ends with a status
+   *  that isn't 0. */
+  const readOutput = async (
+    file: string,
+    args: readonly string[],
+    timeoutMs: number,
+    maxBytes: number,
+  ): Promise<string> => {
+    if (deps.hidden) throw new Error('Nothing is run here');
+    const out = await runProgram(file, args, { timeoutMs, maxBytes });
+    if (out.code !== 0) {
+      throw new Error(`${path.basename(file)} ended with ${out.code}`);
+    }
+    return out.stdout;
+  };
   /** Opens a web address, and the panel goes. */
   const openAddress = async (url: string): Promise<RunResult> => {
     await fx.now({ kind: 'open', url });
@@ -1926,6 +1949,7 @@ export function createLauncherService(
     hiddenSwitches,
     macSlow,
     cameFromList,
+    wakesList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -1945,6 +1969,7 @@ export function createLauncherService(
     hiddenSwitches.clear();
     macSlow.clear();
     cameFromList.clear();
+    wakesList.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2097,18 +2122,34 @@ export function createLauncherService(
       'came-from': cameFromFeature({
         held: () => holding.paths(),
         choose: () => chooseOne('file-or-folder'),
-        whereFroms: async (file) => {
-          if (deps.hidden) throw new Error('Nothing is run here');
-          const out = await runProgram(MDLS_FILE, cameFromArgs(file), {
-            timeoutMs: CAME_FROM_LIMIT_MS,
-            maxBytes: CAME_FROM_MAX_BYTES,
-          });
-          if (out.code !== 0) throw new Error(`mdls ended with ${out.code}`);
-          return readWhereFroms(out.stdout);
-        },
+        whereFroms: async (file) =>
+          readWhereFroms(
+            await readOutput(
+              MDLS_FILE,
+              cameFromArgs(file),
+              CAME_FROM_LIMIT_MS,
+              CAME_FROM_MAX_BYTES,
+            ),
+          ),
         open: openAddress,
         copy: copyAnswer,
         list: cameFromList,
+      }),
+      // Why Did My Mac Wake: macOS's power log, read only once its row is
+      // run.
+      'why-wake': wakesFeature({
+        readLog: () =>
+          readOutput(
+            PMSET_FILE,
+            PMSET_LOG_ARGS,
+            WAKES_LIMIT_MS,
+            WAKES_MAX_BYTES,
+          ),
+        now: Date.now,
+        timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+        locale: deps.locale,
+        copy: copyAnswer,
+        list: wakesList,
       }),
     },
     locale: deps.locale,
