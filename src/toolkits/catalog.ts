@@ -119,10 +119,10 @@ const gh = (repo: string, tag: string, asset: string) =>
  * match is refused, and the Media toolkit installs without it.
  */
 export const RAW_RELEASE = {
-  tag: 'raw-0.22.3-r1',
-  file: 'raw-0.22.3-r1-mac-arm64.zip',
-  sha256: '84eff8104b704fbe7f2c5788a5a6e05a5c2002b8d4bb4b8241b24ebe2dcd2c74',
-  size: 598_936,
+  tag: 'raw-0.22.3-r2',
+  file: 'raw-0.22.3-r2-mac-arm64.zip',
+  sha256: '5210d1179371d66a011d793ce07f2428fe6ea8b020f2fa1b22f92b023ce37d47',
+  size: 606_611,
 } as const;
 
 /** The program's name, as a toolkit's programs are named. */

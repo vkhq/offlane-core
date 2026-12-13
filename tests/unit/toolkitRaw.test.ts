@@ -80,7 +80,7 @@ describe('which Media builds bring offlane-raw', () => {
     assert.deepEqual(archive.provides, [RAW_PROGRAM]);
     assert.equal(
       archive.url,
-      'https://github.com/vkhq/offlane-toolkits/releases/download/raw-0.22.3-r1/raw-0.22.3-r1-mac-arm64.zip',
+      'https://github.com/vkhq/offlane-toolkits/releases/download/raw-0.22.3-r2/raw-0.22.3-r2-mac-arm64.zip',
     );
     const pattern = new RegExp(checks[0].expect!, 'm');
     assert.ok(pattern.test('offlane-raw 2 (LibRaw 0.22.3)'));
