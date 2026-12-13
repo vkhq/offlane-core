@@ -372,7 +372,13 @@ describe('the list', () => {
       rowNamed(section.items, 'Faster Key Repeat').subtitle,
       'On · Faster than Keyboard settings allow',
     );
+    assert.equal(section.items[0].enter, 'Turn On');
+    assert.equal(
+      rowNamed(section.items, 'Faster Key Repeat').enter,
+      'Turn Off',
+    );
     for (const row of section.items) {
+      assert.equal(row.label, 'Setting');
       assert.match(row.id, /^process:[0-9a-f-]{36}$/);
       assert.equal(row.source, 'process');
     }

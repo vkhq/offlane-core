@@ -131,9 +131,21 @@ export class NetworkUseList implements ProcessList {
         return;
       }
       if (session.stopped) return;
+      const first = !session.read;
       session.uses = uses;
       session.read = true;
       this.forgetGone(session);
+      // From here an empty list means that nothing moves anything.
+      if (first && session.query === '') {
+        this.deps.views.patch(session.viewId, {
+          op: 'replace',
+          payload: {
+            ...VIEW,
+            empty: 'No app is using the network now',
+            sections: this.sections(session),
+          },
+        });
+      }
       this.redraw(session);
       if (session.stopped) return;
       await this.wait(NETWORK_GAP_MS);

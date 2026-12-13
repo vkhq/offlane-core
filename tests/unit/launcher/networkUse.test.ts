@@ -252,6 +252,16 @@ describe('the live view', () => {
     assert.equal(one.list.has(safari.id), false);
   });
 
+  test('once read, an empty list says nothing uses the network', async () => {
+    const one = setup();
+    one.list.open();
+    await settle();
+    const patch = one.patches.find(({ op }) => op === 'replace');
+    assert.ok(patch?.op === 'replace' && patch.payload.type === 'grid');
+    assert.equal(patch.payload.empty, 'No app is using the network now');
+    assert.equal(patch.payload.sections[0].cells[0].title, 'Safari');
+  });
+
   test('one that can’t be read says so, and stops', async () => {
     const one = setup({ fail: true });
     one.list.open();

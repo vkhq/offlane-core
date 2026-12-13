@@ -87,6 +87,8 @@ export class FixSomething implements ProcessList {
         title: part.title,
         subtitle: part.what,
         ...(command && { command }),
+        enter: this.enterOf(part),
+        label: part.setting ? 'Setting' : 'Part of macOS',
         actions: this.offers(part),
       };
     };
@@ -111,6 +113,13 @@ export class FixSomething implements ProcessList {
     return part.setting ? ['open'] : ['restart-app'];
   }
 
+  /** What ↵ does with a part, in words. */
+  private enterOf(part: FixPart): string {
+    return part.setting
+      ? `Open ${part.title} Settings`
+      : `Restart ${part.title}`;
+  }
+
   // ---- What the page asks
 
   has(itemId: string): boolean {
@@ -122,8 +131,7 @@ export class FixSomething implements ProcessList {
     if (!part) throw new Error('Unknown item');
     return this.offers(part).map((id) => ({
       id,
-      title:
-        id === 'open' ? `Open ${part.title} Settings` : `Restart ${part.title}`,
+      title: this.enterOf(part),
       group: 'main',
       shortcut: '↵',
     }));

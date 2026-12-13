@@ -92,6 +92,8 @@ export class MacSlow implements ProcessList {
         source: 'process',
         title,
         ...(subtitle && { subtitle }),
+        enter: OFFERS[help].title,
+        label: 'Reading',
         actions: [OFFERS[help].action],
       };
     };
