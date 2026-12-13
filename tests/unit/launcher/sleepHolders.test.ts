@@ -119,7 +119,9 @@ const PROCESSES = [
   proc(CORE, 'Offlane', { own: true }),
   proc(1200, 'Google Chrome', { app: 'Google Chrome', isApp: true }),
   proc(2200, 'caffeinate', { ppid: CORE }),
-  proc(2300, 'node', { script: 'build.js', folder: 'site' }),
+  proc(2000, 'Terminal', { app: 'Terminal', isApp: true }),
+  proc(2100, 'zsh', { ppid: 2000 }),
+  proc(2300, 'node', { script: 'build.js', folder: 'site', ppid: 2100 }),
   proc(410, 'coreaudiod', { uid: 202, system: true }),
   proc(520, 'backupd', { uid: 0, system: true }),
 ];
@@ -225,7 +227,11 @@ describe('the list', () => {
           'Keeps the screen on · for 7 min',
           'end-process copy-pid',
         ],
-        ['build.js', 'Keeps the Mac awake · for 40 s', 'end-process copy-pid'],
+        [
+          'build.js',
+          'Keeps the Mac awake · for 40 s · started by Terminal',
+          'end-process copy-pid',
+        ],
       ],
       macOS: [
         ['coreaudiod', 'Keeps the Mac awake · for 7 min', 'copy-pid'],
