@@ -3,6 +3,7 @@
 // page and the unit tests all load it.
 import type { ExpiryMinutes } from './clipboard/expiry';
 import { asWebLink } from './urls';
+import { isReshapeId, type ReshapeId } from '../text/reshape';
 
 /** What was copied: text, a web link, a colour, or a picture. */
 export type ClipKind = 'text' | 'link' | 'colour' | 'image';
@@ -183,6 +184,42 @@ export const PASTE_PLAIN_COMMAND = {
  */
 export function plainPaste(text: string): { text: string } | null {
   return text.trim() ? { text } : null;
+}
+
+/** The command that reshapes the selected text, or else what was copied:
+ *  capitals, lines, JSON, encodings. A copy offers it too (⌘K). */
+export const RESHAPE_ID = 'command:reshape-text';
+
+export const RESHAPE_COMMAND = {
+  id: RESHAPE_ID,
+  title: 'Reshape Text',
+  keywords: [
+    'uppercase',
+    'lowercase',
+    'title case',
+    'sort lines',
+    'json',
+    'base64',
+    'encode',
+    'decode',
+    'word count',
+    'clipboard',
+  ],
+} as const;
+
+/** Its view's title. */
+export const RESHAPE_VIEW_TITLE = 'Reshape Text';
+
+const RESHAPE_ROW = /^reshape:([a-z0-9-]{1,32})$/;
+
+/** A reshape's row in its view, by the reshape's own id. */
+export const reshapeItemId = (id: ReshapeId) => `reshape:${id}`;
+
+/** The reshape behind a row, or null for any other id. */
+export function reshapeIdOfItem(itemId: unknown): ReshapeId | null {
+  if (typeof itemId !== 'string') return null;
+  const id = RESHAPE_ROW.exec(itemId)?.[1];
+  return isReshapeId(id) ? id : null;
 }
 
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;

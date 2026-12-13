@@ -143,6 +143,7 @@ import type { DismissNotifications } from './features/dismissNotifications';
 import type { DisplayBrightness } from './features/brightness';
 import type { Translate } from './features/translate';
 import type { PasteInOrder } from './features/clipboard/inOrder';
+import type { ReshapeText } from './features/clipboard/reshape';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
 import type { ColourSampler } from './features/colourSampler';
@@ -242,6 +243,8 @@ export interface ActionDeps {
   pastePlain: () => Promise<RunResult>;
   /** Paste in Order: its commands. Without it they aren't offered. */
   inOrder?: Pick<PasteInOrder, 'next' | 'collect' | 'stop'>;
+  /** Reshape Text: its view's rows, and its command. */
+  reshape?: Pick<ReshapeText, 'has' | 'run' | 'actions' | 'openSelected'>;
   /** The person's snippets, and those handed the page this show. */
   snippets: Snippets;
   /** Pad's pages found by main search this show. */
@@ -463,6 +466,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.phrases?.has(id) ?? false) ||
     (deps.screenText?.has(id) ?? false) ||
     (deps.qrCodes?.has(id) ?? false) ||
+    (deps.reshape?.has(id) ?? false) ||
     deps.settingOptions?.find(id) !== undefined ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
@@ -688,6 +692,11 @@ export async function runItem(
   if (run.kind === 'qr-code') {
     if (!deps.qrCodes) throw new Error('That isn’t offered');
     return deps.qrCodes.run(run);
+  }
+  // Nor what was reshaped: Reshape Text keeps only which were used last.
+  if (run.kind === 'reshape') {
+    if (!deps.reshape) throw new Error('That isn’t offered');
+    return deps.reshape.run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -1240,6 +1249,10 @@ export function listActions(
     throw new Error('Unknown item');
   }
   if (item.kind === 'clip') return deps.clipboard.actions(item);
+  if (item.kind === 'reshape') {
+    if (!deps.reshape) throw new Error('Unknown item');
+    return deps.reshape.actions(item);
+  }
   if (item.kind === 'translation' || item.kind === 'translate-pair') {
     if (!deps.translate) throw new Error('Unknown item');
     return deps.translate.actions(item);
@@ -1819,6 +1832,8 @@ Turned on in Settings › Launcher, it keeps what you copy, encrypted on this Ma
 
 **Paste in Order:** pick copies with **⌘K › Add to Paste in Order**, then choose **Paste in Order**, or run **Start Collecting** and copy as usual. Each press of **Paste Next in Order**'s hotkey pastes the next one, with a count at the top of the screen. It ends with the last one, after 10 minutes unused, or on **Esc**. **Paste All Together** pastes the picked texts as one, with a line break, comma or space between.
 
+**Reshape Text** works on the text selected in the app you are in, or else what you copied; **⌘K › Reshape…** does the same for a copy. It changes capitals, joins, sorts, numbers or tidies lines, tidies or compacts JSON, encodes and decodes links and Base64, pulls out links or email addresses, and counts words. Each row shows the result at the side, and **↵** pastes it. The three used last come first. It all runs on this Mac.
+
 ## Snippets
 
 Create Snippet saves text to insert, with placeholders such as \`{clipboard}\`, \`{selection}\`, \`{browser-tab}\` for the page in front in your browser, \`{date}\`, \`{cursor}\` for where the cursor goes after, or \`{argument name="to"}\` to fill in. Give one a keyword and type it alone to put it first. **↵** pastes it into the app you are in, once Accessibility is allowed in Settings › Launcher, and **⌘↵** copies it. Search Snippets lists them, and **⌘K** edits or deletes one. Import Snippets reads a JSON list of \`{ "name", "text", "keyword" }\`. They are kept on this Mac only, encrypted, names and keywords too.
@@ -2044,6 +2059,9 @@ async function runCommand(
       return deps.clipboard.open();
     case 'command:paste-plain-text':
       return deps.pastePlain();
+    case 'command:reshape-text':
+      if (!deps.reshape) throw new Error('That isn’t offered');
+      return deps.reshape.openSelected();
     case 'command:paste-next-in-order':
     case 'command:collect-copies':
     case 'command:stop-paste-in-order':

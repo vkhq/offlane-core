@@ -89,6 +89,7 @@ import {
   readTranslateKept,
   type TranslateKept,
 } from '../../shared/launcher/translate';
+import { readUsedReshapes, type ReshapeId } from '../../shared/text/reshape';
 import {
   characterKept,
   type CharacterKept,
@@ -178,6 +179,9 @@ export interface LauncherData {
   /** Character Finder: the characters used lately, the skin tone chosen
    *  and the person's own search words. */
   characters: CharacterKept;
+  /** Reshape Text: the reshapes used last, the newest first. Never what
+   *  was reshaped. */
+  reshapes: ReshapeId[];
   /** Colour Schemes: the one in use, which of its two sets is used, and
    *  the person's own. Offlane's own are never kept. */
   schemes: SchemeState;
@@ -236,6 +240,7 @@ const empty = (): LauncherData => ({
   walkthrough: newWalkthrough(),
   translate: { pairs: [] },
   characters: NOTHING_KEPT,
+  reshapes: [],
   schemes: { ...DEFAULT_SCHEME_STATE, custom: [] },
   displays: [],
   colours: [],
@@ -551,6 +556,17 @@ export class LauncherStore {
       this.file.write(this.data);
     }
     return this.data.scriptKey ?? '';
+  }
+
+  /** The reshapes used last. Read only. */
+  reshapes(): readonly ReshapeId[] {
+    return this.data.reshapes;
+  }
+
+  /** Keeps them; written with the rest, later. */
+  saveReshapes(used: readonly string[]): void {
+    this.data = { ...this.data, reshapes: readUsedReshapes(used) };
+    this.file.write(this.data);
   }
 
   /** What Translate keeps. Read only. */
@@ -1202,6 +1218,7 @@ export function readLauncherData(read: unknown): LauncherData {
     data.scriptKey = read.scriptKey;
   }
   data.translate = readTranslateKept(read.translate);
+  data.reshapes = readUsedReshapes(read.reshapes);
   if (read.characters !== undefined) {
     data.characters = characterKept(read.characters, charactersListed());
   }
