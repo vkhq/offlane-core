@@ -363,7 +363,7 @@ export class SystemGauges {
         : null;
     const [traffic, address] = await Promise.all([
       this.#traffic(),
-      this.#publicAddress(),
+      this.publicAddress(),
     ]);
     const local = localAddresses(
       (this.#deps.interfaces ?? networkInterfaces)(),
@@ -426,8 +426,9 @@ export class SystemGauges {
   }
 
   /** The Mac's address as the internet sees it: asked for as the menu
-   *  opens, and kept for a minute; null where it couldn't be had. */
-  async #publicAddress(): Promise<string | null> {
+   *  opens, or the launcher's row for it is run, and kept for a minute;
+   *  null where it couldn't be had. */
+  async publicAddress(): Promise<string | null> {
     const kept = this.#address;
     if (kept && this.#now() - kept.at < ADDRESS_KEEP_MS) return kept.value;
     const fetchAddress = this.#deps.fetchAddress;
