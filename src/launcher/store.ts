@@ -128,6 +128,10 @@ import { isGap } from '../../shared/windows/layout';
 import { DEFAULT_GRID, isGridSide } from '../../shared/windows/grid';
 import { readWindowSets, type WindowSets } from '../../shared/windows/saved';
 import {
+  type KeptSwitch,
+  readKeptSwitches,
+} from '../../shared/system/switches';
+import {
   readSound,
   SOUND_OFF,
   type SoundKept,
@@ -201,6 +205,9 @@ export interface LauncherData {
   sound: SoundKept;
   /** Window Layouts: the layouts saved, and the person's own commands. */
   windowSets: WindowSets;
+  /** Hidden Switches: each key's value before Offlane first changed it,
+   *  "not set" included, so it can be put back exactly. */
+  switches?: KeptSwitch[];
 }
 
 export interface Pins {
@@ -248,6 +255,7 @@ const empty = (): LauncherData => ({
   workSessions: { lists: [], running: null, history: [] },
   sound: { ...SOUND_OFF, cycle: [], saved: [] },
   windowSets: { layouts: [], commands: [] },
+  switches: [],
 });
 
 /** The most scripts' approvals kept. */
@@ -763,9 +771,10 @@ export class LauncherStore {
   /**
    * What a backup carries of launcher.json: all of it but what belongs to
    * this Mac as it is now. Timers under way would be long over, its
-   * displays and sound devices are no other Mac's, and no file turns on
-   * quitting apps or mutes microphones. A work session under way stays
-   * here, as no file starts one; its lists and history go. The scripts
+   * displays, sound devices and the settings Hidden Switches puts back are
+   * no other Mac's, and no file turns on quitting apps or mutes
+   * microphones. A work session under way stays here, as no file starts
+   * one; its lists and history go. The scripts
    * approved, their key and their folder are never carried, so that no
    * file can approve a script or turn script commands on.
    */
@@ -777,6 +786,7 @@ export class LauncherStore {
       displays: _displays,
       idleCloser: _idleCloser,
       sound: _sound,
+      switches: _switches,
       workSessions: { running: _running, ...workSessions },
       settings: { scriptsFolder: _folder, ...settings },
       ...rest
@@ -787,9 +797,9 @@ export class LauncherStore {
   /**
    * Keeps what restoring a backup came to, read as the file on disk is, so
    * that nothing unsound is kept. The settings, the timers, the displays'
-   * arrangement, the apps quit when idle, a work session under way, sound
-   * and all to do with scripts stay as they are here: settings are changed one by one,
-   * each put into effect. The walkthrough and the hints are the backup's
+   * arrangement, the apps quit when idle, a work session under way, sound,
+   * what Hidden Switches puts back and all to do with scripts stay as they
+   * are here: settings are changed one by one, each put into effect. The walkthrough and the hints are the backup's
    * only if `progress` says so. Written at once.
    */
   restore(merged: object, progress: boolean): void {
@@ -804,6 +814,7 @@ export class LauncherStore {
       displays,
       idleCloser,
       sound,
+      switches,
       workSessions,
     } = this.data;
     this.data = {
@@ -812,6 +823,7 @@ export class LauncherStore {
       displays,
       idleCloser,
       sound,
+      switches,
       workSessions: { ...read.workSessions, running: workSessions.running },
       scriptApprovals,
       ...(scriptKey !== undefined && { scriptKey }),
@@ -885,6 +897,20 @@ export class LauncherStore {
    *  is made by hand. */
   saveWindowSets(sets: WindowSets): void {
     this.data = { ...this.data, windowSets: readWindowSets(sets) };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** What Hidden Switches keeps: the values from before each key first
+   *  changed. Read only. */
+  switches(): readonly KeptSwitch[] {
+    return this.data.switches ?? [];
+  }
+
+  /** Keeps them, checked as they would be read; written at once, as the
+   *  Mac's settings must be put back even if the core stops next. */
+  saveSwitches(kept: readonly KeptSwitch[]): void {
+    this.data = { ...this.data, switches: readKeptSwitches(kept) };
     this.file.write(this.data);
     this.file.flush();
   }
@@ -1230,6 +1256,7 @@ export function readLauncherData(read: unknown): LauncherData {
   data.workSessions = readWorkSessions(read.workSessions);
   data.sound = readSound(read.sound);
   data.windowSets = readWindowSets(read.windowSets);
+  data.switches = readKeptSwitches(read.switches);
   if (Array.isArray(read.calcHistory)) {
     const seen = new Set<number>();
     for (const entry of read.calcHistory as unknown[]) {

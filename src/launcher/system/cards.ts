@@ -4,7 +4,10 @@
 import { AWAKE_WHY } from './awakeWhy';
 import type { Card } from './card';
 import { DONT_SLEEP } from './dontSleep';
+import { FIX } from './fix';
 import { KILL } from './kill';
+import { SLOW } from './slow';
+import { SWITCHES } from './switches';
 import { FREE_PORT, PORT, PORTS } from './ports';
 import { TOP } from './top';
 import { BATTERY } from './battery';
@@ -38,4 +41,7 @@ export const CARDS: readonly Card[] = [
   NETWORK_USE,
   CHECKSUM,
   MAC_DETAILS,
+  FIX,
+  SWITCHES,
+  SLOW,
 ];
