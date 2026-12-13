@@ -73,7 +73,8 @@ import { Whisper } from './engines/whisper';
 import { addAuditMethods, AuditLog } from './grants/audit';
 import { GrantStore } from './grants/store';
 import { MacCapabilities } from './helper/capabilities';
-import { helperBinaryPath, runHelper } from './helper/run';
+import { appHelperProgram, helperBinaryPath, runHelper } from './helper/run';
+import { watchHelper } from './helper/watch';
 import { SpeechLanguages } from './helper/speechLanguages';
 import { launcherNative } from './native/launcher';
 import { appSoundHelper } from './launcher/features/sound';
@@ -110,6 +111,7 @@ import { readCaptureLocation } from './launcher/screenshots/find';
 import { screenshotsFolder } from './launcher/providers/recent';
 import { CaptureStore } from './capture/store';
 import { CARDS_TOPIC } from '../shared/capture/card';
+import { SCROLL_TOPIC } from '../shared/capture/scroll';
 import { CAPTURE_TOPIC } from '../shared/capture/types';
 import { RULES_TOPIC } from '../shared/rules/types';
 import { addShortcutMethods } from './methods/shortcuts';
@@ -1457,6 +1459,21 @@ export function composeCore(options: ComposeOptions): Core {
       captureCards.taken(capture);
     },
     onGone: (ids) => captureCards.forget(ids),
+    // A scrolling capture: Offlane scrolls for the person only with
+    // Accessibility, which is asked for when they first want it to.
+    scrolling: {
+      watch: (request, listener) =>
+        watchHelper(
+          { program: appHelperProgram },
+          'capture-scroll',
+          listener,
+          request,
+        ),
+      askAccessibility: async () => {
+        await launcher?.settings.requestPermission('accessibility');
+      },
+    },
+    onScrolling: (progress) => hub.emit(SCROLL_TOPIC, progress),
   });
   // A card for each capture, to send it on; the launcher, while it is on,
   // opens Mark Up, holds it for a tool or runs a recipe on it.

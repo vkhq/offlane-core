@@ -2150,6 +2150,7 @@ async function runCommand(
     case 'command:capture-window':
     case 'command:capture-screen':
     case 'command:capture-last-area':
+    case 'command:capture-scrolling-area':
       return offered(deps.captureCommands).run(id);
     case 'command:show-qr-code':
       if (!deps.qrCodes) throw new Error('That isn’t offered');

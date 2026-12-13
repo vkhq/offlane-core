@@ -15,6 +15,7 @@ import {
   captureMethods,
 } from '../../../src/methods/capture';
 import { CAPTURE_OVERLAY_ID } from '../../../shared/capture/launcher';
+import { SCROLL_TOPIC, SCROLL_WORDS } from '../../../shared/capture/scroll';
 import {
   CAPTURE_TOPIC,
   CAPTURE_WORDS,
@@ -44,6 +45,8 @@ const app = context({ kind: 'app' });
 const names = [
   'capture.take',
   'capture.cancel',
+  'capture.finish',
+  'capture.preview',
   'capture.list',
   'capture.remove',
   'capture.options',
@@ -74,13 +77,29 @@ function fakeCaptures() {
       asked.push(['cancel', args]);
       return true;
     },
+    finish: (...args: unknown[]) => {
+      asked.push(['finish', args]);
+      return true;
+    },
+    preview: note('preview', {
+      jpeg: Buffer.from([0xff, 0xd8, 0xff]),
+      width: 200,
+      height: 900,
+    }),
     list: note('list', [capture]),
     remove: note('remove'),
     options: note('options', { delay: 0, shadow: true }),
     setOptions: note('setOptions', { delay: 3, shadow: true }),
   } as unknown as Pick<
     Captures,
-    'take' | 'cancel' | 'list' | 'remove' | 'options' | 'setOptions'
+    | 'take'
+    | 'cancel'
+    | 'finish'
+    | 'preview'
+    | 'list'
+    | 'remove'
+    | 'options'
+    | 'setOptions'
   >;
   const registry = new Registry({ hidden: [] });
   addCaptureMethods(registry, { captures });
@@ -154,6 +173,12 @@ describe('what they take', () => {
       ['capture.setOptions', { delay: 99 }],
       ['capture.setOptions', { shadow: 1 }],
       ['capture.setOptions', { folder: '/tmp' }],
+      ['capture.finish', { keep: false }],
+      ['capture.preview', {}],
+      ['capture.preview', { width: 4 }],
+      ['capture.preview', { width: 5000 }],
+      ['capture.preview', { width: 200.5 }],
+      ['capture.preview', { width: 200, file: '/tmp/x.jpg' }],
     ];
     for (const [name, params] of bad) {
       const outcome = await registry.call(name, app, params);
@@ -181,6 +206,43 @@ describe('what they take', () => {
       ['setOptions', [{ shadow: false }]],
       ['cancel', []],
     ]);
+  });
+});
+
+describe('a scrolling capture', () => {
+  test('is taken as the others are, by its target', async () => {
+    const { registry, asked } = fakeCaptures();
+    const outcome = await registry.call('capture.take', app, {
+      target: 'scrolling',
+    });
+    assert.ok('result' in outcome);
+    assert.equal(asked[0][0], 'take');
+    assert.equal((asked[0][1] as unknown[])[0], 'scrolling');
+  });
+
+  test('is finished, and looked at small as JPEG in base64', async () => {
+    const { registry, asked } = fakeCaptures();
+    const finished = await registry.call('capture.finish', app, {});
+    assert.ok('result' in finished);
+    assert.deepEqual(finished.result, { finished: true });
+    const preview = await registry.call('capture.preview', app, {
+      width: 200,
+    });
+    assert.ok('result' in preview);
+    assert.deepEqual(preview.result, {
+      preview: { jpeg: '/9j/', width: 200, height: 900 },
+    });
+    assert.deepEqual(asked, [
+      ['finish', []],
+      ['preview', [200]],
+    ]);
+  });
+
+  test('its growth is told only to those holding the launcher scope', () => {
+    assert.deepEqual(topicRules[SCROLL_TOPIC], {
+      scope: 'launcher',
+      kind: 'state',
+    });
   });
 });
 
@@ -234,6 +296,20 @@ describe('as launcher commands', () => {
       kind: 'done',
       hide: true,
       toast: CAPTURE_WORDS.allow,
+    });
+    assert.deepEqual(overlays, []);
+  });
+
+  test('a scrolling capture that stopped by itself says why', async () => {
+    const { commands, overlays } = setUp(async (target, options) => {
+      assert.equal(target, 'scrolling');
+      options?.onStopped?.('unsure');
+      return capture;
+    });
+    assert.deepEqual(await commands.run('command:capture-scrolling-area'), {
+      kind: 'done',
+      hide: true,
+      toast: SCROLL_WORDS.unsure,
     });
     assert.deepEqual(overlays, []);
   });

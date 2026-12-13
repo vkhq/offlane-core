@@ -54,6 +54,7 @@ import {
   checkTaken,
   checkTakeRequest,
 } from '../capture/checks';
+import { checkScrollLine, checkScrollRequest } from '../capture/scrollChecks';
 
 /** Limits on requests, generous for real use and small enough that a
  *  mistake can't hand the helper something enormous. */
@@ -897,6 +898,11 @@ export function checkWatchRequest<C extends HelperWatchCommand>(
   if (command === 'speak') {
     return checkSpeakRequest(raw) as HelperWatchRequests[C] | null;
   }
+  if (command === 'capture-scroll') {
+    return checkScrollRequest(raw, checkHelperPath) as
+      | HelperWatchRequests[C]
+      | null;
+  }
   if (Object.keys(raw).some((key) => key !== 'device')) return null;
   const device =
     raw.device === null ? null : string(raw.device, LIMITS.audioUid);
@@ -974,6 +980,9 @@ export function parseWatchLine(
     return null;
   }
   if (!isHelperWatch(command) || !isObject(raw)) return null;
+  if (command === 'capture-scroll' && raw.type !== 'error') {
+    return checkScrollLine(raw);
+  }
   switch (raw.type) {
     case 'started':
     case 'audio':
