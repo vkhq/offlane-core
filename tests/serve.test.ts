@@ -55,6 +55,7 @@ import { addPadMethods } from '../src/methods/pad';
 import { addRecipeMethods } from '../src/methods/recipes';
 import { addAppRecipeMethods } from '../src/methods/recipesForApps';
 import { addRuleMethods } from '../src/methods/rules';
+import { addRecordingSearchMethods } from '../src/methods/recordingSearch';
 import { addShortcutMethods } from '../src/methods/shortcuts';
 import { addTidyMethods } from '../src/methods/tidy';
 import {
@@ -1214,6 +1215,14 @@ describe('the API schema', { timeout: 60_000 }, () => {
       rules: new Proxy({} as Parameters<typeof addRuleMethods>[1]['rules'], {
         get: () => () => assert.fail('never run'),
       }),
+    });
+    // And Search Recordings', whose words are kept beside it.
+    addRecordingSearchMethods(core.registry, {
+      index: new Proxy(
+        {} as Parameters<typeof addRecordingSearchMethods>[1]['index'],
+        { get: () => () => assert.fail('never run') },
+      ),
+      library: { fileOf: () => assert.fail('never run') },
     });
     // And Shortcuts' actions, which run recipes.
     addShortcutMethods(core.registry, {

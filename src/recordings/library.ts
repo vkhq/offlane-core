@@ -392,6 +392,14 @@ export class RecordingsLibrary {
     return { folder, entry, file: path.join(folder, name) };
   }
 
+  /** The id a recording is named by, from its file's name, if it is one
+   *  in the folder now: for a search that found its words. */
+  async idOfName(name: string): Promise<string | null> {
+    const folder = this.current.folder;
+    if (!folder || !isRecordingName(name) || name.includes('/')) return null;
+    return (await this.entry(folder, name)) ? this.idOf(name) : null;
+  }
+
   /** Where a recording is, and what to show it as, for whoever plays it or
    *  runs a tool on it; never sent to a page. */
   async fileOf(

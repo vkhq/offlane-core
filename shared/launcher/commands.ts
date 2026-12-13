@@ -14,6 +14,11 @@ import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
 import { isScreenTextId, SCREEN_TEXT_COMMAND } from './screenText';
 import { CAPTURE_COMMANDS } from '../capture/types';
 import { RECORD_COMMANDS } from '../capture/recording';
+import {
+  isSaidId,
+  SAID_ACTIONS,
+  SEARCH_RECORDINGS_COMMAND,
+} from '../recordings/said';
 import { isQrId, QR_CODE_COMMAND, WIFI_QR_COMMAND } from './qrCode';
 import { READ_ALOUD_COMMANDS } from './readAloud';
 import { isQuickAddId, QUICK_ADD_COMMAND } from './quickAdd';
@@ -201,6 +206,7 @@ export const APP_COMMANDS = [
   SCREEN_TEXT_COMMAND,
   ...CAPTURE_COMMANDS,
   ...RECORD_COMMANDS,
+  SEARCH_RECORDINGS_COMMAND,
   QR_CODE_COMMAND,
   WIFI_QR_COMMAND,
   ...READ_ALOUD_COMMANDS,
@@ -540,6 +546,8 @@ export const ITEM_ACTIONS = {
   recipe: RECIPE_ACTIONS,
   // Quick Add's rows: what was typed is added, and what was added undone.
   'quick-add': ['add', 'undo'],
+  // A passage found in a recording: ↵ opens it at that moment.
+  said: SAID_ACTIONS,
 } as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
@@ -587,6 +595,7 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   // What ⌘↵ does is each list's own to say, in its footer.
   process: null,
   'quick-add': null,
+  said: null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -723,6 +732,9 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'switch-to-app': 'Switch to App',
   'open-airplay-setting': 'Open AirPlay Settings',
   'open-activity-board': 'Open Activity Board',
+  'open-moment': 'Play from Here',
+  'leave-out': 'Leave Out of Search',
+  'show-more': 'Show More',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -999,7 +1011,9 @@ export type CheckedItem =
   /** A kept recipe, by its random id: one main still keeps. */
   | { kind: 'recipe'; itemId: string; id: string }
   /** A row of Quick Add's view, while it is open. */
-  | { kind: 'quick-add'; itemId: string };
+  | { kind: 'quick-add'; itemId: string }
+  /** A row of Search Recordings, while main has it out. */
+  | { kind: 'said'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -1191,6 +1205,10 @@ export function checkItemId(
   // for it then, so nothing can name one it wasn't handed.
   if (isProcessItemId(itemId)) {
     return known.has(itemId) ? { kind: 'process', itemId } : null;
+  }
+  // A row of Search Recordings: one main handed out while its view is open.
+  if (isSaidId(itemId)) {
+    return known.has(itemId) ? { kind: 'said', itemId } : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {

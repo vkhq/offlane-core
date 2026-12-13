@@ -172,7 +172,13 @@ import { addPictureMethods } from './methods/pictures';
 import { addPdfMethods, type PdfMethods } from './methods/pdf';
 import { addMeetingMethods } from './methods/meetings';
 import { addRecordingMethods } from './methods/recordings';
-import { addRecordingsLibraryMethods } from './methods/recordingsLibrary';
+import {
+  addRecordingsLibraryMethods,
+  TRANSCRIBE_TOOL,
+} from './methods/recordingsLibrary';
+import { addRecordingSearchMethods } from './methods/recordingSearch';
+import { hearForSearch, sweepHeard } from './recordings/hearForSearch';
+import { RecordingSources } from './recordings/saidSources';
 import { addResultMethods } from './methods/results';
 import { addSessionMethods } from './methods/sessions';
 import { addSettingsMethods } from './methods/settings';
@@ -987,6 +993,42 @@ export function composeCore(options: ComposeOptions): Core {
     },
   });
 
+  /** Where Search Recordings finds words: the library's transcripts, and
+   *  files transcribed in History; a recording with none is heard only
+   *  where the person asked for that (see recordings/saidSources.ts). */
+  const heardDir = path.join(temp, 'offlane-search-sound');
+  sweepHeard(heardDir).catch(() => {});
+  const recordingWords = new RecordingSources({
+    library: recordingsLibrary,
+    runs: tools,
+    transcribe: hearForSearch({
+      ffmpeg: () => ffmpegTools()?.ffmpeg ?? null,
+      // The tests' hidden mode hears nothing.
+      engines:
+        env.OFFLANE_HIDDEN === '1'
+          ? null
+          : {
+              offers: () => engines.offers('speech', 'Search Recordings'),
+              transcribe: (id, input, runOptions) =>
+                engines.run(
+                  'speech',
+                  id,
+                  { command: 'transcribe', input },
+                  runOptions,
+                ),
+            },
+      settings: () => {
+        const chosen = launcher?.store.getSettings();
+        return {
+          engine: chosen?.speakToTypeEngine ?? null,
+          vocabulary: chosen?.speakToTypeVocabulary ?? [],
+        };
+      },
+      locale: () => electron.app.locale(),
+      dir: heardDir,
+    }),
+  });
+
   /** Record Meeting: the microphone and the Mac's sound as one take, kept
    *  in the Recordings Library with a transcript beside it, written by the
    *  speech engines Speak to Type uses, with its engine and vocabulary
@@ -1775,6 +1817,7 @@ export function composeCore(options: ComposeOptions): Core {
           take: (target, options) => captures.take(target, options),
           carded: () => captureCards.drawn,
         }),
+        recordingWords,
         recordings: () => ({
           start: (target, options, signal) =>
             screenRecordings.start(target, options, signal),
@@ -1911,6 +1954,20 @@ export function composeCore(options: ComposeOptions): Core {
     // Folder rules too, with a ping whenever one or its log changes.
     addRuleMethods(registry, { rules: service.folderRules });
     service.folderRules.on('changed', () => hub.emit(RULES_TOPIC, null));
+    // Search Recordings' switches; a run transcribed, or one taken off
+    // History, is looked at, so its words are kept, or go from the disk.
+    addRecordingSearchMethods(registry, {
+      index: service.recordingWords,
+      library: recordingsLibrary,
+    });
+    tools.on('job-updated', (job) => {
+      if (job.toolId === TRANSCRIBE_TOOL && job.status === 'done') {
+        service.recordingWords.changed().catch(() => {});
+      }
+    });
+    tools.on('job-removed', () => {
+      service.recordingWords.changed().catch(() => {});
+    });
     // Offlane's actions in Shortcuts run as recipe runs do, on files the
     // extension hands over into a folder of their own.
     addShortcutMethods(registry, {

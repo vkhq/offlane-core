@@ -65,6 +65,9 @@ export const EDGE_TRAY_FILE = 'edge-tray';
  *  as their folders and the files they ran on say what the person works
  *  on; only the rules write it. */
 export const FOLDER_RULES_FILE = 'folder-rules';
+/** And the words of recordings Search Recordings finds, sealed the same
+ *  way, a file to each; only its index writes them. */
+export const RECORDING_WORDS_DIR = 'recording-words';
 
 /** Every file the database is made of, as names in the launcher's folder:
  *  SQLite keeps a write-ahead log and an index of it beside the file. */
@@ -81,6 +84,7 @@ export const DB_PATHS = [
   `${EDGE_TRAY_FILE}.tmp`,
   FOLDER_RULES_FILE,
   `${FOLDER_RULES_FILE}.tmp`,
+  RECORDING_WORDS_DIR,
 ] as const;
 
 /** Bumped with each change to the tables. */

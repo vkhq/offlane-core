@@ -218,6 +218,9 @@ import {
 } from './features/screenText';
 import { CaptureCommands, type CaptureTaker } from '../capture/launcher';
 import { RecordCommands, type Recorder } from '../capture/recordLauncher';
+import { SaidIndex, type SaidSources } from '../recordings/saidIndex';
+import { SearchRecordings } from './features/searchRecordings';
+import type { SaidMoment } from '../../shared/recordings/said';
 import type { CardSend } from '../capture/card';
 import { MARK_UP_TOOL } from '../../shared/capture/card';
 import { ReadAloud, appSpeaking, appVoices } from './features/readAloud';
@@ -822,6 +825,13 @@ export interface LauncherServiceDeps {
   /** Recordings of the screen, which the core keeps. Without them none is
    *  made here. */
   recordings?: () => Recorder | null;
+  /** Where Search Recordings finds words, and where a passage found is
+   *  opened. Without them nothing is searched. */
+  recordingWords?: SaidSources & {
+    momentOf(key: string, at: number | null): Promise<SaidMoment | null>;
+    /** The Recordings Library's folder, watched while it is searched. */
+    folder(): string | null;
+  };
   /** The speech engines that write what Speak to Type hears. Without them
    *  nothing is typed. */
   speechEngines?: SpeakEngines;
@@ -904,6 +914,8 @@ export interface LauncherService {
   recipeRuns: RecipeRunner;
   /** Folder rules, which run recipes on files arriving in folders. */
   folderRules: FolderRules;
+  /** Search Recordings' index of what was said, for its methods. */
+  recordingWords: SaidIndex;
   /** Recipes in Finder's right-click menu; none in the tests' hidden
    *  mode, which never writes outside its own folders. */
   finderActions: FinderActions | null;
@@ -3268,6 +3280,34 @@ export function createLauncherService(
   });
   // A recording stopped from here goes to What's Next?: the launcher shows
   // holding it, with the tools for a video.
+  // Search Recordings: the words of recordings, sealed beside the
+  // database, and the list that searches them.
+  const recordingWords = new SaidIndex({
+    dir: launcherDir,
+    database,
+    sources: deps.recordingWords ?? {
+      look: async () => ({ candidates: [], unread: ['library', 'history'] }),
+    },
+    watch: {
+      folder: () => deps.recordingWords?.folder() ?? null,
+      watch: watchFolder,
+    },
+  });
+  recordingWords
+    .start()
+    .catch((error) => console.warn('[launcher] Search Recordings:', error));
+  const searchRecordings = new SearchRecordings({
+    index: recordingWords,
+    momentOf: async (key, at) =>
+      (await deps.recordingWords?.momentOf(key, at)) ?? null,
+    open: (moment) =>
+      openInMainWindow(
+        'recording' in moment ? '/record-audio' : '/history',
+        actionDeps,
+        { moment },
+      ),
+    views,
+  });
   const recordCommands = new RecordCommands({
     recordings: () => deps.recordings?.() ?? null,
     hidePanel,
@@ -3942,6 +3982,7 @@ export function createLauncherService(
     screenText,
     captureCommands,
     recordCommands,
+    searchRecordings,
     qrCodes,
     readAloud,
     bindings,
@@ -4188,6 +4229,7 @@ export function createLauncherService(
     characters.clear();
     screenshots.clear();
     menuSearch.clear();
+    searchRecordings.clear();
     windowList.clear();
     travel.clear();
     phrases.clear();
@@ -5179,6 +5221,7 @@ export function createLauncherService(
     recipes,
     recipeRuns,
     folderRules,
+    recordingWords,
     finderActions,
     expansions,
     tidy,
@@ -5367,6 +5410,7 @@ export function createLauncherService(
       characters.clear();
       screenshots.clear();
       menuSearch.clear();
+      searchRecordings.clear();
       windowList.clear();
       travel.clear();
       phrases.clear();
@@ -5615,6 +5659,7 @@ export function createLauncherService(
       holds.letGoNow();
       // No folder is watched, and what the rules saw is written.
       void folderRules.stop();
+      recordingWords.stop();
       system.stop();
       // An area being picked is let go of, and its picture deleted.
       screenText.stop();

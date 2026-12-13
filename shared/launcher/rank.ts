@@ -138,6 +138,7 @@ const PRIOR: Record<Source, number> = {
   // Named by the person, as a quicklink or a script is.
   recipe: 0.03,
   'quick-add': 0,
+  said: 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -175,6 +176,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   process: 13,
   recipe: 1,
   'quick-add': 13,
+  said: 13,
 };
 
 /** The order of scored items: by score, then kind, then title, so the
