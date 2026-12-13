@@ -25,6 +25,7 @@ import { RawError, type RawReader, rawWords } from '../../engines/libraw';
 import { RAW_UNREADABLE } from '../os-image';
 import { ImageError, maxPixels, tooLarge } from '../plan';
 import { exifFromFacts, jpegWithExif } from './previewJpeg';
+import { isDisplayP3, toDisplayP3 } from './profile';
 import { readRows, readTiff16, writeTiff16 } from './tiff16';
 import {
   type Picture,
@@ -201,7 +202,8 @@ const checkCancelled = (signal?: AbortSignal) => {
 
 /**
  * The render in `file`, checked, shrunk, toned by what its shrunk copy and
- * `preview` say, and written to `out`. Its colour profile is kept.
+ * `preview` (in sRGB) say, and written to `out`. Its colour profile is
+ * kept, and the two are compared in its colours.
  */
 export async function toneRender(
   file: string,
@@ -259,7 +261,10 @@ export async function toneRender(
         shrunk[cell * 3 + c] = sums[cell * 3 + c] / counts[cell] / 65535;
       }
     }
-    const chosen = chooseTone({ width, height, data: shrunk }, preview);
+    const chosen = chooseTone(
+      { width, height, data: shrunk },
+      preview && isDisplayP3(tiff.icc) ? toDisplayP3(preview) : preview,
+    );
     const table = curveTable(chosen.tone);
 
     const output = await open(out, 'wx');

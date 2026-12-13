@@ -128,6 +128,13 @@ export const RAW_RELEASE = {
 /** The program's name, as a toolkit's programs are named. */
 export const RAW_PROGRAM = 'offlane-raw';
 
+/**
+ * The folder it goes in, within the Media toolkit's. A new build needs a new
+ * name here: a toolkit with the program anywhere else is then offered this
+ * one, as an update of only it (see Toolkits.behind).
+ */
+const RAW_FOLDER = 'offlane-raw-2';
+
 /** A program that comes with a toolkit on some targets, added to every
  *  release offered there that doesn't already have it. */
 export type ToolkitAddition = {
@@ -152,17 +159,17 @@ export const rawAddition: ToolkitAddition = {
     sha256: RAW_RELEASE.sha256,
     size: RAW_RELEASE.size,
     provides: [RAW_PROGRAM],
-    into: 'offlane-raw',
+    into: RAW_FOLDER,
     optional: true,
     label: 'the camera RAW reader',
   },
-  binaries: { [RAW_PROGRAM]: 'offlane-raw/bin/offlane-raw' },
+  binaries: { [RAW_PROGRAM]: `${RAW_FOLDER}/bin/offlane-raw` },
   checks: [
     {
       binary: RAW_PROGRAM,
       args: ['--version'],
-      // The first version of the program's answers is the one read here.
-      expect: '^offlane-raw 1 \\(LibRaw ',
+      // The second version is the first to give finished pictures.
+      expect: '^offlane-raw 2 \\(LibRaw ',
       message: 'The downloaded camera RAW reader isn’t the expected build.',
     },
   ],

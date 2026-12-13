@@ -201,8 +201,9 @@ export class ToolkitInstaller extends EventEmitter<{
 
   /**
    * Brings the build in use up to `release` by adding the programs it
-   * lacks, `missing`, from only the archives that give them: for a build
-   * of the same variant and version that came without them. Anything
+   * lacks or has an older build of, `missing`, from only the archives that
+   * give them: for a build of the same variant and version. An older
+   * build's own folder isn't carried over. Anything
    * short of all of them installed is an error, and the build in use is
    * left as it was.
    */
@@ -229,6 +230,17 @@ export class ToolkitInstaller extends EventEmitter<{
         archive.provides?.some((name) => missing.includes(name)),
       );
       if (archives.length === 0) throw new Error('There is nothing to add.');
+      for (const name of missing) {
+        const old = current.binaries[name]?.split('/')[0];
+        // Only a folder nothing else is in.
+        const shared = Object.entries(current.binaries).some(
+          ([other, file]) =>
+            !missing.includes(other) && file.split('/')[0] === old,
+        );
+        if (old && current.binaries[name].includes('/') && !shared) {
+          await fs.rm(path.join(out, old), { recursive: true, force: true });
+        }
+      }
       const fetched = await this.fetchArchives(
         id,
         release,

@@ -39,7 +39,7 @@ const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), 'toolkit-raw-')));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 /** Where the program is in the Media toolkit's folder. */
-const RAW_PATH = 'offlane-raw/bin/offlane-raw';
+const RAW_PATH = 'offlane-raw-2/bin/offlane-raw';
 
 const releasesOf = (target: string, variant: string, overlays = []) =>
   buildCatalog(overlays)
@@ -83,8 +83,8 @@ describe('which Media builds bring offlane-raw', () => {
       'https://github.com/vkhq/offlane-toolkits/releases/download/raw-0.22.3-r1/raw-0.22.3-r1-mac-arm64.zip',
     );
     const pattern = new RegExp(checks[0].expect!, 'm');
-    assert.ok(pattern.test('offlane-raw 1 (LibRaw 0.22.3)'));
-    assert.ok(!pattern.test('offlane-raw 2 (LibRaw 0.23.0)'));
+    assert.ok(pattern.test('offlane-raw 2 (LibRaw 0.22.3)'));
+    assert.ok(!pattern.test('offlane-raw 1 (LibRaw 0.22.3)'));
   });
 
   test('an LGPL build published for Apple silicon brings it too', () => {
@@ -256,7 +256,7 @@ describe(
       'LICENSE.txt': 'GPL',
     };
     const rawFiles = {
-      'bin/offlane-raw': '#!/bin/sh\necho "offlane-raw 1 (LibRaw 0.22.3)"\n',
+      'bin/offlane-raw': '#!/bin/sh\necho "offlane-raw 2 (LibRaw 0.22.3)"\n',
       'licenses/LibRaw-LICENSE.txt': 'LGPL-2.1',
     };
 
@@ -350,7 +350,7 @@ describe(
       const licences = (dir: string) =>
         readdirSync(path.join(installed.dir, dir, 'licenses'));
       assert.deepEqual(licences('.'), ['FFmpeg-LICENSE.txt']);
-      assert.deepEqual(licences('offlane-raw'), ['LibRaw-LICENSE.txt']);
+      assert.deepEqual(licences('offlane-raw-2'), ['LibRaw-LICENSE.txt']);
       const status = media(toolkits);
       assert.equal(status.updateAvailable, false);
       assert.deepEqual(status.install, { state: 'idle' });
@@ -443,7 +443,7 @@ describe(
       );
       for (const [dir, file] of [
         ['.', 'FFmpeg-LICENSE.txt'],
-        ['offlane-raw', 'LibRaw-LICENSE.txt'],
+        ['offlane-raw-2', 'LibRaw-LICENSE.txt'],
       ]) {
         assert.ok(existsSync(path.join(installed.dir, dir, 'licenses', file)));
       }
@@ -451,6 +451,51 @@ describe(
       assert.ok(!existsSync(old));
       assert.equal(media(toolkits).updateAvailable, false);
       assert.deepEqual(media(toolkits).install, { state: 'idle' });
+    });
+
+    test('an older offlane-raw keeps working, and its update downloads only the new one', async () => {
+      const { make, root, rawZip } = service();
+      const old = path.join(root, 'media', 'gpl-9.0-1');
+      const oldRaw = 'offlane-raw/bin/offlane-raw';
+      for (const [file, text] of [
+        ['ffmpeg', ffmpegFiles.ffmpeg],
+        ['ffprobe', ffmpegFiles.ffprobe],
+        [oldRaw, '#!/bin/sh\necho "offlane-raw 1 (LibRaw 0.22.3)"\n'],
+      ]) {
+        mkdirSync(path.dirname(path.join(old, file)), { recursive: true });
+        writeFileSync(path.join(old, file), text, { mode: 0o755 });
+      }
+      const toolkits = make();
+      toolkits.store.writePointer('media', {
+        variant: 'gpl',
+        version: '9.0',
+        dir: 'gpl-9.0-1',
+        binaries: {
+          ffmpeg: 'ffmpeg',
+          ffprobe: 'ffprobe',
+          [RAW_PROGRAM]: oldRaw,
+        },
+        size: null,
+      });
+      assert.equal(
+        toolkits.program('media', RAW_PROGRAM),
+        path.join(old, oldRaw),
+      );
+      // Nothing new is in it: the program it has is a newer build.
+      assert.deepEqual(media(toolkits).update, { size: rawZip.size, adds: [] });
+
+      requests.length = 0;
+      await toolkits.install('media');
+      assert.deepEqual(requests, [path.basename(rawZip.url)]);
+      const installed = toolkits.store.installed('media')!;
+      assert.deepEqual(installed.binaries, {
+        ffmpeg: 'ffmpeg',
+        ffprobe: 'ffprobe',
+        [RAW_PROGRAM]: RAW_PATH,
+      });
+      assert.ok(existsSync(path.join(installed.dir, RAW_PATH)));
+      assert.ok(!existsSync(path.join(installed.dir, 'offlane-raw')));
+      assert.equal(media(toolkits).updateAvailable, false);
     });
 
     test('an update that can’t get offlane-raw changes nothing, and says so', async () => {
