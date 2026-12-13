@@ -18,6 +18,7 @@ import {
   subjectBox,
 } from '../../shared/images/cutout';
 import { redactExif } from './exif';
+import { markupWork } from './markup';
 import {
   type ImageFormat,
   type Sniffed,
@@ -329,6 +330,17 @@ async function work(job: ImageJob, given: WorkDeps): Promise<ImageResult> {
   checkCancelled(deps.signal);
   if (op.kind === 'cutout-source' || op.kind === 'cutout') {
     return cutoutWork(bytes, path.basename(job.input), dir, op, deps);
+  }
+  if (op.kind === 'markup') {
+    const decoded = await decode(bytes, path.basename(job.input), dir, deps);
+    checkCancelled(deps.signal);
+    deps.progress?.(25);
+    return markupWork(op.work, decoded, dir, {
+      ...deps,
+      open: (pixels) =>
+        sharp(pixels, readOptions(false)).timeout({ seconds: timeoutSeconds }),
+      encode: encodeWith,
+    });
   }
   const decoded = await decode(bytes, path.basename(job.input), dir, deps);
   const { pixels, facts, timing } = decoded;
