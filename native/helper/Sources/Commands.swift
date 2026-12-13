@@ -75,6 +75,16 @@ enum Commands {
       return try await CalendarCommands.events(request)
     case "calendar-add":
       return try await CalendarCommands.add(request)
+    case "calendar-remove":
+      return try await CalendarCommands.remove(request)
+    case "reminder-access":
+      return try await ReminderCommands.access(request)
+    case "reminder-lists":
+      return try await ReminderCommands.lists(request)
+    case "reminder-add":
+      return try await ReminderCommands.add(request)
+    case "reminder-remove":
+      return try await ReminderCommands.remove(request)
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")
     }

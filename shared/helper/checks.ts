@@ -74,6 +74,16 @@ import {
   checkListRequest,
   checkListResult,
 } from '../agenda/checks';
+import {
+  checkReminderAccessRequest,
+  checkReminderAccessResult,
+  checkReminderAddRequest,
+  checkReminderAddResult,
+  checkReminderListsRequest,
+  checkReminderListsResult,
+  checkRemoveRequest,
+  checkRemoveResult,
+} from '../agenda/reminders';
 
 /** Limits on requests, generous for real use and small enough that a
  *  mistake can't hand the helper something enormous. */
@@ -421,6 +431,11 @@ const requestChecks: {
   'calendar-list': (raw) => checkListRequest(raw),
   'calendar-events': (raw) => checkEventsRequest(raw),
   'calendar-add': (raw) => checkAddRequest(raw),
+  'calendar-remove': (raw) => checkRemoveRequest(raw),
+  'reminder-access': (raw) => checkReminderAccessRequest(raw),
+  'reminder-lists': (raw) => checkReminderListsRequest(raw),
+  'reminder-add': (raw) => checkReminderAddRequest(raw),
+  'reminder-remove': (raw) => checkRemoveRequest(raw),
 };
 
 /** A place's name, as asked about or as Maps calls it, or undefined. */
@@ -817,6 +832,11 @@ const resultChecks: {
   'calendar-list': (raw) => checkListResult(raw),
   'calendar-events': (raw) => checkEventsResult(raw),
   'calendar-add': (raw) => checkAddResult(raw),
+  'calendar-remove': (raw) => checkRemoveResult(raw),
+  'reminder-access': (raw) => checkReminderAccessResult(raw),
+  'reminder-lists': (raw) => checkReminderListsResult(raw),
+  'reminder-add': (raw) => checkReminderAddResult(raw),
+  'reminder-remove': (raw) => checkRemoveResult(raw),
 };
 
 /** A video the helper made: how long it lasts. */

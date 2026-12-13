@@ -16,6 +16,12 @@ import type {
   EventWhen,
   HelperEvent,
 } from '../agenda/types';
+import type {
+  ReminderAccess,
+  ReminderDue,
+  ReminderList,
+  ReminderRepeat,
+} from '../agenda/reminders';
 import type { ScrollLine, ScrollRequest } from '../capture/scroll';
 import type { KeysNoted } from '../capture/notes';
 import type { RecordingEnd } from '../capture/recording';
@@ -53,7 +59,12 @@ export type HelperCommand =
   | 'calendar-access'
   | 'calendar-list'
   | 'calendar-events'
-  | 'calendar-add';
+  | 'calendar-add'
+  | 'calendar-remove'
+  | 'reminder-access'
+  | 'reminder-lists'
+  | 'reminder-add'
+  | 'reminder-remove';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
@@ -85,6 +96,11 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'calendar-list',
   'calendar-events',
   'calendar-add',
+  'calendar-remove',
+  'reminder-access',
+  'reminder-lists',
+  'reminder-add',
+  'reminder-remove',
 ];
 
 /** What the helper can be asked to watch: it then writes a line each time
@@ -534,6 +550,29 @@ export type HelperRequests = {
     when: EventWhen;
     calendar: string | null;
   };
+  /** Takes back an event Offlane added, by the id EventKit gave it. Never
+   *  asks. */
+  'calendar-remove': { id: string };
+  /** Whether Offlane may use the person's reminders; with `ask`, macOS
+   *  asks the person first if they never were. Sent only as the person
+   *  adds their first reminder, or asks for it. */
+  'reminder-access': { ask: boolean };
+  /** The person's lists, and the one macOS adds new reminders to. Never
+   *  asks. */
+  'reminder-lists': Record<string, never>;
+  /** Adds one reminder, to the list with this id, or to the one macOS
+   *  adds new reminders to for null. Never asks. */
+  'reminder-add': {
+    title: string;
+    notes: string | null;
+    link: string | null;
+    list: string | null;
+    due: ReminderDue | null;
+    repeat: ReminderRepeat | null;
+  };
+  /** Takes back a reminder Offlane added, by the id EventKit gave it.
+   *  Never asks. */
+  'reminder-remove': { id: string };
 };
 
 /** What a capture takes: an area of a display, in points from its top
@@ -634,6 +673,14 @@ export type HelperResults = {
   'calendar-events': { events: HelperEvent[]; truncated: boolean };
   /** The id EventKit gave the event, and the calendar it went to. */
   'calendar-add': { id: string; calendar: string };
+  /** Whether it was there to take back. */
+  'calendar-remove': { removed: boolean };
+  'reminder-access': { access: ReminderAccess };
+  /** `default` is null where macOS has no list to add to. */
+  'reminder-lists': { lists: ReminderList[]; default: string | null };
+  /** The id EventKit gave the reminder, and the list it went to. */
+  'reminder-add': { id: string; list: string };
+  'reminder-remove': { removed: boolean };
 };
 
 /** The longest line main reads from the helper, in bytes. */
@@ -728,6 +775,11 @@ export function helperTimeoutMs<C extends HelperCommand>(
       // The person may take a while to answer macOS, as with the
       // microphone.
       const { ask } = request as HelperRequests['calendar-access'];
+      return ask ? 10 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
+    }
+    case 'reminder-access': {
+      // The person may take a while to answer macOS, as with Calendar.
+      const { ask } = request as HelperRequests['reminder-access'];
       return ask ? 10 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
     }
     case 'calendar-events':
