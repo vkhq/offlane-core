@@ -2,10 +2,11 @@
 // Capture Area, Capture Window, Capture Screen and Capture Last Area Again
 // as launcher commands, which the person can give hotkeys as they can any
 // command. The panel goes first, so what is under it can be taken; the
-// capture is taken with the person's own choices of delay and shadow; and
-// a note by the pointer says it was kept, or a toast why it wasn't. The
-// launcher service never touches the screen itself: the helper does,
-// through ./captures.ts.
+// capture is taken with the person's own choices of delay and shadow; then
+// its card shows (./card.ts), or, where no face draws cards, a note by the
+// pointer says it was kept; a toast says why it wasn't. The launcher
+// service never touches the screen itself: the helper does, through
+// ./captures.ts.
 //
 // No Electron import.
 import { capturedNote } from '../../shared/capture/launcher';
@@ -14,8 +15,14 @@ import type { OverlayView } from '../../shared/launcher/overlay';
 import type { RunResult } from '../../shared/launcher/types';
 import { CaptureError, type Captures } from './captures';
 
+/** What takes captures for the commands, and whether a face draws a card
+ *  for each, in place of the note. */
+export type CaptureTaker = Pick<Captures, 'take'> & {
+  carded?: () => boolean;
+};
+
 export interface CaptureCommandsDeps {
-  captures: () => Pick<Captures, 'take'> | null;
+  captures: () => CaptureTaker | null;
   hidePanel: () => Promise<void>;
   /** Asks the launcher's screen for an overlay; whether it could. */
   overlay: (view: OverlayView) => boolean;
@@ -31,7 +38,9 @@ export class CaptureCommands {
     await this.deps.hidePanel();
     try {
       const capture = await captures.take(target);
-      if (capture) this.deps.overlay(capturedNote(capture));
+      if (capture && !captures.carded?.()) {
+        this.deps.overlay(capturedNote(capture));
+      }
       return { kind: 'done', hide: true };
     } catch (error) {
       if (error instanceof CaptureError) {

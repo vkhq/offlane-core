@@ -58,6 +58,7 @@ export interface CapturesDeps {
     | 'options'
     | 'setOptions'
     | 'sweep'
+    | 'namedPathOf'
   >;
   /** The Mac helper's capture commands. */
   helper: HelperRun;
@@ -70,6 +71,8 @@ export interface CapturesDeps {
   leaveOut: readonly string[];
   /** Told of each capture as it is kept. */
   onTaken?: (capture: Capture) => void;
+  /** Told of the captures deleted, by id: by the person, or as old. */
+  onGone?: (ids: string[]) => void;
   now?: () => number;
   /** Waits `ms`, ending early, rejected, if `signal` is aborted. */
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -135,8 +138,18 @@ export class Captures {
   }
 
   /** Deletes captures kept seven days, and leftovers. */
-  sweep(): Promise<string[]> {
-    return this.deps.store.sweep(this.now(), this.writing);
+  async sweep(): Promise<string[]> {
+    const gone = await this.deps.store.sweep(this.now(), this.writing);
+    if (gone.length > 0) this.tellGone(gone);
+    return gone;
+  }
+
+  private tellGone(ids: string[]): void {
+    try {
+      this.deps.onGone?.(ids);
+    } catch {
+      // A listener's mistake doesn't undo the deletion.
+    }
   }
 
   /** Whether a capture is being taken. */
@@ -157,6 +170,24 @@ export class Captures {
 
   async remove(id: string): Promise<void> {
     if (!(await this.deps.store.remove(id))) throw new CaptureError('gone');
+    this.tellGone([id]);
+  }
+
+  /** Where a capture's picture is, under the name it leaves Offlane's
+   *  folder by, for the parts of the core that send it on and the app's
+   *  own process; never for a page. Null for one that isn't kept. */
+  namedPathOf(id: string): Promise<string | null> {
+    return this.deps.store.namedPathOf(id);
+  }
+
+  /** Every capture's picture, by those names, newest first. */
+  async namedPaths(): Promise<string[]> {
+    const paths = await Promise.all(
+      (await this.deps.store.list()).map(({ id }) =>
+        this.deps.store.namedPathOf(id),
+      ),
+    );
+    return paths.filter((one): one is string => one !== null);
   }
 
   options(): Promise<CaptureOptions> {

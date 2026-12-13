@@ -216,8 +216,9 @@ import {
   appReadCodes,
   ScreenText,
 } from './features/screenText';
-import { CaptureCommands } from '../capture/launcher';
-import type { Captures } from '../capture/captures';
+import { CaptureCommands, type CaptureTaker } from '../capture/launcher';
+import type { CardSend } from '../capture/card';
+import { MARK_UP_TOOL } from '../../shared/capture/card';
 import { ReadAloud, appSpeaking, appVoices } from './features/readAloud';
 import { appDrawQr, QrCodes } from './features/qrCode';
 import { WipeDownLock } from './features/wipeLock';
@@ -810,7 +811,7 @@ export interface LauncherServiceDeps {
   permissionHelper?: () => PermissionHelper | null;
   /** Captures of the screen, which the core keeps. Without them none is
    *  taken here. */
-  captures?: () => Pick<Captures, 'take'> | null;
+  captures?: () => CaptureTaker | null;
   /** The speech engines that write what Speak to Type hears. Without them
    *  nothing is typed. */
   speechEngines?: SpeakEngines;
@@ -1091,6 +1092,9 @@ export interface LauncherService {
   /** One of the buttons of the view that asks for access to files;
    *  `choice` is untrusted. */
   fileAccess(choice: unknown): Promise<Acted<FileAccessAnswer>>;
+  /** A capture sent on from its card: opened in Mark Up Image, held for
+   *  its tools, or run through a recipe. `file` is the core's own. */
+  sendCapture(how: CardSend, file: string): Promise<Acted<RunResult | void>>;
 }
 
 /** What Settings › Launcher can do. Every argument is untrusted. */
@@ -5524,6 +5528,21 @@ export function createLauncherService(
     openPage: (route) =>
       fx.collect(() => {
         openInMainWindow(route, actionDeps);
+      }),
+    sendCapture: (how, file) =>
+      fx.collect(async (): Promise<RunResult | void> => {
+        if (how.to === 'tool') {
+          await intake.files([file], 'drop', false);
+          fx.add({ kind: 'show' });
+          return;
+        }
+        const kinds = await lookedKinds([file]);
+        if (how.to === 'recipe') {
+          return recipeRows.runFiles(how.recipe, [file], kinds, false);
+        }
+        const tool = toolsFor(kinds).find(({ id }) => id === MARK_UP_TOOL);
+        if (!tool) throw new Error('That isn’t offered');
+        return openFilesInTool(tool, [file], actionDeps, kinds);
       }),
     holdHistory: (holdOn) => watcher.hold(holdOn),
     walkthroughNext: (from) => walkthrough.next(from),
