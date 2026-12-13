@@ -47,6 +47,7 @@ import { SECURE_INPUT } from './secureInput';
 import { CERTIFICATE } from './certificate';
 import { EXTENSIONS } from './extensions';
 import { SHARING } from './sharing';
+import { FILE_DATE } from './fileDate';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -101,4 +102,5 @@ export const CARDS: readonly Card[] = [
   CERTIFICATE,
   EXTENSIONS,
   SHARING,
+  FILE_DATE,
 ];
