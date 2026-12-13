@@ -340,10 +340,11 @@ export class PortsList implements ProcessList {
     });
   }
 
-  /** What a row offers now. */
-  private offers(row: Row): ActionId[] {
+  /** What a row offers now, in the view it is drawn in: one being opened
+   *  is drawn before it is the open one. */
+  private offers(row: Row, session = this.session): ActionId[] {
     const freeing =
-      this.session?.freeing === true && this.session.port === row.entry.port;
+      session?.freeing === true && session.port === row.entry.port;
     return portOffers(row.entry, {
       endable: row.enderId !== null,
       freeing,
@@ -363,7 +364,7 @@ export class PortsList implements ProcessList {
         cell: portCell(row.entry, {
           id: row.id,
           now,
-          offers: this.offers(row),
+          offers: this.offers(row, session),
           chain: row.entry.process
             ? familyOf(row.entry.process.pid, session.processes, context)
             : [],

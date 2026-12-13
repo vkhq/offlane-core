@@ -90,6 +90,11 @@ function appPathIn(program: string): string | null {
   return parts.slice(0, at + 1).join('/');
 }
 
+/** A process's program by its full path: `ps`'s, or macOS's where `ps`
+ *  gives only a name. */
+const programOf = (said: string | undefined, path: string) =>
+  said?.startsWith('/') ? said : path;
+
 /** What Top is read from. */
 export interface TopReading {
   /** The person's processes as the board read them before, and now; null
@@ -136,6 +141,11 @@ export function topProcesses(reading: TopReading): TopProcess[] {
   };
   const found: TopProcess[] = [];
   const read = new Set<number>();
+  const said = new Map(reading.ps.map((one) => [one.pid, one.program]));
+  const nameOf = ({ pid, name }: ProcessUsage) => {
+    const program = said.get(pid);
+    return program ? programName(program) : name;
+  };
   if (reading.after) {
     const was = new Map((reading.before ?? []).map((one) => [one.pid, one]));
     const spanNs = reading.span * 1e6;
@@ -149,7 +159,10 @@ export function topProcesses(reading: TopReading): TopProcess[] {
           : Math.max(0, one.energyNj - (same ? (old.energyNj ?? 0) : 0));
       read.add(one.pid);
       found.push(
-        made(one.pid, one.path, one.name, {
+        // As `ps` says it, where it does: an app may run from a hidden copy
+        // of itself, which is in no app's folder, and a program's file may
+        // be named after its version.
+        made(one.pid, programOf(said.get(one.pid), one.path), nameOf(one), {
           cpu: spanNs > 0 ? cpuNs / spanNs : 0,
           memory: Math.max(0, one.memory),
           energy: energyNj === null || !(spanNs > 0) ? null : energyNj / spanNs,
