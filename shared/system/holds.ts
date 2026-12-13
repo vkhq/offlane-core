@@ -27,6 +27,8 @@ export interface HeldProcess {
    *  touched. */
   started: string;
   name: string;
+  /** The app it belongs to, whose processes are woken together. */
+  app?: string;
   paused?: true;
   slowed?: true;
 }
@@ -68,7 +70,8 @@ export function holdStateOf(
  *  with neither hold is let go. */
 export function afterMove(
   held: readonly HeldProcess[],
-  processes: readonly Pick<ProcessInfo, 'pid' | 'started' | 'name'>[],
+  processes: readonly (Pick<ProcessInfo, 'pid' | 'started' | 'name'> &
+    Partial<Pick<ProcessInfo, 'app'>>)[],
   move: HoldMove,
 ): HeldProcess[] {
   const next = held.filter(
@@ -93,6 +96,7 @@ export function afterMove(
       pid: process.pid,
       started: process.started,
       name: process.name,
+      ...(process.app && { app: process.app }),
       ...(paused && { paused: true as const }),
       ...(slowed && { slowed: true as const }),
     });
@@ -120,6 +124,24 @@ export function holdTargets(
   return named.filter((one) => protectionOf(one, all, context) === null);
 }
 
+/**
+ * What is paused along with a process: itself, and the rest of its app, as
+ * an app can't quit while its helpers are frozen. None where it isn't
+ * paused.
+ */
+export function pausedWith(
+  held: readonly HeldProcess[],
+  pid: number,
+): HeldProcess[] {
+  const one = held.find((each) => each.pid === pid && each.paused);
+  if (!one) return [];
+  return held.filter(
+    (each) =>
+      each.paused &&
+      (each === one || (one.app !== undefined && each.app === one.app)),
+  );
+}
+
 /** What a group's held processes come to, for its row: paused if any is,
  *  slowed if any is. */
 export function groupHold(
@@ -143,7 +165,7 @@ export function readHeld(read: unknown): HeldProcess[] {
   const kept: HeldProcess[] = [];
   for (const one of read as unknown[]) {
     if (!one || typeof one !== 'object') continue;
-    const { pid, started, name, paused, slowed } = one as Record<
+    const { pid, started, name, app, paused, slowed } = one as Record<
       string,
       unknown
     >;
@@ -160,6 +182,9 @@ export function readHeld(read: unknown): HeldProcess[] {
       pid,
       started,
       name,
+      ...(typeof app === 'string' &&
+        app !== '' &&
+        app.length <= 1024 && { app }),
       ...(paused === true && { paused: true as const }),
       ...(slowed === true && { slowed: true as const }),
     });

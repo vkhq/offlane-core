@@ -125,6 +125,8 @@ export class VpnList implements ProcessList {
         session.vpns.length === 0
           ? 'No VPN is set up on this Mac'
           : 'Add a VPN, or change one',
+      enter: 'Open VPN Settings',
+      label: 'Setting',
       actions: ['open'],
     };
     return [
@@ -136,6 +138,8 @@ export class VpnList implements ProcessList {
           title: vpn.name,
           subtitle: vpnText(vpn, session.vpns),
           command: vpnCommand(vpn),
+          enter: vpnMoveOf(vpn.state) === 'connect' ? 'Connect' : 'Disconnect',
+          label: 'VPN',
           actions: ['run'],
         })),
       },

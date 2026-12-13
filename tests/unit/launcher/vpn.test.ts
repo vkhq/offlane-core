@@ -31,7 +31,7 @@ const OLD = '11111111-2222-3333-4444-555555555555';
 
 const LIST = `Available network connection services in the current set (*=enabled):
 * (Disconnected)   ${OFFICE} IPSec              "Office"                         [IPSec]
-* (Connected)      ${HOME} VPN (com.example.vpn) "Home"  [VPN/com.example.vpn]
+* (Connected)      ${HOME} VPN (com.example.vpn) "Home"  [VPN:com.example.vpn]
   (Disconnected)   ${OLD} PPP --> L2TP       "Office"    [PPP/L2TP]
 not a line
 `;

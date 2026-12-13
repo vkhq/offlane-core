@@ -62,9 +62,9 @@ const STATES: Record<string, VpnState> = {
 };
 
 /** The kind, from the part in brackets at a line's end: "IPSec",
- *  "PPP/L2TP", "VPN/com.example.app". */
+ *  "PPP/L2TP", "VPN:com.example.app". */
 function kindOf(bracket: string): string {
-  const [first, second] = bracket.split('/');
+  const [first, second] = bracket.split(/[/:]/);
   if (first === 'VPN' && second) return 'App';
   return second || first || 'VPN';
 }

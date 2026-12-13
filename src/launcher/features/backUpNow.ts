@@ -54,6 +54,9 @@ export interface BackUpNowDeps {
   wait?: (ms: number) => Promise<void>;
 }
 
+/** What ↵ does, in words. */
+const MOVES = { start: 'Back Up Now', stop: 'Stop Backing Up' } as const;
+
 /** The list open now. */
 interface Session {
   viewId: string;
@@ -146,12 +149,15 @@ export class BackUpNow implements ProcessList {
   }
 
   private sections(session: Session): ViewSection[] {
+    const move = backupMove(session.status, session.destinations);
     const backup: LauncherItem = {
       id: session.backupId,
       source: 'process',
       title: backupTitle(session.status),
       subtitle: backupText(session.status, session.destinations),
       command: 'tmutil status',
+      ...(move && { enter: MOVES[move] }),
+      label: 'Backup',
       actions: this.offers(session),
     };
     const settings: LauncherItem = {
@@ -162,6 +168,8 @@ export class BackUpNow implements ProcessList {
         session.destinations.length === 0
           ? 'Choose a disk to back up to'
           : 'Choose when and where to back up',
+      enter: 'Open Time Machine Settings',
+      label: 'Setting',
       actions: ['open'],
     };
     return [{ items: [backup] }, { items: [settings] }];
@@ -195,7 +203,7 @@ export class BackUpNow implements ProcessList {
       ? [
           {
             id: 'run',
-            title: move === 'start' ? 'Back Up Now' : 'Stop Backing Up',
+            title: MOVES[move],
             group: 'main',
             shortcut: '↵',
           },

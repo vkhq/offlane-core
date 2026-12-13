@@ -50,6 +50,7 @@ export const serversFeature = (deps: ServersDeps): PhraseFeature => {
       {
         title: 'Servers I Know',
         searchPlaceholder: 'Search Servers…',
+        label: 'Server',
         reading: 'Reading your SSH settings…',
         failed: 'Your SSH settings couldn’t be read',
       },

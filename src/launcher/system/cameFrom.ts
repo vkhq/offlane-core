@@ -99,6 +99,7 @@ export const cameFromFeature = (deps: CameFromDeps): PhraseFeature => ({
     return deps.list.open(
       {
         title: `Where ${name} Came From`,
+        label: 'Source',
         reading: 'Reading what macOS noted…',
         failed: `What macOS noted of ${name} couldn’t be read`,
       },

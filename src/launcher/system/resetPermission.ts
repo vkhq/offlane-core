@@ -131,6 +131,7 @@ export const resetPermissionFeature = (
       return deps.list.open(
         {
           title: `Reset ${permission.title}`,
+          label: 'App',
           reading: 'Finding the apps…',
           failed: 'The apps couldn’t be found',
         },

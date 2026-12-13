@@ -62,6 +62,7 @@ export const wakesFeature = (deps: WakesDeps): PhraseFeature => ({
       {
         title: 'Why My Mac Woke',
         searchPlaceholder: 'Search Wakes…',
+        label: 'Wake',
         reading: 'Reading the power log…',
         failed: 'The power log couldn’t be read',
       },

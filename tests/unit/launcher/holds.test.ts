@@ -204,6 +204,30 @@ describe('the owner', () => {
     assert.deepEqual(one.kept(), held);
   });
 
+  test('one about to be ended is woken with the rest of its app', async () => {
+    const one = setup();
+    await one.holds.apply([ALL[0], ALL[1], ALL[3]], 'pause');
+    await one.holds.apply([ALL[0]], 'slow');
+    one.sent.length = 0;
+    one.holds.wake(100);
+    assert.deepEqual(one.sent.sort(), ['SIGCONT 100', 'SIGCONT 101']);
+    assert.deepEqual(
+      one
+        .kept()
+        .map(({ pid, paused, slowed }) => [pid, paused === true, slowed])
+        .sort(),
+      [
+        [100, false, true],
+        [200, true, undefined],
+      ],
+    );
+    // Nothing is sent to one that isn't paused.
+    one.sent.length = 0;
+    one.holds.wake(100);
+    one.holds.wake(999);
+    assert.deepEqual(one.sent, []);
+  });
+
   test('on quitting, every pause is continued at once', async () => {
     const one = setup();
     one.keep([

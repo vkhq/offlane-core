@@ -24,6 +24,7 @@ import { CARDS } from '../../../src/launcher/system/cards';
 import type { ProcessRun } from '../../../src/launcher/system/processLists';
 import { whatsUsingFeature } from '../../../src/launcher/system/whatsUsing';
 import { Views } from '../../../src/launcher/views';
+import type { EndNews } from '../../../src/system/endProcess';
 import type { RunProgram } from '../../../src/system/processes';
 
 describe('asking lsof', () => {
@@ -139,6 +140,7 @@ function setup(stdout = 'p812\np90\np91\np5\n', code = 0) {
   const asked: string[][] = [];
   const pressed: { id: string; from: EndFrom }[] = [];
   const handed = new Set<number>();
+  const tell = new Set<(news: EndNews) => void>();
   const run: RunProgram = async (file, args) => {
     assert.equal(file, '/usr/sbin/lsof');
     asked.push([...args]);
@@ -148,6 +150,10 @@ function setup(stdout = 'p812\np90\np91\np5\n', code = 0) {
     run,
     processes: { list: async () => PROCESSES },
     ending: {
+      listen: (listener) => {
+        tell.add(listener);
+        return () => tell.delete(listener);
+      },
       hand: (process) => {
         handed.add(process.pid);
         return `ender-${process.pid}`;
@@ -168,7 +174,14 @@ function setup(stdout = 'p812\np90\np91\np5\n', code = 0) {
     views: new Views((patch) => patches.push(patch)),
     now: () => Date.parse('2026-12-13T12:00:00'),
   });
-  return { list, patches, asked, pressed, handed };
+  return {
+    list,
+    patches,
+    asked,
+    pressed,
+    handed,
+    told: (news: EndNews) => tell.forEach((listener) => listener(news)),
+  };
 }
 
 const settle = async () => {
@@ -233,6 +246,25 @@ describe('the view', () => {
     await assert.rejects(
       press(one.list, cellsOf(one.patches)[0], 'end-process'),
     );
+  });
+
+  test('a row goes once it has ended, and the last says nothing has it', async () => {
+    const one = setup('p90\np91\n');
+    await one.list.openPath('/Users/a/x.mov');
+    await settle();
+    const [first, second] = cellsOf(one.patches);
+    one.told({ kind: 'still-running', id: 'ender-90', name: 'server.js' });
+    assert.ok(one.list.has(first.id));
+    one.told({ kind: 'ended', id: 'ender-90', name: 'server.js' });
+    assert.deepEqual(
+      cellsOf(one.patches).map(({ id }) => id),
+      [second.id],
+    );
+    assert.equal(one.list.has(first.id), false);
+    one.told({ kind: 'ended', id: 'ender-91', name: 'server.js' });
+    const last = one.patches.at(-1);
+    assert.ok(last?.op === 'replace' && last.payload.type === 'grid');
+    assert.equal(last.payload.empty, 'Nothing of yours has it open');
   });
 
   test('nothing found says so', async () => {

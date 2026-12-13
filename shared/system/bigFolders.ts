@@ -21,10 +21,54 @@ export const DU_MAX_BYTES = 64 * 1024;
 /** The most entries a folder is listed with. */
 export const MOST_ENTRIES = 500;
 
-/** Folders macOS asks about, by name, that are never descended into from
- *  a folder outside them: iCloud Drive and other cloud storage, inside
- *  ~/Library. */
-const ASKED_NAMES: readonly string[] = ['Mobile Documents', 'CloudStorage'];
+/** What is left out of a folder of the home folder, by name, as macOS asks
+ *  the person before an app reads it: in ~/Library, iCloud Drive and other
+ *  cloud storage, other apps' own data, contacts and calendars; and in the
+ *  folders for pictures and music, their libraries. */
+const LEFT_OUT: Readonly<Record<string, readonly string[]>> = {
+  library: [
+    'Mobile Documents',
+    'CloudStorage',
+    'Containers',
+    'Group Containers',
+    'Daemon Containers',
+    'AddressBook',
+    'Calendars',
+    'Reminders',
+  ],
+  pictures: ['*.photoslibrary'],
+  music: ['*.musiclibrary'],
+  movies: ['*.tvlibrary'],
+};
+
+/** A path's parts under the home folder, in lower case, as macOS's disks
+ *  ignore case; none for one outside it, or the home folder itself. */
+function partsInHome(path: string, home: string): string[] {
+  const [full, base] = [path, home].map((one) =>
+    one.toLowerCase().split('/').filter(Boolean),
+  );
+  return base.every((part, at) => full[at] === part)
+    ? full.slice(base.length)
+    : [];
+}
+
+/** The names left out while a folder is measured. */
+const leftOut = (folder: string, home: string): readonly string[] =>
+  LEFT_OUT[partsInHome(folder, home)[0] ?? ''] ?? [];
+
+/** Whether macOS asks before a folder is read: one it names, or one of
+ *  those left out above, or inside one. */
+function asksFirst(folder: string, home: string): boolean {
+  if (inAskedFolder(folder, home)) return true;
+  const names = leftOut(folder, home).map((name) => name.toLowerCase());
+  return partsInHome(folder, home)
+    .slice(1)
+    .some((part) =>
+      names.some((name) =>
+        name.startsWith('*') ? part.endsWith(name.slice(1)) : part === name,
+      ),
+    );
+}
 
 /** One entry of a folder, as it was read: never a link's target. */
 export interface FolderEntry {
@@ -42,23 +86,40 @@ export interface FolderEntry {
  * (so `parent` is in it).
  */
 export const mayMeasure = (folder: string, parent: string, home: string) =>
-  !inAskedFolder(folder, home) || inAskedFolder(parent, home);
+  !asksFirst(folder, home) || asksFirst(parent, home);
+
+/** Whether some of a folder is left out as it is measured, so that its
+ *  size is the least it can be. */
+export function isPartial(folder: string, home: string): boolean {
+  if (leftOut(folder, home).length === 0 || asksFirst(folder, home)) {
+    return false;
+  }
+  const [top, ...rest] = partsInHome(folder, home);
+  // ~/Library's are right in it, but for contacts, in Application Support.
+  return (
+    top !== 'library' ||
+    rest.length === 0 ||
+    (rest.length === 1 && rest[0] === 'application support')
+  );
+}
 
 /**
  * The arguments `du` is given to measure one folder: its size in
  * kilobytes, as one line, on its own disk only (-x), never following a
- * link (-P), and, outside the folders macOS asks about, never going into
- * one of them by name. The folder is a full path, so it can't be read as
- * a flag.
+ * link (-P), and never going into a folder macOS asks about, by name,
+ * unless the person has opened one. The folder is a full path, so it can't
+ * be read as a flag.
  */
-export function duArgs(folder: string, asked: boolean): string[] | null {
+export function duArgs(folder: string, home: string): string[] | null {
   if (!folder.startsWith('/') || folder.includes('\0')) return null;
   return [
     '-s',
     '-k',
     '-x',
     '-P',
-    ...(asked ? [] : ASKED_NAMES.flatMap((name) => ['-I', name])),
+    ...(isPartial(folder, home)
+      ? leftOut(folder, home).flatMap((name) => ['-I', name])
+      : []),
     folder,
   ];
 }
@@ -76,7 +137,8 @@ export function readDu(text: string): number | null {
 /** A folder's entry as it is shown: measured, being measured, not to be
  *  measured until it is opened, or not measured because it couldn't be. */
 export type Measure =
-  | { kind: 'measured'; bytes: number }
+  /** `atLeast` where some of it was left out. */
+  | { kind: 'measured'; bytes: number; atLeast?: true }
   | { kind: 'waiting' }
   | { kind: 'asked' }
   | { kind: 'failed' };
@@ -144,7 +206,9 @@ export function folderCell(row: FolderRow, id: string, most: number): GridCell {
       columns: [
         measured === null
           ? MEASURE_TEXT[row.measure.kind as keyof typeof MEASURE_TEXT]
-          : bytes(measured),
+          : row.measure.kind === 'measured' && row.measure.atLeast
+            ? `At least ${bytes(measured)}`
+            : bytes(measured),
       ],
     },
   };

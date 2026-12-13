@@ -165,6 +165,7 @@ export const printingFeature = (deps: PrintingDeps): PhraseFeature => {
       deps.list.open(
         {
           title: 'Stuck Printer',
+          label: 'Print Job',
           reading: 'Reading the print queue…',
           failed: 'The print queue couldn’t be read',
         },

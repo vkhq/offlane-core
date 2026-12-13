@@ -63,7 +63,7 @@ export interface WhatsUsingDeps {
   run: RunProgram;
   /** Every process, for what each found is called. */
   processes: Pick<Processes, 'list'>;
-  ending: Pick<Ending, 'hand' | 'press' | 'forceOffered'>;
+  ending: Pick<Ending, 'hand' | 'press' | 'forceOffered' | 'listen'>;
   endContext: () => EndContext;
   /** The disks other than the Mac's own, by their full paths. */
   disks: () => Promise<string[]>;
@@ -114,8 +114,22 @@ export class WhatsUsing implements ProcessList {
   /** Counts each open and each hide, so a read that ends after either is
    *  dropped rather than handed out. */
   private opened = 0;
+  /** Shows the open view's cells again; nothing while none is open. */
+  private redraw: () => void = () => {};
 
-  constructor(private readonly deps: WhatsUsingDeps) {}
+  constructor(private readonly deps: WhatsUsingDeps) {
+    deps.ending.listen((news) => {
+      for (const [id, row] of this.rows) {
+        if (row.enderId !== news.id) continue;
+        // One still running keeps its cell, and ⌘K offers Force End.
+        if (news.kind === 'still-running') return;
+        this.rows.delete(id);
+        this.cells = this.cells.filter((cell) => cell.id !== id);
+        this.redraw();
+        return;
+      }
+    });
+  }
 
   private now(): number {
     return (this.deps.now ?? Date.now)();
@@ -143,6 +157,8 @@ export class WhatsUsing implements ProcessList {
         title: nameOfPath(disk),
         subtitle: 'What has it open, so it won’t eject',
         command: inUseCommand('disk', disk),
+        enter: 'Find What’s Using It',
+        label: 'Disk',
         actions: ['run'],
       };
     });
@@ -179,6 +195,13 @@ export class WhatsUsing implements ProcessList {
     );
     const reading = new AbortController();
     this.reading = reading;
+    this.redraw = () =>
+      void this.deps.views.patch(
+        pushed.viewId,
+        this.cells.length === 0
+          ? { op: 'replace', payload: view(path, NOTHING) }
+          : { op: 'set-cells', payload: this.sections(query) },
+      );
     this.read(args, reading.signal)
       .then((found) => {
         if (opened !== this.opened || reading.signal.aborted) return;
@@ -194,17 +217,7 @@ export class WhatsUsing implements ProcessList {
           found.all,
           inUseCommand(kind, path),
         );
-        if (this.cells.length === 0) {
-          this.deps.views.patch(pushed.viewId, {
-            op: 'replace',
-            payload: view(path, NOTHING),
-          });
-          return;
-        }
-        this.deps.views.patch(pushed.viewId, {
-          op: 'set-cells',
-          payload: this.sections(query),
-        });
+        this.redraw();
       })
       .catch((error: unknown) => {
         console.error('[launcher] What has it open couldn’t be shown:', error);
@@ -397,6 +410,7 @@ export class WhatsUsing implements ProcessList {
     this.rows.clear();
     this.disks.clear();
     this.cells = [];
+    this.redraw = () => {};
   }
 }
 

@@ -11,6 +11,7 @@ import {
   afterMove,
   type HeldProcess,
   type HoldMove,
+  pausedWith,
 } from '../../../shared/system/holds';
 import { sameProcess } from '../../../shared/system/endProcess';
 import type { ProcessInfo } from '../../../shared/system/processes';
@@ -89,6 +90,23 @@ export class Holds {
     }
     this.deps.kept.set(held);
     return reached.length;
+  }
+
+  /**
+   * Wakes a process that is about to be ended, and the rest of its app: a
+   * frozen one is never told it was asked to quit, and can't save its work.
+   */
+  wake(pid: number): void {
+    const paused = pausedWith(this.deps.kept.get(), pid);
+    if (paused.length === 0) return;
+    for (const one of paused) {
+      try {
+        this.deps.signal(one.pid, 'SIGCONT');
+      } catch (error) {
+        console.error('[launcher] A held process couldn’t be woken:', error);
+      }
+    }
+    this.deps.kept.set(afterMove(this.deps.kept.get(), paused, 'resume'));
   }
 
   /**

@@ -1848,15 +1848,24 @@ export function createLauncherService(
   // One ender for every list, which owns every rule for ending a process,
   // and tells each list how its endings went.
   const ending = new Ending();
+  const quitApp = quitAppWith(() => (deps.hidden ? null : deps.native()));
   const ender = new ProcessEnder({
     processes: machine,
     uid,
     // The core and what it started; the app's processes are known by
     // their bundle (ownApps).
     ownPids: () => new Set([process.pid]),
-    signal: deps.hidden ? () => false : sendSignal,
+    // A paused one is woken first, or it would never know it was asked.
+    signal: (pid, signal) => {
+      if (deps.hidden) return false;
+      holds.wake(pid);
+      return sendSignal(pid, signal);
+    },
     alive: deps.hidden ? () => false : isAlive,
-    quitApp: quitAppWith(() => (deps.hidden ? null : deps.native())),
+    quitApp: (pid, force) => {
+      holds.wake(pid);
+      return quitApp(pid, force);
+    },
     listeners: (port) => ports.listeners(port),
     tell: (news) => ending.told(news),
   });
