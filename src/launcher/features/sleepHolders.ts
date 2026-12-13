@@ -15,6 +15,7 @@ import type {
   RunDone,
   RunResult,
 } from '../../../shared/launcher/types';
+import type { ViewSection } from '../../../shared/launcher/views';
 import {
   type EndContext,
   type EndFrom,
@@ -33,6 +34,7 @@ import {
   type SleepHolder,
 } from '../../../shared/system/sleepHolders';
 import type { Processes } from '../../system/processes';
+import { EndedRows } from '../system/endedRows';
 import type { Ending } from '../system/ending';
 import {
   newProcessRowId,
@@ -45,14 +47,14 @@ export interface SleepHoldersDeps {
   /** What holds the Mac awake now, as macOS's power settings say. */
   readHolders: () => Promise<SleepHolder[]>;
   processes: Pick<Processes, 'list'>;
-  ending: Pick<Ending, 'hand' | 'press' | 'forceOffered'>;
+  ending: Pick<Ending, 'hand' | 'press' | 'forceOffered' | 'listen'>;
   endContext: () => EndContext;
   /** Whether Offlane's own Don't Sleep is keeping the Mac awake. */
   staysAwake: () => boolean;
   /** Lets the Mac sleep again, as Don't Sleep's own row does. */
   letSleep: () => Promise<RunResult>;
   copy: (text: string) => void;
-  views: Pick<Views, 'push'>;
+  views: Pick<Views, 'push' | 'patch'>;
 }
 
 /** What a row stands for. */
@@ -66,7 +68,20 @@ export class SleepHolders implements ProcessList {
    *  dropped rather than handed out. */
   private opened = 0;
 
-  constructor(private readonly deps: SleepHoldersDeps) {}
+  /** The list as it is shown, kept true as rows end. */
+  private readonly ended: EndedRows;
+
+  constructor(private readonly deps: SleepHoldersDeps) {
+    this.ended = new EndedRows(deps.views);
+    deps.ending.listen((news) => {
+      for (const [id, row] of this.rows) {
+        if ((row.kind === 'process' ? row.enderId : null) !== news.id) continue;
+        this.ended.told(id, news, () => this.offers(row));
+        if (news.kind !== 'still-running') this.rows.delete(id);
+        return;
+      }
+    });
+  }
 
   /** Reads what holds the Mac awake, and opens the list of it. */
   async open(): Promise<RunResult> {
@@ -138,15 +153,18 @@ export class SleepHolders implements ProcessList {
     if (yours.length === 0 && macos.length === 0) {
       return note('Nothing is keeping your Mac awake');
     }
-    return this.deps.views.push({
+    const sections: ViewSection[] = [
+      { title: 'Apps and Processes', items: yours },
+      { title: 'macOS', items: macos },
+    ].filter(({ items }) => items.length > 0);
+    const pushed = this.deps.views.push({
       type: 'list',
       title: 'What’s Keeping My Mac Awake',
       searchPlaceholder: 'Search Apps and Processes…',
-      sections: [
-        { title: 'Apps and Processes', items: yours },
-        { title: 'macOS', items: macos },
-      ].filter(({ items }) => items.length > 0),
+      sections,
     });
+    this.ended.shown(pushed.viewId, sections);
+    return pushed;
   }
 
   /** What a row may do now: Force End only once End Process didn't. */
@@ -211,6 +229,7 @@ export class SleepHolders implements ProcessList {
   clear(): void {
     this.opened += 1;
     this.rows.clear();
+    this.ended.clear();
   }
 }
 

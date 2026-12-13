@@ -9,7 +9,7 @@ import { describe, test } from 'node:test';
 
 import { readPhrase } from '../../../shared/launcher/systemPhrases';
 import type { LauncherItem, RunResult } from '../../../shared/launcher/types';
-import type { ListView } from '../../../shared/launcher/views';
+import type { ListView, ViewPatch } from '../../../shared/launcher/views';
 import { NOT_BY_HAND } from '../../../shared/system/endProcess';
 import {
   isNamed,
@@ -22,6 +22,7 @@ import { CARDS } from '../../../src/launcher/system/cards';
 import { killFeature } from '../../../src/launcher/system/kill';
 import type { ProcessRun } from '../../../src/launcher/system/processLists';
 import { Views } from '../../../src/launcher/views';
+import type { EndNews } from '../../../src/system/endProcess';
 
 const UID = 501;
 const CORE = 900;
@@ -104,7 +105,9 @@ function setup(options: { read?: () => Promise<ProcessInfo[]> } = {}) {
   const handed: number[] = [];
   const copied: string[] = [];
   let reads = 0;
-  const views = new Views(() => {});
+  const patches: ViewPatch[] = [];
+  const tell = new Set<(news: EndNews) => void>();
+  const views = new Views((patch) => patches.push(patch));
   const kill = new KillByName({
     processes: {
       withFolders: async (wanted) => {
@@ -116,6 +119,10 @@ function setup(options: { read?: () => Promise<ProcessInfo[]> } = {}) {
       },
     },
     ending: {
+      listen: (listener) => {
+        tell.add(listener);
+        return () => tell.delete(listener);
+      },
       hand: (process) => {
         handed.push(process.pid);
         return `ender:${process.pid}`;
@@ -144,7 +151,15 @@ function setup(options: { read?: () => Promise<ProcessInfo[]> } = {}) {
     views,
     now: () => NOW,
   });
-  return { kill, pressed, handed, copied, reads: () => reads };
+  return {
+    kill,
+    pressed,
+    handed,
+    copied,
+    patches,
+    reads: () => reads,
+    told: (news: EndNews) => tell.forEach((listener) => listener(news)),
+  };
 }
 
 const listOf = (result: RunResult) => {
@@ -195,6 +210,44 @@ describe('the list', () => {
     }
     // Listing ends nothing.
     assert.deepEqual(one.pressed, []);
+  });
+
+  test('a row goes once it has ended, and offers Force End once it hasn’t', async () => {
+    const one = setup();
+    const view = listOf(await one.kill.open('node'));
+    const server = find(view, 'node · in site · 2 h');
+    const items = () => {
+      const patch = one.patches.at(-1);
+      assert.ok(patch?.op === 'set-items');
+      return patch.payload.flatMap((section) => section.items);
+    };
+    for (let press = 0; press < 2; press += 1) {
+      await one.kill.run(
+        {
+          kind: 'process',
+          itemId: server.id,
+          action: 'end-process',
+          query: '',
+        },
+        'panel',
+      );
+    }
+    one.told({ kind: 'still-running', id: 'ender:2300', name: 'server.js' });
+    assert.deepEqual(items().find(({ id }) => id === server.id)?.actions, [
+      'end-process',
+      'force-end-process',
+      'copy-pid',
+    ]);
+    one.told({ kind: 'ended', id: 'ender:2300', name: 'server.js' });
+    assert.ok(items().length > 0);
+    assert.ok(items().every(({ id }) => id !== server.id));
+    assert.equal(one.kill.has(server.id), false);
+    // Another list's ending changes nothing here, nor one after it hid.
+    const told = one.patches.length;
+    one.told({ kind: 'ended', id: 'ender:9999', name: 'other' });
+    one.kill.clear();
+    one.told({ kind: 'ended', id: 'ender:2301', name: 'node' });
+    assert.equal(one.patches.length, told);
   });
 
   test('read only once its row is run, which ends nothing, even for one', async () => {

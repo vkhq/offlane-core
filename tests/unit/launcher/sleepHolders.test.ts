@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import type { LauncherItem, RunResult } from '../../../shared/launcher/types';
-import type { ListView } from '../../../shared/launcher/views';
+import type { ListView, ViewPatch } from '../../../shared/launcher/views';
 import { NOT_BY_HAND } from '../../../shared/system/endProcess';
 import type { ProcessInfo } from '../../../shared/system/processes';
 import {
@@ -19,6 +19,7 @@ import { SleepHolders } from '../../../src/launcher/features/sleepHolders';
 import type { ProcessRun } from '../../../src/launcher/system/processLists';
 import { awakeWhyFeature } from '../../../src/launcher/system/awakeWhy';
 import { Views } from '../../../src/launcher/views';
+import type { EndNews } from '../../../src/system/endProcess';
 
 const UID = 501;
 const CORE = 900;
@@ -134,7 +135,9 @@ function setup(
   const copied: string[] = [];
   let sleptAgain = 0;
   let reads = 0;
-  const views = new Views(() => {});
+  const patches: ViewPatch[] = [];
+  const tell = new Set<(news: EndNews) => void>();
+  const views = new Views((patch) => patches.push(patch));
   const holders = new SleepHolders({
     readHolders: async () => {
       reads += 1;
@@ -142,6 +145,10 @@ function setup(
     },
     processes: { list: async () => PROCESSES },
     ending: {
+      listen: (listener) => {
+        tell.add(listener);
+        return () => tell.delete(listener);
+      },
       hand: (process) => {
         handed.push(process.pid);
         return `ender:${process.pid}`;
@@ -180,6 +187,8 @@ function setup(
     pressed,
     handed,
     copied,
+    patches,
+    told: (news: EndNews) => tell.forEach((listener) => listener(news)),
     reads: () => reads,
     sleptAgain: () => sleptAgain,
   };
@@ -246,6 +255,20 @@ describe('the list', () => {
         assert.equal(source, 'process');
       }
     }
+  });
+
+  test('a row goes once what it was has ended', async () => {
+    const one = setup();
+    const view = listOf(await one.holders.open());
+    const build = find(view, 'build.js');
+    one.told({ kind: 'ended', id: 'ender:2300', name: 'build.js' });
+    const patch = one.patches.at(-1);
+    assert.ok(patch?.op === 'set-items');
+    assert.deepEqual(
+      patch.payload.flatMap(({ items }) => items.map(({ title }) => title)),
+      ['Don’t Sleep', 'Google Chrome', 'coreaudiod', 'backupd'],
+    );
+    assert.equal(one.holders.has(build.id), false);
   });
 
   test('read only once run, through the phrase’s row', async () => {

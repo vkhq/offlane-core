@@ -15,6 +15,7 @@ import type {
   RunDone,
   RunResult,
 } from '../../../shared/launcher/types';
+import type { ViewSection } from '../../../shared/launcher/views';
 import { isNamed, namedProcesses } from '../../../shared/system/killByName';
 import {
   type EndContext,
@@ -31,6 +32,7 @@ import {
   startedAt,
 } from '../../../shared/system/processes';
 import type { Processes } from '../../system/processes';
+import { EndedRows } from '../system/endedRows';
 import type { Ending } from '../system/ending';
 import {
   newProcessRowId,
@@ -42,10 +44,10 @@ import type { Views } from '../views';
 export interface KillByNameDeps {
   /** Every process, with the folders of those `wanted` says. */
   processes: Pick<Processes, 'withFolders'>;
-  ending: Pick<Ending, 'hand' | 'press' | 'forceOffered'>;
+  ending: Pick<Ending, 'hand' | 'press' | 'forceOffered' | 'listen'>;
   endContext: () => EndContext;
   copy: (text: string) => void;
-  views: Pick<Views, 'push'>;
+  views: Pick<Views, 'push' | 'patch'>;
   now?: () => number;
 }
 
@@ -69,7 +71,20 @@ export class KillByName implements ProcessList {
    *  dropped rather than handed out. */
   private opened = 0;
 
-  constructor(private readonly deps: KillByNameDeps) {}
+  /** The list as it is shown, kept true as rows end. */
+  private readonly ended: EndedRows;
+
+  constructor(private readonly deps: KillByNameDeps) {
+    this.ended = new EndedRows(deps.views);
+    deps.ending.listen((news) => {
+      for (const [id, row] of this.rows) {
+        if (row.enderId !== news.id) continue;
+        this.ended.told(id, news, () => this.offers(row));
+        if (news.kind !== 'still-running') this.rows.delete(id);
+        return;
+      }
+    });
+  }
 
   private now(): number {
     return (this.deps.now ?? Date.now)();
@@ -117,15 +132,18 @@ export class KillByName implements ProcessList {
         actions: this.offers(row),
       });
     }
-    return this.deps.views.push({
+    const sections: ViewSection[] = [
+      { title: 'Apps and Processes', items: yours },
+      { title: 'macOS and Other Users', items: theirs },
+    ].filter(({ items }) => items.length > 0);
+    const pushed = this.deps.views.push({
       type: 'list',
       title: 'Kill by Name',
       searchPlaceholder: 'Search Apps and Processes…',
-      sections: [
-        { title: 'Apps and Processes', items: yours },
-        { title: 'macOS and Other Users', items: theirs },
-      ].filter(({ items }) => items.length > 0),
+      sections,
     });
+    this.ended.shown(pushed.viewId, sections);
+    return pushed;
   }
 
   /** What a row says under its name: what it is, where it runs, and for
@@ -201,6 +219,7 @@ export class KillByName implements ProcessList {
   clear(): void {
     this.opened += 1;
     this.rows.clear();
+    this.ended.clear();
   }
 }
 
