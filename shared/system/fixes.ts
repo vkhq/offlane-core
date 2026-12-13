@@ -145,9 +145,9 @@ export const FIX_PARTS: readonly FixPart[] = [
     title: 'Fonts',
     named: 'fonts',
     words: ['fonts', 'font cache', 'font caches'],
-    what: 'Clears the fonts’ caches. Apps show it once opened again',
+    what: 'Clears the fonts’ caches. Open an app again to see it',
     refresh: [{ file: '/usr/bin/atsutil', args: ['databases', '-removeUser'] }],
-    refreshed: 'Font caches cleared. Apps show it once they’re opened again',
+    refreshed: 'Font caches cleared. Open an app again to see it',
     also: [
       'refresh fonts',
       'clear font cache',

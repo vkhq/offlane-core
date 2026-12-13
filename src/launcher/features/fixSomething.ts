@@ -103,6 +103,8 @@ export class FixSomething implements ProcessList {
       type: 'list',
       title: 'Fix Something',
       searchPlaceholder: 'Search Parts of macOS…',
+      // ↵ acts on the first row, so the named part's section comes first:
+      // "refresh previews" never has Finder ready to restart.
       sections: [
         {
           title: 'Restart',
@@ -116,8 +118,17 @@ export class FixSomething implements ProcessList {
           title: 'Needs an Administrator',
           items: parts.filter((part) => part.setting).map(row),
         },
-      ],
+      ].sort(
+        (a, b) =>
+          Number(this.holds(b.items, first)) -
+          Number(this.holds(a.items, first)),
+      ),
     });
+  }
+
+  /** Whether a part is among some rows. */
+  private holds(rows: readonly LauncherItem[], partId?: string): boolean {
+    return rows.some(({ id }) => this.rows.get(id)?.id === partId);
   }
 
   private offers(part: FixPart): ActionId[] {

@@ -71,7 +71,12 @@ export function extensionSections(
     section.rows.push({
       title: one.name,
       subtitle: [
-        app ? `From ${app.name}` : one.bundleId,
+        // A driver may be named by its bundle id alone.
+        ...(app
+          ? [`From ${app.name}`]
+          : one.bundleId === one.name
+            ? []
+            : [one.bundleId]),
         stateText(one),
         ...(one.version ? [one.version.split('/')[0]] : []),
       ].join(' · '),

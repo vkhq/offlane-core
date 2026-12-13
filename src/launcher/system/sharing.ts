@@ -82,6 +82,7 @@ export function sharingSections(
         {
           title: headline.title,
           subtitle: headline.subtitle,
+          label: 'Setting',
           offers: [{ ...setting, action: 'open' }],
         },
       ],

@@ -47,6 +47,8 @@ export interface ListRow {
   command?: string;
   /** Why it can't be done now; such a row is shown dimmed. */
   dimmed?: string;
+  /** What it is, where the list's own name for its rows doesn't fit. */
+  label?: string;
   /** What it offers, the first being what ↵ does. */
   offers: ListOffer[];
 }
@@ -123,9 +125,9 @@ export class ReadList implements ProcessList {
     const pushed = this.deps.views.push({
       type: 'list',
       title: view.title,
-      ...(view.searchPlaceholder && {
-        searchPlaceholder: view.searchPlaceholder,
-      }),
+      // Without it, "Search" would go before the title, which may be a
+      // question, or say what is done.
+      searchPlaceholder: view.searchPlaceholder ?? 'Search…',
       sections: [this.said(view.reading)],
     });
     const session: Session = { viewId: pushed.viewId, view, read, opened };
@@ -181,12 +183,15 @@ export class ReadList implements ProcessList {
       id,
       source: 'process',
       title: row.title,
-      ...(row.subtitle && { subtitle: row.subtitle }),
+      // A row that can't be run now says why where it can be read.
+      ...((row.subtitle ?? row.dimmed) && {
+        subtitle: row.subtitle ?? row.dimmed,
+      }),
       ...(row.command && { command: row.command }),
       ...(row.dimmed && { dimmed: row.dimmed }),
       ...(row.offers[0] && { enter: row.offers[0].title }),
       // A row that only says something is called nothing.
-      label: label ?? '',
+      label: row.label ?? label ?? '',
       actions: row.offers.map(({ action }) => action),
     };
   }
