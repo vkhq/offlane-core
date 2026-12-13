@@ -101,8 +101,15 @@ import { addRecipeMethods } from './methods/recipes';
 import { addAppRecipeMethods } from './methods/recipesForApps';
 import { addRuleMethods } from './methods/rules';
 import { addCaptureMethods } from './methods/capture';
+import { addCaptureCardMethods } from './methods/captureCard';
+import { CaptureCards } from './capture/card';
 import { Captures } from './capture/captures';
+import { withCaptures } from './capture/finder';
+import { pictureReader } from './launcher/screenshots/read';
+import { readCaptureLocation } from './launcher/screenshots/find';
+import { screenshotsFolder } from './launcher/providers/recent';
 import { CaptureStore } from './capture/store';
+import { CARDS_TOPIC } from '../shared/capture/card';
 import { CAPTURE_TOPIC } from '../shared/capture/types';
 import { RULES_TOPIC } from '../shared/rules/types';
 import { addShortcutMethods } from './methods/shortcuts';
@@ -1436,18 +1443,37 @@ export function composeCore(options: ComposeOptions): Core {
   // own, and deleted after seven days unless saved. Offlane's own windows
   // are never in one. Screen Recording is read and asked for as the
   // launcher does.
+  const captureFolder = path.join(userData, 'captures');
   const captures = new Captures({
-    store: new CaptureStore(path.join(userData, 'captures')),
+    store: new CaptureStore(captureFolder),
     helper: runHelper,
     screenRecording: () => launcherNative()?.screenRecordingAccess?.() === true,
     askScreenRecording: async () => {
       await launcher?.settings.requestPermission('screen-recording');
     },
     leaveOut: [brand.appBundleId],
-    onTaken: (capture) => hub.emit(CAPTURE_TOPIC, capture),
+    onTaken: (capture) => {
+      hub.emit(CAPTURE_TOPIC, capture);
+      captureCards.taken(capture);
+    },
+    onGone: (ids) => captureCards.forget(ids),
+  });
+  // A card for each capture, to send it on; the launcher, while it is on,
+  // opens Mark Up, holds it for a tool or runs a recipe on it.
+  const captureCards = new CaptureCards({
+    captures,
+    publish: (stack) => hub.emit(CARDS_TOPIC, stack),
+    launcher: () =>
+      launcher && {
+        send: (how, file) => launcher!.sendCapture(how, file),
+      },
+    readText: pictureReader(),
+    saveFolder: async () =>
+      screenshotsFolder(await readCaptureLocation(), electron.app.home),
   });
   captures.start();
   addCaptureMethods(registry, { captures });
+  addCaptureCardMethods(registry, { cards: captureCards, captures });
 
   // The launcher's service: what it finds, keeps and decides. Its screen
   // joins it later (see CoreLauncher.attach); until then it shows nothing.
@@ -1602,8 +1628,12 @@ export function composeCore(options: ComposeOptions): Core {
         speech: () => appSpeakHelper,
         // And Permission Check's side in the helper.
         permissionHelper: () => appPermissionHelper,
-        // Capture Area, Window and Screen.
-        captures: () => captures,
+        // Capture Area, Window and Screen; a card for each, where a face
+        // draws them, in place of the note.
+        captures: () => ({
+          take: (target, options) => captures.take(target, options),
+          carded: () => captureCards.drawn,
+        }),
         speechEngines: {
           offers: () => engines.offers('speech', 'Speak to Type'),
           transcribe: (id, input, runOptions) =>
@@ -1659,7 +1689,8 @@ export function composeCore(options: ComposeOptions): Core {
           }),
         quit: () => electron.app.quit(),
         comboKey: () => comboKey.shown(),
-        finders: options.launcherFinders,
+        // Captures Offlane keeps are in Screenshot Finder too.
+        finders: withCaptures(options.launcherFinders, captures, captureFolder),
       })
     : null;
   const launcherTools = toolRows(
@@ -2003,6 +2034,7 @@ export function composeCore(options: ComposeOptions): Core {
     step('launcher', () => launcherLife?.stop());
     // A capture being taken ends, and leaves nothing behind.
     step('captures', () => captures.stop());
+    step('capture cards', () => captureCards.stop());
     // Toolkit installs stop, and start again next time.
     step('toolkits', () => toolkits.suspendAll());
     // So do engine downloads, keeping what they had.
