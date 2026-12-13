@@ -3,7 +3,8 @@
 // workers bundled into CommonJS files that the app's own Electron binary
 // loads from inside its signed archive, the files they read beside them
 // (the PDF engine and its WebAssembly, the fonts PDF text and subtitles are
-// written in), and the types a program loading the core is written against.
+// written in), the types a program loading the core is written against, and
+// features.json, the list of what Offlane can do.
 // Native parts are not built here; the macOS job of the release workflow
 // builds them and puts them in dist/native/ afterwards.
 
@@ -18,6 +19,7 @@ import {
   BUILT_CHARACTERS,
   NAMES_FILES,
 } from '../src/launcher/features/characterNames';
+import { coreFeatureSources, featureList, featuresJson } from '../src/features';
 import { BUILT_ENGINE } from '../src/pdf/worker/engine';
 import { BUILT_FONTS, FONT_FILES } from '../src/pdf/worker/fonts';
 
@@ -116,6 +118,10 @@ export const CORE_TYPES = 'core.d.ts';
 
 /** The file beside client.js that names its types. */
 export const CLIENT_TYPES = 'client.d.ts';
+
+/** The list of what Offlane can do (see src/features.ts), which a
+ *  release carries so its documentation can be checked against it. */
+export const FEATURES = 'features.json';
 
 /** The file beside main.js that names its types. */
 export const MAIN_TYPES = 'main.d.ts';
@@ -271,6 +277,10 @@ export async function buildCore(
   await writeFile(
     insideDist(dist, MAIN_TYPES),
     `export * from './${TYPES_DIR}/src/main';\n`,
+  );
+  await writeFile(
+    insideDist(dist, FEATURES),
+    featuresJson(featureList(coreFeatureSources())),
   );
 }
 
