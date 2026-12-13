@@ -31,6 +31,41 @@ enum MicrophoneCommands {
     return ["access": word(status)]
   }
 
+  /** Whether any app is using a microphone now, as one does in a call.
+   *  Core Audio says so without anything being heard, so no permission is
+   *  needed and macOS shows no microphone in use. Asked of each program
+   *  from macOS 14.2; before it, of each device with an input, which also
+   *  counts a headset that only plays sound where it is one device. */
+  static func inUse(_ request: [String: Any]) -> [String: Any] {
+    if #available(macOS 14.2, *), let programs = programs() {
+      return [
+        "inUse": programs.contains { program in
+          AudioDevices.get(
+            program, AudioDevices.address(kAudioProcessPropertyIsRunningInput), UInt32(0)) == 1
+        }
+      ]
+    }
+    let running = AudioDevices.all().contains { device in
+      AudioDevices.channels(device, kAudioObjectPropertyScopeInput) > 0
+        && AudioDevices.get(
+          device, AudioDevices.address(kAudioDevicePropertyDeviceIsRunningSomewhere), UInt32(0)) == 1
+    }
+    return ["inUse": running]
+  }
+
+  /** The programs using sound at all, as Core Audio numbers them; nil
+   *  where it won't say. */
+  @available(macOS 14.2, *)
+  private static func programs() -> [AudioObjectID]? {
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    var at = AudioDevices.address(kAudioHardwarePropertyProcessObjectList)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(system, &at, 0, nil, &size) == noErr else { return nil }
+    var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(system, &at, 0, nil, &size, &ids) == noErr else { return nil }
+    return ids
+  }
+
   static func word(_ status: AVAuthorizationStatus) -> String {
     switch status {
     case .authorized: return "allowed"

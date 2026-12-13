@@ -119,6 +119,7 @@ describe('helper requests', () => {
         output: 'BuiltInSpeakers',
       },
       'microphone-access': { ask: true },
+      'microphone-in-use': {},
       'permission-probe': { permission: 'camera', ask: true },
       'travel-time': { mode: 'car', from: null, to: 'Heathrow' },
       'read-codes': { image: '/a/screen.png' },
@@ -730,6 +731,19 @@ describe('the microphone', () => {
       checkHelperResult('microphone-access', request, { access: 'maybe' }),
       null,
     );
+  });
+
+  test('whether one is in use is asked with nothing, and answered yes or no', () => {
+    assert.deepEqual(checkHelperRequest('microphone-in-use', {}), {});
+    assert.equal(checkHelperRequest('microphone-in-use', { ask: true }), null);
+    for (const inUse of [true, false]) {
+      assert.deepEqual(checkHelperResult('microphone-in-use', {}, { inUse }), {
+        inUse,
+      });
+    }
+    for (const bad of [{}, { inUse: 1 }, { inUse: 'yes' }]) {
+      assert.equal(checkHelperResult('microphone-in-use', {}, bad), null);
+    }
   });
 
   test('a capture is sent a device or null, and nothing else', () => {
