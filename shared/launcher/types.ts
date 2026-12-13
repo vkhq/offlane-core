@@ -74,7 +74,9 @@ export type Source =
   /** A process in one of the lists of the Mac's commands (Ports, Top),
    *  handed out for one show of the panel under a new id. */
   | 'process'
-  | 'recipe';
+  | 'recipe'
+  /** A row of Quick Add's view. */
+  | 'quick-add';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path

@@ -147,6 +147,18 @@ describe('helper requests', () => {
         when: { kind: 'all-day', day: '2026-12-25', days: 1 },
         calendar: null,
       },
+      'calendar-remove': { id: 'E-1' },
+      'reminder-access': { ask: true },
+      'reminder-lists': {},
+      'reminder-add': {
+        title: 'Call Priya',
+        notes: null,
+        link: 'https://example.com/',
+        list: null,
+        due: { kind: 'timed', at: 1_800_000_000_000 },
+        repeat: { unit: 'week', interval: 1, weekdays: [1] },
+      },
+      'reminder-remove': { id: 'R-1' },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(

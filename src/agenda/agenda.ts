@@ -150,6 +150,11 @@ export class Agenda {
     this.kept = null;
   }
 
+  /** Reads the week again when next asked: an event was taken back. */
+  refresh(): void {
+    this.forget();
+  }
+
   /** What Calendar allows now. Never asks. */
   async access(signal?: AbortSignal): Promise<AgendaAccess> {
     const helper = this.deps.helper();

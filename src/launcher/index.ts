@@ -242,6 +242,9 @@ import { Pad } from '../pad/pages';
 import { PadRows } from '../pad/rows';
 import { type AppSettings, BACKUP_JOB, Backups } from './features/backup';
 import { Translate, type TranslationEngine } from './features/translate';
+import { QuickAddView } from './features/quickAdd';
+import type { QuickAdd } from '../agenda/quickAdd';
+import { browserFor } from '../../shared/launcher/browserTab';
 import { Characters } from './features/characters';
 import { ScreenshotFinder } from './features/screenshotFinder';
 import { DisplayKeeper } from './features/displayKeeper';
@@ -753,6 +756,9 @@ export interface LauncherServiceDeps {
   /** The engine translations run on here, for Translate in the launcher.
    *  Without it nothing is translated there. */
   translation?: TranslationEngine;
+  /** The core's Quick Add, for its view in the launcher. Without it
+   *  nothing is added there. */
+  quickAdd?: Pick<QuickAdd, 'preview' | 'add' | 'undo' | 'latest'>;
   /** The launcher's native module: the app in front, Automation. */
   native: () => LauncherNative | null;
   /** The core's one input monitor, which the launcher's features share
@@ -3171,6 +3177,29 @@ export function createLauncherService(
     tell: (title, body) => notify(title, body),
     locale: deps.locale,
   });
+  // Quick Add, in a view of its own: a line made into a reminder, an event
+  // or a note by the core. The browser is asked for its page only when the
+  // row that attaches it is picked.
+  const quickAddView = deps.quickAdd
+    ? new QuickAddView({
+        quickAdd: deps.quickAdd,
+        views,
+        use: {
+          pasteReady: () => face.pasteReady(),
+          selectedText: () => face.selectedText(),
+          browserInFront: () =>
+            !deps.hidden &&
+            browserFor(deps.native()?.frontmostApp()?.bundleId) !== null,
+          readPage: async () => {
+            const answer = await browserTabs.read();
+            return answer.kind === 'refused'
+              ? answer
+              : { kind: 'link', link: answer.tab.url };
+          },
+        },
+        locale: deps.locale,
+      })
+    : undefined;
   // Translate, in a view of its own; nothing translated is kept.
   const translate = new Translate({
     engine: deps.translation ?? {
@@ -3944,6 +3973,7 @@ export function createLauncherService(
     backups,
     scripts,
     translate,
+    quickAdd: quickAddView,
     characters,
     screenshots,
     appControl,
@@ -4154,6 +4184,7 @@ export function createLauncherService(
     padRows.clear();
     scripts.clear();
     translate.clear();
+    quickAddView?.clear();
     characters.clear();
     screenshots.clear();
     menuSearch.clear();
@@ -4235,6 +4266,7 @@ export function createLauncherService(
     recipes.stop();
     scripts.stop();
     translate.stop();
+    quickAddView?.clear();
     travel.clear();
     phrases.clear();
     screenText.stop();
@@ -5429,7 +5461,9 @@ export function createLauncherService(
     // back; otherwise the newest run, if it has just ended, is undone.
     // The hide first: taking it back loses nothing.
     undo: async () =>
-      (face.visible() ? pins.undoHide() : null) ?? quickRuns.undoLatest(),
+      (face.visible() ? pins.undoHide() : null) ??
+      (await quickAddView?.undoLatest()) ??
+      quickRuns.undoLatest(),
     // A link opened from outside ("offlane://run/<id>"): run as a hotkey
     // is, with what goes wrong said in a notification. Nothing runs while
     // the launcher is off.

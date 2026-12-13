@@ -155,6 +155,7 @@ import type { CaptureCommands } from '../capture/launcher';
 import type { RecordCommands } from '../capture/recordLauncher';
 import type { QrCodes } from './features/qrCode';
 import type { ReadAloud } from './features/readAloud';
+import type { QuickAddView } from './features/quickAdd';
 import type { Timers } from './features/timers';
 import type { PhraseRows } from './system/phrases';
 import type { ProcessLists } from './system/processLists';
@@ -317,6 +318,9 @@ export interface ActionDeps {
     QrCodes,
     'start' | 'wifi' | 'show' | 'has' | 'actions' | 'run'
   >;
+  /** Quick Add's view and its rows out now. Without it nothing is added
+   *  here. */
+  quickAdd?: Pick<QuickAddView, 'open' | 'has' | 'actions' | 'run'>;
   /** Read Aloud, and its pause, stop and speed. Without it nothing is
    *  read aloud here. */
   readAloud?: Pick<ReadAloud, 'start' | 'pauseOrResume' | 'stop' | 'speed'>;
@@ -470,6 +474,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.pad?.has(id) ?? false) ||
     deps.scripts.has(id) ||
     (deps.translate?.has(id) ?? false) ||
+    (deps.quickAdd?.has(id) ?? false) ||
     (deps.characters?.has(id) ?? false) ||
     (deps.screenshots?.has(id) ?? false) ||
     (deps.menuSearch?.has(id) ?? false) ||
@@ -646,6 +651,11 @@ export async function runItem(
   }
   // A script's use is learnt once it has started.
   if (run.kind === 'script') return deps.scripts.run(run);
+  // What is added is no one's to learn from.
+  if (run.kind === 'quick-add') {
+    if (!deps.quickAdd) throw new Error('That isn’t offered');
+    return deps.quickAdd.run(run);
+  }
   // What is translated is no one's to learn from; a saved pair's use is
   // learnt once its view has opened.
   if (run.kind === 'translation' || run.kind === 'translate-pair') {
@@ -1294,6 +1304,10 @@ export function listActions(
   if (item.kind === 'translation' || item.kind === 'translate-pair') {
     if (!deps.translate) throw new Error('Unknown item');
     return deps.translate.actions(item);
+  }
+  if (item.kind === 'quick-add') {
+    if (!deps.quickAdd) throw new Error('Unknown item');
+    return deps.quickAdd.actions(item);
   }
   if (item.kind === 'character') {
     if (!deps.characters) throw new Error('Unknown item');
@@ -2122,6 +2136,9 @@ async function runCommand(
     case 'command:translate':
       if (!deps.translate) throw new Error('That isn’t offered');
       return deps.translate.open();
+    case 'command:quick-add':
+      if (!deps.quickAdd) throw new Error('That isn’t offered');
+      return deps.quickAdd.open();
     case 'command:character-finder':
       if (!deps.characters) throw new Error('That isn’t offered');
       return deps.characters.open();

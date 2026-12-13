@@ -16,6 +16,7 @@ import { CAPTURE_COMMANDS } from '../capture/types';
 import { RECORD_COMMANDS } from '../capture/recording';
 import { isQrId, QR_CODE_COMMAND, WIFI_QR_COMMAND } from './qrCode';
 import { READ_ALOUD_COMMANDS } from './readAloud';
+import { isQuickAddId, QUICK_ADD_COMMAND } from './quickAdd';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
 import { WORK_SESSION_COMMANDS } from './workSessions';
 import { SHELF_COMMANDS } from './shelf';
@@ -203,6 +204,7 @@ export const APP_COMMANDS = [
   QR_CODE_COMMAND,
   WIFI_QR_COMMAND,
   ...READ_ALOUD_COMMANDS,
+  QUICK_ADD_COMMAND,
   IDLE_CLOSER_COMMAND,
   ...WORK_SESSION_COMMANDS,
   ...SHELF_COMMANDS,
@@ -536,6 +538,8 @@ export const ITEM_ACTIONS = {
   process: PROCESS_ACTIONS,
   // A kept recipe: ↵ runs it on the files held, or Finder's selection.
   recipe: RECIPE_ACTIONS,
+  // Quick Add's rows: what was typed is added, and what was added undone.
+  'quick-add': ['add', 'undo'],
 } as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
@@ -582,6 +586,7 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   reshape: 'copy-reshaped',
   // What ⌘↵ does is each list's own to say, in its footer.
   process: null,
+  'quick-add': null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -992,7 +997,9 @@ export type CheckedItem =
    *  id it was handed out under this show. */
   | { kind: 'process'; itemId: string }
   /** A kept recipe, by its random id: one main still keeps. */
-  | { kind: 'recipe'; itemId: string; id: string };
+  | { kind: 'recipe'; itemId: string; id: string }
+  /** A row of Quick Add's view, while it is open. */
+  | { kind: 'quick-add'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -1125,6 +1132,10 @@ export function checkItemId(
   // Translate's rows: the ones main has in a view now.
   if (itemId === TRANSLATION_ID || sourceRowOf(itemId) !== undefined) {
     return known.has(itemId) ? { kind: 'translation', itemId } : null;
+  }
+  // Quick Add's rows: the ones main has in a view now.
+  if (isQuickAddId(itemId)) {
+    return known.has(itemId) ? { kind: 'quick-add', itemId } : null;
   }
   // Two languages saved as a command: one main still keeps.
   const pair = pairOf(itemId);

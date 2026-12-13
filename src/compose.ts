@@ -112,6 +112,8 @@ import { addNotesMethods } from './methods/notes';
 import { NotesFolder } from './notes/folder';
 import { addBreakMethods } from './methods/breaks';
 import { BreakNudges } from './breaks/nudges';
+import { helperReminders, QuickAdd } from './agenda/quickAdd';
+import { addQuickAddMethods } from './methods/quickAdd';
 import { Captures } from './capture/captures';
 import { withCaptures } from './capture/finder';
 import { pictureReader } from './launcher/screenshots/read';
@@ -1563,6 +1565,18 @@ export function composeCore(options: ComposeOptions): Core {
     log: (message) => console.error(`[agenda] ${message}`),
   });
   addAgendaMethods(registry, { agenda });
+  // Quick Add: a typed line made into a reminder, an event or a Pad page.
+  // Reminders access is asked for only as the person makes their first.
+  const remindersHelper = helperReminders(runHelper);
+  const quickAdd = new QuickAdd({
+    helper: () =>
+      !isPackaged && env.OFFLANE_HIDDEN === '1' ? null : remindersHelper,
+    agenda,
+    notes: () => launcher?.pad ?? null,
+    locale: () => electron.app.locale(),
+    log: (message) => console.error(`[quick add] ${message}`),
+  });
+  addQuickAddMethods(registry, { quickAdd });
 
   // The Notes Folder: the person's folder of Markdown notes, which Offlane
   // only ever adds lines to the end of.
@@ -1701,6 +1715,8 @@ export function composeCore(options: ComposeOptions): Core {
           reason: macReason,
           preferred: () => electron.app.preferredLanguages(),
         },
+        // Quick Add's view: the core's own, shared with its methods.
+        quickAdd,
         // Translate in the launcher runs on the engine a tool with no
         // choice of its own would: macOS's where it can, else Mozilla's
         // with the models downloaded.
