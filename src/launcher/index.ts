@@ -294,6 +294,8 @@ import { uuidFeature } from './system/uuid';
 import { SleepLater } from './features/sleepLater';
 import { sleepLaterFeature } from './system/sleepLater';
 import { lookUpFeature } from './system/lookUp';
+import { NetworkUseList } from './features/networkUse';
+import { networkUseFeature } from './system/networkUse';
 import {
   POWER_ARGS,
   POWER_FILE,
@@ -1798,6 +1800,14 @@ export function createLauncherService(
     copy: (text) => fx.add({ kind: 'copy', text }),
     views,
   });
+  // Apps Using the Network, from nettop, read only while its view is open,
+  // and never in the tests' hidden mode.
+  const networkUseList = new NetworkUseList({
+    run: deps.hidden ? nothingRun : runProgram,
+    processes: machine,
+    views,
+    copy: (text) => fx.add({ kind: 'copy', text }),
+  });
   // Every list of processes, as the launcher's actions reach their rows.
   const processLists = new ProcessLists([
     portsList,
@@ -1805,11 +1815,13 @@ export function createLauncherService(
     untilFinished,
     sleepHolders,
     killByName,
+    networkUseList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
     portsList.stop();
     topList.stop();
+    networkUseList.stop();
   };
   /** The panel has hidden: no process row runs again. */
   const clearProcessLists = () => {
@@ -1818,6 +1830,7 @@ export function createLauncherService(
     untilFinished.clear();
     sleepHolders.clear();
     killByName.clear();
+    networkUseList.clear();
     ender.clear();
   };
   // An answer row's value is copied, and the panel goes, as the
@@ -1913,6 +1926,7 @@ export function createLauncherService(
       'sleep-later': sleepLaterFeature(sleepLater),
       // Look Up: run only once its row is run, and never in the tests'
       // hidden mode.
+      'network-use': networkUseFeature(() => networkUseList.open()),
       'look-up': lookUpFeature({
         run: deps.hidden ? nothingRun : runProgram,
         views,
