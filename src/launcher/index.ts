@@ -4308,6 +4308,11 @@ export function createLauncherService(
     workLists: () => store.workSessions().lists.map(({ name }) => name),
     learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
     pins: () => pins.state(),
+    forget: (itemId) => {
+      bindings.remove(itemId);
+      pins.remove(itemId);
+      store.forget(itemId);
+    },
     // Save as Project reads what is open; never in the tests' hidden mode.
     saver: new ProjectSaver({
       native: () => (deps.hidden ? null : deps.native()),

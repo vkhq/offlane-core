@@ -56,6 +56,7 @@ export const PROJECT_ACTIONS = [
   'unpin',
   'hide-item',
   'reset-ranking',
+  'delete',
 ] as const satisfies readonly ActionId[];
 
 /** The line under a project's name. */
@@ -101,8 +102,11 @@ export function projectActionTitle(
   action: ActionId,
   itemId: string,
 ): string | null {
-  if (action !== 'open' && action !== 'edit') return null;
+  if (action !== 'open' && action !== 'edit' && action !== 'delete') {
+    return null;
+  }
   if (projectPartOf(itemId)) return 'Open';
+  if (action === 'delete') return 'Delete Project';
   return action === 'open' ? 'Open Project' : 'Edit Project';
 }
 
