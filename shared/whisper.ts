@@ -7,6 +7,7 @@
 // Node or React imports.
 
 import type { Segment } from './text/subtitles';
+import { spaced, tidyWords, type TimedWord } from './text/words';
 
 /**
  * The languages every Whisper model hears, by their ISO 639 codes, in the
@@ -86,12 +87,16 @@ export function whisperArgs({
   language,
   out,
   prompt,
+  words,
 }: {
   model: string;
   audio: string;
   language: string;
   out: string;
   prompt?: string;
+  /** For words with times: the alignment preset of the model's part (see
+   *  WHISPER_ALIGNMENT), or '' where it has none. */
+  words?: string;
 }): string[] {
   return [
     '--model',
@@ -99,7 +104,15 @@ export function whisperArgs({
     '--language',
     language,
     ...(prompt ? ['--prompt', prompt] : []),
-    '--output-json',
+    // Each word's time comes from lining up what was heard with the sound,
+    // which needs flash attention off, and the full JSON, which has every
+    // piece of a word with its time.
+    ...(words !== undefined
+      ? [
+          ...(words ? ['--dtw', words, '--no-flash-attn'] : []),
+          '--output-json-full',
+        ]
+      : ['--output-json']),
     '--output-file',
     out,
     '--print-progress',
@@ -223,3 +236,129 @@ export function readWhisperJson(text: string): WhisperJson | null {
       : null;
   return { language, segments };
 }
+
+/**
+ * The alignment preset `whisper-cli` is given for each model's part, by
+ * which it times each word far more closely than by its own guesses: about
+ * 50 ms early, against 100 ms or more.
+ */
+export const WHISPER_ALIGNMENT: Readonly<Record<string, string>> = {
+  'whisper-base': 'base',
+  'whisper-small': 'small',
+  'whisper-large-v3-turbo': 'large.v3.turbo',
+};
+
+/** The largest full JSON file read from `whisper-cli`, in bytes: it has
+ *  every piece of every word, so it is several times its lines. */
+export const MAX_WHISPER_FULL_JSON = 128 * 1024 * 1024;
+
+/** A piece of a word Whisper has that isn't text: where it starts, a time,
+ *  the end of what it heard. */
+const SPECIAL_TOKEN = /^\[_[A-Z0-9_]*\]$|^<\|.*\|>$/;
+
+/** A file's bytes, read as Latin-1 so each character is one byte, back as
+ *  bytes. */
+function bytesOf(binary: string): Uint8Array {
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index) & 0xff;
+  }
+  return bytes;
+}
+
+/** A time in milliseconds from an object of `whisper-cli`'s, in seconds. */
+function offsetSeconds(value: unknown, key: 'from' | 'to'): number | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const ms = (value as Record<string, unknown>)[key];
+  return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0
+    ? ms / 1000
+    : null;
+}
+
+/**
+ * The words with times in the full JSON file `whisper-cli` wrote with
+ * `--output-json-full`, given as its bytes read as Latin-1 (`binary`).
+ *
+ * It writes each piece of a word as it has it, and a letter of more than
+ * one byte can be split over two pieces, so the bytes are joined before
+ * they are read as text. A piece starting with a space starts a new word,
+ * except in a language written without spaces, where each piece is a word.
+ * With alignment on, each piece's `t_dtw` (in hundredths of a second) is
+ * the time it ends; a word starts where the piece before it ended, and the
+ * first of a line where the line starts. Without it, the piece's own
+ * offsets are used. Null where it isn't such a file.
+ */
+export function readWhisperWords(
+  binary: string,
+  language: string,
+): { language: string | null; words: TimedWord[] } | null {
+  if (binary.length > MAX_WHISPER_FULL_JSON) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(binary);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const { transcription, result } = parsed as Record<string, unknown>;
+  if (!Array.isArray(transcription)) return null;
+  const heard =
+    typeof result === 'object' && result !== null
+      ? appCode((result as Record<string, unknown>).language)
+      : null;
+  const apart = spaced(heard ?? language);
+
+  const raw: TimedWord[] = [];
+  let ended = 0;
+  for (const line of transcription.slice(0, MAX_SEGMENTS)) {
+    if (typeof line !== 'object' || line === null) continue;
+    const { offsets, tokens } = line as Record<string, unknown>;
+    if (!Array.isArray(tokens)) continue;
+    const lineStart = offsetSeconds(offsets, 'from') ?? ended;
+    // Bytes of a letter split over pieces wait for the rest of it.
+    const decoder = new TextDecoder('utf-8');
+    let previous: number | null = null;
+    let word: TimedWord | null = null;
+    let waiting: number | null = null;
+    for (const token of tokens) {
+      if (raw.length >= MAX_WORDS_READ) break;
+      if (typeof token !== 'object' || token === null) continue;
+      const {
+        text,
+        t_dtw: dtw,
+        offsets: own,
+      } = token as Record<string, unknown>;
+      if (typeof text !== 'string' || SPECIAL_TOKEN.test(text)) continue;
+      const end =
+        typeof dtw === 'number' && Number.isFinite(dtw) && dtw >= 0
+          ? dtw / 100
+          : offsetSeconds(own, 'to');
+      if (end === null) continue;
+      const start =
+        typeof dtw === 'number' && dtw >= 0
+          ? (previous ?? Math.max(lineStart, ended))
+          : (offsetSeconds(own, 'from') ?? previous ?? lineStart);
+      previous = end;
+      const piece = decoder.decode(bytesOf(text), { stream: true });
+      if (!piece) {
+        // Only the first bytes of a letter: its word starts here.
+        waiting ??= start;
+        continue;
+      }
+      const from = waiting ?? start;
+      waiting = null;
+      if (word && apart && !/^\s/u.test(piece)) {
+        word.text += piece;
+        word.end = Math.max(word.end, end);
+      } else {
+        word = { text: piece, start: from, end: Math.max(from, end) };
+        raw.push(word);
+      }
+      ended = Math.max(ended, end);
+    }
+  }
+  return { language: heard, words: tidyWords(raw) };
+}
+
+/** The most pieces of words taken from one file, before they are tidied. */
+const MAX_WORDS_READ = 1_000_000;

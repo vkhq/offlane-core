@@ -27,6 +27,7 @@ import {
   type HelperRequests,
   type HelperResults,
   type HelperSegment,
+  type HelperWord,
   type HelperWatchCommand,
   type HelperWatchLine,
   type HelperWatchMessages,
@@ -90,6 +91,9 @@ export const LIMITS = {
   /** Words and names a transcript is likely to hold. */
   vocabulary: 100,
   vocabularyWord: 50,
+  /** Words in one line of transcript, and characters in one word. */
+  words: 20_000,
+  word: 200,
   /** Codes found in one picture: far more than a screen holds. */
   codes: 100,
   /** Characters a code says: a QR code holds at most about 7,000. */
@@ -267,14 +271,16 @@ const requestChecks: {
     const audio = checkHelperPath(raw.audio);
     const language = checkLanguageTag(raw.language);
     if (!audio || !language) return null;
-    if (raw.vocabulary === undefined) return { audio, language };
+    if (raw.words !== undefined && typeof raw.words !== 'boolean') return null;
+    const words = raw.words === true ? { words: true } : {};
+    if (raw.vocabulary === undefined) return { audio, language, ...words };
     const vocabulary = texts(
       raw.vocabulary,
       LIMITS.vocabulary,
       LIMITS.vocabularyWord,
       Infinity,
     );
-    return vocabulary ? { audio, language, vocabulary } : null;
+    return vocabulary ? { audio, language, vocabulary, ...words } : null;
   },
 
   'speech-language': (raw) => {
@@ -825,14 +831,35 @@ export function checkHelperResult<C extends HelperCommand>(
   )(raw, request);
 }
 
-function segment(raw: Json): HelperSegment | null {
+/** A line's words, each with its times; null where any isn't one. */
+function words(value: unknown): HelperWord[] | null {
+  if (!Array.isArray(value) || value.length > LIMITS.words) return null;
+  const checked: HelperWord[] = [];
+  for (const one of value) {
+    if (!isObject(one)) return null;
+    const text = string(one.text, LIMITS.word);
+    const start = number(one.start, 0, 1e7);
+    const end = number(one.end, 0, 1e7);
+    if (text === null || start === null || end === null || end < start) {
+      return null;
+    }
+    checked.push({ text, start, end });
+  }
+  return checked;
+}
+
+/** A line of transcript; its words only where they were asked for, as
+ *  any others aren't wanted. */
+function segment(raw: Json, wantWords: boolean): HelperSegment | null {
   const start = number(raw.start, 0, 1e7);
   const end = number(raw.end, 0, 1e7);
   const text = string(raw.text, LIMITS.text);
   if (start === null || end === null || text === null || end < start) {
     return null;
   }
-  return { start, end, text };
+  if (!wantWords || raw.words === undefined) return { start, end, text };
+  const heard = words(raw.words);
+  return heard ? { start, end, text, words: heard } : null;
 }
 
 /** An error's message, with control characters taken out and cut short:
@@ -871,7 +898,10 @@ export function parseHelperLine<C extends HelperCommand>(
     }
     case 'segment': {
       if (command !== 'transcribe') return null;
-      const checked = segment(raw);
+      const checked = segment(
+        raw,
+        (request as HelperRequests['transcribe']).words === true,
+      );
       return checked ? { type: 'segment', ...checked } : null;
     }
     case 'result': {

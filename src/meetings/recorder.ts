@@ -37,6 +37,7 @@ import type { EngineOffer } from '../../shared/engines';
 import type {
   HelperRequests,
   HelperSegment,
+  HelperWord,
 } from '../../shared/helper/protocol';
 import { CAPTURE_RATE } from '../../shared/helper/protocol';
 import {
@@ -70,6 +71,14 @@ import {
   transcriptText,
 } from '../../shared/meetings/transcript';
 import type { LibraryRecording } from '../../shared/recordings/library';
+import {
+  MAX_WORDS,
+  shiftWords,
+  type TimedWord,
+  tidyWords,
+  type WordTimes,
+  wrongScript,
+} from '../../shared/text/words';
 import type { SavedFile } from '../../shared/types';
 import type { HelperRunOptions } from '../helper/run';
 import type { RecordingsLibrary } from '../recordings/library';
@@ -164,6 +173,9 @@ class Meeting {
    *  time. */
   folder: Promise<string> | null = null;
   files = 0;
+  /** Each word heard, with its times from the start, in the order the
+   *  pieces were written. */
+  readonly words: TimedWord[] = [];
 
   constructor(
     readonly owner: OwnerKey,
@@ -186,6 +198,26 @@ class Meeting {
 
   get title(): string {
     return meetingName(new Date(this.started));
+  }
+
+  /** Adds a piece's words, up to the most a transcript keeps. */
+  keepWords(words: readonly TimedWord[]): void {
+    const room = MAX_WORDS - this.words.length;
+    if (room > 0) this.words.push(...words.slice(0, room));
+  }
+
+  /** The meeting's words with their times, in the order they were said,
+   *  to be kept beside its transcript; none where none were heard, or the
+   *  engine wrote them in another script. */
+  wordTimes(): WordTimes | undefined {
+    if (!this.engine || this.words.length === 0) return undefined;
+    // Both sides of a meeting are heard at once, so their words are put in
+    // the order they were said.
+    const words = tidyWords([...this.words].sort((a, b) => a.start - b.start));
+    if (words.length === 0 || wrongScript(this.language, words)) {
+      return undefined;
+    }
+    return { words, language: this.language, engine: this.engine.id };
   }
 }
 
@@ -335,8 +367,9 @@ export class MeetingRecorder {
     meeting.writing = meeting.writing.then(async () => {
       try {
         if (meeting.stopper.signal.aborted) return;
-        const text = await this.write(meeting, piece);
+        const { text, words } = await this.write(meeting, piece);
         if (meeting.stopper.signal.aborted) return;
+        meeting.keepWords(words);
         const toMs = (samples: number) =>
           Math.round((samples / CAPTURE_RATE) * 1000);
         const line = meeting.transcript.add({
@@ -358,17 +391,22 @@ export class MeetingRecorder {
     });
   }
 
-  /** The words the engine hears in one piece. */
-  private async write(meeting: Meeting, piece: SpeechPiece): Promise<string> {
+  /** The words the engine hears in one piece, and each word with its
+   *  times from the start of the meeting. */
+  private async write(
+    meeting: Meeting,
+    piece: SpeechPiece,
+  ): Promise<{ text: string; words: TimedWord[] }> {
     const engines = this.deps.engines;
     const engine = meeting.engine;
-    if (!engines || !engine) return '';
+    if (!engines || !engine) return { text: '', words: [] };
     const file = await this.soundFile(
       meeting,
       wavOf(piece.samples, CAPTURE_RATE),
     );
     try {
       const segments: HelperSegment[] = [];
+      const heard: HelperWord[] = [];
       await engines.transcribe(
         engine.id,
         {
@@ -377,14 +415,19 @@ export class MeetingRecorder {
           ...(meeting.vocabulary.length > 0 && {
             vocabulary: meeting.vocabulary,
           }),
+          words: true,
         },
         {
           signal: meeting.stopper.signal,
           inputSeconds: piece.samples.length / CAPTURE_RATE,
           onSegment: (segment) => segments.push(segment),
+          onWords: (words) => heard.push(...words),
         },
       );
-      return pieceText(segments);
+      return {
+        text: pieceText(segments),
+        words: shiftWords(tidyWords(heard), piece.start / CAPTURE_RATE),
+      };
     } finally {
       await rm(file, { force: true });
     }
@@ -496,7 +539,11 @@ export class MeetingRecorder {
       };
     }
     try {
-      await this.deps.library.keepText(recording.title, text);
+      await this.deps.library.keepText(
+        recording.title,
+        text,
+        meeting.wordTimes(),
+      );
       return {
         recording,
         take: null,

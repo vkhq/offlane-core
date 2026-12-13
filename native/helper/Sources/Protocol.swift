@@ -44,8 +44,10 @@ enum Output {
     write(["type": "progress", "fraction": fraction.map { min(max($0, 0), 1) } ?? NSNull()])
   }
 
-  static func segment(start: Double, end: Double, text: String) {
-    write(["type": "segment", "start": start, "end": end, "text": text])
+  static func segment(start: Double, end: Double, text: String, words: [[String: Any]]? = nil) {
+    var line: [String: Any] = ["type": "segment", "start": start, "end": end, "text": text]
+    if let words { line["words"] = words }
+    write(line)
   }
 
   static func result(_ value: [String: Any]) {

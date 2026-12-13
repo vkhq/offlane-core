@@ -18,6 +18,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import type { LibraryRecording } from '../../shared/recordings/library';
+import { readWordTimes } from '../../shared/text/words';
 import { RecordingsLibrary } from '../../src/recordings/library';
 import { ffmpeg, noFfmpeg, probe, tone } from '../fixtures/media';
 import { freshDir } from '../fixtures/texts';
@@ -332,6 +333,53 @@ describe('keeping a transcript beside a recording', () => {
       readFileSync(path.join(folder, 'Meeting 2.txt'), 'utf8'),
       'Said.',
     );
+  });
+
+  test('its words with their times are kept beside it, under its name', async () => {
+    const { library, folder } = world();
+    const times = {
+      words: [{ text: 'Said.', start: 0.5, end: 1 }],
+      language: 'en-GB',
+      engine: 'macos',
+    };
+    await library.keepText('Meeting', 'Said.', times);
+    assert.deepEqual(
+      readWordTimes(
+        readFileSync(path.join(folder, 'Meeting.words.json'), 'utf8'),
+      ),
+      times,
+    );
+    assert.deepEqual(titles((await library.list(null, 50)).recordings), []);
+  });
+
+  test('words left from before are never taken for a new transcript’s', async () => {
+    const { library, folder } = world();
+    writeFileSync(path.join(folder, 'Meeting.words.json'), 'Old.');
+    await library.keepText('Meeting', 'Said.', {
+      words: [{ text: 'Said.', start: 0, end: 1 }],
+      language: 'en',
+      engine: 'macos',
+    });
+    assert.equal(
+      readFileSync(path.join(folder, 'Meeting.words.json'), 'utf8'),
+      'Old.',
+    );
+    assert.equal(existsSync(path.join(folder, 'Meeting.txt')), false);
+    assert.equal(
+      readFileSync(path.join(folder, 'Meeting 2.txt'), 'utf8'),
+      'Said.',
+    );
+    assert.ok(
+      readWordTimes(
+        readFileSync(path.join(folder, 'Meeting 2.words.json'), 'utf8'),
+      ),
+    );
+  });
+
+  test('without words, no words file', async () => {
+    const { library, folder } = world();
+    await library.keepText('Meeting', 'Said.');
+    assert.deepEqual(readdirSync(folder), ['Meeting.txt']);
   });
 
   test('with no folder chosen, or a title that can’t be a name, it is refused', async () => {

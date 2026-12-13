@@ -16,6 +16,10 @@
 //                     writes a JSON file that isn't JSON
 //   silence           hears only "[BLANK_AUDIO]"
 //
+// Given --output-json-full, the JSON has each line's pieces of words too,
+// with the alignment time of each where --dtw is given, as the real one
+// writes them.
+//
 // FAKE_WHISPER_LOG names a file each run's arguments are added to, as a
 // JSON line with when it started and ended, so tests can see what was
 // sent and that no two ran at once. FAKE_WHISPER_DETECTED is the language
@@ -65,6 +69,37 @@ const heard =
   mode === 'silence' ? [{ from: 0, to: 2000, text: ' [BLANK_AUDIO]' }] : lines;
 const detected =
   language === 'auto' ? (process.env.FAKE_WHISPER_DETECTED ?? 'en') : language;
+const full = args.includes('--output-json-full');
+const aligned = args.includes('--dtw');
+/** A line's pieces: where it starts, each word then its full stop, and
+ *  where it ends; each word's piece ends an even share of the line in. */
+const tokensOf = (line) => {
+  const words = line.text.trim().split(' ');
+  const share = (line.to - line.from) / words.length;
+  const tokens = [{ text: '[_BEG_]', id: 50364, p: 1, t_dtw: -1 }];
+  for (const [index, word] of words.entries()) {
+    const end = Math.round(line.from + share * (index + 1));
+    const bare = word.replace(/[.,]$/, '');
+    tokens.push({
+      text: ` ${bare}`,
+      offsets: { from: Math.round(line.from + share * index), to: end },
+      id: 100 + index,
+      p: 0.9,
+      t_dtw: aligned ? Math.round(end / 10) : -1,
+    });
+    if (bare !== word) {
+      tokens.push({
+        text: word.slice(-1),
+        offsets: { from: end, to: end },
+        id: 13,
+        p: 0.9,
+        t_dtw: aligned ? Math.round(end / 10) : -1,
+      });
+    }
+  }
+  tokens.push({ text: `[_TT_${line.to / 20}]`, id: 50400, p: 1, t_dtw: -1 });
+  return tokens;
+};
 const json = {
   systeminfo: 'fake',
   model: { type: 'fake' },
@@ -74,6 +109,7 @@ const json = {
     timestamps: { from: clock(line.from), to: clock(line.to) },
     offsets: { from: line.from, to: line.to },
     text: line.text,
+    ...(full && { tokens: tokensOf(line) }),
   })),
 };
 

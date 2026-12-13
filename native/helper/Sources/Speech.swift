@@ -47,11 +47,31 @@ enum SpeechCommands {
     return await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == wanted }
   }
 
-  /** The words in a sound file, as timed segments, said as they are found. */
+  /** Each word of a result with its times, from the time range macOS
+   *  puts on each run of its text. Runs without one, or with nothing but
+   *  spaces, are passed over; the core joins punctuation to its word. */
+  @available(macOS 26.0, *)
+  private static func words(_ text: AttributedString) -> [[String: Any]] {
+    var words: [[String: Any]] = []
+    for run in text.runs {
+      guard let range = run.audioTimeRange else { continue }
+      let word = String(text[run.range].characters)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      let start = range.start.seconds
+      let end = range.end.seconds
+      guard !word.isEmpty, start.isFinite, end.isFinite else { continue }
+      words.append(["text": word, "start": max(start, 0), "end": max(end, start, 0)])
+    }
+    return words
+  }
+
+  /** The words in a sound file, as timed segments, said as they are found;
+   *  with `words`, each segment's words and their times too. */
   static func transcribe(_ request: [String: Any]) async throws -> [String: Any] {
     guard let path = request["audio"] as? String, let tag = request["language"] as? String else {
       throw HelperFailure(.failed, "Offlane's helper wasn't told what to transcribe.")
     }
+    let wantWords = request["words"] as? Bool ?? false
     guard #available(macOS 26.0, *) else {
       throw HelperFailure(.unsupportedOS, "Transcribing needs macOS 26 or later.")
     }
@@ -90,7 +110,9 @@ enum SpeechCommands {
         let start = max(result.range.start.seconds, 0)
         let end = max(result.range.end.seconds, start)
         if !text.isEmpty, start.isFinite, end.isFinite {
-          Output.segment(start: start, end: end, text: text)
+          Output.segment(
+            start: start, end: end, text: text,
+            words: wantWords ? SpeechCommands.words(result.text) : nil)
         }
         if seconds > 0, end.isFinite { Output.progress(min(end / seconds, 0.99)) }
       }
