@@ -300,6 +300,8 @@ import { isDownFeature } from './system/isDown';
 import { ReadList } from './system/readList';
 import { cameFromFeature } from './system/cameFrom';
 import { wakesFeature } from './system/wakes';
+import { crashesFeature } from './system/crashes';
+import { REPORTS_FOLDER } from '../../shared/system/crashes';
 import {
   PMSET_LOG_ARGS,
   WAKES_LIMIT_MS,
@@ -1916,6 +1918,17 @@ export function createLauncherService(
     new ReadList({ views, byHand });
   const cameFromList = readList();
   const wakesList = readList();
+  const crashesList = readList();
+  /** Opens a file, and the panel goes. */
+  const openFile = async (file: string): Promise<RunResult> => {
+    await fx.now({ kind: 'open', path: file });
+    return { kind: 'done', hide: true };
+  };
+  /** Shows a file in Finder, and the panel goes. */
+  const revealFile = (file: string): RunResult => {
+    fx.add({ kind: 'hide' }, { kind: 'reveal', paths: [file] });
+    return { kind: 'done', hide: true };
+  };
   /** What a reading program prints, once a row is run; never in the
    *  tests' hidden mode. It rejects where the program ends with a status
    *  that isn't 0. */
@@ -1950,6 +1963,7 @@ export function createLauncherService(
     macSlow,
     cameFromList,
     wakesList,
+    crashesList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -1970,6 +1984,7 @@ export function createLauncherService(
     macSlow.clear();
     cameFromList.clear();
     wakesList.clear();
+    crashesList.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2150,6 +2165,27 @@ export function createLauncherService(
         locale: deps.locale,
         copy: copyAnswer,
         list: wakesList,
+      }),
+      // What Crashed: the names in the person's own reports folder, read
+      // only once its row is run; nothing inside a report is read.
+      crashed: crashesFeature({
+        files: async () => {
+          if (deps.hidden) throw new Error('Nothing is read here');
+          return readdir(path.join(deps.home, REPORTS_FOLDER)).catch(
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === 'ENOENT') return [];
+              throw error;
+            },
+          );
+        },
+        pathOf: (file) =>
+          path.join(deps.home, REPORTS_FOLDER, path.basename(file)),
+        open: openFile,
+        reveal: revealFile,
+        now: Date.now,
+        timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+        locale: deps.locale,
+        list: crashesList,
       }),
     },
     locale: deps.locale,

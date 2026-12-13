@@ -23,6 +23,7 @@ import { MAC_DETAILS } from './macDetails';
 import { IS_DOWN } from './isDown';
 import { CAME_FROM } from './cameFrom';
 import { WAKES } from './wakes';
+import { CRASHES } from './crashes';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -51,4 +52,5 @@ export const CARDS: readonly Card[] = [
   IS_DOWN,
   CAME_FROM,
   WAKES,
+  CRASHES,
 ];
