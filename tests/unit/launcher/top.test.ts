@@ -410,6 +410,15 @@ describe('the view', () => {
     assert.deepEqual(one.watched, [true, false]);
   });
 
+  test('another order asked for with ⌘P is shown at once', async () => {
+    const one = setup();
+    const { viewId } = viewOf(one.top.open());
+    await one.emit();
+    assert.equal(one.lastCells()[0].title, 'Visual Studio Code');
+    const sections = await one.views.searchGrid(viewId, '', 'cpu');
+    assert.equal(sections[0].cells[0].title, 'Google Chrome');
+  });
+
   test('the order holds for a while after any key', async () => {
     const one = setup();
     const { viewId } = viewOf(one.top.open());
