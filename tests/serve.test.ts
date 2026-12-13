@@ -55,6 +55,7 @@ import { addPadMethods } from '../src/methods/pad';
 import { addRecipeMethods } from '../src/methods/recipes';
 import { addAppRecipeMethods } from '../src/methods/recipesForApps';
 import { addRuleMethods } from '../src/methods/rules';
+import { addShortcutMethods } from '../src/methods/shortcuts';
 import { addTidyMethods } from '../src/methods/tidy';
 import {
   chooseVerifyPeer,
@@ -1214,6 +1215,16 @@ describe('the API schema', { timeout: 60_000 }, () => {
         get: () => () => assert.fail('never run'),
       }),
     });
+    // And Shortcuts' actions, which run recipes.
+    addShortcutMethods(core.registry, {
+      tasks: new Proxy(
+        {} as Parameters<typeof addShortcutMethods>[1]['tasks'],
+        {
+          get: () => () => assert.fail('never run'),
+        },
+      ),
+      recipes: { list: () => assert.fail('never run') },
+    });
     // And Disk Tidy's, which come with it too.
     const never = new Proxy(
       {},
@@ -1240,11 +1251,17 @@ describe('the API schema', { timeout: 60_000 }, () => {
     // which is checked before params, so nothing runs.
     const app: Principal = { kind: 'app' };
     const grant: Principal = { kind: 'grant', grant: 'g', name: 'G' };
+    const shortcuts: Principal = { kind: 'shortcuts' };
     for (const name of names) {
       const scope = schema.methods[name].scope as Scope;
       assert.ok(allScopes.includes(scope), name);
       const ctx = (held: Scope[]): CallContext => ({
-        principal: scope === 'files.granted' ? grant : app,
+        principal:
+          scope === 'files.granted'
+            ? grant
+            : scope === 'shortcuts'
+              ? shortcuts
+              : app,
         scopes: new Set(held),
         owner: ownerKey('schema', '0'),
         signal: AbortSignal.abort(),
@@ -1295,7 +1312,14 @@ describe('the API schema', { timeout: 60_000 }, () => {
       'cli',
       'launcher',
       'mcp',
+      'shortcuts',
     ]);
+    assert.deepEqual(clients.shortcuts.scopes, ['catalog.read', 'shortcuts']);
+    assert.equal(clients.shortcuts.principal, 'shortcuts');
+    assert.equal(clients.shortcuts.key, false);
+    assert.equal(clients.shortcuts.proof, true);
+    assert.match(clients.shortcuts.program, /\.shortcuts/);
+    assert.ok(!clients.app.scopes.includes('shortcuts'));
     assert.deepEqual(clients.launcher.scopes, ['catalog.read', 'launcher']);
     assert.equal(clients.launcher.principal, 'launcher');
     assert.equal(clients.launcher.key, false);
@@ -1309,6 +1333,7 @@ describe('the API schema', { timeout: 60_000 }, () => {
       assert.equal(clients[kind].proof, false);
       // No grant ever holds the launcher, whatever it lists.
       assert.ok(!clients[kind].scopes.includes('launcher'), kind);
+      assert.ok(!clients[kind].scopes.includes('shortcuts'), kind);
     }
     assert.equal(development.variable, 'OFFLANE_DEV_SECRET');
     assert.equal(development.file, DEV_SECRET_FILE);
@@ -1325,6 +1350,14 @@ describe('the API schema', { timeout: 60_000 }, () => {
     assert.ok(!('group' in launcherSecret));
     assert.match(launcherSecret.description, /never the app's/);
     assert.match(launcherSecret.description, /kSecUseAuthenticationUIFail/);
+    const { shortcutsSecret } = schema.connection;
+    assert.equal(shortcutsSecret.service, 'app.offlane.shortcuts-secret');
+    assert.equal(shortcutsSecret.account, 'shortcuts');
+    assert.equal(shortcutsSecret.keychain, 'login');
+    assert.equal(
+      shortcutsSecret.extension,
+      'Contents/Extensions/Offlane Shortcuts.appex',
+    );
   });
 
   test('holds a message to its method, both ways', () => {

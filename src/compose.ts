@@ -101,6 +101,8 @@ import { addRecipeMethods } from './methods/recipes';
 import { addAppRecipeMethods } from './methods/recipesForApps';
 import { addRuleMethods } from './methods/rules';
 import { RULES_TOPIC } from '../shared/rules/types';
+import { addShortcutMethods } from './methods/shortcuts';
+import { ShortcutTasks } from './shortcuts/tasks';
 import type { RecipeTool, RecipeTools } from '../shared/recipes/check';
 import { addTidyMethods } from './methods/tidy';
 import { toolRows } from './launcher/ordered';
@@ -1707,6 +1709,16 @@ export function composeCore(options: ComposeOptions): Core {
     // Folder rules too, with a ping whenever one or its log changes.
     addRuleMethods(registry, { rules: service.folderRules });
     service.folderRules.on('changed', () => hub.emit(RULES_TOPIC, null));
+    // Offlane's actions in Shortcuts run as recipe runs do, on files the
+    // extension hands over into a folder of their own.
+    addShortcutMethods(registry, {
+      tasks: new ShortcutTasks({
+        dir: path.join(userData, 'shortcuts'),
+        runs: service.recipeRuns,
+        recipes: service.recipes,
+      }),
+      recipes: service.recipes,
+    });
     // Disk Tidy's parts are the service's, as it knows the apps.
     addTidyMethods(registry, { tidy: service.tidy });
     // The switches that changed the Mac before Tweaks, which the launcher

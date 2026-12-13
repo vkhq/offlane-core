@@ -51,6 +51,7 @@ const MAX_TEXT = 256;
 const FIRST_PARTY_NAMES = {
   app: 'Offlane',
   launcher: 'Offlane Launcher',
+  shortcuts: 'Offlane for Shortcuts',
 } as const;
 
 /** Whether a build of Offlane is a signed, packaged one or a developer's. */
@@ -107,6 +108,13 @@ export type HandshakeEnv = {
    * core has none, and then the launcher is turned away.
    */
   launcherSecret?: () => Promise<Uint8Array>;
+  /**
+   * The secret of Offlane's extension for Shortcuts, kept in a Keychain
+   * group the sandboxed extension can read. Asked only by a packaged core,
+   * and only when a client says it is that extension; absent, it is turned
+   * away.
+   */
+  shortcutsSecret?: () => Promise<Uint8Array>;
   /**
    * The development secret beside the socket. Asked only by a development
    * core; a packaged core never reads it. Null when there is none.
@@ -289,6 +297,7 @@ const PEER_FOR: Readonly<Record<PeerRequirement, PeerCode>> = {
   offlane: 'own',
   bridge: 'bridge',
   launcher: 'launcher',
+  shortcuts: 'shortcuts',
 };
 
 /**
@@ -438,22 +447,24 @@ export async function handshake(
     principal = { kind: 'grant', grant: found.id, name: found.name };
     granted = found.scopes;
   } else {
-    // A kind with no key is one of Offlane's own programs: the app or the
-    // launcher. The signature check alone can be fooled by a program that
+    // A kind with no key is one of Offlane's own programs: the app, the
+    // launcher or the extension for Shortcuts. The signature check alone can be fooled by a program that
     // connects and then becomes one of them, so a packaged core also asks
     // for the answer to its challenge, which needs a secret only Offlane's
     // own signed programs can read from the Keychain. The launcher is held
     // to it as the app is: what it may reach (clipboard history, snippets,
     // scripts) is no less worth taking. Each answers with its own secret,
-    // never the other's, so a launcher that was taken over can't pass as the
-    // app. In a development core the development secret stands for both.
+    // never another's, so a launcher or extension that was taken over can't
+    // pass as the app. In a development core the development secret stands for both.
     if (hello.key !== undefined) refuse('bad-hello');
     if (env.packaged) {
       if (hello.proof === undefined) refuse('proof');
       const secret =
         kind.principal === 'launcher'
           ? await env.launcherSecret?.()
-          : await env.appSecret();
+          : kind.principal === 'shortcuts'
+            ? await env.shortcutsSecret?.()
+            : await env.appSecret();
       if (
         !secret ||
         !proofMatches(secret, context.nonce, context.connection, hello.proof)
@@ -462,7 +473,9 @@ export async function handshake(
       }
     }
     principal =
-      kind.principal === 'launcher' ? { kind: 'launcher' } : { kind: 'app' };
+      kind.principal === 'launcher' || kind.principal === 'shortcuts'
+        ? { kind: kind.principal }
+        : { kind: 'app' };
   }
 
   const held = scopesFor(principal, granted);

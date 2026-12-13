@@ -20,6 +20,7 @@ import {
   peerAddonPath,
   peerFrom,
   requirementsFor,
+  SHORTCUTS_SUFFIX,
   signerFrom,
   verifyPeerWith,
   type PeerAddon,
@@ -30,7 +31,13 @@ const ID = 'app.offlane.desktop';
 const OWN = `anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "${ID}"`;
 const BRIDGE = `anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "${ID}.mcp"`;
 const LAUNCHER = `anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "app.offlane.launcher"`;
-const ALL = { own: OWN, bridge: BRIDGE, launcher: LAUNCHER };
+const SHORTCUTS = `anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "${ID}.shortcuts"`;
+const ALL = {
+  own: OWN,
+  bridge: BRIDGE,
+  launcher: LAUNCHER,
+  shortcuts: SHORTCUTS,
+};
 
 const socketWithFd = (fd: unknown) =>
   ({ _handle: { fd } }) as unknown as Socket;
@@ -61,8 +68,13 @@ test('the requirements name each program exactly, from the core’s signer', () 
   assert.deepEqual(requirementsFor({ team: TEAM, id: ID }), ALL);
   assert.equal(BRIDGE_SUFFIX, '.mcp');
   assert.equal(LAUNCHER_ID, 'app.offlane.launcher');
-  const { own, bridge, launcher } = requirementsFor({ team: TEAM, id: ID });
+  assert.equal(SHORTCUTS_SUFFIX, '.shortcuts');
+  const { own, bridge, launcher, shortcuts } = requirementsFor({
+    team: TEAM,
+    id: ID,
+  });
   // Never "one of ours": each requirement admits one program alone.
+  assert.doesNotMatch(shortcuts, /\bor\b/);
   assert.doesNotMatch(own, /\bor\b/);
   assert.doesNotMatch(bridge, /\bor\b/);
   assert.doesNotMatch(launcher, /\bor\b/);
@@ -133,43 +145,54 @@ test('nothing that could change a requirement’s meaning gets into one', () => 
 test('a peer is our own binary, the bridge or the launcher only when it passes that one', () => {
   const peer = (passes: unknown, valid: unknown = true) =>
     peerFrom({ uid: 501, pid: 812, pidversion: 3, valid, passes, status: 0 });
-  assert.deepEqual(peer([true, false, false]), {
+  assert.deepEqual(peer([true, false, false, false]), {
     uid: 501,
     pid: 812,
     code: 'own',
   });
-  assert.deepEqual(peer([false, true, false]), {
+  assert.deepEqual(peer([false, true, false, false]), {
     uid: 501,
     pid: 812,
     code: 'bridge',
   });
-  assert.deepEqual(peer([false, false, true]), {
+  assert.deepEqual(peer([false, false, true, false]), {
     uid: 501,
     pid: 812,
     code: 'launcher',
   });
-  assert.equal(peer([false, false, false])?.code, 'unknown');
+  assert.deepEqual(peer([false, false, false, true]), {
+    uid: 501,
+    pid: 812,
+    code: 'shortcuts',
+  });
+  assert.equal(peer([false, false, false, false])?.code, 'unknown');
   // Two at once can only be a mistake in the requirements: trust none.
   for (const passes of [
-    [true, true, false],
-    [true, false, true],
-    [false, true, true],
-    [true, true, true],
+    [true, true, false, false],
+    [true, false, true, false],
+    [false, true, true, false],
+    [true, true, true, false],
+    [false, false, true, true],
+    [true, false, false, true],
   ]) {
     assert.equal(peer(passes)?.code, 'unknown', JSON.stringify(passes));
   }
   // A signature that doesn't hold is never ours, whatever else it says.
-  assert.equal(peer([true, false, false], false)?.code, 'unknown');
-  assert.equal(peer([false, true, false], null)?.code, 'unknown');
-  assert.equal(peer([false, false, true], false)?.code, 'unknown');
-  assert.equal(peer([false, false, true], 1)?.code, 'unknown');
+  assert.equal(peer([true, false, false, false], false)?.code, 'unknown');
+  assert.equal(peer([false, true, false, false], null)?.code, 'unknown');
+  assert.equal(peer([false, false, true, false], false)?.code, 'unknown');
+  assert.equal(peer([false, false, true, false], 1)?.code, 'unknown');
 });
 
 test('code not recognised carries a note of why, for the log', () => {
   const found = (more: Record<string, unknown>) =>
     peerFrom({ uid: 501, pid: 812, pidversion: 3, ...more })?.note;
   assert.equal(
-    found({ valid: false, status: -67061, passes: [false, false, false] }),
+    found({
+      valid: false,
+      status: -67061,
+      passes: [false, false, false, false],
+    }),
     'its signature doesn’t hold, status -67061; signer not known',
   );
   assert.equal(
@@ -178,12 +201,12 @@ test('code not recognised carries a note of why, for the log', () => {
       status: 0,
       team: TEAM,
       id: 'app.offlane.desktop',
-      passes: [false, false, false],
+      passes: [false, false, false, false],
     }),
     `it meets none of the requirements; signed as app.offlane.desktop by ${TEAM}`,
   );
   assert.equal(
-    found({ valid: true, status: 0, passes: [true, true, false] }),
+    found({ valid: true, status: 0, passes: [true, true, false, false] }),
     'it meets more than one requirement; signer not known',
   );
   // What doesn't read as a team and an identifier isn't repeated.
@@ -193,13 +216,13 @@ test('code not recognised carries a note of why, for the log', () => {
       status: 0,
       team: 'not a team',
       id: 'x"; rm',
-      passes: [false, false, false],
+      passes: [false, false, false, false],
     }),
     'it meets none of the requirements; signer not known',
   );
   // A peer that is recognised needs none.
   assert.equal(
-    found({ valid: true, status: 0, passes: [true, false, false] }),
+    found({ valid: true, status: 0, passes: [true, false, false, false] }),
     undefined,
   );
 });
@@ -215,17 +238,23 @@ test('a malformed answer about a peer is not read', () => {
     { uid: '501', pid: 1, valid: true, passes: [true, false] },
     { uid: 501, pid: 1, valid: true },
     { uid: 501, pid: 1, valid: true, passes: [true] },
-    // Asked about three programs, an answer about two or four can't be
+    // Asked about four programs, an answer about three or five can't be
     // matched to them.
     { uid: 501, pid: 1, valid: true, passes: [false, true] },
-    { uid: 501, pid: 1, valid: true, passes: [false, false, true, false] },
-    { uid: 501, pid: 1, valid: true, passes: ['true', false, false] },
-    { uid: 501, pid: 1, valid: true, passes: [false, false, 1] },
+    { uid: 501, pid: 1, valid: true, passes: [false, false, true] },
     {
       uid: 501,
       pid: 1,
       valid: true,
-      passes: { 0: true, 1: false, 2: false, length: 3 },
+      passes: [false, false, false, true, false],
+    },
+    { uid: 501, pid: 1, valid: true, passes: ['true', false, false, false] },
+    { uid: 501, pid: 1, valid: true, passes: [false, false, 1, false] },
+    {
+      uid: 501,
+      pid: 1,
+      valid: true,
+      passes: { 0: true, 1: false, 2: false, 3: false, length: 4 },
     },
   ];
   for (const found of bad) {
@@ -248,7 +277,12 @@ test('the check asks about the socket’s descriptor at once, with every require
   const verify = verifyPeerWith(
     fakeAddon(
       {
-        peerOf: { uid: 501, pid: 9, valid: true, passes: [false, true, false] },
+        peerOf: {
+          uid: 501,
+          pid: 9,
+          valid: true,
+          passes: [false, true, false, false],
+        },
       },
       calls,
     ),
@@ -256,7 +290,7 @@ test('the check asks about the socket’s descriptor at once, with every require
   );
   const pending = verify(socketWithFd(12));
   // Asked during the call, not after a turn of the event loop.
-  assert.deepEqual(calls.peerOf, [[12, [OWN, BRIDGE, LAUNCHER]]]);
+  assert.deepEqual(calls.peerOf, [[12, [OWN, BRIDGE, LAUNCHER, SHORTCUTS]]]);
   assert.deepEqual(await pending, { uid: 501, pid: 9, code: 'bridge' });
 });
 
@@ -275,7 +309,12 @@ test('the native check exists only for a core that is signed and passes its own 
       {
         self: signed,
         checkSelf: true,
-        peerOf: { uid: 501, pid: 5, valid: true, passes: [true, false, false] },
+        peerOf: {
+          uid: 501,
+          pid: 5,
+          valid: true,
+          passes: [true, false, false, false],
+        },
       },
       calls,
     ),

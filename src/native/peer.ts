@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Loads the peer identity addon and turns what it finds into the first gate's
 // answer: whose code is on the other end of a connection. The core's own
-// signature names the programs it trusts, Offlane's own binary, its bridge
-// and its launcher, so their requirements are made from it at run time and
+// signature names the programs it trusts, Offlane's own binary, its bridge,
+// its launcher and its extension for Shortcuts, so their requirements are made from it at run time and
 // never go stale when the team or the bundle changes. Where the addon doesn't load
 // (anywhere but a Mac) or the core isn't signed by a team, there is no
 // native check at all, and the caller is told so with null.
@@ -124,10 +124,19 @@ export function signerFrom(found: unknown): Signer | null {
 }
 
 /** The code requirement for each program the core trusts. */
-export type Requirements = { own: string; bridge: string; launcher: string };
+export type Requirements = {
+  own: string;
+  bridge: string;
+  launcher: string;
+  shortcuts: string;
+};
 
 /** The bridge's identifier is the app's with this after it. */
 export const BRIDGE_SUFFIX = '.mcp';
+
+/** The extension for Shortcuts, inside the app, is named as the bridge is:
+ *  the app's identifier with this after it. */
+export const SHORTCUTS_SUFFIX = '.shortcuts';
 
 /**
  * The launcher's own identifier. It is an app of its own, not a part of the
@@ -152,6 +161,7 @@ export function requirementsFor(signer: Signer): Requirements {
     own: requirementOf(signer.team, signer.id),
     bridge: requirementOf(signer.team, signer.id + BRIDGE_SUFFIX),
     launcher: requirementOf(signer.team, LAUNCHER_ID),
+    shortcuts: requirementOf(signer.team, signer.id + SHORTCUTS_SUFFIX),
   };
 }
 
@@ -163,11 +173,12 @@ const ASKED: readonly Exclude<PeerCode, 'unknown'>[] = [
   'own',
   'bridge',
   'launcher',
+  'shortcuts',
 ];
 
 /**
  * The peer as the first gate sees it, from what the addon's `peerOf` found
- * when asked with `[own, bridge, launcher]`. Its code names a program only
+ * when asked with `[own, bridge, launcher, shortcuts]`. Its code names a program only
  * when its signature holds and it passes exactly that one requirement;
  * anything else, two or more included, is `unknown`, with a note of why for
  * the log. Null when the answer can't be read.

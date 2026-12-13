@@ -10,13 +10,23 @@ export type Principal =
   /** Offlane's launcher, with a connection of its own: its search, actions
    *  and the tool list, nothing more. */
   | { kind: 'launcher' }
+  /** Offlane's actions in Apple's Shortcuts, from an extension inside the
+   *  app: the recipes and tools it runs on files it hands over, nothing
+   *  of the person's data beside. */
+  | { kind: 'shortcuts' }
   /** An AI app or the command line, let in by a grant the person made. */
   | { kind: 'grant'; grant: string; name: string };
 
 export type PrincipalKind = Principal['kind'];
 
 /** What a client says it is when it connects. */
-export const clientKinds = ['app', 'launcher', 'mcp', 'cli'] as const;
+export const clientKinds = [
+  'app',
+  'launcher',
+  'mcp',
+  'cli',
+  'shortcuts',
+] as const;
 export type ClientKind = (typeof clientKinds)[number];
 
 export const isClientKind = (value: unknown): value is ClientKind =>
@@ -25,10 +35,10 @@ export const isClientKind = (value: unknown): value is ClientKind =>
 
 /**
  * Which signed program a client's process must be before it may claim a
- * kind: Offlane's own binary, Offlane's launcher, or Offlane's bridge (which
- * the command line shares).
+ * kind: Offlane's own binary, Offlane's launcher, Offlane's bridge (which
+ * the command line shares), or Offlane's extension for Shortcuts.
  */
-export type PeerRequirement = 'offlane' | 'launcher' | 'bridge';
+export type PeerRequirement = 'offlane' | 'launcher' | 'bridge' | 'shortcuts';
 
 export type ClientRule = {
   /** What the connection becomes once it is let in. */
@@ -54,6 +64,15 @@ export const clientRules: Readonly<Record<ClientKind, ClientRule>> = {
   },
   mcp: { principal: 'grant', peer: 'bridge', key: true, accepted: true },
   cli: { principal: 'grant', peer: 'bridge', key: true, accepted: true },
+  // Offlane's extension for Shortcuts. It is sandboxed, so it answers the
+  // challenge with a secret of its own, which it reads from a Keychain
+  // group, never the app's or the launcher's.
+  shortcuts: {
+    principal: 'shortcuts',
+    peer: 'shortcuts',
+    key: false,
+    accepted: true,
+  },
 };
 
 /**
@@ -66,18 +85,24 @@ export function clientRule(kind: unknown): ClientRule | null {
   return rule.accepted ? rule : null;
 }
 
-/** The app holds everything except naming files by path, as it uses tokens. */
+/** The app holds everything except naming files by path, as it uses
+ *  tokens, and Shortcuts' actions, which are the extension's alone. */
 const appScopes: readonly Scope[] = scopes.filter(
-  (scope) => scope !== 'files.granted',
+  (scope) => scope !== 'files.granted' && scope !== 'shortcuts',
 );
 
 /** A launcher face needs its own service and the tool list, nothing more. */
 const launcherScopes: readonly Scope[] = ['launcher', 'catalog.read'];
 
+/** Shortcuts' actions need their own methods and the tool list, which
+ *  Run Tool offers to choose from: none of the person's data. */
+const shortcutsScopes: readonly Scope[] = ['shortcuts', 'catalog.read'];
+
 /** The most each kind of principal may ever hold. */
 function ceiling(kind: PrincipalKind): readonly Scope[] {
   if (kind === 'app') return appScopes;
   if (kind === 'launcher') return launcherScopes;
+  if (kind === 'shortcuts') return shortcutsScopes;
   return grantableScopes;
 }
 

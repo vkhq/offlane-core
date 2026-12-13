@@ -54,6 +54,7 @@ import {
   openLauncherSecret,
   type OpenOptions,
 } from './lifecycle/launcherSecret';
+import { openShortcutsSecret } from './lifecycle/shortcutsSecret';
 import {
   afterStop,
   failedStartCode,
@@ -481,6 +482,8 @@ export interface RunCoreDeps {
   /** Finds the launcher's own secret in the Keychain: null in a core run
    *  from a checkout, or where a packaged one can't reach it. */
   launcherSecret: (options: OpenOptions) => Promise<LauncherSecret | null>;
+  /** The same for Offlane's extension for Shortcuts. */
+  shortcutsSecret: (options: OpenOptions) => Promise<LauncherSecret | null>;
   /** Starts the app on its own, when macOS opened Offlane with no app
    *  connected to show it (see lifecycle/reopen.ts). */
   startApp: () => void;
@@ -579,6 +582,7 @@ export async function runCore(
           packaged: host.packaged,
         })),
     launcherSecret: given.launcherSecret ?? openLauncherSecret,
+    shortcutsSecret: given.shortcutsSecret ?? openShortcutsSecret,
     startApp:
       given.startApp ??
       (() =>
@@ -834,6 +838,15 @@ export async function runCore(
       coreDir: __dirname,
       log: (line) => log.write('info', line),
     });
+    // The same for Offlane's extension for Shortcuts.
+    const shortcutsSecret = await deps.shortcutsSecret({
+      packaged: host.packaged,
+      coreDir: __dirname,
+      log: (line) => log.write('info', line),
+    });
+    const secrets = [launcherSecret, shortcutsSecret].filter(
+      (secret): secret is LauncherSecret => secret !== null,
+    );
     const core = deps.compose({
       dataRoot: userData,
       isPackaged: host.packaged,
@@ -851,9 +864,12 @@ export async function runCore(
       // native launcher's) is the app's to open: passed on as links and
       // files are, and dropped once the core is stopping.
       openPageInApp: (request) => opener.page(request),
-      eraseElsewhere: launcherSecret
-        ? () => launcherSecret.replace()
-        : undefined,
+      eraseElsewhere:
+        secrets.length > 0
+          ? async () => {
+              await Promise.all(secrets.map((secret) => secret.replace()));
+            }
+          : undefined,
     });
     running = { core, server: null, life: null, opener };
     // Start at Login is on by default: the first run turns it on once a
@@ -916,6 +932,9 @@ export async function runCore(
         },
         env: deps.env,
         launcherSecret: launcherSecret ? () => launcherSecret.get() : undefined,
+        shortcutsSecret: shortcutsSecret
+          ? () => shortcutsSecret.get()
+          : undefined,
       });
     }
     // Made the first time a packaged core runs, and only once the socket is
@@ -926,6 +945,12 @@ export async function runCore(
       log.write(
         'warn',
         `The launcher's secret couldn't be made: ${formatWithOptions({}, error)}`,
+      );
+    });
+    shortcutsSecret?.ensure().catch((error: unknown) => {
+      log.write(
+        'warn',
+        `Shortcuts’ secret couldn't be made: ${formatWithOptions({}, error)}`,
       );
     });
     // A quit that came while the socket was being taken stops the core
