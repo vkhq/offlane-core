@@ -47,6 +47,7 @@ import type {
 import type { GridKey, GridSection } from '../../../shared/launcher/views';
 import type { EndNews } from '../../system/endProcess';
 import type { Ports } from '../../system/ports';
+import { type After, Asked } from '../system/asked';
 import type { Ending } from '../system/ending';
 import type { PhraseFeature } from '../system/phrases';
 import {
@@ -81,6 +82,8 @@ export interface PortsListDeps {
   /** Calls `fn` every `ms` until what it answers is called. */
   every?: (fn: () => void, ms: number) => () => void;
   now?: () => number;
+  /** Runs something once, later: a timer, unless a test says. */
+  later?: After;
 }
 
 /** A tile handed out this show. */
@@ -135,7 +138,7 @@ export class PortsList implements ProcessList {
   private readonly news = new Map<number, PortNews>();
   private session: Session | null = null;
   /** The tile whose first press of something asked twice is waiting. */
-  private asked: { id: string; question: string } | null = null;
+  private readonly asked: Asked;
   /** Each port being ended, by its ender id, kept past the panel hiding:
    *  how its ending went is told then as a notification. */
   private readonly ending = new Map<string, PortShown>();
@@ -144,6 +147,7 @@ export class PortsList implements ProcessList {
   private opened = 0;
 
   constructor(private readonly deps: PortsListDeps) {
+    this.asked = new Asked(deps.later);
     deps.ending.listen((news) => this.told(news));
   }
 
@@ -359,7 +363,8 @@ export class PortsList implements ProcessList {
     const tiles = session.hold
       .order(session.shown)
       .filter(({ entry }) => portMatches(entry, session.query))
-      .map((row) => ({
+      .map((row) => ({ row, asks: this.asked.of(row.id) }))
+      .map(({ row, asks }) => ({
         entry: row.entry,
         cell: portCell(row.entry, {
           id: row.id,
@@ -368,7 +373,7 @@ export class PortsList implements ProcessList {
           chain: row.entry.process
             ? familyOf(row.entry.process.pid, session.processes, context)
             : [],
-          ...(this.asked?.id === row.id && { asks: this.asked.question }),
+          ...(asks !== undefined && { asks }),
           ...(this.news.has(row.entry.port) && {
             news: this.news.get(row.entry.port)?.text,
           }),
@@ -444,7 +449,7 @@ export class PortsList implements ProcessList {
     this.session?.hold.key();
     const { entry } = row;
     // Any other press puts back what the first press said.
-    this.asked = null;
+    this.asked.forget();
     switch (run.action) {
       case 'open-local':
         await this.deps.hidePanel();
@@ -493,7 +498,7 @@ export class PortsList implements ProcessList {
       force: action === 'force-end-process',
     });
     if (answer.kind === 'ask') {
-      this.asked = { id: row.id, question: answer.question };
+      this.asked.note(row.id, answer.question, () => this.redrawOpen());
     } else if (answer.kind === 'ending') {
       this.news.delete(row.entry.port);
       this.ending.set(enderId, row.entry);
@@ -586,7 +591,7 @@ export class PortsList implements ProcessList {
     this.rows.clear();
     this.ids.clear();
     this.news.clear();
-    this.asked = null;
+    this.asked.forget();
   }
 }
 
