@@ -547,8 +547,9 @@ export async function runItem(
   request: unknown,
   deps: ActionDeps,
   /** Where it came from: a press in the panel, a hotkey or a link. Only
-   *  the panel may end a process. */
-  from: 'panel' | 'hotkey' | 'link' = 'panel',
+   *  the panel may end a process, so a caller that doesn't say is taken
+   *  for one that may not. */
+  from: 'panel' | 'hotkey' | 'link' = 'link',
 ): Promise<RunResult> {
   const run = checkRunRequest(request, deps.catalog.ids, knownTo(deps));
   if (!run) throw new Error('Unknown item or action');

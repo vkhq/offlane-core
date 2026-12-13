@@ -136,6 +136,12 @@ export class PortsList implements ProcessList {
   private session: Session | null = null;
   /** The tile whose first press of something asked twice is waiting. */
   private asked: { id: string; question: string } | null = null;
+  /** Each port being ended, by its ender id, kept past the panel hiding:
+   *  how its ending went is told then as a notification. */
+  private readonly ending = new Map<string, PortShown>();
+  /** Counts each open and each hide, so a read that ends after either is
+   *  dropped rather than handed out. */
+  private opened = 0;
 
   constructor(private readonly deps: PortsListDeps) {
     deps.ending.listen((news) => this.told(news));
@@ -226,10 +232,14 @@ export class PortsList implements ProcessList {
   /** Copies the first port after `port` that nothing listens on, as a
    *  server reads it. */
   private async copyFreePort(port: number): Promise<RunDone> {
-    const taken = await this.deps.ports.read().then(
-      ({ entries }) => new Set(entries.map((one) => one.port)),
-      () => new Set<number>(),
-    );
+    let taken: Set<number>;
+    try {
+      const { entries } = await this.deps.ports.read();
+      taken = new Set(entries.map((one) => one.port));
+    } catch (error) {
+      console.error('[launcher] The ports couldn’t be read:', error);
+      return note('The ports couldn’t be read');
+    }
     const next = nextFreePort(port, taken);
     if (next === null) return note('There is no free port after it');
     this.deps.copy(portSetting(next));
@@ -244,6 +254,7 @@ export class PortsList implements ProcessList {
   /** Reads the ports and opens them: all, or one port's. */
   async open(port?: number, freeing = false): Promise<RunResult> {
     this.stop();
+    const opened = ++this.opened;
     let read;
     try {
       read = await this.deps.ports.read();
@@ -251,6 +262,9 @@ export class PortsList implements ProcessList {
       console.error('[launcher] The ports couldn’t be read:', error);
       return note('The ports couldn’t be read');
     }
+    // Opened again, or the panel hid, while it read: nothing is handed
+    // out, and nothing is read for it again.
+    if (opened !== this.opened) return { kind: 'done', hide: false };
     const entries = read.entries.filter(
       (one) => port === undefined || one.port === port,
     );
@@ -481,6 +495,7 @@ export class PortsList implements ProcessList {
       this.asked = { id: row.id, question: answer.question };
     } else if (answer.kind === 'ending') {
       this.news.delete(row.entry.port);
+      this.ending.set(enderId, row.entry);
     }
     this.redrawOpen();
     return said;
@@ -493,13 +508,44 @@ export class PortsList implements ProcessList {
   /** How an ending went: the tile it was for says so, and the view is
    *  read again. With the panel hidden, what needs the person is told. */
   private told(news: EndNews): void {
-    const row = [...this.rows.values()].find(
-      (one) =>
-        one.enderId === news.id ||
-        this.news.get(one.entry.port)?.parent?.enderId === news.id,
+    const entry =
+      this.ending.get(news.id) ??
+      [...this.rows.values()].find(
+        (one) =>
+          one.enderId === news.id ||
+          this.news.get(one.entry.port)?.parent?.enderId === news.id,
+      )?.entry;
+    if (!entry) return;
+    // An ending is told once it has gone one way or the other; one that
+    // is still running is told again if asked again.
+    this.ending.delete(news.id);
+    const { port } = entry;
+    // Once the panel has hidden, nothing of this show's is kept for the
+    // next: what happened is only told.
+    const shown = [...this.rows.values()].some(
+      (one) => one.entry.port === port,
     );
-    if (!row) return;
-    const { port } = row.entry;
+    if (shown) this.keepNews(port, news);
+    const session = this.session;
+    if (session) {
+      void this.readAgain(session);
+      return;
+    }
+    if (news.kind === 'still-running') {
+      this.deps.tell(
+        `${news.name} Is Still Running`,
+        'It didn’t end when asked.',
+      );
+    } else if (news.kind === 'came-back') {
+      this.deps.tell(
+        `Port ${port} Is in Use Again`,
+        `${portName(entry)} was started again after it ended.`,
+      );
+    }
+  }
+
+  /** What happened on a port, for its tile while the panel shows. */
+  private keepNews(port: number, news: EndNews): void {
     if (news.kind === 'still-running') {
       this.news.set(port, {
         text: 'It is still running: Force End ends it at once',
@@ -516,22 +562,6 @@ export class PortsList implements ProcessList {
       );
     } else {
       this.news.delete(port);
-    }
-    const session = this.session;
-    if (session) {
-      void this.readAgain(session);
-      return;
-    }
-    if (news.kind === 'still-running') {
-      this.deps.tell(
-        `${news.name} Is Still Running`,
-        'It didn’t end when asked.',
-      );
-    } else if (news.kind === 'came-back') {
-      this.deps.tell(
-        `Port ${row.entry.port} Is in Use Again`,
-        `${portName(row.entry)} was started again after it ended.`,
-      );
     }
   }
 
@@ -551,6 +581,7 @@ export class PortsList implements ProcessList {
   /** The panel has hidden: nothing is read, and no tile runs again. */
   clear(): void {
     this.stop();
+    this.opened += 1;
     this.rows.clear();
     this.ids.clear();
     this.news.clear();

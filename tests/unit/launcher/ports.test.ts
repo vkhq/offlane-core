@@ -157,6 +157,8 @@ function setup() {
     entries = entries.filter((one) => one.process?.pid !== pid);
   };
   let onSignal: (pid: number) => void = kill;
+  /** Holds the ender's waits, while a test does something meanwhile. */
+  let gate: Promise<void> | null = null;
   const ending = new Ending();
   const ender = new ProcessEnder({
     processes: { list: async () => processes },
@@ -176,7 +178,7 @@ function setup() {
         .filter((one) => one.port === port)
         .map((one) => one.process?.pid ?? 0),
     tell: (news) => ending.told(news),
-    wait: async () => {},
+    wait: () => gate ?? Promise.resolve(),
     now: () => NOW,
   });
   ending.use(ender);
@@ -235,6 +237,17 @@ function setup() {
     kill,
     onSignal: (fn: (pid: number) => void) => {
       onSignal = fn;
+    },
+    /** Holds the ender's waits until what it answers is called. */
+    holdWaits: () => {
+      let release = () => {};
+      gate = new Promise((resolve) => {
+        release = () => {
+          gate = null;
+          resolve();
+        };
+      });
+      return release;
     },
   };
 }
@@ -633,6 +646,49 @@ describe('the view', () => {
       cell.keys?.find((key) => key.keys.includes('⌫'))?.action,
       'end-parent',
     );
+  });
+
+  test('a server that comes back once the panel has hidden is told', async () => {
+    const one = setup();
+    const { cells } = pushedCells(await one.ports.open());
+    const id = cells.get('3000')?.id ?? '';
+    await one.run(id, 'end-process');
+    one.onSignal((pid) => {
+      one.kill(pid);
+      const { processes, entries } = machine();
+      const again = made(702, 700, 'node', { script: 'next' });
+      one.set({
+        processes: [...processes.filter((p) => p.pid !== 701), again],
+        entries: [{ ...entries[0], process: again }, ...entries.slice(1)],
+      });
+    });
+    const release = one.holdWaits();
+    await one.run(id, 'end-process');
+    one.ports.clear();
+    one.ender.clear();
+    release();
+    await one.ender.idle();
+    assert.deepEqual(one.told, ['Port 3000 Is in Use Again']);
+    // Nothing of that show is kept for the next.
+    const next = pushedCells(await one.ports.open());
+    assert.doesNotMatch(next.cells.get('3000')?.side?.text ?? '', /came back/);
+  });
+
+  test('opened again while it read: only the last is read on', async () => {
+    const one = setup();
+    const first = one.ports.open();
+    const second = one.ports.open();
+    assert.deepEqual(await first, { kind: 'done', hide: false });
+    assert.equal((await second).kind, 'push');
+    assert.equal(one.ticks.length, 1);
+  });
+
+  test('hidden while it read: nothing is handed out or read again', async () => {
+    const one = setup();
+    const opening = one.ports.open();
+    one.ports.clear();
+    assert.deepEqual(await opening, { kind: 'done', hide: false });
+    assert.equal(one.ticks.length, 0);
   });
 
   test('nothing handed out runs once the panel has hidden', async () => {

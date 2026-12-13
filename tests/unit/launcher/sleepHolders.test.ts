@@ -373,4 +373,12 @@ describe('the list', () => {
       ),
     );
   });
+
+  test('hidden while it read: nothing is handed out', async () => {
+    const one = setup();
+    const opening = one.holders.open();
+    one.holders.clear();
+    assert.deepEqual(await opening, { kind: 'done', hide: false });
+    assert.deepEqual(one.handed, []);
+  });
 });

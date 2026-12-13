@@ -432,6 +432,30 @@ describe('the view', () => {
     assert.deepEqual(one.opened, ['/Applications/Google Chrome.app']);
   });
 
+  test('a row is let go of once what it stood for has ended', async () => {
+    const one = setup();
+    one.top.open();
+    await one.emit();
+    const chrome = one
+      .lastCells()
+      .find(({ title }) => title === 'Google Chrome');
+    assert.ok(chrome);
+    // Chrome quits: neither it nor its helper is read again.
+    const gone = (list: readonly ProcessUsage[] | null) =>
+      (list ?? []).filter(({ pid }) => pid !== 1200 && pid !== 1201);
+    one.setPs(
+      PS.split('\n')
+        .filter((line) => !line.includes('Google Chrome Helper'))
+        .join('\n'),
+    );
+    await one.emit({
+      before: gone(LIVE.before) as ProcessUsage[],
+      after: gone(LIVE.after) as ProcessUsage[],
+      span: LIVE.span,
+    });
+    assert.equal(one.top.has(chrome.id), false);
+  });
+
   test('quitting is asked twice, and never from a link', async () => {
     const one = setup();
     one.top.open();

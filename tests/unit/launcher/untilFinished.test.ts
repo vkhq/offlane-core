@@ -265,4 +265,20 @@ describe('the list', () => {
       }),
     );
   });
+
+  test('hidden while it read: nothing is handed out', async () => {
+    const one = setup();
+    const opening = one.until.open();
+    one.until.clear();
+    assert.deepEqual(await opening, { kind: 'done', hide: false });
+  });
+
+  test('opened again: only the list open now runs', async () => {
+    const one = setup();
+    const first = await one.until.open();
+    assert.ok(first.kind === 'push' && first.view.type === 'list');
+    const old = first.view.sections[0].items[0].id;
+    await one.until.open();
+    assert.equal(one.until.has(old), false);
+  });
 });
