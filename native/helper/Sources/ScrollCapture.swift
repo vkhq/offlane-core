@@ -229,7 +229,8 @@ final class ScrollCapture {
   /** The bar, below the area, or above it where there is no room below,
    *  or inside its foot where there is none either. */
   private func showBar(_ area: CGRect, on screen: NSScreen) {
-    let size = CGSize(width: 360, height: 44)
+    // Room for the widest of its words, "Stop Scrolling" among them.
+    let size = CGSize(width: 440, height: 44)
     let room = screen.visibleFrame
     var origin = CGPoint(x: area.midX - size.width / 2, y: area.minY - 10 - size.height)
     if origin.y < room.minY + 4 { origin.y = area.maxY + 10 }
@@ -453,6 +454,16 @@ final class ScrollBar: NSPanel {
 
   override var canBecomeKey: Bool { true }
 
+  /** Esc and Return, whichever button has the keyboard: a button's own key
+   *  isn't asked in a program that is never in front. */
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown {
+      if event.keyCode == 53 { return cancelled() }
+      if event.keyCode == 36 || event.keyCode == 76 { return finished() }
+    }
+    super.sendEvent(event)
+  }
+
   func build() {
     hidesOnDeactivate = false
     level = .statusBar
@@ -485,15 +496,21 @@ final class ScrollBar: NSPanel {
     done.bezelStyle = .rounded
     done.keyEquivalent = "\r"
 
-    let row = NSStackView(views: [label, scroll, cancel, done])
-    row.orientation = .horizontal
-    row.spacing = 6
-    row.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 8)
-    row.alignment = .centerY
-    row.frame = back.bounds
-    row.autoresizingMask = [.width, .height]
+    // What to do at one end, the buttons at the other, whatever they say.
+    let buttons = NSStackView(views: [scroll, cancel, done])
+    buttons.orientation = .horizontal
+    buttons.spacing = 6
     label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    back.addSubview(row)
+    for view in [label, buttons] as [NSView] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      back.addSubview(view)
+      view.centerYAnchor.constraint(equalTo: back.centerYAnchor).isActive = true
+    }
+    NSLayoutConstraint.activate([
+      label.leadingAnchor.constraint(equalTo: back.leadingAnchor, constant: 14),
+      buttons.trailingAnchor.constraint(equalTo: back.trailingAnchor, constant: -10),
+      label.trailingAnchor.constraint(lessThanOrEqualTo: buttons.leadingAnchor, constant: -10),
+    ])
     contentView = back
     invalidateShadow()
   }
