@@ -64,6 +64,8 @@ export interface ListRead {
 export interface ReadListView {
   title: string;
   searchPlaceholder?: string;
+  /** What its rows are, at the right of each: "Crash", "Device". */
+  label: string;
   /** Said while it reads: "Reading crash reports…". */
   reading: string;
   /** Said where the read failed. */
@@ -149,7 +151,7 @@ export class ReadList implements ProcessList {
       .filter(({ rows }) => rows.length > 0)
       .map(({ title, rows }) => ({
         ...(title && { title }),
-        items: rows.map((row) => this.hand(row)),
+        items: rows.map((row) => this.hand(row, session.view.label)),
       }));
     this.deps.views.patch(session.viewId, {
       op: 'set-items',
@@ -158,7 +160,7 @@ export class ReadList implements ProcessList {
   }
 
   /** A row handed out for this show, under a new id. */
-  private hand(row: ListRow): LauncherItem {
+  private hand(row: ListRow, label?: string): LauncherItem {
     const id = newProcessRowId();
     this.rows.set(id, row);
     return {
@@ -168,6 +170,9 @@ export class ReadList implements ProcessList {
       ...(row.subtitle && { subtitle: row.subtitle }),
       ...(row.command && { command: row.command }),
       ...(row.dimmed && { dimmed: row.dimmed }),
+      ...(row.offers[0] && { enter: row.offers[0].title }),
+      // A row that only says something is called nothing.
+      label: label ?? '',
       actions: row.offers.map(({ action }) => action),
     };
   }

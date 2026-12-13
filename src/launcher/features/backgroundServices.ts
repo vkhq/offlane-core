@@ -177,6 +177,8 @@ export class BackgroundServices implements ProcessList {
           title: serviceName(service),
           subtitle: serviceText(service),
           command: serviceCommand(service),
+          enter: toggleOf(service.state) === 'stop' ? 'Stop' : 'Start',
+          label: 'Service',
           actions: this.offers(service),
         }),
       );

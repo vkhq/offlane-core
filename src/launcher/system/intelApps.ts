@@ -95,6 +95,7 @@ export const intelAppsFeature = (deps: IntelAppsDeps): PhraseFeature => ({
       {
         title: 'Intel Apps',
         searchPlaceholder: 'Search Apps…',
+        label: 'App',
         reading: 'Looking at each app…',
         failed: 'The apps couldn’t be looked at',
       },

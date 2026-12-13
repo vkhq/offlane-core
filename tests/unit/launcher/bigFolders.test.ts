@@ -22,8 +22,10 @@ import type { RunResult } from '../../../shared/launcher/types';
 import type { GridCell, ViewPatch } from '../../../shared/launcher/views';
 import {
   duArgs,
+  folderCell,
   type FolderEntry,
   folderRows,
+  isPartial,
   mayMeasure,
   readDu,
 } from '../../../shared/system/bigFolders';
@@ -37,27 +39,56 @@ import { Views } from '../../../src/launcher/views';
 const HOME = '/Users/someone';
 
 describe('measuring', () => {
-  test('du stays on its disk, follows no link, and keeps out of iCloud', () => {
-    assert.deepEqual(duArgs(`${HOME}/Library`, false), [
+  test('du stays on its disk, follows no link, and keeps out of what macOS asks about', () => {
+    assert.deepEqual(duArgs(`${HOME}/Library`, HOME), [
       '-s',
       '-k',
       '-x',
       '-P',
-      '-I',
-      'Mobile Documents',
-      '-I',
-      'CloudStorage',
+      ...[
+        'Mobile Documents',
+        'CloudStorage',
+        'Containers',
+        'Group Containers',
+        'Daemon Containers',
+        'AddressBook',
+        'Calendars',
+        'Reminders',
+      ].flatMap((name) => ['-I', name]),
       `${HOME}/Library`,
     ]);
-    assert.deepEqual(duArgs(`${HOME}/Documents/Work`, true), [
-      '-s',
-      '-k',
-      '-x',
-      '-P',
+    assert.ok(
+      duArgs(`${HOME}/Pictures`, HOME)?.join(' ').includes('*.photoslibrary'),
+    );
+    // Nothing is left out of one the person opened, nor where a folder of
+    // theirs only shares a name.
+    for (const folder of [
       `${HOME}/Documents/Work`,
-    ]);
-    assert.equal(duArgs('-x', false), null);
-    assert.equal(duArgs('relative', false), null);
+      `${HOME}/Library/Containers/com.example.app`,
+      `${HOME}/Library/Caches`,
+      `${HOME}/projects/Containers`,
+      `${HOME}/Pictures/Photos Library.photoslibrary`,
+    ]) {
+      assert.deepEqual(duArgs(folder, HOME), ['-s', '-k', '-x', '-P', folder]);
+    }
+    assert.equal(duArgs('-x', HOME), null);
+    assert.equal(duArgs('relative', HOME), null);
+  });
+
+  test('one some of which was left out says so', () => {
+    assert.equal(isPartial(`${HOME}/Library`, HOME), true);
+    assert.equal(isPartial(`${HOME}/Library/Application Support`, HOME), true);
+    assert.equal(isPartial(`${HOME}/Library/Caches`, HOME), false);
+    assert.equal(isPartial(`${HOME}/projects`, HOME), false);
+    const row = {
+      path: `${HOME}/Library`,
+      name: 'Library',
+      measure: { kind: 'measured', bytes: 5 * 1024 ** 3, atLeast: true },
+    } as const;
+    assert.match(
+      String(folderCell(row, 'id', 1).bar?.columns[0]),
+      /^At least 5/,
+    );
   });
 
   test('a folder macOS asks about is measured only once opened', () => {
@@ -67,6 +98,24 @@ describe('measuring', () => {
     assert.equal(
       mayMeasure(`${HOME}/Documents/Work`, `${HOME}/Documents`, HOME),
       true,
+    );
+    const library = `${HOME}/Library`;
+    for (const name of ['Containers', 'Group Containers', 'Calendars']) {
+      assert.equal(mayMeasure(`${library}/${name}`, library, HOME), false);
+    }
+    assert.equal(mayMeasure(`${library}/Caches`, library, HOME), true);
+    assert.equal(
+      mayMeasure(
+        `${library}/Containers/com.example.app`,
+        `${library}/Containers`,
+        HOME,
+      ),
+      true,
+    );
+    const pictures = `${HOME}/Pictures`;
+    assert.equal(
+      mayMeasure(`${pictures}/Photos Library.photoslibrary`, pictures, HOME),
+      false,
     );
   });
 
@@ -212,8 +261,8 @@ describe('the view', () => {
     assert.deepEqual(
       cells.map(({ title, bar }) => [title, bar?.columns[0]]),
       [
-        ['Library', '23 KB'],
-        ['Movies', '22 KB'],
+        ['Library', 'At least 23 KB'],
+        ['Movies', 'At least 22 KB'],
         ['Desktop', 'Open to measure'],
       ],
     );

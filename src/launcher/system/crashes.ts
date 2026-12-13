@@ -62,6 +62,7 @@ export const crashesFeature = (deps: CrashesDeps): PhraseFeature => ({
       {
         title: 'What Crashed',
         searchPlaceholder: 'Search Reports…',
+        label: 'Crash',
         reading: 'Reading crash reports…',
         failed: 'Crash reports couldn’t be read',
       },

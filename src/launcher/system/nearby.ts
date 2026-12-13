@@ -60,6 +60,7 @@ export const nearbyFeature = (deps: NearbyDeps): PhraseFeature => ({
       {
         title: 'Devices Nearby',
         searchPlaceholder: 'Search Devices…',
+        label: 'Device',
         reading: 'Looking at your network…',
         failed: 'Your network couldn’t be looked at',
       },

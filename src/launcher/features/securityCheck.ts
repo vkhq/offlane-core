@@ -36,6 +36,10 @@ export interface SecurityCheckDeps {
   views: Pick<Views, 'push'>;
 }
 
+/** What ↵ does on a check's row. */
+const enterOf = (check: SecurityCheck) =>
+  check.setting ? `Open ${check.title} Settings` : 'About It';
+
 /** What a row opens: a check's setting, or none. */
 type Opens = SecurityCheck | null;
 
@@ -82,6 +86,8 @@ export class SecurityCheckList implements ProcessList {
               source: 'process',
               title: securitySaid(read),
               ...(firstOff && { subtitle: `Open ${firstOff.title} Settings` }),
+              ...(firstOff && { enter: enterOf(firstOff) }),
+              label: 'Reading',
               actions: firstOff ? ['open'] : [],
             }),
           ],
@@ -94,6 +100,8 @@ export class SecurityCheckList implements ProcessList {
               title: check.title,
               subtitle: guardText(check, guard),
               command: securityCommand(check),
+              enter: enterOf(check),
+              label: 'Protection',
               actions: ['open'],
             }),
           ),
@@ -117,7 +125,7 @@ export class SecurityCheckList implements ProcessList {
     const check = this.rows.get(itemId);
     return this.offers(itemId).map((id) => ({
       id,
-      title: check?.setting ? `Open ${check.title} Settings` : 'About It',
+      title: check ? enterOf(check) : 'About It',
       group: 'main',
       shortcut: '↵',
     }));

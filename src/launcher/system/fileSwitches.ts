@@ -102,6 +102,7 @@ export const fileSwitchesFeature = (deps: FileSwitchesDeps): PhraseFeature => {
     deps.list.open(
       {
         title: 'Lock, Hide, Make Runnable',
+        label: 'Setting',
         reading: 'Reading the files…',
         failed: 'The files couldn’t be read',
       },

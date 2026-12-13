@@ -26,11 +26,11 @@ import {
   type FolderRow,
   folderRows,
   folderTitle,
+  isPartial,
   type Measure,
   mayMeasure,
   readDu,
 } from '../../../shared/system/bigFolders';
-import { inAskedFolder } from '../../../shared/launcher/askedFolders';
 import type { RunProgram } from '../../system/processes';
 import {
   newProcessRowId,
@@ -148,7 +148,11 @@ export class BigFolders implements ProcessList {
         one.path,
         measured === null
           ? { kind: 'failed' }
-          : { kind: 'measured', bytes: measured },
+          : {
+              kind: 'measured',
+              bytes: measured,
+              ...(isPartial(one.path, this.deps.home) && { atLeast: true }),
+            },
       );
       if (!this.redraw(session)) return;
     }
@@ -157,7 +161,7 @@ export class BigFolders implements ProcessList {
 
   /** One folder's size, or null where it couldn't be measured. */
   private async size(session: Session, folder: string): Promise<number | null> {
-    const args = duArgs(folder, inAskedFolder(folder, this.deps.home));
+    const args = duArgs(folder, this.deps.home);
     if (!args) return null;
     try {
       const out = await this.deps.run(DU_FILE, args, {

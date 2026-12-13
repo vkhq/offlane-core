@@ -66,6 +66,7 @@ export const sshKeyFeature = (deps: SshKeyDeps): PhraseFeature => ({
     return deps.list.open(
       {
         title: 'Copy My SSH Key',
+        label: 'Key',
         reading: 'Reading your keys…',
         failed: 'Your SSH keys couldn’t be read',
       },

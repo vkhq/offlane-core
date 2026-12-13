@@ -11,6 +11,7 @@ import { type ListRead, ReadList } from '../../../src/launcher/system/readList';
 import { Views } from '../../../src/launcher/views';
 
 const VIEW = {
+  label: 'Thing',
   title: 'Things',
   reading: 'Reading things…',
   failed: 'Things couldn’t be read',
@@ -70,9 +71,12 @@ describe('a list read once it opens', () => {
     assert.ok(pushed.kind === 'push' && pushed.view.type === 'list');
     assert.equal(pushed.view.sections[0].items[0].title, 'Reading things…');
     assert.deepEqual(pushed.view.sections[0].items[0].actions, []);
+    // A row that only says something is called nothing.
+    assert.equal(pushed.view.sections[0].items[0].label, '');
     await list.settled();
     const [row] = itemsOf(patches[0]);
     assert.equal(row.title, 'One');
+    assert.deepEqual([row.enter, row.label], ['Open', 'Thing']);
     assert.ok(list.has(row.id));
     assert.deepEqual(
       list.actions(row.id).map(({ id, shortcut }) => [id, shortcut]),
