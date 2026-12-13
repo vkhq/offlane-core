@@ -305,6 +305,10 @@ import { crashesFeature } from './system/crashes';
 import { intelAppsFeature } from './system/intelApps';
 import { nearbyFeature } from './system/nearby';
 import { printingFeature } from './system/printing';
+import { serversFeature } from './system/servers';
+import { sshKeyFeature } from './system/sshKey';
+import { readPublicKeys, readSshConfig } from '../system/ssh';
+import { readSshHosts, SSH_FOLDER } from '../../shared/system/ssh';
 import {
   CANCEL_FILE,
   JOBS_ARGS,
@@ -1944,6 +1948,9 @@ export function createLauncherService(
   const crashesList = readList();
   const intelAppsList = readList();
   const nearbyList = readList();
+  const serversList = readList();
+  const sshKeyList = readList();
+  const sshFolder = path.join(deps.home, SSH_FOLDER);
   const printingList = readList(
     'Print jobs can only be cancelled from the launcher',
   );
@@ -1995,6 +2002,8 @@ export function createLauncherService(
     intelAppsList,
     nearbyList,
     printingList,
+    serversList,
+    sshKeyList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -2019,6 +2028,8 @@ export function createLauncherService(
     intelAppsList.clear();
     nearbyList.clear();
     printingList.clear();
+    serversList.clear();
+    sshKeyList.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2295,6 +2306,21 @@ export function createLauncherService(
         user: () => userInfo().username,
         openSetting: openSettingPane,
         list: printingList,
+      }),
+      // Servers I Know: the names in ~/.ssh/config, read only once its row
+      // is run; never in the tests' hidden mode.
+      servers: serversFeature({
+        hosts: async () =>
+          deps.hidden ? [] : readSshHosts(await readSshConfig(sshFolder)),
+        open: openAddress,
+        copy: copyAnswer,
+        list: serversList,
+      }),
+      // Copy My SSH Key: only a public key, read only once its row is run.
+      'ssh-key': sshKeyFeature({
+        keys: async () => (deps.hidden ? [] : readPublicKeys(sshFolder)),
+        copy: copyAnswer,
+        list: sshKeyList,
       }),
     },
     locale: deps.locale,
