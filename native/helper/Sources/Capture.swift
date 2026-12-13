@@ -32,7 +32,17 @@ enum CaptureCommands {
       throw HelperFailure(.notEnabled, "Offlane isn't allowed to record the screen.")
     }
     let windows = mode == "window" ? pickableWindows(leaveOut: leaveOut) : []
-    let pick = await MainActor.run { CapturePicker.run(window: mode == "window", windows: windows) }
+    // The answer is written before the main thread is left. Handling events
+    // ends the run loop the program itself waits on, and with it the
+    // program, which may be before anything after this is reached.
+    return await MainActor.run {
+      Output.result(answer(CapturePicker.run(window: mode == "window", windows: windows)))
+      exit(0)
+    }
+  }
+
+  /** What was picked, as main is told it. */
+  static func answer(_ pick: CapturePick?) -> [String: Any] {
     guard let picked = pick else { return ["picked": NSNull()] }
     switch picked {
     case .area(let display, let rect, let bounds):
@@ -61,6 +71,9 @@ enum CaptureCommands {
     guard CGPreflightScreenCaptureAccess() else {
       throw HelperFailure(.notEnabled, "Offlane isn't allowed to record the screen.")
     }
+    // A picture of one window ends the process unless it is already
+    // connected to the screen's server, which this does.
+    _ = await MainActor.run { NSApplication.shared }
     let content: SCShareableContent
     do {
       content = try await SCShareableContent.excludingDesktopWindows(
@@ -121,8 +134,13 @@ enum CaptureCommands {
       config.ignoreShadowsSingleWindow = !shadow
       config.shouldBeOpaque = false
       let scale = CGFloat(filter.pointPixelScale)
-      config.width = Int((filter.contentRect.width * scale).rounded())
-      config.height = Int((filter.contentRect.height * scale).rounded())
+      // A shadow reaches past the window, whose size is all macOS says.
+      // Asked for at that size, both are shrunk to fit; so there is room
+      // for it all round, and what stays empty is cut off after.
+      let room = shadow ? shadowRoom * 2 : 0
+      config.scalesToFit = false
+      config.width = Int(((filter.contentRect.width + room) * scale).rounded())
+      config.height = Int(((filter.contentRect.height + room) * scale).rounded())
       app = window.owningApplication?.applicationName
 
     default:
@@ -132,13 +150,14 @@ enum CaptureCommands {
     guard config.width > 0, config.height > 0 else {
       throw HelperFailure(.unreadable, "There is nothing there to take.")
     }
-    let image: CGImage
+    var image: CGImage
     do {
       image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     } catch {
       FileHandle.standardError.write("capture: \(error)\n".data(using: .utf8)!)
       throw HelperFailure(.failed, "macOS couldn't take the picture. Try again.")
     }
+    if kind == "window", target["shadow"] as? Bool == true { image = trimmed(image) }
     try writePNG(image, to: out)
     return [
       "width": image.width,
@@ -220,6 +239,47 @@ enum CaptureCommands {
     return (screen.deviceDescription[key] as? NSNumber)?.uint32Value
   }
 
+  /** Room left round a window for its shadow, in points: more than the
+   *  widest macOS draws. */
+  static let shadowRoom: CGFloat = 160
+
+  /** `image` without the rows and columns at its edges that are wholly
+   *  see-through; as it is where there are none, or nothing else. */
+  static func trimmed(_ image: CGImage) -> CGImage {
+    let width = image.width
+    let height = image.height
+    var alpha = [UInt8](repeating: 0, count: width * height)
+    let drawn = alpha.withUnsafeMutableBytes { bytes -> Bool in
+      guard
+        let context = CGContext(
+          data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+          bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
+      else { return false }
+      context.setBlendMode(.copy)
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard drawn else { return image }
+    var left = width
+    var right = -1
+    var top = height
+    var bottom = -1
+    for y in 0..<height {
+      let row = alpha[(y * width)..<((y + 1) * width)]
+      guard let first = row.firstIndex(where: { $0 > 0 }),
+        let last = row.lastIndex(where: { $0 > 0 })
+      else { continue }
+      left = min(left, first - y * width)
+      right = max(right, last - y * width)
+      top = min(top, y)
+      bottom = y
+    }
+    guard right >= left, bottom >= top else { return image }
+    let kept = CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+    return image.cropping(to: kept) ?? image
+  }
+
   static func writePNG(_ image: CGImage, to path: String) throws {
     let url = URL(fileURLWithPath: path)
     guard
@@ -273,8 +333,10 @@ final class CapturePicker {
     app.finishLaunching()
     let picker = CapturePicker(window: window, windows: windows)
     picker.show()
-    app.activate(ignoringOtherApps: true)
-    picker.panels.first?.makeKeyAndOrderFront(nil)
+    // The panels take the keyboard without the app they cover losing its
+    // place in front: macOS wouldn't let a helper take that anyway.
+    (picker.panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? picker.panels.first)?
+      .makeKeyAndOrderFront(nil)
     while !picker.finished {
       autoreleasepool {
         if let event = app.nextEvent(
@@ -293,12 +355,17 @@ final class CapturePicker {
     for screen in NSScreen.screens {
       guard let display = CaptureCommands.displayID(screen) else { continue }
       let panel = CapturePanel(
-        contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+        backing: .buffered, defer: false)
+      panel.hidesOnDeactivate = false
       panel.level = .screenSaver
       panel.isOpaque = false
       panel.backgroundColor = .clear
       panel.hasShadow = false
       panel.acceptsMouseMovedEvents = true
+      // Said outright, or a click on a part shown clear would go to the
+      // window under it.
+      panel.ignoresMouseEvents = false
       panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
       let view = CaptureView(frame: CGRect(origin: .zero, size: screen.frame.size))
       view.picker = self
@@ -338,10 +405,9 @@ final class CapturePicker {
   }
 }
 
-/** A borderless window that can take the keyboard, for Esc. */
-final class CapturePanel: NSWindow {
+/** A borderless panel that can take the keyboard, for Esc. */
+final class CapturePanel: NSPanel {
   override var canBecomeKey: Bool { true }
-  override var canBecomeMain: Bool { true }
 }
 
 /** One display's dimming, with the area being dragged or the window under
@@ -410,7 +476,6 @@ final class CaptureView: NSView {
     guard let picker else { return }
     if picker.pickingWindow {
       picker.hover(at: NSEvent.mouseLocation)
-      if let window = picker.hovered { picker.finish(.window(window.number)) }
       return
     }
     start = convert(event.locationInWindow, from: nil)
@@ -418,6 +483,7 @@ final class CaptureView: NSView {
   }
 
   override func mouseDragged(with event: NSEvent) {
+    if picker?.pickingWindow == true { picker?.hover(at: NSEvent.mouseLocation) }
     guard start != nil else { return }
     let point = convert(event.locationInWindow, from: nil)
     // An area stays on the display it was started on.
@@ -427,6 +493,12 @@ final class CaptureView: NSView {
   }
 
   override func mouseUp(with event: NSEvent) {
+    if let picker, picker.pickingWindow {
+      // On release, so no half of the click reaches the window under it.
+      picker.hover(at: NSEvent.mouseLocation)
+      if let window = picker.hovered { picker.finish(.window(window.number)) }
+      return
+    }
     guard let area = dragged, let picker else { return }
     start = nil
     current = nil
@@ -437,10 +509,14 @@ final class CaptureView: NSView {
       return
     }
     // From the bottom left of this display to its top left, in whole
-    // points.
+    // points. The edges are rounded, not the sides: a side rounded up from
+    // an edge rounded up would reach a point past the display.
+    let left = area.minX.rounded()
+    let top = (bounds.height - area.maxY).rounded()
     let rect = CGRect(
-      x: area.minX.rounded(), y: (bounds.height - area.maxY).rounded(),
-      width: area.width.rounded(), height: area.height.rounded())
+      x: left, y: top,
+      width: max(4, min(area.maxX.rounded(), bounds.width) - left),
+      height: max(4, min((bounds.height - area.minY).rounded(), bounds.height) - top))
     picker.finish(.area(display, rect, bounds.size))
   }
 }

@@ -69,6 +69,8 @@ export class CaptureStore {
   private loaded: Promise<void> | null = null;
   /** Writes in the order they were made, one at a time. */
   private writing: Promise<void> = Promise.resolve();
+  /** How many of those are still to finish. */
+  private unwritten = 0;
 
   constructor(private readonly dir: string) {}
 
@@ -170,26 +172,30 @@ export class CaptureStore {
       const record = this.state.captures.find((one) => one.id === id);
       if (record) await rm(path.join(this.dir, record.file), { force: true });
     }
+    // Only records made before the folder is read are held against it: one
+    // added meanwhile has a file this reading may have missed.
+    const before = [...this.state.captures];
     let names: string[];
     try {
       names = await readdir(this.dir);
     } catch {
       names = [];
     }
-    const kept = new Set(
-      this.state.captures
-        .filter((record) => !gone.has(record.id))
-        .map((record) => record.file),
-    );
-    for (const record of this.state.captures) {
+    for (const record of before) {
       if (!gone.has(record.id) && !names.includes(record.file)) {
         gone.add(record.id);
       }
     }
     for (const name of names) {
-      if (name === CAPTURE_LIST || kept.has(name) || writing.has(name)) {
-        continue;
-      }
+      if (name === CAPTURE_LIST || writing.has(name)) continue;
+      // The list's own copy, while it is being written.
+      if (this.unwritten > 0 && name.startsWith(CAPTURE_LIST)) continue;
+      // Asked of the list as it is now: a capture being written as the
+      // folder was read may have been kept since.
+      const kept = this.state.captures.some(
+        (record) => record.file === name && !gone.has(record.id),
+      );
+      if (kept) continue;
       // Only what is in the folder itself: nothing is followed out of it.
       const file = path.join(this.dir, name);
       const info = await lstat(file).catch(() => null);
@@ -221,7 +227,12 @@ export class CaptureStore {
       await writeTextAtomic(path.join(this.dir, CAPTURE_LIST), text);
     });
     // One write that fails doesn't stop the next.
-    this.writing = write.catch(() => undefined);
+    this.unwritten += 1;
+    this.writing = write
+      .catch(() => undefined)
+      .then(() => {
+        this.unwritten -= 1;
+      });
     return write;
   }
 }
