@@ -95,6 +95,7 @@ export const recipeUses: Readonly<Record<string, RecipeUse>> = {
   'compress-video': same,
   'convert-video': same,
   'crop-video': { refused: BY_HAND },
+  'easier-to-follow': { refused: BY_HAND },
   'merge-videos': { makes: 'video', joins: true },
   'mute-video': same,
   'replace-audio': same,

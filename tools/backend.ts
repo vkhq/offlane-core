@@ -923,6 +923,11 @@ export { convertFormats } from '../src/images/formats';
 // What kind of picture a file is, camera RAW files included: the one
 // decision every tool makes before it opens a picture or hands it on.
 export { imageKindOf } from '../src/images/kind';
+// Screen recordings made easier to follow, from what was noted as they
+// were made.
+export { eventsBeside, followWork } from '../src/capture/follow';
+export { FOLLOW_WORDS, nothingToShow, zoomsOf } from '../shared/capture/follow';
+export { appLetters } from '../src/images/letters';
 export {
   cameraPreview,
   jobRawReader,

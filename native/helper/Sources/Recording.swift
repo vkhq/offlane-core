@@ -14,8 +14,12 @@
 // the part under way is written out first, and the last line says why, how
 // many parts there are and how long they last. Main decides everything else.
 //
+// Where main gives a file for them, the pointer, each click and, where the
+// person chose to show shortcuts, each shortcut are noted as it records (see
+// RecordingNotes.swift), with when each part began.
+//
 // It never asks for a permission: where one it needs isn't given, it ends at
-// once. The bubble's panel never takes the keyboard or comes to the front,
+// once; where keys can't be listened to, the rest is still noted. The bubble's panel never takes the keyboard or comes to the front,
 // as a helper can't; events are handled on the main thread until the
 // recording ends, and the last line is written and the program ended before
 // leaving it, as with picking.
@@ -47,9 +51,13 @@ enum RecordingCommands {
     if camera && AVCaptureDevice.authorizationStatus(for: .video) != .authorized {
       throw HelperFailure(.notEnabled, "Offlane isn't allowed to use the camera.")
     }
+    // Both optional: a main that doesn't give them gets no notes.
+    let notes = request["notes"] as? String
+    let keys = request["keys"] as? Bool ?? false
     let recorder = try await ScreenRecorder.start(
       kind: kind, target: target, stem: stem, leaveOut: leaveOut,
-      systemAudio: systemAudio, microphone: microphone, camera: camera)
+      systemAudio: systemAudio, microphone: microphone, camera: camera,
+      notes: notes, keys: keys)
     return await recorder.run()
   }
 
@@ -139,6 +147,10 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
   /** The last line, once it is done; read by the main thread. */
   private let lock = NSLock()
   private var lastLine: [String: Any]?
+  /** What is noted as it records, where main asked. */
+  private var notes: RecordingNotes?
+  /** Each part's number, and when it was asked for on the Mac's clock. */
+  private var numbers: [ObjectIdentifier: (part: Int, asked: Double)] = [:]
 
   private init(stem: String) {
     self.stem = stem
@@ -148,7 +160,7 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
 
   static func start(
     kind: String, target: [String: Any], stem: String, leaveOut: [String],
-    systemAudio: Bool, microphone: Bool, camera: Bool
+    systemAudio: Bool, microphone: Bool, camera: Bool, notes: String?, keys: Bool
   ) async throws -> ScreenRecorder {
     // A filter of one window ends the process unless it is already
     // connected to the screen's server; and the bubble needs the app.
@@ -168,7 +180,7 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     do {
       try await recorder.begin(
         kind: kind, target: target, leaveOut: leaveOut, systemAudio: systemAudio,
-        microphone: microphone)
+        microphone: microphone, notes: notes, keys: keys)
     } catch {
       await MainActor.run { recorder.bubble?.close() }
       throw error
@@ -178,7 +190,7 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
 
   private func begin(
     kind: String, target: [String: Any], leaveOut: [String], systemAudio: Bool,
-    microphone: Bool
+    microphone: Bool, notes notesPath: String?, keys: Bool
   ) async throws {
     let content: SCShareableContent
     do {
@@ -206,6 +218,9 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     config.captureMicrophone = microphone
     let filter: SCContentFilter
     var app: String?
+    // What is recorded, in points from the top left of the main display,
+    // for the places noted.
+    var region: CGRect
 
     switch kind {
     case "screen":
@@ -219,6 +234,7 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
       config.width = Int((filter.contentRect.width * scale).rounded())
       config.height = Int((filter.contentRect.height * scale).rounded())
       app = CaptureCommands.frontApp(leaveOut: leaveOut)
+      region = display.frame
 
     case "area":
       guard let number = target["display"] as? Int, let parts = target["rect"] as? [Double],
@@ -238,6 +254,7 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
       // Video wants even sides.
       config.width = Int((rect.width * scale / 2).rounded()) * 2
       config.height = Int((rect.height * scale / 2).rounded()) * 2
+      region = rect.offsetBy(dx: display.frame.minX, dy: display.frame.minY)
       let centre = CGPoint(x: display.frame.minX + rect.midX, y: display.frame.minY + rect.midY)
       app = CaptureCommands.appUnder(centre, leaveOut: leaveOut)
         ?? CaptureCommands.frontApp(leaveOut: leaveOut)
@@ -262,11 +279,15 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         config.sourceRect = rect
         config.width = Int((rect.width * scale / 2).rounded()) * 2
         config.height = Int((rect.height * scale / 2).rounded()) * 2
+        region = rect.offsetBy(dx: display.frame.minX, dy: display.frame.minY)
       } else {
         filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = CGFloat(filter.pointPixelScale)
         config.width = Int((filter.contentRect.width * scale / 2).rounded()) * 2
         config.height = Int((filter.contentRect.height * scale / 2).rounded()) * 2
+        // Where the window was as it began: one moved later is noted where
+        // it was.
+        region = window.frame
       }
       app = window.owningApplication?.applicationName
 
@@ -277,6 +298,9 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
       throw HelperFailure(.unreadable, "There is nothing there to record.")
     }
     Self.fit(config)
+    if let notesPath {
+      notes = RecordingNotes(path: notesPath, region: region, keys: keys)
+    }
 
     let stream = SCStream(filter: filter, configuration: config, delegate: self)
     self.stream = stream
@@ -295,6 +319,8 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
       "height": config.height,
       "scale": Double(filter.pointPixelScale),
       "app": app.map { $0 as Any } ?? NSNull(),
+      // Whether shortcuts are noted, so the bar can say where they can't be.
+      "keys": notes?.keys ?? "off",
     ])
   }
 
@@ -318,6 +344,7 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     config.outputFileType = .mov
     config.videoCodecType = .h264
     let output = SCRecordingOutput(configuration: config, delegate: self)
+    numbers[ObjectIdentifier(output)] = (part, RecordingNotes.clock())
     do {
       try stream.addRecordingOutput(output)
     } catch {
@@ -353,7 +380,9 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     signals = source
 
     let bubble = self.bubble
+    let notes = self.notes
     return await MainActor.run {
+      notes?.start()
       let app = NSApplication.shared
       while self.finalLine() == nil {
         autoreleasepool {
@@ -366,6 +395,7 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         }
       }
       bubble?.close()
+      notes?.stop()
       // Written before the main thread is left, which may end the program.
       Output.write(self.finalLine() ?? [:])
       exit(0)
@@ -450,6 +480,9 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     guard output === ended else { return }
     let seconds = ended.recordedDuration.seconds
     lasted.append(seconds.isFinite ? max(0, seconds) : 0)
+    if let number = numbers[ObjectIdentifier(ended)] {
+      notes?.partEnded(number.part, seconds: lasted.last ?? 0, started: number.asked)
+    }
     output = nil
     let then = whenWritten
     whenWritten = nil
@@ -475,6 +508,14 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
   }
 
   // ---- What macOS says
+
+  func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
+    queue.async { [self] in
+      if let number = numbers[ObjectIdentifier(recordingOutput)] {
+        notes?.partBegan(number.part)
+      }
+    }
+  }
 
   func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) {
     queue.async { [self] in written(recordingOutput) }

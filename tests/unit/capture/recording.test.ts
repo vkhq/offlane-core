@@ -52,11 +52,19 @@ describe('the person’s choices', () => {
       systemAudio: true,
       microphone: false,
       camera: false,
+      // Never noted unless chosen before recording.
+      shortcuts: false,
     });
     assert.deepEqual(
-      recordOptionsOf({ systemAudio: 'yes', microphone: true, camera: 1 }),
-      { systemAudio: true, microphone: true, camera: false },
+      recordOptionsOf({
+        systemAudio: 'yes',
+        microphone: true,
+        camera: 1,
+        shortcuts: 'on',
+      }),
+      { systemAudio: true, microphone: true, camera: false, shortcuts: false },
     );
+    assert.equal(recordOptionsOf({ shortcuts: true }).shortcuts, true);
     assert.deepEqual(recordOptionsOf([true]), recordOptionsOf({}));
   });
 
@@ -263,6 +271,8 @@ describe('what the helper is sent and says', () => {
     systemAudio: true,
     microphone: false,
     camera: true,
+    notes: `/u/captures/${ID}.notes`,
+    keys: false,
   };
 
   test('a recording’s request, checked', () => {
@@ -279,6 +289,14 @@ describe('what the helper is sent and says', () => {
       { ...good, leaveOut: ['not an id'] },
       { ...good, microphone: 'yes' },
       { ...good, camera: undefined },
+      { ...good, keys: 'yes' },
+      { ...good, keys: undefined },
+      // Notes only ever beside the same recording's parts.
+      { ...good, notes: undefined },
+      { ...good, notes: `/u/captures/${ID}.events.json` },
+      { ...good, notes: `/u/elsewhere/${ID}.notes` },
+      { ...good, notes: `/u/captures/${OTHER}.notes` },
+      { ...good, notes: `/u/captures/../${ID}.notes` },
     ];
     for (const raw of bad) {
       assert.equal(
@@ -325,6 +343,35 @@ describe('what the helper is sent and says', () => {
       [
         { type: 'recording', width: 3024, height: 1964, scale: 2, app: null },
         { type: 'recording', width: 3024, height: 1964, scale: 2, app: null },
+      ],
+      [
+        {
+          type: 'recording',
+          width: 8,
+          height: 8,
+          scale: 2,
+          app: null,
+          keys: 'refused',
+        },
+        {
+          type: 'recording',
+          width: 8,
+          height: 8,
+          scale: 2,
+          app: null,
+          keys: 'refused',
+        },
+      ],
+      [
+        {
+          type: 'recording',
+          width: 8,
+          height: 8,
+          scale: 2,
+          app: null,
+          keys: true,
+        },
+        null,
       ],
       [{ type: 'paused' }, { type: 'paused' }],
       [{ type: 'resumed' }, { type: 'resumed' }],

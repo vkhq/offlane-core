@@ -12,7 +12,11 @@
 //
 // A recording under way is listed as pending, so the parts it is written in
 // are never swept; it becomes a capture once its parts are one file, or is
-// dropped where nothing was recorded.
+// dropped where nothing was recorded. What the helper notes as it records
+// (the pointer, clicks and shortcuts) is in a file of its own beside the
+// parts while it is pending, and once kept, matched to the recording, in
+// `<id>.events.json` beside it: deleted with it, and swept with anything
+// else no capture names.
 //
 // No Electron import: tests run it on a temporary folder.
 import {
@@ -20,6 +24,7 @@ import {
   link,
   lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   rename,
@@ -28,6 +33,14 @@ import {
 import path from 'node:path';
 
 import { captureSaveName } from '../../shared/capture/card';
+import {
+  checkEvents,
+  eventsFileOf,
+  eventsName,
+  MAX_NOTES_BYTES,
+  notesName,
+  type RecordingEvents,
+} from '../../shared/capture/notes';
 import {
   checkPending,
   DEFAULT_RECORD_OPTIONS,
@@ -119,6 +132,9 @@ export class CaptureStore {
   private writing: Promise<void> = Promise.resolve();
   /** How many of those are still to finish. */
   private unwritten = 0;
+  /** Recordings whose events are being written: their file's copy, while
+   *  it is, is never swept. */
+  private readonly eventsWriting = new Set<string>();
 
   constructor(private readonly dir: string) {}
 
@@ -215,6 +231,7 @@ export class CaptureStore {
     // the next sweep, but a file the list forgot would be kept for good
     // if the core stopped in between.
     await rm(path.join(this.dir, record.file), { force: true });
+    await rm(path.join(this.dir, eventsName(record.id)), { force: true });
     await rm(path.join(this.dir, CAPTURE_NAMED, record.id), {
       recursive: true,
       force: true,
@@ -257,6 +274,60 @@ export class CaptureStore {
   /** What the helper names a recording's parts by, in the folder. */
   async partStem(id: string): Promise<string> {
     return path.join(await this.folder(), recordingPartStem(id));
+  }
+
+  /** Where the helper notes what happens as a recording is made. */
+  async notesPath(id: string): Promise<string> {
+    return path.join(await this.folder(), notesName(id));
+  }
+
+  /** What the helper noted of a pending recording, as far as it is read;
+   *  null where there is nothing. Only a file of its own is read. */
+  async readNotes(id: string): Promise<string | null> {
+    const file = path.join(this.dir, notesName(id));
+    const info = await lstat(file).catch(() => null);
+    if (!info?.isFile() || info.size === 0) return null;
+    const handle = await open(file, 'r').catch(() => null);
+    if (!handle) return null;
+    try {
+      const bytes = Buffer.alloc(Math.min(info.size, MAX_NOTES_BYTES));
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+      return bytes.subarray(0, bytesRead).toString('utf8');
+    } catch {
+      return null;
+    } finally {
+      await handle.close().catch(() => undefined);
+    }
+  }
+
+  /** Keeps a recording's events beside it, before the recording itself is
+   *  listed as kept: until then they go with its other files. */
+  async keepEvents(id: string, events: RecordingEvents): Promise<void> {
+    await this.folder();
+    this.eventsWriting.add(id);
+    try {
+      await writeTextAtomic(
+        path.join(this.dir, eventsName(id)),
+        JSON.stringify(events),
+      );
+    } finally {
+      this.eventsWriting.delete(id);
+    }
+  }
+
+  /** A kept recording's events, checked; null where it has none. */
+  async events(id: string): Promise<RecordingEvents | null> {
+    const record = await this.get(id);
+    if (!record?.noted) return null;
+    const file = path.join(this.dir, eventsName(id));
+    const info = await lstat(file).catch(() => null);
+    // Only a file of its own, and never one too big to be events.
+    if (!info?.isFile() || info.size > MAX_NOTES_BYTES) return null;
+    try {
+      return checkEvents(JSON.parse(await readFile(file, 'utf8')));
+    } catch {
+      return null;
+    }
   }
 
   /** Where a recording's part is. */
@@ -318,6 +389,9 @@ export class CaptureStore {
     ];
     await this.save();
     await this.removeParts(record.id);
+    if (!record.noted) {
+      await rm(path.join(this.dir, eventsName(record.id)), { force: true });
+    }
   }
 
   /**
@@ -345,6 +419,12 @@ export class CaptureStore {
     this.state.captures = [...this.state.captures, ...kept];
     await this.save();
     await this.removeParts(id);
+    // The events of a part that couldn't be kept go with it.
+    for (const { record } of records) {
+      if (!kept.includes(record) || !record.noted) {
+        await rm(path.join(this.dir, eventsName(record.id)), { force: true });
+      }
+    }
   }
 
   /** Forgets a pending recording, deleting its parts and any file made of
@@ -362,21 +442,36 @@ export class CaptureStore {
     await this.save();
   }
 
-  /** Deletes the parts of a recording, and the file a join may have half
-   *  written where it isn't kept. */
+  /** Deletes the parts of a recording and what was noted as it was made. */
   private async removeParts(id: string): Promise<void> {
     for (const { part } of await this.partsOf(id)) {
       await rm(this.partPath(id, part), { force: true });
     }
+    await rm(path.join(this.dir, notesName(id)), { force: true });
   }
 
-  /** Whether a file in the folder is a pending recording's: a part, or
-   *  the file its parts are being joined into. */
+  /** Whether a file in the folder is a pending recording's: a part, the
+   *  file its parts are being joined into, its notes, or the events being
+   *  kept from them. */
   private isPendingFile(name: string): boolean {
-    const id = partOf(name)?.id ?? /^(.{36})\.mov$/.exec(name)?.[1];
+    const id =
+      partOf(name)?.id ??
+      eventsFileOf(name)?.id ??
+      /^(.{36})\.mov$/.exec(name)?.[1];
     return (
       id !== undefined && this.state.recordings.some((one) => one.id === id)
     );
+  }
+
+  /** Whether a file in the folder is a kept recording's events, or their
+   *  copy while it is being written. */
+  private isEventsOf(name: string, kept: (id: string) => boolean): boolean {
+    const id = /^([0-9a-f-]{36})\.events\.json(?:\.[0-9a-f-]{36}\.tmp)?$/.exec(
+      name,
+    )?.[1];
+    if (!id) return false;
+    if (name !== eventsName(id)) return this.eventsWriting.has(id);
+    return this.eventsWriting.has(id) || kept(id);
   }
 
   async lastArea(): Promise<Area | null> {
@@ -433,6 +528,11 @@ export class CaptureStore {
       if (name === CAPTURE_LIST || writing.has(name)) continue;
       if (name === CAPTURE_NAMED) continue;
       if (this.isPendingFile(name)) continue;
+      const noted = (id: string) =>
+        this.state.captures.some(
+          (record) => record.id === id && record.noted && !gone.has(id),
+        );
+      if (this.isEventsOf(name, noted)) continue;
       // The list's own copy, while it is being written.
       if (this.unwritten > 0 && name.startsWith(CAPTURE_LIST)) continue;
       // Asked of the list as it is now: a capture being written as the

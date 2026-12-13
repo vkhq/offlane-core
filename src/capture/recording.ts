@@ -7,6 +7,11 @@
 // time. The face draws a bar with the time, Pause and Stop from the state
 // told on RECORDING_TOPIC; the launcher service never touches the screen.
 //
+// The helper notes the pointer, each click and, where the person chose to
+// show shortcuts, each shortcut as it records, in a file beside the parts.
+// When the recording is kept they are matched to its file, paused time
+// taken out, and kept beside it, for the tool that shows them on it.
+//
 // A pause ends the part being written and a resume starts the next. When the
 // recording ends the parts become one file in the capture folder, kept for
 // seven days as other captures are, and it goes to What's Next?, where the
@@ -27,6 +32,12 @@ import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 
+import {
+  eventsOf,
+  type KeysNoted,
+  type ReadNotes,
+  readNotes,
+} from '../../shared/capture/notes';
 import {
   diskVerdict,
   elapsedAt,
@@ -63,7 +74,10 @@ import type { CaptureStore } from './store';
  *  person. */
 export class RecordError extends Error {
   constructor(
-    readonly reason: Exclude<keyof typeof RECORD_WORDS, 'ended' | 'nothing'>,
+    readonly reason: Exclude<
+      keyof typeof RECORD_WORDS,
+      'ended' | 'nothing' | 'keys'
+    >,
   ) {
     super(RECORD_WORDS[reason]);
     this.name = 'RecordError';
@@ -98,6 +112,9 @@ export interface ScreenRecordingsDeps {
     | 'dropPending'
     | 'recordOptions'
     | 'setRecordOptions'
+    | 'notesPath'
+    | 'readNotes'
+    | 'keepEvents'
   >;
   /** The helper's one-off commands: picking, joining parts, reading a
    *  recording's size and length, and the microphone and camera. */
@@ -150,6 +167,8 @@ interface Session {
   elapsed: number;
   at: number;
   low: boolean;
+  /** Whether the helper notes shortcuts, once it said. */
+  keys: KeysNoted | null;
   /** Parts begun: one, and one more with each resume. */
   parts: number;
   /** A pause or resume told to the helper and not yet done. */
@@ -190,6 +209,7 @@ export class ScreenRecordings {
       at: session.at,
       sound: { ...session.sound },
       ...(session.low && { low: true as const }),
+      ...(session.keys === 'refused' && { keys: 'refused' as const }),
     };
   }
 
@@ -243,6 +263,7 @@ export class ScreenRecordings {
       elapsed: 0,
       at: this.clock.now(),
       low: false,
+      keys: null,
       parts: 1,
       asked: null,
       why: null,
@@ -342,6 +363,9 @@ export class ScreenRecordings {
       systemAudio: session.sound.systemAudio,
       microphone: session.sound.microphone,
       camera: session.sound.camera,
+      notes: await this.deps.store.notesPath(session.id),
+      // Keys only where the person chose to show shortcuts beforehand.
+      keys: session.sound.shortcuts,
     };
     return new Promise<boolean>((resolve, reject) => {
       let waiting = true;
@@ -396,6 +420,7 @@ export class ScreenRecordings {
     };
     await this.deps.store.setPending(session.pending);
     session.state = 'recording';
+    session.keys = line.keys ?? null;
     session.at = this.clock.now();
     session.stopTicks = this.clock.every(RECORDING_TICK_MS, () => {
       this.tick(session).catch((error) =>
@@ -642,7 +667,12 @@ export class ScreenRecordings {
     const parts = (await store.partsOf(pending.id))
       .filter(({ bytes }) => bytes > 0)
       .map(({ part }) => part);
-    const record = (size: Size, id = pending.id, lasts = seconds) =>
+    const record = (
+      size: Size,
+      id = pending.id,
+      lasts = seconds,
+      noted = false,
+    ) =>
       ({
         id,
         kind: 'recording',
@@ -652,8 +682,17 @@ export class ScreenRecordings {
         ...(pending.app && { app: pending.app }),
         at: pending.at,
         ...(lasts !== null && { seconds: lasts }),
+        ...(noted && { noted: true as const }),
         file: captureFileName(id, 'recording'),
       }) satisfies CaptureRecord;
+    // Read once, for each file made of the parts.
+    const notes = await this.notesOf(pending.id);
+    const note = (
+      id: string,
+      kept: readonly number[] | null,
+      size: Size,
+      lasts: number | null,
+    ) => this.keepEvents(notes, id, kept, size, lasts);
 
     if (parts.length === 0) {
       // Its one part was moved into place, and the core stopped before it
@@ -666,11 +705,10 @@ export class ScreenRecordings {
         const probed = await this.probe(file);
         const size = sizeOf(pending) ?? probed;
         if (size) {
-          const kept = record(
-            size,
-            pending.id,
-            seconds ?? probed?.seconds ?? null,
-          );
+          const lasts = seconds ?? probed?.seconds ?? null;
+          // Its parts are gone: it was made of all those noted.
+          const noted = await note(pending.id, null, size, lasts);
+          const kept = record(size, pending.id, lasts, noted);
           await store.keepRecording(kept, null);
           return this.told(kept);
         }
@@ -689,7 +727,9 @@ export class ScreenRecordings {
         await store.dropPending(pending.id);
         return null;
       }
-      const kept = record(size, pending.id, seconds ?? probed?.seconds ?? null);
+      const lasts = seconds ?? probed?.seconds ?? null;
+      const noted = await note(pending.id, [parts[0]], size, lasts);
+      const kept = record(size, pending.id, lasts, noted);
       await store.keepRecording(kept, parts[0]);
       return this.told(kept);
     }
@@ -708,7 +748,8 @@ export class ScreenRecordings {
         seconds !== null ? { inputSeconds: seconds } : {},
       );
       if (size) {
-        const kept = record(size, pending.id, joined.seconds);
+        const noted = await note(pending.id, parts, size, joined.seconds);
+        const kept = record(size, pending.id, joined.seconds, noted);
         await store.keepRecording(kept, null);
         return this.told(kept);
       }
@@ -722,14 +763,54 @@ export class ScreenRecordings {
       const probed = await this.probe(store.partPath(pending.id, part));
       const partSize = size ?? probed;
       if (!partSize) continue;
-      apart.push({
-        record: record(partSize, randomUUID(), probed?.seconds ?? null),
-        part,
-      });
+      const id = randomUUID();
+      const lasts = probed?.seconds ?? null;
+      const noted = await note(id, [part], partSize, lasts);
+      apart.push({ record: record(partSize, id, lasts, noted), part });
     }
     await store.keepPartsApart(pending.id, apart);
     const told = apart.map(({ record: one }) => this.told(one));
     return told[told.length - 1] ?? null;
+  }
+
+  /** What the helper noted of a recording, read; null where nothing was,
+   *  or it can't be read. */
+  private async notesOf(id: string): Promise<ReadNotes | null> {
+    try {
+      const text = await this.deps.store.readNotes(id);
+      return text === null ? null : readNotes(text);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Keeps the events of a file made of the parts `kept` (all those noted,
+   * in order, where null) as `id`'s: true once they are kept. A recording
+   * is never lost for its events: where they can't be matched or written,
+   * it is kept without them.
+   */
+  private async keepEvents(
+    notes: ReadNotes | null,
+    id: string,
+    kept: readonly number[] | null,
+    size: Size,
+    seconds: number | null,
+  ): Promise<boolean> {
+    if (!notes || seconds === null) return false;
+    const events = eventsOf(
+      notes,
+      kept ?? [...notes.parts.keys()].sort((a, b) => a - b),
+      { width: size.width, height: size.height, seconds },
+    );
+    if (!events) return false;
+    try {
+      await this.deps.store.keepEvents(id, events);
+      return true;
+    } catch (error) {
+      console.error('[recording] What was noted couldn’t be kept:', error);
+      return false;
+    }
   }
 
   /** A recording's size and length, as macOS reads it; null where it

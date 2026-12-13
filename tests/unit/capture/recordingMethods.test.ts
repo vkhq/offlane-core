@@ -12,6 +12,7 @@ import {
   RECORDING_TOPIC,
   type RecordingState,
 } from '../../../shared/capture/recording';
+import type { RecordingEvents } from '../../../shared/capture/notes';
 import type { Capture } from '../../../shared/capture/types';
 import { errorCodes } from '../../../shared/core/errors';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
@@ -52,6 +53,7 @@ const names = [
   'capture.record.resume',
   'capture.record.stop',
   'capture.record.state',
+  'capture.record.noted',
   'capture.record.options',
   'capture.record.setOptions',
 ];
@@ -71,7 +73,12 @@ const going: RecordingState = {
   id: ID,
   elapsed: 0,
   at: 1,
-  sound: { systemAudio: true, microphone: false, camera: false },
+  sound: {
+    systemAudio: true,
+    microphone: false,
+    camera: false,
+    shortcuts: false,
+  },
 };
 
 type Methods = Pick<
@@ -87,7 +94,10 @@ type Methods = Pick<
 >;
 
 /** Recordings that note what they were asked. */
-function fakeRecordings(stopped: Capture | null = recording) {
+function fakeRecordings(
+  stopped: Capture | null = recording,
+  noted: RecordingEvents | null = null,
+) {
   const asked: [string, unknown[]][] = [];
   const note =
     (name: string, answer: unknown = undefined) =>
@@ -113,6 +123,10 @@ function fakeRecordings(stopped: Capture | null = recording) {
       shown.push(capture);
       return [{ kind: 'show' }];
     },
+    events: async (id) => {
+      asked.push(['events', [id]]);
+      return noted;
+    },
   });
   return { registry, asked, shown };
 }
@@ -122,6 +136,7 @@ describe('who may reach them', () => {
     const methods = screenRecordingMethods({
       recordings: {} as never,
       whatsNext: async () => [],
+      events: async () => null,
     });
     assert.deepEqual(methods.map(({ name }) => name).sort(), [...names].sort());
     for (const { name, scope } of methods) {
@@ -200,6 +215,10 @@ describe('what they take', () => {
       ['capture.record.stop', { keep: false }],
       ['capture.record.setOptions', { camera: 1 }],
       ['capture.record.setOptions', { folder: '/tmp' }],
+      ['capture.record.setOptions', { shortcuts: 'on' }],
+      ['capture.record.noted', {}],
+      ['capture.record.noted', { id: '../captures.json' }],
+      ['capture.record.noted', { id: ID, path: '/tmp/x.events.json' }],
     ];
     for (const [name, params] of bad) {
       const outcome = await registry.call(name, app, params);
@@ -239,10 +258,64 @@ describe('what they take', () => {
         },
       } as unknown as Methods,
       whatsNext: async () => [],
+      events: async () => null,
     });
     const outcome = await registry.call('capture.record.pause', app, {});
     assert.ok('error' in outcome);
     assert.equal(outcome.error.message, RECORD_WORDS.none);
+  });
+});
+
+describe('what was noted', () => {
+  const events: RecordingEvents = {
+    v: 1,
+    width: 1600,
+    height: 900,
+    scale: 2,
+    seconds: 30,
+    keys: 'on',
+    pointer: [[1, 10, 10]],
+    clicks: [
+      [2, 400, 300, 0],
+      [20, 1500, 850, 0],
+    ],
+    shortcuts: [[5, ['command'], 'S']],
+  };
+
+  test('says how many clicks and shortcuts, and lists the zooms, never the keys', async () => {
+    const { registry, asked } = fakeRecordings(recording, events);
+    const outcome = await registry.call('capture.record.noted', app, {
+      id: ID,
+    });
+    assert.ok('result' in outcome);
+    const { noted } = outcome.result as {
+      noted: {
+        keys: string;
+        clicks: number;
+        shortcuts: number;
+        zooms: unknown[];
+      };
+    };
+    assert.equal(noted.keys, 'on');
+    assert.equal(noted.clicks, 2);
+    assert.equal(noted.shortcuts, 1);
+    assert.equal(noted.zooms.length, 2);
+    assert.doesNotMatch(JSON.stringify(outcome.result), /"S"|command/);
+    assert.deepEqual(asked, [['events', [ID]]]);
+  });
+
+  test('is null for a recording with nothing noted', async () => {
+    const { registry } = fakeRecordings(recording, null);
+    const outcome = await registry.call('capture.record.noted', app, {
+      id: ID,
+    });
+    assert.deepEqual(outcome, { result: { noted: null } });
+  });
+
+  test('takes the choice to note shortcuts', async () => {
+    const { registry, asked } = fakeRecordings();
+    await registry.call('capture.record.setOptions', app, { shortcuts: true });
+    assert.deepEqual(asked, [['setOptions', [{ shortcuts: true }]]]);
   });
 });
 

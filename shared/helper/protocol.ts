@@ -17,6 +17,7 @@ import type {
   HelperEvent,
 } from '../agenda/types';
 import type { ScrollLine, ScrollRequest } from '../capture/scroll';
+import type { KeysNoted } from '../capture/notes';
 import type { RecordingEnd } from '../capture/recording';
 import type { Rect } from '../capture/types';
 import type { ProbePermission, ProbeStatus } from '../launcher/permissionCheck';
@@ -126,7 +127,9 @@ export type HelperWatchRequests = {
    *  `microphone`, and the camera in a round bubble with `camera`. Part n
    *  is written at `parts` + n + ".mov", from 1, a new one after each
    *  resume. It stops, writing out the part under way, when its stdin
-   *  closes. */
+   *  closes. It notes the pointer, each click and, with `keys`, each
+   *  shortcut in `notes`, with when each part began (see
+   *  ../capture/notes.ts). */
   'record-screen': RecordRequest;
 };
 
@@ -137,6 +140,8 @@ export interface RecordRequest {
   systemAudio: boolean;
   microphone: boolean;
   camera: boolean;
+  notes: string;
+  keys: boolean;
 }
 
 /** What a recording is told on its stdin after its request, a line each:
@@ -153,7 +158,8 @@ export type HelperWatchMessages = {
 };
 
 /** What a recording tells of: that macOS is recording, the size of the
- *  picture in pixels, the display's pixels per point and the app shown;
+ *  picture in pixels, the display's pixels per point, the app shown and
+ *  whether shortcuts are noted (a helper before them doesn't say);
  *  each pause and resume, once done; and, last, that it stopped, why, how
  *  many parts it wrote and how long they last together in seconds. */
 export type RecordLine =
@@ -163,6 +169,7 @@ export type RecordLine =
       height: number;
       scale: number;
       app: string | null;
+      keys?: KeysNoted;
     }
   | { type: 'paused' }
   | { type: 'resumed' }

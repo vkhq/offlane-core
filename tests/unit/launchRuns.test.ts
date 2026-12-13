@@ -98,6 +98,7 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'remove-metadata': { kind: 'instant' },
   'remove-background': { kind: 'instant' },
   'mark-up-image': { kind: 'editor' },
+  'easier-to-follow': { kind: 'editor' },
   'add-backdrop': { kind: 'instant' },
   'convert-video': {
     kind: 'choice',

@@ -130,6 +130,9 @@ interface FakeOptions {
   silent?: boolean;
   joinFails?: boolean;
   probe?: { width: number; height: number; seconds: number } | null;
+  /** What it notes as it records, as the real one does, where it is
+   *  asked to: by default nothing, as a helper that can't open the file. */
+  notes?: 'on' | 'refused';
 }
 
 function fakeHelper(options: FakeOptions) {
@@ -209,6 +212,7 @@ function fakeHelper(options: FakeOptions) {
       told: [],
       endsBy: (why) => {
         if (ended) return;
+        endPart();
         listener.onState({
           type: 'stopped',
           why,
@@ -220,12 +224,39 @@ function fakeHelper(options: FakeOptions) {
       },
     };
     recorders.push(recorder);
+    // Part n begins at 100·n on the helper's clock and lasts two seconds,
+    // in points of half the picture's pixels; a click half a second in, a
+    // key typed and one with Shift alone (neither may get through), ⌘S a
+    // second in where keys are noted, and a click while paused.
+    const keys = !request.keys
+      ? 'off'
+      : options.notes === 'refused'
+        ? 'refused'
+        : 'on';
+    const note = (line: object) => {
+      if (!options.notes) return;
+      writeFileSync(request.notes, `${JSON.stringify(line)}\n`, { flag: 'a' });
+    };
+    const endPart = () => {
+      note({ t: 'end', n: recorder.parts, s: 2 });
+      note({ t: 'c', at: 100 * recorder.parts + 3, x: 5, y: 5, b: 0 });
+    };
     const write = () => {
       recorder.parts += 1;
       writeFileSync(
         `${request.parts}${recorder.parts}.mov`,
         `p${recorder.parts}`,
       );
+      const n = recorder.parts;
+      if (n === 1) note({ t: 'begin', w: 1512, h: 982, keys });
+      note({ t: 'part', n, at: 100 * n });
+      note({ t: 'm', at: 100 * n + 0.25, x: 10 * n, y: 20 });
+      note({ t: 'c', at: 100 * n + 0.5, x: 100 * n, y: 50, b: 0 });
+      note({ t: 'k', at: 100 * n + 0.6, m: [], k: 'p' });
+      note({ t: 'k', at: 100 * n + 0.7, m: ['shift'], k: 'w' });
+      if (keys === 'on') {
+        note({ t: 'k', at: 100 * n + 1, m: ['command'], k: 's' });
+      }
     };
     queueMicrotask(() => {
       if (options.fails) {
@@ -241,6 +272,7 @@ function fakeHelper(options: FakeOptions) {
         height: 1964,
         scale: 2,
         app: 'Notes',
+        keys,
       });
     });
     return {
@@ -248,6 +280,7 @@ function fakeHelper(options: FakeOptions) {
         if (ended || finishing) return false;
         recorder.told.push(message.do);
         queueMicrotask(() => {
+          if (message.do === 'pause') endPart();
           if (message.do === 'resume') write();
           listener.onState({
             type: message.do === 'pause' ? 'paused' : 'resumed',
@@ -261,6 +294,7 @@ function fakeHelper(options: FakeOptions) {
           if (!ended) {
             ended = true;
             recorder.finished = true;
+            endPart();
             listener.onState({
               type: 'stopped',
               why: 'asked',
@@ -810,6 +844,7 @@ describe('the person’s choices', () => {
       systemAudio: true,
       microphone: false,
       camera: false,
+      shortcuts: false,
     });
     await at.recordings.setOptions({ systemAudio: false, camera: true });
     const store = new CaptureStore(at.dir);
@@ -817,9 +852,163 @@ describe('the person’s choices', () => {
       systemAudio: false,
       microphone: false,
       camera: true,
+      shortcuts: false,
     });
     await at.recordings.start('screen');
     assert.equal(at.helper.recorders[0].request.systemAudio, false);
     assert.equal(at.helper.recorders[0].request.camera, true);
+  });
+});
+
+describe('what is noted as it records', () => {
+  const ids = (at: ReturnType<typeof setUp>) => at.kept.map(({ id }) => id);
+
+  test('matched to the joined file, paused time out, and kept beside it', async () => {
+    const at = setUp({ notes: 'on' });
+    await at.recordings.start('screen', { shortcuts: true });
+    assert.equal(at.helper.recorders[0].request.keys, true);
+    assert.equal(
+      at.helper.recorders[0].request.notes,
+      path.join(
+        at.dir,
+        `${at.helper.recorders[0].request.parts.slice(at.dir.length + 1, -5)}.notes`,
+      ),
+    );
+    at.recordings.pause();
+    await until(() => at.recordings.state().state === 'paused');
+    at.recordings.resume();
+    await until(() => at.recordings.state().state === 'recording');
+    const capture = await at.recordings.stop();
+    assert.ok(capture);
+    assert.equal(capture.noted, true);
+    const events = await at.store.events(capture.id);
+    assert.ok(events);
+    assert.equal(events.keys, 'on');
+    assert.equal(events.scale, 2);
+    // Part two starts two seconds into the file; the click while paused
+    // is dropped.
+    assert.deepEqual(events.clicks, [
+      [0.5, 200, 100, 0],
+      [2.5, 400, 100, 0],
+    ]);
+    assert.deepEqual(events.shortcuts, [
+      [1, ['command'], 'S'],
+      [3, ['command'], 'S'],
+    ]);
+    assert.deepEqual(
+      events.pointer.map(([t]) => t),
+      [0.25, 2.25],
+    );
+    // Typed text never reaches the file kept.
+    const kept = readFileSync(
+      path.join(at.dir, `${capture.id}.events.json`),
+      'utf8',
+    );
+    assert.doesNotMatch(kept, /"P"|"W"|"p"|"w"|shift/);
+    // The notes went with the parts.
+    assert.deepEqual(
+      at.files(),
+      [CAPTURE_LIST, `${capture.id}.events.json`, `${capture.id}.mov`].sort(),
+    );
+  });
+
+  test('keys only where the person chose to show shortcuts', async () => {
+    const at = setUp({ notes: 'on' });
+    await at.recordings.start('screen');
+    assert.equal(at.helper.recorders[0].request.keys, false);
+    assert.equal((at.recordings.state() as { keys?: string }).keys, undefined);
+    const capture = await at.recordings.stop();
+    const events = await at.store.events(capture!.id);
+    assert.equal(events?.keys, 'off');
+    assert.deepEqual(events?.shortcuts, []);
+    assert.equal(events?.clicks.length, 1);
+  });
+
+  test('keys macOS won’t let it hear: the rest is noted, and the bar says so', async () => {
+    const at = setUp({ notes: 'refused' });
+    const state = await at.recordings.start('screen', { shortcuts: true });
+    assert.equal((state as { keys?: string }).keys, 'refused');
+    const capture = await at.recordings.stop();
+    const events = await at.store.events(capture!.id);
+    assert.equal(events?.keys, 'refused');
+    assert.deepEqual(events?.shortcuts, []);
+    assert.equal(events?.clicks.length, 1);
+  });
+
+  test('nothing noted: the recording is kept without', async () => {
+    const at = setUp();
+    await at.recordings.start('screen', { shortcuts: true });
+    const capture = await at.recordings.stop();
+    assert.ok(capture);
+    assert.equal(capture.noted, undefined);
+    assert.equal(await at.store.events(capture.id), null);
+    assert.deepEqual(at.files(), [CAPTURE_LIST, `${capture.id}.mov`].sort());
+  });
+
+  test('parts kept apart each have their own', async () => {
+    const at = setUp({ joinFails: true, notes: 'on' });
+    await at.recordings.start('screen', { shortcuts: true });
+    at.recordings.pause();
+    await until(() => at.recordings.state().state === 'paused');
+    at.recordings.resume();
+    await until(() => at.recordings.state().state === 'recording');
+    await at.recordings.stop();
+    assert.equal(at.kept.length, 2);
+    for (const [index, id] of ids(at).entries()) {
+      const events = await at.store.events(id);
+      assert.deepEqual(events?.clicks, [[0.5, 200 * (index + 1), 100, 0]]);
+    }
+    assert.equal(at.files().length, 5);
+  });
+
+  test('deleted with the recording, and swept with it', async () => {
+    const at = setUp({ notes: 'on' });
+    await at.recordings.start('screen');
+    const first = await at.recordings.stop();
+    await at.recordings.start('screen');
+    const second = await at.recordings.stop();
+    assert.ok(first && second);
+    assert.ok(await at.store.remove(first.id));
+    assert.deepEqual(
+      at.files(),
+      [CAPTURE_LIST, `${second.id}.events.json`, `${second.id}.mov`].sort(),
+    );
+    // Events no capture names are left over.
+    writeFileSync(path.join(at.dir, `${first.id}.events.json`), '{}');
+    await at.store.sweep(at.clock.clock.now(), new Set());
+    assert.ok(!at.files().includes(`${first.id}.events.json`));
+    assert.ok(at.files().includes(`${second.id}.events.json`));
+    // Past seven days, it goes with the recording.
+    await at.store.sweep(at.clock.clock.now() + 8 * 24 * 3_600_000, new Set());
+    assert.deepEqual(at.files(), [CAPTURE_LIST]);
+  });
+
+  test('a sweep while recording leaves its notes alone', async () => {
+    const at = setUp({ notes: 'on' });
+    await at.recordings.start('screen');
+    const { notes } = at.helper.recorders[0].request;
+    assert.ok(existsSync(notes));
+    await at.store.sweep(at.clock.clock.now(), new Set());
+    assert.ok(existsSync(notes));
+    await at.recordings.stop();
+    assert.ok(!existsSync(notes));
+  });
+
+  test('the next core keeps them, from a recording left half-way', async () => {
+    const clock = fakeClock();
+    const at = setUp({ clock, notes: 'on' });
+    await at.recordings.start('screen', { shortcuts: true });
+    at.recordings.close();
+    await until(() => at.helper.recorders[0].finished);
+    const next = setUp({ dir: at.dir, clock, notes: 'on' });
+    clock.set(clock.clock.now() + SETTLE_MS * 2);
+    for (const name of readdirSync(at.dir)) {
+      const when = new Date(clock.clock.now() - SETTLE_MS * 2);
+      utimesSync(path.join(at.dir, name), when, when);
+    }
+    await next.recordings.keepLeftovers();
+    assert.equal(next.kept.length, 1);
+    const events = await next.store.events(next.kept[0].id);
+    assert.deepEqual(events?.shortcuts, [[1, ['command'], 'S']]);
   });
 });
