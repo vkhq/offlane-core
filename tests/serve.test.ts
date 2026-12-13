@@ -52,6 +52,7 @@ import type { CoreElectron } from '../src/electron/types';
 import { addCoreMethods } from '../src/methods/core';
 import { addLauncherMethods } from '../src/methods/launcher';
 import { addPadMethods } from '../src/methods/pad';
+import { addRecipeMethods } from '../src/methods/recipes';
 import { addTidyMethods } from '../src/methods/tidy';
 import {
   chooseVerifyPeer,
@@ -1183,6 +1184,14 @@ describe('the API schema', { timeout: 60_000 }, () => {
       pad: new Proxy({} as Parameters<typeof addPadMethods>[1]['pad'], {
         get: () => () => assert.fail('never run'),
       }),
+    });
+    // And the recipes', kept in the same database.
+    addRecipeMethods(core.registry, {
+      store: new Proxy({} as Parameters<typeof addRecipeMethods>[1]['store'], {
+        get: () => () => assert.fail('never run'),
+      }),
+      fileOfToken: () => assert.fail('never run'),
+      saveFolder: () => assert.fail('never run'),
     });
     // And Disk Tidy's, which come with it too.
     const never = new Proxy(

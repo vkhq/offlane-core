@@ -1,7 +1,7 @@
 // The launcher's own database, userData/launcher/launcher.db, for what it
 // keeps that is private: what was copied (clipboard history), the person's
-// snippets and Pad pages, the text read from their screenshots and what
-// Speak to Type heard them say. Content is encrypted before it is written,
+// snippets, Pad pages and recipes, the text read from their screenshots and
+// what Speak to Type heard them say. Content is encrypted before it is written,
 // and only metadata (times, kinds, sizes, pin flags, the app's name,
 // counts) is plain, so the file says nothing of what was copied, saved or
 // said. A snippet's name and keyword are sealed too, as they say as much as
@@ -78,7 +78,7 @@ export const DB_PATHS = [
 ] as const;
 
 /** Bumped with each change to the tables. */
-const SCHEMA = 8;
+const SCHEMA = 9;
 
 /** How sealed data starts, so a later format can be told apart. */
 const FORMAT = 1;
@@ -196,6 +196,7 @@ function createTables(sql: DatabaseSync): void {
       ${SCREENSHOT_TABLE}
       ${PAD_TABLES}
       ${SPEECH_TABLES}
+      ${RECIPE_TABLE}
       INSERT INTO meta (key, value) VALUES ('schema', '${SCHEMA}');
     `),
   );
@@ -331,6 +332,21 @@ const SPEECH_TABLES = `
     ms INTEGER NOT NULL
   );`;
 
+/**
+ * Recipes: steps saved to be run again. A recipe is sealed whole, as its
+ * name, tools and folder say what the person works on; what is plain says
+ * only that there is one, when it was made and changed, and how often it
+ * was run. Its id is random.
+ */
+const RECIPE_TABLE = `
+  CREATE TABLE recipe (
+    id TEXT PRIMARY KEY,
+    body BLOB NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+  );`;
+
 /** Brings a database of an older version up to this one, keeping all it
  *  holds, in one transaction: all of it is done, or none. */
 function migrate(sql: DatabaseSync, version: number): void {
@@ -359,6 +375,8 @@ function migrate(sql: DatabaseSync, version: number): void {
     if (version < 7) sql.exec(SNIPPET_EXTRAS);
     // Version 8: Speak to Type's history and statistics.
     if (version < 8) sql.exec(SPEECH_TABLES);
+    // Version 9: recipes.
+    if (version < 9) sql.exec(RECIPE_TABLE);
     sql
       .prepare("UPDATE meta SET value = ? WHERE key = 'schema'")
       .run(String(SCHEMA));
@@ -405,7 +423,8 @@ async function unwrapKeys(
     sql.prepare('SELECT 1 FROM snippet LIMIT 1').get() ||
     sql.prepare('SELECT 1 FROM screenshot LIMIT 1').get() ||
     sql.prepare('SELECT 1 FROM pad_page LIMIT 1').get() ||
-    sql.prepare('SELECT 1 FROM speech LIMIT 1').get()
+    sql.prepare('SELECT 1 FROM speech LIMIT 1').get() ||
+    sql.prepare('SELECT 1 FROM recipe LIMIT 1').get()
   ) {
     return null;
   }

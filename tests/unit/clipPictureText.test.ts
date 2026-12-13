@@ -547,6 +547,7 @@ describe('a database from before pictures’ text was read', () => {
       DROP TABLE pad_picture;
       DROP TABLE speech;
       DROP TABLE speech_day;
+      DROP TABLE recipe;
       ALTER TABLE snippet DROP COLUMN tags;
       ALTER TABLE snippet DROP COLUMN format;
       ALTER TABLE clip DROP COLUMN text;

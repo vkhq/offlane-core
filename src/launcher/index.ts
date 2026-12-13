@@ -130,6 +130,8 @@ import type { ExternalTools } from '../engine/external';
 import type { SessionStore } from '../storage/sessions';
 import type { ToolSettings } from '../storage/tool-settings';
 import type { ToolQueue } from '../tools/queue';
+import type { RecipeTools } from '../../shared/recipes/check';
+import { RecipeStore } from '../recipes/store';
 import { resolveOutputs } from '../tools/outputs';
 import { PastedImages } from '../pageFiles';
 import type { LauncherNative } from '../native/launcher';
@@ -479,6 +481,8 @@ export interface LauncherServiceDeps {
   tools: ToolQueue;
   /** The tools there are, from their folders. */
   catalog: ToolCatalog;
+  /** The tools a recipe may name, as it is checked against them. */
+  recipeTools?: RecipeTools;
   /** Where downloads and tools save, for Show Save Folder. */
   getSaveFolder: () => string;
   /** Every file downloads and tools made that is still there. */
@@ -671,6 +675,8 @@ export interface LauncherService {
   isOn(): boolean;
   /** Pad's pages, kept in the launcher's database: for Pad's methods. */
   pad: Pad;
+  /** Recipes, kept in the launcher's database: for their methods. */
+  recipes: RecipeStore;
   /** Typed Expansions, for its tweak: the keywords, and what is done when
    *  one is typed. */
   expansions: TypedExpansions;
@@ -1857,6 +1863,12 @@ export function createLauncherService(
     dir: launcherDir,
     forget: (id) => store.forget(padItemId(id)),
   });
+  // Recipes, in the same database, checked against the tools this core
+  // runs.
+  const recipes = new RecipeStore({
+    database,
+    tools: deps.recipeTools ?? (() => undefined),
+  });
   const padRows = new PadRows({
     pad,
     learnt: () => store.learnt(),
@@ -1872,6 +1884,7 @@ export function createLauncherService(
     sealer: deps.keys,
     store,
     snippets,
+    recipes,
     clips: clipboardFeature,
     appSettings: deps.appSettings,
     setLauncherSetting: async (name, value) => {
@@ -2825,6 +2838,7 @@ export function createLauncherService(
     snippets.stop();
     padRows.clear();
     pad.stop();
+    recipes.stop();
     scripts.stop();
     translate.stop();
     travel.clear();
@@ -3723,6 +3737,7 @@ export function createLauncherService(
     apps: () => apps,
     isOn: () => on,
     pad,
+    recipes,
     expansions,
     tidy,
     displays,

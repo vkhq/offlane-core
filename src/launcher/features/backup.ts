@@ -60,6 +60,7 @@ import type { Scheduler } from '../scheduler';
 import { type LauncherStore, readLauncherData } from '../store';
 import type { Views } from '../views';
 import type { ClipboardFeature } from './clipboard/feature';
+import type { RecipeStore } from '../../recipes/store';
 import type { Snippets } from './snippets';
 
 /** The scheduler's job that makes the next automatic backup. */
@@ -97,6 +98,8 @@ export interface BackupsDeps {
     'snapshot' | 'backup' | 'restore' | 'changedSettings'
   >;
   snippets: Pick<Snippets, 'all' | 'restore'>;
+  /** Recipes, kept in the same database. */
+  recipes?: Pick<RecipeStore, 'all' | 'restore'>;
   clips: Pick<ClipboardFeature, 'backedUp' | 'backup' | 'restore'>;
   appSettings?: AppSettings;
   /** Changes one of the launcher's settings as Settings does, checked and
@@ -170,6 +173,7 @@ export class Backups {
       settings,
       snippets: await this.deps.snippets.all(),
       clips: withClips ? await this.deps.clips.backup() : [],
+      recipes: [...((await this.deps.recipes?.all()) ?? [])],
     };
   }
 
@@ -508,6 +512,22 @@ export class Backups {
           : []),
       ];
       lines.push(`Snippets: ${said.join(', ')}`);
+    }
+    if (parts.has('recipes') && this.deps.recipes) {
+      const plan = await this.deps.recipes.restore(contents.recipes, choice);
+      const said = [
+        `${count(plan.added)} added`,
+        ...(plan.replaced > 0 ? [`${count(plan.replaced)} replaced`] : []),
+        ...(plan.same > 0 ? [`${count(plan.same)} already here`] : []),
+        ...(plan.kept > 0 ? [`${count(plan.kept)} kept as they are here`] : []),
+        ...(plan.leftOut > 0
+          ? [`${count(plan.leftOut)} left out, as there is no room`]
+          : []),
+        ...(plan.refused > 0
+          ? [`${count(plan.refused)} left out, as they no longer fit`]
+          : []),
+      ];
+      lines.push(`Recipes: ${said.join(', ')}`);
     }
     if (parts.has('settings')) {
       let refused = 0;

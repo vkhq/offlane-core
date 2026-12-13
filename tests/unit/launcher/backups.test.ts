@@ -37,6 +37,8 @@ import { Snippets } from '../../../src/launcher/features/snippets';
 import { Scheduler } from '../../../src/launcher/scheduler';
 import { LauncherStore } from '../../../src/launcher/store';
 import { Views } from '../../../src/launcher/views';
+import { RecipeStore } from '../../../src/recipes/store';
+import { realTools } from '../recipes/tools';
 
 // Through the link the temporary folder is reached by on a Mac.
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'launcher-backup-')));
@@ -160,11 +162,13 @@ async function mac({ on = true } = {}) {
   };
   const copy = (text: string) =>
     history.addText(text, 'text', history.mac('text', text) ?? '');
+  const recipes = new RecipeStore({ database, tools: realTools, now });
   const backups = new Backups({
     dir: path.join(dir, 'backups'),
     sealer,
     store,
     snippets,
+    recipes,
     clips,
     appSettings: {
       get: () => ({ ...state.app }),
@@ -240,6 +244,7 @@ async function mac({ on = true } = {}) {
     database,
     views,
     snippets,
+    recipes,
     history,
     clips,
     scheduler,
@@ -510,6 +515,56 @@ describe('importing a backup', () => {
       '- Settings: restored',
       '- Clipboard history: 0 added',
     ]);
+  });
+
+  test('recipes come back on another Mac, each checked again', async () => {
+    const one = await mac();
+    const kept = await one.recipes.save({
+      v: 1,
+      name: 'Phone videos',
+      steps: [{ toolId: 'compress-video', values: { quality: 60 } }],
+      end: { save: 'beside' },
+    });
+    const file = await one.exported();
+    const two = await mac();
+    const form = await two.opened(file);
+    assert.deepEqual(
+      form.form.fields
+        .filter(({ id }) => id === 'recipes')
+        .map(({ label, hint }) => [label, hint]),
+      [['Recipes', '1 in this backup']],
+    );
+    assert.deepEqual(await two.restored(form), [
+      '- Recipes: 1 added',
+      '- Settings: restored',
+    ]);
+    assert.deepEqual(await two.recipes.all(), [kept]);
+    // Restored again, it is there once.
+    const again = await two.restored(await two.opened(file));
+    assert.ok(again.includes('- Recipes: 0 added, 1 already here'));
+  });
+
+  test('a forged backup’s recipes that aren’t sound are left out', async () => {
+    const two = await mac();
+    const file = await forged(two.saved, {
+      recipes: [
+        {
+          v: 1,
+          id: 'd'.repeat(32),
+          name: 'Sign everything',
+          steps: [{ toolId: 'sign-pdf', values: {} }],
+          end: { save: 'settings' },
+        },
+        { v: 1, name: 'No id', steps: [], end: {} },
+      ],
+    });
+    const form = await two.opened(file);
+    const lines = await two.restored(form);
+    assert.ok(
+      lines.includes('- Recipes: 0 added, 2 left out, as they no longer fit'),
+      lines.join('\n'),
+    );
+    assert.deepEqual(await two.recipes.all(), []);
   });
 
   test('a wrong password fails cleanly, and can be typed again', async () => {
