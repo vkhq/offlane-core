@@ -302,6 +302,14 @@ import { cameFromFeature } from './system/cameFrom';
 import { wakesFeature } from './system/wakes';
 import { crashesFeature } from './system/crashes';
 import { intelAppsFeature } from './system/intelApps';
+import { nearbyFeature } from './system/nearby';
+import {
+  ARP_ARGS,
+  ARP_FILE,
+  NEARBY_LIMIT_MS,
+  NEARBY_MAX_BYTES,
+  readNearby,
+} from '../../shared/system/nearby';
 import { HEADER_BYTES } from '../../shared/system/intelApps';
 import { readStart } from '../system/fileStart';
 import { REPORTS_FOLDER } from '../../shared/system/crashes';
@@ -1923,6 +1931,7 @@ export function createLauncherService(
   const wakesList = readList();
   const crashesList = readList();
   const intelAppsList = readList();
+  const nearbyList = readList();
   /** Opens a file, and the panel goes. */
   const openFile = async (file: string): Promise<RunResult> => {
     await fx.now({ kind: 'open', path: file });
@@ -1969,6 +1978,7 @@ export function createLauncherService(
     wakesList,
     crashesList,
     intelAppsList,
+    nearbyList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -1991,6 +2001,7 @@ export function createLauncherService(
     wakesList.clear();
     crashesList.clear();
     intelAppsList.clear();
+    nearbyList.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2214,6 +2225,23 @@ export function createLauncherService(
         reveal: revealFile,
         open: openFile,
         list: intelAppsList,
+      }),
+      // Devices Nearby: the Mac's address table, read only once its row is
+      // run.
+      nearby: nearbyFeature({
+        read: async () =>
+          readNearby(
+            await readOutput(
+              ARP_FILE,
+              ARP_ARGS,
+              NEARBY_LIMIT_MS,
+              NEARBY_MAX_BYTES,
+            ),
+            localAddresses(networkInterfaces()),
+          ),
+        copy: copyAnswer,
+        open: openAddress,
+        list: nearbyList,
       }),
     },
     locale: deps.locale,
