@@ -626,7 +626,9 @@ export class SystemCommands {
     });
   }
 
-  private awakeState(): AwakeState | null {
+  /** How the Mac is being kept awake, with the time it ends as the Mac
+   *  writes it; null while it isn't. */
+  awakeState(): AwakeState | null {
     const state = this.awake.state();
     return (
       state && {
@@ -636,14 +638,17 @@ export class SystemCommands {
     );
   }
 
-  private stayAwake(request: AwakeRequest): RunDone {
+  /** Keeps the Mac awake as asked, in place of how it was being kept, and
+   *  says so. */
+  stayAwake(request: AwakeRequest): RunDone {
     this.awake.start(request);
     const { until, app } = this.awakeState() ?? { until: null, app: null };
     if (app) return note(`The Mac stays awake while ${app} runs`);
+    const awake = until
+      ? `The Mac stays awake until ${until}`
+      : 'The Mac stays awake until you stop it';
     return note(
-      until
-        ? `The Mac stays awake until ${until}`
-        : 'The Mac stays awake until you stop it',
+      request.screenOff ? `${awake}, but the screen may turn off` : awake,
     );
   }
 

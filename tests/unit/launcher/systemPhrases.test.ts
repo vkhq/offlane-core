@@ -411,13 +411,12 @@ describe('the rows offered for a phrase', () => {
     query,
   });
 
-  test('a card with a feature offers its own rows, with its command', () => {
+  test('a card with a feature offers its own rows', () => {
     const { rows } = setup();
     assert.deepEqual(rows.search('htop'), {
       title: 'Top',
       items: [
         {
-          command: 'top -o cpu',
           id: one,
           source: 'phrase',
           title: 'One',

@@ -42,10 +42,15 @@ export function holdWith(file: string): Hold {
 /** Displays on and the Mac awake, as the person would expect of it. */
 const CAFFEINATE_FLAGS = '-di';
 
-/** What was asked: for a time, while an app runs, or neither. */
+/** The Mac awake, but its displays may sleep as they would. */
+const SCREEN_MAY_SLEEP = '-i';
+
+/** What was asked: for a time, while an app runs, or neither; and whether
+ *  the displays may sleep meanwhile (they are kept on unless so). */
 export interface AwakeRequest {
   ms?: number;
   app?: { pid: number; name: string };
+  screenOff?: boolean;
 }
 
 /** The one being held now. */
@@ -72,9 +77,9 @@ export class StayAwake {
   }
 
   /** Keeps the Mac awake as asked, in place of how it was being kept. */
-  start({ ms, app }: AwakeRequest): void {
+  start({ ms, app, screenOff = false }: AwakeRequest): void {
     this.end();
-    const args = [CAFFEINATE_FLAGS];
+    const args = [screenOff ? SCREEN_MAY_SLEEP : CAFFEINATE_FLAGS];
     if (ms !== undefined) args.push('-t', String(Math.round(ms / 1000)));
     if (app) args.push('-w', String(app.pid));
     const held: Held = {

@@ -252,6 +252,7 @@ import type { BrightnessLine } from '../../shared/launcher/brightness';
 import { SystemCommands } from './features/system';
 import { CARDS } from './system/cards';
 import { PhraseRows } from './system/phrases';
+import { dontSleepFeature } from './system/dontSleep';
 import { topFeature } from './system/top';
 import {
   type ReadSystemShortcuts,
@@ -1594,6 +1595,15 @@ export function createLauncherService(
   const phrases = new PhraseRows({
     cards: CARDS,
     features: {
+      'dont-sleep': dontSleepFeature({
+        stayAwake: (request) => system.stayAwake(request),
+        letSleep: () => system.run('command:system-stay-awake-stop'),
+        chooseApp: () => system.run('command:system-stay-awake-app'),
+        state: () => system.awakeState(),
+        now: Date.now,
+        timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+        locale: deps.locale,
+      }),
       top: topFeature(() => system.run('command:system-activity-board')),
     },
     locale: deps.locale,

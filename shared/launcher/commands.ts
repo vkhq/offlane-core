@@ -57,6 +57,7 @@ import { checkArgs, QUICKLINK_ACTIONS, quicklinkIdOf } from './quicklinks';
 import { isLibraryId } from './quicklinks-library';
 import { NEW_TIMER_ID } from './timers';
 import { phraseRowOf } from './systemPhrases';
+import { checkStop } from './dial';
 import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import {
   COMMON_FOLDER_ACTIONS,
@@ -484,7 +485,7 @@ export const ITEM_ACTIONS = {
   folder: COMMON_FOLDER_ACTIONS,
   // A row offered for a phrase: each offers only what fits it, as its
   // feature says. None has a hotkey or a link: it is for what was typed.
-  phrase: ['run'],
+  phrase: ['run', 'stay-awake', 'stay-awake-screen-off', 'let-sleep'],
 } as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
@@ -523,7 +524,8 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   travel: 'open-in-maps',
   pad: 'copy-pad-page',
   folder: 'reveal',
-  phrase: null,
+  // Don't Sleep's dial: the screen may turn off meanwhile.
+  phrase: 'stay-awake-screen-off',
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -633,6 +635,9 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'open-pad-page': 'Open in Pad',
   'copy-pad-page': 'Copy Text',
   'delete-pad-page': 'Move to Bin',
+  'stay-awake': 'Stay Awake',
+  'stay-awake-screen-off': 'Screen May Turn Off',
+  'let-sleep': 'Let the Mac Sleep',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -734,6 +739,9 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'lay-out-window': ['resize', 'half', 'tile', 'position'],
   'allow-screen-recording': ['permission', 'system settings', 'pictures'],
   undo: ['trash', 'delete', 'remove'],
+  'stay-awake': ['keep awake', 'caffeinate', 'no sleep'],
+  'stay-awake-screen-off': ['display', 'dim', 'screen off'],
+  'let-sleep': ['stop', 'allow sleep'],
 };
 
 /** The order of the ⌘K panel's groups. */
@@ -897,6 +905,8 @@ export type CheckedRun = CheckedItem & {
   args?: Record<string, string>;
   /** For a run's row: which of the files it made. */
   index?: number;
+  /** For a row with a dial: the stop chosen, by its place. */
+  stop?: number;
 };
 
 const TOOL_ID = /^tool:([a-z0-9-]{1,64})$/;
@@ -1070,11 +1080,22 @@ export function checkRunRequest(
   known: KnownIds = nothing,
 ): CheckedRun | null {
   if (!request || typeof request !== 'object') return null;
-  const { itemId, action, query, toolId, choice, calc, args, index } =
+  const { itemId, action, query, toolId, choice, calc, args, index, stop } =
     request as Partial<Record<keyof RunRequest, unknown>>;
   if (typeof query !== 'string' || query.length > MAX_QUERY) return null;
   const item = checkItemId(itemId, toolIds, known);
   if (!item) return null;
+  // A dial's stop, by its place: only a phrase's rows have dials, and
+  // whether this one has a stop there is its feature's to say.
+  const stopped = checkStop(stop);
+  if (stopped === null || (stopped !== undefined && item.kind !== 'phrase')) {
+    return null;
+  }
+  if (stopped !== undefined) {
+    const allowed: readonly string[] = ITEM_ACTIONS.phrase;
+    if (typeof action !== 'string' || !allowed.includes(action)) return null;
+    return { ...item, action: action as ActionId, query, stop: stopped };
+  }
   // Not among a file's fixed actions: there is one per tool that takes it.
   if (
     item.kind === 'file' &&

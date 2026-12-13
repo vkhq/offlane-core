@@ -26,7 +26,7 @@ import type {
   LauncherItem,
   RunResult,
 } from '../../../shared/launcher/types';
-import { type Card, commandOf } from './card';
+import type { Card } from './card';
 
 /** A phrase row's run, as it passed the checks. */
 export type PhraseRun = Extract<CheckedRun, { kind: 'phrase' }>;
@@ -34,7 +34,8 @@ export type PhraseRun = Extract<CheckedRun, { kind: 'phrase' }>;
 /** What a card's feature does with its phrase. */
 export interface PhraseFeature {
   /** The rows for what was read, each with an id made by phraseItemId
-   *  for this card. Made as the person types, so nothing is run to make
+   *  for this card, and the terminal command it stands for where it has
+   *  one (commandOf). Made as the person types, so nothing is run to make
    *  them. */
   rows(match: PhraseMatch): LauncherItem[];
   /** Does what a row was run for: `row` as it is now, made again from
@@ -73,21 +74,18 @@ export class PhraseRows {
     return card && feature ? { match, card, feature } : null;
   }
 
-  /** A card's rows for a phrase: only those with its own ids, each with
-   *  the terminal command it stands for, if its feature gave none. */
+  /** A card's rows for a phrase: only those with its own ids. */
   private rowsOf(
     card: Card,
     feature: PhraseFeature,
     match: PhraseMatch,
   ): LauncherItem[] {
-    const command = commandOf(card);
     return feature
       .rows(match)
       .filter(
         (item) =>
           item.source === 'phrase' && phraseRowOf(item.id)?.card === card.id,
-      )
-      .map((item) => ({ ...(command && { command }), ...item }));
+      );
   }
 
   /** The section for what is typed, if it is a phrase that names a card
