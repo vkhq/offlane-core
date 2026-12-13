@@ -110,7 +110,7 @@ const gh = (repo: string, tag: string, asset: string) =>
 
 /**
  * offlane-raw: this project's own small program over LibRaw (LGPL-2.1),
- * which reads a camera RAW file's details and takes out the picture the
+ * built and published by offlane-toolkits, which reads a camera RAW file's details and takes out the picture the
  * camera saved in it. It comes with the Media toolkit, as one more archive,
  * on the Macs it is built for, and is optional there: video and audio never
  * need it, and the toolkit installs and works without it.
@@ -120,9 +120,9 @@ const gh = (repo: string, tag: string, asset: string) =>
  */
 export const RAW_RELEASE = {
   tag: 'raw-0.22.3-r1',
-  file: 'offlane-raw-0.22.3-r1-mac-arm64.zip',
-  sha256: '18b6761c86f08ba3b099738bbd1152b6a6f5d4e981524b5308a49c94819960a4',
-  size: 606_952,
+  file: 'raw-0.22.3-r1-mac-arm64.zip',
+  sha256: '84eff8104b704fbe7f2c5788a5a6e05a5c2002b8d4bb4b8241b24ebe2dcd2c74',
+  size: 598_936,
 } as const;
 
 /** The program's name, as a toolkit's programs are named. */
@@ -141,22 +141,22 @@ export type ToolkitAddition = {
   checks: ToolkitCheck[];
 };
 
-/** offlane-raw, added to the Media toolkit on Apple silicon. Its zip holds
- *  the program at the top and its licences in licenses/, which go beside
- *  FFmpeg's. */
+/** offlane-raw, added to the Media toolkit on Apple silicon. Its zip goes
+ *  in a folder of its own: the program in bin/, its licences beside it. */
 export const rawAddition: ToolkitAddition = {
   toolkit: 'media',
   targets: ['mac-arm64'],
   name: 'LibRaw',
   archive: {
-    url: gh('vkhq/offlane-core', RAW_RELEASE.tag, RAW_RELEASE.file),
+    url: gh('vkhq/offlane-toolkits', RAW_RELEASE.tag, RAW_RELEASE.file),
     sha256: RAW_RELEASE.sha256,
     size: RAW_RELEASE.size,
     provides: [RAW_PROGRAM],
+    into: 'offlane-raw',
     optional: true,
     label: 'the camera RAW reader',
   },
-  binaries: { [RAW_PROGRAM]: RAW_PROGRAM },
+  binaries: { [RAW_PROGRAM]: 'offlane-raw/bin/offlane-raw' },
   checks: [
     {
       binary: RAW_PROGRAM,
