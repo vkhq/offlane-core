@@ -76,16 +76,20 @@ describe('the table of parts', () => {
     }
   });
 
-  test('a part is restarted by plain program names, or opens a setting', () => {
+  test('a part is restarted by plain program names, refreshed, or opens a setting', () => {
     for (const one of FIX_PARTS) {
-      assert.ok(Boolean(one.programs) !== Boolean(one.setting), one.id);
+      const ways = [one.programs, one.setting, one.refresh].filter(Boolean);
+      assert.equal(ways.length, 1, one.id);
       for (const program of one.programs ?? []) {
         assert.match(program, /^[A-Za-z][A-Za-z0-9]*$/, one.id);
+      }
+      for (const step of one.refresh ?? []) {
+        assert.match(step.file, /^\/usr\/bin\/[a-z]+$/, one.id);
       }
       if (one.setting) {
         assert.match(one.setting, /^x-apple\.systempreferences:/, one.id);
         assert.equal(one.back, undefined, one.id);
-      } else {
+      } else if (one.programs) {
         assert.ok(one.back, one.id);
       }
     }
@@ -133,8 +137,10 @@ describe('the table of parts', () => {
 function setup(
   processes: Record<string, number[]> = {},
   after: Record<string, number[]> = {},
+  failing = '',
 ) {
   const restarted: string[] = [];
+  const refreshed: string[] = [];
   const opened: string[] = [];
   let reads = 0;
   let ended = false;
@@ -148,6 +154,11 @@ function setup(
       restarted.push(program);
       ended = true;
     },
+    refresh: async ({ file, args }) => {
+      const step = [file, ...args].join(' ');
+      refreshed.push(step);
+      return step !== failing;
+    },
     openSetting: async (url) => {
       opened.push(url);
       return { kind: 'done', hide: true };
@@ -155,7 +166,7 @@ function setup(
     views: new Views(() => {}),
     wait: async () => {},
   });
-  return { list, restarted, opened, reads: () => reads };
+  return { list, restarted, refreshed, opened, reads: () => reads };
 }
 
 const listOf = (result: RunResult) => {
@@ -177,6 +188,69 @@ const press = (
   from: EndFrom = 'panel',
   action = row.actions[0],
 ) => list.run({ itemId: row.id, action, query: '' } as ProcessRun, from);
+
+describe('previews and fonts', () => {
+  test('found by what is broken, and refreshed by their own programs', () => {
+    assert.equal(fixPartOf('quick look broken')?.id, 'previews');
+    assert.equal(fixPartOf('previews not working')?.id, 'previews');
+    assert.equal(fixPartOf('fonts broken')?.id, 'fonts');
+    assert.equal(
+      fixCommand(part('previews')),
+      'qlmanage -r && qlmanage -r cache',
+    );
+    assert.equal(fixCommand(part('fonts')), 'atsutil databases -removeUser');
+  });
+
+  test('asked twice, only from the panel, each program in turn', async () => {
+    const one = setup();
+    const view = listOf(one.list.open('previews'));
+    const previews = rowNamed(view, 'Previews');
+    assert.equal(previews.enter, 'Refresh Previews');
+    for (const from of ['link', 'hotkey', 'script', 'ai'] as const) {
+      await press(one.list, previews, from);
+    }
+    assert.deepEqual(one.refreshed, []);
+    assert.deepEqual(await press(one.list, previews), {
+      kind: 'done',
+      hide: false,
+      confirm: true,
+      toast: 'Press ↵ again to refresh Quick Look’s previews',
+    });
+    assert.deepEqual(one.refreshed, []);
+    const said = await press(one.list, previews);
+    assert.equal(
+      said.kind === 'done' && said.toast,
+      'Previews refreshed. Each is made again when it’s next shown',
+    );
+    assert.deepEqual(one.refreshed, [
+      '/usr/bin/qlmanage -r',
+      '/usr/bin/qlmanage -r cache',
+    ]);
+    assert.deepEqual(one.restarted, []);
+  });
+
+  test('a program that fails stops the rest, and is said', async () => {
+    const one = setup({}, {}, '/usr/bin/qlmanage -r');
+    const previews = rowNamed(listOf(one.list.open()), 'Previews');
+    await press(one.list, previews);
+    assert.deepEqual(await press(one.list, previews), {
+      kind: 'done',
+      hide: false,
+      toast: 'Quick Look’s previews couldn’t be refreshed',
+      slow: true,
+    });
+    assert.deepEqual(one.refreshed, ['/usr/bin/qlmanage -r']);
+
+    const fonts = setup();
+    const row = rowNamed(listOf(fonts.list.open()), 'Fonts');
+    await press(fonts.list, row);
+    const said = await press(fonts.list, row);
+    assert.equal(
+      said.kind === 'done' && said.toast,
+      'Font caches cleared. Apps show it once they’re opened again',
+    );
+  });
+});
 
 describe('the list', () => {
   test('each part once, the one named first, those for an administrator apart', () => {
@@ -201,6 +275,7 @@ describe('the list', () => {
             'iCloud Drive',
           ],
         ],
+        ['Refresh', ['Previews', 'Fonts']],
         ['Needs an Administrator', ['Sound', 'Bluetooth', 'Camera']],
       ],
     );

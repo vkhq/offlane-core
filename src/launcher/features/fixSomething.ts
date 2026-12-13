@@ -7,7 +7,8 @@
 // user, and macOS starts it again; its processes are then looked for under
 // new numbers, and the person is told plainly if it didn't come back. A
 // part that runs as another user (sound, Bluetooth, the camera) opens its
-// setting instead. Ending and reading are passed in, with no default, so a
+// setting instead; Quick Look's previews and the fonts' caches are
+// refreshed by their own programs, asked twice in the same way. Ending and reading are passed in, with no default, so a
 // test never touches the Mac it runs on. No Electron import.
 import { Confirm } from '../../../shared/launcher/confirm';
 import type {
@@ -25,7 +26,10 @@ import {
   fixOutcome,
   type FixPart,
   fixSettled,
+  type FixStep,
   fixText,
+  fixVerb,
+  refreshText,
 } from '../../../shared/system/fixes';
 import {
   newProcessRowId,
@@ -48,6 +52,9 @@ export interface FixSomethingDeps {
   /** Ends the person's own processes of one program, by its name, for
    *  macOS to start again. No default: a test must give a fake. */
   restart: (program: string) => Promise<void>;
+  /** Runs one of a part's refreshing programs; whether it ended well. No
+   *  default: a test must give a fake. */
+  refresh: (step: FixStep) => Promise<boolean>;
   /** Opens one of System Settings' panes. */
   openSetting: (url: string) => Promise<RunResult>;
   views: Pick<Views, 'push'>;
@@ -99,7 +106,11 @@ export class FixSomething implements ProcessList {
       sections: [
         {
           title: 'Restart',
-          items: parts.filter((part) => !part.setting).map(row),
+          items: parts.filter((part) => part.programs).map(row),
+        },
+        {
+          title: 'Refresh',
+          items: parts.filter((part) => part.refresh).map(row),
         },
         {
           title: 'Needs an Administrator',
@@ -117,7 +128,7 @@ export class FixSomething implements ProcessList {
   private enterOf(part: FixPart): string {
     return part.setting
       ? `Open ${part.title} Settings`
-      : `Restart ${part.title}`;
+      : `${fixVerb(part)} ${part.title}`;
   }
 
   // ---- What the page asks
@@ -145,17 +156,24 @@ export class FixSomething implements ProcessList {
     if (part.setting) return this.deps.openSetting(part.setting);
     // Restarting is only ever by hand, from the panel, and asked twice.
     if (!mayEndFrom(from)) return note(FIX_BY_HAND, true);
-    if (this.busy.has(part.id)) return note(`Restarting ${part.named}…`);
+    const refreshing = part.refresh !== undefined;
+    if (this.busy.has(part.id)) {
+      return note(`${refreshing ? 'Refreshing' : 'Restarting'} ${part.named}…`);
+    }
     if (!this.confirm.ask(run.itemId)) {
       return {
         kind: 'done',
         hide: false,
         confirm: true,
-        toast: `Press ↵ again to restart ${part.named}`,
+        toast: `Press ↵ again to ${refreshing ? 'refresh' : 'restart'} ${part.named}`,
       };
     }
     this.busy.add(part.id);
     try {
+      if (part.refresh) {
+        const ok = await this.refresh(part.refresh);
+        return note(refreshText(part, ok), !ok);
+      }
       const outcome = await this.restart(part);
       return note(fixText(part, outcome), outcome !== 'restarted');
     } catch (error) {
@@ -164,6 +182,15 @@ export class FixSomething implements ProcessList {
     } finally {
       this.busy.delete(part.id);
     }
+  }
+
+  /** Runs a part's refreshing programs in turn, stopping at the first
+   *  that fails. */
+  private async refresh(steps: readonly FixStep[]): Promise<boolean> {
+    for (const step of steps) {
+      if (!(await this.deps.refresh(step))) return false;
+    }
+    return true;
   }
 
   /** Ends a part's programs, and waits for macOS to start them again. */
