@@ -31,6 +31,7 @@ import { SSH_KEY } from './sshKey';
 import { SERVERS } from './servers';
 import { RESET_PERMISSION } from './resetPermission';
 import { SAME_FILES } from './sameFiles';
+import { FILE_SWITCHES_CARD } from './fileSwitches';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -67,4 +68,5 @@ export const CARDS: readonly Card[] = [
   SERVERS,
   RESET_PERMISSION,
   SAME_FILES,
+  FILE_SWITCHES_CARD,
 ];
