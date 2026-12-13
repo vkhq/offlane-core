@@ -38,6 +38,8 @@ function setup(
     program?: (call: string) => string;
     zone?: string;
     kept?: ExcludedApp[];
+    /** Whether a speed test is under way as one is asked for. */
+    testing?: boolean;
   } = {},
 ) {
   const done: string[] = [];
@@ -86,6 +88,11 @@ function setup(
     locale: () => 'en-GB',
     timeZone: () => answers.zone ?? 'Europe/London',
     now: () => now,
+    openWindow: (window) => void done.push(`window ${window}`),
+    testConnection: () => {
+      done.push('networkQuality');
+      return answers.testing ? 'running' : 'started';
+    },
   });
   /** A command that answers at once, and with no view. */
   const run = async (id: SystemCommandId): Promise<RunDone> => {
@@ -685,6 +692,48 @@ describe('Quit All Apps', () => {
     ]);
     assert.ok(both.every(({ confirm }) => confirm));
     assert.deepEqual(done, []);
+  });
+});
+
+describe('Offlane’s windows and the speed test', () => {
+  test('the Activity Board and Disk Tidy open once the panel has gone', async () => {
+    const { system, done } = setup();
+    assert.deepEqual(await system.run('command:system-activity-board'), {
+      kind: 'done',
+      hide: true,
+    });
+    await system.run('command:system-disk-tidy');
+    assert.deepEqual(done, ['hide', 'window activity', 'hide', 'window tidy']);
+  });
+
+  test('a speed test says it has begun, or that one is under way', async () => {
+    const started = await setup().system.run('command:system-speed-test');
+    assert.equal(started.hide, false);
+    assert.match(started.toast ?? '', /notification/);
+    const again = await setup({ testing: true }).system.run(
+      'command:system-speed-test',
+    );
+    assert.equal(again.toast, 'A speed test is already running');
+  });
+
+  test('without the screen or the test, they aren’t offered', async () => {
+    const raw = new SystemCommands({
+      hidePanel: async () => {},
+      quit: () => {},
+      views: new Views(() => {}),
+      scheduler: new Scheduler({
+        load: () => [],
+        save: () => {},
+        run: () => {},
+      }),
+    });
+    for (const id of [
+      'command:system-activity-board',
+      'command:system-disk-tidy',
+      'command:system-speed-test',
+    ] as const) {
+      await assert.rejects(raw.run(id), /isn’t offered/);
+    }
   });
 });
 

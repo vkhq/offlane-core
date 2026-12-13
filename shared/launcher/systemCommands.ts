@@ -3,6 +3,18 @@
 // answers is read in systemState.ts. No imports, so main, the launcher page
 // and the unit tests all load it.
 
+/** What Stay Awake is also found by: the words people use for it, and the
+ *  program behind it. "don't" is matched however its apostrophe is typed,
+ *  or left out, as matching ignores what isn't a letter or a digit. */
+const AWAKE_WORDS = [
+  'keep awake',
+  'no sleep',
+  'prevent sleep',
+  "don't sleep",
+  'caffeinate',
+  'caffeine',
+] as const;
+
 export const SYSTEM_COMMANDS = [
   {
     id: 'command:system-sleep',
@@ -113,27 +125,27 @@ export const SYSTEM_COMMANDS = [
   {
     id: 'command:system-stay-awake',
     title: 'Stay Awake',
-    keywords: ['keep awake', 'no sleep', 'prevent sleep'],
+    keywords: [...AWAKE_WORDS],
   },
   {
     id: 'command:system-stay-awake-15m',
     title: 'Stay Awake for 15 Minutes',
-    keywords: ['keep awake', 'no sleep', 'prevent sleep'],
+    keywords: [...AWAKE_WORDS],
   },
   {
     id: 'command:system-stay-awake-1h',
     title: 'Stay Awake for 1 Hour',
-    keywords: ['keep awake', 'no sleep', 'prevent sleep'],
+    keywords: [...AWAKE_WORDS],
   },
   {
     id: 'command:system-stay-awake-3h',
     title: 'Stay Awake for 3 Hours',
-    keywords: ['keep awake', 'no sleep', 'prevent sleep'],
+    keywords: [...AWAKE_WORDS],
   },
   {
     id: 'command:system-stay-awake-app',
     title: 'Stay Awake While an App Runs',
-    keywords: ['keep awake', 'no sleep', 'prevent sleep', 'until quit'],
+    keywords: [...AWAKE_WORDS, 'until quit'],
   },
   {
     id: 'command:system-stay-awake-stop',
@@ -149,6 +161,42 @@ export const SYSTEM_COMMANDS = [
     id: 'command:system-dnd-off',
     title: 'Do Not Disturb Off',
     keywords: ['focus', 'dnd', 'notifications'],
+  },
+  // Offlane's own windows for the Mac, and its connection test, which were
+  // reached only from Settings and the menu bar.
+  {
+    id: 'command:system-activity-board',
+    title: 'Activity Board',
+    keywords: [
+      'system monitor',
+      'cpu',
+      'processes',
+      'memory',
+      'usage',
+      'performance',
+    ],
+  },
+  {
+    id: 'command:system-disk-tidy',
+    title: 'Disk Tidy',
+    keywords: [
+      'disk space',
+      'clean up',
+      'free up space',
+      'storage',
+      'large files',
+    ],
+  },
+  {
+    id: 'command:system-speed-test',
+    title: 'Speed Test',
+    keywords: [
+      'test connection',
+      'internet speed',
+      'network quality',
+      'bandwidth',
+      'wifi speed',
+    ],
   },
   {
     id: 'command:system-auto-dark',

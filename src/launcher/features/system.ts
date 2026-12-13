@@ -11,6 +11,7 @@ import {
 } from '../../../shared/launcher/clipboard';
 import { formatWall, wallTime } from '../../../shared/launcher/clock';
 import { Confirm } from '../../../shared/launcher/confirm';
+import type { AppWindow } from '../../../shared/launcher/effects';
 import type { SystemCommandId } from '../../../shared/launcher/systemCommands';
 import {
   appsToQuit,
@@ -75,6 +76,13 @@ export interface SystemDeps {
   /** The Mac's time zone, as it is now. */
   timeZone?: () => string;
   now?: () => number;
+  /** Asks the screen to open one of the app's own windows. Without it,
+   *  neither the Activity Board nor Disk Tidy is offered here. */
+  openWindow?: (window: AppWindow) => void;
+  /** Starts macOS's own test of the connection's speed, which says how it
+   *  went in a notification; whether one was already under way. Without
+   *  it, Speed Test isn't offered here. */
+  testConnection?: () => 'started' | 'running';
 }
 
 /** As long as the person may take over macOS's question, the first time. */
@@ -294,11 +302,41 @@ export class SystemCommands {
         return this.doNotDisturb('off');
       case 'command:system-auto-dark':
         return this.followSun();
+      case 'command:system-activity-board':
+        return this.openWindow('activity');
+      case 'command:system-disk-tidy':
+        return this.openWindow('tidy');
+      case 'command:system-speed-test':
+        return this.speedTest();
       default: {
         const unhandled: never = id;
         throw new Error(`Unhandled command ${String(unhandled)}`);
       }
     }
+  }
+
+  /** One of the app's own windows, once the panel is out of its way. */
+  private async openWindow(window: AppWindow): Promise<RunDone> {
+    const { openWindow } = this.deps;
+    if (!openWindow) throw new Error('That isn’t offered');
+    const done = await this.hidden();
+    openWindow(window);
+    return done;
+  }
+
+  /** The test takes a while, and its notification says how it went, so
+   *  the panel only says it has begun. */
+  private speedTest(): RunDone {
+    const { testConnection } = this.deps;
+    if (!testConnection) throw new Error('That isn’t offered');
+    return testConnection() === 'running'
+      ? note('A speed test is already running')
+      : {
+          ...note(
+            'Testing the connection: a notification will say how it went',
+          ),
+          slow: true,
+        };
   }
 
   private async hidden(): Promise<RunDone> {
