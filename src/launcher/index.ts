@@ -311,6 +311,11 @@ import { sameFilesFeature } from './system/sameFiles';
 import { fileSwitchesFeature } from './system/fileSwitches';
 import { reshapeFeature } from './system/reshape';
 import { readAloudFeature } from './system/readAloud';
+import { timedScreenshotFeature } from './system/timedScreenshot';
+import {
+  screencaptureArgs,
+  screenshotName,
+} from '../../shared/system/timedScreenshot';
 import {
   CHFLAGS_FILE,
   chflagsArgs,
@@ -2010,6 +2015,47 @@ export function createLauncherService(
     await fx.now({ kind: 'open', url });
     return { kind: 'done', hide: true };
   };
+  /** Pictures being waited for, so two taken in the same second are never
+   *  given the same name. */
+  const shotsWaited = new Set<string>();
+  /** A name in `folder` that neither a picture there nor one being waited
+   *  for has. */
+  const freeShotName = async (folder: string, at: Date) => {
+    for (let copy = 1; copy < 100; copy += 1) {
+      const file = path.join(folder, screenshotName(at, copy));
+      if (shotsWaited.has(file)) continue;
+      const there = await lstat(file).then(
+        () => true,
+        () => false,
+      );
+      if (!there) return file;
+    }
+    throw new Error('The Screenshots folder is too full');
+  };
+  /** Takes the whole screen once `wait` seconds have passed, with the panel
+   *  gone, and says where the picture is. In hidden mode nothing is run. */
+  const timedScreenshot = async (wait: number): Promise<RunResult> => {
+    if (deps.hidden) throw new Error('Nothing is run here');
+    const folder = screenshotsFolder(await readScreenshotsFolder(), deps.home);
+    const file = await freeShotName(folder, new Date(Date.now() + wait * 1000));
+    shotsWaited.add(file);
+    runProgram('/usr/sbin/screencapture', screencaptureArgs(wait, file), {
+      timeoutMs: (wait + 60) * 1000,
+      maxBytes: 64 * 1024,
+    })
+      .then(() => lstat(file))
+      .then(
+        () => notify('Screenshot Saved', 'In your Screenshots folder', file),
+        () =>
+          notify(
+            'Screenshot Not Taken',
+            'Offlane may need Screen Recording, in Privacy & Security settings',
+          ),
+      )
+      .catch(() => undefined)
+      .finally(() => shotsWaited.delete(file));
+    return { kind: 'done', hide: true };
+  };
   // Every list of processes, as the launcher's actions reach their rows.
   const processLists = new ProcessLists([
     portsList,
@@ -2420,6 +2466,7 @@ export function createLauncherService(
       // the text selected or copied, read only once its row is run.
       reshape: reshapeFeature((first) => reshape.openSelected(first)),
       'read-aloud': readAloudFeature(() => readAloud.start()),
+      'timed-screenshot': timedScreenshotFeature({ capture: timedScreenshot }),
     },
     locale: deps.locale,
   });
