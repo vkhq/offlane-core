@@ -49,6 +49,8 @@ enum Commands {
       return try await AudioCommands.watch(request)
     case "microphone-access":
       return try await MicrophoneCommands.access(request)
+    case "microphone-in-use":
+      return MicrophoneCommands.inUse(request)
     case "capture-microphone":
       return try await MicrophoneCommands.capture(request)
     case "permission-probe":

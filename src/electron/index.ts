@@ -30,5 +30,6 @@ export function electronForCore(): CoreElectron {
       powerMonitor.on('lock-screen', fn);
     },
     onSleep: (fn) => powerMonitor.on('suspend', fn),
+    idleMs: () => powerMonitor.getSystemIdleTime() * 1000,
   };
 }

@@ -110,6 +110,8 @@ import { Agenda, helperAgenda } from './agenda/agenda';
 import { AgendaStore } from './agenda/store';
 import { addNotesMethods } from './methods/notes';
 import { NotesFolder } from './notes/folder';
+import { addBreakMethods } from './methods/breaks';
+import { BreakNudges } from './breaks/nudges';
 import { Captures } from './capture/captures';
 import { withCaptures } from './capture/finder';
 import { pictureReader } from './launcher/screenshots/read';
@@ -1571,6 +1573,27 @@ export function composeCore(options: ComposeOptions): Core {
     }),
   });
 
+  // Break nudges: off until the person turns them on, and held back while
+  // a meeting or the screen is being recorded, or any app uses a
+  // microphone, as one does in a call.
+  const breaks = new BreakNudges({
+    file: path.join(userData, 'breaks.json'),
+    idleMs: () => electron.idleMs?.() ?? null,
+    hold: async () => {
+      if (meetings.state().recording) return 'recording';
+      if (screenRecordings.state().state !== 'idle') return 'recording';
+      if (!isPackaged && env.OFFLANE_HIDDEN === '1') return null;
+      const { inUse } = await runHelper('microphone-in-use', {});
+      return inUse ? 'call' : null;
+    },
+    make: (options) => electron.notifier.make(options),
+    log: (message) => console.error(`[breaks] ${message}`),
+  });
+  breaks.start().catch((error: unknown) => {
+    console.error('[breaks] couldn’t start:', error);
+  });
+  addBreakMethods(registry, { breaks });
+
   // The launcher's service: what it finds, keeps and decides. Its screen
   // joins it later (see CoreLauncher.attach); until then it shows nothing.
   let launcherLife: LauncherLife | null = null;
@@ -2141,6 +2164,7 @@ export function composeCore(options: ComposeOptions): Core {
     // A recording under way ends, its last part written out; the next
     // start keeps it.
     step('screen recordings', () => screenRecordings.close());
+    step('break nudges', () => breaks.close());
     // Toolkit installs stop, and start again next time.
     step('toolkits', () => toolkits.suspendAll());
     // So do engine downloads, keeping what they had.
