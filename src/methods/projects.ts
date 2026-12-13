@@ -14,7 +14,10 @@ import type { ProjectOpener } from '../projects/opener';
 import type { ProjectStore } from '../projects/store';
 
 export interface ProjectMethodsDeps {
-  store: Pick<ProjectStore, 'list' | 'get' | 'save' | 'remove'>;
+  store: Pick<
+    ProjectStore,
+    'list' | 'get' | 'save' | 'remove' | 'browsers' | 'allowBrowser'
+  >;
   opener: Pick<ProjectOpener, 'switchTo' | 'close' | 'currentId'>;
 }
 
@@ -110,6 +113,30 @@ export function projectMethods(
       scope: 'launcher',
       params: byId,
       run: async (_ctx, { id }) => ({ said: await opener.close(id) }),
+    }),
+    // The browsers Save as Project may read the tabs of: none until the
+    // person allows one. Private windows are never read.
+    defineMethod({
+      name: 'projects.browsers',
+      scope: 'launcher',
+      params: (raw) => fields(raw, []),
+      run: async () => ({ browsers: await store.browsers() }),
+    }),
+    // Allows a browser, or stops reading it. Only a browser Offlane can
+    // read may be allowed; anything else is refused by the store.
+    defineMethod({
+      name: 'projects.allowBrowser',
+      scope: 'launcher',
+      params: (raw) => {
+        const { bundleId, allowed } = fields(raw, ['bundleId', 'allowed']);
+        if (typeof bundleId !== 'string' || typeof allowed !== 'boolean') {
+          throw new Error('Invalid request');
+        }
+        return { bundleId, allowed };
+      },
+      run: async (_ctx, { bundleId, allowed }) => ({
+        browsers: await store.allowBrowser(bundleId, allowed),
+      }),
     }),
   ];
   return methods as Method<unknown, unknown>[];

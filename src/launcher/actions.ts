@@ -301,7 +301,7 @@ export interface ActionDeps {
    *  Without it none is offered. */
   projects?: Pick<
     ProjectRows,
-    'has' | 'titleOf' | 'run' | 'newForm' | 'closeOpen' | 'view'
+    'has' | 'titleOf' | 'run' | 'newForm' | 'saveForm' | 'closeOpen' | 'view'
   >;
   /** Shelve Everything and Restore. Without it nothing is shelved here. */
   shelf?: Pick<ShelfFeature, 'shelve' | 'restore' | 'view' | 'forget'>;
@@ -2269,6 +2269,8 @@ async function runCommand(
       return offered(deps.workSessions).listForm();
     case 'command:clear-work-history':
       return offered(deps.workSessions).clearHistory();
+    case 'command:save-as-project':
+      return offered(deps.projects).saveForm();
     case 'command:new-project':
       return offered(deps.projects).newForm();
     case 'command:close-project':

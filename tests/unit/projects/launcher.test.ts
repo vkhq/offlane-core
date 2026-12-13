@@ -372,6 +372,8 @@ describe('methods', () => {
     'projects.remove',
     'projects.open',
     'projects.close',
+    'projects.browsers',
+    'projects.allowBrowser',
   ];
   const opened: string[] = [];
   const deps = {
@@ -380,6 +382,8 @@ describe('methods', () => {
       get: async () => make(),
       save: async () => make(),
       remove: async () => {},
+      browsers: async () => [],
+      allowBrowser: async () => [],
     },
     opener: {
       switchTo: async (id: string) => {

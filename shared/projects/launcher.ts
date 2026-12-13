@@ -8,6 +8,7 @@ import { nameOf } from '../launcher/edgeTray';
 import type { FormField, FormValues } from '../launcher/views';
 import type { ActionId, LauncherItem, ScoredItem } from '../launcher/types';
 import { projectNameProblem, projectUrl } from './read';
+import { SAVE_AS_PROJECT_COMMAND } from './save';
 import {
   MAX_PROJECT_LINKS,
   type Project,
@@ -37,6 +38,7 @@ export const PROJECTS_COMMAND = {
 } as const;
 
 export const PROJECT_COMMANDS = [
+  SAVE_AS_PROJECT_COMMAND,
   NEW_PROJECT_COMMAND,
   CLOSE_PROJECT_COMMAND,
   PROJECTS_COMMAND,

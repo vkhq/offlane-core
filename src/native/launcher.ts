@@ -160,6 +160,9 @@ export interface LauncherNative {
       height: number;
       minimised: boolean;
       fullScreen: boolean;
+      /** The file it shows, where the app says; absent from a native
+       *  part built before this was read. */
+      document?: string;
     } | null)[];
   }[];
   /** Moves the app's window at that place in its list, if it still has
