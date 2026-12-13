@@ -1177,11 +1177,13 @@ describe('an index an older Offlane kept', () => {
       },
       { path: path.join(home, 'gone.txt'), folder: false, mtime: 1 },
     ]);
-    // Before anything starts, the older file answers.
+    // Before anything starts, the older file answers. The search is for a
+    // long word: a short one can be in the temporary folder’s random name,
+    // and then every file under it matches.
     const before = openIndexReader(dir);
     assert.equal(before?.answers, 'older');
     assert.deepEqual(
-      before?.search('tax', null).found.map((one) => one.name),
+      before?.search('return', null).found.map((one) => one.name),
       ['Tax Return 2024.pdf'],
     );
     before?.close();
@@ -1196,7 +1198,7 @@ describe('an index an older Offlane kept', () => {
           const reader = openIndexReader(dir);
           duringCopy = {
             answers: reader?.answers,
-            found: found(dir, 'tax', home),
+            found: found(dir, 'return', home),
           };
           reader?.close();
         },
@@ -1213,7 +1215,7 @@ describe('an index an older Offlane kept', () => {
     // Swapped: the current file answers, and the older one is gone.
     assert.ok(!existsSync(path.join(dir, OLDER_FILE)));
     assert.equal(openIndexReader(dir)?.answers, 'current');
-    assert.deepEqual(found(dir, 'tax', home), [
+    assert.deepEqual(found(dir, 'return', home), [
       'Documents/Tax Return 2024.pdf',
     ]);
     // What is no longer on disk went with the look after.
