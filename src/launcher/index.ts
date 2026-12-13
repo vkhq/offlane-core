@@ -274,6 +274,7 @@ import { topFeature } from './system/top';
 import { Ending, quitAppWith } from './system/ending';
 import { ProcessLists } from './system/processLists';
 import { PortsList } from './features/ports';
+import { UntilFinished } from './features/untilFinished';
 import {
   type ReadSystemShortcuts,
   SystemHotkeys,
@@ -310,7 +311,6 @@ import { ActivityBoard } from '../system/activity';
 import { isAlive, ProcessEnder, sendSignal } from '../system/endProcess';
 import { Ports } from '../system/ports';
 import { Processes, type RunProgram } from '../system/processes';
-import { shownName } from '../../shared/system/processes';
 import {
   type ActivityHistoryPage,
   type ActivityLive,
@@ -1663,6 +1663,18 @@ export function createLauncherService(
   });
   ending.use(ender);
   const endContext = () => ({ uid, ownPids: new Set([process.pid]) });
+  /** The apps open now, as the native part lists them. */
+  const openAppsNow = () =>
+    deps.hidden ? null : (deps.native()?.runningApps?.() ?? null);
+  // Don't Sleep until a command in a terminal, or an app, ends.
+  const untilFinished = new UntilFinished({
+    processes: machine,
+    runningApps: openAppsNow,
+    ownBundleId: brand.appBundleId,
+    uid,
+    stayAwake: (request) => system.stayAwake(request),
+    views,
+  });
   // Ports: every server listening, one port, and a port to free.
   const portsList = new PortsList({
     ports,
@@ -1674,12 +1686,11 @@ export function createLauncherService(
     },
     hidePanel,
     copy: (text) => fx.add({ kind: 'copy', text }),
-    stayAwakeUntil: async (one) =>
-      system.stayAwake({ app: { pid: one.pid, name: shownName(one) } }),
+    stayAwakeUntil: (one) => untilFinished.stayAwakeUntil(one),
     tell: (title, body) => notify(title, body),
   });
   // Every list of processes, as the launcher's actions reach their rows.
-  const processLists = new ProcessLists([portsList]);
+  const processLists = new ProcessLists([portsList, untilFinished]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
     portsList.stop();
@@ -1687,6 +1698,7 @@ export function createLauncherService(
   /** The panel has hidden: no process row runs again. */
   const clearProcessLists = () => {
     portsList.clear();
+    untilFinished.clear();
     ender.clear();
   };
   // The rows offered for a phrase that names one of the Mac's commands
@@ -1700,7 +1712,7 @@ export function createLauncherService(
       'dont-sleep': dontSleepFeature({
         stayAwake: (request) => system.stayAwake(request),
         letSleep: () => system.run('command:system-stay-awake-stop'),
-        chooseApp: () => system.run('command:system-stay-awake-app'),
+        chooseUntil: () => untilFinished.open(),
         state: () => system.awakeState(),
         now: Date.now,
         timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
