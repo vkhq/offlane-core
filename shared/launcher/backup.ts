@@ -7,6 +7,7 @@ import type { Bindings } from './bindings';
 import { classify, MAX_CLIP_TEXT, MAX_CLIPS } from './clipboard';
 import type { FrecencyTable } from './frecency';
 import type { Quicklink } from './quicklinks';
+import { MAX_RECIPES } from '../recipes/types';
 import type { SnippetFormat } from './richText';
 import {
   keywordKey,
@@ -64,6 +65,9 @@ export interface BackupContents {
   settings: Record<string, unknown>;
   snippets: BackupSnippet[];
   clips: BackupClip[];
+  /** Recipes, as kept: each read again as untrusted by the recipes' store
+   *  when restored. None in a backup made before there were recipes. */
+  recipes: unknown[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -139,6 +143,9 @@ export function readBackup(value: unknown): BackupContents | null {
     settings: isObject(value.settings) ? value.settings : {},
     snippets,
     clips,
+    recipes: (Array.isArray(value.recipes) ? value.recipes : [])
+      .filter(isObject)
+      .slice(0, MAX_RECIPES),
   };
 }
 
@@ -171,6 +178,7 @@ export const BACKUP_PARTS = [
   'pins',
   'learning',
   'clips',
+  'recipes',
 ] as const;
 export type BackupPart = (typeof BACKUP_PARTS)[number];
 
@@ -206,7 +214,8 @@ export interface PartSummary {
  *  in them. `settings` is how many settings it has, of either kind. */
 export function backupParts(
   launcher: LauncherParts,
-  contents: Pick<BackupContents, 'snippets' | 'clips'>,
+  contents: Pick<BackupContents, 'snippets' | 'clips'> &
+    Partial<Pick<BackupContents, 'recipes'>>,
   settings: number,
 ): PartSummary[] {
   const pinned =
@@ -247,6 +256,12 @@ export function backupParts(
       label: 'Clipboard History',
       there: contents.clips.length,
       count: contents.clips.length,
+    },
+    {
+      part: 'recipes',
+      label: 'Recipes',
+      there: contents.recipes?.length ?? 0,
+      count: contents.recipes?.length ?? 0,
     },
   ];
   return all.flatMap(({ there, ...summary }) => (there > 0 ? [summary] : []));

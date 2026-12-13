@@ -97,6 +97,8 @@ import { addGrantMethods } from './methods/grants';
 import { addJobMethods } from './methods/jobs';
 import { addLauncherMethods } from './methods/launcher';
 import { addPadMethods } from './methods/pad';
+import { addRecipeMethods } from './methods/recipes';
+import type { RecipeTool, RecipeTools } from '../shared/recipes/check';
 import { addTidyMethods } from './methods/tidy';
 import { toolRows } from './launcher/ordered';
 import { addMacMethods } from './methods/mac';
@@ -1447,6 +1449,27 @@ export function composeCore(options: ComposeOptions): Core {
       (() =>
         !isPackaged && env.OFFLANE_HIDDEN === '1' ? null : launcherNative()),
   });
+  // The tools a recipe may name: only those this core runs, as their
+  // manifests and handlers describe them.
+  const recipeToolList = new Map<string, RecipeTool>(
+    catalog.flatMap(({ manifest }): [string, RecipeTool][] => {
+      const handler = toolModules.handlers.get(manifest.id);
+      if (!handler) return [];
+      return [
+        [
+          manifest.id,
+          {
+            id: manifest.id,
+            name: manifest.name,
+            accepts: manifest.accepts ?? [],
+            ...(manifest.readsText && { readsText: true }),
+            options: handler.options,
+          },
+        ],
+      ];
+    }),
+  );
+  const recipeTools: RecipeTools = (toolId) => recipeToolList.get(toolId);
   const coreLauncher = options.launcher
     ? makeLauncher({
         hidden: !isPackaged && env.OFFLANE_HIDDEN === '1',
@@ -1461,6 +1484,7 @@ export function composeCore(options: ComposeOptions): Core {
           readiness: toolModules.readiness,
           launches: () => toolModules.launches,
         },
+        recipeTools,
         getSaveFolder: () => settings.get().downloadDir,
         appSettings: {
           get: () => ({ ...settings.get() }),
@@ -1649,6 +1673,12 @@ export function composeCore(options: ComposeOptions): Core {
     });
     // Pad's pages live in the launcher's database, which the service owns.
     addPadMethods(registry, { pad: service.pad });
+    // So are recipes; an exported one is written in the save folder.
+    addRecipeMethods(registry, {
+      store: service.recipes,
+      fileOfToken,
+      saveFolder: () => settings.get().downloadDir,
+    });
     // Disk Tidy's parts are the service's, as it knows the apps.
     addTidyMethods(registry, { tidy: service.tidy });
     // The switches that changed the Mac before Tweaks, which the launcher

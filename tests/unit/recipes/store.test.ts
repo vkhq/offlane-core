@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Recipes kept in the launcher's encrypted database, and as methods: each
+// checked going in and again coming out, nothing of them plain on disk,
+// only Offlane's own app reaching them, and a file read as untrusted.
+import assert from 'node:assert/strict';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
+import { LauncherDatabase } from '../../../src/launcher/database';
+import { DB_FILE, type KeySealer } from '../../../src/launcher/db';
+import {
+  addRecipeMethods,
+  recipeFileName,
+  recipeMethods,
+} from '../../../src/methods/recipes';
+import { RecipeStore } from '../../../src/recipes/store';
+import { errorCodes } from '../../../shared/core/errors';
+import { localOwner, ownerKey } from '../../../shared/core/owner';
+import { type Principal, scopesFor } from '../../../shared/core/principal';
+import { grantableScopes, type Scope } from '../../../shared/core/scopes';
+import type { RecipeTools } from '../../../shared/recipes/check';
+import {
+  MAX_RECIPES,
+  type Recipe,
+  type RecipeSummary,
+} from '../../../shared/recipes/types';
+import { realTools, toolsWithout } from './tools';
+
+const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'recipes-')));
+after(() => rmSync(root, { recursive: true, force: true }));
+let dirs = 0;
+
+const sealer: KeySealer = {
+  encrypt: async (text) => Buffer.from(text).reverse(),
+  decrypt: async (data) => Buffer.from(data).reverse().toString(),
+};
+
+const context = (
+  principal: Principal,
+  held: ReadonlySet<Scope> = scopesFor(principal),
+): CallContext => ({
+  principal,
+  scopes: held,
+  owner: principal.kind === 'app' ? localOwner(1) : ownerKey('c1', '0'),
+  signal: new AbortController().signal,
+  audit: () => {},
+});
+const app = context({ kind: 'app' });
+
+/** A store in a folder of its own, its methods, and its tools as said. */
+function setUp(tools: { now: RecipeTools } = { now: realTools }) {
+  const dir = path.join(root, String((dirs += 1)));
+  const saved = path.join(dir, 'Downloads');
+  mkdirSync(saved, { recursive: true });
+  const database = new LauncherDatabase({
+    dir: path.join(dir, 'launcher'),
+    sealer,
+  });
+  const store = new RecipeStore({
+    database,
+    tools: (id) => tools.now(id),
+    now: () => 1_800_000_000_000,
+  });
+  const tokens = new Map<string, string>();
+  const registry = new Registry({ hidden: [] });
+  addRecipeMethods(registry, {
+    store,
+    fileOfToken: (token) => tokens.get(token) ?? null,
+    saveFolder: () => saved,
+  });
+  const call = async <T>(name: string, params?: unknown, ctx = app) => {
+    const outcome = await registry.call(name, ctx, params);
+    assert.ok('result' in outcome, `${name}: ${JSON.stringify(outcome)}`);
+    return outcome.result as T;
+  };
+  return { dir, saved, database, store, registry, call, tokens };
+}
+
+const made = (more: Partial<Recipe> = {}) => ({
+  v: 1,
+  name: 'Phone videos',
+  steps: [
+    { toolId: 'mute-video', values: {} },
+    { toolId: 'compress-video', values: { quality: 60 } },
+  ],
+  end: { save: { folder: '/Users/me/Out' }, name: 'Clip' },
+  ...more,
+});
+
+type Answer = { ok: boolean; recipe: Recipe; problem: unknown };
+
+describe('keeping recipes', () => {
+  test('saved, listed, read back and changed in place', async () => {
+    const { call } = setUp();
+    const saved = await call<Answer>('recipes.save', { recipe: made() });
+    assert.equal(saved.ok, true);
+    assert.match(saved.recipe.id, /^[0-9a-f]{32}$/);
+    assert.deepEqual(saved.recipe.accepts, ['video']);
+    const { recipes } = await call<{ recipes: RecipeSummary[] }>(
+      'recipes.list',
+    );
+    assert.deepEqual(recipes, [
+      {
+        id: saved.recipe.id,
+        name: 'Phone videos',
+        accepts: ['video'],
+        tools: ['mute-video', 'compress-video'],
+        used: 0,
+        updated: 1_800_000_000_000,
+        problem: null,
+      },
+    ]);
+    const got = await call<{ recipe: Recipe }>('recipes.get', {
+      id: saved.recipe.id,
+    });
+    assert.deepEqual(got, { recipe: saved.recipe, problem: null });
+    const changed = await call<Answer>('recipes.save', {
+      recipe: { ...saved.recipe, name: 'Small videos' },
+    });
+    assert.equal(changed.recipe.id, saved.recipe.id);
+    const after = await call<{ recipes: RecipeSummary[] }>('recipes.list');
+    assert.deepEqual(
+      after.recipes.map(({ name }) => name),
+      ['Small videos'],
+    );
+  });
+
+  test('nothing of a recipe is plain in the database', async () => {
+    const { call, dir, store } = setUp();
+    await call('recipes.save', { recipe: made() });
+    store.stop();
+    const bytes = readFileSync(path.join(dir, 'launcher', DB_FILE)).toString(
+      'latin1',
+    );
+    for (const plain of ['Phone videos', 'compress-video', '/Users/me/Out']) {
+      assert.equal(bytes.includes(plain), false, plain);
+    }
+  });
+
+  test('read again from the database after a restart', async () => {
+    const { call, store, database } = setUp();
+    const saved = await call<Answer>('recipes.save', { recipe: made() });
+    store.stop();
+    const again = new RecipeStore({ database, tools: realTools });
+    assert.deepEqual((await again.get(saved.recipe.id)).recipe, saved.recipe);
+  });
+
+  test('one that isn’t sound is answered with its step, and not kept', async () => {
+    const { call } = setUp();
+    const answer = await call<Answer>('recipes.save', {
+      recipe: made({
+        steps: [
+          { toolId: 'mute-video', values: {} },
+          { toolId: 'sign-pdf', values: {} },
+        ],
+      }),
+    });
+    assert.equal(answer.ok, false);
+    assert.equal((answer.problem as { step: number }).step, 2);
+    const { recipes } = await call<{ recipes: unknown[] }>('recipes.list');
+    assert.deepEqual(recipes, []);
+  });
+
+  test('checked without keeping it', async () => {
+    const { call } = setUp();
+    const answer = await call<Answer>('recipes.check', { recipe: made() });
+    assert.equal(answer.ok, true);
+    assert.equal(answer.recipe.id, '');
+    const { recipes } = await call<{ recipes: unknown[] }>('recipes.list');
+    assert.deepEqual(recipes, []);
+  });
+
+  test('a tool removed since is said, with its step, and it can’t run', async () => {
+    const tools = { now: realTools };
+    const { call, store } = setUp(tools);
+    const saved = await call<Answer>('recipes.save', { recipe: made() });
+    tools.now = toolsWithout('compress-video');
+    const { recipes } = await call<{ recipes: RecipeSummary[] }>(
+      'recipes.list',
+    );
+    assert.deepEqual(recipes[0].problem, {
+      step: 2,
+      message: 'Step 2 uses a tool that isn’t in this version of Offlane',
+    });
+    await assert.rejects(store.runnable(saved.recipe.id), /Step 2/);
+  });
+
+  test('an id not kept can’t be changed; one deleted is gone', async () => {
+    const { call, registry } = setUp();
+    const outcome = await registry.call('recipes.save', app, {
+      recipe: made({ id: 'b'.repeat(32) }),
+    });
+    assert.ok('error' in outcome);
+    const saved = await call<Answer>('recipes.save', { recipe: made() });
+    await call('recipes.remove', { id: saved.recipe.id });
+    const gone = await registry.call('recipes.get', app, {
+      id: saved.recipe.id,
+    });
+    assert.ok('error' in gone);
+    assert.equal(gone.error.message, 'That recipe isn’t there any more');
+  });
+
+  test('no more than the most', async () => {
+    const { store } = setUp();
+    for (let n = 0; n < MAX_RECIPES; n += 1) {
+      await store.save(made({ name: `R${n}` }));
+    }
+    await assert.rejects(store.save(made()), /200 recipes at most/);
+  });
+
+  test('erased with the database: nothing read is kept', async () => {
+    const { store, database } = setUp();
+    await store.save(made());
+    await database.erase();
+    assert.deepEqual(await store.list(), []);
+  });
+
+  test('restored from a backup: checked, its folder dropped, kept or replaced', async () => {
+    const { store } = setUp();
+    const mine = await store.save(made({ end: { save: 'beside' } }));
+    const theirs = {
+      ...mine,
+      name: 'Theirs',
+      end: { save: { folder: '/etc' } },
+    };
+    assert.deepEqual(await store.restore([theirs], 'keep'), {
+      added: 0,
+      replaced: 0,
+      same: 0,
+      kept: 1,
+      leftOut: 0,
+      refused: 0,
+    });
+    assert.equal((await store.get(mine.id)).recipe.name, 'Phone videos');
+    const other = { ...theirs, id: 'e'.repeat(32) };
+    const said = await store.restore([theirs, other, { v: 1 }], 'replace');
+    assert.deepEqual(said, {
+      added: 1,
+      replaced: 1,
+      same: 0,
+      kept: 0,
+      leftOut: 0,
+      refused: 1,
+    });
+    for (const id of [mine.id, other.id]) {
+      const { recipe } = await store.get(id);
+      assert.equal(recipe.name, 'Theirs');
+      assert.equal(recipe.end.save, 'settings');
+    }
+  });
+
+  test('used counts lead the list', async () => {
+    const { store } = setUp();
+    const a = await store.save(made({ name: 'A' }));
+    const b = await store.save(made({ name: 'B' }));
+    await store.noteUsed(b.id);
+    assert.deepEqual(
+      (await store.list()).map(({ id }) => id),
+      [b.id, a.id],
+    );
+  });
+});
+
+describe('recipes in files', () => {
+  test('exported to a new file in the save folder, never over one', async () => {
+    const { call, saved } = setUp();
+    const kept = await call<Answer>('recipes.save', { recipe: made() });
+    const first = await call<{ path: string }>('recipes.export', {
+      id: kept.recipe.id,
+    });
+    const second = await call<{ path: string }>('recipes.export', {
+      id: kept.recipe.id,
+    });
+    assert.equal(first.path, path.join(saved, 'Phone videos.offlanerecipe'));
+    assert.equal(
+      second.path,
+      path.join(saved, 'Phone videos (2).offlanerecipe'),
+    );
+    const held = JSON.parse(readFileSync(first.path, 'utf8'));
+    assert.equal(held.id, undefined);
+    assert.equal(held.name, 'Phone videos');
+  });
+
+  test('a file’s name never climbs out of its folder or hides', () => {
+    assert.equal(recipeFileName('../../x'), '-..-x.offlanerecipe');
+    assert.equal(recipeFileName('.hidden'), 'hidden.offlanerecipe');
+    assert.equal(recipeFileName('a:b'), 'a-b.offlanerecipe');
+    assert.equal(recipeFileName('...'), 'Recipe.offlanerecipe');
+  });
+
+  test('imported: shown first, with its folder dropped, kept only when saved', async () => {
+    const { call, saved, tokens } = setUp();
+    const file = path.join(saved, 'sent.offlanerecipe');
+    writeFileSync(
+      file,
+      JSON.stringify({
+        ...made(),
+        id: 'c'.repeat(32),
+        end: { save: { folder: '/etc' } },
+      }),
+    );
+    tokens.set('t1', file);
+    const shown = await call<{ ok: true; recipe: Recipe; dropped: boolean }>(
+      'recipes.import',
+      { file: { token: 't1' } },
+    );
+    assert.equal(shown.ok, true);
+    assert.equal(shown.dropped, true);
+    assert.equal(shown.recipe.id, '');
+    assert.equal(shown.recipe.end.save, 'settings');
+    const { recipes } = await call<{ recipes: unknown[] }>('recipes.list');
+    assert.deepEqual(recipes, []);
+    const kept = await call<Answer>('recipes.save', { recipe: shown.recipe });
+    assert.equal(kept.ok, true);
+    assert.notEqual(kept.recipe.id, 'c'.repeat(32));
+  });
+
+  test('a file that isn’t a recipe, too large, or not there', async () => {
+    const { call, registry, saved, tokens } = setUp();
+    const junk = path.join(saved, 'junk.offlanerecipe');
+    writeFileSync(junk, 'not json');
+    tokens.set('junk', junk);
+    await assert.rejects(
+      call('recipes.import', { file: { token: 'junk' } }),
+      /isn’t a recipe/,
+    );
+    const large = path.join(saved, 'large.offlanerecipe');
+    writeFileSync(large, ' '.repeat(70_000));
+    tokens.set('large', large);
+    const big = await registry.call('recipes.import', app, {
+      file: { token: 'large' },
+    });
+    assert.ok('error' in big && /too large/.test(big.error.message));
+    const unsound = path.join(saved, 'unsound.offlanerecipe');
+    writeFileSync(
+      unsound,
+      JSON.stringify(made({ steps: [{ toolId: 'add-password', values: {} }] })),
+    );
+    tokens.set('unsound', unsound);
+    const answer = await call<Answer>('recipes.import', {
+      file: { token: 'unsound' },
+    });
+    assert.equal(answer.ok, false);
+    const gone = await registry.call('recipes.import', app, {
+      file: { token: 'nothing' },
+    });
+    assert.ok('error' in gone);
+    // A folder is no file.
+    tokens.set('folder', saved);
+    const folder = await registry.call('recipes.import', app, {
+      file: { token: 'folder' },
+    });
+    assert.ok('error' in folder);
+    assert.equal(folder.error.message.includes(saved), false);
+  });
+
+  test('a path named by the caller is never read', async () => {
+    const { registry, saved } = setUp();
+    const file = path.join(saved, 'x.offlanerecipe');
+    writeFileSync(file, JSON.stringify(made()));
+    const outcome = await registry.call('recipes.import', app, {
+      file: { path: file },
+    });
+    assert.ok('error' in outcome);
+  });
+});
+
+describe('who may reach them', () => {
+  const names = [
+    'recipes.list',
+    'recipes.get',
+    'recipes.check',
+    'recipes.save',
+    'recipes.remove',
+    'recipes.import',
+    'recipes.export',
+  ];
+
+  test('every one needs the launcher scope, which no grant holds', () => {
+    const { store } = setUp();
+    const methods = recipeMethods({
+      store,
+      fileOfToken: () => null,
+      saveFolder: () => root,
+    });
+    assert.deepEqual(methods.map(({ name }) => name).sort(), [...names].sort());
+    for (const { name, scope } of methods) {
+      assert.equal(scope, 'launcher', name);
+    }
+    assert.equal(grantableScopes.includes('launcher'), false);
+  });
+
+  test('an AI app is refused each, before its params are read', async () => {
+    const { registry } = setUp();
+    const grant = context(
+      { kind: 'grant', grant: 'g1', name: 'An AI app' },
+      new Set(grantableScopes),
+    );
+    for (const name of names) {
+      const outcome = await registry.call(name, grant, { junk: true });
+      assert.ok('error' in outcome, name);
+      assert.equal(outcome.error.code, errorCodes.forbidden, name);
+    }
+  });
+
+  test('anything more than a call takes is refused', async () => {
+    const { registry } = setUp();
+    for (const [name, params] of [
+      ['recipes.list', { extra: 1 }],
+      ['recipes.get', { id: '../../x' }],
+      ['recipes.save', { recipe: made(), extra: 1 }],
+      ['recipes.save', { recipe: 'text' }],
+      ['recipes.save', { recipe: { name: 'x'.repeat(70_000) } }],
+      ['recipes.import', { file: { token: 't', path: '/x' } }],
+    ] as const) {
+      const outcome = await registry.call(name, app, params);
+      assert.ok('error' in outcome, `${name} ${JSON.stringify(params)}`);
+    }
+  });
+});
+
+test('no file is left in the launcher’s folder but the database’s', async () => {
+  const { store, dir } = setUp();
+  await store.save(made());
+  store.stop();
+  for (const name of readdirSync(path.join(dir, 'launcher'))) {
+    assert.match(name, /^launcher\.db/);
+  }
+});

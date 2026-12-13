@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The recipes the person keeps, in the launcher's encrypted database (see
+// launcher/db.ts): each sealed whole, as its name, tools and folder say
+// what they work on. Every recipe going in is checked as untrusted, from a
+// page, a file or a backup alike, and every one read back is checked again
+// against the tools as they are now, so one that no longer fits says which
+// step and why.
+//
+// No Electron import, so unit tests load it.
+import { randomBytes } from 'node:crypto';
+
+import {
+  checkRecipe,
+  importRecipe,
+  readRecipe,
+  recipeFile,
+  type RecipeTools,
+} from '../../shared/recipes/check';
+import {
+  isRecipeId,
+  MAX_RECIPE_BYTES,
+  MAX_RECIPES,
+  type Recipe,
+  type RecipeProblem,
+  type RecipeSummary,
+} from '../../shared/recipes/types';
+import type { LauncherDatabase } from '../launcher/database';
+import type { LauncherDb } from '../launcher/db';
+
+/** Its name as a user of the database. */
+const USER = 'recipes';
+
+export const RECIPE_MISSING = 'That recipe isn’t there any more';
+const UNREADABLE =
+  'Recipes couldn’t be decrypted. They may be damaged, or their key replaced. Settings › Launcher can reset them.';
+
+/** Why a recipe was refused, with the step it is about. */
+export class RecipeError extends Error {
+  constructor(readonly problem: RecipeProblem) {
+    super(problem.message);
+    this.name = 'RecipeError';
+  }
+}
+
+/** A recipe as it is held: its row's plain columns and what was sealed. */
+interface Entry {
+  recipe: Recipe;
+  created: number;
+  updated: number;
+  used: number;
+}
+
+/** What restoring recipes from a backup came to. */
+export interface RecipeRestore {
+  added: number;
+  replaced: number;
+  same: number;
+  kept: number;
+  leftOut: number;
+  /** Those that weren't sound, and so weren't restored. */
+  refused: number;
+}
+
+export interface RecipeStoreDeps {
+  database: Pick<LauncherDatabase, 'open' | 'release' | 'state' | 'onErase'>;
+  /** The tools this core runs, which each recipe is checked against. */
+  tools: RecipeTools;
+  now?: () => number;
+}
+
+const newId = () => randomBytes(16).toString('hex');
+
+export class RecipeStore {
+  private db: LauncherDb | null = null;
+  private readonly entries = new Map<string, Entry>();
+  private problem: string | null = null;
+  private opening: Promise<LauncherDb | null> | null = null;
+
+  constructor(private readonly deps: RecipeStoreDeps) {
+    // Erased with everything else in the database: nothing read is kept.
+    deps.database.onErase(() => this.drop());
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  /** Lets go of the database and forgets what was read. */
+  stop(): void {
+    if (this.db) this.deps.database.release(USER);
+    this.drop();
+  }
+
+  private drop(): void {
+    this.db = null;
+    this.entries.clear();
+    this.problem = null;
+  }
+
+  /**
+   * The database, open with every recipe read; made only with `create`.
+   * Null where there is none and none is to be made. Throws where it
+   * can't be read, saying why.
+   */
+  private async ready(
+    create: boolean,
+    again = false,
+  ): Promise<LauncherDb | null> {
+    if (this.db) return this.db;
+    if (this.problem) throw new Error(this.problem);
+    const db = await (this.opening ??= this.load(create).finally(() => {
+      this.opening = null;
+    }));
+    if (db) return db;
+    if (this.problem) throw new Error(this.problem);
+    const status = this.deps.database.state();
+    if (status.state === 'failed') {
+      throw new Error(`${status.message} Settings › Launcher can reset it.`);
+    }
+    if (create && !again) return this.ready(true, true);
+    return null;
+  }
+
+  private async load(create: boolean): Promise<LauncherDb | null> {
+    const db = await this.deps.database.open(USER, { create });
+    if (!db) return null;
+    const entries: Entry[] = [];
+    try {
+      const rows = db.sql
+        .prepare('SELECT id, body, created, updated, used FROM recipe')
+        .all() as {
+        id: string;
+        body: Uint8Array;
+        created: number;
+        updated: number;
+        used: number;
+      }[];
+      for (const row of rows) {
+        const text = db.unseal(row.body).toString();
+        // Read as untrusted as anything else: a row whose shape is wrong is
+        // left in the database, but not offered.
+        const read = readRecipe(JSON.parse(text));
+        if (!read.ok || read.recipe.id !== row.id) continue;
+        entries.push({
+          recipe: read.recipe,
+          created: row.created,
+          updated: row.updated,
+          used: row.used,
+        });
+      }
+    } catch (error) {
+      console.error('[recipes] Recipes couldn’t be decrypted:', error);
+      this.deps.database.release(USER);
+      this.problem = UNREADABLE;
+      return null;
+    }
+    this.entries.clear();
+    for (const entry of entries) this.entries.set(entry.recipe.id, entry);
+    this.db = db;
+    return db;
+  }
+
+  /** A recipe checked against the tools now: as it is to run, or why it
+   *  can't. */
+  private checked(recipe: Recipe) {
+    return checkRecipe(recipe, this.deps.tools);
+  }
+
+  private summaryOf({ recipe, updated, used }: Entry): RecipeSummary {
+    const checked = this.checked(recipe);
+    const now = checked.ok ? checked.recipe : recipe;
+    return {
+      id: recipe.id,
+      name: recipe.name,
+      ...(recipe.icon && { icon: recipe.icon }),
+      accepts: [...now.accepts],
+      tools: recipe.steps.map(({ toolId }) => toolId),
+      used,
+      updated,
+      problem: checked.ok ? null : checked.problem,
+    };
+  }
+
+  // ---- Reading
+
+  /** Every recipe, most used first, then by name. */
+  async list(): Promise<RecipeSummary[]> {
+    await this.ready(false);
+    return [...this.entries.values()]
+      .map((entry) => this.summaryOf(entry))
+      .sort((a, b) => b.used - a.used || a.name.localeCompare(b.name));
+  }
+
+  /** One recipe whole, and why it can't run now, if it can't. */
+  async get(
+    id: string,
+  ): Promise<{ recipe: Recipe; problem: RecipeProblem | null }> {
+    await this.ready(false);
+    const entry = this.need(id);
+    const checked = this.checked(entry.recipe);
+    return checked.ok
+      ? { recipe: checked.recipe, problem: null }
+      : { recipe: entry.recipe, problem: checked.problem };
+  }
+
+  /** One recipe as it is to run now: checked again, as a tool's options
+   *  may have changed since it was kept. Throws why it can't. */
+  async runnable(id: string): Promise<Recipe> {
+    await this.ready(false);
+    const checked = this.checked(this.need(id).recipe);
+    if (!checked.ok) throw new RecipeError(checked.problem);
+    return checked.recipe;
+  }
+
+  /** Every recipe whole, for a backup. */
+  async all(): Promise<Recipe[]> {
+    await this.ready(false);
+    return [...this.entries.values()].map(({ recipe }) => recipe);
+  }
+
+  private need(id: string): Entry {
+    const entry = isRecipeId(id) ? this.entries.get(id) : undefined;
+    if (!entry) throw new Error(RECIPE_MISSING);
+    return entry;
+  }
+
+  // ---- Changing
+
+  /** A recipe being made, checked as `save` checks it, without keeping
+   *  it; throws a RecipeError naming the step where it isn't sound. */
+  check(raw: unknown): Recipe {
+    const read = readRecipe(raw);
+    if (!read.ok) throw new RecipeError(read.problem);
+    const checked = this.checked(read.recipe);
+    if (!checked.ok) throw new RecipeError(checked.problem);
+    return checked.recipe;
+  }
+
+  /**
+   * Checks a recipe and keeps it: a new one if it has no id, else in place
+   * of the one with its id, which must be here. Throws a RecipeError for
+   * one that isn't sound, naming the step.
+   */
+  async save(raw: unknown): Promise<Recipe> {
+    const read = readRecipe(raw);
+    if (!read.ok) throw new RecipeError(read.problem);
+    const db = await this.ready(true);
+    if (!db) throw new Error('Recipes couldn’t be opened. Try again.');
+    const given = read.recipe.id;
+    if (given) this.need(given);
+    else if (this.entries.size >= MAX_RECIPES) {
+      throw new Error(
+        `There can be ${MAX_RECIPES.toLocaleString('en-GB')} recipes at most`,
+      );
+    }
+    const checked = this.checked({ ...read.recipe, id: given || newId() });
+    if (!checked.ok) throw new RecipeError(checked.problem);
+    const { recipe } = checked;
+    const body = JSON.stringify(recipe);
+    if (Buffer.byteLength(body) > MAX_RECIPE_BYTES) {
+      throw new Error('That recipe is too large to keep');
+    }
+    const now = this.now();
+    const before = this.entries.get(recipe.id);
+    if (before) {
+      db.sql
+        .prepare('UPDATE recipe SET body = ?, updated = ? WHERE id = ?')
+        .run(db.seal(body), now, recipe.id);
+    } else {
+      db.sql
+        .prepare(
+          'INSERT INTO recipe (id, body, created, updated) VALUES (?, ?, ?, ?)',
+        )
+        .run(recipe.id, db.seal(body), now, now);
+    }
+    this.entries.set(recipe.id, {
+      recipe,
+      created: before?.created ?? now,
+      updated: now,
+      used: before?.used ?? 0,
+    });
+    return recipe;
+  }
+
+  /** Deletes a recipe for good. */
+  async remove(id: string): Promise<void> {
+    const db = await this.ready(false);
+    this.need(id);
+    if (!db) throw new Error(RECIPE_MISSING);
+    db.sql.prepare('DELETE FROM recipe WHERE id = ?').run(id);
+    this.entries.delete(id);
+  }
+
+  /** Notes that a recipe was run, for the order it is offered in. One
+   *  deleted meanwhile is no matter. */
+  async noteUsed(id: string): Promise<void> {
+    const db = await this.ready(false);
+    const entry = isRecipeId(id) ? this.entries.get(id) : undefined;
+    if (!db || !entry) return;
+    db.sql.prepare('UPDATE recipe SET used = used + 1 WHERE id = ?').run(id);
+    entry.used += 1;
+  }
+
+  // ---- Files
+
+  /**
+   * A recipe from a file's text, to show before it is kept: checked as
+   * untrusted, with a new id, and any folder it named dropped. Kept only
+   * once the person saves it. Throws why it can't be used.
+   */
+  preview(text: string): { recipe: Recipe; dropped: boolean } {
+    if (Buffer.byteLength(text) > MAX_RECIPE_BYTES) {
+      throw new Error('That file is too large to be a recipe');
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new Error('That file isn’t a recipe');
+    }
+    const imported = importRecipe(raw, this.deps.tools, '');
+    if (!imported.ok) throw new RecipeError(imported.problem);
+    return { recipe: imported.recipe, dropped: imported.dropped };
+  }
+
+  /** A recipe as a file holds it, and the name to give the file. */
+  async exported(id: string): Promise<{ name: string; text: string }> {
+    await this.ready(false);
+    const { recipe } = this.need(id);
+    return {
+      name: recipe.name,
+      text: `${JSON.stringify(recipeFile(recipe), null, 2)}\n`,
+    };
+  }
+
+  /**
+   * Restores recipes from a backup, each checked as untrusted, any folder
+   * it saved in dropped: one whose id is here already stays as it is
+   * (`keep`) or takes the backup's (`replace`); one that isn't sound, or
+   * past the most kept, is left out.
+   */
+  async restore(
+    recipes: readonly unknown[],
+    choice: 'keep' | 'replace',
+  ): Promise<RecipeRestore> {
+    const said: RecipeRestore = {
+      added: 0,
+      replaced: 0,
+      same: 0,
+      kept: 0,
+      leftOut: 0,
+      refused: 0,
+    };
+    if (recipes.length === 0) return said;
+    const db = await this.ready(true);
+    if (!db) throw new Error('Recipes couldn’t be opened. Try again.');
+    const now = this.now();
+    for (const raw of recipes) {
+      const read = readRecipe(raw);
+      // A folder is this Mac's own, as the save folder is: a backup never
+      // chooses where things are written, so its results go where Settings
+      // says.
+      const here =
+        read.ok && typeof read.recipe.end.save === 'object'
+          ? {
+              ...read.recipe,
+              end: { ...read.recipe.end, save: 'settings' as const },
+            }
+          : read.ok
+            ? read.recipe
+            : null;
+      const checked = here?.id ? this.checked(here) : null;
+      if (!checked?.ok) {
+        said.refused += 1;
+        continue;
+      }
+      const { recipe } = checked;
+      const body = JSON.stringify(recipe);
+      if (Buffer.byteLength(body) > MAX_RECIPE_BYTES) {
+        said.refused += 1;
+        continue;
+      }
+      const kept = this.entries.get(recipe.id);
+      if (kept) {
+        if (JSON.stringify(kept.recipe) === body) said.same += 1;
+        else if (choice === 'keep') said.kept += 1;
+        else {
+          db.sql
+            .prepare('UPDATE recipe SET body = ?, updated = ? WHERE id = ?')
+            .run(db.seal(body), now, recipe.id);
+          this.entries.set(recipe.id, { ...kept, recipe, updated: now });
+          said.replaced += 1;
+        }
+        continue;
+      }
+      if (this.entries.size >= MAX_RECIPES) {
+        said.leftOut += 1;
+        continue;
+      }
+      db.sql
+        .prepare(
+          'INSERT INTO recipe (id, body, created, updated) VALUES (?, ?, ?, ?)',
+        )
+        .run(recipe.id, db.seal(body), now, now);
+      this.entries.set(recipe.id, {
+        recipe,
+        created: now,
+        updated: now,
+        used: 0,
+      });
+      said.added += 1;
+    }
+    return said;
+  }
+}

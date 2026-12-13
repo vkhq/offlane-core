@@ -203,8 +203,17 @@ describe('what a backup held, checked', () => {
         settings: {},
         snippets: [],
         clips: [],
+        recipes: [],
       },
     );
+  });
+
+  test('recipes are carried as they are, for their store to check', () => {
+    const read = readBackup({
+      v: 1,
+      recipes: [{ v: 1, name: 'A' }, 'junk', null, [1]],
+    });
+    assert.deepEqual(read?.recipes, [{ v: 1, name: 'A' }]);
   });
 
   test('snippets that aren’t sound are dropped, and ids that aren’t ids', () => {
