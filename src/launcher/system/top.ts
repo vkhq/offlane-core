@@ -4,7 +4,7 @@
 // layout, as phrases are matched whole.
 import { phraseItemId } from '../../../shared/launcher/systemPhrases';
 import type { RunResult } from '../../../shared/launcher/types';
-import { card } from './card';
+import { card, commandOf } from './card';
 import type { PhraseFeature } from './phrases';
 
 export const TOP = card({
@@ -28,19 +28,29 @@ export const TOP = card({
   screen: 'heat-map',
 });
 
-/** Until Top has a view of its own, its phrases offer the Activity Board,
- *  which shows the same readings in a window. */
+/** Top's rows: Top itself, live, and the Activity Board, which shows the
+ *  same readings with graphs and their history in a window. */
 export const topFeature = (
+  openTop: () => RunResult,
   openBoard: () => Promise<RunResult>,
 ): PhraseFeature => ({
   rows: () => [
     {
+      id: phraseItemId(TOP.id, 'open'),
+      source: 'phrase',
+      title: 'Top',
+      subtitle: 'What each app uses, live',
+      command: commandOf(TOP),
+      actions: ['run'],
+    },
+    {
       id: phraseItemId(TOP.id, 'activity-board'),
       source: 'phrase',
       title: 'Activity Board',
-      subtitle: 'What each app uses, live',
+      subtitle: 'Graphs and history, in a window',
       actions: ['run'],
     },
   ],
-  run: () => openBoard(),
+  run: (_run, _match, row) =>
+    row.id === phraseItemId(TOP.id, 'open') ? openTop() : openBoard(),
 });

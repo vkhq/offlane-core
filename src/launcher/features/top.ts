@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Top in the launcher: "top", "htop", "cpu" and the like open a heat map
+// of the apps, each block's size its memory and its colour its share of
+// the processor; ⌘P gives a list by processor, memory or energy, or every
+// process alone. It shares the Activity Board's two-second reading, which
+// is taken only while something is looking: this view counts as a board
+// while it is open, and stops counting when it closes, when the person is
+// back in the main search, and when the panel hides. `ps` adds macOS's
+// processes to each reading. The order holds still for a few seconds
+// after any key, so nothing moves under the key that quits it. ↵ brings an
+// app to the front; ⌘⌫ quits it (or ends a process), asked twice, through
+// the one ender every list shares. What each block and row says is decided
+// in shared/launcher/topView.ts. No Electron import, so unit tests load
+// it.
+import { actionTitle } from '../../../shared/launcher/commands';
+import { OrderHold } from '../../../shared/launcher/holdOrder';
+import {
+  TOP_FILTER,
+  TOP_LOOKS,
+  topCell,
+  topCells,
+  topEndable,
+  type TopMode,
+  topModeOf,
+  topOffers,
+  topOrder,
+} from '../../../shared/launcher/topView';
+import type {
+  ActionDescriptor,
+  ActionId,
+  RunDone,
+  RunResult,
+} from '../../../shared/launcher/types';
+import type { GridSection } from '../../../shared/launcher/views';
+import {
+  type EndFrom,
+  ENDED_ALREADY,
+  mayEndFrom,
+  NOT_BY_HAND,
+} from '../../../shared/system/endProcess';
+import type { ProcessInfo } from '../../../shared/system/processes';
+import {
+  groupTop,
+  type PsUsage,
+  type TopGroup,
+  topProcesses,
+} from '../../../shared/system/top';
+import type { LiveProcesses } from '../../system/activity';
+import type { Processes } from '../../system/processes';
+import type { Ending } from '../system/ending';
+import {
+  newProcessRowId,
+  type ProcessList,
+  type ProcessRun,
+} from '../system/processLists';
+import type { Views } from '../views';
+
+/** The key Top watches the Activity Board's reading under. */
+export const TOP_WATCHER = 'launcher:top';
+
+export interface TopListDeps {
+  /** The Activity Board's reading: Top counts as a board while open. */
+  board: {
+    watch: (connection: string, on: boolean) => unknown;
+    listen: (listener: (live: LiveProcesses) => void) => () => void;
+  };
+  /** What `ps` says each process uses; it rejects where it can't. */
+  psUsage: () => Promise<PsUsage[]>;
+  /** Every process, read again just before one is ended. */
+  processes: Pick<Processes, 'list'>;
+  ending: Pick<Ending, 'hand' | 'press'>;
+  views: Pick<Views, 'pushGrid' | 'patch'>;
+  uid: number;
+  /** Offlane's own bundles. */
+  ownApps: () => readonly string[];
+  /** Brings an app to the front, by its bundle. */
+  openApp: (path: string) => Promise<void>;
+  hidePanel: () => Promise<void>;
+  openBoard: () => Promise<RunResult>;
+  copy: (text: string) => void;
+  stayAwakeUntil: (process: ProcessInfo) => Promise<RunResult>;
+  now?: () => number;
+}
+
+/** The open view. */
+interface Session {
+  viewId: string;
+  mode: TopMode;
+  query: string;
+  /** The apps as last read, and every process apart. */
+  groups: TopGroup[];
+  apart: TopGroup[];
+  hold: OrderHold;
+  stop: () => void;
+  reading: boolean;
+}
+
+export class TopList implements ProcessList {
+  /** Each group's row this show, and each row's group as last read. */
+  private readonly ids = new Map<string, string>();
+  private readonly rows = new Map<string, TopGroup>();
+  /** The cell that stands for the small blocks joined. */
+  private othersId = newProcessRowId();
+  private session: Session | null = null;
+  private asked: { id: string; question: string } | null = null;
+
+  constructor(private readonly deps: TopListDeps) {}
+
+  /** Opens the map, and starts sharing the board's reading. */
+  open(): RunResult {
+    this.stop();
+    const session: Session = {
+      viewId: '',
+      mode: 'map',
+      query: '',
+      groups: [],
+      apart: [],
+      hold: new OrderHold(this.deps.now),
+      stop: () => {},
+      reading: false,
+    };
+    const pushed = this.deps.views.pushGrid(
+      {
+        type: 'grid',
+        title: 'Top',
+        columns: TOP_LOOKS.map.columns,
+        look: TOP_LOOKS.map.look,
+        looks: TOP_LOOKS,
+        filter: TOP_FILTER,
+        search: 'main',
+        searchPlaceholder: 'Search Apps…',
+        keys: [
+          { keys: ['↵'], action: 'switch-to-app', label: 'Show App' },
+          { keys: ['⌘', '⌫'], action: 'end-process', label: 'Quit' },
+        ],
+        empty: 'Reading what each app uses…',
+        sections: [],
+      },
+      (query, filter) => {
+        session.query = query;
+        session.mode = topModeOf(filter);
+        session.hold.key();
+        return this.sections(session);
+      },
+    );
+    session.viewId = pushed.viewId;
+    const unlisten = this.deps.board.listen(
+      (live) => void this.round(session, live),
+    );
+    session.stop = () => {
+      unlisten();
+      this.deps.board.watch(TOP_WATCHER, false);
+    };
+    this.session = session;
+    this.deps.board.watch(TOP_WATCHER, true);
+    return pushed;
+  }
+
+  /** A reading of the board's: `ps` adds the rest, and it is shown. */
+  private async round(session: Session, live: LiveProcesses): Promise<void> {
+    if (session.reading || this.session !== session) return;
+    session.reading = true;
+    try {
+      const ps = await this.deps.psUsage().catch((error: unknown) => {
+        console.error('[launcher] The processes couldn’t be read:', error);
+        return [] as PsUsage[];
+      });
+      if (this.session !== session) return;
+      const processes = topProcesses({
+        ...live,
+        ps,
+        uid: this.deps.uid,
+        ownApps: this.deps.ownApps(),
+      });
+      session.groups = groupTop(processes);
+      session.apart = groupTop(processes, true);
+      this.redraw(session);
+    } finally {
+      session.reading = false;
+    }
+  }
+
+  /** A group's row id this show. */
+  private idOf(group: TopGroup): string {
+    let id = this.ids.get(group.key);
+    if (id === undefined) {
+      id = newProcessRowId();
+      this.ids.set(group.key, id);
+    }
+    this.rows.set(id, group);
+    return id;
+  }
+
+  private sections(session: Session): GridSection[] {
+    const { mode } = session;
+    const typed = session.query.trim().toLowerCase();
+    const groups = topOrder(
+      mode === 'all' ? session.apart : session.groups,
+      mode,
+    ).filter((group) => group.name.toLowerCase().includes(typed));
+    const most = Math.max(
+      0,
+      ...groups.map((group) =>
+        mode === 'memory' || mode === 'map'
+          ? group.memory
+          : mode === 'energy'
+            ? (group.energy ?? 0)
+            : group.cpu,
+      ),
+    );
+    const made = groups.map((group) => {
+      const id = this.idOf(group);
+      return {
+        group,
+        id,
+        cell: topCell(group, {
+          id,
+          mode,
+          offers: topOffers(group, topEndable(group)),
+          most,
+          ...(this.asked?.id === id && { asks: this.asked.question }),
+        }),
+      };
+    });
+    const held = session.hold.order(made);
+    const cells = topCells(held, mode, this.othersId);
+    return cells.length === 0 ? [] : [{ cells }];
+  }
+
+  /** Shows the open view as last read; it stops once the view is gone. */
+  private redraw(session: Session): void {
+    const open = this.deps.views.patch(session.viewId, {
+      op: 'set-cells',
+      payload: this.sections(session),
+    });
+    if (!open) this.stopSession(session);
+  }
+
+  // ---- What the page asks
+
+  has(itemId: string): boolean {
+    return itemId === this.othersId || this.rows.has(itemId);
+  }
+
+  private offers(itemId: string): ActionId[] {
+    if (itemId === this.othersId) return ['open-activity-board'];
+    const group = this.rows.get(itemId);
+    return group ? topOffers(group, topEndable(group)) : [];
+  }
+
+  actions(itemId: string): ActionDescriptor[] {
+    const offers = this.offers(itemId);
+    if (offers.length === 0) throw new Error('Unknown item');
+    this.session?.hold.key();
+    const app = this.rows.get(itemId)?.appPath != null;
+    return offers.map((id, index) => ({
+      id,
+      title:
+        app && id === 'end-process'
+          ? 'Quit App'
+          : app && id === 'force-end-process'
+            ? 'Force Quit'
+            : app && id === 'stay-awake-until'
+              ? 'Don’t Sleep Until It Quits'
+              : actionTitle(id, 'process'),
+      group: id === 'force-end-process' ? 'danger' : 'main',
+      ...(index === 0 && { shortcut: '↵' }),
+      ...(id === 'end-process' && { shortcut: '⌘⌫' }),
+    }));
+  }
+
+  async run(run: ProcessRun, from: EndFrom): Promise<RunResult> {
+    if (!this.offers(run.itemId).includes(run.action)) {
+      throw new Error('Not an action for this row');
+    }
+    this.session?.hold.key();
+    this.asked = null;
+    if (run.action === 'open-activity-board') return this.deps.openBoard();
+    const group = this.rows.get(run.itemId);
+    if (!group) throw new Error('Not an action for this row');
+    switch (run.action) {
+      case 'switch-to-app':
+        if (!group.appPath) throw new Error('Not an action for this row');
+        await this.deps.hidePanel();
+        await this.deps.openApp(group.appPath);
+        return { kind: 'done', hide: true };
+      case 'copy-pid':
+        if (group.mainPid === null)
+          throw new Error('Not an action for this row');
+        this.deps.copy(String(group.mainPid));
+        return note('Process ID copied');
+      case 'stay-awake-until': {
+        const found = await this.processOf(group);
+        return 'kind' in found
+          ? found
+          : this.deps.stayAwakeUntil(found.process);
+      }
+      case 'end-process':
+      case 'force-end-process':
+        return this.end(
+          run.itemId,
+          group,
+          from,
+          run.action === 'force-end-process',
+        );
+      default:
+        throw new Error('Not an action for this row');
+    }
+  }
+
+  /** The process a group's ending ends, as it is now. */
+  private async processOf(
+    group: TopGroup,
+  ): Promise<{ process: ProcessInfo; all: ProcessInfo[] } | RunDone> {
+    let all: ProcessInfo[];
+    try {
+      all = await this.deps.processes.list({ scripts: false });
+    } catch (error) {
+      console.error('[launcher] The processes couldn’t be read:', error);
+      return note('What is running couldn’t be read');
+    }
+    const process = all.find((one) => one.pid === group.mainPid);
+    return process ? { process, all } : note(ENDED_ALREADY);
+  }
+
+  /** A press of Quit or Force Quit: only from the panel, and asked twice,
+   *  naming it. The second press counts only for the row the first was. */
+  private async end(
+    id: string,
+    group: TopGroup,
+    from: EndFrom,
+    force: boolean,
+  ): Promise<RunDone> {
+    if (!mayEndFrom(from)) return note(NOT_BY_HAND);
+    const found = await this.processOf(group);
+    if ('kind' in found) return found;
+    const enderId = this.deps.ending.hand(found.process, found.all);
+    if (enderId === null) return note(CANT_END);
+    const { answer, said } = await this.deps.ending.press(enderId, {
+      from,
+      force,
+    });
+    if (answer.kind === 'ask') {
+      this.asked = { id, question: answer.question };
+    }
+    if (this.session) this.redraw(this.session);
+    return said;
+  }
+
+  // ---- Ending
+
+  private stopSession(session: Session): void {
+    session.stop();
+    session.hold.clear();
+    if (this.session === session) this.session = null;
+  }
+
+  /** The view is no longer seen: the board's reading is no longer shared,
+   *  and stops if nothing else looks. */
+  stop(): void {
+    if (this.session) this.stopSession(this.session);
+  }
+
+  /** The panel has hidden: nothing is read, and no row runs again. */
+  clear(): void {
+    this.stop();
+    this.ids.clear();
+    this.rows.clear();
+    this.asked = null;
+    this.othersId = newProcessRowId();
+  }
+}
+
+/** Said of what may never be ended: macOS's, another user's, Offlane's. */
+const CANT_END = 'That can’t be ended here';
+
+const note = (toast: string): RunDone => ({
+  kind: 'done',
+  hide: false,
+  toast,
+});
