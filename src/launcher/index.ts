@@ -8,7 +8,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, statfsSync, statSync } from 'node:fs';
-import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import {
   cpus,
   homedir,
@@ -308,6 +308,17 @@ import { printingFeature } from './system/printing';
 import { serversFeature } from './system/servers';
 import { resetPermissionFeature } from './system/resetPermission';
 import { sameFilesFeature } from './system/sameFiles';
+import { fileSwitchesFeature } from './system/fileSwitches';
+import {
+  CHFLAGS_FILE,
+  chflagsArgs,
+  FLAGS_LIMIT_MS,
+  FLAGS_MAX_BYTES,
+  flagsArgs,
+  readFlags,
+  runnableMode,
+  STAT_FILE,
+} from '../../shared/system/fileSwitches';
 import { sameBytes, smallBytes } from '../system/sameFiles';
 import {
   RESET_LIMIT_MS,
@@ -1958,6 +1969,9 @@ export function createLauncherService(
   const nearbyList = readList();
   const serversList = readList();
   const sshKeyList = readList();
+  const fileSwitchesList = readList(
+    'Files can only be locked, hidden or made runnable from the launcher',
+  );
   const resetList = readList('Permissions can only be reset from the launcher');
   const sshFolder = path.join(deps.home, SSH_FOLDER);
   const printingList = readList(
@@ -2014,6 +2028,7 @@ export function createLauncherService(
     serversList,
     sshKeyList,
     resetList,
+    fileSwitchesList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -2041,6 +2056,7 @@ export function createLauncherService(
     serversList.clear();
     sshKeyList.clear();
     resetList.clear();
+    fileSwitchesList.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2363,6 +2379,40 @@ export function createLauncherService(
         same: sameBytes,
         bytes: smallBytes,
         views,
+      }),
+      // Lock, Hide, Make Runnable: held or chosen files, read only once its
+      // row is run, and changed only by a press in the panel, asked twice;
+      // never in the tests' hidden mode.
+      'file-switches': fileSwitchesFeature({
+        held: () => holding.paths(),
+        choose: () => chooseOne('file-or-folder'),
+        state: async (file) => {
+          const info = await stat(file);
+          const flags = readFlags(
+            await readOutput(
+              STAT_FILE,
+              flagsArgs(file),
+              FLAGS_LIMIT_MS,
+              FLAGS_MAX_BYTES,
+            ),
+          );
+          return { flags, mode: info.mode & 0o7777, file: info.isFile() };
+        },
+        set: async (file, one, on, state) => {
+          if (deps.hidden) return;
+          if (one.flag) {
+            await readOutput(
+              CHFLAGS_FILE,
+              chflagsArgs(one.flag, on, file),
+              FLAGS_LIMIT_MS,
+              FLAGS_MAX_BYTES,
+            );
+            return;
+          }
+          if (!state.file) throw new Error('Only a file can be made runnable');
+          await chmod(file, runnableMode(state.mode, on));
+        },
+        list: fileSwitchesList,
       }),
     },
     locale: deps.locale,
