@@ -3,6 +3,7 @@
 // displays of different sharpness, Screen Recording missing, the seven-day
 // clean-up, and cancelling at each point, which leaves nothing behind.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdtempSync,
@@ -434,6 +435,40 @@ describe('the seven-day clean-up', () => {
     assert.equal(files(dir).length, 1);
     captures.cancel();
     await taking;
+  });
+
+  test('a capture kept while old ones are swept is never swept', async () => {
+    // The sweep is met at each point it waits at.
+    for (let turns = 0; turns < 40; turns++) {
+      const { store, dir } = setUp();
+      await store.setLastArea({ display: 1, rect: [0, 0, 10, 10] });
+      const id = randomUUID();
+      const file = `${id}.png`;
+      const writing = new Set([file]);
+      writeFileSync(path.join(dir, file), 'x');
+      const sweeping = store.sweep(Date.now(), writing);
+      for (let i = 0; i < turns; i++) {
+        await new Promise((resolve) =>
+          i % 2 ? setImmediate(resolve) : process.nextTick(resolve),
+        );
+      }
+      await store.add({
+        id,
+        kind: 'picture',
+        width: 1,
+        height: 1,
+        scale: 1,
+        at: Date.now(),
+        file,
+      });
+      writing.delete(file);
+      assert.deepEqual(await sweeping, []);
+      assert.deepEqual(files(dir), [file]);
+      assert.deepEqual(
+        (await store.list()).map((one) => one.id),
+        [id],
+      );
+    }
   });
 
   test('a list that can’t be read starts empty, and its pictures go', async () => {
