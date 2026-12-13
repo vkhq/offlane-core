@@ -130,6 +130,33 @@ describe('the readings', () => {
     assert.equal(by.get(1400)?.name, 'run server');
   });
 
+  test('an app run from a copy of itself, and a file named by its version', () => {
+    const clone =
+      '/private/var/folders/f0/x/X/com.google.Chrome.code_sign_clone/code_sign_clone.D/Google Chrome.app.bundle/Contents/MacOS/Google Chrome';
+    const all = topProcesses({
+      before: null,
+      after: [
+        usage(1200, clone, 0, 900e6),
+        usage(1201, HELPER, 0, 1000e6),
+        usage(1600, '/Users/me/.local/share/tool/versions/2.1.332', 0, 300e6),
+      ],
+      span: 2000,
+      ps: readPsUsage(
+        `1200 501 1.0 1 ${CHROME}\n1201 501 1.0 1 ${HELPER}\n1600 501 1.0 1 tool --token=x\n`,
+      ),
+      uid: UID,
+      ownApps: [],
+    });
+    const groups = groupTop(all);
+    assert.deepEqual(
+      groups.map(({ key, name, mainPid }) => [key, name, mainPid]),
+      [
+        ['app:Google Chrome', 'Google Chrome', 1200],
+        ['pid:1600', 'tool', 1600],
+      ],
+    );
+  });
+
   test('an app and its helpers are one; a process in no app is apart', () => {
     const groups = new Map(groupTop(reading()).map((one) => [one.key, one]));
     const chrome = groups.get('app:Google Chrome');

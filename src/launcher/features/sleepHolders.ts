@@ -18,6 +18,7 @@ import type {
 import {
   type EndContext,
   type EndFrom,
+  familyOf,
   mayEndFrom,
   NOT_BY_HAND,
   protectionOf,
@@ -97,6 +98,10 @@ export class SleepHolders implements ProcessList {
       const process = all.find(({ pid }) => pid === holder.pid);
       if (!process || !samePmsetName(holder.name, process.name)) continue;
       const held = `${holdText(holder.kinds)} · for ${runningFor(holder.heldMs)}`;
+      // Programs that only hold the Mac awake look alike, so what started
+      // each is said: the app or the terminal it came from.
+      const family = familyOf(process.pid, all, context);
+      const by = family.length > 1 ? ` · started by ${family[0].name}` : '';
       const id = newProcessRowId();
       const protection = protectionOf(process, all, context);
       if (
@@ -124,7 +129,9 @@ export class SleepHolders implements ProcessList {
         source: 'process',
         title: shownName(process),
         subtitle:
-          protection === 'other-user' ? `Another user’s · ${held}` : held,
+          protection === 'other-user'
+            ? `Another user’s · ${held}`
+            : `${held}${by}`,
         actions: this.offers(row),
       });
     }

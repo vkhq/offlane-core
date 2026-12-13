@@ -535,6 +535,16 @@ describe('the view', () => {
     assert.equal(one.reads.length, 1);
   });
 
+  test('freeing a port, ↵ ends it from the first time it is drawn', async () => {
+    const one = setup();
+    const first = (cell?: { keys?: { action: string }[] }) =>
+      cell?.keys?.[0]?.action;
+    const freeing = pushedCells(await one.ports.open(5432, true));
+    assert.equal(first(freeing.cells.get('5432')), 'end-process');
+    const seeing = pushedCells(await one.ports.open(5432));
+    assert.equal(first(seeing.cells.get('5432')), 'open-local');
+  });
+
   test('one port, and a port nothing listens on', async () => {
     const one = setup();
     const pushed = pushedCells(await one.ports.open(5432));
