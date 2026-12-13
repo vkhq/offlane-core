@@ -49,6 +49,33 @@ export async function finderSelection(
   return keptSelection(stdout.replace(/\n$/, '').split('\0'));
 }
 
+// The one thing selected in Finder, or else the folder its front window
+// shows (the Desktop where none is open), as a whole path: a folder's ends
+// in "/". Only with Finder in front, as above.
+const FOLDER_SCRIPT = `tell application "Finder"
+  if not frontmost then return ""
+  set chosen to selection as alias list
+  if (count of chosen) is 1 then
+    set here to item 1 of chosen
+  else
+    set here to insertion location as alias
+  end if
+end tell
+return POSIX path of here`;
+
+/**
+ * The folder Finder shows, or the one thing selected in it, as Finder
+ * gives it: its whole path, ending in "/" for a folder. Empty where Finder
+ * isn't in front; null where it didn't answer or may not be asked.
+ */
+export async function finderFolder(
+  run: RunScript = runOsascript,
+  timeout = TIMEOUT_MS,
+): Promise<string | null> {
+  const { stdout, failure } = await run(FOLDER_SCRIPT, timeout);
+  return failure ? null : stdout;
+}
+
 /** What of a selection is offered: none if there are too many, or a folder
  *  or an app among them (their paths end in "/"), as no tool takes those. */
 export function keptSelection(found: readonly string[]): string[] {

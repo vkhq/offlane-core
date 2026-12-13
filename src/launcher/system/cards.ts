@@ -42,6 +42,7 @@ import { WHATS_USING } from './whatsUsing';
 import { BACK_UP_NOW } from './backUpNow';
 import { SECURITY_CHECK } from './securityCheck';
 import { SOFTWARE_UPDATES } from './softwareUpdates';
+import { TERMINAL_HERE } from './terminalHere';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -90,4 +91,6 @@ export const CARDS: readonly Card[] = [
   BACK_UP_NOW,
   SECURITY_CHECK,
   SOFTWARE_UPDATES,
+  // The last of the list.
+  TERMINAL_HERE,
 ];
