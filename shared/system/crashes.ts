@@ -82,7 +82,12 @@ export function crashRows(
     `${one.name}\n${one.kind}\n${Math.floor(one.wall / 60_000)}`;
   const seen = new Map<string, number>();
   for (const one of reports) seen.set(key(one), (seen.get(key(one)) ?? 0) + 1);
+  // Two in one second are numbered.
+  const said = new Map<string, number>();
   return reports.map((one) => {
+    const same = `${one.name}\n${one.kind}\n${one.wall}`;
+    const nth = (said.get(same) ?? 0) + 1;
+    said.set(same, nth);
     const time = formatWall(one.wall, locale, {
       hour: '2-digit',
       minute: '2-digit',
@@ -101,7 +106,7 @@ export function crashRows(
             })} at ${time}`;
     return {
       title: one.kind === 'memory' ? 'Your Mac' : one.name,
-      subtitle: `${KIND_TEXT[one.kind]} ${when}`,
+      subtitle: `${KIND_TEXT[one.kind]} ${when}${nth > 1 ? ` (${nth})` : ''}`,
     };
   });
 }

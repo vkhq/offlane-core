@@ -2,7 +2,7 @@
 // Lock, Hide, Make Runnable: three switches on a file the person holds in
 // the launcher. Locked and Hidden are its flags, read with `stat` and set
 // with `chflags`; Runnable is its mode, which only a file has. Each is said
-// as it is now, and turned the other way. The path is passed after "--",
+// as it is now, and turned the other way. The path is a full one, passed
 // as an argument of its own. No Electron, Node or React imports.
 
 export const STAT_FILE = '/usr/bin/stat';
@@ -15,6 +15,8 @@ export type FileSwitchId = 'lock' | 'hide' | 'run';
 export interface FileSwitch {
   id: FileSwitchId;
   title: string;
+  /** What a file with it on is, in a sentence: "hidden in Finder". */
+  said: string;
   /** What it does, in plain words. */
   what: string;
   /** What turning it on and off are called: "lock", "unlock". */
@@ -28,6 +30,7 @@ export const FILE_SWITCHES: readonly FileSwitch[] = [
   {
     id: 'lock',
     title: 'Locked',
+    said: 'locked',
     what: 'Nothing can change, rename or delete it until it is unlocked',
     on: 'lock',
     off: 'unlock',
@@ -36,6 +39,7 @@ export const FILE_SWITCHES: readonly FileSwitch[] = [
   {
     id: 'hide',
     title: 'Hidden in Finder',
+    said: 'hidden in Finder',
     what: 'Finder doesn’t show it, unless hidden files are shown',
     on: 'hide',
     off: 'show',
@@ -44,6 +48,7 @@ export const FILE_SWITCHES: readonly FileSwitch[] = [
   {
     id: 'run',
     title: 'Runnable',
+    said: 'runnable',
     what: 'It can be run as a program or a script',
     on: 'make runnable',
     off: 'make not runnable',
@@ -74,7 +79,9 @@ export function chflagsArgs(
   path: string,
 ): string[] {
   if (!path.startsWith('/')) throw new Error('Only a full path is changed');
-  return [on ? flag : `no${flag}`, '--', path];
+  // No "--": macOS's chflags reads it as a file's name. A full path never
+  // starts with "-".
+  return [on ? flag : `no${flag}`, path];
 }
 
 /** The terminal command a switch stands for, as the footer shows it. */
