@@ -136,6 +136,7 @@ import { RecipeRunner } from '../recipes/runner';
 import { RecipeStore } from '../recipes/store';
 import { RulesFile } from '../rules/file';
 import { FolderRules } from '../rules/watcher';
+import { RecipeRows } from './features/recipes';
 import { resolveOutputs } from '../tools/outputs';
 import { PastedImages } from '../pageFiles';
 import type { LauncherNative } from '../native/launcher';
@@ -1236,6 +1237,7 @@ export function createLauncherService(
         signal,
       }),
     againFor: (kind, paths) => quickRuns.againFor(kind, paths),
+    recipesFor: (kinds) => recipeRows.forFiles(kinds),
     readTyped: (text, kind, known, count) =>
       readSettings(text, {
         kind,
@@ -2554,6 +2556,10 @@ export function createLauncherService(
     native: deps.native,
     publish: (state) => publish(LAUNCHER_IPC.edgeTray, state),
     hold: (paths) => intake.files(paths, 'drop', false),
+    // A recipe run on the tray's files, which are never held: the tray
+    // keeps them.
+    runRecipe: async (recipeId, paths) =>
+      recipeRows.runFiles(recipeId, paths, await lookedKinds(paths), false),
     views,
   });
   // Removing an app and what it left; never Offlane's own.
@@ -2840,6 +2846,39 @@ export function createLauncherService(
         console.error('[launcher] History missed a run:', error),
       ),
   });
+  // The recipes kept, as items and as rows for files held: read again
+  // whenever the store says they changed.
+  const recipeRows: RecipeRows = new RecipeRows({
+    store: recipes,
+    tools: deps.recipeTools ?? (() => undefined),
+    learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
+    pins: () => pins.state(),
+    held: () =>
+      holding.state()?.what === 'files'
+        ? { paths: holding.paths(), kinds: holding.kinds() }
+        : { paths: [], kinds: [] },
+    // Asked only as a recipe runs with nothing held, and only where the
+    // person lets Offlane use it.
+    finderSelection: async () => {
+      if (!store.getSettings().useFinderSelection) return null;
+      const selected = await selectFinder(deps.native)().catch(() => null);
+      return Array.isArray(selected) ? selected : null;
+    },
+    choose: () => face.choose('files'),
+    kindsOf: (paths) => lookedKinds(paths),
+    views,
+    start: (recipe, start) => quickRuns.startRecipe(recipe, start),
+    spent: () => {
+      holding.used();
+      holding.release();
+      finder.drop();
+    },
+    recordUse: (itemId) => store.recordUse(itemId, '', 1),
+    forget: (itemId) => store.forget(itemId),
+  });
+  recipes.onChange(() => {
+    void recipeRows.refresh();
+  });
   const actionDeps: ActionDeps = {
     fx,
     numbers: () =>
@@ -2877,6 +2916,7 @@ export function createLauncherService(
     pad: padRows,
     inOrder,
     reshape,
+    recipes: recipeRows,
     pastePlain: () =>
       pastePlain({
         has: (format) => deps.pasteboard.has(format),
@@ -4003,6 +4043,7 @@ export function createLauncherService(
             ...trace.time('translate', () => translate.search(text)),
             ...trace.time('windows', () => windows.search(text)),
             ...trace.time('travel', () => travel.search(text)),
+            ...trace.time('recipes', () => recipeRows.search(text)),
             ...trace.time('account', () =>
               accountRows(text, {
                 on: deps.accounts?.() ?? false,
@@ -4120,7 +4161,12 @@ export function createLauncherService(
       if (!on) return;
       // The database is opened once for every feature using it: snippets
       // open it as they read, and clipboard history as it starts watching.
-      await Promise.all([apps?.refresh(), snippets.start(), syncClipboard()]);
+      await Promise.all([
+        apps?.refresh(),
+        snippets.start(),
+        syncClipboard(),
+        recipeRows.refresh(),
+      ]);
     },
     // Asked on every show: which hidden-until-enabled tools to list, what
     // use has taught the launcher, for ranking, and how to write numbers.

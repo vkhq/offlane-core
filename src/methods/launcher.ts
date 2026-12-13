@@ -64,6 +64,7 @@ import {
   isTrayItemId,
   MAX_TRAY_ITEMS,
 } from '../../shared/launcher/edgeTray';
+import { isRecipeId } from '../../shared/recipes/types';
 import { type CallContext, defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { LauncherService, LauncherSettingsService } from '../launcher';
@@ -563,9 +564,20 @@ function trayIds(value: unknown): string[] {
 
 /** Something to do with the tray's files, and which, if not all. */
 function checkTrayAct(raw: unknown): Params<'launcher.edgeTray.act'> {
-  const { action, ids } = only(raw, ['action', 'ids']);
+  const { action, ids, recipe } = only(raw, ['action', 'ids', 'recipe']);
   if (!isTrayAction(action)) throw new Error('Invalid request');
-  return { action, ...(ids !== undefined && { ids: trayIds(ids) }) };
+  // A recipe is named only to run it, and only by its id.
+  if ((action === 'recipe') !== (recipe !== undefined)) {
+    throw new Error('Invalid request');
+  }
+  if (recipe !== undefined && !isRecipeId(recipe)) {
+    throw new Error('Invalid request');
+  }
+  return {
+    action,
+    ...(ids !== undefined && { ids: trayIds(ids) }),
+    ...(recipe !== undefined && { recipe }),
+  };
 }
 
 /** The most a list to save may hold, as JSON. */
@@ -1501,8 +1513,14 @@ export function launcherMethods({
     launcherMethod('launcher.edgeTray.clear', none, () =>
       service.edgeTray.clear(),
     ),
-    launcherMethod('launcher.edgeTray.act', checkTrayAct, ({ action, ids }) =>
-      service.edgeTray.act(action, ids),
+    launcherMethod(
+      'launcher.edgeTray.act',
+      checkTrayAct,
+      // A recipe is passed on only where one is named.
+      ({ action, ids, recipe }) =>
+        recipe === undefined
+          ? service.edgeTray.act(action, ids)
+          : service.edgeTray.act(action, ids, recipe),
     ),
     launcherMethod('launcher.edgeTray.zones', none, () =>
       service.edgeTray.zones(),

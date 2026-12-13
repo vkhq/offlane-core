@@ -46,6 +46,7 @@ import {
 import type { Acted, Effect } from '../../../shared/launcher/effects';
 import { kindOf } from '../../../shared/launcher/held';
 import type { RunDone, RunResult } from '../../../shared/launcher/types';
+import { isRecipeId } from '../../../shared/recipes/types';
 import type { LauncherNative } from '../../native/launcher';
 import type { EdgeTrayFile } from '../edgeTrayFile';
 import { checkPaths } from '../intake';
@@ -70,6 +71,10 @@ export interface EdgeTrayDeps {
   publish: (state: EdgeTrayState) => void;
   /** Holds these files in the launcher, as a drop on its panel would. */
   hold: (paths: string[]) => Promise<unknown>;
+  /** Runs a kept recipe, by its id, on these files, as the launcher runs
+   *  one: its card, or the form of what it asks at each run, shows there.
+   *  Without it, the tray runs no recipe. */
+  runRecipe?: (recipeId: string, paths: string[]) => Promise<RunResult>;
   views: Pick<Views, 'push'>;
   stat?: (file: string) => Promise<TrayStat>;
   readdir?: (folder: string) => Promise<string[]>;
@@ -93,6 +98,19 @@ const bigStat: NonNullable<EdgeTrayDeps['stat']> = (file) =>
 
 const readNames: NonNullable<EdgeTrayDeps['readdir']> = (folder) =>
   readDir(folder);
+
+/** What the face does once a recipe was asked of the tray: shows the form
+ *  of what it asks at each run, or the launcher with its card. A recipe
+ *  that couldn't start says why, as an error. */
+function recipeEffects(result: RunResult): Effect[] {
+  if (result.kind === 'push') {
+    return [{ kind: 'pushView', viewId: result.viewId, view: result.view }];
+  }
+  if (result.kind === 'done' && result.toast && !result.job) {
+    throw new Error(result.toast);
+  }
+  return [{ kind: 'show' }];
+}
 
 /** The ids a face sent, which are untrusted: each one the core could have
  *  made, and not too many. */
@@ -299,13 +317,24 @@ export class EdgeTray {
    * to a tool holds them in the launcher, which shows with the tools for
    * them. Throws if the tray holds none of them.
    */
-  act(action: unknown, ids?: unknown): Promise<Acted<void>> {
+  act(action: unknown, ids?: unknown, recipe?: unknown): Promise<Acted<void>> {
     if (!isTrayAction(action)) throw new Error('Not something the tray does');
+    // A recipe is named only to be run, and only by its id.
+    if ((action === 'recipe') !== (recipe !== undefined)) {
+      throw new Error('Not something the tray does');
+    }
+    const runRecipe = this.deps.runRecipe;
+    if (action === 'recipe' && (!isRecipeId(recipe) || !runRecipe)) {
+      throw new Error('That recipe isn’t there any more');
+    }
     const chosen = ids === undefined ? undefined : checkTrayIds(ids);
     return this.inTurn(async () => {
-      const files = chosenItems(await this.settled(), chosen).map(
-        ({ path: file }) => file,
-      );
+      const items = chosenItems(await this.settled(), chosen);
+      // A recipe works on files: the folders among them are left in the
+      // tray as they are.
+      const files = (
+        action === 'recipe' ? items.filter(({ folder }) => !folder) : items
+      ).map(({ path: file }) => file);
       if (files.length === 0) throw new Error('Those files aren’t in the tray');
       let effects: Effect[];
       switch (action) {
@@ -324,6 +353,12 @@ export class EdgeTray {
         case 'tool':
           await this.deps.hold(files);
           effects = [{ kind: 'show' }];
+          break;
+        case 'recipe':
+          if (!runRecipe || !isRecipeId(recipe)) {
+            throw new Error('That recipe isn’t there any more');
+          }
+          effects = recipeEffects(await runRecipe(recipe, files));
           break;
       }
       return { value: undefined, effects };

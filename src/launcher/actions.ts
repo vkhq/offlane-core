@@ -144,6 +144,7 @@ import type { DisplayBrightness } from './features/brightness';
 import type { Translate } from './features/translate';
 import type { PasteInOrder } from './features/clipboard/inOrder';
 import type { ReshapeText } from './features/clipboard/reshape';
+import type { RecipeRows } from './features/recipes';
 import type { SystemCommands } from './features/system';
 import type { WindowLayouts } from './features/windowLayouts';
 import type { ColourSampler } from './features/colourSampler';
@@ -246,6 +247,8 @@ export interface ActionDeps {
   inOrder?: Pick<PasteInOrder, 'next' | 'collect' | 'stop'>;
   /** Reshape Text: its view's rows, and its command. */
   reshape?: Pick<ReshapeText, 'has' | 'run' | 'actions' | 'openSelected'>;
+  /** The recipes kept, as items. Without it, none is offered. */
+  recipes?: Pick<RecipeRows, 'has' | 'titleOf' | 'run' | 'runFiles'>;
   /** The person's snippets, and those handed the page this show. */
   snippets: Snippets;
   /** Pad's pages found by main search this show. */
@@ -472,6 +475,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.qrCodes?.has(id) ?? false) ||
     (deps.reshape?.has(id) ?? false) ||
     (deps.processes?.has(id) ?? false) ||
+    (deps.recipes?.has(id) ?? false) ||
     deps.settingOptions?.find(id) !== undefined ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
@@ -712,6 +716,12 @@ export async function runItem(
     if (!deps.processes) throw new Error('That isn’t offered');
     return deps.processes.run(run, from);
   }
+  // A recipe's use is learnt once it has started, which may be after its
+  // form.
+  if (run.kind === 'recipe') {
+    if (!deps.recipes) throw new Error('That isn’t offered');
+    return deps.recipes.run(run);
+  }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
   const weight = run.action === ITEM_ACTIONS[run.kind][0] ? 1 : 0.7;
@@ -847,6 +857,7 @@ export function nameOfItem(
     translate,
     windows,
     settingOptions,
+    recipes,
   }: Pick<
     ActionDeps,
     | 'apps'
@@ -856,7 +867,8 @@ export function nameOfItem(
     | 'translate'
     | 'windows'
     | 'settingOptions'
-  >,
+  > &
+    Partial<Pick<ActionDeps, 'recipes'>>,
 ): string | null {
   const item = checkItemId(itemId, catalog.ids, {
     has: (id) =>
@@ -865,7 +877,8 @@ export function nameOfItem(
       quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined ||
       scripts.titleOf(id) !== null ||
       (translate?.titleOf(id) ?? null) !== null ||
-      (windows?.titleOf(id) ?? null) !== null,
+      (windows?.titleOf(id) ?? null) !== null ||
+      (recipes?.has(id) ?? false),
   });
   switch (item?.kind) {
     case 'tool':
@@ -890,6 +903,8 @@ export function nameOfItem(
       return translate?.titleOf(itemId) ?? null;
     case 'window-layout':
       return windows?.titleOf(itemId) ?? null;
+    case 'recipe':
+      return recipes?.titleOf(itemId) ?? null;
     // The view's own rows are no item to name.
     case 'translation':
       return null;
@@ -1003,7 +1018,8 @@ export function deepLinkItem(
     | 'catalog'
     | 'translate'
     | 'settingOptions'
-  >,
+  > &
+    Partial<Pick<ActionDeps, 'recipes'>>,
 ): string | null {
   const itemId = parseDeepLink(link);
   if (itemId === null || !mayDeepLink(itemId)) return null;
@@ -1013,7 +1029,8 @@ export function deepLinkItem(
       deps.apps.find(id) !== undefined ||
       deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined ||
       deps.scripts.titleOf(id) !== null ||
-      (deps.translate?.titleOf(id) ?? null) !== null,
+      (deps.translate?.titleOf(id) ?? null) !== null ||
+      (deps.recipes?.has(id) ?? false),
   });
   return item && DEEP_LINK_KINDS.includes(item.kind) ? itemId : null;
 }
@@ -1609,6 +1626,10 @@ const runHeld = (
       ).reduce((sum, size) => sum + size, 0),
     // Where ⌘K's one-off choice saves.
     elsewhere: otherPlace(deps),
+    runRecipe: async (recipeId, paths, kinds) => {
+      if (!deps.recipes) throw new Error('That isn’t offered any more');
+      return deps.recipes.runFiles(recipeId, paths, kinds, true);
+    },
   });
 
 /** Where the one-off choice in ⌘K saves: where Settings doesn't. */

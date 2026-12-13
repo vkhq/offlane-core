@@ -722,6 +722,21 @@ describe('the launcher as methods', () => {
       action: 'tool',
       ids: ['a1', 'b2'],
     });
+    const recipe = 'a'.repeat(32);
+    await registry.call('launcher.edgeTray.act', app, {
+      action: 'recipe',
+      recipe,
+    });
+    // A recipe is named only to run one, and only by its id.
+    for (const bad of [
+      { action: 'recipe' },
+      { action: 'open', recipe },
+      { action: 'recipe', recipe: '../x' },
+      { action: 'recipe', recipe: 7 },
+    ]) {
+      const outcome = await registry.call('launcher.edgeTray.act', app, bad);
+      assert.ok('error' in outcome, JSON.stringify(bad));
+    }
     await registry.call('launcher.edgeTray.remove', app, { ids: ['a1'] });
     assert.deepEqual(calls, [
       {
@@ -730,6 +745,7 @@ describe('the launcher as methods', () => {
       },
       { name: 'edgeTray.act', args: ['drag', undefined] },
       { name: 'edgeTray.act', args: ['tool', ['a1', 'b2']] },
+      { name: 'edgeTray.act', args: ['recipe', undefined, 'a'.repeat(32)] },
       { name: 'edgeTray.remove', args: [['a1']] },
     ]);
   });

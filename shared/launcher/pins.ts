@@ -14,11 +14,11 @@ export const MAX_PINS = 5;
 /** The most items, and the most actions, hidden. */
 export const MAX_HIDDEN = 200;
 
-/** What can be pinned or hidden, as kept: a tool, a command, an app or one
- *  of the folders everyone has, by its id; none of them has a slash in it,
- *  so no path is ever kept. */
+/** What can be pinned or hidden, as kept: a tool, a command, an app, one
+ *  of the folders everyone has or a recipe, by its id; none of them has a
+ *  slash in it, so no path is ever kept. */
 const ITEM =
-  /^(?:tool:[a-z0-9-]{1,64}|command:[a-z0-9-]{1,64}|app:[A-Za-z0-9._-]{1,255}|folder:[a-z-]{1,32})$/;
+  /^(?:tool:[a-z0-9-]{1,64}|command:[a-z0-9-]{1,64}|app:[A-Za-z0-9._-]{1,255}|folder:[a-z-]{1,32}|recipe:[0-9a-f]{32})$/;
 
 /** A System Settings pane, by its extension's bundle id, or an option
  *  inside one, with one part after a single `/` (its title) or `?` (its

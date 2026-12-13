@@ -80,6 +80,7 @@ import { isSettingId } from './settingsPanes';
 import { SCRIPT_ACTIONS, scriptFallbackIdOf, scriptIdOf } from './scripts';
 import { SNIPPET_ACTIONS, snippetIdOf } from './snippets';
 import { PAD_ACTIONS, padIdOf } from './pad';
+import { RECIPE_ACTIONS, recipeIdOfItem } from '../recipes/launcher';
 import { WINDOW_COMMANDS, WINDOW_MORE_COMMANDS } from '../windows/commands';
 import { windowSetOf } from '../windows/saved';
 import {
@@ -527,6 +528,8 @@ export const ITEM_ACTIONS = {
   // what fits it, as its list says. None has a hotkey or a link, and only
   // a press in the panel ends one.
   process: PROCESS_ACTIONS,
+  // A kept recipe: ↵ runs it on the files held, or Finder's selection.
+  recipe: RECIPE_ACTIONS,
 } as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
@@ -569,6 +572,7 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   folder: 'reveal',
   // Don't Sleep's dial: the screen may turn off meanwhile.
   phrase: 'stay-awake-screen-off',
+  recipe: null,
   reshape: 'copy-reshaped',
   // What ⌘↵ does is each list's own to say, in its footer.
   process: null,
@@ -891,6 +895,7 @@ export const actionTitle = (
   }
   if (action === 'open' && source === 'run') return 'Open';
   if (action === 'run' && source === 'translate-pair') return 'Translate';
+  if (action === 'run' && source === 'recipe') return 'Run Recipe';
   // A saved layout lays out every window, and is deleted as a layout.
   if (source === 'window-layout' && windowSetOf(itemId)?.kind === 'layout') {
     if (action === 'run') return 'Apply Layout';
@@ -979,7 +984,9 @@ export type CheckedItem =
   | { kind: 'reshape'; itemId: string; id: ReshapeId }
   /** A process in one of the lists of the Mac's commands, by the random
    *  id it was handed out under this show. */
-  | { kind: 'process'; itemId: string };
+  | { kind: 'process'; itemId: string }
+  /** A kept recipe, by its random id: one main still keeps. */
+  | { kind: 'recipe'; itemId: string; id: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -1103,6 +1110,11 @@ export function checkItemId(
   const script = scriptIdOf(itemId);
   if (script !== null) {
     return known.has(itemId) ? { kind: 'script', itemId, id: script } : null;
+  }
+  // A kept recipe, by its random id: one main still keeps.
+  const recipe = recipeIdOfItem(itemId);
+  if (recipe !== null) {
+    return known.has(itemId) ? { kind: 'recipe', itemId, id: recipe } : null;
   }
   // Translate's rows: the ones main has in a view now.
   if (itemId === TRANSLATION_ID || sourceRowOf(itemId) !== undefined) {
