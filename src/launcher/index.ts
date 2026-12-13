@@ -8,7 +8,15 @@
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, statfsSync, statSync } from 'node:fs';
-import { chmod, lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  rm,
+  stat,
+  utimes,
+} from 'node:fs/promises';
 import {
   cpus,
   homedir,
@@ -342,6 +350,8 @@ import { secureInputFeature } from './system/secureInput';
 import { certificateFeature } from './system/certificate';
 import { extensionsFeature } from './system/extensions';
 import { sharingFeature } from './system/sharing';
+import { fileDateFeature } from './system/fileDate';
+import { FileDates } from './features/fileDates';
 import {
   connectedTo,
   fileSharingOn,
@@ -2178,6 +2188,34 @@ export function createLauncherService(
   const secureInputList = readList('Apps can only be quit from the launcher');
   const extensionsList = readList();
   const sharingList = readList();
+  const fileDatesList = readList(
+    'A file’s date can only be changed from the launcher',
+  );
+  // Change Its Date: a file's own date read and set through the file
+  // system, only by a press in the panel, asked twice; never in the tests'
+  // hidden mode. Links and folders are left alone.
+  const fileDates = new FileDates({
+    read: async (file) => {
+      const info = await lstat(file);
+      return { changed: info.mtimeMs, file: info.isFile() };
+    },
+    set: async (file, at) => {
+      if (deps.hidden) return;
+      const info = await lstat(file);
+      if (!info.isFile()) throw new Error('Only a file’s date is changed');
+      await utimes(file, info.atime, new Date(at));
+    },
+    now: Date.now,
+    timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    locale: deps.locale,
+    show: (at) =>
+      new Intl.DateTimeFormat(deps.locale(), {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }).format(at),
+    list: fileDatesList,
+  });
   const fileSwitchesList = readList(
     'Files can only be locked, hidden or made runnable from the launcher',
   );
@@ -2421,6 +2459,7 @@ export function createLauncherService(
     secureInputList,
     extensionsList,
     sharingList,
+    fileDatesList,
     resetList,
     fileSwitchesList,
     backgroundServices,
@@ -2464,6 +2503,7 @@ export function createLauncherService(
     secureInputList.clear();
     extensionsList.clear();
     sharingList.clear();
+    fileDates.clear();
     resetList.clear();
     fileSwitchesList.clear();
     backgroundServices.clear();
@@ -2973,6 +3013,12 @@ export function createLauncherService(
         openSetting: openSettingPane,
         home: deps.home,
         list: sharingList,
+      }),
+      // Change Its Date: held or chosen files, read only once a row is run.
+      'file-date': fileDateFeature({
+        held: () => holding.paths(),
+        choose: () => chooseOne('file-or-folder'),
+        open: (file, day) => fileDates.open(file, day),
       }),
     },
     locale: deps.locale,
