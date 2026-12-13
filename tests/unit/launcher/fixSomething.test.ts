@@ -210,6 +210,12 @@ describe('the list', () => {
     assert.equal(airdrop.command, 'killall sharingd');
     assert.deepEqual(airdrop.actions, ['restart-app']);
     assert.deepEqual(rowNamed(view, 'Sound').actions, ['open']);
+    // Each says what its Return does, as ⌘K does, and what it is.
+    assert.equal(airdrop.enter, 'Restart AirDrop');
+    assert.equal(airdrop.enter, list.actions(airdrop.id)[0].title);
+    assert.equal(airdrop.label, 'Part of macOS');
+    assert.equal(rowNamed(view, 'Sound').enter, 'Open Sound Settings');
+    assert.equal(rowNamed(view, 'Sound').label, 'Setting');
     assert.deepEqual(list.actions(airdrop.id), [
       {
         id: 'restart-app',

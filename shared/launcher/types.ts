@@ -294,6 +294,12 @@ export interface LauncherItem {
   /** The terminal command the row stands for, shown at the footer's left:
    *  plain text, never run. */
   command?: string;
+  /** What ↵ does, said in the footer in place of its first action's own
+   *  words: "Restart Finder". */
+  enter?: string;
+  /** What kind of thing the row is, said at its right in place of its
+   *  source's word: "Setting". */
+  label?: string;
 }
 
 /** One stop of a dial. */

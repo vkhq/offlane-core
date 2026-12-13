@@ -110,6 +110,10 @@ export class KillByName implements ProcessList {
         source: 'process',
         title: shownName(process),
         subtitle: this.subtitleOf(process, protection),
+        ...(process.isApp && {
+          label: 'App',
+          ...(enderId !== null && { enter: 'Quit App' }),
+        }),
         actions: this.offers(row),
       });
     }

@@ -77,20 +77,22 @@ export function readNettop(text: string): ProcessTraffic[] {
   const lines = text.split(/\r?\n/);
   let header = -1;
   for (let at = lines.length - 1; at >= 0; at -= 1) {
-    if (lines[at].startsWith('time,')) {
+    if (/^(?:time)?,(?:.*,)?bytes_in,/.test(lines[at])) {
       header = at;
       break;
     }
   }
   if (header < 0) return [];
   const columns = lines[header].split(',');
+  // The process's column has no name. macOS 27 leaves out the time before it.
+  const processAt = columns.indexOf('');
   const inAt = columns.indexOf('bytes_in');
   const outAt = columns.indexOf('bytes_out');
-  if (inAt < 0 || outAt < 0) return [];
+  if (processAt < 0 || inAt < 0 || outAt < 0) return [];
   const rows: ProcessTraffic[] = [];
   for (const line of lines.slice(header + 1)) {
     const cells = line.split(',');
-    const process = cells[1] ?? '';
+    const process = cells[processAt] ?? '';
     const dot = process.lastIndexOf('.');
     if (dot <= 0) continue;
     const pid = Number(process.slice(dot + 1));

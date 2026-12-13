@@ -175,6 +175,8 @@ export class HiddenSwitches implements ProcessList {
       title: one.title,
       subtitle: `${state.text} · ${one.what}`,
       command: switchCommand(one),
+      enter: state.on ? 'Turn Off' : 'Turn On',
+      label: 'Setting',
       actions: this.offers(one),
       ...(value === 'other' && { dimmed: 'Set in another way' }),
     };

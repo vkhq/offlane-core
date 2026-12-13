@@ -66,6 +66,27 @@ describe('the apps on the network', () => {
     '',
   ].join('\n');
 
+  test('without the time column too, as macOS 27 prints it', () => {
+    const now = [
+      ',bytes_in,bytes_out,',
+      'Safari.812,9000000,7000,',
+      ',bytes_in,bytes_out,',
+      'Safari.812,1200000,3000,',
+      'com.apple.WebKit.Networking.900,40000,1000,',
+      'nopid,5,5,',
+      '',
+    ].join('\n');
+    assert.deepEqual(readNettop(now), [
+      { pid: 812, name: 'Safari', received: 1_200_000, sent: 3000 },
+      {
+        pid: 900,
+        name: 'com.apple.WebKit.Networking',
+        received: 40_000,
+        sent: 1000,
+      },
+    ]);
+  });
+
   test('the second block, what moved over the second, is read', () => {
     assert.deepEqual(readNettop(printed), [
       { pid: 1, name: 'launchd', received: 0, sent: 0 },
