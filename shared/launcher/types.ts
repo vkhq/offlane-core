@@ -247,6 +247,32 @@ export interface LauncherItem {
   icon?: { type: 'cached'; key: string };
   /** What can be done to it, the first being what ↵ does. */
   actions: ActionId[];
+  /** The row is a scale with stops; ← and → move along it (dial.ts). A
+   *  face that doesn't know it shows the row's title, and ↵ runs it at
+   *  `at`. */
+  dial?: Dial;
+  /** The terminal command the row stands for, shown at the footer's left:
+   *  plain text, never run. */
+  command?: string;
+}
+
+/** One stop of a dial. */
+export interface DialStop {
+  /** Under the scale: "2h". */
+  label: string;
+  /** Large, while it is chosen: "For 2 Hours". */
+  title: string;
+  /** At the right, while it is chosen: "Until 13:35". */
+  note: string;
+  /** The terminal command the row stands for at this stop, in place of
+   *  the row's own. */
+  command?: string;
+}
+
+/** A row's scale: its stops, in order, and the one chosen to start with. */
+export interface Dial {
+  stops: DialStop[];
+  at: number;
 }
 
 /** What a side pane shows of an item: only what is seen, never more. */
@@ -277,6 +303,9 @@ export interface RunRequest {
   calc?: CalcAnswer;
   /** For a quicklink: what it is filled with, by name. */
   args?: Record<string, string>;
+  /** For a row with a dial: the stop chosen, by its place. Without it,
+   *  the dial's own `at`. */
+  stop?: number;
 }
 
 /** An item with the score it ranked by, so results ranked in main and in
