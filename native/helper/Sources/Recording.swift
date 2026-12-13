@@ -276,6 +276,7 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     guard config.width > 0, config.height > 0 else {
       throw HelperFailure(.unreadable, "There is nothing there to record.")
     }
+    Self.fit(config)
 
     let stream = SCStream(filter: filter, configuration: config, delegate: self)
     self.stream = stream
@@ -295,6 +296,17 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
       "scale": Double(filter.pointPixelScale),
       "app": app.map { $0 as Any } ?? NSNull(),
     ])
+  }
+
+  /** Makes the picture small enough for the encoder, keeping its shape: a
+   *  5K or 6K display holds more than it can write. Sides stay even. */
+  private static func fit(_ config: SCStreamConfiguration) {
+    let (wide, tall) = (CGFloat(config.width), CGFloat(config.height))
+    let most: CGFloat = 4096
+    let share = min(1, most / max(wide, tall), (most * 2304 / (wide * tall)).squareRoot())
+    config.scalesToFit = true
+    config.width = max(2, Int(wide * share / 2) * 2)
+    config.height = max(2, Int(tall * share / 2) * 2)
   }
 
   /** On the queue: starts writing the next part. */
