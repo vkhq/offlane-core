@@ -247,12 +247,23 @@ describe('previews and fonts', () => {
     const said = await press(fonts.list, row);
     assert.equal(
       said.kind === 'done' && said.toast,
-      'Font caches cleared. Apps show it once they’re opened again',
+      'Font caches cleared. Open an app again to see it',
     );
   });
 });
 
 describe('the list', () => {
+  test('the first row of all is the part named, whatever its section', () => {
+    for (const part of FIX_PARTS) {
+      const view = listOf(setup().list.open(part.id));
+      assert.equal(view.sections[0].items[0].title, part.title);
+    }
+    assert.deepEqual(
+      listOf(setup().list.open()).sections.map(({ title }) => title),
+      ['Restart', 'Refresh', 'Needs an Administrator'],
+    );
+  });
+
   test('each part once, the one named first, those for an administrator apart', () => {
     const { list, reads } = setup();
     const view = listOf(list.open('airdrop'));

@@ -39,6 +39,7 @@ export function momentOnDay(
   return momentOf(day + timeOfDay, timeZone);
 }
 
-/** What the second press is asked for, naming both dates. */
-export const dateAsk = (name: string, from: string, to: string): string =>
-  `Press ↵ again to change ${name} from ${from} to ${to}`;
+/** What the second press is asked for, short enough to be read whole:
+ *  its row says both dates. */
+export const dateAsk = (to: string): string =>
+  `Press ↵ again to set its date to ${to}`;

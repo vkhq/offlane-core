@@ -209,7 +209,7 @@ export class SplitJoin {
       }
     })();
     return {
-      sections: [{ rows: this.news(first) }, { rows: [row] }],
+      sections: [{ rows: this.news(first) }, { title: 'Parts', rows: [row] }],
       empty: 'The parts couldn’t be read',
     };
   }

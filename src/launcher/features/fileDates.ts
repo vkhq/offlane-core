@@ -84,7 +84,7 @@ export class FileDates {
         {
           action,
           title: offer,
-          asks: dateAsk(name, show(changed), show(to)),
+          asks: dateAsk(show(to)),
           run: () => this.change(path, name, at()),
         },
       ],
@@ -95,8 +95,7 @@ export class FileDates {
       rows.push(row('Put It Back', old, 'undo', 'Put It Back'));
     }
     const now = this.deps.now();
-    // Now is when the second press comes.
-    rows.push(row('Now', now, 'run', 'Set to Now', this.deps.now));
+    // The day asked for comes before now: ↵ acts on the first row.
     if (day !== undefined) {
       const at = momentOnDay(
         day,
@@ -108,6 +107,8 @@ export class FileDates {
       if (at !== null)
         rows.push(row(show(at), at, 'run', `Set to ${show(at)}`));
     }
+    // Now is when the second press comes.
+    rows.push(row('Now', now, 'run', 'Set to Now', this.deps.now));
     return {
       sections: [{ title: `${name}, Last Changed ${show(changed)}`, rows }],
       empty: 'Its date couldn’t be read',

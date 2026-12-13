@@ -94,11 +94,11 @@ function setUp(files: Record<string, { changed: number; file: boolean }>) {
 }
 
 describe('the list', () => {
-  test('now and the day typed, asked twice with both dates, only from the panel', async () => {
+  test('the day typed, then now, asked twice with the new date, only from the panel', async () => {
     const one = setUp({ '/a/notes.txt': { changed: WAS, file: true } });
     one.dates.open('/a/notes.txt', 'yesterday');
-    const [now, day] = await one.rows();
-    assert.deepEqual([now.title, day.title], ['Now', '2026-12-12T09:30']);
+    const [day, now] = await one.rows();
+    assert.deepEqual([day.title, now.title], ['2026-12-12T09:30', 'Now']);
     assert.equal(now.subtitle, '2026-12-01T09:30 → 2026-12-13T15:00');
     for (let twice = 0; twice < 2; twice++) await one.press(day, 'link');
     assert.deepEqual(one.set, []);
@@ -106,8 +106,7 @@ describe('the list', () => {
       kind: 'done',
       hide: false,
       confirm: true,
-      toast:
-        'Press ↵ again to change notes.txt from 2026-12-01T09:30 to 2026-12-12T09:30',
+      toast: 'Press ↵ again to set its date to 2026-12-12T09:30',
     });
     assert.deepEqual(one.set, []);
     const said = await one.press(day);

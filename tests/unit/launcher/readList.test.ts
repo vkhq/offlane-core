@@ -42,6 +42,28 @@ const itemsOf = (patch: ViewPatch | undefined) => {
 };
 
 describe('a list read once it opens', () => {
+  test('a row that can’t be run says why, and may have its own name', async () => {
+    const { list, patches } = setup();
+    const pushed = list.open(VIEW, async () => ({
+      sections: [
+        {
+          rows: [
+            { title: 'One', dimmed: 'It’s there already', offers: [] },
+            { title: 'Two', label: 'Setting', offers: [] },
+          ],
+        },
+      ],
+      empty: 'None',
+    }));
+    assert.ok(pushed.kind === 'push' && pushed.view.type === 'list');
+    assert.equal(pushed.view.searchPlaceholder, 'Search…');
+    await list.settled();
+    const [one, two] = itemsOf(patches[0]);
+    assert.equal(one.subtitle, 'It’s there already');
+    assert.equal(one.dimmed, 'It’s there already');
+    assert.deepEqual([one.label, two.label], ['Thing', 'Setting']);
+  });
+
   test('says it is reading, then shows its rows', async () => {
     const { list, patches } = setup();
     const done: string[] = [];
