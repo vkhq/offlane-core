@@ -11,6 +11,7 @@ import type { NumberStyle } from './calc/numbers';
 import { FORGET_DISPLAYS_COMMAND, SAVE_DISPLAYS_COMMAND } from './displays';
 import { MENU_SEARCH_COMMAND, menuIdOf } from './menus';
 import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
+import { isScreenTextId, SCREEN_TEXT_COMMAND } from './screenText';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
 import { WORK_SESSION_COMMANDS } from './workSessions';
 import { SHELF_COMMANDS } from './shelf';
@@ -178,6 +179,7 @@ export const APP_COMMANDS = [
   MENU_SEARCH_COMMAND,
   PICK_COLOUR_COMMAND,
   RECENT_COLOURS_COMMAND,
+  SCREEN_TEXT_COMMAND,
   IDLE_CLOSER_COMMAND,
   ...WORK_SESSION_COMMANDS,
   ...SHELF_COMMANDS,
@@ -476,6 +478,9 @@ export const ITEM_ACTIONS = {
   // A journey typed in the search shows its travel time in a view, whose
   // row copies it; either opens it in Maps.
   travel: ['show-travel-time', 'copy-travel-time', 'open-in-maps'],
+  // What Copy Text from Screen found: a link is opened or copied, other
+  // text only copied; the row that asks for Screen Recording only asks.
+  'screen-code': ['open-link', 'copy-screen-text', 'allow-screen-recording'],
   // A Pad page opens in Pad; its text can be copied, or it put in the bin.
   pad: PAD_ACTIONS,
   // One of the folders everyone has, offered by name (commonFolders.ts):
@@ -517,6 +522,7 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   'window-layout': null,
   window: null,
   travel: 'open-in-maps',
+  'screen-code': 'copy-screen-text',
   pad: 'copy-pad-page',
   folder: 'reveal',
 };
@@ -628,6 +634,7 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'open-pad-page': 'Open in Pad',
   'copy-pad-page': 'Copy Text',
   'delete-pad-page': 'Move to Bin',
+  'copy-screen-text': 'Copy to Clipboard',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -872,7 +879,9 @@ export type CheckedItem =
    *  done to one, handed out while its view is open. */
   | { kind: 'window'; itemId: string }
   /** The journey typed in the search, or the row of its view. */
-  | { kind: 'travel'; itemId: string };
+  | { kind: 'travel'; itemId: string }
+  /** A row of what Copy Text from Screen found, while main has it. */
+  | { kind: 'screen-code'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -1031,6 +1040,9 @@ export function checkItemId(
   // one out.
   if (isTravelId(itemId)) {
     return known.has(itemId) ? { kind: 'travel', itemId } : null;
+  }
+  if (isScreenTextId(itemId)) {
+    return known.has(itemId) ? { kind: 'screen-code', itemId } : null;
   }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {

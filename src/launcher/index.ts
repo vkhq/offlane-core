@@ -194,6 +194,11 @@ import { Hints } from './features/hints';
 import { WalkthroughFeature } from './features/walkthrough';
 import { WindowLayouts } from './features/windowLayouts';
 import { ColourSampler } from './features/colourSampler';
+import {
+  appCaptureArea,
+  appReadCodes,
+  ScreenText,
+} from './features/screenText';
 import { WipeDownLock } from './features/wipeLock';
 import {
   PermissionCheck,
@@ -1981,6 +1986,27 @@ export function createLauncherService(
     numbers: () =>
       numberStyle(store.getSettings().decimalSeparator, deps.locale()),
   });
+  // Copy Text from Screen. In the tests' hidden mode no area is picked.
+  const screenText = new ScreenText({
+    folder: path.join(launcherDir, 'screen-text'),
+    capture: deps.hidden ? async () => {} : appCaptureArea,
+    read: deps.readPicture ?? pictureReader(),
+    readCodes: appReadCodes,
+    screenRecording: () => permissions.granted('screen-recording'),
+    askScreenRecording: () => permissions.request('screen-recording'),
+    hidePanel,
+    copy: async (text) => {
+      await fx.now({ kind: 'copy', text });
+    },
+    open: (url) => fx.add({ kind: 'hide' }, { kind: 'open', url }),
+    overlay: (view) => face.showOverlay?.(view) ?? false,
+    push: (view) => views.push(view),
+  });
+  screenText
+    .clearLeftovers()
+    .catch((error) =>
+      console.error('[launcher] Old pictures of the screen remain:', error),
+    );
   // Character Finder, in a grid of its own.
   const characters = new Characters({
     views,
@@ -2522,6 +2548,7 @@ export function createLauncherService(
     system,
     windows,
     colours: colourSampler,
+    screenText,
     bindings,
     timers,
     quickRuns,
@@ -2834,6 +2861,7 @@ export function createLauncherService(
     scripts.stop();
     translate.stop();
     travel.clear();
+    screenText.stop();
     screenshots.clear();
     // No place is kept for a panel that is gone, and the keyboard is put
     // back as it was.
@@ -4124,6 +4152,8 @@ export function createLauncherService(
     stop: () => {
       scheduler.stop();
       system.stop();
+      // An area being picked is let go of, and its picture deleted.
+      screenText.stop();
       displays.stop();
       // Not left off by a core that won't be there to turn it back on.
       bluetoothSleep.stop();

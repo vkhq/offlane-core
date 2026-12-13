@@ -17,6 +17,7 @@ import type { TravelAnswer, TravelMode } from '../launcher/travel';
 export type HelperCommand =
   | 'capabilities'
   | 'recognize-text'
+  | 'read-codes'
   | 'lift-subject'
   | 'transcribe'
   | 'speech-language'
@@ -37,6 +38,7 @@ export type HelperCommand =
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
   'recognize-text',
+  'read-codes',
   'lift-subject',
   'transcribe',
   'speech-language',
@@ -250,6 +252,28 @@ export type RecognizedLine = {
   confidence: number;
 };
 
+/** The kinds of code found in a picture: a QR code, the square and
+ *  stacked codes some tickets and labels carry, and every kind of barcode
+ *  in a line, which are told apart no further. */
+export type CodeType = 'qr' | 'aztec' | 'data-matrix' | 'pdf417' | 'barcode';
+
+export const CODE_TYPES: readonly CodeType[] = [
+  'qr',
+  'aztec',
+  'data-matrix',
+  'pdf417',
+  'barcode',
+];
+
+/** A code found in a picture: what it says, as text, and where it is, as
+ *  a recognized line's box is. A code holding only bytes that aren't text
+ *  isn't listed. */
+export type FoundCode = {
+  type: CodeType;
+  text: string;
+  box: [number, number, number, number];
+};
+
 /** What each command is sent. */
 export type HelperRequests = {
   capabilities: Record<string, never>;
@@ -258,6 +282,8 @@ export type HelperRequests = {
     languages: string[] | 'auto';
     fast?: boolean;
   };
+  /** The QR codes and barcodes in one picture. */
+  'read-codes': { image: string };
   'lift-subject': { image: string; out: string; crop: boolean };
   /** `vocabulary`: words and names the speech is likely to hold, spelled
    *  as the person spells them. */
@@ -323,6 +349,8 @@ export type HelperResults = {
   'recognize-text': {
     pages: { lines: RecognizedLine[]; language: string | null }[];
   };
+  /** In the order Vision found them, each once. */
+  'read-codes': { codes: FoundCode[] };
   /** The picture, a PNG with alpha, is written at the request's `out`. */
   'lift-subject': { width: number; height: number; subjects: number };
   /** Its segments come before it, as `segment` lines. */
@@ -420,9 +448,11 @@ export function helperTimeoutMs<C extends HelperCommand>(
       const reading = ((instructions.length + prompt.length) / 1000) * 1000;
       return capped(2 * BASE_TIMEOUT_MS + reading + (maxTokens / 5) * 1000);
     }
+    case 'read-codes':
     case 'lift-subject':
-      // As text recognition, the first cut-out after macOS or the app is
-      // updated waits for Vision to get ready: well past half a minute.
+      // As text recognition, the first cut-out or code read after macOS or
+      // the app is updated waits for Vision to get ready: well past half a
+      // minute.
       return capped(6 * BASE_TIMEOUT_MS);
     case 'recognize-text': {
       const { images } = request as HelperRequests['recognize-text'];

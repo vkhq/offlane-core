@@ -11,6 +11,8 @@ enum Commands {
       return await Capabilities.current()
     case "recognize-text":
       return try VisionCommands.recognizeText(request)
+    case "read-codes":
+      return try VisionCommands.readCodes(request)
     case "lift-subject":
       return try VisionCommands.liftSubject(request)
     case "probe-media":

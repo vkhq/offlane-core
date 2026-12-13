@@ -24,7 +24,9 @@
 // (default 1: a box in the middle of the picture, half its width and
 // height); FAKE_HELPER_CAPABILITIES, a JSON object, replaces the
 // capabilities outright. FAKE_HELPER_LINES, a JSON list of recognized
-// lines, is what recognize-text finds on every picture ([] for none).
+// lines, is what recognize-text finds on every picture ([] for none);
+// FAKE_HELPER_CODES, a JSON list of codes, what read-codes finds (none by
+// default).
 // FAKE_HELPER_LOG names a file each request is
 // added to, as "<command> <request JSON>", so tests can see what was sent.
 // FAKE_HELPER_TRANSLATION_MISSING, a JSON list, names translation languages
@@ -276,6 +278,16 @@ async function answer(request) {
         });
       }
       return say({ type: 'result', value: { pages } });
+    }
+
+    case 'read-codes': {
+      if (!existsSync(request.image)) {
+        return fail('unreadable', "Can't open the picture.");
+      }
+      const codes = process.env.FAKE_HELPER_CODES
+        ? JSON.parse(process.env.FAKE_HELPER_CODES)
+        : [];
+      return say({ type: 'result', value: { codes } });
     }
 
     case 'lift-subject': {

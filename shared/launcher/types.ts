@@ -64,6 +64,7 @@ export type Source =
   | 'window-layout'
   | 'window'
   | 'travel'
+  | 'screen-code'
   | 'pad';
 
 /** What can be done to an item: a tool opens (now, or in a background
@@ -172,7 +173,8 @@ export type ActionId =
   | 'open-in-maps'
   | 'open-pad-page'
   | 'copy-pad-page'
-  | 'delete-pad-page';
+  | 'delete-pad-page'
+  | 'copy-screen-text';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
