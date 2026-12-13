@@ -90,6 +90,7 @@ export const whatsUsingFeature = (deps: WhatsUsingRowsDeps): PhraseFeature => ({
       title: 'What’s Using a Disk…',
       subtitle: 'What keeps a disk from ejecting',
       command: 'lsof +f --',
+      enter: 'Choose a Disk',
       actions: ['run'],
     };
     const chooseRow: LauncherItem = {
@@ -98,6 +99,7 @@ export const whatsUsingFeature = (deps: WhatsUsingRowsDeps): PhraseFeature => ({
       title: 'What’s Using a File or Folder…',
       subtitle: 'The apps that have it open',
       command: 'lsof',
+      enter: 'Choose a File',
       actions: ['run'],
     };
     return disk ? [diskRow, ...held, chooseRow] : [...held, diskRow, chooseRow];

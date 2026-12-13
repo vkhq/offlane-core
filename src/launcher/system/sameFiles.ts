@@ -15,7 +15,7 @@ import {
 import type { Views } from '../views';
 import { card } from './card';
 import type { PhraseFeature } from './phrases';
-import { type PageRead, readPage } from './readList';
+import { type PageRead, readPage, sentence } from './readList';
 
 export const SAME_FILES = card({
   id: 'same-files',
@@ -77,8 +77,9 @@ export const sameFilesFeature = (deps: SameFilesDeps): PhraseFeature => {
     if (await deps.same(first, second)) {
       return {
         title: 'They’re the Same',
-        markdown: '',
-        text: `${nameOf(first)} and ${nameOf(second)} hold exactly the same bytes.`,
+        ...sentence(
+          `${nameOf(first)} and ${nameOf(second)} hold exactly the same bytes.`,
+        ),
       };
     }
     const [a, b] = await Promise.all([
@@ -93,16 +94,16 @@ export const sameFilesFeature = (deps: SameFilesDeps): PhraseFeature => {
     if (!lines) {
       return {
         title: 'They Differ',
-        markdown: '',
-        text: `${nameOf(first)} and ${nameOf(second)} aren’t the same.`,
+        ...sentence(`${nameOf(first)} and ${nameOf(second)} aren’t the same.`),
       };
     }
     const counts = diffCounts(lines);
     if (counts.first + counts.second === 0) {
       return {
         title: 'They Differ',
-        markdown: '',
-        text: 'They have the same lines, but differ in how the lines end or in their spaces.',
+        ...sentence(
+          'They have the same lines, but differ in how the lines end or in their spaces.',
+        ),
       };
     }
     return {
@@ -127,6 +128,7 @@ export const sameFilesFeature = (deps: SameFilesDeps): PhraseFeature => {
         title: titleOf(deps.held()),
         subtitle: 'Whether they’re the same, and what differs in text',
         command: 'cmp',
+        enter: deps.held().length >= 2 ? 'Compare' : 'Choose a File',
         actions: ['run'],
       } satisfies LauncherItem,
     ],

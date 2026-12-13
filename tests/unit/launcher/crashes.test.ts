@@ -37,6 +37,10 @@ const TODAY = Date.UTC(2026, 11, 13, 12, 0, 0);
 
 describe('report names', () => {
   test('what ran, what happened and when', () => {
+    assert.equal(
+      readReportName('ExcUserFault_agent-2026-12-13-172100.ips')?.name,
+      'agent',
+    );
     assert.deepEqual(readReportName('Figma-2026-12-12-162001.ips'), {
       file: 'Figma-2026-12-12-162001.ips',
       name: 'Figma',

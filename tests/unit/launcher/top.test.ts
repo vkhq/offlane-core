@@ -193,6 +193,18 @@ describe('the readings', () => {
       topOrder(groups, 'energy').map(({ name }) => name),
       ['Google Chrome', 'Visual Studio Code'],
     );
+    // A name is looked for among all of them, however small.
+    const many = Array.from({ length: 300 }, (_, at) => ({
+      ...groups[0],
+      key: `pid:${5000 + at}`,
+      name: at === 299 ? 'tiny' : `big ${at}`,
+      memory: at === 299 ? 1 : 1e9,
+    }));
+    assert.ok(topOrder(many, 'map').every(({ name }) => name !== 'tiny'));
+    assert.deepEqual(
+      topOrder(many, 'map', 'tiny').map(({ name }) => name),
+      ['tiny'],
+    );
     assert.equal(topModeOf('energy'), 'energy');
     assert.equal(topModeOf('nonsense'), 'map');
     assert.equal(TOP_FILTER.value, 'map');

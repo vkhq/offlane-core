@@ -73,6 +73,9 @@ describe('a list read once it opens', () => {
     assert.deepEqual(pushed.view.sections[0].items[0].actions, []);
     // A row that only says something is called nothing.
     assert.equal(pushed.view.sections[0].items[0].label, '');
+    // What is read is sent only once the page has had time to be there.
+    await new Promise((done) => setImmediate(done));
+    assert.deepEqual(patches, []);
     await list.settled();
     const [row] = itemsOf(patches[0]);
     assert.equal(row.title, 'One');

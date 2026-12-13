@@ -143,7 +143,7 @@ export class VpnList implements ProcessList {
           actions: ['run'],
         })),
       },
-      { items: [settings] },
+      { title: 'Settings', items: [settings] },
     ];
   }
 

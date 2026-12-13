@@ -43,7 +43,8 @@ export function readReportName(file: string): CrashReport | null {
   if (ext === 'hang' || ext === 'spin') kind = 'hang';
   else if (ext === 'diag' || USE.test(name)) kind = 'use';
   else kind = 'crash';
-  name = name.replace(USE, '');
+  // macOS puts what went wrong before some names: "ExcUserFault_name".
+  name = name.replace(USE, '').replace(/^ExcUserFault_/, '');
   if (/^JetsamEvent$/i.test(name)) kind = 'memory';
   if (name === '' || name.length > 120) return null;
   return { file, name, kind, wall };

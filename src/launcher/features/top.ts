@@ -32,7 +32,7 @@ import type {
   RunDone,
   RunResult,
 } from '../../../shared/launcher/types';
-import type { GridSection } from '../../../shared/launcher/views';
+import type { GridSection, GridView } from '../../../shared/launcher/views';
 import {
   type EndContext,
   type EndFrom,
@@ -110,6 +110,8 @@ interface Session {
   apart: TopGroup[];
   hold: OrderHold;
   stop: () => void;
+  /** Told once the first reading is in. */
+  read: () => void;
   reading: boolean;
   /** How each group is held, by its key, as last read. */
   held: Map<string, HoldState>;
@@ -143,26 +145,28 @@ export class TopList implements ProcessList {
       apart: [],
       hold: new OrderHold(this.deps.now),
       stop: () => {},
+      read: () => {},
       reading: false,
       held: new Map(),
     };
+    const view = (empty: string): GridView => ({
+      type: 'grid',
+      title: 'Top',
+      columns: TOP_LOOKS.map.columns,
+      look: TOP_LOOKS.map.look,
+      looks: TOP_LOOKS,
+      filter: TOP_FILTER,
+      search: 'main',
+      searchPlaceholder: 'Search Apps…',
+      keys: [
+        { keys: ['↵'], action: 'switch-to-app', label: 'Show App' },
+        { keys: ['⌘', '⌫'], action: 'end-process', label: 'Quit' },
+      ],
+      empty,
+      sections: [],
+    });
     const pushed = this.deps.views.pushGrid(
-      {
-        type: 'grid',
-        title: 'Top',
-        columns: TOP_LOOKS.map.columns,
-        look: TOP_LOOKS.map.look,
-        looks: TOP_LOOKS,
-        filter: TOP_FILTER,
-        search: 'main',
-        searchPlaceholder: 'Search Apps…',
-        keys: [
-          { keys: ['↵'], action: 'switch-to-app', label: 'Show App' },
-          { keys: ['⌘', '⌫'], action: 'end-process', label: 'Quit' },
-        ],
-        empty: 'Reading what each app uses…',
-        sections: [],
-      },
+      view('Reading what each app uses…'),
       (query, filter) => {
         session.query = query;
         const mode = topModeOf(filter);
@@ -174,6 +178,14 @@ export class TopList implements ProcessList {
       },
     );
     session.viewId = pushed.viewId;
+    session.read = () => {
+      // From here an empty view means that nothing has the name typed.
+      session.read = () => {};
+      this.deps.views.patch(session.viewId, {
+        op: 'replace',
+        payload: view('Nothing running has that name'),
+      });
+    };
     const unlisten = this.deps.board.listen((live) => {
       this.round(session, live).catch((error: unknown) => {
         console.error('[launcher] Top couldn’t be shown:', error);
@@ -208,6 +220,7 @@ export class TopList implements ProcessList {
       session.apart = groupTop(processes, true);
       session.held = this.heldByKey(processes);
       this.forgetGone(session);
+      session.read();
       this.redraw(session);
     } finally {
       session.reading = false;
@@ -279,7 +292,8 @@ export class TopList implements ProcessList {
     const groups = topOrder(
       mode === 'all' ? session.apart : session.groups,
       mode,
-    ).filter((group) => group.name.toLowerCase().includes(typed));
+      typed,
+    );
     const most = Math.max(
       0,
       ...groups.map((group) =>

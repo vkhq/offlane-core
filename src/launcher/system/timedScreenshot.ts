@@ -59,6 +59,7 @@ export function timedScreenshotFeature(
           subtitle: waitTooLong(blanks.seconds)
             ? `At most ${MAX_SCREENSHOT_WAIT} seconds`
             : 'The whole screen, into your Screenshots folder',
+          enter: 'Take Screenshot',
           actions: ['run'],
         },
       ];

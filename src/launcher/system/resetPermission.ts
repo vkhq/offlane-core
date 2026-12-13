@@ -119,6 +119,7 @@ export const resetPermissionFeature = (
           subtitle: permission.service
             ? 'Make an app ask again'
             : 'Resetting it may need an administrator',
+          enter: permission.service ? 'Choose' : 'Open Settings',
           actions: ['run'],
         }),
       );

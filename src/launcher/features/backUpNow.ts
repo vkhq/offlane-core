@@ -172,7 +172,7 @@ export class BackUpNow implements ProcessList {
       label: 'Setting',
       actions: ['open'],
     };
-    return [{ items: [backup] }, { items: [settings] }];
+    return [{ items: [backup] }, { title: 'Settings', items: [settings] }];
   }
 
   // ---- What the page asks
