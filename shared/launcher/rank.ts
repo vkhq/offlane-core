@@ -134,6 +134,7 @@ const PRIOR: Record<Source, number> = {
   pad: 0,
   phrase: 0,
   reshape: 0,
+  process: 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -168,6 +169,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   pad: 12,
   phrase: 8,
   reshape: 13,
+  process: 13,
 };
 
 /** The order of scored items: by score, then kind, then title, so the

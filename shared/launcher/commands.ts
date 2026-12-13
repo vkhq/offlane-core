@@ -69,6 +69,7 @@ import { isLibraryId } from './quicklinks-library';
 import { NEW_TIMER_ID } from './timers';
 import { phraseRowOf } from './systemPhrases';
 import { checkStop } from './dial';
+import { isProcessItemId, PROCESS_ACTIONS } from './processRows';
 import { AUTOMATION_REFUSED_ID, SYSTEM_COMMANDS } from './systemCommands';
 import {
   COMMON_FOLDER_ACTIONS,
@@ -513,9 +514,19 @@ export const ITEM_ACTIONS = {
   folder: COMMON_FOLDER_ACTIONS,
   // A row offered for a phrase: each offers only what fits it, as its
   // feature says. None has a hotkey or a link: it is for what was typed.
-  phrase: ['run', 'stay-awake', 'stay-awake-screen-off', 'let-sleep'],
   // A row of Reshape Text: its result is pasted, or copied.
   reshape: ['paste-reshaped', 'copy-reshaped'],
+  phrase: [
+    'run',
+    'stay-awake',
+    'stay-awake-screen-off',
+    'let-sleep',
+    'copy-free-port',
+  ],
+  // A process in one of the lists of the Mac's commands: each offers only
+  // what fits it, as its list says. None has a hotkey or a link, and only
+  // a press in the panel ends one.
+  process: PROCESS_ACTIONS,
 } as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
@@ -559,6 +570,8 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   // Don't Sleep's dial: the screen may turn off meanwhile.
   phrase: 'stay-awake-screen-off',
   reshape: 'copy-reshaped',
+  // What ⌘↵ does is each list's own to say, in its footer.
+  process: null,
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -684,6 +697,17 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'save-qr-code': 'Save as PNG',
   'copy-qr-text': 'Copy Text',
   'read-aloud': 'Read Aloud',
+  'end-process': 'End Process',
+  'force-end-process': 'Force End',
+  'end-parent': 'End What Starts It',
+  'open-local': 'Open in Browser',
+  'copy-address': 'Copy Address',
+  'copy-free-port': 'Copy Port',
+  'copy-pid': 'Copy Process ID',
+  'stay-awake-until': 'Don’t Sleep Until It Ends',
+  'switch-to-app': 'Switch to App',
+  'open-airplay-setting': 'Open AirPlay Settings',
+  'open-activity-board': 'Open Activity Board',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -790,6 +814,16 @@ const ACTION_KEYWORDS: Partial<Record<ActionId, string[]>> = {
   'stay-awake': ['keep awake', 'caffeinate', 'no sleep'],
   'stay-awake-screen-off': ['display', 'dim', 'screen off'],
   'let-sleep': ['stop', 'allow sleep'],
+  'end-process': ['kill', 'quit', 'stop'],
+  'force-end-process': ['kill', 'force quit', 'stuck'],
+  'end-parent': ['kill', 'for good', 'watcher'],
+  'open-local': ['localhost', 'browser', 'web'],
+  'copy-address': ['url', 'localhost', 'clipboard'],
+  'copy-pid': ['pid', 'number', 'clipboard'],
+  'stay-awake-until': ['caffeinate', 'keep awake', 'no sleep'],
+  'switch-to-app': ['show', 'front', 'focus'],
+  'open-airplay-setting': ['system settings', 'receiver'],
+  'open-activity-board': ['graphs', 'history', 'monitor'],
 };
 
 /** The order of the ⌘K panel's groups. */
@@ -942,7 +976,10 @@ export type CheckedItem =
   /** The QR code shown, while main has it. */
   | { kind: 'qr-code'; itemId: string }
   /** A row of Reshape Text, by the reshape's id, while its view is open. */
-  | { kind: 'reshape'; itemId: string; id: ReshapeId };
+  | { kind: 'reshape'; itemId: string; id: ReshapeId }
+  /** A process in one of the lists of the Mac's commands, by the random
+   *  id it was handed out under this show. */
+  | { kind: 'process'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -1121,6 +1158,11 @@ export function checkItemId(
   if (isQrId(itemId)) {
     return known.has(itemId) ? { kind: 'qr-code', itemId } : null;
   }
+  // A process in a list: one main handed out this show, under an id made
+  // for it then, so nothing can name one it wasn't handed.
+  if (isProcessItemId(itemId)) {
+    return known.has(itemId) ? { kind: 'process', itemId } : null;
+  }
   const tool = TOOL_ID.exec(itemId);
   if (tool) {
     return toolIds.has(tool[1])
@@ -1240,7 +1282,11 @@ const asksTwice = new Set<string>(
 
 /** Whether an item may have a hotkey: not one that is asked for twice, as
  *  there would be nowhere to ask. */
-export const mayHaveHotkey = (itemId: string) => !asksTwice.has(itemId);
+export const mayHaveHotkey = (itemId: string) =>
+  !asksTwice.has(itemId) &&
+  // Nor a process in a list, whose row is for one show of the panel, and
+  // may end it.
+  !itemId.startsWith('process:');
 
 /** The commands no list shows: the service hands each out itself. */
 const unlisted = new Set<string>(
