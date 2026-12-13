@@ -74,6 +74,16 @@ export {
   UNREADABLE as MARK_UP_UNREADABLE,
   readWork as readMarkUpWork,
 } from '../shared/images/markup';
+export {
+  BACKDROP_SUFFIX,
+  CORNERS_CHOICES as BACKDROP_CORNERS,
+  FILL_CHOICES as BACKDROP_FILLS,
+  OWN_COLOUR as BACKDROP_OWN_COLOUR,
+  SHADOW_CHOICES as BACKDROP_SHADOWS,
+  SHAPE_CHOICES as BACKDROP_SHAPES,
+  SPACE_CHOICES as BACKDROP_SPACES,
+  backdropOfValues,
+} from '../shared/images/backdrop';
 export { FFMPEG_ONLY } from '../shared/media/engines';
 export { RECORD_INPUTS } from '../shared/media/recordInputs';
 export { volumes } from '../shared/media/replaceAudio';
