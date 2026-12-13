@@ -367,10 +367,21 @@ export interface Looked {
   renamed: FoundAt | null;
 }
 
+/** A kept file that can be found again: where it was last, who it is on
+ *  its disk, and macOS's bookmark of it, if any. The tray's items are
+ *  these, and so are a project's files. */
+export interface SettleableFile extends FileIdentity {
+  path: string;
+  folder: boolean;
+  bookmark?: string;
+}
+
 /** Whether an item needs looking for beyond its path: nothing is there,
  *  or something other than the file that was. */
-export const needsSearch = (item: EdgeTrayItem, at: FoundAt | null): boolean =>
-  at === null || !sameFile(item, at);
+export const needsSearch = (
+  item: SettleableFile,
+  at: FoundAt | null,
+): boolean => at === null || !sameFile(item, at);
 
 /**
  * The item as it is now, or null if it is gone. Still where it was: kept.
@@ -379,11 +390,11 @@ export const needsSearch = (item: EdgeTrayItem, at: FoundAt | null): boolean =>
  * new file in place of the old), with nothing else found: kept, as that
  * file. Nothing anywhere: gone.
  */
-export function settleItem(
-  item: EdgeTrayItem,
+export function settleItem<T extends SettleableFile>(
+  item: T,
   { at, followed, renamed }: Looked,
-): EdgeTrayItem | null {
-  const moveTo = (found: FoundAt): EdgeTrayItem => ({
+): T | null {
+  const moveTo = (found: FoundAt): T => ({
     ...item,
     path: found.path,
     folder: found.folder,

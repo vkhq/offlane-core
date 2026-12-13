@@ -7,6 +7,7 @@ import type { Bindings } from './bindings';
 import { classify, MAX_CLIP_TEXT, MAX_CLIPS } from './clipboard';
 import type { FrecencyTable } from './frecency';
 import type { Quicklink } from './quicklinks';
+import { MAX_PROJECTS } from '../projects/types';
 import { MAX_RECIPES } from '../recipes/types';
 import type { SnippetFormat } from './richText';
 import {
@@ -68,6 +69,9 @@ export interface BackupContents {
   /** Recipes, as kept: each read again as untrusted by the recipes' store
    *  when restored. None in a backup made before there were recipes. */
   recipes: unknown[];
+  /** Projects, as kept: each read again as untrusted by the projects'
+   *  store when restored. None in a backup made before there were any. */
+  projects?: unknown[];
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -146,6 +150,9 @@ export function readBackup(value: unknown): BackupContents | null {
     recipes: (Array.isArray(value.recipes) ? value.recipes : [])
       .filter(isObject)
       .slice(0, MAX_RECIPES),
+    ...(Array.isArray(value.projects) && {
+      projects: value.projects.filter(isObject).slice(0, MAX_PROJECTS),
+    }),
   };
 }
 
@@ -179,6 +186,7 @@ export const BACKUP_PARTS = [
   'learning',
   'clips',
   'recipes',
+  'projects',
 ] as const;
 export type BackupPart = (typeof BACKUP_PARTS)[number];
 
@@ -215,7 +223,7 @@ export interface PartSummary {
 export function backupParts(
   launcher: LauncherParts,
   contents: Pick<BackupContents, 'snippets' | 'clips'> &
-    Partial<Pick<BackupContents, 'recipes'>>,
+    Partial<Pick<BackupContents, 'recipes' | 'projects'>>,
   settings: number,
 ): PartSummary[] {
   const pinned =
@@ -262,6 +270,12 @@ export function backupParts(
       label: 'Recipes',
       there: contents.recipes?.length ?? 0,
       count: contents.recipes?.length ?? 0,
+    },
+    {
+      part: 'projects',
+      label: 'Projects',
+      there: contents.projects?.length ?? 0,
+      count: contents.projects?.length ?? 0,
     },
   ];
   return all.flatMap(({ there, ...summary }) => (there > 0 ? [summary] : []));

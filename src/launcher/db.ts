@@ -68,6 +68,9 @@ export const FOLDER_RULES_FILE = 'folder-rules';
 /** And the words of recordings Search Recordings finds, sealed the same
  *  way, a file to each; only its index writes them. */
 export const RECORDING_WORDS_DIR = 'recording-words';
+/** And the projects, sealed the same way, as their files, links and
+ *  windows say what the person works on; only their store writes it. */
+export const PROJECTS_FILE = 'projects';
 
 /** Every file the database is made of, as names in the launcher's folder:
  *  SQLite keeps a write-ahead log and an index of it beside the file. */
@@ -85,6 +88,8 @@ export const DB_PATHS = [
   FOLDER_RULES_FILE,
   `${FOLDER_RULES_FILE}.tmp`,
   RECORDING_WORDS_DIR,
+  PROJECTS_FILE,
+  `${PROJECTS_FILE}.tmp`,
 ] as const;
 
 /** Bumped with each change to the tables. */

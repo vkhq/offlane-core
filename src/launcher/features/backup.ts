@@ -60,6 +60,7 @@ import type { Scheduler } from '../scheduler';
 import { type LauncherStore, readLauncherData } from '../store';
 import type { Views } from '../views';
 import type { ClipboardFeature } from './clipboard/feature';
+import type { ProjectStore } from '../../projects/store';
 import type { RecipeStore } from '../../recipes/store';
 import type { Snippets } from './snippets';
 
@@ -100,6 +101,8 @@ export interface BackupsDeps {
   snippets: Pick<Snippets, 'all' | 'restore'>;
   /** Recipes, kept in the same database. */
   recipes?: Pick<RecipeStore, 'all' | 'restore'>;
+  /** Projects, kept beside the database. */
+  projects?: Pick<ProjectStore, 'all' | 'restore'>;
   clips: Pick<ClipboardFeature, 'backedUp' | 'backup' | 'restore'>;
   appSettings?: AppSettings;
   /** Changes one of the launcher's settings as Settings does, checked and
@@ -174,6 +177,7 @@ export class Backups {
       snippets: await this.deps.snippets.all(),
       clips: withClips ? await this.deps.clips.backup() : [],
       recipes: [...((await this.deps.recipes?.all()) ?? [])],
+      projects: [...((await this.deps.projects?.all()) ?? [])],
     };
   }
 
@@ -528,6 +532,25 @@ export class Backups {
           : []),
       ];
       lines.push(`Recipes: ${said.join(', ')}`);
+    }
+    if (parts.has('projects') && this.deps.projects) {
+      const plan = await this.deps.projects.restore(
+        contents.projects ?? [],
+        choice,
+      );
+      const said = [
+        `${count(plan.added)} added`,
+        ...(plan.replaced > 0 ? [`${count(plan.replaced)} replaced`] : []),
+        ...(plan.same > 0 ? [`${count(plan.same)} already here`] : []),
+        ...(plan.kept > 0 ? [`${count(plan.kept)} kept as they are here`] : []),
+        ...(plan.leftOut > 0
+          ? [`${count(plan.leftOut)} left out, as there is no room`]
+          : []),
+        ...(plan.refused > 0
+          ? [`${count(plan.refused)} left out, as they couldn’t be read`]
+          : []),
+      ];
+      lines.push(`Projects: ${said.join(', ')}`);
     }
     if (parts.has('settings')) {
       let refused = 0;

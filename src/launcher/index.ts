@@ -258,6 +258,7 @@ import { DisplayKeeper } from './features/displayKeeper';
 import { IdleCloser } from './features/idleCloser';
 import { WorkSessions } from './features/workSessions';
 import { ShelfFeature } from './features/shelf';
+import { ProjectStore } from '../projects/store';
 import { ShelfFile } from './shelfFile';
 import { EdgeTray } from './features/edgeTray';
 import { EdgeTrayFile } from './edgeTrayFile';
@@ -3092,6 +3093,8 @@ export function createLauncherService(
     database,
     tools: deps.recipeTools ?? (() => undefined),
   });
+  // Projects, sealed beside the database.
+  const projects = new ProjectStore({ dir: launcherDir, database });
   // What a run makes along the way is kept beside the launcher's own data,
   // in a folder only the runner writes, and gone once the run ends.
   const recipeRuns = new RecipeRunner({
@@ -3145,6 +3148,7 @@ export function createLauncherService(
     store,
     snippets,
     recipes,
+    projects,
     clips: clipboardFeature,
     appSettings: deps.appSettings,
     setLauncherSetting: async (name, value) => {
