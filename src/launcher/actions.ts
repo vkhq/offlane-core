@@ -148,6 +148,7 @@ import type { ColourSampler } from './features/colourSampler';
 import type { WipeDownLock } from './features/wipeLock';
 import type { PermissionCheck } from './features/permissionCheck';
 import type { ScreenText } from './features/screenText';
+import type { QrCodes } from './features/qrCode';
 import type { Timers } from './features/timers';
 import type { PhraseRows } from './system/phrases';
 import type { FileContents } from './providers/fileContents';
@@ -293,6 +294,12 @@ export interface ActionDeps {
   /** Copy Text from Screen, and what it found. Without it the screen
    *  isn't read here. */
   screenText?: Pick<ScreenText, 'start' | 'has' | 'actions' | 'run'>;
+  /** Show as QR Code and Make Wi-Fi QR Code, and the code shown. Without
+   *  it no code is made here. */
+  qrCodes?: Pick<
+    QrCodes,
+    'start' | 'wifi' | 'show' | 'has' | 'actions' | 'run'
+  >;
   /** Closes the notifications on screen. Without it none is closed here. */
   dismissal?: Pick<DismissNotifications, 'run'>;
   /** Locks the keys while the keyboard is wiped. Without it they aren't
@@ -448,6 +455,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.travel?.has(id) ?? false) ||
     (deps.phrases?.has(id) ?? false) ||
     (deps.screenText?.has(id) ?? false) ||
+    (deps.qrCodes?.has(id) ?? false) ||
     deps.settingOptions?.find(id) !== undefined ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
@@ -668,6 +676,11 @@ export async function runItem(
   if (run.kind === 'screen-code') {
     if (!deps.screenText) throw new Error('That isn’t offered');
     return deps.screenText.run(run);
+  }
+  // Nor a code made, which may hold anything, a password too.
+  if (run.kind === 'qr-code') {
+    if (!deps.qrCodes) throw new Error('That isn’t offered');
+    return deps.qrCodes.run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -1248,6 +1261,10 @@ export function listActions(
     if (!deps.screenText) throw new Error('Unknown item');
     return deps.screenText.actions(item);
   }
+  if (item.kind === 'qr-code') {
+    if (!deps.qrCodes) throw new Error('Unknown item');
+    return deps.qrCodes.actions(item);
+  }
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
   if (item.kind === 'phrase') {
     if (!deps.phrases) throw new Error('Unknown item');
@@ -1326,7 +1343,11 @@ export function listActions(
   const takes = deps.quicklinks
     .summaries()
     .some((link) => link.id === id && link.arguments.length > 0);
-  return takes ? actions : actions.filter((action) => action.id !== 'fill');
+  return actions.filter((action) =>
+    action.id === 'fill'
+      ? takes
+      : action.id !== 'show-qr-code' || (!takes && deps.qrCodes !== undefined),
+  );
 }
 
 /** The panel goes, then a file or folder opens; one that can't be opened
@@ -1885,6 +1906,16 @@ function runQuicklink(
       return quicklinks.fillIn(run.id, run.args ?? {});
     case 'edit':
       return quicklinks.form(run.id);
+    case 'show-qr-code': {
+      // Only one whose address is whole: one with placeholders is filled
+      // in as it opens, and a code of the template would mislead.
+      const link = quicklinks.get(run.id);
+      if (!link || !deps.qrCodes) throw new Error('Unknown quicklink');
+      if (/\{[^{}]*\}/.test(link.template)) {
+        throw new Error('This quicklink is filled in as it opens');
+      }
+      return deps.qrCodes.show({ kind: 'text', text: link.template });
+    }
     case 'delete':
       return trashConfirm.ask(`delete ${run.itemId}`)
         ? quicklinks.remove(run.id)
@@ -2034,6 +2065,12 @@ async function runCommand(
     case 'command:copy-screen-text':
       if (!deps.screenText) throw new Error('That isn’t offered');
       return deps.screenText.start();
+    case 'command:show-qr-code':
+      if (!deps.qrCodes) throw new Error('That isn’t offered');
+      return deps.qrCodes.start();
+    case 'command:wifi-qr-code':
+      if (!deps.qrCodes) throw new Error('That isn’t offered');
+      return deps.qrCodes.wifi();
     case 'command:idle-app-closer':
       if (!deps.idleCloser) throw new Error('That isn’t offered');
       return deps.idleCloser.form();

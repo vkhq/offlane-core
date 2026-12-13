@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `recognize-text`, `read-codes` and `lift-subject`, with macOS's Vision. Words for the
+// `recognize-text`, `read-codes` and `lift-subject`, with macOS's Vision,
+// and `make-qr`, with Core Image. Words for the
 // person never name a path: main knows which file it asked about.
 
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import Foundation
 import ImageIO
 import NaturalLanguage
@@ -134,6 +136,36 @@ enum VisionCommands {
     case .pdf417, .microPDF417: return "pdf417"
     default: return "barcode"
     }
+  }
+
+  /** A QR code of some text, drawn about 1,000 pixels a side with whole
+   *  pixels to each module, black on white, with the quiet border of four
+   *  modules a reader needs. */
+  static func makeQR(_ request: [String: Any]) throws -> [String: Any] {
+    guard let text = request["text"] as? String, !text.isEmpty else {
+      throw HelperFailure(.failed, "Offlane's helper wasn't told what the code says.")
+    }
+    let filter = CIFilter.qrCodeGenerator()
+    filter.message = Data(text.utf8)
+    filter.correctionLevel = "M"
+    guard let code = filter.outputImage, code.extent.width > 0 else {
+      throw HelperFailure(.tooLong, "This is too long for a QR code.")
+    }
+    let modules = Int(code.extent.width.rounded())
+    let scale = CGFloat(max(1, 1000 / (modules + 8)))
+    let quiet = 4 * scale
+    let drawn = code.samplingNearest()
+      .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+      .transformed(by: CGAffineTransform(translationX: quiet, y: quiet))
+    let side = code.extent.width * scale + 2 * quiet
+    let frame = CGRect(x: 0, y: 0, width: side, height: side)
+    let picture = drawn.composited(over: CIImage(color: .white).cropped(to: frame))
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let png = CIContext().pngRepresentation(of: picture, format: .RGBA8, colorSpace: space)
+    else {
+      throw HelperFailure(.failed, "The QR code couldn't be drawn.")
+    }
+    return ["png": png.base64EncodedString(), "size": Int(side.rounded())]
   }
 
   /** Everything in front cut out, on a clear background, as a PNG. */

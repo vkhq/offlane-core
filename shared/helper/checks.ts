@@ -73,6 +73,8 @@ export const LIMITS = {
   codes: 100,
   /** Characters a code says: a QR code holds at most about 7,000. */
   codeText: 8000,
+  /** Characters of base64 in a QR code made: well under a line's limit. */
+  qrPng: 900_000,
 } as const;
 
 type Json = Record<string, unknown>;
@@ -216,6 +218,11 @@ const requestChecks: {
   'read-codes': (raw) => {
     const image = checkHelperPath(raw.image);
     return image && Object.keys(raw).length === 1 ? { image } : null;
+  },
+
+  'make-qr': (raw) => {
+    const text = string(raw.text, LIMITS.codeText);
+    return text && Object.keys(raw).length === 1 ? { text } : null;
   },
 
   'lift-subject': (raw) => {
@@ -578,6 +585,13 @@ const resultChecks: {
       codes.push(code);
     }
     return { codes };
+  },
+
+  'make-qr': (raw) => {
+    const png = string(raw.png, LIMITS.qrPng);
+    const size = integer(raw.size, 21, 10_000);
+    if (!png || size === null || !BASE64.test(png)) return null;
+    return { png, size };
   },
 
   'lift-subject': (raw) => {
