@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What's Keeping My Mac Awake: each app or process that holds the Mac
 // awake, as macOS's power settings list them.
-import { card } from './card';
+import { phraseItemId } from '../../../shared/launcher/systemPhrases';
+import type { RunResult } from '../../../shared/launcher/types';
+import { card, commandOf } from './card';
+import type { PhraseFeature } from './phrases';
 
 export const AWAKE_WHY = card({
   id: 'awake-why',
@@ -18,4 +21,21 @@ export const AWAKE_WHY = card({
   ],
   program: { file: '/usr/bin/pmset', args: ['-g', 'assertions'] },
   screen: 'list',
+});
+
+/** Its one row, which reads what holds the Mac awake once it is run. */
+export const awakeWhyFeature = (
+  open: () => Promise<RunResult>,
+): PhraseFeature => ({
+  rows: () => [
+    {
+      id: phraseItemId(AWAKE_WHY.id, 'open'),
+      source: 'phrase',
+      title: 'What’s Keeping My Mac Awake',
+      subtitle: 'Each app holding it awake, and for how long',
+      command: commandOf(AWAKE_WHY),
+      actions: ['run'],
+    },
+  ],
+  run: () => open(),
 });

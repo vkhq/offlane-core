@@ -275,6 +275,8 @@ import { Ending, quitAppWith } from './system/ending';
 import { ProcessLists } from './system/processLists';
 import { PortsList } from './features/ports';
 import { UntilFinished } from './features/untilFinished';
+import { SleepHolders } from './features/sleepHolders';
+import { awakeWhyFeature } from './system/awakeWhy';
 import { TopList } from './features/top';
 import {
   type ReadSystemShortcuts,
@@ -319,6 +321,11 @@ import {
   runProgram,
 } from '../system/processes';
 import { PS_FILE, PS_USAGE_ARGS, readPsUsage } from '../../shared/system/top';
+import {
+  PMSET_ASSERTION_ARGS,
+  PMSET_FILE,
+  readSleepHolders,
+} from '../../shared/system/sleepHolders';
 import {
   type ActivityHistoryPage,
   type ActivityLive,
@@ -1723,8 +1730,32 @@ export function createLauncherService(
     copy: (text) => fx.add({ kind: 'copy', text }),
     stayAwakeUntil: (one) => untilFinished.stayAwakeUntil(one),
   });
+  // What's Keeping My Mac Awake, from macOS's power settings.
+  const sleepHolders = new SleepHolders({
+    readHolders: async () => {
+      if (deps.hidden) throw new Error('Nothing is run here');
+      const out = await runProgram(PMSET_FILE, PMSET_ASSERTION_ARGS, {
+        timeoutMs: READ_LIMIT_MS,
+        maxBytes: READ_MAX_BYTES,
+      });
+      if (out.code !== 0) throw new Error(`pmset ended with ${out.code}`);
+      return readSleepHolders(out.stdout);
+    },
+    processes: machine,
+    ending,
+    endContext,
+    staysAwake: () => system.awakeState() !== null,
+    letSleep: () => system.run('command:system-stay-awake-stop'),
+    copy: (text) => fx.add({ kind: 'copy', text }),
+    views,
+  });
   // Every list of processes, as the launcher's actions reach their rows.
-  const processLists = new ProcessLists([portsList, topList, untilFinished]);
+  const processLists = new ProcessLists([
+    portsList,
+    topList,
+    untilFinished,
+    sleepHolders,
+  ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
     portsList.stop();
@@ -1735,6 +1766,7 @@ export function createLauncherService(
     portsList.clear();
     topList.clear();
     untilFinished.clear();
+    sleepHolders.clear();
     ender.clear();
   };
   // The rows offered for a phrase that names one of the Mac's commands
@@ -1754,6 +1786,7 @@ export function createLauncherService(
         timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
         locale: deps.locale,
       }),
+      'awake-why': awakeWhyFeature(() => sleepHolders.open()),
       top: topFeature(
         () => topList.open(),
         () => system.run('command:system-activity-board'),
