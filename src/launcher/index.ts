@@ -7,13 +7,15 @@
 // No Electron import: what it needs of Electron is passed in.
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { statfsSync, statSync } from 'node:fs';
+import { readFileSync, statfsSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import {
+  cpus,
   homedir,
   networkInterfaces,
   release,
   tmpdir,
+  totalmem,
   uptime as upSeconds,
 } from 'node:os';
 import path from 'node:path';
@@ -298,6 +300,12 @@ import { NetworkUseList } from './features/networkUse';
 import { networkUseFeature } from './system/networkUse';
 import { checksumFeature } from './system/checksum';
 import { sha256File } from '../system/checksum';
+import { macDetailsFeature } from './system/macDetails';
+import {
+  readSystemVersion,
+  SYSTEM_VERSION_FILE,
+  type SystemVersion,
+} from '../../shared/system/macDetails';
 import {
   POWER_ARGS,
   POWER_FILE,
@@ -1835,6 +1843,20 @@ export function createLauncherService(
     networkUseList.clear();
     ender.clear();
   };
+  /** macOS's version, read once from its own file: it changes only with
+   *  an update, which restarts the Mac. */
+  let systemVersion: SystemVersion | null | undefined;
+  const readSystem = (): SystemVersion | null => {
+    if (systemVersion !== undefined) return systemVersion;
+    try {
+      systemVersion = readSystemVersion(
+        readFileSync(SYSTEM_VERSION_FILE, 'utf8'),
+      );
+    } catch {
+      systemVersion = null;
+    }
+    return systemVersion;
+  };
   // An answer row's value is copied, and the panel goes, as the
   // calculator's is.
   const copyAnswer = (text: string): RunResult => {
@@ -1937,6 +1959,16 @@ export function createLauncherService(
         hash: sha256File,
         copied: () => deps.pasteboard.readText(),
         copy: (text) => fx.add({ kind: 'copy', text }),
+      }),
+      // Mac Details: what is known at once, and the rest only once its
+      // row is run, never in the tests' hidden mode.
+      'mac-details': macDetailsFeature({
+        system: readSystem,
+        chip: () => cpus()[0]?.model.trim() || null,
+        memory: totalmem,
+        run: deps.hidden ? nothingRun : runProgram,
+        views,
+        copy: copyAnswer,
       }),
       'look-up': lookUpFeature({
         run: deps.hidden ? nothingRun : runProgram,

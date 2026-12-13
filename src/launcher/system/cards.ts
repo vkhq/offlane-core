@@ -16,6 +16,7 @@ import { SLEEP_LATER } from './sleepLater';
 import { LOOK_UP } from './lookUp';
 import { NETWORK_USE } from './networkUse';
 import { CHECKSUM } from './checksum';
+import { MAC_DETAILS } from './macDetails';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -36,4 +37,5 @@ export const CARDS: readonly Card[] = [
   LOOK_UP,
   NETWORK_USE,
   CHECKSUM,
+  MAC_DETAILS,
 ];
