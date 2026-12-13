@@ -148,6 +148,7 @@ import type { ColourSampler } from './features/colourSampler';
 import type { WipeDownLock } from './features/wipeLock';
 import type { PermissionCheck } from './features/permissionCheck';
 import type { Timers } from './features/timers';
+import type { PhraseRows } from './system/phrases';
 import type { FileContents } from './providers/fileContents';
 import type { FileSearch, FoundFile } from './providers/files';
 import { lookedKinds } from './facts';
@@ -285,6 +286,9 @@ export interface ActionDeps {
   windowList?: WindowList;
   /** Travel time, for a journey typed. Without it none is offered here. */
   travel?: TravelTime;
+  /** The rows offered for a phrase that names one of the Mac's commands,
+   *  handed out this show. Without it none is offered here. */
+  phrases?: Pick<PhraseRows, 'has' | 'run' | 'actions'>;
   /** Closes the notifications on screen. Without it none is closed here. */
   dismissal?: Pick<DismissNotifications, 'run'>;
   /** Locks the keys while the keyboard is wiped. Without it they aren't
@@ -438,6 +442,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.windows?.has(id) ?? false) ||
     (deps.windowList?.has(id) ?? false) ||
     (deps.travel?.has(id) ?? false) ||
+    (deps.phrases?.has(id) ?? false) ||
     deps.settingOptions?.find(id) !== undefined ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
@@ -647,6 +652,12 @@ export async function runItem(
   if (run.kind === 'travel') {
     if (!deps.travel) throw new Error('That isn’t offered');
     return deps.travel.run(run);
+  }
+  // Nor a phrase's: what was typed is read again, and says nothing of what
+  // is used.
+  if (run.kind === 'phrase') {
+    if (!deps.phrases) throw new Error('That isn’t offered');
+    return deps.phrases.run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -1224,6 +1235,10 @@ export function listActions(
     return deps.travel.actions(item);
   }
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
+  if (item.kind === 'phrase') {
+    if (!deps.phrases) throw new Error('Unknown item');
+    return deps.phrases.actions(item);
+  }
   if (item.kind === 'held') {
     const row = deps.held.lookup(item.itemId);
     // The row itself runs: ↵ does it, and ⌘↵ opens it to adjust first.

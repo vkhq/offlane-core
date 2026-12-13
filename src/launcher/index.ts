@@ -250,6 +250,9 @@ import { DismissNotifications } from './features/dismissNotifications';
 import { DisplayBrightness } from './features/brightness';
 import type { BrightnessLine } from '../../shared/launcher/brightness';
 import { SystemCommands } from './features/system';
+import { CARDS } from './system/cards';
+import { PhraseRows } from './system/phrases';
+import { topFeature } from './system/top';
 import {
   type ReadSystemShortcuts,
   SystemHotkeys,
@@ -1586,6 +1589,15 @@ export function createLauncherService(
       },
     }),
   });
+  // The rows offered for a phrase that names one of the Mac's commands
+  // ("don't sleep 2h", "top"), each by its card's feature.
+  const phrases = new PhraseRows({
+    cards: CARDS,
+    features: {
+      top: topFeature(() => system.run('command:system-activity-board')),
+    },
+    locale: deps.locale,
+  });
   // Window Layouts. In the tests' hidden mode no window is ever moved.
   const windows = new WindowLayouts({
     native: () => (deps.hidden ? null : deps.native()),
@@ -2542,6 +2554,7 @@ export function createLauncherService(
     sound,
     windowList,
     travel,
+    phrases,
     dismissal,
     wipeLock,
     permissionCheck,
@@ -2731,6 +2744,7 @@ export function createLauncherService(
     menuSearch.clear();
     windowList.clear();
     travel.clear();
+    phrases.clear();
   };
   // Whether the panel keeps its place while hidden, and for how long.
   const place = new Place({
@@ -2804,6 +2818,7 @@ export function createLauncherService(
     scripts.stop();
     translate.stop();
     travel.clear();
+    phrases.clear();
     screenshots.clear();
     // No place is kept for a panel that is gone, and the keyboard is put
     // back as it was.
@@ -3665,6 +3680,12 @@ export function createLauncherService(
     // time, or as they asked, main search says so above the rest. Not in
     // the files view, which has its own line, nor in the other views.
     const preparing = scope === null ? fileIndex.preparing() : null;
+    // A phrase that names one of the Mac's commands: its rows, above the
+    // rest. Only read, never run, as it is typed.
+    const phrase =
+      scope === null && text.trim()
+        ? trace.time('phrase', () => phrases.search(text))
+        : null;
     return {
       ...appsFound,
       // A folder listed by name isn't listed again by its path.
@@ -3681,6 +3702,7 @@ export function createLauncherService(
       ...(typed.length > 0 && { fallbacks: typed }),
       ...(settingRows.length > 0 && { settings: settingRows }),
       ...(preparing && { preparing }),
+      ...(phrase && { phrase }),
     };
   };
 
@@ -3875,6 +3897,7 @@ export function createLauncherService(
       menuSearch.clear();
       windowList.clear();
       travel.clear();
+      phrases.clear();
     },
     // What was searched lately, for ↑ in the empty field: memory only.
     searched: (text) => {

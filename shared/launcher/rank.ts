@@ -130,6 +130,7 @@ const PRIOR: Record<Source, number> = {
   window: 0,
   travel: 0,
   pad: 0,
+  phrase: 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -160,6 +161,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   window: 13,
   travel: 8,
   pad: 12,
+  phrase: 8,
 };
 
 /** The order of scored items: by score, then kind, then title, so the
