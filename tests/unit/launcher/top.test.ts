@@ -294,6 +294,7 @@ function setup(withHolds = false) {
   const patches: ViewPatch[] = [];
   const pressed: [string, boolean, string][] = [];
   const opened: string[] = [];
+  const stayed = new Set<string>();
   let psReads = 0;
   let ps = PS;
   const views = new Views((patch) => patches.push(patch));
@@ -351,6 +352,7 @@ function setup(withHolds = false) {
     processes: { list: async () => processes },
     ending: {
       hand: (process) => `ender:${process.pid}`,
+      forceOffered: (id) => stayed.has(id),
       press: async (id, { from, force = false }) => {
         pressed.push([id, force, from]);
         const asked = pressed.filter(([one]) => one === id).length % 2 === 1;
@@ -391,6 +393,7 @@ function setup(withHolds = false) {
     listeners,
     patches,
     pressed,
+    stayed,
     opened,
     emit,
     lastCells,
@@ -575,6 +578,39 @@ describe('the view', () => {
     assert.equal(
       one.top.actions(chrome.id).find(({ id }) => id === 'end-process')?.title,
       'Quit App',
+    );
+  });
+
+  test('one that stays when asked to quit says so, and ⌘⌫ still only asks', async () => {
+    const one = setup();
+    one.top.open();
+    await one.emit();
+    const chrome = () => {
+      const found = one
+        .lastCells()
+        .find(({ title }) => title === 'Google Chrome');
+      assert.ok(found);
+      return found;
+    };
+    const { id } = chrome();
+    for (let press = 0; press < 2; press++) {
+      await one.top.run(
+        { kind: 'process', itemId: id, action: 'end-process', query: '' },
+        'panel',
+      );
+    }
+    await one.emit();
+    assert.doesNotMatch(chrome().block?.lines[1] ?? '', /Didn’t/);
+    one.stayed.add('ender:1200');
+    await one.emit();
+    assert.match(chrome().block?.lines[1] ?? '', / · Didn’t quit$/);
+    assert.equal(chrome().bar?.columns[2], 'Didn’t quit');
+    assert.deepEqual(
+      chrome().keys?.map(({ action }) => action),
+      ['switch-to-app', 'end-process'],
+    );
+    assert.ok(
+      one.top.actions(id).some(({ id: one }) => one === 'force-end-process'),
     );
   });
 

@@ -80,7 +80,7 @@ export interface TopListDeps {
   psUsage: () => Promise<PsUsage[]>;
   /** Every process, read again just before one is ended. */
   processes: Pick<Processes, 'list'>;
-  ending: Pick<Ending, 'hand' | 'press'>;
+  ending: Pick<Ending, 'hand' | 'press' | 'forceOffered'>;
   views: Pick<Views, 'pushGrid' | 'patch'>;
   uid: number;
   /** Offlane's own bundles. */
@@ -121,6 +121,8 @@ export class TopList implements ProcessList {
   /** Each group's row this show, and each row's group as last read. */
   private readonly ids = new Map<string, string>();
   private readonly rows = new Map<string, TopGroup>();
+  /** What each row's ending goes by, once it was asked for. */
+  private readonly enderIds = new Map<string, string>();
   /** The cell that stands for the small blocks joined. */
   private othersId = newProcessRowId();
   private session: Session | null = null;
@@ -261,6 +263,12 @@ export class TopList implements ProcessList {
     );
   }
 
+  /** Whether a row was asked to end, and is still there. */
+  private stayed(id: string): boolean {
+    const enderId = this.enderIds.get(id);
+    return enderId !== undefined && this.deps.ending.forceOffered(enderId);
+  }
+
   /** Lets go of the rows of what this reading no longer has, so ended
    *  processes neither run nor pile up while the panel shows. */
   private forgetGone(session: Session): void {
@@ -271,6 +279,7 @@ export class TopList implements ProcessList {
       if (keys.has(key)) continue;
       this.ids.delete(key);
       this.rows.delete(id);
+      this.enderIds.delete(id);
       this.asked.forget(id);
     }
   }
@@ -316,6 +325,7 @@ export class TopList implements ProcessList {
           offers: topOffers(group, topEndable(group), this.holdOf(group)),
           most,
           ...(asks !== undefined && { asks }),
+          ...(this.stayed(id) && { stayed: true }),
           ...(this.holdOf(group) && { held: this.holdOf(group) }),
         }),
       };
@@ -448,6 +458,7 @@ export class TopList implements ProcessList {
     if ('kind' in found) return found;
     const enderId = this.deps.ending.hand(found.process, found.all);
     if (enderId === null) return note(CANT_END);
+    this.enderIds.set(id, enderId);
     const show = this.shows;
     const { answer, said } = await this.deps.ending.press(enderId, {
       from,
@@ -505,7 +516,7 @@ export class TopList implements ProcessList {
         confirm: true,
         toast:
           move === 'pause'
-            ? `Press again to pause ${group.name}. It stays frozen until you resume it.`
+            ? `Press again to pause ${group.name} until you resume it`
             : `Press again to slow ${group.name} down`,
       };
     }
@@ -550,6 +561,7 @@ export class TopList implements ProcessList {
     this.shows += 1;
     this.ids.clear();
     this.rows.clear();
+    this.enderIds.clear();
     this.asked.forget();
     this.othersId = newProcessRowId();
   }

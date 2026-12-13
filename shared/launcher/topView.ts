@@ -141,10 +141,26 @@ export function topKeys(
   return keys;
 }
 
-/** The third column: how it is held, how many processes, or that it is
- *  macOS's. */
-export function topCountText(group: TopGroup, held?: HoldState): string {
-  const holding = held ? holdText(held) : null;
+/** What has been done to a group: that it stayed when asked to end, or how
+ *  it is held. Forcing it is left to its actions, as an app that stays may
+ *  be asking about unsaved work. */
+export function topStateText(
+  group: Pick<TopGroup, 'appPath'>,
+  held?: HoldState,
+  stayed = false,
+): string | null {
+  if (stayed) return group.appPath ? 'Didn’t quit' : 'Didn’t end';
+  return held ? holdText(held) : null;
+}
+
+/** The third column: what has been done to it, how many processes, or that
+ *  it is macOS's. */
+export function topCountText(
+  group: TopGroup,
+  held?: HoldState,
+  stayed = false,
+): string {
+  const holding = topStateText(group, held, stayed);
   if (holding) return holding;
   if (group.system) return 'Part of macOS';
   return group.count === 1 ? '1 process' : `${group.count} processes`;
@@ -160,6 +176,8 @@ export interface TopParts {
   asks?: string;
   /** How it is held, by Slow Down or Pause. */
   held?: HoldState;
+  /** Asked to end, and still there. */
+  stayed?: boolean;
 }
 
 /** A group's cell: a block for the map, a row with a bar for a list. */
@@ -167,7 +185,7 @@ export function topCell(group: TopGroup, parts: TopParts): GridCell {
   const cpu = coreShare(group.cpu);
   const memory = bytes(group.memory);
   const value = measure(parts.mode, group);
-  const holding = parts.held ? holdText(parts.held) : null;
+  const holding = topStateText(group, parts.held, parts.stayed);
   return {
     id: parts.id,
     title: group.name,
@@ -187,8 +205,12 @@ export function topCell(group: TopGroup, parts: TopParts): GridCell {
       share: parts.most > 0 ? Math.min(1, value / parts.most) : 0,
       columns:
         parts.mode === 'energy'
-          ? [watts(group.energy ?? 0), cpu, topCountText(group, parts.held)]
-          : [cpu, memory, topCountText(group, parts.held)],
+          ? [
+              watts(group.energy ?? 0),
+              cpu,
+              topCountText(group, parts.held, parts.stayed),
+            ]
+          : [cpu, memory, topCountText(group, parts.held, parts.stayed)],
     },
   };
 }

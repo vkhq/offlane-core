@@ -57,10 +57,23 @@ describe('reading what softwareupdate printed', () => {
   });
 
   test('what a cell says', () => {
-    const [mac] = readSoftwareUpdates(FOUND);
+    const [mac, tools] = readSoftwareUpdates(FOUND);
+    // The version is said once: in the name, or in a column of its own.
     assert.deepEqual(updateCell(mac, 'process:x', [mac]).bar?.columns, [
-      'Version 26.2 · 3.3 GB · Restarts your Mac',
+      '',
+      '3.3 GB',
+      'Needs a restart',
     ]);
+    assert.deepEqual(updateCell(tools, 'process:y', [tools]).bar?.columns, [
+      '26.2',
+      '787 MB',
+      '',
+    ]);
+    assert.equal(
+      updateCell(tools, 'process:y', [tools, { ...tools, label: 'other' }])
+        .title,
+      'Command Line Tools for Xcode (Command Line Tools for Xcode-26.2)',
+    );
   });
 
   test('its phrases are read as its card', () => {

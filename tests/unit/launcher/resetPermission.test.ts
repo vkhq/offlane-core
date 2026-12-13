@@ -110,7 +110,29 @@ describe('the rows', () => {
     assert.deepEqual(one.reset, [['reset', 'Camera', 'us.zoom.xos']]);
   });
 
-  test('without a name, every app; Screen Recording opens its setting', async () => {
+  test('without a name, each app by name, and every app last', async () => {
+    const one = setup();
+    const match = readPhrase(CARDS, 'reset camera');
+    assert.ok(match);
+    const [row] = one.feature.rows(match);
+    await one.feature.run({ action: 'run' } as PhraseRun, match, row);
+    await one.list.settled();
+    const patch = one.patches[0];
+    assert.ok(patch.op === 'set-items');
+    const titles = patch.payload.flatMap(({ items }) =>
+      items.map(({ title }) => title),
+    );
+    assert.ok(titles.length > 2);
+    assert.equal(titles.at(-1), 'Reset Camera for Every App');
+    const apps = titles.slice(0, -1);
+    assert.deepEqual(
+      apps,
+      apps.toSorted((a, b) => a.localeCompare(b)),
+    );
+    assert.deepEqual(one.reset, []);
+  });
+
+  test('without a name, every permission; Screen Recording opens its setting', async () => {
     const one = setup();
     const all = readPhrase(CARDS, 'reset permissions');
     assert.ok(all);
