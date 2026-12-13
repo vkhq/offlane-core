@@ -32,15 +32,3 @@ export const PROCESS_ACTIONS: readonly ActionId[] = [
   'open-airplay-setting',
   'open-activity-board',
 ];
-
-/** The actions that end a process, which only a press in the panel does,
- *  each asked for twice. */
-export const ENDING_ACTIONS: readonly ActionId[] = [
-  'end-process',
-  'force-end-process',
-  'end-parent',
-];
-
-/** Whether an action ends a process. */
-export const endsProcess = (action: ActionId): boolean =>
-  ENDING_ACTIONS.includes(action);

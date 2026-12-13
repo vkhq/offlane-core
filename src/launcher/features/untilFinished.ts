@@ -60,11 +60,15 @@ type Target =
 
 export class UntilFinished implements ProcessList {
   private readonly rows = new Map<string, Target>();
+  /** Counts each open and each hide, so a read that ends after either is
+   *  dropped rather than handed out. */
+  private opened = 0;
 
   constructor(private readonly deps: UntilFinishedDeps) {}
 
   /** Reads what is running, and opens the list of it. */
   async open(): Promise<RunResult> {
+    const opened = ++this.opened;
     let all: ProcessInfo[];
     try {
       all = await this.deps.processes.list();
@@ -82,6 +86,11 @@ export class UntilFinished implements ProcessList {
     } catch (error) {
       console.error('[launcher] The open apps couldn’t be listed:', error);
     }
+    // Opened again, or the panel hid, while it read: what this read found
+    // is handed out by neither.
+    if (opened !== this.opened) return { kind: 'done', hide: false };
+    // Only the list open now runs.
+    this.rows.clear();
     if (commands.length === 0 && apps.length === 0) {
       return note('Nothing is running to wait for');
     }
@@ -202,6 +211,7 @@ export class UntilFinished implements ProcessList {
 
   /** The panel has hidden: no row runs again. */
   clear(): void {
+    this.opened += 1;
     this.rows.clear();
   }
 }

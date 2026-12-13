@@ -40,9 +40,6 @@ import {
 } from '../system/processLists';
 import type { Views } from '../views';
 
-/** The terminal command the list stands for. */
-export const SLEEP_HOLDERS_COMMAND = 'pmset -g assertions';
-
 export interface SleepHoldersDeps {
   /** What holds the Mac awake now, as macOS's power settings say. */
   readHolders: () => Promise<SleepHolder[]>;
@@ -64,11 +61,15 @@ type Row =
 
 export class SleepHolders implements ProcessList {
   private readonly rows = new Map<string, Row>();
+  /** Counts each open and each hide, so a read that ends after either is
+   *  dropped rather than handed out. */
+  private opened = 0;
 
   constructor(private readonly deps: SleepHoldersDeps) {}
 
   /** Reads what holds the Mac awake, and opens the list of it. */
   async open(): Promise<RunResult> {
+    const opened = ++this.opened;
     let holders: SleepHolder[];
     let all: ProcessInfo[];
     try {
@@ -83,6 +84,10 @@ export class SleepHolders implements ProcessList {
       );
       return note('What keeps the Mac awake couldn’t be read');
     }
+    // Opened again, or the panel hid, while it read: nothing is handed out.
+    if (opened !== this.opened) return { kind: 'done', hide: false };
+    // Only the list open now runs.
+    this.rows.clear();
     const context = this.deps.endContext();
     const yours: LauncherItem[] = [];
     const macos: LauncherItem[] = [];
@@ -197,6 +202,7 @@ export class SleepHolders implements ProcessList {
 
   /** The panel has hidden: no row runs again. */
   clear(): void {
+    this.opened += 1;
     this.rows.clear();
   }
 }

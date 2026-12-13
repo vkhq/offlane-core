@@ -103,6 +103,8 @@ export class TopList implements ProcessList {
   private othersId = newProcessRowId();
   private session: Session | null = null;
   private asked: { id: string; question: string } | null = null;
+  /** Counts each hide, so a press that ends after one leaves nothing. */
+  private shows = 0;
 
   constructor(private readonly deps: TopListDeps) {}
 
@@ -144,9 +146,11 @@ export class TopList implements ProcessList {
       },
     );
     session.viewId = pushed.viewId;
-    const unlisten = this.deps.board.listen(
-      (live) => void this.round(session, live),
-    );
+    const unlisten = this.deps.board.listen((live) => {
+      this.round(session, live).catch((error: unknown) => {
+        console.error('[launcher] Top couldn’t be shown:', error);
+      });
+    });
     session.stop = () => {
       unlisten();
       this.deps.board.watch(TOP_WATCHER, false);
@@ -174,9 +178,24 @@ export class TopList implements ProcessList {
       });
       session.groups = groupTop(processes);
       session.apart = groupTop(processes, true);
+      this.forgetGone(session);
       this.redraw(session);
     } finally {
       session.reading = false;
+    }
+  }
+
+  /** Lets go of the rows of what this reading no longer has, so ended
+   *  processes neither run nor pile up while the panel shows. */
+  private forgetGone(session: Session): void {
+    const keys = new Set(
+      [...session.groups, ...session.apart].map(({ key }) => key),
+    );
+    for (const [key, id] of this.ids) {
+      if (keys.has(key)) continue;
+      this.ids.delete(key);
+      this.rows.delete(id);
+      if (this.asked?.id === id) this.asked = null;
     }
   }
 
@@ -336,10 +355,12 @@ export class TopList implements ProcessList {
     if ('kind' in found) return found;
     const enderId = this.deps.ending.hand(found.process, found.all);
     if (enderId === null) return note(CANT_END);
+    const show = this.shows;
     const { answer, said } = await this.deps.ending.press(enderId, {
       from,
       force,
     });
+    if (show !== this.shows) return said;
     if (answer.kind === 'ask') {
       this.asked = { id, question: answer.question };
     }
@@ -364,6 +385,7 @@ export class TopList implements ProcessList {
   /** The panel has hidden: nothing is read, and no row runs again. */
   clear(): void {
     this.stop();
+    this.shows += 1;
     this.ids.clear();
     this.rows.clear();
     this.asked = null;

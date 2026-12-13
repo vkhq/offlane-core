@@ -4248,7 +4248,7 @@ export function createLauncherService(
     // before anything is done (see actions.ts).
     run: (request) =>
       fx.collect(async () => {
-        const result = await runItem(request, actionDeps);
+        const result = await runItem(request, actionDeps, 'panel');
         // Only what was done is counted: a refused request threw above.
         counts.ran(request, result);
         return result;
