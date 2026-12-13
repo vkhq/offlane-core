@@ -58,6 +58,11 @@
 // samples, if any, and ends well; with FAKE_HELPER=crash it ends badly
 // after the samples instead, and with hang it ignores its stdin closing.
 //
+// record-screen writes its first part at the stem it was given and says it
+// records; each pause and resume told on stdin is answered as done, a
+// resume with a new part; once stdin closes it says it stopped and ends.
+// With FAKE_HELPER=crash it stops by itself, as an unplugged display does.
+//
 // permission-probe answers from FAKE_HELPER_PERMISSIONS, a JSON object of
 // each permission's state (default: none asked); asked, one never asked is
 // then granted, after 1.5 seconds as a prompt would take. One given as
@@ -630,7 +635,69 @@ async function captureMicrophone() {
   setInterval(() => {}, 60_000);
 }
 
+/** record-screen: says it records, writes each part as a small file at
+ *  the stem it was given, pauses and resumes as told on stdin (a new part
+ *  for each resume), and once stdin closes, says it stopped and ends. */
+async function recordScreen() {
+  let input = '';
+  let part = 1;
+  let request = null;
+  let stopped = false;
+  const lines = [];
+  const stop = (why) => {
+    if (stopped) return;
+    stopped = true;
+    say({ type: 'stopped', why, parts: part, seconds: 2 * part });
+    process.exit(0);
+  };
+  const heard = (line) => {
+    const message = JSON.parse(line);
+    if (process.env.FAKE_HELPER_LOG) {
+      appendFileSync(process.env.FAKE_HELPER_LOG, `told ${line}\n`);
+    }
+    if (message.do === 'pause') say({ type: 'paused' });
+    if (message.do === 'resume') {
+      part += 1;
+      writeFileSync(`${request.parts}${part}.mov`, 'recorded');
+      say({ type: 'resumed' });
+    }
+  };
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    input += chunk;
+    for (let at = input.indexOf('\n'); at >= 0; at = input.indexOf('\n')) {
+      lines.push(input.slice(0, at));
+      input = input.slice(at + 1);
+    }
+    if (request === null && lines.length > 0)
+      request = JSON.parse(lines.shift());
+    if (request !== null) while (lines.length > 0) heard(lines.shift());
+  });
+  process.stdin.on('end', () => {
+    if (request !== null) stop('asked');
+  });
+  while (request === null) await sleep(5);
+  if (process.env.FAKE_HELPER_LOG) {
+    appendFileSync(
+      process.env.FAKE_HELPER_LOG,
+      `${command} ${JSON.stringify(request)}\n`,
+    );
+  }
+  if (mode === 'error') {
+    fail(process.env.FAKE_HELPER_ERROR ?? 'failed', 'No.');
+    process.exit(1);
+  }
+  writeFileSync(`${request.parts}1.mov`, 'recorded');
+  say({ type: 'recording', width: 1600, height: 900, scale: 2, app: 'Notes' });
+  if (mode === 'crash') {
+    await sleep(step);
+    stop('screen');
+  }
+  setInterval(() => {}, 60_000);
+}
+
 async function main() {
+  if (command === 'record-screen') return recordScreen();
   if (command === 'watch-audio') return watchAudio();
   if (command === 'capture-microphone') return captureMicrophone();
   if (command === 'speak') return speak();

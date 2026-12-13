@@ -9,7 +9,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import type { AudioState, CaptureLine } from '../../../shared/helper/protocol';
+import type {
+  AudioState,
+  CaptureLine,
+  RecordLine,
+} from '../../../shared/helper/protocol';
 import { HelperError, HelperRunner } from '../../../src/helper/run';
 import { type HelperWatch, watchHelper } from '../../../src/helper/watch';
 import { samplesOf as speakSamples } from '../../../src/launcher/features/speakToType';
@@ -296,5 +300,94 @@ describe('the microphone’s capture', () => {
     } finally {
       runner.stop();
     }
+  });
+});
+
+describe('a recording of the screen', () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'record-watch-')));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const ID = '0b6c3f1e-7a1d-4c3e-9f5a-2b8d4e6f1a2c';
+
+  test('is told to pause and resume, and stops as its stdin closes', async () => {
+    const log = path.join(root, 'log');
+    const lines: RecordLine[] = [];
+    const ends: HelperError[] = [];
+    const handle = watchHelper(
+      { program, env: { FAKE_HELPER_LOG: log }, graceMs: 2000 },
+      'record-screen',
+      {
+        onState: (line) => lines.push(line),
+        onEnd: (error) => ends.push(error),
+      },
+      {
+        target: { kind: 'screen' },
+        parts: path.join(root, `${ID}.part`),
+        leaveOut: ['app.offlane.desktop'],
+        systemAudio: true,
+        microphone: false,
+        camera: false,
+      },
+    );
+    watches.push(handle);
+    await until(() => lines.length === 1);
+    assert.equal(lines[0].type, 'recording');
+    assert.equal(handle.send({ do: 'pause' }), true);
+    await until(() => lines.length === 2);
+    assert.equal(handle.send({ do: 'resume' }), true);
+    await until(() => lines.length === 3);
+    // Only what the protocol names is ever written to it.
+    assert.equal(
+      handle.send({ do: 'record-more' } as unknown as { do: 'pause' }),
+      false,
+    );
+    await handle.finish();
+    assert.deepEqual(
+      lines.map(({ type }) => type),
+      ['recording', 'paused', 'resumed', 'stopped'],
+    );
+    assert.deepEqual(lines[3], {
+      type: 'stopped',
+      why: 'asked',
+      parts: 2,
+      seconds: 4,
+    });
+    assert.deepEqual(ends, []);
+    const told = readFileSync(log, 'utf8')
+      .split('\n')
+      .filter((line) => line.startsWith('told '));
+    assert.deepEqual(told, ['told {"do":"pause"}', 'told {"do":"resume"}']);
+    // Finished, it is told nothing more.
+    assert.equal(handle.send({ do: 'pause' }), false);
+  });
+
+  test('a request it doesn’t take never starts the helper', async () => {
+    const ends: HelperError[] = [];
+    const handle = watchHelper(
+      { program, graceMs: 500 },
+      'record-screen',
+      { onState: () => {}, onEnd: (error) => ends.push(error) },
+      {
+        target: { kind: 'screen' },
+        // Not a recording's own parts.
+        parts: path.join(root, 'elsewhere'),
+        leaveOut: [],
+        systemAudio: true,
+        microphone: false,
+        camera: false,
+      },
+    );
+    await until(() => ends.length > 0);
+    assert.equal(ends[0].message, 'Invalid request');
+    assert.equal(handle.send({ do: 'pause' }), false);
+  });
+
+  test('other watches are told nothing', async () => {
+    const handle = watchHelper({ program, graceMs: 500 }, 'watch-audio', {
+      onState: () => {},
+      onEnd: () => {},
+    });
+    watches.push(handle);
+    assert.equal(handle.send({ do: 'pause' } as unknown as never), false);
+    handle.stop();
   });
 });

@@ -16,6 +16,7 @@ import type { OpenRequest } from '../launcher/types';
 import { CARDS_TOPIC } from '../capture/card';
 import { SCROLL_TOPIC } from '../capture/scroll';
 import { CAPTURE_TOPIC } from '../capture/types';
+import { RECORDING_TOPIC } from '../capture/recording';
 import { RECIPE_RUN_TOPIC } from '../recipes/run';
 import { RULES_TOPIC } from '../rules/types';
 import { TWEAKS_TOPIC } from '../tweaks/types';
@@ -202,6 +203,8 @@ export const topicRules = Object.freeze({
   // A scrolling capture as it grows: its size alone, but of the person's
   // screen all the same.
   [SCROLL_TOPIC]: { scope: 'launcher', kind: 'state' },
+  // A recording of the screen, as its bar is drawn: the app's alone.
+  [RECORDING_TOPIC]: { scope: 'launcher', kind: 'state' },
   ...launcherRules,
 } satisfies Record<string, TopicRule>) as Readonly<Record<Topic, TopicRule>>;
 
@@ -232,6 +235,7 @@ export type Topic =
   | typeof CAPTURE_TOPIC
   | typeof CARDS_TOPIC
   | typeof SCROLL_TOPIC
+  | typeof RECORDING_TOPIC
   | LauncherTopic;
 
 export const topicNames: readonly Topic[] = Object.freeze(

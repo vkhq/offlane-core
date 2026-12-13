@@ -11,6 +11,7 @@
 import path from 'node:path';
 
 import { realpathSync, rmSync, statSync } from 'node:fs';
+import { statfs } from 'node:fs/promises';
 import { cpus, hostname, release, tmpdir, totalmem, userInfo } from 'node:os';
 
 import { version as coreVersion } from '../package.json';
@@ -110,6 +111,9 @@ import { pictureReader } from './launcher/screenshots/read';
 import { readCaptureLocation } from './launcher/screenshots/find';
 import { screenshotsFolder } from './launcher/providers/recent';
 import { CaptureStore } from './capture/store';
+import { ScreenRecordings } from './capture/recording';
+import { addScreenRecordingMethods } from './methods/screenRecording';
+import { RECORDING_TOPIC } from '../shared/capture/recording';
 import { CARDS_TOPIC } from '../shared/capture/card';
 import { SCROLL_TOPIC } from '../shared/capture/scroll';
 import { CAPTURE_TOPIC } from '../shared/capture/types';
@@ -1446,8 +1450,9 @@ export function composeCore(options: ComposeOptions): Core {
   // are never in one. Screen Recording is read and asked for as the
   // launcher does.
   const captureFolder = path.join(userData, 'captures');
+  const captureStore = new CaptureStore(captureFolder);
   const captures = new Captures({
-    store: new CaptureStore(captureFolder),
+    store: captureStore,
     helper: runHelper,
     screenRecording: () => launcherNative()?.screenRecordingAccess?.() === true,
     askScreenRecording: async () => {
@@ -1491,6 +1496,43 @@ export function composeCore(options: ComposeOptions): Core {
   captures.start();
   addCaptureMethods(registry, { captures });
   addCaptureCardMethods(registry, { cards: captureCards, captures });
+  // Recordings of the screen, by the same helper into the same folder.
+  // Each, once kept, goes to What's Next? in the launcher, not to a card.
+  const screenRecordings = new ScreenRecordings({
+    store: captureStore,
+    helper: runHelper,
+    record: (request, listener) =>
+      // Writing out the last part may take a few seconds on a long one.
+      watchHelper(
+        { program: appHelperProgram, graceMs: 30_000 },
+        'record-screen',
+        listener,
+        request,
+      ),
+    screenRecording: () => launcherNative()?.screenRecordingAccess?.() === true,
+    askScreenRecording: async () => {
+      await launcher?.settings.requestPermission('screen-recording');
+    },
+    freeBytes: async (folder) => {
+      const disk = await statfs(folder);
+      return disk.bavail * disk.bsize;
+    },
+    leaveOut: [brand.appBundleId],
+    captureBusy: () => captures.busy,
+    publish: (state) => hub.emit(RECORDING_TOPIC, state),
+    onKept: (capture) => hub.emit(CAPTURE_TOPIC, capture),
+  });
+  screenRecordings
+    .keepLeftovers()
+    .catch((error) => console.error('[recording] Left before:', error));
+  addScreenRecordingMethods(registry, {
+    recordings: screenRecordings,
+    whatsNext: async (capture) => {
+      const file = await captures.namedPathOf(capture.id);
+      if (!launcher || !file) return [];
+      return (await launcher.sendCapture({ to: 'tool' }, file)).effects;
+    },
+  });
 
   // The launcher's service: what it finds, keeps and decides. Its screen
   // joins it later (see CoreLauncher.attach); until then it shows nothing.
@@ -1650,6 +1692,13 @@ export function composeCore(options: ComposeOptions): Core {
         captures: () => ({
           take: (target, options) => captures.take(target, options),
           carded: () => captureCards.drawn,
+        }),
+        recordings: () => ({
+          start: (target, options, signal) =>
+            screenRecordings.start(target, options, signal),
+          toggle: () => screenRecordings.toggle(),
+          stop: () => screenRecordings.stop(),
+          fileOf: (id) => captures.namedPathOf(id),
         }),
         speechEngines: {
           offers: () => engines.offers('speech', 'Speak to Type'),
@@ -2052,6 +2101,9 @@ export function composeCore(options: ComposeOptions): Core {
     // A capture being taken ends, and leaves nothing behind.
     step('captures', () => captures.stop());
     step('capture cards', () => captureCards.stop());
+    // A recording under way ends, its last part written out; the next
+    // start keeps it.
+    step('screen recordings', () => screenRecordings.close());
     // Toolkit installs stop, and start again next time.
     step('toolkits', () => toolkits.suspendAll());
     // So do engine downloads, keeping what they had.

@@ -10,6 +10,10 @@
 // by when it was taken, for what leaves the folder: a drag, a copy, and
 // Screenshot Finder. It goes with the capture.
 //
+// A recording under way is listed as pending, so the parts it is written in
+// are never swept; it becomes a capture once its parts are one file, or is
+// dropped where nothing was recorded.
+//
 // No Electron import: tests run it on a temporary folder.
 import {
   copyFile,
@@ -18,11 +22,24 @@ import {
   mkdir,
   readdir,
   readFile,
+  rename,
   rm,
 } from 'node:fs/promises';
 import path from 'node:path';
 
 import { captureSaveName } from '../../shared/capture/card';
+import {
+  checkPending,
+  DEFAULT_RECORD_OPTIONS,
+  type PartOnDisk,
+  partOf,
+  type PendingRecording,
+  type RecordOptions,
+  recordOptionsOf,
+  recordingPartName,
+  recordingPartStem,
+  recordingSaveName,
+} from '../../shared/capture/recording';
 import {
   type Area,
   type CaptureOptions,
@@ -45,12 +62,18 @@ interface State {
   captures: CaptureRecord[];
   lastArea: Area | null;
   options: CaptureOptions;
+  /** Recordings started and not yet kept. */
+  recordings: PendingRecording[];
+  /** The person's choices for recordings. */
+  record: RecordOptions;
 }
 
 const empty = (): State => ({
   captures: [],
   lastArea: null,
   options: { ...DEFAULT_CAPTURE_OPTIONS },
+  recordings: [],
+  record: { ...DEFAULT_RECORD_OPTIONS },
 });
 
 /** The list as kept, each part checked: what doesn't fit is dropped. */
@@ -73,10 +96,19 @@ export function readState(text: string): State {
     seen.add(record.id);
     captures.push(record);
   }
+  const recordings: PendingRecording[] = [];
+  for (const item of Array.isArray(given.recordings) ? given.recordings : []) {
+    const pending = checkPending(item);
+    if (!pending || seen.has(pending.id)) continue;
+    seen.add(pending.id);
+    recordings.push(pending);
+  }
   return {
     captures,
     lastArea: checkArea(given.lastArea),
     options: captureOptionsOf(given.options),
+    recordings,
+    record: recordOptionsOf(given.record),
   };
 }
 
@@ -138,7 +170,12 @@ export class CaptureStore {
     const record = await this.get(id);
     if (!record) return null;
     const folder = path.join(this.dir, CAPTURE_NAMED, record.id);
-    const named = path.join(folder, captureSaveName(record.at));
+    const named = path.join(
+      folder,
+      record.kind === 'recording'
+        ? recordingSaveName(record.at)
+        : captureSaveName(record.at),
+    );
     const there = await lstat(named).catch(() => null);
     if (there?.isFile()) return named;
     const file = path.join(this.dir, record.file);
@@ -185,6 +222,161 @@ export class CaptureStore {
     this.state.captures = this.state.captures.filter((one) => one !== record);
     await this.save();
     return true;
+  }
+
+  // ---- Recordings
+
+  async recordOptions(): Promise<RecordOptions> {
+    await this.load();
+    return { ...this.state.record };
+  }
+
+  async setRecordOptions(options: RecordOptions): Promise<RecordOptions> {
+    await this.load();
+    this.state.record = recordOptionsOf(options);
+    await this.save();
+    return { ...this.state.record };
+  }
+
+  /** Recordings started and not yet kept. */
+  async pending(): Promise<PendingRecording[]> {
+    await this.load();
+    return this.state.recordings.map((one) => ({ ...one }));
+  }
+
+  /** Lists a recording as under way, or changes what is known of it. */
+  async setPending(pending: PendingRecording): Promise<void> {
+    await this.load();
+    this.state.recordings = [
+      ...this.state.recordings.filter((one) => one.id !== pending.id),
+      { ...pending },
+    ];
+    await this.save();
+  }
+
+  /** What the helper names a recording's parts by, in the folder. */
+  async partStem(id: string): Promise<string> {
+    return path.join(await this.folder(), recordingPartStem(id));
+  }
+
+  /** Where a recording's part is. */
+  partPath(id: string, part: number): string {
+    return path.join(this.dir, recordingPartName(id, part));
+  }
+
+  /** The parts of a recording on disk, in order. */
+  async partsOf(id: string): Promise<PartOnDisk[]> {
+    const names = await readdir(this.dir).catch(() => [] as string[]);
+    const parts: PartOnDisk[] = [];
+    for (const name of names) {
+      const found = partOf(name);
+      if (!found || found.id !== id) continue;
+      // Only a file of its own: nothing is followed out of the folder.
+      const info = await lstat(path.join(this.dir, name)).catch(() => null);
+      if (!info?.isFile()) continue;
+      parts.push({
+        part: found.part,
+        bytes: info.size,
+        changed: info.mtimeMs,
+      });
+    }
+    return parts.sort((a, b) => a.part - b.part);
+  }
+
+  /** The size of a pending recording's own file, where it is there: its
+   *  one part moved into place by a core that stopped before listing it. */
+  async wholeBytes(id: string): Promise<number> {
+    const info = await lstat(path.join(this.dir, `${id}.mov`)).catch(
+      () => null,
+    );
+    return info?.isFile() ? info.size : 0;
+  }
+
+  /**
+   * Keeps a pending recording as a capture: its one part, moved to the
+   * capture's own file, or with `part` null, the file its parts were
+   * joined into, already written. The list names it before its parts go,
+   * so a core that stops in between leaves only leftovers to sweep.
+   */
+  async keepRecording(
+    record: CaptureRecord,
+    part: number | null,
+  ): Promise<void> {
+    await this.load();
+    if (part !== null) {
+      await rename(
+        this.partPath(record.id, part),
+        path.join(this.dir, record.file),
+      );
+    }
+    this.state.recordings = this.state.recordings.filter(
+      (one) => one.id !== record.id,
+    );
+    this.state.captures = [
+      ...this.state.captures.filter((one) => one.id !== record.id),
+      record,
+    ];
+    await this.save();
+    await this.removeParts(record.id);
+  }
+
+  /**
+   * Keeps each part of a pending recording as a capture of its own, where
+   * they couldn't be joined: `records` in the parts' order, each moved to
+   * its own file. Parts not named go.
+   */
+  async keepPartsApart(
+    id: string,
+    records: readonly { record: CaptureRecord; part: number }[],
+  ): Promise<void> {
+    await this.load();
+    const kept: CaptureRecord[] = [];
+    for (const { record, part } of records) {
+      try {
+        await rename(this.partPath(id, part), path.join(this.dir, record.file));
+        kept.push(record);
+      } catch {
+        // A part gone meanwhile is no capture.
+      }
+    }
+    this.state.recordings = this.state.recordings.filter(
+      (one) => one.id !== id,
+    );
+    this.state.captures = [...this.state.captures, ...kept];
+    await this.save();
+    await this.removeParts(id);
+  }
+
+  /** Forgets a pending recording, deleting its parts and any file made of
+   *  them: nothing was recorded. */
+  async dropPending(id: string): Promise<void> {
+    await this.load();
+    await this.removeParts(id);
+    if (!this.state.captures.some((one) => one.id === id)) {
+      await rm(path.join(this.dir, `${id}.mov`), { force: true });
+    }
+    if (!this.state.recordings.some((one) => one.id === id)) return;
+    this.state.recordings = this.state.recordings.filter(
+      (one) => one.id !== id,
+    );
+    await this.save();
+  }
+
+  /** Deletes the parts of a recording, and the file a join may have half
+   *  written where it isn't kept. */
+  private async removeParts(id: string): Promise<void> {
+    for (const { part } of await this.partsOf(id)) {
+      await rm(this.partPath(id, part), { force: true });
+    }
+  }
+
+  /** Whether a file in the folder is a pending recording's: a part, or
+   *  the file its parts are being joined into. */
+  private isPendingFile(name: string): boolean {
+    const id = partOf(name)?.id ?? /^(.{36})\.mov$/.exec(name)?.[1];
+    return (
+      id !== undefined && this.state.recordings.some((one) => one.id === id)
+    );
   }
 
   async lastArea(): Promise<Area | null> {
@@ -240,6 +432,7 @@ export class CaptureStore {
     for (const name of names) {
       if (name === CAPTURE_LIST || writing.has(name)) continue;
       if (name === CAPTURE_NAMED) continue;
+      if (this.isPendingFile(name)) continue;
       // The list's own copy, while it is being written.
       if (this.unwritten > 0 && name.startsWith(CAPTURE_LIST)) continue;
       // Asked of the list as it is now: a capture being written as the

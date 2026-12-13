@@ -61,6 +61,10 @@ enum Commands {
       return try await CaptureCommands.take(request)
     case "capture-scroll":
       return try await ScrollCaptureCommands.run(request)
+    case "record-screen":
+      return try await RecordingCommands.record(request)
+    case "join-recording":
+      return try await RecordingCommands.join(request)
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")
     }

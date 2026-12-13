@@ -36,7 +36,7 @@ const isWindowNumber = (value: unknown): value is number =>
   (value as number) <= 0xffff_ffff;
 
 /** The bundle ids left out, each a plain dotted id. */
-function leftOut(raw: unknown): string[] | null {
+export function leftOut(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length > MAX_LEFT_OUT) return null;
   if (!raw.every((id) => typeof id === 'string' && id.length <= 255)) {
     return null;

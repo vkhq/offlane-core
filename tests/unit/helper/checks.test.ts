@@ -130,6 +130,13 @@ describe('helper requests', () => {
         out: '/a/capture.png',
         leaveOut: [],
       },
+      'join-recording': {
+        parts: [
+          '/a/0b6c3f1e-7a1d-4c3e-9f5a-2b8d4e6f1a2c.part1.mov',
+          '/a/0b6c3f1e-7a1d-4c3e-9f5a-2b8d4e6f1a2c.part2.mov',
+        ],
+        out: '/a/0b6c3f1e-7a1d-4c3e-9f5a-2b8d4e6f1a2c.mov',
+      },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(

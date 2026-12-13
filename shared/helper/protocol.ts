@@ -11,6 +11,7 @@
 // a page. Pure: no Electron, Node or React here.
 
 import type { ScrollLine, ScrollRequest } from '../capture/scroll';
+import type { RecordingEnd } from '../capture/recording';
 import type { Rect } from '../capture/types';
 import type { ProbePermission, ProbeStatus } from '../launcher/permissionCheck';
 import type { TravelAnswer, TravelMode } from '../launcher/travel';
@@ -39,7 +40,8 @@ export type HelperCommand =
   | 'permission-probe'
   | 'travel-time'
   | 'capture-pick'
-  | 'capture-take';
+  | 'capture-take'
+  | 'join-recording';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
@@ -65,6 +67,7 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'travel-time',
   'capture-pick',
   'capture-take',
+  'join-recording',
 ];
 
 /** What the helper can be asked to watch: it then writes a line each time
@@ -74,18 +77,22 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
  *  one before. So is `speak`: it reads text aloud, writes a line as each
  *  word is spoken and one once all is, and stops speaking at once when
  *  its stdin closes. `capture-scroll` takes pictures of an area as it is
- *  scrolled, a line for each, until its stdin closes. */
+ *  scrolled, a line for each, until its stdin closes. `record-screen`
+ *  records the screen until its stdin closes, and is told on it to pause
+ *  and resume. */
 export type HelperWatchCommand =
   | 'watch-audio'
   | 'capture-microphone'
   | 'speak'
-  | 'capture-scroll';
+  | 'capture-scroll'
+  | 'record-screen';
 
 export const HELPER_WATCHES: readonly HelperWatchCommand[] = [
   'watch-audio',
   'capture-microphone',
   'speak',
   'capture-scroll',
+  'record-screen',
 ];
 
 /** What each watch is sent, as its one line on stdin. */
@@ -99,7 +106,58 @@ export type HelperWatchRequests = {
   speak: { text: string; voice: string | null; speed: number };
   /** Pictures of an area as it is scrolled (see ../capture/scroll.ts). */
   'capture-scroll': ScrollRequest;
+  /** Records what `target` names through macOS's own recorder, with the
+   *  pointer, and with the windows of the apps in `leaveOut` left out: the
+   *  Mac's sound with `systemAudio`, the default microphone with
+   *  `microphone`, and the camera in a round bubble with `camera`. Part n
+   *  is written at `parts` + n + ".mov", from 1, a new one after each
+   *  resume. It stops, writing out the part under way, when its stdin
+   *  closes. */
+  'record-screen': RecordRequest;
 };
+
+export interface RecordRequest {
+  target: CaptureShot;
+  parts: string;
+  leaveOut: string[];
+  systemAudio: boolean;
+  microphone: boolean;
+  camera: boolean;
+}
+
+/** What a recording is told on its stdin after its request, a line each:
+ *  to end the part under way, or to start the next. */
+export type RecordMessage = { do: 'pause' } | { do: 'resume' };
+
+/** What the helper can be told while it watches, by watch. */
+export type HelperWatchMessages = {
+  'watch-audio': never;
+  'capture-microphone': never;
+  speak: never;
+  'capture-scroll': never;
+  'record-screen': RecordMessage;
+};
+
+/** What a recording tells of: that macOS is recording, the size of the
+ *  picture in pixels, the display's pixels per point and the app shown;
+ *  each pause and resume, once done; and, last, that it stopped, why, how
+ *  many parts it wrote and how long they last together in seconds. */
+export type RecordLine =
+  | {
+      type: 'recording';
+      width: number;
+      height: number;
+      scale: number;
+      app: string | null;
+    }
+  | { type: 'paused' }
+  | { type: 'resumed' }
+  | {
+      type: 'stopped';
+      why: Exclude<RecordingEnd, 'long' | 'stopping'>;
+      parts: number;
+      seconds: number;
+    };
 
 /** The slowest and fastest a voice is asked to read, as a share of its
  *  usual pace. */
@@ -134,6 +192,7 @@ export type HelperWatchStates = {
   'capture-microphone': CaptureLine;
   speak: SpeakLine;
   'capture-scroll': ScrollLine;
+  'record-screen': RecordLine;
 };
 
 /** Whether macOS lets Offlane use the microphone: allowed, refused by the
@@ -251,6 +310,7 @@ export type HelperWatchLine =
   | CaptureLine
   | SpeakLine
   | ScrollLine
+  | RecordLine
   | { type: 'error'; code: HelperErrorCode; message: string };
 
 /** One line the helper writes. */
@@ -413,6 +473,9 @@ export type HelperRequests = {
    *  the display's own sharpness, without the pointer, and with the
    *  windows of the apps in `leaveOut` left out. */
   'capture-take': { target: CaptureShot; out: string; leaveOut: string[] };
+  /** The parts of a recording, in order, joined into one file at `out`
+   *  without making the picture or sound again. */
+  'join-recording': { parts: string[]; out: string };
 };
 
 /** What a capture takes: an area of a display, in points from its top
@@ -503,6 +566,8 @@ export type HelperResults = {
     scale: number;
     app: string | null;
   };
+  /** How long the file made lasts. */
+  'join-recording': { seconds: number };
 };
 
 /** The longest line main reads from the helper, in bytes. */
@@ -596,6 +661,15 @@ export function helperTimeoutMs<C extends HelperCommand>(
     case 'capture-pick':
       // The person picks at their own pace.
       return 20 * BASE_TIMEOUT_MS;
+    case 'join-recording': {
+      // Joining copies what was recorded, far faster than it plays; an
+      // hour's length unknown.
+      const seconds = hints.inputSeconds;
+      if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+        return capped(2 * BASE_TIMEOUT_MS + 3600 * 1000);
+      }
+      return capped(2 * BASE_TIMEOUT_MS + seconds * 1000);
+    }
     case 'permission-probe': {
       // The person may take a while to answer macOS, as with the
       // microphone.
