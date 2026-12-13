@@ -61,6 +61,10 @@ export const SHELF_FILE = 'shelf';
  *  their names say what the person was working on; only the tray writes
  *  it. */
 export const EDGE_TRAY_FILE = 'edge-tray';
+/** And the folder rules, what they have seen and done, sealed the same way,
+ *  as their folders and the files they ran on say what the person works
+ *  on; only the rules write it. */
+export const FOLDER_RULES_FILE = 'folder-rules';
 
 /** Every file the database is made of, as names in the launcher's folder:
  *  SQLite keeps a write-ahead log and an index of it beside the file. */
@@ -75,6 +79,8 @@ export const DB_PATHS = [
   `${SHELF_FILE}.tmp`,
   EDGE_TRAY_FILE,
   `${EDGE_TRAY_FILE}.tmp`,
+  FOLDER_RULES_FILE,
+  `${FOLDER_RULES_FILE}.tmp`,
 ] as const;
 
 /** Bumped with each change to the tables. */
