@@ -68,6 +68,7 @@ export const reshapeFeature = (
         source: 'phrase',
         title: title ?? 'Reshape Text',
         subtitle: 'What you selected, or else copied',
+        ...(title && { enter: title }),
         actions: ['run'],
       },
     ];

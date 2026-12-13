@@ -109,7 +109,7 @@ describe('two files', () => {
       row,
     );
     assert.ok(pushed.kind === 'push' && pushed.view.type === 'detail');
-    assert.equal(pushed.view.text, 'Comparing…');
+    assert.equal(pushed.view.markdown, 'Comparing…');
     await shown;
     const [patch] = patches;
     assert.ok(patch.op === 'replace' && patch.payload.type === 'detail');

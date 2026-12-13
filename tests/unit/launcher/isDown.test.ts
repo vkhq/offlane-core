@@ -149,7 +149,7 @@ describe('the row', () => {
       row,
     );
     assert.ok(pushed.kind === 'push' && pushed.view.type === 'detail');
-    assert.equal(pushed.view.text, 'Asking example.com…');
+    assert.equal(pushed.view.markdown, 'Asking example.com…');
     await one.shown();
     assert.equal(one.ran.length, 1);
     const [patch] = one.patches;
@@ -179,6 +179,6 @@ describe('the row', () => {
     await one.shown();
     const [patch] = one.patches;
     assert.ok(patch.op === 'replace' && patch.payload.type === 'detail');
-    assert.equal(patch.payload.text, 'It couldn’t be asked just now.');
+    assert.equal(patch.payload.markdown, 'It couldn’t be asked just now.');
   });
 });

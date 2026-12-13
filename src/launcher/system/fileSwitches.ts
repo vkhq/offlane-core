@@ -158,6 +158,7 @@ export const fileSwitchesFeature = (deps: FileSwitchesDeps): PhraseFeature => {
                 ? 'Lock, Hide or Make Runnable: Held Files'
                 : 'Lock, Hide or Make Runnable…',
           subtitle: 'A switch for each, as it is now',
+          ...(held.length === 0 && { enter: 'Choose a File' }),
           actions: ['run'],
         },
       ];

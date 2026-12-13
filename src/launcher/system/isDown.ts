@@ -21,7 +21,7 @@ import type { RunProgram } from '../../system/processes';
 import type { Views } from '../views';
 import { card } from './card';
 import type { PhraseFeature } from './phrases';
-import { readPage } from './readList';
+import { readPage, sentence } from './readList';
 
 export const IS_DOWN = card({
   id: 'is-down',
@@ -94,8 +94,7 @@ export const isDownFeature = (deps: IsDownDeps): PhraseFeature => ({
         const said = isDownSaid(host, verdict);
         return {
           title: said.title,
-          markdown: '',
-          text: said.text,
+          ...sentence(said.text),
           metadata: [
             ...(verdict.status !== undefined
               ? [{ label: 'Answer', value: String(verdict.status) }]

@@ -69,6 +69,7 @@ export const cameFromFeature = (deps: CameFromDeps): PhraseFeature => ({
           title: 'Where Did a File Come From…',
           subtitle: 'The web page a download came from',
           command: CAME_FROM_COMMAND,
+          enter: 'Choose a File',
           actions: ['run'],
         },
       ];

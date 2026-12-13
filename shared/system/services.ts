@@ -141,8 +141,12 @@ export function serviceText(service: Service): string {
   return [
     STATE_TEXT[service.state],
     ...(when ? [when] : []),
-    ...(isHomebrew(service) ? ['Homebrew'] : []),
-    service.label,
+    // Its label, unless its name says as much.
+    ...(isHomebrew(service)
+      ? ['Homebrew']
+      : serviceName(service) === service.label
+        ? []
+        : [service.label]),
   ].join(' · ');
 }
 

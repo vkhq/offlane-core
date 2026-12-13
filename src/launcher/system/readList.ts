@@ -18,6 +18,7 @@ import type {
 } from '../../../shared/launcher/types';
 import type { DetailView, ViewSection } from '../../../shared/launcher/views';
 import { type EndFrom, mayEndFrom } from '../../../shared/system/endProcess';
+import { escapeMarkdown } from '../../../shared/text/layout';
 import type { Views } from '../views';
 import {
   newProcessRowId,
@@ -80,6 +81,16 @@ export interface ReadListDeps {
   now?: () => number;
 }
 
+/** How long a page has to be drawn before its rows may follow: a read can
+ *  be done before the page has heard that its list opened, and a page that
+ *  isn't there yet drops what it is sent. */
+export const DRAWN_MS = 40;
+
+const drawn = () =>
+  new Promise<void>((done) => {
+    setTimeout(done, DRAWN_MS);
+  });
+
 /** The list open now. */
 interface Session {
   viewId: string;
@@ -117,7 +128,7 @@ export class ReadList implements ProcessList {
     });
     const session: Session = { viewId: pushed.viewId, view, read, opened };
     this.session = session;
-    this.filling = this.fill(session);
+    this.filling = this.fill(session, drawn());
     return pushed;
   }
 
@@ -134,7 +145,7 @@ export class ReadList implements ProcessList {
     return this.filling;
   }
 
-  private async fill(session: Session): Promise<void> {
+  private async fill(session: Session, ready?: Promise<void>): Promise<void> {
     let read: ListRead;
     try {
       read = await session.read();
@@ -145,6 +156,7 @@ export class ReadList implements ProcessList {
       );
       read = { sections: [], empty: session.view.failed };
     }
+    await ready;
     if (session.opened !== this.opened) return;
     this.rows.clear();
     const sections: ViewSection[] = read.sections
@@ -239,6 +251,12 @@ export type PageRead = Pick<DetailView, 'markdown' | 'text' | 'metadata'> & {
   title?: string;
 };
 
+/** Words as a page's own text: nothing in them, such as a file's name, is
+ *  read as Markdown. */
+export const sentence = (text: string): Pick<PageRead, 'markdown'> => ({
+  markdown: escapeMarkdown(text),
+});
+
 /**
  * Opens a page that says it is reading, and shows what is read once it
  * comes, if the panel is still showing it. `done` is told once the page
@@ -253,15 +271,16 @@ export function readPage(
   const pushed = views.push({
     type: 'detail',
     title: page.title,
-    markdown: '',
-    text: page.reading,
+    ...sentence(page.reading),
   });
+  const ready = drawn();
   const shown = read()
     .catch((error: unknown): PageRead => {
       console.error(`[launcher] ${page.title} couldn’t be read:`, error);
-      return { markdown: '', text: page.failed };
+      return sentence(page.failed);
     })
-    .then(({ title, ...rest }) => {
+    .then(async ({ title, ...rest }) => {
+      await ready;
       // Once the panel has hidden, the page is gone, and this says so.
       views.patch(pushed.viewId, {
         op: 'replace',

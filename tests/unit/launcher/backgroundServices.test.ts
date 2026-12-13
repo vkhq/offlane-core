@@ -136,17 +136,14 @@ describe('the services', () => {
       (one) => `${serviceName(one)}\n${serviceText(one)}`,
     );
     assert.equal(new Set(said).size, said.length);
-    assert.equal(
-      serviceText(services[0]),
-      'Running · Kept running · Homebrew · homebrew.mxcl.postgresql@16',
-    );
+    assert.equal(serviceText(services[0]), 'Running · Kept running · Homebrew');
     assert.equal(
       serviceText(services[1]),
       'Waiting · Starts at login · com.example.sync',
     );
     assert.equal(
       serviceText(services[3]),
-      'Stopped · Turned off · com.example.off',
+      'Stopped · Turned off',
     );
     assert.equal(serviceText(services[4]), 'Stopped · unreadable');
   });

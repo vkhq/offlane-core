@@ -69,13 +69,16 @@ const measure = (mode: TopMode, group: TopGroup): number =>
 /**
  * The groups a choice shows, the most first: the map by memory, each list
  * by its measure, and energy only for those macOS keeps it for. Equal ones
- * keep their names' order.
+ * keep their names' order. What is typed is looked for among all of them,
+ * not only those there is room for.
  */
 export function topOrder(
   groups: readonly TopGroup[],
   mode: TopMode,
+  typed = '',
 ): TopGroup[] {
   return groups
+    .filter((group) => group.name.toLowerCase().includes(typed))
     .filter((group) =>
       mode === 'energy' ? group.energy !== null && group.energy > 0 : true,
     )

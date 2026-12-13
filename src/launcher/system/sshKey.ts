@@ -48,6 +48,7 @@ export const sshKeyFeature = (deps: SshKeyDeps): PhraseFeature => ({
       title: 'Copy My SSH Key',
       subtitle: 'Your public key, never the private one',
       command: 'pbcopy < ~/.ssh/id_ed25519.pub',
+      enter: 'Copy Key',
       actions: ['copy-result'],
     },
   ],

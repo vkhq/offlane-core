@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Read It Aloud: "read aloud", "read the clipboard". Read Aloud is already
+// Read It Aloud: "read it aloud", "read the clipboard". Read Aloud is already
 // a command, so a phrase only starts it, on the text selected or else
 // copied, and Stop Reading stops it.
 import { phraseItemId } from '../../../shared/launcher/systemPhrases';
@@ -11,7 +11,6 @@ export const READ_ALOUD = card({
   id: 'read-aloud',
   title: 'Read It Aloud',
   phrases: [
-    'read aloud',
     'read it aloud',
     'read this aloud',
     'read this out',
