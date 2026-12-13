@@ -95,9 +95,7 @@ export const fileSwitchesFeature = (deps: FileSwitchesDeps): PhraseFeature => {
         true,
       );
     }
-    return note(
-      `${name} is ${on ? `now ${one.title.toLowerCase()}` : `no longer ${one.title.toLowerCase()}`}`,
-    );
+    return note(`${name} is ${on ? 'now' : 'no longer'} ${one.said}`);
   };
 
   const open = (paths: readonly string[]): RunResult =>

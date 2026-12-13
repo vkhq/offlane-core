@@ -23,15 +23,11 @@ import { ReadList } from '../../../src/launcher/system/readList';
 import { Views } from '../../../src/launcher/views';
 
 describe('flags and modes', () => {
-  test('read as stat prints them, set after “--”', () => {
+  test('read as stat prints them, set by a full path alone', () => {
     assert.deepEqual(readFlags('-\n'), []);
     assert.deepEqual(readFlags('uchg,hidden\n'), ['uchg', 'hidden']);
     assert.deepEqual(flagsArgs('/a/b'), ['-f', '%Sf', '--', '/a/b']);
-    assert.deepEqual(chflagsArgs('uchg', false, '/a/-b'), [
-      'nouchg',
-      '--',
-      '/a/-b',
-    ]);
+    assert.deepEqual(chflagsArgs('uchg', false, '/a/-b'), ['nouchg', '/a/-b']);
     assert.throws(() => flagsArgs('-R'));
     assert.throws(() => chflagsArgs('hidden', true, 'x'));
   });

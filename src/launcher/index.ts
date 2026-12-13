@@ -2036,6 +2036,15 @@ export function createLauncherService(
    *  gone, and says where the picture is. In hidden mode nothing is run. */
   const timedScreenshot = async (wait: number): Promise<RunResult> => {
     if (deps.hidden) throw new Error('Nothing is run here');
+    // Without it macOS takes only the wallpaper, and says nothing.
+    if (!permissions.granted('screen-recording')) {
+      await permissions.request('screen-recording');
+      return {
+        kind: 'done',
+        hide: true,
+        toast: 'Allow Offlane in Screen Recording, then try again',
+      };
+    }
     const folder = screenshotsFolder(await readScreenshotsFolder(), deps.home);
     const file = await freeShotName(folder, new Date(Date.now() + wait * 1000));
     shotsWaited.add(file);
@@ -2046,11 +2055,7 @@ export function createLauncherService(
       .then(() => lstat(file))
       .then(
         () => notify('Screenshot Saved', 'In your Screenshots folder', file),
-        () =>
-          notify(
-            'Screenshot Not Taken',
-            'Offlane may need Screen Recording, in Privacy & Security settings',
-          ),
+        () => notify('Screenshot Not Taken', 'macOS didn’t save the picture'),
       )
       .catch(() => undefined)
       .finally(() => shotsWaited.delete(file));
