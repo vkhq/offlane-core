@@ -40,18 +40,12 @@ import {
 import type { RunDone, RunResult } from '../../../shared/launcher/types';
 import type { FormField, FormResult } from '../../../shared/launcher/views';
 import {
-  clampTo,
-  displayOf,
-  readDisplays,
-  sameFrame,
-} from '../../../shared/windows/layout';
-import {
-  matchLayout,
   type OpenWindow,
   readOpenWindows,
 } from '../../../shared/windows/saved';
 import type { LauncherNative } from '../../native/launcher';
 import { runAppleScript, runOsascript, type RunScript } from '../applescript';
+import { placeWindows } from '../placeWindows';
 import type { ShelfFile } from '../shelfFile';
 import type { Views } from '../views';
 
@@ -569,37 +563,7 @@ export class ShelfFeature {
     app: ShelvedApp,
     open: readonly OpenWindow[],
   ): void {
-    let displays;
-    try {
-      displays = readDisplays(native.screens?.());
-    } catch (error) {
-      console.warn('[launcher] The displays couldn’t be read:', error);
-      return;
-    }
-    if (displays.length === 0) return;
-    const mine = open.filter(({ bundleId }) => bundleId === app.bundleId);
-    const saved = app.windows.map(({ title }) => ({
-      bundleId: app.bundleId,
-      title,
-    }));
-    for (const pair of matchLayout(saved, mine)) {
-      const { frame: was } = app.windows[pair.saved];
-      const window = mine[pair.open];
-      const display = displayOf(was, displays);
-      if (!display) continue;
-      const frame = clampTo(was, display.visible);
-      if (sameFrame(frame, window.frame)) continue;
-      try {
-        native.setAppWindowFrame?.(
-          window.pid,
-          window.index,
-          window.title,
-          frame,
-        );
-      } catch (error) {
-        console.warn('[launcher] A window couldn’t be moved:', error);
-      }
-    }
+    placeWindows(native, app.bundleId, app.windows, open);
   }
 
   /** Hides again the apps that were hidden, and brings forward the one

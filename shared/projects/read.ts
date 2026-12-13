@@ -75,12 +75,62 @@ function readApp(value: unknown): ProjectApp | null {
   };
 }
 
+/** Files that run something as they are opened, rather than show it: a
+ *  program, a script, an installer or a link file. A project never keeps
+ *  one, so opening a project can't run anything it doesn't name as an
+ *  app. */
+const RUNS = new Set([
+  'app',
+  'command',
+  'tool',
+  'sh',
+  'bash',
+  'zsh',
+  'csh',
+  'ksh',
+  'fish',
+  'py',
+  'pl',
+  'rb',
+  'js',
+  'jar',
+  'pkg',
+  'mpkg',
+  'terminal',
+  'workflow',
+  'action',
+  'scpt',
+  'scptd',
+  'applescript',
+  'osax',
+  'prefpane',
+  'kext',
+  'webloc',
+  'inetloc',
+  'fileloc',
+  'url',
+  'shortcut',
+  'mobileconfig',
+  'configprofile',
+]);
+
+/** Whether a file opened would run something; one with no name ending,
+ *  which may be a program, is taken to. Folders run nothing. */
+export function opensAsProgram(where: string, folder: boolean): boolean {
+  const name = nameOf(where);
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return !folder;
+  const ending = name.slice(dot + 1).toLowerCase();
+  // A bundle opened as a folder is still the program.
+  return RUNS.has(ending);
+}
+
 /** A kept file. Who it is on its disk may be unknown (empty), as for one
  *  restored from a backup: it is learnt again the next time it is found. */
 export function readProjectFile(value: unknown): ProjectFile | null {
   if (!isRecord(value)) return null;
   const { path, folder, dev, ino, bookmark, app } = value;
-  if (!isTrayPath(path)) return null;
+  if (!isTrayPath(path) || opensAsProgram(path, folder === true)) return null;
   const known =
     typeof dev === 'string' &&
     typeof ino === 'string' &&
