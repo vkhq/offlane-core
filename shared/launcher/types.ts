@@ -73,7 +73,8 @@ export type Source =
   | 'reshape'
   /** A process in one of the lists of the Mac's commands (Ports, Top),
    *  handed out for one show of the panel under a new id. */
-  | 'process';
+  | 'process'
+  | 'recipe';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path

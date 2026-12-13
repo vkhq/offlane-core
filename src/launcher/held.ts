@@ -29,6 +29,7 @@ import {
   heldNote,
   type HeldOrigin,
   type HeldRow,
+  heldRecipeKey,
   heldRowId,
   type HeldState,
   isPackage,
@@ -77,6 +78,11 @@ export interface HeldDeps {
   /** What two runs done one after the other are offered as again for
    *  files of this kind, if they are: "Do the same again: …". */
   againFor?: (kind: FileKind, paths: readonly string[]) => string | null;
+  /** The kept recipes that take files of all these kinds, the most used
+   *  first: those past the first few only once something is typed. */
+  recipesFor?: (
+    kinds: FileKind[],
+  ) => { id: string; name: string; detail: string; typed: boolean }[];
   /** The tool a held link goes to, if it is on: Download Video. */
   linkTool?: () => { id: string; name: string } | null;
   /** Tells the page what is held now, or that nothing is. */
@@ -802,6 +808,22 @@ export class Held {
       const deep: FolderDeep | null = this.deep ? { state: 'counting' } : null;
       rows.push(...folderRows(id, topOf(top), deep));
     }
+    // The person's recipes that take them all, before the tools.
+    const recipes =
+      usable && !lone ? (this.deps.recipesFor?.(kinds) ?? []) : [];
+    rows.unshift(
+      ...recipes.map(
+        (recipe): HeldRow => ({
+          id: heldRowId(id, heldRecipeKey(recipe.id)),
+          recipe: recipe.id,
+          title: recipe.name,
+          detail: recipe.detail,
+          section: 'now',
+          does: 'run',
+          ...(recipe.typed && { typed: true as const }),
+        }),
+      ),
+    );
     // Two runs done one after the other, offered again first.
     const again = usable ? this.deps.againFor?.(kind, this.paths()) : null;
     if (again) {

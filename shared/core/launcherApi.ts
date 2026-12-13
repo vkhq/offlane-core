@@ -721,11 +721,13 @@ export interface LauncherMethods {
   'launcher.edgeTray.clear': { params: undefined; result: EdgeTrayState };
   /** Does something with the tray's files, or (`ids`) some of them: drags
    *  them out (`drag`), sends them by AirDrop (`airdrop`), shows them in
-   *  Finder (`reveal`), opens them (`open`), or holds them in the launcher,
-   *  which shows with the tools for them (`tool`). The tray keeps them all
-   *  the same. */
+   *  Finder (`reveal`), opens them (`open`), holds them in the launcher,
+   *  which shows with the tools for them (`tool`), or runs one of the
+   *  person's recipes (`recipe`, by its id, from `recipes.list`) on those
+   *  that aren't folders, showing the form of what it asks at each run, or
+   *  the launcher with its card. The tray keeps them all the same. */
   'launcher.edgeTray.act': {
-    params: { action: TrayAction; ids?: string[] };
+    params: { action: TrayAction; ids?: string[]; recipe?: string };
     result: Acted<void>;
   };
   /** Where a drag held over opens the tray on each display (the notch, or

@@ -65,6 +65,13 @@ export interface HeldRunDeps {
   kindsOf?: (paths: readonly string[]) => Promise<FileKind[]>;
   /** Where Run and Save Elsewhere (⌘K) saves: where Settings doesn't. */
   elsewhere?: SavePlace;
+  /** Runs a kept recipe, by its id, on these files: asking first what it
+   *  asks at each run. Without it, a recipe's row runs nothing. */
+  runRecipe?: (
+    recipeId: string,
+    paths: string[],
+    kinds: FileKind[],
+  ) => Promise<RunResult>;
 }
 
 /**
@@ -155,6 +162,11 @@ async function doHeld(
   }
   // Two runs done before, done again: the second on what the first makes.
   if (row.again) return doAgain(row, paths, kinds, facts, deps);
+  // A kept recipe, on every file held: it lets them go once it starts.
+  if (row.recipe) {
+    if (!deps.runRecipe) throw new Error('That isn’t offered any more');
+    return deps.runRecipe(row.recipe, paths, kinds);
+  }
   const tool = deps.toolsFor(kinds).find(({ id }) => id === row.toolId);
   if (!tool) throw new Error('That tool doesn’t take these files');
   if (step.step === 'run') {

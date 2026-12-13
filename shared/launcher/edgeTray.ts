@@ -469,6 +469,8 @@ export const TRAY_ACTIONS = [
   'reveal',
   /** Opened, each in its own app. */
   'open',
+  /** Run through one of the person's recipes, named with it. */
+  'recipe',
 ] as const;
 
 export type TrayAction = (typeof TRAY_ACTIONS)[number];

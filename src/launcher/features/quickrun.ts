@@ -600,14 +600,70 @@ export class QuickRuns {
     };
     const paths = [...start.paths];
     const runId = chains.start(recipe, { paths });
+    return this.chainBatch(runId, {
+      first: { ...offer.first, ...start, paths },
+      lastTool: offer.second.toolId,
+      name,
+      label: start.label,
+      paths,
+      values: steps[0].values,
+    });
+  }
+
+  /**
+   * Runs a kept recipe on files main holds, with what was asked for this
+   * run, as one run with one card, as two steps done again are. Throws why
+   * it can't start, and then nothing has.
+   */
+  startRecipe(
+    recipe: Recipe,
+    start: {
+      paths: readonly string[];
+      asked?: readonly (Values | undefined)[];
+      label?: string;
+    },
+  ): string {
+    const chains = this.deps.chains;
+    const [first] = recipe.steps;
+    if (!chains || !first) throw new Error('Recipes can’t be run now');
+    const paths = [...start.paths];
+    const runId = chains.start(recipe, {
+      paths,
+      ...(start.asked && { asked: start.asked }),
+      recipeId: recipe.id,
+    });
+    return this.chainBatch(runId, {
+      first: { toolId: first.toolId, paths },
+      lastTool: recipe.steps.at(-1)?.toolId ?? first.toolId,
+      name: recipe.name,
+      label: start.label,
+      paths,
+      values: first.values,
+    });
+  }
+
+  /** The card of a run the recipe runner has started: its one job is that
+   *  run, by the run's id. Never tried again as one tool would be. */
+  private chainBatch(
+    runId: string,
+    run: {
+      first: QuickStart;
+      lastTool: string;
+      name: string;
+      label?: string;
+      paths: string[];
+      values: Values;
+    },
+  ): string {
+    const { paths } = run;
     const label =
-      start.label ??
+      run.label ??
       (paths.length === 1
         ? displayName(path.basename(paths[0]))
         : filesOf(paths.length));
     const job: ToolJob = {
       id: runId,
-      toolId: offer.second.toolId,
+      toolId: run.lastTool,
       input: label,
       status: 'queued',
       progress: null,
@@ -617,10 +673,10 @@ export class QuickRuns {
     const batch: Batch = {
       id: randomUUID(),
       startedAt: (this.deps.now ?? Date.now)(),
-      toolId: offer.first.toolId,
+      toolId: run.first.toolId,
       label,
       words: { doing: 'Working on', done: 'Finished' },
-      action: name,
+      action: run.name,
       jobs: new Map([[runId, job]]),
       waiting: new Set([runId]),
       outputs: [],
@@ -632,8 +688,8 @@ export class QuickRuns {
       rowSeen: false,
       paths,
       jobFiles: new Map([[runId, paths]]),
-      start: { ...offer.first, ...start, paths },
-      values: steps[0].values,
+      start: run.first,
+      values: run.values,
       // Tried again, it would be its first step alone.
       retried: true,
       made: new Map(),

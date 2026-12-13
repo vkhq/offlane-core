@@ -22,6 +22,7 @@ export const DEEP_LINK_KINDS: readonly string[] = [
   'translate-pair',
   'window-layout',
   'folder',
+  'recipe',
 ];
 
 /** The link that runs an item. Its id is written as it is where a link

@@ -75,10 +75,32 @@ export class RecipeStore {
   private readonly entries = new Map<string, Entry>();
   private problem: string | null = null;
   private opening: Promise<LauncherDb | null> | null = null;
+  /** Told when the recipes kept, or how much each was used, change. */
+  private readonly listeners = new Set<() => void>();
 
   constructor(private readonly deps: RecipeStoreDeps) {
     // Erased with everything else in the database: nothing read is kept.
-    deps.database.onErase(() => this.drop());
+    deps.database.onErase(() => {
+      this.drop();
+      this.changed();
+    });
+  }
+
+  /** Calls `listener` whenever recipes are kept, deleted, restored or
+   *  run, or erased with the database; what it returns stops that. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private changed(): void {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.error('[recipes] A change wasn’t told:', error);
+      }
+    }
   }
 
   private now(): number {
@@ -279,6 +301,7 @@ export class RecipeStore {
       updated: now,
       used: before?.used ?? 0,
     });
+    this.changed();
     return recipe;
   }
 
@@ -289,6 +312,7 @@ export class RecipeStore {
     if (!db) throw new Error(RECIPE_MISSING);
     db.sql.prepare('DELETE FROM recipe WHERE id = ?').run(id);
     this.entries.delete(id);
+    this.changed();
   }
 
   /** Notes that a recipe was run, for the order it is offered in. One
@@ -299,6 +323,7 @@ export class RecipeStore {
     if (!db || !entry) return;
     db.sql.prepare('UPDATE recipe SET used = used + 1 WHERE id = ?').run(id);
     entry.used += 1;
+    this.changed();
   }
 
   // ---- Files
@@ -410,6 +435,7 @@ export class RecipeStore {
       });
       said.added += 1;
     }
+    if (said.added + said.replaced > 0) this.changed();
     return said;
   }
 }

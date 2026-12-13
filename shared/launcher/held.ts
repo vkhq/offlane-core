@@ -92,6 +92,8 @@ export interface HeldRow {
   /** Does again two runs done one after the other, the second on what the
    *  first made. */
   again?: true;
+  /** Runs a kept recipe on all the files, by its id. */
+  recipe?: string;
   /** Does what was typed: a setting main read from it ("1.5x"), whose
    *  values main keeps. */
   setting?: true;
@@ -161,6 +163,16 @@ const ROW_ID =
 /** The key of the row that does again two runs done one after the other. */
 export const AGAIN_KEY = 'again';
 
+/** The key of a row that runs a kept recipe on what is held. */
+export const heldRecipeKey = (recipeId: string) => `recipe-${recipeId}`;
+
+/** The kept recipe a held row runs, by its id; null for any other row. */
+export function heldRecipeOf(itemId: string): string | null {
+  const key = parseHeldRowId(itemId)?.key;
+  const id = key?.startsWith('recipe-') ? key.slice('recipe-'.length) : '';
+  return /^[0-9a-f]{32}$/.test(id) ? id : null;
+}
+
 /** Whether a held row does again two runs done one after the other. */
 export const heldAgainOf = (itemId: string) =>
   parseHeldRowId(itemId)?.key === AGAIN_KEY;
@@ -218,7 +230,8 @@ export function heldInsideOf(itemId: string): FileKind | 'all' | null {
 export const heldOnlyDone = (itemId: string) =>
   heldFileOf(itemId) !== null ||
   heldInsideOf(itemId) !== null ||
-  heldAgainOf(itemId);
+  heldAgainOf(itemId) ||
+  heldRecipeOf(itemId) !== null;
 
 /** The tool a held row opens or runs, by its id; null for a row of the
  *  File section, or a folder's. */
@@ -226,6 +239,7 @@ export function heldToolOf(itemId: string): string | null {
   const key = parseHeldRowId(itemId)?.key;
   if (key === undefined || key.startsWith('file-')) return null;
   if (key.startsWith('inside-') || key === AGAIN_KEY) return null;
+  if (heldRecipeOf(itemId) !== null) return null;
   return key.split(/[:@]/)[0];
 }
 
