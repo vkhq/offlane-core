@@ -31,6 +31,10 @@ const NAME =
 /** What each resource report's name ends with. */
 const USE = /\.(?:cpu|wakeups|diskwrites)_resource$/;
 
+/** What macOS keeps in the same folder for its makers: counts of what its
+ *  own parts did, where nothing crashed or used too much. */
+const ANALYTICS = /^proactive_event_tracker|\.json$/;
+
 /** A report's name read, or null for any other file. */
 export function readReportName(file: string): CrashReport | null {
   const found = NAME.exec(file);
@@ -45,6 +49,7 @@ export function readReportName(file: string): CrashReport | null {
   else kind = 'crash';
   // macOS puts what went wrong before some names: "ExcUserFault_name".
   name = name.replace(USE, '').replace(/^ExcUserFault_/, '');
+  if (ANALYTICS.test(name)) return null;
   if (/^JetsamEvent$/i.test(name)) kind = 'memory';
   if (name === '' || name.length > 120) return null;
   return { file, name, kind, wall };

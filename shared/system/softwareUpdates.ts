@@ -65,26 +65,29 @@ export function readSoftwareUpdates(text: string): SoftwareUpdate[] {
   return updates;
 }
 
-/** An update's cell: its name, and its version, size and whether it
- *  restarts the Mac; two of the same name are told apart by label. */
+/** An update's cell: its name, then its version where the name doesn't say
+ *  it, its size, and whether it restarts the Mac, a short column each; two
+ *  of the same name are told apart by label. */
 export function updateCell(
   update: SoftwareUpdate,
   id: string,
   all: readonly SoftwareUpdate[],
 ): GridCell {
   const twin = all.some((one) => one !== update && one.title === update.title);
-  const said = [
-    ...(update.version ? [`Version ${update.version}`] : []),
-    ...(update.size === null ? [] : [bytes(update.size)]),
-    ...(update.restarts ? ['Restarts your Mac'] : []),
-    ...(twin ? [update.label] : []),
-  ];
+  const { title, version } = update;
   return {
     id,
-    title: update.title,
+    title: twin ? `${title} (${update.label})` : title,
     glyph: update.title.slice(0, 1).toUpperCase() || '?',
     keys: [{ keys: ['↵'], action: 'open', label: 'Open Software Update' }],
     command: 'softwareupdate --list',
-    bar: { share: 0, columns: [said.join(' · ')] },
+    bar: {
+      share: 0,
+      columns: [
+        version && !title.includes(version) ? version : '',
+        update.size === null ? '' : bytes(update.size),
+        update.restarts ? 'Needs a restart' : '',
+      ],
+    },
   };
 }

@@ -100,3 +100,11 @@ export function appsNamed(
     )
     .slice(0, MAX_RESET_APPS);
 }
+
+/** Every app whose permission can be reset alone, by name: what is offered
+ *  when none was named, so that "every app" isn't the only choice. */
+export function resettableApps(apps: readonly NamedApp[]): NamedApp[] {
+  return apps
+    .filter(({ bundleId }) => isResettableId(bundleId))
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+}

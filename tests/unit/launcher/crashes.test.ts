@@ -41,6 +41,12 @@ describe('report names', () => {
       readReportName('ExcUserFault_agent-2026-12-13-172100.ips')?.name,
       'agent',
     );
+    for (const analytics of [
+      'SFA-local.json_2026-12-13-112000_Mac.diag',
+      'proactive_event_tracker-com_apple_Trial-com_apple_triald_2026-12-13-112944_Mac.diag',
+    ]) {
+      assert.equal(readReportName(analytics), null);
+    }
     assert.deepEqual(readReportName('Figma-2026-12-12-162001.ips'), {
       file: 'Figma-2026-12-12-162001.ips',
       name: 'Figma',

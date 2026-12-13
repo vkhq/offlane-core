@@ -14,6 +14,7 @@ import {
   PERMISSIONS,
   resetArgs,
   resetCommand,
+  resettableApps,
 } from '../../../shared/system/resetPermission';
 import { card } from './card';
 import type { PhraseFeature } from './phrases';
@@ -137,11 +138,19 @@ export const resetPermissionFeature = (
           failed: 'The apps couldn’t be found',
         },
         async () => {
-          const apps = typed === undefined ? [] : appsNamed(deps.apps(), typed);
+          const apps =
+            typed === undefined
+              ? resettableApps(deps.apps())
+              : appsNamed(deps.apps(), typed);
           return {
             sections: [
               ...(apps.length > 0
-                ? [{ rows: apps.map((app) => resetRow(permission, app)) }]
+                ? [
+                    {
+                      title: 'Apps',
+                      rows: apps.map((app) => resetRow(permission, app)),
+                    },
+                  ]
                 : []),
               {
                 title:
