@@ -292,7 +292,7 @@ describe('phrases that name the Mac’s commands', () => {
   test('each card names its program by its full path, and shows it by name', () => {
     for (const card of CARDS) {
       if (!card.program) continue;
-      assert.match(card.program.file, /^\/(?:usr\/)?s?bin\/[a-z]+$/, card.id);
+      assert.match(card.program.file, /^\/(?:usr\/)?s?bin\/[a-z_]+$/, card.id);
       assert.ok(!commandOf(card)?.includes('/'), card.id);
     }
     assert.equal(commandOf(CARDS[0]), 'caffeinate -di');
