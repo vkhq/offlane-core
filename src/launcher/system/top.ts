@@ -22,7 +22,6 @@ export const TOP = card({
     "what's slowing my mac",
     'what is slowing my mac',
     "what's slowing down my mac",
-    'why is my mac slow',
   ],
   program: { file: '/usr/bin/top', args: ['-o', 'cpu'] },
   screen: 'heat-map',

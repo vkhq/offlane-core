@@ -337,7 +337,14 @@ describe('the list', () => {
       assert.equal(feature.rows(match).length, 1);
     }
     // Top keeps its own words.
-    assert.equal(readPhrase(CARDS, 'why is my mac slow', 'en-GB')?.card, 'top');
+    assert.equal(
+      readPhrase(CARDS, 'why is my mac slow', 'en-GB')?.card,
+      'slow',
+    );
+    assert.equal(
+      readPhrase(CARDS, 'what is slowing my mac', 'en-GB')?.card,
+      'top',
+    );
     assert.equal(one.reads(), 0);
     const match = readPhrase(CARDS, 'my mac is slow', 'en-GB');
     assert.ok(match);
