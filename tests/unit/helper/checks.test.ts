@@ -121,6 +121,7 @@ describe('helper requests', () => {
       'microphone-access': { ask: true },
       'permission-probe': { permission: 'camera', ask: true },
       'travel-time': { mode: 'car', from: null, to: 'Heathrow' },
+      'read-codes': { image: '/a/screen.png' },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(

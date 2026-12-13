@@ -147,6 +147,7 @@ import type { WindowLayouts } from './features/windowLayouts';
 import type { ColourSampler } from './features/colourSampler';
 import type { WipeDownLock } from './features/wipeLock';
 import type { PermissionCheck } from './features/permissionCheck';
+import type { ScreenText } from './features/screenText';
 import type { Timers } from './features/timers';
 import type { PhraseRows } from './system/phrases';
 import type { FileContents } from './providers/fileContents';
@@ -289,6 +290,9 @@ export interface ActionDeps {
   /** The rows offered for a phrase that names one of the Mac's commands,
    *  handed out this show. Without it none is offered here. */
   phrases?: Pick<PhraseRows, 'has' | 'run' | 'actions'>;
+  /** Copy Text from Screen, and what it found. Without it the screen
+   *  isn't read here. */
+  screenText?: Pick<ScreenText, 'start' | 'has' | 'actions' | 'run'>;
   /** Closes the notifications on screen. Without it none is closed here. */
   dismissal?: Pick<DismissNotifications, 'run'>;
   /** Locks the keys while the keyboard is wiped. Without it they aren't
@@ -443,6 +447,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.windowList?.has(id) ?? false) ||
     (deps.travel?.has(id) ?? false) ||
     (deps.phrases?.has(id) ?? false) ||
+    (deps.screenText?.has(id) ?? false) ||
     deps.settingOptions?.find(id) !== undefined ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
 });
@@ -658,6 +663,11 @@ export async function runItem(
   if (run.kind === 'phrase') {
     if (!deps.phrases) throw new Error('That isn’t offered');
     return deps.phrases.run(run);
+  }
+  // Nor what was read off the screen, which may be anything.
+  if (run.kind === 'screen-code') {
+    if (!deps.screenText) throw new Error('That isn’t offered');
+    return deps.screenText.run(run);
   }
   // Its use is remembered (frecency) once it has worked: fully for what ↵
   // does, a little less for other actions.
@@ -1233,6 +1243,10 @@ export function listActions(
   if (item.kind === 'travel') {
     if (!deps.travel) throw new Error('Unknown item');
     return deps.travel.actions(item);
+  }
+  if (item.kind === 'screen-code') {
+    if (!deps.screenText) throw new Error('Unknown item');
+    return deps.screenText.actions(item);
   }
   if (item.kind === 'run') return finishedActions(item.itemId, deps);
   if (item.kind === 'phrase') {
@@ -2017,6 +2031,9 @@ async function runCommand(
     case 'command:recent-colours':
       if (!deps.colours) throw new Error('That isn’t offered');
       return deps.colours.view();
+    case 'command:copy-screen-text':
+      if (!deps.screenText) throw new Error('That isn’t offered');
+      return deps.screenText.start();
     case 'command:idle-app-closer':
       if (!deps.idleCloser) throw new Error('That isn’t offered');
       return deps.idleCloser.form();

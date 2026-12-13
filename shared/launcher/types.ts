@@ -66,7 +66,8 @@ export type Source =
   | 'window'
   | 'travel'
   | 'pad'
-  | 'phrase';
+  | 'phrase'
+  | 'screen-code';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -179,7 +180,8 @@ export type ActionId =
   | 'delete-pad-page'
   | 'stay-awake'
   | 'stay-awake-screen-off'
-  | 'let-sleep';
+  | 'let-sleep'
+  | 'copy-screen-text';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be

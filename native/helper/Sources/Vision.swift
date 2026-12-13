@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `recognize-text` and `lift-subject`, with macOS's Vision. Words for the
+// `recognize-text`, `read-codes` and `lift-subject`, with macOS's Vision. Words for the
 // person never name a path: main knows which file it asked about.
 
 import CoreImage
@@ -83,6 +83,57 @@ enum VisionCommands {
 
   private static func clamp(_ value: CGFloat, to most: CGFloat = 1) -> Double {
     Double(min(max(value, 0), max(most, 0)))
+  }
+
+  /** The QR codes and barcodes in a picture, and what each says. A code
+   *  that holds only bytes, not text, isn't listed; one found twice (Vision
+   *  can report a code once per symbology it tries) is listed once. */
+  static func readCodes(_ request: [String: Any]) throws -> [String: Any] {
+    guard let image = request["image"] as? String else {
+      throw HelperFailure(.failed, "Offlane's helper wasn't told which picture to read.")
+    }
+    let url = URL(fileURLWithPath: image)
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      CGImageSourceGetCount(source) > 0
+    else { throw HelperFailure(.unreadable, "This picture can't be read.") }
+    Output.progress(nil)
+    let detect = VNDetectBarcodesRequest()
+    do {
+      try VNImageRequestHandler(url: url).perform([detect])
+    } catch {
+      FileHandle.standardError.write("read-codes: \(error)\n".data(using: .utf8)!)
+      throw HelperFailure(.failed, "macOS couldn't look for codes in this picture. Try again.")
+    }
+    var codes: [[String: Any]] = []
+    var seen = Set<String>()
+    for observation in detect.results ?? [] {
+      guard let text = observation.payloadStringValue, !text.isEmpty else { continue }
+      let type = codeType(observation.symbology)
+      guard seen.insert(type + "\u{0}" + text).inserted else { continue }
+      let box = observation.boundingBox
+      let x = clamp(box.minX)
+      let y = clamp(1 - box.maxY)
+      codes.append([
+        "type": type,
+        "text": text,
+        "box": [x, y, clamp(box.width, to: 1 - x), clamp(box.height, to: 1 - y)],
+      ])
+      if codes.count == 100 { break }
+    }
+    Output.progress(1)
+    return ["codes": codes]
+  }
+
+  /** A symbology as main names it: the square codes by name, and every
+   *  barcode in a line as one kind. */
+  private static func codeType(_ symbology: VNBarcodeSymbology) -> String {
+    switch symbology {
+    case .qr, .microQR: return "qr"
+    case .aztec: return "aztec"
+    case .dataMatrix: return "data-matrix"
+    case .pdf417, .microPDF417: return "pdf417"
+    default: return "barcode"
+    }
   }
 
   /** Everything in front cut out, on a clear background, as a PNG. */

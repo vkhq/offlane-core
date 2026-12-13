@@ -15,6 +15,9 @@ import {
   type Capabilities,
   CAPTURE_CHUNK_MAX,
   type CaptureLine,
+  CODE_TYPES,
+  type CodeType,
+  type FoundCode,
   HELPER_WATCHES,
   HELPER_COMMANDS,
   HELPER_ERROR_CODES,
@@ -66,6 +69,10 @@ export const LIMITS = {
   /** Words and names a transcript is likely to hold. */
   vocabulary: 100,
   vocabularyWord: 50,
+  /** Codes found in one picture: far more than a screen holds. */
+  codes: 100,
+  /** Characters a code says: a QR code holds at most about 7,000. */
+  codeText: 8000,
 } as const;
 
 type Json = Record<string, unknown>;
@@ -204,6 +211,11 @@ const requestChecks: {
     return raw.fast === undefined
       ? { images, languages }
       : { images, languages, fast: raw.fast };
+  },
+
+  'read-codes': (raw) => {
+    const image = checkHelperPath(raw.image);
+    return image && Object.keys(raw).length === 1 ? { image } : null;
   },
 
   'lift-subject': (raw) => {
@@ -516,6 +528,15 @@ function recognizedLine(raw: unknown): RecognizedLine | null {
   return { text, box: where, confidence };
 }
 
+function foundCode(raw: unknown): FoundCode | null {
+  if (!isObject(raw)) return null;
+  const type = raw.type as CodeType;
+  const text = string(raw.text, LIMITS.codeText);
+  const where = box(raw.box);
+  if (!CODE_TYPES.includes(type) || !text || !where) return null;
+  return { type, text, box: where };
+}
+
 const resultChecks: {
   [C in HelperCommand]: (
     raw: Json,
@@ -544,6 +565,19 @@ const resultChecks: {
       pages.push({ lines, language });
     }
     return { pages };
+  },
+
+  'read-codes': (raw) => {
+    if (!Array.isArray(raw.codes) || raw.codes.length > LIMITS.codes) {
+      return null;
+    }
+    const codes: FoundCode[] = [];
+    for (const item of raw.codes) {
+      const code = foundCode(item);
+      if (!code) return null;
+      codes.push(code);
+    }
+    return { codes };
   },
 
   'lift-subject': (raw) => {
