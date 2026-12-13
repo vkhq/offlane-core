@@ -69,7 +69,52 @@ export interface GridCell {
    *  `launcher.icons` once its cell shows, as a row's icon is: a grid of
    *  thumbnails would be too large to send with them all in it. */
   icon?: { type: 'cached'; key: string };
+  /** Its own keys, in place of the view's. */
+  keys?: GridKey[];
+  /** The terminal command it stands for, shown at the footer's left:
+   *  plain text, never run. */
+  command?: string;
+  /** It is asked for twice: what the first press says, in the cell, which
+   *  is then drawn as a warning ("Press again to end node"). */
+  asks?: string;
+  /** How a `tiles` grid draws it: `heading` large (a port's number), its
+   *  name and a note under it, and a dot for `state`, which `stateText`
+   *  says in words for the tooltip and VoiceOver. */
+  tile?: GridTile;
+  /** What the pane at the right shows while it is selected, in a grid
+   *  with `detail: 'side'`: a chain of what started what, the one where
+   *  ending it works for good marked `end`, and a line of text. */
+  side?: {
+    title: string;
+    chain: { name: string; end?: true }[];
+    text: string;
+  };
+  /** How a `map` grid draws it: `weight` (above 0) is its size, `heat`
+   *  (0 to 1) its colour, `lines` the words in it. Where each block goes
+   *  is worked out in heatMap.ts. */
+  block?: { weight: number; heat: number; lines: string[] };
+  /** How a `bars` grid draws it: a row with `share` (0 to 1) drawn behind
+   *  it, and `columns` lined up at its right. */
+  bar?: { share: number; columns: string[] };
 }
+
+/** What a dot says: private to this Mac, open to the network, or macOS's
+ *  own. */
+export type TileState = 'private' | 'network' | 'system';
+
+/** A cell as a tile of the switchboard. */
+export interface GridTile {
+  heading: string;
+  name: string;
+  note: string;
+  state: TileState;
+  stateText: string;
+}
+
+/** How a grid's cells are drawn: as cells (characters, pictures), tiles,
+ *  a heat map's blocks, or rows with bars. A face that doesn't know one
+ *  draws cells, each with its `glyph`, which is always given. */
+export type GridLook = 'cells' | 'tiles' | 'map' | 'bars';
 
 /** A group of cells under a header; one with no cells isn't shown. */
 export interface GridSection {
@@ -104,6 +149,26 @@ export interface GridView {
   filter?: ViewFilter;
   /** What is said in place of its cells when it has none. */
   empty?: string;
+  /** How its cells are drawn; absent, as cells. */
+  look?: GridLook;
+  /** The look and the columns each choice of its filter (⌘P) has, by the
+   *  choice's value: a heat map's ⌘P gives the plain list. */
+  looks?: Record<string, { look: GridLook; columns: number }>;
+  /** A pane at the right with the selected cell's `side`. */
+  detail?: 'side';
+}
+
+/** A grid's look and columns for a choice of its filter: the choice's
+ *  own, where `looks` has it, otherwise the grid's. */
+export function lookOf(
+  view: Pick<GridView, 'look' | 'looks' | 'columns'>,
+  filter?: string,
+): { look: GridLook; columns: number } {
+  const chosen =
+    filter !== undefined && view.looks && Object.hasOwn(view.looks, filter)
+      ? view.looks[filter]
+      : undefined;
+  return chosen ?? { look: view.look ?? 'cells', columns: view.columns };
 }
 
 export interface DetailView {
