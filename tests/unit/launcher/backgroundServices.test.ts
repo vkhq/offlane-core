@@ -141,11 +141,8 @@ describe('the services', () => {
       serviceText(services[1]),
       'Waiting · Starts at login · com.example.sync',
     );
-    assert.equal(
-      serviceText(services[3]),
-      'Stopped · Turned off',
-    );
-    assert.equal(serviceText(services[4]), 'Stopped · unreadable');
+    assert.equal(serviceText(services[3]), 'Stopped · Turned off');
+    assert.equal(serviceText(services[4]), 'Stopped');
   });
 
   test('each offers what fits it, ↵ first', () => {
