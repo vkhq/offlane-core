@@ -20,6 +20,7 @@ import { LOOK_UP } from './lookUp';
 import { NETWORK_USE } from './networkUse';
 import { CHECKSUM } from './checksum';
 import { MAC_DETAILS } from './macDetails';
+import { IS_DOWN } from './isDown';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -44,4 +45,6 @@ export const CARDS: readonly Card[] = [
   FIX,
   SWITCHES,
   SLOW,
+  // Questions about the network and the Mac.
+  IS_DOWN,
 ];

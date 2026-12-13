@@ -296,6 +296,7 @@ import { uuidFeature } from './system/uuid';
 import { SleepLater } from './features/sleepLater';
 import { sleepLaterFeature } from './system/sleepLater';
 import { lookUpFeature } from './system/lookUp';
+import { isDownFeature } from './system/isDown';
 import { NetworkUseList } from './features/networkUse';
 import { networkUseFeature } from './system/networkUse';
 import { checksumFeature } from './system/checksum';
@@ -2064,6 +2065,13 @@ export function createLauncherService(
       }),
       switches: switchesFeature((first) => hiddenSwitches.open(first)),
       slow: slowFeature(() => macSlow.open()),
+      // Is It Down: only the host typed is asked, once its row is run, and
+      // never in the tests' hidden mode.
+      'is-down': isDownFeature({
+        run: deps.hidden ? nothingRun : runProgram,
+        online: () => localAddresses(networkInterfaces()).length > 0,
+        views,
+      }),
     },
     locale: deps.locale,
   });
