@@ -8,7 +8,8 @@
 // error. Main ends it after that, or with SIGTERM to cancel. A watch
 // (`watch-audio`) writes a line each time the sound devices change instead,
 // until main closes its stdin; a capture (`capture-microphone`) writes what
-// the microphone hears the same way.
+// the microphone hears the same way, and reading aloud (`speak`) each word
+// as it is spoken.
 //
 // It never uses the network itself but in two ways: macOS fetches its own
 // language assets only when a request asks it to install one, and travel
