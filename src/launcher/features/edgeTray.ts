@@ -14,7 +14,6 @@
 // effects it is given. Nothing here shows a window. No Electron import, so
 // unit tests load it.
 import { randomBytes } from 'node:crypto';
-import { readdir as readDir, stat as statFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
@@ -35,10 +34,8 @@ import {
   isTrayPath,
   MAX_TRAY_ITEMS,
   nameOf,
-  needsSearch,
   readTrayDisplays,
   removeFromTray,
-  settleItem,
   settleTray,
   type TrayDisplay,
   trayState,
@@ -49,17 +46,13 @@ import type { RunDone, RunResult } from '../../../shared/launcher/types';
 import { isRecipeId } from '../../../shared/recipes/types';
 import type { LauncherNative } from '../../native/launcher';
 import type { EdgeTrayFile } from '../edgeTrayFile';
+import { FileFinder, type FinderStat } from '../fileFinder';
 import { checkPaths } from '../intake';
 import type { FoundFile } from '../providers/files';
 import type { Views } from '../views';
 
-/** What the disk says of a file: numbers as big ones, as a disk's may not
- *  fit a JavaScript number. */
-export interface TrayStat {
-  dev: bigint;
-  ino: bigint;
-  isDirectory(): boolean;
-}
+/** What the disk says of a file. */
+export type TrayStat = FinderStat;
 
 export interface EdgeTrayDeps {
   file: Pick<EdgeTrayFile, 'read' | 'write' | 'remove'>;
@@ -83,21 +76,9 @@ export interface EdgeTrayDeps {
   newId?: () => string;
 }
 
-/** The most names looked at in a file's folder for it, renamed: past that
- *  the folder is too big to look through each time. */
-export const MAX_SIBLINGS = 5000;
-/** How many of those are asked of the disk at once. */
-const AT_ONCE = 32;
-
 const note = (toast: string): RunDone => ({ kind: 'done', hide: false, toast });
 
 const randomId = () => randomBytes(12).toString('base64url');
-
-const bigStat: NonNullable<EdgeTrayDeps['stat']> = (file) =>
-  statFile(file, { bigint: true });
-
-const readNames: NonNullable<EdgeTrayDeps['readdir']> = (folder) =>
-  readDir(folder);
 
 /** What the face does once a recipe was asked of the tray: shows the form
  *  of what it asks at each run, or the launcher with its card. A recipe
@@ -132,8 +113,11 @@ export class EdgeTray {
   private handed = new Map<string, FoundFile>();
   private readonly confirm: Confirm;
 
+  private readonly finder: FileFinder;
+
   constructor(private readonly deps: EdgeTrayDeps) {
     this.confirm = new Confirm(deps.now);
+    this.finder = new FileFinder(deps);
   }
 
   /** Runs `work` once every change before it is done. */
@@ -143,89 +127,20 @@ export class EdgeTray {
     return done;
   }
 
-  private stat(file: string) {
-    return (this.deps.stat ?? bigStat)(file);
-  }
-
   /** A file as the disk has it now; null if nothing is there. */
-  private async look(file: string): Promise<FoundAt | null> {
-    try {
-      const info = await this.stat(file);
-      return {
-        path: file,
-        dev: info.dev.toString(),
-        ino: info.ino.toString(),
-        folder: info.isDirectory(),
-      };
-    } catch {
-      return null;
-    }
+  private look(file: string): Promise<FoundAt | null> {
+    return this.finder.look(file);
   }
 
   /** macOS's bookmark of a file; none where it can't make one. */
   private bookmark(file: string): string | undefined {
-    try {
-      return this.deps.native()?.fileBookmark?.(file) ?? undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /** Where a bookmark leads now, if it is somewhere the tray may keep. */
-  private follow(bookmark: string | undefined): string | null {
-    if (!bookmark) return null;
-    try {
-      const led = this.deps.native()?.followBookmark?.(bookmark) ?? null;
-      return isTrayPath(led) ? led : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** The file in an item's folder that is still that file, renamed. */
-  private async renamed(item: EdgeTrayItem): Promise<FoundAt | null> {
-    const folder = path.dirname(item.path);
-    let names: string[];
-    try {
-      names = (await (this.deps.readdir ?? readNames)(folder)).slice(
-        0,
-        MAX_SIBLINGS,
-      );
-    } catch {
-      return null;
-    }
-    for (let at = 0; at < names.length; at += AT_ONCE) {
-      const looked = await Promise.all(
-        names
-          .slice(at, at + AT_ONCE)
-          .map((name) => this.look(path.join(folder, name))),
-      );
-      const same = looked.find(
-        (one) => one && one.dev === item.dev && one.ino === item.ino,
-      );
-      if (same) return same;
-    }
-    return null;
+    return this.finder.bookmark(file);
   }
 
   /** An item as it is now, looked for where it may have gone; null if it
    *  is gone. */
-  private async find(item: EdgeTrayItem): Promise<EdgeTrayItem | null> {
-    const at = await this.look(item.path);
-    if (!needsSearch(item, at)) {
-      return settleItem(item, { at, followed: null, renamed: null });
-    }
-    const led = this.follow(item.bookmark);
-    const followed = led ? await this.look(led) : null;
-    const found =
-      followed && followed.dev === item.dev && followed.ino === item.ino;
-    const renamed = found ? null : await this.renamed(item);
-    const settled = settleItem(item, { at, followed, renamed });
-    if (!settled || settled.path === item.path) return settled;
-    // Moved: a bookmark of where it is now, which follows it from there.
-    const bookmark = this.bookmark(settled.path) ?? item.bookmark;
-    const { bookmark: _old, ...rest } = settled;
-    return bookmark ? { ...rest, bookmark } : rest;
+  private find(item: EdgeTrayItem): Promise<EdgeTrayItem | null> {
+    return this.finder.find(item);
   }
 
   /** What is kept, each file looked for, and kept again if any moved or
