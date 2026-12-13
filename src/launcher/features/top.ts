@@ -47,6 +47,7 @@ import {
 } from '../../../shared/system/top';
 import type { LiveProcesses } from '../../system/activity';
 import type { Processes } from '../../system/processes';
+import { type After, Asked } from '../system/asked';
 import type { Ending } from '../system/ending';
 import {
   newProcessRowId,
@@ -80,6 +81,8 @@ export interface TopListDeps {
   copy: (text: string) => void;
   stayAwakeUntil: (process: ProcessInfo) => Promise<RunResult>;
   now?: () => number;
+  /** Runs something once, later: a timer, unless a test says. */
+  later?: After;
 }
 
 /** The open view. */
@@ -102,11 +105,13 @@ export class TopList implements ProcessList {
   /** The cell that stands for the small blocks joined. */
   private othersId = newProcessRowId();
   private session: Session | null = null;
-  private asked: { id: string; question: string } | null = null;
+  private readonly asked: Asked;
   /** Counts each hide, so a press that ends after one leaves nothing. */
   private shows = 0;
 
-  constructor(private readonly deps: TopListDeps) {}
+  constructor(private readonly deps: TopListDeps) {
+    this.asked = new Asked(deps.later);
+  }
 
   /** Opens the map, and starts sharing the board's reading. */
   open(): RunResult {
@@ -198,7 +203,7 @@ export class TopList implements ProcessList {
       if (keys.has(key)) continue;
       this.ids.delete(key);
       this.rows.delete(id);
-      if (this.asked?.id === id) this.asked = null;
+      this.asked.forget(id);
     }
   }
 
@@ -232,6 +237,7 @@ export class TopList implements ProcessList {
     );
     const made = groups.map((group) => {
       const id = this.idOf(group);
+      const asks = this.asked.of(id);
       return {
         group,
         id,
@@ -240,7 +246,7 @@ export class TopList implements ProcessList {
           mode,
           offers: topOffers(group, topEndable(group)),
           most,
-          ...(this.asked?.id === id && { asks: this.asked.question }),
+          ...(asks !== undefined && { asks }),
         }),
       };
     });
@@ -296,7 +302,7 @@ export class TopList implements ProcessList {
       throw new Error('Not an action for this row');
     }
     this.session?.hold.key();
-    this.asked = null;
+    this.asked.forget();
     if (run.action === 'open-activity-board') return this.deps.openBoard();
     const group = this.rows.get(run.itemId);
     if (!group) throw new Error('Not an action for this row');
@@ -365,7 +371,9 @@ export class TopList implements ProcessList {
     });
     if (show !== this.shows) return said;
     if (answer.kind === 'ask') {
-      this.asked = { id, question: answer.question };
+      this.asked.note(id, answer.question, () => {
+        if (this.session) this.redraw(this.session);
+      });
     }
     if (this.session) this.redraw(this.session);
     return said;
@@ -391,7 +399,7 @@ export class TopList implements ProcessList {
     this.shows += 1;
     this.ids.clear();
     this.rows.clear();
-    this.asked = null;
+    this.asked.forget();
     this.othersId = newProcessRowId();
   }
 }
