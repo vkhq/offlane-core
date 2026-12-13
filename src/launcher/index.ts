@@ -341,6 +341,18 @@ import { terminalHereFeature } from './system/terminalHere';
 import { secureInputFeature } from './system/secureInput';
 import { certificateFeature } from './system/certificate';
 import { extensionsFeature } from './system/extensions';
+import { sharingFeature } from './system/sharing';
+import {
+  connectedTo,
+  fileSharingOn,
+  readSharePoints,
+  SHARING_ARGS,
+  SHARING_FILE,
+  SHARING_LIMIT_MS,
+  SHARING_MAX_BYTES,
+  SHARING_NETSTAT_ARGS,
+  SHARING_NETSTAT_FILE,
+} from '../../shared/system/sharing';
 import {
   EXTENSIONS_ARGS,
   EXTENSIONS_FILE,
@@ -2153,6 +2165,7 @@ export function createLauncherService(
   const sshKeyList = readList();
   const secureInputList = readList('Apps can only be quit from the launcher');
   const extensionsList = readList();
+  const sharingList = readList();
   const fileSwitchesList = readList(
     'Files can only be locked, hidden or made runnable from the launcher',
   );
@@ -2395,6 +2408,7 @@ export function createLauncherService(
     sshKeyList,
     secureInputList,
     extensionsList,
+    sharingList,
     resetList,
     fileSwitchesList,
     backgroundServices,
@@ -2437,6 +2451,7 @@ export function createLauncherService(
     sshKeyList.clear();
     secureInputList.clear();
     extensionsList.clear();
+    sharingList.clear();
     resetList.clear();
     fileSwitchesList.clear();
     backgroundServices.clear();
@@ -2916,6 +2931,36 @@ export function createLauncherService(
         openSetting: openSettingPane,
         copy: copyAnswer,
         list: extensionsList,
+      }),
+      // What I'm Sharing: the shared folders and File Sharing's port, read
+      // only once its row is run; nothing is changed.
+      sharing: sharingFeature({
+        read: async () => {
+          if (deps.hidden) throw new Error('Nothing is run here');
+          // With nothing to list, sharing may end with an error: that is
+          // none, so what it printed is read whatever it ended with.
+          const [listed, netstat] = await Promise.all([
+            runProgram(SHARING_FILE, SHARING_ARGS, {
+              timeoutMs: SHARING_LIMIT_MS,
+              maxBytes: SHARING_MAX_BYTES,
+            }).then(({ stdout }) => stdout),
+            readOutput(
+              SHARING_NETSTAT_FILE,
+              SHARING_NETSTAT_ARGS,
+              SHARING_LIMIT_MS,
+              SHARING_MAX_BYTES,
+            ),
+          ]);
+          return {
+            folders: readSharePoints(listed),
+            on: fileSharingOn(netstat),
+            connected: connectedTo(netstat).length,
+          };
+        },
+        openFolder: openFile,
+        openSetting: openSettingPane,
+        home: deps.home,
+        list: sharingList,
       }),
     },
     locale: deps.locale,
