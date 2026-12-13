@@ -420,6 +420,8 @@ export type MediaApi = {
   play(ref: MediaRef): Promise<PlaybackSource>;
   /** Stops making it playable, when the editor goes first. */
   cancelPlay(ref: MediaRef): Promise<void>;
+  /** A picture whole, as bytes the page can draw, the right way up. */
+  picture(ref: MediaRef): Promise<{ bytes: Uint8Array; type: string }>;
   /** Its frame `seconds` in, `height` pixels tall, as a data: URL. */
   frame(ref: MediaRef, seconds: number, height: number): Promise<string | null>;
   /** How loud its audio track `track` (the first by default) is along its
