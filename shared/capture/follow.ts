@@ -164,39 +164,77 @@ export function zoomWeight(zoom: Pick<Zoom, 'from' | 'to'>, t: number): number {
 
 // ---- The pointer
 
-/** How quickly the steadier pointer follows the real one: the shorter, the
- *  closer, in seconds. */
-const STEADY_SECONDS = 0.08;
+/** How far to each side of a moment the pointer is smoothed over, in
+ *  seconds. Both sides, as the whole recording is known: smoothing only
+ *  what came before would trail behind. */
+const STEADY_SECONDS = 0.12;
+/** The furthest the steadier pointer is drawn from the real one, in points:
+ *  the recording shows the real one too, and the larger hides it only while
+ *  they are together. */
+const STEADY_STRAY = 3;
+/** Longer than this between two places noted, in seconds, and the pointer
+ *  was still: only moves are noted. */
+const STILL_SECONDS = 0.1;
 /** How far the drawn pointer may stray from its smoothed path between the
  *  points kept, in pixels of the recording at one pixel a point. */
 const STEADY_ROOM = 1;
 /** The most points the pointer's path keeps. */
 export const MAX_PATH = 200_000;
 
+/** The places noted, with the rests between them said outright: where it
+ *  stopped, until it moved again. */
+function withRests(
+  pointer: RecordingEvents['pointer'],
+): [number, number, number][] {
+  const all: [number, number, number][] = [];
+  for (const [index, [t, x, y]] of pointer.entries()) {
+    all.push([t, x, y]);
+    const next = pointer[index + 1]?.[0] ?? Infinity;
+    if (next - t <= STILL_SECONDS) continue;
+    const settled = t + STEADY_SECONDS;
+    if (settled < next) all.push([settled, x, y]);
+    const leaving = next - STEADY_SECONDS;
+    if (Number.isFinite(leaving) && leaving > settled) {
+      all.push([leaving, x, y]);
+    }
+  }
+  return all;
+}
+
 /**
  * The pointer's steadier path: smoothed, so a shaking hand doesn't shake
- * it, and thinned to the fewest points that keep it within a pixel or so,
- * as the drawing moves in straight lines between them. `scale` is the
- * recording's pixels to a point.
+ * it, but never far from the real one, at rest where it rests and exactly
+ * at each of `clicks`; and thinned to the fewest points that keep it within
+ * a pixel or so, as the drawing moves in straight lines between them.
+ * `scale` is the recording's pixels to a point.
  */
 export function steadyPath(
   pointer: RecordingEvents['pointer'],
   scale = 1,
+  clicks: RecordingEvents['clicks'] = [],
 ): [number, number, number][] {
   if (pointer.length === 0) return [];
-  const smooth: [number, number, number][] = [];
-  let [lastT, x, y] = pointer[0];
-  smooth.push([lastT, x, y]);
-  for (const [t, px, py] of pointer.slice(1)) {
-    const share = 1 - Math.exp(-Math.max(0, t - lastT) / STEADY_SECONDS);
-    x += (px - x) * share;
-    y += (py - y) * share;
-    lastT = t;
-    smooth.push([t, x, y]);
-  }
-  // Where it would have come to rest, once still.
-  const [endT, endX, endY] = pointer[pointer.length - 1];
-  smooth.push([endT + 4 * STEADY_SECONDS, endX, endY]);
+  const real = withRests(pointer);
+  const stray = STEADY_STRAY * Math.max(1, scale);
+  let from = 0;
+  const smooth = real.map(([t, x, y]): [number, number, number] => {
+    while (real[from][0] < t - STEADY_SECONDS) from += 1;
+    let [sumX, sumY, weights] = [0, 0, 0];
+    for (let at = from; at < real.length; at++) {
+      const away = Math.abs(real[at][0] - t) / STEADY_SECONDS;
+      if (real[at][0] > t && away >= 1) break;
+      const weight = Math.max(0, 1 - away);
+      sumX += real[at][1] * weight;
+      sumY += real[at][2] * weight;
+      weights += weight;
+    }
+    const [dx, dy] = [sumX / weights - x, sumY / weights - y];
+    const share = Math.min(1, stray / Math.max(1e-9, Math.hypot(dx, dy)));
+    return [t, x + dx * share, y + dy * share];
+  });
+  // A click's ring is drawn round where it was: the pointer is there too.
+  for (const [t, x, y] of clicks) smooth.push([t, x, y]);
+  smooth.sort((a, b) => a[0] - b[0]);
   const kept = thin(smooth, STEADY_ROOM * Math.max(1, scale));
   return kept
     .slice(0, MAX_PATH)
@@ -370,11 +408,66 @@ const n = (value: number) => {
 /** Where something drawn off the picture waits until it is shown. */
 const AWAY = -100_000;
 
+/** A stretch of a track: from a time, where it is and how far it moves
+ *  each second across and down. */
+interface Stretch {
+  from: number;
+  at: [number, number];
+  speed: [number, number];
+}
+
+/** How long each command for a track is for, in seconds. */
+const COMMAND_SECONDS = 1;
+
+/**
+ * The commands that keep one drawing on its track, for FFmpeg's sendcmd.
+ * FFmpeg carries a command out as the frame passes, and frames wait between
+ * there and the drawing, so a command may come to it up to half a second
+ * early: each says where the drawing is for the second before it too, and
+ * is right for the frames still waiting.
+ */
+function trackCommands(name: string, track: readonly Stretch[]): string[] {
+  const lines: string[] = [];
+  const last = track.at(-1);
+  if (!last) return lines;
+  let first = 0;
+  let written = '';
+  for (
+    let start = 0;
+    start <= last.from + COMMAND_SECONDS;
+    start += COMMAND_SECONDS
+  ) {
+    const until = start + COMMAND_SECONDS;
+    // From the stretch under way as the second before begins.
+    while (track[first + 1]?.from <= start - COMMAND_SECONDS) first += 1;
+    let end = first;
+    while (track[end + 1]?.from < until) end += 1;
+    const used = track.slice(first, end + 1);
+    const along = (axis: 0 | 1) =>
+      used
+        .map(({ from, at, speed }, index) => {
+          const next = used[index + 1];
+          const when = [
+            ...(index > 0 ? [`gte(t,${n(from)})`] : []),
+            ...(next ? [`lt(t,${n(next.from)})`] : []),
+          ];
+          const place = speed[axis]
+            ? `(${n(at[axis])}+${n(speed[axis])}*(t-${n(from)}))`
+            : `(${n(at[axis])})`;
+          return [...when, place].join('*');
+        })
+        .join('+');
+    const said = `overlay@${name} x '${along(0)}', overlay@${name} y '${along(1)}';`;
+    if (said !== written) lines.push(`${n(start)} ${said}`);
+    written = said;
+  }
+  return lines;
+}
+
 /**
  * The commands that move the pointer along its path and each ring to its
- * click, for FFmpeg's sendcmd: from each point, a straight line to the
- * next. `tip` is where the pointer's picture has its tip, and `ring` half
- * the ring's picture's side.
+ * click: from each point, a straight line to the next. `tip` is where the
+ * pointer's picture has its tip, and `ring` half the ring's picture's side.
  */
 export function moveCommands({
   path,
@@ -387,22 +480,28 @@ export function moveCommands({
   clicks: readonly [number, number, number, ...unknown[]][];
   ring: number;
 }): string {
-  const lines: string[] = [];
-  for (const [index, [t, x, y]] of path.entries()) {
+  const away: Stretch = { from: 0, at: [AWAY, AWAY], speed: [0, 0] };
+  const pointer = path.map(([t, x, y], index): Stretch => {
     const next = path[index + 1];
-    const along = (from: number, to: number, less: number) =>
-      next && next[0] > t && to !== from
-        ? `${n(from - less)}+${n(to - from)}*(t-${n(t)})/${n(next[0] - t)}`
-        : n(from - less);
-    lines.push(
-      `${n(t)} overlay@pointer x ${along(x, next?.[1] ?? x, tip[0])}, overlay@pointer y ${along(y, next?.[2] ?? y, tip[1])};`,
-    );
-  }
-  for (const [t, x, y] of clicks) {
-    lines.push(
-      `${n(t)} overlay@ring x ${n(x - ring)}, overlay@ring y ${n(y - ring)};`,
-    );
-  }
+    const lasts = next ? next[0] - t : 0;
+    return {
+      from: t,
+      at: [x - tip[0], y - tip[1]],
+      speed:
+        lasts > 0 ? [(next[1] - x) / lasts, (next[2] - y) / lasts] : [0, 0],
+    };
+  });
+  const rings = clicks.map(
+    ([t, x, y]): Stretch => ({
+      from: t,
+      at: [x - ring, y - ring],
+      speed: [0, 0],
+    }),
+  );
+  const lines = [
+    ...(pointer.length > 0 ? trackCommands('pointer', [away, ...pointer]) : []),
+    ...(rings.length > 0 ? trackCommands('ring', [away, ...rings]) : []),
+  ];
   return `${lines.join('\n')}\n`;
 }
 

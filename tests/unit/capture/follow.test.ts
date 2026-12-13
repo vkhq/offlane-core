@@ -197,6 +197,37 @@ describe('the steadier pointer', () => {
     }
   });
 
+  /** Where a path is at `t`, in straight lines between its points. */
+  const placeAt = (path: [number, number, number][], t: number) => {
+    const next = path.findIndex((point) => point[0] >= t);
+    if (next < 0) return path.at(-1)!.slice(1);
+    if (next === 0) return path[0].slice(1);
+    const [a, b] = [path[next - 1], path[next]];
+    const share = (t - a[0]) / (b[0] - a[0]);
+    return [a[1] + (b[1] - a[1]) * share, a[2] + (b[2] - a[2]) * share];
+  };
+
+  test('stays by the real pointer: while it moves, at rest and at a click', () => {
+    // Across in half a second, still for two, then back.
+    const across = Array.from(
+      { length: 16 },
+      (_, n): [number, number, number] => [1 + n / 30, n * 60, 100],
+    );
+    const back = Array.from(
+      { length: 16 },
+      (_, n): [number, number, number] => [4 + n / 30, 900 - n * 60, 100],
+    );
+    const path = steadyPath([...across, ...back], 2, [[4.25, 450, 100, 0]]);
+    for (const [t, x] of [...across, ...back]) {
+      const off = Math.abs(placeAt(path, t)[0] - x);
+      assert.ok(off <= 10, `${off} away at ${t}`);
+    }
+    for (const t of [1.8, 2.5, 3.5]) {
+      assert.ok(Math.abs(placeAt(path, t)[0] - 900) <= 2, String(t));
+    }
+    assert.deepEqual(placeAt(path, 4.25), [450, 100]);
+  });
+
   test('none without a pointer noted', () => {
     assert.deepEqual(steadyPath([]), []);
   });
@@ -257,33 +288,56 @@ describe('rings and shortcuts in time', () => {
 });
 
 describe('what FFmpeg is given', () => {
-  test('the pointer moves in straight lines between its points, with no spaces in a command', () => {
+  /** What FFmpeg would work out: where a drawing is at `t`, by the command
+   *  given at `given`. */
+  const placeBy = (text: string, name: string, given: number, t: number) => {
+    const lines = text
+      .split('\n')
+      .filter((line) => line.includes(`@${name} `))
+      .map((line) =>
+        /^(\S+) overlay@\w+ x '([^' ]+)', overlay@\w+ y '([^' ]+)';$/.exec(
+          line,
+        ),
+      );
+    assert.ok(lines.every(Boolean), 'each command reads as sendcmd reads it');
+    const said = lines.filter((line) => Number(line![1]) <= given).at(-1)!;
+    const work = (expression: string) =>
+      new Function('t', 'gte', 'lt', `return ${expression}`)(
+        t,
+        (a: number, b: number) => Number(a >= b),
+        (a: number, b: number) => Number(a < b),
+      ) as number;
+    return [work(said[2]), work(said[3])].map((value) => Math.round(value));
+  };
+
+  test('the pointer and rings are in place, even by a command come early', () => {
     const text = moveCommands({
       path: [
         [1, 10, 20],
         [2, 30, 20],
+        [6.5, 30, 20],
+        [7, 530, 1020],
       ],
       tip: [3, 3],
-      clicks: [[1.5, 100, 200, 0]],
+      clicks: [
+        [1.5, 100, 200, 0],
+        [6.9, 300, 400, 0],
+      ],
       ring: 50,
     });
-    assert.equal(
-      text,
-      [
-        '1 overlay@pointer x 7+20*(t-1)/1, overlay@pointer y 17;',
-        '2 overlay@pointer x 27, overlay@pointer y 17;',
-        '1.5 overlay@ring x 50, overlay@ring y 150;',
-        '',
-      ].join('\n'),
-    );
-    // Each command's argument is one word, as sendcmd reads it.
-    for (const line of text.trim().split('\n')) {
-      for (const command of line
-        .replace(/^\S+ /, '')
-        .replace(/;$/, '')
-        .split(', ')) {
-        assert.equal(command.split(' ').length, 3, command);
-      }
+    // How much later than the command the frame is.
+    for (const early of [0, 0.4, 0.9]) {
+      const pointer = (t: number) => placeBy(text, 'pointer', t + early, t);
+      assert.deepEqual(pointer(1.5), [17, 17]);
+      assert.deepEqual(pointer(2.5), [27, 17]);
+      assert.deepEqual(pointer(6.4), [27, 17]);
+      assert.deepEqual(pointer(6.75), [277, 517]);
+      assert.deepEqual(pointer(9), [527, 1017]);
+      const ring = (t: number) => placeBy(text, 'ring', t + early, t);
+      assert.ok(ring(1.4)[0] < -1000);
+      assert.deepEqual(ring(1.6), [50, 150]);
+      assert.deepEqual(ring(6.8), [50, 150]);
+      assert.deepEqual(ring(7), [250, 350]);
     }
   });
 
