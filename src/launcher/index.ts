@@ -340,6 +340,14 @@ import { timedScreenshotFeature } from './system/timedScreenshot';
 import { terminalHereFeature } from './system/terminalHere';
 import { secureInputFeature } from './system/secureInput';
 import { certificateFeature } from './system/certificate';
+import { extensionsFeature } from './system/extensions';
+import {
+  EXTENSIONS_ARGS,
+  EXTENSIONS_FILE,
+  EXTENSIONS_LIMIT_MS,
+  EXTENSIONS_MAX_BYTES,
+  readExtensions,
+} from '../../shared/system/extensions';
 import { readCertificate } from '../system/certificate';
 import {
   IOREG_ARGS,
@@ -2144,6 +2152,7 @@ export function createLauncherService(
   const serversList = readList();
   const sshKeyList = readList();
   const secureInputList = readList('Apps can only be quit from the launcher');
+  const extensionsList = readList();
   const fileSwitchesList = readList(
     'Files can only be locked, hidden or made runnable from the launcher',
   );
@@ -2385,6 +2394,7 @@ export function createLauncherService(
     serversList,
     sshKeyList,
     secureInputList,
+    extensionsList,
     resetList,
     fileSwitchesList,
     backgroundServices,
@@ -2426,6 +2436,7 @@ export function createLauncherService(
     serversList.clear();
     sshKeyList.clear();
     secureInputList.clear();
+    extensionsList.clear();
     resetList.clear();
     fileSwitchesList.clear();
     backgroundServices.clear();
@@ -2883,6 +2894,28 @@ export function createLauncherService(
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           }).format(at),
         views,
+      }),
+      // Extensions: read only once its row is run; nothing is changed.
+      extensions: extensionsFeature({
+        read: async () =>
+          readExtensions(
+            await readOutput(
+              EXTENSIONS_FILE,
+              EXTENSIONS_ARGS,
+              EXTENSIONS_LIMIT_MS,
+              EXTENSIONS_MAX_BYTES,
+            ),
+          ),
+        apps: () =>
+          deps.hidden
+            ? []
+            : (apps?.list() ?? []).map(({ name, bundleId }) => ({
+                name,
+                bundleId,
+              })),
+        openSetting: openSettingPane,
+        copy: copyAnswer,
+        list: extensionsList,
       }),
     },
     locale: deps.locale,
