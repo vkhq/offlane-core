@@ -21,6 +21,7 @@ import { backupParts, readBackup } from '../../../shared/launcher/backup';
 import {
   missingLines,
   offDisplay,
+  opensAsProgram,
   portableProject,
   projectUrl,
   readProject,
@@ -156,7 +157,7 @@ describe('what a project is', () => {
       files: [
         { path: 'relative/path' },
         { path: '/a/../b' },
-        { path: '/ok', dev: 'x', ino: '1' },
+        { path: '/ok.txt', dev: 'x', ino: '1' },
       ],
       notes: { path: '/Users/a/Notes/Book.txt' },
       recipes: ['nope', 'c'.repeat(32)],
@@ -169,10 +170,32 @@ describe('what a project is', () => {
     // A file whose disk numbers aren't sound is kept by its path, to be
     // learnt again.
     assert.deepEqual(read.project.files, [
-      { path: '/ok', folder: false, dev: '', ino: '' },
+      { path: '/ok.txt', folder: false, dev: '', ino: '' },
     ]);
     assert.equal(read.project.notes, undefined);
     assert.deepEqual(read.project.recipes, ['c'.repeat(32)]);
+  });
+
+  test('a file that would run something as it opens is never kept', () => {
+    const read = readProject({
+      ...whole,
+      files: [
+        { path: '/Users/a/Downloads/setup.command' },
+        { path: '/Users/a/Downloads/Install.pkg' },
+        { path: '/Users/a/bin/tool' },
+        { path: '/Applications/Calculator.app', folder: true },
+        { path: '/Users/a/Link.webloc' },
+        { path: '/Users/a/Book', folder: true },
+        { path: '/Users/a/Book/Draft.pages' },
+      ],
+    });
+    assert.ok(read.ok);
+    assert.deepEqual(
+      read.project.files.map(({ path: where }) => where),
+      ['/Users/a/Book', '/Users/a/Book/Draft.pages'],
+    );
+    assert.equal(opensAsProgram('/x/run.SH', false), true);
+    assert.equal(opensAsProgram('/x/Notes', true), false);
   });
 
   test('a name or an id that isn’t sound is no project', () => {
@@ -201,12 +224,12 @@ describe('what a project is', () => {
     const read = readProject({
       ...whole,
       files: [
-        { path: '/a', folder: false, dev: '1', ino: '2', bookmark: 'YWJj' },
+        { path: '/a.txt', folder: false, dev: '1', ino: '2', bookmark: 'YWJj' },
       ],
     });
     assert.ok(read.ok);
     assert.deepEqual(portableProject(read.project).files, [
-      { path: '/a', folder: false, dev: '', ino: '' },
+      { path: '/a.txt', folder: false, dev: '', ino: '' },
     ]);
   });
 });
