@@ -309,6 +309,16 @@ describe('messages to and from the image worker', () => {
     });
     assert.equal(checkOp({ kind: 'compress', quality: 101 }), null);
     assert.equal(checkOp({ kind: 'compress', quality: '80' }), null);
+    // Fitting under a size: a share of the width, more than nothing and
+    // never wider.
+    assert.deepEqual(checkOp({ kind: 'compress', quality: 60, scale: 0.5 }), {
+      kind: 'compress',
+      quality: 60,
+      scale: 0.5,
+    });
+    for (const scale of [0, -1, 1.5, Number.NaN, '0.5', null]) {
+      assert.equal(checkOp({ kind: 'compress', quality: 60, scale }), null);
+    }
     assert.deepEqual(checkOp({ kind: 'rotate', turn: 270, flip: true }), {
       kind: 'rotate',
       turn: 270,

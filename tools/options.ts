@@ -32,6 +32,23 @@ export {
   type Options,
 } from '../shared/tools';
 
+// Fit Under, which the compress tools share (see targetSize.ts).
+export {
+  alreadyUnder,
+  cannotFit,
+  cannotFitPicture,
+  fitDetail,
+  fitOptions,
+  fitTarget,
+  fitVideo,
+  fitWords,
+  missedFit,
+  nextPictureTry,
+  retryRate,
+  VIDEO_TRIES,
+  type PictureTried,
+} from './targetSize';
+
 // Language codes as names ("es" → "Spanish"), for tracks offered by language.
 export { languageName, sameLanguage } from '../shared/languages';
 

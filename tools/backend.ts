@@ -421,10 +421,12 @@ export const sourceVideoBitrate = (media: MediaInfo) =>
  * best encoder this FFmpeg has) at `bitrate` bits per second, in 4:2:0 for
  * players everywhere, with AAC audio at 128 kbps, and the index at the
  * front so it plays while it loads. Add the maps, filters and output path.
+ * `audioBitrate` gives the sound another, as fitting under a size does.
  */
 export async function h264Args(
   context: HandlerContext<unknown>,
   bitrate: number,
+  { audioBitrate }: { audioBitrate?: number } = {},
 ): Promise<string[]> {
   const { ffmpeg } = context.ffmpeg();
   const [video, audio] = await Promise.all([
@@ -441,7 +443,7 @@ export async function h264Args(
     '-c:a',
     audio,
     '-b:a',
-    '128k',
+    audioBitrate ? String(Math.round(audioBitrate)) : '128k',
     '-movflags',
     '+faststart',
   ];
@@ -915,6 +917,7 @@ export { workFolderPrefix, writeOutput } from '../src/tools/output';
 // is that process, for a handler that needs a picture made over before it
 // does its own work with it.
 export { runImage } from '../src/images/run';
+export { fitImage } from '../src/images/fit';
 export { imageRunner } from '../src/images/pool';
 export { convertFormats } from '../src/images/formats';
 // What kind of picture a file is, camera RAW files included: the one

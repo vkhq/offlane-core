@@ -4,6 +4,7 @@
 // file is, so that every choice is tested without decoding anything.
 //
 // No Electron, sharp or Node import: tests and both processes load it.
+import { scaledWidth } from '../../shared/targetSize';
 import type { ExifDrop } from './exif';
 import {
   type ImageFormat,
@@ -29,7 +30,9 @@ export const tooLarge =
 export type ImageOp =
   | { kind: 'convert'; format: ImageFormat }
   | { kind: 'resize'; width: number }
-  | { kind: 'compress'; quality: number }
+  /** `scale`, under 1, also makes it narrower: a share of its width,
+   *  never under the smallest side fitting a size allows. */
+  | { kind: 'compress'; quality: number; scale?: number }
   | { kind: 'rotate'; turn: 0 | 90 | 180 | 270; flip: boolean }
   | { kind: 'strip'; drop: ExifDrop };
 
@@ -302,10 +305,15 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
       // A RAW file is compressed into a JPEG at the quality chosen; a BMP
       // is refused, in words, by compressEncodings.
       const out = facts.format === 'raw' ? 'jpeg' : facts.format;
+      const width =
+        op.scale !== undefined
+          ? scaledWidth(facts.width, facts.height, op.scale)
+          : facts.width;
       return {
         ...base,
         out,
         animated: facts.pages > 1 && holdsAnimation(out),
+        ...(width < facts.width && { width }),
         encodings: compressEncodings(out, op.quality),
         mustShrink: true,
         notes: [

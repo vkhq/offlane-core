@@ -60,6 +60,9 @@ export type TextSetting = {
   label: string;
   value: string;
   placeholder?: string;
+  /** The text as a summary says it, when it alone wouldn't say what it is
+   *  ("3 MB" → "Under 3 MB"); null leaves it out. */
+  summary?: (value: string) => string | null;
 };
 export type PasswordSetting = {
   kind: 'password';
@@ -278,6 +281,9 @@ function summarize(setting: Setting, value: SettingValue): string | null {
         ? `${setting.label} ${clock(Number(value))}`
         : `${setting.label} ${value}${setting.unit ?? ''}`;
     case 'text':
+      return setting.summary
+        ? setting.summary(String(value))
+        : String(value) || null;
     case 'file':
       return String(value) || null;
     case 'colour':

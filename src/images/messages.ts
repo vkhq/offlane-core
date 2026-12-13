@@ -110,12 +110,21 @@ export function checkOp(raw: unknown): ImageOp | CutoutOp | null {
         (op.width as number) <= 16_384
         ? { kind: 'resize', width: op.width as number }
         : null;
-    case 'compress':
-      return typeof op.quality === 'number' &&
-        op.quality >= 0 &&
-        op.quality <= 100
-        ? { kind: 'compress', quality: op.quality }
+    case 'compress': {
+      if (
+        typeof op.quality !== 'number' ||
+        !(op.quality >= 0 && op.quality <= 100)
+      ) {
+        return null;
+      }
+      if (op.scale === undefined) {
+        return { kind: 'compress', quality: op.quality };
+      }
+      // A share of the width, more than nothing and never wider.
+      return typeof op.scale === 'number' && op.scale > 0 && op.scale <= 1
+        ? { kind: 'compress', quality: op.quality, scale: op.scale }
         : null;
+    }
     case 'rotate':
       return turns.includes(op.turn as number) && typeof op.flip === 'boolean'
         ? {
