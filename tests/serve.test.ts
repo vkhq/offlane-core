@@ -52,6 +52,7 @@ import type { CoreElectron } from '../src/electron/types';
 import { addCoreMethods } from '../src/methods/core';
 import { addLauncherMethods } from '../src/methods/launcher';
 import { addPadMethods } from '../src/methods/pad';
+import { addProjectMethods } from '../src/methods/projects';
 import { addRecipeMethods } from '../src/methods/recipes';
 import { addAppRecipeMethods } from '../src/methods/recipesForApps';
 import { addRuleMethods } from '../src/methods/rules';
@@ -1208,6 +1209,18 @@ describe('the API schema', { timeout: 60_000 }, () => {
       grantFiles: new Proxy(
         {} as Parameters<typeof addAppRecipeMethods>[1]['grantFiles'],
         { get: () => () => assert.fail('never run') },
+      ),
+    });
+    // And the projects', kept beside it.
+    addProjectMethods(core.registry, {
+      store: new Proxy({} as Parameters<typeof addProjectMethods>[1]['store'], {
+        get: () => () => assert.fail('never run'),
+      }),
+      opener: new Proxy(
+        {} as Parameters<typeof addProjectMethods>[1]['opener'],
+        {
+          get: () => () => assert.fail('never run'),
+        },
       ),
     });
     // And the folder rules', kept beside it.

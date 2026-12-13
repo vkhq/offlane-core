@@ -99,6 +99,7 @@ import { addGrantMethods } from './methods/grants';
 import { addJobMethods } from './methods/jobs';
 import { addLauncherMethods } from './methods/launcher';
 import { addPadMethods } from './methods/pad';
+import { addProjectMethods } from './methods/projects';
 import { addRecipeMethods } from './methods/recipes';
 import { addAppRecipeMethods } from './methods/recipesForApps';
 import { addRuleMethods } from './methods/rules';
@@ -2064,6 +2065,11 @@ export function composeCore(options: ComposeOptions): Core {
       fileOfToken,
       saveFolder: () => settings.get().downloadDir,
       finder: service.finderActions,
+    });
+    // Projects are kept beside the launcher's database too.
+    addProjectMethods(registry, {
+      store: service.projects,
+      opener: service.projectOpener,
     });
     // A connected AI app may list them and run one, as its grant allows.
     addAppRecipeMethods(registry, {

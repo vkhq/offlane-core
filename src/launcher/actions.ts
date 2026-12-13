@@ -134,6 +134,7 @@ import type { DisplayKeeper } from './features/displayKeeper';
 import type { MenuSearch } from './features/menuSearch';
 import type { IdleCloser } from './features/idleCloser';
 import type { WorkSessions } from './features/workSessions';
+import type { ProjectRows } from './features/projects';
 import type { ShelfFeature } from './features/shelf';
 import type { EdgeTray } from './features/edgeTray';
 import type { Sound } from './features/sound';
@@ -295,6 +296,12 @@ export interface ActionDeps {
   workSessions?: Pick<
     WorkSessions,
     'form' | 'view' | 'pause' | 'resume' | 'end' | 'listForm' | 'clearHistory'
+  >;
+  /** Projects: their rows, opening and closing them, and their form.
+   *  Without it none is offered. */
+  projects?: Pick<
+    ProjectRows,
+    'has' | 'titleOf' | 'run' | 'newForm' | 'closeOpen' | 'view'
   >;
   /** Shelve Everything and Restore. Without it nothing is shelved here. */
   shelf?: Pick<ShelfFeature, 'shelve' | 'restore' | 'view' | 'forget'>;
@@ -498,6 +505,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     (deps.reshape?.has(id) ?? false) ||
     (deps.processes?.has(id) ?? false) ||
     (deps.recipes?.has(id) ?? false) ||
+    (deps.projects?.has(id) ?? false) ||
     (deps.searchRecordings?.has(id) ?? false) ||
     deps.settingOptions?.find(id) !== undefined ||
     deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined,
@@ -755,6 +763,8 @@ export async function runItem(
     if (!deps.recipes) throw new Error('That isn’t offered');
     return deps.recipes.run(run);
   }
+  // A project's, once it has opened.
+  if (run.kind === 'project') return offered(deps.projects).run(run, from);
   // Nor a passage found in a recording: what is searched for is best not
   // kept.
   if (run.kind === 'said') {
@@ -896,6 +906,7 @@ export function nameOfItem(
     windows,
     settingOptions,
     recipes,
+    projects,
   }: Pick<
     ActionDeps,
     | 'apps'
@@ -906,7 +917,7 @@ export function nameOfItem(
     | 'windows'
     | 'settingOptions'
   > &
-    Partial<Pick<ActionDeps, 'recipes'>>,
+    Partial<Pick<ActionDeps, 'recipes' | 'projects'>>,
 ): string | null {
   const item = checkItemId(itemId, catalog.ids, {
     has: (id) =>
@@ -916,7 +927,8 @@ export function nameOfItem(
       scripts.titleOf(id) !== null ||
       (translate?.titleOf(id) ?? null) !== null ||
       (windows?.titleOf(id) ?? null) !== null ||
-      (recipes?.has(id) ?? false),
+      (recipes?.has(id) ?? false) ||
+      (projects?.has(id) ?? false),
   });
   switch (item?.kind) {
     case 'tool':
@@ -943,6 +955,8 @@ export function nameOfItem(
       return windows?.titleOf(itemId) ?? null;
     case 'recipe':
       return recipes?.titleOf(itemId) ?? null;
+    case 'project':
+      return projects?.titleOf(itemId) ?? null;
     // The view's own rows are no item to name.
     case 'translation':
       return null;
@@ -1057,7 +1071,7 @@ export function deepLinkItem(
     | 'translate'
     | 'settingOptions'
   > &
-    Partial<Pick<ActionDeps, 'recipes'>>,
+    Partial<Pick<ActionDeps, 'recipes' | 'projects'>>,
 ): string | null {
   const itemId = parseDeepLink(link);
   if (itemId === null || !mayDeepLink(itemId)) return null;
@@ -1068,7 +1082,8 @@ export function deepLinkItem(
       deps.quicklinks.get(quicklinkIdOf(id) ?? '') !== undefined ||
       deps.scripts.titleOf(id) !== null ||
       (deps.translate?.titleOf(id) ?? null) !== null ||
-      (deps.recipes?.has(id) ?? false),
+      (deps.recipes?.has(id) ?? false) ||
+      (deps.projects?.has(id) ?? false),
   });
   return item && DEEP_LINK_KINDS.includes(item.kind) ? itemId : null;
 }
@@ -2254,6 +2269,12 @@ async function runCommand(
       return offered(deps.workSessions).listForm();
     case 'command:clear-work-history':
       return offered(deps.workSessions).clearHistory();
+    case 'command:new-project':
+      return offered(deps.projects).newForm();
+    case 'command:close-project':
+      return offered(deps.projects).closeOpen();
+    case 'command:projects':
+      return offered(deps.projects).view();
     case 'command:shelve-everything':
       return offered(deps.shelf).shelve();
     case 'command:restore-shelf':

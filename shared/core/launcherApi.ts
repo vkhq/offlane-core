@@ -59,6 +59,7 @@ import type {
   ViewSection,
 } from '../launcher/views';
 import type { WalkStep, Walkthrough } from '../launcher/walkthrough';
+import type { ProjectMenuLine } from '../projects/launcher';
 import type { WindowActions } from '../launcher/window';
 import type {
   PastSession,
@@ -101,6 +102,10 @@ export interface LauncherMenu {
    *  time left, to be run again once the person is sure) act on it.
    *  Absent while none runs. */
   workSession?: WorkSessionLine;
+  /** While a project is open: its id, name and colour. The command Close
+   *  Project (`command:close-project`) puts away what it started. Absent
+   *  while none is. */
+  project?: ProjectMenuLine;
   /** While External Display Brightness is on: the menu has a line for
    *  each external display, with a slider for its brightness and one for
    *  its contrast where it has one, asked for with `launcher.brightness`

@@ -137,6 +137,7 @@ const PRIOR: Record<Source, number> = {
   process: 0,
   // Named by the person, as a quicklink or a script is.
   recipe: 0.03,
+  project: 0.03,
   'quick-add': 0,
   said: 0,
   agenda: 0,
@@ -176,6 +177,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   reshape: 13,
   process: 13,
   recipe: 1,
+  project: 1,
   'quick-add': 13,
   said: 13,
   agenda: 13,
