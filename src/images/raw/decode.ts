@@ -9,7 +9,10 @@
 // Only where macOS can't open the file (a camera newer than the Mac's
 // macOS) does LibRaw make it instead, if the Media toolkit has it, with a
 // note saying so (render.ts); where it doesn't, the person is told how to
-// get it. There is no choice of engine: macOS first, always.
+// get it. There is no choice of engine: macOS first, always, as it makes
+// the better picture: side by side on real files from eight cameras, its had
+// far less colour noise every time and nearly always more detail, and it
+// corrects the lens.
 //
 // The picture is turned upright once, here, by the orientation macOS wrote
 // into its TIFF, and the details kept with it say it is upright: so the

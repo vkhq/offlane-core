@@ -52,7 +52,15 @@ export type ImageFacts = {
 /** How a format is encoded: sharp's options for it, or the quality the
  *  operating system's HEIC encoder is given. */
 export type Encoding =
-  | { format: 'jpeg'; options: { quality: number; mozjpeg: boolean } }
+  | {
+      format: 'jpeg';
+      options: {
+        quality: number;
+        mozjpeg: boolean;
+        /** Colour at every pixel, rather than at one in four. */
+        chromaSubsampling?: '4:4:4';
+      };
+    }
   | {
       format: 'png';
       options: {
@@ -62,7 +70,10 @@ export type Encoding =
         quality?: number;
       };
     }
-  | { format: 'webp'; options: { quality: number; effort: number } }
+  | {
+      format: 'webp';
+      options: { quality: number; effort: number; smartSubsample?: boolean };
+    }
   | { format: 'avif'; options: { quality: number; effort: number } }
   | { format: 'gif'; options: { colours?: number; effort: number } }
   | {
@@ -81,6 +92,8 @@ export type ImagePlan =
       copy: false;
       /** The format written. */
       out: ImageFormat;
+      /** Keep 16 bits a channel, rather than 8. */
+      deep: boolean;
       /** Keep every frame, rather than only the first. */
       animated: boolean;
       /** Put white behind transparent parts. */
@@ -105,13 +118,15 @@ export const maxFrames = 1000;
  *  16,000 picture, as sharp's own limit. */
 export const maxPixels = 268_402_689;
 
-/** How each format is written when the picture should look as it did. */
+/** How each format is written when the picture should look as it did.
+ *  `palette: false` is said of a PNG because sharp otherwise cuts it to 256
+ *  colours as soon as it is given an `effort`. */
 export function faithful(format: ImageFormat): Encoding {
   switch (format) {
     case 'jpeg':
       return { format, options: { quality: 92, mozjpeg: false } };
     case 'png':
-      return { format, options: { compressionLevel: 9, effort: 7 } };
+      return { format, options: { compressionLevel: 9, palette: false } };
     case 'webp':
       return { format, options: { quality: 90, effort: 4 } };
     case 'avif':
@@ -131,6 +146,40 @@ export function faithful(format: ImageFormat): Encoding {
       throw new ImageError('Offlane can’t make camera RAW files.');
   }
 }
+
+/**
+ * How a camera RAW file's picture is written: a new picture with more in it
+ * than a photo from a phone, so more of it is kept. JPEG keeps colour at
+ * every pixel rather than one in four, and PNG and TIFF, which lose nothing,
+ * keep all 16 bits a channel (see `deep` in ImagePlan).
+ */
+export function finest(format: ImageFormat): Encoding {
+  switch (format) {
+    case 'jpeg':
+      return {
+        format,
+        options: { quality: 95, chromaSubsampling: '4:4:4', mozjpeg: true },
+      };
+    case 'png':
+      // At 16 bits the last levels take five times as long to save 1%.
+      return { format, options: { compressionLevel: 6, palette: false } };
+    case 'webp':
+      return {
+        format,
+        options: { quality: 95, effort: 4, smartSubsample: true },
+      };
+    case 'avif':
+      // Nearer the picture than 70 at effort 4, and in a quarter the time.
+      return { format, options: { quality: 85, effort: 2 } };
+    default:
+      return faithful(format);
+  }
+}
+
+/** Formats that keep more than 8 bits a channel: all 16, or the 10 macOS
+ *  puts in a HEIC when it is given more than 8. */
+const holdsDeep = (format: ImageFormat) =>
+  format === 'png' || format === 'tiff' || format === 'heic';
 
 const clamp = (value: number, low: number, high: number) =>
   Math.min(high, Math.max(low, Math.round(value)));
@@ -238,12 +287,14 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
   }
   const base = {
     copy: false as const,
+    deep: false,
     flatten: false,
     turn: 0 as const,
     flip: false,
     keep: 'all' as Keep,
     mustShrink: false,
   };
+  const write = facts.format === 'raw' ? finest : faithful;
   switch (op.kind) {
     case 'convert': {
       if (op.format === facts.format) {
@@ -258,14 +309,17 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
       return {
         ...base,
         out,
+        deep: facts.format === 'raw' && holdsDeep(out),
         animated: facts.pages > 1 && holdsAnimation(out),
         flatten: facts.hasAlpha && !holdsAlpha(out),
         encodings: [
-          out === 'jpeg'
-            ? { format: 'jpeg', options: { quality: 90, mozjpeg: true } }
-            : out === 'heic'
-              ? { format: 'heic', quality: 85 }
-              : faithful(out),
+          facts.format === 'raw'
+            ? finest(out)
+            : out === 'jpeg'
+              ? { format: 'jpeg', options: { quality: 90, mozjpeg: true } }
+              : out === 'heic'
+                ? { format: 'heic', quality: 85 }
+                : faithful(out),
         ],
         notes: lost(facts, out, { keepsExif: true }),
       };
@@ -291,7 +345,7 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
         animated: facts.pages > 1 && holdsAnimation(out),
         flatten: facts.hasAlpha && !holdsAlpha(out),
         ...(!narrow && { width: op.width }),
-        encodings: [faithful(out)],
+        encodings: [write(out)],
         notes: [
           ...savedAs(facts, out),
           ...(narrow
@@ -336,7 +390,7 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
         flatten: facts.hasAlpha && !holdsAlpha(out),
         turn: op.turn,
         flip: op.flip,
-        encodings: [faithful(out)],
+        encodings: [write(out)],
         notes: [
           ...savedAs(facts, out),
           ...lost(facts, out, { keepsExif: true }),
@@ -360,7 +414,7 @@ export function planImage(op: ImageOp, facts: ImageFacts): ImagePlan {
         // Only a still picture's EXIF is taken apart; an animation's goes.
         keep:
           all || !facts.hasExif || facts.pages > 1 ? 'none' : { redact: drop },
-        encodings: [faithful(out)],
+        encodings: [write(out)],
         notes: [
           ...(facts.format === 'raw' ? [RAW_CLEAN_COPY] : savedAs(facts, out)),
           ...lost(facts, out, { keepsExif: !all }),

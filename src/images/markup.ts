@@ -38,6 +38,7 @@ import {
   type ImageFacts,
   damaged,
   faithful,
+  finest,
   maxPixels,
 } from './plan';
 
@@ -274,7 +275,9 @@ export async function markupWork(
   const encoding: Encoding =
     out === 'png'
       ? { format: 'png', options: { compressionLevel: 9, palette: false } }
-      : faithful(out);
+      : facts.format === 'raw'
+        ? finest(out)
+        : faithful(out);
   const file = path.join(dir, `marked.${ext}`);
   if (encoding.format === 'heic') {
     const between = path.join(dir, 'marked-encode.png');

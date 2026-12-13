@@ -90,11 +90,31 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
   }
 
   /**
-   * The programs of `release` the installed build lacks, when that is all
-   * that keeps it from being that release: the same variant and version,
-   * the programs it has where the release has them, and each one missing
-   * given by an archive of its own. Null when an update would have to
-   * install the release whole, or there is nothing to add.
+   * The programs of `release` the installed build lacks, or has an older
+   * build of: one given by an archive of its own goes in a folder named for
+   * its build, so it is somewhere else once there is a newer one.
+   */
+  private static behind(
+    installed: InstalledToolkit,
+    release: ToolkitRelease,
+  ): string[] {
+    const givenAlone = new Set(
+      release.archives.flatMap((archive) => archive.provides ?? []),
+    );
+    return Object.entries(release.binaries).flatMap(([name, file]) => {
+      const has = installed.binaries[name];
+      return has === undefined || (has !== file && givenAlone.has(name))
+        ? [name]
+        : [];
+    });
+  }
+
+  /**
+   * The programs of `release` the installed build is behind by, when that
+   * is all that keeps it from being that release: the same variant and
+   * version, its other programs where the release has them, and each one
+   * behind given by an archive of its own. Null when an update would have
+   * to install the release whole, or there is nothing to add.
    */
   private addable(
     installed: InstalledToolkit,
@@ -108,14 +128,13 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
     ) {
       return null;
     }
-    const missing = Object.keys(release.binaries).filter(
-      (name) => !(name in installed.binaries),
-    );
+    const missing = Toolkits.behind(installed, release);
     const givenAlone = new Set(
       release.archives.flatMap((archive) => archive.provides ?? []),
     );
     const same = Object.entries(installed.binaries).every(
-      ([name, file]) => release.binaries[name] === file,
+      ([name, file]) =>
+        missing.includes(name) || release.binaries[name] === file,
     );
     return missing.length > 0 &&
       same &&
@@ -233,10 +252,8 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
       return { size: Toolkits.bytesFor(release, missing), adds };
     }
     // The same version, laid out otherwise, with a program this build
-    // lacks: installed whole again, rather than never offered.
-    const lacks = Object.keys(release.binaries).some(
-      (name) => !(name in installed.binaries),
-    );
+    // is behind by: installed whole again, rather than never offered.
+    const lacks = Toolkits.behind(installed, release).length > 0;
     if (release.version === installed.version && !lacks) return null;
     return {
       size: release.archives.reduce((sum, item) => sum + item.size, 0),

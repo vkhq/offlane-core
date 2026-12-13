@@ -79,6 +79,31 @@ describe('image work on real files', () => {
     assert.equal((await sharp(jpg).metadata()).format, 'jpeg');
   });
 
+  test('a PNG keeps every colour it is given, however many', async () => {
+    const data = Buffer.alloc(64 * 64 * 3);
+    for (let i = 0; i < 64 * 64; i++) {
+      data[i * 3] = (i % 64) * 4;
+      data[i * 3 + 1] = Math.floor(i / 64) * 4;
+      data[i * 3 + 2] = i % 251;
+    }
+    const raw = { width: 64, height: 64, channels: 3 as const };
+    const png = file('many.png', await sharp(data, { raw }).png().toBuffer());
+    const tiff = file(
+      'many.tiff',
+      await sharp(data, { raw }).tiff({ compression: 'lzw' }).toBuffer(),
+    );
+    for (const [input, op] of [
+      [tiff, { kind: 'convert', format: 'png' }],
+      [png, { kind: 'rotate', turn: 180, flip: false }],
+    ] as [string, ImageOp][]) {
+      const result = await run(input, op);
+      assert.equal(result.ext, 'png');
+      let back = sharp(result.file!);
+      if (op.kind === 'rotate') back = back.rotate(180);
+      assert.deepEqual(await back.removeAlpha().raw().toBuffer(), data);
+    }
+  });
+
   test('a HEIC goes through the operating system, both ways', async () => {
     const heic = new Uint8Array(64);
     heic.set([

@@ -420,6 +420,8 @@ async function work(job: ImageJob, given: WorkDeps): Promise<ImageResult> {
       image = image.resize({ width: plan.width, withoutEnlargement: true });
     }
     if (plan.flatten) image = image.flatten({ background: '#ffffff' });
+    // sharp writes 8 bits a channel unless told otherwise.
+    if (plan.deep) image = image.toColourspace('rgb16');
     if (plan.keep === 'all') image = image.keepMetadata();
     else if (plan.keep === 'none') image = image.keepIccProfile();
     else image = image.keepExif().keepIccProfile();

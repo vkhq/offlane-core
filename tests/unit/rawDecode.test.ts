@@ -243,6 +243,34 @@ describe('what each image tool makes of a RAW file', () => {
     assert.deepEqual(calls, ['source.dng', 'encode encode-0.png']);
   });
 
+  test('PNG, TIFF and what macOS makes a HEIC of keep 16 bits; a JPEG keeps all its colour', async () => {
+    const deep = await sharp({
+      create: { width: 64, height: 48, channels: 3, background: '#3a7' },
+    })
+      .toColourspace('rgb16')
+      .tiff()
+      .toBuffer();
+    const { os } = fakeOs();
+    let between: string | undefined;
+    const mac: typeof os = {
+      ...os,
+      decodeRaw: async (_input, output) => writeFileSync(output, deep),
+      encodeHeic: async (input, output, quality, signal) => {
+        between = (await sharp(input).metadata()).depth;
+        return os.encodeHeic(input, output, quality, signal);
+      },
+    };
+    for (const format of ['png', 'tiff'] as const) {
+      const result = await run(dng(), { kind: 'convert', format }, mac);
+      assert.equal((await sharp(result.file!).metadata()).depth, 'ushort');
+    }
+    await run(dng(), { kind: 'convert', format: 'heic' }, mac);
+    assert.equal(between, 'ushort');
+    const jpeg = await run(dng(), { kind: 'convert', format: 'jpeg' }, mac);
+    const meta = await sharp(jpeg.file!).metadata();
+    assert.equal(meta.chromaSubsampling, '4:4:4');
+  });
+
   test('resized to a width, or saved at its own size, never kept as RAW', async () => {
     const smaller = await run(dng(), { kind: 'resize', width: 32 });
     assert.deepEqual(await sizeOf(smaller.file!), [32, 24]);
@@ -279,7 +307,10 @@ describe('what each image tool makes of a RAW file', () => {
     const kept = planImage({ kind: 'rotate', turn: 180, flip: false }, facts);
     assert.ok(!kept.copy);
     assert.deepEqual(kept.encodings, [
-      { format: 'jpeg', options: { quality: 92, mozjpeg: false } },
+      {
+        format: 'jpeg',
+        options: { quality: 95, chromaSubsampling: '4:4:4', mozjpeg: true },
+      },
     ]);
   });
 });
