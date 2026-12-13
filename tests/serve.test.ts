@@ -1481,8 +1481,17 @@ describe('the core', () => {
     assert.ok(files.length > 100);
     const listens: string[] = [];
     for (const file of files) {
-      const text = readFileSync(file, 'utf8');
+      let text = readFileSync(file, 'utf8');
       const where = path.relative(root, file);
+      // The certificate check shakes hands with a host as a client: it may
+      // take tls's connect, and nothing that serves.
+      if (where === path.join('src', 'system', 'certificate.ts')) {
+        const client =
+          /^import \{ connect as tlsConnect, type ConnectionOptions \} from 'node:tls';$/m;
+        assert.match(text, client, where);
+        assert.doesNotMatch(text, /\b(createServer|Server|TLSSocket)\b/, where);
+        text = text.replace(client, '');
+      }
       // No server of any network kind is made.
       assert.doesNotMatch(
         text,
