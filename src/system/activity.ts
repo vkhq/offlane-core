@@ -25,8 +25,18 @@ import {
   thermalOf,
   topActivityApps,
 } from '../../shared/system/activity';
+import type { ProcessUsage } from '../../shared/system/readings';
 import { Ring } from '../../shared/system/ring';
 import type { LauncherNative } from '../native/launcher';
+
+/** The processes of a reading taken while a board is open, for what
+ *  shares it (Top): the person's own, as read before and now, and how far
+ *  apart the two were. */
+export interface LiveProcesses {
+  before: readonly ProcessUsage[] | null;
+  after: readonly ProcessUsage[] | null;
+  span: number;
+}
 
 /** A history reading this long after the one before tells nothing worth
  *  drawing (the Mac slept between them), and starts afresh instead. */
@@ -105,6 +115,8 @@ export class ActivityBoard {
   readonly #kept = new Ring<ActivitySample>(HISTORY_SIZE);
   /** The connections with a board open. */
   readonly #watchers = new Set<string>();
+  /** What is told of each reading's processes, besides the screen. */
+  readonly #listeners = new Set<(live: LiveProcesses) => void>();
   #latest: ActivityLive | null = null;
   #stopLive: (() => void) | null = null;
   #stopHistory: (() => void) | null = null;
@@ -180,6 +192,16 @@ export class ActivityBoard {
     if (this.#watchers.delete(connection)) this.sync();
   }
 
+  /**
+   * Hears each reading taken while a board is open, until what it answers
+   * is called: what is open counts as a board, through `watch`, for as
+   * long as it wants the readings.
+   */
+  listen(listener: (live: LiveProcesses) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
   /** Whether any board is open. */
   watching(): boolean {
     return this.#watchers.size > 0;
@@ -236,6 +258,18 @@ export class ActivityBoard {
       this.#deps.publish(live);
     } catch (error) {
       this.#log('The board couldn’t be told:', error);
+    }
+    const processes: LiveProcesses = {
+      before: before?.processes ?? null,
+      after: after.processes,
+      span: sample.span,
+    };
+    for (const listener of this.#listeners) {
+      try {
+        listener(processes);
+      } catch (error) {
+        this.#log('A reading couldn’t be shared:', error);
+      }
     }
   }
 

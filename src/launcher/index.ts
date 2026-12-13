@@ -275,6 +275,7 @@ import { Ending, quitAppWith } from './system/ending';
 import { ProcessLists } from './system/processLists';
 import { PortsList } from './features/ports';
 import { UntilFinished } from './features/untilFinished';
+import { TopList } from './features/top';
 import {
   type ReadSystemShortcuts,
   SystemHotkeys,
@@ -310,7 +311,14 @@ import { Sampler } from '../system/sample';
 import { ActivityBoard } from '../system/activity';
 import { isAlive, ProcessEnder, sendSignal } from '../system/endProcess';
 import { Ports } from '../system/ports';
-import { Processes, type RunProgram } from '../system/processes';
+import {
+  Processes,
+  READ_LIMIT_MS,
+  READ_MAX_BYTES,
+  type RunProgram,
+  runProgram,
+} from '../system/processes';
+import { PS_FILE, PS_USAGE_ARGS, readPsUsage } from '../../shared/system/top';
 import {
   type ActivityHistoryPage,
   type ActivityLive,
@@ -1689,15 +1697,43 @@ export function createLauncherService(
     stayAwakeUntil: (one) => untilFinished.stayAwakeUntil(one),
     tell: (title, body) => notify(title, body),
   });
+  // Top: apps by what they use, on the Activity Board's reading, with
+  // macOS's processes from ps.
+  const topList = new TopList({
+    board: activity,
+    psUsage: async () => {
+      if (deps.hidden) throw new Error('Nothing is run here');
+      const out = await runProgram(PS_FILE, PS_USAGE_ARGS, {
+        timeoutMs: READ_LIMIT_MS,
+        maxBytes: READ_MAX_BYTES,
+      });
+      if (out.code !== 0) throw new Error(`ps ended with ${out.code}`);
+      return readPsUsage(out.stdout);
+    },
+    processes: machine,
+    ending,
+    views,
+    uid,
+    ownApps: () => (ownApp ? [ownApp] : []),
+    openApp: async (path) => {
+      await fx.now({ kind: 'open', path });
+    },
+    hidePanel,
+    openBoard: () => system.run('command:system-activity-board'),
+    copy: (text) => fx.add({ kind: 'copy', text }),
+    stayAwakeUntil: (one) => untilFinished.stayAwakeUntil(one),
+  });
   // Every list of processes, as the launcher's actions reach their rows.
-  const processLists = new ProcessLists([portsList, untilFinished]);
+  const processLists = new ProcessLists([portsList, topList, untilFinished]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
     portsList.stop();
+    topList.stop();
   };
   /** The panel has hidden: no process row runs again. */
   const clearProcessLists = () => {
     portsList.clear();
+    topList.clear();
     untilFinished.clear();
     ender.clear();
   };
@@ -1718,7 +1754,10 @@ export function createLauncherService(
         timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
         locale: deps.locale,
       }),
-      top: topFeature(() => system.run('command:system-activity-board')),
+      top: topFeature(
+        () => topList.open(),
+        () => system.run('command:system-activity-board'),
+      ),
     },
     locale: deps.locale,
   });
