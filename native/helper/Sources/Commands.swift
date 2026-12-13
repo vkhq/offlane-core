@@ -55,6 +55,10 @@ enum Commands {
       return try await PermissionCommands.probe(request)
     case "travel-time":
       return try await TravelCommands.travelTime(request)
+    case "capture-pick":
+      return try await CaptureCommands.pick(request)
+    case "capture-take":
+      return try await CaptureCommands.take(request)
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")
     }

@@ -13,6 +13,7 @@ import { ENGINE_IPC } from '../engines';
 import { MAC_IPC } from '../helper/reasons';
 import { IPC } from '../ipc';
 import type { OpenRequest } from '../launcher/types';
+import { CAPTURE_TOPIC } from '../capture/types';
 import { RECIPE_RUN_TOPIC } from '../recipes/run';
 import { RULES_TOPIC } from '../rules/types';
 import { TWEAKS_TOPIC } from '../tweaks/types';
@@ -191,6 +192,9 @@ export const topicRules = Object.freeze({
   // Folder rules, their states or their log changed: they name the
   // person's folders and files, and are the app's alone.
   [RULES_TOPIC]: { scope: 'launcher', kind: 'ping' },
+  // Each capture as it is taken: a picture of the person's screen, which
+  // is the app's alone.
+  [CAPTURE_TOPIC]: { scope: 'launcher', kind: 'stream' },
   ...launcherRules,
 } satisfies Record<string, TopicRule>) as Readonly<Record<Topic, TopicRule>>;
 
@@ -218,6 +222,7 @@ export type Topic =
   | typeof MEETING_LINE_TOPIC
   | typeof RECIPE_RUN_TOPIC
   | typeof RULES_TOPIC
+  | typeof CAPTURE_TOPIC
   | LauncherTopic;
 
 export const topicNames: readonly Topic[] = Object.freeze(

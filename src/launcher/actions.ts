@@ -151,6 +151,7 @@ import type { ColourSampler } from './features/colourSampler';
 import type { WipeDownLock } from './features/wipeLock';
 import type { PermissionCheck } from './features/permissionCheck';
 import type { ScreenText } from './features/screenText';
+import type { CaptureCommands } from '../capture/launcher';
 import type { QrCodes } from './features/qrCode';
 import type { ReadAloud } from './features/readAloud';
 import type { Timers } from './features/timers';
@@ -305,6 +306,8 @@ export interface ActionDeps {
   /** Copy Text from Screen, and what it found. Without it the screen
    *  isn't read here. */
   screenText?: Pick<ScreenText, 'start' | 'has' | 'actions' | 'run'>;
+  /** Capture Area, Window, Screen and Last Area Again. */
+  captureCommands?: Pick<CaptureCommands, 'run'>;
   /** Show as QR Code and Make Wi-Fi QR Code, and the code shown. Without
    *  it no code is made here. */
   qrCodes?: Pick<
@@ -2143,6 +2146,11 @@ async function runCommand(
     case 'command:copy-screen-text':
       if (!deps.screenText) throw new Error('That isn’t offered');
       return deps.screenText.start();
+    case 'command:capture-area':
+    case 'command:capture-window':
+    case 'command:capture-screen':
+    case 'command:capture-last-area':
+      return offered(deps.captureCommands).run(id);
     case 'command:show-qr-code':
       if (!deps.qrCodes) throw new Error('That isn’t offered');
       return deps.qrCodes.start();
