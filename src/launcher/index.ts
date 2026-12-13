@@ -293,6 +293,7 @@ import { uptimeFeature } from './system/uptime';
 import { uuidFeature } from './system/uuid';
 import { SleepLater } from './features/sleepLater';
 import { sleepLaterFeature } from './system/sleepLater';
+import { lookUpFeature } from './system/lookUp';
 import {
   POWER_ARGS,
   POWER_FILE,
@@ -1910,6 +1911,12 @@ export function createLauncherService(
       }),
       uuid: uuidFeature({ make: randomUUID, copy: copyAnswer }),
       'sleep-later': sleepLaterFeature(sleepLater),
+      // Look Up: run only once its row is run, and never in the tests'
+      // hidden mode.
+      'look-up': lookUpFeature({
+        run: deps.hidden ? nothingRun : runProgram,
+        views,
+      }),
     },
     locale: deps.locale,
   });
