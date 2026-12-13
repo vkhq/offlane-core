@@ -225,7 +225,11 @@ export type ActionId =
   | 'show-more'
   | 'join-call'
   | 'record-meeting'
-  | 'allow-calendar';
+  | 'allow-calendar'
+  | 'tick-off'
+  | 'move-to-tomorrow'
+  | 'focus-on-this'
+  | 'allow-reminders';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be

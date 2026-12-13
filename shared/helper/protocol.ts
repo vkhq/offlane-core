@@ -22,6 +22,7 @@ import type {
   ReminderList,
   ReminderRepeat,
 } from '../agenda/reminders';
+import type { HelperReminder } from '../agenda/today';
 import type { ScrollLine, ScrollRequest } from '../capture/scroll';
 import type { KeysNoted } from '../capture/notes';
 import type { RecordingEnd } from '../capture/recording';
@@ -64,7 +65,10 @@ export type HelperCommand =
   | 'reminder-access'
   | 'reminder-lists'
   | 'reminder-add'
-  | 'reminder-remove';
+  | 'reminder-remove'
+  | 'reminder-day'
+  | 'reminder-done'
+  | 'reminder-move';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
@@ -101,6 +105,9 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'reminder-lists',
   'reminder-add',
   'reminder-remove',
+  'reminder-day',
+  'reminder-done',
+  'reminder-move',
 ];
 
 /** What the helper can be asked to watch: it then writes a line each time
@@ -573,6 +580,13 @@ export type HelperRequests = {
   /** Takes back a reminder Offlane added, by the id EventKit gave it.
    *  Never asks. */
   'reminder-remove': { id: string };
+  /** The reminders not done that are due before `before`, late ones too,
+   *  and those ticked off from `doneFrom` to `doneTo`. Never asks. */
+  'reminder-day': { before: number; doneFrom: number; doneTo: number };
+  /** Ticks a reminder off, or back on. Never asks. */
+  'reminder-done': { id: string; done: boolean };
+  /** Changes when a reminder is due. Never asks. */
+  'reminder-move': { id: string; due: ReminderDue };
 };
 
 /** What a capture takes: an area of a display, in points from its top
@@ -681,6 +695,15 @@ export type HelperResults = {
   /** The id EventKit gave the reminder, and the list it went to. */
   'reminder-add': { id: string; list: string };
   'reminder-remove': { removed: boolean };
+  /** `truncated` where there were more than one answer holds. */
+  'reminder-day': {
+    due: HelperReminder[];
+    done: HelperReminder[];
+    truncated: boolean;
+  };
+  /** Whether the reminder was there to change. */
+  'reminder-done': { changed: boolean };
+  'reminder-move': { changed: boolean };
 };
 
 /** The longest line main reads from the helper, in bytes. */

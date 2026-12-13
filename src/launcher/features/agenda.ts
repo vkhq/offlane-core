@@ -62,6 +62,45 @@ export interface AgendaRowsDeps {
 
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+/** What can be done to an event's row now: Join where it has a call, and
+ *  Record This Meeting, while it isn't over. */
+export function eventActions(event: AgendaEvent, now: number): ActionId[] {
+  if (event.allDay || event.declined || now >= event.end) return [];
+  return event.call ? ['join-call', 'record-meeting'] : ['record-meeting'];
+}
+
+/** Join or Record This Meeting for an event, as effects. Join opens only
+ *  a known service's https link, checked again as it is opened, and never
+ *  records; Record This Meeting opens the recorder, which waits for the
+ *  person to start it. */
+export function runEvent(
+  event: AgendaEvent,
+  action: ActionId,
+  fx: AgendaRowsDeps['fx'],
+): RunDone {
+  if (action === 'join-call') {
+    const call = checkCallLink(event.call?.url);
+    if (!call) throw new Error('That call can’t be joined from Offlane');
+    fx.add({ kind: 'open', url: call.url });
+    return { kind: 'done', hide: true };
+  }
+  if (action !== 'record-meeting') throw new Error('That isn’t offered');
+  fx.add({ kind: 'openWindow', window: 'meeting' });
+  return { kind: 'done', hide: true };
+}
+
+/** Asks macOS for Calendar, as the person asked; where they once said no,
+ *  System Settings opens instead, and that is done. */
+export async function allowCalendar(
+  agenda: Pick<Agenda, 'allow'>,
+  fx: AgendaRowsDeps['fx'],
+): Promise<{ access: AgendaAccess; done: RunDone | null }> {
+  const access = await agenda.allow();
+  if (access !== 'denied') return { access, done: null };
+  fx.add({ kind: 'open', url: CALENDAR_SETTINGS });
+  return { access, done: { kind: 'done', hide: true } };
+}
+
 export class AgendaRows {
   /** The week read last, and when. */
   private week: { at: number; week: AgendaWeek } | null = null;
@@ -202,9 +241,7 @@ export class AgendaRows {
       return this.allowOut ? ['allow-calendar'] : [];
     }
     const event = this.out.get(itemId);
-    if (!event || event.allDay || event.declined) return [];
-    if (this.now() >= event.end) return [];
-    return event.call ? ['join-call', 'record-meeting'] : ['record-meeting'];
+    return event ? eventActions(event, this.now()) : [];
   }
 
   /** Does what the page asked to one of the Agenda's rows. */
@@ -215,27 +252,15 @@ export class AgendaRows {
     if (run.action === 'allow-calendar') return this.allow();
     const event = this.out.get(run.itemId);
     if (!event) throw new Error('That event isn’t listed now');
-    if (run.action === 'join-call') {
-      // Checked again as it is opened: only a known service's https link.
-      const call = checkCallLink(event.call?.url);
-      if (!call) throw new Error('That call can’t be joined from Offlane');
-      this.deps.fx.add({ kind: 'open', url: call.url });
-      return { kind: 'done', hide: true };
-    }
-    // The recorder opens and waits: nothing is recorded until the person
-    // starts it there.
-    this.deps.fx.add({ kind: 'openWindow', window: 'meeting' });
-    return { kind: 'done', hide: true };
+    return runEvent(event, run.action, this.deps.fx);
   }
 
   /** Asks macOS to let Offlane read the calendars, as the person asked;
    *  where they once said no, System Settings opens instead. */
   private async allow(): Promise<RunDone> {
-    const access = await this.deps.agenda.allow();
-    if (access === 'denied') {
-      this.deps.fx.add({ kind: 'open', url: CALENDAR_SETTINGS });
-      return { kind: 'done', hide: true };
-    }
+    const asked = await allowCalendar(this.deps.agenda, this.deps.fx);
+    if (asked.done) return asked.done;
+    const { access } = asked;
     this.week = null;
     const week = await this.read();
     if (this.viewId) {

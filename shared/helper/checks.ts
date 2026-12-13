@@ -84,6 +84,13 @@ import {
   checkRemoveRequest,
   checkRemoveResult,
 } from '../agenda/reminders';
+import {
+  checkChangedResult,
+  checkReminderDayRequest,
+  checkReminderDayResult,
+  checkReminderDoneRequest,
+  checkReminderMoveRequest,
+} from '../agenda/today';
 
 /** Limits on requests, generous for real use and small enough that a
  *  mistake can't hand the helper something enormous. */
@@ -436,6 +443,9 @@ const requestChecks: {
   'reminder-lists': (raw) => checkReminderListsRequest(raw),
   'reminder-add': (raw) => checkReminderAddRequest(raw),
   'reminder-remove': (raw) => checkRemoveRequest(raw),
+  'reminder-day': (raw) => checkReminderDayRequest(raw),
+  'reminder-done': (raw) => checkReminderDoneRequest(raw),
+  'reminder-move': (raw) => checkReminderMoveRequest(raw),
 };
 
 /** A place's name, as asked about or as Maps calls it, or undefined. */
@@ -837,6 +847,9 @@ const resultChecks: {
   'reminder-lists': (raw) => checkReminderListsResult(raw),
   'reminder-add': (raw) => checkReminderAddResult(raw),
   'reminder-remove': (raw) => checkRemoveResult(raw),
+  'reminder-day': (raw) => checkReminderDayResult(raw),
+  'reminder-done': (raw) => checkChangedResult(raw),
+  'reminder-move': (raw) => checkChangedResult(raw),
 };
 
 /** A video the helper made: how long it lasts. */

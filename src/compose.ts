@@ -105,6 +105,8 @@ import { addRuleMethods } from './methods/rules';
 import { addAgendaMethods } from './methods/agenda';
 import { addAgendaScreenMethods } from './methods/agendaScreens';
 import { EventAlerts } from './agenda/alerts';
+import { helperToday, Today } from './agenda/today';
+import { addTodayMethods } from './methods/today';
 import { addCaptureMethods } from './methods/capture';
 import { addCaptureCardMethods } from './methods/captureCard';
 import { CaptureCards } from './capture/card';
@@ -1673,6 +1675,34 @@ export function composeCore(options: ComposeOptions): Core {
     console.error('[agenda] alerts couldn’t start:', error);
   });
   addAgendaScreenMethods(registry, { agenda, alerts: eventAlerts });
+  // Today: a view of the day's events and reminders, which keeps nothing
+  // of them. Reminders is asked for only as the person asks for it; Focus
+  // on This starts a Work Session, which keeps how the time was spent.
+  const todayHelper = helperToday(runHelper);
+  const today = new Today({
+    agenda,
+    helper: () =>
+      !isPackaged && env.OFFLANE_HIDDEN === '1' ? null : todayHelper,
+    sessions: () => {
+      const sessions = launcher?.workSessions;
+      if (!sessions) return null;
+      return {
+        running: () => {
+          const line = sessions.state().running;
+          return line ? { goal: line.goal, endsAt: line.endsAt } : null;
+        },
+        spentSince: (since) =>
+          sessions
+            .history(undefined)
+            .sessions.filter(({ endedAt }) => endedAt >= since)
+            .map(({ goal, worked }) => ({ goal, worked })),
+        begin: (goal, length) =>
+          sessions.begin({ goal, length }).toast ?? 'Work session started',
+      };
+    },
+    log: (message) => console.error(`[today] ${message}`),
+  });
+  addTodayMethods(registry, { today });
   // Quick Add: a typed line made into a reminder, an event or a Pad page.
   // Reminders access is asked for only as the person makes their first.
   const remindersHelper = helperReminders(runHelper);
@@ -1859,6 +1889,7 @@ export function composeCore(options: ComposeOptions): Core {
         quickAdd,
         // The Agenda's view and the Next Event row: the core's own Agenda.
         agenda,
+        today,
         // Translate in the launcher runs on the engine a tool with no
         // choice of its own would: macOS's where it can, else Mozilla's
         // with the models downloaded.

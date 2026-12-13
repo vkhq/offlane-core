@@ -159,6 +159,13 @@ describe('helper requests', () => {
         repeat: { unit: 'week', interval: 1, weekdays: [1] },
       },
       'reminder-remove': { id: 'R-1' },
+      'reminder-day': {
+        before: 1_800_000_000_000,
+        doneFrom: 1_799_900_000_000,
+        doneTo: 1_800_000_000_000,
+      },
+      'reminder-done': { id: 'R-1', done: true },
+      'reminder-move': { id: 'R-1', due: { kind: 'day', day: '2026-12-15' } },
     } as const;
     for (const command of HELPER_COMMANDS) {
       assert.deepEqual(

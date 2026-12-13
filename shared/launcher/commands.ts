@@ -23,6 +23,7 @@ import { isQrId, QR_CODE_COMMAND, WIFI_QR_COMMAND } from './qrCode';
 import { READ_ALOUD_COMMANDS } from './readAloud';
 import { isQuickAddId, QUICK_ADD_COMMAND } from './quickAdd';
 import { AGENDA_COMMAND, isAgendaId } from '../agenda/screens';
+import { TODAY_COMMAND } from '../agenda/todayRows';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
 import { WORK_SESSION_COMMANDS } from './workSessions';
 import { SHELF_COMMANDS } from './shelf';
@@ -213,6 +214,7 @@ export const APP_COMMANDS = [
   ...READ_ALOUD_COMMANDS,
   QUICK_ADD_COMMAND,
   AGENDA_COMMAND,
+  TODAY_COMMAND,
   IDLE_CLOSER_COMMAND,
   ...WORK_SESSION_COMMANDS,
   ...SHELF_COMMANDS,
@@ -551,7 +553,15 @@ export const ITEM_ACTIONS = {
   // A passage found in a recording: ↵ opens it at that moment.
   said: SAID_ACTIONS,
   // An event: ↵ joins its call, where it has one.
-  agenda: ['join-call', 'record-meeting', 'allow-calendar'],
+  agenda: [
+    'join-call',
+    'record-meeting',
+    'allow-calendar',
+    'tick-off',
+    'move-to-tomorrow',
+    'focus-on-this',
+    'allow-reminders',
+  ],
 } as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
@@ -743,6 +753,10 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'join-call': 'Join Call',
   'record-meeting': 'Record This Meeting',
   'allow-calendar': 'Allow Calendar',
+  'tick-off': 'Tick Off',
+  'move-to-tomorrow': 'Move to Tomorrow',
+  'focus-on-this': 'Focus on This',
+  'allow-reminders': 'Allow Reminders',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
