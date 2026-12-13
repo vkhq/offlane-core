@@ -2,6 +2,7 @@
 // What the menu bar icon's menu lists, as the launcher's service says it;
 // the screen draws it (../screen/trayMenu.ts). Types only.
 import type { ReadingLine } from '../../shared/launcher/readAloud';
+import type { ProjectMenuLine } from '../../shared/projects/launcher';
 import type { WorkSessionLine } from '../../shared/launcher/workSessions';
 import type { JobStatus } from '../../shared/types';
 
@@ -22,6 +23,10 @@ export interface TrayState {
   micsMuted?: true;
   /** While a work session runs. */
   workSession?: WorkSessionLine;
+  /** While a project is open: its id, name and colour. The command Close
+   *  Project (`command:close-project`) puts away what it started. Absent
+   *  while none is. */
+  project?: ProjectMenuLine;
   /** While External Display Brightness is on. */
   brightness?: true;
   /** While something is read aloud, or paused. */

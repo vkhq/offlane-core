@@ -76,6 +76,8 @@ export type Source =
    *  handed out for one show of the panel under a new id. */
   | 'process'
   | 'recipe'
+  /** A kept project, or one of its files or links while it is open. */
+  | 'project'
   /** A row of Quick Add's view. */
   | 'quick-add'
   /** A passage of Search Recordings, handed out while its view is open. */

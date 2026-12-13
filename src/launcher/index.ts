@@ -258,7 +258,14 @@ import { DisplayKeeper } from './features/displayKeeper';
 import { IdleCloser } from './features/idleCloser';
 import { WorkSessions } from './features/workSessions';
 import { ShelfFeature } from './features/shelf';
+import {
+  openProjectFirst,
+  type ProjectMenuLine,
+} from '../../shared/projects/launcher';
+import { ProjectOpener } from '../projects/opener';
 import { ProjectStore } from '../projects/store';
+import { FileFinder } from './fileFinder';
+import { ProjectRows } from './features/projects';
 import { ShelfFile } from './shelfFile';
 import { EdgeTray } from './features/edgeTray';
 import { EdgeTrayFile } from './edgeTrayFile';
@@ -926,6 +933,10 @@ export interface LauncherService {
   recipes: RecipeStore;
   /** Runs recipes, and the two steps "Do the same again" runs. */
   recipeRuns: RecipeRunner;
+  /** Projects, kept beside the launcher's database, and what opens and
+   *  closes them: for their methods. */
+  projects: ProjectStore;
+  projectOpener: ProjectOpener;
   /** Folder rules, which run recipes on files arriving in folders. */
   folderRules: FolderRules;
   /** Search Recordings' index of what was said, for its methods. */
@@ -3951,6 +3962,60 @@ export function createLauncherService(
     recordUse: (itemId) => store.recordUse(itemId, '', 1),
     forget: (itemId) => store.forget(itemId),
   });
+  // Projects: opened and closed as Restore Shelved Session opens apps and
+  // puts windows back; only the apps a project started are put away. In
+  // the tests' hidden mode no app is ever started, opened or quit.
+  const projectOpener = new ProjectOpener({
+    native: () => (deps.hidden ? null : deps.native()),
+    openApp: async (where) => {
+      if (deps.hidden) throw new Error('That can’t be done on this Mac');
+      await fx.now({ kind: 'open', path: where });
+    },
+    openFile: async (where, app) => {
+      if (deps.hidden) throw new Error('That can’t be done on this Mac');
+      await fx.now({ kind: 'open', path: where, ...(app && { app }) });
+    },
+    openUrl: async (url, browser) => {
+      if (deps.hidden) throw new Error('That can’t be done on this Mac');
+      await fx.now({ kind: 'open', url, ...(browser && { app: browser }) });
+    },
+    // As ⌘Q does: an app with unsaved changes asks. Never by force.
+    quitApp: (pid) => {
+      if (!deps.hidden) deps.native()?.quitApp?.(pid, false);
+    },
+    pathOf: (bundleId) =>
+      apps?.list().find((app) => app.bundleId === bundleId)?.path ?? null,
+    store: projects,
+    finder: new FileFinder({ native: deps.native }),
+    tell: (title, body) => notify(title, body),
+    changed: () => face.syncMenuBar(),
+  });
+  const projectRows: ProjectRows = new ProjectRows({
+    store: projects,
+    opener: projectOpener,
+    views,
+    open: (target) =>
+      fx.add(
+        { kind: 'hide' },
+        'url' in target
+          ? { kind: 'open', url: target.url }
+          : {
+              kind: 'open',
+              path: target.path,
+              ...(target.app && { app: target.app }),
+            },
+      ),
+    pathOf: (bundleId) =>
+      apps?.list().find((app) => app.bundleId === bundleId)?.path ?? null,
+    hidePanel,
+    tell: (title, body) => notify(title, body),
+    workLists: () => store.workSessions().lists.map(({ name }) => name),
+    learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
+    pins: () => pins.state(),
+  });
+  projects.onChange(() => {
+    void projectRows.refresh().then(() => face.syncMenuBar());
+  });
   // Recipes in Finder's right-click menu, as Quick Actions in the
   // person's ~/Library/Services, read again by macOS after each change.
   const finderActions = deps.hidden
@@ -4033,6 +4098,7 @@ export function createLauncherService(
     inOrder,
     reshape,
     recipes: recipeRows,
+    projects: projectRows,
     pastePlain: () =>
       pastePlain({
         has: (format) => deps.pasteboard.has(format),
@@ -5171,6 +5237,7 @@ export function createLauncherService(
             ...trace.time('travel', () => travel.search(text)),
             ...trace.time('agenda', () => agendaRows?.search(text) ?? []),
             ...trace.time('recipes', () => recipeRows.search(text)),
+            ...trace.time('projects', () => projectRows.search(text)),
             ...trace.time('account', () =>
               accountRows(text, {
                 on: deps.accounts?.() ?? false,
@@ -5239,16 +5306,20 @@ export function createLauncherService(
         : null;
     return {
       ...appsFound,
-      // A folder listed by name isn't listed again by its path.
-      items: [
-        ...withoutSameFolders(
-          [...appsFound.items, ...more],
-          folders.map(({ item }) => item),
-          deps.home,
-        ),
-        ...folders,
-        ...pinnedSettings,
-      ].sort(byScore),
+      // A folder listed by name isn't listed again by its path. While a
+      // project is open, its rows come first.
+      items: openProjectFirst(
+        [
+          ...withoutSameFolders(
+            [...appsFound.items, ...more],
+            folders.map(({ item }) => item),
+            deps.home,
+          ),
+          ...folders,
+          ...pinnedSettings,
+        ].sort(byScore),
+        projectRows.firstIds(),
+      ),
       outputs: found,
       ...(typed.length > 0 && { fallbacks: typed }),
       ...(settingRows.length > 0 && { settings: settingRows }),
@@ -5266,6 +5337,8 @@ export function createLauncherService(
     pad,
     recipes,
     recipeRuns,
+    projects,
+    projectOpener,
     folderRules,
     recordingWords,
     finderActions,
@@ -5295,6 +5368,7 @@ export function createLauncherService(
         snippets.start(),
         syncClipboard(),
         recipeRows.refresh(),
+        projectRows.refresh(),
       ]);
     },
     // Asked on every show: which hidden-until-enabled tools to list, what
@@ -5629,6 +5703,8 @@ export function createLauncherService(
       ...(sound.micsMuted() && { micsMuted: true as const }),
       // Only while a work session runs.
       ...workSessionOf(workSessions.menuLine()),
+      // Only while a project is open.
+      ...projectOf(projectRows.menuLine()),
       // Only while the displays' brightness can be set.
       ...(displayBrightness.shown() && { brightness: true as const }),
       // Only while something is read aloud, or paused.
@@ -5782,6 +5858,10 @@ export function createLauncherService(
 const awakeOf = (awake: string | null) => (awake === null ? {} : { awake });
 const readingOf = (reading: ReadingLine | null) =>
   reading === null ? {} : { reading };
+
+/** The menu's open project, only while one is. */
+const projectOf = (line: ProjectMenuLine | null) =>
+  line === null ? {} : { project: line };
 
 /** The menu's work session, only while one runs. */
 const workSessionOf = (line: WorkSessionLine | null) =>

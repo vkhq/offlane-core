@@ -27,6 +27,12 @@ import { TODAY_COMMAND } from '../agenda/todayRows';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
 import { WORK_SESSION_COMMANDS } from './workSessions';
 import { SHELF_COMMANDS } from './shelf';
+import {
+  PROJECT_ACTIONS,
+  PROJECT_COMMANDS,
+  projectActionTitle,
+  projectOfItem,
+} from '../projects/launcher';
 import { EDGE_TRAY_COMMANDS } from './edgeTray';
 import {
   MUTE_MICS_COMMAND,
@@ -218,6 +224,7 @@ export const APP_COMMANDS = [
   IDLE_CLOSER_COMMAND,
   ...WORK_SESSION_COMMANDS,
   ...SHELF_COMMANDS,
+  ...PROJECT_COMMANDS,
   ...EDGE_TRAY_COMMANDS,
   NEXT_OUTPUT_COMMAND,
   SOUND_OUTPUTS_COMMAND,
@@ -548,6 +555,8 @@ export const ITEM_ACTIONS = {
   process: PROCESS_ACTIONS,
   // A kept recipe: ↵ runs it on the files held, or Finder's selection.
   recipe: RECIPE_ACTIONS,
+  // A project opens, or is switched to; a part of one only opens.
+  project: PROJECT_ACTIONS,
   // Quick Add's rows: what was typed is added, and what was added undone.
   'quick-add': ['add', 'undo'],
   // A passage found in a recording: ↵ opens it at that moment.
@@ -605,6 +614,7 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   // Don't Sleep's dial: the screen may turn off meanwhile.
   phrase: 'stay-awake-screen-off',
   recipe: null,
+  project: 'edit',
   reshape: 'copy-reshaped',
   // What ⌘↵ does is each list's own to say, in its footer.
   process: null,
@@ -941,6 +951,9 @@ export const actionTitle = (
   if (action === 'open' && source === 'run') return 'Open';
   if (action === 'run' && source === 'translate-pair') return 'Translate';
   if (action === 'run' && source === 'recipe') return 'Run Recipe';
+  const projectTitle =
+    source === 'project' ? projectActionTitle(action, itemId) : null;
+  if (projectTitle) return projectTitle;
   // A saved layout lays out every window, and is deleted as a layout.
   if (source === 'window-layout' && windowSetOf(itemId)?.kind === 'layout') {
     if (action === 'run') return 'Apply Layout';
@@ -1032,6 +1045,9 @@ export type CheckedItem =
   | { kind: 'process'; itemId: string }
   /** A kept recipe, by its random id: one main still keeps. */
   | { kind: 'recipe'; itemId: string; id: string }
+  /** A kept project by its random id, or one of its files or links while
+   *  it is open: one main still keeps. */
+  | { kind: 'project'; itemId: string; id: string }
   /** A row of Quick Add's view, while it is open. */
   | { kind: 'quick-add'; itemId: string }
   /** A row of Search Recordings, while main has it out. */
@@ -1166,6 +1182,11 @@ export function checkItemId(
   const recipe = recipeIdOfItem(itemId);
   if (recipe !== null) {
     return known.has(itemId) ? { kind: 'recipe', itemId, id: recipe } : null;
+  }
+  // A kept project, or a part of one: one main still keeps.
+  const project = projectOfItem(itemId);
+  if (project !== null) {
+    return known.has(itemId) ? { kind: 'project', itemId, id: project } : null;
   }
   // Translate's rows: the ones main has in a view now.
   if (itemId === TRANSLATION_ID || sourceRowOf(itemId) !== undefined) {
