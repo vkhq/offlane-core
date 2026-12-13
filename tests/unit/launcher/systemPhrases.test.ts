@@ -264,6 +264,7 @@ describe('phrases that name the Mac’s commands', () => {
       clock: '6pm',
       seconds: '5400',
       name: 'node',
+      host: 'example.com',
     };
     const ids = new Set<string>();
     for (const card of CARDS) {

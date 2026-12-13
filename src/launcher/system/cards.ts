@@ -13,6 +13,7 @@ import { MY_IP } from './myIp';
 import { UPTIME } from './uptime';
 import { UUID } from './uuid';
 import { SLEEP_LATER } from './sleepLater';
+import { LOOK_UP } from './lookUp';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -30,4 +31,5 @@ export const CARDS: readonly Card[] = [
   UUID,
   // Small actions.
   SLEEP_LATER,
+  LOOK_UP,
 ];
