@@ -120,7 +120,10 @@ export function addUsageMethods(
       scope: 'usage',
       params: checkTrack,
       run: async (ctx, event): Promise<{ ok: true }> => {
-        await usage.report(event, ctx.principal.kind);
+        // Shortcuts never holds this scope; were it given it, its reports
+        // would be dropped all the same.
+        const kind = ctx.principal.kind;
+        if (kind !== 'shortcuts') await usage.report(event, kind);
         return { ok: true };
       },
     }),

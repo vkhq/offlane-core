@@ -40,6 +40,9 @@ export const scopes = [
   'usage',
   /** The person's Offlane account: signing in and out, and who is signed in. */
   'account',
+  /** Offlane's actions in Shortcuts: recipes and tools run on files handed
+   *  over as bytes, and their results handed back, nothing more. */
+  'shortcuts',
 ] as const;
 
 export type Scope = (typeof scopes)[number];

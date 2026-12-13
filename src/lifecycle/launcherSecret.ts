@@ -69,6 +69,8 @@ export function launcherSecretStore(
   item: KeychainItem,
   log: (line: string) => void = () => {},
   random: (size: number) => Buffer = randomBytes,
+  /** What the log calls it: the extension for Shortcuts keeps its own. */
+  what = "The launcher's secret",
 ): LauncherSecret {
   let loading: Promise<Uint8Array> | null = null;
 
@@ -77,20 +79,18 @@ export function launcherSecretStore(
     if (await item.add(secret)) return secret;
     const found = await item.read();
     if (found?.length === SECRET_BYTES) return found;
-    throw new Error("The launcher's secret couldn't be made.");
+    throw new Error(`${what} couldn't be made.`);
   };
 
   const load = async (): Promise<Uint8Array> => {
     const found = await item.read();
     if (found === null) return make();
     if (found.length !== SECRET_BYTES) {
-      log("The launcher's secret wasn't whole, so a new one is made.");
+      log(`${what} wasn't whole, so a new one is made.`);
     } else if (await item.fits()) {
       return found;
     } else {
-      log(
-        "The launcher's secret was kept for other programs, so a new one is made.",
-      );
+      log(`${what} was kept for other programs, so a new one is made.`);
     }
     await item.remove();
     return make();

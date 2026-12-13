@@ -815,3 +815,73 @@ test('the log says why a secret couldn’t be opened: a code or a name, never mo
     "The app's secret couldn't be opened (wrong size), so a new one is made.",
   ]);
 });
+
+const shortcutsSecret = randomBytes(32);
+
+/** The extension for Shortcuts' hello, with the answer made with its own
+ *  secret. */
+const shortcutsHello = (over: Record<string, unknown> = {}) =>
+  appHello({
+    client: 'shortcuts',
+    version: '1.0.0',
+    proof: proof({ secret: shortcutsSecret }),
+    ...over,
+  });
+
+const withShortcuts: Partial<HandshakeEnv> = {
+  shortcutsSecret: async () => shortcutsSecret,
+};
+
+test('Offlane’s extension for Shortcuts, with its own proof, holds its actions and the tool list alone', async () => {
+  const admitted = await judge(shortcutsHello(), 'shortcuts', withShortcuts);
+  assert.deepEqual(admitted.principal, { kind: 'shortcuts' });
+  assert.deepEqual(admitted.welcome.principal, {
+    kind: 'shortcuts',
+    name: 'Offlane for Shortcuts',
+  });
+  assert.deepEqual(admitted.welcome.scopes, ['catalog.read', 'shortcuts']);
+  for (const scope of [
+    'launcher',
+    'tools.run',
+    'jobs.all',
+    'files.tokens',
+    'files.granted',
+    'history',
+    'settings',
+    'grants.manage',
+    'core.control',
+  ] as const) {
+    assert.ok(!admitted.scopes.has(scope), scope);
+  }
+});
+
+test('the extension for Shortcuts is refused from any other program, and with any other secret', async () => {
+  for (const code of ['own', 'bridge', 'launcher', 'unknown'] as const) {
+    await refused(judge(shortcutsHello(), code, withShortcuts), 'peer');
+  }
+  // Its program can become nothing else.
+  await refused(judge(appHello(), 'shortcuts', withShortcuts), 'peer');
+  await refused(judge(launcherHello(), 'shortcuts', withShortcuts), 'peer');
+  await refused(judge(bridgeHello(), 'shortcuts', withShortcuts), 'peer');
+  // Neither the app's secret nor the launcher's passes as its own, nor its
+  // own as theirs.
+  for (const other of [proof(), launcherProof(), undefined, '0'.repeat(64)]) {
+    await refused(
+      judge(shortcutsHello({ proof: other }), 'shortcuts', withShortcuts),
+      'proof',
+    );
+  }
+  const its = proof({ secret: shortcutsSecret });
+  await refused(judge(appHello({ proof: its }), 'own', withShortcuts), 'proof');
+  await refused(
+    judge(launcherHello({ proof: its }), 'launcher', withShortcuts),
+    'proof',
+  );
+  // Without its secret (the Keychain item couldn't be reached) it is
+  // turned away; it never sends a key.
+  await refused(judge(shortcutsHello(), 'shortcuts'), 'proof');
+  await refused(
+    judge(shortcutsHello({ key: KEY }), 'shortcuts', withShortcuts),
+    'bad-hello',
+  );
+});

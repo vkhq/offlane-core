@@ -35,6 +35,11 @@ import {
   LAUNCHER_SECRET_ACCOUNT,
   LAUNCHER_SECRET_SERVICE,
 } from '../src/lifecycle/launcherSecret';
+import {
+  SHORTCUTS_IN_APP,
+  SHORTCUTS_SECRET_ACCOUNT,
+  SHORTCUTS_SECRET_SERVICE,
+} from '../src/lifecycle/shortcutsSecret';
 import { LAUNCHER_ID } from '../src/native/peer';
 import { DEV_SECRET_FILE } from '../src/serve';
 import { DEV_SECRET_ENV, PROTOCOL } from '../src/transport/handshake';
@@ -139,6 +144,15 @@ export type ApiSchema = {
       launcher: string;
       description: string;
     };
+    /** Where a packaged extension for Shortcuts finds its own. */
+    shortcutsSecret: {
+      service: string;
+      account: string;
+      keychain: 'login';
+      /** Where the extension the item trusts is, inside Offlane.app. */
+      extension: string;
+      description: string;
+    };
   };
   methods: Record<string, MethodSchema>;
   topics: Record<string, TopicSchema>;
@@ -155,6 +169,8 @@ const PROGRAMS: Record<string, string> = {
   launcher: `Offlane's signed launcher (the core's own team, identifier ${LAUNCHER_ID}).`,
   bridge:
     "Offlane's signed bridge or command line tool (the core's own team, its identifier with .mcp after it).",
+  shortcuts:
+    "Offlane's signed extension for Shortcuts (the core's own team, its identifier with .shortcuts after it).",
 };
 
 const CLIENT_WORDS: Record<ClientKind, string> = {
@@ -163,6 +179,8 @@ const CLIENT_WORDS: Record<ClientKind, string> = {
     "Offlane's launcher, on a connection of its own: its service and the tool list, nothing else.",
   mcp: "An AI app, through Offlane's bridge, let in by the grant its key belongs to.",
   cli: "Offlane's command line, let in by the grant its key belongs to.",
+  shortcuts:
+    "Offlane's extension for Shortcuts: its actions and the tool list, nothing else.",
 };
 
 /** Every kind of client the core lets in, from the principal table. */
@@ -1046,6 +1064,13 @@ export function apiSchema(root: string): ApiSchema {
         keychain: 'login',
         launcher: LAUNCHER_IN_APP,
         description: `A packaged launcher answers the challenge with its own secret, never the app's: hello.proof is HMAC-SHA256 under it of the nonce's 32 bytes then the connection id's UTF-8 bytes, as 64 lowercase hex digits. The secret is 32 bytes, made by a packaged core the first time it runs and kept in one generic-password item of the person's login keychain (the file-based keychain: no access group, no kSecUseDataProtectionKeychain), with service ${LAUNCHER_SECRET_SERVICE} and account ${LAUNCHER_SECRET_ACCOUNT}. Its access list trusts the core and the launcher at ${LAUNCHER_IN_APP} inside Offlane.app, by designated requirement, so both read it without the person being asked and keep doing so across updates signed the same way; the core trusts the launcher only once its code passes the launcher's requirement. The launcher reads it with kSecUseAuthenticationUI set to kSecUseAuthenticationUIFail, so a refusal is an error and never a dialog; it never makes, changes or removes it. Where the launcher isn't in the app, the item trusts the core alone, and it is made again for both once an update brings the launcher. Erasing Offlane's data replaces it with a new one, so a launcher whose proof is refused reads it again before it tries again. A core run from a checkout never makes or reads it.`,
+      },
+      shortcutsSecret: {
+        service: SHORTCUTS_SECRET_SERVICE,
+        account: SHORTCUTS_SECRET_ACCOUNT,
+        keychain: 'login',
+        extension: SHORTCUTS_IN_APP,
+        description: `Offlane's extension for Shortcuts answers the challenge as the launcher does, with a secret of its own, never the app's or the launcher's. It is kept the same way: 32 bytes made by a packaged core the first time it runs, in one generic-password item of the person's login keychain with service ${SHORTCUTS_SECRET_SERVICE} and account ${SHORTCUTS_SECRET_ACCOUNT}, whose access list trusts the core and the extension at ${SHORTCUTS_IN_APP} inside Offlane.app by designated requirement (the app's identifier with .shortcuts after it). The extension reads it without a dialog and never makes, changes or removes it. Erasing Offlane's data replaces it. Let in, it holds only the shortcuts scope and the tool list: files are handed over as bytes with shortcuts.give and shortcuts.write, a run is started with shortcuts.runRecipe, shortcuts.runTool or shortcuts.getText, followed with shortcuts.wait until it has ended, its results read with shortcuts.read, and the task ended with shortcuts.end.`,
       },
     },
     methods,

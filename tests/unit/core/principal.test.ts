@@ -33,10 +33,11 @@ const neverGranted: Scope[] = [
   'launcher',
   'usage',
   'account',
+  'shortcuts',
 ];
 
 test('the scope list is fixed, with no wildcards', () => {
-  assert.equal(scopes.length, 18);
+  assert.equal(scopes.length, 19);
   assert.equal(new Set(scopes).size, scopes.length);
   for (const scope of scopes) assert.match(scope, /^[a-z]+(\.[a-z]+)?$/);
   for (const odd of ['*', 'launcher.*', '', 'LAUNCHER', null, 1, 'toString']) {
@@ -72,11 +73,13 @@ test('a new grant’s defaults leave downloads off and are all grantable', () =>
   }
 });
 
-test('the app holds everything but naming files by path', () => {
+test('the app holds everything but naming files by path and Shortcuts’ actions', () => {
   const app = scopesFor({ kind: 'app' }, ['nothing']);
   assert.equal(app.has('files.granted'), false);
   assert.equal(mayHold({ kind: 'app' }, 'files.granted'), false);
-  assert.equal(app.size, scopes.length - 1);
+  assert.equal(app.has('shortcuts'), false);
+  assert.equal(mayHold({ kind: 'app' }, 'shortcuts'), false);
+  assert.equal(app.size, scopes.length - 2);
   assert.ok(app.has('launcher'));
   assert.ok(app.has('grants.manage'));
 });
@@ -135,5 +138,48 @@ test('each client kind must prove the right program, and grants a key', () => {
   for (const [kind, rule] of Object.entries(clientRules)) {
     if (rule.principal === 'app') assert.equal(rule.peer, 'offlane', kind);
     if (rule.peer === 'bridge') assert.equal(rule.principal, 'grant', kind);
+  }
+});
+
+test('Shortcuts’ extension holds its own actions and the catalogue alone', () => {
+  const shortcuts: Principal = { kind: 'shortcuts' };
+  assert.deepEqual([...scopesFor(shortcuts, [...scopes])].sort(), [
+    'catalog.read',
+    'shortcuts',
+  ]);
+  for (const scope of scopes) {
+    assert.equal(
+      mayHold(shortcuts, scope),
+      scope === 'shortcuts' || scope === 'catalog.read',
+      scope,
+    );
+  }
+  // None of the person's data: not the launcher's, nor History, nor files.
+  for (const scope of [
+    'launcher',
+    'history',
+    'files.tokens',
+    'files.granted',
+    'settings',
+    'tools.run',
+    'jobs.all',
+  ] as const) {
+    assert.equal(mayHold(shortcuts, scope), false, scope);
+  }
+  // A launcher holds none of Shortcuts', either.
+  assert.equal(mayHold({ kind: 'launcher' }, 'shortcuts'), false);
+});
+
+test('Shortcuts’ extension must prove it is that extension, and becomes only it', () => {
+  assert.deepEqual(clientRule('shortcuts'), {
+    principal: 'shortcuts',
+    peer: 'shortcuts',
+    key: false,
+    accepted: true,
+  });
+  for (const [kind, rule] of Object.entries(clientRules)) {
+    if (kind === 'shortcuts') continue;
+    assert.notEqual(rule.principal, 'shortcuts', kind);
+    assert.notEqual(rule.peer, 'shortcuts', kind);
   }
 });

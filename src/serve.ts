@@ -100,6 +100,9 @@ export type ServeOptions = {
    *  client says it is the launcher; without it the launcher is turned
    *  away. */
   launcherSecret?: () => Promise<Uint8Array>;
+  /** The secret of Offlane's extension for Shortcuts, from its Keychain
+   *  item (see lifecycle/shortcutsSecret.ts), asked as the launcher's is. */
+  shortcutsSecret?: () => Promise<Uint8Array>;
   /** For tests: the temporary folder, the person's id and the system. */
   tmpdir?: string;
   uid?: number;
@@ -318,6 +321,7 @@ export async function serveCore(options: ServeOptions): Promise<Serving> {
       // Only a packaged core asks a launcher for its own secret's answer; a
       // development launcher proves itself with the development secret.
       launcherSecret: packaged ? options.launcherSecret : undefined,
+      shortcutsSecret: packaged ? options.shortcutsSecret : undefined,
       // A packaged core never reads or takes the development secret.
       devSecret: packaged ? undefined : () => devSecret,
       grants: (key) => core.grants.verifyKey(key),
@@ -465,6 +469,8 @@ export type ServeContext = {
   env?: Readonly<Record<string, string | undefined>>;
   /** The launcher's own secret, in a packaged core that has one. */
   launcherSecret?: () => Promise<Uint8Array>;
+  /** The extension for Shortcuts' secret, likewise. */
+  shortcutsSecret?: () => Promise<Uint8Array>;
 };
 
 /** Serves the core from its own process, as main.ts runs it. */
@@ -483,4 +489,5 @@ export const serveSocket = (
     onTurnedAway: context.turnedAway,
     env: context.env,
     launcherSecret: context.launcherSecret,
+    shortcutsSecret: context.shortcutsSecret,
   });
