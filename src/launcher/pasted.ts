@@ -124,6 +124,11 @@ export class CopiedThings {
     this.used = this.from.changeCount();
   }
 
+  /** The change count of what was pasted last, if it is known. */
+  pastedCount(): number | null {
+    return this.used;
+  }
+
   clear(): void {
     this.show += 1;
   }
