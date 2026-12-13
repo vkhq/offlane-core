@@ -4690,6 +4690,10 @@ export function createLauncherService(
       .catch((error) =>
         console.error('[launcher] Snippets couldn’t be read:', error),
       );
+    // The recipes and projects kept are found from the first search,
+    // however Offlane was started: `warm` runs only for a start at login.
+    void recipeRows.refresh();
+    void projectRows.refresh();
     settingsOptions.start();
     void pad.start();
     finderWarmUp.start();

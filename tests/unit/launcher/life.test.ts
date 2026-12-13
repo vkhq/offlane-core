@@ -40,7 +40,9 @@ import {
 } from '../../../src/launcher/life';
 import type { LauncherService } from '../../../src/launcher';
 import { INDEX_WORKER_FILE } from '../../../src/launcher/fileIndex/client';
+import { RecipeStore } from '../../../src/recipes/store';
 import { REAL_ENTRY, startIndexChild } from '../../fakes/indexChild';
+import { realTools } from '../recipes/tools';
 
 let home = '';
 before(async () => {
@@ -305,10 +307,13 @@ let made = 0;
 
 /**
  * The core as its own process puts it together: the launcher's service on,
- * with no screen, starting with the core. `prepare` runs before that start.
+ * with no screen, starting with the core. `prepare` runs before that start;
+ * `dir` is another's, to start again on what it kept.
  */
-function headless(prepare: (core: Core, dir: string) => void): Headless {
-  const dir = path.join(home, `c${(made += 1)}`);
+function headless(
+  prepare: (core: Core, dir: string) => void,
+  dir = path.join(home, `c${(made += 1)}`),
+): Headless {
   mkdirSync(path.join(dir, 'userData'), { recursive: true });
   const shown: string[] = [];
   const clip = { text: '' };
@@ -586,6 +591,38 @@ describe(
       // Warming again changes nothing.
       await launcher.service.warm();
       assert.equal(launcher.activity().clipboardHistory, 'on');
+    });
+
+    test('recipes and projects kept are found after any start, not only one at login', async () => {
+      const first = headless(() => {});
+      await launcherOf(first.core).service.projects.save({
+        name: 'Book launch',
+      });
+      await first.core.shutdown();
+      // The core here has no tools, so the recipe is kept with the real ones.
+      const recipes = new RecipeStore({
+        database: new LauncherDatabase({
+          dir: path.join(first.dir, 'userData', 'launcher'),
+          sealer,
+        }),
+        tools: realTools,
+      });
+      await recipes.save({
+        v: 1,
+        name: 'Phone videos',
+        steps: [{ toolId: 'mute-video', values: {} }],
+        end: { save: { folder: first.dir }, name: 'Clip' },
+      });
+      recipes.stop();
+      // Started again as by hand or after an update: never warmed.
+      const { core } = headless(() => {}, first.dir);
+      const { service } = launcherOf(core);
+      const finds = (query: string) =>
+        service
+          .search({ requestId: 1, query })
+          .items.some(({ item }) => item.title === query);
+      assert.ok(await until(() => finds('Book launch')), 'the project');
+      assert.ok(await until(() => finds('Phone videos')), 'the recipe');
     });
 
     test('warming a launcher turned off does nothing', async () => {

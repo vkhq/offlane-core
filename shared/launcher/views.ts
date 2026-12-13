@@ -37,6 +37,9 @@ export interface ListView {
   title: string;
   sections: ViewSection[];
   searchPlaceholder?: string;
+  /** Said in place of the rows while there are none and nothing is typed:
+   *  how to make the first. */
+  empty?: string;
   /** Main searches it (`launcher:view-search`), as what is typed changes;
    *  otherwise the page filters its rows. */
   search?: 'main';

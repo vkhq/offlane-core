@@ -278,6 +278,8 @@ export class ProjectRows {
     const pushed = this.deps.views.push({
       type: 'list',
       title: PROJECTS_COMMAND.title,
+      empty:
+        'No projects yet. Run New Project, or Save as Project to keep what is open now.',
       sections: this.sections(),
     });
     this.listed = pushed.viewId;
@@ -289,15 +291,7 @@ export class ProjectRows {
     const items = [...this.projects]
       .sort((a, b) => Number(b.id === current) - Number(a.id === current))
       .map((project) => projectItem(project, project.id === current));
-    return [
-      {
-        title:
-          items.length === 0
-            ? 'No projects yet. Run New Project, or Save as Project to keep what is open now.'
-            : undefined,
-        items,
-      },
-    ];
+    return [{ items }];
   }
 
   /** Save as Project: what is open now, to untick and keep. */
