@@ -133,6 +133,7 @@ const PRIOR: Record<Source, number> = {
   'qr-code': 0,
   pad: 0,
   phrase: 0,
+  reshape: 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
   tool: 0,
@@ -166,6 +167,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   'qr-code': 13,
   pad: 12,
   phrase: 8,
+  reshape: 13,
 };
 
 /** The order of scored items: by score, then kind, then title, so the
