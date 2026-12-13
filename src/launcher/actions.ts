@@ -158,6 +158,7 @@ import type { SaidMoment } from '../../shared/recordings/said';
 import type { QrCodes } from './features/qrCode';
 import type { ReadAloud } from './features/readAloud';
 import type { QuickAddView } from './features/quickAdd';
+import type { AgendaRows } from './features/agenda';
 import type { Timers } from './features/timers';
 import type { PhraseRows } from './system/phrases';
 import type { ProcessLists } from './system/processLists';
@@ -325,6 +326,8 @@ export interface ActionDeps {
   /** Quick Add's view and its rows out now. Without it nothing is added
    *  here. */
   quickAdd?: Pick<QuickAddView, 'open' | 'has' | 'actions' | 'run'>;
+  /** The Agenda's view and rows. Without it no event is listed here. */
+  agenda?: Pick<AgendaRows, 'open' | 'has' | 'actions' | 'run'>;
   /** Read Aloud, and its pause, stop and speed. Without it nothing is
    *  read aloud here. */
   readAloud?: Pick<ReadAloud, 'start' | 'pauseOrResume' | 'stop' | 'speed'>;
@@ -479,6 +482,7 @@ const knownTo = (deps: ActionDeps): KnownIds => ({
     deps.scripts.has(id) ||
     (deps.translate?.has(id) ?? false) ||
     (deps.quickAdd?.has(id) ?? false) ||
+    (deps.agenda?.has(id) ?? false) ||
     (deps.characters?.has(id) ?? false) ||
     (deps.screenshots?.has(id) ?? false) ||
     (deps.menuSearch?.has(id) ?? false) ||
@@ -660,6 +664,11 @@ export async function runItem(
   if (run.kind === 'quick-add') {
     if (!deps.quickAdd) throw new Error('That isn’t offered');
     return deps.quickAdd.run(run);
+  }
+  // Nor is what is done to the person's events.
+  if (run.kind === 'agenda') {
+    if (!deps.agenda) throw new Error('That isn’t offered');
+    return deps.agenda.run(run);
   }
   // What is translated is no one's to learn from; a saved pair's use is
   // learnt once its view has opened.
@@ -1318,6 +1327,10 @@ export function listActions(
   if (item.kind === 'quick-add') {
     if (!deps.quickAdd) throw new Error('Unknown item');
     return deps.quickAdd.actions(item);
+  }
+  if (item.kind === 'agenda') {
+    if (!deps.agenda) throw new Error('Unknown item');
+    return deps.agenda.actions(item);
   }
   if (item.kind === 'character') {
     if (!deps.characters) throw new Error('Unknown item');
@@ -2153,6 +2166,9 @@ async function runCommand(
     case 'command:quick-add':
       if (!deps.quickAdd) throw new Error('That isn’t offered');
       return deps.quickAdd.open();
+    case 'command:agenda':
+      if (!deps.agenda) throw new Error('That isn’t offered');
+      return deps.agenda.open();
     case 'command:character-finder':
       if (!deps.characters) throw new Error('That isn’t offered');
       return deps.characters.open();

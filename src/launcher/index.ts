@@ -246,6 +246,8 @@ import { PadRows } from '../pad/rows';
 import { type AppSettings, BACKUP_JOB, Backups } from './features/backup';
 import { Translate, type TranslationEngine } from './features/translate';
 import { QuickAddView } from './features/quickAdd';
+import { AgendaRows } from './features/agenda';
+import type { Agenda } from '../agenda/agenda';
 import type { QuickAdd } from '../agenda/quickAdd';
 import { browserFor } from '../../shared/launcher/browserTab';
 import { Characters } from './features/characters';
@@ -762,6 +764,9 @@ export interface LauncherServiceDeps {
   /** The core's Quick Add, for its view in the launcher. Without it
    *  nothing is added there. */
   quickAdd?: Pick<QuickAdd, 'preview' | 'add' | 'undo' | 'latest'>;
+  /** The core's Agenda, for its view and the Next Event row. Without it
+   *  no event is listed. */
+  agenda?: Pick<Agenda, 'week' | 'allow'>;
   /** The launcher's native module: the app in front, Automation. */
   native: () => LauncherNative | null;
   /** The core's one input monitor, which the launcher's features share
@@ -3212,6 +3217,16 @@ export function createLauncherService(
         locale: deps.locale,
       })
     : undefined;
+  // The Agenda, in a view of its own, and the next event in main search.
+  const agendaRows = deps.agenda
+    ? new AgendaRows({
+        agenda: deps.agenda,
+        views,
+        fx,
+        locale: deps.locale,
+        log: (message) => console.error(`[agenda] ${message}`),
+      })
+    : undefined;
   // Translate, in a view of its own; nothing translated is kept.
   const translate = new Translate({
     engine: deps.translation ?? {
@@ -4015,6 +4030,7 @@ export function createLauncherService(
     scripts,
     translate,
     quickAdd: quickAddView,
+    agenda: agendaRows,
     characters,
     screenshots,
     appControl,
@@ -4226,6 +4242,7 @@ export function createLauncherService(
     scripts.clear();
     translate.clear();
     quickAddView?.clear();
+    agendaRows?.clear();
     characters.clear();
     screenshots.clear();
     menuSearch.clear();
@@ -4309,6 +4326,7 @@ export function createLauncherService(
     scripts.stop();
     translate.stop();
     quickAddView?.clear();
+    agendaRows?.clear();
     travel.clear();
     phrases.clear();
     screenText.stop();
@@ -5124,6 +5142,7 @@ export function createLauncherService(
             ...trace.time('translate', () => translate.search(text)),
             ...trace.time('windows', () => windows.search(text)),
             ...trace.time('travel', () => travel.search(text)),
+            ...trace.time('agenda', () => agendaRows?.search(text) ?? []),
             ...trace.time('recipes', () => recipeRows.search(text)),
             ...trace.time('account', () =>
               accountRows(text, {

@@ -103,6 +103,8 @@ import { addRecipeMethods } from './methods/recipes';
 import { addAppRecipeMethods } from './methods/recipesForApps';
 import { addRuleMethods } from './methods/rules';
 import { addAgendaMethods } from './methods/agenda';
+import { addAgendaScreenMethods } from './methods/agendaScreens';
+import { EventAlerts } from './agenda/alerts';
 import { addCaptureMethods } from './methods/capture';
 import { addCaptureCardMethods } from './methods/captureCard';
 import { CaptureCards } from './capture/card';
@@ -1650,6 +1652,27 @@ export function composeCore(options: ComposeOptions): Core {
     log: (message) => console.error(`[agenda] ${message}`),
   });
   addAgendaMethods(registry, { agenda });
+  // The notification before an event, and the menu bar line: both off
+  // until the person turns them on. Join opens only a checked call link;
+  // Record This Meeting opens the recorder, which waits for the person.
+  const eventAlerts = new EventAlerts({
+    file: path.join(userData, 'agenda-alerts.json'),
+    agenda,
+    make: (options) => electron.notifier.make(options),
+    open: (url) => (options.open ?? macOpen)([url]),
+    record: () => {
+      screens
+        .carryOut([{ kind: 'openWindow', window: 'meeting' }])
+        .catch((error: unknown) => {
+          console.error('[agenda] the recorder couldn’t be opened:', error);
+        });
+    },
+    log: (message) => console.error(`[agenda] ${message}`),
+  });
+  eventAlerts.start().catch((error: unknown) => {
+    console.error('[agenda] alerts couldn’t start:', error);
+  });
+  addAgendaScreenMethods(registry, { agenda, alerts: eventAlerts });
   // Quick Add: a typed line made into a reminder, an event or a Pad page.
   // Reminders access is asked for only as the person makes their first.
   const remindersHelper = helperReminders(runHelper);
@@ -1834,6 +1857,8 @@ export function composeCore(options: ComposeOptions): Core {
         },
         // Quick Add's view: the core's own, shared with its methods.
         quickAdd,
+        // The Agenda's view and the Next Event row: the core's own Agenda.
+        agenda,
         // Translate in the launcher runs on the engine a tool with no
         // choice of its own would: macOS's where it can, else Mozilla's
         // with the models downloaded.
@@ -2313,6 +2338,7 @@ export function composeCore(options: ComposeOptions): Core {
     // start keeps it.
     step('screen recordings', () => screenRecordings.close());
     step('break nudges', () => breaks.close());
+    step('event alerts', () => eventAlerts.close());
     // Toolkit installs stop, and start again next time.
     step('toolkits', () => toolkits.suspendAll());
     // So do engine downloads, keeping what they had.

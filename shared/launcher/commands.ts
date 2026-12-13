@@ -22,6 +22,7 @@ import {
 import { isQrId, QR_CODE_COMMAND, WIFI_QR_COMMAND } from './qrCode';
 import { READ_ALOUD_COMMANDS } from './readAloud';
 import { isQuickAddId, QUICK_ADD_COMMAND } from './quickAdd';
+import { AGENDA_COMMAND, isAgendaId } from '../agenda/screens';
 import { IDLE_CLOSER_COMMAND } from './idleCloser';
 import { WORK_SESSION_COMMANDS } from './workSessions';
 import { SHELF_COMMANDS } from './shelf';
@@ -211,6 +212,7 @@ export const APP_COMMANDS = [
   WIFI_QR_COMMAND,
   ...READ_ALOUD_COMMANDS,
   QUICK_ADD_COMMAND,
+  AGENDA_COMMAND,
   IDLE_CLOSER_COMMAND,
   ...WORK_SESSION_COMMANDS,
   ...SHELF_COMMANDS,
@@ -548,6 +550,8 @@ export const ITEM_ACTIONS = {
   'quick-add': ['add', 'undo'],
   // A passage found in a recording: ↵ opens it at that moment.
   said: SAID_ACTIONS,
+  // An event: ↵ joins its call, where it has one.
+  agenda: ['join-call', 'record-meeting', 'allow-calendar'],
 } as const satisfies Record<CheckedKind, readonly ActionId[]>;
 
 /**
@@ -596,6 +600,7 @@ export const SECONDARY_ACTION: Record<CheckedKind, ActionId | null> = {
   process: null,
   'quick-add': null,
   said: null,
+  agenda: 'record-meeting',
 };
 
 /** What ⌘↵ does to an item, if it has that action: a run's row offers only
@@ -735,6 +740,9 @@ const ACTION_TITLES: Record<ActionId, string> = {
   'open-moment': 'Play from Here',
   'leave-out': 'Leave Out of Search',
   'show-more': 'Show More',
+  'join-call': 'Join Call',
+  'record-meeting': 'Record This Meeting',
+  'allow-calendar': 'Allow Calendar',
 };
 
 /** The actions that copy an answer that is a colour, and the format each
@@ -1013,7 +1021,9 @@ export type CheckedItem =
   /** A row of Quick Add's view, while it is open. */
   | { kind: 'quick-add'; itemId: string }
   /** A row of Search Recordings, while main has it out. */
-  | { kind: 'said'; itemId: string };
+  | { kind: 'said'; itemId: string }
+  /** A row of the Agenda, while main has it out. */
+  | { kind: 'agenda'; itemId: string };
 
 /** A run request that passed the checks. */
 export type CheckedRun = CheckedItem & {
@@ -1150,6 +1160,10 @@ export function checkItemId(
   // Quick Add's rows: the ones main has in a view now.
   if (isQuickAddId(itemId)) {
     return known.has(itemId) ? { kind: 'quick-add', itemId } : null;
+  }
+  // The Agenda's rows: the ones main has out now.
+  if (isAgendaId(itemId)) {
+    return known.has(itemId) ? { kind: 'agenda', itemId } : null;
   }
   // Two languages saved as a command: one main still keeps.
   const pair = pairOf(itemId);
