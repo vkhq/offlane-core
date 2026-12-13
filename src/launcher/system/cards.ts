@@ -25,6 +25,7 @@ import { CAME_FROM } from './cameFrom';
 import { WAKES } from './wakes';
 import { CRASHES } from './crashes';
 import { INTEL_APPS } from './intelApps';
+import { NEARBY } from './nearby';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -55,4 +56,5 @@ export const CARDS: readonly Card[] = [
   WAKES,
   CRASHES,
   INTEL_APPS,
+  NEARBY,
 ];
