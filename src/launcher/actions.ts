@@ -1330,7 +1330,9 @@ export function listActions(
     const row = deps.held.lookup(item.itemId);
     // The row itself runs: ↵ does it, and ⌘↵ opens it to adjust first.
     const actions = describeActions(item).map((action) =>
-      action.id === 'do' && row?.toolId && row.does === 'run'
+      action.id === 'do' &&
+      row?.does === 'run' &&
+      (row.toolId || row.recipe || row.again)
         ? { ...action, title: row.title }
         : action,
     );

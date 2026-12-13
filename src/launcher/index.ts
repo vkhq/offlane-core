@@ -3178,6 +3178,18 @@ export function createLauncherService(
       });
   recipes.onChange(({ erased }) => {
     void recipeRows.refresh();
+    // A rule whose recipe was deleted turns off. With them all erased, the
+    // rules went too.
+    if (!erased) {
+      recipes
+        .list()
+        .then((kept) =>
+          folderRules.recipesKept(new Set(kept.map(({ id }) => id))),
+        )
+        .catch((error) =>
+          console.error('[launcher] The folder rules didn’t follow:', error),
+        );
+    }
     // A recipe deleted leaves Finder's menu, and one renamed is shown by
     // its new name; with them all erased (a reset) none is left. Otherwise
     // only once every recipe was read: one that couldn't be may be back.

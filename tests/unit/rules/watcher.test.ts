@@ -27,6 +27,7 @@ import {
   FolderRules,
   type FolderRulesDeps,
   lookFolder,
+  RECIPE_DELETED,
 } from '../../../src/rules/watcher';
 import type { RecipeRunView } from '../../../shared/recipes/run';
 import type { Recipe } from '../../../shared/recipes/types';
@@ -606,6 +607,22 @@ describe('a folder that can’t be reached', () => {
     assert.equal(view.state, 'off');
     const [action] = (await t.rules.log()).actions;
     assert.equal(action.error, 'That recipe isn’t there any more');
+  });
+
+  test('told its recipe was deleted, the rule stops at once, without a notification', async () => {
+    const t = setUp();
+    await t.rules.start();
+    const rule = await t.saveRule();
+    await t.rules.recipesKept(new Set([RECIPE]));
+    assert.equal((await t.view(rule.id)).state, 'watching');
+    await t.rules.recipesKept(new Set());
+    const view = await t.view(rule.id);
+    assert.equal(view.state, 'off');
+    assert.equal(view.rule.on, false);
+    assert.equal(view.note, RECIPE_DELETED);
+    assert.deepEqual(t.told, []);
+    await t.arrive('clip.mov');
+    assert.deepEqual(t.runner.state.started, []);
   });
 });
 
