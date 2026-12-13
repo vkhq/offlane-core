@@ -79,6 +79,20 @@ static NSString *SetsTitleOf(AXUIElementRef window) {
   return title;
 }
 
+// The file a window shows, as a path, where the app says (AXDocument, a
+// file URL); nil for a window with no document, or one not on disk.
+static NSString *SetsDocumentOf(AXUIElementRef window) {
+  CFTypeRef value = nullptr;
+  NSString *found = nil;
+  if (AXUIElementCopyAttributeValue(window, kAXDocumentAttribute, &value) == kAXErrorSuccess && value &&
+      CFGetTypeID(value) == CFStringGetTypeID()) {
+    NSURL *url = [NSURL URLWithString:(__bridge NSString *)value];
+    if (url.isFileURL && url.path.length > 0) found = [url.path copy];
+  }
+  if (value) CFRelease(value);
+  return found;
+}
+
 // Whether an element is a standard window: not a sheet, a panel or a
 // drawer, which a layout doesn't place.
 static bool SetsIsStandard(AXUIElementRef window) {
@@ -107,7 +121,7 @@ static CFArrayRef SetsCopyWindows(pid_t pid) {
 }
 
 // appWindows(): [{ pid, bundleId, name, windows: [{ title, x, y, width,
-// height, minimised, fullScreen }] }] for each app with a place in the Dock
+// height, minimised, fullScreen, document? }] }] for each app with a place in the Dock
 // that isn't hidden. A window's place in its list is how setAppWindowFrame
 // finds it again. Empty without Accessibility.
 static napi_value AppWindows(napi_env env, napi_callback_info info) {
@@ -139,6 +153,8 @@ static napi_value AppWindows(napi_env env, napi_callback_info info) {
           SetsRect(env, one, frame);
           napi_set_named_property(env, one, "minimised", SetsBool(env, SetsIsTrue(window, kAXMinimizedAttribute)));
           napi_set_named_property(env, one, "fullScreen", SetsBool(env, SetsIsTrue(window, CFSTR("AXFullScreen"))));
+          NSString *document = SetsDocumentOf(window);
+          if (document) napi_set_named_property(env, one, "document", SetsString(env, document));
           total++;
         }
         napi_set_element(env, own, (uint32_t)i, one);

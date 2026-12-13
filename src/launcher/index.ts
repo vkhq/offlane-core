@@ -185,7 +185,7 @@ import {
 } from './facts';
 import { AppControl } from './features/appControl';
 import { AppRemover } from './features/appRemover';
-import { runAppleScript } from './applescript';
+import { runAppleScript, runOsascript } from './applescript';
 import { parseLoginItems } from '../../shared/tidy/apps';
 import { AppTidy, findAppsWithIds } from '../tidy/apps';
 import { DuplicateFinder } from '../tidy/duplicates';
@@ -263,6 +263,7 @@ import {
   type ProjectMenuLine,
 } from '../../shared/projects/launcher';
 import { ProjectOpener } from '../projects/opener';
+import { ProjectSaver } from '../projects/saver';
 import { ProjectStore } from '../projects/store';
 import { FileFinder } from './fileFinder';
 import { ProjectRows } from './features/projects';
@@ -4012,6 +4013,17 @@ export function createLauncherService(
     workLists: () => store.workSessions().lists.map(({ name }) => name),
     learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
     pins: () => pins.state(),
+    // Save as Project reads what is open; never in the tests' hidden mode.
+    saver: new ProjectSaver({
+      native: () => (deps.hidden ? null : deps.native()),
+      trusted: () => face.trusted(false),
+      store: projects,
+      views,
+      run: runOsascript,
+      nameOf: (bundleId) =>
+        apps?.list().find((app) => app.bundleId === bundleId)?.name ?? null,
+      ownBundleId: brand.appBundleId,
+    }),
   });
   projects.onChange(() => {
     void projectRows.refresh().then(() => face.syncMenuBar());

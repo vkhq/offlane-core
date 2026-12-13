@@ -29,6 +29,7 @@ import {
 import { projectIdOfItem, type Project } from '../../../shared/projects/types';
 import { recipeItemId } from '../../../shared/recipes/launcher';
 import type { ProjectOpener } from '../../projects/opener';
+import type { ProjectSaver } from '../../projects/saver';
 import type { ProjectStore } from '../../projects/store';
 import type { Views } from '../views';
 
@@ -52,6 +53,8 @@ export interface ProjectRowsDeps {
   /** The Work Session lists kept, by name. */
   workLists: () => string[];
   learnt: () => Omit<RankContext, 'now'>;
+  /** Save as Project's form; without it, it isn't offered. */
+  saver?: Pick<ProjectSaver, 'form'>;
   pins: () => { pinned: readonly string[]; hidden: readonly string[] };
   now?: () => number;
 }
@@ -246,6 +249,12 @@ export class ProjectRows {
         },
       ],
     });
+  }
+
+  /** Save as Project: what is open now, to untick and keep. */
+  saveForm(): Promise<RunResult> {
+    if (!this.deps.saver) throw new Error('That isn’t offered');
+    return this.deps.saver.form();
   }
 
   /** New Project. */
