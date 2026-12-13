@@ -78,6 +78,8 @@ export const IPC = {
   sessionsAddFile: 'sessions:add-file',
   sessionsPreview: 'sessions:preview',
   mediaPlay: 'media:play',
+  // An editor's picture, whole, as its bytes.
+  mediaPicture: 'media:picture',
   mediaCancelPlay: 'media:cancel-play',
   mediaFrame: 'media:frame',
   mediaWaveform: 'media:waveform',

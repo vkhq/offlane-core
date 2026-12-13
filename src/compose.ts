@@ -161,6 +161,7 @@ import {
   MediaPrepares,
   mediaSources,
 } from './methods/media';
+import { addPictureMethods } from './methods/pictures';
 import { addPdfMethods, type PdfMethods } from './methods/pdf';
 import { addMeetingMethods } from './methods/meetings';
 import { addRecordingMethods } from './methods/recordings';
@@ -1202,6 +1203,11 @@ export function composeCore(options: ComposeOptions): Core {
     ...mediaFrom,
     pageOpen: options.pageOpen,
     prepares,
+  });
+  // A picture an editor shows whole. Its copies go with the playback ones.
+  addPictureMethods(registry, {
+    ...mediaFrom,
+    cacheDir: path.join(userData, 'playback', 'pictures'),
   });
 
   // A result's files, and moving them to the Trash.
