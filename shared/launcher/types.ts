@@ -79,7 +79,9 @@ export type Source =
   /** A row of Quick Add's view. */
   | 'quick-add'
   /** A passage of Search Recordings, handed out while its view is open. */
-  | 'said';
+  | 'said'
+  /** An event of the Agenda, handed out while main has it out. */
+  | 'agenda';
 
 /** What can be done to an item: a tool opens (now, or in a background
  *  tab), a command runs, an app opens, shows in Finder, has its path
@@ -220,7 +222,10 @@ export type ActionId =
   | 'open-activity-board'
   | 'open-moment'
   | 'leave-out'
-  | 'show-more';
+  | 'show-more'
+  | 'join-call'
+  | 'record-meeting'
+  | 'allow-calendar';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be

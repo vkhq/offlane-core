@@ -89,7 +89,7 @@ export type Effect =
 
 /** The app's own windows a command opens: the Activity Board, and Disk
  *  Tidy. */
-export type AppWindow = 'activity' | 'tidy';
+export type AppWindow = 'activity' | 'tidy' | 'meeting';
 
 /** What a call did, and what is left for the screen to do. */
 export interface Acted<T> {
