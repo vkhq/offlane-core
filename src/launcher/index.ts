@@ -315,6 +315,14 @@ import {
 import { localAddresses } from '../../shared/system/network';
 import { awakeWhyFeature } from './system/awakeWhy';
 import { TopList } from './features/top';
+import { FixSomething } from './features/fixSomething';
+import { fixFeature } from './system/fix';
+import { HiddenSwitches } from './features/hiddenSwitches';
+import { switchesFeature } from './system/switches';
+import { readDefault, runDefaults } from '../system/defaults';
+import { MacSlow, readBoardOnce } from './features/macSlow';
+import { slowFeature } from './system/slow';
+import { slowReadingOf } from '../../shared/system/slow';
 import {
   type ReadSystemShortcuts,
   SystemHotkeys,
@@ -358,6 +366,7 @@ import {
   runProgram,
 } from '../system/processes';
 import { PS_FILE, PS_USAGE_ARGS, readPsUsage } from '../../shared/system/top';
+import { KILLALL_FILE } from '../../shared/system/fixes';
 import {
   PMSET_ASSERTION_ARGS,
   PMSET_FILE,
@@ -1818,6 +1827,74 @@ export function createLauncherService(
     views,
     copy: (text) => fx.add({ kind: 'copy', text }),
   });
+  // Fix Something: a stuck part of macOS restarted by its programs' names,
+  // from a fixed table, as the person's own user. In the tests' hidden mode
+  // nothing is read or ended.
+  const openSettingPane = async (url: string): Promise<RunResult> => {
+    await fx.now({ kind: 'open', url });
+    return { kind: 'done', hide: true };
+  };
+  const fixSomething = new FixSomething({
+    running: async (programs) => {
+      if (deps.hidden) return [];
+      const all = await machine.list({ scripts: false });
+      return all
+        .filter((one) => one.uid === uid && programs.includes(one.name))
+        .map(({ pid }) => pid);
+    },
+    restart: async (program) => {
+      if (deps.hidden) return;
+      await runProgram(KILLALL_FILE, [program], {
+        timeoutMs: READ_LIMIT_MS,
+        maxBytes: 64 * 1024,
+      });
+    },
+    openSetting: openSettingPane,
+    views,
+  });
+  // Hidden Switches: settings only Terminal reaches, from a fixed table,
+  // with what each key held before it first changed kept by the store. In
+  // the tests' hidden mode nothing is read, written or restarted.
+  const hiddenSwitches = new HiddenSwitches({
+    read: async (one) => {
+      if (deps.hidden) throw new Error('Nothing is run here');
+      return readDefault(one);
+    },
+    write: async (args) => {
+      if (deps.hidden) return false;
+      return (await runDefaults(args)).code === 0;
+    },
+    restart: async (program) => {
+      if (deps.hidden) return;
+      await runProgram(KILLALL_FILE, [program], {
+        timeoutMs: READ_LIMIT_MS,
+        maxBytes: 64 * 1024,
+      });
+    },
+    kept: {
+      get: () => store.switches(),
+      set: (kept) => store.saveSwitches(kept),
+    },
+    views,
+  });
+  // My Mac Is Slow: the Mac read once, as the Activity Board reads it, and
+  // what is wrong said in a sentence. In the tests' hidden mode nothing is
+  // read, and the Mac is never restarted.
+  const macSlow = new MacSlow({
+    read: async () => {
+      if (deps.hidden) throw new Error('Nothing is read here');
+      const live = await readBoardOnce(activity);
+      return slowReadingOf(live, upSeconds() * 1000);
+    },
+    openTop: () => topList.open(),
+    openTidy: () => system.run('command:system-disk-tidy'),
+    openBoard: () => system.run('command:system-activity-board'),
+    restart: async () =>
+      deps.hidden
+        ? { kind: 'done', hide: false }
+        : system.run('command:system-restart'),
+    views,
+  });
   // Every list of processes, as the launcher's actions reach their rows.
   const processLists = new ProcessLists([
     portsList,
@@ -1826,6 +1903,9 @@ export function createLauncherService(
     sleepHolders,
     killByName,
     networkUseList,
+    fixSomething,
+    hiddenSwitches,
+    macSlow,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -1841,6 +1921,9 @@ export function createLauncherService(
     sleepHolders.clear();
     killByName.clear();
     networkUseList.clear();
+    fixSomething.clear();
+    hiddenSwitches.clear();
+    macSlow.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -1975,6 +2058,12 @@ export function createLauncherService(
         run: deps.hidden ? nothingRun : runProgram,
         views,
       }),
+      fix: fixFeature({
+        open: (part) => fixSomething.open(part),
+        openSetting: openSettingPane,
+      }),
+      switches: switchesFeature((first) => hiddenSwitches.open(first)),
+      slow: slowFeature(() => macSlow.open()),
     },
     locale: deps.locale,
   });

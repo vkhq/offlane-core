@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The lists that name the Mac's processes (Ports, Top, What's Keeping My
-// Mac Awake, Until Something Finishes), as the launcher's actions reach
-// them. Each list hands out its own rows, each under a random id made for
-// one show of the panel (newProcessRowId), and says what each offers; this
-// only finds the list a row belongs to. Where a press came from is passed
-// on, so a list can refuse to end a process for anything but a press in
-// the panel. No Electron import, so unit tests load it.
+// Mac Awake, Until Something Finishes) or change the Mac (Fix Something,
+// Hidden Switches, My Mac Is Slow), as the launcher's actions reach them.
+// Each list hands out its own rows, each under a random id made for one
+// show of the panel (newProcessRowId), and says what each offers; this only
+// finds the list a row belongs to. Where a press came from is passed on, so
+// a list can refuse to end a process, or change the Mac, for anything but a
+// press in the panel. No Electron import, so unit tests load it.
 import { randomUUID } from 'node:crypto';
 
 import type {

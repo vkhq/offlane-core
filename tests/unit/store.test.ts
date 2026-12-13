@@ -469,6 +469,7 @@ test('reset forgets everything, settings too, at once', () => {
     workSessions: { lists: [], running: null, history: [] },
     sound: { cycle: [], speakerVolume: null, micsMuted: false, saved: [] },
     windowSets: { layouts: [], commands: [] },
+    switches: [],
   });
   assert.deepEqual(store.getSettings(), {
     enabled: true,
