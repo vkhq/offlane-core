@@ -7,6 +7,7 @@ import {
   fixCommand,
   fixPartOf,
   fixPhrases,
+  fixVerb,
   KILLALL_FILE,
 } from '../../../shared/system/fixes';
 import { phraseItemId } from '../../../shared/launcher/systemPhrases';
@@ -55,7 +56,7 @@ export const fixFeature = (deps: {
       {
         id: LIST_ROW,
         source: 'phrase',
-        title: part ? `Restart ${part.title}…` : 'Fix Something…',
+        title: part ? `${fixVerb(part)} ${part.title}…` : 'Fix Something…',
         subtitle: part ? part.what : 'Restart a stuck part of macOS',
         ...(command && { command }),
         actions: ['run'],

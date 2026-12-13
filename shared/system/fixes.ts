@@ -5,11 +5,24 @@
 // what is typed only ever picks a row of the table, and is never passed
 // on. Sound, Bluetooth and the camera run as other users, so restarting
 // them needs an administrator: their rows open the setting instead. How a
-// restart went is told from the process numbers before and after. Pure:
-// no Electron, Node or React, so the unit tests load it.
+// restart went is told from the process numbers before and after. Quick
+// Look's previews and the fonts' caches are refreshed by their own
+// programs instead, also as the person's own user. Pure: no Electron, Node
+// or React, so the unit tests load it.
 
 /** What ends a part's programs by name: only the person's own. */
 export const KILLALL_FILE = '/usr/bin/killall';
+
+/** A program run to refresh a part, by its full path, with its
+ *  arguments. */
+export interface FixStep {
+  file: string;
+  args: readonly string[];
+}
+
+/** How long each step may take, and the most it may print. */
+export const FIX_STEP_LIMIT_MS = 30_000;
+export const FIX_STEP_MAX_BYTES = 256 * 1024;
 
 /** One part of macOS that can be fixed from the launcher. */
 export interface FixPart {
@@ -31,6 +44,12 @@ export interface FixPart {
   /** For a part that runs as another user: the setting opened in place of
    *  a restart. */
   setting?: string;
+  /** For a part refreshed rather than restarted: the programs run, in
+   *  turn, and what is said once they have. */
+  refresh?: readonly FixStep[];
+  refreshed?: string;
+  /** Phrases it is also found by, in lower case. */
+  also?: readonly string[];
 }
 
 /** Privacy & Security's camera list, where an app is let use the camera
@@ -103,6 +122,41 @@ export const FIX_PARTS: readonly FixPart[] = [
     back: 'when-used',
   },
   {
+    id: 'previews',
+    title: 'Previews',
+    named: 'Quick Look’s previews',
+    words: ['quick look', 'quicklook', 'previews', 'thumbnails'],
+    what: 'Clears the previews of files, so they are made again',
+    refresh: [
+      { file: '/usr/bin/qlmanage', args: ['-r'] },
+      { file: '/usr/bin/qlmanage', args: ['-r', 'cache'] },
+    ],
+    refreshed: 'Previews refreshed. Each is made again when it’s next shown',
+    also: [
+      'refresh previews',
+      'refresh quick look',
+      'reset quick look',
+      'qlmanage -r',
+      'qlmanage -r cache',
+    ],
+  },
+  {
+    id: 'fonts',
+    title: 'Fonts',
+    named: 'fonts',
+    words: ['fonts', 'font cache', 'font caches'],
+    what: 'Clears the fonts’ caches. Apps show it once opened again',
+    refresh: [{ file: '/usr/bin/atsutil', args: ['databases', '-removeUser'] }],
+    refreshed: 'Font caches cleared. Apps show it once they’re opened again',
+    also: [
+      'refresh fonts',
+      'clear font cache',
+      'clear font caches',
+      'reset font cache',
+      'atsutil databases -removeuser',
+    ],
+  },
+  {
     id: 'sound',
     title: 'Sound',
     named: 'sound',
@@ -141,6 +195,8 @@ const ASKED: readonly ((word: string) => string)[] = [
   (word) => `${word} is stuck`,
   (word) => `${word} frozen`,
   (word) => `${word} is frozen`,
+  (word) => `${word} broken`,
+  (word) => `${word} is broken`,
 ];
 
 /** The phrases that open the whole list. */
@@ -154,9 +210,12 @@ export const FIX_ANY = [
 
 /** Each phrase that names a part, with the part. */
 const NAMED: ReadonlyMap<string, FixPart> = new Map(
-  FIX_PARTS.flatMap((part) =>
-    part.words.flatMap((word) => ASKED.map((ask) => [ask(word), part])),
-  ),
+  FIX_PARTS.flatMap((part) => [
+    ...part.words.flatMap((word) =>
+      ASKED.map((ask): [string, FixPart] => [ask(word), part]),
+    ),
+    ...(part.also ?? []).map((phrase): [string, FixPart] => [phrase, part]),
+  ]),
 );
 
 /** Every phrase Fix Something is found by: the whole list's, then each
@@ -167,9 +226,19 @@ export const fixPhrases = (): string[] => [...FIX_ANY, ...NAMED.keys()];
 export const fixPartOf = (phrase: string): FixPart | null =>
   NAMED.get(phrase) ?? null;
 
-/** The terminal command a part's restart stands for. */
-export const fixCommand = (part: FixPart): string | undefined =>
-  part.programs ? `killall ${part.programs.join(' ')}` : undefined;
+/** The terminal command a part's restart or refresh stands for. */
+export function fixCommand(part: FixPart): string | undefined {
+  if (part.refresh) {
+    return part.refresh
+      .map(({ file, args }) => [file.split('/').at(-1), ...args].join(' '))
+      .join(' && ');
+  }
+  return part.programs ? `killall ${part.programs.join(' ')}` : undefined;
+}
+
+/** What is done to a part: "Refresh" or "Restart". */
+export const fixVerb = (part: FixPart): string =>
+  part.refresh ? 'Refresh' : 'Restart';
 
 /** How a restart went: it came back under a new number; it is still the
  *  same process, so it wasn't ended; it was ended and hasn't come back;
@@ -201,6 +270,13 @@ const capital = (text: string) =>
   /^[a-z]+(?:\s|$)/.test(text)
     ? text.charAt(0).toUpperCase() + text.slice(1)
     : text;
+
+/** What the person is told of a refresh: done, or that one of its
+ *  programs failed. */
+export const refreshText = (part: FixPart, ok: boolean): string =>
+  ok
+    ? (part.refreshed ?? `${capital(part.named)} refreshed`)
+    : `${capital(part.named)} couldn’t be refreshed`;
 
 /** What the person is told of how it went, plainly. */
 export function fixText(part: FixPart, outcome: FixOutcome): string {

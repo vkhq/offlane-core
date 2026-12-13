@@ -550,7 +550,11 @@ import {
   runProgram,
 } from '../system/processes';
 import { PS_FILE, PS_USAGE_ARGS, readPsUsage } from '../../shared/system/top';
-import { KILLALL_FILE } from '../../shared/system/fixes';
+import {
+  FIX_STEP_LIMIT_MS,
+  FIX_STEP_MAX_BYTES,
+  KILLALL_FILE,
+} from '../../shared/system/fixes';
 import {
   PMSET_ASSERTION_ARGS,
   PMSET_FILE,
@@ -2106,6 +2110,14 @@ export function createLauncherService(
         timeoutMs: READ_LIMIT_MS,
         maxBytes: 64 * 1024,
       });
+    },
+    refresh: async ({ file, args }) => {
+      if (deps.hidden) return true;
+      const out = await runProgram(file, args, {
+        timeoutMs: FIX_STEP_LIMIT_MS,
+        maxBytes: FIX_STEP_MAX_BYTES,
+      });
+      return out.code === 0;
     },
     openSetting: openSettingPane,
     views,
