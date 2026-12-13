@@ -173,8 +173,21 @@ export function programName(program: string): string {
   return name || program;
 }
 
+/** Programs that are in an app's folders without being part of an app a
+ *  person opens: Python runs as an app inside its own framework, and Xcode
+ *  carries command-line tools. */
+function carriedTool(program: string): boolean {
+  const app = program.indexOf('.app/');
+  const framework = program.indexOf('.framework/');
+  return (
+    (framework >= 0 && framework < app) ||
+    program.includes('.app/Contents/Developer/')
+  );
+}
+
 /** The outermost app a program is in, by its name; null if none. */
 export function appIn(program: string): string | null {
+  if (carriedTool(program)) return null;
   const part = program
     .split('/')
     .find((one) => one.endsWith('.app') && one.length > 4);
@@ -184,6 +197,7 @@ export function appIn(program: string): string | null {
 /** Whether a program is an app's own, not a helper inside it: the only
  *  app in its path, and right in its Contents/MacOS. */
 export function isAppProgram(program: string): boolean {
+  if (appIn(program) === null) return false;
   if (program.split('/').filter((one) => one.endsWith('.app')).length !== 1) {
     return false;
   }

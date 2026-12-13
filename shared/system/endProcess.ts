@@ -125,11 +125,13 @@ const HOLDERS =
 
 /** Whether a process holds others' work, and isn't ended for them. */
 const isHolder = (process: ProcessInfo) =>
-  process.isApp || HOLDERS.test(process.name);
+  // An app's helpers too: an editor's runs every extension, so ending it for
+  // a server one of them started would take the rest with it.
+  process.app !== null || HOLDERS.test(process.name);
 
 /**
  * The process that, ended, ends `pid` for good: the highest of its
- * parents that may be ended and isn't a shell, a terminal or an app. A
+ * parents that may be ended and isn't a shell, a terminal or part of an app. A
  * watcher such as nodemon, or npm, starts what it runs again; ending it
  * ends both. Null if `pid` isn't among `all`.
  */

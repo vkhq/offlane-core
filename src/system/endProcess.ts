@@ -60,19 +60,27 @@ export type EndNews =
 
 export type EndSignal = 'SIGTERM' | 'SIGKILL';
 
+/** What came of asking an app to quit. `not-an-app` is one macOS doesn't
+ *  list among the open apps, which can only be sent a signal; one that is
+ *  listed and couldn't be asked never is, as a signal skips its question
+ *  about unsaved work. */
+export type QuitAnswer = 'asked' | 'refused' | 'not-an-app';
+
 export interface ProcessEnderDeps {
   processes: Pick<Processes, 'list'>;
   /** The person's user number. */
   uid: number;
   /** Offlane's own processes, the app's and the core's, by number. */
   ownPids: () => ReadonlySet<number>;
-  /** Sends a process a signal; false where there is no such process. */
-  signal?: (pid: number, signal: EndSignal) => boolean;
-  /** Whether a process of that number is there. */
-  alive?: (pid: number) => boolean;
-  /** Asks an app to quit, as ⌘Q does, or by force; whether macOS took the
-   *  request. Without it an app is sent the signal, as any process. */
-  quitApp?: (pid: number, force: boolean) => boolean;
+  /** Sends a process a signal (`sendSignal`); false where there is no such
+   *  process. Always given, with no default: a test that forgot its fake
+   *  would end something on the Mac it runs on. */
+  signal: (pid: number, signal: EndSignal) => boolean;
+  /** Whether a process of that number is there (`isAlive`). */
+  alive: (pid: number) => boolean;
+  /** Asks an app to quit, as ⌘Q does, or by force. Always given: without
+   *  it an app would be sent a signal, and lose unsaved work. */
+  quitApp: (pid: number, force: boolean) => QuitAnswer;
   /** The person's processes listening on a port now. */
   listeners?: (port: number) => Promise<number[]>;
   /** Told how each ending went. */
@@ -226,7 +234,7 @@ export class ProcessEnder {
       this.#log('A process couldn’t be ended:', error);
     }
     if (!sent) {
-      if ((this.#deps.alive ?? isAlive)(handed.process.pid)) {
+      if (this.#deps.alive(handed.process.pid)) {
         return refused(COULDNT_END);
       }
       this.#forgetId(id);
@@ -246,12 +254,11 @@ export class ProcessEnder {
 
   /** Asks the process to end, or makes it; whether it was there to. */
   #send(process: ProcessInfo, force: boolean): boolean {
-    const quitApp = this.#deps.quitApp;
-    if (process.isApp && quitApp) return quitApp(process.pid, force);
-    return (this.#deps.signal ?? sendSignal)(
-      process.pid,
-      force ? 'SIGKILL' : 'SIGTERM',
-    );
+    if (process.isApp) {
+      const answer = this.#deps.quitApp(process.pid, force);
+      if (answer !== 'not-an-app') return answer === 'asked';
+    }
+    return this.#deps.signal(process.pid, force ? 'SIGKILL' : 'SIGTERM');
   }
 
   /** Waits to see how an ending went, and tells it. */
@@ -259,7 +266,7 @@ export class ProcessEnder {
     const { process: ended, port } = handed;
     const name = endLabel(ended, port);
     const now = this.#deps.now ?? Date.now;
-    const alive = this.#deps.alive ?? isAlive;
+    const { alive } = this.#deps;
     const until = now() + END_WAIT_MS;
     let there = true;
     while (there && now() < until) {
