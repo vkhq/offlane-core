@@ -130,6 +130,7 @@ const PRIOR: Record<Source, number> = {
   window: 0,
   travel: 0,
   'screen-code': 0,
+  'qr-code': 0,
   pad: 0,
 };
 const SOURCE_ORDER: Record<Source, number> = {
@@ -161,6 +162,7 @@ const SOURCE_ORDER: Record<Source, number> = {
   window: 13,
   travel: 8,
   'screen-code': 13,
+  'qr-code': 13,
   pad: 12,
 };
 

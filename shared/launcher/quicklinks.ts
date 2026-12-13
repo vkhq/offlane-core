@@ -48,6 +48,7 @@ export interface QuicklinkSummary {
 export const QUICKLINK_ACTIONS = [
   'open',
   'fill',
+  'show-qr-code',
   'edit',
   'delete',
   'set-alias',
@@ -233,8 +234,12 @@ export function quicklinkItem(link: QuicklinkSummary, text = ''): LauncherItem {
     ...(link.iconKey && {
       icon: { type: 'cached' as const, key: link.iconKey },
     }),
-    actions: QUICKLINK_ACTIONS.filter(
-      (action) => action !== 'fill' || link.arguments.length > 0,
+    // Filling in is for one that takes something; a code, for one that
+    // doesn't, whose address is whole.
+    actions: QUICKLINK_ACTIONS.filter((action) =>
+      action === 'fill'
+        ? link.arguments.length > 0
+        : action !== 'show-qr-code' || link.arguments.length === 0,
     ),
   };
 }

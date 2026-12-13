@@ -199,6 +199,7 @@ import {
   appReadCodes,
   ScreenText,
 } from './features/screenText';
+import { appDrawQr, QrCodes } from './features/qrCode';
 import { WipeDownLock } from './features/wipeLock';
 import {
   PermissionCheck,
@@ -1780,6 +1781,9 @@ export function createLauncherService(
       downloadVideo: async (link) =>
         openInMainWindow('/download-video', actionDeps, { link }),
       imageTools,
+      ...(!deps.hidden && {
+        showQrCode: (text: string) => qrCodes.show({ kind: 'text', text }),
+      }),
       openImageIn: async (toolId, png) => {
         const tool = imageTools().find(({ id }) => id === toolId);
         if (!tool) throw new Error('That tool isn’t there');
@@ -2007,6 +2011,24 @@ export function createLauncherService(
     .catch((error) =>
       console.error('[launcher] Old pictures of the screen remain:', error),
     );
+  // Show as QR Code and Make Wi-Fi QR Code. In the tests' hidden mode no
+  // code is drawn.
+  const qrCodes = new QrCodes({
+    draw: deps.hidden ? null : appDrawQr,
+    selectedText: () => face.selectedText(),
+    browserTab,
+    clipboardText: () => deps.pasteboard.readText(),
+    views,
+    copy: async (text) => {
+      await fx.now({ kind: 'copy', text });
+    },
+    copyPng: async (png) => {
+      await fx.now({ kind: 'copy', png });
+    },
+    saveFolder: deps.getSaveFolder,
+    reveal: (file) =>
+      fx.add({ kind: 'hide' }, { kind: 'reveal', paths: [file] }),
+  });
   // Character Finder, in a grid of its own.
   const characters = new Characters({
     views,
@@ -2549,6 +2571,7 @@ export function createLauncherService(
     windows,
     colours: colourSampler,
     screenText,
+    qrCodes,
     bindings,
     timers,
     quickRuns,
@@ -2862,6 +2885,7 @@ export function createLauncherService(
     translate.stop();
     travel.clear();
     screenText.stop();
+    qrCodes.stop();
     screenshots.clear();
     // No place is kept for a panel that is gone, and the keyboard is put
     // back as it was.

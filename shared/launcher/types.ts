@@ -65,6 +65,7 @@ export type Source =
   | 'window'
   | 'travel'
   | 'screen-code'
+  | 'qr-code'
   | 'pad';
 
 /** What can be done to an item: a tool opens (now, or in a background
@@ -174,7 +175,11 @@ export type ActionId =
   | 'open-pad-page'
   | 'copy-pad-page'
   | 'delete-pad-page'
-  | 'copy-screen-text';
+  | 'copy-screen-text'
+  | 'show-qr-code'
+  | 'copy-qr-code'
+  | 'save-qr-code'
+  | 'copy-qr-text';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be

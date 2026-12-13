@@ -13,6 +13,8 @@ enum Commands {
       return try VisionCommands.recognizeText(request)
     case "read-codes":
       return try VisionCommands.readCodes(request)
+    case "make-qr":
+      return try VisionCommands.makeQR(request)
     case "lift-subject":
       return try VisionCommands.liftSubject(request)
     case "probe-media":
