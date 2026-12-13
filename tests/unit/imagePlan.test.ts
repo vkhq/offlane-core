@@ -193,6 +193,26 @@ describe('what Compress Images makes', () => {
     );
   });
 
+  test('fitting under a size: narrower, never under the smallest side', () => {
+    const half = made(
+      planImage({ kind: 'compress', quality: 60, scale: 0.5 }, photo),
+    );
+    assert.equal(half.width, 1512);
+    assert.ok(half.mustShrink);
+    // A portrait photo's height is its longest side: 640 px at least.
+    const tiny = made(
+      planImage({ kind: 'compress', quality: 60, scale: 0.01 }, photo),
+    );
+    assert.equal(tiny.width, 480);
+    // Whole, or no share given: its own width.
+    for (const op of [
+      { kind: 'compress', quality: 60, scale: 1 },
+      { kind: 'compress', quality: 60 },
+    ] as const) {
+      assert.equal(made(planImage(op, photo)).width, undefined);
+    }
+  });
+
   test('the Quality slider, per format', () => {
     // 80 is the balanced setting.
     assert.deepEqual(compressEncodings('jpeg', 80), [
