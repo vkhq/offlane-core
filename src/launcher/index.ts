@@ -1948,8 +1948,7 @@ export function createLauncherService(
       }),
       uuid: uuidFeature({ make: randomUUID, copy: copyAnswer }),
       'sleep-later': sleepLaterFeature(sleepLater),
-      // Look Up: run only once its row is run, and never in the tests'
-      // hidden mode.
+      // Apps Using the Network: nettop read only while its view is open.
       'network-use': networkUseFeature(() => networkUseList.open()),
       // Checksum: a held or chosen file read only once its row is run, and
       // what was copied read only then.
@@ -1970,6 +1969,8 @@ export function createLauncherService(
         views,
         copy: copyAnswer,
       }),
+      // Look Up: run only once its row is run, and never in the tests'
+      // hidden mode.
       'look-up': lookUpFeature({
         run: deps.hidden ? nothingRun : runProgram,
         views,
