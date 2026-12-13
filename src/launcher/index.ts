@@ -306,6 +306,12 @@ import { intelAppsFeature } from './system/intelApps';
 import { nearbyFeature } from './system/nearby';
 import { printingFeature } from './system/printing';
 import { serversFeature } from './system/servers';
+import { resetPermissionFeature } from './system/resetPermission';
+import {
+  RESET_LIMIT_MS,
+  RESET_MAX_BYTES,
+  TCCUTIL_FILE,
+} from '../../shared/system/resetPermission';
 import { sshKeyFeature } from './system/sshKey';
 import { readPublicKeys, readSshConfig } from '../system/ssh';
 import { readSshHosts, SSH_FOLDER } from '../../shared/system/ssh';
@@ -1950,6 +1956,7 @@ export function createLauncherService(
   const nearbyList = readList();
   const serversList = readList();
   const sshKeyList = readList();
+  const resetList = readList('Permissions can only be reset from the launcher');
   const sshFolder = path.join(deps.home, SSH_FOLDER);
   const printingList = readList(
     'Print jobs can only be cancelled from the launcher',
@@ -2004,6 +2011,7 @@ export function createLauncherService(
     printingList,
     serversList,
     sshKeyList,
+    resetList,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
@@ -2030,6 +2038,7 @@ export function createLauncherService(
     printingList.clear();
     serversList.clear();
     sshKeyList.clear();
+    resetList.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2321,6 +2330,28 @@ export function createLauncherService(
         keys: async () => (deps.hidden ? [] : readPublicKeys(sshFolder)),
         copy: copyAnswer,
         list: sshKeyList,
+      }),
+      // Reset a Permission: an installed app found by its name, reset only
+      // by a press in the panel, asked twice; never in the tests' hidden
+      // mode.
+      'reset-permission': resetPermissionFeature({
+        apps: () =>
+          deps.hidden
+            ? []
+            : (apps?.list() ?? []).map(({ name, bundleId }) => ({
+                name,
+                bundleId,
+              })),
+        reset: async (args) => {
+          if (deps.hidden) return false;
+          const out = await runProgram(TCCUTIL_FILE, args, {
+            timeoutMs: RESET_LIMIT_MS,
+            maxBytes: RESET_MAX_BYTES,
+          });
+          return out.code === 0;
+        },
+        openSetting: openSettingPane,
+        list: resetList,
       }),
     },
     locale: deps.locale,
