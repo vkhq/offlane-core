@@ -48,6 +48,7 @@ import { CERTIFICATE } from './certificate';
 import { EXTENSIONS } from './extensions';
 import { SHARING } from './sharing';
 import { FILE_DATE } from './fileDate';
+import { SPLIT_JOIN } from './splitJoin';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -103,4 +104,5 @@ export const CARDS: readonly Card[] = [
   EXTENSIONS,
   SHARING,
   FILE_DATE,
+  SPLIT_JOIN,
 ];

@@ -15,6 +15,7 @@ import {
   readdir,
   rm,
   stat,
+  statfs,
   utimes,
 } from 'node:fs/promises';
 import {
@@ -352,6 +353,9 @@ import { extensionsFeature } from './system/extensions';
 import { sharingFeature } from './system/sharing';
 import { fileDateFeature } from './system/fileDate';
 import { FileDates } from './features/fileDates';
+import { SplitJoin } from './features/splitJoin';
+import { splitJoinFeature } from './system/splitJoin';
+import { joinFiles, splitFile } from '../system/splitFiles';
 import {
   connectedTo,
   fileSharingOn,
@@ -2216,6 +2220,36 @@ export function createLauncherService(
       }).format(at),
     list: fileDatesList,
   });
+  const splitJoinList = readList(
+    'Files can only be split or joined from the launcher',
+  );
+  // Split and Join: only by a press in the panel, asked twice, once the
+  // disk has room; stopped, and what it made taken away, when the panel
+  // hides. Never in the tests' hidden mode.
+  const splitJoin = new SplitJoin({
+    stat: async (file) => {
+      const info = await lstat(file);
+      return { size: info.size, file: info.isFile() };
+    },
+    names: (folder) => readdir(folder),
+    free: async (folder) => {
+      const disk = await statfs(folder);
+      return disk.bavail * disk.bsize;
+    },
+    split: async (file, size, partBytes, signal) => {
+      if (deps.hidden) return [];
+      return splitFile(file, size, partBytes, signal);
+    },
+    join: async (parts, target, signal) => {
+      if (deps.hidden) return;
+      await joinFiles(parts, target, signal);
+    },
+    reveal: (paths) => {
+      fx.add({ kind: 'hide' }, { kind: 'reveal', paths });
+      return { kind: 'done', hide: true };
+    },
+    list: splitJoinList,
+  });
   const fileSwitchesList = readList(
     'Files can only be locked, hidden or made runnable from the launcher',
   );
@@ -2460,6 +2494,7 @@ export function createLauncherService(
     extensionsList,
     sharingList,
     fileDatesList,
+    splitJoinList,
     resetList,
     fileSwitchesList,
     backgroundServices,
@@ -2504,6 +2539,7 @@ export function createLauncherService(
     extensionsList.clear();
     sharingList.clear();
     fileDates.clear();
+    splitJoin.clear();
     resetList.clear();
     fileSwitchesList.clear();
     backgroundServices.clear();
@@ -3019,6 +3055,22 @@ export function createLauncherService(
         held: () => holding.paths(),
         choose: () => chooseOne('file-or-folder'),
         open: (file, day) => fileDates.open(file, day),
+      }),
+      // Split and Join: held or chosen files; only a held file's size is
+      // read before a row is run.
+      'split-join': splitJoinFeature({
+        held: () => holding.paths(),
+        sizeOf: (file) => {
+          try {
+            const info = statSync(file, { throwIfNoEntry: false });
+            return info?.isFile() ? info.size : null;
+          } catch {
+            return null;
+          }
+        },
+        choose: () => chooseOne('file-or-folder'),
+        openSplit: (file) => splitJoin.openSplit(file),
+        openJoin: (first) => splitJoin.openJoin(first),
       }),
     },
     locale: deps.locale,
