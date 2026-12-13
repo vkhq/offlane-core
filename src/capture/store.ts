@@ -6,10 +6,23 @@
 // alone (0700), and everything in it that the list doesn't name is a
 // leftover of a core that stopped half-way, deleted at the next sweep.
 //
+// Each capture also has a link to its picture under `named/<id>/`, named
+// by when it was taken, for what leaves the folder: a drag, a copy, and
+// Screenshot Finder. It goes with the capture.
+//
 // No Electron import: tests run it on a temporary folder.
-import { lstat, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+} from 'node:fs/promises';
 import path from 'node:path';
 
+import { captureSaveName } from '../../shared/capture/card';
 import {
   type Area,
   type CaptureOptions,
@@ -24,6 +37,9 @@ import { writeTextAtomic } from '../files';
 
 /** The list, in the capture folder. */
 export const CAPTURE_LIST = 'captures.json';
+
+/** The folder of each capture's named link, in the capture folder. */
+export const CAPTURE_NAMED = 'named';
 
 interface State {
   captures: CaptureRecord[];
@@ -112,6 +128,37 @@ export class CaptureStore {
     return record ? path.join(this.dir, record.file) : null;
   }
 
+  /**
+   * Where a capture's picture is under the name it leaves the folder by,
+   * as "Capture 2026-12-13 at 14.05.32.png": a link to it, made if it isn't
+   * there (a copy where the disk can't link). Null for a capture that
+   * isn't kept, or whose picture is gone.
+   */
+  async namedPathOf(id: string): Promise<string | null> {
+    const record = await this.get(id);
+    if (!record) return null;
+    const folder = path.join(this.dir, CAPTURE_NAMED, record.id);
+    const named = path.join(folder, captureSaveName(record.at));
+    const there = await lstat(named).catch(() => null);
+    if (there?.isFile()) return named;
+    const file = path.join(this.dir, record.file);
+    try {
+      // Anything else in its place goes first, as nothing but the link
+      // belongs there.
+      await rm(folder, { recursive: true, force: true });
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      await link(file, named).catch(() => copyFile(file, named));
+    } catch {
+      return null;
+    }
+    // Deleted meanwhile: what was just made goes too.
+    if (!(await this.get(id))) {
+      await rm(folder, { recursive: true, force: true });
+      return null;
+    }
+    return named;
+  }
+
   /** Keeps a capture whose file is already written. */
   async add(record: CaptureRecord): Promise<void> {
     await this.load();
@@ -131,6 +178,10 @@ export class CaptureStore {
     // the next sweep, but a file the list forgot would be kept for good
     // if the core stopped in between.
     await rm(path.join(this.dir, record.file), { force: true });
+    await rm(path.join(this.dir, CAPTURE_NAMED, record.id), {
+      recursive: true,
+      force: true,
+    });
     this.state.captures = this.state.captures.filter((one) => one !== record);
     await this.save();
     return true;
@@ -188,6 +239,7 @@ export class CaptureStore {
     }
     for (const name of names) {
       if (name === CAPTURE_LIST || writing.has(name)) continue;
+      if (name === CAPTURE_NAMED) continue;
       // The list's own copy, while it is being written.
       if (this.unwritten > 0 && name.startsWith(CAPTURE_LIST)) continue;
       // Asked of the list as it is now: a capture being written as the
@@ -207,7 +259,25 @@ export class CaptureStore {
       );
       await this.save();
     }
+    await this.sweepNamed();
     return [...gone];
+  }
+
+  /** Deletes the named links of captures no longer kept, and anything else
+   *  in their folder; a link is made again when it is next asked for. */
+  private async sweepNamed(): Promise<void> {
+    const named = path.join(this.dir, CAPTURE_NAMED);
+    const info = await lstat(named).catch(() => null);
+    if (!info) return;
+    if (!info.isDirectory()) {
+      await rm(named, { force: true });
+      return;
+    }
+    const names = await readdir(named).catch(() => [] as string[]);
+    for (const name of names) {
+      if (this.state.captures.some((record) => record.id === name)) continue;
+      await rm(path.join(named, name), { recursive: true, force: true });
+    }
   }
 
   /** Deletes every capture, the last area and the choices: the folder and
