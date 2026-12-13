@@ -54,6 +54,7 @@ import { addLauncherMethods } from '../src/methods/launcher';
 import { addPadMethods } from '../src/methods/pad';
 import { addRecipeMethods } from '../src/methods/recipes';
 import { addAppRecipeMethods } from '../src/methods/recipesForApps';
+import { addRuleMethods } from '../src/methods/rules';
 import { addTidyMethods } from '../src/methods/tidy';
 import {
   chooseVerifyPeer,
@@ -1206,6 +1207,12 @@ describe('the API schema', { timeout: 60_000 }, () => {
         {} as Parameters<typeof addAppRecipeMethods>[1]['grantFiles'],
         { get: () => () => assert.fail('never run') },
       ),
+    });
+    // And the folder rules', kept beside it.
+    addRuleMethods(core.registry, {
+      rules: new Proxy({} as Parameters<typeof addRuleMethods>[1]['rules'], {
+        get: () => () => assert.fail('never run'),
+      }),
     });
     // And Disk Tidy's, which come with it too.
     const never = new Proxy(

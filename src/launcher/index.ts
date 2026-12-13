@@ -134,6 +134,8 @@ import type { ToolQueue } from '../tools/queue';
 import type { RecipeTools } from '../../shared/recipes/check';
 import { RecipeRunner } from '../recipes/runner';
 import { RecipeStore } from '../recipes/store';
+import { RulesFile } from '../rules/file';
+import { FolderRules } from '../rules/watcher';
 import { resolveOutputs } from '../tools/outputs';
 import { PastedImages } from '../pageFiles';
 import type { LauncherNative } from '../native/launcher';
@@ -351,6 +353,7 @@ import { AppSearch, checkSearch } from './search';
 import { type LauncherTracer, launcherTracer, type SearchTrace } from './trace';
 import { type Clock, Scheduler } from './scheduler';
 import { type IndexerDeps, ScreenshotIndexer } from './screenshots/indexer';
+import { watchFolder } from './screenshots/watch';
 import { type ReadPicture, ReadQueue } from './screenshots/queue';
 import { pictureReader } from './screenshots/read';
 import { LauncherStore } from './store';
@@ -692,6 +695,8 @@ export interface LauncherService {
   recipes: RecipeStore;
   /** Runs recipes, and the two steps "Do the same again" runs. */
   recipeRuns: RecipeRunner;
+  /** Folder rules, which run recipes on files arriving in folders. */
+  folderRules: FolderRules;
   /** Typed Expansions, for its tweak: the keywords, and what is done when
    *  one is typed. */
   expansions: TypedExpansions;
@@ -1981,6 +1986,22 @@ export function createLauncherService(
     },
     trash: deps.trash,
   });
+  // Folder rules, kept beside the database and sealed with its key; they
+  // go when it is erased.
+  const folderRules = new FolderRules({
+    file: new RulesFile({ dir: launcherDir, database }),
+    recipes,
+    runs: recipeRuns,
+    tools: deps.recipeTools ?? (() => undefined),
+    home: deps.home,
+    saveDir: deps.getSaveFolder,
+    savePlace: () => store.getSettings().saveResults ?? 'folder',
+    watch: watchFolder,
+    trash: deps.trash,
+    madeElsewhere: deps.savedFiles,
+    tell: (title, body) => notify(title, body),
+  });
+  database.onErase(() => folderRules.erase());
   const padRows = new PadRows({
     pad,
     learnt: () => store.learnt(),
@@ -3705,7 +3726,12 @@ export function createLauncherService(
       // Any written out to be read when the launcher last ended.
       void clipPictures.removeFiles();
       // Its wait stands still while the Mac sleeps.
+      // Files that arrived while the core was stopped are taken now.
+      folderRules
+        .start()
+        .catch((error) => console.error('[rules] couldn’t start:', error));
       deps.onWake(() => {
+        folderRules.lookAgain();
         scheduler.arm();
         expiry.woke();
         bluetoothSleep.woke();
@@ -3912,6 +3938,7 @@ export function createLauncherService(
     pad,
     recipes,
     recipeRuns,
+    folderRules,
     expansions,
     tidy,
     displays,
@@ -4320,6 +4347,8 @@ export function createLauncherService(
     stopScripts: () => scripts.killAll(),
     stop: () => {
       scheduler.stop();
+      // No folder is watched, and what the rules saw is written.
+      void folderRules.stop();
       system.stop();
       // An area being picked is let go of, and its picture deleted.
       screenText.stop();

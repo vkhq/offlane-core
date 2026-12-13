@@ -1,0 +1,809 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Folder rules at work, on real temporary folders, with a runner that makes
+// a file for each it is given, a clock moved by hand, and the rules' file
+// kept in memory: each protection on its own, then rules beside each
+// other, a file still being written, many at once, renames, a folder that
+// can't be read or is gone, a restart and the log with Undo.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, test } from 'node:test';
+
+import { LIMIT_REACHED } from '../../../src/recipes/runner';
+import { emptyState, type RulesState } from '../../../src/rules/file';
+import {
+  FolderRules,
+  type FolderRulesDeps,
+  lookFolder,
+} from '../../../src/rules/watcher';
+import type { RecipeRunView } from '../../../shared/recipes/run';
+import type { Recipe } from '../../../shared/recipes/types';
+import type { FolderRule, RuleView } from '../../../shared/rules/types';
+import { realTools } from '../recipes/tools';
+
+const folders: string[] = [];
+afterEach(() => {
+  for (const dir of folders.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const RECIPE = 'b'.repeat(32);
+
+/** A runner that, for each file, saves "<name>-small<ext>" where the
+ *  recipe says, a moment later; or fails, or holds, as told. */
+function fakeRunner(save: () => string) {
+  const events = new EventEmitter();
+  const state = {
+    started: [] as string[],
+    fail: null as null | ((file: string) => string | null),
+    hold: false,
+    held: [] as (() => void)[],
+  };
+  const runner = {
+    state,
+    on(event: 'run-updated', listener: (run: RecipeRunView) => void) {
+      events.on(event, listener);
+      return runner;
+    },
+    start(recipe: Recipe, { paths }: { paths: readonly string[] }) {
+      const id = randomUUID();
+      const [file] = paths;
+      state.started.push(path.basename(file));
+      const end = () => {
+        const why = state.fail?.(file) ?? null;
+        const { name, ext } = path.parse(file);
+        const out = path.join(save(), `${name}-small${ext}`);
+        if (!why) writeFileSync(out, 'small');
+        events.emit('run-updated', {
+          id,
+          recipeId: recipe.id,
+          name: recipe.name,
+          state: why ? 'failed' : 'done',
+          progress: 100,
+          step: 1,
+          steps: 1,
+          files: 1,
+          results: why ? [] : [out],
+          failed: why
+            ? [{ file: path.basename(file), step: 1, error: why }]
+            : [],
+          // A list, as a run view holds it.
+          // oxlint-disable-next-line unicorn/no-thenable
+          then: [],
+          startedAt: 0,
+          endedAt: 1,
+        } satisfies RecipeRunView);
+      };
+      if (state.hold) state.held.push(end);
+      else setImmediate(end);
+      return id;
+    },
+  };
+  return runner;
+}
+
+function setUp(more: Partial<FolderRulesDeps> = {}) {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'rules-')));
+  folders.push(home);
+  const downloads = path.join(home, 'Downloads');
+  const out = path.join(home, 'Out');
+  const done = path.join(home, 'Done');
+  for (const dir of [downloads, out, done]) mkdirSync(dir);
+  let now = 1_800_000_000_000;
+  const timers: { at: number; fn: () => void; on: boolean }[] = [];
+  const recipe: Recipe = {
+    v: 1,
+    id: RECIPE,
+    name: 'Smaller Videos',
+    accepts: ['video'],
+    steps: [{ toolId: 'compress-video', values: {} }],
+    end: { save: { folder: out } },
+  };
+  const recipes = new Map([[RECIPE, recipe]]);
+  const kept = { state: emptyState() as RulesState, writes: 0 };
+  const saveTo = { dir: out };
+  const runner = fakeRunner(() => saveTo.dir);
+  const trashed: string[] = [];
+  const watched: { folder: string; changed: () => void; on: boolean }[] = [];
+  const told: string[] = [];
+  const deps: FolderRulesDeps = {
+    file: {
+      read: async () => structuredClone(kept.state),
+      write: async (state) => {
+        kept.state = structuredClone(state);
+        kept.writes += 1;
+      },
+    },
+    recipes: {
+      runnable: async (id) => {
+        const found = recipes.get(id);
+        if (!found) throw new Error('That recipe isn’t there any more');
+        return found;
+      },
+    },
+    runs: runner,
+    tools: realTools,
+    home,
+    saveDir: () => out,
+    watch: (folder, changed) => {
+      const one = { folder, changed, on: true };
+      watched.push(one);
+      return () => {
+        one.on = false;
+      };
+    },
+    trash: async (file) => {
+      trashed.push(file);
+      rmSync(file);
+    },
+    tell: (_title, body) => told.push(body),
+    now: () => now,
+    timer: (fn, ms) => {
+      const one = { at: now + ms, fn, on: true };
+      timers.push(one);
+      return () => {
+        one.on = false;
+      };
+    },
+    ...more,
+  };
+  const rules = new FolderRules(deps);
+  /** Lets everything under way finish. */
+  const settle = async () => {
+    for (let round = 0; round < 6; round += 1) {
+      await rules.idle();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  /** Moves the clock on, firing what is due, and lets it all finish. */
+  const pass = async (ms: number) => {
+    const until = now + ms;
+    await settle();
+    for (;;) {
+      const due = timers
+        .filter((one) => one.on && one.at <= until)
+        .sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      due.on = false;
+      now = Math.max(now, due.at);
+      due.fn();
+      await settle();
+    }
+    now = until;
+    await settle();
+  };
+  /** A file arrives, and is still long enough to be taken. */
+  const arrive = async (name: string, body = 'video', dir = downloads) => {
+    writeFileSync(path.join(dir, name), body);
+    rules.lookAgain();
+    await settle();
+    await pass(6_000);
+  };
+  const make = (more: Partial<FolderRule> = {}) => ({
+    v: 1,
+    on: true,
+    folder: downloads,
+    match: { kinds: ['video'] },
+    recipeId: RECIPE,
+    original: 'keep',
+    ...more,
+  });
+  const saveRule = async (more: Partial<FolderRule> = {}) => {
+    const saved = await rules.save(make(more));
+    assert.ok(saved.ok, JSON.stringify(saved));
+    await settle();
+    return saved.rule;
+  };
+  const view = async (id: string): Promise<RuleView> =>
+    (await rules.list()).rules.find(({ rule }) => rule.id === id)!;
+  return {
+    rules,
+    runner,
+    deps,
+    kept,
+    home,
+    downloads,
+    out,
+    done,
+    recipes,
+    recipe,
+    saveTo,
+    trashed,
+    watched,
+    told,
+    settle,
+    pass,
+    arrive,
+    make,
+    saveRule,
+    view,
+    now: () => now,
+  };
+}
+
+describe('only files that arrive after a rule is turned on', () => {
+  test('what is there already is left, and listed for Run on What’s Here', async () => {
+    const t = setUp();
+    writeFileSync(path.join(t.downloads, 'old.mov'), 'video');
+    await t.rules.start();
+    const rule = await t.saveRule();
+    await t.pass(60_000);
+    assert.deepEqual(t.runner.state.started, []);
+    await t.arrive('new.mov');
+    assert.deepEqual(t.runner.state.started, ['new.mov']);
+    assert.ok(existsSync(path.join(t.out, 'new-small.mov')));
+
+    const dry = await t.rules.dryRun(rule);
+    assert.ok(dry.ok);
+    assert.deepEqual(
+      dry.files.map(({ name, will }) => [name, will]),
+      [
+        ['new.mov', 'run'],
+        ['old.mov', 'run'],
+      ],
+    );
+    assert.equal(await t.rules.runHere(rule.id, ['old.mov', 'gone.mov']), 1);
+    await t.settle();
+    assert.deepEqual(t.runner.state.started, ['new.mov', 'old.mov']);
+    const { actions } = await t.rules.log();
+    assert.equal(actions[0].byHand, true);
+  });
+
+  test('turned off, it forgets what it saw; on again, it starts afresh', async () => {
+    const t = setUp();
+    await t.rules.start();
+    const rule = await t.saveRule();
+    writeFileSync(path.join(t.downloads, 'a.mov'), 'video');
+    t.rules.lookAgain();
+    await t.settle();
+    const off = await t.rules.save({ ...rule, on: false });
+    assert.ok(off.ok);
+    await t.rules.flush();
+    assert.deepEqual(t.kept.state.rules[0].seen, []);
+    assert.equal(
+      t.watched.every(({ on }) => !on),
+      true,
+    );
+    await t.pass(60_000);
+    assert.deepEqual(t.runner.state.started, []);
+    // a.mov was there as it was turned on again: never taken by itself.
+    await t.saveRule({ id: rule.id });
+    await t.pass(60_000);
+    assert.deepEqual(t.runner.state.started, []);
+  });
+});
+
+describe('a file must be whole and still', () => {
+  test('one still being written waits until it hasn’t changed for 5 seconds', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    const file = path.join(t.downloads, 'growing.mov');
+    for (let size = 1; size <= 4; size += 1) {
+      writeFileSync(file, 'x'.repeat(size));
+      t.rules.lookAgain();
+      await t.pass(3_000);
+    }
+    assert.deepEqual(t.runner.state.started, []);
+    await t.pass(5_000);
+    assert.deepEqual(t.runner.state.started, ['growing.mov']);
+  });
+
+  test('a browser’s unfinished download is taken once renamed whole', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('Unconfirmed 1234.crdownload');
+    await t.arrive('clip.mov.download', 'x');
+    assert.deepEqual(t.runner.state.started, []);
+    renameSync(
+      path.join(t.downloads, 'Unconfirmed 1234.crdownload'),
+      path.join(t.downloads, 'clip.mov'),
+    );
+    t.rules.lookAgain();
+    await t.pass(6_000);
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
+  });
+
+  test('the same file renamed twice is run on once', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('one.mov');
+    renameSync(
+      path.join(t.downloads, 'one.mov'),
+      path.join(t.downloads, 'two.mov'),
+    );
+    t.rules.lookAgain();
+    await t.pass(6_000);
+    renameSync(
+      path.join(t.downloads, 'two.mov'),
+      path.join(t.downloads, 'three.mov'),
+    );
+    t.rules.lookAgain();
+    await t.pass(6_000);
+    assert.deepEqual(t.runner.state.started, ['one.mov']);
+  });
+});
+
+describe('a rule never takes what Offlane made', () => {
+  test('results saved where it watches are refused as it is saved', async () => {
+    const t = setUp();
+    await t.rules.start();
+    t.recipes.set(RECIPE, { ...t.recipe, end: { save: 'beside' } });
+    const saved = await t.rules.save(t.make());
+    assert.ok(!saved.ok);
+    assert.match(saved.problem, /taken again/);
+    // Off, it can be kept, and turned on once it saves elsewhere.
+    assert.ok((await t.rules.save(t.make({ on: false }))).ok);
+  });
+
+  test('a result that lands there all the same is never taken', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    // As if Settings changed since: the results now land in Downloads.
+    t.saveTo.dir = t.downloads;
+    await t.arrive('clip.mov');
+    t.rules.lookAgain();
+    await t.pass(60_000);
+    assert.ok(existsSync(path.join(t.downloads, 'clip-small.mov')));
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
+  });
+
+  test('nor what tools and downloads saved', async () => {
+    const t = setUp({
+      madeElsewhere: () => [path.join(t.downloads, 'saved.mov')],
+    });
+    await t.rules.start();
+    await t.saveRule();
+    await t.arrive('saved.mov');
+    assert.deepEqual(t.runner.state.started, []);
+  });
+
+  test('nor what a recipe run by hand saved in its folder', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    t.saveTo.dir = t.downloads;
+    const file = path.join(t.home, 'holiday.mp4');
+    writeFileSync(file, 'video');
+    // Started by the person, not by a rule.
+    t.runner.start(t.recipe, { paths: [file] });
+    await t.settle();
+    assert.ok(existsSync(path.join(t.downloads, 'holiday-small.mp4')));
+    t.rules.lookAgain();
+    await t.pass(20 * 60_000);
+    assert.deepEqual(t.runner.state.started, ['holiday.mp4']);
+  });
+
+  test('a rule feeding another is refused, and never feeds it', async () => {
+    const t = setUp();
+    await t.rules.start();
+    // One takes from Out, where the first saves, and saves in Done.
+    const other = 'c'.repeat(32);
+    t.recipes.set(other, {
+      ...t.recipe,
+      id: other,
+      end: { save: { folder: t.done } },
+    });
+    const fed = await t.rules.save(t.make({ folder: t.out, recipeId: other }));
+    assert.ok(fed.ok);
+    const feeder = await t.rules.save(t.make());
+    assert.ok(!feeder.ok);
+    assert.match(feeder.problem, /another rule watches/);
+    // With the fed one off, both can be kept; turned on again, it is
+    // refused, and even as it was on, what landed was never taken.
+    const off = await t.rules.save({ ...fed.rule, on: false });
+    assert.ok(off.ok);
+    await t.saveRule();
+    const again = await t.rules.save({ ...fed.rule, on: true });
+    assert.ok(!again.ok);
+    assert.match(again.problem, /Another rule saves/);
+  });
+});
+
+describe('a rule stops itself', () => {
+  test('after five failures in a row, and says why', async () => {
+    const t = setUp();
+    t.runner.state.fail = () => 'The video couldn’t be read.';
+    await t.rules.start();
+    const rule = await t.saveRule();
+    for (let n = 1; n <= 6; n += 1) await t.arrive(`${n}.mov`);
+    assert.equal(t.runner.state.started.length, 5);
+    const view = await t.view(rule.id);
+    assert.equal(view.state, 'off');
+    assert.equal(view.stopped, true);
+    assert.match(view.note ?? '', /5 failures in a row/);
+    assert.equal(t.told.length, 1);
+    assert.equal(
+      t.watched.every(({ on }) => !on),
+      true,
+    );
+  });
+
+  test('a success between failures starts the count again', async () => {
+    const t = setUp();
+    let n = 0;
+    t.runner.state.fail = () => ((n += 1) % 4 === 0 ? null : 'Failed.');
+    await t.rules.start();
+    const rule = await t.saveRule();
+    for (let at = 1; at <= 8; at += 1) await t.arrive(`${at}.mov`);
+    assert.equal((await t.view(rule.id)).state, 'watching');
+  });
+
+  test('500 files at once: 200 are run in the hour, then it stops', async () => {
+    const t = setUp();
+    await t.rules.start();
+    const rule = await t.saveRule();
+    for (let n = 0; n < 500; n += 1) {
+      writeFileSync(path.join(t.downloads, `${n}.mov`), 'video');
+    }
+    t.rules.lookAgain();
+    await t.settle();
+    await t.pass(6_000);
+    assert.equal(t.runner.state.started.length, 200);
+    const view = await t.view(rule.id);
+    assert.equal(view.state, 'off');
+    assert.match(view.note ?? '', /200 files in an hour/);
+    assert.equal(readdirSync(t.out).length, 200);
+  });
+});
+
+describe('the log, with Undo', () => {
+  test('a moved original is put back and not taken again; results go', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule({ original: { moveTo: t.done } });
+    await t.arrive('clip.mov');
+    assert.ok(existsSync(path.join(t.done, 'clip.mov')));
+    assert.equal(existsSync(path.join(t.downloads, 'clip.mov')), false);
+    const [action] = (await t.rules.log()).actions;
+    assert.equal(action.outcome, 'done');
+    assert.equal(action.original, 'moved');
+    assert.deepEqual(action.results, [path.join(t.out, 'clip-small.mov')]);
+
+    const undone = await t.rules.undo(action.id);
+    assert.deepEqual(undone, {
+      moved: 1,
+      left: 0,
+      restored: true,
+      inTrash: false,
+    });
+    assert.ok(existsSync(path.join(t.downloads, 'clip.mov')));
+    assert.deepEqual(t.trashed, [path.join(t.out, 'clip-small.mov')]);
+    t.rules.lookAgain();
+    await t.pass(60_000);
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
+    // Once only.
+    assert.equal((await t.rules.undo(action.id)).moved, 0);
+  });
+
+  test('a result changed since is left; a binned original is said to be in the Trash', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule({ original: 'trash' });
+    await t.arrive('clip.mov');
+    assert.deepEqual(t.trashed, [path.join(t.downloads, 'clip.mov')]);
+    writeFileSync(path.join(t.out, 'clip-small.mov'), 'changed since');
+    const [action] = (await t.rules.log()).actions;
+    const undone = await t.rules.undo(action.id);
+    assert.equal(undone.moved, 0);
+    assert.equal(undone.left, 1);
+    assert.equal(undone.inTrash, true);
+  });
+
+  test('an original changed while its recipe ran is kept', async () => {
+    const t = setUp();
+    t.runner.state.hold = true;
+    await t.rules.start();
+    await t.saveRule({ original: 'trash' });
+    await t.arrive('clip.mov');
+    writeFileSync(path.join(t.downloads, 'clip.mov'), 'edited meanwhile');
+    t.runner.state.held.shift()!();
+    await t.settle();
+    assert.deepEqual(t.trashed, []);
+    const [action] = (await t.rules.log()).actions;
+    assert.equal(action.original, 'kept');
+    assert.match(action.error ?? '', /changed while/);
+  });
+
+  test('keeps the latest thousand, a page at a time', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    for (let n = 0; n < 3; n += 1) await t.arrive(`${n}.mov`);
+    const first = await t.rules.log(undefined, 2);
+    assert.equal(first.actions.length, 2);
+    assert.equal(first.more, true);
+    assert.equal(first.actions[0].file, path.join(t.downloads, '2.mov'));
+    const next = await t.rules.log(first.actions[1].id, 2);
+    assert.deepEqual(
+      next.actions.map(({ file }) => path.basename(file)),
+      ['0.mov'],
+    );
+    assert.equal(next.more, false);
+  });
+});
+
+describe('a folder that can’t be reached', () => {
+  test('access refused is said, and nothing is run', async () => {
+    const t = setUp({
+      look: async (folder) => {
+        if (folder.endsWith('Downloads')) {
+          throw Object.assign(new Error('denied'), { code: 'EPERM' });
+        }
+        return lookFolder(folder);
+      },
+    });
+    await t.rules.start();
+    const saved = await t.rules.save(t.make());
+    assert.ok(!saved.ok);
+    assert.match(saved.problem, /can’t be read/);
+    const dry = await t.rules.dryRun(t.make());
+    assert.ok(!dry.ok);
+  });
+
+  test('access taken away later puts it aside, and says why without a path', async () => {
+    let refuse = false;
+    const t = setUp({
+      look: async (folder) => {
+        if (refuse) throw Object.assign(new Error(folder), { code: 'EACCES' });
+        return lookFolder(folder);
+      },
+    });
+    await t.rules.start();
+    const rule = await t.saveRule();
+    refuse = true;
+    await t.arrive('clip.mov');
+    const view = await t.view(rule.id);
+    assert.equal(view.state, 'refused');
+    assert.ok(!view.note?.includes(t.home));
+    assert.deepEqual(t.runner.state.started, []);
+    refuse = false;
+    await t.pass(61_000);
+    assert.equal((await t.view(rule.id)).state, 'watching');
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
+  });
+
+  test('a disk removed pauses its rule, which carries on once it is back', async () => {
+    const t = setUp();
+    await t.rules.start();
+    const rule = await t.saveRule();
+    const away = `${t.downloads}-away`;
+    renameSync(t.downloads, away);
+    t.rules.lookAgain();
+    await t.settle();
+    assert.equal((await t.view(rule.id)).state, 'away');
+    writeFileSync(path.join(away, 'clip.mov'), 'video');
+    renameSync(away, t.downloads);
+    await t.pass(61_000);
+    await t.pass(6_000);
+    assert.equal((await t.view(rule.id)).state, 'watching');
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
+  });
+
+  test('a recipe deleted since fails each file, and the rule stops', async () => {
+    const t = setUp();
+    await t.rules.start();
+    const rule = await t.saveRule();
+    t.recipes.clear();
+    for (let n = 1; n <= 5; n += 1) await t.arrive(`${n}.mov`);
+    const view = await t.view(rule.id);
+    assert.equal(view.state, 'off');
+    const [action] = (await t.rules.log()).actions;
+    assert.equal(action.error, 'That recipe isn’t there any more');
+  });
+});
+
+describe('across a restart, a wake and the day’s limit', () => {
+  test('files that arrived while the core was stopped are taken as it starts', async () => {
+    const t = setUp();
+    writeFileSync(path.join(t.downloads, 'before.mov'), 'video');
+    await t.rules.start();
+    await t.saveRule();
+    await t.rules.stop();
+    writeFileSync(path.join(t.downloads, 'meanwhile.mov'), 'video');
+    const again = new FolderRules({ ...t.deps, file: t.deps.file });
+    // Its clock and timers are the test's, so both are let finish.
+    const settleBoth = async () => {
+      for (let round = 0; round < 6; round += 1) {
+        await again.idle();
+        await t.settle();
+      }
+    };
+    await again.start();
+    await settleBoth();
+    await t.pass(6_000);
+    await settleBoth();
+    assert.deepEqual(t.runner.state.started, ['meanwhile.mov']);
+  });
+
+  test('the Mac waking looks again', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    writeFileSync(path.join(t.downloads, 'clip.mov'), 'video');
+    // Nothing heard of it, as the Mac slept.
+    await t.pass(6_000);
+    assert.deepEqual(t.runner.state.started, []);
+    t.rules.lookAgain();
+    await t.pass(6_000);
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
+  });
+
+  test('a change heard is looked at once the burst is over', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    writeFileSync(path.join(t.downloads, 'clip.mov'), 'video');
+    for (const one of t.watched) if (one.on) one.changed();
+    await t.pass(6_000);
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
+  });
+
+  test('today’s free uses gone: it waits for tomorrow, and the file is taken then', async () => {
+    const t = setUp();
+    let limited = true;
+    t.runner.state.fail = () => (limited ? LIMIT_REACHED : null);
+    await t.rules.start();
+    const rule = await t.saveRule();
+    await t.arrive('clip.mov');
+    const view = await t.view(rule.id);
+    assert.equal(view.state, 'waiting');
+    assert.match(view.note ?? '', /tomorrow/);
+    assert.equal((await t.rules.log()).actions.length, 0);
+    limited = false;
+    await t.pass(25 * 60 * 60 * 1000);
+    assert.deepEqual(t.runner.state.started, ['clip.mov', 'clip.mov']);
+    assert.equal((await t.view(rule.id)).state, 'watching');
+  });
+
+  test('paused, nothing is taken; carrying on takes what arrived', async () => {
+    const t = setUp();
+    await t.rules.start();
+    const rule = await t.saveRule();
+    await t.rules.pause(true);
+    await t.arrive('clip.mov');
+    assert.deepEqual(t.runner.state.started, []);
+    assert.equal((await t.view(rule.id)).state, 'waiting');
+    await t.rules.pause(false);
+    await t.pass(6_000);
+    assert.deepEqual(t.runner.state.started, ['clip.mov']);
+  });
+
+  for (const [how, letGo] of [
+    ['paused', (t: ReturnType<typeof setUp>) => t.rules.pause(true)],
+    ['stopped', (t: ReturnType<typeof setUp>) => t.rules.stop()],
+  ] as const) {
+    test(`${how} while its folder is read, it watches nothing`, async () => {
+      let slow: Promise<void> | null = null;
+      const t = setUp({
+        look: async (folder) => {
+          const found = await lookFolder(folder);
+          await slow;
+          return found;
+        },
+      });
+      await t.rules.start();
+      await t.saveRule();
+      assert.equal(t.watched.filter(({ on }) => on).length, 1);
+      let go = () => {};
+      slow = new Promise((resolve) => {
+        go = resolve;
+      });
+      t.rules.lookAgain();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await letGo(t);
+      go();
+      await t.settle();
+      assert.equal(t.watched.filter(({ on }) => on).length, 0);
+    });
+  }
+
+  test('erased with the database: nothing is kept, or written again', async () => {
+    const t = setUp();
+    await t.rules.start();
+    await t.saveRule();
+    const writes = t.kept.writes;
+    t.rules.erase();
+    await t.pass(60_000);
+    assert.deepEqual((await t.rules.list()).rules, []);
+    assert.equal(t.kept.writes, writes);
+    assert.equal(
+      t.watched.every(({ on }) => !on),
+      true,
+    );
+  });
+});
+
+describe('what may be kept', () => {
+  test('folders outside the home folder, or that aren’t there, are refused', async () => {
+    const t = setUp();
+    await t.rules.start();
+    for (const [folder, why] of [
+      ['/etc', /home folder or on a disk/],
+      [path.join(t.home, 'Library'), /Library/],
+      [path.join(t.home, 'Missing'), /isn’t there/],
+    ] as const) {
+      const saved = await t.rules.save(t.make({ folder }));
+      assert.ok(!saved.ok);
+      assert.match(saved.problem, why);
+    }
+    const moved = await t.rules.save(
+      t.make({ original: { moveTo: path.join(t.home, 'Missing') } }),
+    );
+    assert.ok(!moved.ok);
+  });
+
+  test('a recipe that takes none of what it looks for, or isn’t there', async () => {
+    const t = setUp();
+    await t.rules.start();
+    const pdfs = await t.rules.save(t.make({ match: { kinds: ['pdf'] } }));
+    assert.ok(!pdfs.ok);
+    const none = await t.rules.save(t.make({ recipeId: 'c'.repeat(32) }));
+    assert.ok(!none.ok);
+    assert.match(none.problem, /isn’t there/);
+  });
+
+  test('an id not kept can’t be changed; a rule deleted is gone', async () => {
+    const t = setUp();
+    await t.rules.start();
+    const missing = await t.rules.save({ ...t.make(), id: 'd'.repeat(32) });
+    assert.ok(!missing.ok);
+    const rule = await t.saveRule();
+    await t.rules.remove(rule.id);
+    assert.deepEqual((await t.rules.list()).rules, []);
+    await assert.rejects(t.rules.remove(rule.id));
+  });
+
+  test('kept before the watcher starts, a rule watches nothing yet', async () => {
+    const t = setUp();
+    await t.saveRule();
+    await t.arrive('clip.mov');
+    assert.deepEqual(t.watched, []);
+    assert.deepEqual(t.runner.state.started, []);
+  });
+
+  test('a rule deleted while its recipe runs still logs what it did', async () => {
+    const t = setUp();
+    t.runner.state.hold = true;
+    await t.rules.start();
+    const rule = await t.saveRule();
+    await t.arrive('clip.mov');
+    await t.rules.remove(rule.id);
+    t.runner.state.held.shift()!();
+    await t.settle();
+    const [action] = (await t.rules.log()).actions;
+    assert.equal(action.outcome, 'done');
+    assert.equal(action.ruleId, rule.id);
+  });
+
+  test('rules that couldn’t be read are never written over', async () => {
+    const t = setUp({
+      file: {
+        read: async () => {
+          throw new Error('Folder rules couldn’t be decrypted');
+        },
+        write: async () => assert.fail('written over'),
+      },
+    });
+    await t.rules.start();
+    await assert.rejects(t.rules.save(t.make()), /decrypted/);
+    await assert.rejects(t.rules.list(), /decrypted/);
+    await t.rules.stop();
+  });
+});
