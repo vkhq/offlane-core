@@ -44,6 +44,7 @@ import { SECURITY_CHECK } from './securityCheck';
 import { SOFTWARE_UPDATES } from './softwareUpdates';
 import { TERMINAL_HERE } from './terminalHere';
 import { SECURE_INPUT } from './secureInput';
+import { CERTIFICATE } from './certificate';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -95,4 +96,5 @@ export const CARDS: readonly Card[] = [
   // The last of the list.
   TERMINAL_HERE,
   SECURE_INPUT,
+  CERTIFICATE,
 ];
