@@ -7,6 +7,7 @@
 // person to open it with ↵, as anything may open a link. Nothing here shows
 // a window. No Electron import, so unit tests load it.
 import type { CheckedRun } from '../../../shared/launcher/commands';
+import { Confirm } from '../../../shared/launcher/confirm';
 import { type RankContext, rankScored } from '../../../shared/launcher/rank';
 import type {
   LauncherItem,
@@ -14,7 +15,7 @@ import type {
   RunResult,
   ScoredItem,
 } from '../../../shared/launcher/types';
-import type { FormResult } from '../../../shared/launcher/views';
+import type { FormResult, ViewSection } from '../../../shared/launcher/views';
 import {
   NEW_PROJECT_COMMAND,
   PROJECTS_COMMAND,
@@ -26,7 +27,11 @@ import {
   projectPartOf,
   readProjectForm,
 } from '../../../shared/projects/launcher';
-import { projectIdOfItem, type Project } from '../../../shared/projects/types';
+import {
+  type Project,
+  projectIdOfItem,
+  projectItemId,
+} from '../../../shared/projects/types';
 import { recipeItemId } from '../../../shared/recipes/launcher';
 import type { ProjectOpener } from '../../projects/opener';
 import type { ProjectSaver } from '../../projects/saver';
@@ -37,12 +42,12 @@ import type { Views } from '../views';
 const MAX_PROJECT_ROWS = 8;
 
 export interface ProjectRowsDeps {
-  store: Pick<ProjectStore, 'list' | 'save'>;
+  store: Pick<ProjectStore, 'list' | 'save' | 'remove'>;
   opener: Pick<
     ProjectOpener,
     'switchTo' | 'close' | 'currentId' | 'isOpen' | 'busy'
   >;
-  views: Pick<Views, 'push' | 'pushForm'>;
+  views: Pick<Views, 'push' | 'pushForm' | 'patch'>;
   /** Opens one of the open project's files, or one of its links. */
   open: (target: { path: string; app?: string } | { url: string }) => void;
   /** The app to open a file in, by bundle id: where it is installed. */
@@ -53,6 +58,9 @@ export interface ProjectRowsDeps {
   /** The Work Session lists kept, by name. */
   workLists: () => string[];
   learnt: () => Omit<RankContext, 'now'>;
+  /** Forgets what was kept of a deleted project's row: its alias, its
+   *  hotkey and how often it was used. */
+  forget: (itemId: string) => void;
   /** Save as Project's form; without it, it isn't offered. */
   saver?: Pick<ProjectSaver, 'form'>;
   pins: () => { pinned: readonly string[]; hidden: readonly string[] };
@@ -63,8 +71,13 @@ const note = (toast: string): RunDone => ({ kind: 'done', hide: false, toast });
 
 export class ProjectRows {
   private projects: Project[] = [];
+  private readonly confirm: Confirm;
+  /** The Projects list last shown, to leave out one deleted in it. */
+  private listed: string | null = null;
 
-  constructor(private readonly deps: ProjectRowsDeps) {}
+  constructor(private readonly deps: ProjectRowsDeps) {
+    this.confirm = new Confirm(deps.now);
+  }
 
   /** Reads the projects again; told whenever the store changes. */
   async refresh(): Promise<void> {
@@ -181,6 +194,7 @@ export class ProjectRows {
     const project = this.find(projectIdOfItem(run.itemId));
     if (!project) throw new Error('That project isn’t there any more');
     if (run.action === 'edit') return this.editForm(project);
+    if (run.action === 'delete') return this.remove(project, from);
     if (run.action !== 'open')
       throw new Error('That can’t be done to a project');
     if (from === 'link') return this.confirmLink(project);
@@ -195,6 +209,35 @@ export class ProjectRows {
       );
     });
     return { kind: 'done', hide: true };
+  }
+
+  /** Deletes a project, asked for twice. What it opened stays open, and its
+   *  apps, files and links are left alone. Only from the panel, where what
+   *  is asked can be seen. */
+  private async remove(
+    project: Project,
+    from: 'panel' | 'hotkey' | 'link',
+  ): Promise<RunDone> {
+    if (from !== 'panel') {
+      throw new Error('That can be done only in the launcher');
+    }
+    const itemId = projectItemId(project.id);
+    if (!this.confirm.ask(`delete ${itemId}`)) {
+      return {
+        ...note('Press ↵ again to delete this project'),
+        confirm: true,
+      };
+    }
+    await this.deps.store.remove(project.id);
+    this.deps.forget(itemId);
+    await this.refresh();
+    if (this.listed) {
+      this.deps.views.patch(this.listed, {
+        op: 'set-items',
+        payload: this.sections(),
+      });
+    }
+    return note('Project deleted');
   }
 
   /** What a link to a project shows: its row, with what it opens, to be
@@ -232,23 +275,29 @@ export class ProjectRows {
 
   /** Projects: every one kept, the open one first. */
   view(): RunResult {
+    const pushed = this.deps.views.push({
+      type: 'list',
+      title: PROJECTS_COMMAND.title,
+      sections: this.sections(),
+    });
+    this.listed = pushed.viewId;
+    return pushed;
+  }
+
+  private sections(): ViewSection[] {
     const current = this.deps.opener.currentId();
     const items = [...this.projects]
       .sort((a, b) => Number(b.id === current) - Number(a.id === current))
       .map((project) => projectItem(project, project.id === current));
-    return this.deps.views.push({
-      type: 'list',
-      title: PROJECTS_COMMAND.title,
-      sections: [
-        {
-          title:
-            items.length === 0
-              ? 'No projects yet. Run New Project, or Save as Project to keep what is open now.'
-              : undefined,
-          items,
-        },
-      ],
-    });
+    return [
+      {
+        title:
+          items.length === 0
+            ? 'No projects yet. Run New Project, or Save as Project to keep what is open now.'
+            : undefined,
+        items,
+      },
+    ];
   }
 
   /** Save as Project: what is open now, to untick and keep. */

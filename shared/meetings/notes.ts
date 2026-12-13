@@ -93,7 +93,8 @@ export const RECORDING_REMINDER = {
 export const NOTES_WORDS = {
   off: 'Make Notes is turned off. Turn it on in Settings.',
   busy: 'Notes are already being made. Try again when they’re done.',
-  noTranscript: 'This recording has no transcript to make notes from.',
+  noTranscript:
+    'This recording has no transcript to make notes from. A meeting recorded with Record Meeting keeps one.',
   nothingSaid: 'Nothing was said in this recording to make notes from.',
   tooLong: 'This recording is too long to make notes from.',
   noEngine:

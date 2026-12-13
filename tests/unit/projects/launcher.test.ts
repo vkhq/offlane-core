@@ -65,12 +65,17 @@ const scored = (id: string, score: number): ScoredItem => ({
 function rows(options: { open?: string | null; projects?: Project[] } = {}) {
   let current = options.open ?? null;
   const calls: string[] = [];
+  let kept = options.projects ?? [make(), make({ id: OTHER, name: 'Taxes' })];
   const saved: unknown[] = [];
   const pushed: unknown[] = [];
+  const patched: unknown[] = [];
   const deps: ProjectRowsDeps = {
     store: {
-      list: async () =>
-        options.projects ?? [make(), make({ id: OTHER, name: 'Taxes' })],
+      list: async () => kept,
+      remove: async (id) => {
+        calls.push(`remove ${String(id)}`);
+        kept = kept.filter((one) => one.id !== id);
+      },
       save: async (raw) => {
         saved.push(raw);
         return make({ name: (raw as { name: string }).name });
@@ -100,6 +105,10 @@ function rows(options: { open?: string | null; projects?: Project[] } = {}) {
         pushed.push({ view, submit });
         return { kind: 'push', viewId: 'f', view };
       },
+      patch: (viewId, change) => {
+        patched.push({ viewId, change });
+        return true;
+      },
     },
     open: (target) => calls.push(`open ${JSON.stringify(target)}`),
     pathOf: (bundleId) =>
@@ -111,9 +120,10 @@ function rows(options: { open?: string | null; projects?: Project[] } = {}) {
     workLists: () => ['Writing'],
     learnt: () => ({ frecency: {}, affinity: {} }),
     pins: () => ({ pinned: [], hidden: [] }),
+    forget: (itemId) => calls.push(`forget ${itemId}`),
     now: () => 0,
   };
-  return { feature: new ProjectRows(deps), calls, saved, pushed };
+  return { feature: new ProjectRows(deps), calls, saved, pushed, patched };
 }
 
 describe('the order of search', () => {
@@ -240,6 +250,46 @@ describe('opening from the launcher, a hotkey and a link', () => {
     };
     assert.equal(view.title, 'Open Project?');
     assert.equal(view.sections[0].items[0].id, projectItemId(ID));
+  });
+
+  test('Delete Project asks twice, then forgets it and leaves the list', async () => {
+    const { feature, calls, patched } = rows();
+    await feature.refresh();
+    feature.view();
+    const itemId = projectItemId(ID);
+    assert.equal(actionTitle('delete', 'project', itemId), 'Delete Project');
+    const run = { itemId, action: 'delete' as const };
+    const first = await feature.run(run, 'panel');
+    assert.ok(first.kind === 'done' && first.confirm && !first.hide);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await feature.run(run, 'panel'), {
+      kind: 'done',
+      hide: false,
+      toast: 'Project deleted',
+    });
+    assert.deepEqual(calls, [`remove ${ID}`, `forget ${itemId}`]);
+    assert.equal(feature.has(itemId), false);
+    const [{ viewId, change }] = patched as {
+      viewId: string;
+      change: { op: string; payload: { items: LauncherItem[] }[] };
+    }[];
+    assert.equal(viewId, 'v');
+    assert.equal(change.op, 'set-items');
+    assert.deepEqual(
+      change.payload[0].items.map(({ id }) => id),
+      [projectItemId(OTHER)],
+    );
+  });
+
+  test('a link or a hotkey never deletes a project', async () => {
+    const { feature, calls } = rows();
+    await feature.refresh();
+    const run = { itemId: projectItemId(ID), action: 'delete' as const };
+    for (const from of ['link', 'hotkey'] as const) {
+      await assert.rejects(feature.run(run, from), /only in the launcher/);
+      await assert.rejects(feature.run(run, from), /only in the launcher/);
+    }
+    assert.deepEqual(calls, []);
   });
 
   test('a part opens only from the launcher, and only while open', async () => {
