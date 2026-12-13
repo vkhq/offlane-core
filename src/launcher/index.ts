@@ -217,6 +217,7 @@ import {
   ScreenText,
 } from './features/screenText';
 import { CaptureCommands, type CaptureTaker } from '../capture/launcher';
+import { RecordCommands, type Recorder } from '../capture/recordLauncher';
 import type { CardSend } from '../capture/card';
 import { MARK_UP_TOOL } from '../../shared/capture/card';
 import { ReadAloud, appSpeaking, appVoices } from './features/readAloud';
@@ -812,6 +813,9 @@ export interface LauncherServiceDeps {
   /** Captures of the screen, which the core keeps. Without them none is
    *  taken here. */
   captures?: () => CaptureTaker | null;
+  /** Recordings of the screen, which the core keeps. Without them none is
+   *  made here. */
+  recordings?: () => Recorder | null;
   /** The speech engines that write what Speak to Type hears. Without them
    *  nothing is typed. */
   speechEngines?: SpeakEngines;
@@ -3233,6 +3237,16 @@ export function createLauncherService(
     hidePanel,
     overlay: (view) => face.showOverlay?.(view) ?? false,
   });
+  // A recording stopped from here goes to What's Next?: the launcher shows
+  // holding it, with the tools for a video.
+  const recordCommands = new RecordCommands({
+    recordings: () => deps.recordings?.() ?? null,
+    hidePanel,
+    whatsNext: async (file) => {
+      await intake.files([file], 'drop', false);
+      fx.add({ kind: 'show' });
+    },
+  });
   screenText
     .clearLeftovers()
     .catch((error) =>
@@ -3898,6 +3912,7 @@ export function createLauncherService(
     colours: colourSampler,
     screenText,
     captureCommands,
+    recordCommands,
     qrCodes,
     readAloud,
     bindings,

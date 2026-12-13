@@ -11,9 +11,14 @@
 // again after that is for its owner to decide. No Electron import.
 import { type ChildProcess, spawn } from 'node:child_process';
 
-import { checkWatchRequest, parseWatchLine } from '../../shared/helper/checks';
+import {
+  checkWatchMessage,
+  checkWatchRequest,
+  parseWatchLine,
+} from '../../shared/helper/checks';
 import type {
   HelperWatchCommand,
+  HelperWatchMessages,
   HelperWatchRequests,
   HelperWatchStates,
 } from '../../shared/helper/protocol';
@@ -37,6 +42,16 @@ export interface HelperWatch {
 export interface FinishingWatch extends HelperWatch {
   /** Settles once the watch has ended, however it ended; never rejects. */
   finish(): Promise<void>;
+}
+
+/** A watch that can be told something as it watches. */
+export interface SendingWatch<
+  C extends HelperWatchCommand = HelperWatchCommand,
+> extends FinishingWatch {
+  /** Tells the helper something as it watches, as a line on its stdin:
+   *  false where the watch has ended or is finishing, or the message isn't
+   *  one this watch takes. */
+  send(message: HelperWatchMessages[C]): boolean;
 }
 
 /** Starts a watch; a test's stands in for the helper's. */
@@ -69,7 +84,7 @@ export function watchHelper<C extends HelperWatchCommand>(
   command: C,
   listener: WatchListener<C>,
   request?: HelperWatchRequests[C],
-): FinishingWatch {
+): SendingWatch<C> {
   let ended = false;
   let child: ChildProcess | null = null;
   let stderr = '';
@@ -133,7 +148,14 @@ export function watchHelper<C extends HelperWatchCommand>(
     void finishing.then(() => clearTimeout(late));
     return finishing;
   };
-  const handle: FinishingWatch = { stop: () => end(null), finish };
+  const send = (message: HelperWatchMessages[C]): boolean => {
+    const checked = checkWatchMessage(command, message);
+    const stdin = child?.stdin;
+    if (!checked || ended || finishing || !stdin?.writable) return false;
+    stdin.write(`${JSON.stringify(checked)}\n`);
+    return true;
+  };
+  const handle: SendingWatch<C> = { stop: () => end(null), finish, send };
 
   const checked = checkWatchRequest(command, request ?? {});
   if (!checked) {

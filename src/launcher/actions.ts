@@ -152,6 +152,7 @@ import type { WipeDownLock } from './features/wipeLock';
 import type { PermissionCheck } from './features/permissionCheck';
 import type { ScreenText } from './features/screenText';
 import type { CaptureCommands } from '../capture/launcher';
+import type { RecordCommands } from '../capture/recordLauncher';
 import type { QrCodes } from './features/qrCode';
 import type { ReadAloud } from './features/readAloud';
 import type { Timers } from './features/timers';
@@ -308,6 +309,8 @@ export interface ActionDeps {
   screenText?: Pick<ScreenText, 'start' | 'has' | 'actions' | 'run'>;
   /** Capture Area, Window, Screen and Last Area Again. */
   captureCommands?: Pick<CaptureCommands, 'run'>;
+  /** Record Area, Window and Screen, Pause or Resume and Stop Recording. */
+  recordCommands?: Pick<RecordCommands, 'run'>;
   /** Show as QR Code and Make Wi-Fi QR Code, and the code shown. Without
    *  it no code is made here. */
   qrCodes?: Pick<
@@ -2152,6 +2155,12 @@ async function runCommand(
     case 'command:capture-last-area':
     case 'command:capture-scrolling-area':
       return offered(deps.captureCommands).run(id);
+    case 'command:record-area':
+    case 'command:record-window':
+    case 'command:record-screen':
+    case 'command:pause-recording':
+    case 'command:stop-recording':
+      return offered(deps.recordCommands).run(id);
     case 'command:show-qr-code':
       if (!deps.qrCodes) throw new Error('That isn’t offered');
       return deps.qrCodes.start();

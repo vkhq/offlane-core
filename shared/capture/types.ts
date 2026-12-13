@@ -12,13 +12,14 @@
  *  with the capture as it is listed. */
 export const CAPTURE_TOPIC = 'capture:taken';
 
-/** A picture, or a screen recording (made by a later version). */
+/** A picture, or a screen recording. */
 export type CaptureKind = 'picture' | 'recording';
 
 /** A capture as it is listed: never its file. `width` and `height` are in
  *  pixels; `scale` is pixels per point of the screen it was taken on (2 on
  *  a Retina display, 1 on most others). `app` is the name of the app it
- *  shows, where that is known; `at` when it was taken, in ms since 1970. */
+ *  shows, where that is known; `at` when it was taken, in ms since 1970.
+ *  A recording says how long it lasts, in `seconds`, where that is known. */
 export interface Capture {
   id: string;
   kind: CaptureKind;
@@ -27,6 +28,7 @@ export interface Capture {
   scale: number;
   app?: string;
   at: number;
+  seconds?: number;
 }
 
 /** What a capture is kept as: the same, with its file's name in the
@@ -187,7 +189,7 @@ export function captureOf(record: CaptureRecord): Capture {
  *  is dropped, and its file then deleted as left over. */
 export function checkRecord(raw: unknown): CaptureRecord | null {
   if (!isObject(raw)) return null;
-  const { id, kind, width, height, scale, app, at, file } = raw;
+  const { id, kind, width, height, scale, app, at, file, seconds } = raw;
   if (!isCaptureId(id)) return null;
   if (kind !== 'picture' && kind !== 'recording') return null;
   if (file !== captureFileName(id, kind)) return null;
@@ -199,6 +201,11 @@ export function checkRecord(raw: unknown): CaptureRecord | null {
   if (app !== undefined && (typeof app !== 'string' || app.length > MAX_APP)) {
     return null;
   }
+  const lasts =
+    kind === 'recording' &&
+    typeof seconds === 'number' &&
+    seconds >= 0 &&
+    seconds <= MAX_SECONDS;
   return {
     id,
     kind,
@@ -207,9 +214,13 @@ export function checkRecord(raw: unknown): CaptureRecord | null {
     scale,
     ...(typeof app === 'string' && app !== '' && { app }),
     at: at as number,
+    ...(lasts && { seconds }),
     file,
   };
 }
+
+/** The longest a recording is believed to last, in seconds. */
+const MAX_SECONDS = 4 * 60 * 60;
 
 /** A side of a picture in pixels. */
 const isSide = (value: unknown) =>

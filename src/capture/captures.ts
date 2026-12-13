@@ -207,12 +207,13 @@ export class Captures {
     return this.deps.store.namedPathOf(id);
   }
 
-  /** Every capture's picture, by those names, newest first. */
+  /** Every capture's picture, by those names, newest first: recordings
+   *  aren't pictures, so Screenshot Finder never lists them. */
   async namedPaths(): Promise<string[]> {
     const paths = await Promise.all(
-      (await this.deps.store.list()).map(({ id }) =>
-        this.deps.store.namedPathOf(id),
-      ),
+      (await this.deps.store.list())
+        .filter(({ kind }) => kind === 'picture')
+        .map(({ id }) => this.deps.store.namedPathOf(id)),
     );
     return paths.filter((one): one is string => one !== null);
   }

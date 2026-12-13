@@ -29,6 +29,7 @@ import {
   type HelperSegment,
   type HelperWatchCommand,
   type HelperWatchLine,
+  type HelperWatchMessages,
   type HelperWatchRequests,
   type LanguageStatus,
   MICROPHONE_ACCESS,
@@ -55,6 +56,13 @@ import {
   checkTakeRequest,
 } from '../capture/checks';
 import { checkScrollLine, checkScrollRequest } from '../capture/scrollChecks';
+import {
+  checkJoined,
+  checkJoinRequest,
+  checkRecordMessage,
+  checkRecordRequest,
+  recordLine,
+} from '../capture/recordChecks';
 
 /** Limits on requests, generous for real use and small enough that a
  *  mistake can't hand the helper something enormous. */
@@ -391,6 +399,7 @@ const requestChecks: {
   },
   'capture-pick': (raw) => checkPickRequest(raw),
   'capture-take': (raw) => checkTakeRequest(raw, checkHelperPath),
+  'join-recording': (raw) => checkJoinRequest(raw, checkHelperPath),
 };
 
 /** A place's name, as asked about or as Maps calls it, or undefined. */
@@ -780,6 +789,7 @@ const resultChecks: {
 
   'capture-pick': (raw, request) => checkPicked(raw, request),
   'capture-take': (raw, request) => checkTaken(raw, request),
+  'join-recording': (raw) => checkJoined(raw),
 };
 
 /** A video the helper made: how long it lasts. */
@@ -903,11 +913,26 @@ export function checkWatchRequest<C extends HelperWatchCommand>(
       | HelperWatchRequests[C]
       | null;
   }
+  if (command === 'record-screen') {
+    return checkRecordRequest(raw, checkHelperPath) as
+      | HelperWatchRequests[C]
+      | null;
+  }
   if (Object.keys(raw).some((key) => key !== 'device')) return null;
   const device =
     raw.device === null ? null : string(raw.device, LIMITS.audioUid);
   if (device === '' || (device === null && raw.device !== null)) return null;
   return { device } as HelperWatchRequests[C];
+}
+
+/** Checks what a watch is told after its request, giving a copy, or null:
+ *  only a recording is told anything, to pause or resume. */
+export function checkWatchMessage<C extends HelperWatchCommand>(
+  command: C,
+  raw: unknown,
+): HelperWatchMessages[C] | null {
+  if (command !== 'record-screen') return null;
+  return checkRecordMessage(raw) as HelperWatchMessages[C] | null;
 }
 
 /** What reading aloud is sent: some text, a voice or the default, and a
@@ -990,6 +1015,11 @@ export function parseWatchLine(
     case 'speaking':
     case 'spoken':
       return command === 'speak' ? speakLine(raw) : null;
+    case 'recording':
+    case 'paused':
+    case 'resumed':
+    case 'stopped':
+      return command === 'record-screen' ? recordLine(raw) : null;
     case 'devices': {
       if (command !== 'watch-audio') return null;
       const value = checkAudioState(raw.value);
