@@ -85,7 +85,8 @@ const fresh = (name: string) => {
  * A fake ffprobe that says the file is an MKV of H.264 and AAC, which
  * Chromium can play but not open, so the player rewraps it; and a fake
  * ffmpeg that notes each run, then waits for its gate file before writing
- * its output, so a test can hold it mid-way.
+ * its output, so a test can hold it mid-way. It gives up after half a
+ * minute, so a test that fails first is reported rather than hanging.
  */
 function fakeTools(folder: string) {
   const ffprobe = path.join(folder, 'ffprobe');
@@ -105,7 +106,11 @@ EOF
     `#!/bin/sh
 echo run >> '${log}'
 for last; do :; done
-while [ ! -f '${gate}' ]; do sleep 0.02; done
+n=0
+while [ ! -f '${gate}' ]; do
+  n=$((n + 1)); [ "$n" -gt 1500 ] && exit 1
+  sleep 0.02
+done
 printf 'made' > "$last"
 `,
   );
