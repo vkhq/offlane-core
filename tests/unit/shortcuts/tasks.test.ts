@@ -488,6 +488,31 @@ describe('what Shortcuts’ actions refuse', () => {
     await tasks.end(again);
   });
 
+  test('a task started twice at once runs once', async () => {
+    const { tasks, fake } = setUp();
+    for (const start of [
+      (task: string) => tasks.runRecipe(task, KEPT, []),
+      (task: string) => tasks.runTool(task, 'mute-video', {}),
+    ]) {
+      const before = fake.state.next;
+      const task = await tasks.begin();
+      await hand(tasks, task, 'Clip.mov', 'moving pictures');
+      const [one, two] = await Promise.allSettled([start(task), start(task)]);
+      assert.deepEqual([one.status, two.status].sort(), [
+        'fulfilled',
+        'rejected',
+      ]);
+      const refused = one.status === 'rejected' ? one : two;
+      assert.match(
+        String(refused.status === 'rejected' && refused.reason),
+        /has started/,
+      );
+      assert.equal((await finished(tasks, task)).state, 'done');
+      assert.equal(fake.state.next - before, 1);
+      await tasks.end(task);
+    }
+  });
+
   test('a recipe that isn’t kept, a tool that isn’t one, or a file it doesn’t take', async () => {
     const { tasks } = setUp();
     const task = await tasks.begin();
