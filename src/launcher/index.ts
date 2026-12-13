@@ -296,6 +296,8 @@ import { sleepLaterFeature } from './system/sleepLater';
 import { lookUpFeature } from './system/lookUp';
 import { NetworkUseList } from './features/networkUse';
 import { networkUseFeature } from './system/networkUse';
+import { checksumFeature } from './system/checksum';
+import { sha256File } from '../system/checksum';
 import {
   POWER_ARGS,
   POWER_FILE,
@@ -1927,6 +1929,15 @@ export function createLauncherService(
       // Look Up: run only once its row is run, and never in the tests'
       // hidden mode.
       'network-use': networkUseFeature(() => networkUseList.open()),
+      // Checksum: a held or chosen file read only once its row is run, and
+      // what was copied read only then.
+      checksum: checksumFeature({
+        held: () => holding.paths(),
+        choose: () => chooseOne('file-or-folder'),
+        hash: sha256File,
+        copied: () => deps.pasteboard.readText(),
+        copy: (text) => fx.add({ kind: 'copy', text }),
+      }),
       'look-up': lookUpFeature({
         run: deps.hidden ? nothingRun : runProgram,
         views,

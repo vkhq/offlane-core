@@ -8,6 +8,7 @@
 // was typed is only read: nothing here, or anywhere it goes, runs it. No
 // Electron, Node or React imports, so main, the launcher page and the unit
 // tests all load it, as readTimer is loaded beside it.
+import { readHash } from '../system/checksum';
 import { readHost } from '../system/lookUp';
 import { durationOf, timeOf } from './calc/time';
 import type { LauncherItem } from './types';
@@ -37,6 +38,8 @@ export interface PhraseBlanks {
   /** {host}: a host's name with a dot in it, "localhost", or an address,
    *  lowercased; never anything that starts with "-". */
   host?: string;
+  /** {hash}: a SHA-256, 64 hexadecimal digits, lowercased. */
+  hash?: string;
 }
 
 /** What was typed, read as one of the cards. */
@@ -106,6 +109,7 @@ const READERS: { [K in BlankName]: BlankReader<K> } = {
   seconds: readSeconds,
   name: readName,
   host: readHost,
+  hash: readHash,
 };
 
 const isBlank = (name: string): name is BlankName =>
