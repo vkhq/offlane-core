@@ -27,6 +27,8 @@ import { CRASHES } from './crashes';
 import { INTEL_APPS } from './intelApps';
 import { NEARBY } from './nearby';
 import { PRINTING } from './printing';
+import { SSH_KEY } from './sshKey';
+import { SERVERS } from './servers';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -59,4 +61,6 @@ export const CARDS: readonly Card[] = [
   INTEL_APPS,
   NEARBY,
   PRINTING,
+  SSH_KEY,
+  SERVERS,
 ];

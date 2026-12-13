@@ -10,6 +10,7 @@
 // tests all load it, as readTimer is loaded beside it.
 import { readHash } from '../system/checksum';
 import { readHost } from '../system/lookUp';
+import { readServer } from '../system/ssh';
 import { durationOf, timeOf } from './calc/time';
 import type { LauncherItem } from './types';
 
@@ -40,6 +41,9 @@ export interface PhraseBlanks {
   host?: string;
   /** {hash}: a SHA-256, 64 hexadecimal digits, lowercased. */
   hash?: string;
+  /** {server}: a host's name in the person's SSH settings, as it may be
+   *  opened: never anything that starts with "-". */
+  server?: string;
 }
 
 /** What was typed, read as one of the cards. */
@@ -110,6 +114,7 @@ const READERS: { [K in BlankName]: BlankReader<K> } = {
   name: readName,
   host: readHost,
   hash: readHash,
+  server: readServer,
 };
 
 const isBlank = (name: string): name is BlankName =>
