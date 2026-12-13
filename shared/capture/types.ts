@@ -36,14 +36,21 @@ export interface CaptureRecord extends Capture {
 }
 
 /** What can be taken: an area the person picks, a window they click, the
- *  screen the pointer is on, or the area picked last, again. */
-export type CaptureTarget = 'area' | 'window' | 'screen' | 'last-area';
+ *  screen the pointer is on, the area picked last, again, or an area the
+ *  person picks and then scrolls, taken as one long picture. */
+export type CaptureTarget =
+  | 'area'
+  | 'window'
+  | 'screen'
+  | 'last-area'
+  | 'scrolling';
 
 export const CAPTURE_TARGETS: readonly CaptureTarget[] = [
   'area',
   'window',
   'screen',
   'last-area',
+  'scrolling',
 ];
 
 export const isCaptureTarget = (value: unknown): value is CaptureTarget =>
@@ -266,6 +273,11 @@ export const CAPTURE_COMMANDS = [
     title: 'Capture Last Area Again',
     keywords: ['screenshot', 'screen shot', 'same area', 'repeat', 'again'],
   },
+  {
+    id: 'command:capture-scrolling-area',
+    title: 'Capture Scrolling Area',
+    keywords: ['screenshot', 'long', 'full page', 'scroll', 'whole page'],
+  },
 ] as const;
 
 const COMMAND_TARGETS: Record<string, CaptureTarget> = {
@@ -273,6 +285,7 @@ const COMMAND_TARGETS: Record<string, CaptureTarget> = {
   'command:capture-window': 'window',
   'command:capture-screen': 'screen',
   'command:capture-last-area': 'last-area',
+  'command:capture-scrolling-area': 'scrolling',
 };
 
 /** What a launcher command takes, or null for one that isn't a

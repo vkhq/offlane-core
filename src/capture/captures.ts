@@ -12,12 +12,14 @@
 // capture part way (Esc, Cancel, the caller going, the helper failing, the
 // core stopping) leaves nothing behind: the file being written is deleted,
 // and one a core that stopped didn't get to is swept at the next start.
-// Captures nobody saved are deleted after seven days.
+// Captures nobody saved are deleted after seven days. A scrolling capture
+// (./scrolling.ts) is taken the same way, from an area picked, and holds
+// the same one place while it runs.
 //
 // No Electron import: the helper, the permission and the clock are passed
 // in, so tests run under plain Node.
 import { randomUUID } from 'node:crypto';
-import { rm } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -34,7 +36,9 @@ import {
   checkArea,
 } from '../../shared/capture/types';
 import type { CaptureShot, HelperRequests } from '../../shared/helper/protocol';
+import type { ScrollProgress, ScrollStop } from '../../shared/capture/scroll';
 import type { HelperRun } from '../helper/run';
+import { ScrollFailed, ScrollSession, type ScrollingDeps } from './scrolling';
 import type { CaptureStore } from './store';
 
 /** Why a capture wasn't taken, in words for the person. */
@@ -76,6 +80,11 @@ export interface CapturesDeps {
   now?: () => number;
   /** Waits `ms`, ending early, rejected, if `signal` is aborted. */
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** The helper's scrolling capture, and how its pictures are read and
+   *  drawn; without it, none can be taken. */
+  scrolling?: Omit<ScrollingDeps, 'onProgress'>;
+  /** Told as a scrolling capture grows. */
+  onScrolling?: (progress: ScrollProgress) => void;
 }
 
 /** How a capture is taken: a delay and a shadow in place of the person's
@@ -84,6 +93,9 @@ export interface TakeOptions {
   delay?: number;
   shadow?: boolean;
   signal?: AbortSignal;
+  /** Told where a scrolling capture stopped before the person finished
+   *  it, keeping what it had. */
+  onStopped?: (why: ScrollStop) => void;
 }
 
 /** The longest delay asked for by a caller, in seconds. */
@@ -110,6 +122,8 @@ export class Captures {
   /** Files being written now, which a sweep leaves alone. */
   private readonly writing = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
+  /** The scrolling capture under way, if any. */
+  private scroll: ScrollSession | null = null;
 
   constructor(private readonly deps: CapturesDeps) {}
 
@@ -164,6 +178,19 @@ export class Captures {
     return true;
   }
 
+  /** Finishes the scrolling capture under way, keeping what it has;
+   *  false where there is none. */
+  finish(): boolean {
+    if (!this.scroll) return false;
+    this.scroll.finish();
+    return true;
+  }
+
+  /** A small copy of the scrolling capture under way, as it is so far. */
+  preview(width: number) {
+    return this.scroll?.preview(width) ?? Promise.resolve(null);
+  }
+
   async list(): Promise<Capture[]> {
     return (await this.deps.store.list()).map(captureOf);
   }
@@ -211,6 +238,9 @@ export class Captures {
     options: TakeOptions = {},
   ): Promise<Capture | null> {
     if (this.running) throw new CaptureError('busy');
+    if (target === 'scrolling' && !this.deps.scrolling) {
+      throw new CaptureError('failed');
+    }
     if (!this.deps.screenRecording()) {
       await this.deps.askScreenRecording().catch(() => undefined);
       throw new CaptureError('allow');
@@ -255,7 +285,7 @@ export class Captures {
     } else {
       const answer = await this.ask(
         'capture-pick',
-        { mode: target, leaveOut },
+        { mode: target === 'window' ? 'window' : 'area', leaveOut },
         signal,
       );
       if (answer === null || answer.picked === null) return null;
@@ -284,6 +314,9 @@ export class Captures {
     const id = randomUUID();
     const file = captureFileName(id);
     const out = path.join(await this.deps.store.folder(), file);
+    if (target === 'scrolling' && area) {
+      return this.scrolling(area, id, out, leaveOut, signal, options);
+    }
     this.writing.add(file);
     try {
       const taken = await this.ask(
@@ -295,29 +328,97 @@ export class Captures {
         await rm(out, { force: true });
         return null;
       }
-      const record: CaptureRecord = {
-        id,
-        kind: 'picture',
-        width: taken.width,
-        height: taken.height,
-        scale: taken.scale,
-        ...(taken.app !== null && { app: taken.app }),
-        at: this.now(),
-        file,
-      };
-      await this.deps.store.add(record);
-      const capture = captureOf(record);
-      try {
-        this.deps.onTaken?.(capture);
-      } catch {
-        // A listener's mistake doesn't undo the capture.
-      }
-      return capture;
+      return await this.keep(id, taken);
     } catch (error) {
       await rm(out, { force: true });
       throw error;
     } finally {
       this.writing.delete(file);
+    }
+  }
+
+  /** Keeps a picture already written, and tells of it. */
+  private async keep(
+    id: string,
+    taken: { width: number; height: number; scale: number; app: string | null },
+  ): Promise<Capture> {
+    const record: CaptureRecord = {
+      id,
+      kind: 'picture',
+      width: taken.width,
+      height: taken.height,
+      scale: taken.scale,
+      ...(taken.app !== null && { app: taken.app }),
+      at: this.now(),
+      file: captureFileName(id),
+    };
+    await this.deps.store.add(record);
+    const capture = captureOf(record);
+    try {
+      this.deps.onTaken?.(capture);
+    } catch {
+      // A listener's mistake doesn't undo the capture.
+    }
+    return capture;
+  }
+
+  /** A scrolling capture of `area`, its pictures in a folder of its own
+   *  beside the captures, which goes once it ends. */
+  private async scrolling(
+    area: Area,
+    id: string,
+    out: string,
+    leaveOut: string[],
+    signal: AbortSignal,
+    options: TakeOptions,
+  ): Promise<Capture | null> {
+    const file = captureFileName(id);
+    const work = `scrolling-${id}`;
+    const folder = path.join(path.dirname(out), work);
+    this.writing.add(file);
+    this.writing.add(work);
+    const session = new ScrollSession(
+      {
+        ...this.deps.scrolling!,
+        onProgress: (progress) => this.deps.onScrolling?.(progress),
+      },
+      area,
+      folder,
+      leaveOut,
+    );
+    this.scroll = session;
+    try {
+      await mkdir(folder, { mode: 0o700 });
+      const made = await session.run(out, signal);
+      if (!made || signal.aborted) {
+        await rm(out, { force: true });
+        return null;
+      }
+      const capture = await this.keep(id, made);
+      if (made.stopped) {
+        try {
+          options.onStopped?.(made.stopped);
+        } catch {
+          // The caller's own mistake; the capture is kept.
+        }
+      }
+      return capture;
+    } catch (error) {
+      await rm(out, { force: true });
+      if (error instanceof ScrollFailed) {
+        if (error.code === 'not-enabled') throw new CaptureError('allow');
+        if (error.code === 'unsupported-os') throw new CaptureError('tooOld');
+      } else if (!(error instanceof CaptureError)) {
+        // Drawing or keeping it failed: said plainly, as its own words may
+        // hold a path.
+        console.warn('[capture] A scrolling capture couldn’t be kept:', error);
+      }
+      throw error instanceof CaptureError ? error : new CaptureError('failed');
+    } finally {
+      if (this.scroll === session) this.scroll = null;
+      await rm(folder, { recursive: true, force: true });
+      this.writing.delete(file);
+      this.writing.delete(work);
     }
   }
 
