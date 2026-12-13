@@ -13,6 +13,7 @@
 // in shared/launcher/topView.ts. No Electron import, so unit tests load
 // it.
 import { actionTitle } from '../../../shared/launcher/commands';
+import { Confirm } from '../../../shared/launcher/confirm';
 import { OrderHold } from '../../../shared/launcher/holdOrder';
 import {
   TOP_FILTER,
@@ -33,21 +34,31 @@ import type {
 } from '../../../shared/launcher/types';
 import type { GridSection } from '../../../shared/launcher/views';
 import {
+  type EndContext,
   type EndFrom,
   ENDED_ALREADY,
   mayEndFrom,
   NOT_BY_HAND,
 } from '../../../shared/system/endProcess';
+import {
+  groupHold,
+  type HoldMove,
+  type HoldState,
+  holdStateOf,
+  holdTargets,
+} from '../../../shared/system/holds';
 import type { ProcessInfo } from '../../../shared/system/processes';
 import {
   groupTop,
   type PsUsage,
   type TopGroup,
+  type TopProcess,
   topProcesses,
 } from '../../../shared/system/top';
 import type { LiveProcesses } from '../../system/activity';
 import type { Processes } from '../../system/processes';
 import { type After, Asked } from '../system/asked';
+import type { Holds } from '../system/holds';
 import type { Ending } from '../system/ending';
 import {
   newProcessRowId,
@@ -80,6 +91,10 @@ export interface TopListDeps {
   openBoard: () => Promise<RunResult>;
   copy: (text: string) => void;
   stayAwakeUntil: (process: ProcessInfo) => Promise<RunResult>;
+  /** Slow Down and Pause: the one owner of what is held, and what may be
+   *  held. Without both, neither is offered. */
+  holds?: Pick<Holds, 'apply' | 'held'>;
+  endContext?: () => EndContext;
   now?: () => number;
   /** Runs something once, later: a timer, unless a test says. */
   later?: After;
@@ -96,6 +111,8 @@ interface Session {
   hold: OrderHold;
   stop: () => void;
   reading: boolean;
+  /** How each group is held, by its key, as last read. */
+  held: Map<string, HoldState>;
 }
 
 export class TopList implements ProcessList {
@@ -106,11 +123,13 @@ export class TopList implements ProcessList {
   private othersId = newProcessRowId();
   private session: Session | null = null;
   private readonly asked: Asked;
+  private readonly confirm: Confirm;
   /** Counts each hide, so a press that ends after one leaves nothing. */
   private shows = 0;
 
   constructor(private readonly deps: TopListDeps) {
     this.asked = new Asked(deps.later);
+    this.confirm = new Confirm(deps.now);
   }
 
   /** Opens the map, and starts sharing the board's reading. */
@@ -125,6 +144,7 @@ export class TopList implements ProcessList {
       hold: new OrderHold(this.deps.now),
       stop: () => {},
       reading: false,
+      held: new Map(),
     };
     const pushed = this.deps.views.pushGrid(
       {
@@ -186,11 +206,46 @@ export class TopList implements ProcessList {
       });
       session.groups = groupTop(processes);
       session.apart = groupTop(processes, true);
+      session.held = this.heldByKey(processes);
       this.forgetGone(session);
       this.redraw(session);
     } finally {
       session.reading = false;
     }
+  }
+
+  /** How each group is held, by its key, from the processes in it: an app
+   *  is paused if any of its processes is. Matched by number only, for
+   *  what is shown; a hold made checks each process again. */
+  private heldByKey(
+    processes: readonly Pick<TopProcess, 'pid' | 'app'>[],
+  ): Map<string, HoldState> {
+    const held = new Map<string, HoldState>();
+    const kept = this.deps.holds?.held() ?? [];
+    if (kept.length === 0) return held;
+    for (const one of processes) {
+      const found = kept.find(({ pid }) => pid === one.pid);
+      if (!found) continue;
+      for (const key of [
+        `pid:${one.pid}`,
+        ...(one.app !== null ? [`app:${one.app}`] : []),
+      ]) {
+        const was = held.get(key);
+        held.set(key, {
+          paused: was?.paused === true || found.paused === true,
+          slowed: was?.slowed === true || found.slowed === true,
+        });
+      }
+    }
+    return held;
+  }
+
+  /** How a group is held, where holds can be made at all. */
+  private holdOf(group: TopGroup): HoldState | undefined {
+    if (!this.deps.holds || !this.deps.endContext) return undefined;
+    return (
+      this.session?.held.get(group.key) ?? { paused: false, slowed: false }
+    );
   }
 
   /** Lets go of the rows of what this reading no longer has, so ended
@@ -244,9 +299,10 @@ export class TopList implements ProcessList {
         cell: topCell(group, {
           id,
           mode,
-          offers: topOffers(group, topEndable(group)),
+          offers: topOffers(group, topEndable(group), this.holdOf(group)),
           most,
           ...(asks !== undefined && { asks }),
+          ...(this.holdOf(group) && { held: this.holdOf(group) }),
         }),
       };
     });
@@ -273,24 +329,34 @@ export class TopList implements ProcessList {
   private offers(itemId: string): ActionId[] {
     if (itemId === this.othersId) return ['open-activity-board'];
     const group = this.rows.get(itemId);
-    return group ? topOffers(group, topEndable(group)) : [];
+    return group ? topOffers(group, topEndable(group), this.holdOf(group)) : [];
   }
 
   actions(itemId: string): ActionDescriptor[] {
     const offers = this.offers(itemId);
     if (offers.length === 0) throw new Error('Unknown item');
     this.session?.hold.key();
-    const app = this.rows.get(itemId)?.appPath != null;
+    const group = this.rows.get(itemId);
+    const app = group?.appPath != null;
+    const slowed = group ? this.holdOf(group)?.slowed === true : false;
     return offers.map((id, index) => ({
       id,
       title:
-        app && id === 'end-process'
-          ? 'Quit App'
-          : app && id === 'force-end-process'
-            ? 'Force Quit'
-            : app && id === 'stay-awake-until'
-              ? 'Don’t Sleep Until It Quits'
-              : actionTitle(id, 'process'),
+        id === 'adjust'
+          ? slowed
+            ? 'Back to Full Speed'
+            : 'Slow Down'
+          : id === 'hold'
+            ? 'Pause'
+            : id === 'undo'
+              ? 'Resume'
+              : app && id === 'end-process'
+                ? 'Quit App'
+                : app && id === 'force-end-process'
+                  ? 'Force Quit'
+                  : app && id === 'stay-awake-until'
+                    ? 'Don’t Sleep Until It Quits'
+                    : actionTitle(id, 'process'),
       group: id === 'force-end-process' ? 'danger' : 'main',
       ...(index === 0 && { shortcut: '↵' }),
       ...(id === 'end-process' && { shortcut: '⌘⌫' }),
@@ -331,6 +397,10 @@ export class TopList implements ProcessList {
           from,
           run.action === 'force-end-process',
         );
+      case 'adjust':
+      case 'hold':
+      case 'undo':
+        return this.holdGroup(run.itemId, group, from, run.action);
       default:
         throw new Error('Not an action for this row');
     }
@@ -379,6 +449,73 @@ export class TopList implements ProcessList {
     return said;
   }
 
+  /**
+   * A press of Slow Down, Pause, Resume or Back to Full Speed: only from
+   * the panel, and only for what may be ended. Slowing down and pausing
+   * are asked twice, naming it; putting either back is not.
+   */
+  private async holdGroup(
+    id: string,
+    group: TopGroup,
+    from: EndFrom,
+    action: 'adjust' | 'hold' | 'undo',
+  ): Promise<RunDone> {
+    const { holds, endContext } = this.deps;
+    if (!holds || !endContext) throw new Error('Not an action for this row');
+    if (!mayEndFrom(from)) return note(HOLD_BY_HAND);
+    let all: ProcessInfo[];
+    try {
+      all = await this.deps.processes.list({ scripts: false });
+    } catch (error) {
+      console.error('[launcher] The processes couldn’t be read:', error);
+      return note('What is running couldn’t be read');
+    }
+    const targets = holdTargets(group.key, all, endContext());
+    if (targets.length === 0) return note(CANT_HOLD);
+    const now = groupHold(holds.held(), targets);
+    const move: HoldMove =
+      action === 'hold'
+        ? 'pause'
+        : action === 'undo'
+          ? 'resume'
+          : now.slowed
+            ? 'full-speed'
+            : 'slow';
+    if (
+      (move === 'pause' || move === 'slow') &&
+      !this.confirm.ask(`${move}\n${id}`)
+    ) {
+      return {
+        kind: 'done',
+        hide: false,
+        confirm: true,
+        toast:
+          move === 'pause'
+            ? `Press again to pause ${group.name}. It stays frozen until you resume it.`
+            : `Press again to slow ${group.name} down`,
+      };
+    }
+    // Only what Offlane itself paused or slowed is put back: a process
+    // the person stopped in a terminal stays as they left it.
+    const reach =
+      move === 'resume' || move === 'full-speed'
+        ? targets.filter((one) => {
+            const state = holdStateOf(holds.held(), one);
+            return move === 'resume' ? state.paused : state.slowed;
+          })
+        : targets;
+    if (reach.length === 0)
+      return note(`${group.name} is ${HELD[move]} already`);
+    const reached = await holds.apply(reach, move);
+    if (this.session) {
+      this.session.hold.key();
+      this.session.held = this.heldByKey(all);
+      this.redraw(this.session);
+    }
+    if (reached === 0) return note(`${group.name} couldn’t be ${HELD[move]}`);
+    return note(`${group.name} is ${HELD[move]}`);
+  }
+
   // ---- Ending
 
   private stopSession(session: Session): void {
@@ -403,6 +540,20 @@ export class TopList implements ProcessList {
     this.othersId = newProcessRowId();
   }
 }
+
+/** What the person is told of a hold asked for anywhere but the panel. */
+export const HOLD_BY_HAND = 'Apps can only be paused from the launcher';
+
+/** Each move, as what is said of it. */
+const HELD: Record<HoldMove, string> = {
+  pause: 'paused',
+  resume: 'resumed',
+  slow: 'slowed down',
+  'full-speed': 'back to full speed',
+};
+
+/** Said of what may never be held, for the same reason. */
+const CANT_HOLD = 'That can’t be paused or slowed down here';
 
 /** Said of what may never be ended: macOS's, another user's, Offlane's. */
 const CANT_END = 'That can’t be ended here';

@@ -384,13 +384,64 @@ import {
   readBatteryHealth,
 } from '../../shared/system/answers';
 import { localAddresses } from '../../shared/system/network';
+import {
+  slowArgs,
+  TASKPOLICY_FILE,
+  TASKPOLICY_LIMIT_MS,
+  TASKPOLICY_MAX_BYTES,
+} from '../../shared/system/holds';
 import { awakeWhyFeature } from './system/awakeWhy';
 import { TopList } from './features/top';
+import { Holds, sendHoldSignal } from './system/holds';
 import { FixSomething } from './features/fixSomething';
 import { fixFeature } from './system/fix';
 import { HiddenSwitches } from './features/hiddenSwitches';
 import { switchesFeature } from './system/switches';
 import { readDefault, runDefaults } from '../system/defaults';
+import { BackgroundServices } from './features/backgroundServices';
+import { servicesFeature } from './system/services';
+import { readLaunchAgents } from '../system/launchAgents';
+import { VpnList } from './features/vpn';
+import { BigFolders } from './features/bigFolders';
+import { bigFoldersFeature } from './system/bigFolders';
+import { readFolderEntries } from '../system/folderEntries';
+import { WhatsUsing } from './features/whatsUsing';
+import { whatsUsingFeature } from './system/whatsUsing';
+import { readDisks } from '../system/disks';
+import { BackUpNow } from './features/backUpNow';
+import { backUpNowFeature } from './system/backUpNow';
+import { SecurityCheckList } from './features/securityCheck';
+import { securityCheckFeature } from './system/securityCheck';
+import { SoftwareUpdates } from './features/softwareUpdates';
+import { softwareUpdatesFeature } from './system/softwareUpdates';
+import {
+  SECURITY_LIMIT_MS,
+  SECURITY_MAX_BYTES,
+} from '../../shared/system/security';
+import {
+  readBackupStatus,
+  readDestinations,
+  TM_DESTINATIONS_ARGS,
+  TM_LIMIT_MS,
+  TM_MAX_BYTES,
+  TM_STATUS_ARGS,
+  TMUTIL_FILE,
+} from '../../shared/system/timeMachine';
+import { vpnFeature } from './system/vpn';
+import {
+  readVpnList,
+  SCUTIL_FILE,
+  VPN_LIMIT_MS,
+  VPN_LIST_ARGS,
+  VPN_MAX_BYTES,
+} from '../../shared/system/vpn';
+import {
+  LAUNCHCTL_FILE,
+  LAUNCHCTL_LIMIT_MS,
+  LAUNCHCTL_LIST_ARGS,
+  LAUNCHCTL_MAX_BYTES,
+  readLaunchctlList,
+} from '../../shared/system/services';
 import { MacSlow, readBoardOnce } from './features/macSlow';
 import { slowFeature } from './system/slow';
 import { slowReadingOf } from '../../shared/system/slow';
@@ -1837,6 +1888,33 @@ export function createLauncherService(
     stayAwakeUntil: (one) => untilFinished.stayAwakeUntil(one),
     tell: (title, body) => notify(title, body),
   });
+  // Slow Down and Pause, in Top: what is held is kept on disk, and let go
+  // when the core starts (after a crash) and when it quits. In the tests'
+  // hidden mode nothing is signalled or slowed.
+  const holds = new Holds({
+    signal: deps.hidden ? () => false : sendHoldSignal,
+    slow: async (pid, on) => {
+      const args = slowArgs(pid, on);
+      if (deps.hidden || !args) return false;
+      const out = await runProgram(TASKPOLICY_FILE, args, {
+        timeoutMs: TASKPOLICY_LIMIT_MS,
+        maxBytes: TASKPOLICY_MAX_BYTES,
+      });
+      return out.code === 0;
+    },
+    processes: machine,
+    kept: {
+      get: () => store.held(),
+      set: (held) => store.saveHeld(held),
+    },
+  });
+  if (!deps.hidden) {
+    holds
+      .letGoAll()
+      .catch((error: unknown) =>
+        console.error('[launcher] Held processes couldn’t be let go:', error),
+      );
+  }
   // Top: apps by what they use, on the Activity Board's reading, with
   // macOS's processes from ps.
   const topList = new TopList({
@@ -1862,6 +1940,8 @@ export function createLauncherService(
     openBoard: () => system.run('command:system-activity-board'),
     copy: (text) => fx.add({ kind: 'copy', text }),
     stayAwakeUntil: (one) => untilFinished.stayAwakeUntil(one),
+    holds,
+    endContext,
   });
   // What's Keeping My Mac Awake, from macOS's power settings.
   const sleepHolders = new SleepHolders({
@@ -2061,6 +2141,133 @@ export function createLauncherService(
       .finally(() => shotsWaited.delete(file));
     return { kind: 'done', hide: true };
   };
+  // Background Services: the person's own LaunchAgents, read once the list
+  // opens, stopped and started only by hand. In the tests' hidden mode
+  // nothing is read, and launchctl is never run.
+  const runLaunchctl = (args: readonly string[]) =>
+    runProgram(LAUNCHCTL_FILE, args, {
+      timeoutMs: LAUNCHCTL_LIMIT_MS,
+      maxBytes: LAUNCHCTL_MAX_BYTES,
+    });
+  const backgroundServices = new BackgroundServices({
+    agents: () =>
+      deps.hidden
+        ? Promise.resolve([])
+        : readLaunchAgents(deps.home, brand.appBundleId),
+    listed: async () => {
+      if (deps.hidden) throw new Error('Nothing is read here');
+      const out = await runLaunchctl(LAUNCHCTL_LIST_ARGS);
+      if (out.code !== 0) throw new Error(`launchctl ended with ${out.code}`);
+      return readLaunchctlList(out.stdout);
+    },
+    launchctl: async (args) => {
+      if (deps.hidden) return false;
+      return (await runLaunchctl(args)).code === 0;
+    },
+    uid,
+    kept: {
+      get: () => store.services(),
+      set: (kept) => store.saveServices(kept),
+    },
+    reveal: async (file) => {
+      await fx.now({ kind: 'reveal', paths: [file] });
+    },
+    copy: (text) => fx.add({ kind: 'copy', text }),
+    views,
+  });
+  // VPN: read once its list opens, connected only by hand. In the tests'
+  // hidden mode nothing is read, and scutil is never run.
+  const runScutil = (args: readonly string[]) =>
+    runProgram(SCUTIL_FILE, args, {
+      timeoutMs: VPN_LIMIT_MS,
+      maxBytes: VPN_MAX_BYTES,
+    });
+  const vpnList = new VpnList({
+    list: async () => {
+      if (deps.hidden) throw new Error('Nothing is read here');
+      const out = await runScutil(VPN_LIST_ARGS);
+      if (out.code !== 0) throw new Error(`scutil ended with ${out.code}`);
+      return readVpnList(out.stdout);
+    },
+    scutil: async (args) => {
+      if (deps.hidden) return false;
+      return (await runScutil(args)).code === 0;
+    },
+    openSetting: openSettingPane,
+    views,
+  });
+  // Biggest Folders: measured with du only while its view is open, and
+  // never in the tests' hidden mode.
+  const bigFolders = new BigFolders({
+    home: deps.home,
+    entries: deps.hidden ? async () => [] : readFolderEntries,
+    run: deps.hidden ? nothingRun : runProgram,
+    reveal: async (file) => {
+      await fx.now({ kind: 'reveal', paths: [file] });
+    },
+    views,
+  });
+  // What's Using This: lsof run only once a row is run, and never in the
+  // tests' hidden mode.
+  const whatsUsing = new WhatsUsing({
+    run: deps.hidden ? nothingRun : runProgram,
+    processes: machine,
+    ending,
+    endContext,
+    disks: deps.hidden ? async () => [] : readDisks,
+    isFolder: async (file) => {
+      const found = await stat(file).catch(() => null);
+      return found ? found.isDirectory() : null;
+    },
+    copy: (text) => fx.add({ kind: 'copy', text }),
+    views,
+  });
+  // Back Up Now: Time Machine read only while its list shows. In the
+  // tests' hidden mode nothing is read, and no backup is started.
+  const runTmutil = (args: readonly string[]) =>
+    runProgram(TMUTIL_FILE, args, {
+      timeoutMs: TM_LIMIT_MS,
+      maxBytes: TM_MAX_BYTES,
+    });
+  const backUpNow = new BackUpNow({
+    status: async () => {
+      if (deps.hidden) return null;
+      const out = await runTmutil(TM_STATUS_ARGS);
+      return out.code === 0 ? readBackupStatus(out.stdout) : null;
+    },
+    destinations: async () => {
+      if (deps.hidden) return [];
+      const out = await runTmutil(TM_DESTINATIONS_ARGS);
+      return out.code === 0 ? readDestinations(out.stdout) : [];
+    },
+    tmutil: async (args) => {
+      if (deps.hidden) return false;
+      return (await runTmutil(args)).code === 0;
+    },
+    openSetting: openSettingPane,
+    views,
+  });
+  // Security Check: each protection read once its row is run, and never in
+  // the tests' hidden mode. Nothing is changed.
+  const securityCheck = new SecurityCheckList({
+    read: async (check) => {
+      if (deps.hidden) return null;
+      const out = await runProgram(check.file, check.args, {
+        timeoutMs: SECURITY_LIMIT_MS,
+        maxBytes: SECURITY_MAX_BYTES,
+      });
+      return out.stdout;
+    },
+    openSetting: openSettingPane,
+    views,
+  });
+  // Software Updates: Apple's servers asked only once its row is run, and
+  // never in the tests' hidden mode. Nothing is installed from here.
+  const softwareUpdates = new SoftwareUpdates({
+    run: deps.hidden ? nothingRun : runProgram,
+    openSetting: openSettingPane,
+    views,
+  });
   // Every list of processes, as the launcher's actions reach their rows.
   const processLists = new ProcessLists([
     portsList,
@@ -2082,12 +2289,24 @@ export function createLauncherService(
     sshKeyList,
     resetList,
     fileSwitchesList,
+    backgroundServices,
+    vpnList,
+    bigFolders,
+    whatsUsing,
+    backUpNow,
+    securityCheck,
+    softwareUpdates,
   ]);
   /** The lists that read the Mac while they are open: they stop. */
   const stopLiveLists = () => {
     portsList.stop();
     topList.stop();
     networkUseList.stop();
+    vpnList.stop();
+    bigFolders.stop();
+    whatsUsing.stop();
+    backUpNow.stop();
+    softwareUpdates.stop();
   };
   /** The panel has hidden: no process row runs again. */
   const clearProcessLists = () => {
@@ -2110,6 +2329,13 @@ export function createLauncherService(
     sshKeyList.clear();
     resetList.clear();
     fileSwitchesList.clear();
+    backgroundServices.clear();
+    vpnList.clear();
+    bigFolders.clear();
+    whatsUsing.clear();
+    backUpNow.clear();
+    securityCheck.clear();
+    softwareUpdates.clear();
     ender.clear();
   };
   /** macOS's version, read once from its own file: it changes only with
@@ -2472,6 +2698,18 @@ export function createLauncherService(
       reshape: reshapeFeature((first) => reshape.openSelected(first)),
       'read-aloud': readAloudFeature(() => readAloud.start()),
       'timed-screenshot': timedScreenshotFeature({ capture: timedScreenshot }),
+      services: servicesFeature(() => backgroundServices.open()),
+      vpn: vpnFeature(() => vpnList.open()),
+      'big-folders': bigFoldersFeature(() => bigFolders.open()),
+      'whats-using': whatsUsingFeature({
+        held: () => holding.paths(),
+        choose: () => chooseOne('file-or-folder'),
+        openPath: (file) => whatsUsing.openPath(file),
+        openDisks: () => whatsUsing.openDisks(),
+      }),
+      'back-up-now': backUpNowFeature(() => backUpNow.open()),
+      'security-check': securityCheckFeature(() => securityCheck.open()),
+      'software-updates': softwareUpdatesFeature(() => softwareUpdates.open()),
     },
     locale: deps.locale,
   });
@@ -5285,6 +5523,8 @@ export function createLauncherService(
     stopScripts: () => scripts.killAll(),
     stop: () => {
       scheduler.stop();
+      // Nothing paused or slowed by Offlane stays so once it has gone.
+      holds.letGoNow();
       // No folder is watched, and what the rules saw is written.
       void folderRules.stop();
       system.stop();

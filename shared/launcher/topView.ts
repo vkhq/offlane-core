@@ -7,6 +7,7 @@
 // face and the tests see the same. No Electron, Node or React imports.
 import { bytes } from '../system/gauges';
 import { coreShare, watts } from '../system/activity';
+import { type HoldState, holdText } from '../system/holds';
 import type { TopGroup } from '../system/top';
 import { clampHeat, joinSmall } from './heatMap';
 import type { ActionId } from './types';
@@ -86,8 +87,14 @@ export function topOrder(
 }
 
 /** What a group offers, ↵ first: an app comes to the front; a process
- *  opens the Activity Board. Only one that may be ended offers it. */
-export function topOffers(group: TopGroup, endable: boolean): ActionId[] {
+ *  opens the Activity Board. Only one that may be ended offers it, and,
+ *  where holds can be made (`held` given), Slow Down and Pause, or Resume
+ *  once it is paused. */
+export function topOffers(
+  group: TopGroup,
+  endable: boolean,
+  held?: HoldState,
+): ActionId[] {
   const first: ActionId[] = group.appPath
     ? ['switch-to-app', 'open-activity-board']
     : ['open-activity-board'];
@@ -95,6 +102,9 @@ export function topOffers(group: TopGroup, endable: boolean): ActionId[] {
     ...first,
     ...(endable
       ? (['end-process', 'force-end-process', 'stay-awake-until'] as const)
+      : []),
+    ...(endable && held
+      ? (['adjust', held.paused ? 'undo' : 'hold'] as const)
       : []),
     ...(group.mainPid !== null ? (['copy-pid'] as const) : []),
   ];
@@ -128,8 +138,11 @@ export function topKeys(
   return keys;
 }
 
-/** The third column: how many processes, or that it is macOS's. */
-export function topCountText(group: TopGroup): string {
+/** The third column: how it is held, how many processes, or that it is
+ *  macOS's. */
+export function topCountText(group: TopGroup, held?: HoldState): string {
+  const holding = held ? holdText(held) : null;
+  if (holding) return holding;
   if (group.system) return 'Part of macOS';
   return group.count === 1 ? '1 process' : `${group.count} processes`;
 }
@@ -142,6 +155,8 @@ export interface TopParts {
   /** The most of the choice's measure any row has, for the bars. */
   most: number;
   asks?: string;
+  /** How it is held, by Slow Down or Pause. */
+  held?: HoldState;
 }
 
 /** A group's cell: a block for the map, a row with a bar for a list. */
@@ -149,6 +164,7 @@ export function topCell(group: TopGroup, parts: TopParts): GridCell {
   const cpu = coreShare(group.cpu);
   const memory = bytes(group.memory);
   const value = measure(parts.mode, group);
+  const holding = parts.held ? holdText(parts.held) : null;
   return {
     id: parts.id,
     title: group.name,
@@ -159,14 +175,17 @@ export function topCell(group: TopGroup, parts: TopParts): GridCell {
     block: {
       weight: Math.max(group.memory, 1),
       heat: clampHeat(group.cpu),
-      lines: [group.name, `${memory} · ${cpu}`],
+      lines: [
+        group.name,
+        holding ? `${memory} · ${cpu} · ${holding}` : `${memory} · ${cpu}`,
+      ],
     },
     bar: {
       share: parts.most > 0 ? Math.min(1, value / parts.most) : 0,
       columns:
         parts.mode === 'energy'
-          ? [watts(group.energy ?? 0), cpu, topCountText(group)]
-          : [cpu, memory, topCountText(group)],
+          ? [watts(group.energy ?? 0), cpu, topCountText(group, parts.held)]
+          : [cpu, memory, topCountText(group, parts.held)],
     },
   };
 }

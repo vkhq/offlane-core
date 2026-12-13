@@ -29,7 +29,13 @@ import {
   type TopGroup,
   topProcesses,
 } from '../../../shared/system/top';
-import { TOP_WATCHER, TopList } from '../../../src/launcher/features/top';
+import type { HeldProcess } from '../../../shared/system/holds';
+import {
+  HOLD_BY_HAND,
+  TOP_WATCHER,
+  TopList,
+} from '../../../src/launcher/features/top';
+import { Holds } from '../../../src/launcher/system/holds';
 import type { ProcessRun } from '../../../src/launcher/system/processLists';
 import { Views } from '../../../src/launcher/views';
 import type { LiveProcesses } from '../../../src/system/activity';
@@ -267,8 +273,9 @@ describe('the readings', () => {
   });
 });
 
-/** Top with a fake board, ps and ender, and a clock of its own. */
-function setup() {
+/** Top with a fake board, ps and ender, and a clock of its own; with
+ *  holds, a fake owner of them that only records. */
+function setup(withHolds = false) {
   let now = 1_000_000;
   const watched: boolean[] = [];
   const listeners = new Set<(live: LiveProcesses) => void>();
@@ -291,7 +298,30 @@ function setup() {
     system: false,
     own: false,
   }));
+  const kept: HeldProcess[] = [];
+  const signals: [number, string][] = [];
+  const holds = new Holds({
+    signal: (pid, signal) => {
+      signals.push([pid, signal]);
+      return true;
+    },
+    slow: async (pid, on) => {
+      signals.push([pid, on ? 'slow' : 'full']);
+      return true;
+    },
+    processes: { list: async () => processes },
+    kept: {
+      get: () => kept,
+      set: (held) => {
+        kept.splice(0, kept.length, ...held);
+      },
+    },
+  });
   const top = new TopList({
+    ...(withHolds && {
+      holds,
+      endContext: () => ({ uid: UID, ownPids: new Set([1500]) }),
+    }),
     board: {
       watch: (connection, on) => {
         assert.equal(connection, TOP_WATCHER);
@@ -352,6 +382,8 @@ function setup() {
     opened,
     emit,
     lastCells,
+    kept,
+    signals,
     psReads: () => psReads,
     setPs: (text: string) => {
       ps = text;
@@ -566,5 +598,106 @@ describe('the view', () => {
     const id = one.lastCells()[0].id;
     one.top.clear();
     assert.equal(one.top.has(id), false);
+  });
+});
+
+describe('Slow Down and Pause', () => {
+  const chromeOf = async (one: ReturnType<typeof setup>) => {
+    one.top.open();
+    await one.emit();
+    const chrome = one
+      .lastCells()
+      .find(({ title }) => title === 'Google Chrome');
+    assert.ok(chrome);
+    return chrome;
+  };
+  const press = (
+    one: ReturnType<typeof setup>,
+    itemId: string,
+    action: ProcessRun['action'],
+    from: 'panel' | 'link' | 'hotkey' | 'script' | 'ai' = 'panel',
+  ) => one.top.run({ kind: 'process', itemId, action, query: '' }, from);
+
+  test('offered only where holds can be made, and only for what may end', async () => {
+    const without = setup();
+    const plain = await chromeOf(without);
+    assert.ok(!without.top.actions(plain.id).some(({ id }) => id === 'hold'));
+    const one = setup(true);
+    const chrome = await chromeOf(one);
+    assert.deepEqual(
+      one.top
+        .actions(chrome.id)
+        .filter(({ id }) => id === 'adjust' || id === 'hold')
+        .map(({ title }) => title),
+      ['Slow Down', 'Pause'],
+    );
+    const { viewId } = viewOf(one.top.open());
+    await one.views.searchGrid(viewId, '', 'cpu');
+    await one.emit();
+    const server = one
+      .lastCells()
+      .find(({ title }) => title === 'WindowServer');
+    assert.ok(server);
+    assert.ok(!one.top.actions(server.id).some(({ id }) => id === 'hold'));
+  });
+
+  test('never from a link, a hotkey, a script or an AI app', async () => {
+    const one = setup(true);
+    const chrome = await chromeOf(one);
+    for (const from of ['link', 'hotkey', 'script', 'ai'] as const) {
+      for (const action of ['hold', 'adjust'] as const) {
+        assert.deepEqual(await press(one, chrome.id, action, from), {
+          kind: 'done',
+          hide: false,
+          toast: HOLD_BY_HAND,
+        });
+      }
+    }
+    // Resume is offered only once it is paused.
+    await assert.rejects(press(one, chrome.id, 'undo'));
+    assert.deepEqual(one.signals, []);
+    assert.deepEqual(one.kept, []);
+  });
+
+  test('pausing is asked twice, kept, and resumed at once', async () => {
+    const one = setup(true);
+    const chrome = await chromeOf(one);
+    const first = await press(one, chrome.id, 'hold');
+    assert.equal(first.kind === 'done' && first.confirm, true);
+    assert.deepEqual(one.signals, []);
+    const second = await press(one, chrome.id, 'hold');
+    assert.equal(
+      second.kind === 'done' && second.toast,
+      'Google Chrome is paused',
+    );
+    assert.deepEqual(one.signals, [[1200, 'SIGSTOP']]);
+    assert.deepEqual(
+      one.kept.map(({ pid, paused }) => [pid, paused]),
+      [[1200, true]],
+    );
+    // The row says so, and offers Resume in place of Pause.
+    assert.match(
+      one.lastCells().find(({ id }) => id === chrome.id)?.block?.lines[1] ?? '',
+      / · Paused$/,
+    );
+    assert.ok(one.top.actions(chrome.id).some(({ id }) => id === 'undo'));
+    await press(one, chrome.id, 'undo');
+    assert.deepEqual(one.signals.at(-1), [1200, 'SIGCONT']);
+    assert.deepEqual(one.kept, []);
+  });
+
+  test('slowing down is asked twice, and put back from the same row', async () => {
+    const one = setup(true);
+    const chrome = await chromeOf(one);
+    await press(one, chrome.id, 'adjust');
+    await press(one, chrome.id, 'adjust');
+    assert.deepEqual(one.signals, [[1200, 'slow']]);
+    assert.equal(
+      one.top.actions(chrome.id).find(({ id }) => id === 'adjust')?.title,
+      'Back to Full Speed',
+    );
+    await press(one, chrome.id, 'adjust');
+    assert.deepEqual(one.signals.at(-1), [1200, 'full']);
+    assert.deepEqual(one.kept, []);
   });
 });

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The rows and cells of the lists that name the Mac's processes (Ports,
 // Top, What's Keeping My Mac Awake, Until Something Finishes) or change the
-// Mac (Fix Something, Hidden Switches, My Mac Is Slow). Some of them end a
-// process or change the Mac, so every one is handed out for one show of the
-// panel under a new, random id, which nothing outside the panel can know:
-// no link, hotkey, script or AI app can name one. No Electron, Node or
+// Mac (Fix Something, Hidden Switches, My Mac Is Slow, Background
+// Services). Some of them end a process or change the Mac, so every one is
+// handed out for one show of the panel under a new, random id, which
+// nothing outside the panel can know: no link, hotkey, script or AI app
+// can name one. No Electron, Node or
 // React imports, so the core, the launcher page and the unit tests load it.
 import type { ActionId } from './types';
 
@@ -39,4 +40,9 @@ export const PROCESS_ACTIONS: readonly ActionId[] = [
   // Hidden Switches: a switch turned on or off, or put back as it was.
   'run',
   'undo',
+  // Background Services: a service's file shown in Finder.
+  'reveal',
+  // Top's Slow Down and Pause; Resume is 'undo' above.
+  'adjust',
+  'hold',
 ];
