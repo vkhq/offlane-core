@@ -93,6 +93,8 @@ export interface HeldDeps {
   ) => void;
   /** What is held was let go of entirely. */
   released?: () => void;
+  /** A row was used on what is held. */
+  used?: () => void;
   /** Looks in a folder held on its own and its subfolders, until `signal`
    *  aborts, as `look` does. */
   scanDeep?: (folder: string, signal: AbortSignal) => Promise<FolderScan>;
@@ -361,6 +363,7 @@ export class Held {
   /** A row was used: what is held isn't kept once the panel hides. */
   used(): void {
     this.spent = true;
+    this.deps.used?.();
     // The panel hid as it was used (opening a tool hides it first).
     if (this.keeping) this.release();
   }

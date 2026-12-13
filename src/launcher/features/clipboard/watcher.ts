@@ -56,6 +56,9 @@ export interface WatcherDeps {
   /** Clipboard expiry: told when a look finds the clipboard changed, by its
    *  count, whatever it holds, and when watching stops. */
   expiry?: { copied: () => void; stopped: () => void };
+  /** Told the count each time it is looked at, so that what else needs to
+   *  know when the clipboard changed doesn't look at it too. */
+  counted?: (count: number | null) => void;
   clock?: Clock;
 }
 
@@ -186,6 +189,7 @@ export class ClipboardWatcher {
     this.callOff = this.clock.wait(ms, () => {
       this.callOff = null;
       const count = this.count();
+      this.deps.counted?.(count);
       // Unchanged: nothing to look at.
       if (count !== null && count === this.seen) {
         this.next(COUNT_POLL_MS);

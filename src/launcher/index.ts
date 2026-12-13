@@ -261,6 +261,7 @@ import { Held } from './held';
 import { valuesOf } from './heldRun';
 import { Intake } from './intake';
 import { type NoteWindow, RunNotes } from './notify';
+import { CopiedFiles, CopyClock, waitsForFinder } from './copiedFiles';
 import { CopiedThings, type PasteClipboard, readPasted } from './pasted';
 import type { PermissionRow } from '../../shared/launcher/permissions';
 import { Permissions } from './permissions';
@@ -1163,7 +1164,11 @@ export function createLauncherService(
       }).catch((error) =>
         console.warn('[launcher] Couldn’t look at what is held:', error),
       ),
-    released: () => facts.clear(),
+    released: () => {
+      facts.clear();
+      copiedFiles.released();
+    },
+    used: () => copiedFiles.used(),
     // Everything in a folder's subfolders, five levels down, as much as
     // can be held at once.
     scanDeep: (folder, signal) =>
@@ -1217,6 +1222,31 @@ export function createLauncherService(
   const copied = new CopiedThings(deps.pasteboard, (thing) =>
     sendContext({ copied: thing }),
   );
+  // When the clipboard last changed, while the launcher is on, and files
+  // copied in the last minute, held by themselves as Finder's selection is.
+  const copyClock = new CopyClock({
+    count: () => deps.pasteboard.changeCount(),
+    frontApp: () => deps.native()?.frontmostApp()?.bundleId ?? null,
+    watching: () => watcher.isRunning(),
+  });
+  const copiedFiles = new CopiedFiles({
+    clock: copyClock,
+    clipboard: deps.pasteboard,
+    excluded: (bundleId) =>
+      store
+        .getSettings()
+        .clipboardHistory.excludedApps.some((one) => one.bundleId === bundleId),
+    pasted: () => copied.pastedCount(),
+    waitsForFinder: () =>
+      waitsForFinder(
+        store.getSettings().useFinderSelection,
+        deps.native()?.frontmostApp()?.bundleId ?? null,
+      ),
+    free: () => holding.asksFinder(),
+    hold: (paths, kinds) => holding.hold(paths, 'finder', { kinds }),
+    kindsOf: (paths) => lookedKinds(paths),
+    isFolder: (file) => stat(file).then((found) => found.isDirectory()),
+  });
   const pastedImages = new PastedImages(path.join(tmpdir(), 'offlane-pasted'));
   const intake = new Intake({
     held: holding,
@@ -1677,6 +1707,7 @@ export function createLauncherService(
       copied: () => expiry.copied(),
       stopped: () => expiry.stopped(),
     },
+    counted: (count) => copyClock.counted(count),
   });
   // Empties the clipboard a while after the last copy, or as the Mac
   // sleeps or locks. The screen writes the clipboard, so it is emptied as
@@ -2729,6 +2760,7 @@ export function createLauncherService(
     settingsOptions.start();
     void pad.start();
     finderWarmUp.start();
+    copyClock.start();
     scripts
       .sync()
       .catch((error) =>
@@ -2744,6 +2776,8 @@ export function createLauncherService(
     copiedLink.clear();
     finder.clear();
     finderWarmUp.stop();
+    copiedFiles.stop();
+    copyClock.stop();
     intake.stop();
     holding.release();
     pastSearches = [];
@@ -3752,7 +3786,7 @@ export function createLauncherService(
       // What was kept from a moment ago comes back, and wins over what is
       // selected in Finder now.
       holding.resume();
-      if (holding.asksFinder()) void finder.look();
+      if (holding.asksFinder()) void copiedFiles.look(finder.look());
       void copied.look();
       if (unsaid) sendContext({ note: unsaid });
       unsaid = null;
@@ -3770,6 +3804,7 @@ export function createLauncherService(
       copiedLink.clear();
       copied.clear();
       finder.clear();
+      copiedFiles.clear();
       recent.clear();
       edgeTray.hidden();
       permissionCheck?.hidden();
