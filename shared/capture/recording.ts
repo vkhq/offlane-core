@@ -36,17 +36,23 @@ export const isRecordTarget = (value: unknown): value is RecordTarget =>
   (RECORD_TARGETS as readonly string[]).includes(value);
 
 /** What the person chose to record besides the screen: the Mac's own
- *  sound, the microphone, and the camera in a round bubble in a corner. */
+ *  sound, the microphone, and the camera in a round bubble in a corner;
+ *  and whether to note shortcuts, to show them afterwards. The pointer and
+ *  clicks are always noted, which needs no permission; keys are noted only
+ *  where this was chosen before recording, and only where macOS already
+ *  lets Offlane listen to them: it is never asked for. */
 export interface RecordOptions {
   systemAudio: boolean;
   microphone: boolean;
   camera: boolean;
+  shortcuts: boolean;
 }
 
 export const DEFAULT_RECORD_OPTIONS: RecordOptions = {
   systemAudio: true,
   microphone: false,
   camera: false,
+  shortcuts: false,
 };
 
 /** Options as stored or sent, each field checked; what is missing or wrong
@@ -61,6 +67,7 @@ export function recordOptionsOf(raw: unknown): RecordOptions {
     systemAudio: pick('systemAudio'),
     microphone: pick('microphone'),
     camera: pick('camera'),
+    shortcuts: pick('shortcuts'),
   };
 }
 
@@ -123,6 +130,8 @@ export const RECORDING_ENDS: readonly RecordingEnd[] = [
  * (the person is picking, or macOS is getting ready), one recording or
  * paused, or one being saved once it stopped. The time shown is `elapsed` ms as of `at` (ms since 1970), and
  * goes on from there while recording. `low` says the disk is nearly full.
+ * `keys` says shortcuts were chosen and can't be noted, as macOS doesn't
+ * let Offlane listen to the keyboard; `RECORD_WORDS.keys` says so.
  * `ended` is told once, as one ends: the capture kept, if any, and why.
  * A face that doesn't know a field draws without it.
  */
@@ -137,6 +146,7 @@ export type RecordingState =
       at: number;
       sound: RecordOptions;
       low?: true;
+      keys?: 'refused';
     };
 
 export interface RecordingEnded {
@@ -350,6 +360,7 @@ export const RECORD_WORDS = {
   tooOld: 'Recording the screen needs macOS 15 or later',
   failed: 'The recording couldn’t be started',
   pauses: `A recording can be paused at most ${MAX_PARTS - 1} times`,
+  keys: 'Shortcuts aren’t being noted. Allow Offlane in Accessibility to show them next time',
   ended: {
     asked: 'Recording Stopped',
     screen: 'What was being recorded went away. The recording so far is kept',

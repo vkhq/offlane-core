@@ -62,6 +62,10 @@
 // records; each pause and resume told on stdin is answered as done, a
 // resume with a new part; once stdin closes it says it stopped and ends.
 // With FAKE_HELPER=crash it stops by itself, as an unplugged display does.
+// It notes in the file it was given, as the real one does: part n begins at
+// 100·n on its clock and lasts two seconds; in each, a click half a second
+// in, a key typed without a modifier (which must never get through) and,
+// where keys were asked for, ⌘S a second in; and a click while paused.
 //
 // permission-probe answers from FAKE_HELPER_PERMISSIONS, a JSON object of
 // each permission's state (default: none asked); asked, one never asked is
@@ -644,9 +648,26 @@ async function recordScreen() {
   let request = null;
   let stopped = false;
   const lines = [];
+  const note = (line) => {
+    if (request?.notes)
+      appendFileSync(request.notes, `${JSON.stringify(line)}\n`);
+  };
+  const begin = (n) => {
+    note({ t: 'part', n, at: 100 * n });
+    note({ t: 'm', at: 100 * n + 0.2, x: 10 * n, y: 20 });
+    note({ t: 'c', at: 100 * n + 0.5, x: 100 * n, y: 50, b: 0 });
+    note({ t: 'k', at: 100 * n + 0.7, m: [], k: 'p' });
+    note({ t: 'k', at: 100 * n + 0.8, m: ['shift'], k: 'w' });
+    if (request.keys) note({ t: 'k', at: 100 * n + 1, m: ['command'], k: 's' });
+  };
+  const end = (n) => {
+    note({ t: 'end', n, s: 2 });
+    note({ t: 'c', at: 100 * n + 3, x: 1, y: 1, b: 0 });
+  };
   const stop = (why) => {
     if (stopped) return;
     stopped = true;
+    end(part);
     say({ type: 'stopped', why, parts: part, seconds: 2 * part });
     process.exit(0);
   };
@@ -655,9 +676,13 @@ async function recordScreen() {
     if (process.env.FAKE_HELPER_LOG) {
       appendFileSync(process.env.FAKE_HELPER_LOG, `told ${line}\n`);
     }
-    if (message.do === 'pause') say({ type: 'paused' });
+    if (message.do === 'pause') {
+      end(part);
+      say({ type: 'paused' });
+    }
     if (message.do === 'resume') {
       part += 1;
+      begin(part);
       writeFileSync(`${request.parts}${part}.mov`, 'recorded');
       say({ type: 'resumed' });
     }
@@ -688,7 +713,16 @@ async function recordScreen() {
     process.exit(1);
   }
   writeFileSync(`${request.parts}1.mov`, 'recorded');
-  say({ type: 'recording', width: 1600, height: 900, scale: 2, app: 'Notes' });
+  note({ t: 'begin', w: 800, h: 450, keys: request.keys ? 'on' : 'off' });
+  begin(1);
+  say({
+    type: 'recording',
+    width: 1600,
+    height: 900,
+    scale: 2,
+    app: 'Notes',
+    keys: request.keys ? 'on' : 'off',
+  });
   if (mode === 'crash') {
     await sleep(step);
     stop('screen');

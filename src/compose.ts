@@ -1535,6 +1535,7 @@ export function composeCore(options: ComposeOptions): Core {
       if (!launcher || !file) return [];
       return (await launcher.sendCapture({ to: 'tool' }, file)).effects;
     },
+    events: (id) => captureStore.events(id),
   });
 
   // The Agenda: the person's events, read from Calendar by the Mac helper

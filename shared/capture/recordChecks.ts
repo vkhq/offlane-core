@@ -13,6 +13,7 @@ import type {
   RecordRequest,
 } from '../helper/protocol';
 import { checkShot, leftOut } from './checks';
+import { notesName } from './notes';
 import { MAX_PARTS, partOf } from './recording';
 import { appNameOf, MAX_SCALE } from './types';
 
@@ -33,7 +34,9 @@ const MAX_SECONDS = 4 * 60 * 60;
 
 /** What a recording is sent: what to record, where its parts go (a stem
  *  the helper adds a number and ".mov" to, in the capture folder by its
- *  id), what to leave out and what sound to take. */
+ *  id), what to leave out, what sound to take, where to note the pointer,
+ *  clicks and shortcuts (the recording's own notes, beside its parts) and
+ *  whether to note keys at all. */
 export function checkRecordRequest(
   raw: Json,
   checkPath: (value: unknown) => string | null,
@@ -45,6 +48,8 @@ export function checkRecordRequest(
     'systemAudio',
     'microphone',
     'camera',
+    'notes',
+    'keys',
   ];
   if (!only(raw, names)) return null;
   const target = checkShot(raw.target);
@@ -52,16 +57,30 @@ export function checkRecordRequest(
   const ids = leftOut(raw.leaveOut);
   if (!target || !parts || !ids) return null;
   // The stem is a recording's own: its first part's name must be one.
-  if (!partOf(`${parts.slice(parts.lastIndexOf('/') + 1)}1.mov`)) return null;
-  const { systemAudio, microphone, camera } = raw;
+  const folder = parts.slice(0, parts.lastIndexOf('/') + 1);
+  const first = partOf(`${parts.slice(folder.length)}1.mov`);
+  if (!first) return null;
+  // The notes are the same recording's, beside its parts.
+  if (raw.notes !== `${folder}${notesName(first.id)}`) return null;
+  const { systemAudio, microphone, camera, keys } = raw;
   if (
     typeof systemAudio !== 'boolean' ||
     typeof microphone !== 'boolean' ||
-    typeof camera !== 'boolean'
+    typeof camera !== 'boolean' ||
+    typeof keys !== 'boolean'
   ) {
     return null;
   }
-  return { target, parts, leaveOut: ids, systemAudio, microphone, camera };
+  return {
+    target,
+    parts,
+    leaveOut: ids,
+    systemAudio,
+    microphone,
+    camera,
+    notes: raw.notes,
+    keys,
+  };
 }
 
 /** What a recording may be told after its request. */
@@ -79,8 +98,18 @@ const isSide = (value: unknown): value is number =>
 export function recordLine(raw: Json): RecordLine | null {
   switch (raw.type) {
     case 'recording': {
-      if (!only(raw, ['type', 'width', 'height', 'scale', 'app'])) return null;
-      const { width, height, scale, app } = raw;
+      const names = ['type', 'width', 'height', 'scale', 'app'];
+      // A helper from before shortcuts were noted doesn't say.
+      if (!only(raw, 'keys' in raw ? [...names, 'keys'] : names)) return null;
+      const { width, height, scale, app, keys } = raw;
+      if (
+        keys !== undefined &&
+        keys !== 'on' &&
+        keys !== 'off' &&
+        keys !== 'refused'
+      ) {
+        return null;
+      }
       if (!isSide(width) || !isSide(height)) return null;
       if (typeof scale !== 'number' || !(scale >= 1) || scale > MAX_SCALE) {
         return null;
@@ -92,6 +121,7 @@ export function recordLine(raw: Json): RecordLine | null {
         height,
         scale,
         app: appNameOf(app) ?? null,
+        ...(keys !== undefined && { keys }),
       };
     }
     case 'paused':

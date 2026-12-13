@@ -94,10 +94,12 @@ describe('the rows offered', () => {
       rows.filter(({ typed }) => !typed).map(({ toolId }) => toolId),
     );
     // Merge takes several; Replace Audio and Burn In Subtitles need a
-    // second file chosen in the tool, Transcribe a language, and Batch
-    // Rename is for any file, so they may be left to typing when the rows
-    // are full.
+    // second file chosen in the tool, Transcribe a language, Batch Rename
+    // is for any file, and Make Easier to Follow only works on a recording
+    // made in Offlane, so they may be left to typing when the rows are
+    // full.
     const mayWait = [
+      'easier-to-follow',
       'merge-videos',
       'replace-audio',
       'burn-in-subtitles',

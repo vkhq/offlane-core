@@ -326,6 +326,8 @@ describe('a recording of the screen', () => {
         systemAudio: true,
         microphone: false,
         camera: false,
+        notes: path.join(root, `${ID}.notes`),
+        keys: false,
       },
     );
     watches.push(handle);
@@ -374,6 +376,8 @@ describe('a recording of the screen', () => {
         systemAudio: true,
         microphone: false,
         camera: false,
+        notes: path.join(root, 'elsewhere.notes'),
+        keys: false,
       },
     );
     await until(() => ends.length > 0);

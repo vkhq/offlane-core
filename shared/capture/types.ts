@@ -19,7 +19,9 @@ export type CaptureKind = 'picture' | 'recording';
  *  pixels; `scale` is pixels per point of the screen it was taken on (2 on
  *  a Retina display, 1 on most others). `app` is the name of the app it
  *  shows, where that is known; `at` when it was taken, in ms since 1970.
- *  A recording says how long it lasts, in `seconds`, where that is known. */
+ *  A recording says how long it lasts, in `seconds`, where that is known,
+ *  and is `noted` where the pointer, clicks and shortcuts were noted as it
+ *  was made, so they can be shown on it afterwards. */
 export interface Capture {
   id: string;
   kind: CaptureKind;
@@ -29,6 +31,7 @@ export interface Capture {
   app?: string;
   at: number;
   seconds?: number;
+  noted?: true;
 }
 
 /** What a capture is kept as: the same, with its file's name in the
@@ -189,7 +192,7 @@ export function captureOf(record: CaptureRecord): Capture {
  *  is dropped, and its file then deleted as left over. */
 export function checkRecord(raw: unknown): CaptureRecord | null {
   if (!isObject(raw)) return null;
-  const { id, kind, width, height, scale, app, at, file, seconds } = raw;
+  const { id, kind, width, height, scale, app, at, file, seconds, noted } = raw;
   if (!isCaptureId(id)) return null;
   if (kind !== 'picture' && kind !== 'recording') return null;
   if (file !== captureFileName(id, kind)) return null;
@@ -215,6 +218,7 @@ export function checkRecord(raw: unknown): CaptureRecord | null {
     ...(typeof app === 'string' && app !== '' && { app }),
     at: at as number,
     ...(lasts && { seconds }),
+    ...(kind === 'recording' && noted === true && { noted }),
     file,
   };
 }
