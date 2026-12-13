@@ -14,6 +14,7 @@ import { UPTIME } from './uptime';
 import { UUID } from './uuid';
 import { SLEEP_LATER } from './sleepLater';
 import { LOOK_UP } from './lookUp';
+import { NETWORK_USE } from './networkUse';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -32,4 +33,5 @@ export const CARDS: readonly Card[] = [
   // Small actions.
   SLEEP_LATER,
   LOOK_UP,
+  NETWORK_USE,
 ];
