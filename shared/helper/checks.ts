@@ -399,6 +399,7 @@ const requestChecks: {
     Object.keys(raw).length === 1 && typeof raw.ask === 'boolean'
       ? { ask: raw.ask }
       : null,
+  'microphone-in-use': (raw) => (Object.keys(raw).length === 0 ? {} : null),
   'permission-probe': (raw) =>
     Object.keys(raw).length === 2 &&
     isProbePermission(raw.permission) &&
@@ -714,6 +715,8 @@ const resultChecks: {
     MICROPHONE_ACCESS.includes(raw.access as MicrophoneAccess)
       ? { access: raw.access as MicrophoneAccess }
       : null,
+  'microphone-in-use': (raw) =>
+    typeof raw.inUse === 'boolean' ? { inUse: raw.inUse } : null,
 
   'permission-probe': (raw, request) => {
     const before = probeStatus(raw.before);

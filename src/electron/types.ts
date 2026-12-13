@@ -84,4 +84,6 @@ export interface CoreElectron {
   onAway?(fn: () => void): void;
   /** Calls `fn` each time the Mac is about to sleep, and only then. */
   onSleep?(fn: () => void): void;
+  /** How long since the person last used a key or the pointer, in ms. */
+  idleMs?(): number;
 }

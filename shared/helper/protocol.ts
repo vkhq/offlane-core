@@ -44,6 +44,7 @@ export type HelperCommand =
   | 'audio-devices'
   | 'audio-set'
   | 'microphone-access'
+  | 'microphone-in-use'
   | 'permission-probe'
   | 'travel-time'
   | 'capture-pick'
@@ -74,6 +75,7 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'audio-devices',
   'audio-set',
   'microphone-access',
+  'microphone-in-use',
   'permission-probe',
   'travel-time',
   'capture-pick',
@@ -492,6 +494,9 @@ export type HelperRequests = {
    *  person first if they never were. Asked only as the person turns on
    *  something that needs it. */
   'microphone-access': { ask: boolean };
+  /** Whether any app is using a microphone now, as it does in a call.
+   *  Needs no permission, and hears nothing. */
+  'microphone-in-use': Record<string, never>;
   /** What macOS says of one permission in the helper; with `ask`, macOS
    *  is asked for it first. Only Permission Check asks this, and the core
    *  sends `ask` only where the app's Info.plist has the reason. */
@@ -591,6 +596,7 @@ export type HelperResults = {
   'audio-set': { state: AudioState; failed: string[] };
   /** Whether it is allowed now, once asked if it was to be. */
   'microphone-access': { access: MicrophoneAccess };
+  'microphone-in-use': { inUse: boolean };
   /** The helper as it ran, the state before, what asking answered and
    *  how long that took in ms, and the state after. Without `ask` the
    *  answer and time are null; with it, the answer is null where none
