@@ -106,6 +106,15 @@ describe('report names', () => {
   });
 });
 
+test('two in the same second are numbered', () => {
+  const one = readReportName('drive-2026-12-12-090502.ips');
+  const two = readReportName('drive-2026-12-12-090502.000.ips');
+  assert.ok(one && two);
+  const [first, second] = crashRows([one, two], TODAY, 'en-GB');
+  assert.notEqual(first.subtitle, second.subtitle);
+  assert.ok(second.subtitle.endsWith(' (2)'));
+});
+
 describe('the row', () => {
   test('nothing is read until it is run; a report opens by its path', async () => {
     const patches: ViewPatch[] = [];
