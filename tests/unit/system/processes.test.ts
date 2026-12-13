@@ -96,6 +96,16 @@ describe('ps', () => {
     assert.equal(programName('-zsh'), 'zsh');
     assert.equal(programName('/usr/sbin/cupsd'), 'cupsd');
     assert.equal(
+      programName(
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      ),
+      'Google Chrome',
+    );
+    // A title a program gave itself, which may be its whole command line.
+    assert.equal(programName('npm exec serve --token=secret'), 'npm');
+    assert.equal(programName('postgres: writer process'), 'postgres');
+    assert.equal(programName('node'), 'node');
+    assert.equal(
       appIn(
         '/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper',
       ),
