@@ -27,6 +27,7 @@ import {
   type HelperRequests,
   type HelperResults,
   type HelperSegment,
+  type HelperWord,
   MAX_ANSWER_BYTES,
   MAX_LINE_BYTES,
   type TimeoutHints,
@@ -75,6 +76,9 @@ export type HelperRunOptions = {
   onProgress?: (fraction: number | null) => void;
   /** Each line of a transcript, as it is made. */
   onSegment?: (segment: HelperSegment) => void;
+  /** Words with their times, where the request asked for them: those of
+   *  each line as it is made, or all of them once the engine is done. */
+  onWords?: (words: HelperWord[]) => void;
 } & TimeoutHints;
 
 /** Runs requests on the helper; the runner, or in tests anything that does
@@ -347,11 +351,13 @@ export class HelperRunner {
       case 'progress':
         return tell(task.options.onProgress, line.fraction);
       case 'segment':
-        return tell(task.options.onSegment, {
+        tell(task.options.onSegment, {
           start: line.start,
           end: line.end,
           text: line.text,
         });
+        if (line.words) tell(task.options.onWords, line.words);
+        return;
       case 'result':
         return this.finish(task, line.value as HelperResults[HelperCommand]);
       case 'error':

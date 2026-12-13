@@ -28,7 +28,7 @@ import {
   firstEngine,
   languageChoices,
 } from '../../shared/engines';
-import type { Capabilities } from '../../shared/helper/protocol';
+import type { Capabilities, HelperWord } from '../../shared/helper/protocol';
 import {
   type MacState,
   languageLabel,
@@ -518,6 +518,59 @@ describe('the Whisper runner', () => {
       segments.map((one) => one.text),
       ['Hello.', 'This is a test.', 'Goodbye.'],
     );
+  });
+
+  test('words with times, where asked for, lined up and handed over at the end', async () => {
+    const fakeInstall = installed();
+    const folder = runFolder();
+    const run = new Whisper({
+      file: fakeInstall.file,
+      tmpdir: () => folder,
+    }).runner('whisper-base')!;
+    const segments: Segment[] = [];
+    const words: HelperWord[][] = [];
+    await run(
+      'transcribe',
+      { audio: sound(), language: 'en', words: true },
+      {
+        onSegment: (one) => segments.push(one),
+        onWords: (some) => words.push(some),
+      },
+    );
+    // The lines still come as they are heard.
+    assert.equal(segments.length, 3);
+    assert.equal(words.length, 1);
+    assert.deepEqual(
+      words[0].map((one) => [one.text, one.start, one.end]),
+      [
+        ['Hello.', 0, 1.5],
+        ['This', 2, 2.38],
+        ['is', 2.38, 2.75],
+        ['a', 2.75, 3.13],
+        ['test.', 3.13, 3.5],
+        ['Goodbye.', 4, 5.5],
+      ],
+    );
+    const [one] = fakeInstall.runs();
+    assert.equal(one.args[one.args.indexOf('--dtw') + 1], 'base');
+    assert.ok(one.args.includes('--no-flash-attn'));
+    assert.ok(one.args.includes('--output-json-full'));
+    assert.deepEqual(readdirSync(folder), []);
+
+    // Not asked for: neither lined up nor handed over.
+    const plain = installed();
+    let told = false;
+    await new Whisper({ file: plain.file, tmpdir: runFolder }).runner(
+      'whisper-base',
+    )!(
+      'transcribe',
+      { audio: sound(), language: 'en' },
+      { onWords: () => (told = true) },
+    );
+    assert.equal(told, false);
+    const [plainRun] = plain.runs();
+    assert.ok(!plainRun.args.includes('--dtw'));
+    assert.ok(plainRun.args.includes('--output-json'));
   });
 
   test('silence is no lines; nonsense is no transcript, said in words', async () => {

@@ -27,6 +27,11 @@ import {
 import path from 'node:path';
 
 import { mp4Seconds } from '../../shared/media/mp4Duration';
+import {
+  type WordTimes,
+  wordTimesJson,
+  wordsFileFor,
+} from '../../shared/text/words';
 import { WAV_HEADER_BYTES, wavFormatOf } from '../../shared/media/wav';
 import {
   type EditPiece,
@@ -554,21 +559,38 @@ export class RecordingsLibrary {
   /**
    * Keeps `text` beside the recording titled `title`, as a text file of the
    * same name ("Meeting 2026-12-09 at 10.15.32.txt"), as a meeting's
-   * transcript is kept. Never written over a file already there: the name
-   * is followed by a number instead. Not a recording, so never listed.
+   * transcript is kept; with `words`, its words and their times beside it
+   * too ("… 10.15.32.words.json"), so it can be cut by its words without
+   * being heard again. Never written over a file already there: the name
+   * is followed by a number instead, and one whose words file is already
+   * there isn't used, so words never sit beside a transcript not theirs.
+   * Not recordings, so never listed. Words that couldn't be written are
+   * left out, as the transcript was kept.
    */
-  async keepText(title: string, text: string): Promise<void> {
+  async keepText(
+    title: string,
+    text: string,
+    words?: WordTimes,
+  ): Promise<void> {
     const folder = this.folder();
     const wanted = nameForTitle(title);
     if ('problem' in wanted) throw new Error(wanted.problem);
     const base = titleOf(wanted.name);
     for (let count = 1; count <= 100; count++) {
       const name = count === 1 ? `${base}.txt` : `${base} ${count}.txt`;
+      const wordsFile = path.join(folder, wordsFileFor(name));
+      if (words && (await lstat(wordsFile).catch(() => null))) continue;
       try {
         await writeFile(path.join(folder, name), text, {
           encoding: 'utf8',
           flag: 'wx',
         });
+        if (words) {
+          await writeFile(wordsFile, wordTimesJson(words), {
+            encoding: 'utf8',
+            flag: 'wx',
+          }).catch(() => {});
+        }
         return;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;

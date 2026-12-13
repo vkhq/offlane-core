@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { MACOS } from '../shared/engines';
-import type { LanguageStatus } from '../shared/helper/protocol';
+import type { HelperWord, LanguageStatus } from '../shared/helper/protocol';
 import type { Segment } from '../shared/text/subtitles';
 import {
   MAX_SPEECH_SECONDS,
@@ -1243,10 +1243,11 @@ async function takeSound(
  * removes: by macOS where `soundBy` is its engine, so no FFmpeg is needed,
  * else by FFmpeg. The bar moves through `span`: the sound takes its first
  * tenth, as it takes seconds even for an hour. Each line is handed to
- * `onSegment` as it is heard. Sound longer than can be heard in one go is
- * refused, in words, before any work where its length is known (macOS
- * always says it), and else once made, of which FFmpeg never writes more
- * than that.
+ * `onSegment` as it is heard. With `onWords`, the engine is asked for each
+ * word and its times too, which are handed to it as they come. Sound
+ * longer than can be heard in one go is refused, in words, before any work
+ * where its length is known (macOS always says it), and else once made, of
+ * which FFmpeg never writes more than that.
  */
 export async function transcribeSpeech(
   context: HandlerContext<unknown>,
@@ -1258,6 +1259,7 @@ export async function transcribeSpeech(
     soundBy,
     span = [0, 100],
     onSegment,
+    onWords,
   }: {
     engine: string;
     language: string;
@@ -1268,6 +1270,7 @@ export async function transcribeSpeech(
     soundBy: string;
     span?: [number, number];
     onSegment?: (segment: Segment, all: readonly Segment[]) => void;
+    onWords?: (words: HelperWord[]) => void;
   },
 ): Promise<Segment[]> {
   const [from, to] = span;
@@ -1291,10 +1294,14 @@ export async function transcribeSpeech(
   await runEngine(
     'speech',
     engine,
-    { command: 'transcribe', input: { audio: sound, language } },
+    {
+      command: 'transcribe',
+      input: { audio: sound, language, ...(onWords && { words: true }) },
+    },
     {
       signal: context.signal,
       inputSeconds: media.duration ?? seconds,
+      ...(onWords && { onWords }),
       onProgress: (fraction) =>
         context.progress(
           fraction === null ? null : prepared + fraction * (to - prepared),

@@ -14,6 +14,7 @@ import type { EngineOffer } from '../../../shared/engines';
 import type { MeetingLine, MeetingState } from '../../../shared/meetings/api';
 import { NO_ENGINE_NOTE } from '../../../shared/meetings/transcript';
 import type { LibraryRecording } from '../../../shared/recordings/library';
+import type { WordTimes } from '../../../shared/text/words';
 import type { SavedFile } from '../../../shared/types';
 import { freshDir } from '../../fixtures/texts';
 
@@ -50,12 +51,14 @@ function world(
     engines?: boolean;
     keep?: MeetingDeps['library']['keep'];
     keepText?: MeetingDeps['library']['keepText'];
+    transcribe?: NonNullable<MeetingDeps['engines']>['transcribe'];
+    locale?: string;
   } = {},
 ) {
   const dir = freshDir('meetings');
   const recordings = new Recordings(path.join(dir, 'takes'));
   const kept: { path: string; name: string; bytes: number }[] = [];
-  const texts: { title: string; text: string }[] = [];
+  const texts: { title: string; text: string; words?: WordTimes }[] = [];
   const saved: { file: string; name: string; text: string }[] = [];
   const heard: string[] = [];
   const states: MeetingState[] = [];
@@ -85,8 +88,8 @@ function world(
         }),
       keepText:
         options.keepText ??
-        (async (title, text) => {
-          texts.push({ title, text });
+        (async (title, text, words) => {
+          texts.push({ title, text, ...(words && { words }) });
         }),
     },
     saveFile: (file, info): SavedFile => {
@@ -102,15 +105,28 @@ function world(
         ? null
         : {
             offers: () => [whisper],
-            transcribe: async (_id, request, run) => {
-              assert.ok(existsSync(request.audio), 'the piece is on disk');
-              heard.push(request.audio);
-              run.onSegment?.({ start: 0, end: 1, text: said.shift() ?? '' });
-              return null;
-            },
+            transcribe:
+              options.transcribe ??
+              (async (_id, request, run) => {
+                assert.ok(existsSync(request.audio), 'the piece is on disk');
+                heard.push(request.audio);
+                const text = said.shift() ?? '';
+                run.onSegment?.({ start: 0, end: 1, text });
+                // Each word of it a quarter of a second, from a tenth in.
+                if (request.words) {
+                  run.onWords?.(
+                    text.split(' ').map((word, index) => ({
+                      text: word,
+                      start: 0.1 + index * 0.25,
+                      end: 0.35 + index * 0.25,
+                    })),
+                  );
+                }
+                return null;
+              }),
           },
     settings: () => ({ engine: null, vocabulary: ['Offlane'] }),
-    locale: () => 'en-GB',
+    locale: () => options.locale ?? 'en-GB',
     dir: path.join(dir, 'own'),
     changed: (state) => states.push(state),
     line: (line) => lines.push(line),
@@ -161,6 +177,45 @@ describe('recording a meeting', () => {
     for (const file of heard) assert.equal(existsSync(file), false);
     assert.deepEqual(inside(path.join(dir, 'own')), []);
     assert.equal(meetings.state().id, null);
+  });
+
+  test('each word is kept with its time in the meeting, beside the transcript', async () => {
+    const { meetings, texts } = world();
+    const { id } = meetings.begin(owner, RATE, ['microphone', 'system']);
+    meetings.append(owner, id!, 'microphone', 0, voice(2));
+    meetings.append(owner, id!, 'system', 0, quiet(2));
+    meetings.append(owner, id!, 'microphone', 2 * RATE, quiet(2));
+    meetings.append(owner, id!, 'system', 2 * RATE, voice(2));
+    await meetings.finish(owner, id!);
+    const words = texts[0].words;
+    assert.equal(words?.engine, 'whisper-base');
+    assert.equal(words?.language, 'en-GB');
+    assert.deepEqual(
+      words?.words.map((one) => one.text),
+      ['Morning,', 'everyone.', 'Morning.'],
+    );
+    // The others' word is placed where their piece starts, after the
+    // person's, in the order they were said.
+    const [first, second, third] = words!.words;
+    assert.ok(first.start < 0.5 && second.start < 1);
+    assert.ok(third.start > 1 && third.start < 2.5, String(third.start));
+  });
+
+  test('words written in another script than the meeting’s aren’t kept', async () => {
+    // The Mac is in Hindi, but the engine wrote Urdu letters.
+    const { meetings: hindi, texts } = world({
+      locale: 'hi-IN',
+      transcribe: async (_id, _request, run) => {
+        run.onSegment?.({ start: 0, end: 1, text: 'آپ کیسے ہیں' });
+        run.onWords?.([{ text: 'آپ کیسے ہیں', start: 0.1, end: 0.9 }]);
+        return null;
+      },
+    });
+    const { id } = hindi.begin(owner, RATE, ['microphone']);
+    hindi.append(owner, id!, 'microphone', 0, voice(2));
+    await hindi.finish(owner, id!);
+    assert.equal(texts.length, 1);
+    assert.equal(texts[0].words, undefined);
   });
 
   test('lines are told as they are written, while the meeting goes on', async () => {

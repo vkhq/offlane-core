@@ -31,10 +31,13 @@ import {
 import type { Segment } from '../../shared/text/subtitles';
 import {
   MAX_SEGMENTS,
+  MAX_WHISPER_FULL_JSON,
   MAX_WHISPER_JSON,
   MAX_WHISPER_LINE,
+  WHISPER_ALIGNMENT,
   readWhisperJson,
   readWhisperLine,
+  readWhisperWords,
   whisperArgs,
   whisperCode,
 } from '../../shared/whisper';
@@ -231,6 +234,7 @@ export class Whisper {
         path.join(this.deps.tmpdir?.() ?? tmpdir(), 'offlane-whisper-'),
       );
       const out = path.join(folder, 'heard');
+      const words = request.words === true;
       const streamed = await this.spawnWhisper(
         name,
         program,
@@ -240,11 +244,21 @@ export class Whisper {
           language,
           out,
           prompt: vocabularyPrompt(request.vocabulary ?? []),
+          ...(words && { words: WHISPER_ALIGNMENT[engine.model] ?? '' }),
         }),
         folder,
         options,
       );
-      const json = await this.readJson(`${out}.json`);
+      const bytes = await this.readJson(`${out}.json`, words);
+      const json = bytes ? readWhisperJson(bytes.toString('utf8')) : null;
+      if (words && bytes) {
+        // Read as single bytes, as a letter may be split over two pieces.
+        const heard = readWhisperWords(
+          bytes.toString('latin1'),
+          language === 'auto' ? (json?.language ?? '') : language,
+        );
+        if (heard && heard.words.length > 0) tell(options.onWords, heard.words);
+      }
       if (!json && streamed.length === 0) {
         throw new EngineError(
           `${name} couldn’t transcribe this file. Try again, or choose another engine under Engine.`,
@@ -273,12 +287,13 @@ export class Whisper {
     }
   }
 
-  /** The JSON `whisper-cli` wrote, read if it is there and not too big. */
-  private async readJson(file: string) {
+  /** The bytes of the JSON `whisper-cli` wrote, read if it is there and
+   *  not too big: larger when it is the full one, with every word. */
+  private async readJson(file: string, full: boolean) {
     const stat = await fs.stat(file).catch(() => null);
-    if (!stat?.isFile() || stat.size > MAX_WHISPER_JSON) return null;
-    const text = await fs.readFile(file, 'utf8').catch(() => null);
-    return text === null ? null : readWhisperJson(text);
+    const most = full ? MAX_WHISPER_FULL_JSON : MAX_WHISPER_JSON;
+    if (!stat?.isFile() || stat.size > most) return null;
+    return fs.readFile(file).catch(() => null);
   }
 
   /**

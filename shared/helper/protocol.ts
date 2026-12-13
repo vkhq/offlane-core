@@ -238,8 +238,17 @@ export const HELPER_ERROR_CODES: readonly HelperErrorCode[] = [
   'failed',
 ];
 
-/** A line of transcript, with its times in seconds from the start. */
-export type HelperSegment = { start: number; end: number; text: string };
+/** One word of a line, with its times in seconds from the start. */
+export type HelperWord = { text: string; start: number; end: number };
+
+/** A line of transcript, with its times in seconds from the start; with
+ *  each of its words and their times where they were asked for. */
+export type HelperSegment = {
+  start: number;
+  end: number;
+  text: string;
+  words?: HelperWord[];
+};
 
 /** How a sound device is joined to the Mac, as Core Audio says. */
 export type AudioTransport =
@@ -409,8 +418,14 @@ export type HelperRequests = {
   voices: Record<string, never>;
   'lift-subject': { image: string; out: string; crop: boolean };
   /** `vocabulary`: words and names the speech is likely to hold, spelled
-   *  as the person spells them. */
-  transcribe: { audio: string; language: string; vocabulary?: string[] };
+   *  as the person spells them. `words`: each line comes with its words
+   *  and their times. */
+  transcribe: {
+    audio: string;
+    language: string;
+    vocabulary?: string[];
+    words?: boolean;
+  };
   'speech-language': { language: string; install: boolean };
   translate: { from: string | null; to: string; texts: string[] };
   'translation-language': { from: string; to: string; install: boolean };
