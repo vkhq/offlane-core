@@ -307,6 +307,8 @@ import { nearbyFeature } from './system/nearby';
 import { printingFeature } from './system/printing';
 import { serversFeature } from './system/servers';
 import { resetPermissionFeature } from './system/resetPermission';
+import { sameFilesFeature } from './system/sameFiles';
+import { sameBytes, smallBytes } from '../system/sameFiles';
 import {
   RESET_LIMIT_MS,
   RESET_MAX_BYTES,
@@ -2352,6 +2354,15 @@ export function createLauncherService(
         },
         openSetting: openSettingPane,
         list: resetList,
+      }),
+      // Are These the Same: held or chosen files, read in the core only once
+      // its row is run.
+      'same-files': sameFilesFeature({
+        held: () => holding.paths(),
+        choose: () => chooseOne('file-or-folder'),
+        same: sameBytes,
+        bytes: smallBytes,
+        views,
       }),
     },
     locale: deps.locale,
