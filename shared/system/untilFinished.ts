@@ -18,7 +18,8 @@ export const MAX_COMMANDS = 20;
 
 /**
  * The commands running in the person's terminals, newest first: each of
- * their processes that a shell started, that isn't a shell itself, an app,
+ * their processes in a terminal's window that a shell started (an app may
+ * start shells of its own, out of sight), that isn't a shell itself, an app,
  * one of macOS's, one of Offlane's, or what holds a terminal (tmux, ssh).
  * What a command starts in turn isn't listed apart: it ends with it.
  */
@@ -29,7 +30,8 @@ export function terminalCommands(
   const byPid = new Map(all.map((one) => [one.pid, one]));
   return all
     .filter((one) => {
-      if (one.uid !== uid || one.system || one.own || one.isApp) return false;
+      if (!one.terminal || one.uid !== uid) return false;
+      if (one.system || one.own || one.isApp) return false;
       if (SHELLS.test(one.name) || HOLDERS.test(one.name)) return false;
       const parent = byPid.get(one.ppid);
       return parent !== undefined && SHELLS.test(parent.name);

@@ -7,13 +7,13 @@
 // programs printed is passed in, so the reading is tested on fixed texts.
 
 /** Where `ps` is, and how it is asked for each process: its number, its
- *  parent's, its owner, when it started and its program, which is last
+ *  parent's, its owner, when it started, its terminal and its program, last
  *  because a program's path can hold spaces. */
 export const PS_FILE = '/bin/ps';
 export const PS_TABLE_ARGS: readonly string[] = [
   '-axww',
   '-o',
-  'pid=,ppid=,uid=,lstart=,comm=',
+  'pid=,ppid=,uid=,lstart=,tty=,comm=',
 ];
 /** And for each process's command line, read only for its script's name. */
 export const PS_ARGS_ARGS: readonly string[] = ['-axww', '-o', 'pid=,args='];
@@ -61,6 +61,8 @@ export interface ProcessInfo {
   script: string | null;
   /** Its working folder's name, where that was read. */
   folder: string | null;
+  /** It runs in a terminal's window, rather than behind one. */
+  terminal?: true;
   /** Whether it runs from one of macOS's own folders. */
   system: boolean;
   /** Whether it is one of Offlane's own. */
@@ -76,6 +78,8 @@ export interface PsRow {
   /** Its program as `ps` names it: a full path for most, and only a name
    *  for some started from a shell. */
   program: string;
+  /** It runs in a terminal's window. */
+  terminal?: true;
 }
 
 const MONTHS = [
@@ -141,7 +145,7 @@ export function runningFor(ms: number): string {
   return days === 1 ? '1 day' : `${days} days`;
 }
 
-/** What `ps -axww -o pid=,ppid=,uid=,lstart=,comm=` printed, a row for
+/** What `ps -axww -o pid=,ppid=,uid=,lstart=,tty=,comm=` printed, a row for
  *  each line it could read. */
 export function readPsTable(text: string): PsRow[] {
   const rows: PsRow[] = [];
@@ -153,13 +157,21 @@ export function readPsTable(text: string): PsRow[] {
     if (!Number.isInteger(uid) || uid < 0) continue;
     const started = readStart(words.slice(3, 8));
     if (started === null) continue;
-    // The program is the rest of the line, spaces and all.
-    const program = line
-      .trim()
-      .replace(/^(\S+\s+){8}/, '')
-      .trim();
-    if (program.length === 0) continue;
-    rows.push({ pid, ppid, uid, started, program });
+    const rest = line.trim().replace(/^(\S+\s+){8}/, '');
+    // Which terminal it runs in, "ttys003", or "??" for none.
+    const tty = /^(\?\?|ttys?\w+|console)\s+/.exec(rest);
+    // The program is the rest of the line, spaces and all; in brackets,
+    // for one that has ended and is only waited for by what started it.
+    const program = rest.slice(tty?.[0].length ?? 0).trim();
+    if (program.length === 0 || /^\(.*\)$/.test(program)) continue;
+    rows.push({
+      pid,
+      ppid,
+      uid,
+      started,
+      program,
+      ...(tty?.[1].startsWith('tty') && { terminal: true }),
+    });
   }
   return rows;
 }
@@ -333,6 +345,7 @@ export function readProcesses(
     uid: row.uid,
     started: row.started,
     name: programName(row.program),
+    ...(row.terminal && { terminal: true }),
     app: appIn(row.program),
     isApp: isAppProgram(row.program),
     script: scripts.get(row.pid) ?? null,
