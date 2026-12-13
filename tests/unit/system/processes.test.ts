@@ -237,6 +237,15 @@ describe('the processes', () => {
     assert.equal(shownName(of(615)), 'Code Helper (Plugin)');
     assert.equal(shownName(of(800)), 'next');
     assert.equal(shownName(of(900)), 'postgres');
+    // A package manager's own script goes by the manager's name.
+    for (const [script, name] of [
+      ['npm-cli.js', 'npm'],
+      ['npx-cli.js', 'npx'],
+      ['yarn.js', 'yarn'],
+      ['pnpm.cjs', 'pnpm'],
+    ]) {
+      assert.equal(shownName({ ...of(800), script }), name);
+    }
   });
 });
 

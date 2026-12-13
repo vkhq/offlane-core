@@ -88,6 +88,14 @@ export class Ports {
    * `netstat` could be read.
    */
   async list(): Promise<PortEntry[]> {
+    return (await this.read()).entries;
+  }
+
+  /**
+   * The same, with the processes read to name them, for what needs to
+   * know their families too: none where nothing listens.
+   */
+  async read(): Promise<{ entries: PortEntry[]; processes: ProcessInfo[] }> {
     const [lsof, netstat] = await Promise.all([
       this.#lsof(LSOF_LISTEN_ARGS).then(readLsofListening, (error) => {
         this.#log('What listens couldn’t be read:', error);
@@ -105,7 +113,7 @@ export class Ports {
       throw new Error('The ports couldn’t be read');
     }
     const listening = joinListening(lsof ?? [], netstat);
-    if (listening.length === 0) return [];
+    if (listening.length === 0) return { entries: [], processes: [] };
     // Only the folders of the person's own, which lsof saw.
     const mine = new Set(
       listening.filter((one) => one.seenBy === 'lsof').map((one) => one.pid),
@@ -129,12 +137,13 @@ export class Ports {
         airPlay: isAirPlay(one.port, process),
       };
     });
-    return entries.sort(
+    entries.sort(
       (a, b) =>
         GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) ||
         a.port - b.port ||
         (a.process?.pid ?? 0) - (b.process?.pid ?? 0),
     );
+    return { entries, processes };
   }
 
   /** The person's processes listening on one port now; none where it is
