@@ -220,6 +220,7 @@ function setup(over: Partial<ReadAloudDeps> = {}) {
   const spoken: Spoken[] = [];
   const told: string[] = [];
   let changes = 0;
+  let hides = 0;
   const speak: StartSpeaking = (request, listener) => {
     const one: Spoken = {
       request,
@@ -245,13 +246,40 @@ function setup(over: Partial<ReadAloudDeps> = {}) {
     changed: () => {
       changes += 1;
     },
+    hide: () => {
+      hides += 1;
+    },
     tell: (title, body) => told.push(`${title}: ${body}`),
     ...over,
   });
-  return { reader, spoken, told, changes: () => changes };
+  return {
+    reader,
+    spoken,
+    told,
+    changes: () => changes,
+    hides: () => hides,
+  };
 }
 
 describe('reading aloud', () => {
+  test('the panel is hidden each time it is said to be', async () => {
+    const { reader, hides } = setup({ clipboardText: async () => ENGLISH });
+    const each = [
+      () => reader.start(),
+      () => reader.pauseOrResume(),
+      () => reader.pauseOrResume(),
+      () => reader.stop(),
+    ];
+    for (const [at, act] of each.entries()) {
+      assert.deepEqual(await act(), { kind: 'done', hide: true });
+      assert.equal(hides(), at + 1);
+    }
+    // Nothing is read now: that is said in the panel, so it stays.
+    const answer = reader.stop();
+    assert.equal(answer.kind === 'done' && answer.hide, false);
+    assert.equal(hides(), each.length);
+  });
+
   test('the selected text, else what was copied, else it says so', async () => {
     const selected = setup({ selectedText: async () => ENGLISH });
     await selected.reader.start();

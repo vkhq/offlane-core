@@ -2329,6 +2329,7 @@ export function createLauncherService(
     selectedText: () => face.selectedText(),
     clipboardText: () => deps.pasteboard.readText(),
     changed: () => face.syncMenuBar(),
+    hide: () => fx.add({ kind: 'hide' }),
     tell: (title, body) => notify(title, body),
   });
   // Character Finder, in a grid of its own.

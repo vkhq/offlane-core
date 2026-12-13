@@ -58,6 +58,8 @@ export interface ReadAloudDeps {
   clipboardText: () => Promise<string>;
   /** The menu bar's menu is to be drawn again. */
   changed: () => void;
+  /** Has the panel hide: answering that it did doesn't hide it. */
+  hide: () => void;
   /** Says what went wrong once the panel is gone. */
   tell: (title: string, body: string) => void;
 }
@@ -120,7 +122,7 @@ export class ReadAloud {
     const { text, cut } = readableText(whole);
     const voices = await this.deps.voices().catch(() => [] as Voice[]);
     // A newer text was asked for meanwhile, or reading was stopped.
-    if (asked !== this.asked) return { kind: 'done', hide: true };
+    if (asked !== this.asked) return this.hidden();
     const choice = pickVoice(text, voices, this.deps.preferred());
     if (choice.kind === 'missing')
       throw new Error(missingVoice(choice.language));
@@ -142,7 +144,7 @@ export class ReadAloud {
           toast: 'Reading the first part',
           thenHide: true,
         }
-      : { kind: 'done', hide: true };
+      : this.hidden();
   }
 
   /** Starts the helper reading from `at` in the whole text. */
@@ -202,7 +204,7 @@ export class ReadAloud {
     if (!reading) return nothing();
     if (reading.paused) {
       this.begin(resumeAt(reading.text, reading.word));
-      return { kind: 'done', hide: true };
+      return this.hidden();
     }
     reading.helper?.stop();
     reading.helper = null;
@@ -210,6 +212,12 @@ export class ReadAloud {
     // A later line of the one stopped doesn't move the place.
     reading.run = ++this.runs;
     this.deps.changed();
+    return this.hidden();
+  }
+
+  /** Done, with the panel hidden for it. */
+  private hidden(): RunResult {
+    this.deps.hide();
     return { kind: 'done', hide: true };
   }
 
@@ -218,7 +226,7 @@ export class ReadAloud {
     if (!this.stopNow()) return nothing();
     this.asked += 1;
     this.deps.changed();
-    return { kind: 'done', hide: true };
+    return this.hidden();
   }
 
   /** Reads faster or slower: from the word it is at, at once, unless
