@@ -291,6 +291,8 @@ import { diskSpaceFeature } from './system/diskSpace';
 import { myIpFeature } from './system/myIp';
 import { uptimeFeature } from './system/uptime';
 import { uuidFeature } from './system/uuid';
+import { SleepLater } from './features/sleepLater';
+import { sleepLaterFeature } from './system/sleepLater';
 import {
   POWER_ARGS,
   POWER_FILE,
@@ -1644,6 +1646,7 @@ export function createLauncherService(
       if (job.kind === SWEEP_JOB) void sweepClipboard();
       else if (job.kind === BACKUP_JOB) void backups.due();
       else if (workSessions.due(job)) return;
+      else if (sleepLater.due(job)) return;
       else if (!system.due(job)) timers.ended(job);
     },
     changed: () => face.syncMenuBar(),
@@ -1670,6 +1673,17 @@ export function createLauncherService(
         return running ? 'running' : 'started';
       },
     }),
+  });
+  // Sleep Later: the Mac put to sleep, or shut down, at a time asked for.
+  // In the tests' hidden mode neither is ever done.
+  const sleepLater = new SleepLater({
+    scheduler,
+    sleepNow: deps.hidden ? async () => {} : () => system.sleepNow(),
+    shutDownNow: deps.hidden ? () => {} : () => system.shutDownNow(),
+    tell: (title, body) => notify(title, body),
+    now: Date.now,
+    timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    locale: deps.locale,
   });
   // The Mac's processes and what listens on its ports, read only once a
   // row is run or while a list of them is open. In the tests' hidden mode
@@ -1895,6 +1909,7 @@ export function createLauncherService(
         views,
       }),
       uuid: uuidFeature({ make: randomUUID, copy: copyAnswer }),
+      'sleep-later': sleepLaterFeature(sleepLater),
     },
     locale: deps.locale,
   });

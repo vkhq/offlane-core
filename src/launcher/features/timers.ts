@@ -15,6 +15,7 @@ import {
   writeLeft,
   writeLength,
 } from '../../../shared/launcher/timers';
+import { isLaterJob, LATER_NAMES } from '../../../shared/launcher/sleepLater';
 import type { LauncherItem, RunResult } from '../../../shared/launcher/types';
 import type { FormResult, ViewSection } from '../../../shared/launcher/views';
 import type { Scheduler } from '../scheduler';
@@ -32,6 +33,10 @@ type Kind = (typeof KINDS)[number];
 
 const isKind = (kind: string): kind is Kind =>
   (KINDS as readonly string[]).includes(kind);
+
+/** Whether a job is listed under Timers: a timer, a Pomodoro, or Sleep
+ *  Later's, which is cancelled here but done by its own feature. */
+const isListed = (kind: string) => isKind(kind) || isLaterJob(kind);
 
 export interface TimersDeps {
   scheduler: Scheduler;
@@ -62,7 +67,7 @@ export class Timers {
   list(): RunningTimer[] {
     return this.deps.scheduler
       .list()
-      .filter(({ kind }) => isKind(kind))
+      .filter(({ kind }) => isListed(kind))
       .map((job) => ({ id: job.id, name: nameOf(job), at: job.at }));
   }
 
@@ -268,6 +273,7 @@ export class Timers {
 }
 
 function nameOf({ kind, payload }: Job): string {
+  if (isLaterJob(kind)) return LATER_NAMES[kind];
   if (kind === 'pomodoro-focus') return 'Pomodoro';
   if (kind === 'pomodoro-break') return 'Pomodoro Break';
   const name = typeof payload.name === 'string' ? timerName(payload.name) : '';

@@ -694,7 +694,7 @@ export async function runItem(
   // is used.
   if (run.kind === 'phrase') {
     if (!deps.phrases) throw new Error('That isn’t offered');
-    return deps.phrases.run(run);
+    return deps.phrases.run(run, from);
   }
   // Nor what was read off the screen, which may be anything.
   if (run.kind === 'screen-code') {

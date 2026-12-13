@@ -26,6 +26,7 @@ import type {
   LauncherItem,
   RunResult,
 } from '../../../shared/launcher/types';
+import type { EndFrom } from '../../../shared/system/endProcess';
 import type { Card } from './card';
 
 /** A phrase row's run, as it passed the checks. */
@@ -39,11 +40,14 @@ export interface PhraseFeature {
    *  them. */
   rows(match: PhraseMatch): LauncherItem[];
   /** Does what a row was run for: `row` as it is now, made again from
-   *  what is typed now. */
+   *  what is typed now. `from` says where the press came from: a row that
+   *  changes the Mac does so only for a press in the panel, and takes a
+   *  press that doesn't say for one from elsewhere. */
   run(
     run: PhraseRun,
     match: PhraseMatch,
     row: LauncherItem,
+    from?: EndFrom,
   ): Promise<RunResult> | RunResult;
 }
 
@@ -120,8 +124,9 @@ export class PhraseRows {
     }));
   }
 
-  /** Runs a row handed out this show, for what is typed now. */
-  async run(run: PhraseRun): Promise<RunResult> {
+  /** Runs a row handed out this show, for what is typed now; `from` is
+   *  passed on to its feature. */
+  async run(run: PhraseRun, from?: EndFrom): Promise<RunResult> {
     const handed = this.handed.get(run.itemId);
     if (!handed || !handed.actions.includes(run.action)) {
       throw new Error('Unknown item or action');
@@ -136,7 +141,7 @@ export class PhraseRows {
     if (!row || !row.actions.includes(run.action)) {
       throw new Error('That isn’t offered any more');
     }
-    return read.feature.run(run, read.match, row);
+    return read.feature.run(run, read.match, row, from);
   }
 
   /** The panel has hidden: no row handed out runs again. */
