@@ -400,6 +400,9 @@ describe('who may reach them', () => {
     'recipes.runs',
     'recipes.cancelRun',
     'recipes.undoRun',
+    'recipes.finder',
+    'recipes.setFinder',
+    'recipes.removeFromFinder',
   ];
 
   test('every one needs the launcher scope, which no grant holds', () => {

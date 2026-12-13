@@ -1691,6 +1691,7 @@ export function composeCore(options: ComposeOptions): Core {
       runs: service.recipeRuns,
       fileOfToken,
       saveFolder: () => settings.get().downloadDir,
+      finder: service.finderActions,
     });
     // A connected AI app may list them and run one, as its grant allows.
     addAppRecipeMethods(registry, {
