@@ -22,6 +22,7 @@ for arch in arm64 x86_64; do
     -Xlinker -weak_framework -Xlinker FoundationModels \
     -Xlinker -weak_framework -Xlinker Translation \
     -Xlinker -weak_framework -Xlinker Speech \
+    -Xlinker -weak_framework -Xlinker ScreenCaptureKit \
     "$src"/*.swift -o "$work/offlane-helper-$arch"
 done
 lipo -create "$work/offlane-helper-arm64" "$work/offlane-helper-x86_64" \

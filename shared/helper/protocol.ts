@@ -10,6 +10,7 @@
 // Paths in requests are absolute and always made by main, never taken from
 // a page. Pure: no Electron, Node or React here.
 
+import type { Rect } from '../capture/types';
 import type { ProbePermission, ProbeStatus } from '../launcher/permissionCheck';
 import type { TravelAnswer, TravelMode } from '../launcher/travel';
 
@@ -35,7 +36,9 @@ export type HelperCommand =
   | 'audio-set'
   | 'microphone-access'
   | 'permission-probe'
-  | 'travel-time';
+  | 'travel-time'
+  | 'capture-pick'
+  | 'capture-take';
 
 export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'capabilities',
@@ -59,6 +62,8 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
   'microphone-access',
   'permission-probe',
   'travel-time',
+  'capture-pick',
+  'capture-take',
 ];
 
 /** What the helper can be asked to watch: it then writes a line each time
@@ -388,7 +393,36 @@ export type HelperRequests = {
    *  where the Mac is for null, which macOS asks the person to allow the
    *  first time. */
   'travel-time': { mode: TravelMode; from: string | null; to: string };
+  /** Has the person pick an area of one display, by dragging, or a window,
+   *  by clicking it, over a dimmed screen; Esc picks nothing. The windows of
+   *  the apps whose bundle ids are in `leaveOut`, or start with one and a
+   *  dot, are never offered. */
+  'capture-pick': { mode: 'area' | 'window'; leaveOut: string[] };
+  /** Takes a picture of what `target` names, written at `out` as PNG at
+   *  the display's own sharpness, without the pointer, and with the
+   *  windows of the apps in `leaveOut` left out. */
+  'capture-take': { target: CaptureShot; out: string; leaveOut: string[] };
 };
+
+/** What a capture takes: an area of a display, in points from its top
+ *  left; a window, with or without its shadow; or the whole display the
+ *  pointer is on. */
+export type CaptureShot =
+  | { kind: 'area'; display: number; rect: Rect }
+  | { kind: 'window'; window: number; shadow: boolean }
+  | { kind: 'screen' };
+
+/** What was picked: an area, with the size of its display in points, or a
+ *  window by the number macOS gives it; null where the person pressed Esc. */
+export type CapturePicked =
+  | {
+      kind: 'area';
+      display: number;
+      rect: Rect;
+      bounds: { width: number; height: number };
+    }
+  | { kind: 'window'; window: number }
+  | null;
 
 /** What each command answers with, in its result line. */
 export type HelperResults = {
@@ -449,6 +483,15 @@ export type HelperResults = {
   /** A journey, or why there is none; Maps that can't be reached is an
    *  error line instead. */
   'travel-time': TravelAnswer;
+  'capture-pick': { picked: CapturePicked };
+  /** The picture's size in pixels, the display's pixels per point, and the
+   *  name of the app it shows, where one does. */
+  'capture-take': {
+    width: number;
+    height: number;
+    scale: number;
+    app: string | null;
+  };
 };
 
 /** The longest line main reads from the helper, in bytes. */
@@ -539,6 +582,9 @@ export function helperTimeoutMs<C extends HelperCommand>(
       const { ask } = request as HelperRequests['microphone-access'];
       return ask ? 10 * BASE_TIMEOUT_MS : BASE_TIMEOUT_MS;
     }
+    case 'capture-pick':
+      // The person picks at their own pace.
+      return 20 * BASE_TIMEOUT_MS;
     case 'permission-probe': {
       // The person may take a while to answer macOS, as with the
       // microphone.

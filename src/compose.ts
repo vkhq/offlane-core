@@ -100,6 +100,10 @@ import { addPadMethods } from './methods/pad';
 import { addRecipeMethods } from './methods/recipes';
 import { addAppRecipeMethods } from './methods/recipesForApps';
 import { addRuleMethods } from './methods/rules';
+import { addCaptureMethods } from './methods/capture';
+import { Captures } from './capture/captures';
+import { CaptureStore } from './capture/store';
+import { CAPTURE_TOPIC } from '../shared/capture/types';
 import { RULES_TOPIC } from '../shared/rules/types';
 import { addShortcutMethods } from './methods/shortcuts';
 import { ShortcutTasks } from './shortcuts/tasks';
@@ -1428,6 +1432,23 @@ export function composeCore(options: ComposeOptions): Core {
   );
   addTweaksMethods(registry, { tweaks });
 
+  // Captures of the screen, taken by the Mac helper into a folder of their
+  // own, and deleted after seven days unless saved. Offlane's own windows
+  // are never in one. Screen Recording is read and asked for as the
+  // launcher does.
+  const captures = new Captures({
+    store: new CaptureStore(path.join(userData, 'captures')),
+    helper: runHelper,
+    screenRecording: () => launcherNative()?.screenRecordingAccess?.() === true,
+    askScreenRecording: async () => {
+      await launcher?.settings.requestPermission('screen-recording');
+    },
+    leaveOut: [brand.appBundleId],
+    onTaken: (capture) => hub.emit(CAPTURE_TOPIC, capture),
+  });
+  captures.start();
+  addCaptureMethods(registry, { captures });
+
   // The launcher's service: what it finds, keeps and decides. Its screen
   // joins it later (see CoreLauncher.attach); until then it shows nothing.
   let launcherLife: LauncherLife | null = null;
@@ -1581,6 +1602,8 @@ export function composeCore(options: ComposeOptions): Core {
         speech: () => appSpeakHelper,
         // And Permission Check's side in the helper.
         permissionHelper: () => appPermissionHelper,
+        // Capture Area, Window and Screen.
+        captures: () => captures,
         speechEngines: {
           offers: () => engines.offers('speech', 'Speak to Type'),
           transcribe: (id, input, runOptions) =>
@@ -1978,6 +2001,8 @@ export function composeCore(options: ComposeOptions): Core {
     // attaches while the service stops.
     step('launcher screen', () => screens.close());
     step('launcher', () => launcherLife?.stop());
+    // A capture being taken ends, and leaves nothing behind.
+    step('captures', () => captures.stop());
     // Toolkit installs stop, and start again next time.
     step('toolkits', () => toolkits.suspendAll());
     // So do engine downloads, keeping what they had.
