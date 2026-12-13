@@ -80,6 +80,7 @@ export const IPC = {
   mediaPlay: 'media:play',
   // An editor's picture, whole, as its bytes.
   mediaPicture: 'media:picture',
+  mediaNoted: 'media:noted',
   mediaCancelPlay: 'media:cancel-play',
   mediaFrame: 'media:frame',
   mediaWaveform: 'media:waveform',

@@ -161,6 +161,7 @@ import {
   MediaPrepares,
   mediaSources,
 } from './methods/media';
+import { addNotedMethod } from './methods/noted';
 import { addPictureMethods } from './methods/pictures';
 import { addPdfMethods, type PdfMethods } from './methods/pdf';
 import { addMeetingMethods } from './methods/meetings';
@@ -1209,6 +1210,8 @@ export function composeCore(options: ComposeOptions): Core {
     ...mediaFrom,
     cacheDir: path.join(userData, 'playback', 'pictures'),
   });
+  // What was noted of a screen recording, for the page that shows it.
+  addNotedMethod(registry, mediaFrom);
 
   // A result's files, and moving them to the Trash.
   addResultMethods(registry, {
