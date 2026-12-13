@@ -76,6 +76,8 @@ export interface ReshapeDeps {
 interface Session {
   text: string;
   results: Map<ReshapeId, Reshaped>;
+  /** The one asked for by name ("pretty json"), shown first. */
+  first?: ReshapeId;
 }
 
 /** Said where there is no text to reshape. */
@@ -92,14 +94,15 @@ export class ReshapeText {
   /**
    * Reshape Text, by its command: the text selected in the app in front,
    * or else what was copied, unless that is marked private (a password).
+   * `first`, where a phrase named one, is shown first.
    */
-  async openSelected(): Promise<RunResult> {
+  async openSelected(first?: ReshapeId): Promise<RunResult> {
     const { use } = this.deps;
     // Read only where macOS lets Offlane ask the app in front.
     const selected = use.pasteReady()
       ? ((await use.selectedText().catch(() => null)) ?? '')
       : '';
-    if (selected.trim()) return this.open(selected);
+    if (selected.trim()) return this.open(selected, first);
     const marked = await Promise.all(
       SECRET_MARKERS.map((marker) => use.has(marker)),
     ).then(
@@ -107,11 +110,12 @@ export class ReshapeText {
       () => true,
     );
     if (marked) throw new Error(NOTHING_TO_RESHAPE);
-    return this.open(await use.readText().catch(() => ''));
+    return this.open(await use.readText().catch(() => ''), first);
   }
 
-  /** The view, on `text`: a copy's, or what was selected. */
-  open(text: string): RunResult {
+  /** The view, on `text`: a copy's, or what was selected; `first` above
+   *  the rest. */
+  open(text: string, first?: ReshapeId): RunResult {
     if (!text.trim()) throw new Error(NOTHING_TO_RESHAPE);
     if (text.length > MAX_RESHAPE_TEXT) {
       throw new Error(
@@ -119,7 +123,11 @@ export class ReshapeText {
       );
     }
     const locale = this.deps.locale();
-    const session: Session = { text, results: new Map() };
+    const session: Session = {
+      text,
+      results: new Map(),
+      ...(first && { first }),
+    };
     for (const one of reshapeOrder([])) {
       session.results.set(one.id, reshape(one.id, text, locale));
     }
@@ -137,11 +145,14 @@ export class ReshapeText {
   /** Those used last, then the rest. */
   private sections(session: Session): ViewSection[] {
     const used = new Set<string>(readUsedReshapes(this.deps.kept()));
-    const order = reshapeOrder(this.deps.kept());
+    const all = reshapeOrder(this.deps.kept());
+    const asked = all.filter(({ id }) => id === session.first);
+    const order = all.filter(({ id }) => id !== session.first);
     const recent = order.filter(({ id }) => used.has(id));
     const rest = order.filter(({ id }) => !used.has(id));
     const item = (one: ReshapeKind) => this.item(session, one);
     return [
+      ...(asked.length > 0 ? [{ items: asked.map(item) }] : []),
       { title: 'Used Lately', items: recent.map(item) },
       { title: recent.length > 0 ? 'More' : 'Reshape', items: rest.map(item) },
     ];
