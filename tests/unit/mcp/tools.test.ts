@@ -347,6 +347,8 @@ describe('what a connection is shown', () => {
     assert.deepEqual(names(tools), [
       'offlane_list_tools',
       'offlane_run',
+      'offlane_list_recipes',
+      'offlane_run_recipe',
       'offlane_job',
       'offlane_cancel',
       'offlane_read_text',
@@ -382,6 +384,8 @@ describe('what a connection is shown', () => {
     assert.deepEqual(names(tools), [
       'offlane_list_tools',
       'offlane_run',
+      'offlane_list_recipes',
+      'offlane_run_recipe',
       'offlane_job',
       'offlane_cancel',
     ]);

@@ -98,6 +98,7 @@ import { addJobMethods } from './methods/jobs';
 import { addLauncherMethods } from './methods/launcher';
 import { addPadMethods } from './methods/pad';
 import { addRecipeMethods } from './methods/recipes';
+import { addAppRecipeMethods } from './methods/recipesForApps';
 import type { RecipeTool, RecipeTools } from '../shared/recipes/check';
 import { addTidyMethods } from './methods/tidy';
 import { toolRows } from './launcher/ordered';
@@ -1106,6 +1107,17 @@ export function composeCore(options: ComposeOptions): Core {
       return missing ? toolkitNames[missing] : null;
     },
   };
+  // An AI app names its files by path, inside the folders it was given,
+  // and its results go in its own folder inside the save folder, whether it
+  // runs a tool or a recipe. Grants are looked up as each run is asked for,
+  // by which time those below are loaded.
+  const grantFiles = {
+    grantOf: (id: string) => grants.active(id),
+    home,
+    userData,
+    saveDir: () => settings.get().downloadDir,
+    writable: canWrite,
+  };
   addToolMethods(registry, {
     queue: tools,
     catalog: toolCatalog,
@@ -1119,15 +1131,7 @@ export function composeCore(options: ComposeOptions): Core {
     // Looked up as each run is asked for, by which time the grants below
     // are loaded.
     grantOf: (id) => grants.active(id),
-    // An AI app names its files by path, inside the folders it was given,
-    // and its results go in its own folder inside the save folder.
-    grantFiles: {
-      grantOf: (id) => grants.active(id),
-      home,
-      userData,
-      saveDir: () => settings.get().downloadDir,
-      writable: canWrite,
-    },
+    grantFiles,
   });
   addJobMethods(registry, {
     queue: tools,
@@ -1685,6 +1689,14 @@ export function composeCore(options: ComposeOptions): Core {
       runs: service.recipeRuns,
       fileOfToken,
       saveFolder: () => settings.get().downloadDir,
+    });
+    // A connected AI app may list them and run one, as its grant allows.
+    addAppRecipeMethods(registry, {
+      store: service.recipes,
+      runs: service.recipeRuns,
+      grantOf: (id) => grants.active(id),
+      optionsOf: (toolId) => tools.optionsOf(toolId),
+      grantFiles,
     });
     service.recipeRuns.on('run-updated', (run) =>
       hub.emit(RECIPE_RUN_TOPIC, run),

@@ -24,6 +24,7 @@ import { exposureOf } from '../../shared/core/exposure';
 import type { GrantView } from '../../shared/core/grants';
 import { type Options, type Setting, type ToolJob } from '../../shared/tools';
 import { grantMayRun } from '../grants/tools';
+import { cancelRecipeRun, recipeRunAnswer, recipeTools } from './recipes';
 import type { SessionInfo } from '../transport/session';
 import type {
   ContentBlock,
@@ -366,7 +367,7 @@ const text = (words: string): ContentBlock => ({ type: 'text', text: words });
 
 /** A result for the AI app, its structure also given as text for apps
  *  that read only text. */
-function structured(summary: string, data: Record<string, unknown>) {
+export function structured(summary: string, data: Record<string, unknown>) {
   return {
     content: [text(summary), text(JSON.stringify(data))],
     structuredContent: data,
@@ -374,13 +375,13 @@ function structured(summary: string, data: Record<string, unknown>) {
 }
 
 /** A failure the AI app can act on: said in plain words. */
-const failed = (message: string): ToolResult => ({
+export const failed = (message: string): ToolResult => ({
   content: [text(message)],
   isError: true,
 });
 
 /** A core method's answer, or a failure in the words the core gave. */
-async function ask<T>(
+export async function ask<T>(
   call: Caller,
   method: string,
   params?: unknown,
@@ -399,7 +400,7 @@ type Noted = { ctx: Pick<ToolContext, 'audit'>; method: string };
  * audit log as the core's own refusals are, so every refusal of an AI app
  * is there for the person to see.
  */
-async function answering<T extends ToolAnswer>(
+export async function answering<T extends ToolAnswer>(
   noted: Noted | null,
   body: () => Promise<T>,
 ): Promise<T | ToolResult> {
@@ -628,7 +629,7 @@ const READS: ToolAnnotations = {
   openWorldHint: false,
 };
 
-const INPUTS: JsonSchema = {
+export const INPUTS: JsonSchema = {
   type: 'array',
   minItems: 1,
   maxItems: MAX_INPUTS,
@@ -640,7 +641,8 @@ const INPUTS: JsonSchema = {
 const JOB: JsonSchema = {
   type: 'string',
   pattern: '^[0-9a-fA-F-]{36}$',
-  description: 'A job id that offlane_run or another Offlane tool gave.',
+  description:
+    'A job id that offlane_run or another Offlane tool gave, or a recipe run’s id that offlane_run_recipe gave.',
 };
 
 const listTool = (deps: McpToolsDeps): McpTool => ({
@@ -736,7 +738,7 @@ const jobTool = (): McpTool => ({
   name: 'offlane_job',
   title: 'Follow an Offlane Job',
   description:
-    'Tells how far a job has got and, once it is done, the files it saved: their names, sizes and paths. For a text tool’s result, offlane_read_text gives its text.',
+    'Tells how far a job, or a recipe run, has got and, once it is done, the files it saved: their names, sizes and paths. For a text tool’s result, offlane_read_text gives its text.',
   inputSchema: {
     type: 'object',
     properties: { job: JOB },
@@ -748,7 +750,12 @@ const jobTool = (): McpTool => ({
     answering({ ctx, method: 'offlane_job' }, async () => {
       const id = checkJob(args.job);
       const job = await findJob(ctx.call, id);
-      if (!job) return failed('This app has no job with that id.');
+      if (!job) {
+        return (
+          (await recipeRunAnswer(ctx.call, id)) ??
+          failed('This app has no job with that id.')
+        );
+      }
       const report = await fullReport(ctx.call, job);
       return structured(`The job is ${report.status}.`, report);
     }),
@@ -758,7 +765,7 @@ const cancelTool = (): McpTool => ({
   name: 'offlane_cancel',
   title: 'Cancel an Offlane Job',
   description:
-    'Cancels a job this app started that hasn’t finished yet. Files it already saved are kept.',
+    'Cancels a job, or a recipe run, this app started that hasn’t finished yet. Files a job already saved are kept; a recipe run saves nothing once cancelled.',
   inputSchema: {
     type: 'object',
     properties: { job: JOB },
@@ -775,7 +782,12 @@ const cancelTool = (): McpTool => ({
     answering({ ctx, method: 'offlane_cancel' }, async () => {
       const id = checkJob(args.job);
       const job = await findJob(ctx.call, id);
-      if (!job) return failed('This app has no job with that id.');
+      if (!job) {
+        return (
+          (await cancelRecipeRun(ctx.call, id)) ??
+          failed('This app has no job with that id.')
+        );
+      }
       if (over(job.status)) {
         return structured(`The job had already ${job.status}.`, reportOf(job));
       }
@@ -950,7 +962,7 @@ export function mcpTools(deps: McpToolsDeps): (info: SessionInfo) => McpTool[] {
     if (may('catalog.read')) tools.push(listTool(deps));
     // Running needs a tool, files by path and the jobs to follow.
     const runs = usable.length > 0 && may('files.granted') && may('jobs.own');
-    if (runs) tools.push(runTool(deps, usable));
+    if (runs) tools.push(runTool(deps, usable), ...recipeTools(deps));
     if (may('jobs.own')) tools.push(jobTool(), cancelTool());
     if (may('jobs.own') && usable.some((id) => TEXT_TOOLS.has(id))) {
       tools.push(readTextTool());

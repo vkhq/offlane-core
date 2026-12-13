@@ -53,6 +53,7 @@ import { addCoreMethods } from '../src/methods/core';
 import { addLauncherMethods } from '../src/methods/launcher';
 import { addPadMethods } from '../src/methods/pad';
 import { addRecipeMethods } from '../src/methods/recipes';
+import { addAppRecipeMethods } from '../src/methods/recipesForApps';
 import { addTidyMethods } from '../src/methods/tidy';
 import {
   chooseVerifyPeer,
@@ -1192,6 +1193,19 @@ describe('the API schema', { timeout: 60_000 }, () => {
       }),
       fileOfToken: () => assert.fail('never run'),
       saveFolder: () => assert.fail('never run'),
+    });
+    // And those an AI app reaches them by.
+    addAppRecipeMethods(core.registry, {
+      store: new Proxy(
+        {} as Parameters<typeof addAppRecipeMethods>[1]['store'],
+        { get: () => () => assert.fail('never run') },
+      ),
+      grantOf: () => assert.fail('never run'),
+      optionsOf: () => assert.fail('never run'),
+      grantFiles: new Proxy(
+        {} as Parameters<typeof addAppRecipeMethods>[1]['grantFiles'],
+        { get: () => () => assert.fail('never run') },
+      ),
     });
     // And Disk Tidy's, which come with it too.
     const never = new Proxy(
