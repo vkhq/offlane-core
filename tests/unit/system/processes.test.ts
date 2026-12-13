@@ -196,6 +196,14 @@ describe('the processes', () => {
     return found;
   };
 
+  test('which run in a terminal’s window, and none that has ended', () => {
+    const inTerminal = processes
+      .filter(({ terminal }) => terminal)
+      .map(({ pid }) => pid);
+    assert.deepEqual(inTerminal, [701, 702, 800, 801, 900, 910]);
+    assert.ok(!processes.some(({ pid }) => pid === 1010));
+  });
+
   test('each one with what may be shown of it', () => {
     assert.deepEqual(of(800), {
       pid: 800,
@@ -207,6 +215,7 @@ describe('the processes', () => {
       isApp: false,
       script: 'next',
       folder: null,
+      terminal: true,
       system: false,
       own: false,
     });

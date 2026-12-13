@@ -36,6 +36,7 @@ const made = (
   folder: null,
   system: false,
   own: false,
+  terminal: true,
   ...extra,
 });
 
@@ -74,6 +75,15 @@ describe('what can be waited for', () => {
     assert.deepEqual(
       terminalCommands(all, UID).map(({ pid }) => pid),
       [611, 601, 702],
+    );
+  });
+
+  test('not what an app runs in a shell out of sight', () => {
+    const hidden = made(3000, 600, 'git', { terminal: undefined });
+    assert.ok(
+      !terminalCommands([...PROCESSES, hidden], UID).some(
+        ({ pid }) => pid === 3000,
+      ),
     );
   });
 
