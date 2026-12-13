@@ -2,9 +2,10 @@
 // Captures as methods: taking one, cancelling it, listing and deleting
 // them, and the person's choices for them. Every one needs `launcher`,
 // which only Offlane's own app holds and no grant ever may: a capture is
-// a picture of the person's screen. A capture is answered by its id, never
-// its file. Every argument is untrusted and checked here for its shape.
-// No Electron import.
+// a picture of the person's screen. A scrolling capture is taken as the
+// others are, and can be finished and looked at while it grows. A capture
+// is answered by its id, never its file. Every argument is untrusted and
+// checked here for its shape. No Electron import.
 import {
   CAPTURE_DELAYS,
   type CaptureOptions,
@@ -15,11 +16,19 @@ import {
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { Captures } from '../capture/captures';
+import { MAX_PREVIEW_WIDTH } from '../capture/scrolling';
 
 export type CaptureMethodsDeps = {
   captures: Pick<
     Captures,
-    'take' | 'cancel' | 'list' | 'remove' | 'options' | 'setOptions'
+    | 'take'
+    | 'cancel'
+    | 'finish'
+    | 'preview'
+    | 'list'
+    | 'remove'
+    | 'options'
+    | 'setOptions'
   >;
 };
 
@@ -76,6 +85,41 @@ export function captureMethods(
       scope: 'launcher',
       params: (raw) => fields(raw, []),
       run: () => ({ cancelled: captures.cancel() }),
+    }),
+    // Done, for the scrolling capture under way: what it has is kept.
+    defineMethod({
+      name: 'capture.finish',
+      scope: 'launcher',
+      params: (raw) => fields(raw, []),
+      run: () => ({ finished: captures.finish() }),
+    }),
+    // A small copy of the scrolling capture under way, as JPEG in base64,
+    // at most `width` pixels wide; null before its first picture, or with
+    // none under way.
+    defineMethod({
+      name: 'capture.preview',
+      scope: 'launcher',
+      params: (raw) => {
+        const { width } = fields(raw, ['width']);
+        if (
+          !Number.isSafeInteger(width) ||
+          (width as number) < 16 ||
+          (width as number) > MAX_PREVIEW_WIDTH
+        ) {
+          throw new Error('Invalid request');
+        }
+        return { width: width as number };
+      },
+      run: async (_ctx, { width }) => {
+        const made = await captures.preview(width);
+        return {
+          preview: made && {
+            jpeg: made.jpeg.toString('base64'),
+            width: made.width,
+            height: made.height,
+          },
+        };
+      },
     }),
     // Every capture kept, newest first, without their files.
     defineMethod({

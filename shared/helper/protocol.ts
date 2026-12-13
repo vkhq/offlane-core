@@ -10,6 +10,7 @@
 // Paths in requests are absolute and always made by main, never taken from
 // a page. Pure: no Electron, Node or React here.
 
+import type { ScrollLine, ScrollRequest } from '../capture/scroll';
 import type { Rect } from '../capture/types';
 import type { ProbePermission, ProbeStatus } from '../launcher/permissionCheck';
 import type { TravelAnswer, TravelMode } from '../launcher/travel';
@@ -72,13 +73,19 @@ export const HELPER_COMMANDS: readonly HelperCommand[] = [
  *  watches is the microphone, and each line is the sound heard since the
  *  one before. So is `speak`: it reads text aloud, writes a line as each
  *  word is spoken and one once all is, and stops speaking at once when
- *  its stdin closes. */
-export type HelperWatchCommand = 'watch-audio' | 'capture-microphone' | 'speak';
+ *  its stdin closes. `capture-scroll` takes pictures of an area as it is
+ *  scrolled, a line for each, until its stdin closes. */
+export type HelperWatchCommand =
+  | 'watch-audio'
+  | 'capture-microphone'
+  | 'speak'
+  | 'capture-scroll';
 
 export const HELPER_WATCHES: readonly HelperWatchCommand[] = [
   'watch-audio',
   'capture-microphone',
   'speak',
+  'capture-scroll',
 ];
 
 /** What each watch is sent, as its one line on stdin. */
@@ -90,6 +97,8 @@ export type HelperWatchRequests = {
   /** Text read aloud by the voice with this identifier, or the Mac's own
    *  default where null, at `speed` times its usual pace. */
   speak: { text: string; voice: string | null; speed: number };
+  /** Pictures of an area as it is scrolled (see ../capture/scroll.ts). */
+  'capture-scroll': ScrollRequest;
 };
 
 /** The slowest and fastest a voice is asked to read, as a share of its
@@ -124,6 +133,7 @@ export type HelperWatchStates = {
   'watch-audio': AudioState;
   'capture-microphone': CaptureLine;
   speak: SpeakLine;
+  'capture-scroll': ScrollLine;
 };
 
 /** Whether macOS lets Offlane use the microphone: allowed, refused by the
@@ -240,6 +250,7 @@ export type HelperWatchLine =
   | { type: 'devices'; value: AudioState }
   | CaptureLine
   | SpeakLine
+  | ScrollLine
   | { type: 'error'; code: HelperErrorCode; message: string };
 
 /** One line the helper writes. */

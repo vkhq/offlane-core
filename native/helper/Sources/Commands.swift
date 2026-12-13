@@ -59,6 +59,8 @@ enum Commands {
       return try await CaptureCommands.pick(request)
     case "capture-take":
       return try await CaptureCommands.take(request)
+    case "capture-scroll":
+      return try await ScrollCaptureCommands.run(request)
     default:
       throw HelperFailure(.failed, "Offlane's helper doesn't know what that is.")
     }
