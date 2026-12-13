@@ -7,6 +7,11 @@ import { DONT_SLEEP } from './dontSleep';
 import { KILL } from './kill';
 import { FREE_PORT, PORT, PORTS } from './ports';
 import { TOP } from './top';
+import { BATTERY } from './battery';
+import { DISK_SPACE } from './diskSpace';
+import { MY_IP } from './myIp';
+import { UPTIME } from './uptime';
+import { UUID } from './uuid';
 
 export const CARDS: readonly Card[] = [
   DONT_SLEEP,
@@ -16,4 +21,10 @@ export const CARDS: readonly Card[] = [
   PORT,
   FREE_PORT,
   KILL,
+  // Answer rows.
+  MY_IP,
+  DISK_SPACE,
+  UPTIME,
+  BATTERY,
+  UUID,
 ];

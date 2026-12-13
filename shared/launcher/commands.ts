@@ -523,6 +523,8 @@ export const ITEM_ACTIONS = {
     'stay-awake-screen-off',
     'let-sleep',
     'copy-free-port',
+    // An answer row's value, as the calculator's is copied.
+    'copy-result',
   ],
   // A process in one of the lists of the Mac's commands: each offers only
   // what fits it, as its list says. None has a hotkey or a link, and only

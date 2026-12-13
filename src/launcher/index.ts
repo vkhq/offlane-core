@@ -6,10 +6,16 @@
 // shows, what is selected in the app in front) it asks through `face`.
 // No Electron import: what it needs of Electron is passed in.
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { statfsSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
-import { homedir, release, tmpdir } from 'node:os';
+import {
+  homedir,
+  networkInterfaces,
+  release,
+  tmpdir,
+  uptime as upSeconds,
+} from 'node:os';
 import path from 'node:path';
 
 import { brand } from '../../shared/brand';
@@ -280,6 +286,18 @@ import { UntilFinished } from './features/untilFinished';
 import { SleepHolders } from './features/sleepHolders';
 import { KillByName } from './features/killByName';
 import { killFeature } from './system/kill';
+import { batteryFeature } from './system/battery';
+import { diskSpaceFeature } from './system/diskSpace';
+import { myIpFeature } from './system/myIp';
+import { uptimeFeature } from './system/uptime';
+import { uuidFeature } from './system/uuid';
+import {
+  POWER_ARGS,
+  POWER_FILE,
+  POWER_LIMIT_MS,
+  readBatteryHealth,
+} from '../../shared/system/answers';
+import { localAddresses } from '../../shared/system/network';
 import { awakeWhyFeature } from './system/awakeWhy';
 import { TopList } from './features/top';
 import {
@@ -1787,6 +1805,12 @@ export function createLauncherService(
     killByName.clear();
     ender.clear();
   };
+  // An answer row's value is copied, and the panel goes, as the
+  // calculator's is.
+  const copyAnswer = (text: string): RunResult => {
+    fx.add({ kind: 'copy', text }, { kind: 'hide' });
+    return { kind: 'done', hide: true };
+  };
   // The rows offered for a phrase that names one of the Mac's commands
   // ("don't sleep 2h", "top"), each by its card's feature.
   const phrases = new PhraseRows({
@@ -1810,6 +1834,67 @@ export function createLauncherService(
         () => system.run('command:system-activity-board'),
       ),
       kill: killFeature((name) => killByName.open(name)),
+      // Answer rows: each value is read at once, inside the core, and
+      // nothing is run as the person types. The public address is asked
+      // for only once its row is run, and never in the tests' hidden mode.
+      'my-ip': myIpFeature({
+        local: () => localAddresses(networkInterfaces()),
+        ...(!deps.hidden &&
+          deps.fetchAddress && {
+            publicAddress: () => gauges.publicAddress(),
+          }),
+        copy: copyAnswer,
+        copyStaying: (text) => fx.add({ kind: 'copy', text }),
+      }),
+      'disk-space': diskSpaceFeature({
+        read: () => {
+          try {
+            const disk = statfsSync('/');
+            return {
+              free: disk.bavail * disk.bsize,
+              total: disk.blocks * disk.bsize,
+            };
+          } catch {
+            return null;
+          }
+        },
+        openTidy: () => system.run('command:system-disk-tidy'),
+        copy: copyAnswer,
+      }),
+      uptime: uptimeFeature({
+        seconds: upSeconds,
+        copy: copyAnswer,
+        now: Date.now,
+        timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+        locale: deps.locale,
+      }),
+      battery: batteryFeature({
+        power: () => {
+          if (deps.hidden) return null;
+          try {
+            return deps.native()?.powerSource?.() ?? null;
+          } catch (error) {
+            console.error('[launcher] The battery couldn’t be read:', error);
+            return null;
+          }
+        },
+        health: async () => {
+          if (deps.hidden) return null;
+          try {
+            const out = await runProgram(POWER_FILE, POWER_ARGS, {
+              timeoutMs: POWER_LIMIT_MS,
+              maxBytes: READ_MAX_BYTES,
+            });
+            return out.code === 0 ? readBatteryHealth(out.stdout) : null;
+          } catch (error) {
+            console.error('[launcher] The battery couldn’t be read:', error);
+            return null;
+          }
+        },
+        copy: copyAnswer,
+        views,
+      }),
+      uuid: uuidFeature({ make: randomUUID, copy: copyAnswer }),
     },
     locale: deps.locale,
   });
