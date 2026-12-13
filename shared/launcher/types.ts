@@ -83,7 +83,9 @@ export type Source =
  *  item of the app in front used, an open window switched to, closed,
  *  minimised or moved, and any but a file can have its ranking reset. Main
  *  item of the app in front used, a journey's travel time shown, copied or
- *  opened in Maps, a Pad page opened, copied or put in the bin, and any but a file can have its ranking reset. Main
+ *  opened in Maps, a Pad page opened, copied or put in the bin, the Mac
+ *  kept awake (its screen too, or not) or let sleep again, and any but a
+ *  file can have its ranking reset. Main
  *  runs each by id, and refuses one the item doesn't have. */
 export type ActionId =
   | 'open'
@@ -174,7 +176,10 @@ export type ActionId =
   | 'open-in-maps'
   | 'open-pad-page'
   | 'copy-pad-page'
-  | 'delete-pad-page';
+  | 'delete-pad-page'
+  | 'stay-awake'
+  | 'stay-awake-screen-off'
+  | 'let-sleep';
 
 /** Where an action is in the ⌘K panel, in this order: what is done to the
  *  item itself, to its file, the tools it can go to, and what can't be
