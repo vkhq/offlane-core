@@ -259,6 +259,19 @@ rules:
               - pattern-inside: |
                   if (<... $CALLED(..., $VALUE, ...) ...>) continue;
                   ...
+          - metavariable-regex:
+              metavariable: $VALUE
+              regex: ^[A-Za-z_$][\w$]*$
+          - pattern: $VALUE
+          # Path's own functions put a path together; they check nothing.
+          - pattern-not-inside: |
+              if (<... path.$JOIN(..., $VALUE, ...) ...>) $LEAVE;
+              ...
+      # A guard before the write that leaves when one of the path's or the
+      # name's own tests fails. How a name ends says nothing of where it
+      # leads, so leaving out folders by a trailing `/` is no guard.
+      - patterns:
+          - pattern-either:
               - pattern-inside: |
                   if (<... $VALUE.$TEST(...) ...>) return ...;
                   ...
@@ -277,8 +290,7 @@ rules:
           - metavariable-regex:
               metavariable: $VALUE
               regex: ^[A-Za-z_$][\w$]*$
+          - metavariable-regex:
+              metavariable: $TEST
+              regex: ^(?!endsWith$)
           - pattern: $VALUE
-          # Path's own functions put a path together; they check nothing.
-          - pattern-not-inside: |
-              if (<... path.$JOIN(..., $VALUE, ...) ...>) $LEAVE;
-              ...

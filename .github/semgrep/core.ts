@@ -122,6 +122,13 @@ function unpacking(dir: string) {
     // ruleid: archive-entry-outside-folder
     await rename(from, path.join(dir, entry.fileName));
   });
+  for (const each of admEntries) {
+    // Leaving out folders checks nothing about where a file goes.
+    const named = each.entryName;
+    if (named.endsWith('/')) continue;
+    // ruleid: archive-entry-outside-folder
+    fs.writeFileSync(path.join(dir, named), each.getData());
+  }
 
   zipfile.on('entry', async (entry) => {
     const to = path.resolve(dir, entry.fileName);
