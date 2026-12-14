@@ -39,9 +39,9 @@ type Entry = { name: string; data?: string; link?: string };
 
 /**
  * A zip of `entries`, stored without compression, as a Unix zip program
- * writes one: names in UTF-8, each file's mode in the top half of its
- * external attributes, a link marked as one with its target as its
- * contents.
+ * writes one: names in UTF-8, each entry's mode in the top half of its
+ * external attributes, a folder and a link marked as such, a link with
+ * its target as its contents.
  */
 function zipOf(entries: Entry[]): Buffer {
   const locals: Buffer[] = [];
@@ -50,7 +50,15 @@ function zipOf(entries: Entry[]): Buffer {
   for (const entry of entries) {
     const name = Buffer.from(entry.name);
     const data = Buffer.from(entry.link ?? entry.data ?? '');
-    const mode = entry.link !== undefined ? 0o120777 : 0o100644;
+    // A folder is marked as one, searchable, as zip marks it: given a
+    // file's mode, it would be made without the bit that lets anyone but
+    // root open what is in it.
+    const mode =
+      entry.link !== undefined
+        ? 0o120777
+        : entry.name.endsWith('/')
+          ? 0o040755
+          : 0o100644;
     const crc = crc32(data);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
