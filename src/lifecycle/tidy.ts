@@ -260,6 +260,15 @@ export function tidyCore(
   return tidy;
 }
 
+/** The collection V8 makes when it is nearly out of room. A plain one leaves
+ *  a good part of what can go for later ones, which an idle core never
+ *  makes; this takes about as long, some 10 ms. */
+const THOROUGH = {
+  type: 'major',
+  execution: 'sync',
+  flavor: 'last-resort',
+} as const;
+
 /**
  * V8's full collection, taken once: the flag that offers it, then the
  * function from a new context, the only one made after the flag is set.
@@ -269,7 +278,8 @@ export function takeCollector(): (() => void) | null {
   try {
     setFlagsFromString('--expose-gc');
     const gc: unknown = runInNewContext('gc');
-    return typeof gc === 'function' ? () => void gc() : null;
+    if (typeof gc !== 'function') return null;
+    return () => void gc(THOROUGH);
   } catch {
     return null;
   }
