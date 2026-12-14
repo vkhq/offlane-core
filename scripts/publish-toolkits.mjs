@@ -52,7 +52,7 @@ const option = (name) =>
 
 if (args.includes('--keygen')) {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  await fs.mkdir(OUT, { recursive: true });
+  await fs.mkdir(OUT, { recursive: true, mode: 0o700 });
   const file = path.join(OUT, 'feed-signing-key.pem');
   await fs.writeFile(
     file,
