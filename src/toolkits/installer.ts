@@ -25,18 +25,14 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import {
-  constants,
-  createReadStream,
-  createWriteStream,
-  lstatSync,
-} from 'node:fs';
+import { constants, createReadStream, createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import extractZip from 'extract-zip';
+import yauzl from 'yauzl';
 
 import type { ToolkitId, ToolkitInstallState } from '../../shared/toolkits';
 import { run } from '../engine/runner';
@@ -649,11 +645,14 @@ export class ToolkitInstaller extends EventEmitter<{
 }
 
 /** Unpacks a .zip with extract-zip, anything else with the system tar
- *  (Node can't read xz; tar can on macOS, Linux and Windows 10+). Either
- *  way, a link in what was unpacked must lead somewhere inside `into`. */
+ *  (Node can't read xz; tar can on macOS, Linux and Windows 10+). A zip is
+ *  read whole and judged before anything of it is written (see
+ *  `checkZip`); either way, a link in what was unpacked must then lead
+ *  somewhere inside `into`, as a second barrier. */
 export async function unpack(file: string, into: string) {
   if (file.endsWith('.zip')) {
-    await extractZip(file, { dir: into, onEntry: zipEntryChecker(into) });
+    await checkZip(file);
+    await extractZip(file, { dir: into, onEntry: keepStreamsResumable });
   } else {
     const result = spawnSync('tar', ['-xf', file, '-C', into]);
     if (result.status !== 0) throw new Error('Couldn’t unpack the download.');
@@ -661,30 +660,178 @@ export async function unpack(file: string, into: string) {
   await refuseLinksOut(into);
 }
 
+/** The most a link's target may be: the longest path macOS takes. */
+const MAX_LINK_BYTES = 1024;
+
+/** How many links one target may pass through before it is taken for a
+ *  loop, as macOS takes it. */
+const MAX_LINK_HOPS = 32;
+
+/** A zip entry as `checkZip` judges it. */
+type ZipEntryFacts = { name: string; link: string | null };
+
+/** A name as the Mac's disk compares it: case and accents written either
+ *  way are one name. */
+const nameKey = (name: string) => name.normalize('NFD').toLowerCase();
+
 /**
- * What extract-zip runs before it writes each entry; throwing stops it.
- * extract-zip checks that an entry's folder stays inside, but not the entry
- * itself, so an entry named like a link before it would be written through
- * that link, wherever it leads. No toolkit has two entries of one name, so
- * a name seen before is refused, compared as the Mac's disk compares names
- * (case and accents written either way are one name). And as a disk may
- * compare in ways a name alone can't tell, an entry whose place already
- * holds a link is refused too.
+ * Reads every entry of a zip, links' targets included, and refuses the
+ * archive before anything is written if any of them would put a file or a
+ * folder outside the folder it is unpacked into. extract-zip makes an
+ * entry's folders before it checks where they are, so by the time it would
+ * refuse, they are made: a link `out` to `../x` and then `out/a/b` makes
+ * `../x/a/b`. Refused are a name that leaves the folder, a name given twice
+ * (as the disk compares them), an entry whose path goes through a link in
+ * the archive or takes a link's place, and a link that ends outside the
+ * folder once its target is followed through the archive's other links.
+ * Links that stay inside are kept, as libraries are often found by them.
  */
-function zipEntryChecker(into: string) {
+export async function checkZip(file: string): Promise<void> {
+  const entries = await readZipEntries(file);
+  const links = new Map<string, ZipEntryFacts>();
   const seen = new Set<string>();
-  return (entry: { fileName: string }, zipfile: ZipFile) => {
-    keepStreamsResumable(entry, zipfile);
-    const name = path.posix.normalize(entry.fileName).replace(/\/+$/, '');
-    const key = name.normalize('NFD').toLowerCase();
-    const there = lstatSync(path.join(into, name), { throwIfNoEntry: false });
-    if (seen.has(key) || there?.isSymbolicLink()) {
+  for (const entry of entries) {
+    const key = nameKey(entry.name);
+    if (seen.has(key)) {
       throw new Error(
-        `The download has two files called ${path.posix.basename(name)}.`,
+        `The download has two files called ${path.posix.basename(entry.name)}.`,
       );
     }
     seen.add(key);
-  };
+    if (entry.link !== null) links.set(key, entry);
+  }
+  for (const entry of entries) {
+    const parts = entry.name.split('/');
+    for (let end = 1; end < parts.length; end += 1) {
+      if (links.has(nameKey(parts.slice(0, end).join('/')))) {
+        throw new Error('The download puts a file inside a link.');
+      }
+    }
+  }
+  for (const link of links.values()) {
+    if (!staysInside(link, links)) {
+      throw new Error('The download has a link to somewhere outside it.');
+    }
+  }
+}
+
+/**
+ * Whether a link's target, read from beside it and followed through the
+ * archive's other links, stays inside the folder. A `..` that climbs above
+ * the folder, an absolute target, or more hops than macOS allows is out.
+ */
+function staysInside(
+  link: ZipEntryFacts,
+  links: Map<string, ZipEntryFacts>,
+): boolean {
+  const at = link.name.split('/').slice(0, -1);
+  let left = (link.link ?? '').split('/');
+  if ((link.link ?? '').startsWith('/')) return false;
+  let hops = 0;
+  while (left.length > 0) {
+    const part = left[0];
+    left = left.slice(1);
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (at.length === 0) return false;
+      at.pop();
+      continue;
+    }
+    at.push(part);
+    const next = links.get(nameKey(at.join('/')));
+    if (next === undefined) continue;
+    hops += 1;
+    const target = next.link ?? '';
+    if (hops > MAX_LINK_HOPS || target.startsWith('/')) return false;
+    at.pop();
+    left = [...target.split('/'), ...left];
+  }
+  return true;
+}
+
+/**
+ * Every entry of a zip, read with yauzl as extract-zip reads it, so that
+ * each name is the one it would write; links with their targets. Entries
+ * under `__MACOSX/` are left out, as extract-zip writes none of them. A
+ * name that leaves the folder is refused here (yauzl refuses most such
+ * names itself, which is a refusal all the same).
+ */
+function readZipEntries(file: string): Promise<ZipEntryFacts[]> {
+  return new Promise((resolve, reject) => {
+    yauzl.open(file, { lazyEntries: true }, (error, zipfile) => {
+      if (error || !zipfile) {
+        reject(new Error('Couldn’t unpack the download.'));
+        return;
+      }
+      keepStreamsResumable(null, zipfile);
+      const entries: ZipEntryFacts[] = [];
+      let failed = false;
+      const fail = (message: string) => {
+        if (failed) return;
+        failed = true;
+        zipfile.close();
+        reject(new Error(message));
+      };
+      zipfile.on('error', () => fail('Couldn’t unpack the download.'));
+      zipfile.on('end', () => {
+        if (!failed) resolve(entries);
+      });
+      zipfile.on('entry', (entry: yauzl.Entry) => {
+        if (failed) return;
+        const raw = entry.fileName;
+        if (raw.startsWith('__MACOSX/')) {
+          zipfile.readEntry();
+          return;
+        }
+        const name = path.posix.normalize(raw).replace(/\/+$/, '');
+        if (raw.startsWith('/') || name === '..' || name.startsWith('../')) {
+          fail('The download has a file outside its folder.');
+          return;
+        }
+        if (name === '.') {
+          zipfile.readEntry();
+          return;
+        }
+        // As extract-zip reads the kind of an entry: a link by the mode in
+        // the top half of its external attributes.
+        const mode = (entry.externalFileAttributes >>> 16) & 0o170000;
+        if (mode !== 0o120000) {
+          entries.push({ name, link: null });
+          zipfile.readEntry();
+          return;
+        }
+        if (entry.uncompressedSize > MAX_LINK_BYTES) {
+          fail('The download has a link that’s too long.');
+          return;
+        }
+        zipfile.openReadStream(entry, (streamError, stream) => {
+          if (streamError || !stream) {
+            fail('Couldn’t unpack the download.');
+            return;
+          }
+          const chunks: Buffer[] = [];
+          let size = 0;
+          stream.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > MAX_LINK_BYTES) {
+              stream.destroy();
+              fail('The download has a link that’s too long.');
+              return;
+            }
+            chunks.push(chunk);
+          });
+          stream.on('error', () => fail('Couldn’t unpack the download.'));
+          stream.on('end', () => {
+            if (failed) return;
+            const link = Buffer.concat(chunks).toString('utf8');
+            entries.push({ name, link });
+            zipfile.readEntry();
+          });
+        });
+      });
+      zipfile.readEntry();
+    });
+  });
 }
 
 /**

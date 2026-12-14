@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
+  readdirSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -98,6 +99,14 @@ const setUp = (entries: Entry[]) => {
   return { dir, into, outside, file };
 };
 
+/** Everything under `dir`, as paths relative to it, links not followed. */
+const everything = (dir: string) =>
+  readdirSync(dir, { recursive: true, encoding: 'utf8' }).toSorted();
+
+/** That a refused zip wrote nothing: not beside the folder, not in it. */
+const nothingWritten = (dir: string) =>
+  assert.deepEqual(everything(dir), ['download.zip', 'into', 'outside']);
+
 describe('unpack', () => {
   test('lays out a zip’s files, and links that stay inside', async () => {
     const { into, file } = setUp([
@@ -130,6 +139,7 @@ describe('unpack', () => {
       return true;
     });
     assert.equal(existsSync(path.join(outside, 'planted')), false);
+    nothingWritten(path.dirname(into));
   });
 
   test('refuses a name given again in another case or accent form', async () => {
@@ -171,11 +181,78 @@ describe('unpack', () => {
   test('refuses a link that climbs out through another link', async () => {
     // `here` is the folder itself, so `here/../outside` looks as if it
     // stays in, but leads beside it.
-    const { into, file } = setUp([
+    const { dir, into, file } = setUp([
       { name: 'here', link: '.' },
       { name: 'sneak', link: 'here/../outside' },
     ]);
     await assert.rejects(unpack(file, into), /link to somewhere outside/);
+    nothingWritten(dir);
+  });
+
+  test('refuses a file under a link out before any folder is made', async () => {
+    const { dir, into, file } = setUp([
+      { name: 'out', link: '../outside' },
+      { name: 'out/made/deep/x', data: 'written outside' },
+    ]);
+    await assert.rejects(unpack(file, into), /file inside a link/);
+    nothingWritten(dir);
+  });
+
+  test('refuses a file under a link to an absolute path before any folder is made', async () => {
+    const { dir, into, outside, file } = setUp([]);
+    writeFileSync(
+      file,
+      zipOf([
+        { name: 'out', link: outside },
+        { name: 'out/made/deep/x', data: 'written outside' },
+      ]),
+    );
+    await assert.rejects(unpack(file, into), /file inside a link/);
+    nothingWritten(dir);
+  });
+
+  test('refuses a link out, or one to an absolute path, before writing anything', async () => {
+    for (const link of ['../outside', '/etc', 'lib/../../outside']) {
+      const { dir, into, file } = setUp([
+        { name: 'lib/tool', data: 'run me' },
+        { name: 'out', link },
+      ]);
+      await assert.rejects(unpack(file, into), /link to somewhere outside/);
+      nothingWritten(dir);
+    }
+  });
+
+  test('refuses a file inside a link that stays inside, or in its place', async () => {
+    for (const second of ['lib/x', 'LIB/x', 'lib']) {
+      const { dir, into, file } = setUp([
+        { name: 'real/' },
+        { name: 'lib', link: 'real' },
+        { name: second, data: 'x' },
+      ]);
+      await assert.rejects(unpack(file, into), /inside a link|two files/);
+      nothingWritten(dir);
+    }
+  });
+
+  test('refuses a link whose target is too long to be one', async () => {
+    const { dir, into, file } = setUp([
+      { name: 'long', link: 'a/'.repeat(600) },
+    ]);
+    await assert.rejects(unpack(file, into), /link that’s too long/);
+    nothingWritten(dir);
+  });
+
+  test('follows a link through other links, and keeps it when it stays inside', async () => {
+    const { into, file } = setUp([
+      { name: 'lib/versions/1/libtool.dylib', data: 'library' },
+      { name: 'lib/current', link: 'versions/1' },
+      { name: 'libtool.dylib', link: 'lib/current/libtool.dylib' },
+    ]);
+    await unpack(file, into);
+    assert.equal(
+      readFileSync(path.join(into, 'libtool.dylib'), 'utf8'),
+      'library',
+    );
   });
 
   test('refuses a link that leads nowhere', async () => {
