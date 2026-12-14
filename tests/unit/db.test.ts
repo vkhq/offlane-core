@@ -465,6 +465,27 @@ describe('the launcher database', () => {
     db.close();
   });
 
+  test('a row whose tag is cut short is refused', async () => {
+    const db = await open(newDir());
+    const sealed = db.seal(
+      'a longer row, so that what follows the tag is long',
+    );
+    assert.equal(
+      db.unseal(sealed).toString(),
+      'a longer row, so that what follows the tag is long',
+    );
+    // The format byte and a 12-byte IV come first, then the 16-byte tag:
+    // keep only the start of the tag, and the row is refused.
+    for (const kept of [12, 8, 4]) {
+      const short = Buffer.concat([
+        sealed.subarray(0, 13 + kept),
+        sealed.subarray(13 + 16),
+      ]);
+      assert.throws(() => db.unseal(short), `tag of ${kept}`);
+    }
+    db.close();
+  });
+
   test('says so, and changes nothing, when its keys can’t be unwrapped', async () => {
     const dir = newDir();
     const db = await open(dir);

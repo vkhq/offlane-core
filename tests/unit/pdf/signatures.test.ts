@@ -519,6 +519,29 @@ describe('keeping signatures', () => {
     );
   });
 
+  test('a file whose tag is cut short loses only itself', async () => {
+    const dir = newDir();
+    const store = storeIn(dir);
+    const png = await signaturePng();
+    const ids = [];
+    for (const label of ['A', 'B']) {
+      ids.push((await store.add({ label, kind: 'drawn', png, keep: true })).id);
+    }
+    // The format byte and a 12-byte IV come first, then the 16-byte tag:
+    // keep only the start of the tag.
+    const cut = path.join(dir, `${ids[0]}.sig`);
+    const bytes = readFileSync(cut);
+    writeFileSync(
+      cut,
+      Buffer.concat([bytes.subarray(0, 13 + 12), bytes.subarray(13 + 16)]),
+    );
+    assert.deepEqual(
+      (await storeIn(dir).list()).items.map(({ label }) => label),
+      ['B'],
+    );
+    assert.equal(existsSync(cut), false);
+  });
+
   test('a broken index is made again from the files', async () => {
     const dir = newDir();
     let clock = 1000;

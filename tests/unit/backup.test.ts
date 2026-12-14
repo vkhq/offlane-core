@@ -147,6 +147,29 @@ describe('a backup file', () => {
     });
   });
 
+  test('a file made before still opens, and not with its tag cut short', async () => {
+    // Sealed by the code as it was, with the password “password” at the
+    // least cost: how files on disk now are, which must go on opening.
+    const before = Buffer.from(
+      'T0ZGTEFORS1CQUNLVVAKAQr9oqL1r6LBzB5xQuhOaB+fukFNAFzVbmoYEmr8rORr4LY8' +
+        'va3pDjR09eHRpPMAm3+jEKtliMLejX/L7ZoC7VI8kMrWExLG459//esLJ5VuIOhWkjsL' +
+        'QP2ju8gkYO3XVPeCSYQQntsdaie4iOr9/XZRLA==',
+      'base64',
+    );
+    assert.deepEqual(await openBackup(before, 'password'), {
+      ok: true,
+      value: { v: 1, text: 'kept from before' },
+    });
+    // Its tag is the last 16 bytes: with only 12 or 4 of them, it is damaged.
+    for (const cut of [4, 12]) {
+      assert.deepEqual(
+        await openBackup(before.subarray(0, before.length - cut), 'password'),
+        { ok: false, problem: 'damaged' },
+        `cut by ${cut}`,
+      );
+    }
+  });
+
   test('what isn’t a backup, or is a later kind, is said to be', async () => {
     for (const bytes of [
       '',

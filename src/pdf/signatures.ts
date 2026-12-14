@@ -561,7 +561,11 @@ function unseal(key: Buffer, data: Buffer): Buffer {
   }
   const iv = data.subarray(1, 1 + IV_BYTES);
   const tag = data.subarray(1 + IV_BYTES, 1 + IV_BYTES + TAG_BYTES);
-  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  // The tag's length is said, though it is always cut at 16 bytes, so that
+  // a shorter tag could never be taken.
+  const decipher = createDecipheriv('aes-256-gcm', key, iv, {
+    authTagLength: TAG_BYTES,
+  });
   decipher.setAuthTag(tag);
   return Buffer.concat([
     decipher.update(data.subarray(1 + IV_BYTES + TAG_BYTES)),

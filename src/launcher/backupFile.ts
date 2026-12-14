@@ -175,7 +175,11 @@ export async function openBackup(
   }
   if (!timingSafeEqual(checkOf(keys.check), check)) return failed('password');
   try {
-    const decipher = createDecipheriv('aes-256-gcm', keys.seal, iv);
+    // The tag's length is said, though the file always gives 16 bytes, so
+    // that a shorter tag could never be taken.
+    const decipher = createDecipheriv('aes-256-gcm', keys.seal, iv, {
+      authTagLength: TAG_BYTES,
+    });
     decipher.setAAD(head);
     decipher.setAuthTag(data.subarray(data.length - TAG_BYTES));
     const zipped = Buffer.concat([
