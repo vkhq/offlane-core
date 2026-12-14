@@ -644,14 +644,60 @@ export class ToolkitInstaller extends EventEmitter<{
 }
 
 /** Unpacks a .zip with extract-zip, anything else with the system tar
- *  (Node can't read xz; tar can on macOS, Linux and Windows 10+). */
+ *  (Node can't read xz; tar can on macOS, Linux and Windows 10+). Either
+ *  way, a link in what was unpacked must lead somewhere inside `into`. */
 export async function unpack(file: string, into: string) {
   if (file.endsWith('.zip')) {
-    await extractZip(file, { dir: into, onEntry: keepStreamsResumable });
-    return;
+    await extractZip(file, { dir: into, onEntry: zipEntryChecker() });
+  } else {
+    const result = spawnSync('tar', ['-xf', file, '-C', into]);
+    if (result.status !== 0) throw new Error('Couldn’t unpack the download.');
   }
-  const result = spawnSync('tar', ['-xf', file, '-C', into]);
-  if (result.status !== 0) throw new Error('Couldn’t unpack the download.');
+  await refuseLinksOut(into);
+}
+
+/**
+ * What extract-zip runs before it writes each entry; throwing stops it.
+ * extract-zip checks that an entry's folder stays inside, but not the entry
+ * itself, so an entry named like a link before it would be written through
+ * that link, wherever it leads. No toolkit has two entries of one name, so
+ * a name seen before is refused.
+ */
+function zipEntryChecker() {
+  const seen = new Set<string>();
+  return (entry: { fileName: string }, zipfile: ZipFile) => {
+    keepStreamsResumable(entry, zipfile);
+    const name = path.posix.normalize(entry.fileName).replace(/\/+$/, '');
+    if (seen.has(name)) {
+      throw new Error(
+        `The download has two files called ${path.posix.basename(name)}.`,
+      );
+    }
+    seen.add(name);
+  };
+}
+
+/**
+ * Refuses a link under `dir` that leads outside it, or nowhere: extract-zip
+ * and tar both make a link with whatever target the archive gives it, and
+ * the files laid out from here would then be read, run or moved through it.
+ * Each link is followed to the end, other links included, as a target that
+ * looks inside can climb out through a link on its way.
+ */
+async function refuseLinksOut(dir: string) {
+  const root = await fs.realpath(dir);
+  for (const entry of await fs.readdir(root, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (!entry.isSymbolicLink()) continue;
+    const end = await fs
+      .realpath(path.join(entry.parentPath, entry.name))
+      .catch(() => null);
+    if (end === null || (end !== root && !end.startsWith(root + path.sep))) {
+      throw new Error('The download has a link to somewhere outside it.');
+    }
+  }
 }
 
 type ZipFile = Parameters<
