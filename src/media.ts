@@ -32,33 +32,41 @@ async function limited<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The most kept of what ffmpeg says first, where it describes the file. */
+const headLength = 64 * 1024;
+
 /** Runs ffmpeg with `args`, handing each chunk of its output to
  *  `onData`; resolves with its exit code, or null if it couldn't start or
- *  was stopped after `timeoutMs`. */
+ *  was stopped after `timeoutMs`, and with the first and the last of what
+ *  it said. */
 function ffmpegOut(
   ffmpeg: string,
   args: string[],
   onData: (chunk: Buffer) => void,
   timeoutMs: number,
 ) {
-  return new Promise<{ code: number | null; stderr: string }>((resolve) => {
-    const child = spawn(ffmpeg, ['-hide_banner', '-nostdin', ...args]);
-    let stderr = '';
-    const timer = setTimeout(() => stopChild(child, 'SIGKILL'), timeoutMs);
-    child.stdout.on('data', onData);
-    child.stderr.on('data', (chunk: Buffer) => {
-      // Only its last lines say why it failed.
-      stderr = (stderr + chunk.toString()).slice(-2000);
-    });
-    child.on('error', () => {
-      clearTimeout(timer);
-      resolve({ code: null, stderr });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code, stderr });
-    });
-  });
+  return new Promise<{ code: number | null; head: string; stderr: string }>(
+    (resolve) => {
+      const child = spawn(ffmpeg, ['-hide_banner', '-nostdin', ...args]);
+      let head = '';
+      let stderr = '';
+      const timer = setTimeout(() => stopChild(child, 'SIGKILL'), timeoutMs);
+      child.stdout.on('data', onData);
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (head.length < headLength) head += chunk.toString();
+        // Only its last lines say why it failed.
+        stderr = (stderr + chunk.toString()).slice(-2000);
+      });
+      child.on('error', () => {
+        clearTimeout(timer);
+        resolve({ code: null, head, stderr });
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code, head, stderr });
+      });
+    },
+  );
 }
 
 /**
@@ -108,10 +116,22 @@ export function frameAt(
 /** Samples a second the sound is read at: plenty for a waveform. */
 const sampleRate = 2000;
 
+/** A file's length in seconds as ffmpeg describes it; 0 where it doesn't
+ *  say, or only guesses from how big the file is. */
+export function saidLength(head: string): number {
+  if (/Estimating duration from bitrate/.test(head)) return 0;
+  const found = /^ {2}Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)/m.exec(head);
+  return found
+    ? Number(found[1]) * 3600 + Number(found[2]) * 60 + Number(found[3])
+    : 0;
+}
+
 /**
- * How loud `file`'s audio track `track` (the first by default) is along its length, as `count`
- * peaks from 0 to 1 (the loudest is 1), evenly spaced; null if it has no
- * sound. Its channels are mixed into one.
+ * How loud `file`'s audio track `track` (the first by default) is, as
+ * `count` peaks from 0 to 1 (the loudest is 1), evenly spaced; null if it
+ * has no sound. Its channels are mixed into one. The peaks are of the
+ * file's whole length, as its player plays it: a track that starts late,
+ * or ends before the picture does, is quiet there.
  */
 export async function waveform(
   ffmpeg: string,
@@ -125,15 +145,20 @@ export async function waveform(
   let peak = 0;
   let inBlock = 0;
   let carry: Buffer | null = null;
-  const { code, stderr } = await ffmpegOut(
+  const { code, head, stderr } = await ffmpegOut(
     ffmpeg,
     [
+      // It describes the file, its length with it, but not how far it is.
       '-v',
-      'error',
+      'info',
+      '-nostats',
       '-i',
       `file:${file}`,
       '-map',
       `0:a:${track}`,
+      // Silence where the track has none: each sample at its own moment.
+      '-af',
+      'aresample=async=1:first_pts=0',
       '-ac',
       '1',
       '-ar',
@@ -164,12 +189,10 @@ export async function waveform(
   if (code !== 0 || blocks.length === 0) {
     throw new Error("Can't read this file's sound.");
   }
+  const length = Math.max(blocks.length, Math.round(saidLength(head) * 100));
   const peaks = Array.from({ length: count }, (_, index) => {
-    const from = Math.floor((index * blocks.length) / count);
-    const to = Math.max(
-      from + 1,
-      Math.floor(((index + 1) * blocks.length) / count),
-    );
+    const from = Math.floor((index * length) / count);
+    const to = Math.max(from + 1, Math.floor(((index + 1) * length) / count));
     let loudest = 0;
     for (let at = from; at < to && at < blocks.length; at++) {
       loudest = Math.max(loudest, blocks[at]);
