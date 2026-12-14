@@ -174,6 +174,12 @@ export class Recordings {
     return id;
   }
 
+  /** Whether a page is making a recording now. */
+  recording(): boolean {
+    for (const take of this.takes.values()) if (take.open) return true;
+    return false;
+  }
+
   /** Adds the next piece to a recording the page `owner` is making. */
   append(owner: OwnerKey, id: string, data: Uint8Array) {
     const take = this.own(owner, id);

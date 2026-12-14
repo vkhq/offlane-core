@@ -398,6 +398,10 @@ export interface CoreWork {
   /** Suspends downloads and installs as shutdown does, each to resume at
    *  the next start. */
   suspendResumable(): Promise<void>;
+  /** Whether something the person is doing now runs here, which a pause
+   *  would be felt in: Speak to Type listening, or a screen, meeting or
+   *  page recording. */
+  live(): boolean;
 }
 
 /** Every topic the core tells its hub, each a main window page's channel. */
@@ -2325,6 +2329,11 @@ export function composeCore(options: ComposeOptions): Core {
         // Downloads stop keeping their .part files, and resume next time.
         await manager.shutdown();
       },
+      live: () =>
+        (launcher?.listening() ?? false) ||
+        screenRecordings.state().state !== 'idle' ||
+        meetings.state().id !== null ||
+        recordings.recording(),
     },
   };
 

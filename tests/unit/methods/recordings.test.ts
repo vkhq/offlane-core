@@ -53,6 +53,21 @@ function world() {
   return { registry, saved };
 }
 
+describe('whether a page is recording', () => {
+  test('only while a take is being made', () => {
+    const recordings = new Recordings(freshDir('recordings'));
+    const owner = ownerKey('c1', '1');
+    assert.equal(recordings.recording(), false);
+    const one = recordings.begin(owner, 'audio/webm');
+    const two = recordings.begin(owner, 'audio/webm');
+    assert.equal(recordings.recording(), true);
+    recordings.discard(owner, one);
+    assert.equal(recordings.recording(), true);
+    recordings.discard(owner, two);
+    assert.equal(recordings.recording(), false);
+  });
+});
+
 describe('a recording’s pieces over the socket', () => {
   test('a piece sent as base64 is written as its bytes', async () => {
     const { registry, saved } = world();
