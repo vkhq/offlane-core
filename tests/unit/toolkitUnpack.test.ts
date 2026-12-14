@@ -38,8 +38,9 @@ type Entry = { name: string; data?: string; link?: string };
 
 /**
  * A zip of `entries`, stored without compression, as a Unix zip program
- * writes one: each file's mode in the top half of its external attributes,
- * a link marked as one with its target as its contents.
+ * writes one: names in UTF-8, each file's mode in the top half of its
+ * external attributes, a link marked as one with its target as its
+ * contents.
  */
 function zipOf(entries: Entry[]): Buffer {
   const locals: Buffer[] = [];
@@ -53,6 +54,8 @@ function zipOf(entries: Entry[]): Buffer {
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(10, 4);
+    // Names in UTF-8.
+    local.writeUInt16LE(0x0800, 6);
     local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(data.length, 18);
     local.writeUInt32LE(data.length, 22);
@@ -62,6 +65,7 @@ function zipOf(entries: Entry[]): Buffer {
     // Made by Unix (3), version 1.0.
     central.writeUInt16LE((3 << 8) | 10, 4);
     central.writeUInt16LE(10, 6);
+    central.writeUInt16LE(0x0800, 8);
     central.writeUInt32LE(crc, 16);
     central.writeUInt32LE(data.length, 20);
     central.writeUInt32LE(data.length, 24);
@@ -126,6 +130,21 @@ describe('unpack', () => {
       return true;
     });
     assert.equal(existsSync(path.join(outside, 'planted')), false);
+  });
+
+  test('refuses a name given again in another case or accent form', async () => {
+    // One name on the Mac's disk: the second would be written through the
+    // link the first made.
+    for (const [first, again] of [
+      ['escape', 'ESCAPE'],
+      ['escap\u00e9', 'escape\u0301'],
+    ]) {
+      const { into, file } = setUp([
+        { name: first, link: '../outside/planted' },
+        { name: again, data: 'written outside' },
+      ]);
+      await assert.rejects(unpack(file, into), /two files called/);
+    }
   });
 
   test('refuses a name given twice, however it is written', async () => {

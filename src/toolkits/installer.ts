@@ -25,7 +25,12 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { constants, createReadStream, createWriteStream } from 'node:fs';
+import {
+  constants,
+  createReadStream,
+  createWriteStream,
+  lstatSync,
+} from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -648,7 +653,7 @@ export class ToolkitInstaller extends EventEmitter<{
  *  way, a link in what was unpacked must lead somewhere inside `into`. */
 export async function unpack(file: string, into: string) {
   if (file.endsWith('.zip')) {
-    await extractZip(file, { dir: into, onEntry: zipEntryChecker() });
+    await extractZip(file, { dir: into, onEntry: zipEntryChecker(into) });
   } else {
     const result = spawnSync('tar', ['-xf', file, '-C', into]);
     if (result.status !== 0) throw new Error('Couldn’t unpack the download.');
@@ -661,19 +666,24 @@ export async function unpack(file: string, into: string) {
  * extract-zip checks that an entry's folder stays inside, but not the entry
  * itself, so an entry named like a link before it would be written through
  * that link, wherever it leads. No toolkit has two entries of one name, so
- * a name seen before is refused.
+ * a name seen before is refused, compared as the Mac's disk compares names
+ * (case and accents written either way are one name). And as a disk may
+ * compare in ways a name alone can't tell, an entry whose place already
+ * holds a link is refused too.
  */
-function zipEntryChecker() {
+function zipEntryChecker(into: string) {
   const seen = new Set<string>();
   return (entry: { fileName: string }, zipfile: ZipFile) => {
     keepStreamsResumable(entry, zipfile);
     const name = path.posix.normalize(entry.fileName).replace(/\/+$/, '');
-    if (seen.has(name)) {
+    const key = name.normalize('NFD').toLowerCase();
+    const there = lstatSync(path.join(into, name), { throwIfNoEntry: false });
+    if (seen.has(key) || there?.isSymbolicLink()) {
       throw new Error(
         `The download has two files called ${path.posix.basename(name)}.`,
       );
     }
-    seen.add(name);
+    seen.add(key);
   };
 }
 
