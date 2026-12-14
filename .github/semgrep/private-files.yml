@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Our own Semgrep rule for how the core keeps its files, folders and socket
+# to the person alone. It is a rule file of its own because it reads the
+# whole of a file of code, so the other rules' cases would be its cases
+# too. Its own are private-files.ts, which the Security workflow tests with
+# `semgrep --test` on this folder first.
+#
+# Severity ERROR is a high finding: the security gate fails a branch that
+# brings one into a file it changed.
+rules:
+  # A file, a folder or a socket made without a mode that keeps it to the
+  # person, in a file of code that makes its others private (0600 for a
+  # file, 0700 for a folder, or a umask of 077 around a socket). Its
+  # neighbours say what it holds is the person's own, and a file made
+  # without a mode gets the umask's, usually 0644, which every account on
+  # the Mac can read. A mode can be given where it is made, or set with
+  # chmod in the statement straight after. Only the file system's own
+  # functions are looked at, by where they were imported from, and the
+  # listen of a server made in the same code.
+  #
+  # Reading opens nothing new, so open is looked at only with a flag that
+  # writes; a folder made by mkdtemp is 0700 already; a copy keeps its
+  # source's mode, so neither is looked at.
+  - id: made-without-private-mode
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Made without a private mode, where the code around it keeps its files
+      to the person: it gets the umask's mode, which other accounts on the
+      Mac can read. Give it `mode: 0o600` (a file) or `0o700` (a folder), or
+      bind a socket under a umask of 0o077, as its neighbours have.
+    patterns:
+      # Two kinds of call, each written out whole, as Semgrep checks a name
+      # only within the branch that found it. Each finds the function by
+      # where it was imported from, as itself or as a member of the module.
+      - pattern-either:
+          # What makes a file or a folder, without a mode among its options.
+          - patterns:
+              - &fs-call
+                pattern-either:
+                  - patterns:
+                      - pattern-either:
+                          - pattern-inside: |
+                              import { ..., $FN, ... } from '$MOD';
+                              ...
+                          - pattern-inside: |
+                              const { ..., $FN, ... } = require('$MOD');
+                              ...
+                      - pattern: $FN(...)
+                  - patterns:
+                      - pattern-either:
+                          - pattern-inside: |
+                              import $FS from '$MOD';
+                              ...
+                          - pattern-inside: |
+                              import * as $FS from '$MOD';
+                              ...
+                          - pattern-inside: |
+                              const $FS = require('$MOD');
+                              ...
+                      - pattern-either:
+                          - pattern: $FS.$FN(...)
+                          - pattern: $FS.promises.$FN(...)
+              - &fs-module
+                metavariable-regex:
+                  metavariable: $MOD
+                  regex: ^(node:)?fs(/promises)?$
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|mkdir|mkdirSync)$
+              - pattern: $CALL($MADE, ...)
+              - &the-call
+                metavariable-regex:
+                  metavariable: $CALL
+                  regex: ^([\w$]+\.)*(writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|mkdir|mkdirSync|open|openSync)$
+              - pattern-not: '$CALL($MADE, {..., mode: $MODE, ...})'
+              - pattern-not: '$CALL($MADE, $DATA, {..., mode: $MODE, ...})'
+          # What opens a file to write, without a mode after its flags.
+          - patterns:
+              - *fs-call
+              - *fs-module
+              - metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(open|openSync)$
+              - pattern: $CALL($MADE, $FLAGS)
+              - *the-call
+              - metavariable-regex:
+                  metavariable: $FLAGS
+                  regex: ^['"`][^'"`]*[wax][^'"`]*['"`]$
+          # A socket bound at a path by a server made here, without a umask
+          # of 077 around the bind: Node makes the socket with the umask's
+          # mode, and anyone who can reach it can connect.
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $SERVER = createServer(...);
+                      ...
+                  - pattern-inside: |
+                      $SERVER = $NET.createServer(...);
+                      ...
+              - pattern: $SERVER.listen($MADE, ...)
+              - metavariable-regex:
+                  metavariable: $MADE
+                  regex: ^(?![\d{(])
+              - pattern-not-inside: |
+                  $BEFORE = process.umask($MASK);
+                  ...
+              - pattern-not-inside: |
+                  process.umask($MASK);
+                  ...
+      # A chmod in the statement straight after.
+      - pattern-not-inside: |
+          $STEP;
+          chmod($MADE, ...);
+      - pattern-not-inside: |
+          $STEP;
+          await chmod($MADE, ...);
+      - pattern-not-inside: |
+          $STEP;
+          chmodSync($MADE, ...);
+      - pattern-not-inside: |
+          $STEP;
+          $FS.chmod($MADE, ...);
+      - pattern-not-inside: |
+          $STEP;
+          await $FS.chmod($MADE, ...);
+      - pattern-not-inside: |
+          $STEP;
+          $FS.chmodSync($MADE, ...);
+      # Neighbours that are private: in the same file, before it or after,
+      # something made with a private mode, or a umask of 077. Semgrep reads
+      # `...` before or after a statement as anything in the file around
+      # it, whatever function it is in. A chmod is not a neighbour: one to
+      # 0700 is as often to let the person back into a folder an archive
+      # locked as to keep one private.
+      - pattern-either:
+          - pattern-inside: |
+              $NEIGHBOUR(..., {..., mode: $PRIVATE, ...}, ...);
+              ...
+          - pattern-inside: |
+              ...
+              $NEIGHBOUR(..., {..., mode: $PRIVATE, ...}, ...);
+          - pattern-inside: |
+              $NEIGHBOUR($FILE, $FLAGS, $PRIVATE);
+              ...
+          - pattern-inside: |
+              ...
+              $NEIGHBOUR($FILE, $FLAGS, $PRIVATE);
+          - pattern-inside: |
+              $MASK = process.umask($PRIVATE);
+              ...
+          - pattern-inside: |
+              ...
+              $MASK = process.umask($PRIVATE);
+      - metavariable-regex:
+          metavariable: $PRIVATE
+          regex: ^0o0?[4-7]00$|^0o0?77$

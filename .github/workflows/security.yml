@@ -4,8 +4,10 @@
 # - CodeQL reads the core's JavaScript and TypeScript with its extended
 #   security queries, and its results go to code scanning as well;
 # - Semgrep runs the registry's JavaScript, TypeScript and Node rule sets
-#   and our own rules for Electron (.github/semgrep/electron.yml, whose
-#   tests run first);
+#   and our own rules (.github/semgrep/: electron.yml for Electron,
+#   core.yml for starting programs and unpacking archives, and
+#   private-files.yml for keeping files to the person; their tests run
+#   first);
 # - OSV-Scanner looks up every package in package-lock.json in the OSV
 #   database of advisories, and on a branch main's lockfile as well, so
 #   that only an advisory the branch brings in is held against it.
@@ -132,6 +134,8 @@ jobs:
           semgrep scan --metrics=off \
             --config p/javascript --config p/typescript --config p/nodejs \
             --config .github/semgrep/electron.yml \
+            --config .github/semgrep/core.yml \
+            --config .github/semgrep/private-files.yml \
             --exclude tests --exclude fixtures --exclude vendor \
             --exclude dist --exclude out --exclude native-out \
             --exclude node_modules \

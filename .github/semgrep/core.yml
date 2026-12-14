@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Our own Semgrep rules for what the core does that a page doesn't: it
+# starts programs and unpacks archives. (How it keeps its files to the
+# person is private-files.yml.) The Security workflow scans the core with
+# them, beside electron.yml, and first runs `semgrep --test` on this folder:
+# core.ts beside this file holds, for every rule, cases it must find and
+# cases it must not.
+#
+# Severity ERROR is a high finding: the security gate fails a branch that
+# brings one into a file it changed. Every rule here is ERROR.
+#
+# "A constant" below is a string literal, a template without `${}`, or a
+# `const` that holds one. Semgrep follows a constant through a `const`.
+rules:
+  # A shell given a command to run. The core starts each program itself,
+  # with its arguments in a list, so that nothing in them is ever read as
+  # more commands; a shell asked to run anything but a constant undoes
+  # that. A shell is one named as itself (sh, bash, zsh and the rest, with
+  # or without their folder) or a value named like one ($SHELL, `shell`,
+  # `loginShell`), and its command is what follows -c (or -lc, -ilc). A
+  # shell whose arguments are not written out may be given -c in them, so
+  # it is found too. spawn and execFile with `shell: true`, and exec, are
+  # electron.yml's shell-command-not-constant.
+  - id: program-through-shell
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A shell is given a command that isn't a constant: a quote, a semicolon
+      or a `$(` in it runs another command. Start the program itself, with
+      execFile or spawn and its arguments in a list.
+    patterns:
+      # The call, found by where its function was imported from: as
+      # itself, under another name, or as a member of the module. Its
+      # callee is bound as $CALLEE, so that what follows looks at this
+      # call's own arguments and never at a call inside them. Each branch
+      # checks the module and the function before it compares the callee,
+      # as that comparison, made for every call in a long file, is slow.
+      - &child-process-call
+        pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      import { ..., $FN, ... } from '$MOD';
+                      ...
+                  - pattern-inside: |
+                      const { ..., $FN, ... } = require('$MOD');
+                      ...
+              - &child-process-module
+                metavariable-regex:
+                  metavariable: $MOD
+                  regex: ^(node:)?child_process$
+              - &starts-a-program
+                metavariable-regex:
+                  metavariable: $FN
+                  regex: ^(spawn|spawnSync|execFile|execFileSync)$
+              - pattern: $CALLEE(...)
+              - metavariable-pattern:
+                  metavariable: $CALLEE
+                  pattern: $FN
+          - patterns:
+              - pattern-inside: |
+                  import { ..., $FN as $LOCAL, ... } from '$MOD';
+                  ...
+              - *child-process-module
+              - *starts-a-program
+              - pattern: $CALLEE(...)
+              - metavariable-pattern:
+                  metavariable: $CALLEE
+                  pattern: $LOCAL
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      import $CP from '$MOD';
+                      ...
+                  - pattern-inside: |
+                      import * as $CP from '$MOD';
+                      ...
+                  - pattern-inside: |
+                      const $CP = require('$MOD');
+                      ...
+              - *child-process-module
+              - pattern: $CP.$FN(...)
+              - *starts-a-program
+              - pattern: $CALLEE(...)
+              - metavariable-pattern:
+                  metavariable: $CALLEE
+                  pattern: $CP.$FN
+      - pattern: $CALLEE($SHELL, ...)
+      - metavariable-regex:
+          metavariable: $SHELL
+          regex: (?i)^(['"`](/bin/|/usr/bin/|/usr/local/bin/|/opt/homebrew/bin/)?(sh|bash|zsh|dash|ksh|fish|csh|tcsh)['"`]|([\w$]+\.)*(sh|[\w$]*shell))$
+      - pattern-either:
+          - patterns:
+              - pattern: $CALLEE($SHELL, [..., $FLAG, $COMMAND, ...], ...)
+              - metavariable-regex:
+                  metavariable: $FLAG
+                  regex: ^['"`]-[A-Za-z]*c[A-Za-z]*['"`]$
+              - metavariable-pattern:
+                  metavariable: $COMMAND
+                  patterns:
+                    - pattern: $VALUE
+                    - pattern-not: '"..."'
+          - patterns:
+              - pattern: $CALLEE($SHELL, $ARGS, ...)
+              - pattern-not: $CALLEE($SHELL, [...], ...)
+              - metavariable-pattern:
+                  metavariable: $ARGS
+                  patterns:
+                    - pattern-not: '{...}'
+                    - pattern-not: (...) => $BODY
+                    - pattern-not: 'function (...) { ... }'
+
+  # A program whose own path is put together from pieces as text, or whose
+  # arguments are one line of text cut at its spaces. Either way a piece
+  # from outside (a name in a manifest, a file the person chose, a setting)
+  # decides which program runs, or where one argument ends and the next
+  # begins, and a space or a `..` in it changes that. The core finds a
+  # program's file with a function that checks it stays where it should
+  # (such as `inside` for a toolkit) and passes each argument whole.
+  - id: program-from-built-string
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      The program to start, or its arguments, are put together from text:
+      a space or a `..` in a piece from outside changes what runs. Find the
+      program's file with a function that checks where it is, and pass
+      each argument whole, in a list.
+    patterns:
+      - *child-process-call
+      - pattern-either:
+          # The program as a template with a value in it, or as pieces
+          # added together, but not one that comes to a constant.
+          - patterns:
+              - pattern-either:
+                  - pattern: '$CALLEE(`...${$PIECE}...`, ...)'
+                  - pattern: $CALLEE($LEFT + $RIGHT, ...)
+              - pattern-not: $CALLEE("...", ...)
+          - pattern: $CALLEE($PROGRAM, $LINE.split(...), ...)
+          - pattern: '$CALLEE($PROGRAM, [..., ...$LINE.split(...), ...], ...)'
+
+  # A name read from an archive joined to a folder and written to, without
+  # a check that it stays inside. An entry may be named `../../x` or `/x`,
+  # and the file is then written wherever it says. Followed as taint: the
+  # names are an entry's fileName or entryName (the zip readers), and an
+  # `entry` event's header name or path (the tar and stream readers); the
+  # writes are the file system's functions that make or replace a file, a
+  # folder or a link.
+  #
+  # What counts as a check is one that decides whether the write happens:
+  # an `if` before it that returns, throws or moves on to the next entry,
+  # whose condition passes the path or the name to a function, calls one
+  # of its methods (such as startsWith), or reads what path.relative made
+  # of it. A value out of one of the core's own functions is clean too, as
+  # that function is where the path is checked (as `inside` does for a
+  # toolkit), and so is path.basename's, which has no folder in it. path's
+  # own join, resolve and normalize are not checks: they put the `..` to
+  # work.
+  - id: archive-entry-outside-folder
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A name from an archive is joined to a folder and written to without a
+      check that it stays inside: an entry named `../x` or `/x` is written
+      wherever it says. Resolve the path and refuse it unless it is inside
+      the folder.
+    mode: taint
+    pattern-sources:
+      - pattern: $ENTRY.fileName
+      - pattern: $ENTRY.entryName
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "$READER.on('entry', ($HEADER, ...) => $BODY)"
+              - pattern-inside: "$READER.on('entry', function ($HEADER, ...) { ... })"
+          - pattern-either:
+              - pattern: $HEADER.name
+              - pattern: $HEADER.path
+    pattern-propagators:
+      - pattern: path.join(..., $FROM, ...)
+        from: $FROM
+        to: path.join(..., $FROM, ...)
+      - pattern: path.resolve(..., $FROM, ...)
+        from: $FROM
+        to: path.resolve(..., $FROM, ...)
+      - pattern: path.normalize($FROM)
+        from: $FROM
+        to: path.normalize($FROM)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $FS.$WRITE($TO, ...)
+              - pattern: $WRITE($TO, ...)
+          - metavariable-regex:
+              metavariable: $WRITE
+              regex: ^(writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|mkdir|mkdirSync|open|openSync|copyFile|copyFileSync|cp|cpSync|chmod|chmodSync|utimes|utimesSync)$
+          - focus-metavariable: $TO
+      - patterns:
+          - pattern-either:
+              - pattern: $FS.$MOVE($FROM, $TO, ...)
+              - pattern: $MOVE($FROM, $TO, ...)
+          - metavariable-regex:
+              metavariable: $MOVE
+              regex: ^(rename|renameSync|symlink|symlinkSync|link|linkSync|copyFile|copyFileSync|cp|cpSync)$
+          - focus-metavariable: $TO
+    pattern-sanitizers:
+      # A value out of one of the core's functions: not path's own ways of
+      # putting a path together, nor String, nor the writes themselves.
+      - patterns:
+          - pattern: $FUNCTION(...)
+          - metavariable-regex:
+              metavariable: $FUNCTION
+              regex: ^(?!(String|join|resolve|normalize|decodeURI|decodeURIComponent|writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|mkdir|mkdirSync|open|openSync|copyFile|copyFileSync|cp|cpSync|chmod|chmodSync|utimes|utimesSync|rename|renameSync|symlink|symlinkSync|link|linkSync)$)[A-Za-z_$][\w$]*$
+      # Only the last part of the name, which has no folder in it.
+      - pattern: path.basename(...)
+      # A guard on the path relative to the folder, as path.relative gives
+      # it, that leaves when it starts with `..` or is absolute.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $RELATIVE = path.relative($ROOT, $VALUE);
+                  ...
+                  if (<... $RELATIVE ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  $RELATIVE = path.relative($ROOT, $VALUE);
+                  ...
+                  if (<... $RELATIVE ...>) throw $ERROR;
+                  ...
+              - pattern-inside: |
+                  $RELATIVE = path.relative($ROOT, $VALUE);
+                  ...
+                  if (<... $RELATIVE ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  $RELATIVE = path.relative($ROOT, $VALUE);
+                  ...
+                  if (<... $RELATIVE ...>) { ... throw $ERROR; }
+                  ...
+              - pattern-inside: |
+                  $RELATIVE = path.relative($ROOT, $VALUE);
+                  ...
+                  if (<... $RELATIVE ...>) continue;
+                  ...
+          - pattern: $VALUE
+      # A guard before the write that leaves when the check fails.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... $CALLED(..., $VALUE, ...) ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  if (<... $CALLED(..., $VALUE, ...) ...>) throw $ERROR;
+                  ...
+              - pattern-inside: |
+                  if (<... $CALLED(..., $VALUE, ...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... $CALLED(..., $VALUE, ...) ...>) { ... throw $ERROR; }
+                  ...
+              - pattern-inside: |
+                  if (<... $CALLED(..., $VALUE, ...) ...>) continue;
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.$TEST(...) ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.$TEST(...) ...>) throw $ERROR;
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.$TEST(...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.$TEST(...) ...>) { ... throw $ERROR; }
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.$TEST(...) ...>) continue;
+                  ...
+          - metavariable-regex:
+              metavariable: $VALUE
+              regex: ^[A-Za-z_$][\w$]*$
+          - pattern: $VALUE
+          # Path's own functions put a path together; they check nothing.
+          - pattern-not-inside: |
+              if (<... path.$JOIN(..., $VALUE, ...) ...>) $LEAVE;
+              ...
