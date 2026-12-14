@@ -86,8 +86,10 @@ const MODIFIERS: Record<string, (value: string) => string> = {
   'json-encode': (value) => JSON.stringify(value),
 };
 
-// Curly quotes too: macOS types them in place of straight ones.
-const VALUE = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|“[^”]*”|[^\s"'“{}=|]+`;
+// Curly quotes too: macOS types them in place of straight ones. They are
+// written as escapes, which the regular expressions this goes into read as
+// the quotes, so the built core stays all ASCII.
+const VALUE = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\u201C[^\u201D]*\u201D|[^\s"'\u201C{}=|]+`;
 const ATTRIBUTE = String.raw`\s+[a-z]+\s*=\s*(?:${VALUE})`;
 // Any name is read as a modifier, so that one there isn't can be said.
 const MODIFIER = String.raw`\s*\|\s*[a-z][a-z0-9-]*`;
