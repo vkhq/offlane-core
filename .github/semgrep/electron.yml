@@ -1,0 +1,417 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Our own Semgrep rules: what makes an Electron app unsafe that the
+# registry's rule sets don't look for, or look for too loosely. The Security
+# workflow scans the app with them, and first runs `semgrep --test` on this
+# folder: electron.ts beside this file holds, for every rule, a case it must
+# find and one it must not.
+#
+# Severity ERROR is a high finding: the security gate fails a branch that
+# brings one into a file it changed. Every rule here is ERROR, as each is a
+# way for a page or a file to run code, or a command, of its choosing, but
+# for one WARNING, which the gate lists and lets through.
+#
+# "A constant" below is a string literal, a template without `${}`, or a
+# `const` that holds one. Semgrep follows a constant through a `const`, so
+# `exec(LIST_FOLDER)` is let through when LIST_FOLDER is a literal.
+rules:
+  # A page's webPreferences: each of these takes away a wall between the
+  # page and the Mac. They are checked on any object literal, as
+  # webPreferences are often built away from the window they are for.
+  - id: electron-node-integration
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Node in a page: anything that runs in it, an injected script
+      included, gets the whole of Node. Keep nodeIntegration off and give
+      the page what it needs through the preload script.
+    patterns:
+      - pattern: '{..., $KEY: true, ...}'
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: ^nodeIntegration(InWorker|InSubFrames)?$
+
+  - id: electron-context-isolation-off
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Without context isolation the page shares its JavaScript world with
+      the preload script, and can reach whatever the preload holds. Keep
+      contextIsolation on.
+    pattern: '{..., contextIsolation: false, ...}'
+
+  - id: electron-sandbox-off
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A page without the sandbox runs its renderer with the app's own
+      rights on the Mac. Keep sandbox on.
+    pattern: '{..., sandbox: false, ...}'
+
+  - id: electron-web-security-off
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      webSecurity off lets the page read from any site and load any file.
+      Keep it on.
+    pattern: '{..., webSecurity: false, ...}'
+
+  # Text run as code. There is no safe use of either in the app: what looks
+  # like a fixed string today is one edit away from a page's text.
+  - id: dynamic-code
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      eval and new Function run text as code. Write the code out instead.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+
+  # Code sent into a page. A constant is what the app wrote; anything else
+  # may carry a page's or a file's text into code that runs in the page.
+  - id: execute-javascript-not-constant
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      executeJavaScript is given code that isn't a constant, so text from
+      outside may run as code in the page. Send the page a message with the
+      values instead, or use a constant.
+    patterns:
+      - pattern: $TARGET.executeJavaScript($CODE, ...)
+      - pattern-not: $TARGET.executeJavaScript("...", ...)
+
+  # A command through the shell. exec and execSync always go through it;
+  # spawn and execFile do with `shell: true`. Anything but a constant in
+  # the command, or in its arguments, may be read by the shell as more
+  # commands. Only child_process's own functions are looked at, so a
+  # regular expression's exec() is never taken for one.
+  - id: shell-command-not-constant
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A shell command made from something that isn't a constant: a quote or
+      a semicolon in it runs another command. Use execFile or spawn with the
+      arguments in a list, without `shell: true`.
+    # Two kinds of call, each written out whole, as Semgrep checks a name
+    # only within the branch that found it. Each branch finds the function
+    # by its name where it was imported (as itself or under another name)
+    # or as a member of the module, then checks which function it is by
+    # $FN, the module's own name for it. A regular expression's exec() is
+    # never one, as it isn't child_process's.
+    pattern-either:
+      # exec and execSync: the command itself.
+      - patterns:
+          - &child-process-call
+            pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          import { ..., $FN, ... } from '$MOD';
+                          ...
+                      - pattern-inside: |
+                          const { ..., $FN, ... } = require('$MOD');
+                          ...
+                  - pattern: $FN(...)
+              - patterns:
+                  - pattern-inside: |
+                      import { ..., $FN as $LOCAL, ... } from '$MOD';
+                      ...
+                  - pattern: $LOCAL(...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          import $CP from '$MOD';
+                          ...
+                      - pattern-inside: |
+                          import * as $CP from '$MOD';
+                          ...
+                      - pattern-inside: |
+                          const $CP = require('$MOD');
+                          ...
+                  - pattern: $CP.$FN(...)
+          - &child-process-module
+            metavariable-regex:
+              metavariable: $MOD
+              regex: ^(node:)?child_process$
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^(exec|execSync)$
+          - pattern: $CALL($COMMAND, ...)
+          - metavariable-pattern:
+              metavariable: $COMMAND
+              patterns:
+                - pattern: $VALUE
+                - pattern-not: '"..."'
+      # spawn and execFile with the shell: the command, the list of
+      # arguments when it isn't written out, or any one argument in it.
+      - patterns:
+          - *child-process-call
+          - *child-process-module
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^(spawn|spawnSync|execFile|execFileSync)$
+          - pattern: '$CALL($COMMAND, ..., {..., shell: true, ...})'
+          - pattern-either:
+              - patterns:
+                  - pattern: $CALL($COMMAND, ...)
+                  - metavariable-pattern:
+                      metavariable: $COMMAND
+                      patterns:
+                        - pattern: $VALUE
+                        - pattern-not: '"..."'
+              - patterns:
+                  - pattern: $CALL($COMMAND, $ARGS, $OPTIONS)
+                  - pattern-not: $CALL($COMMAND, [...], $OPTIONS)
+              - patterns:
+                  - pattern: $CALL($COMMAND, [..., $ARG, ...], $OPTIONS)
+                  - metavariable-pattern:
+                      metavariable: $ARG
+                      patterns:
+                        - pattern: $VALUE
+                        - pattern-not: '"..."'
+
+  # A page asking the Mac to open what it names, followed as taint: whatever
+  # a handler is given came from the page, and it must not reach
+  # openExternal before a check. The page's values are every parameter but
+  # the event (or, for handleFrom and onFrom, the page that sent it, which
+  # the page can't choose), destructured ones too, and anything copied from
+  # them. Besides ipcMain itself and anything named like an ipc object, the
+  # app's own wrappers are followed: handle and on, called alone or on any
+  # object, whose handlers are given the page's arguments without the event.
+  #
+  # What counts as a check is one that decides whether the call happens: an
+  # `if` before it that returns or throws, or an `if`, `&&` or `?:` around
+  # it, whose condition passes the address to a function or a constructor,
+  # calls its startsWith, or reads its protocol. A plain truth test or a
+  # length is not a check. A value that came out of one of the app's own
+  # functions the address was given to is clean too, as that function is
+  # where the address is checked or looked up; String and the URI escapes
+  # are not such functions.
+  #
+  # Semgrep's free edition follows neither a rest parameter (`...args`) nor
+  # a handler defined in another file or registered inside another
+  # function. A handler given by name to ipcMain (or an object named like
+  # it) is followed only when its function and its registration are in
+  # the same block: that finds the usual way without noise, and nothing
+  # where the function is never registered. The app's wrappers are always
+  # given their handler inline, so they are only followed that way.
+  #
+  # Two rules share all that and differ in what they report. Electron's own
+  # shell.openExternal is a high finding. The app's own way, an openExternal
+  # handed in (deps.openExternal, or any other object's), or a plain
+  # openExternal, is a warning that is listed and stops nothing: it is
+  # usually a dependency the handler is given for tests, but it opens the
+  # address all the same.
+  - id: open-external-from-ipc
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      shell.openExternal is given what a page sent, unchecked: a page could
+      open any file, app or URL scheme on the Mac. Check it first, for
+      example that it is an https: address.
+    mode: taint
+    pattern-sources: &page-values
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '$IPC.$METHOD($CHANNEL, ($EVENT, ..., $PARAM, ...) => $BODY)'
+              - pattern-inside: '$IPC.$METHOD($CHANNEL, function ($EVENT, ..., $PARAM, ...) { ... })'
+          - metavariable-regex: &ipc-object
+              metavariable: $IPC
+              regex: (?i)^([\w$]+\.)*ipc[\w$]*$
+          - metavariable-regex: &ipc-method
+              metavariable: $METHOD
+              regex: ^(handle|handleOnce|on|once)$
+          - focus-metavariable: $PARAM
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  function $NAME($EVENT, ..., $PARAM, ...) { ... }
+                  ...
+                  $IPC.$METHOD($CHANNEL, $NAME);
+              - pattern-inside: |
+                  $IPC.$METHOD($CHANNEL, $NAME);
+                  ...
+                  function $NAME($EVENT, ..., $PARAM, ...) { ... }
+              - pattern-inside: |
+                  const $NAME = ($EVENT, ..., $PARAM, ...) => $BODY;
+                  ...
+                  $IPC.$METHOD($CHANNEL, $NAME);
+          - metavariable-regex: *ipc-object
+          - metavariable-regex: *ipc-method
+          - focus-metavariable: $PARAM
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '$WRAPPER($CHANNEL, (..., $PARAM, ...) => $BODY)'
+              - pattern-inside: '$OWNER.$WRAPPER($CHANNEL, (..., $PARAM, ...) => $BODY)'
+          - metavariable-regex:
+              metavariable: $WRAPPER
+              regex: ^(handle|on)$
+          - focus-metavariable: $PARAM
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '$WRAPPER($CHANNEL, ($SENDER, ..., $PARAM, ...) => $BODY)'
+              - pattern-inside: '$OWNER.$WRAPPER($CHANNEL, ($SENDER, ..., $PARAM, ...) => $BODY)'
+          - metavariable-regex:
+              metavariable: $WRAPPER
+              regex: ^(handleFrom|onFrom)$
+          - focus-metavariable: $PARAM
+      # A destructured parameter with a type written beside it, such as
+      # `{ url }: { url: string }`, is not followed from the parameter as a
+      # whole, so each name taken out of it is a source of its own.
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-inside: '$IPC.$METHOD($CHANNEL, ($EVENT, ..., {..., $KEY, ...}: $TYPE, ...) => $BODY)'
+                  - metavariable-regex: *ipc-object
+                  - metavariable-regex: *ipc-method
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: '$WRAPPER($CHANNEL, (..., {..., $KEY, ...}: $TYPE, ...) => $BODY)'
+                      - pattern-inside: '$OWNER.$WRAPPER($CHANNEL, (..., {..., $KEY, ...}: $TYPE, ...) => $BODY)'
+                  - metavariable-regex:
+                      metavariable: $WRAPPER
+                      regex: ^(handle|on)$
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: '$WRAPPER($CHANNEL, ($SENDER, ..., {..., $KEY, ...}: $TYPE, ...) => $BODY)'
+                      - pattern-inside: '$OWNER.$WRAPPER($CHANNEL, ($SENDER, ..., {..., $KEY, ...}: $TYPE, ...) => $BODY)'
+                  - metavariable-regex:
+                      metavariable: $WRAPPER
+                      regex: ^(handleFrom|onFrom)$
+          - pattern: $KEY
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: shell.openExternal($ADDRESS, ...)
+              - pattern: $ELECTRON.shell.openExternal($ADDRESS, ...)
+          - focus-metavariable: $ADDRESS
+    pattern-sanitizers: &checks
+      # A value out of one of the app's functions. A call that is given a
+      # handler, such as handle(...) itself, is not one.
+      - patterns:
+          - pattern: $FUNCTION(...)
+          - pattern-not: $FUNCTION(..., (...) => $RESULT, ...)
+          - pattern-not: '$FUNCTION(..., function (...) { ... }, ...)'
+          # Nor is one given the call itself, such as a time limit around
+          # it: what it is given is still opened.
+          - pattern-not: $FUNCTION(..., <... $OWNER.openExternal(...) ...>, ...)
+          - pattern-not: $FUNCTION(..., <... openExternal(...) ...>, ...)
+          - metavariable-regex:
+              metavariable: $FUNCTION
+              regex: ^(?!(String|encodeURI|encodeURIComponent|decodeURI|decodeURIComponent|escape|unescape|openExternal)$)[A-Za-z_$][\w$]*$
+      # A guard before the call that leaves when the check fails. Each kind
+      # of check is written out with each way of leaving, as one pattern
+      # that looks inside every condition is too slow for a long file.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... $CALLED(..., $VALUE, ...) ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  if (<... $CALLED(..., $VALUE, ...) ...>) throw $ERROR;
+                  ...
+              - pattern-inside: |
+                  if (<... $CALLED(..., $VALUE, ...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... $CALLED(..., $VALUE, ...) ...>) { ... throw $ERROR; }
+                  ...
+              - pattern-inside: |
+                  if (<... new $CALLED(..., $VALUE, ...) ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  if (<... new $CALLED(..., $VALUE, ...) ...>) throw $ERROR;
+                  ...
+              - pattern-inside: |
+                  if (<... new $CALLED(..., $VALUE, ...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... new $CALLED(..., $VALUE, ...) ...>) { ... throw $ERROR; }
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.startsWith(...) ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.startsWith(...) ...>) throw $ERROR;
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.startsWith(...) ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.startsWith(...) ...>) { ... throw $ERROR; }
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.protocol ...>) return ...;
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.protocol ...>) throw $ERROR;
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.protocol ...>) { ... return ...; }
+                  ...
+              - pattern-inside: |
+                  if (<... $VALUE.protocol ...>) { ... throw $ERROR; }
+                  ...
+          - metavariable-regex: &plain-name
+              metavariable: $VALUE
+              regex: ^[A-Za-z_$][\w$]*$
+          - pattern: $VALUE
+          # Boolean only tests whether the address is there: a truth test,
+          # not a check.
+          - pattern-not-inside: |
+              if (<... Boolean($VALUE) ...>) $LEAVE;
+              ...
+      # A condition around the call, written out for each kind of check,
+      # so that the value checked is the address the call is given: a
+      # condition on anything else doesn't decide what is opened.
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: if (<... $CALLED(..., $VALUE, ...) ...>) $THEN;
+                      - pattern: if (<... $CALLED(..., $VALUE, ...) ...>) $THEN; else $OTHER;
+                      - pattern: <... $CALLED(..., $VALUE, ...) ...> && $THEN
+                      - pattern: '<... $CALLED(..., $VALUE, ...) ...> ? $THEN : $OTHER'
+                  # Boolean only tests whether the address is there: a
+                  # truth test, not a check.
+                  - metavariable-regex:
+                      metavariable: $CALLED
+                      regex: ^(?!Boolean$)
+              - pattern: if (<... new $CALLED(..., $VALUE, ...) ...>) $THEN;
+              - pattern: if (<... new $CALLED(..., $VALUE, ...) ...>) $THEN; else $OTHER;
+              - pattern: <... new $CALLED(..., $VALUE, ...) ...> && $THEN
+              - pattern: '<... new $CALLED(..., $VALUE, ...) ...> ? $THEN : $OTHER'
+              - pattern: if (<... $VALUE.startsWith(...) ...>) $THEN;
+              - pattern: if (<... $VALUE.startsWith(...) ...>) $THEN; else $OTHER;
+              - pattern: <... $VALUE.startsWith(...) ...> && $THEN
+              - pattern: '<... $VALUE.startsWith(...) ...> ? $THEN : $OTHER'
+              - pattern: if (<... $VALUE.protocol ...>) $THEN;
+              - pattern: if (<... $VALUE.protocol ...>) $THEN; else $OTHER;
+              - pattern: <... $VALUE.protocol ...> && $THEN
+              - pattern: '<... $VALUE.protocol ...> ? $THEN : $OTHER'
+          - metavariable-regex: *plain-name
+          - metavariable-pattern:
+              metavariable: $THEN
+              pattern-either:
+                - pattern: <... $OWNER.openExternal(<... $VALUE ...>, ...) ...>
+                - pattern: <... openExternal(<... $VALUE ...>, ...) ...>
+          - focus-metavariable: $THEN
+
+  - id: open-external-from-ipc-app
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      The app's openExternal is given what a page sent, unchecked: a page
+      could open any file, app or URL scheme on the Mac. Check it first, for
+      example that it is an https: address.
+    mode: taint
+    pattern-sources: *page-values
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $OWNER.openExternal($ADDRESS, ...)
+              - pattern: openExternal($ADDRESS, ...)
+          - pattern-not: shell.openExternal(...)
+          - pattern-not: $ELECTRON.shell.openExternal(...)
+          - focus-metavariable: $ADDRESS
+    pattern-sanitizers: *checks

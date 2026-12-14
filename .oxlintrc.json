@@ -31,6 +31,12 @@
       }
     },
     {
+      "files": [".github/semgrep/**"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
       "files": ["shared/**"],
       "rules": {
         "import/no-nodejs-modules": "error",

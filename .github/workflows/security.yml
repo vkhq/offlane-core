@@ -1,0 +1,286 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Security scanning, with free tools and the run's own token only:
+#
+# - CodeQL reads the core's JavaScript and TypeScript with its extended
+#   security queries, and its results go to code scanning as well;
+# - Semgrep runs the registry's JavaScript, TypeScript and Node rule sets
+#   and our own rules for Electron (.github/semgrep/electron.yml, whose
+#   tests run first);
+# - OSV-Scanner looks up every package in package-lock.json in the OSV
+#   database of advisories, and on a branch main's lockfile as well, so
+#   that only an advisory the branch brings in is held against it.
+#
+# Then the gate (scripts/ci/security-gate.mjs) reads what they found. A high
+# finding in a file the branch changed against main fails the run;
+# everything else is listed in the gate's summary and fails nothing. On
+# main, on the weekly run and on a run by hand it only reports, and a
+# scanner that fails there doesn't fail the run either: main is never
+# turned red by this workflow, because releases wait for it to be green.
+# There each step that could fail is let through and the steps after it
+# are skipped; the gate then names the scanner that left no results.
+#
+# Tests, fixtures, vendor/ and built files are not scanned for findings in
+# code. Runs only in the public repository, on Ubuntu.
+name: Security
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  schedule:
+    - cron: '23 4 * * 1' # Mondays, on main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a branch or pull request replaces an older one's scan.
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Whether this run only reports: on main, weekly and by hand.
+  REPORT_ONLY: ${{ github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  codeql:
+    if: github.repository == 'vkhq/offlane-core'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # to upload the results to code scanning
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Nothing is built: CodeQL reads the source as it is.
+      - id: init
+        uses: github/codeql-action/init@v4
+        continue-on-error: ${{ env.REPORT_ONLY == 'true' }}
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - tests
+              - '**/fixtures'
+              - vendor
+              - dist
+              - out
+              - native-out
+              - node_modules
+              - .github/semgrep
+      # A pull request from a fork gets a token that can't upload to code
+      # scanning, so its results are only kept for the gate.
+      - uses: github/codeql-action/analyze@v4
+        if: steps.init.outcome == 'success'
+        continue-on-error: ${{ env.REPORT_ONLY == 'true' }}
+        with:
+          category: /language:javascript-typescript
+          output: ${{ runner.temp }}/codeql
+          upload: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'always' || 'never' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: security-codeql
+          path: ${{ runner.temp }}/codeql/*.sarif
+          if-no-files-found: ignore
+          retention-days: 7
+
+  semgrep:
+    if: github.repository == 'vkhq/offlane-core'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      SEMGREP_VERSION: 1.189.0
+      # Semgrep asks semgrep.dev for a newer version unless told not to.
+      SEMGREP_ENABLE_VERSION_CHECK: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Semgrep, in a virtual environment of its own
+        id: install
+        continue-on-error: ${{ env.REPORT_ONLY == 'true' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --disable-pip-version-check "semgrep==$SEMGREP_VERSION"
+          echo "$RUNNER_TEMP/semgrep/bin" >> "$GITHUB_PATH"
+      - name: Tests of our own rules
+        id: tests
+        if: steps.install.outcome == 'success'
+        continue-on-error: ${{ env.REPORT_ONLY == 'true' }}
+        run: semgrep --test --metrics=off .github/semgrep/
+      # A registry rule set that can't be fetched would leave a scan with
+      # fewer rules that looks clean, so the scan doesn't start without all
+      # of them, and afterwards both kinds of rule must be in its results.
+      - name: Scan
+        if: steps.tests.outcome == 'success'
+        continue-on-error: ${{ env.REPORT_ONLY == 'true' }}
+        run: |
+          for set in javascript typescript nodejs; do
+            if ! curl -fsS -o /dev/null --retry 3 "https://semgrep.dev/c/p/$set"; then
+              echo "::error title=Semgrep registry::The rule set p/$set can't be fetched from semgrep.dev, so nothing was scanned: a scan without it would look cleaner than it is."
+              exit 1
+            fi
+          done
+          partial="$RUNNER_TEMP/semgrep.partial.sarif"
+          semgrep scan --metrics=off \
+            --config p/javascript --config p/typescript --config p/nodejs \
+            --config .github/semgrep/electron.yml \
+            --exclude tests --exclude fixtures --exclude vendor \
+            --exclude dist --exclude out --exclude native-out \
+            --exclude node_modules \
+            --exclude .github/semgrep \
+            --timeout 60 \
+            --sarif --output "$partial"
+          # Semgrep gives up on a rule that runs too long on a file and still
+          # reports success, so a file it gave up on would look clean.
+          gave_up="$(jq -r '.runs[].invocations[]?.toolExecutionNotifications[]? | select(.descriptor.id == "Timeout" or .descriptor.id == "OutOfMemory") | .message.text | split("\n")[0]' "$partial")"
+          if [ -n "$gave_up" ]; then
+            printf '%s\n' "$gave_up"
+            echo "::error title=Semgrep gave up::Semgrep didn't finish every rule on every file, so its results are left out."
+            exit 1
+          fi
+          ours="$(jq '[.runs[].tool.driver.rules[]?.id | select(startswith("github.semgrep."))] | length' "$partial")"
+          registry="$(jq '[.runs[].tool.driver.rules[]?.id | select(startswith("github.semgrep.") | not)] | length' "$partial")"
+          echo "Rules run: $registry from the registry, $ours of our own."
+          if [ "$ours" -eq 0 ] || [ "$registry" -eq 0 ]; then
+            echo "::error title=Semgrep rules::The scan ran without the registry's rules or without our own, so its results are left out."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/results"
+          mv "$partial" "$RUNNER_TEMP/results/semgrep.sarif"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: security-semgrep
+          path: ${{ runner.temp }}/results/semgrep.sarif
+          if-no-files-found: ignore
+          retention-days: 7
+
+  osv:
+    if: github.repository == 'vkhq/offlane-core'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      OSV_SCANNER_VERSION: 2.7.1
+      # From the release's osv-scanner_SHA256SUMS.
+      OSV_SCANNER_SHA256_AMD64: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+      OSV_SCANNER_SHA256_ARM64: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
+    steps:
+      # Main's lockfile is taken from the commit the gate measures "changed"
+      # from, so the whole history is fetched, main's included.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: OSV-Scanner, checked against the SHA-256 above
+        id: install
+        continue-on-error: ${{ env.REPORT_ONLY == 'true' }}
+        run: |
+          case "$(uname -m)" in
+            x86_64) build=linux_amd64 sum="$OSV_SCANNER_SHA256_AMD64" ;;
+            aarch64) build=linux_arm64 sum="$OSV_SCANNER_SHA256_ARM64" ;;
+            *) echo "No OSV-Scanner build for $(uname -m)"; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/osv-scanner" && cd "$RUNNER_TEMP/osv-scanner" || exit 1
+          curl -fsSL -o osv-scanner \
+            "https://github.com/google/osv-scanner/releases/download/v$OSV_SCANNER_VERSION/osv-scanner_$build"
+          echo "$sum  osv-scanner" | sha256sum -c -
+          chmod +x osv-scanner
+          echo "$RUNNER_TEMP/osv-scanner" >> "$GITHUB_PATH"
+      # It exits 1 when it found something, which is for the gate to judge;
+      # anything above that is a scan that didn't happen.
+      - name: Scan package-lock.json
+        if: steps.install.outcome == 'success'
+        continue-on-error: ${{ env.REPORT_ONLY == 'true' }}
+        run: |
+          partial="$RUNNER_TEMP/osv.partial.sarif"
+          code=0
+          osv-scanner scan source --lockfile package-lock.json \
+            --format sarif --output-file "$partial" || code=$?
+          if [ "$code" -gt 1 ]; then
+            echo "::error title=OSV-Scanner::OSV-Scanner couldn't scan package-lock.json (it exited $code)."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/results"
+          mv "$partial" "$RUNNER_TEMP/results/osv.sarif"
+      # The same scan of main's lockfile, at the commit the gate compares
+      # with (the merge base), taken from git into a folder of its own. Only
+      # a branch needs it: on main, weekly and by hand nothing is compared.
+      - name: Scan main's package-lock.json
+        if: steps.install.outcome == 'success' && env.REPORT_ONLY != 'true'
+        run: |
+          base="$(node scripts/ci/security-gate.mjs --print-base --base origin/main)"
+          echo "Main's lockfile at $base"
+          mkdir -p "$RUNNER_TEMP/main-lockfile"
+          git show "$base:package-lock.json" > "$RUNNER_TEMP/main-lockfile/package-lock.json"
+          partial="$RUNNER_TEMP/osv-base.partial.sarif"
+          code=0
+          osv-scanner scan source --lockfile "$RUNNER_TEMP/main-lockfile/package-lock.json" \
+            --format sarif --output-file "$partial" || code=$?
+          if [ "$code" -gt 1 ]; then
+            echo "::error title=OSV-Scanner::OSV-Scanner couldn't scan main's package-lock.json (it exited $code)."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/results"
+          mv "$partial" "$RUNNER_TEMP/results/osv-base.sarif"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: security-osv
+          path: |
+            ${{ runner.temp }}/results/osv.sarif
+            ${{ runner.temp }}/results/osv-base.sarif
+          if-no-files-found: ignore
+          retention-days: 7
+
+  gate:
+    needs: [codeql, semgrep, osv]
+    # Also after a scanner failed: its missing results are the gate's to
+    # name, and on a branch they fail it.
+    if: ${{ !cancelled() && github.repository == 'vkhq/offlane-core' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # "Changed" is against the merge base with main, so the whole history
+      # is fetched, main's included.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # Each scanner's results in a folder of their own. One that left none
+      # is not an error here: the gate names it.
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: security-*
+          path: ${{ runner.temp }}/results
+      - name: Gate
+        run: |
+          results="$RUNNER_TEMP/results"
+          codeql="$({ find "$results/security-codeql" -name '*.sarif' 2>/dev/null || true; } | sort | head -1)"
+          report=()
+          if [ "$REPORT_ONLY" = true ]; then report=(--report-only); fi
+          node scripts/ci/security-gate.mjs \
+            --codeql "${codeql:-$results/security-codeql/missing.sarif}" \
+            --semgrep "$results/security-semgrep/semgrep.sarif" \
+            --osv "$results/security-osv/osv.sarif" \
+            --osv-base "$results/security-osv/osv-base.sarif" \
+            --waivers .github/security-waivers.json \
+            --base origin/main \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            "${report[@]}"
