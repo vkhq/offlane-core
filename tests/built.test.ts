@@ -8,13 +8,14 @@
 import assert from 'node:assert/strict';
 import { fork, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import Module from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
+import { isAscii } from '../scripts/ascii';
 import { scopesFor } from '../shared/core/principal';
 import { connect } from '../src/client/client';
 import { ownerKey } from '../shared/core/owner';
@@ -117,6 +118,23 @@ describe('the built core', { timeout: 120_000 }, () => {
     assert.ok(existsSync(path.join(dist, 'types', 'src', 'index.d.ts')));
   });
 
+  test('is all ASCII, every entry of it', () => {
+    // V8 holds a script's text for as long as it runs, at two bytes a
+    // character once one of them isn't ASCII.
+    for (const entry of ENTRIES) {
+      const code = readFileSync(path.join(dist, entry.to), 'utf8');
+      assert.ok(isAscii(code), `${entry.to} holds characters outside ASCII`);
+    }
+  });
+
+  test('keeps core.js small', () => {
+    const { size } = statSync(path.join(dist, 'core.js'));
+    assert.ok(
+      size < 4 * 1024 * 1024,
+      `core.js is ${(size / 1024 / 1024).toFixed(1)} MB: V8 holds all of it for as long as the core runs, so look at what made it grow.`,
+    );
+  });
+
   test('leaves out only what it must, and never bundles Electron', () => {
     const code = readFileSync(path.join(dist, 'core.js'), 'utf8');
     assert.match(code, /require\("electron"\)/);
@@ -129,7 +147,7 @@ describe('the built core', { timeout: 120_000 }, () => {
   test('is an unofficial build unless the release says otherwise', () => {
     const code = readFileSync(path.join(dist, 'core.js'), 'utf8');
     assert.doesNotMatch(code, /__OFFLANE_OFFICIAL_BUILD__/);
-    assert.match(code, /officialBuild = false/);
+    assert.match(code, /officialBuild=!1/);
   });
 
   test('says its version, and gives what a program runs it with', () => {
@@ -234,7 +252,7 @@ describe('the built core', { timeout: 120_000 }, () => {
       // Every reach for Electron is a named variable, so each use is seen.
       const loads = code.match(/require\("electron"\)/g) ?? [];
       const named =
-        code.match(/var import_electron\d* = require\("electron"\)/g) ?? [];
+        code.match(/\bimport_electron\d*=require\("electron"\)/g) ?? [];
       assert.ok(loads.length > 0, file);
       assert.equal(named.length, loads.length, file);
       const used = new Set(

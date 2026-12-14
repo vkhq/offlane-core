@@ -20,6 +20,7 @@ import {
   NAMES_FILES,
 } from '../src/launcher/features/characterNames';
 import { coreFeatureSources, featureList, featuresJson } from '../src/features';
+import { asciiPlugin } from './ascii';
 import { BUILT_ENGINE } from '../src/pdf/worker/engine';
 import { BUILT_FONTS, FONT_FILES } from '../src/pdf/worker/fonts';
 
@@ -183,9 +184,24 @@ export function bundleOptions(
     define: {
       __OFFLANE_OFFICIAL_BUILD__: officialBuild(env) ? 'true' : 'false',
     },
+    // Smaller, and all ASCII (see scripts/ascii.ts): the core runs all day,
+    // and V8 holds its whole text for as long as it does. Names are kept,
+    // so a stack trace in the log still names each function it passed
+    // through, and nothing that reads a function's or a class's name sees
+    // another.
+    minifyWhitespace: true,
+    minifySyntax: true,
+    charset: 'ascii',
+    // A licence written in a comment stays, at the end of its bundle.
+    legalComments: 'eof',
     sourcemap: 'linked',
+    // The ASCII plugin writes each file once it is done with it.
+    write: false,
     logLevel: 'warning',
-    plugins: entry.coreBeside ? [coreBesidePlugin(root)] : [],
+    plugins: [
+      ...(entry.coreBeside ? [coreBesidePlugin(root)] : []),
+      asciiPlugin(),
+    ],
     ...(entry.program && { banner: { js: '#!/usr/bin/env node' } }),
   };
 }

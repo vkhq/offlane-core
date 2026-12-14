@@ -161,8 +161,14 @@ test('the core and every worker it starts are built, by the names it uses', () =
 
 test('only the core’s own process loads the core beside it; the rest carry what they use', () => {
   for (const entry of ENTRIES) {
-    const plugins = bundleOptions(root, entry).plugins ?? [];
-    assert.equal(plugins.length, entry.to === 'main.js' ? 1 : 0, entry.to);
+    const plugins = (bundleOptions(root, entry).plugins ?? []).map(
+      (plugin) => plugin.name,
+    );
+    assert.equal(
+      plugins.includes('core-beside'),
+      entry.to === 'main.js',
+      entry.to,
+    );
   }
 });
 
