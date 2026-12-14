@@ -671,8 +671,13 @@ const MAX_LINK_HOPS = 32;
 type ZipEntryFacts = { name: string; link: string | null };
 
 /** A name as the Mac's disk compares it: case and accents written either
- *  way are one name. */
-const nameKey = (name: string) => name.normalize('NFD').toLowerCase();
+ *  way are one name. The disk folds case further than toLowerCase does (a
+ *  long s is an s, a final sigma a sigma), so each letter is made capital
+ *  first, which brings those to one. Where that joins two names the disk
+ *  keeps apart, an archive is refused that needn't be, or a link it took
+ *  for another is judged again once it is on the disk. */
+const nameKey = (name: string) =>
+  name.normalize('NFD').toUpperCase().toLowerCase().normalize('NFD');
 
 /**
  * Reads every entry of a zip, links' targets included, and refuses the

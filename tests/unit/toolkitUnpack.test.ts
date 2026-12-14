@@ -157,6 +157,24 @@ describe('unpack', () => {
     }
   });
 
+  test('refuses a file under a link whose name differs only as the disk folds case', async () => {
+    // The Mac's disk folds case further than toLowerCase does: a long s is
+    // an s there, a final sigma a sigma, and a sharp s may be two. A folder
+    // named either way is the link, and would be made outside.
+    for (const [link, again] of [
+      ['s', 'ſ'],
+      ['σ', 'ς'],
+      ['ss', 'ß'],
+    ]) {
+      const { dir, into, file } = setUp([
+        { name: link, link: '../outside' },
+        { name: `${again}/made/deep/x`, data: 'written outside' },
+      ]);
+      await assert.rejects(unpack(file, into), /file inside a link/);
+      nothingWritten(dir);
+    }
+  });
+
   test('refuses a name given twice, however it is written', async () => {
     const { into, file } = setUp([
       { name: 'bin/tool', data: 'one' },
