@@ -55,6 +55,7 @@ import {
   type OpenOptions,
 } from './lifecycle/launcherSecret';
 import { openShortcutsSecret } from './lifecycle/shortcutsSecret';
+import { tidyCore, type Tidy } from './lifecycle/tidy';
 import {
   afterStop,
   failedStartCode,
@@ -663,6 +664,8 @@ export async function runCore(
 
   let stopping = false;
   let bundle: BundleWatch | null = null;
+  /** The core's clean-ups of its own memory, once its work has started. */
+  let tidy: Tidy | null = null;
   let login: LoginStart | null = null;
   /** The connections turned away since the core started, and the last
    *  reason, for the log should the app never come. */
@@ -699,6 +702,7 @@ export async function runCore(
   const going = () => {
     // Whatever runs now is being stopped: the core is no longer busy.
     busy.close();
+    tidy?.stop();
     opener.stop();
     faces.stop();
     // Not opened now, if it wasn't yet: the core is going.
@@ -903,7 +907,10 @@ export async function runCore(
         stopping: going,
         // The Mac may have slept through an update.
         woke: () => bundle?.check(),
-        busy: (jobs) => busy.set(jobs),
+        busy: (jobs) => {
+          busy.set(jobs);
+          tidy?.jobs(jobs);
+        },
         log,
       });
     }
@@ -961,6 +968,12 @@ export async function runCore(
       // stopped above without touching that one's.
       busy.open();
       core.start();
+      // What starting left behind is let go of once nobody is waiting (see
+      // lifecycle/tidy.ts): here alone, never in another program's core.
+      tidy = tidyCore(core, {
+        stopping: () => stopping,
+        log: (line) => log.write('info', line),
+      });
       // Counted only if the person shares usage data, which the core's
       // start has just begun to read.
       core.usage.coreStarted(

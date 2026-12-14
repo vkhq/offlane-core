@@ -1063,6 +1063,13 @@ export interface LauncherService {
   /** The panel has hidden. Unless its place is kept, its page has cleared
    *  itself, and what was found for that show is forgotten. */
   hidden(): void;
+  /** Whether the panel shows now, as its screen last said. */
+  visible(): boolean;
+  /** Calls `listener` each time the panel has hidden; the function given
+   *  back stops that. */
+  onHidden(listener: () => void): () => void;
+  /** Whether Speak to Type is listening now. */
+  listening(): boolean;
   run(request: unknown): Promise<Acted<RunResult>>;
   actions(request: unknown): ActionDescriptor[];
   /** Searches; `trace`, if given, is the search's trace, which the caller
@@ -5644,6 +5651,9 @@ export function createLauncherService(
     };
   };
 
+  /** Told each time the panel has hidden (see onHidden). */
+  const hiddenListeners = new Set<() => void>();
+
   return {
     start,
     screenJoined,
@@ -5808,7 +5818,24 @@ export function createLauncherService(
       quickRuns.closed();
       // For the next show, if it's been a while.
       if (on) void usage.refresh();
+      // Told last, once the panel's own clearing is done.
+      for (const listener of hiddenListeners) {
+        try {
+          listener();
+        } catch (error) {
+          console.warn(
+            '[launcher] A listener for the panel hiding failed:',
+            error,
+          );
+        }
+      }
     },
+    visible: () => face.visible(),
+    onHidden: (listener) => {
+      hiddenListeners.add(listener);
+      return () => void hiddenListeners.delete(listener);
+    },
+    listening: () => speakToType.isListening(),
     // Runs what the page picked, named only by item id and action; checked
     // before anything is done (see actions.ts).
     run: (request) =>

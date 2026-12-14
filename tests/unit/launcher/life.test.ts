@@ -449,6 +449,28 @@ describe(
       assert.ok(!('micsMuted' in service.menu(null)));
     });
 
+    test('says whether its panel shows, and tells who asked as it hides', () => {
+      const { core } = headless(() => {});
+      const { service } = launcherOf(core);
+      // With no screen, nothing shows and nobody listens.
+      assert.equal(service.visible(), false);
+      assert.equal(service.listening(), false);
+      assert.equal(core.work.live(), false);
+      let hid = 0;
+      const off = service.onHidden(() => {
+        hid += 1;
+      });
+      // One that fails doesn't keep the others from hearing.
+      service.onHidden(() => {
+        throw new Error('A listener’s mistake.');
+      });
+      service.hidden();
+      assert.equal(hid, 1);
+      off();
+      service.hidden();
+      assert.equal(hid, 1);
+    });
+
     test('the core’s shutdown writes what the launcher learnt at once', async () => {
       const { core, dir } = headless(() => {});
       // Held a second before it is written, as each change is.
