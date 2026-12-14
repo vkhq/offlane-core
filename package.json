@@ -52,7 +52,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.5",
-    "electron": "44.7.0",
+    "electron": "44.9.1",
     "esbuild": "0.28.2",
     "oxfmt": "0.41.0",
     "oxlint": "1.87.0",
