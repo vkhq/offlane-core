@@ -37,7 +37,8 @@ export const PERMISSION_CHECK_COMMANDS = [
   PERMISSION_RESULTS_COMMAND,
 ] as const;
 
-/** Each permission the check asks for. */
+/** Each permission the check knows: those it asks for, and those it once
+ *  asked for, which reports already kept may still hold. */
 export type ProbePermission =
   | 'accessibility'
   | 'input-monitoring'
@@ -59,17 +60,28 @@ export const CORE_PROBES: readonly ProbePermission[] = [
   'microphone',
 ];
 
-/** Those asked from the helper, after the core's, in this order. */
+/**
+ * Those asked from the helper, after the core's, in this order. Only those
+ * something in Offlane uses are asked for, so no one is asked for access
+ * for nothing: Calendar for the agenda, Location for travel times.
+ */
 export const HELPER_PROBES: readonly ProbePermission[] = [
   ...CORE_PROBES,
   'calendar',
-  'contacts',
   'location',
-  'speech-recognition',
   'system-audio',
 ];
 
-export const PROBE_PERMISSIONS: readonly ProbePermission[] = HELPER_PROBES;
+/**
+ * Every permission a report may hold. Contacts and Speech Recognition are
+ * no longer asked for, as nothing in Offlane uses either, but reports
+ * kept from before hold them, and are still read whole.
+ */
+export const PROBE_PERMISSIONS: readonly ProbePermission[] = [
+  ...HELPER_PROBES,
+  'contacts',
+  'speech-recognition',
+];
 
 export const isProbePermission = (value: unknown): value is ProbePermission =>
   PROBE_PERMISSIONS.includes(value as ProbePermission);
@@ -110,9 +122,10 @@ export const REASON_KEYS: Record<ProbePermission, readonly string[]> = {
   'system-audio': ['NSAudioCaptureUsageDescription'],
 };
 
-/** Every reason key the check looks for, for the native part to read. */
+/** Every reason key the check looks for, for the native part to read:
+ *  those of the permissions it asks for. */
 export const ALL_REASON_KEYS: readonly string[] = [
-  ...new Set(Object.values(REASON_KEYS).flat()),
+  ...new Set(HELPER_PROBES.flatMap((permission) => REASON_KEYS[permission])),
 ];
 
 /**
