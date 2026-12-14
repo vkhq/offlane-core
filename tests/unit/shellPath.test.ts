@@ -91,6 +91,9 @@ describe('the PATH of the person’s shell', () => {
       return true;
     }
   };
+  /** Whether a shell's number is in its file yet, not only the file. */
+  const written = (file: string) =>
+    existsSync(file) && readFileSync(file, 'utf8').endsWith('\n');
   const until = async (check: () => boolean, ms: number) => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -119,7 +122,7 @@ describe('the PATH of the person’s shell', () => {
       `trap '' HUP TERM; echo $$ > '${pidFile}'; while :; do sleep 0.05; done`,
     );
     const read = readShellPath(file, 1500);
-    assert.ok(await until(() => existsSync(pidFile), 1400), 'it started');
+    assert.ok(await until(() => written(pidFile), 1400), 'it started');
     assert.deepEqual(await read, []);
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
     assert.ok(await until(() => gone(pid), 4000), 'it is gone');
@@ -129,7 +132,7 @@ describe('the PATH of the person’s shell', () => {
     const pidFile = path.join(dir, 'reading-pid');
     const file = shell('reading', `echo $$ > '${pidFile}'; exec sleep 30`);
     const reading = readShellPath(file, 20_000);
-    assert.ok(await until(() => existsSync(pidFile), 3000));
+    assert.ok(await until(() => written(pidFile), 3000));
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
     await stopShellReads();
     assert.ok(await until(() => gone(pid), 3000), 'it is gone');
@@ -143,7 +146,7 @@ describe('the PATH of the person’s shell', () => {
       `trap '' HUP TERM; echo $$ > '${pidFile}'; while :; do sleep 0.05; done`,
     );
     const reading = readShellPath(file, 20_000);
-    assert.ok(await until(() => existsSync(pidFile), 3000));
+    assert.ok(await until(() => written(pidFile), 3000));
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
     const began = Date.now();
     await stopShellReads();
