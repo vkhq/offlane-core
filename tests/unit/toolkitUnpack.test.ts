@@ -159,12 +159,15 @@ describe('unpack', () => {
 
   test('refuses a file under a link whose name differs only as the disk folds case', async () => {
     // The Mac's disk folds case further than toLowerCase does: a long s is
-    // an s there, a final sigma a sigma, and a sharp s may be two. A folder
-    // named either way is the link, and would be made outside.
+    // an s there, a final sigma a sigma, a sharp s may be two, and a
+    // capital sharp s is a small one. A folder named either way is the
+    // link, and would be made outside.
     for (const [link, again] of [
       ['s', 'ſ'],
       ['σ', 'ς'],
       ['ss', 'ß'],
+      ['ß', 'ẞ'],
+      ['ss', 'ẞ'],
     ]) {
       const { dir, into, file } = setUp([
         { name: link, link: '../outside' },

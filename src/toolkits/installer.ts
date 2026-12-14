@@ -673,11 +673,19 @@ type ZipEntryFacts = { name: string; link: string | null };
 /** A name as the Mac's disk compares it: case and accents written either
  *  way are one name. The disk folds case further than toLowerCase does (a
  *  long s is an s, a final sigma a sigma), so each letter is made capital
- *  first, which brings those to one. Where that joins two names the disk
- *  keeps apart, an archive is refused that needn't be, or a link it took
- *  for another is judged again once it is on the disk. */
+ *  first, which brings those to one. That is done twice, as a capital
+ *  sharp s only becomes a small one the first time, and the disk takes it
+ *  for that. Where this joins two names the disk keeps apart, an archive
+ *  is refused that needn't be, or a link it took for another is judged
+ *  again once it is on the disk. */
 const nameKey = (name: string) =>
-  name.normalize('NFD').toUpperCase().toLowerCase().normalize('NFD');
+  name
+    .normalize('NFD')
+    .toUpperCase()
+    .toLowerCase()
+    .toUpperCase()
+    .toLowerCase()
+    .normalize('NFD');
 
 /**
  * Reads every entry of a zip, links' targets included, and refuses the
