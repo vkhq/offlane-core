@@ -9,6 +9,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,7 @@ import { after, describe, test } from 'node:test';
 import type { HelperResults } from '../../shared/helper/protocol';
 import { APP_COMMANDS } from '../../shared/launcher/commands';
 import {
+  ALL_REASON_KEYS,
   ASK_LIMIT_MS,
   askedWords,
   CORE_PROBES,
@@ -25,6 +27,7 @@ import {
   SETTINGS_LIMIT_MS,
   HELPER_PROBES,
   homePath,
+  isProbePermission,
   lacksReason,
   lostSince,
   newestReport,
@@ -41,8 +44,10 @@ import {
   readReasons,
   readReport,
   readStatus,
+  REASON_KEYS,
   reportMarkdown,
   reportNames,
+  resultRows,
   savedWords,
   stepHud,
 } from '../../shared/launcher/permissionCheck';
@@ -79,6 +84,50 @@ const EVERY_REASON = [
   'NSSpeechRecognitionUsageDescription',
   'NSAudioCaptureUsageDescription',
 ];
+
+/** Those the helper was asked for before Contacts and Speech Recognition
+ *  were left out, as reports kept from then hold them. */
+const OLD_HELPER_PROBES: readonly ProbePermission[] = [
+  ...CORE_PROBES,
+  'calendar',
+  'contacts',
+  'location',
+  'speech-recognition',
+  'system-audio',
+];
+
+/** A report as one kept from before holds it: all fifteen, each granted. */
+function oldReport(at: string): ProbeReport {
+  const one = (
+    permission: ProbePermission,
+    role: 'core' | 'helper',
+  ): ProbeEntry => ({
+    permission,
+    process: { role, pid: 1, path: null, id: null, team: null },
+    before: 'not-asked',
+    requested: true,
+    skipped: null,
+    answer: 'granted',
+    ms: 10,
+    outcome: 'prompt',
+    after: 'granted',
+    other: null,
+  });
+  return {
+    v: 1,
+    at,
+    versions: { app: '2.3.0', core: '1.16.0', macos: '26.1' },
+    entries: [
+      ...CORE_PROBES.map((permission) => one(permission, 'core')),
+      ...OLD_HELPER_PROBES.map((permission) => one(permission, 'helper')),
+    ],
+    previous: '2026-12-07T09:00:00.000Z',
+    lost: [
+      { permission: 'contacts', role: 'helper', now: 'denied' },
+      { permission: 'speech-recognition', role: 'helper', now: 'not-asked' },
+    ],
+  };
+}
 
 /** A clock that moves only when waited on, or when a fake says so. */
 function clock(start = Date.UTC(2026, 11, 9, 10, 11, 12)) {
@@ -253,7 +302,7 @@ describe('Permission Check’s rules', () => {
     assert.ok(ids.includes(PERMISSION_RESULTS_COMMAND.id));
   });
 
-  test('the core asks for five, and the helper for those and five more', () => {
+  test('the core asks for five, and the helper for those and three more', () => {
     assert.deepEqual(CORE_PROBES, [
       'accessibility',
       'input-monitoring',
@@ -264,11 +313,27 @@ describe('Permission Check’s rules', () => {
     assert.deepEqual(HELPER_PROBES.slice(0, 5), CORE_PROBES);
     assert.deepEqual(HELPER_PROBES.slice(5), [
       'calendar',
-      'contacts',
       'location',
-      'speech-recognition',
       'system-audio',
     ]);
+    // Nothing in Offlane uses Contacts or Speech Recognition, so neither is
+    // asked for, but both are still known, for reports kept from before.
+    for (const permission of ['contacts', 'speech-recognition'] as const) {
+      assert.equal(HELPER_PROBES.includes(permission), false, permission);
+      assert.equal(isProbePermission(permission), true, permission);
+    }
+    assert.equal(PROBE_TITLES.contacts, 'Contacts');
+    assert.equal(PROBE_TITLES['speech-recognition'], 'Speech Recognition');
+    assert.deepEqual(REASON_KEYS.contacts, ['NSContactsUsageDescription']);
+    assert.deepEqual(REASON_KEYS['speech-recognition'], [
+      'NSSpeechRecognitionUsageDescription',
+    ]);
+    // Their reasons aren't looked for in the app's Info.plist.
+    assert.equal(ALL_REASON_KEYS.includes('NSContactsUsageDescription'), false);
+    assert.equal(
+      ALL_REASON_KEYS.includes('NSSpeechRecognitionUsageDescription'),
+      false,
+    );
   });
 
   test('a request without its reason is never made, nor one whose reasons can’t be read', () => {
@@ -442,7 +507,7 @@ describe('Permission Check’s rules', () => {
       permission: 'location',
       role: 'helper',
       index: 11,
-      total: 15,
+      total: 13,
     });
     assert.equal(view.id, PERMISSION_HUD_ID);
     assert.equal(view.clickThrough, true);
@@ -450,21 +515,21 @@ describe('Permission Check’s rules', () => {
     assert.deepEqual(view.content, {
       kind: 'hud',
       title: 'Asking for Location',
-      detail: 'From the helper · 12 of 15',
+      detail: 'From the helper · 12 of 13',
       tone: 'plain',
-      progress: (11 / 15) * 100,
+      progress: (11 / 13) * 100,
     });
     assert.equal(overlayOf(view)?.id, PERMISSION_HUD_ID);
     const settings = stepHud({
       permission: 'accessibility',
       role: 'core',
       index: 0,
-      total: 15,
+      total: 13,
       settings: true,
     });
     assert.equal(
       settings.content.kind === 'hud' && settings.content.detail,
-      'From the core, answer in System Settings · 1 of 15',
+      'From the core, answer in System Settings · 1 of 13',
     );
 
     assert.equal(homePath('/Users/a/x/r.md', '/Users/a'), '~/x/r.md');
@@ -508,6 +573,38 @@ describe('Permission Check’s rules', () => {
       [{ permission: 'camera', role: 'core', now: 'not-asked' }],
     );
     assert.deepEqual(lostSince(null, []), []);
+  });
+
+  test('a report kept from before, with Contacts and Speech Recognition, is still read whole', () => {
+    const saved = oldReport('2026-12-08T09:00:00.000Z');
+    const read = readReport(JSON.parse(JSON.stringify(saved)));
+    assert.ok(read);
+    assert.equal(read.entries.length, 15);
+    assert.deepEqual(read, saved);
+
+    const titles = resultRows(read, (index) => `row-${index}`).map(
+      ({ title }) => title,
+    );
+    assert.equal(titles.length, 15);
+    assert.ok(titles.includes('Contacts · Helper'));
+    assert.ok(titles.includes('Speech Recognition · Helper'));
+    const text = reportMarkdown(read);
+    assert.match(
+      text,
+      /\| Contacts \| Helper \(1\) \| Not asked \| Yes, prompt shown \|/,
+    );
+    assert.match(text, /\| Speech Recognition \| Helper \(1\) \|/);
+    assert.match(text, /- Contacts, Helper: Not allowed now/);
+    assert.match(text, /- Speech Recognition, Helper: Not asked now/);
+
+    // A run now asks for neither, and says nothing of them being missing.
+    const now = [
+      ...CORE_PROBES.map((permission) => entry(permission, 'core', 'granted')),
+      ...HELPER_PROBES.map((permission) =>
+        entry(permission, 'helper', 'granted'),
+      ),
+    ];
+    assert.deepEqual(lostSince(read, now), []);
   });
 
   test('a report read back keeps only what it should hold', () => {
@@ -591,7 +688,7 @@ describe('Permission Check’s rules', () => {
 });
 
 describe('a Permission Check run', () => {
-  test('asks the core’s five, then the helper’s ten, one at a time, and writes both files', async () => {
+  test('asks the core’s five, then the helper’s eight, one at a time, and writes both files', async () => {
     const run = check();
     const core = fakeNative(run.time);
     const helper = fakeHelper();
@@ -673,9 +770,7 @@ describe('a Permission Check run', () => {
     for (const permission of [
       'camera',
       'calendar',
-      'contacts',
       'location',
-      'speech-recognition',
       'system-audio',
     ] as const) {
       assert.ok(!asked.includes(permission), permission);
@@ -804,12 +899,12 @@ describe('a Permission Check run', () => {
     }
     assert.equal(entryOf(report, 'core', 'camera').other, null);
 
-    const failing = fakeHelper({}, ['contacts']);
+    const failing = fakeHelper({}, ['calendar']);
     run.deps.helper = () => failing.helper;
     run.time.pass(60_000);
     ({ report } = await run.feature.run());
-    assert.equal(entryOf(report, 'helper', 'contacts').skipped, 'failed');
-    assert.equal(entryOf(report, 'helper', 'calendar').requested, true);
+    assert.equal(entryOf(report, 'helper', 'calendar').skipped, 'failed');
+    assert.equal(entryOf(report, 'helper', 'location').requested, true);
   });
 
   test('a native request that is refused, throws or never answers is noted, and the run goes on', async () => {
@@ -881,10 +976,7 @@ describe('a Permission Check run', () => {
     assert.equal(location.outcome, 'timeout');
     // Read again, by another helper, once the one that asked had gone.
     assert.equal(location.after, 'not-asked');
-    assert.equal(
-      entryOf(report, 'helper', 'speech-recognition').outcome,
-      'prompt',
-    );
+    assert.equal(entryOf(report, 'helper', 'system-audio').requested, true);
   });
 
   test('a helper that gave up by itself is noted as no answer in time', async () => {
@@ -1092,6 +1184,67 @@ describe('Permission Check Results', () => {
     run.feature.hidden();
     assert.equal(run.feature.has(last?.id ?? ''), false);
     assert.equal(run.feature.lookup(rows[0].id), undefined);
+  });
+});
+
+describe('a report kept from before Contacts and Speech Recognition were left out', () => {
+  test('is listed whole, and the next run neither asks for them nor says they are missing', async () => {
+    const run = check();
+    const saved = oldReport('2026-12-08T09:00:00.000Z');
+    const names = reportNames(new Date(saved.at));
+    writeFileSync(
+      path.join(run.deps.folder, names.json),
+      `${JSON.stringify(saved, null, 2)}\n`,
+    );
+    writeFileSync(
+      path.join(run.deps.folder, names.markdown),
+      reportMarkdown(saved),
+    );
+
+    await run.feature.view();
+    let rows = (run.pushed[0] as ListView).sections.flatMap(
+      ({ items }) => items,
+    );
+    assert.equal(rows.length, 15 + 1);
+    assert.ok(rows.some(({ title }) => title === 'Contacts · Helper'));
+    assert.ok(
+      rows.some(({ title }) => title === 'Speech Recognition · Helper'),
+    );
+
+    // Those answered in System Settings are granted already, so that all
+    // still asked for are granted again, as they were then.
+    const settled = {
+      accessibility: 'granted',
+      'input-monitoring': 'granted',
+      'screen-recording': 'granted',
+    } as const;
+    const core = fakeNative(run.time, { states: { ...settled } });
+    const helper = fakeHelper({ ...settled, 'system-audio': 'granted' });
+    run.deps.native = () => core.native;
+    run.deps.helper = () => helper.helper;
+    const { report, markdown } = await run.feature.run();
+    assert.ok(report.entries.every(({ after }) => after === 'granted'));
+    const asked = helper.calls.map(({ permission }) => permission);
+    assert.equal(asked.includes('contacts'), false);
+    assert.equal(asked.includes('speech-recognition'), false);
+    assert.equal(report.previous, saved.at);
+    assert.ok(
+      report.entries.every(
+        ({ permission }) =>
+          permission !== 'contacts' && permission !== 'speech-recognition',
+      ),
+    );
+    // Everything else is granted again, and those two aren't compared.
+    assert.deepEqual(report.lost, []);
+    assert.match(
+      readFileSync(markdown, 'utf8'),
+      /nothing allowed then is missing now/,
+    );
+
+    await run.feature.view();
+    rows = (run.pushed[1] as ListView).sections.flatMap(({ items }) => items);
+    assert.equal(rows.length, CORE_PROBES.length + HELPER_PROBES.length + 1);
+    assert.equal(rows.length, 13 + 1);
   });
 });
 
