@@ -1882,6 +1882,7 @@ export function composeCore(options: ComposeOptions): Core {
         },
         recipeTools,
         getSaveFolder: () => settings.get().downloadDir,
+        cleared: inCaptures,
         appSettings: {
           get: () => ({ ...settings.get() }),
           defaults: () => ({ ...defaultSettings(electron.app.downloads) }),

@@ -773,6 +773,9 @@ export interface LauncherServiceDeps {
   recipeTools?: RecipeTools;
   /** Where downloads and tools save, for Show Save Folder. */
   getSaveFolder: () => string;
+  /** Whether a folder is one Offlane deletes files from by itself (its
+   *  captures): a recipe's results are never saved beside them. */
+  cleared?: (dir: string) => boolean;
   /** Every file downloads and tools made that is still there. */
   savedFiles: () => string[];
   /** Keeps a file's path by a token, for opening it in a tool. */
@@ -3418,6 +3421,7 @@ export function createLauncherService(
     workDir: path.join(path.dirname(deps.storeFile), 'recipe-runs'),
     saveDir: deps.getSaveFolder,
     savePlace: () => store.getSettings().saveResults ?? 'folder',
+    ...(deps.cleared && { cleared: deps.cleared }),
     look: async (file) => {
       const info = await lstat(file).catch(() => null);
       return info

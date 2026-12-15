@@ -354,6 +354,25 @@ describe('a run', () => {
     );
     assert.deepEqual(filesIn(folder), ['a-compress-pdf.pdf']);
   });
+
+  test('never beside a capture, which would take it when deleted', async () => {
+    // The inbox stands for the captures folder.
+    for (const how of ['recipe', 'settings'] as const) {
+      const { run, given, inbox, save } = setup({
+        cleared: (dir) => path.basename(dir) === 'Inbox',
+        savePlace: () => 'beside',
+      });
+      await run(
+        recipe(
+          [step('compress-pdf')],
+          how === 'recipe' ? { save: 'beside' } : { save: 'settings' },
+        ),
+        given('a.pdf'),
+      );
+      assert.deepEqual(filesIn(inbox), ['a.pdf']);
+      assert.deepEqual(filesIn(save), ['a-compress-pdf.pdf']);
+    }
+  });
 });
 
 describe('what fails', () => {

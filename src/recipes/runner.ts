@@ -72,6 +72,9 @@ export interface RecipeRunnerDeps {
   savePlace?: () => SavePlace;
   /** Whether results can be written in a folder; a fake in tests. */
   canWrite?: (dir: string) => boolean;
+  /** Whether a folder is one Offlane deletes files from by itself (its
+   *  captures): never saved beside, as a tool's own run isn't. */
+  cleared?: (dir: string) => boolean;
   /**
    * Takes one use of a tool from today's free uses, for each step on each
    * file; false once none is left, and that file goes no further. Every
@@ -540,9 +543,11 @@ export class RecipeRunner extends EventEmitter<{
     const beside =
       save === 'beside' || (this.deps.savePlace?.() ?? 'folder') === 'beside';
     const dir = path.dirname(origin);
-    // Beside a file only where that can be written in; else in the save
-    // folder, as a tool's own run does.
-    return beside && this.writable(dir) ? dir : this.deps.saveDir();
+    // Beside a file only where that can be written in, and never beside a
+    // capture, which would take the result with it when it is deleted;
+    // else in the save folder, as a tool's own run does.
+    const cleared = this.deps.cleared?.(dir) ?? false;
+    return beside && !cleared && this.writable(dir) ? dir : this.deps.saveDir();
   }
 
   /** Moves a result to `dir` under `name`, or "name (2)" and so on where
