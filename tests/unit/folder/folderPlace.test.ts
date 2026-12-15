@@ -524,10 +524,28 @@ describe('finding a folder again', () => {
     const was = await mark();
     const far = path.join(base, 'far', 'away', 'down', 'here');
     await mkdir(path.dirname(far), { recursive: true });
+    // Four deep from where it was, so only the disk's answer finds it.
     await rename(root, far);
-    skip.push(base);
+    assert.equal(await find(was), null);
     assert.equal(await find(was, async () => far), far);
     assert.equal(await find({ ...was, id: OTHER_ID }, async () => far), null);
+  });
+
+  test('moved to the Trash: thrown away, not found', async () => {
+    const was = await mark();
+    const bin = path.join(home, '.Trash', 'Offlane');
+    await mkdir(path.dirname(bin));
+    await rename(root, bin);
+    assert.equal(await find(was, async () => bin), null);
+  });
+
+  test('where the disk says, in a folder passed by: not read', async () => {
+    const was = await mark();
+    const there = path.join(home, 'Documents', 'Deep', 'Down', 'Offlane');
+    await mkdir(path.dirname(there), { recursive: true });
+    await rename(root, there);
+    skip.push(path.join(home, 'Documents'));
+    assert.equal(await find(was, async () => there), null);
   });
 
   test('the search stops after its most folders', async () => {

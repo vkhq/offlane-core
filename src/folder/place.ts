@@ -37,6 +37,7 @@ import {
 } from '../../shared/folder/layout';
 import {
   judgePick,
+  namesOf,
   type PickFacts,
   type PickPlaces,
   type PickVerdict,
@@ -652,10 +653,18 @@ export async function findFolder(
   options: FindOptions,
 ): Promise<string | null> {
   if (await isMarked(mark.path, mark)) return mark.path;
+  const skip = options.skip.filter((dir) => !within(mark.path, dir));
+  // Where the disk says the folder is now is held to the same places as the
+  // search below. A folder moved to the Trash was thrown away, not moved,
+  // and one moved into a skipped folder can't be read without macOS asking.
+  const was = new Set(namesOf(mark.path) ?? []);
+  const outOfReach = (dir: string) =>
+    skip.some((place) => within(dir, place)) ||
+    (namesOf(dir) ?? []).some((name) => name.startsWith('.') && !was.has(name));
   const byNumber = options.byNumber ?? volumePath;
   const there = await byNumber(mark.device, mark.inode).catch(() => null);
-  if (there && (await isMarked(there, mark))) return there;
-  const skip = options.skip.filter((dir) => !within(mark.path, dir));
+  if (there && !outOfReach(there) && (await isMarked(there, mark)))
+    return there;
   let near = path.dirname(mark.path);
   while ((await kindAt(near).catch(() => 'missing')) !== 'folder') {
     if (near === path.dirname(near)) return null;
