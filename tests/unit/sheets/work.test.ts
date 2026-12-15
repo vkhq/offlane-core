@@ -16,10 +16,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { read, utils, write } from 'xlsx';
+import { CFB, read, utils, write } from 'xlsx';
 
 import {
   MAX_SHEET_BYTES,
+  MAX_SHEET_GRID,
   SHEET_FORMATS,
   SHEET_FORMAT_NAMES,
   SHEET_WORDS,
@@ -572,6 +573,93 @@ describe('the most it opens', () => {
     await assert.rejects(convertSheets({ input, dir, to: 'JSON' }), {
       message: SHEET_WORDS.tooBig,
     });
+  });
+
+  /**
+   * A workbook whose one sheet holds A1 and XFD1048576, and nothing
+   * between: two values, spanning every place Excel has. The converter's
+   * own writer walks every place in a sheet's range, so it is written with
+   * A1 and B2 and its sheet's XML moved out to the corner.
+   */
+  const corner = () => {
+    const small = write(
+      {
+        SheetNames: ['Corner'],
+        Sheets: { Corner: utils.aoa_to_sheet([['here'], [null, 1]]) },
+      },
+      { type: 'buffer', bookType: 'xlsx' },
+    ) as Buffer;
+    const zip = CFB.read(small, { type: 'buffer' });
+    const at = zip.FullPaths.findIndex((name: string) =>
+      name.endsWith('/xl/worksheets/sheet1.xml'),
+    );
+    const xml = Buffer.from(zip.FileIndex[at].content as Uint8Array).toString(
+      'utf8',
+    );
+    const moved = xml
+      .replaceAll('A1:B2', 'A1:XFD1048576')
+      .replace('<row r="2">', '<row r="1048576">')
+      .replace('r="B2"', 'r="XFD1048576"');
+    assert.notEqual(moved, xml);
+    zip.FileIndex[at].content = Buffer.from(moved);
+    return Buffer.from(
+      CFB.write(zip, { type: 'buffer', fileType: 'zip' }) as Uint8Array,
+    );
+  };
+  const tooFar =
+    'This sheet reaches to row 1,048,576 and column XFD, too far to convert. Delete the empty rows and columns past its data, then try again.';
+
+  for (const to of ['CSV', 'Excel'] as const) {
+    test(`a sheet with one value far from the rest is refused at once, to ${to}`, async () => {
+      const bytes = corner();
+      // The best of three tries, as the whole suite runs at once.
+      let best = Infinity;
+      for (let tries = 0; tries < 3; tries++) {
+        const started = performance.now();
+        await assert.rejects(convert('Corner.xlsx', bytes, to), {
+          message: tooFar,
+        });
+        best = Math.min(best, performance.now() - started);
+      }
+      assert.ok(best < 1000, `${Math.round(best)} ms`);
+    });
+  }
+
+  test('a sheet far across in a file of several says so without its name', async () => {
+    // Its first row reaches column ALM (the 1,001st) and its last is row
+    // 20,000: 20,020,000 places, for two values.
+    const wide = Array.from({ length: 20_000 }, () => [] as unknown[]);
+    wide[0] = [...Array.from({ length: 1000 }, () => null), 'y'];
+    wide[19_999] = ['x'];
+    const json = JSON.stringify({ Fine: [['a']], Wide: wide });
+    await assert.rejects(convert('Two.json', json, 'CSV'), {
+      message:
+        'A sheet in this file reaches to row 20,000 and column ALM, too far to convert. Delete the empty rows and columns past its data, then try again.',
+    });
+    assert.ok(20_000 * 1001 > MAX_SHEET_GRID);
+  });
+
+  test('a million rows three columns wide still converts', async () => {
+    // Two million values, as many as a sheet may hold, across three
+    // million places, the middle column left empty.
+    const text = Array.from({ length: 1_000_000 }, (_, r) => `${r},,z`).join(
+      '\n',
+    );
+    for (const to of ['CSV', 'Excel'] as const) {
+      const dir = folder();
+      const input = path.join(dir, 'Tall.csv');
+      writeFileSync(input, text);
+      const out = path.join(dir, 'out');
+      mkdirSync(out);
+      const { files } = await convertSheets({ input, dir: out, to });
+      assert.equal(files.length, 1);
+      const [book] = [
+        readBook(readFileSync(files[0].file), SHEET_FORMATS[to], 'Read'),
+      ];
+      const { rows } = book.sheets[0];
+      assert.equal(rows.length, 1_000_000);
+      assert.deepEqual(plain([rows[999_999]]), [[999_999, null, 'z']]);
+    }
   });
 
   test('a sheet too large for the format chosen says which', async () => {

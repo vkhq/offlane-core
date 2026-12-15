@@ -76,6 +76,13 @@ export const MAX_SHEET_BYTES = 50 * 1024 * 1024;
 /** The most cells holding a value that one sheet may have. */
 export const MAX_SHEET_CELLS = 2_000_000;
 
+/**
+ * The most places one sheet may span, its rows times its widest row: what
+ * every writer walks, filled or not. A sheet with one stray value far from
+ * the rest spans millions of times more than it holds.
+ */
+export const MAX_SHEET_GRID = 20_000_000;
+
 /** The most sheets a workbook may have. */
 export const MAX_SHEETS = 1000;
 
@@ -109,6 +116,30 @@ export const SHEET_WORDS = {
   macros: 'Its macros were left out and never ran.',
   emptyLeft: 'Sheets with nothing in them were left out.',
 } as const;
+
+/** A column's name as a spreadsheet shows it, from 0: A, Z, AA, XFD. */
+export function columnName(index: number): string {
+  let name = '';
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+    name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
+  }
+  return name;
+}
+
+/**
+ * Why a sheet spans too far to convert, or null: `rows` rows, the widest
+ * `columns` wide. `alone` is whether it is the file's only sheet, so the
+ * person knows which is meant without its name being said.
+ */
+export function tooFarWords(
+  rows: number,
+  columns: number,
+  alone: boolean,
+): string | null {
+  if (rows * columns <= MAX_SHEET_GRID) return null;
+  const which = alone ? 'This sheet' : 'A sheet in this file';
+  return `${which} reaches to row ${rows.toLocaleString('en-GB')} and column ${columnName(columns - 1)}, too far to convert. Delete the empty rows and columns past its data, then try again.`;
+}
 
 /** Why a sheet doesn't fit the format it is to be written in, or null. */
 export function tooBigFor(

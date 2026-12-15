@@ -37,6 +37,7 @@ import {
   TEXT_SHEET_FORMATS,
   sheetExtensionOf,
   tooBigFor,
+  tooFarWords,
 } from '../../shared/sheets/formats';
 import type { SheetJob, SheetResult } from './messages';
 
@@ -499,13 +500,30 @@ export function jsonSheets(text: string, name: string): Sheet[] {
 /**
  * Reads a spreadsheet's bytes, as its extension says it is, into its
  * sheets' values. A workbook's bytes must be one, so a file that isn't, or
- * is damaged, is said to be so rather than read as text.
+ * is damaged, is said to be so rather than read as text. A sheet that
+ * spans too far for the writers to walk is refused here, at once, rather
+ * than once a writer has spent minutes on its empty places.
  */
 export function readBook(
   bytes: Buffer,
   ext: SheetExtension,
   name: string,
 ): Book {
+  const book = readSheets(bytes, ext, name);
+  for (const sheet of book.sheets) {
+    const problem = tooFarWords(
+      sheet.rows.length,
+      widthOf(sheet),
+      book.sheets.length === 1,
+    );
+    if (problem) throw new SheetError(problem);
+  }
+  return book;
+}
+
+/** A spreadsheet's sheets, as `readBook` reads them, before they are
+ *  checked. */
+function readSheets(bytes: Buffer, ext: SheetExtension, name: string): Book {
   if (bytes.length > MAX_SHEET_BYTES) throw new SheetError(SHEET_WORDS.tooBig);
   switch (ext) {
     case 'xlsx':
