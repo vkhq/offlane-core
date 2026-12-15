@@ -22,6 +22,7 @@ import { Engines, setEngines } from '../../src/engines';
 import type { HelperRun } from '../../src/helper/run';
 import { setImageRunner } from '../../src/images/pool';
 import type { ImageJob } from '../../src/images/messages';
+import { setDocumentConverter } from '../../src/engines/documents';
 import { setSheetRunner } from '../../src/sheets/run';
 import { convertSheets } from '../../src/sheets/work';
 import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
@@ -134,6 +135,10 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'convert-spreadsheet': {
     kind: 'choice',
     first: ['Convert to CSV', 'Convert to Excel'],
+  },
+  'convert-to-pdf': {
+    kind: 'choice',
+    first: ['Convert Word to PDF', 'Convert PowerPoint to PDF'],
   },
 };
 
@@ -279,6 +284,17 @@ exit 0
       return { file, ext: 'png' };
     },
   });
+  // The Office document converter, as a stand-in that notes the kind of
+  // file it was asked to make into a PDF.
+  setDocumentConverter({
+    available: () => true,
+    toPdf: async (input, out) => {
+      writeFileSync(log, `to-pdf ${path.extname(input)}\n`, { flag: 'a' });
+      writeFileSync(out, '%PDF-1.7\n', { flag: 'wx' });
+    },
+    toOffice: () => Promise.reject(new Error('Not asked')),
+    toPdfa: () => Promise.reject(new Error('Not asked')),
+  });
   // The spreadsheet worker's own work, done here rather than in a process
   // of its own, noting the format it was asked for.
   setSheetRunner({
@@ -385,6 +401,7 @@ after(() => {
   setEngines(null);
   setImageRunner(null);
   setSheetRunner(null);
+  setDocumentConverter(null);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -410,12 +427,14 @@ async function runTool(
     }),
     getOutputDir: () => path.join(root, 'out'),
     engineOffers: (toolId) => engines.offersFor(toolId),
+    // Every toolkit's program is in, as the converter's stand-in is.
+    program: (_toolkit, name) => path.join(root, 'bin', name),
   });
   // Documents have no kind of their own: a text tool reads a .txt, and
-  // Convert Spreadsheet a CSV.
+  // Convert Spreadsheet and Convert to PDF a CSV.
   const input = tool.readsText
     ? 'notes.txt'
-    : tool.id === 'convert-spreadsheet'
+    : tool.id === 'convert-spreadsheet' || tool.id === 'convert-to-pdf'
       ? 'table.csv'
       : {
           video: 'clip.mov',
@@ -500,6 +519,7 @@ const proof: Record<
     op.backdrop.shadow === 'soft',
   'convert-spreadsheet': ({ args }, { format }) =>
     args === `convert-sheet ${String(format)}\n`,
+  'convert-to-pdf': ({ args }) => args === 'to-pdf .csv\n',
   'remove-metadata': ({ op }) =>
     op?.kind === 'strip' &&
     op.drop.location &&

@@ -40,6 +40,7 @@ export const toolExposure: Readonly<Record<string, ToolExposure>> = {
 
   // Documents.
   'convert-spreadsheet': on,
+  'convert-to-pdf': on,
 
   // Files. Renaming changes the person's own files rather than making new
   // ones, so it is theirs to allow.

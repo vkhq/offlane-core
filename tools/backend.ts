@@ -958,6 +958,13 @@ export {
   pdfToOffice,
   pdfToPdfa,
 } from '../src/engines/documents';
+export { OFFICE_CONVERT } from '../src/toolkits/catalog';
+// Markdown, HTML, books and comics made into PDFs with nothing to download:
+// pages printed, books laid out by the PDF engine (src/pdf/convert.ts).
+export { CANT_CONVERT, convertToPdf } from '../src/pdf/convert';
+export { isPaper, type Paper } from '../src/pdf/print';
+export { convertKindOf } from '../shared/pdf/convert';
+export { toolkitsForFiles } from '../shared/toolkits';
 export {
   OFFICE_TO_PDF_EXTENSIONS,
   PDF_TO_OFFICE_FORMATS,

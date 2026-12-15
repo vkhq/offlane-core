@@ -43,6 +43,7 @@
         "tool:convert-audio",
         "tool:convert-images",
         "tool:convert-spreadsheet",
+        "tool:convert-to-pdf",
         "tool:convert-video"
       ]
     },

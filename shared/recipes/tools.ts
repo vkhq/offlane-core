@@ -48,6 +48,12 @@ export const recipeUses: Readonly<Record<string, RecipeUse>> = {
   'convert-spreadsheet': {
     refused: 'It takes only spreadsheets, which a recipe can’t tell apart',
   },
+  // It takes only some kinds of document, and an Office file only once
+  // the Documents toolkit is in; a recipe passes on documents of any sort.
+  'convert-to-pdf': {
+    refused:
+      'It takes only some kinds of document, which a recipe can’t tell apart',
+  },
 
   // Files.
   'create-archive': { makes: 'file', joins: true, takesAny: true },
