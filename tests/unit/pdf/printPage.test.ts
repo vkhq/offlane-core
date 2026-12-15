@@ -212,6 +212,37 @@ describe('printing a page', () => {
     assert.equal(pdf.toString(), '%PDF-1.7 A4');
   });
 
+  test('prints on the paper chosen in place of the Mac’s, and only on one it knows', async () => {
+    const { folder, page } = jobFolder();
+    const fake = fakeWindows();
+    let asked = 0;
+    const printer = new PagePrinter({
+      windows: fake.windows,
+      paper: async () => {
+        asked += 1;
+        return 'Letter';
+      },
+    });
+    const signal = new AbortController().signal;
+    const chosen = await printer.print({
+      folder,
+      file: page,
+      signal,
+      paper: 'A4',
+    });
+    assert.equal(chosen.toString(), '%PDF-1.7 A4');
+    assert.equal(asked, 0);
+    // A paper it doesn't know, however it came, is the Mac's.
+    const unknown = await printer.print({
+      folder,
+      file: page,
+      signal,
+      paper: 'Tabloid' as Paper,
+    });
+    assert.equal(unknown.toString(), '%PDF-1.7 Letter');
+    assert.equal(asked, 1);
+  });
+
   test('a page that loads from the network gets only its own folder’s files', async () => {
     const { folder, page, secret } = jobFolder();
     const fake = fakeWindows(

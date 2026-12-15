@@ -30,6 +30,10 @@ import { stopOnQuit } from './pool';
 /** The paper a page is printed on: the Mac's, where it is one of these. */
 export type Paper = 'A4' | 'Letter';
 
+/** Whether `value` is a paper a page can be printed on. */
+export const isPaper = (value: unknown): value is Paper =>
+  value === 'A4' || value === 'Letter';
+
 /** Something a page tries to do as it loads. */
 export type PageAttempt =
   /** Fetch something: a picture, a style sheet, a font, a frame. */
@@ -68,6 +72,8 @@ export type PrintJob = {
   file: string;
   /** Aborted when the job is cancelled. */
   signal: AbortSignal;
+  /** The paper the person chose; the Mac's own when none was. */
+  paper?: Paper;
 };
 
 /** A timer, as `setTimer` gives it. */
@@ -263,7 +269,10 @@ export class PagePrinter {
    *  time running out, nothing more is started for it. */
   private async work(task: Task): Promise<Buffer> {
     const { folder, file } = await placeOf(task.job);
-    const paper = await this.deps.paper().catch((): Paper => 'A4');
+    const chosen = task.job.paper;
+    const paper = isPaper(chosen)
+      ? chosen
+      : await this.deps.paper().catch((): Paper => 'A4');
     if (this.running !== task) throw new PdfError(CANCELLED);
     const window = this.deps.windows(pageGuard(folder));
     task.window = window;

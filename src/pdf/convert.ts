@@ -23,7 +23,7 @@ import { cleanName } from '../../shared/pdf/names';
 import { appProcesses } from '../appProcesses';
 import { CANCELLED, PdfError, type PdfJobResult } from './messages';
 import { type PdfJobRunner, pdfJobs } from './pool';
-import { type PagePrinter, type Paper, pagePrinter } from './print';
+import { type PagePrinter, type Paper, isPaper, pagePrinter } from './print';
 
 /** A PDF made of a file, and what the person should know about it: what
  *  was left out or done without. */
@@ -37,6 +37,10 @@ export type ConvertOptions = {
   signal: AbortSignal;
   /** How far along it is, from 0 to 100. */
   onProgress?: (percent: number) => void;
+  /** The paper the person chose for words that flow (a page, a book's
+   *  text); the Mac's own when none was. A comic's pages keep their own
+   *  size whatever is chosen. */
+  paper?: Paper;
 };
 
 /** What making a PDF needs from outside. */
@@ -119,7 +123,12 @@ async function printed(
     const page = onlyFile(result);
     if (path.dirname(page) !== folder) throw new PdfError(CONFUSED);
     onProgress?.(30);
-    const pdf = await printer.print({ folder, file: page, signal });
+    const pdf = await printer.print({
+      folder,
+      file: page,
+      signal,
+      ...(isPaper(options.paper) && { paper: options.paper }),
+    });
     if (signal.aborted) throw new PdfError(CANCELLED);
     if (pdf.length > MAX_SAVE_BYTES) throw new PdfError(PRINTED_TOO_BIG);
     const stem = path.basename(input, path.extname(input));
@@ -163,7 +172,8 @@ export function htmlToPdf(
 
 /**
  * A PDF of the book, comic or other document `input`, of `format`, with
- * its words laid out on the Mac's paper. A copy-protected book is refused.
+ * its words laid out on the paper chosen, or else the Mac's. A
+ * copy-protected book is refused.
  */
 export async function bookToPdf(
   input: string,
@@ -172,9 +182,11 @@ export async function bookToPdf(
   deps: ConvertDeps = appConvertDeps(),
 ): Promise<ConvertedPdf> {
   checkCall(input, options);
-  const paper = await Promise.resolve()
-    .then(() => deps.paper())
-    .catch((): Paper => 'A4');
+  const paper = isPaper(options.paper)
+    ? options.paper
+    : await Promise.resolve()
+        .then(() => deps.paper())
+        .catch((): Paper => 'A4');
   const job: PdfJob = {
     kind: 'from-book',
     input,

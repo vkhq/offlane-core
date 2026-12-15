@@ -334,6 +334,22 @@ describe('Markdown', () => {
     assert.equal(told.at(-1), 100);
   });
 
+  test('prints on the paper chosen, or else the Mac’s', async () => {
+    const { files, dir } = await setup({ 'A.md': '# A', 'B.html': '<p>B' });
+    const mac = await markdownToPdf(path.join(files, 'A.md'), options(dir), {
+      ...deps(),
+      paper: async () => 'Letter',
+    });
+    // The printer asks the Mac itself; its fake here says A4.
+    assert.match(await readFile(mac.file, 'utf8'), /^%PDF-1\.7 A4/);
+    const chosen = await convertToPdf(
+      path.join(files, 'B.html'),
+      { ...options(dir), paper: 'Letter' },
+      deps(),
+    );
+    assert.match(await readFile(chosen.file, 'utf8'), /^%PDF-1\.7 Letter/);
+  });
+
   test('in any encoding text is written in', async () => {
     const { files, dir } = await setup({
       'Café.markdown': Buffer.concat([
@@ -523,6 +539,22 @@ describe('books', () => {
     try {
       const [x0, y0, x1, y1] = document.loadPage(0).getBounds();
       assert.ok(Math.abs(x1 - x0 - 612) < 0.5 && Math.abs(y1 - y0 - 792) < 0.5);
+    } finally {
+      document.destroy();
+    }
+  });
+
+  test('are laid out on the paper chosen, whatever the Mac’s', async () => {
+    const { files, dir } = await setup({ 'Novel.epub': epubOf() });
+    const result = await convertToPdf(
+      path.join(files, 'Novel.epub'),
+      { ...options(dir), paper: 'A4' },
+      deps(undefined, 'Letter'),
+    );
+    const document = await openPdf(await readFile(result.file));
+    try {
+      const [x0, y0, x1, y1] = document.loadPage(0).getBounds();
+      assert.ok(Math.abs(x1 - x0 - 595) < 1 && Math.abs(y1 - y0 - 842) < 1);
     } finally {
       document.destroy();
     }
