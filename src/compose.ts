@@ -56,6 +56,10 @@ import { ExternalTools, stopShellReads } from './engine/external';
 import { fetchThumbnail } from './engine/thumbnail';
 import { Engines, setEngines } from './engines';
 import { EngineDownloads } from './engines/downloads';
+import {
+  setDocumentConverter,
+  ToolkitDocumentConverter,
+} from './engines/documents';
 import { InstalledEngines } from './engines/installed';
 import { LlamaEngine, QWEN } from './engines/llama';
 import { SubjectEngine } from './engines/subject';
@@ -220,7 +224,7 @@ import { SessionStore } from './storage/sessions';
 import { defaultSettings, SettingsStore } from './storage/settings';
 import { ToolSettings } from './storage/tool-settings';
 import { refreshThumbnails } from './thumbnails';
-import { RAW_PROGRAM } from './toolkits/catalog';
+import { OFFICE_CONVERT, RAW_PROGRAM } from './toolkits/catalog';
 import { FEED, type FeedSource } from './toolkits/feed';
 import { publishedParts } from './toolkits/publishedParts';
 import { Toolkits } from './toolkits/service';
@@ -576,6 +580,14 @@ export function composeCore(options: ComposeOptions): Core {
       return null;
     }
   });
+  // Office files to PDF and back, through the Documents toolkit's program,
+  // looked up for each conversion: while it isn't installed the tool is
+  // told to offer it, and on a Mac it isn't built for, says so.
+  setDocumentConverter(
+    new ToolkitDocumentConverter({
+      program: () => toolkits.program('documents', OFFICE_CONVERT),
+    }),
+  );
 
   // Demo links (https://demo.test/…) run predefined flows offline; see
   // ./engine/demo.ts. Development builds only.

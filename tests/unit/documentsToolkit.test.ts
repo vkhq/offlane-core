@@ -27,6 +27,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { isToolkitId, toolkitNames } from '../../shared/toolkits';
+import { ToolkitDocumentConverter, Turns } from '../../src/engines/documents';
 import {
   buildCatalog,
   DOCUMENTS_RELEASE,
@@ -280,7 +281,7 @@ describe(
         (name) => name !== 'current.json',
       );
 
-    test('installs, and checks its program', async () => {
+    test('installs, checks its program, and the converter runs from it', async () => {
       const root = path.join(tmp, 'root-install');
       const toolkits = service(root, release('0.5.0-r1'));
       await toolkits.install('documents');
@@ -301,6 +302,23 @@ describe(
       assert.equal(status.updateAvailable, false);
       assert.equal(builds(root).length, 1);
 
+      // The converter, looking its program up as compose.ts has it.
+      const converter = new ToolkitDocumentConverter({
+        program: () => toolkits.program('documents', OFFICE_CONVERT),
+        turns: new Turns(),
+      });
+      assert.equal(converter.available(), true);
+      const job = path.join(tmp, 'install-job');
+      mkdirSync(job);
+      writeFileSync(path.join(job, 'Letter.docx'), 'a letter');
+      await converter.toPdf(
+        path.join(job, 'Letter.docx'),
+        path.join(job, 'Letter.pdf'),
+      );
+      assert.equal(
+        readFileSync(path.join(job, 'Letter.pdf'), 'utf8'),
+        '%PDF-1.7\n',
+      );
     });
 
     test('a build whose program isn’t the expected one is refused, said plainly, and nothing is installed', async () => {

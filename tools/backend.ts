@@ -948,6 +948,24 @@ export {
   runEngine,
 } from '../src/engines';
 export { HelperError } from '../src/helper/run';
+// Office files to PDF and back, and PDF/A copies, by the Documents
+// toolkit's converter: a handler names the work and the files, never the
+// program.
+export {
+  DocumentConvertError,
+  documentConverterAvailable,
+  officeToPdf,
+  pdfToOffice,
+  pdfToPdfa,
+} from '../src/engines/documents';
+export {
+  OFFICE_TO_PDF_EXTENSIONS,
+  PDF_TO_OFFICE_FORMATS,
+  PDFA_LEVELS,
+  isOfficeToPdfExtension,
+  isPdfToOfficeFormat,
+  isPdfaLevel,
+} from '../shared/documentFormats';
 // A person's files as the helper takes them: a name with a line break in it
 // is given as a link with a plain name.
 export { checkHelperOutput, helperPaths } from '../src/helper/paths';
