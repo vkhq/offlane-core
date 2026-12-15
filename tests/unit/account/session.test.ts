@@ -741,17 +741,38 @@ describe('a corrupt file', () => {
       writeFile(path.join(dir, STATE_FILE), Buffer.alloc(200_000, 0x20)),
     'a missing state file': async () => rm(path.join(dir, STATE_FILE)),
   };
+  // The file each of these spoils so it can't be read: it is set aside as
+  // it was. The others can be read, but say nobody is signed in here.
+  const damaged: Record<string, string> = {
+    'a session file that can’t be opened': SESSION_FILE,
+    'an empty session file': SESSION_FILE,
+    'a session file that opens to something else': SESSION_FILE,
+    'a state file that isn’t JSON': STATE_FILE,
+    'a state file of another shape': STATE_FILE,
+    'a state file far too large': STATE_FILE,
+  };
   for (const [name, spoil] of Object.entries(cases)) {
     test(`${name} means signed out, and both files are removed`, async () => {
       const { session, sealer, service, clock, make } = setUp();
       await signIn(session);
       session.stop();
       await spoil(sealer);
+      const spoilt = damaged[name];
+      const bytes = spoilt
+        ? await readFile(path.join(dir, spoilt))
+        : Buffer.alloc(0);
       const asked = service.calls.length;
       const again = make();
       assert.deepEqual(await again.start(), { kind: 'signedOut' });
       await settle();
-      assert.deepEqual(await files(), []);
+      const left = await files();
+      if (spoilt) {
+        assert.equal(left.length, 1, left.join());
+        assert.ok(left[0].startsWith(`${spoilt}.unreadable-`));
+        assert.deepEqual(await readFile(path.join(dir, left[0])), bytes);
+      } else {
+        assert.deepEqual(left, []);
+      }
       assert.equal(service.calls.length, asked);
       assert.equal(clock.count(), 0);
     });

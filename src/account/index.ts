@@ -12,10 +12,11 @@
 //
 // No Electron import: the Keychain's sealer, `fetch` and the folder are
 // passed in, so tests run it under plain Node.
-import { rm, rmdir } from 'node:fs/promises';
+import { readdir, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { AccountState, AccountUrl } from '../../shared/account/api';
+import { isAsideOf } from '../storage/kept';
 import type { CloudConfig } from './cloud';
 import {
   type FirebaseRestConfig,
@@ -102,9 +103,16 @@ const UNAVAILABLE: AccountState = { kind: 'unavailable' };
  *  folder if nothing else is in it. */
 async function removeKept(dir: string): Promise<void> {
   try {
-    for (const name of [SESSION_FILE, STATE_FILE, SYNC_FILE]) {
+    const names = [SESSION_FILE, STATE_FILE, SYNC_FILE];
+    for (const name of names) {
       await rm(path.join(dir, `${name}.tmp`), { force: true });
       await rm(path.join(dir, name), { force: true });
+    }
+    // And any copy set aside as it couldn't be read.
+    for (const found of await readdir(dir).catch(() => [] as string[])) {
+      if (names.some((name) => isAsideOf(found, name))) {
+        await rm(path.join(dir, found), { force: true });
+      }
     }
   } catch {
     // The disk's own error names a path.
@@ -230,8 +238,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
     onTaken: tell,
   });
   session.subscribe((next) => {
-    // However the session ended, what was read under it goes with it.
-    if (next.kind === 'signedOut') sync.forget().catch(() => {});
+    // However the session ended, what was read under it goes with it; but
+    // a newer Offlane's sign-in, held as it is, didn't end, and its record
+    // is that Offlane's to keep.
+    if (next.kind === 'signedOut' && !session.held()) {
+      sync.forget().catch(() => {});
+    }
     tell();
   });
 
@@ -266,6 +278,8 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
       tell();
       // Whoever is signed in has their documents looked at, in the
       // background. With nobody signed in, nothing read for anyone is kept.
+      // A newer Offlane's sign-in, held as it is, keeps its record too.
+      if (session.held()) return;
       if (session.state().kind === 'signedOut')
         await sync.forget().catch(() => {});
       else void sync.run();

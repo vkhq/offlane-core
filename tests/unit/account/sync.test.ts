@@ -986,6 +986,38 @@ describe('the look as part of the account service', () => {
     assert.equal(service.allows('anything'), true);
   });
 
+  test('a newer Offlane’s sign-in keeps its record until the person signs out', async () => {
+    const { service, signIn } = rig();
+    await signIn();
+    service.stop();
+    const account = path.join(dir, 'account');
+    const state = path.join(account, 'state.json');
+    const sync = path.join(account, SYNC_FILE);
+    const newer = JSON.stringify({ v: 2, state: { kind: 'somethingNew' } });
+    await writeFile(state, newer);
+    // A copy of the record set aside by an earlier start.
+    const aside = `${sync}.unreadable-1`;
+    await writeFile(aside, '{"v":1,');
+    // And of the sign-in's own files, which signing out removes too.
+    await writeFile(`${state}.unreadable-1`, '{"v":1,');
+    await writeFile(path.join(account, 'session.bin.unreadable-1'), 'x');
+    const record = await readFile(sync);
+
+    const again = rig();
+    await again.service.start();
+    await again.service.settled();
+    assert.equal(again.service.state().kind, 'signedOut');
+    assert.equal(again.documents().length, 0);
+    // Neither the sign-in nor its record is touched while it is held.
+    assert.equal(await readFile(state, 'utf8'), newer);
+    assert.deepEqual(await readFile(sync), record);
+    assert.equal(existsSync(aside), true);
+
+    // Signing out is the person's to ask: nothing of the account is left.
+    await again.service.signOut();
+    assert.equal(existsSync(account), false);
+  });
+
   test('asking the service again looks again, and so does a start with someone kept', async () => {
     const { service, signIn, documents } = rig();
     await signIn();

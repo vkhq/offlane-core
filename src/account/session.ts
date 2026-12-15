@@ -32,7 +32,7 @@ import {
   refresh,
   type SessionTokens,
 } from './firebaseRest';
-import { judgeText, noteNewer } from '../storage/kept';
+import { judgeText, noteNewer, setAside } from '../storage/kept';
 
 /** The account, as every face is told of it. */
 export type AccountState =
@@ -223,7 +223,7 @@ export class AccountSession {
   private epoch = 0;
   /** Set when a kept file is a newer Offlane's: nobody is signed in here,
    *  and neither file is written or removed until Offlane is updated. */
-  private held = false;
+  private keptNewer = false;
   private timer: unknown = null;
   private failures = 0;
   private inFlight: { look: boolean; done: Promise<void> } | null = null;
@@ -247,6 +247,12 @@ export class AccountSession {
   /** The session as it is now. */
   state(): SessionState {
     return this.current;
+  }
+
+  /** Whether the kept sign-in is a newer Offlane's, left as it is: nobody
+   *  is signed in here, though nobody signed out either. */
+  held(): boolean {
+    return this.keptNewer;
   }
 
   /** Calls `fn` with each new state. Returns how to stop. */
@@ -424,7 +430,7 @@ export class AccountSession {
   /** Writes a file whole: beside it first, then moved into place, so a
    *  crash never leaves half of one. Only the person can read it. */
   private async write(file: string, data: Buffer | string): Promise<void> {
-    if (this.held) return;
+    if (this.keptNewer) return;
     await mkdir(this.deps.dir, { recursive: true, mode: 0o700 });
     const beside = `${file}.tmp`;
     await writeFile(beside, data, { mode: 0o600 });
@@ -434,8 +440,8 @@ export class AccountSession {
   /** Removes both files; while they are a newer Offlane's, only when the
    *  person signs out, which is theirs to ask. */
   private async removeFiles(signingOut = false): Promise<void> {
-    if (this.held && !signingOut) return;
-    if (signingOut) this.held = false;
+    if (this.keptNewer && !signingOut) return;
+    if (signingOut) this.keptNewer = false;
     for (const file of [this.sessionPath, this.statePath]) {
       await rm(`${file}.tmp`, { force: true });
       await rm(file, { force: true });
@@ -444,8 +450,8 @@ export class AccountSession {
 
   /** Reads the two files into memory. A broken one, or a token kept for
    *  someone other than the state names, means nobody is signed in, and
-   *  both are removed. Files that can't be read or opened now are left for
-   *  when they can. */
+   *  both are removed; a broken one is set aside first. Files that can't
+   *  be read or opened now are left for when they can. */
   private async load(): Promise<void> {
     const epoch = this.epoch;
     this.waiting = false;
@@ -465,6 +471,9 @@ export class AccountSession {
     const state =
       stateFile === null ? null : parseState(stateFile.toString('utf8'));
     if (state === null) {
+      // Kept as it was under another name before anything takes its place.
+      await setAside(this.statePath);
+      if (epoch !== this.epoch) return;
       this.set(SIGNED_OUT);
       await this.removeFiles();
       return;
@@ -490,6 +499,12 @@ export class AccountSession {
       kept = null;
     }
     if (epoch !== this.epoch) return;
+    if (kept === null) {
+      // A session that can't be opened is kept as it was, still sealed,
+      // under another name; signing out removes it with the rest.
+      await setAside(this.sessionPath);
+      if (epoch !== this.epoch) return;
+    }
     if (kept === null || kept.uid !== state.user.uid) {
       this.set(SIGNED_OUT);
       await this.removeFiles();
@@ -513,7 +528,7 @@ export class AccountSession {
       return false;
     }
     noteNewer(file);
-    this.held = true;
+    this.keptNewer = true;
     this.set(SIGNED_OUT);
     return true;
   }
