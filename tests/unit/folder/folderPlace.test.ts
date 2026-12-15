@@ -122,6 +122,21 @@ describe('a picked folder', () => {
     });
   });
 
+  test('in a folder with more names than are read, a taken name is never offered', async () => {
+    const work = path.join(home, 'Full');
+    await mkdir(path.join(work, 'Offlane'), { recursive: true });
+    await writeFile(path.join(work, 'Offlane', 'theirs.txt'), 'theirs');
+    for (let at = 0; at < 10_000; at += 1) {
+      await writeFile(path.join(work, `file-${at}.txt`), '');
+    }
+    const verdict = await examinePick(work, context);
+    assert.equal(verdict.use, 'inside');
+    assert.equal(
+      verdict.use === 'inside' && verdict.path,
+      path.join(work, 'Offlane 2'),
+    );
+  });
+
   test('an Offlane folder is opened; anything inside one is refused', async () => {
     const root = path.join(home, 'Offlane');
     await make(root);

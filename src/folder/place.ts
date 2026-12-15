@@ -243,7 +243,16 @@ export async function examinePick(
     facts.otherDisk = homeDevice !== null && own.dev !== homeDevice;
     facts.offlane = await isOfflaneFolder(facts.real);
     facts.insideOfflane = await insideOfflane(facts.real);
-    facts.entries = await namesIn(facts.real);
+    const entries = await namesIn(facts.real);
+    // Only so many names are read, so each name a new folder could be given
+    // is also looked for by itself: one past those read is never offered.
+    for (let at = 1; at <= 10; at += 1) {
+      const name = at === 1 ? FOLDER_NAME : `${FOLDER_NAME} ${at}`;
+      if ((await kindAt(path.join(facts.real, name))) !== 'missing') {
+        entries.push(name);
+      }
+    }
+    facts.entries = entries;
   } catch {
     return { use: 'refused', refusal: 'unwritable' };
   }
