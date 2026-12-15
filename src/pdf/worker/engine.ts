@@ -138,6 +138,32 @@ export async function openPdfStream(
   }
 }
 
+/**
+ * Opens a book, comic or other document the engine reads, from `source` as
+ * `openPdfStream` does, `magic` naming the kind it should be: the engine
+ * still opens a file as what it holds, so a PDF given a book's name opens
+ * as a PDF, with its JavaScript off as ever. Pages that flow, as a book's
+ * do, are laid out with the margins of a printed page.
+ */
+export async function openBookStream(
+  source: StreamSource,
+  magic: string,
+): Promise<EngineDocument> {
+  const engine = await loadEngine();
+  // For this process alone: a job's worker runs that one job.
+  engine.setUserCSS(BOOK_CSS);
+  const stream = new engine.Stream(source);
+  try {
+    return withoutScripts(engine.Document.openDocument(stream, magic));
+  } finally {
+    stream.destroy();
+  }
+}
+
+/** What every book's own style is given beside it: the margins round a
+ *  printed page, two centimetres, rather than the engine's thin ones. */
+export const BOOK_CSS = '@page { margin: 2cm }';
+
 function withoutScripts(document: EngineDocument): EngineDocument {
   const pdf = document.asPDF();
   if (pdf) pdf.disableJS();

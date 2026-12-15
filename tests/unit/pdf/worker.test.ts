@@ -101,6 +101,7 @@ const jobs: PdfJob[] = [
       { page: 0, lines: [{ text: 'Offlane', box: [0.1, 0.1, 0.5, 0.1] }] },
     ],
   },
+  { kind: 'from-book', input: '/a.epub', format: 'epub', paper: 'a4' },
 ];
 
 /** One ask of each kind, in the order the kinds are listed. */
@@ -167,6 +168,7 @@ describe('the worker’s handlers', () => {
           'crop',
           'render-for-text',
           'searchable',
+          'from-book',
         ].includes(job.kind)
       ) {
         continue;

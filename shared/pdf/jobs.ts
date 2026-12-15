@@ -11,6 +11,7 @@
 // No Electron, Node, React or engine imports, so the page, main, the worker
 // and the unit tests all load it.
 import { MAX_TARGET, MIN_TARGET } from './compress';
+import { BOOK_FORMATS, type BookFormat } from './convert';
 import { type MetadataChoice, checkChoice } from './metadata';
 import { type PageWidth, pageWidths } from './pageUrl';
 import { type PagePlan, parsePlan } from './plan';
@@ -197,6 +198,15 @@ export type PdfJob =
       kind: 'searchable';
       input: string;
       pages: SearchPage[];
+    }
+  | {
+      /** A book, comic or other document the engine opens, made into a
+       *  PDF of all its pages. Where its words flow, as an EPUB's do, they
+       *  are laid out on `paper`; fixed pages keep their own size. */
+      kind: 'from-book';
+      input: string;
+      format: BookFormat;
+      paper: 'a4' | 'letter';
     };
 
 export type PdfJobKind = PdfJob['kind'];
@@ -218,6 +228,7 @@ export const JOB_KINDS: readonly PdfJobKind[] = [
   'remove-metadata',
   'render-for-text',
   'searchable',
+  'from-book',
 ];
 
 /** The passwords a job needs, beside it: those that open its inputs, by
@@ -587,6 +598,18 @@ function parseJob(raw: unknown): PdfJob | null {
         input: job.input,
         stamp,
         ...(picture !== undefined && { picture }),
+      };
+    }
+    case 'from-book': {
+      if (!isJobPath(job.input) || !oneOf(job.format, BOOK_FORMATS)) {
+        return null;
+      }
+      if (!oneOf(job.paper, ['a4', 'letter'] as const)) return null;
+      return {
+        kind: 'from-book',
+        input: job.input,
+        format: job.format,
+        paper: job.paper,
       };
     }
     case 'crop': {

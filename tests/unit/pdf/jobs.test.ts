@@ -117,6 +117,7 @@ const good: PdfJob[] = [
       { page: 1, lines: [{ text: 'Offlane', box: [0.1, 0.1, 0.5, 0.1] }] },
     ],
   },
+  { kind: 'from-book', input: '/b.epub', format: 'epub', paper: 'letter' },
 ];
 
 describe('PDF jobs', () => {
@@ -241,6 +242,21 @@ describe('PDF jobs', () => {
     ];
     for (const raw of bad)
       assert.equal(checkJob(raw), null, JSON.stringify(raw).slice(0, 200));
+  });
+
+  test('a book is one of the formats, on A4 or Letter', () => {
+    const book = good.find((job) => job.kind === 'from-book')!;
+    for (const raw of [
+      { ...book, format: 'pdf' },
+      { ...book, format: 'EPUB' },
+      { ...book, format: 'toString' },
+      { ...book, paper: 'a3' },
+      { ...book, paper: undefined },
+      { ...book, input: 'b.epub' },
+      { ...book, input: '/a/../b.epub' },
+    ]) {
+      assert.equal(checkJob(raw), null, JSON.stringify(raw));
+    }
   });
 
   test('a redaction names at least one place, each on a page and sensible', () => {

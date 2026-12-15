@@ -12,6 +12,7 @@ import type { AskContext, JobContext } from './context';
 import { runCrop } from './crop';
 import { answerFields } from './fields';
 import { answerInk } from './ink';
+import { runFromBook } from './fromBook';
 import { runFromPictures } from './fromPictures';
 import { answerLinks } from './links';
 import { runLock } from './lock';
@@ -73,6 +74,8 @@ export function runJob(
       return runRenderForText(job, context);
     case 'searchable':
       return runSearchable(job, context);
+    case 'from-book':
+      return runFromBook(job, context);
     default:
       return unknownKind(job);
   }
