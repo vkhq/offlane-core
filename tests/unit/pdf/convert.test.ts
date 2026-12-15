@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Markdown, HTML and books made into PDFs, as the Convert to PDF tool will
-// ask: the page written with what it uses from beside it, printed by the
+// Markdown, HTML and books made into PDFs, as the Convert to PDF tool asks:
+// the page written with what it uses from beside it, printed by the
 // real printer over a fake window that tries to load everything the page
 // names, and books made by the engine. The jobs run in this process, as
 // the worker would run them.
