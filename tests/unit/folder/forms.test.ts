@@ -43,12 +43,13 @@ const V3: FormChain = {
   },
 };
 
-/** Form 4 changes what would mislead an older Offlane, so it needs 4. */
+/** Form 4 adds a field that an older Offlane would be misled by passing
+ *  over, so it needs 4. */
 const V4: FormChain = {
   kind: 'quicklink',
   current: 4,
   needs: 4,
-  steps: { ...V3.steps, 3: () => ({ address: { kind: 'template' } }) },
+  steps: { ...V3.steps, 3: () => ({ template: false }) },
 };
 
 const COLOURS = ['grey', 'red', 'blue'] as const;
@@ -133,6 +134,31 @@ describe('a chain of forms', () => {
   test('a step can only add', () => {
     const lose: FormChain = { ...V2, steps: { 1: () => ({}) } };
     assert.deepEqual(upgrade({ name: 'A' }, 1, lose), { name: 'A' });
+  });
+
+  test('a step cannot change a field that is already there', () => {
+    // Were it to, the field would be written back as it was on the disk,
+    // under the newer form's number, and read later as meaning the other.
+    const change: FormChain = {
+      ...V2,
+      steps: { 1: () => ({ address: { kind: 'template' }, colour: 'red' }) },
+    };
+    assert.deepEqual(upgrade({ address: 'https://a' }, 1, change), {
+      address: 'https://a',
+      colour: 'red',
+    });
+    const item = read(form1, change);
+    const after = disk(
+      itemToWrite(
+        { item, understood: item.value },
+        { ...ID, value: { ...item.value, name: 'Hub' }, changed: T2 },
+        change,
+      ),
+    ) as Fields;
+    assert.equal(after.format, 2);
+    const again = read(after, change).value;
+    assert.equal(again.name, 'Hub');
+    assert.equal(again.address, 'https://github.com');
   });
 
   test('a value at a later form is given back as it was', () => {

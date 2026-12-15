@@ -60,8 +60,11 @@ export function upgrade(value: Fields, from: number, chain: FormChain): Fields {
   for (let form = from; form < chain.current; form += 1) {
     const step = chain.steps[form];
     if (!step) throw new Error(`No step from form ${form}`);
-    // Whatever a step leaves out is kept, so a step can't lose a field.
-    now = { ...now, ...step(now) };
+    // Whatever a step leaves out is kept, so a step can't lose a field, and
+    // a field already there wins over what a step gives, so a step can't
+    // change one: it would be written back as it was on the disk under the
+    // newer form's number, and read later as meaning the other.
+    now = { ...step(now), ...now };
   }
   return now;
 }
@@ -185,9 +188,12 @@ export function mergeValue(
  * The file to write for an item whose value is now `next.value`: a new one
  * where there was none (`before` is null), or the one read with only what
  * changed changed. `before.understood` is what the item's owner made of the
- * file when it was read, after checking it field by field: a field it left
- * out, or a choice it showed as its default, is kept as the file had it
- * unless the person changed it. A file from a later form keeps its form and
+ * file when it was read, after checking it field by field, and must hold
+ * every field the owner knows, with what it showed for it: a choice it
+ * showed as its default is kept as the file had it unless the person
+ * changed it, but a field it left out is taken for one it doesn't know and
+ * is kept as the file had it whatever the new value holds, so a change the
+ * person made to it would be lost. A file from a later form keeps its form and
  * what it needs, as its later fields are still in it; and null means it
  * must not be written, because this Offlane can't use the form it is in.
  */
