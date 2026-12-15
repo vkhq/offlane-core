@@ -12,8 +12,13 @@ import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
 import { folderRows } from '../../shared/launcher/folderRows';
 import {
   countOf,
+  heldFilesOf,
+  heldInsideOf,
+  heldKindOf,
   heldNote,
+  heldToolOf,
   kindOf,
+  parseHeldRowId,
   selectionLabel,
 } from '../../shared/launcher/held';
 import { KIND_ORDER, theFiles } from '../../shared/launcher/heldRows';
@@ -188,6 +193,32 @@ describe('a document’s words and places', () => {
         'Use the 2 documents inside',
         'Use the file inside',
       ],
+    );
+  });
+
+  test('the row for the documents in a folder can be chosen', () => {
+    const rows = folderRows(
+      'h1',
+      { kinds: [...FILE_KINDS], more: false, subfolders: 0 },
+      null,
+    );
+    assert.deepEqual(
+      rows.map(({ id }) => heldInsideOf(id)),
+      [...FILE_KINDS],
+    );
+    assert.equal(
+      parseHeldRowId('held:h1:inside-document')?.key,
+      'inside-document',
+    );
+  });
+
+  test('a tool’s row for the documents among other files can be chosen', () => {
+    const id = 'held:h1:translate@document';
+    assert.equal(heldKindOf(id), 'document');
+    assert.equal(heldToolOf(id), 'translate');
+    assert.deepEqual(
+      heldFilesOf(id, ['video', 'document', 'document']),
+      [1, 2],
     );
   });
 

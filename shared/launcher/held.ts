@@ -158,7 +158,7 @@ const HOLD_ID = /^[A-Za-z0-9_-]{1,32}$/;
  *  id, then its choice's, then the kind of file it is for, of several
  *  kinds. */
 const ROW_ID =
-  /^held:([A-Za-z0-9_-]{1,32}):((?:file-[a-z-]{1,24})|(?:inside-(?:video|audio|image|pdf|file|all))|again|(?:(?!file-|inside-|again$)[a-z0-9-]{1,64}(?::[a-z0-9-]{1,32})?(?:@(?:video|audio|image|pdf))?))$/;
+  /^held:([A-Za-z0-9_-]{1,32}):((?:file-[a-z-]{1,24})|(?:inside-(?:video|audio|image|pdf|document|file|all))|again|(?:(?!file-|inside-|again$)[a-z0-9-]{1,64}(?::[a-z0-9-]{1,32})?(?:@(?:video|audio|image|pdf|document))?))$/;
 
 /** The key of the row that does again two runs done one after the other. */
 export const AGAIN_KEY = 'again';
