@@ -2,8 +2,10 @@
 // Where a job's results are saved: the save folder, or, when the person
 // chose it, beside the file it was run on. Never beside a link, a download
 // still to be made, or a file Offlane keeps for a moment (one pasted or
-// recorded); and never where the folder can't be written, which the job
-// then says. No Electron import, so the unit tests load it.
+// recorded); never in a folder Offlane clears by itself (its captures and
+// recordings), where a result would be deleted with the original; and
+// never where the folder can't be written. The job says why in the last
+// two cases. No Electron import, so the unit tests load it.
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -18,6 +20,8 @@ export const SPLIT_NOTE =
   'Saved in the save folder, as its files are in different folders.';
 export const UNWRITABLE_NOTE =
   'Saved in the save folder, as Offlane can’t save beside the original.';
+export const CLEARED_NOTE =
+  'Saved in the save folder, so it isn’t deleted with the original.';
 
 export interface FolderFacts {
   /** The job's inputs: paths of files, or links. */
@@ -28,6 +32,9 @@ export interface FolderFacts {
   saveDir: string;
   /** Whether a folder is one of Offlane's own for the moment. */
   temporary: (dir: string) => boolean;
+  /** Whether a folder is one Offlane deletes files from by itself, as the
+   *  captures folder is: what is saved beside them would go with them. */
+  cleared?: (dir: string) => boolean;
   /** Whether results can be saved in a folder. */
   writable: (dir: string) => boolean;
   /** The folder as it really is, links followed; a fake in tests. */
@@ -38,7 +45,9 @@ export interface FolderFacts {
  * The folder a job saves in, and why not beside its files if it was to
  * be: its files are in different folders, or that one can't be written.
  * A link, or a file of Offlane's own for the moment, goes to the save
- * folder without a word, as there is nowhere else it could go.
+ * folder without a word, as there is nowhere else it could go. A capture
+ * or a recording goes there too, but with a word, as the person may look
+ * for the result beside it.
  */
 export function outputFolder({
   inputs,
@@ -46,6 +55,7 @@ export function outputFolder({
   place,
   saveDir,
   temporary,
+  cleared = () => false,
   writable,
   real = (dir) => dir,
 }: FolderFacts): { dir: string; note?: string } {
@@ -63,6 +73,9 @@ export function outputFolder({
   if (dirs.some((dir, at) => temporary(dir) || temporary(reals[at] ?? dir))) {
     return { dir: saveDir };
   }
+  if (dirs.some((dir, at) => cleared(dir) || cleared(reals[at] ?? dir))) {
+    return { dir: saveDir, note: CLEARED_NOTE };
+  }
   const [dir] = reals;
   if (!dir) return { dir: saveDir, note: UNWRITABLE_NOTE };
   if (new Set(reals).size > 1) return { dir: saveDir, note: SPLIT_NOTE };
@@ -77,6 +90,27 @@ export const isInside = (file: string, dir: string) => {
     (!relative.startsWith('..') && !path.isAbsolute(relative))
   );
 };
+
+/** Whether a folder is `folder` or inside it, as given or with links
+ *  followed on either side: a folder reached by a link is still the same
+ *  folder. `folder` need not be there yet. */
+export function inFolder(folder: string): (dir: string) => boolean {
+  return (dir) => {
+    if (isInside(dir, folder)) return true;
+    let real: string;
+    try {
+      real = realpathSync(folder);
+    } catch {
+      return false;
+    }
+    if (isInside(dir, real)) return true;
+    try {
+      return isInside(realpathSync(dir), real);
+    } catch {
+      return false;
+    }
+  };
+}
 
 /** Whether results can be written in a folder: it is one, and this user
  *  may write there. */

@@ -234,7 +234,7 @@ import {
   ToolkitStore,
   vendorToolkits,
 } from './toolkits/store';
-import { canWrite, isInside } from './tools/outputFolder';
+import { canWrite, inFolder, isInside } from './tools/outputFolder';
 import { createUsageService } from './usage';
 import { readUsageConfig } from './usage/config';
 import { usageDir } from './usage/consent';
@@ -770,6 +770,11 @@ export function composeCore(options: ComposeOptions): Core {
     hub.emit(ENGINE_IPC.changed, view);
   }
 
+  // Captures and recordings of the screen are kept here (see below), and
+  // deleted with everything beside them.
+  const captureFolder = path.join(userData, 'captures');
+  const inCaptures = inFolder(captureFolder);
+
   // Every other tool's jobs, run by the handlers in tools/.
   const tools = new ToolQueue({
     handlers: toolModules.handlers,
@@ -785,6 +790,9 @@ export function composeCore(options: ComposeOptions): Core {
     // never saved beside.
     temporary: (dir) =>
       isInside(dir, tmpdir()) || isInside(dir, realpathSync(tmpdir())),
+    // What is saved beside a capture or a recording would be deleted with
+    // it: saved in the save folder instead, as the job then says.
+    cleared: inCaptures,
     // Finished runs, still listed after a restart, as downloads are.
     file: path.join(userData, 'tools', 'jobs.json'),
     // Refused where this Mac can't run the tool, or hasn't the language.
@@ -1582,7 +1590,6 @@ export function composeCore(options: ComposeOptions): Core {
   // own, and deleted after seven days unless saved. Offlane's own windows
   // are never in one. Screen Recording is read and asked for as the
   // launcher does.
-  const captureFolder = path.join(userData, 'captures');
   const captureStore = new CaptureStore(captureFolder);
   const captures = new Captures({
     store: captureStore,

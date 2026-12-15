@@ -195,6 +195,9 @@ export type QueueDeps = {
   /** Whether a folder is one of Offlane's own for the moment (pasted,
    *  recorded): never saved beside. */
   temporary?: (dir: string) => boolean;
+  /** Whether a folder is one Offlane deletes files from by itself (its
+   *  captures): never saved beside, and the job says so. */
+  cleared?: (dir: string) => boolean;
   /** Whether results can be written in a folder; a fake in tests. */
   canWrite?: (dir: string) => boolean;
   /** How many jobs run at once. */
@@ -1176,6 +1179,7 @@ export class ToolQueue extends EventEmitter<{
             : (entry.place ?? this.deps.savePlace?.() ?? 'folder'),
           saveDir,
           temporary: this.deps.temporary ?? (() => false),
+          cleared: this.deps.cleared,
           writable: this.deps.canWrite ?? canWrite,
           real: realFolder,
         });
