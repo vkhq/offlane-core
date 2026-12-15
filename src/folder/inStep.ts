@@ -26,7 +26,7 @@
 //
 // No Electron import: everything is passed in, so tests run under Node.
 import { differences } from '../../shared/folder/inStep';
-import { isItemId, isKind, type Kind } from '../../shared/folder/kinds';
+import { isItemId, isKind, KINDS, type Kind } from '../../shared/folder/kinds';
 import { ONE_FILES, type OneFile } from '../../shared/folder/oneFiles';
 import type { FolderState } from '../../shared/folder/saving';
 import type { FolderCatalogue } from './catalogue';
@@ -520,6 +520,14 @@ export class FolderInStep {
     // rest are noted.
     const notWhole = new Set<string>([...status.newerIn, ...status.damagedIn]);
     const seen = this.#catalogue.seen();
+    // The owner lists both sides of every kind it may write before it
+    // compares any, and a fault in that listing stops the whole comparison.
+    // So a kind it may write and didn't list means the kinds it did list
+    // were never compared, and none of them is in step yet.
+    for (const kind of this.#kinds.keys()) {
+      const writable = !KINDS[kind].locked || status.private === 'saved';
+      if (writable && !seen.has(kind)) return;
+    }
     const folders = new Set([...seen.values()].map((each) => each.folder));
     if (folders.size !== 1) return;
     const [folder] = folders as Set<string>;

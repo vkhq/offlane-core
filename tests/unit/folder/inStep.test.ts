@@ -32,6 +32,7 @@ import {
   REMOVING_FILE,
   type SearchList,
 } from '../../../src/folder/inStep';
+import { FolderError } from '../../../src/folder/disk';
 import { makeFolder } from '../../../src/folder/place';
 import {
   DELETIONS_FILE,
@@ -241,11 +242,15 @@ function counting(writer: FolderWriter) {
 /** One run of the core: its own clock, owner, catalogue and lists. */
 function run(
   stores: { links: Store; schemes?: Store },
-  more: { aliases?: boolean } = {},
+  more: {
+    aliases?: boolean;
+    wrap?: (writer: FolderWriter) => FolderWriter;
+  } = {},
 ) {
   const clock = new FakeClock();
   const catalogue = new FolderCatalogue(notes);
-  const { writer, counts } = counting(folderOps(root));
+  const ops = folderOps(root);
+  const { writer, counts } = counting(more.wrap ? more.wrap(ops) : ops);
   const saver = new FolderSaver({
     root,
     notes,
@@ -873,6 +878,41 @@ describe('a kind holding a file this Offlane can’t use', () => {
     // Counted again, as it was compared.
     assert.equal(second.saver.status().newer, 1);
     assert.equal(second.schemes!.search.ids().has('gh78'), false);
+  });
+});
+
+describe('a comparison stopped part-way', () => {
+  test('notes no kind it listed and didn’t compare', async () => {
+    const links = new Store();
+    links.put('ab12', 'Old');
+    const schemes = new Store();
+    schemes.put('ef56', 'Dusk');
+    const first = run({ links, schemes });
+    await first.inStep.start();
+    await settle(first);
+    // Changed, and stopped before its file was written.
+    links.put('ab12', 'New');
+    // The next start lists the quicklinks, then can't list the schemes, so
+    // the comparison stops before the quicklinks are compared.
+    const second = run(
+      { links, schemes },
+      {
+        wrap: (writer) => ({
+          ...writer,
+          async list(kind) {
+            if (kind === 'scheme') throw new FolderError('failed');
+            return writer.list(kind);
+          },
+        }),
+      },
+    );
+    await second.inStep.start();
+    await settle(second);
+    assert.equal(second.saver.status().state, 'ready');
+    const third = run({ links, schemes });
+    await third.inStep.start();
+    await settle(third);
+    assert.equal(await titleIn('ab12'), 'New');
   });
 });
 
