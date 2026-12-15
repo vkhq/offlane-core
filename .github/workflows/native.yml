@@ -26,6 +26,12 @@ on:
       - 'src/transport/**'
       - '.github/workflows/native.yml'
   workflow_call:
+    inputs:
+      ref:
+        description: What to check out; empty for the commit that started the run.
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -39,6 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # A release passes its tag, since the run that calls it may have
+          # started on an earlier commit than the one tagged.
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
