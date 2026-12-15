@@ -65,6 +65,8 @@ export type JobsDeps = {
   size?: number;
   /** How long one job may take before its worker is stopped, in ms. */
   timeoutMs?: number;
+  /** How long a stopped job waits for its worker to end, in ms. */
+  exitWaitMs?: number;
   /** For tests with a fake clock. */
   setTimer?: (run: () => void, ms: number) => Timer;
   clearTimer?: (timer: Timer) => void;
@@ -83,6 +85,8 @@ type Task = {
   /** Takes its listener off the job's signal. */
   release: () => void;
   worker: WorkerHandle | null;
+  /** Kept when the worker is started; settled as it ends. */
+  exited: Promise<void>;
   deadline: Timer | null;
 };
 
@@ -95,6 +99,11 @@ const refused = 'Offlane can’t work on this PDF.';
 
 /** Ten minutes: the longest one job may take. */
 export const JOB_TIMEOUT_MS = 10 * 60_000;
+
+/** How long a job that was stopped waits for its worker to end before it
+ *  gives its answer anyway: a worker that won't end must not keep the job
+ *  open for ever. */
+export const EXIT_WAIT_MS = 10_000;
 
 export class PdfJobs implements PdfJobRunner {
   private waiting: Task[] = [];
@@ -153,6 +162,7 @@ export class PdfJobs implements PdfJobRunner {
         onProgress,
         release: () => signal.removeEventListener('abort', cancel),
         worker: null,
+        exited: Promise.resolve(),
         deadline: null,
       };
       signal.addEventListener('abort', cancel, { once: true });
@@ -200,6 +210,7 @@ export class PdfJobs implements PdfJobRunner {
   private start(task: Task) {
     const worker = this.deps.fork();
     task.worker = worker;
+    task.exited = new Promise((resolve) => worker.on('exit', () => resolve()));
     worker.on('message', (raw) => {
       // A worker already let go of has nothing more to say.
       if (task.worker !== worker) return;
@@ -233,8 +244,13 @@ export class PdfJobs implements PdfJobRunner {
     });
   }
 
-  /** A job's end: its worker stopped, as each job has a fresh one, and its
-   *  answer given. */
+  /**
+   * A job's end: its worker stopped, as each job has a fresh one, and its
+   * answer given. A job stopped before its worker was done (cancelled,
+   * too long, or a wrong answer) is answered only once the worker has
+   * ended, as it may still be writing in the job's folder, which the
+   * caller removes on that answer.
+   */
   private finish(task: Task, outcome: PdfJobResult | Error) {
     if (!this.running.delete(task)) return;
     this.clearTimer(task.deadline);
@@ -246,7 +262,20 @@ export class PdfJobs implements PdfJobRunner {
     } catch {
       // Already gone.
     }
-    this.settle(task, outcome);
+    if (worker && outcome instanceof Error) {
+      let wait: Timer | null = null;
+      const waited = new Promise<void>((resolve) => {
+        wait = this.setTimer(resolve, this.deps.exitWaitMs ?? EXIT_WAIT_MS);
+      });
+      Promise.race([task.exited, waited])
+        .then(() => {
+          this.clearTimer(wait);
+          this.settle(task, outcome);
+        })
+        .catch(() => {});
+    } else {
+      this.settle(task, outcome);
+    }
     this.pump();
   }
 

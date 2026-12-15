@@ -549,7 +549,13 @@ describe('saving through the queue', () => {
             ),
           );
         },
-        kill: () => true,
+        kill: () => {
+          // Electron's process reports its end a moment later.
+          queueMicrotask(() =>
+            listeners.exit?.forEach((listen) => listen(15 as never)),
+          );
+          return true;
+        },
         on: ((event: string, listener: (value: never) => void) => {
           (listeners[event] ??= []).push(listener);
         }) as WorkerHandle['on'],
@@ -566,6 +572,80 @@ describe('saving through the queue', () => {
     assert.equal(done.status, 'failed');
     assert.deepEqual(listed(save), []);
     assert.equal(readFileSync(outside, 'utf8'), '%PDF-1.7 made up');
+  });
+
+  /**
+   * A worker that says nothing, and when stopped writes in its job's folder
+   * a while after, as a process does before it has ended, then ends; or,
+   * with `never`, doesn't end at all.
+   */
+  function late(never = false) {
+    const made: { dir: string; ended: boolean }[] = [];
+    const fork = (): WorkerHandle => {
+      const listeners: ((code: number) => void)[] = [];
+      const seen = { dir: '', ended: false };
+      made.push(seen);
+      return {
+        postMessage: (message) => {
+          const { type, dir } = message as { type: string; dir: string };
+          if (type === 'run') seen.dir = dir;
+        },
+        kill: () => {
+          if (never) return true;
+          setTimeout(() => {
+            writeFileSync(path.join(seen.dir, 'out-0.pdf'), 'half');
+            seen.ended = true;
+            for (const take of listeners) take(15);
+          }, 30);
+          return true;
+        },
+        on: ((event: string, listener: (code: number) => void) => {
+          if (event === 'exit') listeners.push(listener);
+        }) as WorkerHandle['on'],
+      };
+    };
+    return { made, fork };
+  }
+
+  for (const how of ['cancelled', 'too long'] as const) {
+    test(`${how}, its worker is waited for, and no work folder is left`, async () => {
+      const { save, input } = setup();
+      const { made, fork } = late();
+      setPdfJobs(
+        new PdfJobs({ fork, ...(how === 'too long' && { timeoutMs: 20 }) }),
+      );
+      const queue = queueFor(save);
+      const [job] = queue.run('organize-pdf', {
+        files: [input],
+        links: [],
+        values: { plan: planText('a') },
+      });
+      if (how === 'cancelled') {
+        while (made.length === 0 || !made[0].dir) await tick();
+        queue.cancel(job.id);
+      }
+      const done = await ended(queue, job.id);
+      assert.equal(done.status, how === 'cancelled' ? 'cancelled' : 'failed');
+      // It was answered only once the worker had ended.
+      assert.equal(made[0].ended, true);
+      assert.deepEqual(
+        listed(save).filter((name) => name.startsWith(workFolderPrefix)),
+        [],
+      );
+      assert.deepEqual(listed(save), []);
+    });
+  }
+
+  test('a worker that won’t end is waited for only so long', async () => {
+    const { fork } = late(true);
+    const controller = new AbortController();
+    const running = new PdfJobs({ fork, exitWaitMs: 20 }).run(
+      { kind: 'unlock', input: '/files/a.pdf' },
+      { dir: '/tmp/pdf-job', signal: controller.signal },
+    );
+    await tick();
+    controller.abort();
+    await assert.rejects(running, /Cancelled/);
   });
 
   test('two runs at once each get their own folder', async () => {

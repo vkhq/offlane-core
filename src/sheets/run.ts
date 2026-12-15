@@ -56,6 +56,11 @@ export const SHEET_WORKER_FILE = 'sheet-worker.cjs';
 /** How long one conversion may take, in ms. */
 const TIMEOUT_MS = 5 * 60_000;
 
+/** How long a job that was stopped waits for its worker to end before it
+ *  gives its answer anyway: a worker that won't end must not keep the job
+ *  open for ever. */
+export const EXIT_WAIT_MS = 10_000;
+
 /** The memory a worker may take, in MB: room for the largest sheet it
  *  opens, and no more, so a file that would take all of it is stopped. */
 export const SHEET_HEAP_MB = 4096;
@@ -66,7 +71,10 @@ const PLACE_TRIES = 10;
 /**
  * Starts a worker for each job and ends it once the job has its answer, is
  * cancelled or takes too long. What the worker says is checked against the
- * job it was given; a worker that ends without answering fails its job.
+ * job it was given; a worker that ends without answering fails its job. A
+ * job stopped before its worker was done is answered only once the worker
+ * has ended, as it may still be writing in the job's folder, which the
+ * caller removes on that answer.
  */
 export class SheetProcesses implements SheetRunner {
   private nextId = 1;
@@ -75,6 +83,8 @@ export class SheetProcesses implements SheetRunner {
     private deps: {
       fork: () => WorkerHandle;
       timeoutMs?: number;
+      /** How long a stopped job waits for its worker to end, in ms. */
+      exitWaitMs?: number;
     },
   ) {}
 
@@ -87,18 +97,32 @@ export class SheetProcesses implements SheetRunner {
       const id = `sheet-${this.nextId++}`;
       let worker: WorkerHandle | null = null;
       let settled = false;
+      let exited = false;
+      /** Gives the answer held for the worker's end, once it has ended. */
+      let onExit: (() => void) | null = null;
       const end = (outcome: SheetResult | Error) => {
         if (settled) return;
         settled = true;
         clearTimeout(deadline);
         signal.removeEventListener('abort', cancel);
+        const answer = () =>
+          outcome instanceof Error ? reject(outcome) : resolve(outcome);
+        if (!worker || exited) return answer();
         try {
-          worker?.kill();
+          worker.kill();
         } catch {
-          // Already gone.
+          // Already gone; its exit, or the wait, still answers.
         }
-        if (outcome instanceof Error) reject(outcome);
-        else resolve(outcome);
+        if (!(outcome instanceof Error)) return answer();
+        const wait = setTimeout(() => {
+          onExit = null;
+          answer();
+        }, this.deps.exitWaitMs ?? EXIT_WAIT_MS);
+        onExit = () => {
+          clearTimeout(wait);
+          onExit = null;
+          answer();
+        };
       };
       const cancel = () => end(new Error(CANCELLED));
       const deadline = setTimeout(
@@ -119,7 +143,11 @@ export class SheetProcesses implements SheetRunner {
           message.type === 'done' ? message.result : new Error(message.message),
         );
       });
-      worker.on('exit', () => end(new Error(CRASHED)));
+      worker.on('exit', () => {
+        exited = true;
+        if (onExit) onExit();
+        else end(new Error(CRASHED));
+      });
       worker.postMessage({ type: 'run', id, job });
     });
   }

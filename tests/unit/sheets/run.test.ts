@@ -66,6 +66,9 @@ function setup(name: string, bytes: Buffer | string) {
 /** What is in a folder, sorted. */
 const listed = (dir: string) => readdirSync(dir).sort();
 
+/** Lets what is ready run. */
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
 /** The work as the worker does it, in this process. */
 const inProcess = { run: (job: SheetJob) => convertSheets(job) };
 
@@ -330,6 +333,8 @@ describe('the worker', () => {
     }
     kill() {
       this.killed += 1;
+      // Electron's process reports its end a moment later.
+      queueMicrotask(() => this.exit());
       return true;
     }
     on = ((event: 'message' | 'exit', listener: (value: never) => void) => {
@@ -353,7 +358,8 @@ describe('the worker', () => {
         message: CRASHED,
       },
     );
-    assert.equal(made[0].killed, 1);
+    // Already gone, it isn't stopped again.
+    assert.equal(made[0].killed, 0);
   });
 
   test('an answer for another job, or a file outside its folder, is refused', async () => {
@@ -413,6 +419,82 @@ describe('the worker', () => {
     controller.abort();
     await assert.rejects(running, { message: 'Cancelled' });
     assert.equal(made[0].killed, 1);
+  });
+
+  /**
+   * A worker that says nothing, and when stopped writes in its job's folder
+   * a while after, as a process does before it has ended, then ends; or,
+   * with `never`, doesn't end at all.
+   */
+  function late(never = false) {
+    const made: { dir: string; ended: boolean }[] = [];
+    const fork = (): WorkerHandle => {
+      const listeners: ((code: number) => void)[] = [];
+      const seen = { dir: '', ended: false };
+      made.push(seen);
+      return {
+        postMessage: (message) => {
+          seen.dir = (message as { job: SheetJob }).job.dir;
+        },
+        kill: () => {
+          if (never) return true;
+          setTimeout(() => {
+            writeFileSync(path.join(seen.dir, 'sheet-1.csv'), 'half');
+            seen.ended = true;
+            for (const take of listeners) take(15);
+          }, 30);
+          return true;
+        },
+        on: ((event: string, listener: (code: number) => void) => {
+          if (event === 'exit') listeners.push(listener);
+        }) as WorkerHandle['on'],
+      };
+    };
+    return { made, fork };
+  }
+
+  /** The job's work folders left in `save`. */
+  const workLeft = (save: string) =>
+    listed(save).filter((name) => name.startsWith(workFolderPrefix));
+
+  for (const how of ['cancelled', 'too long'] as const) {
+    test(`${how}, its worker is waited for, and no work folder is left`, async () => {
+      const { made, fork: start } = late();
+      setSheetRunner(
+        new SheetProcesses({
+          fork: start,
+          ...(how === 'too long' && { timeoutMs: 20 }),
+        }),
+      );
+      const { save, input } = setup('Budget.csv', 'a,1\n');
+      const queue = queueFor(save);
+      const [job] = queue.run('convert-spreadsheet', {
+        files: [input],
+        links: [],
+        values: { format: 'Excel' },
+      });
+      if (how === 'cancelled') {
+        while (made.length === 0 || !made[0].dir) await tick();
+        queue.cancel(job.id);
+      }
+      const done = await ended(queue, job.id);
+      assert.equal(done.status, how === 'cancelled' ? 'cancelled' : 'failed');
+      // It was answered only once the worker had ended.
+      assert.equal(made[0].ended, true);
+      assert.deepEqual(workLeft(save), []);
+      assert.deepEqual(listed(save), []);
+    });
+  }
+
+  test('one that won’t end is waited for only so long', async () => {
+    const { fork: start } = late(true);
+    const controller = new AbortController();
+    const running = new SheetProcesses({ fork: start, exitWaitMs: 20 }).run(
+      job,
+      { signal: controller.signal },
+    );
+    controller.abort();
+    await assert.rejects(running, { message: 'Cancelled' });
   });
 
   test('what each side is told is checked', () => {
