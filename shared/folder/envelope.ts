@@ -35,7 +35,7 @@ export const MAX_DEPTH = 64;
 
 /** Whether a parsed value is nested no deeper than `MAX_DEPTH`. Walked
  *  without recursion, so that a deep file can't run out of stack here. */
-function withinDepth(root: unknown): boolean {
+export function withinDepth(root: unknown): boolean {
   const stack: [unknown, number][] = [[root, 1]];
   while (stack.length > 0) {
     const [value, depth] = stack.pop()!;

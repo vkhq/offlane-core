@@ -53,7 +53,7 @@ export const CHAINS: Readonly<Record<Kind, FormChain>> = {
 
 /** Whether a chain is whole: a step for each form below its own, and needs
  *  that it meets itself. A test checks every kind's. */
-export function chainProblem(chain: FormChain): string | null {
+export function chainProblem(chain: Omit<FormChain, 'kind'>): string | null {
   if (!Number.isSafeInteger(chain.current) || chain.current < 1) {
     return 'The form must be a whole number from 1';
   }
@@ -74,7 +74,11 @@ export function chainProblem(chain: FormChain): string | null {
  * A value already in that form or a later one is given back as it is: a
  * later form only adds what this Offlane doesn't know.
  */
-export function upgrade(value: Fields, from: number, chain: FormChain): Fields {
+export function upgrade(
+  value: Fields,
+  from: number,
+  chain: Pick<FormChain, 'current' | 'steps'>,
+): Fields {
   let now: Fields = value;
   for (let form = from; form < chain.current; form += 1) {
     const step = chain.steps[form];
