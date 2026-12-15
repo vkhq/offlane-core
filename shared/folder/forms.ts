@@ -32,6 +32,25 @@ export interface FormChain {
   steps: Readonly<Record<number, FormStep>>;
 }
 
+/** Every kind is still in its first form, so no chain has a step yet. */
+const FIRST = { current: 1, needs: 1, steps: {} } as const;
+
+/** Each kind's chain, as this Offlane knows it. A step added here is never
+ *  deleted, and a new kind can't be added without its own chain. */
+export const CHAINS: Readonly<Record<Kind, FormChain>> = {
+  quicklink: { kind: 'quicklink', ...FIRST },
+  scheme: { kind: 'scheme', ...FIRST },
+  layout: { kind: 'layout', ...FIRST },
+  session: { kind: 'session', ...FIRST },
+  snippet: { kind: 'snippet', ...FIRST },
+  recipe: { kind: 'recipe', ...FIRST },
+  rule: { kind: 'rule', ...FIRST },
+  pad: { kind: 'pad', ...FIRST },
+  padPicture: { kind: 'padPicture', ...FIRST },
+  signature: { kind: 'signature', ...FIRST },
+  history: { kind: 'history', ...FIRST },
+};
+
 /** Whether a chain is whole: a step for each form below its own, and needs
  *  that it meets itself. A test checks every kind's. */
 export function chainProblem(chain: FormChain): string | null {

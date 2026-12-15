@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 
 import { type Fields } from '../../../shared/folder/envelope';
 import {
+  CHAINS,
   chainProblem,
   type FormChain,
   itemToWrite,
@@ -18,6 +19,7 @@ import {
   sameValue,
   upgrade,
 } from '../../../shared/folder/forms';
+import { type Kind, KINDS } from '../../../shared/folder/kinds';
 
 /** Form 1: a name and an address. */
 const V1: FormChain = { kind: 'quicklink', current: 1, needs: 1, steps: {} };
@@ -119,6 +121,16 @@ describe('a chain of forms', () => {
   test('each made-up chain is whole', () => {
     for (const chain of [V1, V2, V3, V4])
       assert.equal(chainProblem(chain), null);
+  });
+
+  test('every kind has a whole chain of its own', () => {
+    for (const kind of Object.keys(KINDS) as Kind[]) {
+      const chain = CHAINS[kind];
+      assert.ok(chain, kind);
+      assert.equal(chain.kind, kind);
+      assert.equal(chainProblem(chain), null, kind);
+    }
+    assert.deepEqual(Object.keys(CHAINS).sort(), Object.keys(KINDS).sort());
   });
 
   test('a chain with a gap, or needing more than it is, is not', () => {
