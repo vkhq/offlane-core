@@ -480,6 +480,19 @@ describe('the most it opens', () => {
     });
   });
 
+  test('a CSV of more rows than it opens is refused, even with few cells', async () => {
+    // Blank lines hold no cells, so only the rows show it is too large:
+    // read only so far, the values after them would be lost.
+    for (const text of [
+      `${'\n'.repeat(2_000_001)}lost\n`,
+      `${'a\n'.repeat(1_999_999)}\n\n\nlost\n`,
+    ]) {
+      await assert.rejects(convert('Tall.csv', text, 'JSON'), {
+        message: SHEET_WORDS.tooManyCells,
+      });
+    }
+  });
+
   test('a JSON list of more cells than it opens is refused', async () => {
     const big = `[${Array.from({ length: 1_000_001 }, () => '[1,2]').join(',')}]`;
     await assert.rejects(convert('Huge.json', big, 'CSV'), {

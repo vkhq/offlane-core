@@ -271,10 +271,13 @@ function sheetValues(
   date1904: boolean,
   typeText: boolean,
 ): Sheet {
-  // Cut short at ROW_CAP rows: the size it would have had is kept apart.
-  const full = sheet['!fullref'];
-  if (full && utils.decode_range(full).e.r + 1 >= ROW_CAP) {
-    throw new SheetError(SHEET_WORDS.tooManyCells);
+  // Cut short at ROW_CAP rows. A workbook keeps the size it would have had
+  // apart; a CSV or TSV doesn't, and its range is all that shows it reached
+  // that far, blank lines included, so values past them aren't lost unsaid.
+  for (const ref of [sheet['!fullref'], sheet['!ref']]) {
+    if (ref && utils.decode_range(ref).e.r + 1 >= ROW_CAP) {
+      throw new SheetError(SHEET_WORDS.tooManyCells);
+    }
   }
   const data = (sheet['!data'] ?? []) as (
     | (CellObject | null | undefined)[]
