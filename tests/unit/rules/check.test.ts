@@ -9,6 +9,7 @@ import {
   folderProblem,
   isUnfinished,
   judge,
+  kindsLookedFor,
   namePattern,
   nextDay,
   type PlacedRule,
@@ -18,6 +19,7 @@ import {
   stopReason,
 } from '../../../shared/rules/check';
 import type { FolderRule } from '../../../shared/rules/types';
+import { FILE_KINDS, type FileKind } from '../../../shared/fileKinds';
 import { realTools } from '../recipes/tools';
 
 const home = '/Users/me';
@@ -183,6 +185,61 @@ describe('the files a rule takes', () => {
     assert.equal(test('x img_1234.heic'), false);
     assert.equal(namePattern('a.b*')('aXb.mov'), false);
     assert.equal(namePattern('(1)')('clip (1).mov'), true);
+  });
+});
+
+describe('documents, in rules made before they were a kind', () => {
+  const now = 1_800_000_000_000;
+  const file = (name: string) => ({ name, size: 1_000, mtimeMs: now });
+  /** The five kinds a rule can choose today. */
+  const FIVE = ['video', 'audio', 'image', 'pdf', 'file'] as const;
+
+  test('another kind of file, alone or with all five, takes documents', () => {
+    for (const kinds of [['file'], [...FIVE]] as FileKind[][]) {
+      const read = readRule(rule({ match: { kinds: [...kinds] } }));
+      assert.ok(read.ok);
+      // Kept as it was sent: nothing is written into a saved rule.
+      assert.deepEqual(read.rule.match.kinds, kinds);
+      for (const name of ['notes.txt', 'report.docx']) {
+        assert.deepEqual(
+          judge(read.rule.match, FILE_KINDS, file(name), now),
+          { take: true },
+          `${kinds.join(', ')}: ${name}`,
+        );
+      }
+    }
+  });
+
+  test('a rule for other kinds alone still leaves documents', () => {
+    for (const kinds of [['video'], ['pdf'], ['image', 'audio']] as const) {
+      assert.equal(
+        judge({ kinds: [...kinds] }, FILE_KINDS, file('notes.txt'), now).take,
+        false,
+        kinds.join(', '),
+      );
+    }
+    assert.equal(kindsLookedFor({}), undefined);
+    assert.deepEqual(kindsLookedFor({ kinds: ['file'] }), ['file', 'document']);
+    assert.deepEqual(kindsLookedFor({ kinds: ['pdf'] }), ['pdf']);
+  });
+
+  test('its recipe must still take documents', () => {
+    assert.equal(
+      judge({ kinds: ['file'] }, ['video', 'file'], file('notes.txt'), now)
+        .take,
+      false,
+    );
+  });
+
+  test('one that would take the documents it makes is refused', () => {
+    const placed = (kinds: PlacedRule['accepts']): PlacedRule => ({
+      rule: rule({ match: { kinds: ['file'] } }),
+      accepts: kinds,
+      makes: ['document'],
+      lands: `${home}/Downloads`,
+    });
+    assert.match(rulesProblem(placed(['document']), []) ?? '', /taken again/);
+    assert.equal(rulesProblem(placed(['video']), []), null);
   });
 });
 

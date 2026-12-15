@@ -45,6 +45,7 @@ import {
   folderProblem,
   isUnfinished,
   judge,
+  kindsLookedFor,
   lastHour,
   nextDay,
   onRemovableDisk,
@@ -1055,10 +1056,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     } catch (error) {
       return { ok: false, problem: plain(error, 'Its recipe can’t run') };
     }
-    if (
-      rule.match.kinds &&
-      !rule.match.kinds.some((kind) => recipe.accepts.includes(kind))
-    ) {
+    const looked = kindsLookedFor(rule.match);
+    if (looked && !looked.some((kind) => recipe.accepts.includes(kind))) {
       return {
         ok: false,
         problem: 'Its recipe doesn’t take any of the kinds it looks for',

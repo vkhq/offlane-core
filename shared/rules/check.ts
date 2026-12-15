@@ -253,6 +253,23 @@ function sizeWords(bytes: number): string {
 }
 
 /**
+ * The kinds a rule looks for, or undefined for every kind. "Another kind of
+ * file" (`file`) takes documents too, as rules were made before documents
+ * were a kind of their own and none can choose them apart yet. Worked out
+ * as a rule is matched, never written back, so a rule saved before and
+ * after behaves the same.
+ */
+export function kindsLookedFor(
+  match: Pick<RuleMatch, 'kinds'>,
+): readonly FileKind[] | undefined {
+  const { kinds } = match;
+  if (!kinds) return undefined;
+  return kinds.includes('file') && !kinds.includes('document')
+    ? [...kinds, 'document']
+    : kinds;
+}
+
+/**
  * Whether a rule takes a file now, by what it looks for and what its recipe
  * takes (`accepts`). A file too new is one it may take later; anything else
  * it doesn't take, it never will.
@@ -267,7 +284,8 @@ export function judge(
     return { take: false, why: 'It isn’t whole yet, or is hidden' };
   }
   const kind = fileKindOf(file.name);
-  if (match.kinds && !match.kinds.includes(kind)) {
+  const looked = kindsLookedFor(match);
+  if (looked && !looked.includes(kind)) {
     return { take: false, why: 'It isn’t a kind the rule looks for' };
   }
   if (!accepts.includes(kind)) {
@@ -336,19 +354,19 @@ export interface PlacedRule {
 
 /** Whether `rule` would take files of any of `kinds` arriving in its
  *  folder: by kind alone, as names and sizes can't be known ahead. */
-const takesAny = (placed: PlacedRule, kinds: readonly FileKind[]) =>
-  kinds.some(
+const takesAny = (placed: PlacedRule, kinds: readonly FileKind[]) => {
+  const looked = kindsLookedFor(placed.rule.match);
+  return kinds.some(
     (kind) =>
-      placed.accepts.includes(kind) &&
-      (!placed.rule.match.kinds || placed.rule.match.kinds.includes(kind)),
+      placed.accepts.includes(kind) && (!looked || looked.includes(kind)),
   );
+};
 
 /** The kinds of file a rule takes from its folder. */
-const kindsTaken = (placed: PlacedRule): FileKind[] =>
-  placed.accepts.filter(
-    (kind) =>
-      !placed.rule.match.kinds || placed.rule.match.kinds.includes(kind),
-  );
+const kindsTaken = (placed: PlacedRule): FileKind[] => {
+  const looked = kindsLookedFor(placed.rule.match);
+  return placed.accepts.filter((kind) => !looked || looked.includes(kind));
+};
 
 /**
  * Why `rule` can't be on beside `others` that are, or null if it can: its
