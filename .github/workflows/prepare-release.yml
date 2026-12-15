@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Prepares a release of the core and cuts it, from one run started by hand:
+#
+#   gh workflow run prepare-release.yml -f version=1.50.0 -f notes="…"
+#
+# or from the Actions tab. On main as it is now it bumps the package's
+# version, records the launcher fixtures again (they hold the version),
+# formats, and runs everything Checks runs on that tree. Only when all of it
+# passes, and the change holds no secret, does it commit "Version X: notes"
+# as github-actions[bot], tag vX on that commit and push both together; the
+# Release workflow is then called with the tag, since a push made with the
+# run's own token starts no workflow. Checks don't run again on main for
+# that commit; Release runs them on the tag.
+#
+# A version is refused before anything is spent on it if its tag or GitHub
+# release exists already, or it isn't above the newest tag and the package's
+# version (scripts/ci/release-version.mjs). A failure before the push costs
+# no version number. If main moved while the run worked, the push is
+# refused, nothing is tagged, and the run can be started again.
+#
+# With dry_run it stops before committing and prints the change instead. A
+# dry run may start from any branch; a real one only from main.
+name: Prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release, such as 1.50.0.
+        type: string
+        required: true
+      notes:
+        description: One line for the commit, after "Version X:".
+        type: string
+        required: true
+      dry_run:
+        description: Prepare and check only; commit, tag and release nothing.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One release at a time, and none is cancelled for the next: a run cut off
+# between its push and the release would leave a tag that was never built.
+concurrency:
+  group: core-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      # To push the version commit and its tag to main.
+      contents: write
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+    env:
+      # The checks never start Electron, so its binary isn't downloaded.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # The inputs reach the shell only through the environment, never
+      # pasted into a script.
+      VERSION: ${{ inputs.version }}
+      RELEASE_NOTES: ${{ inputs.notes }}
+    steps:
+      - name: A release starts from main
+        if: ${{ github.ref != 'refs/heads/main' && !inputs.dry_run }}
+        run: |
+          echo "::error title=Not main::A release is started from main; this run was started from $GITHUB_REF_NAME. A dry run may start anywhere."
+          exit 1
+
+      # Main as it is now, whichever ref the run was started from. The run's
+      # token isn't kept in the checkout: npm's install scripts, the tests
+      # and the build run below, and only the push is given the token.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: The version is free and above the last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/ci/release-version.mjs check "$VERSION"
+          echo "Main is at $(git rev-parse HEAD)."
+
+      - run: npm ci
+
+      - name: Bump the version
+        run: npm version "$VERSION" --no-git-tag-version
+      - name: Record the launcher fixtures
+        env:
+          OFFLANE_RECORD_LAUNCHER_FIXTURES: '1'
+        run: node --import tsx --test tests/launcherTestServer.test.ts
+      - name: Format what was recorded
+        run: npx oxfmt --write
+
+      # What Checks runs, on the tree that will be committed.
+      - name: Types
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npx oxlint
+      - name: Format
+        run: npx oxfmt --check
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
+
+      # Only the version and the launcher fixtures may change; anything else
+      # is a sign main wasn't as its checks expect, and isn't committed.
+      - name: The change holds only the version and the fixtures
+        run: |
+          git add --all
+          git diff --cached --name-only -z |
+            xargs -0 node scripts/ci/release-version.mjs changes
+          git diff --cached --stat
+
+      - name: gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          case "$(uname -m)" in
+            x86_64) build=linux_x64 ;;
+            aarch64) build=linux_arm64 ;;
+            *) echo "No gitleaks build for $(uname -m)"; exit 1 ;;
+          esac
+          file="gitleaks_${GITLEAKS_VERSION}_${build}.tar.gz"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION"
+          mkdir -p "$RUNNER_TEMP/gitleaks" && cd "$RUNNER_TEMP/gitleaks" || exit 1
+          curl -fsSLO "$base/$file"
+          curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " $file\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "$file" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+      - name: No secret in the change
+        run: gitleaks git --pre-commit --staged --redact --no-banner --verbose
+
+      - name: The change, as a dry run leaves it
+        if: ${{ inputs.dry_run }}
+        run: |
+          {
+            echo "### Dry run of v$VERSION"
+            echo
+            echo "Nothing was committed, tagged or released. The commit would be:"
+            echo
+            echo '```'
+            echo "Version $VERSION: $RELEASE_NOTES"
+            echo
+            git diff --cached --stat
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          git diff --cached
+
+      # The commit goes through the repository's own commit hook (gitleaks
+      # again). Main and the tag are pushed together or not at all: if main
+      # moved since the checkout, or the tag was taken meanwhile, both are
+      # refused and nothing is left behind.
+      - name: Commit, tag and push
+        id: push
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --quiet --message "Version $VERSION: $RELEASE_NOTES"
+          tag="v$VERSION"
+          git tag "$tag"
+          # The token is given to git for this push alone, through the
+          # environment, so it is never written to the checkout's config or
+          # shown on a command line.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          if ! GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0='http.https://github.com/.extraheader' \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/$tag:refs/tags/$tag"; then
+            echo "::error title=Not pushed::Main moved while this run worked, or $tag was taken. Nothing was pushed or tagged; start the run again."
+            exit 1
+          fi
+          echo "Pushed $(git rev-parse HEAD) to main as $tag."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # Builds and publishes the tag, as a pushed tag would have started it.
+  release:
+    needs: prepare
+    if: ${{ !inputs.dry_run && needs.prepare.outputs.tag != '' }}
+    permissions:
+      # Release creates the GitHub release and attaches its files.
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets:
+      OFFLANE_APP_DISPATCH_TOKEN: ${{ secrets.OFFLANE_APP_DISPATCH_TOKEN }}
