@@ -442,6 +442,71 @@ describe('what a CSV or TSV holds', () => {
     ]);
   });
 
+  test('a CSV is read as one however it starts', () => {
+    // Each of these starts the way another format does, by which the
+    // converter would tell it, and so came out empty.
+    const cases: [string, 'csv' | 'tsv', SheetValue[][]][] = [
+      [
+        'TABLE_NAME,COLUMN_NAME\nusers,id\n',
+        'csv',
+        [
+          ['TABLE_NAME', 'COLUMN_NAME'],
+          ['users', 'id'],
+        ],
+      ],
+      [
+        'TABLE_NAME\tCOLUMN_NAME\nusers\tid\n',
+        'tsv',
+        [
+          ['TABLE_NAME', 'COLUMN_NAME'],
+          ['users', 'id'],
+        ],
+      ],
+      ['1\n\n\nx,2\n', 'csv', [[1], [], [], ['x', 2]]],
+      [
+        '<b>Name</b>,Age\nAnn,3\n',
+        'csv',
+        [
+          ['<b>Name</b>', 'Age'],
+          ['Ann', 3],
+        ],
+      ],
+      ['socialcalc:version:1,2\n', 'csv', [['socialcalc:version:1', 2]]],
+    ];
+    for (const [text, ext, rows] of cases) {
+      assert.deepEqual(
+        plain(readBook(Buffer.from(text), ext, 'x').sheets[0].rows),
+        rows,
+      );
+    }
+  });
+
+  test('a CSV’s separator is the one it uses most, or the one it names', () => {
+    for (const [text, rows] of [
+      [
+        'a;b;c\n1;2;3\n',
+        [
+          ['a', 'b', 'c'],
+          [1, 2, 3],
+        ],
+      ],
+      [
+        'a|b\n"x,y"|2\n',
+        [
+          ['a', 'b'],
+          ['x,y', 2],
+        ],
+      ],
+      ['sep=;\na;b,c\n', [['a', 'b,c']]],
+      ['plain\n', [['plain']]],
+    ] as const) {
+      assert.deepEqual(
+        plain(readBook(Buffer.from(text), 'csv', 'x').sheets[0].rows),
+        rows,
+      );
+    }
+  });
+
   test('a CSV is named after its file as a workbook’s sheet', async () => {
     const { read } = await convert('Team list.csv', 'a,b\n', 'Excel');
     assert.equal(read[0].book.sheets[0].name, 'Team list');

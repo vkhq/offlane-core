@@ -337,6 +337,44 @@ export function decodeText(bytes: Uint8Array): string {
   }
 }
 
+/** The separators a CSV may use, most likely first where as many of each
+ *  are found, as the converter weighs them. */
+const SEPARATORS = [',', '\t', ';', '|'] as const;
+
+/**
+ * The separator a CSV's first 1024 characters use most, outside quotes, as
+ * the converter would guess it: a comma where none is found.
+ */
+export function guessSeparator(text: string): string {
+  const counts = new Map<string, number>();
+  let quoted = false;
+  for (const char of text.slice(0, 1024)) {
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && SEPARATORS.includes(char as never)) {
+      counts.set(char, (counts.get(char) ?? 0) + 1);
+    }
+  }
+  let best = ',';
+  for (const separator of SEPARATORS) {
+    if ((counts.get(separator) ?? 0) > (counts.get(best) ?? 0)) {
+      best = separator;
+    }
+  }
+  return best;
+}
+
+/**
+ * A CSV's or TSV's text as the converter is to read it: led by a line
+ * naming its separator, as Excel writes one, unless it has one already.
+ * The converter otherwise tells what text is by how it starts, so a CSV
+ * whose first column is "TABLE_NAME", or that starts with a tag or with
+ * "1" and blank lines, was read as another format and came out empty.
+ */
+export function asDelimited(text: string, ext: 'csv' | 'tsv'): string {
+  if (text.startsWith('sep=')) return text;
+  return `sep=${ext === 'tsv' ? '\t' : guessSeparator(text)}\n${text}`;
+}
+
 /** The converter's own reading of a workbook or a CSV, with nothing but
  *  values asked of it, and macros taken only to be told of and let go. */
 function readWith(data: Buffer | string, options: Record<string, unknown>) {
@@ -491,8 +529,7 @@ export function readBook(
     }
     case 'csv':
     case 'tsv': {
-      const text = decodeText(bytes);
-      const book = readWith(text, {
+      const book = readWith(asDelimited(decodeText(bytes), ext), {
         type: 'string',
         raw: true,
         ...(ext === 'tsv' && { FS: '\t' }),
