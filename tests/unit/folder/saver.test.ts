@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import {
+  type FileHandle,
   mkdtemp,
   readdir,
   stat,
@@ -30,6 +31,7 @@ import type { OneFile } from '../../../shared/folder/oneFiles';
 import {
   KEY_LOCK,
   LOOK_AGAIN_MS,
+  QUIT_SAVE_MS,
   USED_BY,
 } from '../../../shared/folder/saving';
 import { type DiskSteps, realSteps } from '../../../src/folder/disk';
@@ -190,7 +192,16 @@ beforeEach(async () => {
   clock = new FakeClock();
   macKey = null;
 });
+/** Every owner a test made, stopped before the test ends, so none writes
+ *  or holds a file open after it. */
+let owners: FolderSaver[] = [];
+
 afterEach(async () => {
+  const stopping = owners.map((saver) => saver.stop());
+  owners = [];
+  // Their quit budget runs on the test's clock.
+  clock.advance(QUIT_SAVE_MS);
+  await Promise.all(stopping);
   await rm(base, { recursive: true, force: true });
 });
 
@@ -212,6 +223,7 @@ function make(
     ...over,
   });
   for (const kind of kinds) saver.join(kind);
+  owners.push(saver);
   return { saver, counts };
 }
 
@@ -1000,6 +1012,53 @@ describe('quitting', () => {
     clock.advance(2_000);
     await stopping;
     assert.equal(done, true);
+  });
+
+  test('a write the disk holds is given up as it stops, its file closed', async () => {
+    const links = new MemoryKind('quicklink');
+    const held: FileHandle[] = [];
+    let hang = false;
+    const steps: DiskSteps = {
+      writeAll: async (handle, bytes) => {
+        if (!hang) return realSteps.writeAll(handle, bytes);
+        held.push(handle);
+        return new Promise<never>(() => {});
+      },
+      rename: realSteps.rename,
+    };
+    const { saver } = make([links], { steps });
+    await saver.start();
+    hang = true;
+    links.put('ab12', 'x');
+    saver.changed('quicklink', 'ab12');
+    clock.advance(2_000);
+    for (let wait = 0; wait < 50 && held.length === 0; wait += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(held.length, 1);
+    assert.notEqual(held[0].fd, -1);
+    const stopping = saver.stop();
+    clock.advance(QUIT_SAVE_MS);
+    await stopping;
+    // Closed by the stop, not left for the garbage collector.
+    assert.equal(held[0].fd, -1);
+  });
+
+  test('stopping waits for the note of a deletion', async () => {
+    const links = new MemoryKind('quicklink');
+    links.put('ab12', 'x');
+    const { saver } = make([links]);
+    await saver.start();
+    links.items.delete('ab12');
+    const deleting = saver.deleted('quicklink', 'ab12');
+    const stopping = saver.stop();
+    clock.advance(QUIT_SAVE_MS);
+    await Promise.all([deleting, stopping]);
+    // Noted, or done: either way never brought back.
+    const second = make([links]);
+    await second.saver.start();
+    assert.deepEqual(links.taken, []);
+    await assert.rejects(readFile(fileOf('quicklink', 'ab12')));
   });
 });
 

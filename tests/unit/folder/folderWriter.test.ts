@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import {
+  type FileHandle,
   mkdir,
   mkdtemp,
   readFile,
@@ -19,7 +20,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
-import { FolderError } from '../../../src/folder/disk';
+import { FolderError, realSteps } from '../../../src/folder/disk';
 import { FOLDER_KEY_BYTES } from '../../../src/folder/key';
 import { makeFolder } from '../../../src/folder/place';
 import {
@@ -193,6 +194,40 @@ for (const [name, make] of [
     });
   });
 }
+
+describe('closing', () => {
+  test('a write the disk holds has its file closed', async () => {
+    const held: FileHandle[] = [];
+    const writer = folderOps(root, {
+      writeAll: async (handle) => {
+        held.push(handle);
+        return new Promise<never>(() => {});
+      },
+      rename: realSteps.rename,
+    });
+    // Never ends: the disk holds it.
+    writer.save(LINK, 'x').catch(() => {});
+    for (let wait = 0; wait < 50 && held.length === 0; wait += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(held.length, 1);
+    await writer.close();
+    assert.equal(held[0].fd, -1);
+  });
+
+  test('the thread closes its files when asked, without waiting it out', async () => {
+    // The best of a few tries, as the whole suite runs at once.
+    let best = Infinity;
+    for (let at = 0; at < 3; at += 1) {
+      const writer = threadWriter(root, THREAD);
+      await writer.save(LINK, `${at}`);
+      const started = performance.now();
+      await writer.close();
+      best = Math.min(best, performance.now() - started);
+    }
+    assert.ok(best < 500, `${best} ms`);
+  });
+});
 
 describe('the thread', () => {
   test('one that ends fails what it was doing, and another is started', async () => {

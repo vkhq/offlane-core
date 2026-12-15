@@ -478,11 +478,18 @@ export class FolderSaver {
     const timeUp = new Promise<void>((resolve) => {
       cancel = this.#clock.wait(budget, resolve);
     });
-    await Promise.race([saving.catch(() => {}), timeUp]);
+    // The note of deletions is waited for too: it is on this Mac's own
+    // disk, and a deletion must stay noted across the stop.
+    const notes = this.#notesQueue;
+    await Promise.race([Promise.all([saving.catch(() => {}), notes]), timeUp]);
     cancel();
     this.#stopped = true;
     this.#cancelTimer?.();
     this.#cancelLook?.();
+    // A write the disk still holds is given up, and its file closed, so
+    // nothing is left open behind the stop. What it didn't write is found
+    // by the next start's comparison.
+    await this.#deps.writer.close().catch(() => {});
   }
 
   // ---- Work, one piece at a time

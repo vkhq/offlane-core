@@ -11,7 +11,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 
 import { isKind } from '../../shared/folder/kinds';
 import { isPart } from '../../shared/folder/saving';
-import { answer, folderOps, type WriterRequest } from './writer';
+import { answer, CLOSE, folderOps, type WriterRequest } from './writer';
 
 const port = parentPort;
 const root: unknown = (workerData as { root?: unknown } | null)?.root;
@@ -45,6 +45,15 @@ if (port && typeof root === 'string') {
   // One at a time, in the order sent, as the core waits for each.
   let queue: Promise<void> = Promise.resolve();
   port.on('message', (message: unknown) => {
+    // Asked as the thread is ended: the files of writes still under way are
+    // closed at once, not after them, as a write a disk holds may never end.
+    if ((message as { op?: unknown } | null)?.op === CLOSE.op) {
+      ops
+        .close()
+        .catch(() => {})
+        .then(() => port.postMessage({ id: CLOSE.id, ok: true, value: null }));
+      return;
+    }
     if (!isRequest(message)) {
       const id = (message as { id?: unknown } | null)?.id;
       if (Number.isSafeInteger(id)) {

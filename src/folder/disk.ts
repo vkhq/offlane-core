@@ -277,13 +277,16 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) =>
  * needed. A file that already holds these bytes isn't written again, so
  * an unchanged item never wakes the disk or a sync service; `written` says
  * which. A failed write throws a FolderError and leaves the old file as it
- * was, with nothing beside it.
+ * was, with nothing beside it. The new file's handle is in `held` while it
+ * is open, so whoever owns the writes can close it if the disk hangs and
+ * the write never ends.
  */
 export async function writeSupportFile(
   root: string,
   relative: string,
   bytes: Uint8Array,
   steps: DiskSteps = realSteps,
+  held?: Set<FileHandle>,
 ): Promise<{ written: boolean }> {
   if (bytes.length > MAX_SUPPORT_FILE_BYTES) throw new FolderError('too-big');
   const names = namesFor(relative);
@@ -305,9 +308,8 @@ export async function writeSupportFile(
   // Hidden, so file search and the Finder pass it by, and unique, so two
   // writes never share one. Made new, never through a link.
   const temp = path.join(dir, `.${name}.${randomBytes(6).toString('hex')}.tmp`);
-  let handle: FileHandle | null = null;
   try {
-    handle = await open(
+    const handle = await open(
       temp,
       constants.O_WRONLY |
         constants.O_CREAT |
@@ -315,13 +317,17 @@ export async function writeSupportFile(
         constants.O_NOFOLLOW,
       0o600,
     );
-    await steps.writeAll(handle, bytes);
-    await handle.close();
-    handle = null;
+    held?.add(handle);
+    try {
+      await steps.writeAll(handle, bytes);
+    } finally {
+      // Closed on every path; what was written is already on the disk.
+      held?.delete(handle);
+      await handle.close().catch(() => {});
+    }
     await steps.rename(temp, file);
     return { written: true };
   } catch (error) {
-    await handle?.close().catch(() => {});
     await rm(temp, { force: true }).catch(() => {});
     throw asFolderError(error);
   }

@@ -13,7 +13,7 @@
 // reads and writes files with.
 //
 // No Electron import, so unit tests load it.
-import { lstat, readdir, unlink } from 'node:fs/promises';
+import { type FileHandle, lstat, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 
@@ -80,7 +80,8 @@ export interface FolderWriter {
    *  stop came between writing and swapping in; gives how many. Only ever
    *  called while nothing else writes. */
   tidy(part: Part): Promise<number>;
-  /** Ends the thread, if there is one. Calls after this start it again. */
+  /** Ends the thread, if there is one, and closes the files of writes
+   *  still under way. Calls after this start it again. */
   close(): Promise<void>;
 }
 
@@ -91,6 +92,9 @@ export function folderOps(
   root: string,
   steps: DiskSteps = realSteps,
 ): FolderWriter {
+  // The handles of writes still under way, closed by `close` should a disk
+  // hang and a write never end, so none is left for the garbage collector.
+  const held = new Set<FileHandle>();
   const load: FolderWriter['load'] = async (relative, sealing) => {
     const bytes = await readSupportFile(root, relative);
     if (bytes === null) return { status: 'missing' };
@@ -127,7 +131,9 @@ export function folderOps(
     load,
     async save(relative, text, sealing) {
       const plain = Buffer.from(text, 'utf8');
-      if (!sealing) return writeSupportFile(root, relative, plain, steps);
+      if (!sealing) {
+        return writeSupportFile(root, relative, plain, steps, held);
+      }
       // A sealed file is new bytes each time, so it is compared by what it
       // holds: one that already holds this isn't written again.
       const was = await load(relative, sealing).catch(() => null);
@@ -138,12 +144,16 @@ export function folderOps(
         { kind: sealing.kind, id: sealing.id },
         { format: sealing.format, needs: sealing.needs },
       );
-      return writeSupportFile(root, relative, sealed, steps);
+      return writeSupportFile(root, relative, sealed, steps, held);
     },
     remove: (relative) => removeSupportFile(root, relative),
     tidy: (part) =>
       isOneFile(part) ? tidyOneFile(root, part) : tidyKind(root, part),
-    close: async () => {},
+    async close() {
+      const open = [...held];
+      held.clear();
+      await Promise.all(open.map((handle) => handle.close().catch(() => {})));
+    },
   };
 }
 
@@ -278,6 +288,13 @@ type Unsent = WriterRequest extends infer Each
     : never
   : never;
 
+/** What asks the thread to close its files as it is ended, and the id its
+ *  answer has: no piece of work is ever numbered 0. */
+export const CLOSE = { id: 0, op: 'close' } as const;
+
+/** How long the thread is given to close its files before it is ended. */
+const CLOSE_WAIT_MS = 1_000;
+
 /** The name of the thread's file, beside the core's when built. */
 export const WRITER_THREAD_FILE = 'folder-writer.cjs';
 
@@ -354,6 +371,28 @@ export function threadWriter(root: string, file: string): FolderWriter {
     async close() {
       const was = worker;
       worker = null;
+      if (was) {
+        // Its files are closed first, so none is left open as it ends.
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            was.off('message', closed);
+            was.off('exit', done);
+            resolve();
+          };
+          const closed = (reply: WriterReply) => {
+            if (reply?.id === CLOSE.id && reply.ok) done();
+          };
+          const timer = setTimeout(done, CLOSE_WAIT_MS);
+          was.on('message', closed);
+          was.on('exit', done);
+          try {
+            was.postMessage(CLOSE);
+          } catch {
+            done();
+          }
+        });
+      }
       failAll();
       await was?.terminate().catch(() => {});
     },
