@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A zip file of a few small texts, written here so that nothing has to be
-// installed or run for it: each file deflated, then the list of them, as
-// the format has always been. Names are UTF-8. No Electron import.
+// installed or run for it: each file deflated (or stored as it is, where
+// the format it makes asks for that), then the list of them, as the format
+// has always been. Names are UTF-8. No Electron import.
 import { crc32, deflateRawSync } from 'node:zlib';
 
 /** One file to put in. */
@@ -9,6 +10,9 @@ export interface ZipEntry {
   /** Its path inside, with forward slashes. */
   name: string;
   data: Buffer;
+  /** Stored as it is, not deflated: an EPUB's first file, which readers
+   *  look at before they unpack anything, must be. */
+  stored?: boolean;
 }
 
 /** The date and time as a zip keeps them: two seconds apart at best, in
@@ -22,8 +26,9 @@ function dosTime(at: Date): { time: number; date: number } {
   };
 }
 
-/** Deflated, with names in UTF-8. */
-const METHOD = 8;
+/** How a file is kept: stored as it is, or deflated. Names are UTF-8. */
+const STORED = 0;
+const DEFLATED = 8;
 const UTF8_NAMES = 0x0800;
 const VERSION = 20;
 
@@ -35,14 +40,17 @@ export function zip(entries: readonly ZipEntry[], at: Date): Buffer {
   let offset = 0;
   for (const entry of entries) {
     const name = Buffer.from(entry.name, 'utf8');
-    const packed = deflateRawSync(entry.data, { level: 9 });
+    const method = entry.stored ? STORED : DEFLATED;
+    const packed = entry.stored
+      ? entry.data
+      : deflateRawSync(entry.data, { level: 9 });
     const sum = crc32(entry.data);
 
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(VERSION, 4);
     local.writeUInt16LE(UTF8_NAMES, 6);
-    local.writeUInt16LE(METHOD, 8);
+    local.writeUInt16LE(method, 8);
     local.writeUInt16LE(time, 10);
     local.writeUInt16LE(date, 12);
     local.writeUInt32LE(sum, 14);
@@ -56,7 +64,7 @@ export function zip(entries: readonly ZipEntry[], at: Date): Buffer {
     central.writeUInt16LE(VERSION, 4);
     central.writeUInt16LE(VERSION, 6);
     central.writeUInt16LE(UTF8_NAMES, 8);
-    central.writeUInt16LE(METHOD, 10);
+    central.writeUInt16LE(method, 10);
     central.writeUInt16LE(time, 12);
     central.writeUInt16LE(date, 14);
     central.writeUInt32LE(sum, 16);

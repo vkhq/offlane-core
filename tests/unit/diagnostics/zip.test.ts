@@ -35,6 +35,24 @@ describe('the zip', () => {
     assert.ok(zip(entries, at).length < 2000);
   });
 
+  test('keeps a file stored as it is when asked, first and readable', () => {
+    const first = {
+      name: 'mimetype',
+      data: Buffer.from('application/epub+zip'),
+      stored: true,
+    };
+    const bytes = zip([first, ...entries], at);
+    // Its name and words sit plainly after the first header.
+    assert.equal(bytes.readUInt16LE(8), 0);
+    assert.equal(
+      bytes.toString('latin1', 30, 58),
+      'mimetypeapplication/epub+zip',
+    );
+    const files = unzip(bytes);
+    assert.ok(files.get('mimetype')?.equals(first.data));
+    assert.ok(files.get('summary.txt')?.equals(entries[0].data));
+  });
+
   test('may hold nothing', () => {
     assert.equal(unzip(zip([], at)).size, 0);
   });
