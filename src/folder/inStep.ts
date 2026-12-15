@@ -138,6 +138,9 @@ export class FolderInStep {
   #work: Promise<unknown> = Promise.resolve();
   /** Writes of the note of deletions, one at a time. */
   #noteQueue: Promise<void> = Promise.resolve();
+  /** The note an earlier run left, read once: before it is first written
+   *  again, so a deletion made before the start can't write over it. */
+  #noteRead: Promise<void> | null = null;
 
   constructor(deps: FolderInStepDeps) {
     this.#saver = deps.saver;
@@ -194,7 +197,7 @@ export class FolderInStep {
   start(): Promise<void> {
     return this.#serial(async () => {
       await this.#catalogue.load();
-      await this.#readRemoving();
+      await this.#readRemovingOnce();
       await this.#finishRemoving();
       await this.#build();
       await this.#compare(false);
@@ -551,6 +554,7 @@ export class FolderInStep {
   }
 
   async #note(kind: Kind, id: string): Promise<void> {
+    await this.#readRemovingOnce();
     if (this.#removing.get(kind)?.has(id)) return;
     if (this.#notedCount() >= this.#maxNoted) {
       throw new Error('Too many deletions are waiting.');
@@ -562,6 +566,7 @@ export class FolderInStep {
   }
 
   async #unnote(kind: Kind, id: string): Promise<void> {
+    await this.#readRemovingOnce();
     const ids = this.#removing.get(kind);
     if (!ids?.delete(id)) return;
     if (ids.size === 0) this.#removing.delete(kind);
@@ -587,6 +592,13 @@ export class FolderInStep {
     const next = this.#noteQueue.then(write);
     this.#noteQueue = next.catch(() => {});
     return next;
+  }
+
+  #readRemovingOnce(): Promise<void> {
+    this.#noteRead ??= this.#readRemoving().catch(() => {
+      this.#log('The note of deletions to finish couldn’t be read.');
+    });
+    return this.#noteRead;
   }
 
   /** Reads the note left by an earlier run, beside any made since. */

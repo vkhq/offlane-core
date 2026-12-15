@@ -453,6 +453,30 @@ describe('a deletion', () => {
     assert.equal(store.items.has('ab12'), false);
     assert.equal(first.links.search.ids().has('ab12'), false);
   });
+
+  test('one made before the start has read the last note keeps that note', async () => {
+    const store = new Store();
+    store.put('ab12', 'Docs');
+    store.put('cd34', 'Notes');
+    const first = run({ links: store });
+    await first.inStep.start();
+    await settle(first);
+    // Stopped once the deletion of ab12 is noted, before anything else.
+    store.removing = 'hang';
+    first.inStep.deleted('quicklink', 'ab12').catch(() => {});
+    await until(() => !first.links.search.ids().has('ab12'));
+    store.removing = 'ok';
+
+    // The launcher shows before the next start reads anything, and the
+    // person deletes another item meanwhile.
+    const second = run({ links: store });
+    await second.inStep.deleted('quicklink', 'cd34');
+    await second.inStep.start();
+    await settle(second);
+    assert.equal(store.items.has('ab12'), false);
+    assert.equal(await exists(fileOf('ab12')), false);
+    await agree(second, store);
+  });
 });
 
 describe('taking in a folder', () => {
