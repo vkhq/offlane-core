@@ -55,6 +55,8 @@ export type Split = {
     | 'launcher-fields'
     | 'launcher-settings'
     | 'work-sessions'
+    | 'folder-rules'
+    | 'folder-rule-parts'
     | 'tables';
 };
 
@@ -228,6 +230,34 @@ export const LAUNCHER_FIELDS = {
   held: never('Processes paused or slowed'),
 } as const satisfies Record<string, Placement | Split>;
 
+// --- launcher/folder-rules -----------------------------------------------------
+
+/** One folder rule as it is kept, in the `rules` field of folder-rules: the
+ *  rule itself moves, and arrives off on another Mac. What it has seen and
+ *  done stays on the Mac it ran on, as the files it names are that Mac's. */
+export const FOLDER_RULE_PARTS = {
+  rule: movesLocked('The rule itself, off when it arrives'),
+  onAt: never('When it was last turned on here'),
+  stopped: never('Why it stopped itself here'),
+  seen: never('The files it has seen in its folder here'),
+  failures: never('Its failures here'),
+  recent: never('When it last ran here'),
+  limitedUntil: never('When it may run again here'),
+} as const satisfies Record<string, Placement>;
+
+/** Every field of folder-rules. `rules` is placed part by part, in
+ *  FOLDER_RULE_PARTS. */
+export const FOLDER_RULES_FIELDS = {
+  paused: never('Whether every rule is paused here'),
+  rules: {
+    belongs: 'split',
+    what: 'The rules, each placed part by part',
+    by: 'folder-rule-parts',
+  },
+  log: never('What the rules did here, for Undo'),
+  placed: never('Files Offlane put in watched folders here'),
+} as const satisfies Record<string, Placement | Split>;
+
 // --- Databases --------------------------------------------------------------------
 
 /** Every table of every database, by the database's path in the data folder
@@ -311,9 +341,9 @@ export const FILES: readonly FileEntry[] = [
   { path: 'launcher/pad/', ...movesLocked('Pad’s pictures') },
   {
     path: 'launcher/folder-rules',
-    ...movesLocked(
-      'Folder rules, off when they arrive. What they saw and did stays',
-    ),
+    belongs: 'split',
+    what: 'Folder rules',
+    by: 'folder-rules',
   },
   { path: 'launcher/projects', ...movesLocked('Projects') },
   { path: 'launcher/shelf', ...never('The apps last shelved') },
@@ -375,6 +405,12 @@ export const FILES: readonly FileEntry[] = [
     by: 'tables',
   },
   { path: 'core-busy.json', ...never('Whether tools are running') },
+  // Named by when each was made, by reportNames in
+  // shared/launcher/permissionCheck.ts: a .json and a .md for each check.
+  {
+    path: 'permission-check-*',
+    ...never('Permission Check’s reports on this Mac'),
+  },
   { path: 'run/', ...never('The core’s socket') },
   { path: 'core-profile/', ...never('The core’s own Electron data') },
   { path: 'account/', ...never('The Offlane sign-in and plan') },

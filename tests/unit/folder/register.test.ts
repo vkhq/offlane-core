@@ -19,6 +19,8 @@ import {
   APP_SETTINGS,
   FILES,
   type FileEntry,
+  FOLDER_RULE_PARTS,
+  FOLDER_RULES_FIELDS,
   LAUNCHER_FIELDS,
   LAUNCHER_SETTINGS,
   placeOf,
@@ -31,6 +33,11 @@ import {
   LauncherStore,
   readLauncherData,
 } from '../../../src/launcher/store';
+import {
+  emptyState,
+  type KeptRule,
+  type RulesState,
+} from '../../../src/rules/file';
 import { inventoryPaths } from '../../../src/storage/inventory';
 import { defaultSettings } from '../../../src/storage/settings';
 
@@ -51,6 +58,10 @@ const workSessionsPlaced: Same<
   keyof WorkSessionsKept,
   keyof typeof WORK_SESSIONS_PARTS
 > = true;
+const rulesPlaced: Same<keyof RulesState, keyof typeof FOLDER_RULES_FIELDS> =
+  true;
+const rulePartsPlaced: Same<keyof KeptRule, keyof typeof FOLDER_RULE_PARTS> =
+  true;
 
 const sorted = (keys: Iterable<string>) => [...keys].sort();
 
@@ -58,6 +69,35 @@ describe('every setting and field has a place', () => {
   test('the types agree with the register', () => {
     assert.equal(fieldsPlaced, true);
     assert.equal(workSessionsPlaced, true);
+    assert.equal(rulesPlaced, true);
+    assert.equal(rulePartsPlaced, true);
+  });
+
+  test('every field of folder-rules, as it is made', () => {
+    assert.deepEqual(
+      sorted(Object.keys(FOLDER_RULES_FIELDS)),
+      sorted(Object.keys(emptyState())),
+    );
+  });
+
+  test('folder rules move, and what they saw and did stays', () => {
+    const file = placeOf('launcher/folder-rules');
+    assert.ok(file?.belongs === 'split' && file.by === 'folder-rules');
+    const { rules } = FOLDER_RULES_FIELDS;
+    assert.ok(rules.belongs === 'split' && rules.by === 'folder-rule-parts');
+    // The rule itself moves, locked: its folders and actions say what the
+    // person works on. It arrives off.
+    const { rule, ...rest } = FOLDER_RULE_PARTS;
+    assert.equal(rule.belongs, 'moves');
+    assert.equal(rule.form, 'locked');
+    assert.match(rule.what, /off when it arrives/);
+    // What each rule saw and did, and the rules' log, never leave the Mac.
+    for (const [key, placed] of Object.entries(rest)) {
+      assert.equal(placed.belongs, 'never', key);
+    }
+    for (const key of ['paused', 'log', 'placed'] as const) {
+      assert.equal(FOLDER_RULES_FIELDS[key].belongs, 'never', key);
+    }
   });
 
   test('the app’s settings, as they are made', () => {
@@ -278,6 +318,8 @@ describe('what the register says', () => {
     ...Object.values(LAUNCHER_SETTINGS),
     ...Object.values(LAUNCHER_FIELDS),
     ...Object.values(WORK_SESSIONS_PARTS),
+    ...Object.values(FOLDER_RULES_FIELDS),
+    ...Object.values(FOLDER_RULE_PARTS),
     ...Object.values(TABLES).flatMap((tables) => Object.values(tables)),
     ...FILES,
   ];
@@ -336,7 +378,6 @@ describe('what the register says', () => {
     }
     for (const relative of [
       'signatures/one',
-      'launcher/folder-rules',
       'launcher/pad/one',
       'launcher/blobs/one',
     ]) {
@@ -345,6 +386,7 @@ describe('what the register says', () => {
     }
     assert.ok(locked(LAUNCHER_FIELDS.frecency));
     assert.ok(locked(LAUNCHER_FIELDS.calcHistory));
+    assert.ok(locked(FOLDER_RULE_PARTS.rule));
   });
 
   test('clipboard and dictation history stay out until chosen', () => {
