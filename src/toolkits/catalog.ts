@@ -200,6 +200,58 @@ export function withAddition(
   };
 }
 
+// --- Documents: the Office document converter ----------------------------
+
+/**
+ * The Documents toolkit for Apple silicon, built and published by
+ * offlane-toolkits: the Office document converter, the Java runtime it
+ * runs on, its fonts, and office-convert, the small program that runs it
+ * confined, with no network. One zip, laid out as the toolkit is.
+ *
+ * Pinned by the hash and size of the release's own zip, as its manifest
+ * and checksum list give them. A rebuild is a new tag, and a new version
+ * here, so an installed build is offered it as an update.
+ */
+export const DOCUMENTS_RELEASE = {
+  tag: 'documents-0.5.0-r1',
+  file: 'documents-0.5.0-r1-mac-arm64.zip',
+  sha256: '991327ce1ad9119ca489e64beb2fda140926b50fb12f6c66243b16b76730d392',
+  size: 90_937_815,
+  version: '0.5.0-r1',
+} as const;
+
+/** The program the toolkit's work is run through, as its programs are
+ *  named. */
+export const OFFICE_CONVERT = 'office-convert';
+
+const documentsRelease: ToolkitRelease = {
+  version: DOCUMENTS_RELEASE.version,
+  host: 'github.com/vkhq/offlane-toolkits',
+  archives: [
+    {
+      url: gh(
+        'vkhq/offlane-toolkits',
+        DOCUMENTS_RELEASE.tag,
+        DOCUMENTS_RELEASE.file,
+      ),
+      sha256: DOCUMENTS_RELEASE.sha256,
+      size: DOCUMENTS_RELEASE.size,
+    },
+  ],
+  binaries: { [OFFICE_CONVERT]: 'bin/office-convert' },
+  checks: [
+    {
+      binary: OFFICE_CONVERT,
+      args: ['--version'],
+      // The first version of the program, over the converter's 0.5.0 on a
+      // Java 25 runtime: what the tools were written against.
+      expect: '^office-convert 1 \\(.* 0\\.5\\.0, Java 25\\.',
+      message:
+        'The downloaded Office document converter isn’t the expected build.',
+    },
+  ],
+};
+
 // --- Media: FFmpeg and FFprobe -------------------------------------------
 
 const ffmpegBinaries = (windows: boolean) => ({
@@ -365,6 +417,30 @@ const definitions: ToolkitDefinition[] = [
             52_302_518,
           ),
         },
+      },
+    ],
+  },
+  {
+    id: 'documents',
+    name: toolkitNames.documents,
+    description:
+      'Turns Office files into PDFs, and PDFs back into Office files.',
+    contents: ['Office document converter', 'Java runtime'],
+    binaries: [OFFICE_CONVERT],
+    variants: [
+      {
+        id: 'standard',
+        name: 'Standard',
+        note: 'Word, Excel, PowerPoint and OpenDocument files, on a Java runtime of its own.',
+        default: true,
+        // The converter itself is under the MIT licence; the Java runtime
+        // that comes with it is not, and a person should see that before
+        // downloading it, as the Media toolkit's GPL build is shown.
+        license: {
+          name: 'GNU GPL with the Classpath exception',
+          url: 'https://openjdk.org/legal/gplv2+ce.html',
+        },
+        targets: { 'mac-arm64': [documentsRelease] },
       },
     ],
   },

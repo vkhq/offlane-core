@@ -174,11 +174,14 @@ export class Toolkits extends EventEmitter<{ changed: [ToolkitStatus[]] }> {
       );
       if (variant && has(variant)) throw new ToolkitMissingError(id, true);
     }
-    throw new Error(
-      name === rawAddition.archive.provides?.[0]
-        ? 'Camera’s Preview needs a Mac with Apple silicon.'
-        : 'This isn’t offered for this Mac.',
-    );
+    // The programs built only for Apple silicon say so.
+    if (name === rawAddition.archive.provides?.[0]) {
+      throw new Error('Camera’s Preview needs a Mac with Apple silicon.');
+    }
+    if (id === 'documents') {
+      throw new Error('The Documents toolkit needs a Mac with Apple silicon.');
+    }
+    throw new Error('This isn’t offered for this Mac.');
   }
 
   /** Tells listeners every toolkit's status. */

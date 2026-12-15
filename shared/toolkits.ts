@@ -1,5 +1,6 @@
-// Toolkits: the native programs and libraries tools depend on (FFmpeg, and
-// later PDF, OCR and AI ones). The app doesn't ship them; they are
+// Toolkits: the native programs and libraries tools depend on (FFmpeg, the
+// Office document converter, and later PDF, OCR and AI ones). The app
+// doesn't ship them; they are
 // downloaded on demand, in groups, from pinned sources (see
 // src/toolkits). yt-dlp is never one: the app neither ships nor
 // downloads it, and uses one only if the person installed it themselves
@@ -8,13 +9,14 @@
 //
 // No Electron, Node or React import: both processes use this file.
 
-export const toolkitIds = ['media', 'pdf', 'ocr', 'ai'] as const;
+export const toolkitIds = ['media', 'documents', 'pdf', 'ocr', 'ai'] as const;
 
 export type ToolkitId = (typeof toolkitIds)[number];
 
 /** Each toolkit's name, for messages that name one. */
 export const toolkitNames: Record<ToolkitId, string> = {
   media: 'Media',
+  documents: 'Documents',
   pdf: 'PDF',
   ocr: 'Text Recognition',
   ai: 'AI',
