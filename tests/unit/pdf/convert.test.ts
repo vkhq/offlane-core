@@ -429,6 +429,23 @@ describe('HTML', () => {
     assert.deepEqual(await readdir(dir), ['index.pdf']);
   });
 
+  test('a file of the wrong type is left out, however the page names it', async () => {
+    const { files, dir } = await setup({
+      'index.html': '<img src="diary.txt"><iframe src="diary.txt"></iframe>',
+      'diary.txt': 'private',
+    });
+    const made = deps();
+    const result = await convertToPdf(
+      path.join(files, 'index.html'),
+      options(dir),
+      made,
+    );
+    assert.deepEqual(result.notes, [FILES_NOT_FOUND]);
+    const [printed] = made.printed;
+    assert.deepEqual(printed.present, ['index.html']);
+    assert.equal(printed.tried.get('diary.txt'), false);
+  });
+
   test('a page with nothing left out says nothing', async () => {
     const { files, dir } = await setup({
       'plain.htm': '<p>Just words</p>',

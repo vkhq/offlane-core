@@ -42,12 +42,14 @@ export const WEB_PICTURES = 'Pictures from the web were left out.';
 /** Told when styles, fonts or other parts on the web were left out. */
 export const WEB_PARTS =
   'Styles, fonts and other parts from the web were left out, so it may look different.';
-/** Told when a Markdown file's pictures weren't beside it. */
+/** Told when a Markdown file's pictures weren't beside it, or weren't
+ *  pictures. */
 export const PICTURES_NOT_FOUND =
-  'Some pictures weren’t found beside the file, so they were left out.';
-/** Told when files an HTML page uses weren't beside it. */
+  'Some pictures weren’t found beside the file, or weren’t pictures, so they were left out.';
+/** Told when files an HTML page uses weren't beside it, or weren't of the
+ *  type their use needs. */
 export const FILES_NOT_FOUND =
-  'Some files the page uses weren’t found beside it, so they were left out.';
+  'Some files the page uses weren’t found beside it, or weren’t of a type it can use there, so they were left out.';
 
 /** The kinds a Markdown page brings. */
 const PICTURES_ONLY: ReadonlySet<LinkKind> = new Set(['picture']);

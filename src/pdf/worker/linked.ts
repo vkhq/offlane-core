@@ -8,8 +8,11 @@
 // style sheets are looked through once from start to end, never with a
 // pattern that could go back over what it read, and nothing found is
 // trusted further than being a name to look for. A file is copied only
-// when it is a file, really inside the page's folder through any link, and
-// fits in what a PDF job may write. Anything on the web, or not found, is
+// when its type fits what named it (a picture for a picture, a style sheet
+// for a style sheet), it is a file, really inside the page's folder through
+// any link, and it fits in what a PDF job may write. The type rule keeps a
+// page from printing any other file in its folder, such as a diary beside
+// it named as a frame. Anything on the web, or not found, is
 // left out and counted, for the person to be told.
 //
 // No Electron import, so tests load it under plain Node.
@@ -67,6 +70,40 @@ export const PICTURE_EXTENSIONS = new Set([
 
 /** The extensions of a page that may be shown in a frame. */
 const PAGE_EXTENSIONS = new Set(['.html', '.htm', '.xhtml']);
+
+/** The extensions of the fonts a browser uses. */
+export const FONT_EXTENSIONS = new Set([
+  '.otf',
+  '.ttc',
+  '.ttf',
+  '.woff',
+  '.woff2',
+]);
+
+/**
+ * Whether a file with `extension` is of a type its use on the page fits:
+ * a picture as a picture, a style sheet as one, a font as a font, a
+ * drawing an SVG `<use>` takes as SVG, and a frame as a page or a picture.
+ * A file of any other type is never copied, whatever names it, so a page
+ * can't print the other files that happen to sit beside it, a diary or a
+ * tax return, into the PDF unseen.
+ */
+export function fits(kind: LinkKind, extension: string): boolean {
+  switch (kind) {
+    case 'picture':
+      return PICTURE_EXTENSIONS.has(extension);
+    case 'style':
+      return extension === '.css';
+    case 'font':
+      return FONT_EXTENSIONS.has(extension);
+    case 'other':
+      return extension === '.svg';
+    case 'frame':
+      return (
+        PAGE_EXTENSIONS.has(extension) || PICTURE_EXTENSIONS.has(extension)
+      );
+  }
+}
 
 const NAMED: Readonly<Record<string, string>> = {
   amp: '&',
@@ -559,23 +596,15 @@ export async function bringLinked(
         brought.missing.add(link.kind);
         continue;
       }
-      if (seen.has(relative)) continue;
-      seen.add(relative);
       const extension = path.extname(relative).toLowerCase();
-      if (
-        (only &&
-          link.kind === 'picture' &&
-          !PICTURE_EXTENSIONS.has(extension)) ||
-        // A frame shows whatever file it is given, so it brings only a page
-        // or a picture: never the other files that happen to be beside the
-        // page, which it could otherwise print unseen into the PDF.
-        (link.kind === 'frame' &&
-          !PAGE_EXTENSIONS.has(extension) &&
-          !PICTURE_EXTENSIONS.has(extension))
-      ) {
+      // Judged before it is counted as seen, so a name that didn't fit one
+      // use is still brought for another it fits.
+      if (!fits(link.kind, extension)) {
         brought.missing.add(link.kind);
         continue;
       }
+      if (seen.has(relative)) continue;
+      seen.add(relative);
       if (copied >= MAX_LINKED_FILES || looked >= MAX_LOOKUPS) {
         brought.missing.add(link.kind);
         continue;

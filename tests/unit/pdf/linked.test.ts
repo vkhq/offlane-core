@@ -21,6 +21,7 @@ import {
   type Link,
   MAX_LINKED_FILES,
   bringLinked,
+  fits,
   decodeEntities,
   scanCss,
   scanHtml,
@@ -305,6 +306,83 @@ describe('copying what a page uses', () => {
     );
     assert.deepEqual(await filesIn(into), ['chart.svg', 'inner.html']);
     assert.deepEqual([...brought.missing], ['frame']);
+  });
+
+  test('a file is brought only when its type fits what named it', async () => {
+    for (const [kind, fine, wrong] of [
+      [
+        'picture',
+        ['.png', '.jpg', '.svg', '.webp'],
+        ['.txt', '.pdf', '.css', ''],
+      ],
+      ['style', ['.css'], ['.txt', '.png', '.html']],
+      ['font', ['.woff2', '.woff', '.ttf', '.otf', '.ttc'], ['.txt', '.css']],
+      ['other', ['.svg'], ['.png', '.txt']],
+      ['frame', ['.html', '.htm', '.xhtml', '.png'], ['.txt', '.pdf', '.js']],
+    ] as const) {
+      for (const extension of fine)
+        assert.ok(fits(kind, extension), kind + extension);
+      for (const extension of wrong) {
+        assert.equal(fits(kind, extension), false, kind + extension);
+      }
+    }
+    const { folder, into } = await site({
+      'site/notes.txt': 'private',
+      'site/fake.css': 'not a sheet',
+      'site/real.css': 'body {}',
+      'site/f.woff2': 'font',
+      'site/f.txt': 'not a font',
+      'site/icons.svg': '<svg/>',
+      'site/icons.txt': 'not a drawing',
+      'site/both.svg': '<svg/>',
+    });
+    const brought = await bringLinked(
+      [
+        '<link rel=stylesheet href="notes.txt"><link rel=stylesheet href="real.css">',
+        '<style>@font-face { src: url(f.woff2), url(f.txt) }</style>',
+        '<svg><use href="icons.svg#a"/><use href="icons.txt#b"/></svg>',
+        // Not fit for a sheet, then fit for a picture: brought as that.
+        '<link rel=stylesheet href="both.svg"><img src="both.svg">',
+        '<img src="fake.css">',
+      ].join(''),
+      path.join(folder, 'index.html'),
+      {
+        root: folder,
+        into,
+        page: path.join(into, 'index.html'),
+        room: 1_000,
+        signal: new AbortController().signal,
+      },
+    );
+    assert.deepEqual(await filesIn(into), [
+      'both.svg',
+      'f.woff2',
+      'icons.svg',
+      'real.css',
+    ]);
+    assert.deepEqual([...brought.missing].sort(), [
+      'font',
+      'other',
+      'picture',
+      'style',
+    ]);
+  });
+
+  test('a file named as a picture, then as a frame, is left out both times', async () => {
+    const { folder, into } = await site({ 'site/diary.txt': 'private' });
+    const brought = await bringLinked(
+      '<img src="diary.txt"><iframe src="diary.txt"></iframe>',
+      path.join(folder, 'index.html'),
+      {
+        root: folder,
+        into,
+        page: path.join(into, 'index.html'),
+        room: 1_000,
+        signal: new AbortController().signal,
+      },
+    );
+    assert.deepEqual(await filesIn(into), []);
+    assert.deepEqual([...brought.missing].sort(), ['frame', 'picture']);
   });
 
   test('a base on the web sends every name there', async () => {
