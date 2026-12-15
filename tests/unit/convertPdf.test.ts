@@ -1,0 +1,710 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Convert PDF as the core runs it: through the queue, a job for each PDF.
+// The PDF reader and the PDF worker are the real ones, their code run in
+// this process over the real engine, so a scan, a locked PDF and one that
+// asks not to have its text copied are told as they would be. The Office
+// document converter is a stand-in that notes what it was asked and writes
+// a file of the kind asked for; the spreadsheet worker's own work makes
+// CSV of the workbooks it writes.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, afterEach, before, describe, test } from 'node:test';
+
+import { localOwner } from '../../shared/core/owner';
+import { checkLaunch } from '../../shared/launcher/launch';
+import { recipeUses } from '../../shared/recipes/tools';
+import type { ToolJob } from '../../shared/tools';
+import { catalog } from '../../shared/tools/catalog';
+import {
+  type DocumentConverter,
+  DocumentConvertError,
+  setDocumentConverter,
+} from '../../src/engines/documents';
+import {
+  PAGES_COPY_LIMITED,
+  PAGES_LOCKED,
+  PAGES_WRONG_PASSWORD,
+} from '../../src/pdf/facts';
+import { PdfJobs, type WorkerHandle, setPdfJobs } from '../../src/pdf/pool';
+import { PdfReader, setPdfReader } from '../../src/pdf/reader';
+import { pdfSecrets } from '../../src/pdf/secrets';
+import { escapeXml, htmlDocument } from '../../src/pdf/textDocuments';
+import { loadEngine } from '../../src/pdf/worker/engine';
+import { serveJob, serveReader } from '../../src/pdf/worker/serve';
+import { setSheetRunner } from '../../src/sheets/run';
+import { type Sheet, convertSheets, workbookOf } from '../../src/sheets/work';
+import { ToolkitMissingError } from '../../src/toolkits/store';
+import { workFolderPrefix } from '../../src/tools/output';
+import { ToolQueue } from '../../src/tools/queue';
+import { bundledTools } from '../../src/tools/registry';
+import handler, {
+  PAGE_BREAKS,
+  PDFA_SUFFIX,
+  TABLES_NEED_LINES,
+  NOT_PDF,
+  TEXT_ONLY,
+  UNKNOWN_FORMAT,
+  noTable,
+  noText,
+  scannedWords,
+  someScanned,
+} from '../../tools/documents/convert-pdf/handler';
+import launch from '../../tools/documents/convert-pdf/launch';
+import manifest from '../../tools/documents/convert-pdf/manifest';
+import {
+  FORMATS,
+  FORMAT_NAMES,
+  type PdfFormat,
+  TEXT_FORMATS,
+  options,
+} from '../../tools/documents/convert-pdf/options';
+import { unzip } from './diagnostics/unzip';
+import * as made from './pdf/documents';
+
+const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'convert-pdf-')));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+/** A worker whose code runs in this process, with every message copied as
+ *  it would be between processes. */
+function inProcess(
+  serve: (send: (message: unknown) => void) => (raw: unknown) => void,
+): WorkerHandle {
+  const events = new EventEmitter();
+  const take = serve((message) =>
+    setImmediate(() => events.emit('message', structuredClone(message))),
+  );
+  return {
+    postMessage: (message) => take(structuredClone(message)),
+    kill: () => {
+      setImmediate(() => events.emit('exit', 0));
+      return true;
+    },
+    on: events.on.bind(events) as WorkerHandle['on'],
+  };
+}
+
+/** What the stand-in for the converter was asked, in order. */
+type Asked = {
+  command: 'to-office' | 'to-pdfa';
+  format: string;
+  /** The PDF it was given, as it was then. */
+  bytes: Buffer;
+  input: string;
+};
+const asked: Asked[] = [];
+
+/** The sheets the stand-in puts in a workbook it is asked for. */
+let sheets: Sheet[] = [];
+/** Waited for while it converts, when set: to cancel half way. */
+let converting: ((signal?: AbortSignal) => Promise<void>) | null = null;
+
+/** A stand-in for the Office document converter: an Office file is a zip's
+ *  first bytes, or, for Excel, a real workbook of `sheets`. */
+const converter: DocumentConverter = {
+  available: () => true,
+  toPdf: () => Promise.reject(new Error('Not asked')),
+  toOffice: async (input, out, format, { signal } = {}) => {
+    asked.push({
+      command: 'to-office',
+      format,
+      bytes: readFileSync(input),
+      input,
+    });
+    if (converting) await converting(signal);
+    if (signal?.aborted) throw new DocumentConvertError('cancelled', 'No');
+    const bytes =
+      format === 'xlsx'
+        ? workbookOf(sheets, 'Excel')
+        : format === 'rtf'
+          ? '{\\rtf1 converted}'
+          : `PK\x03\x04 ${format}`;
+    writeFileSync(out, bytes, { flag: 'wx' });
+  },
+  toPdfa: async (input, out, level, { signal } = {}) => {
+    asked.push({
+      command: 'to-pdfa',
+      format: level,
+      bytes: readFileSync(input),
+      input,
+    });
+    if (converting) await converting(signal);
+    if (signal?.aborted) throw new DocumentConvertError('cancelled', 'No');
+    writeFileSync(out, '%PDF-1.7 archival\n', { flag: 'wx' });
+    return { level };
+  },
+};
+
+const table: Sheet[] = [
+  {
+    name: 'Page 1',
+    rows: [
+      ['Item', 'Price'],
+      ['Tea', 3],
+    ],
+  },
+];
+
+before(() => {
+  setPdfReader(
+    new PdfReader({
+      fork: () => inProcess((send) => serveReader(send, () => 1)),
+    }),
+  );
+  setPdfJobs(new PdfJobs({ fork: () => inProcess(serveJob) }));
+  setSheetRunner({ run: (job) => convertSheets(job) });
+  setDocumentConverter(converter);
+});
+after(() => {
+  setPdfReader(null);
+  setPdfJobs(null);
+  setSheetRunner(null);
+  setDocumentConverter(null);
+});
+afterEach(() => {
+  asked.length = 0;
+  sheets = table;
+  converting = null;
+  setDocumentConverter(converter);
+});
+
+let places = 0;
+/** `bytes` saved as `name` in a folder of its own, beside an empty save
+ *  folder. */
+function setup(bytes: Uint8Array | string, name = 'Lease.pdf') {
+  const at = path.join(root, `case-${places++}`);
+  const save = path.join(at, 'save');
+  mkdirSync(save, { recursive: true });
+  const input = path.join(at, name);
+  writeFileSync(input, bytes);
+  return { input, save };
+}
+
+const installed = () => '/Toolkits/documents/bin/office-convert';
+
+/** Runs Convert PDF on `input`; how its job ended, and what it made. */
+async function convert(
+  input: string,
+  save: string,
+  values: Record<string, unknown>,
+  { cancel = false, program = installed } = {},
+) {
+  const queue = new ToolQueue({
+    handlers: new Map([['convert-pdf', handler]]),
+    getFfmpeg: () => null,
+    getOutputDir: () => save,
+    program,
+  });
+  const [job] = queue.run('convert-pdf', {
+    files: [input],
+    links: [],
+    values,
+  });
+  if (cancel) {
+    converting = async () => {
+      queue.cancel(job.id);
+    };
+  }
+  const ended = await new Promise<ToolJob>((resolve) => {
+    const check = () => {
+      const now = queue.list().find((one) => one.id === job.id)!;
+      if (now.status !== 'queued' && now.status !== 'running') {
+        queue.off('job-updated', check);
+        resolve(now);
+      }
+    };
+    queue.on('job-updated', check);
+    check();
+  });
+  return { job: ended, outputs: queue.outputsOf(job.id) };
+}
+
+/** What is in a folder, sorted, hidden work folders included. */
+const listed = (dir: string) => readdirSync(dir).sort();
+
+/** A ticket for `password`, as a page would claim one for a run. */
+function ticketFor(password: string) {
+  const ticket = pdfSecrets().ticket(localOwner(1), password);
+  assert.ok(pdfSecrets().claim(localOwner(1), ticket));
+  return ticket;
+}
+
+/** A PDF whose pages are, in order, `kinds`: a page of text or a scan. */
+async function mixed(kinds: ('text' | 'scan')[]): Promise<Uint8Array> {
+  const engine = await loadEngine();
+  type Doc = InstanceType<typeof engine.PDFDocument>;
+  const words = engine.PDFDocument.openDocument(
+    await made.text(kinds.length),
+    'application/pdf',
+  ) as Doc;
+  const scanned = engine.PDFDocument.openDocument(
+    await made.scan(1),
+    'application/pdf',
+  ) as Doc;
+  const pdf = new engine.PDFDocument();
+  for (const [at, kind] of kinds.entries()) {
+    pdf.graftPage(
+      -1,
+      kind === 'text' ? words : scanned,
+      kind === 'text' ? at : 0,
+    );
+  }
+  const bytes = pdf.saveToBuffer('').asUint8Array().slice();
+  for (const doc of [words, scanned, pdf]) doc.destroy();
+  return bytes;
+}
+
+/** What each format's file is called, made of "Lease.pdf". */
+const nameOf = (format: PdfFormat) =>
+  format === 'PDF/A' ? `Lease${PDFA_SUFFIX}.pdf` : `Lease.${FORMATS[format]}`;
+
+/** The note each format's result carries, on a PDF that is all text. */
+const notesOf: Record<PdfFormat, string> = {
+  Word: PAGE_BREAKS,
+  Excel: TABLES_NEED_LINES,
+  PowerPoint: '',
+  'PDF/A': 'Saved as PDF/A-2b.',
+  CSV: TABLES_NEED_LINES,
+  Markdown: TEXT_ONLY,
+  HTML: TEXT_ONLY,
+  EPUB: TEXT_ONLY,
+  RTF: PAGE_BREAKS,
+  'OpenDocument Text': PAGE_BREAKS,
+  'OpenDocument Spreadsheet': TABLES_NEED_LINES,
+  'OpenDocument Presentation': '',
+};
+
+describe('what it is', () => {
+  test('a Documents tool for PDFs, which needs the Documents toolkit', () => {
+    assert.deepEqual(manifest.accepts, ['pdf']);
+    assert.deepEqual(manifest.requires, ['documents']);
+    const entry = catalog.find(({ manifest: one }) => one.id === manifest.id);
+    assert.equal(entry?.group, 'documents');
+    assert.ok(bundledTools().handlers.has('convert-pdf'));
+    // A recipe can't tell what a step of it would make.
+    assert.ok('refused' in recipeUses['convert-pdf']);
+  });
+
+  test('a Format for each format, as its launcher rows', () => {
+    assert.deepEqual(options.format.options, FORMAT_NAMES);
+    assert.equal(options.format.value, 'Word');
+    assert.equal(options.password.kind, 'password');
+    assert.deepEqual(checkLaunch(options, launch), []);
+    const rows = launch.choices ?? [];
+    assert.deepEqual(
+      rows.map(({ title }) => title),
+      FORMAT_NAMES.map((format) => `Convert PDF to ${format}`),
+    );
+    for (const row of rows) {
+      const format = String(row.values.format);
+      assert.ok(row.words?.length, format);
+    }
+    // Each is found by the conversion people search for.
+    const wordsOf = (format: string) =>
+      rows.find((row) => row.values.format === format)?.words ?? [];
+    assert.ok(wordsOf('Word').includes('pdf to word'));
+    assert.ok(wordsOf('Excel').includes('pdf to excel'));
+    assert.ok(wordsOf('PowerPoint').includes('pdf to powerpoint'));
+    assert.ok(wordsOf('PDF/A').includes('pdf to pdf/a'));
+    assert.ok(wordsOf('CSV').includes('pdf to csv'));
+    for (const words of ['pdf to word', 'pdf to excel', 'pdf to pdf/a']) {
+      assert.ok(manifest.keywords?.includes(words), words);
+    }
+  });
+
+  test('a locked PDF’s rows open its page, for its password', () => {
+    const facts = { ext: 'pdf', locked: true } as Parameters<
+      NonNullable<typeof launch.needsPage>
+    >[0];
+    assert.equal(launch.needsPage?.(facts), 'Needs its password');
+    assert.equal(launch.needsPage?.({ ...facts, locked: false }), null);
+  });
+
+  test('the converter’s program is held only for what it makes', () => {
+    for (const format of FORMAT_NAMES) {
+      const needs = handler.programs?.({ format, password: '' }, [
+        '/a/Lease.pdf',
+      ]);
+      assert.equal(
+        needs?.length,
+        TEXT_FORMATS.includes(format) ? 0 : 1,
+        format,
+      );
+    }
+  });
+});
+
+describe('each format', () => {
+  for (const format of FORMAT_NAMES) {
+    test(`${format}: made, named after the PDF, with its note, leaving nothing else`, async () => {
+      const { input, save } = setup(await made.text(2));
+      const { job, outputs } = await convert(input, save, { format });
+      assert.equal(job.status, 'done', job.error ?? '');
+      assert.deepEqual(
+        outputs.map((file) => path.basename(file)),
+        [nameOf(format)],
+      );
+      assert.deepEqual(listed(save), [nameOf(format)]);
+      assert.equal(job.note ?? '', notesOf[format]);
+      const out = readFileSync(outputs[0]);
+      if (TEXT_FORMATS.includes(format)) {
+        // Made of the text alone: the converter isn't asked.
+        assert.deepEqual(asked, []);
+      } else {
+        assert.equal(asked.length, 1);
+        // Given the PDF itself, unlocked as it is.
+        assert.equal(asked[0].input, input);
+      }
+      switch (format) {
+        case 'PDF/A':
+          assert.equal(asked[0].command, 'to-pdfa');
+          assert.equal(asked[0].format, '2b');
+          assert.equal(out.toString(), '%PDF-1.7 archival\n');
+          break;
+        case 'CSV':
+          // Through an Excel workbook, which isn't kept.
+          assert.equal(asked[0].format, 'xlsx');
+          // With the mark Convert Spreadsheet writes, so Excel reads it as UTF-8.
+          assert.equal(out.toString(), '\uFEFFItem,Price\nTea,3\n');
+          break;
+        case 'Markdown':
+          assert.equal(out.toString(), 'Page 1\n\nPage 2\n');
+          break;
+        case 'HTML': {
+          const page = out.toString();
+          assert.match(page, /<title>Lease<\/title>/);
+          assert.match(page, /<p>Page 1<\/p>/);
+          assert.match(page, /<p>Page 2<\/p>/);
+          break;
+        }
+        case 'EPUB': {
+          const files = unzip(out);
+          // The book's kind first, stored as it is.
+          assert.equal([...files.keys()][0], 'mimetype');
+          assert.equal(out.readUInt16LE(8), 0);
+          assert.equal(
+            files.get('mimetype')?.toString(),
+            'application/epub+zip',
+          );
+          assert.match(
+            files.get('META-INF/container.xml')!.toString(),
+            /full-path="OEBPS\/content.opf"/,
+          );
+          const opf = files.get('OEBPS/content.opf')!.toString();
+          assert.match(opf, /<dc:title>Lease<\/dc:title>/);
+          assert.match(
+            opf,
+            /<dc:identifier id="book-id">urn:uuid:[0-9a-f-]{36}</,
+          );
+          assert.match(
+            opf,
+            /dcterms:modified">\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ</,
+          );
+          assert.match(
+            files.get('OEBPS/text.xhtml')!.toString(),
+            /<p>Page 1<\/p>/,
+          );
+          assert.ok(files.has('OEBPS/nav.xhtml'));
+          break;
+        }
+        default:
+          assert.equal(asked[0].command, 'to-office');
+          assert.equal(asked[0].format, FORMATS[format]);
+      }
+    });
+  }
+});
+
+describe('a scan', () => {
+  test('is said plainly, offering a searchable copy, and nothing is converted', async () => {
+    for (const format of ['Word', 'Excel', 'Markdown'] as const) {
+      const { input, save } = setup(await made.scan(2), 'Scan.pdf');
+      const { job } = await convert(input, save, { format });
+      assert.equal(job.status, 'failed', format);
+      assert.equal(job.error, scannedWords('Scan.pdf'));
+      assert.match(job.error ?? '', /Extract Text’s Searchable PDF/);
+      assert.deepEqual(asked, []);
+      assert.deepEqual(listed(save), []);
+    }
+  });
+
+  test('an archival copy is made of one all the same', async () => {
+    const { input, save } = setup(await made.scan(1), 'Scan.pdf');
+    const { job } = await convert(input, save, { format: 'PDF/A' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(asked[0].command, 'to-pdfa');
+  });
+
+  test('some scanned pages are converted, and said', async () => {
+    const bytes = await mixed(['text', 'scan', 'text']);
+    const { input, save } = setup(bytes);
+    const word = await convert(input, save, { format: 'Word' });
+    assert.equal(word.job.status, 'done', word.job.error ?? '');
+    assert.equal(word.job.note, `${someScanned(1, false)} ${PAGE_BREAKS}`);
+    assert.match(word.job.note ?? '', /^1 page is a picture with no text/);
+    const markdown = await convert(input, save, { format: 'Markdown' });
+    assert.equal(markdown.job.status, 'done', markdown.job.error ?? '');
+    assert.equal(markdown.job.note, `${TEXT_ONLY} ${someScanned(1, true)}`);
+    assert.equal(
+      readFileSync(markdown.outputs[0], 'utf8'),
+      'Page 1\n\nPage 3\n',
+    );
+  });
+
+  test('says how many', () => {
+    assert.equal(
+      someScanned(3, false),
+      '3 pages are pictures with no text, so they came out as pictures. Extract Text’s Searchable PDF can give them text first.',
+    );
+    assert.equal(
+      someScanned(1, true),
+      '1 page is a picture with no text, so it was left out. Extract Text’s Searchable PDF can give it text first.',
+    );
+  });
+});
+
+describe('a PDF with nothing on it', () => {
+  test('is said, and nothing is converted', async () => {
+    const engine = await loadEngine();
+    const pdf = new engine.PDFDocument();
+    pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, {}, ''));
+    const bytes = pdf.saveToBuffer('').asUint8Array().slice();
+    pdf.destroy();
+    const { input, save } = setup(bytes, 'Blank.pdf');
+    const { job } = await convert(input, save, { format: 'Word' });
+    assert.equal(job.status, 'failed');
+    assert.equal(job.error, noText('Blank.pdf'));
+    assert.deepEqual(asked, []);
+  });
+});
+
+describe('CSV', () => {
+  test('with no table in it is said, and no empty file is left', async () => {
+    for (const empty of [
+      [{ name: 'Page 1', rows: [] }],
+      [{ name: 'Page 1', rows: [[null, ''], [null]] }],
+    ] as Sheet[][]) {
+      sheets = empty;
+      const { input, save } = setup(await made.text(1));
+      const { job, outputs } = await convert(input, save, { format: 'CSV' });
+      assert.equal(job.status, 'failed');
+      assert.equal(job.error, noTable('Lease.pdf'));
+      assert.deepEqual(outputs, []);
+      assert.deepEqual(listed(save), []);
+    }
+  });
+
+  test('a file for each sheet with something in it, in a folder named after the PDF', async () => {
+    sheets = [
+      ...table,
+      { name: 'Page 2', rows: [] },
+      { name: 'Page 3', rows: [['Total', 3]] },
+    ];
+    const { input, save } = setup(await made.text(3));
+    const { job, outputs } = await convert(input, save, { format: 'CSV' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.deepEqual(listed(save), ['Lease']);
+    assert.deepEqual(listed(path.join(save, 'Lease')), [
+      'Page 1.csv',
+      'Page 3.csv',
+    ]);
+    assert.equal(outputs.length, 2);
+    assert.equal(job.note, TABLES_NEED_LINES);
+  });
+
+  test('of a table in one sheet of several, the empty ones aren’t kept', async () => {
+    sheets = [{ name: 'Page 1', rows: [] }, ...table];
+    const { input, save } = setup(await made.text(2));
+    const { job } = await convert(input, save, { format: 'CSV' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.deepEqual(listed(save), ['Lease.csv']);
+  });
+});
+
+describe('a locked PDF', () => {
+  test('without its password, or with a wrong one, is said as the PDF tools say it', async () => {
+    for (const format of ['Word', 'CSV', 'PDF/A', 'Markdown'] as const) {
+      const { input, save } = setup(await made.locked('Zanzibar'));
+      const none = await convert(input, save, { format });
+      assert.equal(none.job.status, 'failed', format);
+      assert.equal(none.job.error, PAGES_LOCKED);
+      const wrong = await convert(input, save, {
+        format,
+        password: ticketFor('Mombasa'),
+      });
+      assert.equal(wrong.job.status, 'failed', format);
+      assert.equal(wrong.job.error, PAGES_WRONG_PASSWORD);
+      assert.deepEqual(asked, []);
+      assert.deepEqual(listed(save), []);
+    }
+  });
+
+  test('with its password, the converter is given a copy that opens without one, which goes', async () => {
+    for (const format of ['Word', 'CSV', 'PDF/A'] as const) {
+      asked.length = 0;
+      const { input, save } = setup(await made.locked('Zanzibar'));
+      const original = readFileSync(input);
+      const { job, outputs } = await convert(input, save, {
+        format,
+        password: ticketFor('Zanzibar'),
+      });
+      assert.equal(job.status, 'done', `${format}: ${job.error ?? ''}`);
+      assert.equal(asked.length, 1);
+      const [{ bytes, input: given }] = asked;
+      assert.notEqual(given, input);
+      assert.ok(!bytes.includes('/Encrypt'), format);
+      assert.ok(bytes.subarray(0, 1024).includes('%PDF-'));
+      // Only the result is left, and the PDF itself is as it was.
+      assert.deepEqual(listed(save), [nameOf(format)]);
+      assert.equal(outputs.length, 1);
+      assert.ok(readFileSync(input).equals(original));
+      assert.ok(!JSON.stringify(job).includes('Zanzibar'));
+    }
+  });
+
+  test('read for its text with its password, with nothing to download', async () => {
+    const { input, save } = setup(await made.locked('Zanzibar'));
+    const { job, outputs } = await convert(input, save, {
+      format: 'Markdown',
+      password: ticketFor('Zanzibar'),
+    });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(readFileSync(outputs[0], 'utf8'), 'Page 1\n\nPage 2\n');
+    assert.deepEqual(asked, []);
+  });
+
+  test('one that asks not to have its text copied isn’t converted to text', async () => {
+    const { input, save } = setup(await made.limited('owner'));
+    const word = await convert(input, save, { format: 'Word' });
+    assert.equal(word.job.status, 'failed');
+    assert.equal(word.job.error, PAGES_COPY_LIMITED);
+    assert.deepEqual(asked, []);
+    // An archival copy copies no text out.
+    const archival = await convert(input, save, { format: 'PDF/A' });
+    assert.equal(archival.job.status, 'done', archival.job.error ?? '');
+  });
+});
+
+describe('cancelling', () => {
+  for (const format of ['Word', 'CSV', 'PDF/A'] as const) {
+    test(`${format}: while the converter works, leaves nothing`, async () => {
+      const { input, save } = setup(await made.text(2));
+      const { job, outputs } = await convert(
+        input,
+        save,
+        { format },
+        { cancel: true },
+      );
+      assert.equal(job.status, 'cancelled');
+      assert.deepEqual(outputs, []);
+      assert.deepEqual(listed(save), []);
+    });
+  }
+
+  test('a locked PDF’s unlocked copy goes too', async () => {
+    const { input, save } = setup(await made.locked('Zanzibar'));
+    const { job } = await convert(
+      input,
+      save,
+      { format: 'Word', password: ticketFor('Zanzibar') },
+      { cancel: true },
+    );
+    assert.equal(job.status, 'cancelled');
+    assert.deepEqual(listed(save), []);
+    assert.ok(!listed(save).some((name) => name.startsWith(workFolderPrefix)));
+  });
+});
+
+describe('what goes wrong elsewhere', () => {
+  test('without the toolkit, nothing starts, and it is offered', async () => {
+    const { input, save } = setup(await made.text(1));
+    const queue = new ToolQueue({
+      handlers: new Map([['convert-pdf', handler]]),
+      getFfmpeg: () => null,
+      getOutputDir: () => save,
+      program: () => {
+        throw new ToolkitMissingError('documents');
+      },
+    });
+    assert.throws(
+      () =>
+        queue.run('convert-pdf', {
+          files: [input],
+          links: [],
+          values: { format: 'Word' },
+        }),
+      (error: unknown) =>
+        error instanceof ToolkitMissingError && error.toolkit === 'documents',
+    );
+    assert.deepEqual(queue.list(), []);
+  });
+
+  test('the converter’s refusal is said in its words, and leaves nothing', async () => {
+    setDocumentConverter({
+      ...converter,
+      toOffice: () =>
+        Promise.reject(new DocumentConvertError('unreadable', 'Not this one.')),
+    });
+    const { input, save } = setup(await made.text(1));
+    for (const format of ['Word', 'CSV'] as const) {
+      const { job } = await convert(input, save, { format });
+      assert.equal(job.status, 'failed');
+      assert.equal(job.error, 'Not this one.');
+      assert.deepEqual(listed(save), []);
+    }
+  });
+
+  test('a format it doesn’t make, or a file that isn’t a PDF, is refused', async () => {
+    const { input } = setup(await made.text(1));
+    const context = {
+      input,
+      inputs: [input],
+      values: { format: 'XPS', password: '' },
+      signal: new AbortController().signal,
+      progress: () => {},
+      note: () => {},
+      outputPath: () => assert.fail('Nothing is to be saved'),
+    } as unknown as Parameters<typeof handler.run>[0];
+    await assert.rejects(handler.run(context), { message: UNKNOWN_FORMAT });
+    const other = setup('# Notes', 'Notes.md');
+    await assert.rejects(
+      handler.run({
+        ...context,
+        input: other.input,
+        inputs: [other.input],
+        values: { format: 'Word', password: '' },
+      }),
+      { message: NOT_PDF },
+    );
+    assert.deepEqual(asked, []);
+  });
+});
+
+describe('a page of HTML of the text', () => {
+  test('shows what the PDF says as text, never as markup', () => {
+    const page = htmlDocument(
+      'A <script>alert(1)</script> & <b>bold</b>\u0000 claim',
+      'Lease <1>',
+    );
+    assert.ok(!page.includes('<script>'));
+    assert.ok(!page.includes('<b>'));
+    assert.ok(!page.includes('\u0000'));
+    assert.match(page, /&lt;script&gt;/);
+    assert.match(page, /<title>Lease &lt;1&gt;<\/title>/);
+    assert.match(page, /Content-Security-Policy/);
+  });
+
+  test('XML is given only characters it can hold', () => {
+    assert.equal(escapeXml('a\u0001b\ud800c\u{1F600}&'), 'abc\u{1F600}&amp;');
+  });
+});

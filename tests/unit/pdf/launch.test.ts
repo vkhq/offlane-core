@@ -586,6 +586,7 @@ describe('the rows for a PDF held', () => {
         ({ toolId, choice }) => `${toolId}${choice ? `:${choice}` : ''}`,
       ),
       [
+        'convert-pdf:word',
         'compress-pdf',
         'pdf-to-images:png',
         'split-pdf:every-page',

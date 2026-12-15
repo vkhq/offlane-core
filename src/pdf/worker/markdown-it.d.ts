@@ -13,6 +13,7 @@ declare module 'markdown-it' {
     html?: boolean;
     linkify?: boolean;
     typographer?: boolean;
+    xhtmlOut?: boolean;
   }
 
   export default class MarkdownIt {

@@ -140,6 +140,10 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
     kind: 'choice',
     first: ['Convert Word to PDF', 'Convert PowerPoint to PDF'],
   },
+  'convert-pdf': {
+    kind: 'choice',
+    first: ['Convert PDF to Word', 'Convert PDF to Excel'],
+  },
 };
 
 describe('every tool with a back end', () => {
@@ -540,9 +544,11 @@ const facts = {
 
 describe('every row that runs', () => {
   // A PDF tool's rows run through the PDF engine itself, with real
-  // documents, in pdf/launch.test.ts.
+  // documents, in pdf/launch.test.ts; Convert PDF's read their PDF with the
+  // PDF reader first, so they run with real ones in convertPdf.test.ts.
   const runners = withHandler.filter(
-    ({ launch, group }) => launch && runs(launch.kind) && group !== 'pdf',
+    ({ id, launch, group }) =>
+      launch && runs(launch.kind) && group !== 'pdf' && id !== 'convert-pdf',
   );
 
   test('is proved here', () => {

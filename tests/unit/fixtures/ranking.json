@@ -42,6 +42,7 @@
       "expectTop": [
         "tool:convert-audio",
         "tool:convert-images",
+        "tool:convert-pdf",
         "tool:convert-spreadsheet",
         "tool:convert-to-pdf",
         "tool:convert-video"
@@ -51,8 +52,8 @@
       "query": "pdf to",
       "expectTop": [
         "tool:pdf-to-images",
-        "tool:extract-text",
-        "tool:images-to-pdf"
+        "tool:convert-pdf",
+        "tool:extract-text"
       ]
     },
     {

@@ -913,7 +913,11 @@ export { writeSubtitleFonts } from '../src/media/fontsDir';
 
 // Saving an output safely: made in a temporary folder beside it, moved into
 // place when whole, never over a file that is there.
-export { workFolderPrefix, writeOutput } from '../src/tools/output';
+export {
+  plainFileError,
+  workFolderPrefix,
+  writeOutput,
+} from '../src/tools/output';
 
 // Images, worked on in their own process (src/images). `imageRunner`
 // is that process, for a handler that needs a picture made over before it
@@ -965,6 +969,12 @@ export { CANT_CONVERT, convertToPdf } from '../src/pdf/convert';
 export { isPaper, type Paper } from '../src/pdf/print';
 export { convertKindOf } from '../shared/pdf/convert';
 export { toolkitsForFiles } from '../shared/toolkits';
+// A PDF's own text as a page of HTML or an EPUB book, which the Office
+// document converter doesn't make (src/pdf/textDocuments.ts); and whether
+// a PDF is locked, so a copy is unlocked for the converter only when it is.
+export { epubDocument, htmlDocument } from '../src/pdf/textDocuments';
+export { pdfFound } from '../src/pdf/facts';
+export { cleanName } from '../shared/pdf/names';
 export {
   OFFICE_TO_PDF_EXTENSIONS,
   PDF_TO_OFFICE_FORMATS,
