@@ -101,6 +101,18 @@ describe('adding', () => {
     });
   });
 
+  test('a new note is a plain file anyone may read, as notes are', async () => {
+    const notesFolder = await chosen();
+    await notesFolder.add('First');
+    const made = await stat(path.join(notes, TODAY));
+    assert.ok(made.isFile());
+    assert.equal(made.nlink, 1);
+    // The mode asked for, less what the person's umask takes away.
+    const other = path.join(notes, 'other.md');
+    await writeFile(other, '', { mode: 0o644 });
+    assert.equal(made.mode & 0o777, (await stat(other)).mode & 0o777);
+  });
+
   test('never changes what is there, and starts on a new line', async () => {
     const before = '# Today\n\nWritten by hand, with no line end';
     await writeFile(path.join(notes, TODAY), before);

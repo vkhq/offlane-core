@@ -359,7 +359,6 @@ export class NotesFolder {
     }
     for (let attempt = 0; attempt < TRIES; attempt += 1) {
       const handle = await this.openNote(file);
-      if (!handle) continue;
       try {
         const info = await handle.stat();
         if (!info.isFile()) throw new NotesError('not-file');
@@ -386,24 +385,12 @@ export class NotesFolder {
     throw new NotesError('busy');
   }
 
-  /** The note opened for adding to, made if it isn't there; null where it
-   *  was made by another app at the same moment, to be opened again. */
-  private async openNote(file: string): Promise<FileHandle | null> {
-    try {
-      return await open(file, OPEN_FLAGS);
-    } catch (error) {
-      if (codeOf(error) !== 'ENOENT') throw error;
-    }
-    try {
-      return await open(
-        file,
-        OPEN_FLAGS | constants.O_CREAT | constants.O_EXCL,
-        0o644,
-      );
-    } catch (error) {
-      if (codeOf(error) === 'EEXIST') return null;
-      throw error;
-    }
+  /** The note opened for adding to, made if it isn't there. One open does
+   *  both, so a note another app makes at the same moment is the one
+   *  opened; with no link followed, a link in its place makes nothing
+   *  where it points. */
+  private openNote(file: string): Promise<FileHandle> {
+    return open(file, OPEN_FLAGS | constants.O_CREAT, 0o644);
   }
 }
 
