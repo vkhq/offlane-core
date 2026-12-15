@@ -553,9 +553,15 @@ export async function bringLinked(
       seen.add(relative);
       const extension = path.extname(relative).toLowerCase();
       if (
-        only &&
-        link.kind === 'picture' &&
-        !PICTURE_EXTENSIONS.has(extension)
+        (only &&
+          link.kind === 'picture' &&
+          !PICTURE_EXTENSIONS.has(extension)) ||
+        // A frame shows whatever file it is given, so it brings only a page
+        // or a picture: never the other files that happen to be beside the
+        // page, which it could otherwise print unseen into the PDF.
+        (link.kind === 'frame' &&
+          !PAGE_EXTENSIONS.has(extension) &&
+          !PICTURE_EXTENSIONS.has(extension))
       ) {
         brought.missing.add(link.kind);
         continue;

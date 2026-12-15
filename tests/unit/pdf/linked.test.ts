@@ -254,6 +254,28 @@ describe('copying what a page uses', () => {
     assert.deepEqual([...brought.remote], []);
   });
 
+  test('a frame brings only a page or a picture, never any other file', async () => {
+    const { folder, into } = await site({
+      'site/inner.html': '<p>Inner</p>',
+      'site/chart.svg': '<svg/>',
+      'site/diary.txt': 'private',
+      'site/tax.pdf': '%PDF-1.7',
+    });
+    const brought = await bringLinked(
+      '<iframe src="inner.html"></iframe><object data="chart.svg"></object><iframe src="diary.txt"></iframe><embed src="tax.pdf">',
+      path.join(folder, 'index.html'),
+      {
+        root: folder,
+        into,
+        page: path.join(into, 'index.html'),
+        room: 1_000,
+        signal: new AbortController().signal,
+      },
+    );
+    assert.deepEqual(await filesIn(into), ['chart.svg', 'inner.html']);
+    assert.deepEqual([...brought.missing], ['frame']);
+  });
+
   test('a base on the web sends every name there', async () => {
     const { folder, into } = await site({ 'site/a.png': 'a' });
     const brought = await bringLinked(
