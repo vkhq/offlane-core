@@ -671,6 +671,17 @@ describe('a locked PDF', () => {
     assert.equal(opener.job.error, PAGES_COPY_LIMITED);
     assert.deepEqual(asked, []);
     assert.deepEqual(listed(save), []);
+
+    // Its owner password opens it too, and lifts its limits.
+    const owner = await convert(input, save, {
+      format: 'PDF/A',
+      password: ticketFor('Kilimanjaro'),
+    });
+    assert.equal(owner.job.status, 'done', owner.job.error ?? '');
+    const given: readonly Asked[] = asked;
+    assert.equal(given.length, 1);
+    assert.ok(!given[0].bytes.includes('/Encrypt'));
+    assert.deepEqual(listed(save), [`Lease${PDFA_SUFFIX}.pdf`]);
   });
 });
 
