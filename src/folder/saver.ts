@@ -755,7 +755,7 @@ export class FolderSaver {
     );
     const sides = new Map<
       FolderKind,
-      { working: Set<string>; support: string[] }
+      { working: Set<string>; support: string[]; noted: Set<string> }
     >();
     for (const kind of kinds) {
       const found = await this.#sides(kind);
@@ -810,9 +810,15 @@ export class FolderSaver {
 
   /** What each side has of one kind; null where the working copy can't be
    *  read, as then nothing of it may be written or deleted. */
-  async #sides(
-    kind: FolderKind,
-  ): Promise<{ working: Set<string>; support: string[] } | null> {
+  async #sides(kind: FolderKind): Promise<{
+    working: Set<string>;
+    support: string[];
+    noted: Set<string>;
+  } | null> {
+    // The deletions noted before the working copy is listed: only one of
+    // these can have been made again by the time it was listed. One noted
+    // later was made after the listing, which is then out of date for it.
+    const noted = new Set(this.#deleted.get(kind.kind) ?? []);
     let working: Set<string>;
     try {
       working = new Set(await kind.list());
@@ -832,12 +838,12 @@ export class FolderSaver {
       );
     }
     this.#held.set(kind.kind, new Set(listed.ids));
-    return { working, support: listed.ids };
+    return { working, support: listed.ids, noted };
   }
 
   async #compare(
     kind: FolderKind,
-    side: { working: Set<string>; support: string[] },
+    side: { working: Set<string>; support: string[]; noted: Set<string> },
     mayTakeIn: () => Promise<boolean>,
   ): Promise<void> {
     const deleted = this.#deleted.get(kind.kind) ?? new Set<string>();
@@ -845,11 +851,12 @@ export class FolderSaver {
     const ids = new Set([...side.working, ...deleted, ...side.support]);
     for (const id of ids) {
       if (this.#stopped) return;
-      const working = side.working.has(id)
-        ? 'present'
-        : deleted.has(id)
-          ? 'deleted'
-          : 'absent';
+      // Deleted since the working copy was listed: the listing is out of
+      // date for it, and the deletion is the newer of the two.
+      // The note is looked at as it is now, as one may be made meanwhile.
+      const noted = this.#deleted.get(kind.kind)?.has(id) ?? false;
+      const listed = side.working.has(id) && (side.noted.has(id) || !noted);
+      const working = listed ? 'present' : noted ? 'deleted' : 'absent';
       // Deleted by the person but not noted yet: neither taken back in
       // nor deleted until it is noted.
       if (working === 'absent' && unnoted?.has(id)) continue;
@@ -860,7 +867,7 @@ export class FolderSaver {
       try {
         // Made again since it was deleted: the note is let go, so the file
         // is never deleted for it later.
-        if (working === 'present' && deleted.has(id)) {
+        if (working === 'present' && noted) {
           await this.#unnote(kind.kind, id);
         }
         await this.#settle(target, working, mayTakeIn);

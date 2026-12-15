@@ -491,6 +491,53 @@ describe('comparing at start', () => {
     await assert.rejects(readFile(path.join(notes, DELETIONS_FILE)));
   });
 
+  for (const others of [false, true]) {
+    test(`a deletion made while the folder is compared is kept, and made${others ? ', with another waiting' : ''}`, async () => {
+      const links = new MemoryKind('quicklink');
+      links.put('ab12', 'Stays');
+      links.put('cd34', 'Goes');
+      const { saver } = make([links]);
+      await saver.start();
+      // Another deletion of the same kind may still wait, so its note is
+      // there when the comparison begins.
+      if (others) {
+        await plant(
+          'quicklink',
+          'ef56',
+          envelope('quicklink', 'ef56', { title: 'Old' }),
+        );
+        await saver.deleted('quicklink', 'ef56');
+      }
+      // The person deletes one after the working copy was listed for the
+      // comparison, but before the comparison reached it.
+      const check = links.check.bind(links);
+      let fired = false;
+      links.check = (id, value) => {
+        if (id === 'ab12' && !fired) {
+          fired = true;
+          links.items.delete('cd34');
+          saver.deleted('quicklink', 'cd34').catch(() => {});
+        }
+        return check(id, value);
+      };
+      await saver.start();
+      assert.ok(fired);
+      // Deleted by that comparison, without waiting for another.
+      await assert.rejects(readFile(fileOf('quicklink', 'cd34')));
+      await saver.saveNow();
+      await saver.idle();
+      await assert.rejects(readFile(fileOf('quicklink', 'cd34')));
+      await assert.rejects(readFile(fileOf('quicklink', 'ef56')));
+      assert.equal(await titleOf('quicklink', 'ab12'), 'Stays');
+
+      // Nor is it taken back at the next start.
+      links.check = check;
+      await make([links]).saver.start();
+      assert.equal(links.items.has('cd34'), false);
+      assert.deepEqual(links.taken, []);
+    });
+  }
+
   test('a deletion noted before the folder was opened is made', async () => {
     const links = new MemoryKind('quicklink');
     await plant(
