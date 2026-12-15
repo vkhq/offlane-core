@@ -306,6 +306,11 @@ const definitions: Definition[] = [
   },
 ];
 
+/** Every path inside userData that an item is made of, so a test can check
+ *  that each is also given a place in the Offlane folder's register. */
+export const inventoryPaths = (): string[] =>
+  definitions.flatMap((item) => item.paths);
+
 /** Bytes and file count under `target`; links count as themselves. */
 async function measure(
   target: string,
