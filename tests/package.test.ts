@@ -16,6 +16,7 @@ import {
   insideDist,
   officialBuild,
 } from '../scripts/build';
+import { WRITER_THREAD_FILE } from '../src/folder/writer';
 import { INDEX_WORKER_FILE } from '../src/launcher/fileIndex/client';
 import { SHEET_WORKER_FILE } from '../src/sheets/run';
 
@@ -178,6 +179,7 @@ test('the core and every worker it starts are built, by the names it uses', () =
       SHEET_WORKER_FILE,
       'translation-worker.cjs',
       INDEX_WORKER_FILE,
+      WRITER_THREAD_FILE,
       'launcher-test-server.js',
     ],
   );

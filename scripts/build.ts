@@ -41,7 +41,7 @@ export const CORE_SOURCE = 'src/index.ts';
 /**
  * What dist/ is made of: the core, and each worker it starts by its file
  * name beside it (pdf/pool.ts, images/pool.ts, sheets/run.ts, compose.ts,
- * launcher/fileIndex/client.ts), so those names
+ * launcher/fileIndex/client.ts, folder/writer.ts), so those names
  * must not change here alone. Workers end in .cjs, so they load as CommonJS
  * whatever the package around them says.
  */
@@ -62,6 +62,8 @@ export const ENTRIES: readonly Entry[] = [
   },
   // The file index's own process (launcher/fileIndex/client.ts).
   { from: 'src/launcher/fileIndex/process.ts', to: 'file-index-worker.cjs' },
+  // The thread the Offlane folder is written from (folder/writer.ts).
+  { from: 'src/folder/writerThread.ts', to: 'folder-writer.cjs' },
   // The launcher's test server, for launchers to be tested against: plain
   // Node, with the core and its fixtures bundled in and no Electron.
   {

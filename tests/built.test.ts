@@ -34,6 +34,8 @@ import { builtEngine } from '../src/pdf/worker/engine';
 import { fontFolder } from '../src/pdf/worker/fonts';
 import { launcherNativePath } from '../src/native/launcher';
 import { helperBinaryPath } from '../src/helper/run';
+import { makeFolder } from '../src/folder/place';
+import { threadWriter, WRITER_THREAD_FILE } from '../src/folder/writer';
 
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -224,6 +226,34 @@ describe('the built core', { timeout: 120_000 }, () => {
     for (const name of ['core.js', 'main.js']) {
       const code = readFileSync(path.join(dist, name), 'utf8');
       assert.doesNotMatch(code, /file_index\.node/, name);
+    }
+  });
+
+  test('the Offlane folder is written from its own thread, as built', async () => {
+    const base = await realpath(
+      await mkdtemp(path.join(os.tmpdir(), 'built-')),
+    );
+    const writer = threadWriter(
+      path.join(base, 'Offlane'),
+      path.join(dist, WRITER_THREAD_FILE),
+    );
+    try {
+      await makeFolder(path.join(base, 'Offlane'), { writtenBy: '0.0.0' });
+      assert.equal((await writer.check()).state, 'ready');
+      const sealing = {
+        key: randomBytes(32),
+        kind: 'snippet' as const,
+        id: 'ab12',
+      };
+      const file = 'support/snippets/ab/ab12.locked';
+      await writer.save(file, 'kept', { ...sealing, format: 1, needs: 1 });
+      assert.deepEqual(await writer.load(file, sealing), {
+        status: 'ok',
+        text: 'kept',
+      });
+    } finally {
+      await writer.close();
+      await rm(base, { recursive: true, force: true });
     }
   });
 
