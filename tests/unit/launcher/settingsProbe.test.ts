@@ -5,12 +5,14 @@
 // so that this reader is checked against more than itself. No Apple file is
 // used: the fixtures only have the shapes Apple's have.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -134,6 +136,50 @@ describe('binary property lists', () => {
     >;
     assert.equal(Object.getPrototypeOf(value), Object.prototype);
     assert.equal(value.__proto__, 'x');
+  });
+});
+
+describe('a property list file', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(path.join(tmpdir(), 'probe-file-')));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test('is read whole, and says which reader read it', async () => {
+    const file = path.join(root, 'Info.plist');
+    writeFileSync(file, STRINGS);
+    const read = await readPlistFile(file);
+    assert.equal(read.format, 'binary');
+    assert.equal(read.reader, 'probe');
+    assert.deepEqual(read.value, parseBinaryPlist(STRINGS));
+  });
+
+  test('refuses a folder, and a pipe without waiting for it', async () => {
+    const folder = path.join(root, 'Info.plist');
+    mkdirSync(folder);
+    await assert.rejects(readPlistFile(folder), /^Error: not a file$/);
+    const pipe = path.join(root, 'Pipe.plist');
+    execFileSync('mkfifo', [pipe]);
+    await assert.rejects(readPlistFile(pipe), /^Error: not a file$/);
+  });
+
+  test('refuses one too large to read, by its size alone', async () => {
+    // Sparse, so the disk holds none of it.
+    const file = path.join(root, 'Large.plist');
+    writeFileSync(file, '');
+    truncateSync(file, 64 * 1024 * 1024 + 1);
+    await assert.rejects(readPlistFile(file), /^Error: too large$/);
+  });
+
+  test('refuses one that isn’t there with the reason the system gave', async () => {
+    await assert.rejects(readPlistFile(path.join(root, 'Gone.plist')), {
+      code: 'ENOENT',
+    });
   });
 });
 
@@ -520,12 +566,28 @@ describe('the inventory of a Mac’s panes', () => {
             query: 'a|b',
             top: [{ id: 'x', title: 'Pipe | Title', pane: 'P' }],
           },
+          {
+            query: 'c\\|d',
+            top: [{ id: 'y', title: 'Back\\| Slash\\', pane: 'P' }],
+          },
           { query: 'none', top: [] },
         ],
       },
     });
     assert.match(notes, /\| extension \.loctable \| xml 1, binary 1 \|/);
     assert.match(notes, /Pipe \\\| Title \(P\)/);
+    // A backslash before a pipe neither undoes the pipe's escape nor is
+    // lost: the row has its two cells, each reading as the text it came
+    // from once the table and then the text are unescaped, as GitHub does.
+    const row = notes.split('\n').find((line) => line.startsWith('| c')) ?? '';
+    assert.equal(row, '| c\\\\\\|d | Back\\\\\\| Slash\\\\ (P) |');
+    const cells = row
+      .slice(2, -2)
+      .split(/(?<!\\) \| /)
+      .map((cell) =>
+        cell.replace(/\\\|/g, '|').replace(/\\([!-/:-@[-`{-~])/g, '$1'),
+      );
+    assert.deepEqual(cells, ['c\\|d', 'Back\\| Slash\\ (P)']);
     assert.match(notes, /\| none \| \*\*nothing\*\* \|/);
     // Its panes aren't Apple's, so the hand-written words go nowhere and
     // the check says so.
@@ -689,7 +751,7 @@ describe('the check of what the probe found', () => {
             top: [
               {
                 id: 'setting:com.apple.BluetoothSettings',
-                title: 'Bluetooth | Pairing',
+                title: 'Bluetooth \\| Pairing',
                 pane: 'Bluetooth`',
                 paneId: 'com.apple.BluetoothSettings',
               },
@@ -713,6 +775,8 @@ describe('the check of what the probe found', () => {
     assert.equal(check.ok, false);
     assert.deepEqual(check.failures, [
       '"wifi" finds nothing.',
+      // Each is a line of a list, not a table, and a code span there shows
+      // its text as it is: only the backtick, which would end it, goes.
       '"bluetooth" finds nothing in a pane this Mac has: `Bluetooth \\| Pairing` in `Bluetooth `.',
     ]);
   });

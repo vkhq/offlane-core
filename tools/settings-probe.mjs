@@ -34,8 +34,10 @@
 import { execFile, spawn } from 'node:child_process';
 import {
   appendFile,
+  constants,
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   realpath,
@@ -528,6 +530,19 @@ function run(file, args) {
   });
 }
 
+/** At most `size` bytes from the start of an open file: fewer where it
+ *  ends sooner. */
+async function readUpTo(handle, size) {
+  const bytes = Buffer.alloc(size);
+  let read = 0;
+  while (read < size) {
+    const { bytesRead } = await handle.read(bytes, read, size - read, read);
+    if (bytesRead === 0) break;
+    read += bytesRead;
+  }
+  return bytes.subarray(0, read);
+}
+
 /** Whether plutil is here to read what this probe's own reader can't. */
 const hasPlutil = () =>
   stat('/usr/bin/plutil').then(
@@ -542,10 +557,20 @@ const hasPlutil = () =>
  * neither can.
  */
 export async function readPlistFile(file, { plutil = false } = {}) {
-  const info = await stat(file);
-  if (!info.isFile()) throw new ProbeError('not a file');
-  if (info.size > MAX_FILE_BYTES) throw new ProbeError('too large');
-  const bytes = await readFile(file);
+  // One open file is checked and read, so the size checked is that of the
+  // file read even if another takes its name meanwhile, and no more than
+  // that size is read if it grows. Opening without waiting keeps a pipe in
+  // its place from holding the probe up: it is then refused as not a file.
+  const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  let bytes;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new ProbeError('not a file');
+    if (info.size > MAX_FILE_BYTES) throw new ProbeError('too large');
+    bytes = await readUpTo(handle, info.size);
+  } finally {
+    await handle.close().catch(() => {});
+  }
   const format = plistFormat(bytes);
   try {
     return { ...parseAnyPlist(bytes), reader: 'probe' };
@@ -1056,12 +1081,17 @@ export function optionsFloor(version, seen = OPTIONS_SEEN) {
   return Math.floor(count / 2);
 }
 
-/** Text from the Mac's files, made safe to write into Markdown: no pipes
- *  to break a table, no backticks to end a code span, and no line breaks. */
-const quoteText = (value) =>
-  `\`${String(value)
-    .replace(/[`\r\n]+/g, ' ')
-    .replace(/\|/g, '\\|')}\``;
+/** Text from the Mac's files, made safe to write into a Markdown table
+ *  cell: no pipes to break the table, with backslashes escaped first, so
+ *  that one in the text can't undo a pipe's escape or be lost. */
+const cellText = (value) =>
+  String(value).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
+
+/** Text from the Mac's files, made safe to write as a code span in a line
+ *  of Markdown, never in a table: no backticks to end it, and no line
+ *  breaks. Nothing is escaped, as a code span shows a backslash as it is:
+ *  outside a table, a pipe escaped there would show with its backslash. */
+const quoteText = (value) => `\`${String(value).replace(/[`\r\n]+/g, ' ')}\``;
 
 /**
  * Whether what the probe found would keep Settings search working on this
@@ -2240,11 +2270,9 @@ export function summaryMarkdown(probe) {
     '|---|---|',
     ...reader.queries.map(
       ({ query, top }) =>
-        `| ${query.replace(/\|/g, '\\|')} | ${
-          top
-            .map((row) => `${row.title} (${row.pane})`)
-            .join('; ')
-            .replace(/\|/g, '\\|') || '**nothing**'
+        `| ${cellText(query)} | ${
+          cellText(top.map((row) => `${row.title} (${row.pane})`).join('; ')) ||
+          '**nothing**'
         } |`,
     ),
     '',
