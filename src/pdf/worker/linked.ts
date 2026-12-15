@@ -157,6 +157,12 @@ export function scanCss(css: string): Link[] {
   const links: Link[] = [];
   /** Where the `@font-face` being read ends. */
   let fontsEnd = -1;
+  // The next `{` and `}` found, kept: each `@font-face` comes after the
+  // last, so a brace found for one is the answer for the next until it is
+  // passed, and one not found is never there. Looked for afresh each time,
+  // a sheet of `@font-face` with no brace would be read once for each.
+  let nextOpen = -2;
+  let nextClose = -2;
   const marks = new RegExp(CSS_MARK);
   for (;;) {
     const mark = marks.exec(text);
@@ -164,8 +170,12 @@ export function scanCss(css: string): Link[] {
     const at = mark.index;
     const word = mark[0].toLowerCase();
     if (word === '@font-face') {
-      const opening = text.indexOf('{', at);
-      fontsEnd = opening === -1 ? -1 : text.indexOf('}', opening);
+      if (nextOpen !== -1 && nextOpen < at) nextOpen = text.indexOf('{', at);
+      const opening = nextOpen;
+      if (opening !== -1 && nextClose !== -1 && nextClose < opening) {
+        nextClose = text.indexOf('}', opening);
+      }
+      fontsEnd = opening === -1 ? -1 : nextClose;
       if (opening !== -1 && fontsEnd === -1) fontsEnd = text.length;
       continue;
     }

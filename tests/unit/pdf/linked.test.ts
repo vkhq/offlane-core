@@ -148,6 +148,37 @@ describe('finding what a page uses', () => {
       assert.ok(best < 2_000, `${page.slice(0, 12)}… took ${best} ms`);
     }
   });
+
+  test('a style sheet of font faces is read once, however many it opens', () => {
+    // Megabytes of these, braces open or missing, would each send the
+    // reading on to the end of the sheet again, and take hours.
+    const sheets = [
+      '@font-face'.repeat(1_000_000),
+      '@font-face {'.repeat(1_000_000),
+      `${'@font-face'.repeat(1_000_000)}{`,
+    ];
+    for (const sheet of sheets) {
+      let best = Infinity;
+      for (let tries = 0; tries < 3; tries++) {
+        const start = performance.now();
+        scanHtml(`<style>${sheet}</style>`);
+        best = Math.min(best, performance.now() - start);
+      }
+      assert.ok(best < 2_000, `${sheet.slice(0, 12)}… took ${best} ms`);
+    }
+  });
+
+  test('what a font face names is still told as a font', () => {
+    const css =
+      '@font-face { src: url(a.woff) } b { background: url(b.png) }' +
+      '@font-face { src: url(c.woff) } @font-face { src: url(d.woff)';
+    assert.deepEqual(urls(scanCss(css)), [
+      'font a.woff',
+      'picture b.png',
+      'font c.woff',
+      'font d.woff',
+    ]);
+  });
 });
 
 /** A page's folder, with what is beside it, one folder outside it, and an
