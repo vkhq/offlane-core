@@ -341,6 +341,18 @@ describe('merging a changed value', () => {
     assert.deepEqual(mergeValue({ later: 1 }, {}, { later: 2 }), { later: 1 });
   });
 
+  test('a key named like an object property is kept as a field', () => {
+    const onDisk = JSON.parse('{"name":"A","__proto__":{"polluted":true}}');
+    const merged = mergeValue(onDisk, { name: 'A' }, { name: 'B' });
+    assert.equal(merged.name, 'B');
+    assert.ok(Object.hasOwn(merged, '__proto__'));
+    assert.equal((merged as { polluted?: unknown }).polluted, undefined);
+    assert.equal(
+      JSON.stringify(merged),
+      '{"name":"B","__proto__":{"polluted":true}}',
+    );
+  });
+
   test('values are compared as their JSON would be', () => {
     assert.ok(
       sameValue({ a: 1, b: [1, { c: 2 }] }, { b: [1, { c: 2 }], a: 1 }),

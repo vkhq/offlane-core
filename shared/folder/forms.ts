@@ -143,29 +143,32 @@ export function mergeValue(
   next: Readonly<Fields>,
   depth = 0,
 ): Fields {
-  const out: Fields = {};
+  // Kept as pairs and made into an object at the end, so that a key such
+  // as __proto__ from a file is a field like any other, never the new
+  // object's prototype, and is kept as it was.
+  const out: [string, unknown][] = [];
   // What was on the disk comes first, in its own order, so that a file
   // whose content didn't change is written byte for byte as it was.
   for (const [key, was] of Object.entries(onDisk)) {
     if (!Object.hasOwn(read, key)) {
       // A field the reader didn't give is one this Offlane doesn't know,
       // and is kept whatever the new value holds of that name.
-      out[key] = was;
+      out.push([key, was]);
       continue;
     }
     if (!Object.hasOwn(next, key)) continue;
     const now = next[key];
     if (sameValue(now, read[key])) {
-      out[key] = was;
+      out.push([key, was]);
     } else if (
       depth < MAX_MERGE_DEPTH &&
       isFields(was) &&
       isFields(read[key]) &&
       isFields(now)
     ) {
-      out[key] = mergeValue(was, read[key], now, depth + 1);
+      out.push([key, mergeValue(was, read[key], now, depth + 1)]);
     } else {
-      out[key] = now;
+      out.push([key, now]);
     }
   }
   for (const [key, now] of Object.entries(next)) {
@@ -173,9 +176,9 @@ export function mergeValue(
     // A field the reader added as a default and that wasn't changed stays
     // absent, as its absence means the same.
     if (Object.hasOwn(read, key) && sameValue(now, read[key])) continue;
-    out[key] = now;
+    out.push([key, now]);
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 /**
