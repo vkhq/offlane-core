@@ -908,9 +908,10 @@ describe('the look as part of the account service', () => {
       status,
       text: async () => JSON.stringify(body),
     });
-    const world = { lookup: true };
+    const world = { lookup: true, gate: null as Promise<void> | null };
     const fetch: RestFetch = async (url, init) => {
       requests.push({ url, body: init.body ?? '' });
+      if (url.includes('accounts:lookup') && world.gate) await world.gate;
       if (url === `${HOSTING}/api/exchangeDesktopCode`)
         return answer({ customToken: 'custom-token-Zr8.made-up' });
       if (url.includes('accounts:signInWithCustomToken'))
@@ -1016,6 +1017,68 @@ describe('the look as part of the account service', () => {
     // Signing out is the person's to ask: nothing of the account is left.
     await again.service.signOut();
     assert.equal(existsSync(account), false);
+  });
+
+  test('signing in again while a newer Offlane’s sign-in is held writes over neither', async () => {
+    const { service, signIn } = rig();
+    await signIn();
+    service.stop();
+    const account = path.join(dir, 'account');
+    const state = path.join(account, 'state.json');
+    const sync = path.join(account, SYNC_FILE);
+    const newer = JSON.stringify({ v: 2, state: { kind: 'somethingNew' } });
+    await writeFile(state, newer);
+    // The record is that newer Offlane's, for whoever is signed in there.
+    const kept = JSON.parse(await readFile(sync, 'utf8')) as { uid: string };
+    await writeFile(sync, JSON.stringify({ ...kept, uid: OTHER }));
+    const record = await readFile(sync);
+    const session = await readFile(path.join(account, 'session.bin'));
+
+    const again = rig();
+    await again.service.start();
+    await again.signIn();
+    again.service.stop();
+    assert.equal(await readFile(state, 'utf8'), newer);
+    assert.deepEqual(
+      await readFile(path.join(account, 'session.bin')),
+      session,
+    );
+    assert.deepEqual(await readFile(sync), record);
+  });
+
+  test('a sign-in cancelled while a newer Offlane’s is held leaves that one', async () => {
+    const { service, signIn } = rig();
+    await signIn();
+    service.stop();
+    const account = path.join(dir, 'account');
+    const state = path.join(account, 'state.json');
+    const sync = path.join(account, SYNC_FILE);
+    const newer = JSON.stringify({ v: 2, state: { kind: 'somethingNew' } });
+    await writeFile(state, newer);
+    const record = await readFile(sync);
+
+    const again = rig();
+    await again.service.start();
+    let open = () => {};
+    again.world.gate = new Promise((resolve) => (open = resolve));
+    const { url } = again.service.signIn();
+    const finishing = again.service
+      .finishSignIn({
+        code: CODE,
+        state: new URL(url).searchParams.get('state'),
+      })
+      .catch(() => {});
+    while (!again.requests.some((r) => r.url.includes('accounts:lookup'))) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const cancelled = again.service.cancelSignIn();
+    open();
+    await cancelled;
+    await finishing;
+    await again.service.settled();
+    again.service.stop();
+    assert.equal(await readFile(state, 'utf8'), newer);
+    assert.deepEqual(await readFile(sync), record);
   });
 
   test('asking the service again looks again, and so does a start with someone kept', async () => {

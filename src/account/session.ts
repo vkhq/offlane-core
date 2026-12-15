@@ -369,6 +369,15 @@ export class AccountSession {
     }
   }
 
+  /** Drops a session being kept, as its sign-in was cancelled, while the
+   *  kept one is a newer Offlane's: nobody is signed in, and its files stay
+   *  as they are, as nobody asked to sign out of it. */
+  async dropHeld(): Promise<void> {
+    if (!this.keptNewer) return this.signOut();
+    this.begin();
+    this.set(SIGNED_OUT);
+  }
+
   /** Stops the timers, as when the core quits. Nothing is forgotten. */
   stop(): void {
     this.clearTimer();

@@ -278,8 +278,12 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
       tell();
       // Whoever is signed in has their documents looked at, in the
       // background. With nobody signed in, nothing read for anyone is kept.
-      // A newer Offlane's sign-in, held as it is, keeps its record too.
-      if (session.held()) return;
+      // A newer Offlane's sign-in, held as it is, keeps its record too,
+      // even if someone signs in here for this run.
+      if (session.held()) {
+        sync.hold();
+        return;
+      }
       if (session.state().kind === 'signedOut')
         await sync.forget().catch(() => {});
       else void sync.run();
@@ -321,7 +325,10 @@ export function createAccountService(deps: AccountServiceDeps): AccountService {
         // wanted, so it is dropped, and nothing of it is left on disk.
         if (adopting) {
           adopting = null;
-          await Promise.all([session.signOut(), sync.forget()]);
+          // A newer Offlane's sign-in, held, stays with its record: nobody
+          // asked to sign out of it.
+          if (session.held()) await session.dropHeld();
+          else await Promise.all([session.signOut(), sync.forget()]);
         }
       } finally {
         tell();

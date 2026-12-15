@@ -407,6 +407,13 @@ export class AccountSync {
     }
   }
 
+  /** Keeps what is learnt for this run only, as the sign-in the file
+   *  belongs to is a newer Offlane's and is left as it is. Forgetting, on
+   *  signing out, ends it. */
+  hold(): void {
+    this.held = true;
+  }
+
   /** Stops the timer, as when the core quits. Nothing is forgotten. */
   stop(): void {
     this.stopped = true;
