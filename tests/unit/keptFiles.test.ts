@@ -27,12 +27,17 @@ import { BreakNudges } from '../../src/breaks/nudges';
 import { CaptureStore } from '../../src/capture/store';
 import { GrantStore } from '../../src/grants/store';
 import { LauncherDatabase } from '../../src/launcher/database';
-import type { KeySealer } from '../../src/launcher/db';
+import {
+  EDGE_TRAY_FILE,
+  type KeySealer,
+  SHELF_FILE,
+} from '../../src/launcher/db';
 import type { NoteWindow } from '../../src/launcher/notify';
 import { LauncherStore } from '../../src/launcher/store';
 import { NotesFolder } from '../../src/notes/folder';
 import { ProjectStore } from '../../src/projects/store';
 import { EdgeTrayFile } from '../../src/launcher/edgeTrayFile';
+import { ShelfFile } from '../../src/launcher/shelfFile';
 import { reencodePng, SignatureStore } from '../../src/pdf/signatures';
 import { emptyState, RulesFile } from '../../src/rules/file';
 import { Tweaks } from '../../src/tweaks';
@@ -611,5 +616,42 @@ describe('saved signatures', () => {
     );
     assert.deepEqual(later, before);
     assert.equal(told, 1);
+  });
+});
+
+describe('a newer file the launcher’s reset deleted', () => {
+  test('no longer holds back what is kept after it', async () => {
+    const dir = newDir();
+    const database = new LauncherDatabase({ dir, sealer });
+    const shelf = new ShelfFile({ dir, database });
+    const tray = new EdgeTrayFile({ dir, database });
+    const newer = Buffer.concat([Buffer.of(2), Buffer.alloc(64, 5)]);
+    writeFileSync(path.join(dir, SHELF_FILE), newer);
+    writeFileSync(path.join(dir, EDGE_TRAY_FILE), newer);
+    assert.equal(await shelf.read(), null);
+    assert.deepEqual(await tray.read(), []);
+    await assert.rejects(
+      shelf.write({ v: 1, at: 1, front: '', apps: [] }),
+      new RegExp(HELD_CHANGE),
+    );
+    // Resetting the launcher deletes both, so nothing newer is left to
+    // keep: what is put on the shelf or in the tray after it is kept.
+    await database.erase();
+    await shelf.write({ v: 1, at: 1, front: '', apps: [] });
+    // An empty shelf reads as none, so the disk is what says it was kept.
+    assert.notDeepEqual(readFileSync(path.join(dir, SHELF_FILE)), newer);
+    const item = {
+      id: 'item1',
+      path: '/Users/someone/a.txt',
+      folder: false,
+      added: 1_700_000_000_000,
+      dev: '1',
+      ino: '1',
+    };
+    await tray.write([item]);
+    assert.deepEqual(
+      (await tray.read()).map(({ id }) => id),
+      ['item1'],
+    );
   });
 });

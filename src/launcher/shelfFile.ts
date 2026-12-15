@@ -30,7 +30,7 @@ const UNKEPT =
 export interface ShelfFileDeps {
   /** The launcher's folder, where the database is. */
   dir: string;
-  database: Pick<LauncherDatabase, 'open' | 'release' | 'state'>;
+  database: Pick<LauncherDatabase, 'open' | 'release' | 'state' | 'onErase'>;
 }
 
 export class ShelfFile {
@@ -38,7 +38,13 @@ export class ShelfFile {
    *  nothing is written over it until Offlane is updated. */
   private held = false;
 
-  constructor(private readonly deps: ShelfFileDeps) {}
+  constructor(private readonly deps: ShelfFileDeps) {
+    // Resetting the launcher deletes the file with the rest, so there is
+    // nothing of a newer Offlane's left to keep as it was.
+    deps.database.onErase(() => {
+      this.held = false;
+    });
+  }
 
   private get file(): string {
     return path.join(this.deps.dir, SHELF_FILE);

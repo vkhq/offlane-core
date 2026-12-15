@@ -34,7 +34,7 @@ const UNKEPT =
 export interface EdgeTrayFileDeps {
   /** The launcher's folder, where the database is. */
   dir: string;
-  database: Pick<LauncherDatabase, 'open' | 'release' | 'state'>;
+  database: Pick<LauncherDatabase, 'open' | 'release' | 'state' | 'onErase'>;
 }
 
 export class EdgeTrayFile {
@@ -42,7 +42,13 @@ export class EdgeTrayFile {
    *  nothing is written over it until Offlane is updated. */
   private held = false;
 
-  constructor(private readonly deps: EdgeTrayFileDeps) {}
+  constructor(private readonly deps: EdgeTrayFileDeps) {
+    // Resetting the launcher deletes the file with the rest, so there is
+    // nothing of a newer Offlane's left to keep as it was.
+    deps.database.onErase(() => {
+      this.held = false;
+    });
+  }
 
   private get file(): string {
     return path.join(this.deps.dir, EDGE_TRAY_FILE);
