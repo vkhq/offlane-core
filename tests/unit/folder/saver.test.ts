@@ -1044,6 +1044,72 @@ describe('quitting', () => {
     assert.equal(held[0].fd, -1);
   });
 
+  test('a writer whose closing hangs holds the quit no longer than its time', async () => {
+    const links = new MemoryKind('quicklink');
+    const ops = folderOps(root);
+    let closes = 0;
+    const writer: FolderWriter = {
+      ...ops,
+      close: () => {
+        closes += 1;
+        return new Promise<never>(() => {});
+      },
+    };
+    const { saver } = make([links], { writer });
+    await saver.start();
+    let done = false;
+    const stopping = saver.stop().then(() => {
+      done = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(closes, 1);
+    assert.equal(done, false);
+    clock.advance(QUIT_SAVE_MS);
+    await stopping;
+    assert.equal(done, true);
+  });
+
+  test('a save still under way when the time is up writes nothing after the stop', async () => {
+    const links = new MemoryKind('quicklink');
+    const ops = folderOps(root);
+    let hold = false;
+    let release: (() => void) | null = null;
+    let stopped = false;
+    const late: string[] = [];
+    const writer: FolderWriter = {
+      ...ops,
+      async load(relative, sealing) {
+        if (hold && relative.includes('quicklinks')) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return ops.load(relative, sealing);
+      },
+      async save(relative, text, sealing) {
+        if (stopped) late.push(relative);
+        return ops.save(relative, text, sealing);
+      },
+    };
+    const { saver } = make([links], { writer });
+    await saver.start();
+    hold = true;
+    links.put('ab12', 'x');
+    saver.changed('quicklink', 'ab12');
+    const stopping = saver.stop();
+    clock.advance(QUIT_SAVE_MS);
+    await stopping;
+    stopped = true;
+    for (let wait = 0; wait < 50 && !release; wait += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(release, 'the save was under way');
+    (release as () => void)();
+    await saver.idle();
+    assert.deepEqual(late, []);
+    await assert.rejects(readFile(fileOf('quicklink', 'ab12')));
+  });
+
   test('stopping waits for the note of a deletion', async () => {
     const links = new MemoryKind('quicklink');
     links.put('ab12', 'x');

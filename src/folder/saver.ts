@@ -260,6 +260,8 @@ export class FolderSaver {
   readonly #deps: FolderSaverDeps;
   readonly #clock: Clock;
   readonly #maxNoted: number;
+  /** The disk's work, refused once the owner has stopped. */
+  readonly #writer: FolderWriter;
   readonly #kinds = new Map<Kind, FolderKind>();
   readonly #files = new Map<OneFile, FolderOneFile>();
   /** Changes and deletions waiting, by part and id, with when each is due. */
@@ -311,6 +313,24 @@ export class FolderSaver {
     this.#deps = deps;
     this.#clock = deps.clock ?? realClock;
     this.#maxNoted = deps.maxNoted ?? MAX_NOTED;
+    // A piece of work still under way when the quit's time is up goes on
+    // after the stop, but never reaches the disk again: the writer is
+    // closed by then, and a thread writer would start a new thread, left
+    // running behind the stop.
+    const writer = deps.writer;
+    const refused = () => Promise.reject(new FolderError('failed'));
+    this.#writer = {
+      check: () => (this.#stopped ? refused() : writer.check()),
+      list: (kind) => (this.#stopped ? refused() : writer.list(kind)),
+      load: (relative, sealing) =>
+        this.#stopped ? refused() : writer.load(relative, sealing),
+      save: (relative, text, sealing) =>
+        this.#stopped ? refused() : writer.save(relative, text, sealing),
+      remove: (relative) =>
+        this.#stopped ? refused() : writer.remove(relative),
+      tidy: (part) => (this.#stopped ? refused() : writer.tidy(part)),
+      close: () => writer.close(),
+    };
   }
 
   /** A kind, or a part that is one file, joins the folder. Joined after
@@ -482,14 +502,17 @@ export class FolderSaver {
     // disk, and a deletion must stay noted across the stop.
     const notes = this.#notesQueue;
     await Promise.race([Promise.all([saving.catch(() => {}), notes]), timeUp]);
-    cancel();
     this.#stopped = true;
     this.#cancelTimer?.();
     this.#cancelLook?.();
     // A write the disk still holds is given up, and its file closed, so
     // nothing is left open behind the stop. What it didn't write is found
-    // by the next start's comparison.
-    await this.#deps.writer.close().catch(() => {});
+    // by the next start's comparison. The closing is waited for within the
+    // same budget only: on a disk that hangs, a file's close and the
+    // thread's end wait for the stuck call, which may never return.
+    const closing = this.#deps.writer.close().catch(() => {});
+    await Promise.race([closing, timeUp]);
+    cancel();
   }
 
   // ---- Work, one piece at a time
@@ -513,6 +536,7 @@ export class FolderSaver {
   /** A piece of work stopped: by a fault of the whole folder's, which sets
    *  its state, or by something else, which is logged. */
   #failed(error: unknown): void {
+    if (this.#stopped) return;
     const state = stateOfFault(faultOf(error));
     if (state) {
       this.#setState(state);
@@ -652,7 +676,7 @@ export class FolderSaver {
     file: FolderFile;
     raw: Record<string, unknown>;
   } | null> {
-    const loaded = await this.#deps.writer.load(
+    const loaded = await this.#writer.load(
       `${SUPPORT}/${SUPPORT_FILES.folder}`,
     );
     if (loaded.status !== 'ok') {
@@ -676,7 +700,7 @@ export class FolderSaver {
   async #claim(raw: Record<string, unknown>): Promise<void> {
     const macId = await this.#thisMac();
     const text = `${JSON.stringify(claimFolderFile(raw, macId), null, 2)}\n`;
-    await this.#deps.writer.save(`${SUPPORT}/${SUPPORT_FILES.folder}`, text);
+    await this.#writer.save(`${SUPPORT}/${SUPPORT_FILES.folder}`, text);
   }
 
   async #thisMac(): Promise<string> {
@@ -687,7 +711,7 @@ export class FolderSaver {
   async #open(): Promise<void> {
     this.#cancelLook?.();
     this.#cancelLook = null;
-    const check = await this.#deps.writer.check();
+    const check = await this.#writer.check();
     const state = stateAtStart(
       check.state === 'ready'
         ? {
@@ -837,8 +861,8 @@ export class FolderSaver {
     }
     // Only one piece of work runs at a time, so nothing is being written
     // now: what a stop left half-written is cleared away.
-    await this.#deps.writer.tidy(kind.kind);
-    const listed = await this.#deps.writer.list(kind.kind);
+    await this.#writer.tidy(kind.kind);
+    const listed = await this.#writer.list(kind.kind);
     if (listed.more) {
       this.#log(
         `The Offlane folder holds more ${kind.kind} files than are read.`,
@@ -895,7 +919,7 @@ export class FolderSaver {
     mayTakeIn: () => Promise<boolean>,
   ): Promise<void> {
     if (this.#stopped) return;
-    await this.#deps.writer.tidy(file.file);
+    await this.#writer.tidy(file.file);
     const key = keyOf(file.file, WHOLE);
     const waited = this.#waiting.get(key);
     try {
@@ -953,7 +977,7 @@ export class FolderSaver {
     if (WRITES_NOTHING.has(this.#state) || this.#stopped) return;
     try {
       if (this.#contents === undefined) {
-        const loaded = await this.#deps.writer.load(CONTENTS_PATH);
+        const loaded = await this.#writer.load(CONTENTS_PATH);
         let raw: unknown = null;
         if (loaded.status === 'ok' && loaded.text.length <= MAX_ITEM_BYTES) {
           try {
@@ -969,7 +993,7 @@ export class FolderSaver {
         counts.set(contentsName(part), ids.size);
       }
       const fields = contentsFile(this.#contents, counts);
-      await this.#deps.writer.save(CONTENTS_PATH, textOf(fields, false));
+      await this.#writer.save(CONTENTS_PATH, textOf(fields, false));
       this.#contents = fields;
     } catch (error) {
       if (stateOfFault(faultOf(error))) throw error;
@@ -984,6 +1008,8 @@ export class FolderSaver {
   /** Whether `error` was a fault of one file alone, which is then counted
    *  as damaged and logged; false for one of the whole folder. */
   #oneFile(error: unknown, part: Part, id: string): boolean {
+    // Refused as the owner stopped: nothing is wrong with the file.
+    if (this.#stopped) return true;
     const fault = faultOf(error);
     if (stateOfFault(fault)) return false;
     this.#damaged.add(keyOf(part, id));
@@ -1121,7 +1147,7 @@ export class FolderSaver {
     const { relative } = target;
     const name = keyOf(target.part, target.id);
     const sealing = this.#sealing(target);
-    const loaded = await this.#deps.writer.load(relative, sealing);
+    const loaded = await this.#writer.load(relative, sealing);
     const found = this.#understand(target, loaded);
 
     let working: 'present' | 'absent' | 'deleted' =
@@ -1172,7 +1198,7 @@ export class FolderSaver {
         break;
       case 'write': {
         if (text === null || fields === null) break;
-        await this.#deps.writer.save(
+        await this.#writer.save(
           relative,
           text,
           sealing && {
@@ -1186,13 +1212,13 @@ export class FolderSaver {
         break;
       }
       case 'delete':
-        await this.#deps.writer.remove(relative);
+        await this.#writer.remove(relative);
         this.#savedAt = this.#clock.now();
         break;
       case 'take-in': {
         if (!found.parsed || !found.understood) break;
         // Never without a snapshot of the working copy first.
-        if (!(await mayTakeIn())) break;
+        if (!(await mayTakeIn()) || this.#stopped) break;
         await target.takeIn(found.understood, found.parsed.changed);
         break;
       }
