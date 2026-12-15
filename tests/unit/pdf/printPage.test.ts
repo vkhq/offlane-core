@@ -364,7 +364,8 @@ describe('printing a page', () => {
   for (const hang of ['load', 'print'] as const) {
     test(`a page that hangs as it ${hang}s runs out of time, and its window is closed`, async () => {
       const { folder, page } = jobFolder();
-      const fake = fakeWindows({ hang });
+      const play: Play = { hang };
+      const fake = fakeWindows(play);
       const clock = fakeClock();
       const printer = new PagePrinter({
         windows: fake.windows,
@@ -384,19 +385,17 @@ describe('printing a page', () => {
       clock.runAll();
       await assert.rejects(printing, failsWith(PRINT_TOO_LONG));
       assert.equal(fake.opened[0].closed, true);
-      // The printer goes on: the next page prints.
+      // The same printer goes on: the next page prints.
+      delete play.hang;
       const again = jobFolder();
-      const next = new PagePrinter({
-        windows: fakeWindows().windows,
-        paper: letter,
+      const pdf = await printer.print({
+        folder: again.folder,
+        file: again.page,
+        signal: new AbortController().signal,
       });
-      assert.ok(
-        await next.print({
-          folder: again.folder,
-          file: again.page,
-          signal: new AbortController().signal,
-        }),
-      );
+      assert.equal(pdf.toString(), '%PDF-1.7 Letter');
+      assert.equal(fake.opened.length, 2);
+      assert.equal(fake.open, 0);
     });
   }
 

@@ -261,6 +261,9 @@ describe('the built core', { timeout: 120_000 }, () => {
     assert.equal(windows.length, 1);
     assert.match(windows[0][1], /^\{\s*show:\s*(?:!1|false)\s*,/);
     assert.equal(core.match(/\bBrowserWindow\b/g)?.length, 1);
+    // Electron quits when its last window closes unless that is listened
+    // for, and the print window is the core's only one: the core must stay.
+    assert.match(core, /\.on\(\s*["']window-all-closed["']/);
     assert.doesNotMatch(
       readFileSync(path.join(dist, 'main.js'), 'utf8'),
       /\bBrowserWindow\b/,

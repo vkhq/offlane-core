@@ -13,6 +13,7 @@
 // that is nowhere, so it reaches no one. Going elsewhere, opening windows,
 // downloading and asking for permissions are refused.
 import {
+  app,
   BrowserWindow,
   net,
   session as sessions,
@@ -66,7 +67,17 @@ function printSession(): Promise<Session> {
   return made;
 }
 
+/** Whether the core has said it stays when its windows close. */
+let staying = false;
+
 async function setUp(): Promise<Session> {
+  // Electron quits when its last window closes unless something listens
+  // for that. A print's window is the core's only one, so without this the
+  // core, and every job it runs, would end with the first print.
+  if (!staying) {
+    app.on('window-all-closed', () => {});
+    staying = true;
+  }
   const ses = sessions.fromPartition(PARTITION, { cache: false });
   ses.webRequest.onBeforeRequest((details, callback) =>
     callback({ cancel: !allowsLoad(details.url, details.webContentsId) }),
