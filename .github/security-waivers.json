@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "rule": "CVE-2023-30533",
+    "file": "package-lock.json",
+    "reason": "xlsx 0.20.3 is outside the affected range (< 0.19.3 / < 0.20.2); OSV matches npm's xlsx, which stops at 0.18.5, while this version comes from cdn.sheetjs.com."
+  },
+  {
+    "rule": "CVE-2024-22363",
+    "file": "package-lock.json",
+    "reason": "xlsx 0.20.3 is outside the affected range (< 0.19.3 / < 0.20.2); OSV matches npm's xlsx, which stops at 0.18.5, while this version comes from cdn.sheetjs.com."
+  }
+]
