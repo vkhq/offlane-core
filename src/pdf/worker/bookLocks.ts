@@ -33,8 +33,8 @@ export const ZIP_LOCKED =
 /** Said of a file that can't be read as the book it says it is. */
 export const BOOK_UNREADABLE =
   'Offlane couldn’t read this file. It may be damaged, or not the kind of file its name says.';
-/** Said of a MOBI book compressed in a way the engine can't read: the one
- *  Kindle books are made with. */
+/** Said of a MOBI book compressed in a way the engine can't read: by
+ *  Huffman coding, as books from a shop are. */
 export const MOBI_UNREADABLE =
   'This MOBI book is saved in a way Offlane can’t read. Save it as an EPUB first, and try again.';
 
@@ -234,7 +234,7 @@ async function checkZip(fd: number, size: number) {
 
 /**
  * Refuses the MOBI at `fd`, whose first 86 bytes are `head`, if it is
- * encrypted, or compressed as only Kindle books are. One too short or too
+ * encrypted, or compressed by Huffman coding, as books from a shop are. One too short or too
  * odd to judge is left to the engine, which can't read it either.
  */
 function checkMobi(fd: number, size: number, head: Buffer) {
@@ -248,7 +248,7 @@ function checkMobi(fd: number, size: number, head: Buffer) {
   const record = readAt(fd, first, 16);
   if (record.length < 16) return;
   if (record.readUInt16BE(12) !== 0) throw new WorkFailure(PROTECTED);
-  // 1 is none and 2 the book's own; 17480 the Kindle's, which the engine
+  // 1 is none and 2 the book's own; 17480 Huffman coding, which the engine
   // can't read.
   if (record.readUInt16BE(0) === 17480) throw new WorkFailure(MOBI_UNREADABLE);
 }

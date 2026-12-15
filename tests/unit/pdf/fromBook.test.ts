@@ -196,6 +196,20 @@ describe('each kind it opens', () => {
     assert.match(pages[0].text, /quick brown fox/);
   });
 
+  test('a MOBI book in its own compression, as most are, is read', async () => {
+    const { result } = await make(
+      'Café.mobi',
+      mobiOf(
+        `<html><body><h1>Café Title</h1><p>${LONG_TEXT}</p></body></html>`,
+        { compression: 2 },
+      ),
+    );
+    const pages = await opened(result.files[0]);
+    assert.ok(pages.length > 1);
+    assert.match(pages[0].text, /Café Title/);
+    assert.match(pages[0].text, /quick brown fox/);
+  });
+
   test('a FictionBook, with its picture', async () => {
     const { result } = await make('Tale.fb2', fb2Of(await png()));
     const pages = await opened(result.files[0]);
@@ -383,9 +397,9 @@ describe('copy-protected and locked books are refused', () => {
     }
   });
 
-  test('a MOBI book compressed as only a Kindle’s are', async () => {
+  test('a MOBI book compressed by Huffman coding, as a shop’s are', async () => {
     const book = mobiOf('<p>Words</p>', { compression: 17480 });
-    assert.equal(await refusal('Kindle.mobi', book), MOBI_UNREADABLE);
+    assert.equal(await refusal('Bought.mobi', book), MOBI_UNREADABLE);
   });
 
   test('an XPS document wrapped by rights management', async () => {

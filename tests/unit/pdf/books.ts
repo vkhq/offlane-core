@@ -153,13 +153,28 @@ export const encryptionXml = (algorithm: string, file = 'OEBPS/c1.xhtml') =>
   `<?xml version="1.0"?><encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="${algorithm}"/><enc:CipherData><enc:CipherReference URI="${file}"/></enc:CipherData></enc:EncryptedData></encryption>`;
 
 export type MobiOptions = {
-  /** The book's compression: 1 none, 2 its own, 17480 the Kindle's. */
+  /** The book's compression: 1 none, 2 its own, 17480 Huffman coding. */
   compression?: number;
   /** Anything but 0 is encrypted. */
   encryption?: number;
 };
 
-/** A MOBI book of `html`, its text uncompressed, as a Palm database. */
+/**
+ * `bytes` in the MOBI book's own compression, every byte written as it is:
+ * those that stand for themselves alone, the rest each behind a 1, which
+ * says one byte follows as it is.
+ */
+function palmCompressed(bytes: Buffer): Buffer {
+  const out: number[] = [];
+  for (const byte of bytes) {
+    if (byte === 0 || (byte >= 0x09 && byte <= 0x7f)) out.push(byte);
+    else out.push(1, byte);
+  }
+  return Buffer.from(out);
+}
+
+/** A MOBI book of `html` as a Palm database, its text uncompressed, or in
+ *  the book's own compression when that is asked for. */
 export function mobiOf(
   html: string,
   { compression = 1, encryption = 0 }: MobiOptions = {},
@@ -167,7 +182,8 @@ export function mobiOf(
   const text = Buffer.from(html, 'utf8');
   const records: Buffer[] = [];
   for (let at = 0; at < text.length; at += 4096) {
-    records.push(text.subarray(at, at + 4096));
+    const record = text.subarray(at, at + 4096);
+    records.push(compression === 2 ? palmCompressed(record) : record);
   }
   // Record 0: the book's own header, then the MOBI one.
   const first = Buffer.alloc(16 + 232);
