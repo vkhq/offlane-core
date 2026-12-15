@@ -40,7 +40,7 @@ export const CORE_SOURCE = 'src/index.ts';
 
 /**
  * What dist/ is made of: the core, and each worker it starts by its file
- * name beside it (pdf/pool.ts, images/pool.ts, compose.ts,
+ * name beside it (pdf/pool.ts, images/pool.ts, sheets/run.ts, compose.ts,
  * launcher/fileIndex/client.ts), so those names
  * must not change here alone. Workers end in .cjs, so they load as CommonJS
  * whatever the package around them says.
@@ -53,6 +53,9 @@ export const ENTRIES: readonly Entry[] = [
   { from: 'src/client/client.ts', to: 'client.js' },
   { from: 'src/pdf/worker/index.ts', to: 'pdf-worker.cjs' },
   { from: 'src/images/worker.ts', to: 'image-worker.cjs' },
+  // The spreadsheet worker, the only file the document converter for
+  // spreadsheets is bundled into, so the core never loads it.
+  { from: 'src/sheets/worker.ts', to: 'sheet-worker.cjs' },
   {
     from: 'src/engines/translationWorkerMain.ts',
     to: 'translation-worker.cjs',
