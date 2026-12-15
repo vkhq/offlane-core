@@ -104,7 +104,9 @@ export const takesExtensions = (
  * for one file at a time when there are several. With the files' `names`
  * (in the order of `kinds`), a tool that reads documents as text is left
  * out for a document it can't read, and one that takes only some
- * extensions for a file of another.
+ * extensions for a file of another. Without `names`, a tool that lists
+ * `extensions` is always left out: it can't be told whether the files are
+ * ones it takes, and a .docx offered Convert Spreadsheet would only fail.
  */
 export function toolsForKinds(
   kinds: readonly FileKind[],
@@ -134,7 +136,8 @@ export function toolsForKinds(
     )
     .filter(
       ({ extensions }) =>
-        !extensions || !names || takesExtensions(kinds, names, extensions),
+        !extensions ||
+        (names !== undefined && takesExtensions(kinds, names, extensions)),
     )
     .sort((a, b) => value(b) - value(a) || a.name.localeCompare(b.name));
 }

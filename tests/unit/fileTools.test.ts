@@ -150,6 +150,38 @@ describe('Open in a tool', () => {
   });
 });
 
+describe('a tool that takes only some extensions', () => {
+  const sheet = 'convert-spreadsheet';
+  const offers = (kinds: FileKind[], names?: string[]) =>
+    ids(toolsForKinds(kinds, tools, [], {}, now, names)).includes(sheet);
+
+  test('is offered for files named as ones it takes, whatever their kind', () => {
+    assert.ok(tools.find(({ id }) => id === sheet)?.extensions);
+    assert.equal(offers(['document'], ['Budget.xlsx']), true);
+    assert.equal(offers(['document', 'document'], ['a.csv', 'b.ODS']), true);
+    // JSON is no document, but this tool lists it.
+    assert.equal(offers(['file'], ['rows.json']), true);
+  });
+
+  test('isn’t offered for a file of its kind named as another', () => {
+    assert.equal(offers(['document'], ['Letter.docx']), false);
+    assert.equal(offers(['document', 'document'], ['a.csv', 'b.txt']), false);
+    assert.equal(offers(['file'], ['data.bin']), false);
+  });
+
+  test('isn’t offered when the files’ names aren’t given', () => {
+    // It can't be told whether they fit, so it is left out, while a tool
+    // for any document still is.
+    assert.equal(offers(['document']), false);
+    assert.equal(offers(['file']), false);
+    assert.ok(
+      ids(toolsForKinds(['document'], tools, [], {}, now)).includes(
+        'translate',
+      ),
+    );
+  });
+});
+
 describe('ready tools', () => {
   // As main offers tools for files: only the ready ones are looked at.
   const offered = (kind: FileKind, connected: string[], on = false) => {
