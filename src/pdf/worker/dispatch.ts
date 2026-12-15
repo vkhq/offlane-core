@@ -30,6 +30,7 @@ import { runSearchable } from './searchable';
 import { answerPicture } from './render';
 import { answerSearch } from './search';
 import { runStamp } from './stamp';
+import { runPageFromHtml, runPageFromMarkdown } from './toPage';
 import { answerText } from './text';
 import { runUnlock } from './unlock';
 
@@ -76,6 +77,10 @@ export function runJob(
       return runSearchable(job, context);
     case 'from-book':
       return runFromBook(job, context);
+    case 'page-from-markdown':
+      return runPageFromMarkdown(job, context);
+    case 'page-from-html':
+      return runPageFromHtml(job, context);
     default:
       return unknownKind(job);
   }

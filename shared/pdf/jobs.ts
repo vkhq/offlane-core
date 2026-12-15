@@ -207,6 +207,18 @@ export type PdfJob =
       input: string;
       format: BookFormat;
       paper: 'a4' | 'letter';
+    }
+  | {
+      /** A Markdown file written as a page of HTML in the job's folder,
+       *  with the pictures it shows from beside it, for the printer. */
+      kind: 'page-from-markdown';
+      input: string;
+    }
+  | {
+      /** An HTML page copied into the job's folder with the files beside
+       *  it that it uses, for the printer. */
+      kind: 'page-from-html';
+      input: string;
     };
 
 export type PdfJobKind = PdfJob['kind'];
@@ -229,6 +241,8 @@ export const JOB_KINDS: readonly PdfJobKind[] = [
   'render-for-text',
   'searchable',
   'from-book',
+  'page-from-markdown',
+  'page-from-html',
 ];
 
 /** The passwords a job needs, beside it: those that open its inputs, by
@@ -612,6 +626,9 @@ function parseJob(raw: unknown): PdfJob | null {
         paper: job.paper,
       };
     }
+    case 'page-from-markdown':
+    case 'page-from-html':
+      return isJobPath(job.input) ? { kind: job.kind, input: job.input } : null;
     case 'crop': {
       const pages = pageList(job.pages);
       const where = box(job.box);

@@ -118,6 +118,8 @@ const good: PdfJob[] = [
     ],
   },
   { kind: 'from-book', input: '/b.epub', format: 'epub', paper: 'letter' },
+  { kind: 'page-from-markdown', input: '/notes/a.md' },
+  { kind: 'page-from-html', input: '/site/index.html' },
 ];
 
 describe('PDF jobs', () => {
@@ -244,8 +246,9 @@ describe('PDF jobs', () => {
       assert.equal(checkJob(raw), null, JSON.stringify(raw).slice(0, 200));
   });
 
-  test('a book is one of the formats, on A4 or Letter', () => {
+  test('a book is one of the formats, on A4 or Letter, and a page names only its file', () => {
     const book = good.find((job) => job.kind === 'from-book')!;
+    const markdown = good.find((job) => job.kind === 'page-from-markdown')!;
     for (const raw of [
       { ...book, format: 'pdf' },
       { ...book, format: 'EPUB' },
@@ -254,9 +257,16 @@ describe('PDF jobs', () => {
       { ...book, paper: undefined },
       { ...book, input: 'b.epub' },
       { ...book, input: '/a/../b.epub' },
+      { ...markdown, input: 'a.md' },
+      { ...markdown, input: ['/a.md'] },
+      { kind: 'page-from-html' },
     ]) {
       assert.equal(checkJob(raw), null, JSON.stringify(raw));
     }
+    assert.deepEqual(Object.keys(checkJob({ ...markdown, extra: 1 })!), [
+      'kind',
+      'input',
+    ]);
   });
 
   test('a redaction names at least one place, each on a page and sensible', () => {

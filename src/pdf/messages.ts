@@ -245,6 +245,12 @@ export function checkToJob(raw: unknown): ToJob | null {
 /** The most files one job may make: a picture of every page it may name. */
 export const MAX_JOB_FILES = MAX_JOB_PAGES;
 const outputExtensions = ['.pdf', '.png', '.jpg', '.webp'];
+/** What a job that writes a page for the printer makes: that one page. */
+const pageExtensions = ['.html', '.htm'];
+
+/** Whether `job` writes a page for the printer rather than a PDF. */
+const writesPage = (job: PdfJob | undefined) =>
+  job?.kind === 'page-from-markdown' || job?.kind === 'page-from-html';
 
 /** The most a picture of a page compared may weigh: a wide page as PNG. */
 const MAX_COMPARE_BYTES = 64 * 1024 * 1024;
@@ -302,8 +308,9 @@ function checkLook(raw: unknown, job: PdfJob | undefined) {
 /**
  * What a job worker sent about the job `id` writing in `dir`, as main checks
  * it, or null. A file must be the job's own: directly in its folder, once,
- * with an extension a PDF job makes. What a look found must be what `job`
- * asked for. Nothing that says one of `secrets` gets through as it was.
+ * with an extension a PDF job makes; a job that writes a page for the
+ * printer makes that one page and nothing else. What a look found must be
+ * what `job` asked for. Nothing that says one of `secrets` gets through as it was.
  */
 export function checkFromJob(
   raw: unknown,
@@ -328,13 +335,16 @@ export function checkFromJob(
       if (!result || !Array.isArray(result.files)) return null;
       const { note } = result;
       if (result.files.length > MAX_JOB_FILES) return null;
+      const page = writesPage(job);
+      if (page && result.files.length !== 1) return null;
+      const extensions = page ? pageExtensions : outputExtensions;
       const files: string[] = [];
       const seen = new Set<string>();
       for (const file of result.files as unknown[]) {
         if (
           !isJobPath(file) ||
           path.dirname(file) !== dir ||
-          !outputExtensions.includes(path.extname(file).toLowerCase()) ||
+          !extensions.includes(path.extname(file).toLowerCase()) ||
           seen.has(file)
         ) {
           return null;

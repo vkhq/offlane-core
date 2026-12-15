@@ -102,6 +102,8 @@ const jobs: PdfJob[] = [
     ],
   },
   { kind: 'from-book', input: '/a.epub', format: 'epub', paper: 'a4' },
+  { kind: 'page-from-markdown', input: '/a.md' },
+  { kind: 'page-from-html', input: '/a.html' },
 ];
 
 /** One ask of each kind, in the order the kinds are listed. */
@@ -169,6 +171,8 @@ describe('the worker’s handlers', () => {
           'render-for-text',
           'searchable',
           'from-book',
+          'page-from-markdown',
+          'page-from-html',
         ].includes(job.kind)
       ) {
         continue;
