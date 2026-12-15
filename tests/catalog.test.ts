@@ -133,6 +133,18 @@ describe('checking the tools', () => {
       ],
       [{ needs: ['root'] }, 'needs has a word Offlane doesn’t know'],
       [{ keywords: ['loop', 4] }, 'keywords must be a list of words'],
+      [
+        { extensions: ['.csv'] },
+        'extensions must be lower-case extensions, without the dot',
+      ],
+      [
+        { extensions: ['CSV'] },
+        'extensions must be lower-case extensions, without the dot',
+      ],
+      [
+        { extensions: [] },
+        'extensions must be lower-case extensions, without the dot',
+      ],
       [{ enabledBy: 'curl' }, 'enabledBy names a program Offlane doesn’t know'],
       [
         { enabledBy: 'toString' },

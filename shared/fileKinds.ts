@@ -89,6 +89,7 @@ const extensions: Record<Exclude<FileKind, 'file'>, string[]> = {
     'ppt',
     'odp',
     'xlsx',
+    'xlsm',
     'xls',
     'ods',
     'csv',

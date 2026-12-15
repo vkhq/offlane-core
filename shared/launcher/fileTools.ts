@@ -16,6 +16,9 @@ export interface ToolInfo {
   /** It reads documents as text (Summarize, Translate): of documents, it
    *  takes only those it can read. */
   readsText?: boolean;
+  /** Of the files of its kinds, it takes only those with one of these
+   *  extensions (Convert Spreadsheet, of documents, only sheets). */
+  extensions?: readonly string[];
   /** A program it is hidden without, until that is turned on. */
   enabledBy?: ExternalToolId;
 }
@@ -79,12 +82,28 @@ export const readsDocuments = (
   );
 
 /**
+ * Whether every one of these files (`names`, in the order of `kinds`) has
+ * one of `extensions`. One whose name isn't given can't be told to, so it
+ * hasn't.
+ */
+export const takesExtensions = (
+  kinds: readonly FileKind[],
+  names: readonly string[],
+  extensions: readonly string[],
+): boolean =>
+  kinds.every((_, at) => {
+    const ext = /\.([^./]+)$/.exec(names[at] ?? '')?.[1]?.toLowerCase();
+    return ext !== undefined && extensions.includes(ext);
+  });
+
+/**
  * The tools that take all these files at once, by their kinds; those used
  * most for that kind first (`used`: tool id → its entry), then by name. A
  * tool waiting for a program that isn't turned on is left out, as is one
  * for one file at a time when there are several. With the files' `names`
  * (in the order of `kinds`), a tool that reads documents as text is left
- * out for a document it can't read.
+ * out for a document it can't read, and one that takes only some
+ * extensions for a file of another.
  */
 export function toolsForKinds(
   kinds: readonly FileKind[],
@@ -106,6 +125,10 @@ export function toolsForKinds(
     )
     .filter(
       ({ readsText }) => !readsText || !names || readsDocuments(kinds, names),
+    )
+    .filter(
+      ({ extensions }) =>
+        !extensions || !names || takesExtensions(kinds, names, extensions),
     )
     .sort((a, b) => value(b) - value(a) || a.name.localeCompare(b.name));
 }

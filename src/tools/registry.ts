@@ -44,6 +44,7 @@ export function toolModules(
     const info: ToolInfo = { id, name, accepts: manifest.accepts ?? [] };
     if (manifest.oneFile) info.oneFile = true;
     if (manifest.readsText) info.readsText = true;
+    if (manifest.extensions) info.extensions = manifest.extensions;
     if (manifest.enabledBy) info.enabledBy = manifest.enabledBy;
     modules.accepts.set(id, info);
     modules.needs.set(id, manifest.needs ?? []);

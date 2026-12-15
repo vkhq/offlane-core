@@ -86,7 +86,19 @@ function manifestProblems(manifest: unknown): string[] {
       problems.push(`${key} has a word Offlane doesn’t know`);
     }
   }
-  const { keywords, enabledBy } = fields;
+  const { keywords, enabledBy, extensions } = fields;
+  if (
+    extensions !== undefined &&
+    !(
+      Array.isArray(extensions) &&
+      extensions.length > 0 &&
+      extensions.every(
+        (ext) => typeof ext === 'string' && /^[a-z0-9]{1,16}$/.test(ext),
+      )
+    )
+  ) {
+    problems.push('extensions must be lower-case extensions, without the dot');
+  }
   if (
     keywords !== undefined &&
     !(

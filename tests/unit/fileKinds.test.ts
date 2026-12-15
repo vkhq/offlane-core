@@ -107,6 +107,7 @@ const KNOWN: Record<Exclude<FileKind, 'file'>, readonly string[]> = {
     'ppt',
     'odp',
     'xlsx',
+    'xlsm',
     'xls',
     'ods',
     'csv',

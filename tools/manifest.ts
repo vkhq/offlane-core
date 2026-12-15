@@ -38,6 +38,13 @@ export type ToolManifest = {
    */
   readsText?: boolean;
   /**
+   * Of the files of the kinds it accepts, it takes only those with one of
+   * these extensions, lower-case and without the dot: Convert Spreadsheet
+   * takes spreadsheets, not every document. The launcher offers it for no
+   * other file.
+   */
+  extensions?: string[];
+  /**
    * Its page works on one file at a time (it has an editor), so it isn't
    * offered several at once.
    */
