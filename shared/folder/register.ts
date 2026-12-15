@@ -405,6 +405,10 @@ export const FILES: readonly FileEntry[] = [
     by: 'tables',
   },
   { path: 'core-busy.json', ...never('Whether tools are running') },
+  {
+    path: 'folder/',
+    ...never('This Mac’s id, deletions still to save, and snapshots'),
+  },
   // Named by when each was made, by reportNames in
   // shared/launcher/permissionCheck.ts: a .json and a .md for each check.
   {
