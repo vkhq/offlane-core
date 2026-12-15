@@ -9,11 +9,12 @@
 // pattern that could go back over what it read, and nothing found is
 // trusted further than being a name to look for. A file is copied only
 // when its type fits what named it (a picture for a picture, a style sheet
-// for a style sheet), it is a file, really inside the page's folder through
-// any link, and it fits in what a PDF job may write. The type rule keeps a
-// page from printing any other file in its folder, such as a diary beside
-// it named as a frame. Anything on the web, or not found, is
-// left out and counted, for the person to be told.
+// for a style sheet), by its name and by the file any link leads to; it is
+// a file, really inside the page's folder through any link; and it fits in
+// what a PDF job may write. The type rule keeps a page from printing any
+// other file in its folder, such as a diary beside it named as a frame.
+// Anything on the web, or not found, is left out and counted, for the
+// person to be told.
 //
 // No Electron import, so tests load it under plain Node.
 import { constants, createWriteStream } from 'node:fs';
@@ -614,7 +615,12 @@ export async function bringLinked(
       let size: number | null = null;
       try {
         const real = await realpath(lexical);
-        if (real.startsWith(realRoot + path.sep)) {
+        // The file a link leads to must fit too, or a link named as a
+        // picture or a page could bring any other file beside it.
+        if (
+          real.startsWith(realRoot + path.sep) &&
+          fits(link.kind, path.extname(real).toLowerCase())
+        ) {
           await mkdir(path.dirname(target), { recursive: true });
           size = await copyOne(
             real,

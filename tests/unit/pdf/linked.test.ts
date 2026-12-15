@@ -385,6 +385,31 @@ describe('copying what a page uses', () => {
     assert.deepEqual([...brought.missing].sort(), ['frame', 'picture']);
   });
 
+  test('a link with a fitting name is judged by the file it leads to', async () => {
+    const { folder, into } = await site({
+      'site/diary.txt': 'private',
+      'site/photo.jpg': 'photo',
+    });
+    // Links that stay inside the page's folder, named as a picture and as
+    // a page, to a file that is neither, and one to a real picture.
+    await symlink('diary.txt', path.join(folder, 'pic.png'));
+    await symlink('diary.txt', path.join(folder, 'part.html'));
+    await symlink('photo.jpg', path.join(folder, 'logo.png'));
+    const brought = await bringLinked(
+      '<img src="pic.png"><iframe src="part.html"></iframe><img src="logo.png">',
+      path.join(folder, 'index.html'),
+      {
+        root: folder,
+        into,
+        page: path.join(into, 'index.html'),
+        room: 1_000,
+        signal: new AbortController().signal,
+      },
+    );
+    assert.deepEqual(await filesIn(into), ['logo.png']);
+    assert.deepEqual([...brought.missing].sort(), ['frame', 'picture']);
+  });
+
   test('a base on the web sends every name there', async () => {
     const { folder, into } = await site({ 'site/a.png': 'a' });
     const brought = await bringLinked(
