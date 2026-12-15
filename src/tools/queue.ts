@@ -174,6 +174,21 @@ export type ToolHandler<O extends Options = Options> = {
   run: (context: HandlerContext<OptionValues<O>>) => Promise<void>;
 };
 
+/**
+ * The toolkits a run of `handler` on the files called `names` needs for
+ * the programs it runs (see ToolHandler.programs), with the values a run
+ * starts from: what the launcher's rows say is missing before anything is
+ * run, as the queue would refuse it.
+ */
+export function programToolkits(
+  handler: Pick<ToolHandler, 'options' | 'programs'>,
+  names: readonly string[],
+): ToolkitId[] {
+  if (!handler.programs) return [];
+  const needs = handler.programs(parseValues(handler.options, {}), names);
+  return [...new Set(needs.map(({ toolkit }) => toolkit))];
+}
+
 export type QueueDeps = {
   handlers: Map<string, ToolHandler>;
   getFfmpeg: () => ResolvedFfmpeg | null;

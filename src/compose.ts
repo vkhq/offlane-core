@@ -240,7 +240,7 @@ import { readUsageConfig } from './usage/config';
 import { usageDir } from './usage/consent';
 import { createUsageEmitter, type UsageEmitter } from './usage/emit';
 import { countryOf } from './usage/send';
-import { type ToolHandler, ToolQueue } from './tools/queue';
+import { type ToolHandler, ToolQueue, programToolkits } from './tools/queue';
 import { Recordings } from './tools/recordings';
 import { MeetingRecorder } from './meetings/recorder';
 import {
@@ -1899,14 +1899,19 @@ export function composeCore(options: ComposeOptions): Core {
         rawReader: installedRawReader(),
         sessionsChanged,
         // Only those the engine a run would use needs: none of FFmpeg's on
-        // macOS's media engine.
+        // macOS's media engine. Then those only these files need (Office
+        // files, to Convert to PDF), as the queue would ask for them.
         missingToolkit: (toolId, engine, names) => {
-          const missing = toolkitsForRun(
-            requirements.get(toolId) ?? [],
-            engine,
-            { inputs: names, attachments: {} },
-            engines.offersFor(toolId),
-          ).find((id) => !toolkits.isInstalled(id));
+          const handler = toolModules.handlers.get(toolId);
+          const missing = [
+            ...toolkitsForRun(
+              requirements.get(toolId) ?? [],
+              engine,
+              { inputs: names, attachments: {} },
+              engines.offersFor(toolId),
+            ),
+            ...(handler ? programToolkits(handler, names) : []),
+          ].find((id) => !toolkits.isInstalled(id));
           return missing ? toolkitNames[missing] : null;
         },
         // Rows of tools this Mac can't run are dimmed with why; a language

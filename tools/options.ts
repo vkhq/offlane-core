@@ -16,6 +16,7 @@ export {
   macChoice,
   notYet,
   number,
+  onlyFor,
   pageRange,
   password,
   plan,

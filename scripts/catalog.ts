@@ -86,6 +86,28 @@ function manifestProblems(manifest: unknown): string[] {
       problems.push(`${key} has a word Offlane doesn’t know`);
     }
   }
+  const { requiresFor } = fields;
+  if (
+    requiresFor !== undefined &&
+    !(
+      typeof requiresFor === 'object' &&
+      requiresFor !== null &&
+      !Array.isArray(requiresFor) &&
+      Object.entries(requiresFor).every(
+        ([id, list]) =>
+          (toolkitIds as readonly string[]).includes(id) &&
+          Array.isArray(list) &&
+          list.length > 0 &&
+          list.every(
+            (ext) => typeof ext === 'string' && /^[a-z0-9]{1,16}$/.test(ext),
+          ),
+      )
+    )
+  ) {
+    problems.push(
+      'requiresFor must name toolkits Offlane knows, each with lower-case extensions',
+    );
+  }
   const { keywords, enabledBy, extensions } = fields;
   if (
     extensions !== undefined &&

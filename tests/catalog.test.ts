@@ -145,6 +145,17 @@ describe('checking the tools', () => {
         { extensions: [] },
         'extensions must be lower-case extensions, without the dot',
       ],
+      ...[
+        { everything: ['csv'] },
+        { documents: ['.docx'] },
+        { documents: [] },
+        { documents: 'docx' },
+        ['documents'],
+        null,
+      ].map((requiresFor): [Record<string, unknown>, string] => [
+        { requiresFor },
+        'requiresFor must name toolkits Offlane knows, each with lower-case extensions',
+      ]),
       [{ enabledBy: 'curl' }, 'enabledBy names a program Offlane doesn’t know'],
       [
         { enabledBy: 'toString' },
@@ -166,6 +177,7 @@ describe('checking the tools', () => {
           manifest: manifest('loop-video', {
             accepts: ['video', 'file'],
             requires: ['media'],
+            requiresFor: { documents: ['docx', 'odt'] },
             needs: ['speech'],
             keywords: ['again'],
             enabledBy: 'ytdlp',

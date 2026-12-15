@@ -182,6 +182,12 @@ export type Setting = (
    *  it is hidden its value still goes to the handler, which uses it only
    *  for RAW files. */
   rawOnly?: boolean;
+  /** Shown only while the files chosen include one with one of these
+   *  extensions (lower case, without the dot): a choice that means nothing
+   *  for the others, as a paper size means nothing for a slide deck that
+   *  has its own. Hidden, its value still goes to the handler, which uses
+   *  it only for those files. */
+  onlyFor?: readonly string[];
 };
 
 export type SettingValue = string | number | boolean;
@@ -315,6 +321,16 @@ export const rawOnly = <S extends Setting>(
 ): S & { rawOnly: true } => ({
   ...setting,
   rawOnly: true,
+});
+
+/** `setting`, shown only while a file with one of `extensions` is among
+ *  the files chosen (see `Setting.onlyFor`). */
+export const onlyFor = <S extends Setting>(
+  setting: S,
+  extensions: readonly string[],
+): S & { onlyFor: readonly string[] } => ({
+  ...setting,
+  onlyFor: [...extensions],
 });
 
 /** `setting`, shown only while option `option` is one of `is`. */

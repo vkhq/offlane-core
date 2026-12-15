@@ -5,7 +5,9 @@
 // src/toolkits). yt-dlp is never one: the app neither ships nor
 // downloads it, and uses one only if the person installed it themselves
 // (see ./externalTools.ts). A tool's manifest lists the toolkits it needs in
-// `requires`, and the tool can't be used until they are installed.
+// `requires`, and the tool can't be used until they are installed; those
+// it needs only for some files, in `requiresFor`, are asked for only when
+// one of those files is run on.
 //
 // No Electron, Node or React import: both processes use this file.
 
@@ -24,6 +26,33 @@ export const toolkitNames: Record<ToolkitId, string> = {
 
 export const isToolkitId = (value: unknown): value is ToolkitId =>
   toolkitIds.includes(value as ToolkitId);
+
+/**
+ * Toolkits a tool needs only for some files, by their extensions (lower
+ * case, without the dot), as its manifest's `requiresFor` gives them.
+ */
+export type FileToolkits = Partial<Record<ToolkitId, readonly string[]>>;
+
+/** A file's extension from its name or path, lower case; '' for none. */
+const extensionOf = (name: string) =>
+  /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
+
+/**
+ * The toolkits the files called `names` need, of those `requiresFor`
+ * names for some files alone, in the order toolkits are listed: none for
+ * files that need none, or for no files at all, so a tool's page opens
+ * without them.
+ */
+export function toolkitsForFiles(
+  requiresFor: FileToolkits | undefined,
+  names: readonly string[],
+): ToolkitId[] {
+  if (!requiresFor) return [];
+  const extensions = new Set(names.map(extensionOf));
+  return toolkitIds.filter((id) =>
+    (requiresFor[id] ?? []).some((ext) => extensions.has(ext)),
+  );
+}
 
 /** How an install, update or removal of one toolkit is going. */
 export type ToolkitInstallState =
