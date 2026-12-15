@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -28,6 +29,7 @@ import {
   SaidIndex,
   type SaidLook,
 } from '../../../src/recordings/saidIndex';
+import { HELD_CHANGE, newerFiles } from '../../../src/storage/kept';
 
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'said-index-')));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -362,7 +364,7 @@ describe('words go from the disk', () => {
 });
 
 describe('what is on disk is untrusted', () => {
-  test('a file moved to another’s name, or damaged, is deleted', async () => {
+  test('a file moved to another’s name, or damaged, is set aside', async () => {
     const { index, there, folder, dir, files } = world();
     there.candidates = [
       recording('a', [{ at: 0, text: 'alpha' }]),
@@ -383,7 +385,127 @@ describe('what is on disk is untrusted', () => {
     await again.index.changed();
     const left = again.files();
     assert.equal(left.length, 0);
-    assert.deepEqual(readdirSync(folder).sort(), ['state.json']);
+    // The half-written one is gone; the two that can't be read are kept
+    // under other names, with their bytes as they were.
+    const names = readdirSync(folder).sort();
+    assert.equal(names.length, 3);
+    assert.ok(names.includes('state.json'));
+    const aside = names.filter((name) => name.includes('.unreadable-'));
+    assert.equal(aside.length, 2);
+    assert.ok(aside.some((name) => name.startsWith('f'.repeat(64))));
+    assert.ok(
+      aside.some(
+        (name) =>
+          readFileSync(path.join(folder, name), 'utf8') === 'not sealed',
+      ),
+    );
+  });
+
+  test('words a newer Offlane kept hold the whole search, untouched', async () => {
+    const { index, there, folder, dir } = world();
+    there.candidates = [
+      recording('a', [{ at: 0, text: 'alpha' }]),
+      recording('b', [{ at: 0, text: 'beta' }]),
+    ];
+    await index.set({ on: true });
+    await index.changed();
+    index.stop();
+    // One file sealed in a newer way, and a half-written one and a damaged
+    // one beside it: none of them may be touched.
+    const [first] = readdirSync(folder).filter((name) =>
+      /^[0-9a-f]{64}$/.test(name),
+    );
+    const sealed = readFileSync(path.join(folder, first));
+    sealed[0] = 2;
+    writeFileSync(path.join(folder, first), sealed);
+    writeFileSync(path.join(folder, 'f'.repeat(64)), 'not sealed');
+    writeFileSync(path.join(folder, `${'e'.repeat(64)}.tmp`), 'half');
+    const snapshot = () =>
+      Object.fromEntries(
+        readdirSync(folder)
+          .sort()
+          .map((name) => [name, readFileSync(path.join(folder, name))]),
+      );
+    const before = snapshot();
+    const notes: string[] = [];
+    newerFiles.reset();
+    newerFiles.listen(() => notes.push('newer'));
+    try {
+      const again = world(dir);
+      again.there.candidates = [recording('c', [{ at: 0, text: 'gamma' }])];
+      await again.index.start();
+      await again.index.changed();
+      assert.equal(again.index.get().on, false);
+      assert.equal((await again.index.state()).on, false);
+      await assert.rejects(again.index.set({ on: true }), {
+        message: HELD_CHANGE,
+      });
+      await assert.rejects(again.index.set({ on: false }), {
+        message: HELD_CHANGE,
+      });
+      await again.index.changed();
+      again.index.stop();
+      assert.deepEqual(snapshot(), before);
+      assert.equal(notes.length, 1);
+    } finally {
+      newerFiles.reset();
+    }
+  });
+
+  test('turned off at once after a start, a newer words file is still kept', async () => {
+    const { index, there, folder, dir } = world();
+    there.candidates = [recording('a', [{ at: 0, text: 'alpha' }])];
+    await index.set({ on: true });
+    await index.changed();
+    index.stop();
+    const [name] = readdirSync(folder).filter((one) =>
+      /^[0-9a-f]{64}$/.test(one),
+    );
+    const sealed = readFileSync(path.join(folder, name));
+    sealed[0] = 2;
+    writeFileSync(path.join(folder, name), sealed);
+    newerFiles.reset();
+    try {
+      const again = world(dir);
+      await again.index.start();
+      // Before the look the start began has read anything.
+      await assert.rejects(again.index.set({ on: false }), {
+        message: HELD_CHANGE,
+      });
+      await again.index.changed();
+      assert.deepEqual(readFileSync(path.join(folder, name)), sealed);
+      assert.equal(again.index.get().on, false);
+    } finally {
+      newerFiles.reset();
+    }
+  });
+
+  test('a newer words file held while turning on writes nothing', async () => {
+    const { index, there, folder, dir } = world();
+    there.candidates = [recording('a', [{ at: 0, text: 'alpha' }])];
+    await index.set({ on: true });
+    await index.changed();
+    await index.set({ on: false });
+    // Off, the folder went; put back one newer file with no switch beside
+    // it, as a newer Offlane might have left it.
+    mkdirSync(folder, { recursive: true });
+    const name = 'a'.repeat(64);
+    writeFileSync(path.join(folder, name), Buffer.from([3, 1, 2, 3]));
+    newerFiles.reset();
+    try {
+      const again = world(dir);
+      await again.index.start();
+      await assert.rejects(again.index.set({ on: true }), {
+        message: HELD_CHANGE,
+      });
+      assert.deepEqual(readdirSync(folder), [name]);
+      assert.deepEqual(
+        readFileSync(path.join(folder, name)),
+        Buffer.from([3, 1, 2, 3]),
+      );
+    } finally {
+      newerFiles.reset();
+    }
   });
 
   test('kept over a restart, and still on', async () => {

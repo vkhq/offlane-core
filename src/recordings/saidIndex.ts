@@ -26,6 +26,7 @@
 // No Electron import, so unit tests load it.
 import {
   mkdir,
+  open,
   readFile,
   readdir,
   rename,
@@ -47,7 +48,14 @@ import {
   saidTitle,
 } from '../../shared/recordings/said';
 import type { LauncherDatabase } from '../launcher/database';
-import { HELD_CHANGE, openKept } from '../storage/kept';
+import {
+  HELD_CHANGE,
+  judgeSealed,
+  noteNewer,
+  openKept,
+  sealedNewer,
+  setAside,
+} from '../storage/kept';
 import { type LauncherDb, RECORDING_WORDS_DIR } from '../launcher/db';
 import type { WatchFolder } from '../launcher/screenshots/watch';
 
@@ -174,6 +182,21 @@ interface KeptFile {
   item: SaidItem;
 }
 
+/** A file's first byte, or null if it is empty or can't be read now. */
+async function firstByte(file: string): Promise<Buffer | null> {
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
+  try {
+    handle = await open(file, 'r');
+    const buffer = Buffer.alloc(1);
+    const { bytesRead } = await handle.read(buffer, 0, 1, 0);
+    return bytesRead === 1 ? buffer : null;
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
 /** Thrown where a change was overtaken: the search was turned off, or its
  *  database erased. */
 class Overtaken extends Error {}
@@ -196,8 +219,9 @@ export class SaidIndex {
   /** Stops a recording being transcribed. */
   private stopper = new AbortController();
   private settings: SaidSettings;
-  /** Set when the switch is a newer Offlane's: it is left as it is, and
-   *  it can't be changed until Offlane is updated. */
+  /** Set when the switch, or the words of any recording, are a newer
+   *  Offlane's: the search is off, everything in its folder is left as it
+   *  is, and it can't be changed until Offlane is updated. */
   private held = false;
   private problem: string | null = null;
   /** The folder watched, and what stops that. */
@@ -211,6 +235,8 @@ export class SaidIndex {
     deps.database.onErase(() => {
       this.overtake();
       this.settings = { on: false, transcribe: false };
+      // A newer Offlane's files went with the rest.
+      this.held = false;
     });
   }
 
@@ -279,6 +305,23 @@ export class SaidIndex {
     const on = change.on ?? this.settings.on;
     const transcribe = on && (change.transcribe ?? this.settings.transcribe);
     const was = this.settings;
+    // What is kept is read first, whatever the change: words a newer
+    // Offlane wrote hold the search before anything is written or deleted.
+    // Turning it off goes on if they can't be read for another reason, as
+    // off deletes them all; with no folder there is nothing to read.
+    try {
+      if (on || (await this.folderThere())) await this.loaded();
+    } catch (error) {
+      if (this.held) throw new Error(HELD_CHANGE);
+      if (
+        on &&
+        !was.on &&
+        !(error instanceof Overtaken) &&
+        this.problem === null
+      ) {
+        throw error;
+      }
+    }
     this.settings = { on, transcribe };
     if (!on) {
       if (was.on || (await this.folderThere())) await this.removeAll();
@@ -407,45 +450,95 @@ export class SaidIndex {
     return db;
   }
 
-  /** What is kept, read from disk the first time; a file that can't be
-   *  unsealed, or isn't what its name says, is deleted. */
+  /** What is kept, read from disk the first time. A file that can't be
+   *  unsealed, or isn't what its name says, is set aside, and one left
+   *  half-written is deleted. If any is a newer Offlane's, the whole search
+   *  is held instead, and nothing in its folder is touched. */
   private async loaded(): Promise<Map<string, Kept>> {
+    if (this.held) throw new Error(HELD_CHANGE);
     if (this.kept) return this.kept;
-    const db = await this.database();
     const generation = this.generation;
     const names = await readdir(this.folder).catch(() => [] as string[]);
+    // A file sealed in a newer way says so in its first byte, which needs
+    // no key: the search is held even while the key can't be read.
+    const sealedLater: string[] = [];
+    for (const name of names) {
+      if (!KEPT_NAME.test(name)) continue;
+      const first = await firstByte(path.join(this.folder, name));
+      if (first && sealedNewer(first)) sealedLater.push(name);
+    }
+    if (generation !== this.generation) throw new Overtaken();
+    if (sealedLater.length > 0) {
+      this.hold(sealedLater);
+      throw new Error(HELD_CHANGE);
+    }
+    const db = await this.database();
     const kept = new Map<string, Kept>();
-    const bad: string[] = [];
+    const partial: string[] = [];
+    const unreadable: string[] = [];
+    const newer: string[] = [];
     for (const name of names) {
       if (PARTIAL_NAME.test(name)) {
-        bad.push(name);
+        partial.push(name);
         continue;
       }
       if (!KEPT_NAME.test(name)) continue;
       const one = await this.readKept(db, name);
-      if (one) kept.set(name, one);
-      else bad.push(name);
+      if (one === 'newer') newer.push(name);
+      else if (one === 'unreadable') unreadable.push(name);
+      else if (one) kept.set(name, one);
     }
     if (generation !== this.generation) throw new Overtaken();
+    if (newer.length > 0) {
+      this.hold(newer);
+      throw new Error(HELD_CHANGE);
+    }
     if (this.kept) return this.kept;
     this.table = openTable();
     this.kept = kept;
     for (const one of kept.values()) this.index(one);
-    if (bad.length > 0) {
+    if (partial.length > 0 || unreadable.length > 0) {
       await this.serial(async () => {
-        for (const name of bad) {
+        for (const name of partial) {
           await rm(path.join(this.folder, name), { force: true });
+        }
+        for (const name of unreadable) {
+          await setAside(path.join(this.folder, name));
         }
       }).catch(() => {});
     }
     return kept;
   }
 
-  private async readKept(db: LauncherDb, name: string): Promise<Kept | null> {
+  /** Holds the whole search, as words a newer Offlane wrote are kept: it
+   *  is off, and nothing more is read, written, moved or deleted. */
+  private hold(names: string[]): void {
+    for (const name of names) noteNewer(path.join(this.folder, name));
+    this.held = true;
+    this.overtake();
+    this.settings = { on: false, transcribe: false };
+  }
+
+  /** A recording's words as kept; whether its file is a newer Offlane's or
+   *  can't be read; or null if the disk refused it now, which says nothing
+   *  of the file, so it is left. */
+  private async readKept(
+    db: LauncherDb,
+    name: string,
+  ): Promise<Kept | 'newer' | 'unreadable' | null> {
+    let sealed: Buffer;
     try {
-      const raw = JSON.parse(
-        db.unseal(await readFile(path.join(this.folder, name))).toString(),
-      ) as Partial<KeptFile>;
+      sealed = await readFile(path.join(this.folder, name));
+    } catch {
+      return null;
+    }
+    const judged = judgeSealed(sealed, (data) => db.unseal(data), {
+      marker: 'v',
+    });
+    if (judged.state === 'newer') return 'newer';
+    if (judged.state === 'unreadable') return 'unreadable';
+    try {
+      const raw = judged.value as Partial<KeptFile>;
       const item = readSaidItem(raw.item);
       if (
         raw.v !== 1 ||
@@ -455,7 +548,7 @@ export class SaidIndex {
         !item ||
         db.mac(MAC_KIND, raw.key) !== name
       ) {
-        return null;
+        return 'unreadable';
       }
       return {
         name,
@@ -467,7 +560,7 @@ export class SaidIndex {
         slot: null,
       };
     } catch {
-      return null;
+      return 'unreadable';
     }
   }
 
@@ -521,7 +614,8 @@ export class SaidIndex {
         try {
           await this.look();
         } catch (error) {
-          if (!(error instanceof Overtaken)) {
+          // Held, the search is off and the note has been shown already.
+          if (!(error instanceof Overtaken) && !this.held) {
             this.log(
               `The recordings couldn’t be looked at: ${describe(error)}`,
             );
