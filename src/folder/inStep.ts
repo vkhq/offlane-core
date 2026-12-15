@@ -507,15 +507,18 @@ export class FolderInStep {
    * Notes in the catalogue the kinds now in step: those compared or passed
    * by just now, whose working copy could be read throughout, with no
    * deletion of theirs still to finish, and whose count didn't change on
-   * the way. Nothing is noted while the folder isn't in use, or holds a
-   * file that is damaged or needs a newer Offlane, as those must be looked
-   * at again at the next start.
+   * the way, and that hold no file that is damaged or needs a newer
+   * Offlane, as those must be looked at again at the next start. Nothing is
+   * noted while the folder isn't in use.
    */
   async #record(before: ReadonlyMap<Kind, number | null>): Promise<void> {
     if (this.#stopped) return;
     const status = this.#saver.status();
     if (status.state !== 'ready' && status.state !== 'locked') return;
-    if (status.newer > 0 || status.damaged > 0) return;
+    // A kind holding a file that is damaged or needs a newer Offlane is
+    // compared in full at every start, so that file is counted again; the
+    // rest are noted.
+    const notWhole = new Set<string>([...status.newerIn, ...status.damagedIn]);
     const seen = this.#catalogue.seen();
     const folders = new Set([...seen.values()].map((each) => each.folder));
     if (folders.size !== 1) return;
@@ -523,7 +526,12 @@ export class FolderInStep {
     const inStep = new Map<Kind, { count: number; ids: readonly string[] }>();
     for (const [kind, part] of this.#kinds) {
       const count = before.get(kind) ?? null;
-      if (count === null || !seen.has(kind) || this.#unclean.has(kind)) {
+      if (
+        count === null ||
+        !seen.has(kind) ||
+        this.#unclean.has(kind) ||
+        notWhole.has(kind)
+      ) {
         continue;
       }
       if ((this.#removing.get(kind)?.size ?? 0) > 0) continue;

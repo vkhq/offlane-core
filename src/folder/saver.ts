@@ -86,6 +86,7 @@ import {
   type FolderState,
   LOOK_AGAIN_MS,
   LOOKED_AT_AGAIN,
+  isPart,
   paceOf,
   type Part,
   type PrivateState,
@@ -171,6 +172,10 @@ export interface FolderStatus {
   /** Files that couldn't be read or used, and nothing here could replace:
    *  left as they are. */
   damaged: number;
+  /** The parts holding a file that needs a newer Offlane, in order. */
+  newerIn: Part[];
+  /** The parts holding a damaged file, in order. */
+  damagedIn: Part[];
 }
 
 export interface FolderSaverDeps {
@@ -241,6 +246,12 @@ const textOf = (fields: Fields, locked: boolean) =>
   locked ? JSON.stringify(fields) : `${JSON.stringify(fields, null, 2)}\n`;
 
 const keyOf = (part: Part, id: string) => `${part}\u0000${id}`;
+
+/** The parts that files named by keyOf belong to, each once, sorted. */
+const partsOf = (keys: Iterable<string>): Part[] =>
+  [...new Set([...keys].map((key) => key.slice(0, key.indexOf('\u0000'))))]
+    .sort()
+    .filter(isPart);
 
 const isLocked = (part: Part) =>
   isOneFile(part) ? ONE_FILES[part].locked : KINDS[part].locked;
@@ -381,6 +392,8 @@ export class FolderSaver {
       waiting: this.#waiting.size + unnoted,
       newer: this.#newer.size,
       damaged: this.#damaged.size,
+      newerIn: partsOf(this.#newer),
+      damagedIn: partsOf(this.#damaged),
     };
   }
 
@@ -876,7 +889,13 @@ export class FolderSaver {
       return false;
     }
     try {
-      return inStep.passBy(kind, folder.id, side) === true;
+      // Copies, so the hook can only read what the owner holds.
+      return (
+        inStep.passBy(kind, folder.id, {
+          working: new Set(side.working),
+          support: [...side.support],
+        }) === true
+      );
     } catch {
       return false;
     }

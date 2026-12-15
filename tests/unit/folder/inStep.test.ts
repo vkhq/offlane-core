@@ -219,7 +219,7 @@ afterEach(async () => {
 
 /** The disk's work, counting each item's file read. */
 function counting(writer: FolderWriter) {
-  const counts = { loads: 0 };
+  const counts = { loads: 0, paths: [] as string[] };
   return {
     counts,
     writer: {
@@ -230,6 +230,7 @@ function counting(writer: FolderWriter) {
           !relative.endsWith('/contents.json')
         ) {
           counts.loads += 1;
+          counts.paths.push(relative);
         }
         return writer.load(relative, sealing);
       },
@@ -238,7 +239,10 @@ function counting(writer: FolderWriter) {
 }
 
 /** One run of the core: its own clock, owner, catalogue and lists. */
-function run(stores: { links: Store }, more: { aliases?: boolean } = {}) {
+function run(
+  stores: { links: Store; schemes?: Store },
+  more: { aliases?: boolean } = {},
+) {
   const clock = new FakeClock();
   const catalogue = new FolderCatalogue(notes);
   const { writer, counts } = counting(folderOps(root));
@@ -256,12 +260,14 @@ function run(stores: { links: Store }, more: { aliases?: boolean } = {}) {
   const inStep = new FolderInStep({ saver, catalogue, notes });
   const links = new Things('quicklink', stores.links);
   inStep.join(links);
+  const schemes = stores.schemes ? new Things('scheme', stores.schemes) : null;
+  if (schemes) inStep.join(schemes);
   let aliases: Aliases | null = null;
   if (more.aliases) {
     aliases = new Aliases(() => (id) => inStep.listed('quicklink', id));
     inStep.join(aliases);
   }
-  return { clock, saver, inStep, links, aliases, counts };
+  return { clock, saver, inStep, links, schemes, aliases, counts };
 }
 
 const fileOf = (id: string) =>
@@ -719,7 +725,11 @@ describe('Check Folder', () => {
     const report = await first.inStep.check();
     assert.equal(report.newer, 1);
     assert.equal(first.links.search.ids().has('ab12'), false);
-    assert.equal(await exists(path.join(notes, CATALOGUE_FILE)), false);
+    // Its kind is left out of the catalogue, so it is compared again.
+    const catalogue = JSON.parse(
+      await readFile(path.join(notes, CATALOGUE_FILE), 'utf8'),
+    ) as { kinds: Record<string, unknown> };
+    assert.deepEqual(catalogue.kinds, {});
   });
 });
 
@@ -748,6 +758,121 @@ describe('aliases', () => {
     await second.inStep.start();
     await settle(second);
     assert.deepEqual(second.aliases!.shown, { ab12: 'd', zz99: 'z' });
+  });
+});
+
+/** Where an item's file is, relative to the Offlane folder. */
+const relativeOf = (kind: Kind, id: string) => filePath(kind, id)!;
+
+describe('the owner, with and without its hook', () => {
+  /** Two kinds whose files are written, then an owner made as asked. */
+  async function twoKinds(hook?: (kind: Kind) => boolean) {
+    const links = new Store();
+    links.put('ab12', 'Docs');
+    links.put('cd34', 'Mail');
+    const schemes = new Store();
+    schemes.put('ef56', 'Dusk');
+    const first = run({ links, schemes });
+    await first.inStep.start();
+    await settle(first);
+    const asked: Kind[] = [];
+    const clock = new FakeClock();
+    const { writer, counts } = counting(folderOps(root));
+    const saver = new FolderSaver({
+      root,
+      notes,
+      writer,
+      macId: async () => MAC,
+      macKey: { read: async () => null },
+      sealer,
+      clock,
+      inStep: hook && {
+        passBy: (kind, _folder, sides) => {
+          asked.push(kind);
+          // What it is given is a copy: changing it changes nothing.
+          (sides.working as Set<string>).clear();
+          (sides.support as string[]).length = 0;
+          return hook(kind);
+        },
+      },
+    });
+    runs.push({ saver, clock });
+    saver.join(new Things('quicklink', links));
+    saver.join(new Things('scheme', schemes));
+    return { saver, counts, asked };
+  }
+
+  test('without it, every kind is compared as before', async () => {
+    const { saver, counts } = await twoKinds();
+    await rm(fileOf('ab12'));
+    await saver.start();
+    assert.deepEqual(counts.paths.sort(), [
+      relativeOf('quicklink', 'ab12'),
+      relativeOf('quicklink', 'cd34'),
+      relativeOf('scheme', 'ef56'),
+    ]);
+    assert.equal(await titleIn('ab12'), 'Docs');
+  });
+
+  test('with it, only the kinds it vouches for are passed by', async () => {
+    const { saver, counts, asked } = await twoKinds(
+      (kind) => kind === 'quicklink',
+    );
+    await saver.start();
+    assert.deepEqual(asked, ['quicklink', 'scheme']);
+    assert.deepEqual(counts.paths, [relativeOf('scheme', 'ef56')]);
+    assert.equal(saver.status().state, 'ready');
+  });
+
+  test('one that throws passes nothing by', async () => {
+    const { saver, counts } = await twoKinds(() => {
+      throw new Error('Broken.');
+    });
+    await saver.start();
+    assert.equal(counts.loads, 3);
+  });
+});
+
+describe('a kind holding a file this Offlane can’t use', () => {
+  test('is left out of the catalogue, and only it is compared next time', async () => {
+    const links = new Store();
+    links.put('ab12', 'Docs');
+    const schemes = new Store();
+    schemes.put('ef56', 'Dusk');
+    const later = relativeOf('scheme', 'gh78');
+    await mkdir(path.dirname(path.join(root, later)), { recursive: true });
+    await writeFile(
+      path.join(root, later),
+      JSON.stringify({
+        kind: 'scheme',
+        id: 'gh78',
+        format: 9,
+        needs: 9,
+        changed: 5,
+        value: { title: 'Later' },
+      }),
+    );
+    const first = run({ links, schemes });
+    await first.inStep.start();
+    await settle(first);
+    const status = first.saver.status();
+    assert.equal(status.newer, 1);
+    assert.deepEqual(status.newerIn, ['scheme']);
+    assert.deepEqual(status.damagedIn, []);
+    const catalogue = JSON.parse(
+      await readFile(path.join(notes, CATALOGUE_FILE), 'utf8'),
+    ) as { kinds: Record<string, unknown> };
+    assert.deepEqual(Object.keys(catalogue.kinds), ['quicklink']);
+
+    const second = run({ links, schemes });
+    await second.inStep.start();
+    assert.deepEqual(second.counts.paths.sort(), [
+      relativeOf('scheme', 'ef56'),
+      later,
+    ]);
+    // Counted again, as it was compared.
+    assert.equal(second.saver.status().newer, 1);
+    assert.equal(second.schemes!.search.ids().has('gh78'), false);
   });
 });
 
