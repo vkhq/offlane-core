@@ -587,11 +587,9 @@ export class FolderSaver {
         (id) => !side.working.has(id) && !this.#deleted.get(kind.kind)?.has(id),
       ),
     );
-    const snapshotted =
-      takingIn.length === 0 ||
-      (await this.#snapshot(takingIn.map(([kind]) => kind)));
+    const mayTakeIn = this.#snapshotOnce(takingIn.map(([kind]) => kind));
     for (const [kind, side] of sides) {
-      await this.#compare(kind, side, snapshotted);
+      await this.#compare(kind, side, mayTakeIn);
     }
     this.#savedAt = this.#clock.now();
   }
@@ -601,10 +599,16 @@ export class FolderSaver {
     if (KINDS[kind.kind].locked && !this.#key) return;
     const side = await this.#sides(kind);
     if (!side) return;
-    const takesIn = side.support.some(
-      (id) => !side.working.has(id) && !this.#deleted.get(kind.kind)?.has(id),
-    );
-    await this.#compare(kind, side, !takesIn || (await this.#snapshot([kind])));
+    await this.#compare(kind, side, this.#snapshotOnce([kind]));
+  }
+
+  /** What makes a snapshot of `kinds` the first time something is about to
+   *  be taken in, and says whether it was made. A file that is only left
+   *  as it is (a later Offlane's, or damaged) makes none, so it can't push
+   *  the snapshots that matter out of the few kept at every start. */
+  #snapshotOnce(kinds: FolderKind[]): () => Promise<boolean> {
+    let made: Promise<boolean> | null = null;
+    return () => (made ??= this.#snapshot(kinds));
   }
 
   /** What each side has of one kind; null where the working copy can't be
@@ -636,7 +640,7 @@ export class FolderSaver {
   async #compare(
     kind: FolderKind,
     side: { working: Set<string>; support: string[] },
-    mayTakeIn: boolean,
+    mayTakeIn: () => Promise<boolean>,
   ): Promise<void> {
     const deleted = this.#deleted.get(kind.kind) ?? new Set<string>();
     const ids = new Set([...side.working, ...deleted, ...side.support]);
@@ -647,19 +651,23 @@ export class FolderSaver {
         : deleted.has(id)
           ? 'deleted'
           : 'absent';
-      if (working === 'absent' && !mayTakeIn) continue;
+      const key = keyOf(kind.kind, id);
+      const waited = this.#waiting.get(key);
       try {
         // Made again since it was deleted: the note is let go, so the file
         // is never deleted for it later.
         if (working === 'present' && deleted.has(id)) {
           await this.#unnote(kind.kind, id);
         }
-        await this.#settle(kind, id, working);
+        await this.#settle(kind, id, working, mayTakeIn);
       } catch (error) {
         if (!this.#oneFile(error, kind.kind, id)) throw error;
       }
-      // A change waiting for this item was just written with it.
-      if (working !== 'absent') this.#waiting.delete(keyOf(kind.kind, id));
+      // A change waiting for this item was just written with it, unless it
+      // was made while the file was being written, as it then waits anew.
+      if (working !== 'absent' && this.#waiting.get(key) === waited) {
+        this.#waiting.delete(key);
+      }
     }
   }
 
@@ -749,6 +757,7 @@ export class FolderSaver {
     kind: FolderKind,
     id: string,
     working: 'present' | 'absent' | 'deleted',
+    mayTakeIn: () => Promise<boolean> = async () => false,
   ): Promise<void> {
     const relative = filePath(kind.kind, id);
     if (!relative) return;
@@ -821,6 +830,8 @@ export class FolderSaver {
         break;
       case 'take-in': {
         if (!found.item || !found.understood) break;
+        // Never without a snapshot of the working copy first.
+        if (!(await mayTakeIn())) break;
         await kind.takeIn(id, found.understood, found.item.envelope.changed);
         break;
       }

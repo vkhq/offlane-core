@@ -368,6 +368,55 @@ describe('comparing at start', () => {
     );
   });
 
+  test('a change made while the comparison writes it is saved too', async () => {
+    const links = new MemoryKind('quicklink');
+    links.put('ab12', 'Old');
+    const disk = folderOps(root);
+    let saver: FolderSaver | null = null;
+    const writer: FolderWriter = {
+      ...disk,
+      async save(relative, text, sealing) {
+        const result = await disk.save(relative, text, sealing);
+        if (
+          relative.includes('ab12') &&
+          links.items.get('ab12')?.changed === 1
+        ) {
+          links.put('ab12', 'New', 2);
+          saver?.changed('quicklink', 'ab12');
+        }
+        return result;
+      },
+    };
+    saver = make([links], { writer }).saver;
+    await saver.start();
+    assert.equal(saver.status().waiting, 1);
+    clock.advance(2_000);
+    await saver.idle();
+    assert.equal(await titleOf('quicklink', 'ab12'), 'New');
+  });
+
+  test('a file only left as it is makes no snapshot', async () => {
+    await plant(
+      'quicklink',
+      'cd34',
+      envelope(
+        'quicklink',
+        'cd34',
+        { title: 'Later' },
+        { format: 3, needs: 3 },
+      ),
+    );
+    await plant('quicklink', 'ef56', { kind: 'quicklink' });
+    const links = new MemoryKind('quicklink');
+    links.put('ab12', 'Here');
+    for (let at = 0; at < 3; at += 1) {
+      clock.advance(1_000);
+      await make([links]).saver.start();
+    }
+    assert.deepEqual(await listSnapshots(notes), []);
+    assert.deepEqual(links.taken, []);
+  });
+
   test('a deletion is kept noted across a stop, and never taken back', async () => {
     const links = new MemoryKind('quicklink');
     links.put('ab12', 'To go');
