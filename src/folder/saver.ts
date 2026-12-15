@@ -17,7 +17,9 @@
 // change made here is written, a file is deleted only for a deletion the
 // person made here, and what the working copy lacks is taken back from the
 // folder, after a snapshot of the working copy. After each save it writes
-// `contents.json` again, a count of what each part holds.
+// `contents.json` again, a count of what each part holds. A kind this Mac's
+// catalogue says is in step, with nothing of it changed on either side, is
+// passed by at a comparison (./catalogue.ts).
 //
 // Deletions are noted on this Mac before they are acted on, and the note is
 // kept until each file is gone, so a stop at any moment can't bring a
@@ -142,6 +144,19 @@ export interface FolderOneFile {
   takeIn(value: Fields, changed: number): Promise<void>;
 }
 
+/** Which kinds are already in step with the folder, so a comparison can
+ *  pass them by (./catalogue.ts). */
+export interface KindsInStep {
+  /** Whether nothing of `kind` changed on either side since it was last in
+   *  step with folder `folder`: asked once its two sides are listed, and
+   *  only when no deletion of it is waiting. */
+  passBy(
+    kind: Kind,
+    folder: string,
+    sides: { working: ReadonlySet<string>; support: readonly string[] },
+  ): boolean;
+}
+
 /** How the folder stands, for Settings. */
 export interface FolderStatus {
   state: FolderState;
@@ -173,6 +188,9 @@ export interface FolderSaverDeps {
   sealer: KeySealer;
   /** Whether the working copy as a whole can be read. */
   workingCopy?: () => WorkingCopy;
+  /** Which kinds a comparison can pass by. Not given, every kind is
+   *  compared each time. */
+  inStep?: KindsInStep;
   /** The most deletions kept noted at once; for tests. */
   maxNoted?: number;
   clock?: Clock;
@@ -790,7 +808,7 @@ export class FolderSaver {
     >();
     for (const kind of kinds) {
       const found = await this.#sides(kind);
-      if (found) sides.set(kind, found);
+      if (found && !this.#passBy(kind.kind, found)) sides.set(kind, found);
     }
     const takingIn = [...sides].filter(([kind, side]) =>
       side.support.some(
@@ -819,7 +837,9 @@ export class FolderSaver {
     if (!this.#writable(kind.kind)) return;
     const side = await this.#sides(kind);
     if (!side) return;
-    await this.#compare(kind, side, this.#snapshotOnce([kind]));
+    if (!this.#passBy(kind.kind, side)) {
+      await this.#compare(kind, side, this.#snapshotOnce([kind]));
+    }
     await this.#writeContents();
   }
 
@@ -837,6 +857,29 @@ export class FolderSaver {
   #snapshotOnce(parts: (FolderKind | FolderOneFile)[]): () => Promise<boolean> {
     let made: Promise<boolean> | null = null;
     return () => (made ??= this.#snapshot(parts));
+  }
+
+  /** Whether a kind is in step with the folder and need not be compared
+   *  now. Never while a deletion of it is waiting, as that must be made. */
+  #passBy(
+    kind: Kind,
+    side: { working: Set<string>; support: string[]; noted: Set<string> },
+  ): boolean {
+    const inStep = this.#deps.inStep;
+    const folder = this.#folder;
+    if (!inStep || !folder) return false;
+    if (
+      side.noted.size > 0 ||
+      (this.#deleted.get(kind)?.size ?? 0) > 0 ||
+      (this.#unnoted.get(kind)?.size ?? 0) > 0
+    ) {
+      return false;
+    }
+    try {
+      return inStep.passBy(kind, folder.id, side) === true;
+    } catch {
+      return false;
+    }
   }
 
   /** What each side has of one kind; null where the working copy can't be
