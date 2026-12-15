@@ -485,7 +485,10 @@ export class AppIndex {
     private readonly filePath: string,
     options: AppIndexOptions = {},
   ) {
-    this.file = new JsonFile<AppIndexData>(filePath);
+    // Its form says "v", so one a newer Offlane wrote isn't read as none.
+    this.file = new JsonFile<AppIndexData>(filePath, undefined, {
+      marker: 'v',
+    });
     this.roots = options.roots ?? defaultRoots();
     this.scan = options.scan ?? ((roots) => scanApps(roots));
     this.onChange = options.onChange;

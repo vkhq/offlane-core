@@ -21,39 +21,61 @@ import { after, beforeEach, describe, test } from 'node:test';
 
 import sharp from 'sharp';
 
+import { createAccountService } from '../../src/account';
+import { CLOUD_PROJECTS } from '../../src/account/cloud';
+import type { RestFetch } from '../../src/account/firebaseRest';
+import {
+  SESSION_FILE,
+  type SessionSealer,
+  STATE_FILE,
+} from '../../src/account/session';
+import { SYNC_FILE } from '../../src/account/sync';
 import { AgendaStore } from '../../src/agenda/store';
 import { EventAlerts } from '../../src/agenda/alerts';
 import { BreakNudges } from '../../src/breaks/nudges';
 import { CaptureStore } from '../../src/capture/store';
+import { DownloadManager } from '../../src/downloads/manager';
+import { ExternalTools } from '../../src/engine/external';
 import { GrantStore } from '../../src/grants/store';
 import { LauncherDatabase } from '../../src/launcher/database';
 import {
   EDGE_TRAY_FILE,
   type KeySealer,
+  RECORDING_WORDS_DIR,
   SHELF_FILE,
 } from '../../src/launcher/db';
+import { Backups } from '../../src/launcher/features/backup';
 import type { NoteWindow } from '../../src/launcher/notify';
+import { AppIndex } from '../../src/launcher/providers/apps';
 import { LauncherStore } from '../../src/launcher/store';
+import { Views } from '../../src/launcher/views';
+import { MeetingNotesMaker } from '../../src/meetings/notes';
 import { NotesFolder } from '../../src/notes/folder';
 import { ProjectStore } from '../../src/projects/store';
 import { EdgeTrayFile } from '../../src/launcher/edgeTrayFile';
 import { ShelfFile } from '../../src/launcher/shelfFile';
 import { reencodePng, SignatureStore } from '../../src/pdf/signatures';
+import { RecordingsLibrary } from '../../src/recordings/library';
+import { SaidIndex } from '../../src/recordings/saidIndex';
 import { emptyState, RulesFile } from '../../src/rules/file';
 import { Tweaks } from '../../src/tweaks';
 import type { TweakModule } from '../../src/tweaks';
 import { JsonFile } from '../../src/storage/json-file';
 import {
   HELD_CHANGE,
+  isAsideOf,
   judgeSealed,
   judgeText,
   judgeValue,
   newerFiles,
   openKeptSync,
   sealedNewer,
+  setAside,
+  setAsideSync,
 } from '../../src/storage/kept';
 import { SettingsStore } from '../../src/storage/settings';
 import { ToolSettings } from '../../src/storage/tool-settings';
+import { ToolQueue } from '../../src/tools/queue';
 import { markUsageAsked, readConsent } from '../../src/usage/consent';
 
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'offlane-kept-')));
@@ -186,6 +208,34 @@ describe('reading a kept file', () => {
     assert.equal(told, 0);
   });
 
+  test('two set aside in one millisecond are both kept, and no copy is replaced', async () => {
+    const dir = newDir();
+    const file = path.join(dir, 'a.json');
+    const now = () => 42;
+    // A copy from before, with the name the first would have.
+    writeFileSync(path.join(dir, 'a.json.unreadable-42'), 'from before');
+    writeFileSync(file, 'first');
+    assert.equal(setAsideSync(file, now).state, 'setAside');
+    writeFileSync(file, 'second');
+    assert.equal((await setAside(file, now)).state, 'setAside');
+    writeFileSync(file, '{"v":1');
+    assert.equal(openKeptSync(file, { marker: 'v' }, now).state, 'setAside');
+    const copies = Object.fromEntries(
+      readdirSync(dir)
+        .sort()
+        .map((name) => [name, readFileSync(path.join(dir, name), 'utf8')]),
+    );
+    assert.deepEqual(copies, {
+      'a.json.unreadable-42': 'from before',
+      'a.json.unreadable-42-2': 'first',
+      'a.json.unreadable-42-3': 'second',
+      'a.json.unreadable-42-4': '{"v":1',
+    });
+    for (const name of Object.keys(copies)) {
+      assert.equal(isAsideOf(name, 'a.json'), true);
+    }
+  });
+
   test('one that isn’t there is missing, and one in a file’s place too', () => {
     const dir = newDir();
     assert.equal(openKeptSync(path.join(dir, 'none.json')).state, 'missing');
@@ -250,6 +300,136 @@ const signaturePng = () =>
     ])
     .png()
     .toBuffer();
+
+/** The account service, signed in through a made-up sign-in service whose
+ *  documents are all missing; tests need no network. */
+const ACCOUNT_SEALER: SessionSealer = {
+  available: async () => true,
+  encrypt: async (text) => Buffer.from(Buffer.from(text).toString('hex')),
+  decrypt: async (data) => Buffer.from(data.toString(), 'hex').toString(),
+};
+
+const accountFetch: RestFetch = async (url) => {
+  const answer = (body: unknown, status = 200) => ({
+    ok: status < 300,
+    status,
+    text: async () => JSON.stringify(body),
+  });
+  const { hostingBase } = CLOUD_PROJECTS.staging;
+  if (url === `${hostingBase}/api/exchangeDesktopCode`)
+    return answer({ customToken: 'custom-token-Zr8.made-up' });
+  if (url.includes('accounts:signInWithCustomToken'))
+    return answer({
+      idToken: 'id-token-Kp3.made-up',
+      refreshToken: 'refresh-Vw5',
+      expiresIn: '3600',
+    });
+  if (url.includes('accounts:lookup'))
+    return answer({ users: [{ localId: 'uidOne', emailVerified: true }] });
+  if (url.includes('/token'))
+    return answer({
+      id_token: 'id-token-Kp3.made-up',
+      refresh_token: 'refresh-Vw5',
+      expires_in: '3600',
+      user_id: 'uidOne',
+    });
+  if (url.endsWith(':commit')) return answer({ writeResults: [{}] });
+  if (url.includes('/documents/'))
+    return answer({ error: { status: 'NOT_FOUND' } }, 404);
+  throw new Error('Not part of this test.');
+};
+
+/** A start, a sign-in (or a look, if someone is signed in) and a quit. */
+async function accountCycle(dir: string) {
+  const service = createAccountService({
+    config: { ...CLOUD_PROJECTS.staging, accounts: 'on' },
+    dir: path.join(dir, 'account'),
+    sealer: ACCOUNT_SEALER,
+    fetch: accountFetch,
+    device: () => ({
+      os: 'macOS 15.4.1',
+      arch: 'arm64',
+      appVersion: '1.2.3',
+      coreVersion: '1.7.0',
+    }),
+    onState: () => {},
+    now: () => 1_800_000_000_000,
+    timers: { set: () => 0, clear: () => {} },
+  });
+  try {
+    await service.start();
+    await service.settled();
+    if (service.state().kind === 'signedIn') {
+      await service.refresh();
+    } else {
+      const { url } = service.signIn();
+      const state = new URL(url).searchParams.get('state');
+      await service.finishSignIn({ code: 'handback-code-Jq4_made-up', state });
+    }
+    await service.settled();
+  } finally {
+    service.stop();
+  }
+}
+
+/** A recording, as a source offers it to the recording search. */
+const spoken = {
+  key: 'a',
+  source: 'library' as const,
+  title: 'A',
+  print: 'print-a',
+  modified: 1,
+  read: async () => [{ at: 0, text: 'words said' }],
+};
+
+/** A start, the search turned on and a look, and a quit. */
+async function searchCycle(dir: string) {
+  const index = new SaidIndex({
+    dir,
+    database: new LauncherDatabase({ dir, sealer }),
+    sources: { look: async () => ({ candidates: [spoken], unread: [] }) },
+    log: () => {},
+  });
+  try {
+    await index.start();
+    await index.set({ on: true });
+    await index.changed();
+  } finally {
+    index.stop();
+  }
+}
+
+/** The first file of a recording's words in the search's folder. */
+const wordsFile = (dir: string) => {
+  const folder = path.join(dir, RECORDING_WORDS_DIR);
+  const name = readdirSync(folder).find((one) => /^[0-9a-f]{64}$/.test(one));
+  return path.join(folder, name ?? 'none');
+};
+
+/** A file written as an earlier run left it, if there is none. */
+const seed = (file: string, text: string) => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  try {
+    writeFileSync(file, text, { flag: 'wx' });
+  } catch {
+    // One is there already, whole or not: it is what is tested.
+  }
+};
+
+/** A finished run of a tool, as the queue keeps them. */
+const run = (id: string) => ({
+  job: {
+    id,
+    toolId: 'trim-video',
+    status: 'failed',
+    createdAt: Number(id.replace(/\D/g, '')) || 1,
+    error: 'It failed.',
+  },
+  inputs: [],
+  outputs: [],
+});
+
+const asIs = <T>(value: unknown) => value as T;
 
 /** A kept file, and how the core starts, changes and quits what keeps it. */
 interface Kept {
@@ -491,6 +671,203 @@ const KEPT: Kept[] = [
       const store = new ProjectStore({ dir, database });
       await store.list();
       await store.save({ name: `Project ${(dirs += 1)}` });
+    },
+  },
+  {
+    name: 'launcher/shelf (sealed)',
+    file: (dir) => path.join(dir, SHELF_FILE),
+    newer: Buffer.concat([Buffer.of(2), Buffer.alloc(64, 4)]),
+    cycle: async (dir) => {
+      const database = new LauncherDatabase({ dir, sealer });
+      const shelf = new ShelfFile({ dir, database });
+      await shelf.read();
+      await shelf.write({
+        v: 1,
+        at: (dirs += 1),
+        front: 'com.example.app',
+        apps: [
+          {
+            bundleId: 'com.example.app',
+            name: 'Example',
+            path: '/Applications/Example.app',
+            hidden: false,
+            windows: [],
+          },
+        ],
+      });
+    },
+  },
+  {
+    name: 'account/state.json',
+    file: (dir) => path.join(dir, 'account', STATE_FILE),
+    newer: '{"v":2,"state":{"kind":"somethingNew"}}',
+    cycle: accountCycle,
+  },
+  {
+    name: 'account/session.bin (sealed)',
+    file: (dir) => path.join(dir, 'account', SESSION_FILE),
+    newer: Buffer.from(
+      Buffer.from('{"v":2,"refreshToken":"x","uid":"uidOne"}').toString('hex'),
+    ),
+    cycle: accountCycle,
+  },
+  {
+    name: 'account/sync.json',
+    file: (dir) => path.join(dir, 'account', SYNC_FILE),
+    newer: '{"v":2,"uid":"uidOne","somethingNew":true}',
+    cycle: accountCycle,
+  },
+  {
+    name: 'meeting-notes.json',
+    file: (dir) => path.join(dir, 'meeting-notes.json'),
+    newer: '{"v":2,"on":true}',
+    cycle: async (dir) => {
+      const maker = new MeetingNotesMaker({
+        file: path.join(dir, 'meeting-notes.json'),
+        library: asIs({ fileOf: async () => null }),
+        engines: null,
+        quickAdd: asIs({ add: async () => ({}) }),
+        folder: asIs({ add: async () => ({}) }),
+        pad: () => null,
+        log: () => {},
+      });
+      const { on } = await maker.state();
+      await maker.set(!on);
+    },
+  },
+  {
+    name: 'recording search state.json',
+    file: (dir) => path.join(dir, RECORDING_WORDS_DIR, 'state.json'),
+    newer: '{"needs":2,"on":true}',
+    cycle: searchCycle,
+  },
+  {
+    name: 'recording search words (sealed)',
+    file: wordsFile,
+    newer: Buffer.concat([Buffer.of(2), Buffer.alloc(64, 6)]),
+    cycle: searchCycle,
+  },
+  {
+    name: 'automatic backups automatic.json',
+    file: (dir) => path.join(dir, 'backups', 'automatic.json'),
+    newer: '{"needs":2,"every":"hourly","password":"x","last":null}',
+    cycle: async (dir) => {
+      const views = new Views(() => {});
+      const backups = new Backups(
+        asIs({
+          dir: path.join(dir, 'backups'),
+          sealer,
+          views,
+          scheduler: { list: () => [], schedule: () => {}, cancel: () => {} },
+          now: () => 1_800_000_000_000,
+          cost: 10,
+        }),
+      );
+      const opened = (await backups.automaticForm()) as {
+        kind: string;
+        viewId?: string;
+      };
+      assert.equal(opened.kind, 'push');
+      const result = await views.submit(opened.viewId, {
+        every: 'daily',
+        password: 'correct horse battery',
+      });
+      if (result.kind === 'errors') {
+        throw new Error(Object.values(result.errors).join(' '));
+      }
+    },
+  },
+  {
+    name: 'tools/jobs.json',
+    file: (dir) => path.join(dir, 'tools', 'jobs.json'),
+    newer: '{"needs":2,"runs":[]}',
+    cycle: async (dir) => {
+      const file = path.join(dir, 'tools', 'jobs.json');
+      seed(file, JSON.stringify([run('r2'), run('r1')]));
+      const queue = new ToolQueue({
+        handlers: new Map(),
+        getFfmpeg: () => null,
+        getOutputDir: () => dir,
+        file,
+      });
+      const [first] = queue.list();
+      if (first) queue.remove(first.id);
+      else queue.clearFinished();
+    },
+  },
+  {
+    name: 'downloads jobs.json',
+    file: (dir) => path.join(dir, 'downloads', 'jobs.json'),
+    newer: '{"needs":2,"jobs":[]}',
+    cycle: async (dir) => {
+      const workDir = path.join(dir, 'downloads');
+      seed(
+        path.join(workDir, 'jobs.json'),
+        JSON.stringify([
+          { id: 'd1', url: 'https://example.com/a', status: 'failed' },
+          { id: 'd2', url: 'https://example.com/b', status: 'paused' },
+          { id: 'd3', url: 'https://example.com/c', status: 'paused' },
+        ]),
+      );
+      const manager = new DownloadManager({
+        getBinaries: () => {
+          throw new Error('Not part of this test.');
+        },
+        getSettings: asIs(() => ({})),
+        workDir,
+      });
+      const [first] = manager.list();
+      if (first) manager.remove(first.id);
+      // A quit writes what is waiting, as shutting down does.
+      asIs<{ store: JsonFile<unknown> }>(manager).store.flush();
+    },
+  },
+  {
+    name: 'recordings library',
+    file: (dir) => path.join(dir, 'recordings-library.json'),
+    newer: '{"needs":2,"folder":"/Users/someone/Recordings"}',
+    cycle: async (dir) => {
+      const library = new RecordingsLibrary({
+        file: path.join(dir, 'recordings-library.json'),
+        ffmpeg: () => null,
+        convert: async () => {},
+      } as ConstructorParameters<typeof RecordingsLibrary>[0]);
+      library.setFolder(path.join(dir, `Recordings ${(dirs += 1)}`));
+      library.flush();
+    },
+  },
+  {
+    name: 'external-tools.json',
+    file: (dir) => path.join(dir, 'external-tools.json'),
+    newer: '{"needs":2,"ytdlpEnabled":true}',
+    cycle: async (dir) => {
+      const tools = new ExternalTools({
+        file: path.join(dir, 'external-tools.json'),
+        firstDirs: [],
+      });
+      // Put back as Settings › Toolkits does: it needs no yt-dlp here.
+      tools.reset();
+    },
+  },
+  {
+    name: 'apps index',
+    file: (dir) => path.join(dir, 'apps.json'),
+    newer: '{"v":2,"apps":[{"bundleId":"x"}]}',
+    cycle: async (dir) => {
+      const index = new AppIndex(path.join(dir, 'apps.json'), {
+        roots: [],
+        scan: async () => [
+          {
+            bundleId: 'com.example.app',
+            path: `/Applications/Example ${(dirs += 1)}.app`,
+            name: 'Example',
+            altNames: [],
+            mtime: 1,
+          },
+        ],
+      });
+      await index.refresh();
+      index.close();
     },
   },
 ];

@@ -18,8 +18,14 @@
 // change that would mislead an older one.
 //
 // No Electron import, so unit tests can load it.
-import { readFileSync, renameSync } from 'node:fs';
-import { readFile, rename } from 'node:fs/promises';
+import {
+  existsSync,
+  linkSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+} from 'node:fs';
+import { link, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 /** How a file says which form it is in. */
@@ -129,8 +135,56 @@ export type Opened =
   | { state: 'setAside' };
 
 /** The name a file is set aside under: beside it, and never one in use. */
-export const asideName = (file: string, now: number) =>
-  `${file}.unreadable-${now}`;
+export const asideName = (file: string, now: number, tries = 1) =>
+  tries === 1
+    ? `${file}.unreadable-${now}`
+    : `${file}.unreadable-${now}-${tries}`;
+
+/** How many names in one millisecond are tried before giving up. */
+const ASIDE_TRIES = 100;
+
+/** Moves `file` aside under a name no copy has yet, never replacing one: a
+ *  second file set aside in the same millisecond gets the next name. A link
+ *  is made first, as only it refuses a name that is taken; where the disk
+ *  can't link, a name nothing has is moved to instead. */
+function moveAsideSync(file: string, now: number): void {
+  for (let tries = 1; tries <= ASIDE_TRIES; tries += 1) {
+    const target = asideName(file, now, tries);
+    try {
+      linkSync(file, target);
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === 'EEXIST') continue;
+      if (code === 'ENOENT') throw error;
+      if (existsSync(target)) continue;
+      renameSync(file, target);
+      return;
+    }
+    unlinkSync(file);
+    return;
+  }
+  throw Object.assign(new Error('No free name'), { code: 'EEXIST' });
+}
+
+/** As moveAsideSync, without blocking. */
+async function moveAside(file: string, now: number): Promise<void> {
+  for (let tries = 1; tries <= ASIDE_TRIES; tries += 1) {
+    const target = asideName(file, now, tries);
+    try {
+      await link(file, target);
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === 'EEXIST') continue;
+      if (code === 'ENOENT') throw error;
+      if (existsSync(target)) continue;
+      await rename(file, target);
+      return;
+    }
+    await unlink(file);
+    return;
+  }
+  throw Object.assign(new Error('No free name'), { code: 'EEXIST' });
+}
 
 /** Whether `name`, in a file's folder, is a copy of `base` set aside. */
 export const isAsideOf = (name: string, base: string) =>
@@ -281,7 +335,7 @@ export function openTextSync(
 /** Sets aside a kept file that couldn't be read. */
 export function setAsideSync(file: string, now: () => number = Date.now) {
   try {
-    renameSync(file, asideName(file, now()));
+    moveAsideSync(file, now());
     return judgedAside(file, null);
   } catch (error) {
     return judgedAside(file, error as Error);
@@ -311,7 +365,7 @@ export async function setAside(
   now: () => number = Date.now,
 ): Promise<Opened> {
   try {
-    await rename(file, asideName(file, now()));
+    await moveAside(file, now());
     return judgedAside(file, null);
   } catch (error) {
     return judgedAside(file, error as Error);

@@ -82,11 +82,11 @@ async function writeConsent(dir: string, consent: Consent): Promise<void> {
   );
 }
 
-/** Deletes everything in `dir` but the answer, and any answer set aside
- *  as it couldn't be read: the install id, events waiting to be sent, the
- *  list of those sent, and anything a later version or a crash left
- *  there. Each is tried even if one fails, and the first failure is
- *  thrown. */
+/** Deletes everything in `dir` except the answer and any copy of it set
+ *  aside as it couldn't be read, which both stay: the install id, events
+ *  waiting to be sent, the list of those sent, and whatever else a newer
+ *  version or a crash left there, as clearing is the person's to ask.
+ *  Each is tried even if one fails, and the first failure is thrown. */
 export async function clearUsageData(dir: string): Promise<void> {
   let names: string[];
   try {
