@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import {
   mkdtemp,
   readdir,
+  stat,
   readFile,
   realpath,
   rename,
@@ -25,6 +26,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import type { Fields } from '../../../shared/folder/envelope';
 import type { Kind } from '../../../shared/folder/kinds';
+import type { OneFile } from '../../../shared/folder/oneFiles';
 import {
   KEY_LOCK,
   LOOK_AGAIN_MS,
@@ -34,8 +36,10 @@ import { type DiskSteps, realSteps } from '../../../src/folder/disk';
 import { FOLDER_KEY_BYTES, lockFolderKey } from '../../../src/folder/key';
 import { makeFolder } from '../../../src/folder/place';
 import {
+  DeletionNotNoted,
   DELETIONS_FILE,
   type FolderKind,
+  type FolderOneFile,
   FolderSaver,
   type FolderSaverDeps,
   filePath,
@@ -120,6 +124,30 @@ class MemoryKind implements FolderKind {
   }
 }
 
+/** A part that is one file, its working copy held in memory. It knows
+ *  one field, `theme`. */
+class MemoryFile implements FolderOneFile {
+  item: WorkingItem | null = null;
+  readonly taken: Fields[] = [];
+  constructor(readonly file: OneFile) {}
+  async read() {
+    return this.item;
+  }
+  check(value: Readonly<Fields>): Fields | null {
+    return typeof value.theme === 'string' ? { theme: value.theme } : null;
+  }
+  async takeIn(value: Fields, changed: number) {
+    this.item = { value, changed };
+    this.taken.push(value);
+  }
+  put(theme: string, changed = 1) {
+    this.item = { value: { theme }, changed };
+  }
+}
+
+/** Where a part that is one file is. */
+const partFile = (name: string) => path.join(root, 'support', name);
+
 /** The disk's work, counting what was really written and deleted. */
 function counting(writer: FolderWriter) {
   const counts = { written: 0, removed: 0 };
@@ -127,9 +155,14 @@ function counting(writer: FolderWriter) {
     ...writer,
     async save(relative, text, sealing) {
       const result = await writer.save(relative, text, sealing);
-      // Items' files only: the folder's own file is written when it is
-      // first used here.
-      if (result.written && !relative.endsWith('/folder.json')) {
+      // Items' and parts' files only: the folder's own file is written
+      // when it is first used here, and its count of what it holds after
+      // a save that changed one.
+      if (
+        result.written &&
+        !relative.endsWith('/folder.json') &&
+        !relative.endsWith('/contents.json')
+      ) {
         counts.written += 1;
       }
       return result;
@@ -162,7 +195,7 @@ afterEach(async () => {
 });
 
 function make(
-  kinds: FolderKind[],
+  kinds: (FolderKind | FolderOneFile)[],
   over: Partial<FolderSaverDeps> & { steps?: DiskSteps } = {},
 ) {
   const { writer, counts } = counting(
@@ -986,4 +1019,368 @@ test('the folder and the notes are always given', () => {
   assert.throws(() => new FolderSaver({ ...deps, root: '', notes }));
   assert.throws(() => new FolderSaver({ ...deps, root: 'Offlane', notes }));
   assert.throws(() => new FolderSaver({ ...deps, root, notes: '' }));
+});
+
+describe('when each part is written', () => {
+  test('settings, aliases and this Mac’s own settings: two seconds after the last change', async () => {
+    const parts = (['settings', 'shortcuts', 'thisMac'] as const).map(
+      (file) => new MemoryFile(file),
+    );
+    const { saver, counts } = make(parts);
+    await saver.start();
+    assert.equal(counts.written, 0);
+    for (const part of parts) {
+      part.put('dark');
+      saver.fileChanged(part.file);
+    }
+    clock.advance(1_999);
+    await saver.idle();
+    assert.equal(counts.written, 0);
+    clock.advance(1);
+    await saver.idle();
+    assert.equal(counts.written, 3);
+    for (const name of ['settings.json', 'shortcuts.json', 'this-mac.json']) {
+      const fields = JSON.parse(await readFile(partFile(name), 'utf8'));
+      assert.deepEqual(fields.value, { theme: 'dark' }, name);
+    }
+  });
+
+  test('History: at once when a run ends, or a minute after its last change', async () => {
+    await setPassword();
+    const history = new MemoryKind('history');
+    const { saver, counts } = make([history]);
+    await saver.start();
+
+    // Nothing signals: a minute after the last change.
+    history.put('2026-12-15', 'One run');
+    saver.changed('history', '2026-12-15');
+    clock.advance(59_999);
+    await saver.idle();
+    assert.equal(counts.written, 0);
+    clock.advance(1);
+    await saver.idle();
+    assert.equal(counts.written, 1);
+
+    // A run ends: written at once.
+    history.put('2026-12-15', 'Two runs', 2);
+    saver.changed('history', '2026-12-15');
+    clock.advance(1_000);
+    await saver.idle();
+    assert.equal(counts.written, 1);
+    saver.runEnded('history');
+    clock.advance(0);
+    await saver.idle();
+    assert.equal(counts.written, 2);
+    assert.equal(saver.status().waiting, 0);
+
+    // Only History is saved so: another kind still waits.
+    const links = new MemoryKind('quicklink');
+    saver.join(links);
+    await saver.idle();
+    links.put('ab12', 'x');
+    saver.changed('quicklink', 'ab12');
+    saver.runEnded('quicklink');
+    clock.advance(0);
+    await saver.idle();
+    assert.equal(counts.written, 2);
+    clock.advance(2_000);
+    await saver.idle();
+    assert.equal(counts.written, 3);
+  });
+
+  test('learnt ranking: at most every fifteen minutes, and as Offlane quits', async () => {
+    await setPassword();
+    const learnt = new MemoryFile('learnt');
+    const { saver, counts } = make([learnt]);
+    await saver.start();
+
+    learnt.put('one');
+    saver.fileChanged('learnt');
+    clock.advance(0);
+    await saver.idle();
+    assert.equal(counts.written, 1);
+
+    // Changes that never stop still write no more often.
+    for (let minute = 1; minute < 15; minute += 1) {
+      learnt.put(`rank ${minute}`, minute);
+      saver.fileChanged('learnt');
+      clock.advance(60_000);
+      await saver.idle();
+      assert.equal(counts.written, 1, `minute ${minute}`);
+    }
+    clock.advance(60_000);
+    await saver.idle();
+    assert.equal(counts.written, 2);
+    assert.equal(saver.status().waiting, 0);
+
+    // Quitting saves it whatever its wait.
+    learnt.put('at quit', 99);
+    saver.fileChanged('learnt');
+    await saver.stop();
+    assert.equal(counts.written, 3);
+  });
+});
+
+describe('a part that is one file', () => {
+  test('written whole and private, readable where it should be, with what it doesn’t know kept', async () => {
+    const settings = new MemoryFile('settings');
+    await writeFile(
+      partFile('settings.json'),
+      JSON.stringify({
+        file: 'settings',
+        format: 1,
+        needs: 1,
+        changed: 5,
+        value: { theme: 'dark', laterSetting: 7 },
+        laterKey: true,
+      }),
+    );
+    settings.put('light', 9);
+    const { saver } = make([settings]);
+    await saver.start();
+    const text = await readFile(partFile('settings.json'), 'utf8');
+    assert.deepEqual(JSON.parse(text), {
+      file: 'settings',
+      format: 1,
+      needs: 1,
+      changed: 9,
+      value: { theme: 'light', laterSetting: 7 },
+      laterKey: true,
+    });
+    assert.equal((await stat(partFile('settings.json'))).mode & 0o777, 0o600);
+    // Nothing beside it.
+    assert.deepEqual(
+      (await readdir(path.join(root, 'support'))).filter((name) =>
+        name.startsWith('.'),
+      ),
+      [],
+    );
+  });
+
+  test('learnt ranking is locked, and waits for a password', async () => {
+    const learnt = new MemoryFile('learnt');
+    learnt.put('secret ranking');
+    const first = make([learnt]);
+    await first.saver.start();
+    first.saver.fileChanged('learnt');
+    await first.saver.saveNow();
+    await assert.rejects(readFile(partFile('learnt.locked')));
+    assert.equal(clock.timers.size, 0);
+
+    await setPassword();
+    const second = make([learnt]);
+    await second.saver.start();
+    const bytes = await readFile(partFile('learnt.locked'));
+    assert.doesNotMatch(bytes.toString('latin1'), /secret|ranking|theme/);
+    // Sealed for its place: opened again, nothing is written.
+    const third = make([learnt]);
+    await third.saver.start();
+    assert.equal(third.counts.written, 0);
+  });
+
+  test('taken in from the folder where this Mac has none, after a snapshot', async () => {
+    const shortcuts = new MemoryFile('shortcuts');
+    const settings = new MemoryFile('settings');
+    settings.put('mine');
+    await writeFile(
+      partFile('shortcuts.json'),
+      JSON.stringify({
+        file: 'shortcuts',
+        format: 1,
+        needs: 1,
+        changed: 5,
+        value: { theme: 'theirs' },
+      }),
+    );
+    const { saver } = make([shortcuts, settings]);
+    await saver.start();
+    assert.deepEqual(shortcuts.taken, [{ theme: 'theirs' }]);
+    const names = await listSnapshots(notes);
+    assert.equal(names.length, 1);
+    const { items } = await readSnapshot(notes, names[0], sealer);
+    assert.deepEqual(
+      items.map((item) => [item.kind, item.id]),
+      [['settings', 'whole']],
+    );
+  });
+
+  test('another part’s file in its place, or one that isn’t sound, is left and counted', async () => {
+    const settings = new MemoryFile('settings');
+    const shortcuts = new MemoryFile('shortcuts');
+    await writeFile(
+      partFile('settings.json'),
+      JSON.stringify({
+        file: 'shortcuts',
+        format: 1,
+        needs: 1,
+        changed: 5,
+        value: { theme: 'x' },
+      }),
+    );
+    await writeFile(partFile('shortcuts.json'), '{ not whole');
+    const before = await snapshotOf(root);
+    const { saver } = make([settings, shortcuts]);
+    await saver.start();
+    assert.equal(saver.status().damaged, 2);
+    assert.deepEqual(settings.taken, []);
+    const after = await snapshotOf(root);
+    for (const name of ['support/settings.json', 'support/shortcuts.json']) {
+      assert.equal(after.get(name), before.get(name), name);
+    }
+  });
+
+  test('what a stop left half-written beside it is cleared away, and nothing else', async () => {
+    const settings = new MemoryFile('settings');
+    const half = partFile('.settings.json.0123456789ab.tmp');
+    const other = partFile('.ignore.0123456789ab.tmp');
+    await writeFile(half, 'half');
+    await writeFile(other, 'not ours');
+    const { saver } = make([settings]);
+    await saver.start();
+    await assert.rejects(readFile(half));
+    assert.equal(await readFile(other, 'utf8'), 'not ours');
+  });
+});
+
+describe('contents.json', () => {
+  const contents = async () =>
+    JSON.parse(await readFile(partFile('contents.json'), 'utf8')) as Fields;
+
+  test('says what each part holds, made again at each save', async () => {
+    const links = new MemoryKind('quicklink');
+    const settings = new MemoryFile('settings');
+    links.put('ab12', 'One');
+    links.put('cd34', 'Two');
+    settings.put('dark');
+    const { saver } = make([links, settings]);
+    await saver.start();
+    assert.deepEqual((await contents()).parts, {
+      quicklinks: 2,
+      'settings.json': 1,
+    });
+
+    links.put('ef56', 'Three');
+    saver.changed('quicklink', 'ef56');
+    await saver.saveNow();
+    assert.deepEqual((await contents()).parts, {
+      quicklinks: 3,
+      'settings.json': 1,
+    });
+
+    links.items.delete('ab12');
+    await saver.deleted('quicklink', 'ab12');
+    await saver.saveNow();
+    assert.equal(((await contents()).parts as Fields).quicklinks, 2);
+  });
+
+  test('keeps the count of a locked part it can’t see now', async () => {
+    await writeFile(
+      partFile('contents.json'),
+      JSON.stringify({ format: 1, needs: 1, parts: { snippets: 40 } }),
+    );
+    const snippets = new MemoryKind('snippet');
+    const links = new MemoryKind('quicklink');
+    links.put('ab12', 'x');
+    const { saver } = make([snippets, links]);
+    await saver.start();
+    assert.deepEqual((await contents()).parts, {
+      snippets: 40,
+      quicklinks: 1,
+    });
+  });
+
+  test('not written again when nothing changed', async () => {
+    const links = new MemoryKind('quicklink');
+    links.put('ab12', 'x');
+    const first = make([links]);
+    await first.saver.start();
+    const before = await stat(partFile('contents.json'));
+    await rename(partFile('contents.json'), partFile('contents-kept.json'));
+    await rename(partFile('contents-kept.json'), partFile('contents.json'));
+    const second = make([links]);
+    await second.saver.start();
+    const after = await stat(partFile('contents.json'));
+    assert.equal(after.ino, before.ino);
+  });
+});
+
+describe('deletions past the most kept noted', () => {
+  test('refused with words the caller sees, and the file still deleted once there is room', async () => {
+    const links = new MemoryKind('quicklink');
+    for (const id of ['ab12', 'cd34', 'ef56']) links.put(id, id);
+    const { saver } = make([links], { maxNoted: 2 });
+    await saver.start();
+    for (const id of ['ab12', 'cd34', 'ef56']) links.items.delete(id);
+    await saver.deleted('quicklink', 'ab12');
+    await saver.deleted('quicklink', 'cd34');
+    await assert.rejects(saver.deleted('quicklink', 'ef56'), (error) => {
+      assert.ok(error instanceof DeletionNotNoted);
+      assert.doesNotMatch(error.message, /\//);
+      return true;
+    });
+    assert.equal(saver.status().waiting, 3);
+
+    // Not deleted before it is noted.
+    clock.advance(0);
+    await saver.idle();
+    assert.ok(await readFile(fileOf('quicklink', 'ef56')));
+
+    // Compared meanwhile, it is never taken back in; once the others are
+    // gone, it is noted and deleted too.
+    await saver.start();
+    await saver.saveNow();
+    await saver.idle();
+    assert.deepEqual(links.taken, []);
+    for (const id of ['ab12', 'cd34', 'ef56']) {
+      await assert.rejects(readFile(fileOf('quicklink', id)), id);
+    }
+    assert.equal(saver.status().waiting, 0);
+    await assert.rejects(readFile(path.join(notes, DELETIONS_FILE)));
+  });
+
+  test('compared while there is no room: neither taken back in nor deleted', async () => {
+    // A private deletion stays noted while there is no password, so the
+    // note stays full.
+    const snippets = new MemoryKind('snippet');
+    const links = new MemoryKind('quicklink');
+    links.put('ab12', 'x');
+    const { saver } = make([snippets, links], { maxNoted: 1 });
+    await saver.start();
+    await saver.deleted('snippet', 'cd34');
+    links.items.delete('ab12');
+    await assert.rejects(saver.deleted('quicklink', 'ab12'), DeletionNotNoted);
+    await saver.start();
+    await saver.saveNow();
+    assert.deepEqual(links.taken, []);
+    assert.ok(await readFile(fileOf('quicklink', 'ab12')));
+    assert.equal(saver.status().waiting, 1);
+  });
+
+  test('made again before there was room: kept', async () => {
+    const links = new MemoryKind('quicklink');
+    for (const id of ['ab12', 'cd34']) links.put(id, id);
+    const { saver } = make([links], { maxNoted: 1 });
+    await saver.start();
+    links.items.delete('ab12');
+    await saver.deleted('quicklink', 'ab12');
+    await assert.rejects(saver.deleted('quicklink', 'cd34'), DeletionNotNoted);
+    saver.changed('quicklink', 'cd34');
+    await saver.saveNow();
+    await saver.idle();
+    await assert.rejects(readFile(fileOf('quicklink', 'ab12')));
+    assert.ok(await readFile(fileOf('quicklink', 'cd34')));
+  });
+
+  test('a note that can’t be written is said so, and the file still goes', async () => {
+    const links = new MemoryKind('quicklink');
+    links.put('ab12', 'x');
+    // Something that isn't a folder where the notes go.
+    await writeFile(notes, 'not a folder');
+    const { saver } = make([links]);
+    await saver.start();
+    links.items.delete('ab12');
+    await assert.rejects(saver.deleted('quicklink', 'ab12'), DeletionNotNoted);
+    await saver.saveNow();
+    await assert.rejects(readFile(fileOf('quicklink', 'ab12')));
+  });
 });

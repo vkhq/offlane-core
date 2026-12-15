@@ -10,6 +10,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 
 import { isKind } from '../../shared/folder/kinds';
+import { isPart } from '../../shared/folder/saving';
 import { answer, folderOps, type WriterRequest } from './writer';
 
 const port = parentPort;
@@ -24,8 +25,9 @@ function isRequest(value: unknown): value is WriterRequest {
     case 'check':
       return true;
     case 'list':
-    case 'tidy':
       return isKind(request.kind);
+    case 'tidy':
+      return isPart(request.part);
     case 'load':
     case 'remove':
       return typeof request.relative === 'string';

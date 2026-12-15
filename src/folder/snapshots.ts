@@ -17,7 +17,9 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
-import { isItemId, isKind, type Kind } from '../../shared/folder/kinds';
+import { isItemId, isKind } from '../../shared/folder/kinds';
+import { isOneFile, WHOLE } from '../../shared/folder/oneFiles';
+import { isPart, type Part } from '../../shared/folder/saving';
 import type { KeySealer } from '../launcher/db';
 import { FOLDER_KEY_BYTES } from './key';
 import { lockFile, MAX_LOCKED_BYTES, openLocked } from './lockedFile';
@@ -35,16 +37,21 @@ const MAKING = '.making-';
 /** A snapshot's name: when it was made, then a few random characters. */
 const NAME = /^\d{8}T\d{9}Z-[0-9a-f]{8}$/;
 
-/** One item, as its kind gave it. */
+/** One item, as its kind gave it; a part that is one file is one item,
+ *  whose id is WHOLE. */
 export interface SnapshotItem {
-  kind: Kind;
+  kind: Part;
   id: string;
   text: string;
 }
 
+/** Whether `id` can name an item of `part` in a snapshot. */
+const isSnapshotId = (part: Part, id: unknown): id is string =>
+  isOneFile(part) ? id === WHOLE : isKind(part) && isItemId(part, id);
+
 /** The kind a snapshot's sealed file is tied to, so it is never taken for
  *  one of the folder's own. */
-const sealedKind = (kind: Kind) => `snapshot.${kind}`;
+const sealedKind = (kind: Part) => `snapshot.${kind}`;
 
 /** A snapshot's name for a time: sorts as the times do. */
 const nameFor = (at: number) =>
@@ -106,9 +113,9 @@ export async function makeSnapshot(
     const key = randomBytes(FOLDER_KEY_BYTES);
     const wrapped = await sealer.encrypt(key.toString('base64'));
     await writeNew(path.join(making, KEY_FILE), wrapped);
-    const made = new Set<Kind>();
+    const made = new Set<Part>();
     for await (const item of items) {
-      if (!isKind(item.kind) || !isItemId(item.kind, item.id)) continue;
+      if (!isPart(item.kind) || !isSnapshotId(item.kind, item.id)) continue;
       if (!made.has(item.kind)) {
         await mkdir(path.join(making, item.kind), { mode: 0o700 });
         made.add(item.kind);
@@ -184,13 +191,13 @@ export async function readSnapshot(
   let unreadable = 0;
   for (const kind of await readdir(at)) {
     if (kind === KEY_FILE) continue;
-    if (!isKind(kind)) {
+    if (!isPart(kind)) {
       unreadable += 1;
       continue;
     }
     for (const file of await readdir(path.join(at, kind))) {
       const id = file.replace(/\.locked$/, '');
-      if (!file.endsWith('.locked') || !isItemId(kind, id)) {
+      if (!file.endsWith('.locked') || !isSnapshotId(kind, id)) {
         unreadable += 1;
         continue;
       }

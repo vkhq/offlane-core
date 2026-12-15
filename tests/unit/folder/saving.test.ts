@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import { KINDS, type Kind } from '../../../shared/folder/kinds';
+import { ONE_FILES, type OneFile } from '../../../shared/folder/oneFiles';
 import {
   claimFolderFile,
   FOLDER_STATE_WORDS,
@@ -13,9 +14,14 @@ import {
   KEY_LOCK,
   LOOKED_AT_AGAIN,
   PRIVATE_WORDS,
+  contentsFile,
+  contentsName,
+  dueAt,
+  isPart,
+  paceOf,
   readFolderFile,
   SAVE_WAIT_MS,
-  saveWait,
+  SAVED_WHEN_RUN_ENDS,
   stateAtStart,
   stateOfFault,
   USED_BY,
@@ -26,19 +32,115 @@ const FOLDER_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const MAC = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 
 describe('waiting', () => {
-  test('things made by hand wait two seconds, Pad ten, History a minute', () => {
-    for (const kind of Object.keys(KINDS) as Kind[]) {
-      const expected =
-        kind === 'pad' || kind === 'padPicture'
-          ? SAVE_WAIT_MS.typing
-          : kind === 'history'
-            ? SAVE_WAIT_MS.history
-            : SAVE_WAIT_MS.soon;
-      assert.equal(saveWait(kind), expected, kind);
+  test('every row of when the folder is written', () => {
+    // Things made by hand, settings and aliases: soon after the last change.
+    for (const part of [
+      'quicklink',
+      'scheme',
+      'layout',
+      'session',
+      'snippet',
+      'recipe',
+      'rule',
+      'signature',
+      'settings',
+      'shortcuts',
+      'thisMac',
+    ] as const) {
+      assert.deepEqual(paceOf(part), { after: 2_000 }, part);
     }
-    assert.equal(saveWait('snippet'), 2_000);
-    assert.equal(saveWait('pad'), 10_000);
-    assert.equal(saveWait('history'), 60_000);
+    // Pad, while someone is typing.
+    assert.deepEqual(paceOf('pad'), { after: 10_000 });
+    assert.deepEqual(paceOf('padPicture'), { after: 10_000 });
+    // History: a minute after its last change, or when a run ends.
+    assert.deepEqual(paceOf('history'), { after: 60_000 });
+    assert.deepEqual([...SAVED_WHEN_RUN_ENDS], ['history']);
+    // Learnt ranking: at most every fifteen minutes.
+    assert.deepEqual(paceOf('learnt'), { every: 15 * 60_000 });
+    assert.equal(SAVE_WAIT_MS.learnt, 900_000);
+  });
+
+  test('every kind and part has a pace', () => {
+    const parts = [
+      ...(Object.keys(KINDS) as Kind[]),
+      ...(Object.keys(ONE_FILES) as OneFile[]),
+    ];
+    for (const part of parts) {
+      assert.ok(isPart(part), part);
+      const pace = paceOf(part);
+      assert.ok('after' in pace || 'every' in pace, part);
+    }
+    assert.equal(isPart('nothing'), false);
+    assert.equal(isPart('__proto__'), false);
+  });
+
+  test('a wait after a change starts again at each change', () => {
+    const pace = { after: 2_000 };
+    assert.equal(dueAt(pace, 1_000, null, null), 3_000);
+    assert.equal(dueAt(pace, 2_500, 3_000, null), 4_500);
+    assert.equal(dueAt(pace, 2_500, 3_000, 2_000), 4_500);
+  });
+
+  test('a part written at most so often never writes sooner', () => {
+    const pace = { every: 900_000 };
+    // Not written since the start: written now.
+    assert.equal(dueAt(pace, 1_000, null, null), 1_000);
+    // Written a minute ago: not for another fourteen.
+    assert.equal(dueAt(pace, 60_000, null, 0), 900_000);
+    // A change joins the write already waiting, never puts it off.
+    assert.equal(dueAt(pace, 120_000, 900_000, 0), 900_000);
+    // Long after the last write: written now.
+    assert.equal(dueAt(pace, 2_000_000, null, 0), 2_000_000);
+  });
+});
+
+describe('contents.json', () => {
+  test('counts each part by the name it has in the folder', () => {
+    assert.equal(contentsName('quicklink'), 'quicklinks');
+    assert.equal(contentsName('padPicture'), 'pad-pictures');
+    assert.equal(contentsName('settings'), 'settings.json');
+    assert.equal(contentsName('learnt'), 'learnt.locked');
+    assert.deepEqual(
+      contentsFile(
+        null,
+        new Map([
+          ['snippets', 3],
+          ['quicklinks', 2],
+        ]),
+      ),
+      { format: 1, needs: 1, parts: { quicklinks: 2, snippets: 3 } },
+    );
+  });
+
+  test('keeps what it doesn’t count now, and what a later Offlane added', () => {
+    const before = JSON.parse(
+      '{"format":2,"needs":1,"parts":{"pad":10,"quicklinks":1,"widgets":4},"by":"later","__proto__":{"x":1}}',
+    );
+    const after = contentsFile(before, new Map([['quicklinks', 5]]));
+    assert.deepEqual(Object.keys(after), [
+      'format',
+      'needs',
+      'parts',
+      'by',
+      '__proto__',
+    ]);
+    assert.equal(after.format, 2);
+    assert.deepEqual(after.parts, { pad: 10, quicklinks: 5, widgets: 4 });
+    assert.equal(Object.getPrototypeOf(after), Object.prototype);
+    // Nothing in it changes with time, so the same counts are the same
+    // file.
+    assert.deepEqual(
+      JSON.stringify(contentsFile(after, new Map([['quicklinks', 5]]))),
+      JSON.stringify(after),
+    );
+  });
+
+  test('one that isn’t sound is made again', () => {
+    for (const bad of [null, [], 'text', 3, { parts: [] }]) {
+      assert.deepEqual(contentsFile(bad, new Map([['schemes', 1]])).parts, {
+        schemes: 1,
+      });
+    }
   });
 });
 

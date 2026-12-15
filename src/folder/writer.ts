@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the part that saves to the Offlane folder asks of the disk: check the
-// folder, list one kind's files, read one, write one, delete one. Locked
-// files are sealed and opened here too, so what is private crosses to the
-// disk already sealed.
+// folder, list one kind's files, read one, write one, delete one, and clear
+// away what a stop left half-written. Locked files are sealed and opened
+// here too, so what is private crosses to the disk already sealed.
 //
 // The same work is done two ways. `folderOps` does it where it is called,
 // for tests that make a disk full or unplugged at each step. `threadWriter`
@@ -20,6 +20,12 @@ import { Worker } from 'node:worker_threads';
 import { KINDS, type Kind } from '../../shared/folder/kinds';
 import { type ItemFolder, SUPPORT } from '../../shared/folder/layout';
 import {
+  isOneFile,
+  ONE_FILES,
+  type OneFile,
+} from '../../shared/folder/oneFiles';
+import type { Part } from '../../shared/folder/saving';
+import {
   type DiskSteps,
   FolderError,
   type FolderFault,
@@ -35,10 +41,11 @@ import { lockFile, openLocked } from './lockedFile';
 import { checkFolder, type FolderCheck } from './place';
 
 /** What sealing or opening one locked file needs: the folder's key, and
- *  the item the file is, from its place. */
+ *  what the file is, from its place: an item's kind and id, or `file` and
+ *  the name of a part that is one file. */
 export interface Sealing {
   key: Uint8Array;
-  kind: Kind;
+  kind: string;
   id: string;
 }
 
@@ -69,10 +76,10 @@ export interface FolderWriter {
     sealing?: Sealing & { format: number; needs: number },
   ): Promise<{ written: boolean }>;
   remove(relative: string): Promise<void>;
-  /** Clears away what writes of one kind's files left half-done, when a
+  /** Clears away what writes of one part's files left half-done, when a
    *  stop came between writing and swapping in; gives how many. Only ever
    *  called while nothing else writes. */
-  tidy(kind: Kind): Promise<number>;
+  tidy(part: Part): Promise<number>;
   /** Ends the thread, if there is one. Calls after this start it again. */
   close(): Promise<void>;
 }
@@ -134,7 +141,8 @@ export function folderOps(
       return writeSupportFile(root, relative, sealed, steps);
     },
     remove: (relative) => removeSupportFile(root, relative),
-    tidy: (kind) => tidyKind(root, kind),
+    tidy: (part) =>
+      isOneFile(part) ? tidyOneFile(root, part) : tidyKind(root, part),
     close: async () => {},
   };
 }
@@ -143,6 +151,9 @@ export function folderOps(
  *  (see writeSupportFile in ./disk.ts): hidden, then the file's own name,
  *  then twelve random hex digits. */
 const HALF_WRITTEN = /^\..+\.[0-9a-f]{12}\.tmp$/;
+/** How long the end of that name is, after the file's own name: a dot,
+ *  the twelve digits, and `.tmp`. */
+const HALF_WRITTEN_END = '.0123456789ab.tmp'.length;
 
 /**
  * Deletes the half-written files of one kind, in its folder and the
@@ -179,6 +190,33 @@ async function tidyKind(root: string, kind: Kind): Promise<number> {
   }
 }
 
+/**
+ * Deletes what writes of one part that is a single file left half-done at
+ * the top of `support`: only plain files named as a write of that file
+ * names them, so nothing else there is ever touched.
+ */
+async function tidyOneFile(root: string, file: OneFile): Promise<number> {
+  const top = path.join(root, SUPPORT);
+  const name = ONE_FILES[file].name;
+  try {
+    for (const dir of [root, top]) {
+      if (!(await lstat(dir)).isDirectory()) return 0;
+    }
+    let removed = 0;
+    for (const entry of await readdir(top, { withFileTypes: true })) {
+      if (!entry.isFile() || !HALF_WRITTEN.test(entry.name)) continue;
+      // `.settings.json.` then the random part: only this file's own.
+      if (entry.name.slice(1, -HALF_WRITTEN_END) !== name) continue;
+      await unlink(path.join(top, entry.name));
+      removed += 1;
+    }
+    return removed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return 0;
+    throw new FolderError(faultOf(error), { cause: error });
+  }
+}
+
 /** One piece of work, as it is sent to the thread. */
 export type WriterRequest =
   | { id: number; op: 'check' }
@@ -192,7 +230,7 @@ export type WriterRequest =
       sealing?: Sealing & { format: number; needs: number };
     }
   | { id: number; op: 'remove'; relative: string }
-  | { id: number; op: 'tidy'; kind: Kind };
+  | { id: number; op: 'tidy'; part: Part };
 
 /** Its answer. A fault is sent by its name alone: the message is made
  *  again here, so nothing of the disk crosses in words. */
@@ -224,7 +262,7 @@ export async function answer(
         await ops.remove(request.relative);
         break;
       case 'tidy':
-        value = await ops.tidy(request.kind);
+        value = await ops.tidy(request.part);
         break;
     }
     return { id: request.id, ok: true, value };
@@ -312,7 +350,7 @@ export function threadWriter(root: string, file: string): FolderWriter {
     save: (relative, text, sealing) =>
       send({ op: 'save', relative, text, sealing }),
     remove: (relative) => send({ op: 'remove', relative }),
-    tidy: (kind) => send({ op: 'tidy', kind }),
+    tidy: (part) => send({ op: 'tidy', part }),
     async close() {
       const was = worker;
       worker = null;

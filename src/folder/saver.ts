@@ -1,21 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one owner of the Offlane folder: nothing else in the core writes to it.
 //
-// Each kind of thing joins through one small interface (FolderKind): list
-// what the working copy has, read one item, check one read from the folder,
-// and take one in. The owner is told when an item changes or is deleted,
-// waits a moment after the last change (shared/folder/saving.ts), and writes
-// that item's file; a file is written only if what it holds changed. At
-// start, and whenever the folder comes back, it compares the two copies item
-// by item, by the rules in shared/folder/copies.ts: a change made here is
-// written, a file is deleted only for a deletion the person made here, and
-// an item the working copy lacks is taken back from the folder, after a
-// snapshot of the working copy.
+// Each kind of thing with one file for each item joins through one small
+// interface (FolderKind): list what the working copy has, read one item,
+// check one read from the folder, and take one in. A part that is one file
+// at the top of `support` (settings, aliases and the like, learnt ranking,
+// this Mac's own settings) joins through a smaller one (FolderOneFile), and
+// is written by the same steps, so later parts only join and never need an
+// owner of their own.
+//
+// The owner is told when something changes or is deleted, waits as each
+// part's pace says (shared/folder/saving.ts), and writes its file; a file is
+// written only if what it holds changed. History is also written at once
+// when a run ends. At start, and whenever the folder comes back, it compares
+// the two copies file by file, by the rules in shared/folder/copies.ts: a
+// change made here is written, a file is deleted only for a deletion the
+// person made here, and what the working copy lacks is taken back from the
+// folder, after a snapshot of the working copy. After each save it writes
+// `contents.json` again, a count of what each part holds.
 //
 // Deletions are noted on this Mac before they are acted on, and the note is
 // kept until each file is gone, so a stop at any moment can't bring a
-// deleted item back. Changes need no note: the next start's comparison
-// finds whatever wasn't written.
+// deleted item back. One that can't be noted is never dropped: whoever
+// deleted it is told, and it is noted and made once there is room. Changes
+// need no note: the next start's comparison finds whatever wasn't written.
 //
 // Every read and write is handed to a FolderWriter, which in the app does
 // them on a thread of its own, so a slow or unplugged disk never holds up
@@ -36,15 +44,15 @@ import {
   type WorkingCopy,
   decideItem,
 } from '../../shared/folder/copies';
-import { type Fields, MAX_ITEM_BYTES } from '../../shared/folder/envelope';
 import {
-  CHAINS,
-  itemToWrite,
-  type ReadItem,
-  readItem,
-} from '../../shared/folder/forms';
+  type Fields,
+  MAX_ITEM_BYTES,
+  withinDepth,
+} from '../../shared/folder/envelope';
+import { CHAINS, itemToWrite, readItem } from '../../shared/folder/forms';
 import {
   isItemId,
+  isKind,
   itemPath,
   KINDS,
   type Kind,
@@ -56,15 +64,32 @@ import {
   SUPPORT_FILES,
 } from '../../shared/folder/layout';
 import {
+  FILE_CHAINS,
+  isOneFile,
+  ONE_FILES,
+  type OneFile,
+  oneFilePath,
+  oneFileToWrite,
+  readOneFile,
+  sealedName,
+  WHOLE,
+} from '../../shared/folder/oneFiles';
+import {
   claimFolderFile,
+  CONTENTS_PATH,
+  contentsFile,
+  contentsName,
+  dueAt,
   type FolderFile,
   type FolderState,
   LOOK_AGAIN_MS,
   LOOKED_AT_AGAIN,
+  paceOf,
+  type Part,
   type PrivateState,
   QUIT_SAVE_MS,
   readFolderFile,
-  saveWait,
+  SAVED_WHEN_RUN_ENDS,
   stateAtStart,
   stateOfFault,
   WRITES_NOTHING,
@@ -101,6 +126,22 @@ export interface FolderKind {
   takeIn(id: string, value: Fields, changed: number): Promise<void>;
 }
 
+/** How a part that is one file at the top of `support` joins the folder:
+ *  settings, aliases and the like, learnt ranking, and this Mac's own
+ *  settings. Its file is written, sealed where it is locked, waited for
+ *  and compared as an item's is. */
+export interface FolderOneFile {
+  file: OneFile;
+  /** The part as it is now; null where the working copy has none of it
+   *  yet. Throws when it can't be read: then nothing is written for it. */
+  read(): Promise<WorkingItem | null>;
+  /** What this part makes of its file's value, checked field by field, as
+   *  for an item. Null for one it can't use. */
+  check(value: Readonly<Fields>): Fields | null;
+  /** Takes the part into the working copy, as `check` gave it. */
+  takeIn(value: Fields, changed: number): Promise<void>;
+}
+
 /** How the folder stands, for Settings. */
 export interface FolderStatus {
   state: FolderState;
@@ -108,7 +149,7 @@ export interface FolderStatus {
   private: PrivateState;
   /** When something was last written (ms), or null. */
   savedAt: number | null;
-  /** Changes not yet written. */
+  /** Changes and deletions not yet written. */
   waiting: number;
   /** Files that need a newer Offlane: left whole, and not taken in. */
   newer: number;
@@ -132,6 +173,8 @@ export interface FolderSaverDeps {
   sealer: KeySealer;
   /** Whether the working copy as a whole can be read. */
   workingCopy?: () => WorkingCopy;
+  /** The most deletions kept noted at once; for tests. */
+  maxNoted?: number;
   clock?: Clock;
   log?: (line: string) => void;
 }
@@ -141,6 +184,19 @@ export const DELETIONS_FILE = 'deleted.json';
 /** The most deletions noted: far more than are ever waiting. */
 const MAX_NOTED = 100_000;
 const MAX_NOTE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * A deletion that couldn't be noted on this Mac: too many were waiting,
+ * or the note couldn't be written. It is still made, once there is room
+ * in the note and while Offlane runs, but a stop before then would bring
+ * the item back from the folder, so whoever deleted it is told.
+ */
+export class DeletionNotNoted extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DeletionNotNoted';
+  }
+}
 
 const realClock: Clock = {
   now: Date.now,
@@ -161,24 +217,69 @@ export function filePath(kind: Kind, id: string): string | null {
   return `${SUPPORT}/${inner}`;
 }
 
-/** An item's file as text: readable ones laid out for a person to read,
- *  locked ones as small as they can be. */
+/** A file as text: readable ones laid out for a person to read, locked ones
+ *  as small as they can be. */
 const textOf = (fields: Fields, locked: boolean) =>
   locked ? JSON.stringify(fields) : `${JSON.stringify(fields, null, 2)}\n`;
 
-const keyOf = (kind: Kind, id: string) => `${kind}\u0000${id}`;
+const keyOf = (part: Part, id: string) => `${part}\u0000${id}`;
+
+const isLocked = (part: Part) =>
+  isOneFile(part) ? ONE_FILES[part].locked : KINDS[part].locked;
+
+/** A file as it was read: its value in this Offlane's form, when it
+ *  changed, and how to write it again changing only what changed. */
+type Parsed =
+  | {
+      status: 'ok';
+      value: Fields;
+      changed: number;
+      write: (understood: Fields, next: WorkingItem) => Fields | null;
+    }
+  | { status: 'newer' }
+  | { status: 'bad' };
+
+/** One file the owner brings in line: an item's, or a part's that is one
+ *  file. Both are settled by the same steps, so both are written whole,
+ *  privately and only when changed, and sealed where they are locked. */
+interface Target {
+  part: Part;
+  id: string;
+  relative: string;
+  /** What a locked file is sealed as, from its place. */
+  sealedAs: { kind: string; id: string };
+  working(): Promise<WorkingItem | null>;
+  parse(raw: unknown): Parsed;
+  /** The file to write where there is none to keep anything of. */
+  fresh(next: WorkingItem): Fields | null;
+  check(value: Fields): Fields | null;
+  takeIn(value: Fields, changed: number): Promise<void>;
+}
 
 export class FolderSaver {
   readonly #deps: FolderSaverDeps;
   readonly #clock: Clock;
+  readonly #maxNoted: number;
   readonly #kinds = new Map<Kind, FolderKind>();
-  /** Changes and deletions waiting, by kind and id, with when each is due. */
+  readonly #files = new Map<OneFile, FolderOneFile>();
+  /** Changes and deletions waiting, by part and id, with when each is due. */
   readonly #waiting = new Map<
     string,
-    { kind: Kind; id: string; due: number }
+    { part: Part; id: string; due: number }
   >();
+  /** When each file was last written, by part and id, for a part written
+   *  at most so often. */
+  readonly #written = new Map<string, number>();
   /** Deletions noted, by kind: kept on this Mac until each file is gone. */
   #deleted = new Map<Kind, Set<string>>();
+  /** Deletions there wasn't room to note: made once there is. */
+  readonly #unnoted = new Map<Kind, Set<string>>();
+  /** The files the folder holds, by part, as far as they were looked at:
+   *  what `contents.json` counts. */
+  readonly #held = new Map<Part, Set<string>>();
+  /** `contents.json` as it was last read or written; undefined until it is
+   *  read for the folder in use. */
+  #contents: unknown = undefined;
   readonly #newer = new Set<string>();
   readonly #damaged = new Set<string>();
   readonly #listeners = new Set<(status: FolderStatus) => void>();
@@ -209,24 +310,37 @@ export class FolderSaver {
     }
     this.#deps = deps;
     this.#clock = deps.clock ?? realClock;
+    this.#maxNoted = deps.maxNoted ?? MAX_NOTED;
   }
 
-  /** A kind joins the folder. Joined after the start, it is compared at
-   *  once. */
-  join(kind: FolderKind): void {
-    if (this.#kinds.has(kind.kind)) throw new Error('That kind has joined.');
-    this.#kinds.set(kind.kind, kind);
+  /** A kind, or a part that is one file, joins the folder. Joined after
+   *  the start, it is compared at once. */
+  join(part: FolderKind | FolderOneFile): void {
+    if ('file' in part) {
+      if (!isOneFile(part.file)) throw new Error('That isn’t a part.');
+      if (this.#files.has(part.file)) throw new Error('That part has joined.');
+      this.#files.set(part.file, part);
+      if (this.#started) {
+        this.#run(() => this.#compareFile(part)).catch(() => {});
+      }
+      return;
+    }
+    if (!isKind(part.kind)) throw new Error('That isn’t a kind.');
+    if (this.#kinds.has(part.kind)) throw new Error('That kind has joined.');
+    this.#kinds.set(part.kind, part);
     if (this.#started) {
-      this.#run(() => this.#compareKind(kind)).catch(() => {});
+      this.#run(() => this.#compareKind(part)).catch(() => {});
     }
   }
 
   status(): FolderStatus {
+    let unnoted = 0;
+    for (const ids of this.#unnoted.values()) unnoted += ids.size;
     return {
       state: this.#state,
       private: this.#private,
       savedAt: this.#savedAt,
-      waiting: this.#waiting.size,
+      waiting: this.#waiting.size + unnoted,
       newer: this.#newer.size,
       damaged: this.#damaged.size,
     };
@@ -263,38 +377,79 @@ export class FolderSaver {
     return this.start();
   }
 
-  /** An item changed in the working copy. Its file is written a moment
-   *  after its last change. */
+  /** An item changed in the working copy. Its file is written when its
+   *  kind's wait is over (shared/folder/saving.ts). */
   changed(kind: Kind, id: string): void {
     if (this.#stopped || !this.#kinds.has(kind) || !isItemId(kind, id)) return;
     // Made again since it was deleted: it is no longer to be deleted.
+    this.#unnoted.get(kind)?.delete(id);
     if (this.#deleted.get(kind)?.has(id)) {
       this.#unnote(kind, id).catch(() => {
         this.#log('The note of a deletion couldn’t be changed on this Mac.');
       });
     }
-    this.#wait(kind, id, this.#clock.now() + saveWait(kind));
+    this.#change(kind, id);
   }
 
-  /** An item was deleted in Offlane by the person. The deletion is noted on
-   *  this Mac before this settles, and its file goes a moment later. */
+  /** A part that is one file changed in the working copy. */
+  fileChanged(file: OneFile): void {
+    if (this.#stopped || !this.#files.has(file)) return;
+    this.#change(file, WHOLE);
+  }
+
+  /** A run of `kind` ended: what waits of it is written now rather than
+   *  after its wait, for a kind that is saved so (History). */
+  runEnded(kind: Kind): void {
+    if (this.#stopped || !SAVED_WHEN_RUN_ENDS.has(kind)) return;
+    const now = this.#clock.now();
+    let any = false;
+    for (const each of this.#waiting.values()) {
+      if (each.part === kind && each.due > now) {
+        each.due = now;
+        any = true;
+      }
+    }
+    if (any) this.#schedule();
+  }
+
+  /**
+   * An item was deleted in Offlane by the person. The deletion is noted on
+   * this Mac before this settles, and its file goes when its wait is over.
+   * Throws DeletionNotNoted when it couldn't be noted: it is still made,
+   * once there is room, but isn't kept across a stop until then.
+   */
   async deleted(kind: Kind, id: string): Promise<void> {
     if (this.#stopped || !this.#kinds.has(kind) || !isItemId(kind, id)) return;
     let ids = this.#deleted.get(kind);
-    if (!ids) this.#deleted.set(kind, (ids = new Set()));
-    if (!ids.has(id)) {
-      if (this.#notedCount() >= MAX_NOTED) {
-        this.#log('Too many deletions are waiting to be saved.');
-      } else {
-        ids.add(id);
-        // Never thrown to whoever deleted it: the deletion is still made
-        // in a moment, only not kept noted across a stop.
-        await this.#saveNotes().catch(() => {
-          this.#log('The note of a deletion couldn’t be kept on this Mac.');
-        });
+    if (!ids?.has(id)) {
+      if (this.#notedCount() >= this.#maxNoted) {
+        // Kept here and made once there is room in the note, so it is
+        // never acted on without being noted first, nor lost while
+        // Offlane runs; whoever deleted it is told it isn't kept yet.
+        let held = this.#unnoted.get(kind);
+        if (!held) this.#unnoted.set(kind, (held = new Set()));
+        held.add(id);
+        this.#tell();
+        throw new DeletionNotNoted(
+          'Too many deletions are waiting to be saved to the Offlane folder. This one is saved once they are.',
+        );
       }
+      this.#unnoted.get(kind)?.delete(id);
+      if (!ids) this.#deleted.set(kind, (ids = new Set()));
+      ids.add(id);
+      this.#change(kind, id);
+      try {
+        await this.#saveNotes();
+      } catch {
+        // The deletion is still made in a moment, only not kept noted
+        // across a stop, so whoever deleted it is told.
+        throw new DeletionNotNoted(
+          'A deletion couldn’t be noted on this Mac. It is saved to the Offlane folder in a moment.',
+        );
+      }
+      return;
     }
-    this.#wait(kind, id, this.#clock.now() + saveWait(kind));
+    this.#change(kind, id);
   }
 
   /** Settles once all work asked for so far is done. */
@@ -395,17 +550,29 @@ export class FolderSaver {
 
   // ---- Waiting
 
-  /** Whether an item of `kind` can be written now: one that is locked only
+  /** Whether a file of `part` can be written now: one that is locked only
    *  once the folder's key is here. */
-  #writable(kind: Kind): boolean {
-    return !KINDS[kind].locked || this.#key !== null;
+  #writable(part: Part): boolean {
+    return !isLocked(part) || this.#key !== null;
   }
 
-  #wait(kind: Kind, id: string, due: number): void {
+  /** A change to one file: it waits as its part's pace says. */
+  #change(part: Part, id: string): void {
+    const key = keyOf(part, id);
+    const due = dueAt(
+      paceOf(part),
+      this.#clock.now(),
+      this.#waiting.get(key)?.due ?? null,
+      this.#written.get(key) ?? null,
+    );
+    this.#wait(part, id, due);
+  }
+
+  #wait(part: Part, id: string, due: number): void {
     // What is private isn't kept waiting without the key: everything is
     // compared when the key comes, and a deletion is noted meanwhile.
-    if (!this.#writable(kind)) return;
-    this.#waiting.set(keyOf(kind, id), { kind, id, due });
+    if (!this.#writable(part)) return;
+    this.#waiting.set(keyOf(part, id), { part, id, due });
     this.#schedule();
     this.#tell();
   }
@@ -417,7 +584,7 @@ export class FolderSaver {
     let first = Infinity;
     for (const each of this.#waiting.values()) {
       // One that can't be written now would only wake this again at once.
-      if (each.due < first && this.#writable(each.kind)) first = each.due;
+      if (each.due < first && this.#writable(each.part)) first = each.due;
     }
     if (first === Infinity) return;
     const ms = Math.max(0, first - this.#clock.now());
@@ -427,38 +594,44 @@ export class FolderSaver {
     });
   }
 
-  /** Writes every item whose wait is over. */
+  /** Writes every file whose wait is over, then `contents.json`. */
   async #flush(): Promise<void> {
     try {
       if (WRITES_NOTHING.has(this.#state)) return;
-      const now = this.#clock.now();
-      const due = [...this.#waiting.values()]
-        .filter((each) => each.due <= now)
-        .sort((a, b) => a.due - b.due);
-      for (const each of due) {
-        if (this.#stopped) return;
-        const kind = this.#kinds.get(each.kind);
-        // A locked kind waits for the key, and stays waiting.
-        if (!kind || !this.#writable(each.kind)) continue;
-        const key = keyOf(each.kind, each.id);
+      let settled = 0;
+      for (;;) {
+        // Looked at again after each file, as a deletion made there can
+        // make room in the note for one that waited, which is then due.
+        const now = this.#clock.now();
+        const each = [...this.#waiting.values()]
+          .filter((one) => one.due <= now && this.#writable(one.part))
+          .sort((a, b) => a.due - b.due)[0];
+        if (!each || this.#stopped) break;
+        const key = keyOf(each.part, each.id);
         // Taken off before it is written, so a change made meanwhile
         // waits again; put back if the folder stops the write.
-        const was = this.#waiting.get(key);
-        if (was !== each) continue;
         this.#waiting.delete(key);
+        const target = this.#targetOf(each.part, each.id);
+        if (!target) continue;
         try {
-          const noted = this.#deleted.get(each.kind)?.has(each.id) ?? false;
-          await this.#settle(kind, each.id, noted ? 'deleted' : 'present');
+          const working = isOneFile(each.part)
+            ? 'ask'
+            : this.#deleted.get(each.part)?.has(each.id)
+              ? 'deleted'
+              : 'present';
+          await this.#settle(target, working);
+          settled += 1;
         } catch (error) {
           // A fault of the whole folder stops the rest, which waits for it
           // to be back; one of this file alone is counted, and the file is
           // tried again at its next change or the next start.
-          if (!this.#oneFile(error, kind.kind, each.id)) {
+          if (!this.#oneFile(error, each.part, each.id)) {
             if (!this.#waiting.has(key)) this.#waiting.set(key, each);
             throw error;
           }
         }
       }
+      if (settled > 0) await this.#writeContents();
     } finally {
       this.#schedule();
     }
@@ -542,10 +715,13 @@ export class FolderSaver {
       this.#deleted = noted;
       this.#newer.clear();
       this.#damaged.clear();
+      this.#held.clear();
       this.#folder = own.file;
       await this.#saveNotes();
     }
     this.#folder = own.file;
+    // Read anew at each look, as it may have been copied over since.
+    this.#contents = undefined;
     await this.#readKey();
     this.#setState(this.#private === 'locked' ? 'locked' : 'ready');
     await this.#compareAll();
@@ -569,10 +745,13 @@ export class FolderSaver {
     }
   }
 
-  /** Compares every kind, after one snapshot of what will be taken in. */
+  /** Compares every part, after one snapshot of what will be taken in. */
   async #compareAll(): Promise<void> {
-    const kinds = [...this.#kinds.values()].filter(
-      (kind) => !KINDS[kind.kind].locked || this.#key,
+    const kinds = [...this.#kinds.values()].filter((kind) =>
+      this.#writable(kind.kind),
+    );
+    const files = [...this.#files.values()].filter((file) =>
+      this.#writable(file.file),
     );
     const sides = new Map<
       FolderKind,
@@ -587,28 +766,46 @@ export class FolderSaver {
         (id) => !side.working.has(id) && !this.#deleted.get(kind.kind)?.has(id),
       ),
     );
-    const mayTakeIn = this.#snapshotOnce(takingIn.map(([kind]) => kind));
+    // A part that is one file is small, and whether it is taken in is
+    // known only once it is read, so each is in the snapshot, which is
+    // made only if something is taken in.
+    const mayTakeIn = this.#snapshotOnce([
+      ...takingIn.map(([kind]) => kind),
+      ...files,
+    ]);
     for (const [kind, side] of sides) {
       await this.#compare(kind, side, mayTakeIn);
     }
+    for (const file of files) {
+      await this.#compareOne(file, mayTakeIn);
+    }
+    await this.#writeContents();
     this.#savedAt = this.#clock.now();
   }
 
   async #compareKind(kind: FolderKind): Promise<void> {
     if (WRITES_NOTHING.has(this.#state)) return;
-    if (KINDS[kind.kind].locked && !this.#key) return;
+    if (!this.#writable(kind.kind)) return;
     const side = await this.#sides(kind);
     if (!side) return;
     await this.#compare(kind, side, this.#snapshotOnce([kind]));
+    await this.#writeContents();
   }
 
-  /** What makes a snapshot of `kinds` the first time something is about to
-   *  be taken in, and says whether it was made. A file that is only left
+  async #compareFile(file: FolderOneFile): Promise<void> {
+    if (WRITES_NOTHING.has(this.#state)) return;
+    if (!this.#writable(file.file)) return;
+    await this.#compareOne(file, this.#snapshotOnce([file]));
+    await this.#writeContents();
+  }
+
+  /** What makes a snapshot of `parts` the first time something is about
+   *  to be taken in, and says whether it was made. A file that is only left
    *  as it is (a later Offlane's, or damaged) makes none, so it can't push
    *  the snapshots that matter out of the few kept at every start. */
-  #snapshotOnce(kinds: FolderKind[]): () => Promise<boolean> {
+  #snapshotOnce(parts: (FolderKind | FolderOneFile)[]): () => Promise<boolean> {
     let made: Promise<boolean> | null = null;
-    return () => (made ??= this.#snapshot(kinds));
+    return () => (made ??= this.#snapshot(parts));
   }
 
   /** What each side has of one kind; null where the working copy can't be
@@ -634,6 +831,7 @@ export class FolderSaver {
         `The Offlane folder holds more ${kind.kind} files than are read.`,
       );
     }
+    this.#held.set(kind.kind, new Set(listed.ids));
     return { working, support: listed.ids };
   }
 
@@ -643,6 +841,7 @@ export class FolderSaver {
     mayTakeIn: () => Promise<boolean>,
   ): Promise<void> {
     const deleted = this.#deleted.get(kind.kind) ?? new Set<string>();
+    const unnoted = this.#unnoted.get(kind.kind);
     const ids = new Set([...side.working, ...deleted, ...side.support]);
     for (const id of ids) {
       if (this.#stopped) return;
@@ -651,6 +850,11 @@ export class FolderSaver {
         : deleted.has(id)
           ? 'deleted'
           : 'absent';
+      // Deleted by the person but not noted yet: neither taken back in
+      // nor deleted until it is noted.
+      if (working === 'absent' && unnoted?.has(id)) continue;
+      const target = this.#targetOf(kind.kind, id);
+      if (!target) continue;
       const key = keyOf(kind.kind, id);
       const waited = this.#waiting.get(key);
       try {
@@ -659,7 +863,7 @@ export class FolderSaver {
         if (working === 'present' && deleted.has(id)) {
           await this.#unnote(kind.kind, id);
         }
-        await this.#settle(kind, id, working, mayTakeIn);
+        await this.#settle(target, working, mayTakeIn);
       } catch (error) {
         if (!this.#oneFile(error, kind.kind, id)) throw error;
       }
@@ -671,15 +875,39 @@ export class FolderSaver {
     }
   }
 
-  /** A snapshot of the working copy of `kinds`, before anything is taken
+  /** Compares a part that is one file. */
+  async #compareOne(
+    file: FolderOneFile,
+    mayTakeIn: () => Promise<boolean>,
+  ): Promise<void> {
+    if (this.#stopped) return;
+    await this.#deps.writer.tidy(file.file);
+    const key = keyOf(file.file, WHOLE);
+    const waited = this.#waiting.get(key);
+    try {
+      await this.#settle(this.#fileTarget(file), 'ask', mayTakeIn);
+    } catch (error) {
+      if (!this.#oneFile(error, file.file, WHOLE)) throw error;
+    }
+    if (this.#waiting.get(key) === waited) this.#waiting.delete(key);
+  }
+
+  /** A snapshot of the working copy of `parts`, before anything is taken
    *  into it. False, and nothing is taken in, if it couldn't be made. */
-  async #snapshot(kinds: FolderKind[]): Promise<boolean> {
+  async #snapshot(parts: (FolderKind | FolderOneFile)[]): Promise<boolean> {
     const items = async function* (): AsyncGenerator<SnapshotItem> {
-      for (const kind of kinds) {
-        for (const id of await kind.list()) {
-          const item = await kind.read(id);
+      for (const part of parts) {
+        if ('file' in part) {
+          const item = await part.read();
+          if (item) {
+            yield { kind: part.file, id: WHOLE, text: JSON.stringify(item) };
+          }
+          continue;
+        }
+        for (const id of await part.list()) {
+          const item = await part.read(id);
           if (!item) continue;
-          yield { kind: kind.kind, id, text: JSON.stringify(item) };
+          yield { kind: part.kind, id, text: JSON.stringify(item) };
         }
       }
     };
@@ -699,31 +927,148 @@ export class FolderSaver {
     }
   }
 
-  // ---- One item
+  // ---- contents.json
 
-  /** Whether `error` was a fault of one item's file alone, which is then
-   *  counted as damaged and logged; false for one of the whole folder. */
-  #oneFile(error: unknown, kind: Kind, id: string): boolean {
+  /**
+   * Writes `contents.json` again with what each part holds now: written
+   * only if a count changed. A fault of this file alone is logged, as
+   * nothing relies on it; one of the whole folder stops the work, as for
+   * any file.
+   */
+  async #writeContents(): Promise<void> {
+    if (WRITES_NOTHING.has(this.#state) || this.#stopped) return;
+    try {
+      if (this.#contents === undefined) {
+        const loaded = await this.#deps.writer.load(CONTENTS_PATH);
+        let raw: unknown = null;
+        if (loaded.status === 'ok' && loaded.text.length <= MAX_ITEM_BYTES) {
+          try {
+            raw = JSON.parse(loaded.text);
+          } catch {
+            raw = null;
+          }
+        }
+        this.#contents = withinDepth(raw) ? raw : null;
+      }
+      const counts = new Map<string, number>();
+      for (const [part, ids] of this.#held) {
+        counts.set(contentsName(part), ids.size);
+      }
+      const fields = contentsFile(this.#contents, counts);
+      await this.#deps.writer.save(CONTENTS_PATH, textOf(fields, false));
+      this.#contents = fields;
+    } catch (error) {
+      if (stateOfFault(faultOf(error))) throw error;
+      this.#log(
+        `What the Offlane folder holds couldn’t be noted in it: ${faultOf(error)}.`,
+      );
+    }
+  }
+
+  // ---- One file
+
+  /** Whether `error` was a fault of one file alone, which is then counted
+   *  as damaged and logged; false for one of the whole folder. */
+  #oneFile(error: unknown, part: Part, id: string): boolean {
     const fault = faultOf(error);
     if (stateOfFault(fault)) return false;
-    this.#damaged.add(keyOf(kind, id));
-    this.#log(`A ${kind} couldn’t be saved to the Offlane folder: ${fault}.`);
+    this.#damaged.add(keyOf(part, id));
+    this.#log(`A ${part} couldn’t be saved to the Offlane folder: ${fault}.`);
     return true;
   }
 
-  /** The sealing for an item of `kind`, or undefined for a readable one. */
-  #sealing(kind: Kind, id: string): Sealing | undefined {
-    if (!KINDS[kind].locked) return undefined;
+  /** The file of `part` and `id`, as the owner settles it; null where the
+   *  part hasn't joined or the id can't name a file. */
+  #targetOf(part: Part, id: string): Target | null {
+    if (isOneFile(part)) {
+      const file = this.#files.get(part);
+      return file && id === WHOLE ? this.#fileTarget(file) : null;
+    }
+    const kind = this.#kinds.get(part);
+    return kind ? this.#itemTarget(kind, id) : null;
+  }
+
+  #itemTarget(kind: FolderKind, id: string): Target | null {
+    const relative = filePath(kind.kind, id);
+    if (!relative) return null;
+    const chain = CHAINS[kind.kind];
+    const next = (now: WorkingItem) => ({
+      kind: kind.kind,
+      id,
+      value: now.value,
+      changed: now.changed,
+    });
+    return {
+      part: kind.kind,
+      id,
+      relative,
+      sealedAs: { kind: kind.kind, id },
+      working: () => kind.read(id),
+      parse: (raw) => {
+        const read = readItem(raw, { kind: kind.kind, id }, chain);
+        if (read.status !== 'ok') return { status: read.status };
+        const item = read.item;
+        return {
+          status: 'ok',
+          value: item.value,
+          changed: item.envelope.changed,
+          write: (understood, now) =>
+            itemToWrite({ item, understood }, next(now), chain),
+        };
+      },
+      fresh: (now) => itemToWrite(null, next(now), chain),
+      check: (value) => kind.check(id, value),
+      takeIn: (value, changed) => kind.takeIn(id, value, changed),
+    };
+  }
+
+  #fileTarget(file: FolderOneFile): Target {
+    const chain = FILE_CHAINS[file.file];
+    const next = (now: WorkingItem) => ({
+      file: file.file,
+      value: now.value,
+      changed: now.changed,
+    });
+    return {
+      part: file.file,
+      id: WHOLE,
+      relative: oneFilePath(file.file),
+      sealedAs: sealedName(file.file),
+      working: () => file.read(),
+      parse: (raw) => {
+        const found = readOneFile(raw, file.file, chain);
+        if (found.status !== 'ok') return { status: found.status };
+        const read = found.read;
+        return {
+          status: 'ok',
+          value: read.value,
+          changed: read.changed,
+          write: (understood, now) =>
+            oneFileToWrite({ read, understood }, next(now), chain),
+        };
+      },
+      fresh: (now) => oneFileToWrite(null, next(now), chain),
+      check: (value) => file.check(value),
+      takeIn: (value, changed) => file.takeIn(value, changed),
+    };
+  }
+
+  /** The sealing for a file, or undefined for a readable one. */
+  #sealing(target: Target): Sealing | undefined {
+    if (!isLocked(target.part)) return undefined;
     if (!this.#key) throw new Error('No key.');
-    return { key: this.#key, kind, id };
+    return { key: this.#key, ...target.sealedAs };
   }
 
   /** One file read and understood. */
   #understand(
-    kind: FolderKind,
-    id: string,
+    target: Target,
     loaded: Loaded,
-  ): { support: SupportItem; item?: ReadItem; understood?: Fields } {
+  ): {
+    support: SupportItem;
+    parsed?: Extract<Parsed, { status: 'ok' }>;
+    understood?: Fields;
+  } {
     if (loaded.status === 'missing') return { support: 'absent' };
     if (loaded.status === 'newer') return { support: 'newer' };
     if (loaded.status === 'bad' || loaded.text.length > MAX_ITEM_BYTES) {
@@ -735,65 +1080,66 @@ export class FolderSaver {
     } catch {
       return { support: 'damaged' };
     }
-    const read = readItem(raw, { kind: kind.kind, id }, CHAINS[kind.kind]);
-    if (read.status === 'newer') return { support: 'newer' };
-    if (read.status === 'bad') return { support: 'damaged' };
+    const parsed = target.parse(raw);
+    if (parsed.status === 'newer') return { support: 'newer' };
+    if (parsed.status === 'bad') return { support: 'damaged' };
     let understood: Fields | null = null;
     try {
-      understood = kind.check(id, read.item.value);
+      understood = target.check(parsed.value);
     } catch {
       understood = null;
     }
-    if (!understood) return { support: 'damaged', item: read.item };
-    return { support: 'differs', item: read.item, understood };
+    if (!understood) return { support: 'damaged', parsed };
+    return { support: 'differs', parsed, understood };
   }
 
   /**
-   * Brings one item's file in line with the working copy, by the rules in
+   * Brings one file in line with the working copy, by the rules in
    * shared/folder/copies.ts. `working` is whether the working copy has it,
-   * lacks it, or the person deleted it here.
+   * lacks it, or the person deleted it here; `ask` reads the working copy
+   * to know, for a part that is one file.
    */
   async #settle(
-    kind: FolderKind,
-    id: string,
-    working: 'present' | 'absent' | 'deleted',
+    target: Target,
+    asked: 'present' | 'absent' | 'deleted' | 'ask',
     mayTakeIn: () => Promise<boolean> = async () => false,
   ): Promise<void> {
-    const relative = filePath(kind.kind, id);
-    if (!relative) return;
-    const name = keyOf(kind.kind, id);
-    const sealing = this.#sealing(kind.kind, id);
+    const { relative } = target;
+    const name = keyOf(target.part, target.id);
+    const sealing = this.#sealing(target);
     const loaded = await this.#deps.writer.load(relative, sealing);
-    const found = this.#understand(kind, id, loaded);
+    const found = this.#understand(target, loaded);
 
+    let working: 'present' | 'absent' | 'deleted' =
+      asked === 'ask' ? 'present' : asked;
     let now: WorkingItem | null = null;
     if (working === 'present') {
       try {
-        now = await kind.read(id);
+        now = await target.working();
       } catch {
         // The working copy can't be read now: nothing is written or
         // deleted for it, and the next comparison looks again.
         return;
       }
-      // Gone from the working copy since it was listed, without a deletion
-      // by the person: left for the next comparison, which takes it back.
-      if (!now) return;
+      if (!now) {
+        // A part that is one file and that the working copy has none of
+        // yet is taken from the folder. An item gone from the working copy
+        // since it was listed, without a deletion by the person, is left
+        // for the next comparison, which takes it back.
+        if (asked !== 'ask') return;
+        working = 'absent';
+      }
     }
     let text: string | null = null;
     let fields: Fields | null = null;
     let support = found.support;
     if (working === 'present' && now) {
-      const before =
-        found.item && found.understood
-          ? { item: found.item, understood: found.understood }
-          : null;
-      fields = itemToWrite(
-        before,
-        { kind: kind.kind, id, value: now.value, changed: now.changed },
-        CHAINS[kind.kind],
-      );
+      fields =
+        found.parsed && found.understood
+          ? found.parsed.write(found.understood, now)
+          : target.fresh(now);
       if (fields) {
-        text = textOf(fields, KINDS[kind.kind].locked);
+        text = textOf(fields, isLocked(target.part));
         if (loaded.status === 'ok' && loaded.text === text) support = 'same';
       } else {
         support = 'newer';
@@ -822,6 +1168,7 @@ export class FolderSaver {
           },
         );
         this.#savedAt = this.#clock.now();
+        this.#written.set(name, this.#savedAt);
         break;
       }
       case 'delete':
@@ -829,22 +1176,41 @@ export class FolderSaver {
         this.#savedAt = this.#clock.now();
         break;
       case 'take-in': {
-        if (!found.item || !found.understood) break;
+        if (!found.parsed || !found.understood) break;
         // Never without a snapshot of the working copy first.
         if (!(await mayTakeIn())) break;
-        await kind.takeIn(id, found.understood, found.item.envelope.changed);
+        await target.takeIn(found.understood, found.parsed.changed);
         break;
       }
       case 'drop':
         // Only for scripts, whose kind joins later.
         break;
     }
-    // Done, or written since by a later Offlane, which this one never
-    // deletes: either way the note is let go. A damaged file is left
-    // noted, and deleted once it can be read.
-    if (working === 'deleted' && (action !== 'leave' || support === 'newer')) {
-      await this.#unnote(kind.kind, id);
+    this.#hold(
+      target.part,
+      target.id,
+      action === 'write' || (action !== 'delete' && support !== 'absent'),
+    );
+    // With a deletion, the file is gone now, or there was none, or it is a
+    // later Offlane's, which this one never deletes and leaves whole: in
+    // each case the note is let go. A damaged file is deleted like any
+    // other; when the delete fails, the throw comes before this, so the
+    // note is kept and the delete is tried again later.
+    if (working === 'deleted') {
+      await this.#unnote(target.part as Kind, target.id);
     }
+  }
+
+  /** Notes whether the folder holds a file, for `contents.json`. A kind not
+   *  listed yet isn't counted, so a count is never of a part in part. */
+  #hold(part: Part, id: string, held: boolean): void {
+    let ids = this.#held.get(part);
+    if (!ids) {
+      if (!isOneFile(part)) return;
+      this.#held.set(part, (ids = new Set()));
+    }
+    if (held) ids.add(id);
+    else ids.delete(id);
   }
 
   // ---- Notes of deletions, on this Mac
@@ -859,7 +1225,24 @@ export class FolderSaver {
     const ids = this.#deleted.get(kind);
     if (!ids?.delete(id)) return;
     if (ids.size === 0) this.#deleted.delete(kind);
+    this.#promote();
     await this.#saveNotes();
+  }
+
+  /** Notes the deletions there wasn't room for, while there is now, and
+   *  makes each due at once: the next save of the note keeps them. */
+  #promote(): void {
+    for (const [kind, ids] of this.#unnoted) {
+      for (const id of ids) {
+        if (this.#notedCount() >= this.#maxNoted) return;
+        ids.delete(id);
+        let noted = this.#deleted.get(kind);
+        if (!noted) this.#deleted.set(kind, (noted = new Set()));
+        noted.add(id);
+        this.#wait(kind, id, this.#clock.now());
+      }
+      if (ids.size === 0) this.#unnoted.delete(kind);
+    }
   }
 
   async #readNotes(folderId: string): Promise<Map<Kind, Set<string>>> {
@@ -904,7 +1287,7 @@ export class FolderSaver {
       if (!Object.hasOwn(KINDS, kind) || !Array.isArray(ids)) continue;
       const set = new Set<string>();
       for (const id of ids) {
-        if (count >= MAX_NOTED) break;
+        if (count >= this.#maxNoted) break;
         if (isItemId(kind as Kind, id)) {
           set.add(id);
           count += 1;

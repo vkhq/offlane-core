@@ -4,33 +4,74 @@
 // folder stands, and what a fault met on the way says about the whole
 // folder rather than one file. No Electron, Node or React imports: the app's
 // pages read the same states.
-import type { Kind } from './kinds';
-import { folderIdOf } from './layout';
+import { isKind, KINDS, type Kind } from './kinds';
+import { folderIdOf, SUPPORT, SUPPORT_FILES } from './layout';
+import { isOneFile, ONE_FILES, type OneFile } from './oneFiles';
 import type { VersionDecision } from './version';
 
-/** How long after the last change to a thing its file is written. Things
- *  made by hand are saved soon; Pad, while someone is typing, less often;
- *  History when a run ends, or a minute after its last change. */
+/** A part of the folder the owner writes: a kind with one file for each
+ *  item, or a part that is one file at the top of `support`. */
+export type Part = Kind | OneFile;
+
+export const isPart = (value: unknown): value is Part =>
+  isKind(value) || isOneFile(value);
+
+/** How long the owner waits before it writes. Things made by hand are
+ *  saved soon after their last change; Pad, while someone is typing, less
+ *  often; History when a run ends, or a minute after its last change; and
+ *  learnt ranking, which changes with nearly every search, at most every
+ *  fifteen minutes. */
 export const SAVE_WAIT_MS = {
   soon: 2_000,
   typing: 10_000,
   history: 60_000,
+  learnt: 15 * 60_000,
 } as const;
 
-/** How long after the last change to an item of `kind` its file is
- *  written. A later change waits again from the start, so a burst of
- *  changes is one write. */
-export function saveWait(kind: Kind): number {
-  switch (kind) {
+/**
+ * When a part is written after a change:
+ *
+ * - `after`: that long after its last change. A later change waits again
+ *   from the start, so a burst of changes is one write.
+ * - `every`: no sooner than that long after it was last written. A later
+ *   change joins the write already waiting, so changes that never stop
+ *   still don't write more often.
+ */
+export type Pace = { after: number } | { every: number };
+
+export function paceOf(part: Part): Pace {
+  switch (part) {
     case 'pad':
     case 'padPicture':
-      return SAVE_WAIT_MS.typing;
+      return { after: SAVE_WAIT_MS.typing };
     case 'history':
-      return SAVE_WAIT_MS.history;
+      return { after: SAVE_WAIT_MS.history };
+    case 'learnt':
+      return { every: SAVE_WAIT_MS.learnt };
     default:
-      return SAVE_WAIT_MS.soon;
+      return { after: SAVE_WAIT_MS.soon };
   }
 }
+
+/**
+ * When a change made `now` is written. `waiting` is when a write already
+ * waiting for the same file is due, if one is; `written` is when the file
+ * was last written, if it has been since the start.
+ */
+export function dueAt(
+  pace: Pace,
+  now: number,
+  waiting: number | null,
+  written: number | null,
+): number {
+  if ('after' in pace) return now + pace.after;
+  if (waiting !== null) return waiting;
+  return written === null ? now : Math.max(now, written + pace.every);
+}
+
+/** The kinds that are written at once when a run ends, without waiting:
+ *  a run's History is whole then, and nothing more is added to it soon. */
+export const SAVED_WHEN_RUN_ENDS: ReadonlySet<Part> = new Set(['history']);
 
 /** How long Offlane may spend saving as it quits. What is left is saved at
  *  the next start, as the two copies are compared then. */
@@ -238,3 +279,73 @@ export function claimFolderFile(
   if (!Object.hasOwn(previous, USED_BY)) out.push([USED_BY, macId]);
   return Object.fromEntries(out);
 }
+
+// ---- contents.json
+
+/** The name a part has in `contents.json`: its folder, or its file, as a
+ *  person looking in `support` sees it. */
+export function contentsName(part: Part): string {
+  return isOneFile(part) ? ONE_FILES[part].name : KINDS[part].folder;
+}
+
+/** The form `contents.json` is written in. */
+const CONTENTS_FORM = 1;
+
+/**
+ * `contents.json` as it is written: how many files each part should hold,
+ * so that a copy of the folder that came over cut short can be noticed.
+ * Only a count: nothing relies on it, and it is made again at each save.
+ * `counts` holds the parts counted now, by their names in the file; a part
+ * not counted now (a locked one without the key, or one that hasn't
+ * joined) keeps what the file said, as do keys a later Offlane added. It
+ * holds no time, so an unchanged count never writes the file again.
+ */
+export function contentsFile(
+  previous: unknown,
+  counts: ReadonlyMap<string, number>,
+): Record<string, unknown> {
+  const before =
+    typeof previous === 'object' &&
+    previous !== null &&
+    !Array.isArray(previous)
+      ? (previous as Record<string, unknown>)
+      : {};
+  const oldParts =
+    typeof before.parts === 'object' &&
+    before.parts !== null &&
+    !Array.isArray(before.parts)
+      ? (before.parts as Record<string, unknown>)
+      : {};
+  // Kept as pairs and made into objects at the end, so a key such as
+  // __proto__ from the file stays an ordinary key.
+  const parts: [string, unknown][] = [];
+  for (const [name, count] of Object.entries(oldParts)) {
+    parts.push([name, counts.has(name) ? counts.get(name) : count]);
+  }
+  for (const name of [...counts.keys()].sort()) {
+    if (!Object.hasOwn(oldParts, name)) parts.push([name, counts.get(name)]);
+  }
+  const out: [string, unknown][] = [
+    [
+      'format',
+      Math.max(CONTENTS_FORM, isWhole(before.format) ? before.format : 0),
+    ],
+    [
+      'needs',
+      Math.max(CONTENTS_FORM, isWhole(before.needs) ? before.needs : 0),
+    ],
+    ['parts', Object.fromEntries(parts)],
+  ];
+  for (const [key, value] of Object.entries(before)) {
+    if (key !== 'format' && key !== 'needs' && key !== 'parts') {
+      out.push([key, value]);
+    }
+  }
+  return Object.fromEntries(out);
+}
+
+const isWhole = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+/** Where `contents.json` is, from the Offlane folder. */
+export const CONTENTS_PATH = `${SUPPORT}/${SUPPORT_FILES.contents}`;
