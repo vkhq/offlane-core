@@ -14,15 +14,18 @@
 import {
   createCipheriv,
   createDecipheriv,
-  createHmac,
   randomBytes,
-  scrypt,
   timingSafeEqual,
 } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gunzip, gzip } from 'node:zlib';
 
 import { MAX_BACKUP_BYTES } from '../../shared/launcher/backup';
+import {
+  keysFromPassword,
+  PASSWORD_CHECK_BYTES,
+  passwordCheck,
+} from '../storage/passwordKeys';
 
 const zip = promisify(gzip);
 const unzip = promisify(gunzip);
@@ -34,8 +37,7 @@ const FORMAT = 1;
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
-const CHECK_BYTES = 16;
-const KEY_BYTES = 32;
+const CHECK_BYTES = PASSWORD_CHECK_BYTES;
 /** Magic, format, scrypt's cost as a power of two, salt, IV, check. */
 const HEAD_BYTES = MAGIC.length + 2 + SALT_BYTES + IV_BYTES + CHECK_BYTES;
 
@@ -45,7 +47,6 @@ const COST = 15;
  *  up with a file made for it. */
 const MIN_COST = 10;
 const MAX_COST = 17;
-const BLOCK = 8;
 
 /** The most a backup may come to once it is decompressed. */
 const MAX_UNZIPPED = 2 * MAX_BACKUP_BYTES;
@@ -74,36 +75,8 @@ export type OpenedBackup =
   | { ok: true; value: unknown }
   | { ok: false; problem: BackupProblem };
 
-/** The two keys a password gives with this salt: one seals, one checks. */
-function keysOf(
-  password: string,
-  salt: Buffer,
-  cost: number,
-): Promise<{ seal: Buffer; check: Buffer }> {
-  return new Promise((resolve, reject) => {
-    scrypt(
-      password.normalize('NFKC'),
-      salt,
-      2 * KEY_BYTES,
-      { N: 2 ** cost, r: BLOCK, p: 1, maxmem: 256 * 2 ** cost * BLOCK },
-      (error, key) => {
-        if (error) reject(error);
-        else {
-          resolve({
-            seal: key.subarray(0, KEY_BYTES),
-            check: key.subarray(KEY_BYTES),
-          });
-        }
-      },
-    );
-  });
-}
-
 const checkOf = (key: Buffer) =>
-  createHmac('sha256', key)
-    .update('offlane backup password check')
-    .digest()
-    .subarray(0, CHECK_BYTES);
+  passwordCheck(key, 'offlane backup password check');
 
 /**
  * Seals `value` as a backup file's bytes, with `password`. `cost` is for
@@ -116,7 +89,7 @@ export async function sealBackup(
 ): Promise<Buffer> {
   const salt = randomBytes(SALT_BYTES);
   const iv = randomBytes(IV_BYTES);
-  const keys = await keysOf(password, salt, cost);
+  const keys = await keysFromPassword(password, salt, cost);
   const head = Buffer.concat([
     MAGIC,
     Buffer.of(FORMAT, cost),
@@ -167,9 +140,9 @@ export async function openBackup(
   const salt = head.subarray(at, (at += SALT_BYTES));
   const iv = head.subarray(at, (at += IV_BYTES));
   const check = head.subarray(at);
-  let keys: Awaited<ReturnType<typeof keysOf>>;
+  let keys: Awaited<ReturnType<typeof keysFromPassword>>;
   try {
-    keys = await keysOf(password, salt, cost);
+    keys = await keysFromPassword(password, salt, cost);
   } catch {
     return failed('damaged');
   }
