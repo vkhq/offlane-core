@@ -314,8 +314,10 @@ export default defineHandler({
         throw new Error(read.scanned > 0 ? scannedWords(name) : noText(name));
       }
       if (way === 'text') notes.push(TEXT_ONLY);
+      // A CSV holds only text, as the text formats do: a page with none
+      // can't come out in it as a picture.
       if (read.scanned > 0)
-        notes.push(someScanned(read.scanned, way === 'text'));
+        notes.push(someScanned(read.scanned, way === 'text' || way === 'csv'));
       if (FLOWING.includes(format)) notes.push(PAGE_BREAKS);
       if (SHEETS.includes(format)) notes.push(TABLES_NEED_LINES);
       if (way === 'text' && read.cut) notes.push(cutNote(MAX_DOCUMENT_CHARS));

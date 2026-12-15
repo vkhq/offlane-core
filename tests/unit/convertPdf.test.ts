@@ -463,6 +463,11 @@ describe('a scan', () => {
       readFileSync(markdown.outputs[0], 'utf8'),
       'Page 1\n\nPage 3\n',
     );
+    // A CSV holds no pictures, so the page is said to be left out of it.
+    sheets = table;
+    const csv = await convert(input, save, { format: 'CSV' });
+    assert.equal(csv.job.status, 'done', csv.job.error ?? '');
+    assert.equal(csv.job.note, `${someScanned(1, true)} ${TABLES_NEED_LINES}`);
   });
 
   test('says how many', () => {
