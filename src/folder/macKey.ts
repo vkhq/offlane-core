@@ -18,7 +18,7 @@
 // No Electron import, so unit tests can load it.
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, rename, rm } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { KeySealer } from '../launcher/db';
@@ -151,7 +151,24 @@ export function macFolderKey(
       });
     },
     forget() {
-      return inTurn(() => rm(file, { force: true }));
+      return inTurn(async () => {
+        await rm(file, { force: true });
+        // A write stopped before its swap leaves a wrapped key beside the
+        // file, which must go too.
+        let names: string[];
+        try {
+          names = await readdir(dir);
+        } catch {
+          return;
+        }
+        const stopped = names.filter(
+          (name) =>
+            name.startsWith(`${MAC_KEY_FILE}.`) && name.endsWith('.tmp'),
+        );
+        await Promise.all(
+          stopped.map((name) => rm(path.join(dir, name), { force: true })),
+        );
+      });
     },
   };
 }

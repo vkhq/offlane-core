@@ -113,6 +113,22 @@ describe('the folder key on this Mac', () => {
     await store.forget();
   });
 
+  test('forgotten after a write was stopped half-way, nothing of it is left', async () => {
+    const dir = newDir();
+    const store = macFolderKey(dir, fakeKeychain());
+    await store.keep(FOLDER, makeFolderKey());
+    // What a write leaves beside the file when the core is stopped before
+    // it is swapped in: a wrapped key all the same.
+    const stopped = `${MAC_KEY_FILE}.0f1e2d3c-4b5a-4968-8776-655443322110.tmp`;
+    writeFileSync(
+      path.join(dir, stopped),
+      readFileSync(path.join(dir, MAC_KEY_FILE)),
+    );
+    writeFileSync(path.join(dir, 'someone-else.json'), '{}');
+    await store.forget();
+    assert.deepEqual(readdirSync(dir), ['someone-else.json']);
+  });
+
   test('a key kept while it is being forgotten is never left behind', async () => {
     const dir = newDir();
     const store = macFolderKey(dir, fakeKeychain());

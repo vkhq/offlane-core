@@ -265,6 +265,14 @@ describe('the folder key', () => {
       lockFolderKey(makeFolderKey(), PASSWORD, '', COST),
       /Not a folder id/,
     );
+    // A password the folder's rules refuse never locks its key, as an
+    // empty one would leave every locked file open to anyone.
+    for (const password of ['', 'short', 'x'.repeat(1001)]) {
+      await assert.rejects(
+        lockFolderKey(makeFolderKey(), password, FOLDER, COST),
+        /Not a password/,
+      );
+    }
     for (const cost of [9, 19, 12.5]) {
       await assert.rejects(
         lockFolderKey(makeFolderKey(), PASSWORD, FOLDER, cost),

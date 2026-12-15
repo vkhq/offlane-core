@@ -35,7 +35,10 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 
-import type { FolderKeyProblem } from '../../shared/folder/password';
+import {
+  type FolderKeyProblem,
+  folderPasswordProblem,
+} from '../../shared/folder/password';
 import {
   keysFromPassword,
   PASSWORD_CHECK_BYTES,
@@ -151,6 +154,11 @@ export async function lockFolderKey(
 ): Promise<KeyLock> {
   if (key.length !== FOLDER_KEY_BYTES) throw new Error('Not a folder key.');
   if (!isFolderId(folderId)) throw new Error('Not a folder id.');
+  // Checked here as well as where the password is asked for, as a key
+  // locked by an empty password would leave every locked file open.
+  if (typeof password !== 'string' || folderPasswordProblem(password)) {
+    throw new Error('Not a password the folder can have.');
+  }
   if (!Number.isInteger(cost) || cost < MIN_COST || cost > MAX_COST) {
     throw new Error('Not a cost a folder key is locked at.');
   }
