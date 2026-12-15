@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 import {
   envelopeFields,
   lockedHeader,
+  MAX_DEPTH,
   MAX_ITEM_BYTES,
   MAX_LOCKED_HEADER,
   readEnvelope,
@@ -168,6 +169,26 @@ describe('an item file', () => {
       envelope({ value: { name: 'x'.repeat(MAX_ITEM_BYTES) } }),
     );
     assert.deepEqual(readEnvelopeText(big, where, 1), { status: 'bad' });
+  });
+
+  test('nested deeper than it could be written again is refused', () => {
+    const nest = (depth: number) =>
+      JSON.stringify(envelope()).replace(
+        '"value":{',
+        `"later":${'['.repeat(depth)}${']'.repeat(depth)},"value":{`,
+      );
+    assert.equal(readEnvelopeText(nest(MAX_DEPTH - 2), where, 1).status, 'ok');
+    for (const depth of [MAX_DEPTH, 500_000]) {
+      assert.deepEqual(readEnvelopeText(nest(depth), where, 1), {
+        status: 'bad',
+      });
+    }
+    const deepValue = JSON.parse(
+      `{"name":"A","later":${'['.repeat(500_000)}${']'.repeat(500_000)}}`,
+    );
+    assert.deepEqual(readEnvelope(envelope({ value: deepValue }), where, 1), {
+      status: 'bad',
+    });
   });
 
   test('written for a later Offlane is told apart from a damaged one', () => {

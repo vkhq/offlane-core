@@ -27,6 +27,25 @@ export type Fields = Record<string, unknown>;
 /** The largest readable item file that is read. */
 export const MAX_ITEM_BYTES = 4 * 1024 * 1024;
 
+/** How deeply an item file's objects and arrays may be nested, counting the
+ *  file's own object. Offlane's items are a few levels deep; a file nested
+ *  far deeper could be read but not written again, as making its text runs
+ *  out of stack. */
+export const MAX_DEPTH = 64;
+
+/** Whether a parsed value is nested no deeper than `MAX_DEPTH`. Walked
+ *  without recursion, so that a deep file can't run out of stack here. */
+function withinDepth(root: unknown): boolean {
+  const stack: [unknown, number][] = [[root, 1]];
+  while (stack.length > 0) {
+    const [value, depth] = stack.pop()!;
+    if (typeof value !== 'object' || value === null) continue;
+    if (depth > MAX_DEPTH) return false;
+    for (const each of Object.values(value)) stack.push([each, depth + 1]);
+  }
+  return true;
+}
+
 /** The keys of an envelope this Offlane knows. */
 const ENVELOPE_KEYS = new Set([
   'kind',
@@ -79,6 +98,7 @@ export function readEnvelope(
   // as a later form may have changed what the rest looks like.
   if (needs > known) return { status: 'newer', needs };
   if (!isTime(changed) || !isFields(value)) return { status: 'bad' };
+  if (!withinDepth(raw)) return { status: 'bad' };
   return {
     status: 'ok',
     envelope: { kind, id, format, needs, changed, value },
