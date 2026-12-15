@@ -220,6 +220,37 @@ describe('the folder key', () => {
     }
   });
 
+  test('a check that was changed is damage with the right password, and a wrong password still wrong', async () => {
+    const one = await lockOf();
+    const two = await lockOf();
+    // The plain sum leaves the check out, so a changed check is found by
+    // the sealing, which is tied to the check the password gives.
+    for (const changed of [
+      flipped(one, 'check'),
+      flipped(one, 'check', 15),
+      { ...one, check: two.check },
+    ]) {
+      assert.deepEqual(await unlockFolderKey(changed, PASSWORD, FOLDER), {
+        ok: false,
+        problem: 'damaged',
+      });
+      assert.deepEqual(
+        await unlockFolderKey(changed, 'not the password', FOLDER),
+        { ok: false, problem: 'password' },
+      );
+    }
+  });
+
+  test('a check that was changed, in a lock from another folder, is never opened', async () => {
+    const theirs = await lockOf(makeFolderKey(), PASSWORD, OTHER_FOLDER);
+    const opened = await unlockFolderKey(
+      flipped(theirs, 'check'),
+      PASSWORD,
+      FOLDER,
+    );
+    assert.equal(opened.ok, false);
+  });
+
   test('a backup file is not a lock', async () => {
     const backup = await sealBackup({ v: 1 }, PASSWORD, COST);
     assert.deepEqual(

@@ -13,11 +13,17 @@
 // first time the password was typed there) can lock it with a new password
 // without the old one, which is how a forgotten password is put right.
 //
-// The lock also holds a plain sum of the rest of it, which anyone could
-// make again, so it protects nothing: it is there so that a lock damaged
-// by the disk or by hand is said to be damaged, and not taken for a wrong
-// password. What protects the key is the sealing, which the sum doesn't
-// cover the folder's id for, so a lock from another folder is told too.
+// The lock also holds a plain sum of most of it, which anyone could make
+// again, so it protects nothing: it is there so that a lock damaged by the
+// disk or by hand is said to be damaged, and not taken for a wrong password.
+// What protects the key is the sealing, which covers every part of the lock
+// and the folder's id. The sum leaves out the folder's id, so a lock from
+// another folder is told too, and the password's check, as nothing made
+// from the password is ever put through a quick hash. A check that was
+// damaged is told instead by trying the sealing with the check the password
+// gives: if that opens, the password was right and the check was changed.
+// That costs no second scrypt, and tells nobody anything they couldn't try
+// with the lock alone.
 //
 // The lock is tied to the folder's id, so a lock taken from another folder
 // isn't taken for this one's. It also holds a fingerprint of the key, which
@@ -87,7 +93,8 @@ export interface KeyLock {
   fingerprint: string;
   /** The key, sealed, with its tag. */
   key: string;
-  /** A plain sum of all the rest, to tell damage from a wrong password. */
+  /** A plain sum of the rest, the check aside, to tell damage from a
+   *  wrong password. */
   sum: string;
 }
 
@@ -133,10 +140,21 @@ const tiedTo = (
     Buffer.from(folderId, 'utf8'),
   ]);
 
-/** The plain sum of a lock's parts, the folder's id aside. */
-const sumOf = (parts: Buffer, sealed: Buffer): Buffer =>
+/** The plain sum of a lock's parts, the folder's id and the password's
+ *  check aside: everything in it is random, or made from the key alone. */
+const sumOf = (
+  cost: number,
+  salt: Buffer,
+  iv: Buffer,
+  fingerprint: Buffer,
+  sealed: Buffer,
+): Buffer =>
   createHash('sha256')
-    .update(parts)
+    .update(LOCK_LABEL)
+    .update(Buffer.of(LOCK_FORMAT, cost))
+    .update(salt)
+    .update(iv)
+    .update(fingerprint)
     .update(sealed)
     .digest()
     .subarray(0, SUM_BYTES);
@@ -167,9 +185,10 @@ export async function lockFolderKey(
   const keys = await keysFromPassword(password, salt, cost);
   const check = checkOf(keys.check);
   const fingerprint = fingerprintOf(key);
-  const parts = tiedTo(LOCK_FORMAT, cost, salt, iv, check, fingerprint, '');
   const cipher = createCipheriv('aes-256-gcm', keys.seal, iv);
-  cipher.setAAD(Buffer.concat([parts, Buffer.from(folderId, 'utf8')]));
+  cipher.setAAD(
+    tiedTo(LOCK_FORMAT, cost, salt, iv, check, fingerprint, folderId),
+  );
   const sealed = Buffer.concat([
     cipher.update(key),
     cipher.final(),
@@ -183,7 +202,7 @@ export async function lockFolderKey(
     check: check.toString('base64'),
     fingerprint: fingerprint.toString('base64'),
     key: sealed.toString('base64'),
-    sum: sumOf(parts, sealed).toString('base64'),
+    sum: sumOf(cost, salt, iv, fingerprint, sealed).toString('base64'),
   };
 }
 
@@ -242,16 +261,11 @@ function readLock(lock: unknown): ReadLock {
   if (!salt || !iv || !check || !fingerprint || !sealed || !sum) {
     return failed('damaged');
   }
-  const parts = tiedTo(
-    LOCK_FORMAT,
-    cost as number,
-    salt,
-    iv,
-    check,
-    fingerprint,
-    '',
-  );
-  if (!timingSafeEqual(sumOf(parts, sealed), sum)) return failed('damaged');
+  if (
+    !timingSafeEqual(sumOf(cost as number, salt, iv, fingerprint, sealed), sum)
+  ) {
+    return failed('damaged');
+  }
   return {
     ok: true,
     cost: cost as number,
@@ -287,12 +301,37 @@ export async function unlockFolderKey(
   } catch {
     return failed('damaged');
   }
-  if (!timingSafeEqual(checkOf(keys.check), read.check)) {
-    return failed('password');
+  const check = checkOf(keys.check);
+  if (!timingSafeEqual(check, read.check)) {
+    // The lock's own check doesn't match. Either the password is wrong, or
+    // the check was changed: the sealing, tied to the check the password
+    // gives, opens only in the second case.
+    return openSealed(keys.seal, read, check, folderId)
+      ? failed('damaged')
+      : failed('password');
   }
+  const key = openSealed(keys.seal, read, read.check, folderId);
+  // The fingerprint is sealed in with the rest, so only the password's
+  // holder could have put a wrong one there; it is checked all the same, as
+  // a key that isn't the one its fingerprint names would lock files nobody
+  // else could open.
+  if (!key || !timingSafeEqual(fingerprintOf(key), read.fingerprint)) {
+    return failed('damaged');
+  }
+  return { ok: true, key };
+}
+
+/** The key sealed in `read`, opened with `seal` and tied to `check`, or null
+ *  if the sealing doesn't open. Never throws. */
+function openSealed(
+  seal: Buffer,
+  read: Extract<ReadLock, { ok: true }>,
+  check: Buffer,
+  folderId: string,
+): Buffer | null {
   try {
     // The tag's length is said, so that a shorter tag could never be taken.
-    const decipher = createDecipheriv('aes-256-gcm', keys.seal, read.iv, {
+    const decipher = createDecipheriv('aes-256-gcm', seal, read.iv, {
       authTagLength: TAG_BYTES,
     });
     decipher.setAAD(
@@ -301,26 +340,18 @@ export async function unlockFolderKey(
         read.cost,
         read.salt,
         read.iv,
-        read.check,
+        check,
         read.fingerprint,
         folderId,
       ),
     );
     decipher.setAuthTag(read.sealed.subarray(FOLDER_KEY_BYTES));
-    const key = Buffer.concat([
+    return Buffer.concat([
       decipher.update(read.sealed.subarray(0, FOLDER_KEY_BYTES)),
       decipher.final(),
     ]);
-    // Sealed in with the rest, so only the password's holder could have
-    // put a wrong one there; it is checked all the same, as a key that
-    // isn't the one its fingerprint names would lock files nobody else
-    // could open.
-    if (!timingSafeEqual(fingerprintOf(key), read.fingerprint)) {
-      return failed('damaged');
-    }
-    return { ok: true, key };
   } catch {
-    return failed('damaged');
+    return null;
   }
 }
 
