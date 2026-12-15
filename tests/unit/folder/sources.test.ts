@@ -451,8 +451,10 @@ describe('every name joined to the data folder has a place', () => {
   });
 });
 
-describe('the names a reviewer asked about', () => {
-  // Each as what it holds says, by the table of what moves.
+describe('names easily missed are each where they belong', () => {
+  // Each is placed by what it holds: what the person makes moves, what
+  // names this Mac's own calendars, folders or devices is this Mac's own,
+  // and caches, work under way and sign-ins never leave it.
   const expected: Record<string, 'moves' | 'this-mac' | 'never' | 'split'> = {
     'agenda.json': 'this-mac',
     'agenda-alerts.json': 'moves',
