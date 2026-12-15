@@ -5,11 +5,24 @@
 # The app pins that tarball by version and its lockfile pins its hash. The
 # native parts are left unsigned: the app signs them with its own identity
 # when it is packaged.
+#
+# A tag pushed by hand starts it. Another workflow may also call it with the
+# tag, as one that pushed the tag with its own token must: such a push starts
+# no workflow. A caller grants contents: write and passes its secrets on.
 name: Release
 
 on:
   push:
     tags: ['v*']
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag to release, such as v1.4.0. It must already be pushed.
+        type: string
+        required: true
+    secrets:
+      OFFLANE_APP_DISPATCH_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -17,10 +30,14 @@ permissions:
 jobs:
   checks:
     uses: ./.github/workflows/checks.yml
+    with:
+      ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
 
   # Builds and tests the native parts on a Mac; the release ships those files.
   native:
     uses: ./.github/workflows/native.yml
+    with:
+      ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
 
   release:
     needs: [checks, native]
@@ -31,10 +48,15 @@ jobs:
       contents: write
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      TAG: ${{ github.ref_name }}
+      # When called, the run's own ref is the caller's branch, so the tag
+      # comes from the input instead.
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v7
         with:
+          # Empty on a pushed tag, which checks out the tag's commit as
+          # before; a called run checks out the tag it was given.
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
