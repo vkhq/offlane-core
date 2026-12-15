@@ -13,8 +13,11 @@
 // a file, really inside the page's folder through any link; and it fits in
 // what a PDF job may write. The type rule keeps a page from printing any
 // other file in its folder, such as a diary beside it named as a frame.
-// Anything on the web, or not found, is left out and counted, for the
-// person to be told.
+// Nothing is brought from a hidden folder or file, or from a Library
+// folder, or that has more than one name on the disk, as an AI app's own
+// files are never taken from there: a page in a folder it was given must
+// not reach past those rules by naming what is beside it. Anything on the
+// web, or not found, is left out and counted, for the person to be told.
 //
 // No Electron import, so tests load it under plain Node.
 import { constants, createWriteStream } from 'node:fs';
@@ -485,6 +488,23 @@ async function scanText(file: string): Promise<string | null> {
 }
 
 /**
+ * Whether `relative`, a path inside the page's folder, is a place a file
+ * may be brought from: none of its parts hidden (a dot file or folder, as
+ * keys and settings are kept in), and none a Library folder, where apps
+ * keep their own data, Offlane's among them.
+ */
+export function bringable(relative: string): boolean {
+  return relative
+    .split(path.sep)
+    .every(
+      (part) =>
+        part !== '' &&
+        !part.startsWith('.') &&
+        part.toLowerCase() !== 'library',
+    );
+}
+
+/**
  * Copies `source`, which must be a regular file, to `target`, a new file.
  * Through its descriptor, so what is copied is what was checked, and
  * without waiting on something that only looks like a file.
@@ -501,7 +521,11 @@ async function copyOne(
   );
   try {
     const facts = await handle.stat();
-    if (!facts.isFile() || facts.size > room) return null;
+    // A file with another name somewhere else could be one from a place no
+    // page may bring from, whatever this name says.
+    if (!facts.isFile() || facts.nlink !== 1 || facts.size > room) {
+      return null;
+    }
     if (facts.size === 0) {
       await writeFile(target, '', { flag: 'wx', mode: 0o600 });
       return 0;
@@ -592,7 +616,8 @@ export async function bringLinked(
         relative === '' ||
         relative === '..' ||
         relative.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relative)
+        path.isAbsolute(relative) ||
+        !bringable(relative)
       ) {
         brought.missing.add(link.kind);
         continue;
@@ -619,6 +644,7 @@ export async function bringLinked(
         // picture or a page could bring any other file beside it.
         if (
           real.startsWith(realRoot + path.sep) &&
+          bringable(path.relative(realRoot, real)) &&
           fits(link.kind, path.extname(real).toLowerCase())
         ) {
           await mkdir(path.dirname(target), { recursive: true });

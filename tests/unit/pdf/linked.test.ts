@@ -4,6 +4,7 @@
 // copied into a job's folder only from beside the page.
 import assert from 'node:assert/strict';
 import {
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -21,6 +22,7 @@ import {
   type Link,
   MAX_LINKED_FILES,
   bringLinked,
+  bringable,
   fits,
   decodeEntities,
   scanCss,
@@ -408,6 +410,51 @@ describe('copying what a page uses', () => {
     );
     assert.deepEqual(await filesIn(into), ['logo.png']);
     assert.deepEqual([...brought.missing].sort(), ['frame', 'picture']);
+  });
+
+  test('nothing hidden, in a Library folder, or with another name is brought', async () => {
+    const { at, folder, into } = await site({
+      'site/.private/a.png': 'hidden folder',
+      'site/.b.png': 'hidden file',
+      'site/Library/Messages/c.png': 'an app’s data',
+      'site/library/d.css': 'body {}',
+      'site/LIBRARY.png': 'a picture named so',
+      'site/shown/e.png': 'kept',
+      'other/f.png': 'elsewhere',
+      'site/.keys/g.png': 'hidden, reached by a link',
+    });
+    // A second name for a file outside the page's folder, and a plain
+    // name that leads into a hidden folder.
+    await link(path.join(at, 'other/f.png'), path.join(folder, 'f.png'));
+    await symlink('.keys/g.png', path.join(folder, 'g.png'));
+    const brought = await bringLinked(
+      [
+        '<img src=".private/a.png"><img src=".b.png">',
+        '<img src="Library/Messages/c.png">',
+        '<link rel=stylesheet href="library/d.css">',
+        '<img src="LIBRARY.png"><img src="shown/e.png">',
+        '<img src="f.png"><img src="g.png">',
+      ].join(''),
+      path.join(folder, 'index.html'),
+      {
+        root: folder,
+        into,
+        page: path.join(into, 'index.html'),
+        room: 1_000,
+        signal: new AbortController().signal,
+      },
+    );
+    assert.deepEqual(await filesIn(into), ['LIBRARY.png', 'shown/e.png']);
+    assert.deepEqual([...brought.missing].sort(), ['picture', 'style']);
+  });
+
+  test('which places a file may be brought from', () => {
+    assert.ok(bringable(path.join('img', 'a.png')));
+    assert.ok(bringable('Libraryish.png'));
+    assert.ok(!bringable(path.join('.git', 'a.png')));
+    assert.ok(!bringable(path.join('Library', 'a.png')));
+    assert.ok(!bringable(path.join('a', 'library', 'b.png')));
+    assert.ok(!bringable(''));
   });
 
   test('a base on the web sends every name there', async () => {
