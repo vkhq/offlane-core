@@ -39,7 +39,11 @@ import {
 import { PdfJobs, type WorkerHandle, setPdfJobs } from '../../src/pdf/pool';
 import { PdfReader, setPdfReader } from '../../src/pdf/reader';
 import { pdfSecrets } from '../../src/pdf/secrets';
-import { escapeXml, htmlDocument } from '../../src/pdf/textDocuments';
+import {
+  epubDocument,
+  escapeXml,
+  htmlDocument,
+} from '../../src/pdf/textDocuments';
 import { loadEngine } from '../../src/pdf/worker/engine';
 import { serveJob, serveReader } from '../../src/pdf/worker/serve';
 import { setSheetRunner } from '../../src/sheets/run';
@@ -706,5 +710,16 @@ describe('a page of HTML of the text', () => {
 
   test('XML is given only characters it can hold', () => {
     assert.equal(escapeXml('a\u0001b\ud800c\u{1F600}&'), 'abc\u{1F600}&amp;');
+  });
+
+  test('a book’s page holds no character XML can’t, even one a PDF wrote as a reference', () => {
+    // A PDF's text may say "&#12;", which Markdown reads as a form feed.
+    const book = unzip(
+      epubDocument('A form &#12; feed &#x0C; here\n', 'Lease', new Date()),
+    );
+    const text = book.get('OEBPS/text.xhtml')?.toString('utf8') ?? '';
+    assert.match(text, /A form/);
+    assert.ok(!text.includes('\f'));
+    assert.ok(!htmlDocument('A &#12; B\n', 'Lease').includes('\f'));
   });
 });

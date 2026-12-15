@@ -12,8 +12,6 @@
 //
 // No Electron import.
 
-// markdown-it carries no types of its own: these are the core's.
-/// <reference path="./worker/markdown-it.d.ts" />
 import { randomUUID } from 'node:crypto';
 
 import MarkdownIt from 'markdown-it';
@@ -24,6 +22,7 @@ import { zip } from '../diagnostics/zip';
  *  the two non-characters at the end of the first plane, and halves of a
  *  pair that have lost their other half. */
 const NOT_XML =
+  // oxlint-disable-next-line no-control-regex
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /** `text` without the characters a page of XML can't hold. */
@@ -40,7 +39,9 @@ export function escapeXml(text: string): string {
 }
 
 /** The Markdown `source` as the body of a page, written as XHTML so a
- *  book's pages can hold it too. HTML in it is shown as text. */
+ *  book's pages can hold it too. HTML in it is shown as text. What is
+ *  made is cleaned again, as Markdown turns a reference such as "&#12;"
+ *  into the character it names, which XML can't hold. */
 function bodyOf(source: string): string {
   const reader = new MarkdownIt('default', {
     html: false,
@@ -49,10 +50,12 @@ function bodyOf(source: string): string {
     xhtmlOut: true,
   });
   const env = {};
-  return reader.renderer.render(
-    reader.parse(xmlSafe(source), env),
-    reader.options,
-    env,
+  return xmlSafe(
+    reader.renderer.render(
+      reader.parse(xmlSafe(source), env),
+      reader.options,
+      env,
+    ),
   );
 }
 
