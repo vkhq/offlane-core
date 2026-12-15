@@ -42,6 +42,7 @@
       "expectTop": [
         "tool:convert-audio",
         "tool:convert-images",
+        "tool:convert-spreadsheet",
         "tool:convert-video"
       ]
     },

@@ -43,6 +43,12 @@ export const recipeUses: Readonly<Record<string, RecipeUse>> = {
   'trim-audio': same,
   'record-audio': { refused: 'It records, rather than working on a file' },
 
+  // Documents. A recipe passes on documents of any sort, and this takes
+  // only spreadsheets, and makes JSON, which isn't a document at all.
+  'convert-spreadsheet': {
+    refused: 'It takes only spreadsheets, which a recipe can’t tell apart',
+  },
+
   // Files.
   'create-archive': { makes: 'file', joins: true, takesAny: true },
   // Results are named by the recipe's end, never by renaming in place.

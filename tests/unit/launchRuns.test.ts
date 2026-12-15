@@ -22,6 +22,8 @@ import { Engines, setEngines } from '../../src/engines';
 import type { HelperRun } from '../../src/helper/run';
 import { setImageRunner } from '../../src/images/pool';
 import type { ImageJob } from '../../src/images/messages';
+import { setSheetRunner } from '../../src/sheets/run';
+import { convertSheets } from '../../src/sheets/work';
 import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import {
   checkLaunch,
@@ -129,6 +131,10 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'batch-rename': { kind: 'editor' },
   'create-archive': { kind: 'editor' },
   'extract-archive': { kind: 'editor' },
+  'convert-spreadsheet': {
+    kind: 'choice',
+    first: ['Convert to CSV', 'Convert to Excel'],
+  },
 };
 
 describe('every tool with a back end', () => {
@@ -254,6 +260,7 @@ exit 0
   );
   writeFileSync(path.join(root, 'in', 'clip.mov'), 'not a real video');
   writeFileSync(path.join(root, 'in', 'song.wav'), 'not a real sound');
+  writeFileSync(path.join(root, 'in', 'table.csv'), 'Name,Count\nPears,3\n');
   writeFileSync(
     path.join(root, 'in', 'notes.txt'),
     'Everything stays on this Mac.\n\nNothing is sent anywhere.\n',
@@ -270,6 +277,14 @@ exit 0
       const file = path.join(job.dir, 'made.png');
       writeFileSync(file, 'made');
       return { file, ext: 'png' };
+    },
+  });
+  // The spreadsheet worker's own work, done here rather than in a process
+  // of its own, noting the format it was asked for.
+  setSheetRunner({
+    run: (job) => {
+      writeFileSync(log, `convert-sheet ${job.to}\n`, { flag: 'a' });
+      return convertSheets(job);
     },
   });
 });
@@ -369,6 +384,7 @@ before(() => setEngines(engines));
 after(() => {
   setEngines(null);
   setImageRunner(null);
+  setSheetRunner(null);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -395,14 +411,17 @@ async function runTool(
     getOutputDir: () => path.join(root, 'out'),
     engineOffers: (toolId) => engines.offersFor(toolId),
   });
-  // Documents have no kind of their own: a text tool reads a .txt.
+  // Documents have no kind of their own: a text tool reads a .txt, and
+  // Convert Spreadsheet a CSV.
   const input = tool.readsText
     ? 'notes.txt'
-    : {
-        video: 'clip.mov',
-        audio: 'song.wav',
-        image: 'photo.png',
-      }[tool.accepts[0] as 'video' | 'audio' | 'image'];
+    : tool.id === 'convert-spreadsheet'
+      ? 'table.csv'
+      : {
+          video: 'clip.mov',
+          audio: 'song.wav',
+          image: 'photo.png',
+        }[tool.accepts[0] as 'video' | 'audio' | 'image'];
   const ended = new Promise<ToolJob>((resolve) =>
     queue.on('job-updated', (job) => {
       if (job.status !== 'queued' && job.status !== 'running') resolve(job);
@@ -479,6 +498,8 @@ const proof: Record<
     op?.kind === 'backdrop' &&
     op.backdrop.fill === 'sky' &&
     op.backdrop.shadow === 'soft',
+  'convert-spreadsheet': ({ args }, { format }) =>
+    args === `convert-sheet ${String(format)}\n`,
   'remove-metadata': ({ op }) =>
     op?.kind === 'strip' &&
     op.drop.location &&

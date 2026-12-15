@@ -16,8 +16,9 @@ export interface ToolInfo {
   /** It reads documents as text (Summarize, Translate): of documents, it
    *  takes only those it can read. */
   readsText?: boolean;
-  /** Of the files of its kinds, it takes only those with one of these
-   *  extensions (Convert Spreadsheet, of documents, only sheets). */
+  /** The files it takes, by extension: of its kinds, only these, and a
+   *  file of another kind named as one of these (Convert Spreadsheet
+   *  takes sheets of the documents, and JSON). */
   extensions?: readonly string[];
   /** A program it is hidden without, until that is turned on. */
   enabledBy?: ExternalToolId;
@@ -117,9 +118,14 @@ export function toolsForKinds(
     used[id] ? valueAt(used[id], now, FRECENCY_HALF_LIFE) : 0;
   return [...tools]
     .filter(
-      ({ accepts, oneFile, enabledBy }) =>
+      ({ accepts, oneFile, enabledBy, extensions }) =>
         (accepts.includes('file') ||
-          kinds.every((kind) => accepts.includes(kind))) &&
+          kinds.every((kind) => accepts.includes(kind)) ||
+          // A file named as one it takes, whatever its kind (JSON, to
+          // Convert Spreadsheet, which is listed with documents).
+          (extensions !== undefined &&
+            names !== undefined &&
+            takesExtensions(kinds, names, extensions))) &&
         !(oneFile && kinds.length > 1) &&
         (!enabledBy || enabledExternal.includes(enabledBy)),
     )

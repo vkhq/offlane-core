@@ -38,9 +38,10 @@ export type ToolManifest = {
    */
   readsText?: boolean;
   /**
-   * Of the files of the kinds it accepts, it takes only those with one of
-   * these extensions, lower-case and without the dot: Convert Spreadsheet
-   * takes spreadsheets, not every document. The launcher offers it for no
+   * The files it takes, by extension, lower-case and without the dot: of
+   * the kinds it accepts, only these, and a file of another kind named as
+   * one of these. Convert Spreadsheet takes spreadsheets, not every
+   * document, and JSON, which is no document. The launcher offers it for no
    * other file.
    */
   extensions?: string[];

@@ -38,6 +38,9 @@ export const toolExposure: Readonly<Record<string, ToolExposure>> = {
   // too much to hand an AI app.
   'record-audio': never,
 
+  // Documents.
+  'convert-spreadsheet': on,
+
   // Files. Renaming changes the person's own files rather than making new
   // ones, so it is theirs to allow.
   'batch-rename': off,
