@@ -8,9 +8,7 @@
 //   but fonts (fonts are only scrambled, by a scheme anyone may undo), or it
 //   carries the rights or licence file a protection scheme leaves;
 // - a MOBI is protected when its first record says it is encrypted;
-// - an XPS document is protected when it is wrapped in the compound file
-//   that rights management keeps it in, rather than being a zip;
-// - any zip (EPUB, CBZ, XPS) is locked when an entry in it is encrypted.
+// - any zip (EPUB, CBZ) is locked when an entry in it is encrypted.
 //
 // A file is judged by what it holds, never by its name: the engine opens a
 // file as what it holds, so an EPUB named as a comic is still an EPUB. It
@@ -55,11 +53,6 @@ const PROTECTION_FILES = new Set([
 /** The most an encryption.xml is read to: a book lists every file in it,
  *  but a few megabytes is any real book's. */
 const MAX_ENCRYPTION_XML = 8 * 1024 * 1024;
-
-/** The start of a compound file, as rights management wraps an XPS. */
-const COMPOUND_FILE = Buffer.from([
-  0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1,
-]);
 
 /** `length` bytes of the file at `position`, or fewer at its end. */
 function readAt(fd: number, position: number, length: number): Buffer {
@@ -265,9 +258,6 @@ const PALM_BOOKS = new Set(['BOOKMOBI', 'TEXtREAd']);
 export async function checkUnprotected(fd: number): Promise<void> {
   const { size } = fstatSync(fd);
   const head = readAt(fd, 0, 86);
-  if (head.subarray(0, COMPOUND_FILE.length).equals(COMPOUND_FILE)) {
-    throw new WorkFailure(PROTECTED);
-  }
   // A zip starts with an entry, or, empty, with the end of its list.
   const signature = head.length >= 4 ? head.readUInt32LE(0) : 0;
   if (signature === 0x04034b50 || signature === 0x06054b50) {

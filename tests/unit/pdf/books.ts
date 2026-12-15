@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Small real books of each kind the PDF engine opens, made here so the
 // tests need no files of their own: EPUB, MOBI, FictionBook, comic book
-// zips and tars, and XPS, with ways to make each protected or damaged.
+// zips and tars, with ways to make each protected or damaged.
 import { crc32, deflateRawSync } from 'node:zlib';
 
 import sharp from 'sharp';
@@ -221,43 +221,3 @@ export function fb2Of(picture?: Buffer): Buffer {
     `<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><book-title>A Book</book-title></title-info></description><body><section><title><p>One</p></title><p>${LONG_TEXT}</p>${image}</section></body>${binary}</FictionBook>`,
   );
 }
-
-/** An XPS document of one page, in the first form or the open one. */
-export function xpsOf(open = false): Buffer {
-  const ns = open
-    ? 'http://schemas.openxps.org/oxps/v1.0'
-    : 'http://schemas.microsoft.com/xps/2005/06';
-  const rel = open
-    ? 'http://schemas.openxps.org/oxps/v1.0/fixedrepresentation'
-    : 'http://schemas.microsoft.com/xps/2005/06/fixedrepresentation';
-  return zipOf([
-    {
-      name: '[Content_Types].xml',
-      data: '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="fdseq" ContentType="application/vnd.ms-package.xps-fixeddocumentsequence+xml"/><Default Extension="fdoc" ContentType="application/vnd.ms-package.xps-fixeddocument+xml"/><Default Extension="fpage" ContentType="application/vnd.ms-package.xps-fixedpage+xml"/></Types>',
-    },
-    {
-      name: '_rels/.rels',
-      data: `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="R1" Type="${rel}" Target="/Seq.fdseq"/></Relationships>`,
-    },
-    {
-      name: 'Seq.fdseq',
-      data: `<FixedDocumentSequence xmlns="${ns}"><DocumentReference Source="/Doc.fdoc"/></FixedDocumentSequence>`,
-    },
-    {
-      name: 'Doc.fdoc',
-      data: `<FixedDocument xmlns="${ns}"><PageContent Source="/1.fpage"/></FixedDocument>`,
-    },
-    {
-      name: '1.fpage',
-      data: `<FixedPage xmlns="${ns}" Width="816" Height="1056" xml:lang="en"><Path Data="M 100,100 L 300,100 L 300,300 Z" Fill="#FF0000"/></FixedPage>`,
-    },
-  ]);
-}
-
-/** The start of a compound file, which rights management wraps an XPS
- *  in, and some of what follows. */
-export const compoundFile = () =>
-  Buffer.concat([
-    Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
-    Buffer.alloc(504),
-  ]);

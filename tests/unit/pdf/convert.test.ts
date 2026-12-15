@@ -187,8 +187,6 @@ describe('what can be made into a PDF', () => {
       'fb2',
       'cbz',
       'cbt',
-      'xps',
-      'oxps',
     ]);
     assert.deepEqual(convertKindOf('Notes.MD'), { kind: 'markdown' });
     assert.deepEqual(convertKindOf('/a/b/page.htm'), { kind: 'html' });
@@ -198,6 +196,39 @@ describe('what can be made into a PDF', () => {
     });
     for (const name of ['a.pdf', 'a', 'md', 'a.md/b', 'a.toString', 'a.']) {
       assert.equal(convertKindOf(name), null, name);
+    }
+  });
+
+  test('XPS documents are not offered: the engine can’t open them', async () => {
+    for (const name of ['Form.xps', 'Form.oxps', 'FORM.XPS']) {
+      assert.equal(convertKindOf(name), null, name);
+    }
+    assert.equal(
+      checkJob({
+        kind: 'from-book',
+        input: '/Form.xps',
+        format: 'xps',
+        paper: 'a4',
+      }),
+      null,
+    );
+    const { files, dir } = await setup({ 'Form.xps': 'PK', 'Form.oxps': 'PK' });
+    for (const name of ['Form.xps', 'Form.oxps']) {
+      let ran = false;
+      const made = deps();
+      const watched: ConvertDeps = {
+        ...made,
+        jobs: () => {
+          ran = true;
+          return made.jobs();
+        },
+      };
+      await assert.rejects(
+        convertToPdf(path.join(files, name), options(dir), watched),
+        { message: CANT_CONVERT },
+        name,
+      );
+      assert.equal(ran, false, name);
     }
   });
 

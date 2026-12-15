@@ -7,14 +7,7 @@
 // and the unit tests all load it.
 
 /** The kinds of document the PDF engine lays out or draws itself. */
-export type BookFormat =
-  | 'epub'
-  | 'mobi'
-  | 'fb2'
-  | 'cbz'
-  | 'cbt'
-  | 'xps'
-  | 'oxps';
+export type BookFormat = 'epub' | 'mobi' | 'fb2' | 'cbz' | 'cbt';
 
 /** Every book format, in the order they are listed above. */
 export const BOOK_FORMATS: readonly BookFormat[] = [
@@ -23,8 +16,6 @@ export const BOOK_FORMATS: readonly BookFormat[] = [
   'fb2',
   'cbz',
   'cbt',
-  'xps',
-  'oxps',
 ];
 
 /** How a file is made into a PDF: written as a page and printed, or

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Makes a PDF of a book, comic or other document the engine opens: EPUB,
-// MOBI, FictionBook, comic book archives, and XPS where the engine has it.
+// MOBI, FictionBook and comic book archives.
 // Words that flow are laid out on the paper asked for; pages that are
 // fixed, as a comic's pictures are, keep their own size. Each page is
 // drawn into the new PDF as the engine sees it.
@@ -49,8 +49,6 @@ export const TOO_MANY_PAGES =
  *  saves, or that the engine runs out of room for. */
 export const PDF_TOO_BIG =
   'This would make a PDF over 300 MB, more than Offlane can save in one go.';
-/** Said of an XPS document where the engine has no way to open one. */
-export const NO_XPS = 'Offlane can’t make PDFs of XPS documents yet.';
 
 /** Told when the engine used other fonts in place of some it couldn't. */
 export const FONTS_REPLACED =
@@ -99,18 +97,13 @@ const passOn = (error: unknown) =>
 
 /** Words for a book that couldn't be opened. Only the kind of failure is
  *  looked at: the error's own words can name the path. */
-function openFailure(error: unknown, xps: boolean): unknown {
+function openFailure(error: unknown): unknown {
   if (passOn(error)) return error;
   const code = (error as { code?: unknown } | null)?.code;
   if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') {
     return new WorkFailure(BOOK_GONE);
   }
   if (isOutOfMemory(error)) return new WorkFailure(PDF_TOO_BIG);
-  // The engine's words for a kind of file it has no way to open.
-  const message = error instanceof Error ? error.message : '';
-  if (xps && /cannot find document handler/i.test(message)) {
-    return new WorkFailure(NO_XPS);
-  }
   return new WorkFailure(BOOK_UNREADABLE);
 }
 
@@ -119,14 +112,14 @@ function openFailure(error: unknown, xps: boolean): unknown {
  * to be protected, by the name `magic`. The engine closes the file when the
  * document is destroyed, which the caller must do.
  */
-async function openBook(input: string, magic: string, xps: boolean) {
+async function openBook(input: string, magic: string) {
   let fd: number;
   try {
     // Never through a link: main gives the real path, so a link found there
     // now is something put in the file's place.
     fd = openSync(input, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
-    throw openFailure(error, xps);
+    throw openFailure(error);
   }
   let owned = true;
   const closeOnce = () => {
@@ -157,7 +150,7 @@ async function openBook(input: string, magic: string, xps: boolean) {
     return await openBookStream(source, magic);
   } catch (error) {
     closeOnce();
-    throw openFailure(error, xps);
+    throw openFailure(error);
   }
 }
 
@@ -168,11 +161,9 @@ export const runFromBook: JobWork<'from-book'> = async (
   stopIfCancelled(signal);
   const engine = await loadEngine();
   clearEngineWarnings();
-  const xps = job.format === 'xps' || job.format === 'oxps';
   const document: EngineDocument = await openBook(
     job.input,
     `book.${job.format}`,
-    xps,
   );
   const buffer = new engine.Buffer();
   let writer: InstanceType<typeof engine.DocumentWriter> | null = null;

@@ -35,7 +35,6 @@ import {
   BOOK_TOO_BIG,
   FONTS_REPLACED,
   NO_PAGES,
-  NO_XPS,
   PICTURES_LEFT_OUT,
   bookNotes,
   pagesLeftOut,
@@ -46,14 +45,12 @@ import { PAPER_SIZES } from '../../../shared/pdf/sheets';
 import { MAX_PDF_BYTES } from '../../../shared/pdf/types';
 import {
   LONG_TEXT,
-  compoundFile,
   encryptionXml,
   epubOf,
   fb2Of,
   mobiOf,
   png,
   tarOf,
-  xpsOf,
   zipOf,
 } from './books';
 
@@ -243,22 +240,6 @@ describe('each kind it opens', () => {
     );
     assert.equal((await opened(result.files[0])).length, 3);
   });
-
-  test('XPS and OpenXPS are said plainly not to be made yet', async () => {
-    // The engine the core has opens neither; should one that does come,
-    // these make PDFs, and this test says so.
-    for (const [name, bytes] of [
-      ['Form.xps', xpsOf()],
-      ['Form.oxps', xpsOf(true)],
-    ] as const) {
-      try {
-        const { result } = await make(name, bytes);
-        assert.equal((await opened(result.files[0])).length, 1);
-      } catch (error) {
-        assert.equal((error as Error).message, NO_XPS);
-      }
-    }
-  });
 });
 
 describe('what it does without is told', () => {
@@ -400,11 +381,6 @@ describe('copy-protected and locked books are refused', () => {
   test('a MOBI book compressed by Huffman coding, as a shop’s are', async () => {
     const book = mobiOf('<p>Words</p>', { compression: 17480 });
     assert.equal(await refusal('Bought.mobi', book), MOBI_UNREADABLE);
-  });
-
-  test('an XPS document wrapped by rights management', async () => {
-    assert.equal(await refusal('Form.xps', compoundFile()), PROTECTED);
-    assert.equal(await refusal('Form.oxps', compoundFile()), PROTECTED);
   });
 
   test('a comic book zip with a password', async () => {
