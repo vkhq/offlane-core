@@ -9,6 +9,13 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { readShelf, type Shelf, writeShelf } from '../../shared/launcher/shelf';
+import {
+  HELD_CHANGE,
+  judgeSealed,
+  noteNewer,
+  sealedNewer,
+  setAside,
+} from '../storage/kept';
 import type { LauncherDatabase } from './database';
 import { SHELF_FILE } from './db';
 
@@ -27,6 +34,10 @@ export interface ShelfFileDeps {
 }
 
 export class ShelfFile {
+  /** Set when the file is a newer Offlane's: it is left as it is, and
+   *  nothing is written over it until Offlane is updated. */
+  private held = false;
+
   constructor(private readonly deps: ShelfFileDeps) {}
 
   private get file(): string {
@@ -35,9 +46,10 @@ export class ShelfFile {
 
   /**
    * The shelf kept, or null if there is none. One that can't be read with
-   * the key there is now (damaged, or sealed with a key since replaced)
-   * could never be, so it is deleted. Throws only when the key itself
-   * couldn't be read, which may pass, so the shelf is kept for then.
+   * the key there is now (damaged, or sealed with a key since replaced) is
+   * set aside; one a newer Offlane sealed is left as it is. Throws only
+   * when the key itself couldn't be read, which may pass, so the shelf is
+   * kept for then.
    */
   async read(): Promise<Shelf | null> {
     let sealed: Buffer;
@@ -47,6 +59,7 @@ export class ShelfFile {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
     }
+    if (sealedNewer(sealed)) return this.hold();
     const db = await this.deps.database.open(USER, { create: false });
     try {
       if (!db) {
@@ -57,13 +70,15 @@ export class ShelfFile {
         await this.remove();
         return null;
       }
-      let shelf: Shelf | null = null;
-      try {
-        shelf = readShelf(JSON.parse(db.unseal(sealed).toString('utf8')));
-      } catch (error) {
-        console.warn('[launcher] The shelf couldn’t be read:', error);
+      const judged = judgeSealed(sealed, (data) => db.unseal(data), {
+        marker: 'v',
+      });
+      if (judged.state === 'newer') return this.hold();
+      const shelf = judged.state === 'read' ? readShelf(judged.value) : null;
+      if (!shelf) {
+        console.warn('[launcher] The shelf couldn’t be read.');
+        await setAside(this.file);
       }
-      if (!shelf) await this.remove();
       return shelf;
     } finally {
       this.deps.database.release(USER);
@@ -73,6 +88,8 @@ export class ShelfFile {
   /** Keeps a shelf in place of any before, making the database if there
    *  is none yet, for its key. */
   async write(shelf: Shelf): Promise<void> {
+    // Apps closed to be shelved must be kept, so none are while they can't.
+    if (this.held) throw new Error(HELD_CHANGE);
     const db = await this.deps.database.open(USER, { create: true });
     try {
       if (!db) throw new Error(UNKEPT);
@@ -87,7 +104,14 @@ export class ShelfFile {
 
   /** Deletes the shelf; none there is no matter. */
   async remove(): Promise<void> {
+    if (this.held) return;
     await rm(`${this.file}.tmp`, { force: true });
     await rm(this.file, { force: true });
+  }
+
+  private hold(): null {
+    noteNewer(this.file);
+    this.held = true;
+    return null;
   }
 }

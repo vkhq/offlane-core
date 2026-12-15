@@ -30,6 +30,13 @@ import {
   type Project,
   type ProjectFile,
 } from '../../shared/projects/types';
+import {
+  HELD_CHANGE,
+  judgeSealed,
+  noteNewer,
+  sealedNewer,
+  setAside,
+} from '../storage/kept';
 import type { LauncherDatabase } from '../launcher/database';
 import { PROJECTS_FILE } from '../launcher/db';
 
@@ -113,9 +120,16 @@ export class ProjectStore {
   /** Every change waits for the one before, so two never overlap. */
   private turn: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
+  /** Set when the file is a newer Offlane's: it is left as it is, and
+   *  nothing is written over it until Offlane is updated. */
+  private held = false;
 
   constructor(private readonly deps: ProjectStoreDeps) {
-    deps.database.onErase(() => this.changed());
+    deps.database.onErase(() => {
+      // What was left as it was went with the rest.
+      this.held = false;
+      this.changed();
+    });
   }
 
   /** Calls `listener` whenever the projects kept change; what it returns
@@ -156,6 +170,7 @@ export class ProjectStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return EMPTY;
       throw error;
     }
+    if (sealedNewer(sealed)) return this.hold();
     const db = await this.deps.database.open(USER, { create: false });
     try {
       if (!db) {
@@ -165,19 +180,24 @@ export class ProjectStore {
         await this.removeFile();
         return EMPTY;
       }
-      try {
-        return readKept(JSON.parse(db.unseal(sealed).toString('utf8')));
-      } catch (error) {
-        console.warn('[projects] The projects couldn’t be read:', error);
-        await this.removeFile();
-        return EMPTY;
-      }
+      const judged = judgeSealed(sealed, (data) => db.unseal(data), {
+        marker: 'v',
+        known: FILE_VERSION,
+      });
+      if (judged.state === 'newer') return this.hold();
+      if (judged.state === 'read') return readKept(judged.value);
+      console.warn('[projects] The projects couldn’t be read.');
+      await setAside(this.file);
+      return EMPTY;
     } finally {
       this.deps.database.release(USER);
     }
   }
 
   private async write(kept: Kept): Promise<void> {
+    // Read again before each change, so nothing could be kept for this run
+    // alone: a change is refused instead.
+    if (this.held) throw new Error(HELD_CHANGE);
     const db = await this.deps.database.open(USER, { create: true });
     try {
       if (!db) throw new Error(UNKEPT);
@@ -195,7 +215,14 @@ export class ProjectStore {
     this.changed();
   }
 
+  private hold(): Kept {
+    noteNewer(this.file);
+    this.held = true;
+    return EMPTY;
+  }
+
   private async removeFile(): Promise<void> {
+    if (this.held) return;
     await rm(`${this.file}.tmp`, { force: true });
     await rm(this.file, { force: true });
   }

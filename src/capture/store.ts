@@ -64,6 +64,7 @@ import {
   expiredCaptures,
 } from '../../shared/capture/types';
 import { writeTextAtomic } from '../files';
+import { isAsideOf, openKept } from '../storage/kept';
 
 /** The list, in the capture folder. */
 export const CAPTURE_LIST = 'captures.json';
@@ -91,12 +92,15 @@ const empty = (): State => ({
 
 /** The list as kept, each part checked: what doesn't fit is dropped. */
 export function readState(text: string): State {
-  let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    return stateOf(JSON.parse(text));
   } catch {
     return empty();
   }
+}
+
+/** What a list's contents hold, checked, as readState. */
+function stateOf(raw: unknown): State {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return empty();
   }
@@ -135,6 +139,10 @@ export class CaptureStore {
   /** Recordings whose events are being written: their file's copy, while
    *  it is, is never swept. */
   private readonly eventsWriting = new Set<string>();
+  /** Set when the list is to be left as it is: a newer Offlane's, or one
+   *  the disk refused. Nothing is then written or swept: the pictures it
+   *  names are another Offlane's to keep. */
+  private held = false;
 
   constructor(private readonly dir: string) {}
 
@@ -144,17 +152,14 @@ export class CaptureStore {
     return this.dir;
   }
 
-  /** Reads the list once; a list that can't be read starts empty, and the
-   *  pictures it named are then swept as leftovers. */
+  /** Reads the list once; a list that can't be read is set aside and
+   *  starts empty, and the pictures it named are then swept as leftovers. */
   load(): Promise<void> {
-    this.loaded ??= readFile(path.join(this.dir, CAPTURE_LIST), 'utf8').then(
-      (text) => {
-        this.state = readState(text);
-      },
-      () => {
-        this.state = empty();
-      },
-    );
+    const file = path.join(this.dir, CAPTURE_LIST);
+    this.loaded ??= openKept(file, { marker: 'v' }).then((opened) => {
+      if (opened.state === 'held') this.held = true;
+      this.state = opened.state === 'read' ? stateOf(opened.value) : empty();
+    });
     return this.loaded;
   }
 
@@ -505,6 +510,7 @@ export class CaptureStore {
    */
   async sweep(now: number, writing: ReadonlySet<string>): Promise<string[]> {
     await this.load();
+    if (this.held) return [];
     const gone = new Set(expiredCaptures(this.state.captures, now));
     for (const id of gone) {
       const record = this.state.captures.find((one) => one.id === id);
@@ -526,6 +532,8 @@ export class CaptureStore {
     }
     for (const name of names) {
       if (name === CAPTURE_LIST || writing.has(name)) continue;
+      // A list that couldn't be read, set aside for someone to look at.
+      if (isAsideOf(name, CAPTURE_LIST)) continue;
       if (name === CAPTURE_NAMED) continue;
       if (this.isPendingFile(name)) continue;
       const noted = (id: string) =>
@@ -584,6 +592,7 @@ export class CaptureStore {
 
   /** Writes the list as it is now, after any write before it. */
   private save(): Promise<void> {
+    if (this.held) return Promise.resolve();
     const text = JSON.stringify({ v: 1, ...this.state });
     const write = this.writing.then(async () => {
       await this.folder();

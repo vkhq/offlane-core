@@ -23,6 +23,7 @@ import {
 } from '../../shared/rules/types';
 import type { LauncherDatabase } from '../launcher/database';
 import { FOLDER_RULES_FILE } from '../launcher/db';
+import { judgeSealed, noteNewer, sealedNewer, setAside } from '../storage/kept';
 
 /** Its name as a user of the database. */
 const USER = 'folder-rules';
@@ -197,10 +198,15 @@ export interface RulesFileDeps {
 export class RulesFile {
   /** Bumped by each erase, so a write under way then is let go of. */
   private generation = 0;
+  /** Set when the file is a newer Offlane's: it is left as it is, and
+   *  nothing is written over it until Offlane is updated. */
+  private held = false;
 
   constructor(private readonly deps: RulesFileDeps) {
     deps.database.onErase(() => {
       this.generation += 1;
+      // What was left as it was went with the rest.
+      this.held = false;
     });
   }
 
@@ -210,9 +216,10 @@ export class RulesFile {
 
   /**
    * What was kept, or an empty state if nothing was. What can't be read
-   * with the key there is now could never be, so it is deleted. Throws only
-   * when the key itself couldn't be read, which may pass, so the file is
-   * kept for then.
+   * with the key there is now is set aside; what a newer Offlane sealed is
+   * left as it is, and the rules are none here until Offlane is updated.
+   * Throws only when the key itself couldn't be read, which may pass, so
+   * the file is kept for then.
    */
   async read(): Promise<RulesState> {
     let sealed: Buffer;
@@ -224,6 +231,7 @@ export class RulesFile {
       }
       throw error;
     }
+    if (sealedNewer(sealed)) return this.hold();
     const db = await this.deps.database.open(USER, { create: false });
     try {
       if (!db) {
@@ -234,13 +242,14 @@ export class RulesFile {
         await this.remove();
         return emptyState();
       }
-      try {
-        return readState(JSON.parse(db.unseal(sealed).toString('utf8')));
-      } catch (error) {
-        console.warn('[rules] The folder rules couldn’t be read:', error);
-        await this.remove();
-        return emptyState();
-      }
+      const judged = judgeSealed(sealed, (data) => db.unseal(data), {
+        marker: 'v',
+      });
+      if (judged.state === 'newer') return this.hold();
+      if (judged.state === 'read') return readState(judged.value);
+      console.warn('[rules] The folder rules couldn’t be read.');
+      await setAside(this.file);
+      return emptyState();
     } finally {
       this.deps.database.release(USER);
     }
@@ -249,6 +258,9 @@ export class RulesFile {
   /** Keeps `state` in place of what was, making the database if there is
    *  none yet, for its key. */
   async write(state: RulesState): Promise<void> {
+    // The rules run on what is in memory: kept nowhere until Offlane is
+    // updated.
+    if (this.held) return;
     const generation = this.generation;
     const db = await this.deps.database.open(USER, { create: true });
     try {
@@ -269,7 +281,14 @@ export class RulesFile {
 
   /** Deletes what was kept; none there is no matter. */
   async remove(): Promise<void> {
+    if (this.held) return;
     await rm(`${this.file}.tmp`, { force: true });
     await rm(this.file, { force: true });
+  }
+
+  private hold(): RulesState {
+    noteNewer(this.file);
+    this.held = true;
+    return emptyState();
   }
 }

@@ -5,10 +5,9 @@
 // read from Calendar each time, and kept only in memory.
 //
 // No Electron import: tests run it on a temporary folder.
-import { readFile } from 'node:fs/promises';
-
 import { checkCalendarChoice } from '../../shared/agenda/checks';
 import { writeTextAtomic } from '../files';
+import { openKept } from '../storage/kept';
 
 /** The calendars chosen, by id; null for every one, as it starts. */
 export type CalendarChoice = string[] | null;
@@ -17,35 +16,49 @@ export type CalendarChoice = string[] | null;
  *  calendar. */
 export function readChoice(text: string): CalendarChoice {
   try {
-    const raw: unknown = JSON.parse(text);
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-      return null;
-    }
-    const chosen = checkCalendarChoice(
-      (raw as Record<string, unknown>).calendars,
-    );
-    return chosen === false ? null : chosen;
+    return choiceOf(JSON.parse(text));
   } catch {
     return null;
   }
+}
+
+/** What a file's contents hold, checked, as readChoice. */
+function choiceOf(raw: unknown): CalendarChoice {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const chosen = checkCalendarChoice(
+    (raw as Record<string, unknown>).calendars,
+  );
+  return chosen === false ? null : chosen;
 }
 
 export class AgendaStore {
   private loaded: Promise<CalendarChoice> | null = null;
   /** Writes in the order they were made, one at a time. */
   private writing: Promise<void> = Promise.resolve();
+  /** Set when the file is to be left as it is: a newer Offlane's, or one
+   *  the disk refused. Choices are then kept for this run only. */
+  private held = false;
 
   constructor(private readonly file: string) {}
 
-  /** The calendars chosen. A file that can't be read is every calendar. */
+  /** The calendars chosen. A file that can't be read is every calendar, and
+   *  is set aside. */
   choice(): Promise<CalendarChoice> {
-    this.loaded ??= readFile(this.file, 'utf8').then(readChoice, () => null);
+    this.loaded ??= openKept(this.file, { marker: 'v' }).then((opened) => {
+      if (opened.state === 'held') this.held = true;
+      return opened.state === 'read' ? choiceOf(opened.value) : null;
+    });
     return this.loaded;
   }
 
   async setChoice(choice: CalendarChoice): Promise<CalendarChoice> {
+    // Read first, so a file to be left as it is is known to be one.
+    await this.choice();
     const kept = choice === null ? null : [...choice];
     this.loaded = Promise.resolve(kept);
+    if (this.held) return kept;
     const text = `${JSON.stringify({ v: 1, calendars: kept })}\n`;
     const write = this.writing.then(() => writeTextAtomic(this.file, text));
     // The next write waits for this one whether or not it worked.

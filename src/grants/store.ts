@@ -41,6 +41,7 @@ import {
   parseGrantDraft,
 } from '../../shared/core/grants';
 import { hashIfKey, isKeyHash, newGrantId, newKey, sameHash } from './keys';
+import { judgeText, noteNewer } from '../storage/kept';
 
 /** Why a grant's live connections must end. */
 export type GrantCutReason = 'revoked' | 'rotated' | 'changed' | 'expired';
@@ -197,6 +198,13 @@ export class GrantStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       this.log(`[grants] Couldn't read the grants file (${errorCode(error)}).`);
+      this.unusable = true;
+      return;
+    }
+    // A newer Offlane's grants are left where they are, and none are let in
+    // until this one is updated.
+    if (judgeText(text, { marker: 'version' }).state === 'newer') {
+      noteNewer(this.file);
       this.unusable = true;
       return;
     }

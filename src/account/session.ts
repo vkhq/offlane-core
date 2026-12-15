@@ -32,6 +32,7 @@ import {
   refresh,
   type SessionTokens,
 } from './firebaseRest';
+import { judgeText, noteNewer } from '../storage/kept';
 
 /** The account, as every face is told of it. */
 export type AccountState =
@@ -220,6 +221,9 @@ export class AccountSession {
   /** Counts sessions: signing in or out starts a new one, and work begun
    *  under an earlier one changes nothing when it comes back. */
   private epoch = 0;
+  /** Set when a kept file is a newer Offlane's: nobody is signed in here,
+   *  and neither file is written or removed until Offlane is updated. */
+  private held = false;
   private timer: unknown = null;
   private failures = 0;
   private inFlight: { look: boolean; done: Promise<void> } | null = null;
@@ -420,6 +424,7 @@ export class AccountSession {
   /** Writes a file whole: beside it first, then moved into place, so a
    *  crash never leaves half of one. Only the person can read it. */
   private async write(file: string, data: Buffer | string): Promise<void> {
+    if (this.held) return;
     await mkdir(this.deps.dir, { recursive: true, mode: 0o700 });
     const beside = `${file}.tmp`;
     await writeFile(beside, data, { mode: 0o600 });
@@ -427,6 +432,7 @@ export class AccountSession {
   }
 
   private async removeFiles(): Promise<void> {
+    if (this.held) return;
     for (const file of [this.sessionPath, this.statePath]) {
       await rm(`${file}.tmp`, { force: true });
       await rm(file, { force: true });
@@ -451,6 +457,8 @@ export class AccountSession {
     }
     if (epoch !== this.epoch) return;
     if (stateFile === null && sealed === null) return;
+    // A newer Offlane's sign-in is left as it is: nobody is signed in here.
+    if (stateFile !== null && this.newer(stateFile, this.statePath)) return;
     const state =
       stateFile === null ? null : parseState(stateFile.toString('utf8'));
     if (state === null) {
@@ -472,7 +480,9 @@ export class AccountSession {
     }
     let kept: Kept | null;
     try {
-      kept = parseKept(await this.deps.sealer.decrypt(sealed));
+      const opened = await this.deps.sealer.decrypt(sealed);
+      if (epoch === this.epoch && this.newer(opened, this.sessionPath)) return;
+      kept = parseKept(opened);
     } catch {
       kept = null;
     }
@@ -491,6 +501,18 @@ export class AccountSession {
       ...state,
       problem: state.problem === 'signInAgain' ? null : state.problem,
     });
+  }
+
+  /** Whether a kept file's text is in a newer form: if so it is held, and
+   *  nobody is signed in. */
+  private newer(text: Buffer | string, file: string): boolean {
+    if (judgeText(text.toString(), { marker: 'v' }).state !== 'newer') {
+      return false;
+    }
+    noteNewer(file);
+    this.held = true;
+    this.set(SIGNED_OUT);
+    return true;
   }
 
   private clearTimer(): void {

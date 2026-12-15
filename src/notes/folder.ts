@@ -24,7 +24,6 @@ import {
   type FileHandle,
   lstat,
   open,
-  readFile,
   realpath,
   rm,
   stat,
@@ -44,6 +43,7 @@ import {
   readNotesChoice,
 } from '../../shared/notes/notes';
 import { writeTextAtomic } from '../files';
+import { openKept } from '../storage/kept';
 
 /** Why the Notes Folder couldn't do what it was asked, in words for the
  *  person. None holds a path. */
@@ -193,6 +193,9 @@ export class NotesFolder {
   private loaded: Promise<NotesChoice | null> | null = null;
   /** Changes to the choice, and lines added, one at a time and in order. */
   private queue: Promise<unknown> = Promise.resolve();
+  /** Set when the file is to be left as it is: a newer Offlane's, or one
+   *  the disk refused. What is chosen is then kept for this run only. */
+  private held = false;
   private readonly now: () => Date;
 
   constructor(private readonly deps: NotesFolderDeps) {
@@ -206,18 +209,18 @@ export class NotesFolder {
     return run;
   }
 
-  /** The choice kept. One that can't be read is none: the folder is off. */
+  /** The choice kept. One that can't be read is none: the folder is off,
+   *  and the file is set aside. */
   private choice(): Promise<NotesChoice | null> {
-    this.loaded ??= readFile(this.deps.file, 'utf8').then(
-      (text) => {
-        try {
-          return readNotesChoice(JSON.parse(text));
-        } catch {
-          return null;
-        }
-      },
-      () => null,
-    );
+    this.loaded ??= openKept(this.deps.file, { marker: 'v' }).then((opened) => {
+      if (opened.state === 'held') this.held = true;
+      if (opened.state !== 'read') return null;
+      try {
+        return readNotesChoice(opened.value);
+      } catch {
+        return null;
+      }
+    });
     return this.loaded;
   }
 
@@ -254,8 +257,11 @@ export class NotesFolder {
    */
   choose(folder: unknown, pattern: unknown): Promise<NotesState> {
     return this.inTurn(async () => {
+      // Read first, so a file to be left as it is is known to be one.
+      await this.choice();
       if (folder === null) {
         this.loaded = Promise.resolve(null);
+        if (this.held) return this.state();
         try {
           await rm(this.deps.file, { force: true });
         } catch (error) {
@@ -288,6 +294,10 @@ export class NotesFolder {
         pattern: given as string,
       };
       const text = `${JSON.stringify({ v: 1, ...choice })}\n`;
+      if (this.held) {
+        this.loaded = Promise.resolve(choice);
+        return this.state();
+      }
       try {
         await writeTextAtomic(this.deps.file, text);
       } catch (error) {

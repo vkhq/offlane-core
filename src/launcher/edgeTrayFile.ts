@@ -13,6 +13,13 @@ import {
   readEdgeTray,
   writeEdgeTray,
 } from '../../shared/launcher/edgeTray';
+import {
+  HELD_CHANGE,
+  judgeSealed,
+  noteNewer,
+  sealedNewer,
+  setAside,
+} from '../storage/kept';
 import type { LauncherDatabase } from './database';
 import { EDGE_TRAY_FILE } from './db';
 
@@ -31,6 +38,10 @@ export interface EdgeTrayFileDeps {
 }
 
 export class EdgeTrayFile {
+  /** Set when the file is a newer Offlane's: it is left as it is, and
+   *  nothing is written over it until Offlane is updated. */
+  private held = false;
+
   constructor(private readonly deps: EdgeTrayFileDeps) {}
 
   private get file(): string {
@@ -40,8 +51,9 @@ export class EdgeTrayFile {
   /**
    * What the tray holds; none if nothing is kept. What can't be read with
    * the key there is now (damaged, or sealed with a key since replaced)
-   * never could be, so it is deleted. Throws only when the key itself
-   * couldn't be read, which may pass, so the tray is kept for then.
+   * is set aside; what a newer Offlane sealed is left as it is. Throws only
+   * when the key itself couldn't be read, which may pass, so the tray is
+   * kept for then.
    */
   async read(): Promise<EdgeTrayItem[]> {
     let sealed: Buffer;
@@ -51,6 +63,7 @@ export class EdgeTrayFile {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
     }
+    if (sealedNewer(sealed)) return this.hold();
     const db = await this.deps.database.open(USER, { create: false });
     try {
       if (!db) {
@@ -61,13 +74,17 @@ export class EdgeTrayFile {
         await this.remove();
         return [];
       }
-      let items: EdgeTrayItem[] | null = null;
-      try {
-        items = readEdgeTray(JSON.parse(db.unseal(sealed).toString('utf8')));
-      } catch (error) {
-        console.warn('[launcher] The tray couldn’t be read:', error);
+      const judged = judgeSealed(sealed, (data) => db.unseal(data), {
+        marker: 'v',
+      });
+      if (judged.state === 'newer') return this.hold();
+      const items = judged.state === 'read' ? readEdgeTray(judged.value) : null;
+      if (!items) {
+        console.warn('[launcher] The tray couldn’t be read.');
+        await setAside(this.file);
+      } else if (items.length === 0) {
+        await this.remove();
       }
-      if (!items || items.length === 0) await this.remove();
       return items ?? [];
     } finally {
       this.deps.database.release(USER);
@@ -77,6 +94,8 @@ export class EdgeTrayFile {
   /** Keeps these in place of what was kept, making the database if there
    *  is none yet, for its key. With none, nothing is kept at all. */
   async write(items: readonly EdgeTrayItem[]): Promise<void> {
+    // What is put in the tray must be kept, so nothing is while it can't.
+    if (this.held) throw new Error(HELD_CHANGE);
     if (items.length === 0) return this.remove();
     const db = await this.deps.database.open(USER, { create: true });
     try {
@@ -92,7 +111,14 @@ export class EdgeTrayFile {
 
   /** Deletes what is kept; none there is no matter. */
   async remove(): Promise<void> {
+    if (this.held) return;
     await rm(`${this.file}.tmp`, { force: true });
     await rm(this.file, { force: true });
+  }
+
+  private hold(): EdgeTrayItem[] {
+    noteNewer(this.file);
+    this.held = true;
+    return [];
   }
 }

@@ -73,6 +73,7 @@ import { undoWords } from '../../shared/rename/run';
 import type { ToolkitId } from '../../shared/toolkits';
 import type { ResolvedFfmpeg } from '../engine/binaries';
 import { ToolkitMissingError } from '../toolkits/store';
+import { openKeptSync } from '../storage/kept';
 import { plainFileError } from './output';
 import {
   canWrite,
@@ -426,6 +427,8 @@ export class ToolQueue extends EventEmitter<{
   private starts = new Set<Promise<void>>();
   /** Where what runs under way are writing is noted, if runs are kept. */
   private readonly underWayFile: string | null;
+  /** Set when the kept list is to be left as it is: it is never written. */
+  private held = false;
 
   constructor(private deps: QueueDeps) {
     super();
@@ -442,13 +445,12 @@ export class ToolQueue extends EventEmitter<{
    */
   private load() {
     if (!this.deps.file) return;
-    let saved: SavedRun[];
-    try {
-      saved = JSON.parse(readFileSync(this.deps.file, 'utf8'));
-    } catch {
-      return;
-    }
-    if (!Array.isArray(saved)) return;
+    // A list in a newer form is left as it is, and none of this run's
+    // results are written over it; one that can't be read is set aside.
+    const opened = openKeptSync(this.deps.file, { shape: 'list' });
+    if (opened.state === 'held') this.held = true;
+    if (opened.state !== 'read') return;
+    const saved = opened.value as SavedRun[];
     for (const run of saved) {
       const { job, inputs, outputs, journal, owner, by } = run ?? {};
       if (!job?.id || !finished(job.status) || !Array.isArray(outputs)) {
@@ -491,7 +493,7 @@ export class ToolQueue extends EventEmitter<{
    *  file, so a crash mid-write never leaves half a list. */
   private save() {
     const { file } = this.deps;
-    if (!file) return;
+    if (!file || this.held) return;
     const runs: SavedRun[] = [...this.entries.values()]
       .filter((entry) => finished(entry.job.status))
       .sort((a, b) => b.job.createdAt - a.job.createdAt)

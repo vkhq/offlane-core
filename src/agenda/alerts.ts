@@ -20,7 +20,6 @@
 // The one owner of that file. No Electron import: the Agenda, the clock,
 // the notification and what Join and Record do are passed in.
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 
 import { checkCallLink } from '../../shared/agenda/callLinks';
 import {
@@ -38,6 +37,7 @@ import {
 import type { AgendaAccess, AgendaEvent } from '../../shared/agenda/types';
 import { writeTextAtomic } from '../files';
 import type { NoteWindow } from '../launcher/notify';
+import { openKept } from '../storage/kept';
 import type { Agenda } from './agenda';
 
 /** How often the week is looked at while the notification is on. */
@@ -92,6 +92,10 @@ export class EventAlerts {
   private readonly told = new Set<string>();
   private loaded: Promise<void> | null = null;
   private writing: Promise<void> = Promise.resolve();
+  /** Set when the file is to be left as it is: a newer Offlane's, or one
+   *  the disk refused. What is chosen and told is then kept for this run
+   *  only. */
+  private held = false;
   private timer: { stop(): void } | null = null;
   /** A look under way, so two never overlap and a change waits for it. */
   private looking: Promise<void> | null = null;
@@ -112,23 +116,20 @@ export class EventAlerts {
 
   /** Reads what was chosen and told, and starts looking if it is on. */
   start(): Promise<void> {
-    this.loaded ??= readFile(this.deps.file, 'utf8').then(
-      (text) => {
-        try {
-          const raw: unknown = JSON.parse(text);
-          this.settings = readAlertSettings(raw);
-          const sent =
-            typeof raw === 'object' && raw !== null
-              ? (raw as Record<string, unknown>).sent
-              : [];
-          this.sent = keptSent(readSent(sent), this.now());
-          for (const one of this.sent) this.told.add(one.key);
-        } catch {
-          this.settings = { ...ALERT_DEFAULTS };
-        }
-      },
-      () => {},
-    );
+    // A file that can't be read is set aside, and one to be left as it is
+    // is never written: either way, what starts is the defaults.
+    this.loaded ??= openKept(this.deps.file, { marker: 'v' }).then((opened) => {
+      if (opened.state === 'held') this.held = true;
+      if (opened.state !== 'read') return;
+      try {
+        const raw = opened.value as Record<string, unknown>;
+        this.settings = readAlertSettings(raw);
+        this.sent = keptSent(readSent(raw.sent), this.now());
+        for (const one of this.sent) this.told.add(one.key);
+      } catch {
+        this.settings = { ...ALERT_DEFAULTS };
+      }
+    });
     return this.loaded.then(() => this.run());
   }
 
@@ -178,6 +179,7 @@ export class EventAlerts {
   }
 
   private write(settings: AlertSettings, sent: SentAlert[]): Promise<void> {
+    if (this.held) return Promise.resolve();
     const text = `${JSON.stringify({ ...settings, sent })}\n`;
     const write = this.writing.then(() =>
       writeTextAtomic(this.deps.file, text),

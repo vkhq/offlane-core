@@ -99,7 +99,9 @@ export class DownloadManager extends EventEmitter<{
 
   constructor(private readonly deps: ManagerDeps) {
     super();
-    this.store = new JsonFile(path.join(deps.workDir, 'jobs.json'), 1000);
+    this.store = new JsonFile(path.join(deps.workDir, 'jobs.json'), 1000, {
+      shape: 'list',
+    });
     for (const job of this.store.read([])) {
       // Jobs running at quit go back in the queue; their .part files are
       // still in the temp folder, so yt-dlp resumes them.

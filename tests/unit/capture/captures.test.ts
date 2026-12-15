@@ -471,7 +471,7 @@ describe('the seven-day clean-up', () => {
     }
   });
 
-  test('a list that can’t be read starts empty, and its pictures go', async () => {
+  test('a list that can’t be read is set aside and starts empty, and its pictures go', async () => {
     const dir = path.join(root, `c${dirs++}`);
     const first = new Captures({
       store: new CaptureStore(dir),
@@ -490,7 +490,11 @@ describe('the seven-day clean-up', () => {
       leaveOut: LEAVE_OUT,
     });
     await second.sweep();
-    assert.deepEqual(files(dir), []);
+    // The list itself is kept beside, as it was, for someone to look at.
+    const left = files(dir);
+    assert.equal(left.length, 1);
+    assert.match(left[0], /^captures\.json\.unreadable-\d+$/);
+    assert.equal(readFileSync(path.join(dir, left[0]), 'utf8'), 'not json');
     assert.deepEqual(await second.list(), []);
   });
 

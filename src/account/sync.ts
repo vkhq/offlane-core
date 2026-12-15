@@ -33,6 +33,7 @@ import {
 } from './firebaseRest';
 import type { RandomBytes } from './pkce';
 import type { SessionTimers } from './session';
+import { judgeText, noteNewer, setAside } from '../storage/kept';
 
 export const SYNC_FILE = 'sync.json';
 
@@ -298,6 +299,9 @@ const realTimers: SessionTimers = {
 
 export class AccountSync {
   private kept: Kept | null = null;
+  /** Set when the file is a newer Offlane's: it is left as it is, and what
+   *  is learnt is kept for this run only. */
+  private held = false;
   /** Counts forgettings: a look begun before one changes nothing after. */
   private epoch = 0;
   private timer: unknown = null;
@@ -435,7 +439,7 @@ export class AccountSync {
   private save(epoch: number): Promise<void> {
     return this.inTurn(async () => {
       const { kept } = this;
-      if (epoch !== this.epoch || kept === null) return;
+      if (epoch !== this.epoch || kept === null || this.held) return;
       await mkdir(this.deps.dir, { recursive: true, mode: 0o700 });
       const beside = `${this.file}.tmp`;
       await writeFile(beside, keptText(kept), { mode: 0o600 });
@@ -449,12 +453,25 @@ export class AccountSync {
   private async load(uid: string, epoch: number): Promise<Kept | null> {
     if (this.kept?.uid === uid) return this.kept;
     let found: Kept | null = null;
+    let data: Buffer | null = null;
     try {
-      const data = await this.inTurn(() => readFile(this.file));
-      if (data.length <= MAX_FILE_BYTES)
-        found = parseKept(data.toString('utf8'));
+      data = await this.inTurn(() => readFile(this.file));
     } catch {
-      // No file, or one that can't be read: begun anew.
+      // No file, or one the disk refused: begun anew.
+    }
+    if (data !== null) {
+      const text = data.length <= MAX_FILE_BYTES ? data.toString('utf8') : '';
+      const judged = judgeText(text, { marker: 'v' });
+      // A newer Offlane's is left as it is; one that can't be read is set
+      // aside before a new one takes its place.
+      if (judged.state === 'newer') {
+        noteNewer(this.file);
+        this.held = true;
+      } else if (judged.state === 'unreadable') {
+        await this.inTurn(() => setAside(this.file));
+      } else {
+        found = parseKept(text);
+      }
     }
     if (epoch !== this.epoch) return null;
     this.kept =

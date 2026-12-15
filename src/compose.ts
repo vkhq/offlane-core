@@ -220,6 +220,7 @@ import { reencodePng, serveSignatures, SignatureStore } from './pdf/signatures';
 import { Player } from './player';
 import { fitPicture, previewFile } from './preview';
 import { StorageInventory } from './storage/inventory';
+import { NEWER_NOTE, newerFiles } from './storage/kept';
 import { SessionStore } from './storage/sessions';
 import { defaultSettings, SettingsStore } from './storage/settings';
 import { ToolSettings } from './storage/tool-settings';
@@ -498,6 +499,10 @@ export function composeCore(options: ComposeOptions): Core {
   const hub = new EventHub();
   const registry = new Registry();
   const toolModules = options.tools;
+
+  // A file a newer Offlane saved is left as it is, and the person is told
+  // once, whichever part finds the first, now or later.
+  newerFiles.listen(() => electron.notifier.show({ ...NEWER_NOTE }, () => {}));
 
   /** The launcher's service, once made; tools ask it where to save. */
   let launcher: LauncherService | null = null;

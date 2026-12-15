@@ -19,7 +19,6 @@ import {
   mkdir,
   open as openFile,
   readdir,
-  readFile,
   rename,
   rm,
   stat,
@@ -62,6 +61,7 @@ import type { Views } from '../views';
 import type { ClipboardFeature } from './clipboard/feature';
 import type { ProjectStore } from '../../projects/store';
 import type { RecipeStore } from '../../recipes/store';
+import { HELD_CHANGE, isAsideOf, openKept } from '../../storage/kept';
 import type { Snippets } from './snippets';
 
 /** The scheduler's job that makes the next automatic backup. */
@@ -152,6 +152,9 @@ export class Backups {
   private making: Promise<void> | null = null;
   /** Whether a failed one was said already. */
   private toldFailed = false;
+  /** Set when the automatic backups' file is a newer Offlane's: they are
+   *  off here, and the file is left as it is until Offlane is updated. */
+  private held = false;
 
   constructor(private readonly deps: BackupsDeps) {}
 
@@ -610,11 +613,12 @@ export class Backups {
 
   /** How often, and with what password, as kept; off if nothing sound is. */
   private async state(): Promise<Automatic> {
+    // One that can't be read is set aside, and they are off.
+    const opened = await openKept(this.stateFile);
+    if (opened.state === 'held') this.held = true;
+    if (opened.state !== 'read') return OFF;
     try {
-      const read = JSON.parse(await readFile(this.stateFile, 'utf8')) as Record<
-        string,
-        unknown
-      >;
+      const read = opened.value as Record<string, unknown>;
       const { every, password, last } = read;
       if (!isBackupEvery(every) || every === 'off') return OFF;
       if (typeof password !== 'string' || !password) return OFF;
@@ -632,9 +636,17 @@ export class Backups {
   }
 
   private async keepState(state: Automatic): Promise<void> {
+    if (this.held) return;
     if (state.every === 'off') {
-      // Off, nothing of the password is left, wrapped or not.
+      // Off, nothing of the password is left, wrapped or not: a copy set
+      // aside as it couldn't be read goes too.
       await rm(this.stateFile, { force: true });
+      const names = await readdir(this.deps.dir).catch(() => []);
+      for (const name of names) {
+        if (isAsideOf(name, STATE_FILE)) {
+          await rm(path.join(this.deps.dir, name), { force: true });
+        }
+      }
       return;
     }
     await mkdir(this.deps.dir, { recursive: true, mode: 0o700 });
@@ -710,6 +722,9 @@ export class Backups {
         const every = values.every;
         if (!isBackupEvery(every)) {
           return { kind: 'errors', errors: { every: 'Choose one' } };
+        }
+        if (this.held) {
+          return { kind: 'errors', errors: { every: HELD_CHANGE } };
         }
         const password = String(values.password);
         if (every !== 'off' && (password || !state.password)) {

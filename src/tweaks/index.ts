@@ -20,7 +20,7 @@
 //
 // No Electron import: what reads macOS's permissions is passed in, so unit
 // tests run it with fakes.
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import type { FormValues } from '../../shared/launcher/views';
@@ -43,6 +43,7 @@ import type {
 } from '../../shared/tweaks/types';
 import { writeJsonAtomic } from '../files';
 import type { InputMonitor } from '../input/monitor';
+import { openKeptSync } from '../storage/kept';
 
 /** What a running tweak is given. */
 export interface TweakContext {
@@ -103,6 +104,8 @@ export const STOPPED_WORKING = 'It stopped working, so it was turned off.';
 export class Tweaks {
   private readonly modules = new Map<TweakId, TweakModule>();
   private kept: Map<TweakId, KeptTweak> | null = null;
+  /** Set when the file is to be left as it is: it is never written. */
+  private held = false;
   /** Those running, in the order they started, each with which start it
    *  was, so a failure from an earlier one is ignored. */
   private readonly running = new Map<TweakId, number>();
@@ -388,15 +391,15 @@ export class Tweaks {
   /** What is kept, read once. */
   private load(): Map<TweakId, KeptTweak> {
     if (this.kept) return this.kept;
-    let raw: unknown = null;
-    try {
-      raw = JSON.parse(readFileSync(this.deps.file, 'utf8'));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        this.log('The tweaks file couldn’t be read, so every tweak is off');
-      }
+    // A file in a newer form is left as it is, and nothing is written over
+    // it; one that can't be read is set aside. Either way every tweak is
+    // off.
+    const opened = openKeptSync(this.deps.file, { marker: 'v' });
+    if (opened.state === 'held') this.held = true;
+    if (opened.state === 'setAside') {
+      this.log('The tweaks file couldn’t be read, so every tweak is off');
     }
-    this.kept = readTweakFile(raw);
+    this.kept = readTweakFile(opened.state === 'read' ? opened.value : null);
     return this.kept;
   }
 
@@ -405,6 +408,11 @@ export class Tweaks {
   private save(id: TweakId, entry: KeptTweak): void {
     const next = new Map(this.load());
     next.set(id, entry);
+    // Kept for this run only, while the file is one to leave as it is.
+    if (this.held) {
+      this.kept = next;
+      return;
+    }
     try {
       mkdirSync(path.dirname(this.deps.file), { recursive: true });
       writeJsonAtomic(this.deps.file, tweakFile(next));

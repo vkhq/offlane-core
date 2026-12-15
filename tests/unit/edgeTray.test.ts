@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -694,12 +695,17 @@ describe('the tray, as the launcher keeps it', () => {
     assert.deepEqual((await tray.state()).items, []);
   });
 
-  test('a kept tray that can’t be read with the key there is now is deleted', async () => {
+  test('a kept tray that can’t be read with the key there is now is set aside', async () => {
     const { tray, make, dir } = setUp();
     await tray.add([make('a.txt')]);
     writeFileSync(path.join(dir, EDGE_TRAY_FILE), Buffer.from('not sealed'));
     assert.deepEqual((await tray.state()).items, []);
     assert.equal(existsSync(path.join(dir, EDGE_TRAY_FILE)), false);
+    const aside = readdirSync(dir).filter((name) =>
+      name.startsWith(`${EDGE_TRAY_FILE}.unreadable-`),
+    );
+    assert.equal(aside.length, 1);
+    assert.equal(readFileSync(path.join(dir, aside[0]), 'utf8'), 'not sealed');
   });
 
   test('changes made at once are made in turn, none lost', async () => {

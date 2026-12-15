@@ -315,7 +315,7 @@ export class LauncherStore {
     filePath: string,
     private readonly now: () => number = Date.now,
   ) {
-    this.file = new JsonFile(filePath, 1000);
+    this.file = new JsonFile(filePath, 1000, { marker: 'v' });
     this.data = readLauncherData(this.file.read(empty()));
   }
 

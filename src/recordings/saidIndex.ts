@@ -47,6 +47,7 @@ import {
   saidTitle,
 } from '../../shared/recordings/said';
 import type { LauncherDatabase } from '../launcher/database';
+import { HELD_CHANGE, openKept } from '../storage/kept';
 import { type LauncherDb, RECORDING_WORDS_DIR } from '../launcher/db';
 import type { WatchFolder } from '../launcher/screenshots/watch';
 
@@ -195,6 +196,9 @@ export class SaidIndex {
   /** Stops a recording being transcribed. */
   private stopper = new AbortController();
   private settings: SaidSettings;
+  /** Set when the switch is a newer Offlane's: it is left as it is, and
+   *  it can't be changed until Offlane is updated. */
+  private held = false;
   private problem: string | null = null;
   /** The folder watched, and what stops that. */
   private watching: { folder: string; stop: () => void } | null = null;
@@ -221,15 +225,18 @@ export class SaidIndex {
   /** Reads whether the search is on, as the core starts; looks at the
    *  recordings if it is. */
   async start(): Promise<void> {
-    try {
-      const raw = JSON.parse(
-        await readFile(path.join(this.folder, STATE_FILE), 'utf8'),
-      ) as Record<string, unknown>;
+    // A switch in a newer form is left as it is, with the search off and
+    // nothing written or deleted until Offlane is updated; one that can't
+    // be read is set aside, and the search is off.
+    const opened = await openKept(path.join(this.folder, STATE_FILE));
+    if (opened.state === 'held') this.held = true;
+    if (opened.state === 'read') {
+      const raw = opened.value as Record<string, unknown>;
       this.settings = {
         on: raw.on === true,
         transcribe: raw.on === true && raw.transcribe === true,
       };
-    } catch {
+    } else {
       this.settings = { on: false, transcribe: false };
     }
     if (this.settings.on) this.changed().catch(() => {});
@@ -268,6 +275,7 @@ export class SaidIndex {
    * off, the words only it heard are deleted.
    */
   async set(change: Partial<SaidSettings>): Promise<SaidState> {
+    if (this.held) throw new Error(HELD_CHANGE);
     const on = change.on ?? this.settings.on;
     const transcribe = on && (change.transcribe ?? this.settings.transcribe);
     const was = this.settings;

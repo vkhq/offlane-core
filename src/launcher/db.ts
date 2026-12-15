@@ -39,6 +39,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { openSqlite, useWal } from '../storage/sqlite';
+import { isAsideOf } from '../storage/kept';
 
 /** Wraps and unwraps the database's keys. In the app, safeStorage. */
 export interface KeySealer {
@@ -171,10 +172,18 @@ export async function openLauncherDb(
   return { ok: true, db: new LauncherDb(sql, dir, keys) };
 }
 
-/** Deletes the database and its blobs. It must be closed first. */
+/** Deletes the database and its blobs. It must be closed first. Copies of
+ *  its sealed files set aside as they couldn't be read go too: nothing
+ *  could read them without its key. */
 export async function eraseLauncherDb(dir: string): Promise<void> {
   for (const name of DB_PATHS) {
     await rm(path.join(dir, name), { recursive: true, force: true });
+  }
+  const sealed = [SHELF_FILE, EDGE_TRAY_FILE, FOLDER_RULES_FILE, PROJECTS_FILE];
+  for (const name of await readdir(dir).catch(() => [] as string[])) {
+    if (sealed.some((base) => isAsideOf(name, base))) {
+      await rm(path.join(dir, name), { force: true });
+    }
   }
 }
 

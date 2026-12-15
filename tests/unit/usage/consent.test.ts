@@ -168,13 +168,20 @@ describe('the answer to sharing usage data', () => {
     assert.deepEqual(await tidyUsage(early), { on: false, asked: false });
     assert.deepEqual(readdirSync(early), []);
 
-    // An answer that can no longer be read is a no, and is treated as one.
+    // An answer that can no longer be read is a no, and is treated as one:
+    // it is set aside as it was, and everything else goes.
     const damaged = fresh();
     await turnUsageOn(damaged);
     fill(damaged);
     writeFileSync(path.join(damaged, CONSENT_FILE), '{"on":tru');
     assert.deepEqual(await tidyUsage(damaged), { on: false, asked: false });
-    assert.deepEqual(readdirSync(damaged), [CONSENT_FILE]);
+    const left = readdirSync(damaged);
+    assert.equal(left.length, 1);
+    assert.match(left[0], /^consent\.json\.unreadable-\d+$/);
+    assert.equal(
+      readFileSync(path.join(damaged, left[0]), 'utf8'),
+      '{"on":tru',
+    );
   });
 
   test('clearing keeps the answer and never reaches outside the folder', async () => {

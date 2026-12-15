@@ -2,33 +2,46 @@
 // crash never leaves half-written JSON. During a download the job list
 // changes many times a second, but the disk is written at most once per
 // `debounceMs`. A write the disk refuses is kept and tried again.
-import { mkdirSync, readFileSync } from 'node:fs';
+//
+// It is read as kept.ts says: a file in a newer form is never written over,
+// and one that can't be read is set aside before anything takes its place.
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { writeJsonAtomic } from '../files';
+import { type Form, openKeptSync } from './kept';
 
 export class JsonFile<T> {
   private timer: NodeJS.Timeout | null = null;
   private pending: T | null = null;
+  /** Set when the file is to be left as it is: it is never written. */
+  private heldBack = false;
 
   constructor(
     private readonly file: string,
     private readonly debounceMs = 1000,
+    private readonly form: Form = {},
   ) {
     mkdirSync(path.dirname(file), { recursive: true });
   }
 
-  /** The parsed contents, or `fallback` if the file is missing or corrupt. */
+  /** The parsed contents, or `fallback` if the file is missing, can't be
+   *  read (it is set aside), or is in a newer form (it is then never
+   *  written by this one). */
   read(fallback: T): T {
-    try {
-      return JSON.parse(readFileSync(this.file, 'utf8')) as T;
-    } catch {
-      return fallback;
-    }
+    const opened = openKeptSync(this.file, this.form);
+    if (opened.state === 'held') this.heldBack = true;
+    return opened.state === 'read' ? (opened.value as T) : fallback;
+  }
+
+  /** Whether the file is left as it is, and nothing is saved to it. */
+  get held(): boolean {
+    return this.heldBack;
   }
 
   /** Schedules a write; calls within the debounce window collapse into one. */
   write(value: T): void {
+    if (this.heldBack) return;
     this.pending = value;
     if (!this.timer) {
       this.timer = setTimeout(() => this.flush(), this.debounceMs);
@@ -44,7 +57,7 @@ export class JsonFile<T> {
   flush(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    if (this.pending === null) return;
+    if (this.pending === null || this.heldBack) return;
     try {
       writeJsonAtomic(this.file, this.pending);
       this.pending = null;

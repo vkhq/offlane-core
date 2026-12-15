@@ -43,6 +43,7 @@ import {
   type SignatureInfo,
   type SignatureList,
 } from '../../shared/pdf/signatures';
+import { judgeSealed, noteNewer, sealedNewer, setAside } from '../storage/kept';
 
 /** Wraps the key, as the launcher's database does, and says whether it can
  *  be used at all. In the app, safeStorage's async calls. */
@@ -85,6 +86,10 @@ const NO_KEYCHAIN =
 /** Said when there is a key, or signatures, but the key can't be read. */
 const NO_KEY =
   'The signatures kept on this Mac can’t be read: their key in your Keychain is missing or was refused. New ones are kept only until Offlane quits. Settings › Storage can delete the old ones.';
+/** Said when a newer Offlane kept the signatures here, in a form this one
+ *  can't read: they are left as they are. */
+const NEWER =
+  'The signatures kept on this Mac were saved by a newer version of Offlane. Update Offlane to use them. New ones are kept only until Offlane quits.';
 /** Said when a signature asked for isn't kept. */
 const GONE = 'This signature is gone.';
 /** Said by a run when the app's signatures can't be reached. */
@@ -303,11 +308,20 @@ export class SignatureStore {
     const key = await this.unwrap(wrapped);
     if (!key) return { keeps: false, note: NO_KEY };
 
+    // A newer Offlane's are left as they are, every one of them: nothing is
+    // deleted, listed again or written.
+    if (await this.anyNewer(key, names, files)) {
+      return { keeps: false, note: NEWER };
+    }
+
     // The index, or, if it can't be read, the files themselves in the order
-    // they were made.
+    // they were made; one that can't be read is set aside first.
     const listed = names.includes(INDEX_FILE)
       ? await this.readIndex(key)
       : null;
+    if (names.includes(INDEX_FILE) && !listed) {
+      await setAside(this.file(INDEX_FILE));
+    }
     const read = new Map<string, SignatureEntry>();
     for (const name of files) {
       const id = fileId(name) as string;
@@ -319,7 +333,8 @@ export class SignatureStore {
       }
       const file = await this.readFile(key, id);
       if (file) read.set(id, file.entry);
-      else await this.removeFile(name);
+      // One that can't be read is set aside, sealed as it is.
+      else await setAside(this.file(name));
     }
     const entries = (
       listed
@@ -369,6 +384,37 @@ export class SignatureStore {
     } catch {
       return null;
     }
+  }
+
+  /** Whether any file here says it is in a newer form: the index by its
+   *  first byte or its own number, a signature by its first byte. Each is
+   *  noted. A file the disk can't read now says nothing. */
+  private async anyNewer(
+    key: Buffer,
+    names: string[],
+    files: string[],
+  ): Promise<boolean> {
+    let newer = false;
+    if (names.includes(INDEX_FILE)) {
+      const index = await readFile(this.file(INDEX_FILE)).catch(() => null);
+      if (
+        index &&
+        judgeSealed(index, (data) => unseal(key, Buffer.from(data)), {
+          marker: 'v',
+        }).state === 'newer'
+      ) {
+        noteNewer(this.file(INDEX_FILE));
+        newer = true;
+      }
+    }
+    for (const name of files) {
+      const content = await readFile(this.file(name)).catch(() => null);
+      if (content && sealedNewer(content, FORMAT)) {
+        noteNewer(this.file(name));
+        newer = true;
+      }
+    }
+    return newer;
   }
 
   private async readIndex(key: Buffer): Promise<SignatureEntry[] | null> {

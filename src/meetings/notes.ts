@@ -74,6 +74,7 @@ import { writeTextAtomic } from '../files';
 import { HelperError } from '../helper/run';
 import type { NotesFolder } from '../notes/folder';
 import type { RecordingsLibrary } from '../recordings/library';
+import { openKept } from '../storage/kept';
 
 /** The model engines, as the core's engines offer them. */
 export interface NotesEngines {
@@ -161,6 +162,9 @@ export class MeetingNotesMaker {
   private readonly kept = new Map<string, MeetingNotes>();
   /** Notes being made now, if any. */
   private making: Making | null = null;
+  /** Set when the file is to be left as it is: a newer Offlane's, or one
+   *  the disk refused. What is chosen is then kept for this run only. */
+  private held = false;
   private readonly now: () => number;
 
   constructor(private readonly deps: MeetingNotesDeps) {
@@ -172,23 +176,25 @@ export class MeetingNotesMaker {
   }
 
   private load(): Promise<void> {
-    this.loaded ??= readFile(this.deps.file, 'utf8').then(
-      (text) => {
-        try {
-          this.settings = readMeetingNotesSettings(JSON.parse(text));
-        } catch {
-          this.settings = readMeetingNotesSettings(null);
-        }
-      },
-      () => {},
-    );
+    // A file that can't be read is set aside, and one to be left as it is
+    // is never written: either way, what starts is the defaults.
+    this.loaded ??= openKept(this.deps.file, { marker: 'v' }).then((opened) => {
+      if (opened.state === 'held') this.held = true;
+      try {
+        this.settings = readMeetingNotesSettings(
+          opened.state === 'read' ? opened.value : null,
+        );
+      } catch {
+        this.settings = readMeetingNotesSettings(null);
+      }
+    });
     return this.loaded;
   }
 
   private async save(next: MeetingNotesSettings): Promise<void> {
     const text = `${JSON.stringify(next)}\n`;
     const write = this.writing.then(() =>
-      writeTextAtomic(this.deps.file, text),
+      this.held ? undefined : writeTextAtomic(this.deps.file, text),
     );
     // The next write waits for this one whether or not it worked.
     this.writing = write.catch(() => {});

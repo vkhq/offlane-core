@@ -15,7 +15,6 @@
 //
 // No Electron import: the clock, the idle time, what holds a nudge back and
 // the notification are passed in, so the tests run it with fakes.
-import { readFile } from 'node:fs/promises';
 
 import {
   BREAK_DEFAULTS,
@@ -35,6 +34,7 @@ import {
 } from '../../shared/breaks/breaks';
 import { writeTextAtomic } from '../files';
 import type { NoteWindow } from '../launcher/notify';
+import { openKept } from '../storage/kept';
 
 /** The settings and the stretch so far, as a face is given them. */
 export interface BreaksState {
@@ -80,6 +80,9 @@ export class BreakNudges {
   /** The nudge on screen, which can still be answered. */
   private shown: NoteWindow | null = null;
   private closed = false;
+  /** Set when the file is to be left as it is: a newer Offlane's, or one
+   *  the disk refused. What is chosen is then kept for this run only. */
+  private held = false;
   private readonly now: () => number;
   private readonly every: NonNullable<BreakNudgesDeps['every']>;
 
@@ -90,16 +93,17 @@ export class BreakNudges {
 
   /** Reads the settings and, if nudges are on, starts the clock. */
   start(): Promise<void> {
-    this.loaded ??= readFile(this.deps.file, 'utf8').then(
-      (text) => {
-        try {
-          this.settings = readBreakSettings(JSON.parse(text));
-        } catch {
-          this.settings = { ...BREAK_DEFAULTS };
-        }
-      },
-      () => {},
-    );
+    // A file that can't be read is set aside, and one to be left as it is
+    // is never written: either way, what starts is the defaults.
+    this.loaded ??= openKept(this.deps.file, { marker: 'v' }).then((opened) => {
+      if (opened.state === 'held') this.held = true;
+      if (opened.state !== 'read') return;
+      try {
+        this.settings = readBreakSettings(opened.value);
+      } catch {
+        this.settings = { ...BREAK_DEFAULTS };
+      }
+    });
     return this.loaded.then(() => this.run());
   }
 
@@ -145,7 +149,7 @@ export class BreakNudges {
     const next: BreakSettings = { ...this.settings, ...change, v: 1 };
     const text = `${JSON.stringify(next)}\n`;
     const write = this.writing.then(() =>
-      writeTextAtomic(this.deps.file, text),
+      this.held ? undefined : writeTextAtomic(this.deps.file, text),
     );
     // The next write waits for this one whether or not it worked.
     this.writing = write.catch(() => {});

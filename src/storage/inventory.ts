@@ -18,6 +18,7 @@ import type {
   StorageItemId,
   StorageReport,
 } from '../../shared/storage';
+import { isAsideOf } from './kept';
 
 type Action = () => Promise<void> | void;
 
@@ -537,6 +538,22 @@ export class StorageInventory {
     const action = this.deps.actions[id];
     if (!action) throw new Error('This can’t be cleared from here.');
     await action();
+    await this.clearAside(id);
+  }
+
+  /** Deletes the copies of an item's files that were set aside as they
+   *  couldn't be read: cleared, nothing of it is left behind. */
+  private async clearAside(id: StorageItemId): Promise<void> {
+    const definition = definitions.find((item) => item.id === id);
+    for (const relative of definition?.paths ?? []) {
+      const file = this.abs(relative);
+      const folder = path.dirname(file);
+      for (const name of await fs.readdir(folder).catch(() => [])) {
+        if (isAsideOf(name, path.basename(file))) {
+          await fs.rm(path.join(folder, name), { force: true });
+        }
+      }
+    }
   }
 
   /** Clears every item that can be, except the person's own files and

@@ -45,7 +45,7 @@ export class ToolSettings {
     filePath: string,
     private readonly deps: ToolSettingsDeps,
   ) {
-    this.file = new JsonFile(filePath, 1000);
+    this.file = new JsonFile(filePath, 1000, { marker: 'v' });
     this.data = clean(this.file.read(empty()));
   }
 

@@ -8,10 +8,11 @@
 // The answer is written before anything is deleted and after the id is
 // made, so a crash part way leaves sharing off, and `tidyUsage` at the next
 // start finishes the clearing.
-import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { writeTextAtomic } from '../files';
+import { HELD_CHANGE, isAsideOf, openKept } from '../storage/kept';
 import { newInstallId } from './install';
 
 /** The usage folder's name in the core's data folder. */
@@ -37,12 +38,15 @@ export const usageDir = (dataRoot: string): string =>
 /** The answer a file's text holds. Only a literal `true` counts as yes:
  *  anything missing, damaged or of another type is no. */
 export function parseConsent(text: string): Consent {
-  let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    return consentOf(JSON.parse(text));
   } catch {
     return { ...NO_CONSENT };
   }
+}
+
+/** The answer a file's contents hold, as parseConsent. */
+function consentOf(raw: unknown): Consent {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return { ...NO_CONSENT };
   }
@@ -51,16 +55,26 @@ export function parseConsent(text: string): Consent {
   return { on: on === true, asked: on === true || asked === true };
 }
 
-/** The answer kept in `dir`; no, and not asked, where there is none. */
+/** What a file in a newer form counts as: no, and not asked again, as the
+ *  answer can't be kept until Offlane is updated. */
+const NEWER_CONSENT: Consent = { on: false, asked: true };
+
+/** The answer kept in `dir`; no, and not asked, where there is none. One
+ *  that can't be read is set aside; one in a newer form is left as it is. */
 export async function readConsent(dir: string): Promise<Consent> {
-  try {
-    return parseConsent(await readFile(path.join(dir, CONSENT_FILE), 'utf8'));
-  } catch {
-    return { ...NO_CONSENT };
-  }
+  const opened = await openKept(path.join(dir, CONSENT_FILE));
+  if (opened.state === 'held') return { ...NEWER_CONSENT };
+  if (opened.state !== 'read') return { ...NO_CONSENT };
+  return consentOf(opened.value);
 }
 
+/** Whether the answer in `dir` is to be left as it is. */
+const consentHeld = async (dir: string) =>
+  (await openKept(path.join(dir, CONSENT_FILE))).state === 'held';
+
+/** Keeps the answer, unless the file is to be left as it is. */
 async function writeConsent(dir: string, consent: Consent): Promise<void> {
+  if (await consentHeld(dir)) return;
   await mkdir(dir, { recursive: true });
   await writeTextAtomic(
     path.join(dir, CONSENT_FILE),
@@ -68,10 +82,11 @@ async function writeConsent(dir: string, consent: Consent): Promise<void> {
   );
 }
 
-/** Deletes everything in `dir` but the answer: the install id, events
- *  waiting to be sent, the list of those sent, and anything a later
- *  version or a crash left there. Each is tried even if one fails, and the
- *  first failure is thrown. */
+/** Deletes everything in `dir` but the answer, and any answer set aside
+ *  as it couldn't be read: the install id, events waiting to be sent, the
+ *  list of those sent, and anything a later version or a crash left
+ *  there. Each is tried even if one fails, and the first failure is
+ *  thrown. */
 export async function clearUsageData(dir: string): Promise<void> {
   let names: string[];
   try {
@@ -82,7 +97,7 @@ export async function clearUsageData(dir: string): Promise<void> {
   }
   let failure: unknown = null;
   for (const name of names) {
-    if (name === CONSENT_FILE) continue;
+    if (name === CONSENT_FILE || isAsideOf(name, CONSENT_FILE)) continue;
     try {
       await rm(path.join(dir, name), { recursive: true, force: true });
     } catch (error) {
@@ -98,6 +113,8 @@ export async function turnUsageOn(
   dir: string,
   make?: () => string,
 ): Promise<{ consent: Consent; installId: string }> {
+  // Nothing is sent on an answer that couldn't be kept.
+  if (await consentHeld(dir)) throw new Error(HELD_CHANGE);
   const installId = await newInstallId(dir, make);
   const consent: Consent = { on: true, asked: true };
   await writeConsent(dir, consent);
