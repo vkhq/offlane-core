@@ -215,7 +215,15 @@ describe('making a folder', () => {
       await readFile(path.join(root, 'support', 'README.txt'), 'utf8'),
       README,
     );
-    assert.equal((await lstat(path.join(root, 'support'))).mode & 0o777, 0o700);
+    // Every folder made is open to this user only, and every file too.
+    const modeOf = async (...names: string[]) =>
+      (await lstat(path.join(root, ...names))).mode & 0o777;
+    for (const folder of [[], ['support'], ['support', 'scripts'], ['data']]) {
+      assert.equal(await modeOf(...folder), 0o700, folder.join('/'));
+    }
+    for (const file of ['README.txt', 'version.json', 'folder.json']) {
+      assert.equal(await modeOf('support', file), 0o600, file);
+    }
     const check = await checkFolder(root);
     assert.deepEqual(check, {
       state: 'ready',
@@ -421,6 +429,11 @@ describe('checking a folder', () => {
     await symlink(home, path.join(root, 'support', 'history'));
     const made = await repairFolder(root, await checkFolder(root));
     assert.deepEqual(made.sort(), ['data', 'support/README.txt']);
+    assert.equal((await lstat(path.join(root, 'data'))).mode & 0o777, 0o700);
+    assert.equal(
+      (await lstat(path.join(root, 'support', 'README.txt'))).mode & 0o777,
+      0o600,
+    );
     const check = (await checkFolder(root)) as Extract<
       FolderCheck,
       { state: 'ready' }

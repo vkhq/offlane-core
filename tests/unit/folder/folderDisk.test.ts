@@ -96,6 +96,11 @@ describe('writing and reading', () => {
     assert.equal((await readSupportFile(root, file))?.toString(), 'one');
     const info = await lstat(path.join(root, file));
     assert.equal(info.mode & 0o777, 0o600);
+    // The folders made on the way are open to this user only.
+    for (const folder of ['snippets', 'snippets/3f']) {
+      const made = await lstat(path.join(root, 'support', folder));
+      assert.equal(made.mode & 0o777, 0o700, folder);
+    }
     assert.deepEqual(await tree(path.join(root, 'support')), [
       'snippets',
       'snippets/3f',

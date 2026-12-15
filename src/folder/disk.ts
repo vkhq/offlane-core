@@ -191,7 +191,8 @@ async function walk(
     if (at === 0) throw new FolderError('away');
     if (!make) return null;
     try {
-      await mkdir(dir);
+      // Open to this user only, as `support` itself is.
+      await mkdir(dir, { mode: 0o700 });
     } catch (error) {
       // Made by another write in the meantime, which is fine if it is a
       // folder; checked again below either way.

@@ -317,7 +317,8 @@ export async function makeFolder(
   };
   try {
     try {
-      await mkdir(root);
+      // Open to this user only: the folder holds what they make.
+      await mkdir(root, { mode: 0o700 });
       madeRoot = true;
     } catch (error) {
       if (codeOf(error) !== 'EEXIST') throw error;
@@ -348,7 +349,7 @@ export async function makeFolder(
       json(firstVersionFile(options.writtenBy)),
       steps,
     );
-    await mkdir(path.join(making, SCRIPTS));
+    await mkdir(path.join(making, SCRIPTS), { mode: 0o700 });
     // Last, as it is what makes this an Offlane folder.
     await writeNew(
       path.join(making, SUPPORT_FILES.folder),
@@ -378,7 +379,8 @@ export async function makeFolder(
 async function makeData(root: string): Promise<void> {
   const data = path.join(root, DATA);
   try {
-    await mkdir(data);
+    // Open to this user only, as their results are theirs.
+    await mkdir(data, { mode: 0o700 });
   } catch (error) {
     if (codeOf(error) !== 'EEXIST') {
       throw new FolderError(faultOf(error), { cause: error });
