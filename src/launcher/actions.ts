@@ -435,12 +435,16 @@ export function enabledExternal(tools: ExternalTools): ExternalToolId[] {
 /** The tools a file can be opened in, as the ⌘K panel lists them. */
 function toolsFor(file: FoundFile | undefined, deps: ActionDeps): ToolInfo[] {
   if (!file || file.folder) return [];
-  return toolsForFiles([kindOf(path.basename(file.path))], deps);
+  const name = path.basename(file.path);
+  return toolsForFiles([kindOf(name)], [name], deps);
 }
 
-/** The ready tools that take files of these kinds, all at once. */
+/** The ready tools that take files of these kinds, all at once; `names`
+ *  are the files' names, in the same order, as a tool that reads
+ *  documents takes only those it can read. */
 export function toolsForFiles(
   kinds: FileKind[],
+  names: readonly string[],
   deps: Pick<ActionDeps, 'externalTools' | 'store' | 'ready' | 'catalog'>,
 ): ToolInfo[] {
   return toolsForKinds(
@@ -449,6 +453,7 @@ export function toolsForFiles(
     enabledExternal(deps.externalTools),
     deps.store.kindUse(commonKind(kinds)),
     Date.now(),
+    names,
   );
 }
 
@@ -829,7 +834,7 @@ function quickFor(
   deps: ActionDeps,
 ): QuickAction[] {
   if (paths.length === 0) return [];
-  const tools = toolsForFiles(kinds, deps).filter(({ id }) =>
+  const tools = toolsForFiles(kinds, namesOf(paths), deps).filter(({ id }) =>
     deps.quickRuns.can(id),
   );
   const facts = paths.map((file, at) =>
@@ -1023,8 +1028,8 @@ export async function runHotkey(
     }
   }
   if (item.kind === 'tool' && deps.store.getSettings().useFinderSelection) {
-    const selected = await selectionForTool(item.toolId, (kinds) =>
-      toolsForFiles(kinds, deps),
+    const selected = await selectionForTool(item.toolId, (kinds, names) =>
+      toolsForFiles(kinds, names, deps),
     );
     if (selected) {
       const result = await openFilesInTool(selected.tool, selected.paths, deps);
@@ -1262,7 +1267,9 @@ async function openRunTool(
   deps: ActionDeps,
 ): Promise<RunResult> {
   const kinds = kindsOf(paths);
-  const tool = toolsForFiles(kinds, deps).find(({ id }) => id === toolId);
+  const tool = toolsForFiles(kinds, namesOf(paths), deps).find(
+    ({ id }) => id === toolId,
+  );
   if (!tool) throw new Error('That tool doesn’t take these files');
   return openFilesInTool(tool, paths, deps, kinds, { values });
 }
@@ -1668,7 +1675,7 @@ const runHeld = (
     store: deps.store,
     walkthrough: deps.walkthrough,
     launches: deps.launches,
-    toolsFor: (kinds) => toolsForFiles(kinds, deps),
+    toolsFor: (kinds, names) => toolsForFiles(kinds, names, deps),
     openInTool: (tool, paths, kinds, with_) =>
       openFilesInTool(tool, paths, deps, kinds, with_),
     fileAction: (action, paths) => heldFile(action, paths, deps),

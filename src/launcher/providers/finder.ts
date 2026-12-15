@@ -274,12 +274,13 @@ export class FinderSelection {
  */
 export async function selectionForTool(
   toolId: string,
-  toolsFor: (kinds: FileKind[]) => ToolInfo[],
+  toolsFor: (kinds: FileKind[], names: readonly string[]) => ToolInfo[],
   select: () => Promise<string[] | 'refused' | null> = finderSelection,
 ): Promise<{ tool: ToolInfo; paths: string[] } | null> {
   const paths = await select().catch(() => null);
   if (!Array.isArray(paths) || paths.length === 0) return null;
-  const tool = toolsFor(kindsOf(paths)).find(({ id }) => id === toolId);
+  const names = paths.map((found) => path.basename(found));
+  const tool = toolsFor(kindsOf(paths), names).find(({ id }) => id === toolId);
   return tool ? { tool, paths } : null;
 }
 

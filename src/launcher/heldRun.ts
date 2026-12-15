@@ -43,7 +43,9 @@ export interface HeldRunDeps {
   walkthrough?: { tried(what: 'tool'): void };
   launches: Pick<ReadonlyMap<string, Launch>, 'get'>;
   /** The ready tools that take all files of these kinds. */
-  toolsFor: (kinds: FileKind[]) => ToolInfo[];
+  /** The tools for files of these kinds, by their names in the same
+   *  order. */
+  toolsFor: (kinds: FileKind[], names: readonly string[]) => ToolInfo[];
   /** Opens a tool in the main window with these files, and values. */
   openInTool: (
     tool: ToolInfo,
@@ -167,7 +169,12 @@ async function doHeld(
     if (!deps.runRecipe) throw new Error('That isn’t offered any more');
     return deps.runRecipe(row.recipe, paths, kinds);
   }
-  const tool = deps.toolsFor(kinds).find(({ id }) => id === row.toolId);
+  const tool = deps
+    .toolsFor(
+      kinds,
+      paths.map((file) => path.basename(file)),
+    )
+    .find(({ id }) => id === row.toolId);
   if (!tool) throw new Error('That tool doesn’t take these files');
   if (step.step === 'run') {
     // A heavy one asks first, and runs on a second ↵ of the same row.

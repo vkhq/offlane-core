@@ -8,7 +8,12 @@ import { describe, test } from 'node:test';
 import { FILE_KINDS, type FileKind, fileKindOf } from '../../shared/fileKinds';
 import { RAW_EXTENSIONS } from '../../shared/images/raw';
 import { parseFileFilters } from '../../shared/launcher/fileFilters';
-import { type ToolInfo, toolsForKinds } from '../../shared/launcher/fileTools';
+import { rowsForFiles } from '../../shared/launcher/fileRows';
+import {
+  readsDocuments,
+  type ToolInfo,
+  toolsForKinds,
+} from '../../shared/launcher/fileTools';
 import { folderRows } from '../../shared/launcher/folderRows';
 import {
   countOf,
@@ -21,7 +26,11 @@ import {
   parseHeldRowId,
   selectionLabel,
 } from '../../shared/launcher/held';
-import { KIND_ORDER, theFiles } from '../../shared/launcher/heldRows';
+import {
+  KIND_ORDER,
+  namedFacts,
+  theFiles,
+} from '../../shared/launcher/heldRows';
 import { checkKinds } from '../../shared/launcher/toolFirst';
 import {
   checkRecipe,
@@ -261,9 +270,14 @@ describe('the tools that read documents still take them', () => {
     id: manifest.id,
     name: manifest.name,
     accepts: manifest.accepts ?? [],
+    ...(manifest.readsText && { readsText: true }),
   }));
-  const offered = (kinds: FileKind[]) =>
-    toolsForKinds(kinds, tools, [], {}, 0).map(({ id }) => id);
+  const offered = (kinds: FileKind[], names?: readonly string[]) =>
+    toolsForKinds(kinds, tools, [], {}, 0, names).map(({ id }) => id);
+  /** What is offered for files held by these names. */
+  const offeredFor = (...names: string[]) =>
+    offered(names.map(fileKindOf), names);
+  const READ = ['summarize', 'translate'];
 
   test('each tool that reads text takes documents and PDFs', () => {
     const reading = catalog.filter(({ manifest }) => manifest.readsText);
@@ -274,14 +288,83 @@ describe('the tools that read documents still take them', () => {
     }
   });
 
-  test('held documents are offered them, and what takes any file', () => {
-    const forDocs = offered(['document', 'document']);
-    for (const id of ['summarize', 'translate', 'batch-rename']) {
-      assert.ok(forDocs.includes(id), id);
+  test('documents they can read are offered them, and what takes any file', () => {
+    for (const names of [
+      ['notes.txt'],
+      ['Report.DOCX'],
+      ['a.md', 'b.markdown', 'c.rtf', 'd.doc', 'e.odt', 'f.html', 'g.HTM'],
+    ]) {
+      const forDocs = offeredFor(...names);
+      for (const id of [...READ, 'batch-rename']) {
+        assert.ok(forDocs.includes(id), `${id} for ${names.join(', ')}`);
+      }
+      // Reading text out of pictures and scans isn't for a document.
+      assert.ok(!forDocs.includes('extract-text'));
     }
-    // Reading text out of pictures and scans isn't for a document.
-    assert.ok(!forDocs.includes('extract-text'));
     assert.ok(offered(['pdf']).includes('extract-text'));
+    // A PDF among them is still read.
+    assert.ok(offeredFor('notes.txt', 'Scan.pdf').includes('summarize'));
+  });
+
+  test('documents they can’t read aren’t offered them', () => {
+    for (const name of [
+      'Budget.xlsx',
+      'Deck.pptx',
+      'Book.epub',
+      'data.csv',
+      'Comic.cbz',
+      'analysis.ipynb',
+      'old.xls',
+      'paper.tex',
+    ]) {
+      const forDoc = offeredFor(name);
+      for (const id of READ) assert.ok(!forDoc.includes(id), `${id}: ${name}`);
+      // What takes any file is still offered.
+      assert.ok(forDoc.includes('batch-rename'), name);
+    }
+    // One that can't be read among those that can: not for them all.
+    const mixed = offeredFor('notes.txt', 'Budget.xlsx');
+    for (const id of READ) assert.ok(!mixed.includes(id), id);
+  });
+
+  test('a document whose name isn’t known can’t be told to be readable', () => {
+    assert.equal(readsDocuments(['document'], []), false);
+    assert.equal(readsDocuments(['document'], ['']), false);
+    assert.equal(readsDocuments(['pdf', 'file'], []), true);
+    assert.equal(readsDocuments(['document'], ['a.txt']), true);
+  });
+
+  test('the launcher’s rows for held documents go by their names', () => {
+    const asked: [FileKind[], readonly string[]][] = [];
+    const rows = (...names: string[]) =>
+      rowsForFiles(
+        'h1',
+        names.map(fileKindOf),
+        names.map((name) => namedFacts(name, fileKindOf(name))),
+        {
+          toolsFor: (kinds, given) => {
+            asked.push([kinds, given]);
+            return toolsForKinds(kinds, tools, [], {}, 0, given);
+          },
+        },
+      ).map(({ toolId }) => toolId);
+    assert.ok(rows('notes.md').includes('summarize'));
+    assert.ok(!rows('Budget.xlsx').includes('summarize'));
+    // Of several kinds, those of each kind alone are asked for by their
+    // own names.
+    asked.length = 0;
+    rows('notes.md', 'clip.mp4', 'Deck.pptx');
+    assert.deepEqual(asked, [
+      [
+        ['document', 'document'],
+        ['notes.md', 'Deck.pptx'],
+      ],
+      [['video'], ['clip.mp4']],
+      [
+        ['document', 'video', 'document'],
+        ['notes.md', 'clip.mp4', 'Deck.pptx'],
+      ],
+    ]);
   });
 
   test('a recipe that starts by reading text takes documents', () => {

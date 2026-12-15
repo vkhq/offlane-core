@@ -137,6 +137,20 @@ function setup(
 }
 
 describe('↵ on a row that runs', () => {
+  test('asks for its tool by the files’ names, as well as their kinds', async () => {
+    const { deps, row } = setup(['/v/a.mov', '/v/b.mov']);
+    const asked: (readonly string[])[] = [];
+    const id = row('Compress Video');
+    await runHeldRow(id, 'do', {
+      ...deps,
+      toolsFor: (kinds, names) => {
+        asked.push(names);
+        return toolsFor(kinds);
+      },
+    });
+    assert.deepEqual(asked, [['a.mov', 'b.mov']]);
+  });
+
   test('runs it once, on the files held, and lets them go', async () => {
     const { deps, row, started, learnt, held, dropped } = setup([
       '/v/a.mov',

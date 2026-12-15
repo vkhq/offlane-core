@@ -53,7 +53,7 @@ import type { FolderFile, FolderScan } from './folders';
 
 export interface HeldDeps {
   /** The ready tools that take files of all these kinds. */
-  toolsFor: (kinds: FileKind[]) => ToolInfo[];
+  toolsFor: (kinds: FileKind[], names: readonly string[]) => ToolInfo[];
   /** A tool's launch, by id; none for a tool that only opens. */
   launchOf?: (toolId: string) => Launch | undefined;
   /** How much each tool, and each of its choices, was used for files of a
@@ -484,7 +484,10 @@ export class Held {
       facts.length,
     );
     const launchOf = this.deps.launchOf ?? (() => undefined);
-    const offered = this.deps.toolsFor(this.kinds());
+    const offered = this.deps.toolsFor(
+      this.kinds(),
+      this.paths().map((file) => path.basename(file)),
+    );
     const turn = again ? this.typedTurn : ++this.typedTurn;
     const values = new Map<string, Values | 'length'>();
     // Rows that would do no more than open their tool, by id, with the

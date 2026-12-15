@@ -2,6 +2,7 @@
 // or React imports, so the unit tests can load it.
 import type { ExternalToolId } from '../externalTools';
 import type { FileKind } from '../fileKinds';
+import { documentKindOf } from '../text/detect';
 import { FRECENCY_HALF_LIFE, type FrecencyTable, valueAt } from './frecency';
 
 /** What main knows of a tool, from its manifest. */
@@ -12,6 +13,9 @@ export interface ToolInfo {
   accepts: readonly FileKind[];
   /** It works on one file at a time. */
   oneFile?: boolean;
+  /** It reads documents as text (Summarize, Translate): of documents, it
+   *  takes only those it can read. */
+  readsText?: boolean;
   /** A program it is hidden without, until that is turned on. */
   enabledBy?: ExternalToolId;
 }
@@ -59,10 +63,28 @@ export function listsTool(
 }
 
 /**
+ * Whether a tool that reads documents as text can read every document of
+ * these files, by their names (`names`, in the order of `kinds`): a sheet,
+ * slides or a book is a document it can't read. One whose name isn't
+ * given can't be told to be readable, so it isn't.
+ */
+export const readsDocuments = (
+  kinds: readonly FileKind[],
+  names: readonly string[],
+): boolean =>
+  kinds.every(
+    (kind, at) =>
+      kind !== 'document' ||
+      (names[at] !== undefined && documentKindOf(names[at]) !== null),
+  );
+
+/**
  * The tools that take all these files at once, by their kinds; those used
  * most for that kind first (`used`: tool id → its entry), then by name. A
  * tool waiting for a program that isn't turned on is left out, as is one
- * for one file at a time when there are several.
+ * for one file at a time when there are several. With the files' `names`
+ * (in the order of `kinds`), a tool that reads documents as text is left
+ * out for a document it can't read.
  */
 export function toolsForKinds(
   kinds: readonly FileKind[],
@@ -70,6 +92,7 @@ export function toolsForKinds(
   enabledExternal: readonly ExternalToolId[],
   used: FrecencyTable,
   now: number,
+  names?: readonly string[],
 ): ToolInfo[] {
   const value = ({ id }: ToolInfo) =>
     used[id] ? valueAt(used[id], now, FRECENCY_HALF_LIFE) : 0;
@@ -80,6 +103,9 @@ export function toolsForKinds(
           kinds.every((kind) => accepts.includes(kind))) &&
         !(oneFile && kinds.length > 1) &&
         (!enabledBy || enabledExternal.includes(enabledBy)),
+    )
+    .filter(
+      ({ readsText }) => !readsText || !names || readsDocuments(kinds, names),
     )
     .sort((a, b) => value(b) - value(a) || a.name.localeCompare(b.name));
 }

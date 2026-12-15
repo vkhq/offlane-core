@@ -13,8 +13,9 @@ import { pinRows } from './pins';
 
 /** What the rows for files are worked out from. */
 export interface FileRowsDeps {
-  /** The ready tools that take files of all these kinds. */
-  toolsFor: (kinds: FileKind[]) => ToolInfo[];
+  /** The ready tools that take files of all these kinds, by their names
+   *  in the same order. */
+  toolsFor: (kinds: FileKind[], names: readonly string[]) => ToolInfo[];
   /** A tool's launch, by id; none for a tool that only opens. */
   launchOf?: (toolId: string) => Launch | undefined;
   /** How much each tool, and each of its choices, was used for files of a
@@ -48,6 +49,9 @@ export function rowsForFiles(
   deps: FileRowsDeps,
 ): HeldRow[] {
   const kind = commonKind(kinds);
+  // Each file's name, as a tool that reads documents takes only those it
+  // can read; one whose facts aren't known yet has none.
+  const names = kinds.map((_, at) => facts[at]?.name ?? '');
   // Of several kinds, what can be done to those of each kind alone.
   const byKind =
     kind === 'file'
@@ -56,14 +60,17 @@ export function rowsForFiles(
           .map(([one, many]) => ({
             kind: one,
             count: many,
-            tools: deps.toolsFor(Array<FileKind>(many).fill(one)),
+            tools: deps.toolsFor(
+              Array<FileKind>(many).fill(one),
+              names.filter((_, at) => kinds[at] === one),
+            ),
           }))
       : [];
   const rows = heldRows({
     holdId,
     kind,
     count: kinds.length,
-    tools: deps.toolsFor([...kinds]),
+    tools: deps.toolsFor([...kinds], names),
     launchOf: (toolId) => deps.launchOf?.(toolId),
     used: deps.usedFor?.(kind),
     last: deps.lastFor?.(kind),

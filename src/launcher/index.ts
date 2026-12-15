@@ -1468,8 +1468,8 @@ export function createLauncherService(
         : null;
     return deps.missingToolkit?.(toolId, engine, names) ?? null;
   };
-  const toolsFor = (kinds: FileKind[]) =>
-    toolsForFiles(kinds, {
+  const toolsFor = (kinds: FileKind[], names: readonly string[]) =>
+    toolsForFiles(kinds, names, {
       externalTools: deps.externalTools,
       store,
       ready,
@@ -3279,7 +3279,8 @@ export function createLauncherService(
   });
   /** The tools a copied picture can be opened in, as they are now. */
   const imageTools = () => {
-    const tools = toolsFor(['image']);
+    // No document among them, so no names are needed.
+    const tools = toolsFor(['image'], []);
     return CLIP_IMAGE_TOOLS.flatMap(
       (id) => tools.find((tool) => tool.id === id) ?? [],
     );
@@ -3729,9 +3730,10 @@ export function createLauncherService(
     views,
     effects: (...effects) => fx.add(...effects),
     thumbnail: (file, px) => deps.images.thumbnail(file, px),
-    tools: (name) => toolsFor([kindOf(name)]),
+    tools: (name) => toolsFor([kindOf(name)], [name]),
     openIn: async (toolId, file) => {
-      const tool = toolsFor([kindOf(path.basename(file))]).find(
+      const name = path.basename(file);
+      const tool = toolsFor([kindOf(name)], [name]).find(
         ({ id }) => id === toolId,
       );
       if (!tool) throw new Error('That tool isn’t there');
@@ -4530,7 +4532,10 @@ export function createLauncherService(
       walkthrough.tried('tool');
     },
     openTool: async (toolId, paths, kinds) => {
-      const tool = toolsFor(kinds).find(({ id }) => id === toolId);
+      const tool = toolsFor(
+        kinds,
+        paths.map((file) => path.basename(file)),
+      ).find(({ id }) => id === toolId);
       return tool && paths.length > 0
         ? openFilesInTool(tool, paths, actionDeps, kinds)
         : openInMainWindow(`/${toolId}`, actionDeps);
@@ -6098,7 +6103,9 @@ export function createLauncherService(
         if (how.to === 'recipe') {
           return recipeRows.runFiles(how.recipe, [file], kinds, false);
         }
-        const tool = toolsFor(kinds).find(({ id }) => id === MARK_UP_TOOL);
+        const tool = toolsFor(kinds, [path.basename(file)]).find(
+          ({ id }) => id === MARK_UP_TOOL,
+        );
         if (!tool) throw new Error('That isn’t offered');
         return openFilesInTool(tool, [file], actionDeps, kinds);
       }),
