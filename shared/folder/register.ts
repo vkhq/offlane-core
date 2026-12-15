@@ -428,9 +428,11 @@ export const FILES: readonly FileEntry[] = [
 // --- Finding a path's place ---------------------------------------------------------
 
 /** What SQLite and a whole-file write put beside a file while they work:
- *  they go with it. A write's own temporary file is `<name>.tmp`, or
- *  `<name>.<random id>.tmp`. */
-const BESIDE = /(?:-wal|-shm|-journal|\.[0-9a-f-]{36}\.tmp|\.tmp)$/;
+ *  they go with it. A write's own temporary file is `<name>.tmp`,
+ *  `<name>.<random id>.tmp` or `<name>.<pid>.tmp`, and the busy note's is
+ *  `<name>.<pid>.partial`. A write that fails half-way can leave one. */
+const BESIDE =
+  /(?:-wal|-shm|-journal|\.[0-9a-f-]{36}\.tmp|\.\d+\.tmp|\.tmp|\.\d+\.partial)$/;
 
 const nameMatches = (pattern: string, name: string): boolean => {
   if (!pattern.includes('*')) return pattern === name;

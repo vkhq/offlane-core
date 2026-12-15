@@ -215,6 +215,9 @@ describe('every file has a place', () => {
       at('launcher/projects.0f8fad5b-d9cb-469f-a165-70867728950e.tmp'),
       'launcher/projects',
     );
+    // A write that stops half-way leaves these, named by the core's pid.
+    assert.equal(at('launcher/rates.json.4242.tmp'), 'launcher/rates.json');
+    assert.equal(at('core-busy.json.4242.partial'), 'core-busy.json');
     assert.equal(at('launcher/launcher.db-wal'), 'launcher/launcher.db');
     assert.equal(at('launcher/file-index-2.db'), 'launcher/file-index*.db');
     assert.equal(at('launcher/file-index.db-shm'), 'launcher/file-index*.db');
