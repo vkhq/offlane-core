@@ -7,7 +7,16 @@
 // temporary folder, to see it comes out as planned.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
@@ -21,7 +30,7 @@ import {
 } from '../../tools/bench/home';
 import { hostArgs } from '../../tools/bench/host';
 import { coreSent, markdown, rows } from '../../tools/bench/report';
-import { benchArgs } from '../../tools/bench/run';
+import { benchArgs, homeFor } from '../../tools/bench/run';
 import { median, percentile, spread } from '../../tools/bench/stats';
 
 /** A fingerprint of a whole plan: every path, kind and date. */
@@ -129,6 +138,55 @@ describe('the made-up home', () => {
       }
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('it is made once for a seed and size, and only where the bench made it', async () => {
+    const work = await realpath(await mkdtemp(path.join(tmpdir(), 'bench-')));
+    try {
+      const options = { work, seed: 5, entries: 400 };
+      const home = await homeFor(options);
+      assert.equal(home, path.join(work, 'home'));
+      assert.equal(
+        await readFile(path.join(work, 'home.json'), 'utf8'),
+        JSON.stringify({ seed: 5, entries: 400 }),
+      );
+      // The same seed and size keep the home there.
+      const mark = path.join(home, 'kept.txt');
+      await writeFile(mark, '');
+      assert.equal(await homeFor(options), home);
+      await stat(mark);
+      // Another seed makes it again, from nothing.
+      await homeFor({ ...options, seed: 6 });
+      await assert.rejects(stat(mark), { code: 'ENOENT' });
+      assert.equal(
+        await readFile(path.join(work, 'home.json'), 'utf8'),
+        JSON.stringify({ seed: 6, entries: 400 }),
+      );
+
+      // A home with no stamp may be someone's own: it is left as it is.
+      const other = await realpath(
+        await mkdtemp(path.join(tmpdir(), 'bench-')),
+      );
+      try {
+        await mkdir(path.join(other, 'home'));
+        await writeFile(path.join(other, 'home', 'theirs.txt'), 'kept');
+        await assert.rejects(
+          homeFor({ ...options, work: other }),
+          /wasn’t made by the bench/,
+        );
+        assert.equal(
+          await readFile(path.join(other, 'home', 'theirs.txt'), 'utf8'),
+          'kept',
+        );
+        await assert.rejects(stat(path.join(other, 'home.json')), {
+          code: 'ENOENT',
+        });
+      } finally {
+        await rm(other, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(work, { recursive: true, force: true });
     }
   });
 });

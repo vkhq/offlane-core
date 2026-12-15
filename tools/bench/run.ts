@@ -149,29 +149,40 @@ const wait = (ms: number) =>
 
 /** Makes the home, unless the one there was made from the same seed and
  *  size. */
-async function homeFor(options: Options): Promise<string> {
+export async function homeFor(
+  options: Pick<Options, 'work' | 'seed' | 'entries'>,
+): Promise<string> {
   const home = path.join(options.work, 'home');
   const stamp = path.join(options.work, 'home.json');
   const wanted = JSON.stringify({
     seed: options.seed,
     entries: options.entries,
   });
-  const made = existsSync(stamp);
-  if (made && (await readFile(stamp, 'utf8')) === wanted) return home;
+  // The stamp is read rather than looked for, and the home made rather than
+  // looked for, so that nothing is decided on what was there a moment
+  // before.
+  const made = await readFile(stamp, 'utf8').catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  });
+  if (made === wanted) return home;
+  if (made !== null) {
+    await rm(home, { recursive: true, force: true });
+    await rm(stamp, { force: true });
+  }
   // Only a home the bench made is ever removed: a folder of that name it
-  // didn't make may be someone's own.
-  if (!made && existsSync(home)) {
+  // didn't make may be someone's own, so making it fails where it is there.
+  await mkdir(home).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     throw new Error(
       `${home} wasn’t made by the bench; give an empty folder with --work.`,
     );
-  }
-  await rm(home, { recursive: true, force: true });
-  await rm(stamp, { force: true });
-  await mkdir(home);
+  });
   const began = performance.now();
   const plan = planHome(options.seed, options.entries);
   await writeHome(home, plan);
-  await writeFile(stamp, wanted);
+  // A stamp written by anything else meanwhile is not written over.
+  await writeFile(stamp, wanted, { flag: 'wx' });
   console.error(
     `Made a home of ${plan.entries.length} entries in ${Math.round(
       (performance.now() - began) / 1000,
