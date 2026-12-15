@@ -20,7 +20,7 @@ import { options } from './options';
  *  the converter lays it out again, with its own fonts where it hasn't the
  *  file's. */
 export const LAID_OUT_AGAIN =
-  'Fonts the converter doesn’t have were swapped for similar ones, so the page count may differ.';
+  'Any fonts the converter doesn’t have are swapped for similar ones, so the page count may differ.';
 
 /** Told of a spreadsheet: it is put on pages as it would be printed. */
 export const SHEETS_ON_PAGES =
