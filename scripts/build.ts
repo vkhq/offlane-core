@@ -209,6 +209,20 @@ export function bundleOptions(
   };
 }
 
+/**
+ * Where the build of the types starts. The constant the bundler fills in
+ * is declared on its own, beside shared/, and the types of a package that
+ * carries none (markdown-it) beside src/: a declaration file is seen only
+ * when it is named here, not by the files that import its module.
+ */
+export const TYPE_ROOTS = [
+  'src/index.ts',
+  'src/client/client.ts',
+  'src/main.ts',
+  'shared/env.d.ts',
+  'src/markdown-it.d.ts',
+];
+
 /** Writes the declarations of src/index.ts, src/client/client.ts,
  *  src/main.ts and all they reach into dist/types; dist/core.d.ts,
  *  dist/client.d.ts and dist/main.d.ts give them to core.js, client.js and
@@ -220,15 +234,8 @@ function writeTypes(root: string, dist: string): void {
     { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
   );
   if (!config) throw new Error('tsconfig.json could not be read.');
-  // The constant the bundler fills in is declared on its own, beside shared/.
-  const roots = [
-    'src/index.ts',
-    'src/client/client.ts',
-    'src/main.ts',
-    'shared/env.d.ts',
-  ];
   const program = ts.createProgram(
-    roots.map((file) => path.join(root, file)),
+    TYPE_ROOTS.map((file) => path.join(root, file)),
     {
       ...config.options,
       noEmit: false,
