@@ -469,16 +469,14 @@ export class ScriptCommands {
     const items = [...this.scripts.values()]
       .filter((script) => script.meta.fallback)
       .slice(0, MAX_SCRIPT_FALLBACKS)
-      .map(
-        (script): LauncherItem => ({
-          id: scriptFallbackItemId(script.id),
-          source: 'fallback',
-          title: script.meta.title,
-          subtitle: SCRIPT_SUBTITLE,
-          ...(script.meta.icon && { symbol: script.meta.icon }),
-          actions: [...ITEM_ACTIONS.fallback],
-        }),
-      );
+      .map((script): LauncherItem => ({
+        id: scriptFallbackItemId(script.id),
+        source: 'fallback',
+        title: script.meta.title,
+        subtitle: SCRIPT_SUBTITLE,
+        ...(script.meta.icon && { symbol: script.meta.icon }),
+        actions: [...ITEM_ACTIONS.fallback],
+      }));
     for (const { id } of items) this.handed.add(id);
     return items;
   }
@@ -777,15 +775,13 @@ export class ScriptCommands {
 
   private ask(script: Script, query: string): RunResult {
     const wanted = script.meta.arguments;
-    const fields = wanted.map(
-      (argument, index): FormField => ({
-        id: `arg${index}`,
-        kind: 'text',
-        label: argument.placeholder,
-        value: '',
-        required: !argument.optional,
-      }),
-    );
+    const fields = wanted.map((argument, index): FormField => ({
+      id: `arg${index}`,
+      kind: 'text',
+      label: argument.placeholder,
+      value: '',
+      required: !argument.optional,
+    }));
     return this.deps.views.pushForm(
       { type: 'form', title: script.meta.title, fields, submit: 'Run Script' },
       (values) => {

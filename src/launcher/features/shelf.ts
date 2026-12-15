@@ -274,14 +274,12 @@ export class ShelfFeature {
     }
     const edited = apps.filter((app) => this.edited(native, app) === true);
     if (edited.length === 0) return this.shelveNow(apps, []);
-    const fields = edited.map(
-      ({ bundleId, name }): FormField => ({
-        id: `${APP_FIELD}${bundleId}`,
-        kind: 'checkbox',
-        label: name,
-        value: false,
-      }),
-    );
+    const fields = edited.map(({ bundleId, name }): FormField => ({
+      id: `${APP_FIELD}${bundleId}`,
+      kind: 'checkbox',
+      label: name,
+      value: false,
+    }));
     fields[0].hint =
       'These apps have unsaved changes. Ticked ones are asked to quit too, and ask you to save first. The rest stay open, and are shelved as they are.';
     return this.deps.views.pushForm(

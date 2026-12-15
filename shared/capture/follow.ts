@@ -491,13 +491,11 @@ export function moveCommands({
         lasts > 0 ? [(next[1] - x) / lasts, (next[2] - y) / lasts] : [0, 0],
     };
   });
-  const rings = clicks.map(
-    ([t, x, y]): Stretch => ({
-      from: t,
-      at: [x - ring, y - ring],
-      speed: [0, 0],
-    }),
-  );
+  const rings = clicks.map(([t, x, y]): Stretch => ({
+    from: t,
+    at: [x - ring, y - ring],
+    speed: [0, 0],
+  }));
   const lines = [
     ...(pointer.length > 0 ? trackCommands('pointer', [away, ...pointer]) : []),
     ...(rings.length > 0 ? trackCommands('ring', [away, ...rings]) : []),

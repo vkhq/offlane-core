@@ -351,7 +351,8 @@ describe('each action lists what the old code did, in its order', () => {
     const displays = {
       save: () => (asked.push('save'), note('Display arrangement saved')),
       forget: () => (
-        asked.push('forget'), note('Display arrangement forgotten')
+        asked.push('forget'),
+        note('Display arrangement forgotten')
       ),
     };
     const saved = await run(
@@ -490,10 +491,12 @@ describe('each action lists what the old code did, in its order', () => {
     const LAYOUT = 'window-layout:abcdef0123456789';
     const windows = {
       run: async (id: string) => (
-        asked.push(id), { kind: 'done' as const, hide: true }
+        asked.push(id),
+        { kind: 'done' as const, hide: true }
       ),
       runMore: async (id: string) => (
-        asked.push(id), { kind: 'done' as const, hide: true }
+        asked.push(id),
+        { kind: 'done' as const, hide: true }
       ),
       runItem: async (run: { itemId: string; action: string }) => (
         asked.push(`${run.action} ${run.itemId}`),

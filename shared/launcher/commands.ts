@@ -1458,28 +1458,24 @@ export function describeActions(
     };
   });
   if (item.kind === 'file') {
-    const inTools = tools.map(
-      ({ id, name }): ActionDescriptor => ({
-        id: 'open-in-tool',
-        title: `Open in ${name}`,
-        group: 'tools',
-        toolId: id,
-      }),
-    );
+    const inTools = tools.map(({ id, name }): ActionDescriptor => ({
+      id: 'open-in-tool',
+      title: `Open in ${name}`,
+      group: 'tools',
+      toolId: id,
+    }));
     actions.splice(1, 0, ...inTools);
   }
   actions.splice(
     1,
     0,
-    ...quick.map(
-      ({ toolId, choice, title }): ActionDescriptor => ({
-        id: 'quick-run',
-        title,
-        group: 'tools',
-        toolId,
-        ...(choice && { choice }),
-      }),
-    ),
+    ...quick.map(({ toolId, choice, title }): ActionDescriptor => ({
+      id: 'quick-run',
+      title,
+      group: 'tools',
+      toolId,
+      ...(choice && { choice }),
+    })),
   );
   return orderActions(actions);
 }

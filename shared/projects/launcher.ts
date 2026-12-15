@@ -144,28 +144,24 @@ export function projectItem(project: Project, open: boolean): LauncherItem {
 export function projectPartItems(project: Project): LauncherItem[] {
   const subtitle = `In ${project.name}`;
   return [
-    ...project.files.map(
-      (file, at): LauncherItem => ({
-        id: projectPartItemId(project.id, 'file', at),
-        source: 'project',
-        title: nameOf(file.path),
-        subtitle,
-        keywords: ['project', project.name],
-        label: file.folder ? 'Folder' : 'File',
-        actions: ['open'],
-      }),
-    ),
-    ...project.links.map(
-      (link, at): LauncherItem => ({
-        id: projectPartItemId(project.id, 'link', at),
-        source: 'project',
-        title: link.title || hostOf(link.url),
-        subtitle,
-        keywords: ['project', project.name, hostOf(link.url)],
-        label: 'Link',
-        actions: ['open'],
-      }),
-    ),
+    ...project.files.map((file, at): LauncherItem => ({
+      id: projectPartItemId(project.id, 'file', at),
+      source: 'project',
+      title: nameOf(file.path),
+      subtitle,
+      keywords: ['project', project.name],
+      label: file.folder ? 'Folder' : 'File',
+      actions: ['open'],
+    })),
+    ...project.links.map((link, at): LauncherItem => ({
+      id: projectPartItemId(project.id, 'link', at),
+      source: 'project',
+      title: link.title || hostOf(link.url),
+      subtitle,
+      keywords: ['project', project.name, hostOf(link.url)],
+      label: 'Link',
+      actions: ['open'],
+    })),
   ];
 }
 

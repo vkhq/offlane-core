@@ -663,18 +663,18 @@ export class ClipHistory {
   /** A copy's text, or a picture's thumbnail, decrypted; null if gone. */
   body(id: number): Buffer | null {
     const db = this.db;
-    const row = db?.sql.prepare('SELECT body FROM clip WHERE id = ?').get(id) as
-      | { body: Uint8Array }
-      | undefined;
+    const row = db?.sql
+      .prepare('SELECT body FROM clip WHERE id = ?')
+      .get(id) as { body: Uint8Array } | undefined;
     return db && row ? db.unseal(row.body) : null;
   }
 
   /** A picture's full image, decrypted; null if it isn't one. */
   async image(id: number): Promise<Buffer | null> {
     const db = this.db;
-    const row = db?.sql.prepare('SELECT blob FROM clip WHERE id = ?').get(id) as
-      | { blob: string | null }
-      | undefined;
+    const row = db?.sql
+      .prepare('SELECT blob FROM clip WHERE id = ?')
+      .get(id) as { blob: string | null } | undefined;
     return db && row?.blob ? db.readBlob(row.blob) : null;
   }
 

@@ -273,14 +273,12 @@ export class ScreenshotFinder {
     );
     // After what its keys do: the tools it can be sent to.
     actions.push(
-      ...this.toolsFor(capture).map(
-        ({ id, name }): ActionDescriptor => ({
-          id: 'open-in-tool',
-          title: `Open in ${name}`,
-          group: 'tools',
-          toolId: id,
-        }),
-      ),
+      ...this.toolsFor(capture).map(({ id, name }): ActionDescriptor => ({
+        id: 'open-in-tool',
+        title: `Open in ${name}`,
+        group: 'tools',
+        toolId: id,
+      })),
     );
     return orderActions(actions);
   }

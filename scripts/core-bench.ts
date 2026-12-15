@@ -684,7 +684,7 @@ export async function processTreeBytes(
   const own = rows.find(([p]) => p === pid);
   if (!own) return null;
   const family = new Set([pid]);
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false;
     for (const [p, parent] of rows) {
       if (family.has(parent) && !family.has(p)) {

@@ -200,9 +200,11 @@ export function buttonOfRule(id: string): number | null {
  *  said as it goes down, while no modifier is held. */
 export function buttonMapperPart(buttons: readonly MappedButton[]): RulesPart {
   return {
-    buttons: buttons.map(
-      ({ button }): ButtonRule => ({ id: ruleId(button), button, drop: true }),
-    ),
+    buttons: buttons.map(({ button }): ButtonRule => ({
+      id: ruleId(button),
+      button,
+      drop: true,
+    })),
   };
 }
 

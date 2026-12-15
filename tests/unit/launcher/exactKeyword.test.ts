@@ -48,14 +48,12 @@ const APPS = [
   'System Settings',
   'Terminal',
   'Trimmer',
-].map(
-  (name): LauncherItem => ({
-    id: `app:/Applications/${name}.app`,
-    source: 'app',
-    title: name,
-    actions: ['open'],
-  }),
-);
+].map((name): LauncherItem => ({
+  id: `app:/Applications/${name}.app`,
+  source: 'app',
+  title: name,
+  actions: ['open'],
+}));
 
 const TOOLS: ToolRow[] = toolItems.map((item) => ({
   item,

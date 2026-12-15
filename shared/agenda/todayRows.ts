@@ -159,17 +159,15 @@ export function todaySections(shown: TodayShown): ViewSection[] {
   if (events.length > 0) sections.push({ title: 'Events', items: events });
   const reminders =
     shown.reminders === 'allowed'
-      ? shown.due.map(
-          (reminder): LauncherItem => ({
-            id: shown.ids.reminder(reminder),
-            source: 'agenda',
-            title: reminder.title,
-            subtitle: dueText(reminder, ctx),
-            ...(reminder.late && { label: 'Late' }),
-            enter: 'Tick Off',
-            actions: ['tick-off', 'move-to-tomorrow', 'focus-on-this'],
-          }),
-        )
+      ? shown.due.map((reminder): LauncherItem => ({
+          id: shown.ids.reminder(reminder),
+          source: 'agenda',
+          title: reminder.title,
+          subtitle: dueText(reminder, ctx),
+          ...(reminder.late && { label: 'Late' }),
+          enter: 'Tick Off',
+          actions: ['tick-off', 'move-to-tomorrow', 'focus-on-this'],
+        }))
       : [remindersAccessItem(shown.reminders)];
   if (reminders.length > 0) {
     sections.push({ title: 'Reminders', items: reminders });

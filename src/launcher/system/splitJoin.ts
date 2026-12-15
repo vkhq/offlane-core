@@ -77,21 +77,19 @@ export const splitJoinFeature = (deps: SplitJoinRowsDeps): PhraseFeature => {
 
   return {
     rows: () => [
-      ...held().map(
-        ({ path, offer }): LauncherItem => ({
-          id: heldRow(path),
-          source: 'phrase',
-          title:
-            offer === 'join'
-              ? `Join into ${partOf(lastPart(path))?.of ?? lastPart(path)}…`
-              : `Split ${lastPart(path)}…`,
-          subtitle:
-            offer === 'join'
-              ? 'Every part, into one file beside them'
-              : 'Into parts of 25 MB, 100 MB or 1 GB, beside it',
-          actions: ['run'],
-        }),
-      ),
+      ...held().map(({ path, offer }): LauncherItem => ({
+        id: heldRow(path),
+        source: 'phrase',
+        title:
+          offer === 'join'
+            ? `Join into ${partOf(lastPart(path))?.of ?? lastPart(path)}…`
+            : `Split ${lastPart(path)}…`,
+        subtitle:
+          offer === 'join'
+            ? 'Every part, into one file beside them'
+            : 'Into parts of 25 MB, 100 MB or 1 GB, beside it',
+        actions: ['run'],
+      })),
       {
         id: CHOOSE_ROW,
         source: 'phrase',

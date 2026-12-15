@@ -412,16 +412,14 @@ export class Sound {
         ],
         hint: 'Next Output goes through the ticked outputs in this order, or through every output with none ticked.',
       },
-      ...choices.map(
-        ({ uid, name }): FormField => ({
-          id: `${OUTPUT_FIELD}${uid}`,
-          kind: 'checkbox',
-          label: connected.some((one) => one.uid === uid)
-            ? name
-            : `${name} (Not Connected)`,
-          value: ticked.has(uid),
-        }),
-      ),
+      ...choices.map(({ uid, name }): FormField => ({
+        id: `${OUTPUT_FIELD}${uid}`,
+        kind: 'checkbox',
+        label: connected.some((one) => one.uid === uid)
+          ? name
+          : `${name} (Not Connected)`,
+        value: ticked.has(uid),
+      })),
     ];
     return this.deps.views.pushForm(
       {

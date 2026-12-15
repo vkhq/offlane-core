@@ -57,7 +57,7 @@ export function layoutMap(
   const blocks: MapBlock[] = [];
   let rect = { x: 0, y: 0, width, height };
   let row: { id: string; area: number }[] = [];
-  for (let at = 0; at < items.length; ) {
+  for (let at = 0; at < items.length;) {
     const side = Math.min(rect.width, rect.height);
     const next = [...row, items[at]];
     if (row.length === 0 || worst(next, side) <= worst(row, side)) {

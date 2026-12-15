@@ -206,26 +206,24 @@ export class Quicklinks {
     specs: ArgumentSpec[],
     args: Record<string, string>,
   ): RunResult {
-    const fields = specs.map(
-      (spec, index): FormField => ({
-        id: `arg${index}`,
-        label: titleOf(spec.name),
-        ...(spec.options
-          ? {
-              kind: 'dropdown',
-              value: optionOf(spec, args[spec.name]),
-              options: spec.options.map((option) => ({
-                value: option,
-                label: option,
-              })),
-            }
-          : {
-              kind: 'text',
-              value: args[spec.name] ?? spec.default ?? '',
-              required: spec.default === undefined,
-            }),
-      }),
-    );
+    const fields = specs.map((spec, index): FormField => ({
+      id: `arg${index}`,
+      label: titleOf(spec.name),
+      ...(spec.options
+        ? {
+            kind: 'dropdown',
+            value: optionOf(spec, args[spec.name]),
+            options: spec.options.map((option) => ({
+              value: option,
+              label: option,
+            })),
+          }
+        : {
+            kind: 'text',
+            value: args[spec.name] ?? spec.default ?? '',
+            required: spec.default === undefined,
+          }),
+    }));
     return this.deps.views.pushForm(
       { type: 'form', title: link.name, fields, submit: 'Open Quicklink' },
       (values) => {

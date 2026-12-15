@@ -1274,48 +1274,44 @@ function finishedActions(itemId: string, deps: ActionDeps): ActionDescriptor[] {
   const row = deps.quickRuns.rowOf(itemId);
   if (!item || !row) throw new Error('Unknown item');
   const secondary = secondaryOf(item);
-  const actions = item.actions.map(
-    (id, place): ActionDescriptor => ({
-      id,
-      title:
-        id === 'copy-file' && row.outputs.length > 1
-          ? 'Copy Files'
-          : actionTitle(id, 'run', itemId),
-      group:
-        place === 0 || id === secondary
-          ? 'main'
-          : id === 'quick-look' || id === 'reveal' || id === 'copy-file'
-            ? 'file'
-            : id === 'undo'
-              ? // To the Trash, where it can be put back.
-                'file'
-              : 'main',
-      shortcut:
-        place === 0
-          ? '↵'
-          : id === secondary
-            ? '⌘↵'
-            : id === 'quick-look'
-              ? '⌘Y'
-              : id === 'copy-file'
-                ? '⌘C'
-                : id === 'hold'
-                  ? '⇥'
-                  : id === 'repeat'
-                    ? '⌘R'
-                    : undefined,
-    }),
-  );
+  const actions = item.actions.map((id, place): ActionDescriptor => ({
+    id,
+    title:
+      id === 'copy-file' && row.outputs.length > 1
+        ? 'Copy Files'
+        : actionTitle(id, 'run', itemId),
+    group:
+      place === 0 || id === secondary
+        ? 'main'
+        : id === 'quick-look' || id === 'reveal' || id === 'copy-file'
+          ? 'file'
+          : id === 'undo'
+            ? // To the Trash, where it can be put back.
+              'file'
+            : 'main',
+    shortcut:
+      place === 0
+        ? '↵'
+        : id === secondary
+          ? '⌘↵'
+          : id === 'quick-look'
+            ? '⌘Y'
+            : id === 'copy-file'
+              ? '⌘C'
+              : id === 'hold'
+                ? '⇥'
+                : id === 'repeat'
+                  ? '⌘R'
+                  : undefined,
+  }));
   const files =
     row.outputs.length > 1
-      ? row.outputs.map(
-          (file, index): ActionDescriptor => ({
-            id: 'open',
-            title: `Open ${displayName(path.basename(file))}`,
-            group: 'file',
-            index,
-          }),
-        )
+      ? row.outputs.map((file, index): ActionDescriptor => ({
+          id: 'open',
+          title: `Open ${displayName(path.basename(file))}`,
+          group: 'file',
+          index,
+        }))
       : [];
   return orderActions([...actions, ...files]);
 }

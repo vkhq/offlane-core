@@ -160,7 +160,7 @@ export function highlight(
   const part = partsOf(separators);
   /** The last part that was more than a space. */
   let before: CalcSpan | undefined;
-  for (let at = 0; at < line.length; ) {
+  for (let at = 0; at < line.length;) {
     part.lastIndex = at;
     const match = part.exec(line);
     if (!match) {

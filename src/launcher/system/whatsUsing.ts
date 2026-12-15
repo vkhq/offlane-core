@@ -75,15 +75,13 @@ export const whatsUsingFeature = (deps: WhatsUsingRowsDeps): PhraseFeature => ({
     const held = deps
       .held()
       .slice(0, MAX_IN_USE_ROWS)
-      .map(
-        (path): LauncherItem => ({
-          id: heldRow(path),
-          source: 'phrase',
-          title: `What’s Using ${nameOfPath(path)}`,
-          subtitle: 'The apps that have it open',
-          actions: ['run'],
-        }),
-      );
+      .map((path): LauncherItem => ({
+        id: heldRow(path),
+        source: 'phrase',
+        title: `What’s Using ${nameOfPath(path)}`,
+        subtitle: 'The apps that have it open',
+        actions: ['run'],
+      }));
     const diskRow: LauncherItem = {
       id: DISK_ROW,
       source: 'phrase',

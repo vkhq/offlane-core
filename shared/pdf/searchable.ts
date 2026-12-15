@@ -244,7 +244,7 @@ export function visualOrder(letters: readonly string[]): string[] {
   // they agree, digits counting as right-to-left there, else the line's
   // own way (N1, N2).
   const sideOf = (type: Direction) => (type === 'l' ? 'l' : 'r');
-  for (let at = 0; at < types.length; ) {
+  for (let at = 0; at < types.length;) {
     if (types[at] !== 'neutral') {
       at++;
       continue;
@@ -269,7 +269,7 @@ export function visualOrder(letters: readonly string[]): string[] {
   const order = letters.map((_, at) => at);
   const highest = Math.max(...levels);
   for (let level = highest; level >= 1; level--) {
-    for (let at = 0; at < order.length; ) {
+    for (let at = 0; at < order.length;) {
       if (levels[order[at]] < level) {
         at++;
         continue;

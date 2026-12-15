@@ -170,7 +170,11 @@ describe('the panes, on each version’s layout', () => {
   });
 
   test('the strings of the older layout are read in the person’s language too', async () => {
-    writePane(root, '13', PANES['13'].find(({ id }) => id === MENU_BAR)!);
+    writePane(
+      root,
+      '13',
+      PANES['13'].find(({ id }) => id === MENU_BAR)!,
+    );
     const resources = path.join(
       root,
       'ControlCenterSettings.appex',

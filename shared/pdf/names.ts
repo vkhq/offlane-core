@@ -62,7 +62,7 @@ export function cleanName(text: string, fallback = 'PDF'): string {
   // Each tidying can uncover another ("..pdf", "a.pdf. "), so they go on
   // until nothing changes; ".pdf" goes before the dots, so a name that was
   // only that is empty, not "pdf".
-  for (let before = ''; before !== name; ) {
+  for (let before = ''; before !== name;) {
     before = name;
     name = tidyEnd(tidyEnd(name).replace(/\.pdf$/i, '')).replace(
       /^[.\s]+/u,

@@ -571,11 +571,9 @@ class Session {
 
   /** Calls the method table; a method that throws is a failed call. */
   #run(method: string, ctx: CallContext, params: unknown) {
-    return this.#options.call(method, ctx, params).catch(
-      (): CallOutcome => ({
-        error: { code: ErrorCode.failed, message: 'Something went wrong.' },
-      }),
-    );
+    return this.#options.call(method, ctx, params).catch((): CallOutcome => ({
+      error: { code: ErrorCode.failed, message: 'Something went wrong.' },
+    }));
   }
 
   /**

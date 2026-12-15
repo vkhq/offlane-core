@@ -67,7 +67,7 @@ const two = (value: number) => String(value).padStart(2, '0');
  *  `.md`. The pattern must already have passed `patternProblem`. */
 export function noteName(pattern: string, day: NoteDay): string {
   let name = '';
-  for (let at = 0; at < pattern.length; ) {
+  for (let at = 0; at < pattern.length;) {
     const token = TOKENS.find((each) => pattern.startsWith(each, at));
     if (token === undefined) {
       name += pattern[at];

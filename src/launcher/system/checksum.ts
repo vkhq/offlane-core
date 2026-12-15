@@ -76,16 +76,14 @@ export const checksumFeature = (deps: ChecksumDeps): PhraseFeature => ({
         },
       ];
     }
-    return held.map(
-      (path, at): LauncherItem => ({
-        id: fileRow(at),
-        source: 'phrase',
-        title: `Checksum of ${nameOf(path)}`,
-        subtitle,
-        command: CHECKSUM_COMMAND,
-        actions: ['run'],
-      }),
-    );
+    return held.map((path, at): LauncherItem => ({
+      id: fileRow(at),
+      source: 'phrase',
+      title: `Checksum of ${nameOf(path)}`,
+      subtitle,
+      command: CHECKSUM_COMMAND,
+      actions: ['run'],
+    }));
   },
   run: async (_run, { blanks }, row): Promise<RunResult> => {
     let path: string | null;

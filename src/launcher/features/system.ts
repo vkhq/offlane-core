@@ -537,14 +537,12 @@ export class SystemCommands {
     }
     if (names.size === 0) return note('There are no apps open to choose from');
     const ticked = new Set(before.map(({ bundleId }) => bundleId));
-    const fields = [...names].map(
-      ([bundleId, name]): FormField => ({
-        id: bundleId,
-        kind: 'checkbox',
-        label: name,
-        value: ticked.has(bundleId),
-      }),
-    );
+    const fields = [...names].map(([bundleId, name]): FormField => ({
+      id: bundleId,
+      kind: 'checkbox',
+      label: name,
+      value: ticked.has(bundleId),
+    }));
     fields[0].hint = 'Finder is always kept. Ticked apps are left open too.';
     return this.deps.views.pushForm(
       {

@@ -649,7 +649,7 @@ function setUp({
     }
     if (script.startsWith('on run args')) {
       const windows = mac.tabs.get(id) ?? [];
-      for (let at = 0; at < args.length; ) {
+      for (let at = 0; at < args.length;) {
         const urls: string[] = [];
         const shown = Number(args[at + 1]) - 1;
         at += 2;

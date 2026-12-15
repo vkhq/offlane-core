@@ -81,14 +81,11 @@ function made(count: number, kind: 'video' | 'wav' | 'silent'): string {
 
 /** The words of a file made by `made`: one to each tone. */
 const wordsFor = (count: number): WordTimes => ({
-  words: Array.from(
-    { length: count },
-    (_, index): TimedWord => ({
-      text: `word${index}`,
-      start: index + 0.1,
-      end: index + 0.7,
-    }),
-  ),
+  words: Array.from({ length: count }, (_, index): TimedWord => ({
+    text: `word${index}`,
+    start: index + 0.1,
+    end: index + 0.7,
+  })),
   language: 'en',
   engine: 'whisper-base',
 });

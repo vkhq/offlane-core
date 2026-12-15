@@ -53,16 +53,14 @@ export interface MyIpDeps {
  *  public one first where the phrase asks for it. */
 export const myIpFeature = (deps: MyIpDeps): PhraseFeature => ({
   rows: (match) => {
-    const local = deps.local().map(
-      (address, at): LauncherItem => ({
-        id: localRow(at),
-        source: 'phrase',
-        title: address,
-        subtitle: 'Local IP Address, on your network',
-        command: commandOf(MY_IP),
-        actions: ['copy-result'],
-      }),
-    );
+    const local = deps.local().map((address, at): LauncherItem => ({
+      id: localRow(at),
+      source: 'phrase',
+      title: address,
+      subtitle: 'Local IP Address, on your network',
+      command: commandOf(MY_IP),
+      actions: ['copy-result'],
+    }));
     const shown: LauncherItem[] = deps.publicAddress
       ? [
           {

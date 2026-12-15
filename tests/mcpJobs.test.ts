@@ -249,7 +249,7 @@ async function mcpClient(file: string, key = KEY): Promise<McpClient> {
       frames += 1;
       if ((message as { id?: unknown }).id === 0) lineMode = true;
     }
-    for (let end = buffer.indexOf(0x0a); end !== -1; ) {
+    for (let end = buffer.indexOf(0x0a); end !== -1;) {
       read.push(JSON.parse(buffer.subarray(0, end).toString()) as Line);
       buffer = buffer.subarray(end + 1);
       end = buffer.indexOf(0x0a);

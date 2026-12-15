@@ -338,14 +338,12 @@ export class ClipboardView {
     actions.splice(
       afterCopy,
       0,
-      ...this.deps.use.imageTools().map(
-        ({ id, name }): ActionDescriptor => ({
-          id: 'open-in-tool',
-          title: `Open in ${name}`,
-          group: 'tools',
-          toolId: id,
-        }),
-      ),
+      ...this.deps.use.imageTools().map(({ id, name }): ActionDescriptor => ({
+        id: 'open-in-tool',
+        title: `Open in ${name}`,
+        group: 'tools',
+        toolId: id,
+      })),
     );
     return orderActions(actions);
   }

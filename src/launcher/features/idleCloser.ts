@@ -319,14 +319,12 @@ export class IdleCloser {
         })),
         hint: 'Ticked apps are quit once they haven’t been in front this long. Apps playing sound or with unsaved changes are left open.',
       },
-      ...choices.map(
-        ({ bundleId, name }): FormField => ({
-          id: `${APP_FIELD}${bundleId}`,
-          kind: 'checkbox',
-          label: name,
-          value: ticked.has(bundleId),
-        }),
-      ),
+      ...choices.map(({ bundleId, name }): FormField => ({
+        id: `${APP_FIELD}${bundleId}`,
+        kind: 'checkbox',
+        label: name,
+        value: ticked.has(bundleId),
+      })),
     ];
     return this.deps.views.pushForm(
       {

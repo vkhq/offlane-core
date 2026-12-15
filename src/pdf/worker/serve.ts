@@ -65,13 +65,11 @@ export function serveJob(send: Send): (raw: unknown) => void {
       work = Promise.reject(error);
     }
     work
-      .catch(
-        (error: unknown): FromJob => ({
-          type: 'failed',
-          id,
-          message: failureWords(error, secretWords(secrets)),
-        }),
-      )
+      .catch((error: unknown): FromJob => ({
+        type: 'failed',
+        id,
+        message: failureWords(error, secretWords(secrets)),
+      }))
       .then(say)
       .catch(() => {
         // Main has gone; there is no one to tell.

@@ -170,7 +170,7 @@ const sameFile = (
 /** Writes all of `bytes`: to a file opened for appending, each write goes
  *  at its end. */
 async function writeAll(handle: FileHandle, bytes: Buffer): Promise<void> {
-  for (let done = 0; done < bytes.length; ) {
+  for (let done = 0; done < bytes.length;) {
     const { bytesWritten } = await handle.write(bytes, done);
     if (bytesWritten <= 0) throw new NotesError('failed');
     done += bytesWritten;

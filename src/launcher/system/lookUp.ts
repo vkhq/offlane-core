@@ -86,16 +86,14 @@ export const lookUpFeature = (deps: LookUpDeps): PhraseFeature => ({
   rows: (match) => {
     const { host } = match.blanks;
     if (host === undefined) return [];
-    return kindsFor(match).map(
-      (kind): LauncherItem => ({
-        id: phraseItemId(LOOK_UP.id, kind),
-        source: 'phrase',
-        title: KINDS[kind].title(host),
-        subtitle: KINDS[kind].subtitle,
-        command: lookUpCommand(kind, host),
-        actions: ['run'],
-      }),
-    );
+    return kindsFor(match).map((kind): LauncherItem => ({
+      id: phraseItemId(LOOK_UP.id, kind),
+      source: 'phrase',
+      title: KINDS[kind].title(host),
+      subtitle: KINDS[kind].subtitle,
+      command: lookUpCommand(kind, host),
+      actions: ['run'],
+    }));
   },
   run: async (_run, match, row): Promise<RunResult> => {
     const { host } = match.blanks;

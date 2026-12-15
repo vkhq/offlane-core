@@ -74,16 +74,14 @@ export const cameFromFeature = (deps: CameFromDeps): PhraseFeature => ({
         },
       ];
     }
-    return held.map(
-      (path, at): LauncherItem => ({
-        id: fileRow(at),
-        source: 'phrase',
-        title: `Where Did ${nameOf(path)} Come From?`,
-        subtitle: 'The web page it was downloaded from',
-        command: CAME_FROM_COMMAND,
-        actions: ['run'],
-      }),
-    );
+    return held.map((path, at): LauncherItem => ({
+      id: fileRow(at),
+      source: 'phrase',
+      title: `Where Did ${nameOf(path)} Come From?`,
+      subtitle: 'The web page it was downloaded from',
+      command: CAME_FROM_COMMAND,
+      actions: ['run'],
+    }));
   },
   run: async (_run, _match, row): Promise<RunResult> => {
     let path: string | null;

@@ -606,26 +606,25 @@ export class Snippets {
     args: Record<string, string>,
     how: 'paste' | 'copy',
   ): RunResult {
-    const fields = specs.map(
-      (spec, index): FormField =>
-        spec.options
-          ? {
-              id: `arg${index}`,
-              label: titleOf(spec.name),
-              kind: 'dropdown',
-              value: optionOf(spec, args[spec.name]),
-              options: spec.options.map((option) => ({
-                value: option,
-                label: option,
-              })),
-            }
-          : {
-              id: `arg${index}`,
-              label: titleOf(spec.name),
-              kind: 'text',
-              value: args[spec.name] ?? spec.default ?? '',
-              required: spec.default === undefined,
-            },
+    const fields = specs.map((spec, index): FormField =>
+      spec.options
+        ? {
+            id: `arg${index}`,
+            label: titleOf(spec.name),
+            kind: 'dropdown',
+            value: optionOf(spec, args[spec.name]),
+            options: spec.options.map((option) => ({
+              value: option,
+              label: option,
+            })),
+          }
+        : {
+            id: `arg${index}`,
+            label: titleOf(spec.name),
+            kind: 'text',
+            value: args[spec.name] ?? spec.default ?? '',
+            required: spec.default === undefined,
+          },
     );
     return this.deps.views.pushForm(
       {

@@ -812,17 +812,15 @@ export class Held {
     const recipes =
       usable && !lone ? (this.deps.recipesFor?.(kinds) ?? []) : [];
     rows.unshift(
-      ...recipes.map(
-        (recipe): HeldRow => ({
-          id: heldRowId(id, heldRecipeKey(recipe.id)),
-          recipe: recipe.id,
-          title: recipe.name,
-          detail: recipe.detail,
-          section: 'now',
-          does: 'run',
-          ...(recipe.typed && { typed: true as const }),
-        }),
-      ),
+      ...recipes.map((recipe): HeldRow => ({
+        id: heldRowId(id, heldRecipeKey(recipe.id)),
+        recipe: recipe.id,
+        title: recipe.name,
+        detail: recipe.detail,
+        section: 'now',
+        does: 'run',
+        ...(recipe.typed && { typed: true as const }),
+      })),
     );
     // Two runs done one after the other, offered again first.
     const again = usable ? this.deps.againFor?.(kind, this.paths()) : null;

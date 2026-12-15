@@ -110,20 +110,18 @@ export const resetPermissionFeature = (
     rows: ({ phrase, blanks }) => {
       const named = permissionOf(phrase);
       const shown = named ? [named] : PERMISSIONS;
-      return shown.map(
-        (permission): LauncherItem => ({
-          id: rowId(permission),
-          source: 'phrase',
-          title: permission.service
-            ? `Reset ${permission.title}${blanks.name ? ` for ${blanks.name}` : ''}…`
-            : `${permission.title} Settings`,
-          subtitle: permission.service
-            ? 'Make an app ask again'
-            : 'Resetting it may need an administrator',
-          enter: permission.service ? 'Choose' : 'Open Settings',
-          actions: ['run'],
-        }),
-      );
+      return shown.map((permission): LauncherItem => ({
+        id: rowId(permission),
+        source: 'phrase',
+        title: permission.service
+          ? `Reset ${permission.title}${blanks.name ? ` for ${blanks.name}` : ''}…`
+          : `${permission.title} Settings`,
+        subtitle: permission.service
+          ? 'Make an app ask again'
+          : 'Resetting it may need an administrator',
+        enter: permission.service ? 'Choose' : 'Open Settings',
+        actions: ['run'],
+      }));
     },
     run: (_run, { blanks }, row) => {
       const permission = PERMISSIONS.find((one) => rowId(one) === row.id);

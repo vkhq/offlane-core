@@ -272,9 +272,12 @@ describe('putting things on pages', () => {
       const file = await input(await make());
       const sizes = seenSizes(await openPdf(await readFile(file)));
       const things: Placed[] = sizes.flatMap((size, page) =>
-        corners(size).map(
-          (box): Placed => ({ kind: 'picture', page, box, file: red }),
-        ),
+        corners(size).map((box): Placed => ({
+          kind: 'picture',
+          page,
+          box,
+          file: red,
+        })),
       );
       const { result } = await place(file, things);
       const pdf = await opened(result);

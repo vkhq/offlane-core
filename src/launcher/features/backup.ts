@@ -408,17 +408,15 @@ export class Backups {
         title: when ? `Backup of ${when}` : 'Backup',
         submit: 'Restore',
         fields: [
-          ...parts.map(
-            ({ part, label, count }): FormField => ({
-              id: part,
-              kind: 'checkbox',
-              label,
-              value: true,
-              ...(count !== undefined && {
-                hint: `${count.toLocaleString('en-GB')} in this backup`,
-              }),
+          ...parts.map(({ part, label, count }): FormField => ({
+            id: part,
+            kind: 'checkbox',
+            label,
+            value: true,
+            ...(count !== undefined && {
+              hint: `${count.toLocaleString('en-GB')} in this backup`,
             }),
-          ),
+          })),
           {
             id: 'clash',
             kind: 'dropdown',

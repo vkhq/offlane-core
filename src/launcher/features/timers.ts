@@ -258,15 +258,13 @@ export class Timers {
     return [
       {
         title: 'Running',
-        items: this.list().map(
-          (timer): LauncherItem => ({
-            id: timerItemId(timer.id),
-            source: 'timer',
-            title: timer.name,
-            subtitle: `${writeLeft(timer.at - this.now())} left, ends at ${this.endsAt(timer)}`,
-            actions: ['cancel-timer'],
-          }),
-        ),
+        items: this.list().map((timer): LauncherItem => ({
+          id: timerItemId(timer.id),
+          source: 'timer',
+          title: timer.name,
+          subtitle: `${writeLeft(timer.at - this.now())} left, ends at ${this.endsAt(timer)}`,
+          actions: ['cancel-timer'],
+        })),
       },
     ];
   }

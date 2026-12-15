@@ -233,7 +233,7 @@ type Timing = { delay?: number[]; loop?: number };
 
 /** A PNG's chunk of `type`, as where its data starts and its length. */
 function pngChunk(png: Buffer, type: string) {
-  for (let at = 8; at + 12 <= png.length; ) {
+  for (let at = 8; at + 12 <= png.length;) {
     const length = png.readUInt32BE(at);
     if (png.toString('latin1', at + 4, at + 8) === type) {
       return at + 12 + length <= png.length ? { at, length } : null;

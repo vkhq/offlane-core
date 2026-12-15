@@ -232,25 +232,23 @@ export class Pins {
     return [
       ...items.map((id): PinRow => ({ id, title: name(id), what: 'pin' })),
       ...Object.entries(actions).flatMap(([kind, keys]) =>
-        keys.map(
-          (key): PinRow => ({
-            id: `action:${kind}:${key}`,
-            title: action(key),
-            what: 'pin',
-            kind: kind as FileKind,
-          }),
-        ),
-      ),
-      ...hidden.items.map(
-        (id): PinRow => ({ id, title: name(id), what: 'hidden' }),
-      ),
-      ...hidden.actions.map(
-        (key): PinRow => ({
-          id: `hidden-action:${key}`,
+        keys.map((key): PinRow => ({
+          id: `action:${kind}:${key}`,
           title: action(key),
-          what: 'hidden',
-        }),
+          what: 'pin',
+          kind: kind as FileKind,
+        })),
       ),
+      ...hidden.items.map((id): PinRow => ({
+        id,
+        title: name(id),
+        what: 'hidden',
+      })),
+      ...hidden.actions.map((key): PinRow => ({
+        id: `hidden-action:${key}`,
+        title: action(key),
+        what: 'hidden',
+      })),
     ];
   }
 

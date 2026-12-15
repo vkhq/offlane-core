@@ -57,15 +57,13 @@ export const fileDateFeature = (deps: FileDateDeps): PhraseFeature => ({
       ...deps
         .held()
         .slice(0, MAX_DATE_ROWS)
-        .map(
-          (path): LauncherItem => ({
-            id: heldRow(path),
-            source: 'phrase',
-            title: `Change ${lastPart(path)}’s Date…`,
-            subtitle,
-            actions: ['run'],
-          }),
-        ),
+        .map((path): LauncherItem => ({
+          id: heldRow(path),
+          source: 'phrase',
+          title: `Change ${lastPart(path)}’s Date…`,
+          subtitle,
+          actions: ['run'],
+        })),
       {
         id: CHOOSE_ROW,
         source: 'phrase',

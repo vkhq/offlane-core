@@ -346,9 +346,11 @@ async function measure(
     const asked = performance.now();
     await client.call('launcher.settings.set', { fileIndex: true });
     let now = await status(client);
-    while (
-      !(now.state === 'ready' && now.firstLook !== true && (now.files ?? 0) > 0)
-    ) {
+    while (!(
+      now.state === 'ready' &&
+      now.firstLook !== true &&
+      (now.files ?? 0) > 0
+    )) {
       if (performance.now() - asked > FIRST_LOOK_WITHIN_MS) {
         result.notes.push(
           `The first look hadn’t ended after ${FIRST_LOOK_WITHIN_MS / 60_000} minutes (state ${now.state ?? 'unknown'}, ${now.files ?? 0} listed); measured anyway.`,

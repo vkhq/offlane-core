@@ -248,7 +248,7 @@ export function rangeText(pages: readonly number[], context: RangeContext) {
     );
   };
   const out: string[] = [];
-  for (let i = 0; i < sorted.length; ) {
+  for (let i = 0; i < sorted.length;) {
     let j = i;
     while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
     const from = sorted[i];

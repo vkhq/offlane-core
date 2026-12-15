@@ -1703,7 +1703,7 @@ export function zipEntries(directory) {
       at + 46 + nameLength,
       at + 46 + nameLength + extraLength,
     );
-    for (let e = 0; e + 4 <= extra.length; ) {
+    for (let e = 0; e + 4 <= extra.length;) {
       const id = extra.readUInt16LE(e);
       const fieldLength = extra.readUInt16LE(e + 2);
       if (id === 0x0001) {

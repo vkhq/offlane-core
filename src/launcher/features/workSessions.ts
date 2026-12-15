@@ -594,14 +594,12 @@ export class WorkSessions {
         value: '',
         placeholder: 'example.com, *.example.org',
       },
-      ...choices.map(
-        ({ bundleId, name }): FormField => ({
-          id: `${APP_FIELD}${bundleId}`,
-          kind: 'checkbox',
-          label: name,
-          value: false,
-        }),
-      ),
+      ...choices.map(({ bundleId, name }): FormField => ({
+        id: `${APP_FIELD}${bundleId}`,
+        kind: 'checkbox',
+        label: name,
+        value: false,
+      })),
     ];
     return this.deps.views.pushForm(
       {

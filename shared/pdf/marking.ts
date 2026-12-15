@@ -77,7 +77,7 @@ export function orderedRangeText(
   const count = Math.max(0, Math.floor(Number(context.count) || 0));
   const places = pagesIn(pages, count);
   const parts: string[] = [];
-  for (let i = 0; i < places.length; ) {
+  for (let i = 0; i < places.length;) {
     let j = i;
     while (j + 1 < places.length && places[j + 1] === places[j] + 1) j++;
     parts.push(rangeText(places.slice(i, j + 1), context));

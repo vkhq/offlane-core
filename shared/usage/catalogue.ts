@@ -326,10 +326,9 @@ type ValueOf<S> = S extends { otherwise: string }
 /** What an event is given when it is reported: each value the event has,
  *  and no other. */
 export type UsageParams<N extends UsageEventName> = {
-  -readonly [K in Exclude<
-    keyof ParamsOf<N>,
-    OptionalKeys<ParamsOf<N>>
-  >]: ValueOf<ParamsOf<N>[K]>;
+  -readonly [
+    K in Exclude<keyof ParamsOf<N>, OptionalKeys<ParamsOf<N>>>
+  ]: ValueOf<ParamsOf<N>[K]>;
 } & {
   -readonly [K in OptionalKeys<ParamsOf<N>>]?: ValueOf<ParamsOf<N>[K]>;
 };

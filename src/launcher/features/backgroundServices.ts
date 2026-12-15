@@ -170,18 +170,16 @@ export class BackgroundServices implements ProcessList {
           serviceName(a).localeCompare(serviceName(b), 'en') ||
           a.label.localeCompare(b.label, 'en'),
       )
-      .map(
-        (service): LauncherItem => ({
-          id: this.idOf(service.label),
-          source: 'process',
-          title: serviceName(service),
-          subtitle: serviceText(service),
-          command: serviceCommand(service),
-          enter: toggleOf(service.state) === 'stop' ? 'Stop' : 'Start',
-          label: 'Service',
-          actions: this.offers(service),
-        }),
-      );
+      .map((service): LauncherItem => ({
+        id: this.idOf(service.label),
+        source: 'process',
+        title: serviceName(service),
+        subtitle: serviceText(service),
+        command: serviceCommand(service),
+        enter: toggleOf(service.state) === 'stop' ? 'Stop' : 'Start',
+        label: 'Service',
+        actions: this.offers(service),
+      }));
     return [{ title: 'Your Services', items }];
   }
 
