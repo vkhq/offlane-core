@@ -144,7 +144,12 @@ function fakeTool() {
     options: new Map([[TOOL, {}]]),
     names: new Map([[TOOL, 'Test Links']]),
     groups: new Map([[TOOL, 'video']]),
-    accepts: new Map([[TOOL, { id: TOOL, name: 'Test Links', accepts: [] }]]),
+    accepts: new Map([
+      [
+        TOOL,
+        { id: TOOL, name: 'Test Links', accepts: [], extensions: ['json'] },
+      ],
+    ]),
     needs: new Map([[TOOL, []]]),
     requirements: new Map([[TOOL, []]]),
     readiness: [{ id: TOOL }],
@@ -351,8 +356,14 @@ describe('the core served on its socket', { timeout: 60_000 }, () => {
     assert.deepEqual(joined, ['app']);
     assert.deepEqual(serving.clients(), [{ kind: 'app' }]);
 
-    const listed = await call<{ id: string }[]>(app, 'catalog.list');
-    assert.ok(listed.some((entry) => entry.id === TOOL));
+    const listed = await call<{ id: string; extensions?: string[] }[]>(
+      app,
+      'catalog.list',
+    );
+    // The extensions a tool lists reach the app with it.
+    assert.deepEqual(listed.find((entry) => entry.id === TOOL)?.extensions, [
+      'json',
+    ]);
 
     const events: CoreEvent[] = [];
     app.on('event', (event) => {

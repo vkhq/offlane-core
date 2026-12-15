@@ -649,7 +649,7 @@ const listTool = (deps: McpToolsDeps): McpTool => ({
   name: 'offlane_list_tools',
   title: 'List Offlane’s Tools',
   description:
-    'Lists the Offlane tools this app may run, each with the kinds of file it takes, its options and whether it can run on this Mac now. Use the id with offlane_run.',
+    'Lists the Offlane tools this app may run, each with the kinds of file it takes, the only extensions it takes where it lists them, its options and whether it can run on this Mac now. Use the id with offlane_run.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: READS,
   call: (_args, ctx) =>
@@ -661,6 +661,7 @@ const listTool = (deps: McpToolsDeps): McpTool => ({
           name: string;
           group: string;
           accepts: readonly string[];
+          extensions?: readonly string[];
           takes: string;
           options: Options;
           reason: string | null;
@@ -673,6 +674,7 @@ const listTool = (deps: McpToolsDeps): McpTool => ({
           name: entry.name,
           group: entry.group,
           accepts: entry.accepts,
+          ...(entry.extensions && { extensions: entry.extensions }),
           takes: entry.takes,
           options: optionsSchema(entry.id, entry.options),
           ...(entry.reason && { unavailable: entry.reason }),

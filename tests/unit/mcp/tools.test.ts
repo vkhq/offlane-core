@@ -969,6 +969,37 @@ describe('calling the tools', () => {
     );
   });
 
+  test('offlane_list_tools names the only extensions a tool takes', async () => {
+    const { ctx } = context(() =>
+      ['transcribe', 'compress-pdf'].map((id) => ({
+        id,
+        name: id,
+        group: 'test',
+        accepts: ['document'],
+        ...(id === 'transcribe' && { extensions: ['json', 'csv'] }),
+        takes: 'files',
+        options: optionsOf(id) ?? {},
+        reason: null,
+      })),
+    );
+    const result = answered(
+      await find(tools, 'offlane_list_tools').call({}, ctx),
+    );
+    const listed = (
+      result.structuredContent as {
+        tools: { id: string; extensions?: string[] }[];
+      }
+    ).tools;
+    assert.deepEqual(
+      listed.map((tool) => [tool.id, tool.extensions]),
+      [
+        ['transcribe', ['json', 'csv']],
+        ['compress-pdf', undefined],
+      ],
+    );
+    assert.ok(!('extensions' in listed[1]));
+  });
+
   test('offlane_list_tools lists what this grant may run, with schemas', async () => {
     const { ctx } = context(() =>
       ['transcribe', 'record-audio', 'merge-pdfs'].map((id) => ({

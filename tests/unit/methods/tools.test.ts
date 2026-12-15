@@ -156,7 +156,13 @@ function world({ file }: { file?: string } = {}) {
   addToolMethods(registry, {
     queue,
     catalog: {
-      about: (id) => ({ name: `Tool ${id}`, group: 'test', accepts: ['file'] }),
+      about: (id) => ({
+        name: `Tool ${id}`,
+        group: 'test',
+        accepts: ['file'],
+        // One tool takes only some files, as Convert Spreadsheet does.
+        ...(id === 'echo' && { extensions: ['csv', 'json'] }),
+      }),
       macReason: () => null,
       missingToolkit: (id) => (id === 'gif' ? 'Media' : null),
     },
@@ -678,6 +684,16 @@ describe('the tool list', () => {
       ],
     );
     assert.doesNotMatch(JSON.stringify(list), /\//);
+  });
+
+  test('names the only extensions a tool takes, and none for one that takes all', async () => {
+    const w = world();
+    const list = result<CatalogEntry[]>(
+      await w.call(viaGrant('c1'), 'catalog.list'),
+    );
+    const byId = new Map(list.map((tool) => [tool.id, tool]));
+    assert.deepEqual(byId.get('echo')?.extensions, ['csv', 'json']);
+    assert.ok(!('extensions' in (byId.get('gif') ?? {})));
   });
 });
 

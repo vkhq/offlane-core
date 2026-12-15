@@ -1186,11 +1186,13 @@ export function composeCore(options: ComposeOptions): Core {
   const toolCatalog = {
     about: (toolId: string) => {
       const name = toolNames.get(toolId);
+      const info = toolModules.accepts.get(toolId);
       return name
         ? {
             name,
             group: toolModules.groups.get(toolId) ?? '',
-            accepts: toolModules.accepts.get(toolId)?.accepts ?? [],
+            accepts: info?.accepts ?? [],
+            ...(info?.extensions && { extensions: info.extensions }),
           }
         : undefined;
     },

@@ -48,6 +48,10 @@ export type CatalogEntry = {
   /** The kinds of file it takes, from its manifest; none for one that
    *  takes only links. */
   accepts: readonly FileKind[];
+  /** The only extensions it takes, lower case and without the dot, for a
+   *  tool that takes only some files of its kinds (or a named file of
+   *  another kind); left out for a tool that takes any file it accepts. */
+  extensions?: readonly string[];
   /** Whether its runs take files, links or both. */
   takes: NonNullable<ToolHandler['accepts']>;
   /** Its options, which a run's values are checked against. */
@@ -60,10 +64,13 @@ export type CatalogEntry = {
 export type ToolCatalog = {
   /** A tool's name, group and the kinds of file it takes; none for an id
    *  that isn't a tool. */
-  about: (
-    toolId: string,
-  ) =>
-    | { name: string; group: string; accepts: readonly FileKind[] }
+  about: (toolId: string) =>
+    | {
+        name: string;
+        group: string;
+        accepts: readonly FileKind[];
+        extensions?: readonly string[];
+      }
     | undefined;
   /** Why this Mac can't run it now, in words, or null. */
   macReason: (toolId: string) => string | null;
@@ -275,6 +282,7 @@ export function catalogList(
       name: about?.name ?? id,
       group: about?.group ?? '',
       accepts: about?.accepts ?? [],
+      ...(about?.extensions && { extensions: about.extensions }),
       takes: deps.queue.takes(id),
       options,
       reason:
