@@ -10,8 +10,8 @@ import type { FileKind } from '../fileKinds';
 
 /**
  * What flows between steps: a kind of file, or text (a transcript, a
- * summary), which has no kind of its own (it is a "file" by its name) but
- * is read by the tools that read documents.
+ * summary), which by its name is a "document" or, as subtitles, a "file",
+ * and is read by the tools that read documents.
  */
 export type StepKind = FileKind | 'text';
 
@@ -128,6 +128,7 @@ export const KIND_WORDS: Readonly<Record<StepKind, string>> = {
   audio: 'sound files',
   image: 'pictures',
   pdf: 'PDFs',
+  document: 'documents',
   text: 'text',
   file: 'files',
 };

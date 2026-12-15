@@ -2,7 +2,24 @@
 // what its outputs can be passed on to. No Electron, Node or React import.
 import { RAW_EXTENSIONS } from './images/raw';
 
-export type FileKind = 'video' | 'audio' | 'image' | 'pdf' | 'file';
+export type FileKind =
+  | 'video'
+  | 'audio'
+  | 'image'
+  | 'pdf'
+  | 'document'
+  | 'file';
+
+/** Every kind there is, in the order they are offered: those with tools of
+ *  their own first, and any other file last. */
+export const FILE_KINDS: readonly FileKind[] = [
+  'video',
+  'audio',
+  'image',
+  'pdf',
+  'document',
+  'file',
+];
 
 const extensions: Record<Exclude<FileKind, 'file'>, string[]> = {
   video: [
@@ -47,6 +64,40 @@ const extensions: Record<Exclude<FileKind, 'file'>, string[]> = {
     ...RAW_EXTENSIONS,
   ],
   pdf: ['pdf'],
+  // Writing, slides, sheets, books and notebooks: what the document tools
+  // read or turn into another format. A PDF stays a kind of its own, as
+  // its tools are apart.
+  document: [
+    'docx',
+    'dotx',
+    'doc',
+    'odt',
+    'rtf',
+    'txt',
+    'md',
+    'markdown',
+    'html',
+    'htm',
+    'epub',
+    'mobi',
+    'fb2',
+    'xps',
+    'oxps',
+    'cbz',
+    'cbt',
+    'pptx',
+    'ppt',
+    'odp',
+    'xlsx',
+    'xls',
+    'ods',
+    'csv',
+    'tsv',
+    'ipynb',
+    'rst',
+    'org',
+    'tex',
+  ],
 };
 
 /** A file's kind from its name; anything unrecognised is just a file. */

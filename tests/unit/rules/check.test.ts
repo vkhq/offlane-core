@@ -236,9 +236,10 @@ describe('rules that would take what they make', () => {
       'video',
     ]);
     assert.deepEqual(recipeMakes(steps('video-to-gif'), realTools), ['image']);
+    // Text is saved as a document, or as subtitles, a file of no kind.
     assert.deepEqual(
       recipeMakes(steps('extract-audio', 'transcribe'), realTools),
-      ['file'],
+      ['document', 'file'],
     );
   });
 });

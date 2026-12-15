@@ -93,8 +93,13 @@ describe('a found file and the filters', () => {
     assert.ok(!keepsFile(file('/a/b.pdf', 0, true), { kind: 'pdf' }, now));
     assert.ok(keepsFile(file('/a/b', 0, true), { kind: 'folder' }, now));
     assert.ok(!keepsFile(file('/a/b.pdf'), { kind: 'folder' }, now));
-    assert.ok(keepsFile(file('/a/notes.txt'), { kind: 'file' }, now));
+    assert.ok(keepsFile(file('/a/notes.zip'), { kind: 'file' }, now));
     assert.ok(!keepsFile(file('/a/b.mp4'), { kind: 'file' }, now));
+    // A document is a kind of its own, no longer among the other files.
+    assert.ok(keepsFile(file('/a/notes.txt'), { kind: 'document' }, now));
+    assert.ok(keepsFile(file('/a/Plan.DOCX'), { kind: 'document' }, now));
+    assert.ok(!keepsFile(file('/a/notes.txt'), { kind: 'file' }, now));
+    assert.ok(!keepsFile(file('/a/b.pdf'), { kind: 'document' }, now));
   });
 
   test('date: from the start of the day, that many days ago', () => {

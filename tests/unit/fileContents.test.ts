@@ -122,15 +122,18 @@ describe('Search File Contents', () => {
       record('/Users/me/a.pdf', 1, 'com.adobe.pdf'),
       record('/Users/me/b.txt', 2),
       record('/Users/me/c.png', 3, 'public.png'),
+      record('/Users/me/d.zip', 4, 'public.zip-archive'),
     ].join('');
     const { search } = opened(out);
     assert.deepEqual(titles(await search('tax', 'all')), [
       'a.pdf',
       'b.txt',
       'c.png',
+      'd.zip',
     ]);
     assert.deepEqual(titles(await search('tax', 'pdf')), ['a.pdf']);
-    assert.deepEqual(titles(await search('tax', 'file')), ['b.txt']);
+    assert.deepEqual(titles(await search('tax', 'document')), ['b.txt']);
+    assert.deepEqual(titles(await search('tax', 'file')), ['d.zip']);
     assert.deepEqual(titles(await search('tax kind:image', 'pdf')), ['c.png']);
   });
 

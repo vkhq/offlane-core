@@ -293,6 +293,7 @@ const NOUNS: Record<FileKind, string> = {
   audio: 'audio files',
   image: 'images',
   pdf: 'PDFs',
+  document: 'documents',
   file: 'files',
 };
 
@@ -301,6 +302,7 @@ const NOUN: Record<FileKind, string> = {
   audio: 'audio file',
   image: 'image',
   pdf: 'PDF',
+  document: 'document',
   file: 'file',
 };
 
@@ -376,6 +378,7 @@ const KIND_NAMES: Partial<Record<FileKind, string>> = {
   audio: 'Audio',
   image: 'Image',
   pdf: 'PDF',
+  document: 'Document',
 };
 
 /** Said of a folder held with other things: what is in it is offered only

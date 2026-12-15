@@ -37,6 +37,7 @@ import {
   readExcluded,
 } from '../../shared/launcher/clipboard';
 import { isExpiryMinutes } from '../../shared/launcher/clipboard/expiry';
+import { FILE_KINDS } from '../../shared/fileKinds';
 import {
   cleanFolder,
   MAX_INDEX_FOLDERS,
@@ -304,7 +305,7 @@ const KIND_KEY = /^[a-z0-9-]{1,64}(:[a-z0-9-]{1,32})?$/;
 
 /** The kinds of file what is done to them is learnt for. */
 const isKind = (kind: string) =>
-  ['video', 'audio', 'image', 'pdf', 'file'].includes(kind);
+  (FILE_KINDS as readonly string[]).includes(kind);
 
 export class LauncherStore {
   private readonly file: JsonFile<LauncherData>;

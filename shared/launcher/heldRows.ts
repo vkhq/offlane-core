@@ -64,6 +64,8 @@ export const KIND_ORDER: Readonly<Record<FileKind, readonly string[]>> = {
     'remove-password',
     'organize-pdf',
   ],
+  // No tool of its own yet: those that take any file follow, by name.
+  document: [],
   file: [],
 };
 
@@ -200,7 +202,7 @@ export function theFiles(count: number, kind: FileKind): string {
 }
 
 /** A word naming the kind of file, at the end of an action: "Mute Video". */
-const KIND_WORD = /\s+(Videos?|Audio|Images?|PDFs?|Files?)$/;
+const KIND_WORD = /\s+(Videos?|Audio|Images?|PDFs?|Documents?|Files?)$/;
 
 /** An action without the word naming the files it is for ("Mute Video" for
  *  videos is "Mute"), but with one naming what it makes of other files

@@ -3,18 +3,9 @@
 // then do once the file is held, as decisions apart from the page. No
 // Electron, Node or React imports, so main, the page and the unit tests
 // load it.
-import type { FileKind } from '../fileKinds';
+import { FILE_KINDS, type FileKind } from '../fileKinds';
 import { heldChoiceOf, type HeldRow, type HeldState, heldToolOf } from './held';
 import type { LauncherItem } from './types';
-
-/** Every kind of file there is. */
-const FILE_KINDS: readonly FileKind[] = [
-  'video',
-  'audio',
-  'image',
-  'pdf',
-  'file',
-];
 
 /** A tool picked first: the search it was found by comes back with Esc. */
 export interface ToolFirst {

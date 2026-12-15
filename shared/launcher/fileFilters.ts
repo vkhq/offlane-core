@@ -13,6 +13,7 @@ export const FILTER_KINDS = [
   'video',
   'audio',
   'pdf',
+  'document',
   'folder',
   'file',
 ] as const;
@@ -57,6 +58,8 @@ const KIND_WORDS: Record<string, FilterKind> = {
   music: 'audio',
   pdf: 'pdf',
   pdfs: 'pdf',
+  document: 'document',
+  documents: 'document',
   folder: 'folder',
   folders: 'folder',
   other: 'file',
@@ -69,6 +72,7 @@ export const KIND_OPTIONS: { value: string; label: string }[] = [
   { value: 'image', label: 'Images' },
   { value: 'video', label: 'Videos' },
   { value: 'audio', label: 'Audio' },
+  { value: 'document', label: 'Documents' },
   { value: 'file', label: 'Other Files' },
 ];
 

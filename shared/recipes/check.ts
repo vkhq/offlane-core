@@ -6,7 +6,7 @@
 // that one which no longer fits says where, and doesn't run.
 //
 // No Electron, Node or React: the app's pages check a recipe as it is made.
-import type { FileKind } from '../fileKinds';
+import { FILE_KINDS, type FileKind } from '../fileKinds';
 import { nameProblem } from '../rename/problems';
 import {
   defaultValues,
@@ -45,7 +45,8 @@ export interface RecipeTool {
   name: string;
   /** The kinds of file it takes, from its manifest. */
   accepts: readonly FileKind[];
-  /** It reads documents, which have no kind of their own. */
+  /** It reads documents as text, subtitles too, which have no kind of
+   *  their own. */
   readsText?: boolean;
   options: Options;
 }
@@ -232,7 +233,7 @@ function readEnd(raw: unknown): RecipeEnd | string {
 /** The kinds a tool takes as a recipe's first step. */
 function firstKinds(tool: RecipeTool, use: RecipeUse): StepKind[] {
   if ('takesAny' in use && use.takesAny) {
-    return ['video', 'audio', 'image', 'pdf', 'file'];
+    return [...FILE_KINDS];
   }
   return [
     ...tool.accepts.filter((kind) => kind !== 'file'),
@@ -255,10 +256,15 @@ function madeOf(use: RecipeUse, kinds: readonly StepKind[]): StepKind[] {
   return [...new Set(made)];
 }
 
-/** What kinds the first step's files are said to be: a document is a
- *  "file" by its name. */
+/** What kinds the first step's files are said to be: text read as a
+ *  document is a "document" by its name, or a "file" for one of no kind of
+ *  its own (subtitles). */
 const asFileKinds = (kinds: readonly StepKind[]): FileKind[] => [
-  ...new Set(kinds.map((kind) => (kind === 'text' ? 'file' : kind))),
+  ...new Set(
+    kinds.flatMap((kind): FileKind[] =>
+      kind === 'text' ? ['document', 'file'] : [kind],
+    ),
+  ),
 ];
 
 /** The kinds a recipe's first step is given, of those it takes: a "file"

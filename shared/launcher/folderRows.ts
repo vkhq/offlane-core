@@ -3,7 +3,7 @@
 // as it is held, and changed only in place as its subfolders are counted, so
 // no row moves. No Electron, Node or React imports, so main and the unit
 // tests load it.
-import type { FileKind } from '../fileKinds';
+import { FILE_KINDS, type FileKind } from '../fileKinds';
 import {
   countOf,
   heldInsideKey,
@@ -13,9 +13,6 @@ import {
   MAX_HELD,
 } from './held';
 import { theFiles } from './heldRows';
-
-/** The order kinds are offered in: those with tools first. */
-const KINDS: readonly FileKind[] = ['video', 'audio', 'image', 'pdf', 'file'];
 
 /** What was found directly inside, as far as the rows need it. */
 export interface FolderTop {
@@ -39,7 +36,10 @@ export type FolderDeep =
 /** "48 videos, 3 images": what was found, by kind, the most first. */
 function whatFound(kinds: readonly FileKind[]): string {
   return kindCounts(kinds)
-    .sort((a, b) => b[1] - a[1] || KINDS.indexOf(a[0]) - KINDS.indexOf(b[0]))
+    .sort(
+      (a, b) =>
+        b[1] - a[1] || FILE_KINDS.indexOf(a[0]) - FILE_KINDS.indexOf(b[0]),
+    )
     .map(([kind, count]) => countOf(count, kind))
     .join(', ');
 }
@@ -56,7 +56,7 @@ export function folderRows(
   deep: FolderDeep | null,
 ): HeldRow[] {
   const counts = new Map(kindCounts(top.kinds));
-  const rows: HeldRow[] = KINDS.flatMap((kind): HeldRow[] => {
+  const rows: HeldRow[] = FILE_KINDS.flatMap((kind): HeldRow[] => {
     const count = counts.get(kind);
     if (!count) return [];
     const taken = Math.min(count, MAX_HELD);

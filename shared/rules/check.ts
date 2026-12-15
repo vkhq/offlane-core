@@ -7,7 +7,7 @@
 //
 // No Electron, Node or React: the app's pages check a rule as it is made.
 import type { FileKind } from '../fileKinds';
-import { fileKindOf } from '../fileKinds';
+import { FILE_KINDS, fileKindOf } from '../fileKinds';
 import { type RecipeTools, startKinds } from '../recipes/check';
 import { recipeUseOf } from '../recipes/tools';
 import { isRecipeId, MAX_FOLDER, type Recipe } from '../recipes/types';
@@ -26,8 +26,6 @@ import {
 export type CheckedRule =
   | { ok: true; rule: FolderRule }
   | { ok: false; problem: string };
-
-const KINDS: readonly FileKind[] = ['video', 'audio', 'image', 'pdf', 'file'];
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -75,8 +73,8 @@ function readMatch(raw: unknown): RuleMatch | null {
     if (
       !Array.isArray(raw.kinds) ||
       raw.kinds.length === 0 ||
-      raw.kinds.length > KINDS.length ||
-      raw.kinds.some((kind) => !KINDS.includes(kind as FileKind))
+      raw.kinds.length > FILE_KINDS.length ||
+      raw.kinds.some((kind) => !FILE_KINDS.includes(kind as FileKind))
     ) {
       return null;
     }
@@ -305,7 +303,8 @@ export function judge(
 }
 
 /** The kinds of file a recipe's results are, from what its steps make:
- *  text is saved as a file of no kind of its own. */
+ *  text is saved as a document (a ".txt", a ".md") or, as subtitles, as a
+ *  file of no kind of its own, so it is taken as both. */
 export function recipeMakes(
   recipe: Pick<Recipe, 'steps'>,
   tools: RecipeTools,
@@ -318,7 +317,9 @@ export function recipeMakes(
   }
   return [
     ...new Set(
-      kinds.map((kind) => (kind === 'text' ? 'file' : (kind as FileKind))),
+      kinds.flatMap((kind): FileKind[] =>
+        kind === 'text' ? ['document', 'file'] : [kind as FileKind],
+      ),
     ),
   ];
 }

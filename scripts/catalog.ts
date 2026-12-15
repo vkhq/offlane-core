@@ -54,6 +54,7 @@ const FILE_KINDS: Record<FileKind, true> = {
   audio: true,
   image: true,
   pdf: true,
+  document: true,
   file: true,
 };
 
