@@ -3,7 +3,10 @@ import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  LIMITS_STAYED,
   MAX_DOCUMENT_CHARS,
+  NOT_OWNER,
+  PAGES_COPY_LIMITED,
   OFFICE_CONVERT,
   type HandlerContext,
   capText,
@@ -19,7 +22,6 @@ import {
   pdfFound,
   pdfJobs,
   pdfLines,
-  pdfPages,
   pdfPassword,
   pdfText,
   pdfToOffice,
@@ -186,24 +188,46 @@ async function readPdf(
  * The PDF the converter is to read, in `dir`: `input` itself, or, when it
  * is locked, a copy that opens without its password, made by the PDF
  * worker with the one given. The converter is never given a password.
+ *
+ * For a PDF that asks not to have its text copied (`limited`), the copy
+ * is made whatever else it needs, and only the owner password lifts its
+ * limits: given anything less, it is refused as the other formats refuse
+ * it.
  */
 async function openable(
   context: Context,
   input: string,
   password: string,
   dir: string,
+  limited = false,
 ): Promise<string> {
   if (!password) return input;
-  const found = await pdfFound(input, context.signal);
-  if (!found || !('locked' in found)) return input;
-  const { files } = await pdfJobs().run(
-    { kind: 'unlock', input },
-    {
-      dir,
-      signal: context.signal,
-      secrets: { open: [password] },
-    },
-  );
+  if (!limited) {
+    const found = await pdfFound(input, context.signal);
+    if (!found || !('locked' in found)) return input;
+  }
+  let made;
+  try {
+    made = await pdfJobs().run(
+      { kind: 'unlock', input },
+      {
+        dir,
+        signal: context.signal,
+        secrets: { open: [password] },
+      },
+    );
+  } catch (error) {
+    // Not the owner password: the limits stay, so the PDF stays refused.
+    if (limited && error instanceof Error && error.message === NOT_OWNER) {
+      throw new Error(PAGES_COPY_LIMITED);
+    }
+    throw error;
+  }
+  // A locked PDF opened with its own password keeps its limits.
+  if (limited && made.note?.includes(LIMITS_STAYED)) {
+    throw new Error(PAGES_COPY_LIMITED);
+  }
+  const { files } = made;
   const [copy] = files;
   if (files.length !== 1 || path.dirname(copy) !== dir) {
     throw new Error(CONFUSED);
@@ -295,12 +319,23 @@ export default defineHandler({
     // it and to unlock a copy for the converter.
     const password = values.password ? pdfPassword(values.password) : '';
     const notes: string[] = [];
+    let limited = false;
     context.progress(null);
 
     if (way === 'pdfa') {
       // An archival copy keeps every page as it is: a scan is as good as
-      // any other. Only whether it opens is asked.
-      await pdfPages(input, password, signal);
+      // any other. Only whether it opens is asked, and, as for every
+      // format, whether it allows its text to be copied: one that doesn't
+      // is refused unless a password was given, which must then be its
+      // owner's (see openable).
+      try {
+        await pdfText(input, password, signal, () => false);
+      } catch (error) {
+        const copyLimited =
+          error instanceof Error && error.message === PAGES_COPY_LIMITED;
+        if (!copyLimited || !password) throw error;
+        limited = true;
+      }
     } else {
       const read = await readPdf(
         context,
@@ -352,7 +387,7 @@ export default defineHandler({
         way === 'pdfa' ? PDFA_SUFFIX : '',
         ext,
         async (dir) => {
-          const source = await openable(context, input, password, dir);
+          const source = await openable(context, input, password, dir, limited);
           // A name of the converter's own, beside nothing else: the queue
           // names the result after the PDF.
           const file = path.join(dir, `converted.${ext}`);

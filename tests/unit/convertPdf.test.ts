@@ -598,9 +598,79 @@ describe('a locked PDF', () => {
     assert.equal(word.job.status, 'failed');
     assert.equal(word.job.error, PAGES_COPY_LIMITED);
     assert.deepEqual(asked, []);
-    // An archival copy copies no text out.
+    // An archival copy is refused in the same words.
     const archival = await convert(input, save, { format: 'PDF/A' });
-    assert.equal(archival.job.status, 'done', archival.job.error ?? '');
+    assert.equal(archival.job.status, 'failed');
+    assert.equal(archival.job.error, PAGES_COPY_LIMITED);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(listed(save), []);
+  });
+
+  test('an archival copy of one is made with its owner password, and only with it', async () => {
+    const { input, save } = setup(await made.limited('Zanzibar'));
+    const wrong = await convert(input, save, {
+      format: 'PDF/A',
+      password: ticketFor('Mombasa'),
+    });
+    assert.equal(wrong.job.status, 'failed');
+    assert.equal(wrong.job.error, PAGES_COPY_LIMITED);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(listed(save), []);
+
+    const { job, outputs } = await convert(input, save, {
+      format: 'PDF/A',
+      password: ticketFor('Zanzibar'),
+    });
+    assert.equal(job.status, 'done', job.error ?? '');
+    // The converter is given a copy without the limits, which goes.
+    const given: readonly Asked[] = asked;
+    assert.equal(given.length, 1);
+    assert.notEqual(given[0].input, input);
+    assert.ok(!given[0].bytes.includes('/Encrypt'));
+    assert.deepEqual(listed(save), [`Lease${PDFA_SUFFIX}.pdf`]);
+    assert.equal(outputs.length, 1);
+    assert.ok(!JSON.stringify(job).includes('Zanzibar'));
+    // The other formats stay refused, owner password or not.
+    const word = await convert(input, save, {
+      format: 'Word',
+      password: ticketFor('Zanzibar'),
+    });
+    assert.equal(word.job.error, PAGES_COPY_LIMITED);
+  });
+
+  test('one locked as well is refused with only the password that opens it', async () => {
+    const engine = await loadEngine();
+    const pdf = new engine.PDFDocument();
+    const font = pdf.addSimpleFont(new engine.Font('Helvetica'));
+    const resources = pdf.addObject({ Font: { F1: font } });
+    pdf.insertPage(
+      -1,
+      pdf.addPage(
+        [0, 0, 595, 842],
+        0,
+        resources,
+        'BT /F1 24 Tf 72 700 Td (Page 1) Tj ET',
+      ),
+    );
+    const bytes = pdf
+      .saveToBuffer({
+        encrypt: 'aes-256',
+        'user-password': 'Zanzibar',
+        'owner-password': 'Kilimanjaro',
+        permissions: -4096 | 0b11000000 | 0b1000000000,
+      })
+      .asUint8Array()
+      .slice();
+    pdf.destroy();
+    const { input, save } = setup(bytes);
+    const opener = await convert(input, save, {
+      format: 'PDF/A',
+      password: ticketFor('Zanzibar'),
+    });
+    assert.equal(opener.job.status, 'failed');
+    assert.equal(opener.job.error, PAGES_COPY_LIMITED);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(listed(save), []);
   });
 });
 

@@ -1016,7 +1016,7 @@ export { pdfPages } from '../src/pdf/facts';
 
 // The words on every page of a PDF, and a job run for work that saves
 // nothing for the person (Extract Text draws scanned pages to read them).
-export { pdfText } from '../src/pdf/facts';
+export { PAGES_COPY_LIMITED, pdfText } from '../src/pdf/facts';
 export { pdfJobs } from '../src/pdf/pool';
 
 // Spreadsheets (Convert Spreadsheet), converted in a process of their own
@@ -1138,7 +1138,12 @@ export {
   TURNS_UNREADABLE,
 } from '../shared/pdf/sheets';
 export { readStamp, STAMP_UNREADABLE } from '../shared/pdf/stamp';
-export { notDone, UNLOCKED_SUFFIX } from '../shared/pdf/unlock';
+export {
+  LIMITS_STAYED,
+  NOT_OWNER,
+  notDone,
+  UNLOCKED_SUFFIX,
+} from '../shared/pdf/unlock';
 export { addAnswer, nothingKnown, renameFiles } from '../shared/rename/info';
 export { orderFiles } from '../shared/rename/order';
 export { planRenames } from '../shared/rename/problems';
