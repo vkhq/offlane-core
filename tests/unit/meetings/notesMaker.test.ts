@@ -3,7 +3,13 @@
 // or no engine, a long meeting in parts, the model's answers checked, and
 // nothing sent to Reminders, the Notes Folder or Pad but as asked.
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
@@ -203,6 +209,21 @@ describe('what holds it back', () => {
     mkdirSync(path.join(path.dirname(deps.file), `${TITLE}.txt`));
     await maker.set(true);
     await refused(maker.make(RECORDING, signal()), NOTES_WORDS.noTranscript);
+  });
+
+  test('a link put in the transcript’s place is refused, not followed', async () => {
+    const { engines, asked } = fakeEngines(() => 'SUMMARY [1]: x');
+    const { maker, deps } = setUp(MEETING, engines);
+    const dir = path.dirname(deps.file);
+    const text = path.join(dir, `${TITLE}.txt`);
+    // The same words, elsewhere, with a link to them where the transcript
+    // was.
+    const elsewhere = path.join(dir, 'elsewhere.txt');
+    renameSync(text, elsewhere);
+    symlinkSync(elsewhere, text);
+    await maker.set(true);
+    await refused(maker.make(RECORDING, signal()), NOTES_WORDS.noTranscript);
+    assert.equal(asked.length, 0);
   });
 
   test('a recording that is gone is refused', async () => {

@@ -19,7 +19,6 @@
 // No Electron import: the library, the engines, Quick Add, the Notes
 // Folder and Pad are passed in, so the tests run it with fakes.
 import { randomBytes } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -70,7 +69,7 @@ import {
 import { decodeText } from '../../shared/textResult';
 import { MAX_QUICK_ADD } from '../../shared/agenda/quickAdd';
 import type { QuickAdd, QuickAdded, QuickAddNotes } from '../agenda/quickAdd';
-import { writeTextAtomic } from '../files';
+import { readOwnFile, writeTextAtomic } from '../files';
 import { HelperError } from '../helper/run';
 import type { NotesFolder } from '../notes/folder';
 import type { RecordingsLibrary } from '../recordings/library';
@@ -270,12 +269,12 @@ export class MeetingNotesMaker {
       path.dirname(file.path),
       `${titleOf(file.name)}.txt`,
     );
-    const found = await lstat(text).catch(() => null);
-    if (!found?.isFile() || found.size > MEETING_NOTES_LIMITS.transcriptBytes) {
-      throw new MeetingNotesError('noTranscript');
-    }
-    // Said without Node's own words, which name the path.
-    const bytes = await readFile(text).catch(() => null);
+    // Only a file of its own, checked and read through one handle so a
+    // link can't be put in its place between the two. Said without Node's
+    // own words, which name the path.
+    const bytes = await readOwnFile(text, {
+      max: MEETING_NOTES_LIMITS.transcriptBytes,
+    });
     const read = bytes && decodeText(bytes);
     if (!read) throw new MeetingNotesError('noTranscript');
     return read;

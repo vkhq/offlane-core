@@ -13,7 +13,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -933,6 +935,19 @@ describe('what is noted as it records', () => {
     assert.equal(events?.keys, 'refused');
     assert.deepEqual(events?.shortcuts, []);
     assert.equal(events?.clicks.length, 1);
+  });
+
+  test('a link put in the events’ place is refused, not followed', async () => {
+    const at = setUp({ notes: 'on' });
+    await at.recordings.start('screen', { shortcuts: true });
+    const capture = await at.recordings.stop();
+    assert.ok(capture);
+    assert.ok(await at.store.events(capture.id));
+    const file = path.join(at.dir, `${capture.id}.events.json`);
+    const elsewhere = path.join(at.dir, 'elsewhere.json');
+    renameSync(file, elsewhere);
+    symlinkSync(elsewhere, file);
+    assert.equal(await at.store.events(capture.id), null);
   });
 
   test('nothing noted: the recording is kept without', async () => {

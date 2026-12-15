@@ -24,9 +24,7 @@ import {
   link,
   lstat,
   mkdir,
-  open,
   readdir,
-  readFile,
   rename,
   rm,
 } from 'node:fs/promises';
@@ -63,7 +61,7 @@ import {
   DEFAULT_CAPTURE_OPTIONS,
   expiredCaptures,
 } from '../../shared/capture/types';
-import { writeTextAtomic } from '../files';
+import { readOwnFile, writeTextAtomic } from '../files';
 import { isAsideOf, openKept } from '../storage/kept';
 
 /** The list, in the capture folder. */
@@ -289,20 +287,14 @@ export class CaptureStore {
   /** What the helper noted of a pending recording, as far as it is read;
    *  null where there is nothing. Only a file of its own is read. */
   async readNotes(id: string): Promise<string | null> {
-    const file = path.join(this.dir, notesName(id));
-    const info = await lstat(file).catch(() => null);
-    if (!info?.isFile() || info.size === 0) return null;
-    const handle = await open(file, 'r').catch(() => null);
-    if (!handle) return null;
-    try {
-      const bytes = Buffer.alloc(Math.min(info.size, MAX_NOTES_BYTES));
-      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-      return bytes.subarray(0, bytesRead).toString('utf8');
-    } catch {
-      return null;
-    } finally {
-      await handle.close().catch(() => undefined);
-    }
+    // Read through the handle it was checked by: a link put in its place
+    // is refused, never followed out of the folder.
+    const bytes = await readOwnFile(path.join(this.dir, notesName(id)), {
+      max: MAX_NOTES_BYTES,
+      cut: true,
+      empty: false,
+    });
+    return bytes ? bytes.toString('utf8') : null;
   }
 
   /** Keeps a recording's events beside it, before the recording itself is
@@ -324,12 +316,13 @@ export class CaptureStore {
   async events(id: string): Promise<RecordingEvents | null> {
     const record = await this.get(id);
     if (!record?.noted) return null;
-    const file = path.join(this.dir, eventsName(id));
-    const info = await lstat(file).catch(() => null);
     // Only a file of its own, and never one too big to be events.
-    if (!info?.isFile() || info.size > MAX_NOTES_BYTES) return null;
+    const bytes = await readOwnFile(path.join(this.dir, eventsName(id)), {
+      max: MAX_NOTES_BYTES,
+    });
+    if (!bytes) return null;
     try {
-      return checkEvents(JSON.parse(await readFile(file, 'utf8')));
+      return checkEvents(JSON.parse(bytes.toString('utf8')));
     } catch {
       return null;
     }

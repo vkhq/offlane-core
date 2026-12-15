@@ -11,6 +11,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -507,5 +508,31 @@ describe('the seven-day clean-up', () => {
     assert.equal(existsSync(dir), false);
     assert.equal(await store.lastArea(), null);
     assert.deepEqual(await store.list(), []);
+  });
+});
+
+describe('what the helper noted of a recording', () => {
+  test('is read from a file of its own; a link in its place is refused', async () => {
+    const dir = realpathSync(
+      mkdtempSync(path.join(tmpdir(), 'offlane-notes-')),
+    );
+    try {
+      const store = new CaptureStore(dir);
+      await store.load();
+      const file = await store.notesPath('rec1');
+      assert.equal(await store.readNotes('rec1'), null);
+      writeFileSync(file, '');
+      assert.equal(await store.readNotes('rec1'), null);
+      writeFileSync(file, '{"t":"begin"}\n');
+      assert.equal(await store.readNotes('rec1'), '{"t":"begin"}\n');
+      // The same words elsewhere, with a link to them in the notes' place.
+      const elsewhere = path.join(dir, 'elsewhere.notes');
+      writeFileSync(elsewhere, '{"t":"begin"}\n');
+      rmSync(file);
+      symlinkSync(elsewhere, file);
+      assert.equal(await store.readNotes('rec1'), null);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
