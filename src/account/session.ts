@@ -357,7 +357,7 @@ export class AccountSession {
     this.begin();
     this.set(SIGNED_OUT);
     try {
-      await this.inTurn(() => this.removeFiles());
+      await this.inTurn(() => this.removeFiles(true));
     } catch {
       throw new Error('Your account couldn’t be removed from this Mac.');
     }
@@ -431,8 +431,11 @@ export class AccountSession {
     await rename(beside, file);
   }
 
-  private async removeFiles(): Promise<void> {
-    if (this.held) return;
+  /** Removes both files; while they are a newer Offlane's, only when the
+   *  person signs out, which is theirs to ask. */
+  private async removeFiles(signingOut = false): Promise<void> {
+    if (this.held && !signingOut) return;
+    if (signingOut) this.held = false;
     for (const file of [this.sessionPath, this.statePath]) {
       await rm(`${file}.tmp`, { force: true });
       await rm(file, { force: true });

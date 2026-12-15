@@ -21,7 +21,14 @@
 //
 // No Electron import, so unit tests load it.
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -33,7 +40,7 @@ import {
 } from './firebaseRest';
 import type { RandomBytes } from './pkce';
 import type { SessionTimers } from './session';
-import { judgeText, noteNewer, setAside } from '../storage/kept';
+import { isAsideOf, judgeText, noteNewer, setAside } from '../storage/kept';
 
 export const SYNC_FILE = 'sync.json';
 
@@ -384,7 +391,16 @@ export class AccountSync {
       await this.inTurn(async () => {
         await rm(`${this.file}.tmp`, { force: true });
         await rm(this.file, { force: true });
+        // And any copy set aside as it couldn't be read: nothing of the
+        // account is left behind.
+        const base = path.basename(this.file);
+        for (const name of await readdir(this.deps.dir).catch(() => [])) {
+          if (isAsideOf(name, base)) {
+            await rm(path.join(this.deps.dir, name), { force: true });
+          }
+        }
       });
+      this.held = false;
     } catch {
       // The disk's own error names a path.
       throw new Error('Your account couldn’t be removed from this Mac.');

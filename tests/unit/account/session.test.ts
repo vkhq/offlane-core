@@ -887,3 +887,22 @@ describe('signing out', () => {
     assert.deepEqual(await files(), ['other']);
   });
 });
+
+describe('a sign-in a newer Offlane kept', () => {
+  test('is left as it is, with nobody signed in, until the person signs out', async () => {
+    const { session, make } = setUp();
+    await signIn(session);
+    const file = path.join(dir, STATE_FILE);
+    const newer = JSON.stringify({ v: 2, state: { kind: 'somethingNew' } });
+    await writeFile(file, newer);
+    const sealed = await readFile(path.join(dir, SESSION_FILE));
+    const again = make();
+    assert.equal((await again.start()).kind, 'signedOut');
+    await signIn(again).catch(() => {});
+    assert.equal(await readFile(file, 'utf8'), newer);
+    assert.deepEqual(await readFile(path.join(dir, SESSION_FILE)), sealed);
+    // Signing out is the person's to ask: nothing of it is left.
+    await again.signOut();
+    assert.deepEqual(await files(), []);
+  });
+});
