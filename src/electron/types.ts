@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the core's work needs of Electron, as plain shapes: the app's paths
 // and version, the Keychain, worker processes, the Trash, notifications,
-// and, for the launcher's service, the clipboard, pictures macOS draws and
-// waking from sleep. The files beside this one fill them from Electron;
+// hidden windows to print pages to PDF in, and, for the launcher's service,
+// the clipboard, pictures macOS draws and waking from sleep. The files beside this one fill them from Electron;
 // compose.ts takes them as an argument and imports no Electron value, so
 // tests give their own and the core can later run where these are filled
 // some other way.
 import type { UtilityProcess } from 'electron';
 
 import type { KeySealer } from '../launcher/db';
+import type { PrintWindows } from '../pdf/print';
 import type {
   LauncherImages,
   LauncherNotifier,
@@ -86,4 +87,7 @@ export interface CoreElectron {
   onSleep?(fn: () => void): void;
   /** How long since the person last used a key or the pointer, in ms. */
   idleMs?(): number;
+  /** Opens a hidden window to print a page of HTML to PDF in (see
+   *  ../pdf/print.ts); none where there are no windows, as in tests. */
+  printWindows?: PrintWindows;
 }

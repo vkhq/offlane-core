@@ -8,6 +8,7 @@ import { coreApp } from './app';
 import { pasteboard } from './clipboard';
 import { images } from './images';
 import { notifier } from './notification';
+import { printWindows } from './print';
 import { keychain } from './safeStorage';
 import { coreShell } from './shell';
 import type { CoreElectron } from './types';
@@ -31,5 +32,6 @@ export function electronForCore(): CoreElectron {
     },
     onSleep: (fn) => powerMonitor.on('suspend', fn),
     idleMs: () => powerMonitor.getSystemIdleTime() * 1000,
+    printWindows,
   };
 }

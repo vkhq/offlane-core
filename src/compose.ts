@@ -209,6 +209,7 @@ import { PdfLooks } from './pdf/looks';
 import { PdfOut } from './pdf/out';
 import { PdfPictures } from './pdf/pictures';
 import { pdfJobs } from './pdf/pool';
+import { macPaper } from './pdf/print';
 import { pdfReader } from './pdf/reader';
 import { pdfSecrets } from './pdf/secrets';
 import { reencodePng, serveSignatures, SignatureStore } from './pdf/signatures';
@@ -517,6 +518,12 @@ export function composeCore(options: ComposeOptions): Core {
       resourcesPath: electron.app.resourcesPath,
       // This file's folder: the built core's, or src/ from source.
       coreDir: __dirname,
+    }),
+    ...(electron.printWindows && {
+      print: {
+        windows: electron.printWindows,
+        paper: () => macPaper(electron.app.locale()),
+      },
     }),
   });
 

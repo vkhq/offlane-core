@@ -234,19 +234,37 @@ describe('the built core', { timeout: 120_000 }, () => {
     assert.ok(existsSync(path.join(dist, 'main.d.ts')));
   });
 
-  test('main.js and the core it loads reach no Electron value that opens a window', () => {
+  test('main.js and the core it loads reach no Electron value that shows a window', () => {
     // What the core's process may use of Electron (see src/electron):
-    // nothing that makes a window, a menu, a dialog, a tray or a hotkey.
+    // nothing that shows a window, a menu, a dialog, a tray or a hotkey.
+    // The one window it makes is never shown: a page is printed to PDF in
+    // it, in a session of its own (src/electron/print.ts).
     const allowed = new Set([
       'app',
+      'BrowserWindow',
       'clipboard',
       'nativeImage',
+      'net',
       'Notification',
       'powerMonitor',
       'safeStorage',
+      'session',
       'shell',
       'utilityProcess',
     ]);
+    const core = readFileSync(path.join(dist, 'core.js'), 'utf8');
+    const windows = [
+      ...core.matchAll(
+        /\bnew import_electron\d*\.BrowserWindow\(([^)]{0,40})/g,
+      ),
+    ];
+    assert.equal(windows.length, 1);
+    assert.match(windows[0][1], /^\{\s*show:\s*(?:!1|false)\s*,/);
+    assert.equal(core.match(/\bBrowserWindow\b/g)?.length, 1);
+    assert.doesNotMatch(
+      readFileSync(path.join(dist, 'main.js'), 'utf8'),
+      /\bBrowserWindow\b/,
+    );
     for (const file of ['main.js', 'core.js']) {
       const code = readFileSync(path.join(dist, file), 'utf8');
       // Every reach for Electron is a named variable, so each use is seen.
@@ -261,7 +279,7 @@ describe('the built core', { timeout: 120_000 }, () => {
       for (const name of used) assert.ok(allowed.has(name), `${file}: ${name}`);
       assert.doesNotMatch(
         code,
-        /\b(BrowserWindow|BaseWindow|WebContentsView|BrowserView|globalShortcut)\b/,
+        /\b(BaseWindow|WebContentsView|BrowserView|globalShortcut)\b/,
         file,
       );
       // "Tray" is also a word the launcher says (the Top-Edge Tray), so
