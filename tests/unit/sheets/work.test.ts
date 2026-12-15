@@ -625,6 +625,47 @@ describe('the most it opens', () => {
     });
   }
 
+  test('a sheet with a column of values far across is refused at once', async () => {
+    // 20,000 values, all in column XFD: few enough to hold, but every row
+    // reaches 16,384 places across.
+    const small = write(
+      { SheetNames: ['Far'], Sheets: { Far: utils.aoa_to_sheet([['a']]) } },
+      { type: 'buffer', bookType: 'xlsx' },
+    ) as Buffer;
+    const zip = CFB.read(small, { type: 'buffer' });
+    const at = zip.FullPaths.findIndex((name: string) =>
+      name.endsWith('/xl/worksheets/sheet1.xml'),
+    );
+    const xml = Buffer.from(zip.FileIndex[at].content as Uint8Array).toString(
+      'utf8',
+    );
+    let rows = '';
+    for (let r = 1; r <= 20_000; r++) {
+      rows += `<row r="${r}"><c r="XFD${r}"><v>${r}</v></c></row>`;
+    }
+    const moved = xml
+      .replace(
+        /<sheetData>[\s\S]*<\/sheetData>/,
+        `<sheetData>${rows}</sheetData>`,
+      )
+      .replace(/<dimension ref="[^"]*"\/>/, '<dimension ref="XFD1:XFD20000"/>');
+    assert.notEqual(moved, xml);
+    zip.FileIndex[at].content = Buffer.from(moved);
+    const bytes = Buffer.from(
+      CFB.write(zip, { type: 'buffer', fileType: 'zip' }) as Uint8Array,
+    );
+    let best = Infinity;
+    for (let tries = 0; tries < 3; tries++) {
+      const started = performance.now();
+      await assert.rejects(convert('Far.xlsx', bytes, 'CSV'), {
+        message:
+          'This sheet reaches to row 20,000 and column XFD, too far to convert. Delete the empty rows and columns past its data, then try again.',
+      });
+      best = Math.min(best, performance.now() - started);
+    }
+    assert.ok(best < 1000, `${Math.round(best)} ms`);
+  });
+
   test('a sheet far across in a file of several says so without its name', async () => {
     // Its first row reaches column ALM (the 1,001st) and its last is row
     // 20,000: 20,020,000 places, for two values.

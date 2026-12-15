@@ -290,7 +290,12 @@ function sheetValues(
   for (const [r, row] of data.entries()) {
     if (!row) continue;
     const values: SheetValue[] = [];
-    for (const [c, cell] of row.entries()) {
+    // Only the places a cell is in: a row with one value far across is
+    // thousands of empty places, and walking each of them, row after row,
+    // took minutes before the sheet could be refused for its span.
+    for (const key of Object.keys(row)) {
+      const c = Number(key);
+      const cell = row[c];
       let value = cellValue(cell, date1904);
       if (typeText && typeof value === 'string') value = typedText(value);
       if (value === null) continue;
