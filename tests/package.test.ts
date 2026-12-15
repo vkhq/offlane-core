@@ -105,10 +105,37 @@ test('its one program is the launcher’s test server, built into dist', () => {
   }
 });
 
+/** A package taken from its maker's own site rather than npm: an HTTPS
+ *  tarball whose name says its exact version. */
+const TARBALL = /^https:\/\/[a-z0-9.-]+\/[\w./-]+-(\d+\.\d+\.\d+)\.tgz$/;
+
 test('every package version is pinned exactly', () => {
   const all = { ...pkg.dependencies, ...pkg.devDependencies };
+  const lock = JSON.parse(
+    readFileSync(path.join(root, 'package-lock.json'), 'utf8'),
+  ) as {
+    packages: Record<
+      string,
+      { version?: string; resolved?: string; integrity?: string }
+    >;
+  };
   for (const [name, version] of Object.entries(all)) {
-    assert.match(version, /^\d+\.\d+\.\d+$/, `${name} is not pinned`);
+    const tarball = TARBALL.exec(version);
+    if (!tarball) {
+      assert.match(version, /^\d+\.\d+\.\d+$/, `${name} is not pinned`);
+      continue;
+    }
+    // One by its address is pinned by what the lockfile holds of it: the
+    // same address, its version, and the hash its bytes must have.
+    const locked = lock.packages[`node_modules/${name}`];
+    assert.ok(locked, `${name} is not in the lockfile`);
+    assert.equal(locked.resolved, version, `${name} is locked elsewhere`);
+    assert.equal(locked.version, tarball[1], `${name} is another version`);
+    assert.match(
+      locked.integrity ?? '',
+      /^sha512-[A-Za-z0-9+/]{86}==$/,
+      `${name} has no hash to be checked against`,
+    );
   }
 });
 

@@ -67,6 +67,7 @@
     "markdown-it": "14.3.3",
     "mupdf": "1.28.6",
     "sharp": "0.35.6",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yauzl": "2.10.0"
   }
 }
