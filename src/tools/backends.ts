@@ -9,6 +9,7 @@ import convertAudioHandler from '../../tools/audio/convert-audio/handler';
 import extractAudioHandler from '../../tools/audio/extract-audio/handler';
 import recordAudioHandler from '../../tools/audio/record-audio/handler';
 import trimAudioHandler from '../../tools/audio/trim-audio/handler';
+import convertSpreadsheetHandler from '../../tools/documents/convert-spreadsheet/handler';
 import batchRenameHandler from '../../tools/files/batch-rename/handler';
 import createArchiveHandler from '../../tools/files/create-archive/handler';
 import extractArchiveHandler from '../../tools/files/extract-archive/handler';
@@ -61,6 +62,7 @@ import convertAudioLaunch from '../../tools/audio/convert-audio/launch';
 import extractAudioLaunch from '../../tools/audio/extract-audio/launch';
 import recordAudioLaunch from '../../tools/audio/record-audio/launch';
 import trimAudioLaunch from '../../tools/audio/trim-audio/launch';
+import convertSpreadsheetLaunch from '../../tools/documents/convert-spreadsheet/launch';
 import batchRenameLaunch from '../../tools/files/batch-rename/launch';
 import createArchiveLaunch from '../../tools/files/create-archive/launch';
 import extractArchiveLaunch from '../../tools/files/extract-archive/launch';
@@ -116,6 +118,7 @@ export const handlers: readonly (readonly [string, ToolHandler])[] = [
   ['extract-audio', extractAudioHandler],
   ['record-audio', recordAudioHandler],
   ['trim-audio', trimAudioHandler],
+  ['convert-spreadsheet', convertSpreadsheetHandler],
   ['batch-rename', batchRenameHandler],
   ['create-archive', createArchiveHandler],
   ['extract-archive', extractArchiveHandler],
@@ -172,6 +175,7 @@ export const launches: readonly (readonly [string, Launch])[] = [
   ['extract-audio', extractAudioLaunch],
   ['record-audio', recordAudioLaunch],
   ['trim-audio', trimAudioLaunch],
+  ['convert-spreadsheet', convertSpreadsheetLaunch],
   ['batch-rename', batchRenameLaunch],
   ['create-archive', createArchiveLaunch],
   ['extract-archive', extractArchiveLaunch],

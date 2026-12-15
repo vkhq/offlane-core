@@ -17,6 +17,8 @@ import recordAudioManifest from '../../tools/audio/record-audio/manifest';
 import { options as recordAudioOptions } from '../../tools/audio/record-audio/options';
 import trimAudioManifest from '../../tools/audio/trim-audio/manifest';
 import { options as trimAudioOptions } from '../../tools/audio/trim-audio/options';
+import convertSpreadsheetManifest from '../../tools/documents/convert-spreadsheet/manifest';
+import { options as convertSpreadsheetOptions } from '../../tools/documents/convert-spreadsheet/options';
 import batchRenameManifest from '../../tools/files/batch-rename/manifest';
 import { options as batchRenameOptions } from '../../tools/files/batch-rename/options';
 import createArchiveManifest from '../../tools/files/create-archive/manifest';
@@ -146,6 +148,11 @@ export const catalog: readonly CatalogEntry[] = [
     options: recordAudioOptions,
   },
   { group: 'audio', manifest: trimAudioManifest, options: trimAudioOptions },
+  {
+    group: 'documents',
+    manifest: convertSpreadsheetManifest,
+    options: convertSpreadsheetOptions,
+  },
   {
     group: 'files',
     manifest: batchRenameManifest,

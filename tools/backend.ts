@@ -984,6 +984,11 @@ export { pdfPages } from '../src/pdf/facts';
 export { pdfText } from '../src/pdf/facts';
 export { pdfJobs } from '../src/pdf/pool';
 
+// Spreadsheets (Convert Spreadsheet), converted in a process of their own
+// (src/sheets): each run's file, saved in the format chosen.
+export { runSheets } from '../src/sheets/run';
+export { isSheetFormat, SHEET_WORDS } from '../shared/sheets/formats';
+
 // A saved signature's picture as a PNG, by the id a screen placed it by.
 export { SignatureGone, signaturePng } from '../src/pdf/signatures';
 

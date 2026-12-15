@@ -200,6 +200,11 @@ export type {
   Where,
 } from '../shared/rename/modes';
 export type { RenameOrder } from '../shared/rename/order';
+export {
+  SAME_FORMAT as SAME_SHEET_FORMAT,
+  SHEET_EXTENSIONS,
+  SHEET_FORMAT_NAMES,
+} from '../shared/sheets/formats';
 export { TRANSCRIPT_FORMATS } from '../shared/text/subtitles';
 export { MAX_PLAN_BYTES } from '../shared/tools';
 export type { FormatSummary, ProbeResult } from '../shared/types';
