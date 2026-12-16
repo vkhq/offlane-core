@@ -1088,6 +1088,51 @@ describe('what the person sees', () => {
     };
   }
 
+  test('a restore that fails, its deletions not noted, leaves nothing to delete later', async () => {
+    await setPassword();
+    const a = await aMac('a');
+    await a.start();
+    const id = await makeSnippet(a, 'Mine', 'mine', 'sig');
+    await a.pass();
+    // The note of deletions can't be written, and the restore's
+    // transaction fails, as both do when the disk is full.
+    const inTheWay = path.join(a.notes, REMOVING_FILE, 'in-the-way');
+    await mkdir(inTheWay, { recursive: true });
+    let plans = 0;
+    a.hooks.aliasOwner = () => {
+      plans += 1;
+      if (plans > 1) throw new Error('No aliases now');
+      return null;
+    };
+    await assert.rejects(
+      a.snippets.restore(
+        [
+          {
+            name: 'Theirs',
+            text: 'theirs',
+            keyword: 'sig',
+            created: 1,
+            updated: 1,
+            used: 0,
+          },
+        ],
+        'replace',
+      ),
+    );
+    a.hooks.aliasOwner = () => null;
+    await rm(path.join(a.notes, REMOVING_FILE), {
+      recursive: true,
+      force: true,
+    });
+    await a.settle();
+
+    // The snippet the restore didn't replace is kept through Check Folder.
+    await a.inStep.check();
+    await a.settle();
+    assert.equal((await a.snippets.folderRead(id))?.item.name, 'Mine');
+    assert.ok(await exists(fileOf('snippet', id)));
+  });
+
   test('a deletion that couldn’t be noted is made, and said where it was made', async () => {
     await setPassword();
     const a = await aMac('a');

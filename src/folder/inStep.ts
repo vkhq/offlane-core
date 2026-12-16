@@ -298,7 +298,7 @@ export class FolderInStep {
     const checked = ids.filter((id) => isItemId(kind, id));
     if (checked.length === 0) return;
     try {
-      await this.#noteAll(kind, checked);
+      await this.#noteAll(kind, checked, true);
     } catch {
       throw new DeletionNotNoted(NOT_NOTED);
     }
@@ -599,8 +599,13 @@ export class FolderInStep {
   }
 
   /** Notes `ids` of `kind` with one write of the note; none of them where
-   *  they wouldn't all fit. */
-  async #noteAll(kind: Kind, ids: readonly string[]): Promise<void> {
+   *  they wouldn't all fit. With `undo`, those it added are taken out again
+   *  where the note couldn't be written. */
+  async #noteAll(
+    kind: Kind,
+    ids: readonly string[],
+    undo = false,
+  ): Promise<void> {
     await this.#readRemovingOnce();
     const noted = this.#removing.get(kind);
     const fresh = [...new Set(ids)].filter((id) => !noted?.has(id));
@@ -611,7 +616,22 @@ export class FolderInStep {
     let set = noted;
     if (!set) this.#removing.set(kind, (set = new Set()));
     for (const id of fresh) set.add(id);
-    await this.#saveRemoving();
+    try {
+      await this.#saveRemoving();
+    } catch (error) {
+      if (!undo) throw error;
+      // Deletions noted ahead of a change that may not be made: one left
+      // here would be finished at the next Check Folder, or written with
+      // the next note, and delete what the person still has. The note is
+      // written again without them, in case a write after this one kept
+      // them.
+      for (const id of fresh) set.delete(id);
+      if (set.size === 0 && this.#removing.get(kind) === set) {
+        this.#removing.delete(kind);
+      }
+      this.#saveRemoving().catch(() => {});
+      throw error;
+    }
   }
 
   #unnote(kind: Kind, id: string): Promise<void> {
