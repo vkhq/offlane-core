@@ -561,6 +561,7 @@ const scanWords = (k: number) => `Scanned page ${k} words`;
 async function searchable(
   bytes: Uint8Array,
   onPages: readonly number[],
+  words: (k: number) => string = scanWords,
 ): Promise<Uint8Array> {
   const at = path.join(root, `searchable-${places++}`);
   mkdirSync(path.join(at, 'out'), { recursive: true });
@@ -568,7 +569,7 @@ async function searchable(
   writeFileSync(input, bytes);
   const pages: SearchPage[] = onPages.map((page) => ({
     page,
-    lines: [{ text: scanWords(page + 1), box: [0.1, 0.1, 0.6, 0.04] }],
+    lines: [{ text: words(page + 1), box: [0.1, 0.1, 0.6, 0.04] }],
   }));
   const { files } = await pdfJobs().run(
     { kind: 'searchable', input, pages },
@@ -708,6 +709,24 @@ describe('a searchable scan', () => {
     assert.equal(slides.job.error, noSlideText('Lease.pdf'));
     assert.match(slides.job.error ?? '', /Word or Markdown/);
     assert.deepEqual(listed(save), ['Lease.docx']);
+  });
+
+  test('typed and scanned with the same words, when the converter keeps only the typed text, is built of all its text', async () => {
+    // A signed scan of a typed page says what the page does: its words are
+    // in the converter's document, but only as the typed page's.
+    gives = 'Page 1';
+    const scan = await searchable(
+      await mixed(['text', 'scan']),
+      [1],
+      () => 'Page 1',
+    );
+    const { input, save } = setup(scan);
+    const { job, outputs } = await convert(input, save, { format: 'Word' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(job.note, `${FROM_SCANS} ${PAGE_BREAKS}`);
+    const files = unzip(readFileSync(outputs[0]));
+    const document = files.get('word/document.xml')!.toString('utf8');
+    assert.equal(document.match(/>Page 1</g)?.length, 2);
   });
 
   test('typed only, when the converter gives back no text, is built of its text and said so', async () => {

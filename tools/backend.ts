@@ -984,7 +984,11 @@ export {
   isLayerFormat,
   layerDocument,
 } from '../src/pdf/layerDocuments';
-export { documentContent, shareFound } from '../src/engines/documentContent';
+export {
+  countWords,
+  documentContent,
+  shareFound,
+} from '../src/engines/documentContent';
 export { pdfFound } from '../src/pdf/facts';
 export { cleanName } from '../shared/pdf/names';
 export {

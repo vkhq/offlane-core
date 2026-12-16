@@ -434,29 +434,66 @@ export function wordsOf(text: string): string[] {
   ).filter((word) => word.length >= 2);
 }
 
+/** Adds the words of `text` to `counts`: how many times each is there. */
+export function countWords(counts: Map<string, number>, text: string): void {
+  for (const word of wordsOf(text)) {
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+}
+
 /** How many missing words are looked for within others: each is a search
  *  of the whole text, so only a few are. */
 const LOOKED_WITHIN = 50;
 
+/** Whether `word` is part of a longer word of `joined`, words each
+ *  between nulls: not the whole of one, which stands for itself only. */
+function runInto(joined: string, word: string): boolean {
+  for (
+    let at = joined.indexOf(word);
+    at !== -1;
+    at = joined.indexOf(word, at + 1)
+  ) {
+    const whole =
+      joined[at - 1] === '\u0000' && joined[at + word.length] === '\u0000';
+    if (!whole) return true;
+  }
+  return false;
+}
+
 /**
  * The share of `words` that are in `text`, from 0 to 1; 1 when there are
- * none. A word the text has run into others (as a line laid out without
- * its spaces) is found too, for the first few missing.
+ * none. Each word in `text` stands for one of `words` only once, and not at
+ * all for as many times as `besides` has it: the words the rest of the
+ * document gives, which a page that shares them must not be judged by. A
+ * word the text has run into others (as a line laid out without its
+ * spaces) is found too, for the first few missing.
  */
-export function shareFound(words: readonly string[], text: string): number {
+export function shareFound(
+  words: readonly string[],
+  text: string,
+  besides: ReadonlyMap<string, number> = new Map(),
+): number {
   const wanted = words.flatMap(wordsOf);
   if (wanted.length === 0) return 1;
-  const have = new Set(wordsOf(text));
+  const left = new Map<string, number>();
+  countWords(left, text);
+  for (const [word, count] of left) {
+    const own = count - (besides.get(word) ?? 0);
+    if (own > 0) left.set(word, own);
+    else left.delete(word);
+  }
   let joined: string | null = null;
   let looked = 0;
   let found = 0;
   for (const word of wanted) {
-    if (have.has(word)) {
+    const count = left.get(word) ?? 0;
+    if (count > 0) {
       found += 1;
+      left.set(word, count - 1);
     } else if (looked < LOOKED_WITHIN) {
       looked += 1;
-      joined ??= [...have].join('\u0000');
-      if (joined.includes(word)) found += 1;
+      joined ??= `\u0000${[...left.keys()].join('\u0000')}\u0000`;
+      if (runInto(joined, word)) found += 1;
     }
   }
   return found / wanted.length;

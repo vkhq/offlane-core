@@ -11,6 +11,7 @@ import {
   type HandlerContext,
   capText,
   cleanName,
+  countWords,
   cutNote,
   defineHandler,
   documentContent,
@@ -182,6 +183,9 @@ type Read = {
   /** The words of the pages that are searchable scans (pictures with
    *  their text over them, unseen), up to `MAX_SCAN_WORDS`. */
   scanWords: string[];
+  /** How many times each word is on the other pages, which have text of
+   *  their own: those words are in the converter's document for them. */
+  otherWords: Map<string, number>;
   cut: boolean;
 };
 
@@ -217,6 +221,7 @@ async function readPdf(
   const layer: LayerSource[] = [];
   let layerCut = false;
   const scanWords: string[] = [];
+  const otherWords = new Map<string, number>();
   let length = 0;
   await pdfText(
     input,
@@ -235,6 +240,10 @@ async function readPdf(
           if (scanWords.length >= MAX_SCAN_WORDS) break;
           scanWords.push(word.text);
         }
+      } else if (keep !== 'markdown') {
+        // The other pages' words are counted, so a scan that shares them
+        // isn't taken as kept for words that are there for these pages.
+        for (const word of text.words) countWords(otherWords, word.text);
       }
       // Every page is read for what it is, but text only up to what a
       // document holds.
@@ -274,6 +283,7 @@ async function readPdf(
     markdown: capped.text,
     layer,
     scanWords,
+    otherWords,
     cut:
       keep === 'layer' ? layerCut : capped.cut || texts.length < facts.length,
   };
@@ -475,6 +485,7 @@ export default defineHandler({
     let layer: { pages: LayerSource[]; cut: boolean } | null = null;
     // The words of its searchable scans, to look for in what is made.
     let scanWords: string[] = [];
+    let otherWords = new Map<string, number>();
     context.progress(null);
 
     if (way === 'pdfa') {
@@ -501,6 +512,7 @@ export default defineHandler({
       );
       if (isLayerFormat(ext)) layer = { pages: read.layer, cut: read.cut };
       scanWords = read.scanWords;
+      otherWords = read.otherWords;
       if (signal.aborted) return;
       if (read.withText === 0) {
         throw new Error(read.scanned > 0 ? scannedWords(name) : noText(name));
@@ -570,7 +582,7 @@ export default defineHandler({
               held.whole &&
               !SHEETS.includes(format) &&
               scanWords.length > 0 &&
-              shareFound(scanWords, held.text) < KEPT_SHARE;
+              shareFound(scanWords, held.text, otherWords) < KEPT_SHARE;
             if (empty || lostScans) {
               if (!layer || !isLayerFormat(ext)) {
                 throw new Error(

@@ -21,6 +21,7 @@ import {
   documentContent,
   partText,
   rtfContent,
+  countWords,
   shareFound,
   xmlText,
 } from '../../src/engines/documentContent';
@@ -269,6 +270,34 @@ describe('how many of the words looked for are there', () => {
     // Words of one letter aren't counted; none at all is all there.
     assert.equal(shareFound(['a', 'I'], ''), 1);
     assert.equal(shareFound([], 'Lease'), 1);
+  });
+
+  test('each word in the text stands for one wanted only once', () => {
+    assert.equal(shareFound(['page', 'page'], 'Page 1'), 0.5);
+    assert.equal(shareFound(['page', 'page'], 'Page 1 Page 2'), 1);
+  });
+
+  test('not for the words the rest of the document gives', () => {
+    const besides = new Map<string, number>();
+    countWords(besides, 'Page 1 of the lease');
+    assert.deepEqual(
+      [...besides],
+      [
+        ['page', 1],
+        ['of', 1],
+        ['the', 1],
+        ['lease', 1],
+      ],
+    );
+    // Its words are there, but only as many times as the rest has them.
+    assert.equal(
+      shareFound(['Page', 'lease'], 'Page 1 of the lease', besides),
+      0,
+    );
+    assert.equal(
+      shareFound(['Page', 'lease'], 'Page 1 of the lease. Lease page', besides),
+      1,
+    );
   });
 
   test('a word run into others is found too', () => {
