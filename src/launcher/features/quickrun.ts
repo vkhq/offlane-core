@@ -643,6 +643,9 @@ export class QuickRuns {
       first: { toolId: first.toolId, paths },
       lastTool: recipe.steps.at(-1)?.toolId ?? first.toolId,
       name: recipe.name,
+      // Its card is titled by the recipe, running and ended alike:
+      // "Pictures for the Web on Capture.png".
+      words: { doing: `${recipe.name} on`, done: `${recipe.name} on` },
       label: start.label,
       paths,
       values: first.values,
@@ -657,6 +660,8 @@ export class QuickRuns {
       first: QuickStart;
       lastTool: string;
       name: string;
+      /** Its card's words; "Working on" and "Finished" if not given. */
+      words?: { doing: string; done: string };
       label?: string;
       paths: string[];
       values: Values;
@@ -682,7 +687,7 @@ export class QuickRuns {
       startedAt: (this.deps.now ?? Date.now)(),
       toolId: run.first.toolId,
       label,
-      words: { doing: 'Working on', done: 'Finished' },
+      words: run.words ?? { doing: 'Working on', done: 'Finished' },
       action: run.name,
       jobs: new Map([[runId, job]]),
       waiting: new Set([runId]),

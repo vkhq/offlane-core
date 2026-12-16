@@ -786,7 +786,8 @@ describe('a recipe’s run, as a launcher card', () => {
     assert.equal(begun[0].recipeId, A);
     assert.deepEqual(begun[0].paths, ['/v/a.mov']);
     assert.deepEqual(begun[0].asked, [{ quality: 'High' }]);
-    assert.equal(quick.job(card)?.title, 'Working on a.mov');
+    // Named by the recipe, not "Working on".
+    assert.equal(quick.job(card)?.title, 'Video for Email on a.mov');
     assert.equal(quick.list().length, 1);
     quick.act(card, 'cancel');
     assert.deepEqual(cancelled, ['run1']);
@@ -860,6 +861,34 @@ describe('what a recipe does with its results, run from the launcher', () => {
       quick.job(card)?.detail,
       'Saved as a small.mov in the Download Folder, so it isn’t deleted with the original.',
     );
+    // Ended, it is still named by the recipe, as its row in Just Finished
+    // is.
+    assert.equal(quick.job(card)?.title, 'Video for Email on a.mov');
+  });
+
+  test('named by the recipe for several files, and when it fails', () => {
+    const events = new EventEmitter();
+    const chains: QuickChains = {
+      start: () => 'run1',
+      cancel: () => {},
+      on: (event, listener) => events.on(event, listener),
+    };
+    const { quick } = runs({ chains });
+    const card = quick.startRecipe(recipe({ name: 'Pictures for the Web' }), {
+      paths: ['/v/a.png', '/v/b.png'],
+    });
+    assert.equal(quick.job(card)?.title, 'Pictures for the Web on 2 files');
+    events.emit(
+      'run-updated',
+      view({
+        name: 'Pictures for the Web',
+        state: 'failed',
+        files: 2,
+        results: [],
+        failed: [{ file: 'a.png', step: 1, error: 'Not a picture.' }],
+      }),
+    );
+    assert.equal(quick.job(card)?.title, 'Pictures for the Web failed');
   });
 
   test('where its results went is said before what failed', () => {
