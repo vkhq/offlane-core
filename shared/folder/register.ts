@@ -243,6 +243,7 @@ export const FOLDER_RULE_PARTS = {
   failures: never('Its failures here'),
   recent: never('When it last ran here'),
   limitedUntil: never('When it may run again here'),
+  changed: never('When the rule last changed here: its file says so itself'),
 } as const satisfies Record<string, Placement>;
 
 /** Every field of folder-rules. `rules` is placed part by part, in
@@ -266,7 +267,9 @@ export const FOLDER_RULES_FIELDS = {
  *  listed: they go with what they belong to. */
 export const TABLES = {
   'launcher/launcher.db': {
-    meta: never('Its schema and its keys, wrapped by this Mac’s Keychain'),
+    meta: never(
+      'Its schema, its keys wrapped by this Mac’s Keychain, and its counts of changes',
+    ),
     clip: movesWhenChosen('Clipboard history'),
     snippet: movesLocked('Snippets'),
     screenshot: never('Screenshot Finder’s list of this Mac’s screenshots'),

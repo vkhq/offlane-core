@@ -29,6 +29,8 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 
+import type { SignatureItem } from '../../shared/folder/lockedItems';
+import { deleteThrough, type FolderTold, tellChanged } from '../folder/joining';
 import type { KeySealer } from '../launcher/db';
 import {
   checkEntry,
@@ -116,6 +118,9 @@ export class SignatureStore {
   >();
   /** The last change, so the next waits for it. */
   private queue: Promise<unknown> = Promise.resolve();
+  /** Told of each signature kept or deleted, while an Offlane folder is
+   *  used. */
+  private folder: FolderTold | null = null;
 
   constructor(private readonly deps: SignatureDeps) {}
 
@@ -182,6 +187,7 @@ export class SignatureStore {
           throw error;
         }
         loaded.entries = entries;
+        tellChanged(this.folder, 'signature', [entry.id]);
         return { ...entry, kept: true };
       }
       this.session.set(entry.id, { entry, png: made.png });
@@ -190,8 +196,20 @@ export class SignatureStore {
   }
 
   /** Deletes one: the index is written without it before its file goes, so
-   *  a crash between the two never brings it back. */
-  remove(rawId: unknown): Promise<SignatureList> {
+   *  a crash between the two never brings it back. One kept on this Mac is
+   *  deleted through the Offlane folder first, while one is used, so it is
+   *  noted there before it goes here. */
+  async remove(rawId: unknown): Promise<SignatureList> {
+    if (this.folder && isSignatureId(rawId) && !this.session.has(rawId)) {
+      try {
+        // The folder deletes it here in a turn of its own; the turn below
+        // then finds it gone.
+        await deleteThrough(this.folder, 'signature', rawId, () => {});
+      } catch (error) {
+        if (error instanceof SignatureError) throw error;
+        throw new SignatureError(FAILED.delete);
+      }
+    }
     return this.inTurn('delete', async () => {
       const id = checkId(rawId);
       const loaded = await this.load();
@@ -221,6 +239,120 @@ export class SignatureStore {
       this.loaded = null;
       await this.overwriteAll();
       await rm(this.deps.dir, { recursive: true, force: true });
+    });
+  }
+
+  // ---- The Offlane folder
+
+  /** Tells `told` of each signature kept or deleted from now on; null
+   *  stops. */
+  tellFolder(told: FolderTold | null): void {
+    this.folder = told;
+  }
+
+  /** What is kept on this Mac, read; throws where it can't be read, so
+   *  nothing of it is written to the folder or deleted from it. */
+  private async folderLoaded(): Promise<Loaded & { keeps: true }> {
+    const loaded = await this.load();
+    if (!loaded.keeps) throw new SignatureError(loaded.note);
+    return loaded;
+  }
+
+  /** The ids of the signatures kept on this Mac: never those kept only
+   *  until Offlane quits. */
+  folderIds(): Promise<string[]> {
+    return this.inTurn('read', async () =>
+      (await this.folderLoaded()).entries.map(({ id }) => id),
+    );
+  }
+
+  /** Whether a signature is kept on this Mac. */
+  folderHas(id: string): Promise<boolean> {
+    return this.inTurn('read', async () =>
+      (await this.folderLoaded()).entries.some((entry) => entry.id === id),
+    );
+  }
+
+  /** One signature kept on this Mac, as the folder keeps it, and when it
+   *  was made; null where it isn't kept, or can't be read. */
+  folderRead(
+    id: string,
+  ): Promise<{ item: SignatureItem; changed: number } | null> {
+    return this.inTurn('read', async () => {
+      const loaded = await this.folderLoaded();
+      if (!loaded.key || !loaded.entries.some((entry) => entry.id === id)) {
+        return null;
+      }
+      const file = await this.readFile(loaded.key, id);
+      if (!file) return null;
+      const { entry, png } = file;
+      return {
+        item: {
+          label: entry.label,
+          kind: entry.kind,
+          made: entry.made,
+          width: entry.width,
+          height: entry.height,
+          png: png.toString('base64'),
+        },
+        changed: entry.made,
+      };
+    });
+  }
+
+  /**
+   * Keeps a signature taken in from the Offlane folder, checked already:
+   * its picture is made again from its pixels, as one a page sent is, and
+   * must come to the size it said. One kept here already stays as it is.
+   */
+  folderTakeIn(
+    id: string,
+    item: Omit<SignatureItem, 'png'>,
+    png: Uint8Array,
+  ): Promise<void> {
+    return this.inTurn('save', async () => {
+      const loaded = await this.folderLoaded();
+      if (loaded.entries.some((entry) => entry.id === id)) return;
+      if (this.count(loaded) >= MAX_SIGNATURES) throw new SignatureError(FULL);
+      const made = await this.reencode(png);
+      if (made.width !== item.width || made.height !== item.height) {
+        throw new SignatureError(
+          'This picture couldn’t be read. It may be damaged.',
+        );
+      }
+      const entry: SignatureEntry = {
+        id,
+        label: item.label,
+        kind: item.kind,
+        made: item.made,
+        width: made.width,
+        height: made.height,
+      };
+      const key = await this.keyFor(loaded);
+      await this.writeSealed(key, `${id}${SUFFIX}`, packFile(entry, made.png));
+      const entries = [...loaded.entries, entry].sort(
+        (a, b) => a.made - b.made,
+      );
+      try {
+        await this.writeIndex(key, entries);
+      } catch (error) {
+        await this.removeFile(`${id}${SUFFIX}`).catch(() => {});
+        throw error;
+      }
+      loaded.entries = entries;
+    });
+  }
+
+  /** Deletes a signature kept on this Mac; one that isn't is no matter. */
+  folderRemove(id: string): Promise<void> {
+    return this.inTurn('delete', async () => {
+      const loaded = await this.folderLoaded();
+      if (!loaded.key) return;
+      const entries = loaded.entries.filter((entry) => entry.id !== id);
+      if (entries.length === loaded.entries.length) return;
+      await this.writeIndex(loaded.key, entries);
+      loaded.entries = entries;
+      await this.removeFile(`${id}${SUFFIX}`);
     });
   }
 

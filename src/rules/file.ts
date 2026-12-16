@@ -55,6 +55,8 @@ export interface KeptRule {
   recent: number[];
   /** It used up today's free uses, and waits until then (ms). */
   limitedUntil?: number;
+  /** When the rule itself last changed (ms), for the Offlane folder. */
+  changed?: number;
 }
 
 /** An action as it is kept: with each result as it was saved, and the file
@@ -124,6 +126,7 @@ function readKeptRule(raw: unknown): KeptRule | null {
     failures: isTime(raw.failures) ? raw.failures : 0,
     recent: Array.isArray(raw.recent) ? raw.recent.filter(isTime) : [],
     ...(isTime(raw.limitedUntil) && { limitedUntil: raw.limitedUntil }),
+    ...(isTime(raw.changed) && { changed: raw.changed }),
   };
 }
 

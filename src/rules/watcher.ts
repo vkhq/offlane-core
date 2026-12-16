@@ -69,6 +69,7 @@ import {
   type RuleView,
   STILL_MS,
 } from '../../shared/rules/types';
+import { deleteThrough, type FolderTold, tellChanged } from '../folder/joining';
 import { LIMIT_REACHED } from '../recipes/runner';
 import type { SavePlace } from '../tools/outputFolder';
 import {
@@ -310,6 +311,9 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
   private readonly byRun = new Map<string, Live>();
   /** Work under way that nothing awaits, each with its own catch. */
   private readonly work = new Set<Promise<void>>();
+  /** Told of each change and deletion of a rule itself, while an Offlane
+   *  folder is used. */
+  private folder: FolderTold | null = null;
 
   constructor(private readonly deps: FolderRulesDeps) {
     super();
@@ -915,10 +919,12 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     const { kept } = live;
     kept.rule = { ...kept.rule, on: false };
     kept.stopped = why;
+    kept.changed = this.now();
     this.sleep(live);
     live.queue = [];
     this.setState(live, 'off', why);
     this.keep();
+    tellChanged(this.folder, 'rule', [kept.rule.id]);
     if (quiet) return;
     try {
       this.deps.tell?.('Folder Rule Stopped', why);
@@ -1151,6 +1157,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       ...(fresh
         ? { onAt: this.now() }
         : before?.kept.onAt !== undefined && { onAt: before.kept.onAt }),
+      changed: this.now(),
     };
     if (before) {
       this.sleep(before);
@@ -1167,16 +1174,87 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     }
     this.keep();
     this.emit(CHANGED);
+    tellChanged(this.folder, 'rule', [rule.id]);
     return { ok: true, rule: structuredClone(rule) };
   }
 
   /** Deletes a rule: nothing more is taken, and what it saw is forgotten.
-   *  What it did stays in the log, with Undo. */
-  async remove(id: string): Promise<void> {
+   *  What it did stays in the log, with Undo. Made through the Offlane
+   *  folder, while one is used; what the person should be told, if
+   *  anything. */
+  async remove(id: string): Promise<string | null> {
     await this.ready();
     if (this.problem) throw new Error(this.problem);
     const live = isRuleId(id) ? this.live.get(id) : undefined;
     if (!live) throw new Error('That rule isn’t there any more');
+    return deleteThrough(this.folder, 'rule', id, () => this.folderRemove(id));
+  }
+
+  // ---- The Offlane folder
+
+  /** Tells `told` of each change and deletion from now on; null stops. */
+  tellFolder(told: FolderTold | null): void {
+    this.folder = told;
+  }
+
+  /** The rules kept, once read; throws where they can't be read, so that
+   *  nothing of them is written to the folder or deleted from it. */
+  private async folderReady(): Promise<void> {
+    await this.ready();
+    if (this.problem) throw new Error(this.problem);
+  }
+
+  /** The ids of every rule kept here. */
+  async folderIds(): Promise<string[]> {
+    await this.folderReady();
+    return [...this.live.keys()];
+  }
+
+  /** A rule as it is kept, and when it last changed; null where it isn't
+   *  here. What it has seen and done stays on this Mac. */
+  async folderRead(
+    id: string,
+  ): Promise<{ rule: FolderRule; changed: number } | null> {
+    await this.folderReady();
+    const live = this.live.get(id);
+    if (!live) return null;
+    return {
+      rule: structuredClone(live.kept.rule),
+      changed: live.kept.changed ?? live.kept.onAt ?? 0,
+    };
+  }
+
+  /**
+   * Keeps a rule taken in from the Offlane folder, checked already. It
+   * arrives off, having seen nothing, whatever it was where it came from:
+   * its folders here aren't the other Mac's, and it may move files to the
+   * Trash. A rule here already stays as it is.
+   */
+  async folderTakeIn(rule: FolderRule, changed: number): Promise<void> {
+    await this.folderReady();
+    if (this.live.has(rule.id)) return;
+    if (this.live.size >= MAX_RULES) {
+      throw new Error(`There can be ${MAX_RULES} folder rules at most`);
+    }
+    this.hold(
+      {
+        rule: { ...structuredClone(rule), on: false },
+        seen: [],
+        failures: 0,
+        recent: [],
+        changed,
+      },
+      new Set(),
+    );
+    this.keep();
+    this.emit(CHANGED);
+  }
+
+  /** Deletes a rule here; one that isn't here is no matter. */
+  async folderRemove(id: string): Promise<void> {
+    await this.folderReady();
+    const live = this.live.get(id);
+    if (!live) return;
     this.sleep(live);
     this.live.delete(id);
     // Its runs under way are still logged as they end, with Undo.

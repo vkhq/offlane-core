@@ -24,6 +24,11 @@ import {
 import path from 'node:path';
 
 import {
+  MAX_FOLDER_PICTURE_BYTES,
+  type PadPageItem,
+  type PadPictureItem,
+} from '../../shared/folder/lockedItems';
+import {
   binExpired,
   comparePages,
   isPadPictureType,
@@ -43,12 +48,20 @@ import {
   padTitle,
   pagePart,
   pictureChanges,
+  pictureRefs,
   readPadCursor,
   sniffPicture,
   titleFromText,
 } from '../../shared/launcher/pad';
 import { rankScored } from '../../shared/launcher/rank';
 import type { LauncherItem } from '../../shared/launcher/types';
+import {
+  changeCount,
+  countChange,
+  deleteThrough,
+  type FolderTold,
+  tellChanged,
+} from '../folder/joining';
 import type { LauncherDatabase } from '../launcher/database';
 import {
   type LauncherDb,
@@ -120,6 +133,8 @@ export class Pad {
   /** Pictures between their file being written and their row: a sweep
    *  leaves those alone. */
   private readonly writing = new Set<string>();
+  /** Told of each change and deletion, while an Offlane folder is used. */
+  private folder: FolderTold | null = null;
 
   constructor(private readonly deps: PadDeps) {
     // Erased with everything else in the database, its pictures too:
@@ -378,12 +393,15 @@ export class Pad {
     }
     const now = this.now();
     const id = randomBytes(16).toString('hex');
-    db.sql
-      .prepare(
-        `INSERT INTO pad_page (id, title, body, created, updated)
-         VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run(id, db.seal(title), db.seal(text), now, now);
+    db.transaction(() => {
+      db.sql
+        .prepare(
+          `INSERT INTO pad_page (id, title, body, created, updated)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(id, db.seal(title), db.seal(text), now, now);
+      countChange(db.sql, 'pad');
+    });
     const entry: Entry = {
       id,
       n: this.nextNumber++,
@@ -396,6 +414,7 @@ export class Pad {
     };
     this.entries.set(id, entry);
     this.index?.set(entry.n, `${title}\n${text}`);
+    tellChanged(this.folder, 'pad', [id]);
     return { ...summary(entry), text };
   }
 
@@ -435,6 +454,7 @@ export class Pad {
       );
       for (const picture of unused) mark.run(now, picture);
       for (const picture of used) mark.run(null, picture);
+      countChange(db.sql, 'pad');
     });
     const entry: Entry = {
       ...before,
@@ -444,6 +464,7 @@ export class Pad {
     };
     this.entries.set(id, entry);
     this.index?.set(entry.n, `${title}\n${text}`);
+    tellChanged(this.folder, 'pad', [id]);
     return summary(entry);
   }
 
@@ -455,11 +476,15 @@ export class Pad {
     if (before.deleted !== null) {
       throw new Error('That page is in the bin. Put it back to pin it.');
     }
-    db.sql
-      .prepare('UPDATE pad_page SET pinned = ? WHERE id = ?')
-      .run(pinned ? 1 : 0, id);
+    db.transaction(() => {
+      db.sql
+        .prepare('UPDATE pad_page SET pinned = ? WHERE id = ?')
+        .run(pinned ? 1 : 0, id);
+      countChange(db.sql, 'pad');
+    });
     const entry = { ...before, pinned };
     this.entries.set(id, entry);
+    tellChanged(this.folder, 'pad', [id]);
     return summary(entry);
   }
 
@@ -477,11 +502,15 @@ export class Pad {
     const db = await this.ready(false);
     const before = this.need(id);
     if (!db) throw new Error(PAGE_MISSING);
-    db.sql
-      .prepare('UPDATE pad_page SET deleted = ? WHERE id = ?')
-      .run(deleted, id);
+    db.transaction(() => {
+      db.sql
+        .prepare('UPDATE pad_page SET deleted = ? WHERE id = ?')
+        .run(deleted, id);
+      countChange(db.sql, 'pad');
+    });
     const entry = { ...before, deleted };
     this.entries.set(id, entry);
+    tellChanged(this.folder, 'pad', [id]);
     return summary(entry);
   }
 
@@ -507,35 +536,49 @@ export class Pad {
     return ids.length;
   }
 
-  /** Deletes pages and their pictures, rows and files, and what the
-   *  launcher learnt of them. */
+  /**
+   * Deletes pages and their pictures, rows and files, and what the
+   * launcher learnt of them: each through the Offlane folder, while one is
+   * used, so it is noted there before it goes here; its pictures first.
+   */
   private async purgeAll(db: LauncherDb, ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
-    const pictures = db.transaction(() => {
-      const gone: string[] = [];
-      const listPictures = db.sql.prepare(
-        'SELECT id FROM pad_picture WHERE page = ?',
-      );
-      const removePictures = db.sql.prepare(
-        'DELETE FROM pad_picture WHERE page = ?',
-      );
-      const removePage = db.sql.prepare('DELETE FROM pad_page WHERE id = ?');
-      for (const id of ids) {
-        for (const row of listPictures.all(id) as { id: string }[]) {
-          gone.push(row.id);
-        }
-        removePictures.run(id);
-        removePage.run(id);
-      }
-      return gone;
-    });
     for (const id of ids) {
-      const entry = this.entries.get(id);
-      if (entry) this.index?.remove(entry.n);
-      this.entries.delete(id);
-      this.deps.forget?.(id);
+      const pictures = db.sql
+        .prepare('SELECT id FROM pad_picture WHERE page = ?')
+        .all(id) as { id: string }[];
+      for (const picture of pictures) {
+        await deleteThrough(this.folder, 'padPicture', picture.id, () =>
+          this.removePicture(db, picture.id),
+        );
+      }
+      await deleteThrough(this.folder, 'pad', id, () =>
+        this.removePage(db, id),
+      );
     }
-    await this.removeFiles(pictures);
+  }
+
+  /** Deletes one page's row, and what is held and learnt of it; one gone
+   *  already is no matter. Counted as a change. */
+  private removePage(db: LauncherDb, id: string): void {
+    db.transaction(() => {
+      const gone = db.sql.prepare('DELETE FROM pad_page WHERE id = ?').run(id);
+      if (Number(gone.changes) > 0) countChange(db.sql, 'pad');
+    });
+    const entry = this.entries.get(id);
+    if (entry) this.index?.remove(entry.n);
+    this.entries.delete(id);
+    this.deps.forget?.(id);
+  }
+
+  /** Deletes one picture's row, then its file. Counted as a change. */
+  private async removePicture(db: LauncherDb, id: string): Promise<void> {
+    db.transaction(() => {
+      const gone = db.sql
+        .prepare('DELETE FROM pad_picture WHERE id = ?')
+        .run(id);
+      if (Number(gone.changes) > 0) countChange(db.sql, 'padPicture');
+    });
+    await this.removeFiles([id]);
   }
 
   private async removeFiles(ids: Iterable<string>): Promise<void> {
@@ -561,17 +604,16 @@ export class Pad {
       .filter(({ deleted }) => binExpired(deleted, now))
       .map(({ id }) => id);
     await this.purgeAll(db, expired);
-    const unused = db.transaction(() => {
-      const rows = db.sql
-        .prepare(
-          'SELECT id FROM pad_picture WHERE unused IS NOT NULL AND unused <= ?',
-        )
-        .all(now - PAD_BIN_MS) as { id: string }[];
-      const remove = db.sql.prepare('DELETE FROM pad_picture WHERE id = ?');
-      for (const { id } of rows) remove.run(id);
-      return rows.map(({ id }) => id);
-    });
-    await this.removeFiles(unused);
+    const unused = db.sql
+      .prepare(
+        'SELECT id FROM pad_picture WHERE unused IS NOT NULL AND unused <= ?',
+      )
+      .all(now - PAD_BIN_MS) as { id: string }[];
+    for (const { id } of unused) {
+      await deleteThrough(this.folder, 'padPicture', id, () =>
+        this.removePicture(db, id),
+      );
+    }
     const known = new Set(
       (
         db.sql.prepare('SELECT id FROM pad_picture').all() as { id: string }[]
@@ -586,6 +628,318 @@ export class Pad {
         await rm(path.join(this.pictures, name), { force: true });
       }
     }
+  }
+
+  // ---- The Offlane folder
+
+  /** Tells `told` of each change and deletion from now on; null stops. */
+  tellFolder(told: FolderTold | null): void {
+    this.folder = told;
+  }
+
+  /** The database for the folder's work: the one open for Pad, or Pad
+   *  opened. Open already, it is used as it is, never waiting for an
+   *  opening under way: a deletion made as Pad opens comes this way. */
+  private async folderDb(create: boolean): Promise<LauncherDb | null> {
+    return this.db ?? (await this.ready(create));
+  }
+
+  /** The ids of every page, the bin's too, or of every picture small
+   *  enough for the folder: a larger one stays on this Mac only. */
+  async folderIds(kind: 'pad' | 'padPicture'): Promise<string[]> {
+    const db = await this.folderDb(false);
+    if (!db) return [];
+    const rows = (
+      kind === 'pad'
+        ? db.sql.prepare('SELECT id FROM pad_page').all()
+        : db.sql
+            .prepare('SELECT id FROM pad_picture WHERE size <= ?')
+            .all(MAX_FOLDER_PICTURE_BYTES)
+    ) as { id: string }[];
+    return rows.map(({ id }) => id);
+  }
+
+  /** Whether a picture small enough for the folder is here. */
+  async folderHasPicture(id: string): Promise<boolean> {
+    const db = await this.folderDb(false);
+    return (
+      db?.sql
+        .prepare('SELECT 1 FROM pad_picture WHERE id = ? AND size <= ?')
+        .get(id, MAX_FOLDER_PICTURE_BYTES) !== undefined
+    );
+  }
+
+  /** How many changes were made here to pages, or to pictures. */
+  async folderChanges(kind: 'pad' | 'padPicture'): Promise<number> {
+    const db = await this.folderDb(false);
+    return db ? changeCount(db.sql, kind) : 0;
+  }
+
+  /** One page as the folder keeps it, and when it last changed. */
+  async folderPage(
+    id: string,
+  ): Promise<{ item: PadPageItem; changed: number } | null> {
+    const db = await this.folderDb(false);
+    const row = db?.sql
+      .prepare(
+        'SELECT title, body, created, updated, pinned, deleted FROM pad_page WHERE id = ?',
+      )
+      .get(id) as
+      | {
+          title: Uint8Array;
+          body: Uint8Array;
+          created: number;
+          updated: number;
+          pinned: number;
+          deleted: number | null;
+        }
+      | undefined;
+    if (!db || !row) return null;
+    return {
+      item: {
+        title: db.unseal(row.title).toString(),
+        text: db.unseal(row.body).toString(),
+        created: row.created,
+        pinned: row.pinned === 1,
+        binned: row.deleted,
+      },
+      changed: row.updated,
+    };
+  }
+
+  /** One picture as the folder keeps it; null where it isn't here, or is
+   *  too large for the folder. */
+  async folderPicture(
+    id: string,
+  ): Promise<{ item: PadPictureItem; changed: number } | null> {
+    const db = await this.folderDb(false);
+    const row = db?.sql
+      .prepare('SELECT page, type, size, created FROM pad_picture WHERE id = ?')
+      .get(id) as
+      | { page: string; type: string; size: number; created: number }
+      | undefined;
+    if (!db || !row || !isPadPictureType(row.type)) return null;
+    if (row.size > MAX_FOLDER_PICTURE_BYTES) return null;
+    const sealed = await readFile(this.pictureFile(id)).catch(() => null);
+    if (!sealed) return null;
+    const bytes = db.unseal(sealed);
+    if (bytes.length > MAX_FOLDER_PICTURE_BYTES) return null;
+    return {
+      item: {
+        page: row.page,
+        type: row.type,
+        bytes: bytes.toString('base64'),
+        created: row.created,
+      },
+      changed: row.created,
+    };
+  }
+
+  /**
+   * Keeps a page taken in from the Offlane folder, checked already, in the
+   * database only: Pad's list is made from it when everything taken in is
+   * put in place at once. Which of its pictures its text shows is worked
+   * out again here. Not counted as a change made here.
+   */
+  async folderTakePage(
+    id: string,
+    item: PadPageItem,
+    changed: number,
+  ): Promise<void> {
+    const db = await this.folderDb(true);
+    if (!db) throw new Error('Pad couldn’t be opened.');
+    const now = this.now();
+    db.transaction(() => {
+      const was = db.sql.prepare('SELECT 1 FROM pad_page WHERE id = ?').get(id);
+      if (!was) {
+        const count = db.sql
+          .prepare('SELECT count(*) AS n FROM pad_page')
+          .get() as { n: number };
+        if (count.n >= MAX_PAD_PAGES) throw new Error('Pad is full.');
+        db.sql
+          .prepare(
+            `INSERT INTO pad_page
+               (id, title, body, created, updated, pinned, deleted)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            id,
+            db.seal(item.title),
+            db.seal(item.text),
+            item.created || changed,
+            changed,
+            item.pinned ? 1 : 0,
+            item.binned,
+          );
+      } else {
+        db.sql
+          .prepare(
+            `UPDATE pad_page SET title = ?, body = ?, updated = ?, pinned = ?,
+               deleted = ? WHERE id = ?`,
+          )
+          .run(
+            db.seal(item.title),
+            db.seal(item.text),
+            changed,
+            item.pinned ? 1 : 0,
+            item.binned,
+            id,
+          );
+      }
+      const pictures = db.sql
+        .prepare('SELECT id, unused FROM pad_picture WHERE page = ?')
+        .all(id) as { id: string; unused: number | null }[];
+      const { unused, used } = pictureChanges(pictures, item.text);
+      const mark = db.sql.prepare(
+        'UPDATE pad_picture SET unused = ? WHERE id = ?',
+      );
+      for (const picture of unused) mark.run(now, picture);
+      for (const picture of used) mark.run(null, picture);
+    });
+  }
+
+  /**
+   * Keeps a picture taken in from the Offlane folder, checked already: its
+   * bytes must be what it says, sealed in a file of its own, then its row.
+   * One its page doesn't show, or whose page isn't here, is kept as one
+   * its page stopped showing, and goes after the bin's time.
+   */
+  async folderTakePicture(
+    id: string,
+    item: PadPictureItem,
+    changed: number,
+  ): Promise<void> {
+    const bytes = Buffer.from(item.bytes, 'base64');
+    if (
+      bytes.length > MAX_PAD_PICTURE_BYTES ||
+      sniffPicture(bytes) !== item.type
+    ) {
+      throw new Error('That isn’t a picture Pad can keep');
+    }
+    const db = await this.folderDb(true);
+    if (!db) throw new Error('Pad couldn’t be opened.');
+    const page = db.sql
+      .prepare('SELECT body FROM pad_page WHERE id = ?')
+      .get(item.page) as { body: Uint8Array } | undefined;
+    const shown =
+      page !== undefined &&
+      pictureRefs(db.unseal(page.body).toString()).has(id);
+    const was = db.sql
+      .prepare('SELECT 1 FROM pad_picture WHERE id = ?')
+      .get(id);
+    if (!was) {
+      const count = db.sql
+        .prepare('SELECT count(*) AS n FROM pad_picture WHERE page = ?')
+        .get(item.page) as { n: number };
+      if (count.n >= MAX_PAD_PICTURES) {
+        throw new Error(`A page can have ${MAX_PAD_PICTURES} pictures at most`);
+      }
+    }
+    const file = this.pictureFile(id);
+    this.writing.add(id);
+    try {
+      await mkdir(this.pictures, { recursive: true, mode: 0o700 });
+      await writeFile(`${file}.tmp`, db.seal(bytes), { mode: 0o600 });
+      await rename(`${file}.tmp`, file);
+      db.sql
+        .prepare(
+          `INSERT INTO pad_picture (id, page, type, size, created, unused)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET page = excluded.page,
+             type = excluded.type, size = excluded.size,
+             created = excluded.created, unused = excluded.unused`,
+        )
+        .run(
+          id,
+          item.page,
+          item.type,
+          bytes.length,
+          item.created || changed,
+          shown ? null : this.now(),
+        );
+    } catch (error) {
+      await rm(`${file}.tmp`, { force: true });
+      throw error;
+    } finally {
+      this.writing.delete(id);
+    }
+  }
+
+  /** Deletes one page or picture here; one that isn't here is no matter.
+   *  A page's pictures are each deleted as a picture of their own. */
+  async folderRemove(kind: 'pad' | 'padPicture', id: string): Promise<void> {
+    const db = await this.folderDb(false);
+    if (!db) return;
+    if (kind === 'pad') this.removePage(db, id);
+    else await this.removePicture(db, id);
+  }
+
+  /**
+   * Pad's list of `ids`, or of every page for null, made from the database
+   * to one side: what puts it in place neither fails nor waits. Nothing is
+   * made while Pad isn't open, as nothing is held then.
+   */
+  async folderList(ids: ReadonlySet<string> | null): Promise<() => void> {
+    const db = this.db;
+    if (!db) return () => {};
+    const select =
+      'SELECT id, title, body, created, updated, pinned, deleted FROM pad_page';
+    const rows = (
+      ids === null
+        ? db.sql.prepare(select).all()
+        : [...ids].flatMap((id) =>
+            db.sql.prepare(`${select} WHERE id = ?`).all(id),
+          )
+    ) as {
+      id: string;
+      title: Uint8Array;
+      body: Uint8Array;
+      created: number;
+      updated: number;
+      pinned: number;
+      deleted: number | null;
+    }[];
+    const made = rows.map((row) => {
+      const title = db.unseal(row.title).toString();
+      const text = db.unseal(row.body).toString();
+      const entry: Entry = {
+        id: row.id,
+        n: this.nextNumber++,
+        title,
+        preview: padPreview(text, title),
+        created: row.created,
+        updated: row.updated,
+        pinned: row.pinned === 1,
+        deleted: row.deleted,
+      };
+      return { entry, text: `${title}\n${text}` };
+    });
+    return () => {
+      // Let go of, or opened again, meanwhile: nothing is put back.
+      if (this.db !== db) return;
+      const gone = ids === null ? [...this.entries.keys()] : [...ids];
+      for (const id of gone) {
+        const entry = this.entries.get(id);
+        if (entry) this.index?.remove(entry.n);
+        this.entries.delete(id);
+      }
+      for (const { entry, text } of made) {
+        this.entries.set(entry.id, entry);
+        this.index?.set(entry.n, text);
+      }
+    };
+  }
+
+  /** Takes one page out of Pad's list at once. */
+  folderDrop(id: string): void {
+    const entry = this.entries.get(id);
+    if (entry) this.index?.remove(entry.n);
+    this.entries.delete(id);
+  }
+
+  /** The ids Pad's list holds now. */
+  folderListed(): ReadonlySet<string> {
+    return new Set(this.entries.keys());
   }
 
   // ---- Pictures
@@ -687,25 +1041,29 @@ export class Pad {
       }
       // Not shown by the page until its text is saved with it: until then
       // it is as one the page stopped showing.
-      db.sql
-        .prepare(
-          `INSERT INTO pad_picture (id, page, type, size, created, unused)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          sending.page,
-          sending.type,
-          bytes.length,
-          this.now(),
-          this.now(),
-        );
+      db.transaction(() => {
+        db.sql
+          .prepare(
+            `INSERT INTO pad_picture (id, page, type, size, created, unused)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            id,
+            sending.page,
+            sending.type,
+            bytes.length,
+            this.now(),
+            this.now(),
+          );
+        countChange(db.sql, 'padPicture');
+      });
     } catch (error) {
       await rm(`${file}.tmp`, { force: true });
       throw error;
     } finally {
       this.writing.delete(id);
     }
+    tellChanged(this.folder, 'padPicture', [id]);
     return { id, ref: padPictureRef(id) };
   }
 

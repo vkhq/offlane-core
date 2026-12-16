@@ -24,6 +24,13 @@ import {
   type RecipeProblem,
   type RecipeSummary,
 } from '../../shared/recipes/types';
+import {
+  changeCount,
+  countChange,
+  deleteThrough,
+  type FolderTold,
+  tellChanged,
+} from '../folder/joining';
 import type { LauncherDatabase } from '../launcher/database';
 import type { LauncherDb } from '../launcher/db';
 
@@ -82,6 +89,8 @@ export class RecipeStore {
   private opening: Promise<LauncherDb | null> | null = null;
   /** Told when the recipes kept, or how much each was used, change. */
   private readonly listeners = new Set<(change: RecipeChange) => void>();
+  /** Told of each change and deletion, while an Offlane folder is used. */
+  private folder: FolderTold | null = null;
 
   constructor(private readonly deps: RecipeStoreDeps) {
     // Erased with everything else in the database: nothing read is kept.
@@ -290,17 +299,20 @@ export class RecipeStore {
     }
     const now = this.now();
     const before = this.entries.get(recipe.id);
-    if (before) {
-      db.sql
-        .prepare('UPDATE recipe SET body = ?, updated = ? WHERE id = ?')
-        .run(db.seal(body), now, recipe.id);
-    } else {
-      db.sql
-        .prepare(
-          'INSERT INTO recipe (id, body, created, updated) VALUES (?, ?, ?, ?)',
-        )
-        .run(recipe.id, db.seal(body), now, now);
-    }
+    db.transaction(() => {
+      if (before) {
+        db.sql
+          .prepare('UPDATE recipe SET body = ?, updated = ? WHERE id = ?')
+          .run(db.seal(body), now, recipe.id);
+      } else {
+        db.sql
+          .prepare(
+            'INSERT INTO recipe (id, body, created, updated) VALUES (?, ?, ?, ?)',
+          )
+          .run(recipe.id, db.seal(body), now, now);
+      }
+      countChange(db.sql, 'recipe');
+    });
     this.entries.set(recipe.id, {
       recipe,
       created: before?.created ?? now,
@@ -308,17 +320,19 @@ export class RecipeStore {
       used: before?.used ?? 0,
     });
     this.changed();
+    tellChanged(this.folder, 'recipe', [recipe.id]);
     return recipe;
   }
 
-  /** Deletes a recipe for good. */
-  async remove(id: string): Promise<void> {
+  /** Deletes a recipe for good: through the Offlane folder, while one is
+   *  used. What the person should be told, if anything. */
+  async remove(id: string): Promise<string | null> {
     const db = await this.ready(false);
     this.need(id);
     if (!db) throw new Error(RECIPE_MISSING);
-    db.sql.prepare('DELETE FROM recipe WHERE id = ?').run(id);
-    this.entries.delete(id);
-    this.changed();
+    return deleteThrough(this.folder, 'recipe', id, () =>
+      this.folderRemove(id),
+    );
   }
 
   /** Notes that a recipe was run, for the order it is offered in. One
@@ -386,6 +400,7 @@ export class RecipeStore {
     const db = await this.ready(true);
     if (!db) throw new Error('Recipes couldn’t be opened. Try again.');
     const now = this.now();
+    const changed: string[] = [];
     for (const raw of recipes) {
       const read = readRecipe(raw);
       // A folder is this Mac's own, as the save folder is: a backup never
@@ -416,9 +431,13 @@ export class RecipeStore {
         if (JSON.stringify(kept.recipe) === body) said.same += 1;
         else if (choice === 'keep') said.kept += 1;
         else {
-          db.sql
-            .prepare('UPDATE recipe SET body = ?, updated = ? WHERE id = ?')
-            .run(db.seal(body), now, recipe.id);
+          db.transaction(() => {
+            db.sql
+              .prepare('UPDATE recipe SET body = ?, updated = ? WHERE id = ?')
+              .run(db.seal(body), now, recipe.id);
+            countChange(db.sql, 'recipe');
+          });
+          changed.push(recipe.id);
           this.entries.set(recipe.id, { ...kept, recipe, updated: now });
           said.replaced += 1;
         }
@@ -428,11 +447,15 @@ export class RecipeStore {
         said.leftOut += 1;
         continue;
       }
-      db.sql
-        .prepare(
-          'INSERT INTO recipe (id, body, created, updated) VALUES (?, ?, ?, ?)',
-        )
-        .run(recipe.id, db.seal(body), now, now);
+      db.transaction(() => {
+        db.sql
+          .prepare(
+            'INSERT INTO recipe (id, body, created, updated) VALUES (?, ?, ?, ?)',
+          )
+          .run(recipe.id, db.seal(body), now, now);
+        countChange(db.sql, 'recipe');
+      });
+      changed.push(recipe.id);
       this.entries.set(recipe.id, {
         recipe,
         created: now,
@@ -442,6 +465,102 @@ export class RecipeStore {
       said.added += 1;
     }
     if (said.added + said.replaced > 0) this.changed();
+    tellChanged(this.folder, 'recipe', changed);
     return said;
+  }
+
+  // ---- The Offlane folder
+
+  /** Tells `told` of each change and deletion from now on; null stops. */
+  tellFolder(told: FolderTold | null): void {
+    this.folder = told;
+  }
+
+  /** The ids of every recipe kept and readable here. */
+  async folderIds(): Promise<string[]> {
+    await this.ready(false);
+    return [...this.entries.keys()];
+  }
+
+  /** How many changes were made to recipes here, kept with them. */
+  async folderChanges(): Promise<number> {
+    const db = await this.ready(false);
+    return db ? changeCount(db.sql, 'recipe') : 0;
+  }
+
+  /** One recipe as it is kept, when it was made, and when it last changed;
+   *  null where it isn't here. */
+  async folderRead(
+    id: string,
+  ): Promise<{ recipe: Recipe; created: number; changed: number } | null> {
+    await this.ready(false);
+    const entry = isRecipeId(id) ? this.entries.get(id) : undefined;
+    return entry
+      ? { recipe: entry.recipe, created: entry.created, changed: entry.updated }
+      : null;
+  }
+
+  /**
+   * Keeps a recipe taken in from the Offlane folder, checked already
+   * against the tools here, in place of the one with its id if there is
+   * one; its use count stays. Not counted as a change made here.
+   */
+  async folderTakeIn(
+    recipe: Recipe,
+    created: number,
+    changed: number,
+  ): Promise<void> {
+    const db = await this.ready(true);
+    if (!db) throw new Error('Recipes couldn’t be opened.');
+    const body = JSON.stringify(recipe);
+    if (Buffer.byteLength(body) > MAX_RECIPE_BYTES) {
+      throw new Error('That recipe is too large to keep');
+    }
+    const before = this.entries.get(recipe.id);
+    if (before) {
+      db.sql
+        .prepare('UPDATE recipe SET body = ?, updated = ? WHERE id = ?')
+        .run(db.seal(body), changed, recipe.id);
+    } else {
+      if (this.entries.size >= MAX_RECIPES) {
+        throw new Error(
+          `There can be ${MAX_RECIPES.toLocaleString('en-GB')} recipes at most`,
+        );
+      }
+      db.sql
+        .prepare(
+          'INSERT INTO recipe (id, body, created, updated) VALUES (?, ?, ?, ?)',
+        )
+        .run(recipe.id, db.seal(body), created || changed, changed);
+    }
+    this.entries.set(recipe.id, {
+      recipe,
+      created: before?.created ?? (created || changed),
+      updated: changed,
+      used: before?.used ?? 0,
+    });
+  }
+
+  /** Deletes a recipe here; one that isn't here is no matter. Counted as a
+   *  change. */
+  async folderRemove(id: string): Promise<void> {
+    const db = await this.ready(false);
+    if (!db || !isRecipeId(id)) return;
+    db.transaction(() => {
+      const gone = db.sql.prepare('DELETE FROM recipe WHERE id = ?').run(id);
+      if (Number(gone.changes) > 0) countChange(db.sql, 'recipe');
+    });
+    if (this.entries.delete(id)) this.changed();
+  }
+
+  /** Whether a recipe is here. */
+  async folderHas(id: string): Promise<boolean> {
+    await this.ready(false);
+    return this.entries.has(id);
+  }
+
+  /** Tells those listening that recipes taken in are in place now. */
+  folderShown(): void {
+    this.changed();
   }
 }

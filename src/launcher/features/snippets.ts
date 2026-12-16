@@ -53,6 +53,7 @@ import {
   fill,
 } from '../../../shared/launcher/template';
 import type { CheckedRun } from '../../../shared/launcher/commands';
+import type { SnippetItem } from '../../../shared/folder/lockedItems';
 import type {
   LauncherItem,
   RunDone,
@@ -67,6 +68,13 @@ import type {
 } from '../../../shared/launcher/views';
 import { NO_BROWSER, type TabAnswer, tabRefused } from '../browserTab';
 import type { LauncherDatabase } from '../database';
+import {
+  changeCount,
+  countChange,
+  deleteThrough,
+  type FolderTold,
+  tellChanged,
+} from '../../folder/joining';
 import type { LauncherDb } from '../db';
 import type { Learnt } from '../search';
 import type { PasteContent } from '../../../shared/launcher/effects';
@@ -155,6 +163,8 @@ export class Snippets {
   private readonly keywordWatchers = new Set<() => void>();
   /** The keywords as last told, to tell only of a change. */
   private keywordsTold = '[]';
+  /** Told of each change and deletion, while an Offlane folder is used. */
+  private folder: FolderTold | null = null;
 
   constructor(private readonly deps: SnippetsDeps) {
     this.confirm = new Confirm(deps.now);
@@ -430,18 +440,22 @@ export class Snippets {
     // Deleted meanwhile, as the database opened.
     const before = this.need(id);
     const now = this.now();
-    db.sql
-      .prepare(
-        'UPDATE snippet SET keyword = ?, keyword_mac = ?, updated = ? WHERE id = ?',
-      )
-      .run(
-        wanted ? db.seal(wanted) : null,
-        wanted ? db.mac('keyword', keywordKey(wanted)) : null,
-        now,
-        id,
-      );
+    db.transaction(() => {
+      db.sql
+        .prepare(
+          'UPDATE snippet SET keyword = ?, keyword_mac = ?, updated = ? WHERE id = ?',
+        )
+        .run(
+          wanted ? db.seal(wanted) : null,
+          wanted ? db.mac('keyword', keywordKey(wanted)) : null,
+          now,
+          id,
+        );
+      countChange(db.sql, 'snippet');
+    });
     this.entries.set(id, { ...before, keyword: wanted || null, updated: now });
     this.refresh();
+    tellChanged(this.folder, 'snippet', [id]);
     return null;
   }
 
@@ -561,7 +575,7 @@ export class Snippets {
             toast: 'Press ↵ again to delete this snippet',
           };
         }
-        return this.remove(run.id);
+        return await this.remove(run.id);
       default:
         throw new Error('Not an action for a snippet');
     }
@@ -831,6 +845,7 @@ export class Snippets {
     const entry = db.transaction(() => this.write(db, input, before));
     this.entries.set(entry.id, entry);
     this.refresh();
+    tellChanged(this.folder, 'snippet', [entry.id]);
     return {
       kind: 'done',
       hide: false,
@@ -856,8 +871,9 @@ export class Snippets {
   }
 
   /** Writes one, new or in place of `before`, in the transaction the caller
-   *  holds. */
+   *  holds, and counts the change. */
   private write(db: LauncherDb, input: SnippetInput, before?: Entry): Entry {
+    countChange(db.sql, 'snippet');
     const now = this.now();
     const id = before?.id ?? randomBytes(16).toString('hex');
     const keyword = input.keyword ?? null;
@@ -920,16 +936,18 @@ export class Snippets {
   }
 
   /** Deletes one, once it has been asked for twice, and what the launcher
-   *  learnt of it. */
-  private remove(id: string): RunDone {
+   *  learnt of it: through the Offlane folder, while one is used. */
+  private async remove(id: string): Promise<RunDone> {
     this.need(id);
-    const db = this.db;
-    if (!db) throw new Error(MISSING);
-    db.sql.prepare('DELETE FROM snippet WHERE id = ?').run(id);
-    this.entries.delete(id);
-    this.deps.forget(snippetItemId(id));
-    this.refresh();
-    return { kind: 'done', hide: false, toast: 'Snippet deleted' };
+    if (!this.db) throw new Error(MISSING);
+    const note = await deleteThrough(this.folder, 'snippet', id, () =>
+      this.folderRemove(id),
+    );
+    return {
+      kind: 'done',
+      hide: false,
+      toast: note ? `Snippet deleted. ${note}` : 'Snippet deleted',
+    };
   }
 
   /** Search Snippets, as things now are, and Typed Expansions told of any
@@ -1051,6 +1069,9 @@ export class Snippets {
         );
         const remove = db.sql.prepare('DELETE FROM snippet WHERE id = ?');
         for (const id of plan.remove) remove.run(id);
+        if (plan.remove.length > 0 || plan.add.length > 0) {
+          countChange(db.sql, 'snippet');
+        }
         const insert = db.sql.prepare(
           `INSERT INTO snippet
              (id, name, keyword, keyword_mac, body, tags, format, created,
@@ -1099,7 +1120,250 @@ export class Snippets {
       for (const entry of done.made) this.entries.set(entry.id, entry);
       this.refresh();
     }
+    // A snippet the backup's took the place of is gone already; the
+    // folder is told after, as the transaction had to be whole.
+    for (const id of done.plan.remove) {
+      if (!taken.has(id)) this.folder?.deleted('snippet', id).catch(() => {});
+    }
+    tellChanged(
+      this.folder,
+      'snippet',
+      done.made.map(({ id }) => id),
+    );
     return done.plan;
+  }
+
+  // ---- The Offlane folder
+
+  /** Tells `told` of each change and deletion from now on; null stops. */
+  tellFolder(told: FolderTold | null): void {
+    this.folder = told;
+  }
+
+  /** The ids of every snippet kept, whether the launcher is on or off;
+   *  throws where they can't be read. */
+  async folderIds(): Promise<string[]> {
+    const ids = await this.withDb(false, (db) =>
+      (db.sql.prepare('SELECT id FROM snippet').all() as { id: string }[]).map(
+        ({ id }) => id,
+      ),
+    );
+    return ids ?? [];
+  }
+
+  /** How many changes were made to snippets here, kept with them. */
+  async folderChanges(): Promise<number> {
+    return (
+      (await this.withDb(false, (db) => changeCount(db.sql, 'snippet'))) ?? 0
+    );
+  }
+
+  /** One snippet, decrypted, as the folder keeps it, and when it last
+   *  changed; null where there is none. */
+  async folderRead(
+    id: string,
+  ): Promise<{ item: SnippetItem; changed: number } | null> {
+    const read = await this.withDb(false, (db) => {
+      const row = db.sql
+        .prepare(
+          `SELECT name, keyword, body, tags, format, created, updated
+             FROM snippet WHERE id = ?`,
+        )
+        .get(id) as
+        | {
+            name: Uint8Array;
+            keyword: Uint8Array | null;
+            body: Uint8Array;
+            tags: Uint8Array | null;
+            format: string | null;
+            created: number;
+            updated: number;
+          }
+        | undefined;
+      if (!row) return null;
+      const item: SnippetItem = {
+        name: db.unseal(row.name).toString(),
+        text: db.unseal(row.body).toString(),
+        keyword: row.keyword ? db.unseal(row.keyword).toString() : null,
+        tags: row.tags ? readTags(db.unseal(row.tags).toString()) : [],
+        format: isSnippetFormat(row.format) ? row.format : 'plain',
+        created: row.created,
+      };
+      return { item, changed: row.updated };
+    });
+    return read ?? null;
+  }
+
+  /**
+   * Keeps a snippet taken in from the Offlane folder, checked already, in
+   * the database only: the launcher's list is made from it when everything
+   * taken in is put in place at once. Its keyword is left out where another
+   * snippet, or anything else, has it. Not counted as a change made here.
+   */
+  async folderTakeIn(
+    id: string,
+    item: SnippetItem,
+    changed: number,
+  ): Promise<void> {
+    await this.withDb(true, (db) =>
+      db.transaction(() => {
+        const was = db.sql
+          .prepare('SELECT created FROM snippet WHERE id = ?')
+          .get(id) as { created: number } | undefined;
+        if (!was) {
+          const count = db.sql
+            .prepare('SELECT count(*) AS n FROM snippet')
+            .get() as { n: number };
+          if (count.n >= MAX_SNIPPETS) {
+            throw new Error(
+              `There can be ${MAX_SNIPPETS.toLocaleString('en-GB')} snippets at most`,
+            );
+          }
+        }
+        const keyword =
+          item.keyword !== null &&
+          !db.sql
+            .prepare('SELECT 1 FROM snippet WHERE keyword_mac = ? AND id != ?')
+            .get(db.mac('keyword', keywordKey(item.keyword)), id) &&
+          this.deps.aliasOwner(item.keyword) === null
+            ? item.keyword
+            : null;
+        const sealed = {
+          name: db.seal(item.name),
+          keyword: keyword === null ? null : db.seal(keyword),
+          mac: keyword === null ? null : db.mac('keyword', keywordKey(keyword)),
+          body: db.seal(item.text),
+          tags: sealTags(db, snippetTags(item.tags)),
+          format: item.format === 'plain' ? null : item.format,
+        };
+        if (was) {
+          db.sql
+            .prepare(
+              `UPDATE snippet SET name = ?, keyword = ?, keyword_mac = ?,
+                 body = ?, tags = ?, format = ?, updated = ? WHERE id = ?`,
+            )
+            .run(
+              sealed.name,
+              sealed.keyword,
+              sealed.mac,
+              sealed.body,
+              sealed.tags,
+              sealed.format,
+              changed,
+              id,
+            );
+        } else {
+          db.sql
+            .prepare(
+              `INSERT INTO snippet
+                 (id, name, keyword, keyword_mac, body, tags, format, created,
+                  updated)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              id,
+              sealed.name,
+              sealed.keyword,
+              sealed.mac,
+              sealed.body,
+              sealed.tags,
+              sealed.format,
+              item.created || changed,
+              changed,
+            );
+        }
+      }),
+    );
+  }
+
+  /** Deletes one from the database, the launcher's list and what it learnt
+   *  of it; one that isn't there is no matter. Counted as a change. */
+  async folderRemove(id: string): Promise<void> {
+    const gone = await this.withDb(false, (db) =>
+      db.transaction(() => {
+        const run = db.sql.prepare('DELETE FROM snippet WHERE id = ?').run(id);
+        if (Number(run.changes) === 0) return false;
+        countChange(db.sql, 'snippet');
+        return true;
+      }),
+    );
+    // Asked twice, through the folder and then directly, it is forgotten
+    // once: what the launcher learnt goes with the snippet itself.
+    if (!gone && !this.entries.has(id)) return;
+    this.entries.delete(id);
+    this.handed.delete(snippetItemId(id));
+    this.deps.forget(snippetItemId(id));
+    this.refresh();
+  }
+
+  /**
+   * The launcher's list of `ids`, or of every snippet for null, made from
+   * the database to one side: what puts it in place neither fails nor
+   * waits. Nothing is made while the launcher is off, as nothing is held.
+   */
+  async folderList(ids: ReadonlySet<string> | null): Promise<() => void> {
+    const db = this.db;
+    if (!this.on || !db) return () => {};
+    const rows = (
+      ids === null
+        ? db.sql
+            .prepare(
+              'SELECT id, name, keyword, tags, format, created, updated, used FROM snippet',
+            )
+            .all()
+        : [...ids].flatMap((id) =>
+            db.sql
+              .prepare(
+                `SELECT id, name, keyword, tags, format, created, updated,
+                     used FROM snippet WHERE id = ?`,
+              )
+              .all(id),
+          )
+    ) as {
+      id: string;
+      name: Uint8Array;
+      keyword: Uint8Array | null;
+      tags: Uint8Array | null;
+      format: string | null;
+      created: number;
+      updated: number;
+      used: number;
+    }[];
+    const made = new Map<string, Entry>();
+    for (const row of rows) {
+      made.set(row.id, {
+        id: row.id,
+        name: db.unseal(row.name).toString(),
+        keyword: row.keyword ? db.unseal(row.keyword).toString() : null,
+        tags: row.tags ? readTags(db.unseal(row.tags).toString()) : [],
+        format: isSnippetFormat(row.format) ? row.format : 'plain',
+        created: row.created,
+        updated: row.updated,
+        used: row.used,
+      });
+    }
+    return () => {
+      // Let go of, or opened again, meanwhile: nothing is put back.
+      if (this.db !== db) return;
+      if (ids === null) this.entries.clear();
+      for (const id of ids ?? []) {
+        if (!made.has(id)) this.entries.delete(id);
+      }
+      for (const [id, entry] of made) this.entries.set(id, entry);
+      this.refresh();
+    };
+  }
+
+  /** Takes one out of the launcher's list at once. */
+  folderDrop(id: string): void {
+    if (!this.entries.delete(id)) return;
+    this.handed.delete(snippetItemId(id));
+    this.refresh();
+  }
+
+  /** The ids the launcher's list holds now. */
+  folderListed(): ReadonlySet<string> {
+    return new Set(this.entries.keys());
   }
 
   // ---- Importing
@@ -1192,6 +1456,11 @@ export class Snippets {
     });
     for (const entry of added) this.entries.set(entry.id, entry);
     this.refresh();
+    tellChanged(
+      this.folder,
+      'snippet',
+      added.map(({ id }) => id),
+    );
     skipped.sort((a, b) => a.at - b.at);
     const listed = skipped.slice(0, LISTED_LEFT_OUT);
     const more = skipped.length - listed.length;
