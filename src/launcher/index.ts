@@ -489,6 +489,10 @@ import { WhatsUsing } from './features/whatsUsing';
 import { whatsUsingFeature } from './system/whatsUsing';
 import { readDisks } from '../system/disks';
 import { BackUpNow } from './features/backUpNow';
+import {
+  type FolderCommandsDeps,
+  OfflaneFolderCommands,
+} from './features/offlaneFolder';
 import { backUpNowFeature } from './system/backUpNow';
 import { SecurityCheckList } from './features/securityCheck';
 import { securityCheckFeature } from './system/securityCheck';
@@ -784,6 +788,9 @@ export interface LauncherServiceDeps {
    *  keep out of. File search lists its results, and leaves out what
    *  Offlane writes in it. */
   offlaneFolder?: Pick<OfflaneFolderInUse, 'now' | 'inSupport' | 'leftAlone'>;
+  /** The Offlane folder's service, for its commands and the line said
+   *  when it needs something. */
+  folderCommands?: FolderCommandsDeps;
   /** Every file downloads and tools made that is still there. */
   savedFiles: () => string[];
   /** Keeps a file's path by a token, for opening it in a tool. */
@@ -1330,6 +1337,8 @@ export function createLauncherService(
   let on = false;
   /** What a notification couldn't say. */
   let unsaid: string | null = null;
+  const folderCommands =
+    deps.folderCommands && new OfflaneFolderCommands(deps.folderCommands);
   /** The installed apps, while the launcher is on. */
   let apps: AppIndex | null = null;
   /** Where its caches and its database are. */
@@ -4497,6 +4506,7 @@ export function createLauncherService(
     externalTools: deps.externalTools,
     manager: deps.manager,
     getSaveFolder: deps.getSaveFolder,
+    ...(folderCommands && { folderCommands }),
     ...(deps.cleared && { cleared: deps.cleared }),
     accounts: () => deps.accounts?.() ?? false,
     store,
@@ -5925,7 +5935,10 @@ export function createLauncherService(
       holding.resume();
       if (holding.asksFinder()) void copiedFiles.look(finder.look());
       void copied.look();
-      if (unsaid) sendContext({ note: unsaid });
+      // One note a show: what a notification couldn't say first, and what
+      // the Offlane folder needs at a later show.
+      const note = unsaid ?? folderCommands?.lineOnShow() ?? null;
+      if (note) sendContext({ note });
       unsaid = null;
       jobsThrottle.flush();
       return kept;

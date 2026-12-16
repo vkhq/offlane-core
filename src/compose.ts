@@ -1955,6 +1955,12 @@ export function composeCore(options: ComposeOptions): Core {
         getSaveFolder: () => settings.get().downloadDir,
         cleared: inCaptures,
         offlaneFolder,
+        // Its commands ask the folder's service, made just below, only once
+        // they are run or the panel shows.
+        folderCommands: {
+          view: () => folderService.view(),
+          saveNow: () => folderService.saveNow(),
+        },
         appSettings: {
           get: () => ({ ...settings.get() }),
           defaults: () => ({ ...defaultSettings(electron.app.downloads) }),
