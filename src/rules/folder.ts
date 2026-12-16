@@ -14,7 +14,12 @@ import type { FolderRules } from './watcher';
 
 type Kept = Pick<
   FolderRules,
-  'folderIds' | 'folderRead' | 'folderTakeIn' | 'folderRemove' | 'tellFolder'
+  | 'folderIds'
+  | 'folderRead'
+  | 'folderTakeIn'
+  | 'folderRemove'
+  | 'folderShown'
+  | 'tellFolder'
 >;
 
 export interface RulesKindDeps {
@@ -24,7 +29,8 @@ export interface RulesKindDeps {
 
 /** Folder rules as a kind of the Offlane folder. They are few, so they
  *  count no changes and are compared at every start; their list is the
- *  rules held, which one taken in joins as it is kept. */
+ *  rules held, which list one taken in once everything taken in is put
+ *  in place, at once. */
 export function rulesKind(rules: Kept, deps: RulesKindDeps): ListedKind {
   return {
     kind: 'rule',
@@ -49,6 +55,7 @@ export function rulesKind(rules: Kept, deps: RulesKindDeps): ListedKind {
     search: new WorkingIds({
       list: () => rules.folderIds(),
       has: async (id) => (await rules.folderRead(id)) !== null,
+      shown: (ids) => rules.folderShown(ids),
     }),
   };
 }

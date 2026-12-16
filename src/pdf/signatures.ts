@@ -121,6 +121,9 @@ export class SignatureStore {
   /** Told of each signature kept or deleted, while an Offlane folder is
    *  used. */
   private folder: FolderTold | null = null;
+  /** Signatures taken in from the Offlane folder and not yet put in place
+   *  with the rest: kept, but not listed. */
+  private readonly unshown = new Set<string>();
 
   constructor(private readonly deps: SignatureDeps) {}
 
@@ -200,17 +203,18 @@ export class SignatureStore {
    *  deleted through the Offlane folder first, while one is used, so it is
    *  noted there before it goes here. */
   async remove(rawId: unknown): Promise<SignatureList> {
+    let note: string | null = null;
     if (this.folder && isSignatureId(rawId) && !this.session.has(rawId)) {
       try {
         // The folder deletes it here in a turn of its own; the turn below
         // then finds it gone.
-        await deleteThrough(this.folder, 'signature', rawId, () => {});
+        note = await deleteThrough(this.folder, 'signature', rawId, () => {});
       } catch (error) {
         if (error instanceof SignatureError) throw error;
         throw new SignatureError(FAILED.delete);
       }
     }
-    return this.inTurn('delete', async () => {
+    const list = await this.inTurn('delete', async () => {
       const id = checkId(rawId);
       const loaded = await this.load();
       if (this.session.delete(id)) return this.listNow(loaded);
@@ -224,6 +228,7 @@ export class SignatureStore {
       }
       return this.listNow(loaded);
     });
+    return note ? { ...list, folderNote: note } : list;
   }
 
   /**
@@ -234,6 +239,7 @@ export class SignatureStore {
   erase(): Promise<void> {
     return this.inTurn('delete', async () => {
       this.session.clear();
+      this.unshown.clear();
       // Waits for loading under way, so it doesn't write after this.
       await this.loaded?.catch(() => null);
       this.loaded = null;
@@ -340,7 +346,15 @@ export class SignatureStore {
         throw error;
       }
       loaded.entries = entries;
+      // Listed at the swap, with everything else taken in.
+      this.unshown.add(id);
     });
+  }
+
+  /** Lists the signatures taken in that are put in place now, every one
+   *  for null, at once. */
+  folderShown(ids: ReadonlySet<string> | null): void {
+    for (const id of ids ?? [...this.unshown]) this.unshown.delete(id);
   }
 
   /** Deletes a signature kept on this Mac; one that isn't is no matter. */
@@ -352,6 +366,7 @@ export class SignatureStore {
       if (entries.length === loaded.entries.length) return;
       await this.writeIndex(loaded.key, entries);
       loaded.entries = entries;
+      this.unshown.delete(id);
       await this.removeFile(`${id}${SUFFIX}`);
     });
   }
@@ -392,7 +407,9 @@ export class SignatureStore {
 
   private listNow(loaded: Loaded): SignatureList {
     const kept = loaded.keeps
-      ? loaded.entries.map((entry) => ({ ...entry, kept: true }))
+      ? loaded.entries
+          .filter((entry) => !this.unshown.has(entry.id))
+          .map((entry) => ({ ...entry, kept: true }))
       : [];
     const session = [...this.session.values()].map(({ entry }) => ({
       ...entry,

@@ -275,7 +275,7 @@ describe('the bin', () => {
     await assert.rejects(pad.get(one.id), /isn’t there/);
     await pad.remove(two.id);
     await pad.remove(three.id);
-    assert.equal(await pad.emptyBin(), 2);
+    assert.deepEqual(await pad.emptyBin(), { deleted: 2, note: null });
     assert.deepEqual((await pad.list({ bin: true, limit: 5 })).pages, []);
   });
 });

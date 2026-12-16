@@ -85,6 +85,9 @@ const newId = () => randomBytes(16).toString('hex');
 export class RecipeStore {
   private db: LauncherDb | null = null;
   private readonly entries = new Map<string, Entry>();
+  /** Recipes taken in from the Offlane folder and not yet put in place
+   *  with the rest: for each, what is shown meanwhile, or null for none. */
+  private readonly unshown = new Map<string, Entry | null>();
   private problem: string | null = null;
   private opening: Promise<LauncherDb | null> | null = null;
   /** Told when the recipes kept, or how much each was used, change. */
@@ -131,6 +134,7 @@ export class RecipeStore {
   private drop(): void {
     this.db = null;
     this.entries.clear();
+    this.unshown.clear();
     this.problem = null;
   }
 
@@ -192,6 +196,7 @@ export class RecipeStore {
       return null;
     }
     this.entries.clear();
+    this.unshown.clear();
     for (const entry of entries) this.entries.set(entry.recipe.id, entry);
     this.db = db;
     return db;
@@ -223,7 +228,7 @@ export class RecipeStore {
   /** Every recipe, most used first, then by name. */
   async list(): Promise<RecipeSummary[]> {
     await this.ready(false);
-    return [...this.entries.values()]
+    return this.shown()
       .map((entry) => this.summaryOf(entry))
       .sort((a, b) => b.used - a.used || a.name.localeCompare(b.name));
   }
@@ -255,10 +260,25 @@ export class RecipeStore {
     return [...this.entries.values()].map(({ recipe }) => recipe);
   }
 
+  /** One recipe as the person sees it now. */
   private need(id: string): Entry {
-    const entry = isRecipeId(id) ? this.entries.get(id) : undefined;
+    if (!isRecipeId(id)) throw new Error(RECIPE_MISSING);
+    const entry = this.unshown.has(id)
+      ? this.unshown.get(id)
+      : this.entries.get(id);
     if (!entry) throw new Error(RECIPE_MISSING);
     return entry;
+  }
+
+  /** Every recipe as the person sees it now: one taken in from the folder
+   *  shows once everything taken in is put in place at once. */
+  private shown(): Entry[] {
+    const shown: Entry[] = [];
+    for (const [id, entry] of this.entries) {
+      const seen = this.unshown.has(id) ? this.unshown.get(id) : entry;
+      if (seen) shown.push(seen);
+    }
+    return shown;
   }
 
   // ---- Changing
@@ -319,6 +339,8 @@ export class RecipeStore {
       updated: now,
       used: before?.used ?? 0,
     });
+    // The person's own change shows at once.
+    this.unshown.delete(recipe.id);
     this.changed();
     tellChanged(this.folder, 'recipe', [recipe.id]);
     return recipe;
@@ -439,6 +461,7 @@ export class RecipeStore {
           });
           changed.push(recipe.id);
           this.entries.set(recipe.id, { ...kept, recipe, updated: now });
+          this.unshown.delete(recipe.id);
           said.replaced += 1;
         }
         continue;
@@ -539,6 +562,11 @@ export class RecipeStore {
       updated: changed,
       used: before?.used ?? 0,
     });
+    // Shown at the swap, with everything else taken in; until then, as it
+    // was before the first of them.
+    if (!this.unshown.has(recipe.id)) {
+      this.unshown.set(recipe.id, before ?? null);
+    }
   }
 
   /** Deletes a recipe here; one that isn't here is no matter. Counted as a
@@ -550,6 +578,7 @@ export class RecipeStore {
       const gone = db.sql.prepare('DELETE FROM recipe WHERE id = ?').run(id);
       if (Number(gone.changes) > 0) countChange(db.sql, 'recipe');
     });
+    this.unshown.delete(id);
     if (this.entries.delete(id)) this.changed();
   }
 
@@ -559,8 +588,13 @@ export class RecipeStore {
     return this.entries.has(id);
   }
 
-  /** Tells those listening that recipes taken in are in place now. */
-  folderShown(): void {
-    this.changed();
+  /** Shows the recipes taken in that are put in place now, every one for
+   *  null, at once, and tells those listening. */
+  folderShown(ids: ReadonlySet<string> | null): void {
+    let shown = false;
+    for (const id of ids ?? [...this.unshown.keys()]) {
+      shown = this.unshown.delete(id) || shown;
+    }
+    if (shown) this.changed();
   }
 }

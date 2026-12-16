@@ -24,6 +24,7 @@ type Kept = Pick<
   | 'folderList'
   | 'folderDrop'
   | 'folderListed'
+  | 'folderWanted'
   | 'tellFolder'
 >;
 
@@ -51,6 +52,7 @@ export function snippetsKind(snippets: Kept): ListedKind {
       prepare: (ids) => snippets.folderList(ids),
       drop: (id) => snippets.folderDrop(id),
       ids: () => snippets.folderListed(),
+      wanted: () => snippets.folderWanted(),
     },
   };
 }

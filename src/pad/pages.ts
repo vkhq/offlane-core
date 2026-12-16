@@ -476,13 +476,15 @@ export class Pad {
     if (before.deleted !== null) {
       throw new Error('That page is in the bin. Put it back to pin it.');
     }
+    // A change like any other, so the time saved with it says so.
+    const now = Math.max(this.now(), before.updated + 1);
     db.transaction(() => {
       db.sql
-        .prepare('UPDATE pad_page SET pinned = ? WHERE id = ?')
-        .run(pinned ? 1 : 0, id);
+        .prepare('UPDATE pad_page SET pinned = ?, updated = ? WHERE id = ?')
+        .run(pinned ? 1 : 0, now, id);
       countChange(db.sql, 'pad');
     });
-    const entry = { ...before, pinned };
+    const entry = { ...before, pinned, updated: now };
     this.entries.set(id, entry);
     tellChanged(this.folder, 'pad', [id]);
     return summary(entry);
@@ -502,59 +504,71 @@ export class Pad {
     const db = await this.ready(false);
     const before = this.need(id);
     if (!db) throw new Error(PAGE_MISSING);
+    const now = Math.max(this.now(), before.updated + 1);
     db.transaction(() => {
       db.sql
-        .prepare('UPDATE pad_page SET deleted = ? WHERE id = ?')
-        .run(deleted, id);
+        .prepare('UPDATE pad_page SET deleted = ?, updated = ? WHERE id = ?')
+        .run(deleted, now, id);
       countChange(db.sql, 'pad');
     });
-    const entry = { ...before, deleted };
+    const entry = { ...before, deleted, updated: now };
     this.entries.set(id, entry);
     tellChanged(this.folder, 'pad', [id]);
     return summary(entry);
   }
 
-  /** Deletes a page in the bin for good, with its pictures. */
-  async purge(id: string): Promise<void> {
+  /** Deletes a page in the bin for good, with its pictures; what the
+   *  person is told where it couldn't be noted for the Offlane folder. */
+  async purge(id: string): Promise<string | null> {
     const db = await this.ready(false);
     const entry = this.need(id);
     if (!db) throw new Error(PAGE_MISSING);
     if (entry.deleted === null) {
       throw new Error('Only a page in the bin can be deleted for good');
     }
-    await this.purgeAll(db, [id]);
+    return this.purgeAll(db, [id]);
   }
 
-  /** Deletes every page in the bin for good; how many went. */
-  async emptyBin(): Promise<number> {
+  /** Deletes every page in the bin for good: how many went, and what the
+   *  person is told where one couldn't be noted for the Offlane folder. */
+  async emptyBin(): Promise<{ deleted: number; note: string | null }> {
     const db = await this.ready(false);
-    if (!db) return 0;
+    if (!db) return { deleted: 0, note: null };
     const ids = [...this.entries.values()]
       .filter(({ deleted }) => deleted !== null)
       .map(({ id }) => id);
-    await this.purgeAll(db, ids);
-    return ids.length;
+    const note = await this.purgeAll(db, ids);
+    return { deleted: ids.length, note };
   }
 
   /**
    * Deletes pages and their pictures, rows and files, and what the
    * launcher learnt of them: each through the Offlane folder, while one is
    * used, so it is noted there before it goes here; its pictures first.
+   * Gives what the person is told where one couldn't be noted: the same
+   * for each, so once.
    */
-  private async purgeAll(db: LauncherDb, ids: string[]): Promise<void> {
+  private async purgeAll(
+    db: LauncherDb,
+    ids: string[],
+  ): Promise<string | null> {
+    let note: string | null = null;
     for (const id of ids) {
       const pictures = db.sql
         .prepare('SELECT id FROM pad_picture WHERE page = ?')
         .all(id) as { id: string }[];
       for (const picture of pictures) {
-        await deleteThrough(this.folder, 'padPicture', picture.id, () =>
-          this.removePicture(db, picture.id),
-        );
+        note =
+          (await deleteThrough(this.folder, 'padPicture', picture.id, () =>
+            this.removePicture(db, picture.id),
+          )) ?? note;
       }
-      await deleteThrough(this.folder, 'pad', id, () =>
-        this.removePage(db, id),
-      );
+      note =
+        (await deleteThrough(this.folder, 'pad', id, () =>
+          this.removePage(db, id),
+        )) ?? note;
     }
+    return note;
   }
 
   /** Deletes one page's row, and what is held and learnt of it; one gone
@@ -872,6 +886,16 @@ export class Pad {
     if (!db) return;
     if (kind === 'pad') this.removePage(db, id);
     else await this.removePicture(db, id);
+  }
+
+  /** The pages Pad's list is to hold now: none while it is closed, as it
+   *  holds none then. */
+  async folderWanted(): Promise<string[]> {
+    const db = this.db;
+    if (!db) return [];
+    return (
+      db.sql.prepare('SELECT id FROM pad_page').all() as { id: string }[]
+    ).map(({ id }) => id);
   }
 
   /**

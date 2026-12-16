@@ -34,7 +34,8 @@ export interface RecipesKindDeps {
 }
 
 /** Recipes as a kind of the Offlane folder. Their list is the store's own,
- *  which a recipe taken in joins as it is kept. */
+ *  which shows a recipe taken in once everything taken in is put in
+ *  place, at once. */
 export function recipesKind(store: Kept, deps: RecipesKindDeps): ListedKind {
   return {
     kind: 'recipe',
@@ -62,7 +63,7 @@ export function recipesKind(store: Kept, deps: RecipesKindDeps): ListedKind {
     search: new WorkingIds({
       list: () => store.folderIds(),
       has: (id) => store.folderHas(id),
-      shown: () => store.folderShown(),
+      shown: (ids) => store.folderShown(ids),
     }),
   };
 }

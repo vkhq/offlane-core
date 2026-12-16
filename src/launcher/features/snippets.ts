@@ -1332,6 +1332,16 @@ export class Snippets {
     this.refresh();
   }
 
+  /** The snippets the launcher's list is to hold now: none while it is
+   *  off, as it holds none then. */
+  async folderWanted(): Promise<string[]> {
+    const db = this.db;
+    if (!this.on || !db) return [];
+    return (
+      db.sql.prepare('SELECT id FROM snippet').all() as { id: string }[]
+    ).map(({ id }) => id);
+  }
+
   /**
    * The launcher's list of `ids`, or of every snippet for null, made from
    * the database to one side: what puts it in place neither fails nor

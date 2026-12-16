@@ -190,9 +190,11 @@ export function recipeMethods(
       name: 'recipes.remove',
       scope: 'launcher',
       params: byId,
-      run: async (_ctx, { id }) => {
-        await store.remove(id);
-        return {};
+      // `folderNote` says so where the deletion couldn't be noted for the
+      // Offlane folder; it is made all the same.
+      run: async (_ctx, { id }): Promise<{ folderNote?: string }> => {
+        const note = await store.remove(id);
+        return note ? { folderNote: note } : {};
       },
     }),
     // Reads a recipe from a file the person chose, to show before it is

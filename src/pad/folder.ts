@@ -29,6 +29,7 @@ type Kept = Pick<
   | 'folderList'
   | 'folderDrop'
   | 'folderListed'
+  | 'folderWanted'
   | 'tellFolder'
 >;
 
@@ -56,6 +57,7 @@ export function padPagesKind(pad: Kept): ListedKind {
       prepare: (ids) => pad.folderList(ids),
       drop: (id) => pad.folderDrop(id),
       ids: () => pad.folderListed(),
+      wanted: () => pad.folderWanted(),
     },
   };
 }

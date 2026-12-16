@@ -111,8 +111,9 @@ export class WorkingIds implements SearchList {
     private readonly working: {
       list(): Promise<readonly string[]>;
       has(id: string): Promise<boolean>;
-      /** Told once what was taken in is put in place, to show it. */
-      shown?(): void;
+      /** Told as items are put in place, all of them for null: one taken
+       *  in shows then, with the rest taken in, never before. */
+      shown?(ids: ReadonlySet<string> | null): void;
     },
   ) {}
 
@@ -122,7 +123,7 @@ export class WorkingIds implements SearchList {
       const all = new Set(await working.list());
       return () => {
         this.#ids = all;
-        working.shown?.();
+        working.shown?.(null);
       };
     }
     const here = new Map<string, boolean>();
@@ -132,7 +133,7 @@ export class WorkingIds implements SearchList {
         if (has) this.#ids.add(id);
         else this.#ids.delete(id);
       }
-      working.shown?.();
+      working.shown?.(ids);
     };
   }
 

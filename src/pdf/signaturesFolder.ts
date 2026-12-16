@@ -17,6 +17,7 @@ import type { SignatureStore } from './signatures';
 type Kept = Pick<
   SignatureStore,
   | 'folderIds'
+  | 'folderShown'
   | 'folderHas'
   | 'folderRead'
   | 'folderTakeIn'
@@ -26,7 +27,8 @@ type Kept = Pick<
 
 /** Saved signatures as a kind of the Offlane folder. They are few, so they
  *  count no changes and are compared at every start; their list is the
- *  store's own, which one taken in joins as it is kept. */
+ *  store's own, which lists one taken in once everything taken in is put
+ *  in place, at once. */
 export function signaturesKind(store: Kept): ListedKind {
   return {
     kind: 'signature',
@@ -51,6 +53,7 @@ export function signaturesKind(store: Kept): ListedKind {
     search: new WorkingIds({
       list: () => store.folderIds(),
       has: (id) => store.folderHas(id),
+      shown: (ids) => store.folderShown(ids),
     }),
   };
 }

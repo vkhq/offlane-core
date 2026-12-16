@@ -48,6 +48,9 @@ export interface SignatureList {
   items: SignatureInfo[];
   keeps: boolean;
   note: string | null;
+  /** After a deletion: says so where it couldn't be noted for the Offlane
+   *  folder. It is deleted all the same. */
+  folderNote?: string;
 }
 
 /** What the page sends to keep a new signature. */

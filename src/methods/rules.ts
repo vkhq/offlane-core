@@ -101,9 +101,11 @@ export function ruleMethods(deps: RuleMethodsDeps): Method<unknown, unknown>[] {
       name: 'rules.remove',
       scope: 'launcher',
       params: (raw) => ({ id: idOf(fields(raw, ['id']).id) }),
-      run: async (_ctx, { id }) => {
-        await rules.remove(id);
-        return {};
+      // `folderNote` says so where the deletion couldn't be noted for the
+      // Offlane folder; it is made all the same.
+      run: async (_ctx, { id }): Promise<{ folderNote?: string }> => {
+        const note = await rules.remove(id);
+        return note ? { folderNote: note } : {};
       },
     }),
     // Pauses every rule, or carries on.

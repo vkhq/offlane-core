@@ -52,6 +52,10 @@ export interface SearchList {
   drop(id: string): void;
   /** The ids the list holds now. */
   ids(): ReadonlySet<string>;
+  /** The ids the list is to hold now, where that isn't every item kept: a
+   *  list made only while its part is open holds none while it is closed.
+   *  Check Folder compares the list with these. */
+  wanted?(): Promise<Iterable<string>>;
 }
 
 /** A kind as it joins: as it joins the folder's owner, with its list. */
@@ -464,10 +468,10 @@ export class FolderInStep {
       for (const [kind, part] of this.#kinds) {
         try {
           if (count) {
-            differ += differences(
-              part.search.ids(),
-              new Set(await part.list()),
-            );
+            const wanted = part.search.wanted
+              ? await part.search.wanted()
+              : await part.list();
+            differ += differences(part.search.ids(), new Set(wanted));
           }
           puts.push(await part.search.prepare(null));
         } catch (error) {

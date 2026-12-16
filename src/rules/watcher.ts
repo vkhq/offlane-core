@@ -298,6 +298,9 @@ const plain = (error: unknown, otherwise: string): string => {
 export class FolderRules extends EventEmitter<{ changed: [] }> {
   private state: RulesState = emptyState();
   private readonly live = new Map<string, Live>();
+  /** Rules taken in from the Offlane folder and not yet put in place with
+   *  the rest: kept, but not listed. */
+  private readonly unshown = new Set<string>();
   private placed = new Set<string>();
   private loaded: Promise<void> | null = null;
   /** Why the kept rules couldn't be read, while they can't. */
@@ -459,6 +462,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     this.dirty?.();
     this.dirty = null;
     this.live.clear();
+    this.unshown.clear();
     this.byRun.clear();
     this.placed.clear();
     this.state = emptyState();
@@ -983,7 +987,9 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     if (this.problem) throw new Error(this.problem);
     return {
       paused: this.state.paused,
-      rules: [...this.live.values()].map((live) => this.view(live)),
+      rules: [...this.live.values()]
+        .filter((live) => !this.unshown.has(live.kept.rule.id))
+        .map((live) => this.view(live)),
     };
   }
 
@@ -1172,6 +1178,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       live.running = before.running;
       for (const id of live.running.keys()) this.byRun.set(id, live);
     }
+    // The person's own change shows at once.
+    this.unshown.delete(rule.id);
     this.keep();
     this.emit(CHANGED);
     tellChanged(this.folder, 'rule', [rule.id]);
@@ -1246,8 +1254,19 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       },
       new Set(),
     );
+    // Listed at the swap, with everything else taken in.
+    this.unshown.add(rule.id);
     this.keep();
-    this.emit(CHANGED);
+  }
+
+  /** Lists the rules taken in that are put in place now, every one for
+   *  null, at once. */
+  folderShown(ids: ReadonlySet<string> | null): void {
+    let shown = false;
+    for (const id of ids ?? [...this.unshown]) {
+      shown = this.unshown.delete(id) || shown;
+    }
+    if (shown) this.emit(CHANGED);
   }
 
   /** Deletes a rule here; one that isn't here is no matter. */
@@ -1257,6 +1276,7 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     if (!live) return;
     this.sleep(live);
     this.live.delete(id);
+    this.unshown.delete(id);
     // Its runs under way are still logged as they end, with Undo.
     this.keep();
     this.emit(CHANGED);

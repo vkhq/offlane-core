@@ -233,20 +233,26 @@ export function padMethods(deps: PadMethodsDeps): Method<unknown, unknown>[] {
       params: byId,
       run: (_ctx, { id }): Promise<PadSummary> => pad.restore(id),
     }),
-    // For good, with its pictures: only a page in the bin.
+    // For good, with its pictures: only a page in the bin. `folderNote`
+    // says so where it couldn't be noted for the Offlane folder; it is
+    // deleted all the same.
     defineMethod({
       name: 'pad.purge',
       scope: 'launcher',
       params: byId,
-      run: async (_ctx, { id }): Promise<void> => pad.purge(id),
+      run: async (_ctx, { id }): Promise<{ folderNote?: string }> => {
+        const note = await pad.purge(id);
+        return note ? { folderNote: note } : {};
+      },
     }),
     defineMethod({
       name: 'pad.emptyBin',
       scope: 'launcher',
       params: (raw) => void fields(raw, []),
-      run: async (): Promise<{ deleted: number }> => ({
-        deleted: await pad.emptyBin(),
-      }),
+      run: async (): Promise<{ deleted: number; folderNote?: string }> => {
+        const { deleted, note } = await pad.emptyBin();
+        return note ? { deleted, folderNote: note } : { deleted };
+      },
     }),
     // A picture for a page, sent in parts: this says its kind and size, and
     // answers the id the parts are sent to.

@@ -23,6 +23,8 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import sharp from 'sharp';
 
+import { localOwner } from '../../../shared/core/owner';
+import { scopesFor } from '../../../shared/core/principal';
 import type { Fields } from '../../../shared/folder/envelope';
 import type { Kind } from '../../../shared/folder/kinds';
 import {
@@ -41,8 +43,10 @@ import { KEY_LOCK, QUIT_SAVE_MS } from '../../../shared/folder/saving';
 import { padPictureRef } from '../../../shared/launcher/pad';
 import type { Recipe } from '../../../shared/recipes/types';
 import type { FolderRule } from '../../../shared/rules/types';
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
 import { FolderCatalogue } from '../../../src/folder/catalogue';
-import { FolderInStep } from '../../../src/folder/inStep';
+import { FolderInStep, REMOVING_FILE } from '../../../src/folder/inStep';
 import { FOLDER_KEY_BYTES, lockFolderKey } from '../../../src/folder/key';
 import { lockFile } from '../../../src/folder/lockedFile';
 import { makeFolder } from '../../../src/folder/place';
@@ -54,6 +58,10 @@ import { Snippets } from '../../../src/launcher/features/snippets';
 import { joinSnippets } from '../../../src/launcher/features/snippetsFolder';
 import type { Clock } from '../../../src/launcher/scheduler';
 import { Views } from '../../../src/launcher/views';
+import { addPadMethods } from '../../../src/methods/pad';
+import { addRecipeMethods } from '../../../src/methods/recipes';
+import { addRuleMethods } from '../../../src/methods/rules';
+import { addSignatureMethods } from '../../../src/methods/signatures';
 import { joinPad } from '../../../src/pad/folder';
 import { Pad } from '../../../src/pad/pages';
 import { reencodePng, SignatureStore } from '../../../src/pdf/signatures';
@@ -244,6 +252,7 @@ async function aMac(
     saver,
     inStep,
     reads,
+    notes,
     forgotten,
     hooks,
     /** Waits for the owner and the lists to settle. */
@@ -1048,5 +1057,198 @@ describe('checking what is read from the folder', () => {
       checkSignatureItem(id, { ...value, png: picture(10).toString('base64') }),
       null,
     );
+  });
+});
+
+describe('what the person sees', () => {
+  /** The core's methods on one Mac's stores, called as the app calls them. */
+  function methodsOf(mac: Mac) {
+    const registry = new Registry({ hidden: [] });
+    addRecipeMethods(registry, {
+      store: mac.recipes,
+      fileOfToken: () => null,
+      saveFolder: () => path.join(home, 'Out'),
+    });
+    addRuleMethods(registry, { rules: mac.rules });
+    addSignatureMethods(registry, { store: mac.signatures });
+    addPadMethods(registry, { pad: mac.pad });
+    const principal = { kind: 'app' } as const;
+    const app: CallContext = {
+      principal,
+      scopes: scopesFor(principal),
+      owner: localOwner(1),
+      signal: new AbortController().signal,
+      audit: () => {},
+      binary: () => {},
+    };
+    return async <T>(name: string, params?: unknown): Promise<T> => {
+      const outcome = await registry.call(name, app, params);
+      assert.ok('result' in outcome, `${name}: ${JSON.stringify(outcome)}`);
+      return outcome.result as T;
+    };
+  }
+
+  test('a deletion that couldn’t be noted is made, and said where it was made', async () => {
+    await setPassword();
+    const a = await aMac('a');
+    await a.start();
+    const call = methodsOf(a);
+    const kept = await a.recipes.save({ ...recipe(''), id: undefined });
+    const other = await a.recipes.save({ ...recipe(''), id: undefined });
+    const saved = await a.rules.save({
+      v: 1,
+      on: false,
+      folder: path.join(home, 'Downloads'),
+      match: {},
+      recipeId: kept.id,
+      original: 'keep',
+    });
+    const rule = (saved as { rule: FolderRule }).rule;
+    const signature = await a.signatures.add({
+      label: 'Me',
+      kind: 'drawn',
+      png: await signaturePng(),
+      keep: true,
+    });
+    const pages = [];
+    for (const text of ['One', 'Two', 'Three']) {
+      const page = await a.pad.create({ text });
+      await a.pad.remove(page.id);
+      pages.push(page.id);
+    }
+    await a.pass(12_000);
+    // Noted as ever: nothing more is said.
+    assert.deepEqual(await call('recipes.remove', { id: other.id }), {});
+    assert.deepEqual(await call('pad.purge', { id: pages[0] }), {});
+
+    // The note of deletions can't be written now.
+    await mkdir(path.join(a.notes, REMOVING_FILE, 'in-the-way'), {
+      recursive: true,
+    });
+    const said = /couldn’t be noted on this Mac/;
+    const ofRule = await call<{ folderNote?: string }>('rules.remove', {
+      id: rule.id,
+    });
+    assert.match(ofRule.folderNote ?? '', said);
+    const ofRecipe = await call<{ folderNote?: string }>('recipes.remove', {
+      id: kept.id,
+    });
+    assert.match(ofRecipe.folderNote ?? '', said);
+    const ofSignature = await call<{ folderNote?: string; items: unknown[] }>(
+      'signatures.remove',
+      { id: signature.id },
+    );
+    assert.match(ofSignature.folderNote ?? '', said);
+    assert.deepEqual(ofSignature.items, []);
+    const ofPage = await call<{ folderNote?: string }>('pad.purge', {
+      id: pages[1],
+    });
+    assert.match(ofPage.folderNote ?? '', said);
+    const ofBin = await call<{ deleted: number; folderNote?: string }>(
+      'pad.emptyBin',
+    );
+    assert.equal(ofBin.deleted, 1);
+    assert.match(ofBin.folderNote ?? '', said);
+
+    // Each is deleted all the same, here and from the folder.
+    await a.pass(12_000);
+    assert.deepEqual(await a.recipes.list(), []);
+    assert.deepEqual((await a.rules.list()).rules, []);
+    for (const [kind, id] of [
+      ['recipe', kept.id],
+      ['recipe', other.id],
+      ['rule', rule.id],
+      ['signature', signature.id],
+      ...pages.map((id) => ['pad', id]),
+    ] as [Kind, string][]) {
+      assert.equal(await exists(fileOf(kind, id)), false, `${kind} ${id}`);
+    }
+  });
+
+  test('pinning or binning a page is a change, with its own time', async () => {
+    await setPassword();
+    const a = await aMac('a');
+    await a.start();
+    const page = await a.pad.create({ text: 'A page' });
+    a.clock.advance(60_000);
+    const pinned = await a.pad.pin(page.id, true);
+    assert.equal(pinned.updated, a.clock.now());
+    assert.equal((await a.pad.folderPage(page.id))?.changed, a.clock.now());
+    a.clock.advance(60_000);
+    const binned = await a.pad.remove(page.id);
+    assert.equal(binned.updated, a.clock.now());
+    assert.equal((await a.pad.folderPage(page.id))?.changed, a.clock.now());
+    a.clock.advance(60_000);
+    const back = await a.pad.restore(page.id);
+    assert.equal(back.updated, a.clock.now());
+  });
+
+  test('Check Folder finds nothing to put right while the launcher is off', async () => {
+    await setPassword();
+    const a = await aMac('a');
+    await a.start();
+    for (const name of ['One', 'Two', 'Three']) {
+      await makeSnippet(a, name, 'text');
+    }
+    await a.pad.create({ text: 'A page' });
+    await a.pass(12_000);
+    assert.equal((await a.inStep.check()).listsPutRight, 0);
+    // Off, its lists hold nothing, as they are meant to.
+    a.snippets.stop();
+    a.pad.stop();
+    assert.equal((await a.inStep.check()).listsPutRight, 0);
+  });
+
+  test('recipes, rules and signatures taken in show only once all are in place', async () => {
+    await setPassword();
+    const a = await aMac('a');
+    await a.start();
+    const kept = await a.recipes.save({ ...recipe(''), id: undefined });
+    await a.recipes.save({ ...recipe(''), id: undefined });
+    await a.rules.save({
+      v: 1,
+      on: false,
+      folder: path.join(home, 'Downloads'),
+      match: {},
+      recipeId: kept.id,
+      original: 'keep',
+    });
+    const png = await signaturePng();
+    for (const label of ['Me', 'Also Me']) {
+      await a.signatures.add({ label, kind: 'drawn', png, keep: true });
+    }
+    await a.pass();
+    await a.quit();
+
+    const b = await aMac('b', { macId: MAC_B });
+    // What is shown just after each is taken in.
+    const seen: string[] = [];
+    const takeRecipe = b.recipes.folderTakeIn.bind(b.recipes);
+    b.recipes.folderTakeIn = async (...args) => {
+      await takeRecipe(...args);
+      seen.push(`recipes ${(await b.recipes.list()).length}`);
+    };
+    const takeRule = b.rules.folderTakeIn.bind(b.rules);
+    b.rules.folderTakeIn = async (...args) => {
+      await takeRule(...args);
+      seen.push(`rules ${(await b.rules.list()).rules.length}`);
+    };
+    const takeSignature = b.signatures.folderTakeIn.bind(b.signatures);
+    b.signatures.folderTakeIn = async (...args) => {
+      await takeSignature(...args);
+      seen.push(`signatures ${(await b.signatures.list()).items.length}`);
+    };
+    await b.saver.useHere();
+    await b.start();
+    assert.deepEqual(seen.toSorted(), [
+      'recipes 0',
+      'recipes 0',
+      'rules 0',
+      'signatures 0',
+      'signatures 0',
+    ]);
+    assert.equal((await b.recipes.list()).length, 2);
+    assert.equal((await b.rules.list()).rules.length, 1);
+    assert.equal((await b.signatures.list()).items.length, 2);
   });
 });
