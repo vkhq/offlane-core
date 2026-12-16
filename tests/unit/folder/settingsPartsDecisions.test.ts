@@ -160,7 +160,15 @@ describe('the proxy, as the folder keeps it', () => {
   });
 
   test('anything that isn’t one is nothing', () => {
-    for (const given of ['', 'not a url', 42, null, undefined]) {
+    for (const given of [
+      '',
+      'not a url',
+      42,
+      null,
+      undefined,
+      // Taken by Settings, with nothing the URL sees as its host.
+      'socks5:me:secret@proxy.example:1080',
+    ]) {
       assert.equal(proxyWithoutPassword(given), '');
     }
   });

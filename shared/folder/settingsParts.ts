@@ -261,6 +261,10 @@ export function proxyWithoutPassword(proxy: unknown): string {
   } catch {
     return '';
   }
+  // One written without `//`, as `socks5:me:secret@host` can be, has no
+  // host the URL can see, so its password can't be taken out: it is kept
+  // as nothing.
+  if (url.host === '') return '';
   url.password = '';
   return url.href.replace(/\/$/, proxy.endsWith('/') ? '/' : '');
 }
