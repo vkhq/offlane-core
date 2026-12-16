@@ -77,6 +77,9 @@ export interface WorkSessionsDeps {
     'runningApps' | 'quitApp' | 'watchAppStarts'
   > | null;
   kept: () => WorkSessionsKept;
+  /** The lists as they are listed, where that may differ from what is
+   *  kept: a folder being taken in shows only once it is all in. */
+  listed?: () => readonly WorkList[];
   keep: (kept: WorkSessionsKept) => void;
   scheduler: Pick<Scheduler, 'schedule' | 'cancel' | 'list'>;
   views: Pick<Views, 'push' | 'pushForm'>;
@@ -473,14 +476,19 @@ export class WorkSessions {
     this.keep({ lists: lists.filter((one) => one !== gone) });
   }
 
+  /** The lists as they are shown. */
+  private lists(): WorkList[] {
+    return [...(this.deps.listed?.() ?? this.deps.kept().lists)];
+  }
+
   // ---- For a face
 
   state(): WorkSessionsState {
-    const { running, lists, history } = this.deps.kept();
+    const { running, history } = this.deps.kept();
     const now = this.now();
     return {
       running: running ? sessionLine(running, now) : null,
-      lists,
+      lists: this.lists(),
       totals: historyTotals(history, now, this.timeZone()),
     };
   }
@@ -504,7 +512,7 @@ export class WorkSessions {
   /** Start Work Session: a form, or the session if one runs. */
   form(): RunResult {
     if (this.running()) return this.view();
-    const lists = this.deps.kept().lists;
+    const lists = this.lists();
     const fields: FormField[] = [
       {
         id: 'goal',

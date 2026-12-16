@@ -52,6 +52,105 @@ const plain = (value: unknown): Fields =>
 
 // ---- Quicklinks
 
+/** Where a quicklink's target is, as far as its own text says. */
+export type TargetPath =
+  /** The path it names, made whole: its `.` and `..` parts followed, and
+   *  cut at its first placeholder, after which anything may be filled in.
+   *  `partial` when the cut falls inside the last part's name. */
+  | { path: string; filled: boolean; partial: boolean }
+  /** Not a file at all: a link to a site or an app. */
+  | 'none'
+  /** One that would be a path but can't be read as one, and so is never
+   *  taken in. */
+  | 'unreadable';
+
+const PLACE_SCHEME = /^(offlane|home|disk|file):/i;
+
+/**
+ * The path a quicklink's target names on this Mac: one starting `/` or
+ * `~`, a `file:` link with its escapes undone, or a place (`offlane:`,
+ * `home:`, `disk:`), whatever their case. Anything that would lead out of a
+ * place is followed, not refused, so that where it lands is what is
+ * checked.
+ */
+export function targetPath(text: string, roots: PlaceRoots): TargetPath {
+  const cut = text.indexOf('{');
+  const fixed = cut < 0 ? text : text.slice(0, cut);
+  const filled = cut >= 0;
+  let rest: string;
+  if (fixed.startsWith('/')) rest = fixed;
+  else if (/^~(\/|$)/.test(fixed)) {
+    rest = `${roots.home}/${fixed.slice(1)}`;
+  } else if (fixed === '' && filled) {
+    // All of it is filled in, as the person asks: nothing to check yet.
+    return 'none';
+  } else {
+    const scheme = PLACE_SCHEME.exec(fixed)?.[1]?.toLowerCase();
+    if (!scheme) return 'none';
+    let after = fixed.slice(scheme.length + 1);
+    if (scheme === 'file') {
+      // A file link names this Mac only with no host, or `localhost`.
+      const host = /^\/\/([^/]*)/.exec(after);
+      if (host) {
+        if (host[1] !== '' && host[1]!.toLowerCase() !== 'localhost') {
+          return 'unreadable';
+        }
+        after = after.slice(host[0].length);
+      }
+      try {
+        after = decodeURIComponent(after);
+      } catch {
+        return 'unreadable';
+      }
+      rest = after;
+    } else {
+      const root =
+        scheme === 'disk' ? '' : scheme === 'home' ? roots.home : roots.folder;
+      if (root === null) return 'unreadable';
+      rest = `${root}/${after}`;
+    }
+  }
+  if (rest.includes('\0') || !rest.startsWith('/')) return 'unreadable';
+  const parts: string[] = [];
+  for (const part of rest.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') parts.pop();
+    else parts.push(part);
+  }
+  // A cut inside a name leaves only the start of the last part's name.
+  const partial = filled && !fixed.endsWith('/') && parts.length > 0;
+  return { path: `/${parts.join('/')}`, filled, partial };
+}
+
+/** A path as macOS compares names on its usual disks: whatever their case,
+ *  and whichever way their accents were written. */
+export const sameName = (path: string): string =>
+  path.normalize('NFC').toLowerCase();
+
+/** Whether `path` is the Offlane folder or anywhere inside it. With
+ *  `filled`, its last part is only the start of a name, and a name it
+ *  could still become counts too. */
+export function inFolder(
+  path: string,
+  folder: string | null,
+  filled = false,
+): boolean {
+  if (folder === null) return false;
+  const root = sameName(folder).replace(/\/+$/, '');
+  if (root === '') return true;
+  const at = sameName(path);
+  if (at === root || at.startsWith(`${root}/`)) return true;
+  // Filled in from a partial name: `/Users/a/Off{…}` could be the folder.
+  return filled && root.startsWith(at) && !root.slice(at.length).includes('/');
+}
+
+/** Endings of what macOS runs when it is opened. */
+const RUNS = /\.(app|command|tool)\/*$/i;
+
+/** Whether opening `path` would run something, as its name alone says. */
+export const runsByName = (path: string): boolean =>
+  RUNS.test(path.normalize('NFC'));
+
 /**
  * A quicklink as its file holds it. A template that is a path is kept as
  * `path`, a place and the rest; any other template, a link, as it is. The
@@ -92,23 +191,40 @@ export function quicklinkOf(
     value;
   let target: unknown = template;
   if (path !== undefined) {
-    // Never a file in the folder's own support part: whoever can write
-    // there could put something to be opened beside the link.
-    if (typeof path === 'string' && /^offlane:\/+support(\/|$)/.test(path)) {
-      return null;
-    }
     target = fromPlace(path, here.roots);
     if (target === null) return null;
+  }
+  // Never anything inside the Offlane folder itself: whoever can write
+  // there could put something to be opened beside the link. Its path or
+  // template is followed to where it lands, whatever the case or the way
+  // its accents are written.
+  if (typeof target !== 'string') return null;
+  const where = targetPath(target, here.roots);
+  if (where === 'unreadable') return null;
+  if (
+    where !== 'none' &&
+    inFolder(where.path, here.roots.folder, where.partial)
+  ) {
+    return null;
   }
   const bundle = isBundleId(openWithApp) ? openWithApp : undefined;
   // The app it opens in is only ever one installed here, found by its
   // bundle id or its path: never any other file, nor an app that came in
   // the folder beside the link. One not installed here is left out, and
   // the link opens as links of its kind do.
+  // An app named by a place inside the Offlane folder, or one found by
+  // its bundle id there, refuses the whole link: it was put there to run.
+  const folder = here.roots.folder;
+  if (typeof openWith === 'string') {
+    const named = targetPath(openWith, here.roots);
+    if (named === 'unreadable') return null;
+    if (named !== 'none' && inFolder(named.path, folder)) return null;
+  }
   const saved = openWith === undefined ? null : fromPlace(openWith, here.roots);
   const app =
     (bundle && here.appPath(bundle)) ||
     (saved && here.bundleOf(saved) !== null ? saved : null);
+  if (app && inFolder(app, folder)) return null;
   const appBundle = app
     ? (bundle ?? here.bundleOf(app) ?? undefined)
     : undefined;

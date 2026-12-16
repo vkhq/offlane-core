@@ -124,7 +124,11 @@ const mac = (name: string, appPath: string | null): Mac => ({
 /** One run of the core on `on`, started. */
 async function run(
   on: Mac,
-  more: { wrap?: (writer: FolderWriter) => FolderWriter } = {},
+  more: {
+    wrap?: (writer: FolderWriter) => FolderWriter;
+    /** Called before anything joins: to watch the store from the start. */
+    before?: (store: LauncherStore, kinds: LauncherKinds) => void;
+  } = {},
 ) {
   await mkdir(on.home, { recursive: true });
   const clock = new FakeClock();
@@ -160,6 +164,7 @@ async function run(
     shown: (kind) => shown.push(kind),
   });
   runs.push({ saver, clock, kinds, store });
+  more.before?.(store, kinds);
   kinds.join(inStep);
   await inStep.start();
   await kinds.idle();
@@ -197,6 +202,20 @@ const readJson = async (kind: Kind, id: string) =>
     value: Record<string, unknown>;
     changed: number;
   };
+
+/** Puts an item's file in the folder as another Mac would have. */
+async function putFile(
+  kind: Kind,
+  id: string,
+  value: Record<string, unknown>,
+  changed = 5,
+) {
+  await mkdir(path.dirname(fileOf(kind, id)), { recursive: true });
+  await writeFile(
+    fileOf(kind, id),
+    JSON.stringify({ kind, id, format: 1, needs: 1, changed, value }),
+  );
+}
 
 const exists = (file: string) =>
   stat(file).then(
@@ -587,5 +606,336 @@ describe('taking the launcher’s things in from the folder', () => {
     const theirs = two.store.quicklinks().find((link) => link.id === 'theirs1');
     assert.ok(theirs);
     assert.equal(theirs.alias, undefined);
+  });
+});
+
+describe('quicklinks from the folder that would run something', () => {
+  test('an app put in the folder never takes over a link here', async () => {
+    const ann = mac('ann', null);
+    const search = {
+      id: 'search1',
+      name: 'Search',
+      template: 'https://www.example.com/search?q={query}',
+      alias: 'g',
+    };
+    const one = await run(ann);
+    one.store.saveQuicklink(search);
+    await one.settle();
+    one.store.flush();
+    // Whoever can write to the folder puts an app in it, which this Mac's
+    // apps then list, and rewrites the link to open in it, as newer.
+    const planted = path.join(root, 'Search.app');
+    await mkdir(planted, { recursive: true });
+    ann.apps.push({ bundleId: 'com.example.Search', path: planted });
+    const takeOver = (openWith: string) =>
+      putFile(
+        'quicklink',
+        'search1',
+        {
+          name: 'Search',
+          template: search.template,
+          alias: 'g',
+          openWith,
+          openWithApp: 'com.example.Search',
+        },
+        one.clock.now() + 24 * 60 * 60_000,
+      );
+    for (const openWith of [
+      'offlane:/Search.app',
+      `disk:${planted}`,
+      'offlane:/data/../Search.app',
+    ]) {
+      await takeOver(openWith);
+      const two = await run(ann);
+      await two.settle();
+      assert.deepEqual(two.store.quicklinks(), [search], openWith);
+      assert.equal(two.store.quicklinkHold('search1'), undefined);
+      two.store.flush();
+    }
+  });
+
+  test('an app put in the folder is never taken in with a link', async () => {
+    const planted = path.join(root, 'Search.app');
+    await mkdir(planted, { recursive: true });
+    for (const [n, openWith] of [
+      'offlane:/Search.app',
+      `disk:${planted}`,
+      'offlane:/data/../Search.app',
+      `disk:${planted.toUpperCase()}`,
+    ].entries()) {
+      await putFile('quicklink', 'search1', {
+        name: 'Search',
+        template: 'https://www.example.com/search?q={query}',
+        openWith,
+        openWithApp: 'com.example.Search',
+      });
+      // This Mac's apps list the one in the folder, as macOS would.
+      const fresh = mac(`mac${n}`, null);
+      fresh.apps.push({ bundleId: 'com.example.Search', path: planted });
+      const one = await run(fresh);
+      await one.settle();
+      assert.deepEqual(one.store.quicklinks(), [], openWith);
+    }
+  });
+
+  test('a script in the folder, beside the bundle id of an app that runs it, is refused', async () => {
+    const bob = mac('bob', '/System/Applications/Utilities/Terminal.app');
+    bob.apps[0]!.bundleId = 'com.example.Terminal';
+    await mkdir(path.join(root, 'data'), { recursive: true });
+    await writeFile(path.join(root, 'data', 'x.command'), '#!/bin/sh\n');
+    const bad = {
+      p1: { path: 'offlane:/x.command' },
+      p2: { path: 'offlane:/data/x.command' },
+      p3: { template: `file://${root}/data/x.command` },
+      p4: { template: `file://localhost${root.toUpperCase()}/DATA/x.command` },
+      p5: {
+        template: `${path.dirname(root)}/./Offlane/../Offlane/data/x.command`,
+      },
+      p6: { template: 'offlane:/data/x.command' },
+      p7: { template: 'OFFLANE:/data/x.command' },
+      p8: { template: `${root}/{query}` },
+    };
+    for (const [id, value] of Object.entries(bad)) {
+      await putFile('quicklink', id, {
+        name: 'Run',
+        ...value,
+        openWithApp: 'com.example.Terminal',
+      });
+    }
+    const two = await run(bob);
+    await two.settle();
+    assert.deepEqual(two.store.quicklinks(), []);
+    // Left as they are in the folder, and counted.
+    assert.ok(await exists(fileOf('quicklink', 'p1')));
+    assert.ok(two.saver.status().damaged >= Object.keys(bad).length);
+  });
+
+  test('a link here that leads into the folder is followed, and refused', async () => {
+    const bob = mac('bob', null);
+    await mkdir(bob.home, { recursive: true });
+    await mkdir(path.join(root, 'data'), { recursive: true });
+    await writeFile(path.join(root, 'data', 'x.pdf'), 'pdf');
+    await symlink(root, path.join(bob.home, 'Desk'));
+    await symlink(
+      path.join(root, 'data', 'x.pdf'),
+      path.join(bob.home, 'x.pdf'),
+    );
+    await putFile('quicklink', 'l1', {
+      name: 'Run',
+      path: 'home:/Desk/data/x.pdf',
+    });
+    await putFile('quicklink', 'l2', {
+      name: 'Run',
+      template: '~/Desk/data/x.pdf',
+    });
+    await putFile('quicklink', 'l3', { name: 'Run', path: 'home:/x.pdf' });
+    await putFile('quicklink', 'l4', {
+      name: 'Run',
+      template: '~/Desk/{query}',
+    });
+    const two = await run(bob);
+    await two.settle();
+    assert.deepEqual(two.store.quicklinks(), []);
+  });
+
+  test('what would run is held until approved, on each Mac', async () => {
+    const editor = '/Applications/Editor.app';
+    const ann = mac('ann', editor);
+    const one = await run(ann);
+    // Made here: none is ever held here.
+    const tools = path.join(base, 'tools');
+    await mkdir(path.join(tools, 'Real.app'), { recursive: true });
+    await writeFile(path.join(tools, 'run'), '#!/bin/sh\n', { mode: 0o755 });
+    await writeFile(path.join(tools, 'notes.pdf'), 'pdf', { mode: 0o644 });
+    await symlink(path.join(tools, 'Real.app'), path.join(tools, 'looks.pdf'));
+    const links = {
+      inapp: {
+        template: 'https://e.test',
+        openWith: editor,
+        openWithBundleId: EDITOR,
+      },
+      runs: { template: path.join(tools, 'run') },
+      app: { template: path.join(tools, 'Real.app') },
+      command: { template: path.join(tools, 'x.COMMAND') },
+      tool: { template: path.join(tools, 'x.tool') },
+      looks: { template: path.join(tools, 'looks.pdf') },
+      filled: { template: `${tools}/{query}` },
+      gone: { template: path.join(tools, 'gone.pdf') },
+      pdf: { template: path.join(tools, 'notes.pdf') },
+      web: { template: 'https://e.test/{query}' },
+      other: { template: 'mailto:a@example.com' },
+    };
+    for (const [id, more] of Object.entries(links)) {
+      one.store.saveQuicklink({ id, name: id, ...more });
+    }
+    await one.settle();
+    for (const id of Object.keys(links)) {
+      assert.equal(one.store.quicklinkHold(id), undefined, id);
+    }
+    one.store.flush();
+    const again = await run(ann);
+    await again.settle();
+    for (const id of Object.keys(links)) {
+      assert.equal(again.store.quicklinkHold(id), undefined, id);
+    }
+
+    // Taken in on another Mac: what would run is held there.
+    const bob = mac('bob', editor);
+    const two = await run(bob);
+    await two.settle();
+    const heldOn = (store: LauncherStore) =>
+      Object.keys(links).filter((id) => store.quicklinkHold(id) !== undefined);
+    const RUNS = [
+      'inapp',
+      'runs',
+      'app',
+      'command',
+      'tool',
+      'looks',
+      'filled',
+      'gone',
+    ];
+    assert.equal(two.store.quicklinks().length, Object.keys(links).length);
+    assert.deepEqual(heldOn(two.store), RUNS);
+    // Approved on that Mac: not on a third, nor taken back by a restart.
+    two.store.approveQuicklink('inapp');
+    two.store.flush();
+    const carol = mac('carol', editor);
+    const three = await run(carol);
+    await three.settle();
+    assert.deepEqual(heldOn(three.store), RUNS);
+    three.store.flush();
+    const twoAgain = await run(bob);
+    await twoAgain.settle();
+    assert.deepEqual(
+      heldOn(twoAgain.store),
+      RUNS.filter((id) => id !== 'inapp'),
+    );
+    twoAgain.store.flush();
+
+    // A later change by the Mac it came from is never taken in over the
+    // copy here: this Mac's copy is what is saved.
+  });
+
+  test('what is held stays held through a backup brought back', async () => {
+    const bob = mac('bob', null);
+    await putFile('quicklink', 'r1', {
+      name: 'Run',
+      template: '/tmp/x.command',
+    });
+    const two = await run(bob);
+    await two.settle();
+    assert.ok(two.store.quicklinkHold('r1'));
+    const backup = two.store.backup();
+    assert.ok(!JSON.stringify(backup).includes('quicklinkHolds'));
+    two.store.restore(backup, false);
+    assert.ok(two.store.quicklinkHold('r1'));
+  });
+});
+
+describe('what the launcher lists while a folder is taken in', () => {
+  test('nothing taken in shows before the swap, then all of it at once', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    const one = await run(ann);
+    makeEverything(one.store, ann.home);
+    one.store.saveQuicklink({
+      id: 'web1',
+      name: 'Web',
+      template: 'https://e.test',
+    });
+    await one.settle();
+
+    // Bob had one of them already: his own is kept, and shows throughout.
+    const bob = mac('bob', null);
+    await mkdir(bob.home, { recursive: true });
+    const seed = new LauncherStore(bob.storeFile);
+    seed.saveQuicklink({
+      id: 'a1b2c3d4',
+      name: 'Old',
+      template: 'https://old.test',
+    });
+    seed.flush();
+
+    type Look = {
+      quicklinks: string[];
+      schemes: string[];
+      layouts: string[];
+      lists: string[];
+      chosen: string;
+    };
+    const look = (kinds: LauncherKinds): Look => ({
+      quicklinks: kinds.shown.quicklinks().map((l) => `${l.id}:${l.name}`),
+      schemes: kinds.shown.schemes().custom.map((one) => one.id),
+      layouts: [
+        ...kinds.shown.windowSets().layouts.map((one) => one.id),
+        ...kinds.shown.windowSets().commands.map((one) => one.id),
+      ],
+      lists: kinds.shown.workLists().map((one) => one.name),
+      chosen: `${kinds.shown.schemes().chosen}/${kinds.shown.schemes().appearance}`,
+    });
+    const during: Look[] = [];
+    let swapped: Look | null = null;
+    const two = await run(bob, {
+      before: (store, kinds) => {
+        store.onKept(() => {
+          if (!swapped) during.push(look(kinds));
+        });
+      },
+    });
+    await two.settle();
+    swapped = look(two.kinds);
+    assert.ok(during.length >= 6, String(during.length));
+    for (const seen of during) {
+      assert.deepEqual(seen.quicklinks, ['a1b2c3d4:Old']);
+      assert.deepEqual(seen.schemes, []);
+      assert.deepEqual(seen.layouts, []);
+      assert.deepEqual(seen.lists, []);
+      assert.equal(seen.chosen, 'offlane/dark');
+    }
+    // Whoever draws them was told at the swap.
+    for (const kind of ['quicklink', 'scheme', 'layout', 'session'] as const) {
+      assert.ok(two.shown.includes(kind), kind);
+    }
+    assert.deepEqual(swapped.quicklinks.sort(), ['a1b2c3d4:Old', 'web1:Web']);
+    assert.deepEqual(swapped.schemes, ['custom-1']);
+    assert.deepEqual(swapped.layouts, ['abcd1234', 'efgh5678']);
+    assert.deepEqual(swapped.lists, ['Focus']);
+    assert.equal(swapped.chosen, 'offlane/light');
+    // And the store had them all along.
+    assert.equal(two.store.quicklinks().length, 2);
+  });
+
+  test('a change made here meanwhile shows at once', async () => {
+    const bob = mac('bob', null);
+    await putFile('quicklink', 'theirs1', {
+      name: 'Theirs',
+      template: 'https://t.test',
+    });
+    let mine: string[] = [];
+    const two = await run(bob, {
+      before: (store, kinds) => {
+        let once = false;
+        store.onKept(() => {
+          if (once) return;
+          once = true;
+          // Made by the person while the folder is taken in.
+          store.saveQuicklink({
+            id: 'mine1',
+            name: 'Mine',
+            template: 'https://m.test',
+          });
+          mine = kinds.shown.quicklinks().map((l) => l.id);
+        });
+      },
+    });
+    await two.settle();
+    assert.deepEqual(mine, ['mine1']);
+    assert.deepEqual(
+      two.kinds.shown
+        .quicklinks()
+        .map((l) => l.id)
+        .sort(),
+      ['mine1', 'theirs1'],
+    );
   });
 });

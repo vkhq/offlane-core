@@ -45,6 +45,9 @@ export interface QuicklinkSummary {
   /** The icon of the app it opens in, by key; or its site's own icon,
    *  where Settings › Launcher has a source for those (favicons.ts). */
   iconKey?: string;
+  /** It came from the Offlane folder and would run something: it opens
+   *  only once approved on this Mac. */
+  needsApproval?: true;
 }
 
 /** What can be done to one, the first being what ↵ does. Filling in is only
@@ -233,7 +236,8 @@ export function quicklinkItem(link: QuicklinkSummary, text = ''): LauncherItem {
     id: quicklinkItemId(link.id),
     source: 'quicklink',
     title: link.name,
-    subtitle: text || undefined,
+    subtitle:
+      text || (link.needsApproval ? 'Needs approval on this Mac' : undefined),
     keywords: [...(link.alias ? [link.alias] : []), ...(link.tags ?? [])],
     symbol: link.icon,
     ...(link.iconKey && {
@@ -300,6 +304,7 @@ export function checkArgs(value: unknown): Record<string, string> | null {
 export const summaryOf = (
   link: Quicklink,
   iconKey?: string,
+  needsApproval = false,
 ): QuicklinkSummary => ({
   id: link.id,
   name: link.name,
@@ -309,6 +314,7 @@ export const summaryOf = (
   ...(link.tags && { tags: link.tags }),
   // One picked for it comes before its app's.
   ...(iconKey && !link.icon && { iconKey }),
+  ...(needsApproval && { needsApproval: true as const }),
 });
 
 // ---- Tags, typed

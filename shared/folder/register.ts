@@ -228,6 +228,9 @@ export const LAUNCHER_FIELDS = {
   switches: never('Hidden switches’ values before Offlane changed them'),
   services: never('Background services’ states before Offlane changed them'),
   held: never('Processes paused or slowed'),
+  quicklinkHolds: never(
+    'Quicklinks from a folder that wait to be approved, on each Mac',
+  ),
 } as const satisfies Record<string, Placement | Split>;
 
 // --- launcher/folder-rules -----------------------------------------------------

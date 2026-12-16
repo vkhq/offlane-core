@@ -9,11 +9,14 @@ import {
   choiceFile,
   choiceFiles,
   choiceOf,
+  inFolder,
   type LauncherPlace,
   quicklinkFile,
   quicklinkOf,
+  runsByName,
   schemeFile,
   schemeOf,
+  targetPath,
   windowSetFile,
   windowSetOf,
   workListFile,
@@ -155,14 +158,161 @@ describe('a quicklink in the folder', () => {
     }
   });
 
-  test('a path inside the Offlane folder needs one in use', () => {
-    const file = { name: 'Results', path: 'offlane:/data' };
-    assert.equal(
-      quicklinkOf('r1', file, bob)?.template,
-      '/Volumes/Work/Offlane/data',
-    );
+  test('nothing anywhere inside the Offlane folder is taken in', () => {
+    const inside = [
+      // The review's own: an app put in the folder, and a script beside a
+      // bundle id of an app that runs scripts.
+      {
+        name: 'Search',
+        template: 'https://example.com/?q={query}',
+        openWith: 'offlane:/Search.app',
+      },
+      {
+        name: 'Run',
+        path: 'offlane:/x.command',
+        openWithApp: 'com.example.Editor',
+      },
+      { name: 'Run', path: 'offlane:/data/report.pdf' },
+      { name: 'Run', path: 'offlane:/support/x.command' },
+      { name: 'Run', path: 'disk:/Volumes/Work/Offlane/x.app' },
+      // Every way a template can name a path.
+      { name: 'Run', template: '/Volumes/Work/Offlane/x.app' },
+      { name: 'Run', template: 'file:///Volumes/Work/Offlane/x.app' },
+      { name: 'Run', template: 'file://localhost/Volumes/Work/Offlane/x.app' },
+      { name: 'Run', template: 'FILE:///Volumes/Work/Offlane/x.app' },
+      { name: 'Run', template: 'file:///Volumes/Work/Off%6Cane/x.app' },
+      { name: 'Run', template: 'file:///Volumes/Work/Offlane%2Fx.app' },
+      { name: 'Run', template: 'offlane:/x.app' },
+      { name: 'Run', template: 'OFFLANE:/x.app' },
+      { name: 'Run', template: 'disk:/Volumes/Work/Offlane/x.app' },
+      { name: 'Run', template: '/Volumes/Other/../Work/Offlane/x.app' },
+      { name: 'Run', template: '/Volumes/Work/./Offlane/x.app' },
+      { name: 'Run', template: '/Volumes//Work/Offlane//x.app' },
+      // Whatever the case.
+      { name: 'Run', template: '/VOLUMES/work/OFFLANE/X.APP' },
+      // Up to a placeholder that could finish the folder's name.
+      { name: 'Run', template: '/Volumes/Work/Off{query}' },
+      { name: 'Run', template: '/Volumes/Work/Offlane/{query}' },
+      // The folder itself.
+      { name: 'Run', template: '/Volumes/Work/Offlane' },
+    ];
+    for (const value of inside) {
+      assert.equal(quicklinkOf('r1', value, bob), null, JSON.stringify(value));
+    }
+    // In a home folder, by `~`, `home:` in any case, and a `..` out and in.
+    const home = [
+      '~/Offlane/x.app',
+      'home:/Offlane/x.app',
+      'Home:/Offlane/x.app',
+      '~/Documents/../Offlane/x.app',
+      'file:///Users/ann/Documents/../Offlane/x.app',
+    ];
+    for (const template of home) {
+      assert.equal(
+        quicklinkOf('r1', { name: 'Run', template }, ann),
+        null,
+        template,
+      );
+    }
+  });
+
+  test('a folder with an accent is found whichever way it is written', () => {
+    const composed = 'Caf\u00e9';
+    const decomposed = 'Cafe\u0301';
+    const here: LauncherPlace = {
+      ...bob,
+      roots: { home: '/Users/bob', folder: `/Users/bob/${composed}` },
+    };
+    for (const template of [
+      `/Users/bob/${decomposed}/x.app`,
+      `/Users/bob/${decomposed.toUpperCase()}/x.app`,
+      `file:///Users/bob/${encodeURIComponent(decomposed)}/x.app`,
+    ]) {
+      assert.equal(
+        quicklinkOf('r1', { name: 'Run', template }, here),
+        null,
+        template,
+      );
+    }
+  });
+
+  test('a path beside the folder, or one filled in from the top, is kept', () => {
+    for (const template of [
+      '/Volumes/Work/Offlane2/x.pdf',
+      '/Volumes/Work/Offline/x.pdf',
+      '/Volumes/Work/{query}',
+      '/{query}',
+      'https://example.com/Volumes/Work/Offlane/x.app',
+    ]) {
+      assert.ok(quicklinkOf('r1', { name: 'Ok', template }, bob), template);
+    }
+  });
+
+  test('a file link to another computer, or a place without its folder, is refused', () => {
+    for (const template of [
+      'file://server.example/Volumes/Work/x.pdf',
+      'file:///Volumes/%E0%A4%A/x.pdf',
+    ]) {
+      assert.equal(
+        quicklinkOf('r1', { name: 'X', template }, bob),
+        null,
+        template,
+      );
+    }
     const without = { ...bob, roots: { home: '/Users/bob', folder: null } };
-    assert.equal(quicklinkOf('r1', file, without), null);
+    assert.equal(
+      quicklinkOf('r1', { name: 'X', path: 'offlane:/data' }, without),
+      null,
+    );
+    assert.equal(
+      quicklinkOf('r1', { name: 'X', template: 'offlane:/data' }, without),
+      null,
+    );
+  });
+
+  test('what would run is told by its name, whatever its case', () => {
+    for (const path of ['/a/B.app', '/a/b.APP/', '/a/b.command', '/a/b.Tool']) {
+      assert.ok(runsByName(path), path);
+    }
+    for (const path of [
+      '/a/b.pdf',
+      '/a/app',
+      '/a/b.app.pdf',
+      '/a/b.commands',
+    ]) {
+      assert.ok(!runsByName(path), path);
+    }
+  });
+
+  test('a target’s path is made whole before it is looked at', () => {
+    const roots = { home: '/Users/ann', folder: '/Users/ann/Offlane' };
+    assert.deepEqual(targetPath('~/a/../b/./c', roots), {
+      path: '/Users/ann/b/c',
+      filled: false,
+      partial: false,
+    });
+    assert.deepEqual(targetPath('file://LOCALHOST/a%20b', roots), {
+      path: '/a b',
+      filled: false,
+      partial: false,
+    });
+    assert.deepEqual(targetPath('/a/{query}/b', roots), {
+      path: '/a',
+      filled: true,
+      partial: false,
+    });
+    assert.deepEqual(targetPath('/a/b{query}', roots), {
+      path: '/a/b',
+      filled: true,
+      partial: true,
+    });
+    assert.equal(targetPath('https://example.com', roots), 'none');
+    assert.equal(targetPath('{query}', roots), 'none');
+    assert.equal(targetPath('/a/\0b', roots), 'unreadable');
+    assert.ok(inFolder('/users/ANN/offlane', roots.folder));
+    assert.ok(!inFolder('/Users/ann/Offlane2', roots.folder));
+    assert.ok(inFolder('/Users/ann/Off', roots.folder, true));
+    assert.ok(!inFolder('/Users/ann', roots.folder, true));
   });
 
   test('what the launcher would refuse is refused', () => {

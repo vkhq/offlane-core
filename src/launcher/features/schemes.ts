@@ -35,6 +35,9 @@ export interface SchemeSaved {
 
 export interface SchemesDeps {
   store: Pick<LauncherStore, 'schemes' | 'saveSchemes'>;
+  /** The schemes as they are listed, where that may differ from what is
+   *  kept: a folder being taken in shows only once it is all in. */
+  listed?: () => Readonly<SchemeState>;
   /** The list changed: whoever draws by it is told. */
   changed?: (view: SchemesView) => void;
   /** An id for a new scheme; one of its own making by default. */
@@ -51,7 +54,7 @@ export class Schemes {
 
   /** Every scheme, Offlane's own first, and what is in use. */
   view(): SchemesView {
-    return schemesView(this.deps.store.schemes());
+    return schemesView(this.deps.listed?.() ?? this.deps.store.schemes());
   }
 
   /** Keeps what a change came to, and tells of it. A change that is

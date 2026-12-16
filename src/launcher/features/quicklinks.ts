@@ -15,6 +15,7 @@ import {
 } from '../../../shared/launcher/browserTab';
 import { isBundleId } from '../../../shared/launcher/clipboard';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
+import { Confirm } from '../../../shared/launcher/confirm';
 import {
   type ClashChoice,
   exportQuicklinks,
@@ -101,6 +102,13 @@ export interface QuicklinkDeps {
   /** The tab in front in the browser in front, for {browser-tab} and a
    *  quicklink made from it. Missing where there is no way to ask. */
   browserTab?: () => Promise<TabAnswer>;
+  /** The links listed, where they aren't all the store's: those being
+   *  taken in from the Offlane folder show once all of them are in. */
+  listed?: () => readonly Quicklink[];
+  /** Whether a link from the Offlane folder waits to be approved on this
+   *  Mac before it opens, and approving it. */
+  held?: (id: string) => boolean;
+  approve?: (id: string) => void;
 }
 
 /** The choice that keeps an app that isn't installed any more. */
@@ -118,17 +126,22 @@ export class Quicklinks {
   private editList = '';
   private libraryList = '';
 
+  /** The second ↵ that approves a link from the Offlane folder. */
+  private readonly approval = new Confirm();
+
   constructor(private readonly deps: QuicklinkDeps) {}
 
   /** What the page lists. */
   summaries(): QuicklinkSummary[] {
     const apps = new Map(this.deps.apps().map((app) => [app.path, app]));
-    return this.deps.store.quicklinks().map((link) => {
+    const links = this.deps.listed?.() ?? this.deps.store.quicklinks();
+    return links.map((link) => {
       const app = link.openWith ? apps.get(link.openWith) : undefined;
       // The app it opens in says more than the site it goes to.
       return summaryOf(
         link,
         app ? iconKey(app) : this.deps.faviconKey?.(link.template),
+        this.deps.held?.(link.id) ?? false,
       );
     });
   }
@@ -146,6 +159,8 @@ export class Quicklinks {
     typed: string,
   ): Promise<RunResult> {
     const link = this.need(id);
+    const asked = this.trust(link);
+    if (asked) return asked;
     const { missing } = fill(link.template, await this.context(link, args), {
       encode: 'none',
     });
@@ -160,10 +175,29 @@ export class Quicklinks {
     args: Record<string, string>,
   ): Promise<RunResult> | RunResult {
     const link = this.need(id);
+    const asked = this.trust(link);
+    if (asked) return asked;
     const specs = argumentsOf(link.template);
     return specs.length > 0
       ? this.ask(link, specs, args)
       : this.go(link, {}, '');
+  }
+
+  /** Asks about a link from the Offlane folder that would run something
+   *  and isn't approved on this Mac yet: the second ↵ approves it, here
+   *  only. Null once it may open. */
+  private trust(link: Quicklink): RunDone | null {
+    if (!this.deps.held?.(link.id)) return null;
+    if (!this.approval.ask(`approve ${link.id}`)) {
+      return {
+        kind: 'done',
+        hide: false,
+        confirm: true,
+        toast: `“${link.name}” came from the Offlane folder: press ↵ again to trust it and open it`,
+      };
+    }
+    this.deps.approve?.(link.id);
+    return null;
   }
 
   private need(id: string): Quicklink {

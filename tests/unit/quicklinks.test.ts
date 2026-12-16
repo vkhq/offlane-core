@@ -269,6 +269,8 @@ function setup(...links: Quicklink[]) {
         ? { name: 'Browser.app', path: dir, icon: () => 'data:image/png;x' }
         : { name: 'Other', path: '/Other.app', icon: () => 'data:image/png;y' };
     },
+    held: (id) => store.quicklinkHold(id) !== undefined,
+    approve: (id) => store.approveQuicklink(id),
     chooseFile: async () => chosen.file,
     chooseImport: async () => chosen.file,
     reveal: async (file) => void done.push(`reveal ${file}`),
@@ -323,6 +325,51 @@ describe('opening', () => {
     // Nothing happened, and the panel is there to say so.
     assert.deepEqual(done, []);
   };
+
+  test('one from the Offlane folder that would run something opens only once approved here', async () => {
+    const { quicklinks, store, done } = setup(
+      link('https://e.com', { openWith: dir }),
+    );
+    store.holdQuicklink('x', 'a'.repeat(64));
+    const row = quicklinks.summaries()[0]!;
+    assert.equal(row.needsApproval, true);
+    assert.equal(quicklinkItem(row).subtitle, 'Needs approval on this Mac');
+    // The first ↵ asks, and nothing is opened.
+    const asked = await quicklinks.open('x', {}, '');
+    assert.equal(asked.kind, 'done');
+    assert.equal((asked as { confirm?: boolean }).confirm, true);
+    assert.match(String((asked as { toast?: string }).toast), /↵ again/);
+    assert.deepEqual(done, []);
+    assert.ok(store.quicklinkHold('x'));
+    // The second ↵ approves it, here, and opens it.
+    await quicklinks.open('x', {}, '');
+    assert.deepEqual(done, ['hide', `${dir} https://e.com/`]);
+    assert.equal(store.quicklinkHold('x'), undefined);
+    assert.equal(quicklinks.summaries()[0]!.needsApproval, undefined);
+    // From then on, one ↵ opens it.
+    await quicklinks.open('x', {}, '');
+    assert.equal(done.length, 4);
+  });
+
+  test('a held one asks before Tab fills it in too', async () => {
+    const { quicklinks, store, done } = setup(
+      link('https://e.com/{query}', { openWith: dir }),
+    );
+    store.holdQuicklink('x', 'b'.repeat(64));
+    const asked = (await quicklinks.fillIn('x', {})) as { confirm?: boolean };
+    assert.equal(asked.confirm, true);
+    assert.deepEqual(done, []);
+    assert.ok(store.quicklinkHold('x'));
+  });
+
+  test('one made on this Mac opens at the first ↵', async () => {
+    const { quicklinks, done } = setup(
+      link('https://e.com', { openWith: dir }),
+    );
+    assert.equal(quicklinks.summaries()[0]!.needsApproval, undefined);
+    await quicklinks.open('x', {}, '');
+    assert.deepEqual(done, ['hide', `${dir} https://e.com/`]);
+  });
 
   test('a web link, its values encoded', async () => {
     assert.deepEqual(await opened(yt.template, { query: 'cats & dogs' }), [

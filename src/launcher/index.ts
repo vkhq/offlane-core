@@ -632,7 +632,7 @@ import { type IndexerDeps, ScreenshotIndexer } from './screenshots/indexer';
 import { watchFolder } from './screenshots/watch';
 import { type ReadPicture, ReadQueue } from './screenshots/queue';
 import { pictureReader } from './screenshots/read';
-import { LauncherStore } from './store';
+import { type LauncherShown, LauncherStore } from './store';
 import { createLauncherUsage, type LauncherUsageDeps } from './usage';
 import { Views } from './views';
 import { actionsFor, LEARN_MS, launcherPaths } from './windowActions';
@@ -1001,6 +1001,10 @@ export interface LauncherService {
   pad: Pad;
   /** Recipes, kept in the launcher's database: for their methods. */
   recipes: RecipeStore;
+  /** Lists quicklinks, colour schemes, window layouts and work lists from
+   *  `shown` from now, or from the store again with null: the Offlane
+   *  folder's part holds back what it takes in until it is all in. */
+  listFrom(shown: LauncherShown | null): void;
   /** Runs recipes, and the two steps "Do the same again" runs. */
   recipeRuns: RecipeRunner;
   /** Projects, kept beside the launcher's database, and what opens and
@@ -1306,6 +1310,9 @@ export function createLauncherService(
   const fx = new Effects(deps.carryOut);
   const tracer = deps.tracer ?? launcherTracer();
   const store = new LauncherStore(deps.storeFile);
+  /** What lists quicklinks, schemes, layouts and work lists, where that
+   *  isn't the store itself. */
+  let shown: LauncherShown | null = null;
   // The second ↵ takes as long as the person chose.
   setConfirmTime(store.getSettings().confirmSeconds * 1000);
 
@@ -1898,6 +1905,11 @@ export function createLauncherService(
     views,
     apps: () => apps?.list() ?? [],
     faviconKey: (template) => favicons.keyOf(template),
+    // A link from the Offlane folder that would run something opens only
+    // once approved here.
+    held: (id) => store.quicklinkHold(id) !== undefined,
+    listed: () => (shown ?? store).quicklinks(),
+    approve: (id) => store.approveQuicklink(id),
     aliasTaken: (alias) =>
       Object.values(store.bindings()).some((binding) =>
         sameAlias(binding.alias, alias),
@@ -3139,6 +3151,7 @@ export function createLauncherService(
     hideOverlay: (id) => face.hideOverlay?.(id),
     views,
     kept: () => store.windowSets(),
+    listed: () => (shown ?? store).windowSets(),
     keep: (sets) => store.saveWindowSets(sets),
     forget: (itemId) => {
       bindings.remove(itemId);
@@ -3967,6 +3980,7 @@ export function createLauncherService(
   const workSessions: WorkSessions = new WorkSessions({
     native: deps.native,
     kept: () => store.workSessions(),
+    listed: () => shown?.workLists() ?? store.workSessions().lists,
     keep: (kept) => store.saveWorkSessions(kept),
     scheduler,
     views,
@@ -4193,6 +4207,7 @@ export function createLauncherService(
   // made in Settings shows in the panel at once.
   const schemes = new Schemes({
     store,
+    listed: () => (shown ?? store).schemes(),
     changed: (view) => publish('launcher:schemes', view),
   });
   // The first-run hints at the end of the empty launcher.
@@ -4390,7 +4405,10 @@ export function createLauncherService(
       apps?.list().find((app) => app.bundleId === bundleId)?.path ?? null,
     hidePanel,
     tell: (title, body) => notify(title, body),
-    workLists: () => store.workSessions().lists.map(({ name }) => name),
+    workLists: () =>
+      (shown?.workLists() ?? store.workSessions().lists).map(
+        ({ name }) => name,
+      ),
     learnt: () => ({ ...store.learnt(), aliases: bindings.aliases() }),
     pins: () => pins.state(),
     forget: (itemId) => {
@@ -5754,6 +5772,9 @@ export function createLauncherService(
     start,
     screenJoined,
     store,
+    listFrom: (next) => {
+      shown = next;
+    },
     apps: () => apps,
     isOn: () => on,
     pad,

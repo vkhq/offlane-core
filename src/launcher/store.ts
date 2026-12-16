@@ -126,6 +126,7 @@ import {
 } from '../../shared/launcher/idleCloser';
 import {
   readWorkSessions,
+  type WorkList,
   type WorkSessionsKept,
 } from '../../shared/launcher/workSessions';
 import { isGap } from '../../shared/windows/layout';
@@ -226,6 +227,10 @@ export interface LauncherData {
   /** Slow Down and Pause: each process paused or slowed, so that all of
    *  it is let go even after a crash. */
   held?: HeldProcess[];
+  /** Quicklinks taken in from the Offlane folder that would run something,
+   *  by id: the SHA-256 of what would run. Each opens only once the person
+   *  approves it on this Mac, which takes it out. */
+  quicklinkHolds?: Record<string, string>;
 }
 
 export interface Pins {
@@ -342,6 +347,16 @@ export type KeptPart =
   | 'settings'
   | 'all';
 export type KeptListener = (part: KeptPart, how: 'edit' | 'replace') => void;
+
+/** What the launcher lists of the things the Offlane folder also keeps.
+ *  While a folder is being taken in, its things wait here until they are
+ *  all in, and are shown at once; until then, each shows as it was. */
+export interface LauncherShown {
+  quicklinks(): readonly Quicklink[];
+  schemes(): Readonly<SchemeState>;
+  windowSets(): Readonly<WindowSets>;
+  workLists(): readonly WorkList[];
+}
 
 export class LauncherStore {
   private readonly file: JsonFile<LauncherData>;
@@ -703,11 +718,40 @@ export class LauncherStore {
     this.tell('translate');
   }
 
+  /** What would run of a link held for approval here, as its SHA-256;
+   *  undefined for one that isn't held. */
+  quicklinkHold(id: string): string | undefined {
+    const holds = this.data.quicklinkHolds ?? {};
+    return Object.hasOwn(holds, id) ? holds[id] : undefined;
+  }
+
+  /** Holds a link until it is approved on this Mac. Written at once, so
+   *  it is never opened unasked after a stop. */
+  holdQuicklink(id: string, hash: string): void {
+    this.data = {
+      ...this.data,
+      quicklinkHolds: { ...this.data.quicklinkHolds, [id]: hash },
+    };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** The person approved a held link here: it opens from now on. */
+  approveQuicklink(id: string): void {
+    if (this.quicklinkHold(id) === undefined) return;
+    const { [id]: _gone, ...rest } = this.data.quicklinkHolds ?? {};
+    this.data = { ...this.data, quicklinkHolds: rest };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
   /** Deletes a link, and what use taught of it. */
   removeQuicklink(id: string): void {
+    const { [id]: _held, ...holds } = this.data.quicklinkHolds ?? {};
     this.data = {
       ...this.data,
       quicklinks: this.data.quicklinks.filter((link) => link.id !== id),
+      ...(this.data.quicklinkHolds && { quicklinkHolds: holds }),
     };
     this.saveBinding(quicklinkItemId(id), {});
     this.forget(quicklinkItemId(id));
@@ -967,6 +1011,7 @@ export class LauncherStore {
     const {
       jobs: _jobs,
       scriptApprovals: _approvals,
+      quicklinkHolds: _holds,
       scriptKey: _key,
       displays: _displays,
       idleCloser: _idleCloser,
@@ -1005,6 +1050,7 @@ export class LauncherStore {
       services,
       held,
       workSessions,
+      quicklinkHolds: holds,
     } = this.data;
     this.data = {
       ...read,
@@ -1022,6 +1068,9 @@ export class LauncherStore {
       ...(!progress && { hints, walkthrough }),
     };
     if (scriptKey === undefined) delete this.data.scriptKey;
+    // What waits for approval here stays held, whatever a backup says.
+    if (holds === undefined) delete this.data.quicklinkHolds;
+    else this.data.quicklinkHolds = holds;
     this.file.write(this.data);
     this.file.flush();
     this.tell('all', 'replace');
@@ -1520,6 +1569,17 @@ export function readLauncherData(read: unknown): LauncherData {
     );
     data.scriptApprovals = Object.fromEntries(
       approvals.slice(-MAX_APPROVALS),
+    ) as Record<string, string>;
+  }
+  if (isObject(read.quicklinkHolds)) {
+    const holds = Object.entries(read.quicklinkHolds).filter(
+      ([id, hash]) =>
+        /^[a-z0-9-]{1,64}$/.test(id) &&
+        typeof hash === 'string' &&
+        SHA256.test(hash),
+    );
+    data.quicklinkHolds = Object.fromEntries(
+      holds.slice(-MAX_QUICKLINKS),
     ) as Record<string, string>;
   }
   if (

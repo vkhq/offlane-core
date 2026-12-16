@@ -20,6 +20,8 @@
 //
 // No Electron import: everything is passed in, so tests run under Node.
 import { createHash } from 'node:crypto';
+import { realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
 
 import type { Fields } from '../../shared/folder/envelope';
 import { isItemId, type Kind } from '../../shared/folder/kinds';
@@ -29,12 +31,15 @@ import {
   choiceFiles,
   choiceOf,
   CHOICES,
+  inFolder,
   isChoice,
   type LauncherPlace,
   quicklinkFile,
   quicklinkOf,
+  runsByName,
   schemeFile,
   schemeOf,
+  targetPath,
   type WindowSet,
   windowSetFile,
   windowSetOf,
@@ -47,9 +52,16 @@ import {
   type CharacterSet,
   characterSet,
 } from '../../shared/launcher/characters/set';
-import { readQuicklink } from '../../shared/launcher/quicklinks';
+import {
+  type Quicklink,
+  readQuicklink,
+} from '../../shared/launcher/quicklinks';
+import type { Scheme } from '../../shared/launcher/scheme';
 import { DEFAULT_SCHEME_ID } from '../../shared/launcher/schemeBuiltIns';
-import type { KeptPart, LauncherStore } from '../launcher/store';
+import type { SchemeState } from '../../shared/launcher/schemeList';
+import type { WorkList } from '../../shared/launcher/workSessions';
+import type { WindowSets } from '../../shared/windows/saved';
+import type { KeptPart, LauncherShown, LauncherStore } from '../launcher/store';
 import type { ListedKind, SearchList } from './inStep';
 import { readNote, writeNote } from './noteFile';
 import { filePath, type WorkingItem } from './saver';
@@ -72,6 +84,9 @@ export type LauncherKindsStore = Pick<
   | 'quicklinks'
   | 'saveQuicklink'
   | 'removeQuicklink'
+  | 'quicklinkHold'
+  | 'holdQuicklink'
+  | 'approveQuicklink'
   | 'schemes'
   | 'saveSchemes'
   | 'windowSets'
@@ -139,6 +154,36 @@ const KINDS_OF: Record<KeptPart, readonly LauncherKind[]> = {
 /** An item as the store has it, as text, to tell when it changed. */
 type Seen = Map<string, string>;
 
+/** What would run of a quicklink, as its SHA-256: what it opens, and in. */
+const runHash = (link: Quicklink): string =>
+  createHash('sha256')
+    .update(
+      JSON.stringify([
+        link.template,
+        link.openWith ?? null,
+        link.openWithBundleId ?? null,
+      ]),
+      'utf8',
+    )
+    .digest('hex');
+
+/** The real path of `at`: its deepest part that is there with every link
+ *  followed, and the rest as it is. */
+async function realPathOf(at: string): Promise<string> {
+  const rest: string[] = [];
+  let here = at;
+  for (;;) {
+    try {
+      return path.join(await realpath(here), ...rest.reverse());
+    } catch {
+      const up = path.dirname(here);
+      if (up === here) return at;
+      rest.push(path.basename(here));
+      here = up;
+    }
+  }
+}
+
 export class LauncherKinds {
   readonly #deps: LauncherKindsDeps;
   readonly #now: () => number;
@@ -160,6 +205,13 @@ export class LauncherKinds {
   readonly #telling = new Set<Promise<void>>();
   #unwatch: (() => void) | null = null;
   #characters: CharacterSet | null = null;
+  /**
+   * What the launcher shows in place of each item taken in and not yet in
+   * its kind's list: the item as it was, or null for one that is new. The
+   * lists are swapped once a whole folder is in, and until then nothing
+   * taken in is shown.
+   */
+  readonly #heldBack = new Map<LauncherKind, Map<string, unknown>>();
 
   constructor(deps: LauncherKindsDeps) {
     this.#deps = deps;
@@ -281,6 +333,8 @@ export class LauncherKinds {
       const after = this.#look(kind);
       this.#seen.set(kind, after);
       const own = (id: string) => quiet?.kind === kind && quiet.id === id;
+      // The whole store put in place shows as it is: nothing is held back.
+      if (how === 'replace') this.#heldBack.delete(kind);
       for (const [id, text] of after) {
         if (before.get(id) === text) continue;
         if (own(id)) {
@@ -289,6 +343,8 @@ export class LauncherKinds {
           }
           continue;
         }
+        // What the person changed here shows at once.
+        this.#heldBack.get(kind)?.delete(id);
         this.#setTime(kind, id, now);
         this.#tell(
           folder.changed(kind, id),
@@ -297,6 +353,7 @@ export class LauncherKinds {
       }
       for (const id of before.keys()) {
         if (after.has(id)) continue;
+        if (!own(id)) this.#heldBack.get(kind)?.delete(id);
         this.#dropTime(kind, id);
         // Only a deletion the person made deletes the folder's file.
         if (how !== 'edit' || own(id)) continue;
@@ -315,6 +372,13 @@ export class LauncherKinds {
       kind,
       search: new KindList(
         () => new Set(this.#items(kind).keys()),
+        (ids) => {
+          // In the list now, so shown as the store has it.
+          const held = this.#heldBack.get(kind);
+          if (!held) return;
+          if (ids === null) held.clear();
+          else for (const id of ids) held.delete(id);
+        },
         () => this.#deps.shown?.(kind),
       ),
       list: async () => [...this.#items(kind).keys()],
@@ -381,17 +445,29 @@ export class LauncherKinds {
   ): Promise<void> {
     await this.#readTimes();
     const { store } = this.#deps;
+    // A quicklink is looked at on the disk first, before anything changes.
+    let link: Quicklink | null = null;
+    let runs = false;
+    if (kind === 'quicklink') {
+      const read = quicklinkOf(id, value, this.#place());
+      if (read && (await this.#landsInFolder(read))) {
+        throw new Error('A quicklink couldn’t be kept.');
+      }
+      runs = read !== null && (await this.#wouldRun(read, value));
+      link = read;
+    }
+    const fresh = this.#holdBack(kind, id);
     this.#quiet = { kind, id, changed };
     try {
       switch (kind) {
         case 'quicklink': {
-          const read = quicklinkOf(id, value, this.#place());
-          const others = store.quicklinks().filter((link) => link.id !== id);
+          const others = store.quicklinks().filter((one) => one.id !== id);
           // Checked again against the links here: an alias another has is
           // dropped, as the launcher does with its own file.
-          const link = read && readQuicklink(read, others);
-          if (!link) throw new Error('A quicklink couldn’t be kept.');
-          store.saveQuicklink(link);
+          const kept = link && readQuicklink(link, others);
+          if (!kept) throw new Error('A quicklink couldn’t be kept.');
+          this.#holdIfRuns(kept, runs);
+          store.saveQuicklink(kept);
           break;
         }
         case 'scheme': {
@@ -432,15 +508,207 @@ export class LauncherKinds {
           break;
         }
       }
+    } catch (error) {
+      // Nothing changed: nothing is held back for it.
+      if (fresh) this.#heldBack.get(kind)?.delete(id);
+      throw error;
     } finally {
       this.#quiet = null;
     }
     // The store checks again as it keeps, and may leave it out, such as
     // one past the most there may be: then it isn't taken in.
     if (!this.#items(kind).has(id)) {
+      if (fresh) this.#heldBack.get(kind)?.delete(id);
+      if (kind === 'quicklink') store.approveQuicklink(id);
       throw new Error('That couldn’t be kept.');
     }
   }
+
+  // ---- Quicklinks that would run something
+
+  /** Whether a link's target, or its app, is inside the Offlane folder
+   *  once every link on the way is followed. */
+  async #landsInFolder(link: Quicklink): Promise<boolean> {
+    const { folder } = this.#deps.roots();
+    if (folder === null) return false;
+    const realFolder = await realPathOf(folder);
+    const paths: { path: string; partial: boolean }[] = [];
+    const where = targetPath(link.template, this.#deps.roots());
+    if (where === 'unreadable') return true;
+    if (where !== 'none') paths.push(where);
+    if (link.openWith) paths.push({ path: link.openWith, partial: false });
+    for (const { path: at, partial } of paths) {
+      if (inFolder(at, folder, partial)) return true;
+      // A part cut short isn't a name on the disk: its folder is followed.
+      const real = partial
+        ? path.join(await realPathOf(path.dirname(at)), path.basename(at))
+        : await realPathOf(at);
+      if (
+        inFolder(real, realFolder, partial) ||
+        inFolder(real, folder, partial)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether opening a link from the folder would run something: it opens
+   * in an app it names, or its target is an app, a script or a program, by
+   * its name or as the disk has it. One whose path is filled in as it
+   * opens could be any of these, so it counts too.
+   */
+  async #wouldRun(link: Quicklink, value: Readonly<Fields>): Promise<boolean> {
+    if (link.openWith || value.openWithApp !== undefined) return true;
+    if (value.openWith !== undefined) return true;
+    const where = targetPath(link.template, this.#deps.roots());
+    if (where === 'none') return false;
+    if (where === 'unreadable' || where.filled) return true;
+    if (runsByName(where.path)) return true;
+    try {
+      if (runsByName(await realpath(where.path))) return true;
+      const found = await stat(where.path);
+      return found.isFile() && (found.mode & 0o111) !== 0;
+    } catch {
+      // Nothing there now: what comes there later is opened as it is,
+      // so it is held all the same.
+      return true;
+    }
+  }
+
+  /**
+   * Holds a link taken in that would run something until it is approved
+   * on this Mac, written before the link itself. What is already here as
+   * it is, made or approved here, stays as it is; one that no longer runs
+   * anything is let go.
+   */
+  #holdIfRuns(link: Quicklink, runs: boolean): void {
+    const { store } = this.#deps;
+    const held = store.quicklinkHold(link.id) !== undefined;
+    if (!runs) {
+      if (held) store.approveQuicklink(link.id);
+      return;
+    }
+    const hash = runHash(link);
+    const here = store.quicklinks().find((one) => one.id === link.id);
+    if (held || !here || runHash(here) !== hash) {
+      store.holdQuicklink(link.id, hash);
+    }
+  }
+
+  // ---- What the launcher shows
+
+  /** Notes what the launcher shows of an item about to be taken in, until
+   *  its kind's list is swapped: it as it is now, or null for none. */
+  #holdBack(kind: LauncherKind, id: string): boolean {
+    let held = this.#heldBack.get(kind);
+    if (!held) this.#heldBack.set(kind, (held = new Map()));
+    if (held.has(id)) return false;
+    held.set(id, this.#current(kind, id));
+    return true;
+  }
+
+  #current(kind: LauncherKind, id: string): unknown {
+    const { store } = this.#deps;
+    switch (kind) {
+      case 'quicklink':
+        return store.quicklinks().find((one) => one.id === id) ?? null;
+      case 'scheme':
+        return store.schemes().custom.find((one) => one.id === id) ?? null;
+      case 'layout': {
+        const sets = store.windowSets();
+        const layout = sets.layouts.find((one) => one.id === id);
+        if (layout) return { of: 'layout', layout } satisfies WindowSet;
+        const command = sets.commands.find((one) => one.id === id);
+        return command
+          ? ({ of: 'command', command } satisfies WindowSet)
+          : null;
+      }
+      case 'session':
+        return (
+          store
+            .workSessions()
+            .lists.find((one) => workListId(one.name) === id) ?? null
+        );
+      case 'choice': {
+        const { chosen, appearance } = store.schemes();
+        return id === 'scheme-in-use' ? { chosen, appearance } : null;
+      }
+    }
+  }
+
+  /** `items` as shown: each held back as it was, or left out. */
+  #shownOf<T>(
+    kind: LauncherKind,
+    items: readonly T[],
+    idOf: (item: T) => string,
+    was: (before: unknown) => T | null = (before) => before as T | null,
+  ): T[] {
+    const held = this.#heldBack.get(kind);
+    if (!held || held.size === 0) return [...items];
+    const out: T[] = [];
+    for (const item of items) {
+      const id = idOf(item);
+      if (!held.has(id)) out.push(item);
+      else {
+        const before = was(held.get(id));
+        if (before !== null) out.push(before);
+      }
+    }
+    return out;
+  }
+
+  /** What the launcher lists, with nothing taken in shown before the
+   *  swap. */
+  readonly shown: LauncherShown = {
+    quicklinks: () =>
+      this.#shownOf('quicklink', this.#deps.store.quicklinks(), (l) => l.id),
+    schemes: (): SchemeState => {
+      const state = this.#deps.store.schemes();
+      const custom = this.#shownOf<Scheme>(
+        'scheme',
+        state.custom,
+        (one) => one.id,
+      );
+      const held = this.#heldBack.get('choice');
+      const inUse = held?.has('scheme-in-use')
+        ? (held.get('scheme-in-use') as Pick<
+            SchemeState,
+            'chosen' | 'appearance'
+          >)
+        : { chosen: state.chosen, appearance: state.appearance };
+      return { ...state, ...inUse, custom };
+    },
+    windowSets: (): WindowSets => {
+      const sets = this.#deps.store.windowSets();
+      const before = (was: unknown) => was as WindowSet | null;
+      return {
+        layouts: this.#shownOf(
+          'layout',
+          sets.layouts,
+          (one) => one.id,
+          (was) => {
+            const set = before(was);
+            return set?.of === 'layout' ? set.layout : null;
+          },
+        ),
+        commands: this.#shownOf(
+          'layout',
+          sets.commands,
+          (one) => one.id,
+          (was) => {
+            const set = before(was);
+            return set?.of === 'command' ? set.command : null;
+          },
+        ),
+      };
+    },
+    workLists: (): WorkList[] =>
+      this.#shownOf('session', this.#deps.store.workSessions().lists, (one) =>
+        workListId(one.name),
+      ),
+  };
 
   #putChoice(read: NonNullable<ReturnType<typeof choiceOf>>): void {
     const { store } = this.#deps;
@@ -642,12 +910,14 @@ class KindList implements SearchList {
 
   constructor(
     private readonly present: () => ReadonlySet<string>,
+    private readonly listed: (ids: ReadonlySet<string> | null) => void,
     private readonly shown: () => void,
   ) {}
 
   async prepare(ids: ReadonlySet<string> | null): Promise<() => void> {
     const here = this.present();
     return () => {
+      this.listed(ids);
       if (ids === null) {
         this.#ids = new Set(here);
       } else {

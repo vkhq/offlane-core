@@ -134,6 +134,9 @@ export interface WindowLayoutDeps {
   views?: Pick<Views, 'pushForm'>;
   /** The layouts and commands kept, which only this feature changes. */
   kept?: () => Readonly<WindowSets>;
+  /** What is listed of them, where that may differ from what is kept: a
+   *  folder being taken in shows only once it is all in. */
+  listed?: () => Readonly<WindowSets>;
   keep?: (sets: WindowSets) => void;
   /** One was deleted: its alias, hotkey and ranking go with it. */
   forget?: (itemId: string) => void;
@@ -968,7 +971,7 @@ export class WindowLayouts {
   }
 
   private items(): LauncherItem[] {
-    const { layouts, commands } = this.sets();
+    const { layouts, commands } = this.deps.listed?.() ?? this.sets();
     const row = (
       id: string,
       title: string,
