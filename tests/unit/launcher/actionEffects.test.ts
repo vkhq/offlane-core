@@ -1418,3 +1418,57 @@ describe('the Top-Edge Tray’s rows', () => {
     assert.deepEqual(shown.result, { kind: 'done', hide: false });
   });
 });
+
+describe('⌘K on a row that runs on what is held', () => {
+  const ROW = 'held:h1:compress-video';
+  /** The ⌘K list of a Compress Video row, holding `paths`. */
+  const titles = (paths: string[], saveResults: 'folder' | 'beside') => {
+    const row = { does: 'run', toolId: 'compress-video', title: 'Compress' };
+    const { deps } = fakeDeps({
+      held: {
+        lookup: (id: unknown) => (id === ROW ? row : null),
+        state: () => null,
+        paths: () => paths,
+      },
+      // The captures folder, as compose gives it.
+      cleared: (dir: string) =>
+        dir === '/data/captures' || dir.startsWith('/data/captures/'),
+    } as unknown as Partial<ActionDeps>);
+    (deps.store as unknown as { getSettings: () => object }).getSettings =
+      () => ({ useFinderSelection: false, saveResults });
+    return listActions({ itemId: ROW }, deps).map(({ title }) => title);
+  };
+
+  test('offers saving the other way for an ordinary file', () => {
+    assert.ok(
+      titles(['/Users/me/Movies/clip.mov'], 'folder').includes(
+        'Run and Save Beside the Original',
+      ),
+    );
+    assert.ok(
+      titles(['/Users/me/Movies/clip.mov'], 'beside').includes(
+        'Run and Save in the Save Folder',
+      ),
+    );
+  });
+
+  test('not for a capture or a recording, which save in one place only', () => {
+    for (const file of [
+      '/data/captures/named/a/Capture 2026-12-13 at 14.05.32.png',
+      '/data/captures/named/b/Recording 2026-12-13 at 14.05.32.mov',
+    ]) {
+      for (const place of ['folder', 'beside'] as const) {
+        const listed = titles([file], place);
+        assert.ok(listed.includes('Compress'), listed.join(', '));
+        assert.ok(!listed.some((title) => title.startsWith('Run and Save')));
+      }
+    }
+    // Held with an ordinary file, it is still not offered.
+    assert.ok(
+      !titles(
+        ['/Users/me/Movies/clip.mov', '/data/captures/named/a/Capture.png'],
+        'beside',
+      ).some((title) => title.startsWith('Run and Save')),
+    );
+  });
+});

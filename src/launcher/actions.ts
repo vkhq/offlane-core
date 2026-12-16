@@ -214,6 +214,10 @@ export interface ActionDeps {
   manager: DownloadManager;
   /** The folder downloads and tools save to, for Show Save Folder. */
   getSaveFolder: () => string;
+  /** Whether a folder is one Offlane deletes files from by itself (its
+   *  captures): what is run on a file there saves in the save folder
+   *  whichever way is chosen. */
+  cleared?: (dir: string) => boolean;
   /** What the launcher remembers: each run is recorded there. */
   store: LauncherStore;
   /** The apps main handed the page this show: only those can be run. */
@@ -1405,8 +1409,10 @@ export function listActions(
         : action,
     );
     // Opening to adjust is the same as ↵ while ↵ opens; and saving
-    // elsewhere is for a row that runs.
+    // elsewhere is for a row that runs, on files that can be saved beside:
+    // a capture's or a recording's results go to the save folder both ways.
     const runs = row?.does === 'run' && !!row.toolId && !row.blocked;
+    const elsewhere = runs && !holdsCaptures(deps);
     const keyed = runs && row && actionKeyOf(row) !== null;
     return (
       (
@@ -1414,7 +1420,7 @@ export function listActions(
           ? actions
           : actions.filter((action) => action.id !== 'adjust')
       )
-        .filter(({ id }) => id !== 'save-elsewhere' || runs)
+        .filter(({ id }) => id !== 'save-elsewhere' || elsewhere)
         // A hotkey is for an action that runs, as it is or with its choice.
         .filter(({ id }) => id !== 'set-hotkey' || keyed)
         .map((action) =>
@@ -1701,6 +1707,11 @@ const runHeld = (
       return deps.recipes.runFiles(recipeId, paths, kinds, true);
     },
   });
+
+/** Whether any file held is a capture or a recording, kept where Offlane
+ *  deletes it by itself. */
+const holdsCaptures = (deps: Pick<ActionDeps, 'held' | 'cleared'>) =>
+  deps.held.paths().some((file) => deps.cleared?.(path.dirname(file)) ?? false);
 
 /** Where the one-off choice in ⌘K saves: where Settings doesn't. */
 const otherPlace = (deps: Pick<ActionDeps, 'store'>): SavePlace =>

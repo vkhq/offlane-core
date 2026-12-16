@@ -4491,6 +4491,7 @@ export function createLauncherService(
     externalTools: deps.externalTools,
     manager: deps.manager,
     getSaveFolder: deps.getSaveFolder,
+    ...(deps.cleared && { cleared: deps.cleared }),
     accounts: () => deps.accounts?.() ?? false,
     store,
     apps: appSearch,
