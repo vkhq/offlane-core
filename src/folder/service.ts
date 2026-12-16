@@ -44,6 +44,7 @@ import {
   PRIVATE_WORDS,
   QUIT_SAVE_MS,
 } from '../../shared/folder/saving';
+import { folderNeeds } from '../../shared/folder/version';
 import { catchUp, clearMoving, type Copied, copyFolder } from './copy';
 import type { OfflaneFolderInUse } from './inUse';
 import {
@@ -227,6 +228,13 @@ export class OfflaneFolderService {
       }
       this.#carried = null;
     }
+    const needs = folderNeeds({
+      version: status.version ?? null,
+      needsOfflane: status.needsOfflane ?? null,
+      newer: status.newer,
+      whole: status.state === 'newer',
+      appVersion: this.#deps.writtenBy,
+    });
     return {
       path: session.root,
       state: status.state,
@@ -242,6 +250,8 @@ export class OfflaneFolderService {
       missingIn: [...status.missingIn],
       notes: [...this.#notes],
       moving: null,
+      ...(status.version === undefined ? {} : { version: status.version }),
+      ...(needs ? { needs } : {}),
     };
   }
 
