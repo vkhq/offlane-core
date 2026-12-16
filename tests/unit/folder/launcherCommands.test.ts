@@ -371,6 +371,13 @@ describe('what each command decides', () => {
     assert.equal(savedNote(NO_FOLDER), FOLDER_REFUSALS.none);
   });
 
+  test('with no folder, saving says where to choose one', () => {
+    assert.equal(
+      savedNote(NO_FOLDER),
+      'There’s no Offlane folder yet. Choose one in Settings.',
+    );
+  });
+
   test('a refusal is said only in the folder’s own words', () => {
     assert.equal(
       saveRefusedNote(new Error(FOLDER_REFUSALS.moving)),

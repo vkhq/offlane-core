@@ -110,7 +110,7 @@ export interface FolderChecked {
 /** What is said when a method is refused. Never a path, a key or a
  *  password. */
 export const FOLDER_REFUSALS = {
-  none: 'Offlane isn’t using a folder.',
+  none: 'There’s no Offlane folder yet. Choose one in Settings.',
   inUse: 'Offlane already uses a folder. Move it, or stop using it first.',
   changed: 'That folder changed. Choose it again.',
   busy: 'The Offlane folder can’t be changed now. Try again in a moment.',
