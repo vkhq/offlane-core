@@ -35,6 +35,7 @@ import {
 } from '../windows/saved';
 import type { Fields } from './envelope';
 import { readChoice } from './forms';
+import { argumentsOf, fill } from '../launcher/template';
 import { fromPlace, type PlaceRoots, toPlace } from './places';
 
 /** What reading and writing these needs to know of this Mac. */
@@ -118,6 +119,9 @@ export function targetPath(text: string, roots: PlaceRoots): TargetPath {
     }
   }
   if (rest.includes('\0') || !rest.startsWith('/')) return 'unreadable';
+  // A placeholder and a `..` part together are never taken in, wherever
+  // the `..` is: what is filled in could make it lead anywhere.
+  if (filled && rest.split('/').includes('..')) return 'unreadable';
   if (filled && !afterSound(text.slice(cut), roots.folder, isFile)) {
     return 'unreadable';
   }
@@ -133,6 +137,43 @@ export function targetPath(text: string, roots: PlaceRoots): TargetPath {
 }
 
 const PLACEHOLDER = /\{[^{}]*\}/g;
+
+/**
+ * The paths a template names as it would open with nothing typed: with each
+ * argument's default, and again with each of its options, the others at
+ * their defaults. Null for one that can't be filled, or one of whose paths
+ * can't be read as a path. Fields such as the clipboard are left empty.
+ */
+export function defaultTargets(
+  template: string,
+  roots: PlaceRoots,
+): string[] | null {
+  const specs = argumentsOf(template);
+  const tries: Record<string, string>[] = [{}];
+  for (const spec of specs) {
+    for (const option of spec.options ?? [])
+      tries.push({ [spec.name]: option });
+  }
+  const context = {
+    now: 0,
+    timeZone: 'UTC',
+    uuid: () => '',
+  };
+  const paths: string[] = [];
+  for (const args of tries) {
+    let text: string;
+    try {
+      text = fill(template, { ...context, args }, { encode: 'none' }).text;
+    } catch {
+      return null;
+    }
+    // A `{` left in it, one that is no placeholder, is cut at as any is.
+    const where = targetPath(text, roots);
+    if (where === 'unreadable') return null;
+    if (where !== 'none') paths.push(where.path);
+  }
+  return paths;
+}
 
 /**
  * Whether what follows a path's first placeholder can be checked: no `..`
@@ -266,6 +307,10 @@ export function quicklinkOf(
   if (typeof target !== 'string') return null;
   const where = targetPath(target, here.roots);
   if (where === 'unreadable') return null;
+  // As it would open with nothing typed, with each default and option.
+  const filled = defaultTargets(target, here.roots);
+  if (filled === null) return null;
+  if (filled.some((at) => inFolder(at, here.roots.folder))) return null;
   if (
     where !== 'none' &&
     inFolder(where.path, here.roots.folder, where.partial)

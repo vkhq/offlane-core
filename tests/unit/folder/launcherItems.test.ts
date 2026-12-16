@@ -9,6 +9,7 @@ import {
   choiceFile,
   choiceFiles,
   choiceOf,
+  defaultTargets,
   inFolder,
   type LauncherPlace,
   quicklinkFile,
@@ -255,6 +256,45 @@ describe('a quicklink in the folder', () => {
     for (const template of kept) {
       assert.ok(quicklinkOf('r1', { name: 'Ok', template }, bob), template);
     }
+  });
+
+  test('a placeholder beside a `..` anywhere, or defaults that fill in the folder, are refused', () => {
+    for (const template of [
+      // A `..` before the placeholder, as well as after it.
+      '/Volumes/Other/../Work/{query}.pdf',
+      '~/Documents/../{query}.pdf',
+      'file:///Volumes/Other/%2E%2E/Work/{query}.pdf',
+      'home:/Documents/../{query}.pdf',
+      // Defaults side by side, and an option beside a default.
+      '/Volumes/Work/{argument name="a" default="Off"}{argument name="b" default="lane"}/x.pdf',
+      '/Volumes/Work/{argument name="a" options="Docs, Off"}{argument name="b" default="lane"}/x.pdf',
+      'file:///Volumes/Work/{argument name="a" default="Off"}{argument name="b" default="lane"}',
+    ]) {
+      assert.equal(
+        quicklinkOf('r1', { name: 'Run', template }, bob),
+        null,
+        template,
+      );
+    }
+    // Defaults that fill in somewhere else are kept.
+    assert.ok(
+      quicklinkOf(
+        'r1',
+        {
+          name: 'Ok',
+          template:
+            '/Volumes/Work/{argument name="a" default="Doc"}{argument name="b" options="s, uments"}/x.pdf',
+        },
+        bob,
+      ),
+    );
+    assert.deepEqual(
+      defaultTargets(
+        '/a/{argument name="x" default="b"}/{argument name="y" options="c, d"}',
+        bob.roots,
+      ),
+      ['/a/b', '/a/b/c', '/a/b/d'],
+    );
   });
 
   test('a folder with an accent is found whichever way it is written', () => {
