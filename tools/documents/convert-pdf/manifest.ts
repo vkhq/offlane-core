@@ -5,7 +5,7 @@ export default defineTool({
   id: 'convert-pdf',
   name: 'Convert PDF',
   description:
-    'Make PDFs into Word, Excel, PowerPoint, CSV, Markdown, HTML, EPUB or PDF/A files.',
+    'Make PDFs into Word, Excel, PowerPoint, OpenDocument, RTF, CSV, Markdown, HTML, EPUB or PDF/A files.',
   icon: 'FilePdf',
   accepts: ['pdf'],
   // The Office document converter makes most of its formats.

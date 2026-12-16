@@ -6,7 +6,7 @@ export default defineTool({
   name: 'Convert Spreadsheet',
   description:
     'Change spreadsheets between Excel, OpenDocument, CSV, TSV and JSON.',
-  icon: 'LayoutGrid',
+  icon: 'Sheet',
   // Sheets are documents. Of those it takes only the extensions below, and
   // JSON, which is no document, by its name.
   accepts: ['document'],

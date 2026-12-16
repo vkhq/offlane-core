@@ -613,4 +613,11 @@ describe('the launcher', () => {
       assert.ok(entry?.manifest.keywords?.includes(words), words);
     }
   });
+
+  test('is drawn as a sheet', () => {
+    const entry = catalog.find(
+      ({ manifest }) => manifest.id === 'convert-spreadsheet',
+    );
+    assert.equal(entry?.manifest.icon, 'Sheet');
+  });
 });

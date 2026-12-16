@@ -383,6 +383,14 @@ describe('what it is', () => {
     }
   });
 
+  test('its subtitle names every format it makes', () => {
+    // The three OpenDocument formats are named once, together.
+    for (const format of FORMAT_NAMES) {
+      const named = format.startsWith('OpenDocument') ? 'OpenDocument' : format;
+      assert.ok(manifest.description.includes(named), format);
+    }
+  });
+
   test('a locked PDF’s rows open its page, for its password', () => {
     const facts = { ext: 'pdf', locked: true } as Parameters<
       NonNullable<typeof launch.needsPage>
