@@ -458,12 +458,9 @@ export class ScriptCommands {
         if (info && !info.isDirectory()) listing.files.push(name);
         continue;
       }
-      const checked = await this.check(
-        folder,
-        name,
-        roots,
-        restoresMark,
-      ).catch((): Checked => 'unusable');
+      const checked = await this.check(folder, name, roots, restoresMark).catch(
+        (): Checked => 'unusable',
+      );
       if (checked === 'folder') continue;
       listing.files.push(name);
       if (checked === 'unusable') listing.unusable.push(name);
