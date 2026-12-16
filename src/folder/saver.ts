@@ -883,6 +883,7 @@ export class FolderSaver {
       check.state === 'ready' ? readVersionFile(check.version) : null;
     // A folder that is away, or that macOS won't show, is taken to be as
     // it was last read; one that is no Offlane folder now says nothing.
+    const before = this.#version;
     if (check.state === 'ready') {
       this.#version = found && {
         version: found.version,
@@ -903,6 +904,9 @@ export class FolderSaver {
       this.#deps.folderId !== undefined &&
       own.file.id !== this.#deps.folderId
     ) {
+      // Another folder in its place: what its version file says is not
+      // this folder's, which is away and so as it was last read.
+      this.#version = before;
       return this.#setState('away');
     }
     const thisMac = await this.#thisMac();
