@@ -89,6 +89,11 @@ export function targetPath(text: string, roots: PlaceRoots): TargetPath {
     if (!scheme) return 'none';
     let after = fixed.slice(scheme.length + 1);
     if (scheme === 'file') {
+      // As a link opens, what follows `#` or `?` is dropped, `\` is read
+      // as `/`, and tabs and line breaks are left out: the path checked
+      // would not be the one opened, so such a link is never taken in.
+      // oxlint-disable-next-line no-control-regex
+      if (/[#?\\\u0000-\u001f\u007f]/.test(after)) return 'unreadable';
       // A file link names this Mac only with no host, or `localhost`.
       const host = /^\/\/([^/]*)/.exec(after);
       if (host) {

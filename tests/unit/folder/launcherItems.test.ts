@@ -236,6 +236,25 @@ describe('a quicklink in the folder', () => {
     }
   });
 
+  test('a file link read one way and opened another is refused', () => {
+    // A link drops what follows `#` or `?`, treats `\` as `/` and leaves
+    // out tabs and line breaks as it opens: each would have the check look
+    // at one place while another, inside the folder, is opened.
+    for (const template of [
+      'file:///Volumes/Work/Offlane/x.app#/../../../../Applications',
+      'file:///Volumes/Work/Offlane/x.app?/../../../../Applications',
+      'file:///Applications\\..\\Volumes/Work/Offlane/x.app',
+      'file:///Volumes/Work/Off\tlane/x.app',
+      'file:///Volumes/Work/Off\nlane/x.app',
+    ]) {
+      assert.equal(
+        quicklinkOf('r1', { name: 'Run', template }, bob),
+        null,
+        JSON.stringify(template),
+      );
+    }
+  });
+
   test('a path beside the folder, or one filled in from the top, is kept', () => {
     for (const template of [
       '/Volumes/Work/Offlane2/x.pdf',
