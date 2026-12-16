@@ -48,3 +48,45 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: The folder's format the last release shipped
+        # Its migrations and the forms and sample folders it kept are never
+        # changed: compared with the release itself.
+        run: node scripts/ci/folder-released.mjs check
+
+  older-core:
+    # The last release must open a folder this one made, use what it knows
+    # and leave every byte of the rest: its own test of that is run on this
+    # version's newest sample folder.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: The last release opens a folder this one made
+        run: |
+          tag=$(node scripts/ci/folder-released.mjs tag)
+          if [ -z "$tag" ]; then
+            echo "No release yet."
+            exit 0
+          fi
+          git fetch --quiet --no-tags --depth=1 origin "+refs/tags/$tag:refs/tags/$tag"
+          released="$RUNNER_TEMP/released"
+          git worktree add --quiet --detach "$released" "refs/tags/$tag"
+          test_file=tests/unit/folder/newerFolder.test.ts
+          if [ ! -f "$released/$test_file" ]; then
+            echo "$tag has no test of opening a newer folder."
+            exit 0
+          fi
+          newest=$(ls tests/fixtures/folder/kept | sort -n | tail -n 1)
+          sample="$GITHUB_WORKSPACE/tests/fixtures/folder/kept/$newest/sample"
+          cd "$released"
+          npm ci
+          OFFLANE_NEWER_FOLDER="$sample" node --import tsx --test \
+            --test-timeout=300000 "$test_file"
