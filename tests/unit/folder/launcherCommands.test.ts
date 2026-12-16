@@ -35,6 +35,7 @@ import {
 import {
   APP_COMMANDS,
   checkRunRequest,
+  mayDeepLink,
 } from '../../../shared/launcher/commands';
 import { bump } from '../../../shared/launcher/frecency';
 import type { Effect } from '../../../shared/launcher/effects';
@@ -284,6 +285,24 @@ describe('what each command decides', () => {
     };
     const found = rank('folder', [...allItems, ...appItems], context);
     assert.equal(found[0]?.title, 'Show Offlane Folder');
+  });
+
+  test('Save to Offlane Folder Now can’t be run by a link', () => {
+    assert.equal(mayDeepLink('command:save-offlane-folder'), false);
+    assert.equal(mayDeepLink('command:show-offlane-folder'), true);
+    assert.equal(mayDeepLink('command:offlane-folder-settings'), true);
+    // Nor is a link to it offered.
+    assert.equal(
+      checkRunRequest(
+        {
+          itemId: 'command:save-offlane-folder',
+          action: 'copy-deep-link',
+          query: '',
+        },
+        new Set(),
+      ),
+      null,
+    );
   });
 
   test('Show Offlane Folder shows it, says it’s away, or opens Settings', () => {
