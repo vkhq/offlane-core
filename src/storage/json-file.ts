@@ -9,18 +9,22 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { writeJsonAtomic } from '../files';
-import { type Form, openKeptSync } from './kept';
+import { type Form, type Opened, openKeptSync } from './kept';
 
 export class JsonFile<T> {
   private timer: NodeJS.Timeout | null = null;
   private pending: T | null = null;
   /** Set when the file is to be left as it is: it is never written. */
   private heldBack = false;
+  /** How the file was found when it was last read. */
+  private foundAs: Opened['state'] = 'missing';
 
   constructor(
     private readonly file: string,
     private readonly debounceMs = 1000,
     private readonly form: Form = {},
+    /** Told of each change asked to be written, as it is asked. */
+    private readonly onWrite?: () => void,
   ) {
     mkdirSync(path.dirname(file), { recursive: true });
   }
@@ -30,6 +34,7 @@ export class JsonFile<T> {
    *  written by this one). */
   read(fallback: T): T {
     const opened = openKeptSync(this.file, this.form);
+    this.foundAs = opened.state;
     if (opened.state === 'held') this.heldBack = true;
     return opened.state === 'read' ? (opened.value as T) : fallback;
   }
@@ -39,8 +44,19 @@ export class JsonFile<T> {
     return this.heldBack;
   }
 
+  /** How the file was found when it was last read: whole, not there, set
+   *  aside as it couldn't be read, or left as a newer Offlane's. */
+  get found(): Opened['state'] {
+    return this.foundAs;
+  }
+
   /** Schedules a write; calls within the debounce window collapse into one. */
   write(value: T): void {
+    try {
+      this.onWrite?.();
+    } catch {
+      // Whoever is told is never a reason not to keep the change.
+    }
     if (this.heldBack) return;
     this.pending = value;
     if (!this.timer) {

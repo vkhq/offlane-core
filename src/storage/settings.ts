@@ -5,6 +5,8 @@ import type { Settings } from '../../shared/types';
 import { validateProxy, validateRateLimit } from '../engine/args';
 import { isBrowser } from '../engine/browsers';
 import { JsonFile } from './json-file';
+import type { Opened } from './kept';
+import { Watchers } from './watchers';
 
 export function defaultSettings(downloadDir: string): Settings {
   return {
@@ -89,12 +91,13 @@ export function mergeSettings(
 export class SettingsStore {
   private file: JsonFile<Partial<Settings>>;
   private current: Settings;
+  private readonly watchers = new Watchers();
 
   constructor(
     filePath: string,
     private readonly defaultDownloadDir: string,
   ) {
-    this.file = new JsonFile(filePath, 200);
+    this.file = new JsonFile(filePath, 200, {}, () => this.watchers.tell());
     const defaults = defaultSettings(defaultDownloadDir);
     // Saved values go through the validator too, so a hand-edited file
     // can't slip in bad values.
@@ -125,5 +128,15 @@ export class SettingsStore {
 
   flush(): void {
     this.file.flush();
+  }
+
+  /** How settings.json was found at start. */
+  found(): Opened['state'] {
+    return this.file.found;
+  }
+
+  /** Calls `listener` at each change; gives what stops it. */
+  watch(listener: () => void): () => void {
+    return this.watchers.add(listener);
   }
 }

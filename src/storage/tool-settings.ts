@@ -10,6 +10,8 @@ import { rememberable } from '../../shared/launcher/launch';
 import type { Options, SettingValue } from '../../shared/tools';
 import { engineOption, parseValues } from '../../shared/tools';
 import { JsonFile } from './json-file';
+import type { Opened } from './kept';
+import { Watchers } from './watchers';
 
 /** tool-settings.json, version 1. */
 interface Saved {
@@ -40,12 +42,15 @@ export interface ToolSettingsDeps {
 export class ToolSettings {
   private readonly file: JsonFile<Saved>;
   private data: Saved;
+  private readonly watchers = new Watchers();
 
   constructor(
     filePath: string,
     private readonly deps: ToolSettingsDeps,
   ) {
-    this.file = new JsonFile(filePath, 1000, { marker: 'v' });
+    this.file = new JsonFile(filePath, 1000, { marker: 'v' }, () =>
+      this.watchers.tell(),
+    );
     this.data = clean(this.file.read(empty()));
   }
 
@@ -94,6 +99,45 @@ export class ToolSettings {
   /** Writes any change at once: on quit. */
   flush(): void {
     this.file.flush();
+  }
+
+  /** Of `values`, read from elsewhere and so untrusted, what tool `toolId`
+   *  would keep, as `note` keeps it; nothing for a tool there isn't. */
+  checked(toolId: unknown, values: unknown): Values {
+    if (typeof toolId !== 'string' || !TOOL_ID.test(toolId)) return {};
+    return this.keep(toolId, values);
+  }
+
+  /**
+   * Takes in each tool's settings from the Offlane folder, checked as `note`
+   * checks them, in place of what is kept here for that tool. Tools not
+   * named keep what they have. Written at once.
+   */
+  takeIn(tools: Readonly<Record<string, unknown>>): void {
+    const next = { ...this.data.tools };
+    for (const [toolId, values] of Object.entries(tools)) {
+      const kept = this.checked(toolId, values);
+      if (Object.keys(kept).length === 0) continue;
+      // Made as pairs, so an id such as `__proto__` is refused above.
+      delete next[toolId];
+      next[toolId] = kept;
+    }
+    this.data = {
+      v: 1,
+      tools: Object.fromEntries(Object.entries(next).slice(-MAX_TOOLS)),
+    };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
+  /** How tool-settings.json was found at start. */
+  found(): Opened['state'] {
+    return this.file.found;
+  }
+
+  /** Calls `listener` at each change; gives what stops it. */
+  watch(listener: () => void): () => void {
+    return this.watchers.add(listener);
   }
 
   /** Of `raw`, the values tool `toolId` remembers, as its options take

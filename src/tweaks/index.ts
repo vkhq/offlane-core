@@ -43,7 +43,8 @@ import type {
 } from '../../shared/tweaks/types';
 import { writeJsonAtomic } from '../files';
 import type { InputMonitor } from '../input/monitor';
-import { openKeptSync } from '../storage/kept';
+import { type Opened, openKeptSync } from '../storage/kept';
+import { Watchers } from '../storage/watchers';
 
 /** What a running tweak is given. */
 export interface TweakContext {
@@ -106,6 +107,10 @@ export class Tweaks {
   private kept: Map<TweakId, KeptTweak> | null = null;
   /** Set when the file is to be left as it is: it is never written. */
   private held = false;
+  /** How the file was found when it was read. */
+  private foundAs: Opened['state'] = 'missing';
+  /** Told when what is kept changes. */
+  private readonly watchers = new Watchers();
   /** Those running, in the order they started, each with which start it
    *  was, so a failure from an earlier one is ignored. */
   private readonly running = new Map<TweakId, number>();
@@ -185,6 +190,77 @@ export class Tweaks {
         rmSync(file, { force: true });
       }
       this.kept = new Map();
+      this.watchers.tell();
+      this.changed();
+    });
+  }
+
+  /** How tweaks.json was found when it was read. */
+  found(): Opened['state'] {
+    this.load();
+    return this.foundAs;
+  }
+
+  /** Calls `listener` each time what is kept changes; gives what stops it. */
+  watch(listener: () => void): () => void {
+    return this.watchers.add(listener);
+  }
+
+  /** Whether each tweak this keeps is on, and its settings, as kept: those
+   *  never turned on or off aren't named. */
+  saved(): Record<string, KeptTweak> {
+    const kept = this.load();
+    return Object.fromEntries(
+      [...this.modules.values()]
+        .filter((module) => !isFeature(module) && kept.has(module.spec.id))
+        .map(({ spec }) => {
+          const { on, options } = kept.get(spec.id)!;
+          return [spec.id, { on, options: optionsOf(spec, options) }];
+        }),
+    );
+  }
+
+  /** What a tweak's entry read from elsewhere, and so untrusted, comes to
+   *  here: null for one this keeps no such tweak of, or that isn't sound. */
+  checked(id: string, entry: unknown): KeptTweak | null {
+    const module = this.modules.get(id as TweakId);
+    if (!module || isFeature(module)) return null;
+    const read = readTweakFile({ v: 1, tweaks: { [id]: entry } }).get(
+      id as TweakId,
+    );
+    return read
+      ? { on: read.on, options: optionsOf(module.spec, read.options) }
+      : null;
+  }
+
+  /**
+   * Takes in tweaks from the Offlane folder, each checked. macOS is never
+   * asked for anything: one that is on and lacks what it needs waits, and
+   * its row says what that is. One too new for this Mac's macOS stays off.
+   */
+  takeIn(entries: Readonly<Record<string, unknown>>): Promise<void> {
+    return this.serial(async () => {
+      for (const [id, entry] of Object.entries(entries)) {
+        const read = this.checked(id, entry);
+        const module = this.modules.get(id as TweakId);
+        if (!read || !module || isFeature(module)) continue;
+        const on = read.on && !tooOld(module.spec, this.deps.macos());
+        const was = this.load().get(module.spec.id);
+        const same =
+          was?.on === on &&
+          JSON.stringify(optionsOf(module.spec, was.options)) ===
+            JSON.stringify(read.options);
+        if (same) continue;
+        try {
+          this.save(module.spec.id, { on, options: read.options });
+        } catch {
+          continue;
+        }
+        this.errors.delete(module.spec.id);
+        // New settings take effect as it starts again.
+        await this.halt(module.spec.id);
+        if (on) await this.startIfOn(module);
+      }
       this.changed();
     });
   }
@@ -395,6 +471,7 @@ export class Tweaks {
     // it; one that can't be read is set aside. Either way every tweak is
     // off.
     const opened = openKeptSync(this.deps.file, { marker: 'v' });
+    this.foundAs = opened.state;
     if (opened.state === 'held') this.held = true;
     if (opened.state === 'setAside') {
       this.log('The tweaks file couldn’t be read, so every tweak is off');
@@ -411,6 +488,7 @@ export class Tweaks {
     // Kept for this run only, while the file is one to leave as it is.
     if (this.held) {
       this.kept = next;
+      this.watchers.tell();
       return;
     }
     try {
@@ -421,6 +499,7 @@ export class Tweaks {
       throw new Error('Your tweaks couldn’t be saved.');
     }
     this.kept = next;
+    this.watchers.tell();
   }
 }
 

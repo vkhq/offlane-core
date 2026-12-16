@@ -143,6 +143,8 @@ import {
   type SoundKept,
 } from '../../shared/launcher/sound';
 import { JsonFile } from '../storage/json-file';
+import type { Opened } from '../storage/kept';
+import { Watchers } from '../storage/watchers';
 
 /** launcher.json, version 1. */
 export interface LauncherData {
@@ -307,15 +309,33 @@ const KIND_KEY = /^[a-z0-9-]{1,64}(:[a-z0-9-]{1,32})?$/;
 const isKind = (kind: string) =>
   (FILE_KINDS as readonly string[]).includes(kind);
 
+/** What the Offlane folder may give back of launcher.json: aliases and
+ *  hotkeys, pins and hidden items, and what use has taught it. */
+export type FromFolder = Partial<
+  Pick<
+    LauncherData,
+    | 'bindings'
+    | 'pins'
+    | 'hidden'
+    | 'frecency'
+    | 'affinity'
+    | 'kindAffinity'
+    | 'calcHistory'
+  >
+>;
+
 export class LauncherStore {
   private readonly file: JsonFile<LauncherData>;
   private data: LauncherData;
+  private readonly watchers = new Watchers();
 
   constructor(
     filePath: string,
     private readonly now: () => number = Date.now,
   ) {
-    this.file = new JsonFile(filePath, 1000, { marker: 'v' });
+    this.file = new JsonFile(filePath, 1000, { marker: 'v' }, () =>
+      this.watchers.tell(),
+    );
     this.data = readLauncherData(this.file.read(empty()));
   }
 
@@ -640,6 +660,45 @@ export class LauncherStore {
     this.file.flush();
   }
 
+  /** How launcher.json was found at start. */
+  found(): Opened['state'] {
+    return this.file.found;
+  }
+
+  /** Calls `listener` at each change; gives what stops it. */
+  watch(listener: () => void): () => void {
+    return this.watchers.add(listener);
+  }
+
+  /**
+   * Takes in what the Offlane folder gave back, read as the file on disk
+   * is, so nothing unsound is kept: each part given takes the place of what
+   * is here. An alias is checked against the quicklinks here. Written at
+   * once.
+   */
+  takeIn(given: FromFolder): void {
+    const read = readLauncherData({
+      ...given,
+      quicklinks: this.data.quicklinks,
+      v: 1,
+    });
+    const next = { ...this.data };
+    for (const key of [
+      'bindings',
+      'pins',
+      'hidden',
+      'frecency',
+      'affinity',
+      'kindAffinity',
+      'calcHistory',
+    ] as const) {
+      if (given[key] !== undefined) Object.assign(next, { [key]: read[key] });
+    }
+    this.data = next;
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
   /** Forgets one item's ranking: its frecency, and every query prefix that
    *  learnt to lead to it (Reset Ranking). */
   forget(itemId: string): void {
@@ -666,8 +725,10 @@ export class LauncherStore {
 
   /** The settings, with defaults for any never changed: on, ⌥Space,
    *  Finder not asked, its icon in the menu bar, no clipboard history, and
-   *  no site asked for its icon. */
-  getSettings(): LauncherSettings {
+   *  no site asked for its icon. Those kept here, or those given. */
+  getSettings(
+    from: Partial<LauncherSettings> = this.data.settings,
+  ): LauncherSettings {
     const {
       enabled = true,
       hotkey = DEFAULT_HOTKEY,
@@ -716,7 +777,7 @@ export class LauncherStore {
       speakToTypeVocabulary = [],
       speakToTypeHistory = true,
       speakToTypeSounds = true,
-    } = this.data.settings;
+    } = from;
     return {
       enabled,
       hotkey,
