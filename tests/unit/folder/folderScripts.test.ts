@@ -556,6 +556,35 @@ describe('the scripts folder as an Offlane folder comes into use', () => {
     assert.equal(state.approvals.get(inUse), sha('deploy\n'));
   });
 
+  test('a folder the person chooses during a move is kept, and nothing is moved', async () => {
+    const { home, root, own, inFolder } = setUp();
+    write(own, 'tidy.sh', 'tidy\n');
+    const mine = path.join(home, 'bin');
+    const { state, kept } = keptFake(own);
+    let asked = 0;
+    const scripts = new FolderScripts({
+      offlaneFolder: () => root,
+      own,
+      home,
+      kept: {
+        ...kept,
+        // The person chooses their own folder as the scripts are written:
+        // after the move was decided on and begun.
+        folder: () => {
+          asked += 1;
+          if (asked > 2) state.folder = mine;
+          return state.folder;
+        },
+      },
+      sync: async () => {},
+    });
+    await scripts.adopt();
+    assert.equal(state.folder, mine);
+    assert.equal(state.used, 0);
+    assert.deepEqual(readdirSync(inFolder), []);
+    assert.deepEqual(readdirSync(own), ['tidy.sh']);
+  });
+
   test('its folders must be given', () => {
     const { kept } = keptFake(null);
     assert.throws(

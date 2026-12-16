@@ -513,6 +513,14 @@ export class FolderScripts {
       removeFolder,
       scriptsOnly,
       switched: async (moved) => {
+        // The person chose another folder, or turned scripts off, while
+        // these were being written: theirs is the newer choice, so what
+        // was written goes again and nothing is switched.
+        if (kept.folder() !== before) {
+          throw new ScriptsNotMoved(
+            'The scripts folder was changed meanwhile, so nothing was moved.',
+          );
+        }
         const home = await realpath(this.#deps.home).catch(
           () => this.#deps.home,
         );
