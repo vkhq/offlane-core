@@ -19,6 +19,7 @@ import { zip } from '../../src/diagnostics/zip';
 import {
   MAX_PART_BYTES,
   documentContent,
+  outsideTags,
   partText,
   rtfContent,
   countWords,
@@ -167,6 +168,23 @@ describe('what a document holds', () => {
         pictures: true,
       });
     }
+  });
+
+  test('markup is taken out in one pass; a stray "<" is a space, and a tag cut short goes', () => {
+    assert.equal(outsideTags('<p>Lease <span>ter</span>ms</p>'), 'Lease terms');
+    assert.equal(outsideTags('a < b <3 c<'), 'a   b  3 c ');
+    assert.equal(outsideTags('<!-- x --><?pi?>Text<text:p'), 'Text');
+    // Markup that a pass of its own would leave whole again stays gone.
+    assert.equal(outsideTags('<<script>script>alert(1)'), ' script>alert(1)');
+    assert.ok(!outsideTags('<scr<script>ipt>').includes('<script'));
+    const body = (inside: string) =>
+      `<office:document-content><office:body><office:text>${inside}</office:text></office:body></office:document-content>`;
+    assert.equal(
+      partText(body('<text:p>a < b</text:p><text:p>next</text:p>'), 'body')
+        .replace(/\s+/g, ' ')
+        .trim(),
+      'a b next',
+    );
   });
 
   test('references are read back as the characters they name', () => {

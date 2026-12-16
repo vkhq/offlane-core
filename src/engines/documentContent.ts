@@ -104,6 +104,32 @@ export function xmlText(text: string): string {
   );
 }
 
+/**
+ * What of `xml` is outside its tags, in one pass: a tag (a "<" with a name,
+ * a closing slash, or "!" or "?" after it, up to its ">") is dropped, so a
+ * word split by a span stays whole; any other "<" becomes a space; and a
+ * tag the read stopped inside is dropped with the rest.
+ */
+export function outsideTags(xml: string): string {
+  const kept: string[] = [];
+  let from = 0;
+  let at = xml.indexOf('<');
+  while (at !== -1) {
+    kept.push(xml.slice(from, at));
+    if (/[A-Za-z_/!?]/.test(xml[at + 1] ?? '')) {
+      const end = xml.indexOf('>', at + 1);
+      if (end === -1) return kept.join('');
+      from = end + 1;
+    } else {
+      kept.push(' ');
+      from = at + 1;
+    }
+    at = xml.indexOf('<', from);
+  }
+  kept.push(xml.slice(from));
+  return kept.join('');
+}
+
 /** The text of a part's XML, found by `words`. */
 export function partText(xml: string, words: Words): string {
   if (words === 'body') {
@@ -113,13 +139,14 @@ export function partText(xml: string, words: Words): string {
     const at = xml.search(/<office:body[\s>]/);
     if (at === -1) return '';
     return xmlText(
-      xml
-        .slice(at)
-        .replace(
-          /<text:(?:s|tab|line-break)\b[^>]*\/>|<\/(?:text:p|text:h|table:table-cell)>/g,
-          ' ',
-        )
-        .replace(/<[^>]*>/g, ''),
+      outsideTags(
+        xml
+          .slice(at)
+          .replace(
+            /<text:(?:s|tab|line-break)\b[^>]*\/>|<\/(?:text:p|text:h|table:table-cell)>/g,
+            ' ',
+          ),
+      ),
     );
   }
   const pieces: string[] = [];
