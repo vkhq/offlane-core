@@ -98,7 +98,7 @@ export class HistoryInFolder implements ListedKind {
    *  database was cleared, and days left with nothing by removals. */
   #deleting: Promise<void> = Promise.resolve();
   /** Days whose comparison with the folder's copy failed just now: never
-   *  deleted until one has been made. */
+   *  written or deleted until one has been made. */
   #unmerged = new Set<string>();
   /** Days whose file the owner read just now, before reading this Mac's:
    *  one it didn't had never been written to the folder. */
@@ -208,6 +208,13 @@ export class HistoryInFolder implements ListedKind {
   }
 
   async read(day: string): Promise<WorkingItem | null> {
+    // The owner reads this Mac's day just after comparing it. When that
+    // comparison failed, the day can't be read as a whole: the folder's
+    // file, whose sessions weren't taken in, is never written over without
+    // them, and the next start compares History again.
+    if (this.#unmerged.delete(day)) {
+      throw new Error('A day of History wasn’t compared with the folder.');
+    }
     const { sessions, files } = this.#deps.store.inDay(day);
     if (sessions.length === 0) {
       this.#emptied(day);
@@ -376,11 +383,10 @@ export class HistoryInFolder implements ListedKind {
    * removals go. Not waited for, as this runs within the owner's own work.
    */
   #emptied(day: string): void {
-    const failed = this.#unmerged.delete(day);
     const seen = this.#seen.delete(day);
     const joined = this.#joined;
     const { store } = this.#deps;
-    if (failed || !joined || store.removedIn(day).length === 0) return;
+    if (!joined || store.removedIn(day).length === 0) return;
     if (!seen) {
       store.forgetRemoved(day, []);
       return;

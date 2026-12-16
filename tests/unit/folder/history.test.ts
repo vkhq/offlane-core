@@ -1033,6 +1033,42 @@ const sessionOn = (day: string, id = randomUUID()) => {
 };
 
 describe('what can go wrong', () => {
+  test('a comparison that fails leaves the day’s file as it is, without the folder’s sessions lost', async () => {
+    const first = run();
+    await first.inStep.start();
+    const a = input();
+    first.store.save(a);
+    await settle(first);
+    // A second Mac whose database refuses to take anything in: a full
+    // disk, say.
+    const second = run({
+      db: path.join(base, 'fresh.db'),
+      over: (store) => {
+        const full = Object.create(store) as SessionStore;
+        full.takeIn = () => {
+          throw new Error('database or disk is full');
+        };
+        return full;
+      },
+    });
+    const c = input();
+    second.store.save(c);
+    await second.inStep.start();
+    await settle(second);
+    await settle(second);
+    assert.deepEqual(await idsIn(today()), [a.id], 'left as it was');
+
+    // Once it can take them in, the day holds both.
+    const third = run({ db: path.join(base, 'fresh.db') });
+    await third.inStep.start();
+    await settle(third);
+    await settle(third);
+    assert.deepEqual(
+      [...((await idsIn(today())) ?? [])].sort(),
+      [a.id, c.id].sort(),
+    );
+  });
+
   test('a day cut short is left as it is, and nothing of it taken in', async () => {
     const day = '2026-11-07';
     const id = randomUUID();
