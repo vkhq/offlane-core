@@ -53,6 +53,7 @@ import {
   waitingName,
   waitsForFolder,
 } from '../../shared/folder/settingsParts';
+import { SAVED_BY_KINDS } from '../../shared/folder/settingParts';
 import type { LauncherSettings } from '../../shared/launcher/types';
 import type { LauncherStore } from '../launcher/store';
 import { readLauncherData } from '../launcher/store';
@@ -132,10 +133,27 @@ export interface SettingsParts {
   idle(): Promise<void>;
 }
 
-const APP_MOVES = appNames('moves');
-const APP_THIS_MAC = appNames('this-mac');
-const LAUNCHER_MOVES = launcherNames('moves');
-const LAUNCHER_THIS_MAC = launcherNames('this-mac');
+/** Settings an item kind's own files save, such as Speak to Type's words:
+ *  these parts leave them out, so no setting is saved by two parts, each
+ *  taking the other's older value back in turn. */
+const SAVED_ELSEWHERE = new Set<string>(Object.values(SAVED_BY_KINDS).flat());
+const own = (section: 'app' | 'launcher', names: string[]): string[] =>
+  names.filter((name) => !SAVED_ELSEWHERE.has(`${section}.${name}`));
+
+const APP_MOVES = own('app', appNames('moves'));
+const APP_THIS_MAC = own('app', appNames('this-mac'));
+const LAUNCHER_MOVES = own('launcher', launcherNames('moves'));
+const LAUNCHER_THIS_MAC = own('launcher', launcherNames('this-mac'));
+
+/** The settings these parts save, by section, as `settings.json` and
+ *  `this-mac.json` name them: so a test can tell that none is also saved
+ *  by an item kind. */
+export const SAVED_SETTINGS: Readonly<
+  Record<'app' | 'launcher', readonly string[]>
+> = {
+  app: [...APP_MOVES, ...APP_THIS_MAC],
+  launcher: [...LAUNCHER_MOVES, ...LAUNCHER_THIS_MAC],
+};
 
 /** The parts in the order they join: aliases and pins after the things they
  *  point at, ranking after them, as the in-step mechanism asks. */

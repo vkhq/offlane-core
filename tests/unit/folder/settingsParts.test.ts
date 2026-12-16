@@ -376,6 +376,23 @@ describe('saving', () => {
     }
   });
 
+  test('Speak to Type’s words are left to their own file, not settings.json', async () => {
+    await setPassword();
+    const first = run({ home: layout('clock') });
+    await first.inStep.start();
+    await makeEverything(first);
+    first.launcher.setSettings({ speakToTypeVocabulary: ['Offlane'] });
+    first.flush();
+    await first.settle();
+
+    const settings = await valueOf('settings.json');
+    assert.ok(!Object.hasOwn(settings, 'launcher.speakToTypeVocabulary'));
+    const thisMac = await valueOf('this-mac.json');
+    assert.ok(!Object.hasOwn(thisMac, 'launcher.speakToTypeVocabulary'));
+    // The rest of Speak to Type's settings are still saved here.
+    assert.ok(Object.hasOwn(settings, 'launcher.speakToTypeKey'));
+  });
+
   test('the proxy’s password never reaches the note or the folder', async () => {
     await setPassword();
     const first = run();

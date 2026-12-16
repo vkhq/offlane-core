@@ -16,6 +16,7 @@ import {
   SAVED_BY_KINDS,
   settingsPartNames,
 } from '../../../shared/folder/settingParts';
+import { SAVED_SETTINGS } from '../../../src/folder/settingsParts';
 
 describe('which part saves each setting', () => {
   test('no setting is saved in two parts', () => {
@@ -47,6 +48,16 @@ describe('which part saves each setting', () => {
     }
     // The rest of Speak to Type's settings are the settings part's.
     assert.ok(settings.has('launcher.speakToTypeKey'));
+  });
+
+  test('the settings part saves exactly what this list gives it, and nothing a kind saves', () => {
+    const real = [
+      ...SAVED_SETTINGS.app.map((name) => `app.${name}`),
+      ...SAVED_SETTINGS.launcher.map((name) => `launcher.${name}`),
+    ];
+    const kinds = new Set<string>(Object.values(SAVED_BY_KINDS).flat());
+    for (const name of real) assert.ok(!kinds.has(name), name);
+    assert.deepEqual([...real].sort(), [...settingsPartNames()].sort());
   });
 
   test('a choice’s file holds only what it claims', () => {
