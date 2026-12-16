@@ -797,6 +797,10 @@ export class OfflaneFolderService {
 
   /** Starts a session for the folder at `root`, and says it is in use. */
   async #use(root: string, folderId: string): Promise<void> {
+    // Offlane began to quit while a move was finishing: a session opened
+    // now would never be stopped, and would go on writing after the quit.
+    // The folder is noted where it is now, so the next start uses it.
+    if (this.#quitting) return;
     const session = this.#deps.open(root, folderId);
     this.#session = session;
     this.#notes = [];
@@ -804,6 +808,8 @@ export class OfflaneFolderService {
     await this.#deps.inUse.use(root, () => this.#letGo(session));
     this.#changed();
     this.#tell();
+    // Quit meanwhile, which stopped it: it isn't started again.
+    if (this.#quitting) return;
     // Not waited for: a folder of 10,000 things is compared while the
     // launcher goes on answering from this Mac's copy.
     session.start().catch(() => this.#log('The folder couldn’t be compared.'));

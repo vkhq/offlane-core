@@ -113,6 +113,8 @@ let changes = 0;
 let sessions: { session: FolderSession; started: Promise<void> }[] = [];
 /** Sessions that were ended. */
 let ended = new Set<FolderSession>();
+/** Sessions whose start was called. */
+let begun = new Set<FolderSession>();
 const services: OfflaneFolderService[] = [];
 
 beforeEach(async () => {
@@ -129,6 +131,7 @@ beforeEach(async () => {
   changes = 0;
   sessions = [];
   ended = new Set();
+  begun = new Set();
 });
 
 afterEach(async () => {
@@ -193,7 +196,10 @@ function made(
       };
       const start = session.start.bind(session);
       let started: Promise<void> = Promise.resolve();
-      session.start = () => (started = start());
+      session.start = () => {
+        begun.add(session);
+        return (started = start());
+      };
       const entry = {
         session,
         get started() {
@@ -797,6 +803,39 @@ describe('the Offlane folder’s service', () => {
       'early',
     );
     assert.equal(await readFile(path.join(target, 'late.mp4'), 'utf8'), 'late');
+  });
+
+  test('a move finishing as Offlane quits leaves no session going', async () => {
+    const target = path.join(home, 'Moved');
+    let quitting: Promise<void> | null = null;
+    // Offlane quits just as the copy comes into use.
+    class Quitting extends OfflaneFolderInUse {
+      quit: (() => Promise<void>) | null = null;
+      override async use(
+        root: string,
+        stop: Parameters<OfflaneFolderInUse['use']>[1],
+      ) {
+        await super.use(root, stop);
+        if (root === target) quitting = this.quit?.() ?? null;
+      }
+    }
+    const quits = new Quitting();
+    const { service } = made({ inUseOf: quits });
+    quits.quit = () => service.quit(0);
+    await chooseNew(service);
+    const before = sessions.length;
+    await service.move(target, 'make');
+    await quitting;
+    await new Promise((resolve) => setImmediate(resolve));
+    const ofCopy = sessions.slice(before).map(({ session }) => session);
+    assert.equal(ofCopy.length, 1);
+    assert.equal(ofCopy[0].root, target);
+    // Ended by the quit, and never started after it.
+    assert.ok(ended.has(ofCopy[0]));
+    assert.equal(begun.has(ofCopy[0]), false);
+    // Noted where it now is, for the next start.
+    const mark = await readJson(path.join(notes, CHOSEN_FILE));
+    assert.equal((mark.mark as { path: string }).path, target);
   });
 
   test('a save folder outside the folder is left where it is', async () => {
