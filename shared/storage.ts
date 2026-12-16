@@ -60,6 +60,26 @@ export type StorageItem = {
     /** Said before clearing; null when clearing needs no second thought. */
     confirm: string | null;
   } | null;
+  /** For the Offlane folder: what each of its parts takes. Left out by an
+   *  older core, and for every other item. */
+  parts?: OfflaneFolderSizes;
+};
+
+/** Bytes on disk, and how many files they are. */
+export type StorageSize = { size: number; files: number };
+
+/** What the Offlane folder's parts take, from one walk of it. */
+export type OfflaneFolderSizes = {
+  /** Results: the person's files, so counted as saved files, not again in
+   *  the item's size. */
+  data: StorageSize;
+  /** Everything else Offlane keeps there: the item's size. */
+  support: StorageSize;
+  /** What `support` holds, by the name of each folder in it this Offlane
+   *  knows (`snippets`, `history`, `scripts`…), where it is there. Its own
+   *  files at the top, and anything a later Offlane or a person put there,
+   *  are under `other`. Together they make `support`. */
+  inSupport: Record<string, StorageSize>;
 };
 
 export type StorageReport = {
