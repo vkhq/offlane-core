@@ -8,7 +8,7 @@
         "method": "challenge",
         "params": {
           "nonce": "0000000000000000000000000000000000000000000000000000000000000000",
-          "connection": "TiRiqPKfIp9wCpaj"
+          "connection": "jPg_ADYRyVmKX-p6"
         }
       }
     },
@@ -34,13 +34,13 @@
         "id": 1,
         "result": {
           "protocol": 1,
-          "core": "1.50.0",
+          "core": "1.51.0",
           "principal": {
             "kind": "launcher",
             "name": "Offlane Launcher"
           },
           "scopes": ["catalog.read", "launcher"],
-          "connection": "TiRiqPKfIp9wCpaj"
+          "connection": "jPg_ADYRyVmKX-p6"
         }
       }
     },
@@ -107,7 +107,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "holdHotkey",
-            "id": "5GQFVChF21K_",
+            "id": "NtK-m3xc7Y1f",
             "accelerator": "Alt+Space"
           }
         }
@@ -126,9 +126,9 @@
             "runs": [],
             "timers": [
               {
-                "id": "ab2c251b-7080-4b5b-ac0e-0b3b55dfc765",
+                "id": "fb70e15c-5c83-4cbb-b194-a8e7f2f52d5a",
                 "name": "bread",
-                "ends": "14:33"
+                "ends": "20:53"
               }
             ],
             "clipboard": "on",
@@ -137,7 +137,7 @@
               "jobsLine": null,
               "downloads": []
             },
-            "nextTimer": 1797411832105
+            "nextTimer": 1797454396467
           }
         }
       }
@@ -357,7 +357,7 @@
         "id": 4,
         "method": "launcher.hotkeyResult",
         "params": {
-          "id": "5GQFVChF21K_",
+          "id": "NtK-m3xc7Y1f",
           "ok": true
         }
       }
@@ -1229,7 +1229,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "f02c3d14-fa31-45fc-b977-d518ea6ff153",
+            "viewId": "5d943aba-c883-4fce-acb9-f739af2372f3",
             "view": {
               "type": "list",
               "title": "Clipboard History",
@@ -1299,7 +1299,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "75c67497-8536-44e1-b92c-ba8a53270cbe",
+            "viewId": "1e8c185e-13d3-45a6-ac3c-89153cd2070b",
             "view": {
               "type": "form",
               "title": "Create Quicklink",
@@ -1393,10 +1393,10 @@
         "id": 12,
         "method": "launcher.submitForm",
         "params": {
-          "viewId": "75c67497-8536-44e1-b92c-ba8a53270cbe",
+          "viewId": "1e8c185e-13d3-45a6-ac3c-89153cd2070b",
           "values": {
             "template": "https://example.com/?q={query}",
-            "alias": "e2e55fd1b",
+            "alias": "e2e2d7a82",
             "icon": "",
             "openWith": "",
             "tags": ""
@@ -1424,7 +1424,7 @@
         "id": 13,
         "method": "launcher.native.search",
         "params": {
-          "text": "e2e55fd1b",
+          "text": "e2e2d7a82",
           "seq": 5
         }
       }
@@ -1443,10 +1443,10 @@
               "heading": "Results",
               "items": [
                 {
-                  "id": "quicklink:7771ed89-e0ce-4db2-a355-f4b8cd7e392a",
+                  "id": "quicklink:52dfd02a-79e7-4025-9be6-fb501266456d",
                   "source": "quicklink",
-                  "title": "e2e55fd1b",
-                  "keywords": ["e2e55fd1b"],
+                  "title": "e2e2d7a82",
+                  "keywords": ["e2e2d7a82"],
                   "symbol": "globe",
                   "actions": [
                     "open",
@@ -1462,7 +1462,7 @@
               ]
             },
             {
-              "heading": "Use “e2e55fd1b” with…",
+              "heading": "Use “e2e2d7a82” with…",
               "items": [
                 {
                   "id": "fallback:files",
@@ -1513,10 +1513,10 @@
           ],
           "notes": [],
           "aliases": {
-            "quicklink:7771ed89-e0ce-4db2-a355-f4b8cd7e392a": "e2e55fd1b"
+            "quicklink:52dfd02a-79e7-4025-9be6-fb501266456d": "e2e2d7a82"
           },
           "footers": {
-            "quicklink:7771ed89-e0ce-4db2-a355-f4b8cd7e392a": [
+            "quicklink:52dfd02a-79e7-4025-9be6-fb501266456d": [
               {
                 "label": "Open Quicklink",
                 "keys": ["↵"]
@@ -1799,14 +1799,14 @@
             "runs": [],
             "timers": [
               {
-                "id": "7ee94243-1f50-4214-a6e0-c048926064d6",
+                "id": "61e969c3-9727-4a43-a92e-3ddb017e225e",
                 "name": "e2e tea",
-                "ends": "2:38"
+                "ends": "8:58"
               },
               {
-                "id": "ab2c251b-7080-4b5b-ac0e-0b3b55dfc765",
+                "id": "fb70e15c-5c83-4cbb-b194-a8e7f2f52d5a",
                 "name": "bread",
-                "ends": "14:33"
+                "ends": "20:53"
               }
             ],
             "clipboard": "on",
@@ -1815,7 +1815,7 @@
               "jobsLine": null,
               "downloads": []
             },
-            "nextTimer": 1797368932264
+            "nextTimer": 1797411496707
           }
         }
       }
@@ -1829,7 +1829,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "effects",
-            "id": "z-EuD3QFZOuu",
+            "id": "I15o5nkJLJXb",
             "effects": [
               {
                 "kind": "hide"
@@ -1846,7 +1846,7 @@
         "id": 16,
         "method": "launcher.carriedOut",
         "params": {
-          "id": "z-EuD3QFZOuu",
+          "id": "I15o5nkJLJXb",
           "ok": true
         }
       }
@@ -1895,7 +1895,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "effects",
-            "id": "GJKrivtco_4p",
+            "id": "LGNwN0tRsOr4",
             "effects": [
               {
                 "kind": "show"
@@ -1912,7 +1912,7 @@
         "id": 18,
         "method": "launcher.carriedOut",
         "params": {
-          "id": "GJKrivtco_4p",
+          "id": "LGNwN0tRsOr4",
           "ok": true
         }
       }
@@ -1926,7 +1926,7 @@
           "topic": "launcher:screen",
           "data": {
             "request": "choose",
-            "id": "utak2xOFarUk",
+            "id": "yGMwU0TQ__lN",
             "choice": "files"
           }
         }
@@ -1947,7 +1947,7 @@
         "id": 19,
         "method": "launcher.chosen",
         "params": {
-          "id": "utak2xOFarUk",
+          "id": "yGMwU0TQ__lN",
           "cancelled": true
         }
       }
@@ -1995,7 +1995,7 @@
         "result": {
           "value": {
             "kind": "push",
-            "viewId": "b392ba8f-efb6-48b4-a63e-36c95ade8930",
+            "viewId": "2ed6fef4-3eea-4f0f-a3bf-fe2880c79fff",
             "view": {
               "type": "list",
               "title": "Clipboard History",
@@ -2040,7 +2040,7 @@
                       "id": "clip:1",
                       "source": "clip",
                       "clip": "text",
-                      "title": "offlane e2e 395b38dc",
+                      "title": "offlane e2e 844f4eb8",
                       "actions": [
                         "paste-clip",
                         "copy-clip",
@@ -2053,7 +2053,7 @@
                         "delete-all-clips"
                       ],
                       "detail": {
-                        "text": "offlane e2e 395b38dc",
+                        "text": "offlane e2e 844f4eb8",
                         "metadata": [
                           {
                             "label": "Type",
@@ -2061,7 +2061,7 @@
                           },
                           {
                             "label": "Copied",
-                            "value": "Today at 02:33"
+                            "value": "Today at 08:53"
                           },
                           {
                             "label": "Size",
@@ -2350,7 +2350,7 @@
                 "problems": []
               },
               {
-                "itemId": "quicklink:f8683d7b-2738-45ba-b019-f95d733fcf30",
+                "itemId": "quicklink:620e758c-b4ff-4ac4-9365-4845b8ad02e3",
                 "kind": "quicklink",
                 "title": "docs",
                 "can": {
@@ -2362,19 +2362,19 @@
                 "problems": []
               },
               {
-                "itemId": "quicklink:7771ed89-e0ce-4db2-a355-f4b8cd7e392a",
+                "itemId": "quicklink:52dfd02a-79e7-4025-9be6-fb501266456d",
                 "kind": "quicklink",
-                "title": "e2e55fd1b",
+                "title": "e2e2d7a82",
                 "can": {
                   "alias": true,
                   "hotkey": true,
                   "remove": true
                 },
-                "alias": "e2e55fd1b",
+                "alias": "e2e2d7a82",
                 "problems": []
               },
               {
-                "itemId": "quicklink:96fd822f-42ee-443f-9e92-a9191506a374",
+                "itemId": "quicklink:307f82b4-185a-484e-9132-a3889eed05e9",
                 "kind": "quicklink",
                 "title": "wiki",
                 "can": {
@@ -2386,7 +2386,7 @@
                 "problems": []
               },
               {
-                "itemId": "snippet:ed156f5943f0096b4e72630efc49d828",
+                "itemId": "snippet:4085b2d8eed3c10d10e7e345a11bcbf6",
                 "kind": "snippet",
                 "title": "Address",
                 "alias": "addr!",
@@ -2398,7 +2398,7 @@
                 "problems": []
               },
               {
-                "itemId": "snippet:edfa6ca23c863cb5c454ab7f843daa29",
+                "itemId": "snippet:ec8dad1b96b8fbc9f93cc6226bcd4113",
                 "kind": "snippet",
                 "title": "Greeting",
                 "alias": "hi!",
@@ -2479,7 +2479,7 @@
               "problems": []
             },
             {
-              "itemId": "quicklink:f8683d7b-2738-45ba-b019-f95d733fcf30",
+              "itemId": "quicklink:620e758c-b4ff-4ac4-9365-4845b8ad02e3",
               "kind": "quicklink",
               "title": "docs",
               "can": {
@@ -2491,19 +2491,19 @@
               "problems": []
             },
             {
-              "itemId": "quicklink:7771ed89-e0ce-4db2-a355-f4b8cd7e392a",
+              "itemId": "quicklink:52dfd02a-79e7-4025-9be6-fb501266456d",
               "kind": "quicklink",
-              "title": "e2e55fd1b",
+              "title": "e2e2d7a82",
               "can": {
                 "alias": true,
                 "hotkey": true,
                 "remove": true
               },
-              "alias": "e2e55fd1b",
+              "alias": "e2e2d7a82",
               "problems": []
             },
             {
-              "itemId": "quicklink:96fd822f-42ee-443f-9e92-a9191506a374",
+              "itemId": "quicklink:307f82b4-185a-484e-9132-a3889eed05e9",
               "kind": "quicklink",
               "title": "wiki",
               "can": {
@@ -2515,7 +2515,7 @@
               "problems": []
             },
             {
-              "itemId": "snippet:ed156f5943f0096b4e72630efc49d828",
+              "itemId": "snippet:4085b2d8eed3c10d10e7e345a11bcbf6",
               "kind": "snippet",
               "title": "Address",
               "alias": "addr!",
@@ -2527,7 +2527,7 @@
               "problems": []
             },
             {
-              "itemId": "snippet:edfa6ca23c863cb5c454ab7f843daa29",
+              "itemId": "snippet:ec8dad1b96b8fbc9f93cc6226bcd4113",
               "kind": "snippet",
               "title": "Greeting",
               "alias": "hi!",
@@ -2800,7 +2800,7 @@
                 "problems": []
               },
               {
-                "itemId": "quicklink:f8683d7b-2738-45ba-b019-f95d733fcf30",
+                "itemId": "quicklink:620e758c-b4ff-4ac4-9365-4845b8ad02e3",
                 "kind": "quicklink",
                 "title": "docs",
                 "can": {
@@ -2812,19 +2812,19 @@
                 "problems": []
               },
               {
-                "itemId": "quicklink:7771ed89-e0ce-4db2-a355-f4b8cd7e392a",
+                "itemId": "quicklink:52dfd02a-79e7-4025-9be6-fb501266456d",
                 "kind": "quicklink",
-                "title": "e2e55fd1b",
+                "title": "e2e2d7a82",
                 "can": {
                   "alias": true,
                   "hotkey": true,
                   "remove": true
                 },
-                "alias": "e2e55fd1b",
+                "alias": "e2e2d7a82",
                 "problems": []
               },
               {
-                "itemId": "quicklink:96fd822f-42ee-443f-9e92-a9191506a374",
+                "itemId": "quicklink:307f82b4-185a-484e-9132-a3889eed05e9",
                 "kind": "quicklink",
                 "title": "wiki",
                 "can": {
@@ -2836,7 +2836,7 @@
                 "problems": []
               },
               {
-                "itemId": "snippet:ed156f5943f0096b4e72630efc49d828",
+                "itemId": "snippet:4085b2d8eed3c10d10e7e345a11bcbf6",
                 "kind": "snippet",
                 "title": "Address",
                 "alias": "addr!",
@@ -2848,7 +2848,7 @@
                 "problems": []
               },
               {
-                "itemId": "snippet:edfa6ca23c863cb5c454ab7f843daa29",
+                "itemId": "snippet:ec8dad1b96b8fbc9f93cc6226bcd4113",
                 "kind": "snippet",
                 "title": "Greeting",
                 "alias": "hi!",
