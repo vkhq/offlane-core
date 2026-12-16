@@ -19,6 +19,7 @@ import type {
   StorageReport,
 } from '../../shared/storage';
 import { SUPPORT } from '../../shared/folder/layout';
+import { SAVE_FOLDER_NAME } from '../../shared/saveFolder';
 import { isAsideOf } from './kept';
 
 /** Clears one item. It may give a note for the person, when there is more
@@ -204,8 +205,7 @@ const definitions: Definition[] = [
     id: 'settings',
     group: 'App Data',
     name: 'Settings',
-    description:
-      'Your preferences: save folder, proxy, speed limit, sign-in browser, whether Download Video is on, which tweaks are on, and the settings each tool was last run with, such as its quality.',
+    description: `Your preferences: ${SAVE_FOLDER_NAME}, proxy, speed limit, sign-in browser, whether Download Video is on, which tweaks are on, and the settings each tool was last run with, such as its quality.`,
     paths: [
       'settings.json',
       'settings.json.tmp',

@@ -289,7 +289,7 @@ describe('a name with a line break, given to macOS’s engine', () => {
   test('a save folder whose name has a line break is said in words', () => {
     assert.throws(() => checkHelperOutput('/Users/me/My\nFolder/made.mp4'), {
       message:
-        'macOS’s engine can’t save into a folder whose name holds a line break. Choose another save folder, or another engine.',
+        'macOS’s engine can’t save into a folder whose name holds a line break. Choose another Download Folder, or another engine.',
     });
     assert.doesNotThrow(() => checkHelperOutput('/Users/me/Movies/made.mp4'));
   });

@@ -57,6 +57,7 @@ import type {
   FormValues,
   ViewSection,
 } from '../../../shared/launcher/views';
+import { SAVE_FOLDER_NAME } from '../../../shared/saveFolder';
 import { NO_BROWSER, type TabAnswer, tabRefused } from '../browserTab';
 import type { AppEntry } from '../providers/apps';
 import { iconKey } from '../providers/icons';
@@ -931,7 +932,7 @@ const GUIDE = `A quicklink opens a link, a file or a folder, filled in with what
 
 ## Backup
 
-- **Export Quicklinks** saves them all to a JSON file in your save folder
+- **Export Quicklinks** saves them all to a JSON file in your ${SAVE_FOLDER_NAME}
 - **Import Quicklinks** reads one back. If one has the name or alias of a quicklink you have, choose **Keep Both** or **Replace**
 - **⌘K** on one edits or deletes it, or gives it a hotkey
 `;

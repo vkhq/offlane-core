@@ -121,3 +121,22 @@ test('what usage sharing keeps is listed where it is, not under Other, and never
   );
   rmSync(path.join(dir, 'usage'), { recursive: true });
 });
+
+test('settings name the Download Folder as Settings does', async () => {
+  const own = mkdtempSync(path.join(tmpdir(), 'settings-storage-'));
+  after(() => rmSync(own, { recursive: true, force: true }));
+  writeFileSync(path.join(own, 'settings.json'), '{}');
+  const { items } = await new StorageInventory({
+    userData: own,
+    home: own,
+    saveFolder: () => own,
+    savedFiles: () => [],
+    systemFiles: [],
+    actions: {},
+  }).report();
+  const settings = items.find(({ id }) => id === 'settings');
+  assert.match(
+    settings?.description ?? '',
+    /^Your preferences: Download Folder,/,
+  );
+});

@@ -10,10 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { checkHelperPath } from '../../shared/helper/checks';
+import { SAVE_FOLDER_NAME } from '../../shared/saveFolder';
 
 /** Said when the save folder's own path can't be given to the helper. */
-export const SAVE_FOLDER_NAME =
-  'macOS’s engine can’t save into a folder whose name holds a line break. Choose another save folder, or another engine.';
+export const UNSAVABLE_FOLDER = `macOS’s engine can’t save into a folder whose name holds a line break. Choose another ${SAVE_FOLDER_NAME}, or another engine.`;
 
 /** The extension a link is given: the file's own where it is plain, as
  *  the frameworks may go by it, else none. */
@@ -59,5 +59,5 @@ export async function helperPaths(
 /** Throws, in words, when a file the helper is to write (in the save
  *  folder) has a path it can't be given. */
 export function checkHelperOutput(file: string): void {
-  if (!checkHelperPath(path.resolve(file))) throw new Error(SAVE_FOLDER_NAME);
+  if (!checkHelperPath(path.resolve(file))) throw new Error(UNSAVABLE_FOLDER);
 }

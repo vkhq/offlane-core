@@ -743,6 +743,11 @@ describe('the form', () => {
     assert.equal(view.aside, 'Quicklinks Guide');
     const guide = await views.formTool(viewId, 'aside');
     assert.ok(guide?.kind === 'push' && guide.view.type === 'detail');
+    // The folder an export goes to is named as Settings names it.
+    assert.match(
+      (guide.view as { markdown: string }).markdown,
+      /a JSON file in your Download Folder\n/,
+    );
     // It can still be sent.
     await assert.doesNotReject(views.resolveForm(viewId, ''));
   });
