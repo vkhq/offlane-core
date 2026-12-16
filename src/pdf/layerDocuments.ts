@@ -406,6 +406,8 @@ export function escapeRtf(text: string): string {
   return out;
 }
 
+const NEWLINE = Buffer.from('\n');
+
 /** An RTF document of `pages`, titled `title`. */
 function rtfDocument(pages: readonly LayerPage[], title: string): Buffer {
   const paper = paperFor(pages);
@@ -450,7 +452,14 @@ function rtfDocument(pages: readonly LayerPage[], title: string): Buffer {
     }
   }
   out.push('}');
-  return Buffer.from(out.join('\n'), 'latin1');
+  // Each piece is made bytes on its own: all of them in one string may be
+  // longer than a string can be, when the pictures are many.
+  return Buffer.concat(
+    out.flatMap((piece, at) => [
+      ...(at > 0 ? [NEWLINE] : []),
+      Buffer.from(piece, 'latin1'),
+    ]),
+  );
 }
 
 /**
