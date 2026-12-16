@@ -216,6 +216,47 @@ describe('a quicklink in the folder', () => {
     }
   });
 
+  test('what follows a placeholder can neither lead back out nor make the folder’s name', () => {
+    const refused = [
+      // A `..` after a placeholder, in a path or a file link.
+      '/Volumes/Work/{query}/../Offlane/x.app',
+      '/Volumes/Work/{query}/..',
+      '~/{query}/../../Volumes/Work/Offlane/x.app',
+      'file:///Volumes/Work/{query}/%2E%2E/Offlane/x.app',
+      // The folder's name, in full, after a placeholder.
+      '/Volumes/{query}/Offlane/x.app',
+      '/{query}/Offlane',
+      '/Volumes/{query}/OFFLANE/x.app',
+      'file:///Volumes/{query}/Off%6Cane/x.app',
+      // Its end, right after one, or its start, right before the next.
+      '/Volumes/Work/{query}lane/x.app',
+      '/Volumes/Work/{query}/Off{argument name="b"}',
+      '/Volumes/Work/O{query}f{argument name="b"}',
+      // What a placeholder is given when nothing is typed.
+      '/Volumes/Work/{query default="Offlane"}/x.app',
+      '/Volumes/Work/{query default="../Work/Offlane"}',
+      '/Volumes/Work/{argument name="a" options="x, Offlane"}/x.app',
+    ];
+    for (const template of refused) {
+      assert.equal(
+        quicklinkOf('r1', { name: 'Run', template }, bob),
+        null,
+        template,
+      );
+    }
+    const kept = [
+      '/Volumes/{query}/x.pdf',
+      '/Volumes/Work/{query}.pdf',
+      '~/Notes/{argument name="a"}-{argument name="b"}.md',
+      '/Volumes/{query}/Offlane.txt',
+      '/Volumes/{query}/Offline/x.pdf',
+      'https://example.com/{query}/../Offlane',
+    ];
+    for (const template of kept) {
+      assert.ok(quicklinkOf('r1', { name: 'Ok', template }, bob), template);
+    }
+  });
+
   test('a folder with an accent is found whichever way it is written', () => {
     const composed = 'Caf\u00e9';
     const decomposed = 'Cafe\u0301';

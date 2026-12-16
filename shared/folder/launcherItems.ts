@@ -77,6 +77,7 @@ export function targetPath(text: string, roots: PlaceRoots): TargetPath {
   const cut = text.indexOf('{');
   const fixed = cut < 0 ? text : text.slice(0, cut);
   const filled = cut >= 0;
+  let isFile = false;
   let rest: string;
   if (fixed.startsWith('/')) rest = fixed;
   else if (/^~(\/|$)/.test(fixed)) {
@@ -88,6 +89,7 @@ export function targetPath(text: string, roots: PlaceRoots): TargetPath {
     const scheme = PLACE_SCHEME.exec(fixed)?.[1]?.toLowerCase();
     if (!scheme) return 'none';
     let after = fixed.slice(scheme.length + 1);
+    isFile = scheme === 'file';
     if (scheme === 'file') {
       // As a link opens, what follows `#` or `?` is dropped, `\` is read
       // as `/`, and tabs and line breaks are left out: the path checked
@@ -116,6 +118,9 @@ export function targetPath(text: string, roots: PlaceRoots): TargetPath {
     }
   }
   if (rest.includes('\0') || !rest.startsWith('/')) return 'unreadable';
+  if (filled && !afterSound(text.slice(cut), roots.folder, isFile)) {
+    return 'unreadable';
+  }
   const parts: string[] = [];
   for (const part of rest.split('/')) {
     if (part === '' || part === '.') continue;
@@ -125,6 +130,61 @@ export function targetPath(text: string, roots: PlaceRoots): TargetPath {
   // A cut inside a name leaves only the start of the last part's name.
   const partial = filled && !fixed.endsWith('/') && parts.length > 0;
   return { path: `/${parts.join('/')}`, filled, partial };
+}
+
+const PLACEHOLDER = /\{[^{}]*\}/g;
+
+/**
+ * Whether what follows a path's first placeholder can be checked: no `..`
+ * part anywhere in it, which could lead back out of whatever is filled in,
+ * and none of its fixed text could make the Offlane folder's name, in full
+ * or finished by a placeholder beside it, as the text before the first one
+ * is checked. What a placeholder is given when nothing is typed counts as
+ * fixed text too.
+ */
+function afterSound(
+  text: string,
+  folder: string | null,
+  isFile: boolean,
+): boolean {
+  const name = folder === null ? '' : sameName(folder.split('/').pop() ?? '');
+  const inner = [...text.matchAll(PLACEHOLDER)].map((found) => found[0]);
+  const chunks = text.split(PLACEHOLDER);
+  for (const one of inner) {
+    if (one.includes('..')) return false;
+    if (name !== '' && sameName(one).includes(name)) return false;
+  }
+  // The text after each placeholder, up to the next one, if any.
+  for (let n = 1; n < chunks.length; n += 1) {
+    let chunk = chunks[n]!;
+    if (isFile) {
+      try {
+        chunk = decodeURIComponent(chunk);
+      } catch {
+        return false;
+      }
+    }
+    const segments = sameName(chunk).split('/');
+    const followed = n < chunks.length - 1;
+    for (const [at, segment] of segments.entries()) {
+      if (segment === '..') return false;
+      if (name === '' || segment === '') continue;
+      // A part right after a placeholder may end a name it starts, and one
+      // right before the next may start a name it ends.
+      const ends = at === 0;
+      const starts = followed && at === segments.length - 1;
+      const could =
+        ends && starts
+          ? name.includes(segment)
+          : ends
+            ? name.endsWith(segment)
+            : starts
+              ? name.startsWith(segment)
+              : name === segment;
+      if (could) return false;
+    }
+  }
+  return true;
 }
 
 /** A path as macOS compares names on its usual disks: whatever their case,
