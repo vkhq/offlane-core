@@ -16,8 +16,14 @@
 // src/folder/history.ts). For it, each change made here is counted in the
 // same write, and whoever listens is told which days changed; what is
 // taken in from the folder is neither counted nor told, as it is already
-// there. When History is cleared, the time is kept, so nothing from before
-// it is ever taken back in.
+// there. When History is cleared while a folder is in use, the time is
+// kept with that folder's id, so nothing from before it is taken back in
+// from that folder, until its days are cleared; another folder, or one let
+// go of first, keeps what it holds.
+//
+// What is taken in from a folder is marked so: no picture is ever made
+// from a path a folder's file names, as whoever wrote the folder chose it.
+// Such a session shows the folder's own picture, or none.
 //
 // Uses Node's own node:sqlite, which Electron's Node has, so there is no
 // native module to rebuild. No Electron import, so the integration tests
@@ -195,6 +201,15 @@ export class SessionStore {
     }
   }
 
+  /** Adds a column to `table`, unless it is there already. */
+  private addColumn(table: 'sessions' | 'files', name: string, type: string) {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as {
+      name: string;
+    }[];
+    if (columns.some((column) => column.name === name)) return;
+    this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
+
   /** The changes from version `current`, inside migrate's transaction. */
   private upgrade(current: number) {
     if (current < 1) this.createTables();
@@ -221,11 +236,26 @@ export class SessionStore {
     if (current < 5) {
       // For the Offlane folder: sessions found by the day they began, the
       // results of each run that ended (by run, as paths), a count of the
-      // changes made here with the time History was last cleared, and the
-      // sessions the person removed, until the folder's copy has let them
-      // go, so none is ever taken back in from it.
+      // changes made here, when History was cleared with each folder in
+      // use, the sessions the person removed, until the folder's copy has
+      // let them go, so none is ever taken back in from it, and which
+      // sessions and files were taken in from a folder. Each part is made
+      // only where missing: from before version 4, the file is noted as 3
+      // until it is written anew, and a core that opens it meanwhile comes
+      // here again.
+      this.addColumn('sessions', 'results', 'TEXT');
+      this.addColumn('sessions', 'from_folder', 'INTEGER NOT NULL DEFAULT 0');
+      this.addColumn('files', 'from_folder', 'INTEGER NOT NULL DEFAULT 0');
       this.db.exec(`
-        ALTER TABLE sessions ADD COLUMN results TEXT;
+        CREATE TABLE IF NOT EXISTS cleared_folders (
+          folder TEXT PRIMARY KEY,
+          at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cleared_days (
+          folder TEXT NOT NULL,
+          day TEXT NOT NULL,
+          PRIMARY KEY (folder, day)
+        );
         CREATE INDEX IF NOT EXISTS sessions_by_start
           ON sessions (created_at);
         CREATE TABLE IF NOT EXISTS folder_marks (
@@ -473,8 +503,12 @@ export class SessionStore {
 
   /** Sessions whose picture is to be made again, with their state. */
   staleThumbnails(): { id: string; state: string }[] {
+    // Never one taken in from a folder: its picture would be made from
+    // paths the folder named.
     return this.db
-      .prepare('SELECT id, state FROM sessions WHERE thumbnail_stale = 1')
+      .prepare(
+        'SELECT id, state FROM sessions WHERE thumbnail_stale = 1 AND from_folder = 0',
+      )
       .all() as { id: string; state: string }[];
   }
 
@@ -538,23 +572,32 @@ export class SessionStore {
   }
 
   /**
-   * Forgets every session, and the files they referred to. The time is
-   * kept, so that nothing from before it is taken back in from the Offlane
-   * folder, even if a stop comes before the folder's copy is cleared.
+   * Forgets every session, and the files they referred to. With `folder`,
+   * the id of the Offlane folder in use, the time is kept for it, so that
+   * nothing from before it is taken back in from that folder, even if a
+   * stop comes before its copy is cleared. Without one, nothing is kept.
    */
-  clear() {
+  clear(folder: string | null = null) {
     this.counted(() => {
-      // Kept out by the time of clearing from now on.
+      if (folder !== null) {
+        // The days that folder may hold from before, until each is cleared
+        // there.
+        const note = this.db.prepare(
+          'INSERT OR IGNORE INTO cleared_days (folder, day) VALUES (?, ?)',
+        );
+        for (const day of this.days()) note.run(folder, day);
+      }
       this.db.exec(
         'DELETE FROM sessions; DELETE FROM files; DELETE FROM removed_sessions;',
       );
+      if (folder === null) return;
       this.db
         .prepare(
-          `INSERT INTO folder_marks (name, value) VALUES ('cleared', ?)
-             ON CONFLICT (name) DO UPDATE SET
-               value = max(folder_marks.value, excluded.value)`,
+          `INSERT INTO cleared_folders (folder, at) VALUES (?, ?)
+             ON CONFLICT (folder) DO UPDATE SET
+               at = max(cleared_folders.at, excluded.at)`,
         )
-        .run(this.now());
+        .run(folder, this.now());
     });
     // Gives the space back to the disk; deleted rows otherwise keep it. In
     // WAL mode the compacted pages land in the -wal file first, so it is
@@ -581,6 +624,8 @@ export class SessionStore {
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (path) DO UPDATE SET
            name = excluded.name, size = excluded.size, type = excluded.type,
+           -- Chosen by the person here now, not only named by a folder.
+           from_folder = 0,
            -- A file that has changed gets a new preview.
            preview = CASE WHEN files.size = excluded.size
              THEN files.preview ELSE NULL END`,
@@ -599,6 +644,15 @@ export class SessionStore {
   filePath(token: string): string | null {
     const row = this.db
       .prepare('SELECT path FROM files WHERE token = ?')
+      .get(token) as { path: string } | undefined;
+    return row?.path ?? null;
+  }
+
+  /** A saved file's path to make its preview from, or null: never for one
+   *  only an Offlane folder's file named, as its writer chose the path. */
+  previewPath(token: string): string | null {
+    const row = this.db
+      .prepare('SELECT path FROM files WHERE token = ? AND from_folder = 0')
       .get(token) as { path: string } | undefined;
     return row?.path ?? null;
   }
@@ -624,12 +678,61 @@ export class SessionStore {
     return row?.value ?? 0;
   }
 
-  /** When History was last cleared (ms), or null if never. */
-  clearedAt(): number | null {
+  /** When History was last cleared with `folder` in use (ms), or null:
+   *  never, or since let go of, or no folder. */
+  clearedAt(folder: string | null): number | null {
+    if (folder === null) return null;
     const row = this.db
-      .prepare("SELECT value FROM folder_marks WHERE name = 'cleared'")
-      .get() as { value: number } | undefined;
-    return row?.value ?? null;
+      .prepare('SELECT at FROM cleared_folders WHERE folder = ?')
+      .get(folder) as { at: number } | undefined;
+    return row?.at ?? null;
+  }
+
+  /** The days `folder` may still hold from before History was cleared
+   *  with it in use. */
+  clearedDays(folder: string): string[] {
+    const rows = this.db
+      .prepare('SELECT day FROM cleared_days WHERE folder = ? ORDER BY day')
+      .all(folder) as { day: string }[];
+    return rows.map((row) => row.day);
+  }
+
+  /**
+   * Notes whether `folder`'s copy of `day` may still hold a session from
+   * before History was cleared with it in use. Once none may, the time of
+   * clearing is let go of: that folder's days are cleared.
+   */
+  clearedDay(folder: string, day: string, holds: boolean): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (holds) {
+        this.db
+          .prepare(
+            'INSERT OR IGNORE INTO cleared_days (folder, day) VALUES (?, ?)',
+          )
+          .run(folder, day);
+      } else {
+        this.db
+          .prepare('DELETE FROM cleared_days WHERE folder = ? AND day = ?')
+          .run(folder, day);
+      }
+      this.db
+        .prepare(
+          `DELETE FROM cleared_folders WHERE folder = ? AND NOT EXISTS
+             (SELECT 1 FROM cleared_days WHERE folder = ?)`,
+        )
+        .run(folder, folder);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  /** Lets go of every removal noted: the folder they were kept out of is
+   *  no longer in use, and another must keep what it holds. */
+  forgetAllRemoved(): void {
+    this.db.exec('DELETE FROM removed_sessions');
   }
 
   /** Every day a session began on, in order. */
@@ -701,14 +804,15 @@ export class SessionStore {
 
   /**
    * Deletes, of the sessions that began on `day`, those the person removed
-   * and any from before History was last cleared: never one made since.
-   * True when any was there. Counted, and not told: it is the deletion of
-   * the day itself, which whoever asked for it is making.
+   * and any from before History was last cleared with `folder` in use:
+   * never one made since. True when any was there. Counted, and not told:
+   * it is the deletion of the day itself, which whoever asked for it is
+   * making.
    */
-  removeInDay(day: string): boolean {
+  removeInDay(day: string, folder: string | null = null): boolean {
     const bounds = dayBounds(day);
     if (!bounds) return false;
-    const cleared = this.clearedAt() ?? -1;
+    const cleared = this.clearedAt(folder) ?? -1;
     const rows = this.counted(
       () =>
         this.db
@@ -747,10 +851,12 @@ export class SessionStore {
   }
 
   /**
-   * Takes sessions in from the Offlane folder, with the files they name,
-   * in one write, neither counted nor told. A session already here is
-   * kept as it is, and one the person removed, or from before History was
-   * last cleared, is left out. A file whose path is here already keeps its
+   * Takes sessions in from the Offlane folder `folder` (its id), with the
+   * files they name, in one write, neither counted nor told. A session
+   * already here is kept as it is, and one the person removed, or from
+   * before History was last cleared with that folder in use, is left out.
+   * What is taken in is marked as from a folder, and no picture is made
+   * for it. A file whose path is here already keeps its
    * token, and the sessions taken in are made to name it by that one.
    * Gives how many sessions were taken in, and how many were left out as
    * removed or cleared.
@@ -758,8 +864,9 @@ export class SessionStore {
   takeIn(
     sessions: readonly TakenSession[],
     files: readonly DayFile[],
+    folder: string | null = null,
   ): { added: number; removed: number } {
-    const before = this.clearedAt();
+    const before = this.clearedAt(folder);
     let added = 0;
     let removed = 0;
     this.db.exec('BEGIN IMMEDIATE');
@@ -788,8 +895,9 @@ export class SessionStore {
       const byPath = this.db.prepare('SELECT token FROM files WHERE path = ?');
       const byToken = this.db.prepare('SELECT path FROM files WHERE token = ?');
       const addFile = this.db.prepare(
-        `INSERT INTO files (token, path, name, size, type, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO files
+           (token, path, name, size, type, created_at, from_folder)
+           VALUES (?, ?, ?, ?, ?, ?, 1)`,
       );
       const now = this.now();
       for (const file of files) {
@@ -806,8 +914,8 @@ export class SessionStore {
       const add = this.db.prepare(
         `INSERT INTO sessions
            (id, tool_id, title, summary, meta, state, created_at, updated_at,
-            results, thumbnail_stale)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            results, from_folder)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       );
       for (const session of taking) {
         const state = this.clean(
@@ -828,8 +936,6 @@ export class SessionStore {
           session.createdAt,
           session.updatedAt,
           results,
-          // A session that came without its picture has it made again.
-          typeof session.meta.thumbnail === 'string' ? 0 : 1,
         );
         added += 1;
       }

@@ -22,6 +22,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import type { Fields } from '../../../shared/folder/envelope';
@@ -53,6 +54,7 @@ import { StorageInventory } from '../../../src/storage/inventory';
 import { localOwner } from '../../../shared/core/owner';
 import { scopesFor } from '../../../shared/core/principal';
 import { SessionStore } from '../../../src/storage/sessions';
+import { refreshThumbnails } from '../../../src/thumbnails';
 import type { SessionInput } from '../../../shared/types';
 
 const MAC = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
@@ -183,6 +185,7 @@ function run(
     history.join({
       inStep,
       folder: root,
+      folderId,
       runEnded: () => saver.runEnded('history'),
     });
   }
@@ -499,6 +502,20 @@ describe('removing from History', () => {
     assert.deepEqual(each.store.removedIn(today()), []);
   });
 
+  test('let go of with the folder: a different folder keeps what was removed here', async () => {
+    const each = run();
+    await each.inStep.start();
+    const a = input();
+    const b = input();
+    each.store.save(a);
+    each.store.save(b);
+    await settle(each);
+    await each.history.removeSession(a.id);
+    assert.deepEqual(each.store.removedIn(today()), [a.id]);
+    each.history.leave();
+    assert.deepEqual(each.store.removedIn(today()), []);
+  });
+
   test('without a folder, removing and clearing work as before', async () => {
     const each = run({ join: false });
     const a = input();
@@ -704,6 +721,69 @@ describe('clearing History', () => {
     assert.deepEqual(each.store.list(), []);
   });
 
+  test('cleared with the folder kept, then the same folder used again: its copy is kept', async () => {
+    const first = run();
+    await first.inStep.start();
+    const a = input();
+    first.store.save(a);
+    await settle(first);
+    first.history.leave();
+    await first.saver.stop();
+    first.history.clear();
+    const again = run();
+    await again.inStep.start();
+    await settle(again);
+    await settle(again);
+    assert.deepEqual(await idsIn(today()), [a.id]);
+    assert.ok(again.store.get(a.id), 'and is History here again');
+  });
+
+  test('cleared with another folder in use: this folder keeps its days', async () => {
+    const day = '2026-11-02';
+    const at = Date.UTC(2026, 10, 2, 8);
+    const id = randomUUID();
+    await plant(
+      day,
+      dayToSave(
+        [
+          {
+            ...input({ id }),
+            meta: {},
+            createdAt: at,
+            updatedAt: at,
+            results: {},
+          },
+        ],
+        [],
+        { home, folder: root },
+      )!.value,
+    );
+    const each = run({ db: path.join(base, 'cleared-elsewhere.db') });
+    // Cleared after the day began, with someone else's folder in use.
+    each.store.clear('5f0c8a52-2d5e-4a8b-9a43-6d2b7c1e9f00');
+    await each.inStep.start();
+    await settle(each);
+    await settle(each);
+    assert.ok(each.store.get(id), 'taken in');
+    assert.deepEqual(await idsIn(day), [id], 'and left in the folder');
+  });
+
+  test('the time of clearing is let go of once the folder’s days are cleared', async () => {
+    const each = run();
+    await each.inStep.start();
+    each.store.save(input());
+    await settle(each);
+    each.history.clear();
+    assert.ok(each.store.clearedAt(folderId) !== null);
+    assert.deepEqual(each.store.clearedDays(folderId), [today()]);
+    await settle(each);
+    assert.equal(await exists(fileOf(today())), false);
+    // Seen gone at the next comparison.
+    await each.inStep.check();
+    assert.deepEqual(each.store.clearedDays(folderId), []);
+    assert.equal(each.store.clearedAt(folderId), null);
+  });
+
   test('stopped before the folder’s copy is cleared: nothing comes back, and it is cleared', async () => {
     const first = run();
     await first.inStep.start();
@@ -711,7 +791,7 @@ describe('clearing History', () => {
     first.store.save(a);
     await settle(first);
     // Cleared while the folder couldn't be told: as after a stop.
-    first.store.clear();
+    first.store.clear(folderId);
     assert.equal(await exists(fileOf(today())), true);
 
     const second = run();
@@ -727,7 +807,7 @@ describe('clearing History', () => {
       now: tick,
     });
     try {
-      store.clear();
+      store.clear('a-folder');
       const at = Date.UTC(2026, 0, 2);
       const token = randomUUID();
       const result = store.takeIn(
@@ -744,6 +824,7 @@ describe('clearing History', () => {
           },
         ],
         [{ token, path: '/Users/ann/a.mp4', name: 'a', size: 1, type: '' }],
+        'a-folder',
       );
       assert.deepEqual(result, { added: 0, removed: 1 });
       assert.equal(store.filePath(token), null);
@@ -932,7 +1013,7 @@ describe('a folder taken in on another Mac', () => {
     assert.deepEqual(each.saver.status().damagedIn, ['history']);
   });
 
-  test('a large picture left out is made again here', async () => {
+  test('a large picture left out is not made again here: the session shows none', async () => {
     const day = '2026-11-06';
     const at = Date.UTC(2026, 10, 6, 8);
     const each = run({ db: path.join(base, 'mac5.db') });
@@ -953,10 +1034,144 @@ describe('a folder taken in on another Mac', () => {
     });
     await each.inStep.start();
     await settle(each);
-    assert.deepEqual(
-      each.store.staleThumbnails().map((each) => each.id),
-      [id],
+    assert.ok(each.store.get(id), 'taken in');
+    assert.deepEqual(each.store.staleThumbnails(), []);
+    assert.equal(each.store.get(id)!.meta.thumbnail, undefined);
+  });
+});
+
+describe('pictures of what a folder names', () => {
+  test('a day file naming home:/… or disk:/… never leads to a preview being made or saved', async () => {
+    const day = '2026-11-07';
+    const at = Date.UTC(2026, 10, 7, 8);
+    const inHome = randomUUID();
+    const onDisk = randomUUID();
+    const bare = randomUUID();
+    const pictured = randomUUID();
+    const picture = 'data:image/jpeg;base64,/9j/AAAA';
+    const named = (token: string) =>
+      JSON.stringify({ items: [{ kind: 'saved-file', token, name: 'x' }] });
+    const value = dayToSave(
+      [
+        {
+          ...input({ id: bare, state: named(inHome) }),
+          meta: {},
+          createdAt: at,
+          updatedAt: at,
+          results: {},
+        },
+        {
+          ...input({ id: pictured, state: named(onDisk) }),
+          meta: { thumbnail: picture },
+          createdAt: at + 1,
+          updatedAt: at + 1,
+          results: {},
+        },
+      ],
+      [
+        {
+          token: inHome,
+          path: path.join(home, 'Pictures', 'private.jpg'),
+          name: 'holiday.jpg',
+          size: 5,
+          type: 'image/jpeg',
+        },
+        {
+          token: onDisk,
+          path: '/Volumes/Other/private.mov',
+          name: 'film.mov',
+          size: 5,
+          type: 'video/quicktime',
+        },
+      ],
+      { home, folder: root },
+    )!.value;
+    const places = JSON.stringify(value);
+    assert.ok(places.includes('home:/Pictures/private.jpg'));
+    assert.ok(places.includes('disk:/Volumes/Other/private.mov'));
+    await plant(day, value);
+
+    const each = run({ db: path.join(base, 'pictures.db') });
+    await each.inStep.start();
+    await settle(each);
+    assert.ok(each.store.get(bare), 'taken in');
+    // The folder's own picture, or none.
+    assert.equal(each.store.get(pictured)!.meta.thumbnail, picture);
+    assert.equal(each.store.get(bare)!.meta.thumbnail, undefined);
+    assert.deepEqual(each.store.staleThumbnails(), []);
+
+    // Nothing makes a picture from the paths: not the refresh at start,
+    // nor a page asking for a file's preview.
+    const made: string[] = [];
+    const previewFile = async (file: string) => {
+      made.push(file);
+      return { thumbnail: picture, duration: null };
+    };
+    await refreshThumbnails({
+      sessions: each.store,
+      preview: async (token) => {
+        const file = each.store.previewPath(token);
+        return file ? previewFile(file) : null;
+      },
+      fit: async (dataUrl) => {
+        made.push(dataUrl);
+        return dataUrl;
+      },
+      changed: () => {},
+    });
+    const methods = sessionMethods({
+      sessions: each.store,
+      previewFile,
+      changed: () => {},
+    });
+    const preview = methods.find((one) => one.name === 'sessions.preview')!;
+    for (const token of [inHome, onDisk]) {
+      assert.ok(each.store.filePath(token), 'the file is known');
+      const answer = (await preview.run(
+        {} as never,
+        preview.params({ token }) as never,
+      )) as { thumbnail: string | null };
+      assert.equal(answer.thumbnail, null);
+      assert.equal(each.store.preview(token), null, 'and none is saved');
+    }
+    assert.deepEqual(made, []);
+    await settle(each);
+    const saved = ((await dayIn(day))?.sessions ?? []) as Fields[];
+    assert.equal(
+      (saved.find((one) => one.id === bare)?.meta as Fields | undefined)
+        ?.thumbnail,
+      undefined,
+      'nor saved into the folder',
     );
+  });
+
+  test('a file the person picks here again is previewed as usual', async () => {
+    const each = run({ db: path.join(base, 'picked.db') });
+    const token = randomUUID();
+    const file = path.join(home, 'Pictures', 'mine.jpg');
+    each.store.takeIn(
+      [
+        {
+          ...input({
+            state: JSON.stringify({ items: [{ kind: 'saved-file', token }] }),
+          }),
+          meta: {},
+          createdAt: NOON - 1000,
+          updatedAt: NOON - 1000,
+          results: {},
+        },
+      ],
+      [{ token, path: file, name: 'mine.jpg', size: 1, type: 'image/jpeg' }],
+      folderId,
+    );
+    assert.equal(each.store.previewPath(token), null);
+    const picked = each.store.addFile(file, {
+      name: 'mine.jpg',
+      size: 1,
+      type: 'image/jpeg',
+    });
+    assert.equal(picked.token, token);
+    assert.equal(each.store.previewPath(token), file);
   });
 });
 
@@ -988,11 +1203,30 @@ describe('the count of changes', () => {
         [],
       );
       assert.equal(store.changeCount(), 4);
-      store.clear();
+      store.clear('a-folder');
       assert.equal(store.changeCount(), 5);
-      assert.ok(store.clearedAt()! > NOON);
+      assert.ok(store.clearedAt('a-folder')! > NOON);
+      assert.equal(store.clearedAt('another-folder'), null);
+      assert.equal(store.clearedAt(null), null);
     } finally {
       store.close();
+    }
+  });
+
+  test('a file noted as version 3 with the folder’s columns made opens again', () => {
+    // As a second core finds it, opening while the first writes the file
+    // anew after its upgrade.
+    const file = path.join(base, 'twice.db');
+    new SessionStore(file).close();
+    const raw = new DatabaseSync(file);
+    raw.exec('PRAGMA user_version = 3');
+    raw.close();
+    const again = new SessionStore(file);
+    try {
+      again.save(input());
+      assert.equal(again.list().length, 1);
+    } finally {
+      again.close();
     }
   });
 

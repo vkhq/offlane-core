@@ -288,8 +288,10 @@ export const TABLES = {
   'sessions.db': {
     sessions: movesLocked('History'),
     files: movesLocked('History’s files'),
-    folder_marks: never(
-      'How many changes History had, and when it was last cleared',
+    folder_marks: never('How many changes History had'),
+    cleared_folders: never('When History was cleared with each folder in use'),
+    cleared_days: never(
+      'Which days a folder may still hold from before History was cleared',
     ),
     removed_sessions: never(
       'Sessions removed from History, until the folder’s copy lets them go',

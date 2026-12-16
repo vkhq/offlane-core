@@ -30,7 +30,7 @@ export type SessionMethodsDeps = {
     | 'remove'
     | 'clear'
     | 'addFile'
-    | 'filePath'
+    | 'previewPath'
     | 'preview'
     | 'setPreview'
   >;
@@ -277,7 +277,8 @@ export function sessionMethods(
         return { token: isString(token, 64) ? token : null };
       },
       run: (_ctx, { token }): FilePreview | Promise<FilePreview> => {
-        const file = token === null ? null : sessions.filePath(token);
+        // Never made from a path only an Offlane folder's file named.
+        const file = token === null ? null : sessions.previewPath(token);
         if (!file || token === null) return noPreview;
         const kept = sessions.preview(token);
         if (kept) return kept;

@@ -2344,7 +2344,7 @@ export function composeCore(options: ComposeOptions): Core {
       refreshThumbnails({
         sessions,
         preview: async (token) => {
-          const file = sessions.filePath(token);
+          const file = sessions.previewPath(token);
           if (!file) return null;
           const made = await preview(file);
           sessions.setPreview(token, made);

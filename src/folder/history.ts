@@ -21,13 +21,27 @@
 // other, compared as a whole first. Only when nothing is left of the day
 // after that, here or in the folder's copy, is it deleted through
 // FolderInStep, so a day still holding sessions this Mac hasn't taken in
-// yet is never deleted for a removal. Clearing
-// History deletes every day, and the database keeps when it was cleared:
-// a session from before that is never taken back in, and a day file still
-// holding one, say one the folder held while its disk was away, is
-// cleared at the next comparison.
+// yet is never deleted for a removal. Removals are kept out of the folder
+// in use only: they are let go of with it.
+//
+// Clearing History while a folder is in use deletes every day this Mac
+// has, and the database keeps when it was cleared, with that folder's id:
+// a session from before then is never taken back in from that folder, and
+// a day file there still holding one is cleared at the next comparison.
+// The database also keeps which of that folder's days may still hold one,
+// and lets go of the time once none may: each day's file is gone, or was
+// read and holds nothing from before. It never applies to another folder,
+// and none is kept when no folder is in use, so a folder let go of first
+// keeps its days, here too once it is used again.
+//
+// No picture is ever made from a path a folder's day file names: a
+// session taken in shows the folder's own picture, or none (see
+// SessionStore.takeIn).
 //
 // No Electron import: everything is passed in, so tests run under Node.
+import { lstat } from 'node:fs/promises';
+import path from 'node:path';
+
 import {
   CLEARED_IN_FOLDER,
   checkDay,
@@ -43,7 +57,7 @@ import type { PlaceRoots } from '../../shared/folder/places';
 import { checkMeta } from '../methods/sessions';
 import type { HistoryChange, SessionStore } from '../storage/sessions';
 import type { FolderInStep, ListedKind, SearchList } from './inStep';
-import { DeletionNotNoted, type WorkingItem } from './saver';
+import { DeletionNotNoted, filePath, type WorkingItem } from './saver';
 
 const KIND = 'history' satisfies Kind;
 
@@ -59,6 +73,10 @@ export interface HistoryInFolderDeps {
     | 'removeInDay'
     | 'removedIn'
     | 'forgetRemoved'
+    | 'forgetAllRemoved'
+    | 'clearedAt'
+    | 'clearedDays'
+    | 'clearedDay'
     | 'takeIn'
     | 'remove'
     | 'clear'
@@ -76,6 +94,8 @@ export interface HistoryJoin {
   inStep: Pick<FolderInStep, 'join' | 'changed' | 'deleted'>;
   /** The Offlane folder, for paths saved as inside it. */
   folder: string;
+  /** The folder's own id, which never changes when it is moved. */
+  folderId: string;
   /** Saves what waits of History now: a run of it ended. */
   runEnded?: () => void;
 }
@@ -158,6 +178,8 @@ export class HistoryInFolder implements ListedKind {
     this.#joined = null;
     this.#unmerged.clear();
     this.#seen.clear();
+    // Kept out of that folder only: another must keep what it holds.
+    this.#deps.store.forgetAllRemoved();
   }
 
   /**
@@ -175,15 +197,15 @@ export class HistoryInFolder implements ListedKind {
   /**
    * Clears History, and its copy in the folder in use. The database is
    * cleared at once; the days in the folder follow, one by one, as the
-   * database keeps when it was cleared and nothing from before is taken
-   * back in meanwhile.
+   * database keeps when it was cleared with that folder, and nothing from
+   * before is taken back in from it meanwhile.
    */
   clear(): Cleared {
     const { store } = this.#deps;
-    const days = store.days();
-    store.clear();
-    this.#deps.changed();
     const joined = this.#joined;
+    const days = store.days();
+    store.clear(joined?.folderId ?? null);
+    this.#deps.changed();
     // Said only while the folder is in use: one let go of keeps its copy.
     if (!joined) return {};
     // After any deletion still under way, so a day is never deleted twice
@@ -204,6 +226,9 @@ export class HistoryInFolder implements ListedKind {
   // ---- As a kind of the folder
 
   async list(): Promise<readonly string[]> {
+    // Listed at each comparison: a day deleted from the folder since is
+    // cleared there.
+    await this.#tidyCleared();
     return this.#deps.store.days();
   }
 
@@ -243,6 +268,7 @@ export class HistoryInFolder implements ListedKind {
     const { store } = this.#deps;
     this.#unmerged.delete(day);
     this.#seen.add(day);
+    this.#noteCleared(day, checked);
     if (
       !checked ||
       !this.#joined ||
@@ -258,7 +284,7 @@ export class HistoryInFolder implements ListedKind {
         day,
         sessions.map((session) => session.id),
       );
-      const { added } = store.takeIn(sessions, files);
+      const { added } = store.takeIn(sessions, files, this.#joined.folderId);
       if (added > 0) {
         this.#tellPages();
         // Saved again with them, after the write under way.
@@ -279,13 +305,17 @@ export class HistoryInFolder implements ListedKind {
 
   async takeIn(day: string, value: Fields, _changed: number): Promise<void> {
     const { sessions, files } = this.#fromFolder(value);
-    const { added, removed } = this.#deps.store.takeIn(sessions, files);
+    const joined = this.#joined;
+    if (!joined) return;
+    const { added, removed } = this.#deps.store.takeIn(
+      sessions,
+      files,
+      joined.folderId,
+    );
     if (removed === 0) return;
     // The file holds History the person removed or cleared: it is saved
     // again without it, or deleted when nothing else is left of its day.
     // Not waited for, as this runs within the owner's own work.
-    const joined = this.#joined;
-    if (!joined) return;
     const fix =
       added > 0 || this.#deps.store.countInDay(day) > 0
         ? joined.inStep.changed(KIND, day)
@@ -346,7 +376,7 @@ export class HistoryInFolder implements ListedKind {
   /** Deletes a day: any of its sessions the person removed and still
    *  here, and any from before History was cleared. Never one made since. */
   async remove(day: string): Promise<void> {
-    this.#deps.store.removeInDay(day);
+    this.#deps.store.removeInDay(day, this.#joined?.folderId ?? null);
   }
 
   // ---- Within
@@ -418,12 +448,56 @@ export class HistoryInFolder implements ListedKind {
       } catch (error) {
         // Not noted: the day is still cleared from the folder in a moment,
         // and if a stop comes first, the next comparison clears it, as the
-        // database keeps when History was cleared.
+        // database keeps when History was cleared with this folder.
         if (!(error instanceof DeletionNotNoted)) {
           this.#log('A day of History couldn’t be cleared from the folder.');
         }
       }
       this.#keepIfMadeSince(joined, day);
+    }
+  }
+
+  /** Notes, as the folder's copy of a day is read, whether it still holds
+   *  a session from before History was cleared with this folder in use. */
+  #noteCleared(day: string, checked: Readonly<Fields> | null): void {
+    const joined = this.#joined;
+    if (!joined) return;
+    const { store } = this.#deps;
+    try {
+      const at = store.clearedAt(joined.folderId);
+      if (at === null) return;
+      // A day that can't be read is held as it may: it is never let go of
+      // for one.
+      const holds =
+        checked === null ||
+        ((checked.sessions ?? []) as Fields[]).some(
+          (session) => Number(session.createdAt) <= at,
+        );
+      store.clearedDay(joined.folderId, day, holds);
+    } catch {
+      this.#log('A cleared day of History couldn’t be noted.');
+    }
+  }
+
+  /** Lets go of each cleared day whose file is gone from the folder. */
+  async #tidyCleared(): Promise<void> {
+    const joined = this.#joined;
+    if (!joined) return;
+    const { store } = this.#deps;
+    try {
+      if (store.clearedAt(joined.folderId) === null) return;
+      for (const day of store.clearedDays(joined.folderId)) {
+        const relative = filePath(KIND, day);
+        if (!relative) continue;
+        const gone = await lstat(
+          path.join(joined.folder, ...relative.split('/')),
+        )
+          .then(() => false)
+          .catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+        if (gone) store.clearedDay(joined.folderId, day, false);
+      }
+    } catch {
+      this.#log('A cleared day of History couldn’t be noted.');
     }
   }
 
