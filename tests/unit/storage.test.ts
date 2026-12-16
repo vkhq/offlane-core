@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import {
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -176,22 +178,43 @@ test('the Offlane folder is sized by its parts in one walk, links counted as the
     // Not a part of the folder: left out.
     put('.DS_Store', 9000);
     put('notes.txt', 9000);
-    // A link to a folder elsewhere is counted as itself, never followed.
+    // Links to a folder elsewhere, at the top of `support`, inside a kind's
+    // folder and inside `data`, are each counted as themselves, by what
+    // `lstat` says of the link, and never followed.
     writeFileSync(path.join(elsewhere, 'big'), 'x'.repeat(9000));
-    symlinkSync(elsewhere, path.join(root, 'support', 'rules'));
+    const link = (relative: string) => {
+      const at = path.join(root, ...relative.split('/'));
+      symlinkSync(elsewhere, at);
+      return lstatSync(at).size;
+    };
+    const rulesLink = link('support/rules');
+    const snippetLink = link('support/snippets/ef');
+    const dataLink = link('data/Elsewhere');
+    // A file with a hole: what it holds is counted, not the blocks it takes,
+    // so the figure is the same on any disk.
+    const sparse = path.join(root, 'data', 'sparse.bin');
+    writeFileSync(sparse, '');
+    truncateSync(sparse, 1024 * 1024);
 
     const sizes = await measureOfflaneFolder(root);
-    assert.deepEqual(sizes.data, { size: 1500, files: 2 });
-    assert.equal(sizes.inSupport.snippets.size, 70);
-    assert.equal(sizes.inSupport.snippets.files, 2);
+    assert.deepEqual(sizes.data, {
+      size: 1500 + dataLink + 1024 * 1024,
+      files: 4,
+    });
+    assert.deepEqual(sizes.inSupport.snippets, {
+      size: 70 + snippetLink,
+      files: 3,
+    });
     assert.deepEqual(sizes.inSupport.history, { size: 50, files: 1 });
     assert.deepEqual(sizes.inSupport.scripts, { size: 60, files: 1 });
     assert.equal(sizes.inSupport.gadgets, undefined);
     assert.equal(sizes.inSupport.quicklinks, undefined);
     assert.equal(sizes.inSupport.rules, undefined);
     // version.json, folder.json, gadgets, the file and the link.
-    assert.equal(sizes.inSupport.other.files, 5);
-    assert.ok(sizes.inSupport.other.size < 9000);
+    assert.deepEqual(sizes.inSupport.other, {
+      size: 10 + 20 + 70 + 5 + rulesLink,
+      files: 5,
+    });
     const parts = Object.values(sizes.inSupport);
     assert.equal(
       parts.reduce((sum, part) => sum + part.size, 0),
@@ -201,7 +224,7 @@ test('the Offlane folder is sized by its parts in one walk, links counted as the
       parts.reduce((sum, part) => sum + part.files, 0),
       sizes.support.files,
     );
-    assert.equal(sizes.support.files, 9);
+    assert.equal(sizes.support.files, 10);
 
     // A part that is a link is counted as itself, never followed.
     const linked = realpathSync(
@@ -212,8 +235,10 @@ test('the Offlane folder is sized by its parts in one walk, links counted as the
       mkdirSync(path.join(linked, 'support'));
       writeFileSync(path.join(linked, 'support', 'version.json'), 'x');
       const sizes = await measureOfflaneFolder(linked);
-      assert.equal(sizes.data.files, 1);
-      assert.ok(sizes.data.size < 9000);
+      assert.deepEqual(sizes.data, {
+        size: lstatSync(path.join(linked, 'data')).size,
+        files: 1,
+      });
       assert.deepEqual(sizes.support, { size: 1, files: 1 });
     } finally {
       rmSync(linked, { recursive: true, force: true });

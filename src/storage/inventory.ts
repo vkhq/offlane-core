@@ -351,8 +351,8 @@ async function measure(
 }
 
 /**
- * What each part of the Offlane folder at `root` takes, walked as `measure`
- * walks: `data`, `support`, and what `support` holds by the folders in it
+ * What each part of the Offlane folder at `root` takes, by the bytes its
+ * files hold: `data`, `support`, and what `support` holds by the folders in it
  * this Offlane knows, the rest under `other`. Each part is walked on its
  * own, so one that can't be read leaves the other counted. Anything else at
  * the folder's top is no part of it, and not counted.
@@ -374,40 +374,51 @@ export async function measureOfflaneFolder(
   return { data, support, inSupport };
 }
 
-/** Bytes and files under one part, each file also given to `each` by its
- *  names within the part; a part that is a link or a file is counted as
- *  itself, never followed. */
+/**
+ * Bytes and files under one part, each file also given to `each` by its
+ * names within the part. Sizes are what `lstat` says a file holds, never
+ * the blocks it takes, so they read the same on any disk. Each entry is
+ * looked at with `lstat` and only a real folder is gone into: a link, to a
+ * folder or not, is counted as itself and never followed, whatever the
+ * disk says of its type, which a recursive listing would trust.
+ */
 async function walkPart(
   dir: string,
   each: (names: string[], size: number) => void,
 ): Promise<StorageSize> {
+  const found: StorageSize = { size: 0, files: 0 };
+  const count = (names: string[], size: number) => {
+    found.size += size;
+    found.files += 1;
+    each(names, size);
+  };
   let stat;
   try {
     stat = await fs.lstat(dir);
   } catch {
-    return { size: 0, files: 0 };
+    return found;
   }
   if (!stat.isDirectory()) {
-    each([], stat.size);
-    return { size: stat.size, files: 1 };
+    count([], stat.size);
+    return found;
   }
-  const found: StorageSize = { size: 0, files: 0 };
-  const entries = await fs
-    .readdir(dir, { recursive: true, withFileTypes: true })
-    .catch(() => []);
-  for (const entry of entries) {
-    if (entry.isDirectory()) continue;
-    const file = path.join(entry.parentPath, entry.name);
-    let size: number;
-    try {
-      size = (await fs.lstat(file)).size;
-    } catch {
-      // Gone while counting.
-      continue;
+  const folders: string[][] = [[]];
+  for (let names = folders.pop(); names; names = folders.pop()) {
+    const children = await fs
+      .readdir(path.join(dir, ...names))
+      .catch(() => [] as string[]);
+    for (const child of children) {
+      const within = [...names, child];
+      let info;
+      try {
+        info = await fs.lstat(path.join(dir, ...within));
+      } catch {
+        // Gone while counting.
+        continue;
+      }
+      if (info.isDirectory()) folders.push(within);
+      else count(within, info.size);
     }
-    found.size += size;
-    found.files += 1;
-    each(path.relative(dir, file).split(path.sep), size);
   }
   return found;
 }
