@@ -238,6 +238,8 @@ function setup(...links: Quicklink[]) {
   };
   const patches: ViewPatch[] = [];
   const views = new Views((patch) => patches.push(patch));
+  /** Links still being taken in from the Offlane folder: not listed. */
+  const hidden = new Set<string>();
   const quicklinks = new Quicklinks({
     store,
     views,
@@ -270,6 +272,7 @@ function setup(...links: Quicklink[]) {
         : { name: 'Other', path: '/Other.app', icon: () => 'data:image/png;y' };
     },
     held: (id) => store.quicklinkHold(id) !== undefined,
+    listed: () => store.quicklinks().filter(({ id }) => !hidden.has(id)),
     approve: (id) => store.approveQuicklink(id),
     chooseFile: async () => chosen.file,
     chooseImport: async () => chosen.file,
@@ -290,6 +293,7 @@ function setup(...links: Quicklink[]) {
   };
   return {
     store,
+    hidden,
     done,
     patches,
     quicklinks,
@@ -335,19 +339,19 @@ describe('opening', () => {
     assert.equal(row.needsApproval, true);
     assert.equal(quicklinkItem(row).subtitle, 'Needs approval on this Mac');
     // The first ↵ asks, and nothing is opened.
-    const asked = await quicklinks.open('x', {}, '');
+    const asked = await quicklinks.open('x', {}, '', 'panel');
     assert.equal(asked.kind, 'done');
     assert.equal((asked as { confirm?: boolean }).confirm, true);
     assert.match(String((asked as { toast?: string }).toast), /↵ again/);
     assert.deepEqual(done, []);
     assert.ok(store.quicklinkHold('x'));
     // The second ↵ approves it, here, and opens it.
-    await quicklinks.open('x', {}, '');
+    await quicklinks.open('x', {}, '', 'panel');
     assert.deepEqual(done, ['hide', `${dir} https://e.com/`]);
     assert.equal(store.quicklinkHold('x'), undefined);
     assert.equal(quicklinks.summaries()[0]!.needsApproval, undefined);
     // From then on, one ↵ opens it.
-    await quicklinks.open('x', {}, '');
+    await quicklinks.open('x', {}, '', 'panel');
     assert.equal(done.length, 4);
   });
 
@@ -356,10 +360,53 @@ describe('opening', () => {
       link('https://e.com/{query}', { openWith: dir }),
     );
     store.holdQuicklink('x', 'b'.repeat(64));
-    const asked = (await quicklinks.fillIn('x', {})) as { confirm?: boolean };
+    const asked = (await quicklinks.fillIn('x', {}, 'panel')) as {
+      confirm?: boolean;
+    };
     assert.equal(asked.confirm, true);
     assert.deepEqual(done, []);
     assert.ok(store.quicklinkHold('x'));
+  });
+
+  test('a held one is refused from a hotkey or a link, and only the panel approves it', async () => {
+    const { quicklinks, store, done } = setup(
+      link('https://e.com/{query}', { openWith: dir }),
+    );
+    store.holdQuicklink('x', 'c'.repeat(64));
+    // Two presses of its hotkey, two of a link to it, or another quicklink
+    // opening that link: there is nowhere to ask, so each is refused.
+    for (const from of ['hotkey', 'hotkey', 'link', 'link'] as const) {
+      await assert.rejects(
+        quicklinks.open('x', { query: 'a' }, '', from),
+        /from the launcher first, to approve it/,
+      );
+      assert.throws(
+        () => quicklinks.fillIn('x', {}, from),
+        /from the launcher first/,
+      );
+    }
+    // A caller that doesn't say where it came from is taken for a link.
+    await assert.rejects(quicklinks.open('x', { query: 'a' }, ''), /first/);
+    assert.deepEqual(done, []);
+    assert.ok(store.quicklinkHold('x'));
+    // None of those counted: the panel's first ↵ still only asks.
+    const asked = (await quicklinks.open('x', { query: 'a' }, '', 'panel')) as {
+      confirm?: boolean;
+    };
+    assert.equal(asked.confirm, true);
+    // A hotkey between the panel's two presses approves nothing.
+    await assert.rejects(quicklinks.open('x', { query: 'a' }, '', 'hotkey'));
+    assert.ok(store.quicklinkHold('x'));
+    await quicklinks.open('x', { query: 'a' }, '', 'panel');
+    assert.equal(store.quicklinkHold('x'), undefined);
+    // Approved, it opens from a hotkey too.
+    await quicklinks.open('x', { query: 'b' }, '', 'hotkey');
+    assert.deepEqual(done, [
+      'hide',
+      `${dir} https://e.com/a`,
+      'hide',
+      `${dir} https://e.com/b`,
+    ]);
   });
 
   test('one made on this Mac opens at the first ↵', async () => {
@@ -509,6 +556,30 @@ describe('making and changing', () => {
       openWithBundleId: 'com.b',
     });
     assert.ok(quicklinks.summaries()[0].iconKey);
+  });
+
+  test('one not listed yet can’t be found, opened, or have its alias count', async () => {
+    const { quicklinks, store, submit, hidden, done } = setup(yt);
+    hidden.add(yt.id);
+    assert.equal(quicklinks.get(yt.id), undefined);
+    assert.deepEqual(quicklinks.summaries(), []);
+    for (const from of ['panel', 'hotkey', 'link'] as const) {
+      await assert.rejects(
+        quicklinks.open(yt.id, { query: 'a' }, '', from),
+        /isn’t there any more/,
+      );
+    }
+    assert.deepEqual(done, []);
+    // Its alias is free for one made meanwhile.
+    const made = await submit(quicklinks.form(), {
+      template: 'https://e.com/{query}',
+      alias: yt.alias,
+    });
+    assert.equal(made.kind, 'done');
+    assert.equal(store.quicklinks().length, 2);
+    // Once listed, it is there.
+    hidden.clear();
+    assert.equal(quicklinks.get(yt.id)?.name, yt.name);
   });
 
   test('what is wrong comes back, and nothing is kept', async () => {

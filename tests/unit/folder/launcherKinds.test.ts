@@ -43,7 +43,12 @@ import { FolderSaver, filePath } from '../../../src/folder/saver';
 import { type FolderWriter, folderOps } from '../../../src/folder/writer';
 import type { KeySealer } from '../../../src/launcher/db';
 import type { Clock } from '../../../src/launcher/scheduler';
+import {
+  ItemBindings,
+  ItemHotkeys,
+} from '../../../src/launcher/features/bindings';
 import { LauncherStore } from '../../../src/launcher/store';
+import { Views } from '../../../src/launcher/views';
 
 const MAC = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 
@@ -993,6 +998,45 @@ describe('what the launcher lists while a folder is taken in', () => {
     assert.equal(swapped.chosen, 'offlane/light');
     // And the store had them all along.
     assert.equal(two.store.quicklinks().length, 2);
+  });
+
+  test('a quicklink taken in has no alias, and counts for none, until the swap', async () => {
+    const bob = mac('bob', null);
+    await putFile('quicklink', 'theirs1', {
+      name: 'Theirs',
+      template: 'https://t.test/{query}',
+      alias: 'th',
+    });
+    const seen: { aliases: Record<string, string>; taken: boolean }[] = [];
+    let bindings: ItemBindings | null = null;
+    const two = await run(bob, {
+      before: (store, kinds) => {
+        bindings = new ItemBindings({
+          store,
+          views: new Views(() => {}),
+          hotkeys: new ItemHotkeys({
+            register: () => ({ ok: true }),
+            unregister: () => {},
+            onPress: () => {},
+          }),
+          on: () => true,
+          nameOf: () => null,
+          quicklinks: () => kinds.shown.quicklinks(),
+        });
+        store.onKept(() => {
+          seen.push({
+            aliases: bindings!.aliases(),
+            taken: bindings!.aliasTaken('th', ''),
+          });
+        });
+      },
+    });
+    await two.settle();
+    assert.ok(seen.length > 0);
+    for (const one of seen)
+      assert.deepEqual(one, { aliases: {}, taken: false });
+    assert.deepEqual(bindings!.aliases(), { 'quicklink:theirs1': 'th' });
+    assert.equal(bindings!.aliasTaken('th', ''), true);
   });
 
   test('a change made here meanwhile shows at once', async () => {

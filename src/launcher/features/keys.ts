@@ -21,6 +21,7 @@ import {
   withProblems,
 } from '../../../shared/launcher/keysPage';
 import {
+  type Quicklink,
   quicklinkIdOf,
   quicklinkItemId,
 } from '../../../shared/launcher/quicklinks';
@@ -44,6 +45,9 @@ export interface KeysDeps {
   system: Pick<SystemHotkeys, 'list' | 'refresh'>;
   /** An item's name, if it is still there. */
   nameOf: (itemId: string) => string | null;
+  /** The quicklinks as they are listed: one taken in from the Offlane
+   *  folder isn't, until all of the folder is in. */
+  quicklinks?: () => readonly Quicklink[];
   /** Whether an item was hidden or disabled. */
   off: (itemId: string) => boolean;
   /** Whether System Settings' panes and options are known as this Mac has
@@ -108,7 +112,8 @@ export class KeysAndNames {
       entries.set(row.itemId, this.entry(row, nameOf(row.itemId)));
     }
     // A quicklink's alias is kept with it, so its row may be new here.
-    for (const { id, name, alias } of store.quicklinks()) {
+    const links = this.deps.quicklinks?.() ?? store.quicklinks();
+    for (const { id, name, alias } of links) {
       if (!alias) continue;
       const itemId = quicklinkItemId(id);
       const before = entries.get(itemId);

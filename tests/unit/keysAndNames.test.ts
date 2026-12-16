@@ -38,6 +38,7 @@ const ASKS_TWICE = 'command:system-empty-trash';
 function setup({
   taken = [] as string[],
   shortcuts = stock as string | null,
+  hidden = [] as string[],
 } = {}) {
   const store = new LauncherStore(path.join(dir, `${stores.length}.json`));
   stores.push(store);
@@ -63,8 +64,12 @@ function setup({
     { id: SNIPPET, name: 'Signature', keyword: 'sig' as string | null },
     { id: '1'.repeat(32), name: 'No Keyword', keyword: null },
   ];
+  // The quicklinks as listed: those still being taken in aren't.
+  const shown = () =>
+    store.quicklinks().filter(({ id }) => !hidden.includes(id));
   const bindings: ItemBindings = new ItemBindings({
     store,
+    quicklinks: shown,
     views: new Views(() => {}),
     hotkeys: new ItemHotkeys({
       register: (accelerator, onPress) => {
@@ -89,6 +94,7 @@ function setup({
   });
   const keys = new KeysAndNames({
     store,
+    quicklinks: shown,
     bindings,
     snippets: {
       keywords: () =>
@@ -213,6 +219,24 @@ describe('the page of keys and names', () => {
       'launcher | Show Launcher | - | Alt+Space',
       'snippet | Signature | sig | -',
     ]);
+  });
+
+  test('a quicklink not listed yet has no row, nor its short name', async () => {
+    const { keys, store, bindings } = setup({ hidden: ['theirs'] });
+    store.saveQuicklink({
+      id: 'theirs',
+      name: 'Theirs',
+      template: 'https://t.example/',
+      alias: 'th',
+    });
+    const page = await keys.page();
+    assert.ok(!page.rows.some((row) => row.itemId === 'quicklink:theirs'));
+    assert.equal(bindings.aliasTaken('th', ''), false);
+    assert.deepEqual(bindings.aliases(), {});
+    await assert.rejects(
+      keys.set({ itemId: 'quicklink:theirs', alias: 'x' }),
+      /isn’t there any more/,
+    );
   });
 
   test('a quicklink’s short name is kept with the link, and removed there', async () => {

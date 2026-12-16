@@ -660,7 +660,7 @@ export async function runItem(
   // Kept as a calculation instead.
   if (run.kind === 'calc') return copyCalc(run, deps);
   // Its use is remembered once it opens, which may be after a form.
-  if (run.kind === 'quicklink') return runQuicklink(run, deps);
+  if (run.kind === 'quicklink') return runQuicklink(run, deps, from);
   // A timer's length says nothing of what is used.
   if (run.kind === 'new-timer') return deps.timers.startTyped(run.query);
   if (run.kind === 'timer') return deps.timers.cancelItem(run.itemId);
@@ -2031,13 +2031,16 @@ How often you use each item, what you typed to find it, the sums you copied and 
 function runQuicklink(
   run: Extract<CheckedRun, { kind: 'quicklink' }>,
   deps: ActionDeps,
+  from: 'panel' | 'hotkey' | 'link',
 ): RunResult | Promise<RunResult> {
   const { quicklinks } = deps;
   switch (run.action) {
     case 'open':
-      return quicklinks.open(run.id, run.args ?? {}, run.query);
+      // One from the Offlane folder that isn't approved here yet opens
+      // only from the panel, where it can be asked about.
+      return quicklinks.open(run.id, run.args ?? {}, run.query, from);
     case 'fill':
-      return quicklinks.fillIn(run.id, run.args ?? {});
+      return quicklinks.fillIn(run.id, run.args ?? {}, from);
     case 'edit':
       return quicklinks.form(run.id);
     case 'show-qr-code': {

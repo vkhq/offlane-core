@@ -1048,6 +1048,54 @@ describe('a link to an item', () => {
   });
 });
 
+describe('where a quicklink’s run came from', () => {
+  test('a press in the panel, a hotkey and a link are each told apart', async () => {
+    const asked: string[] = [];
+    const link = { id: 'q1', name: 'Q', template: 'https://e.test' };
+    const quicklinks = {
+      get: (id: string) => (id === 'q1' ? link : undefined),
+      open: async (
+        _id: string,
+        _args: unknown,
+        _typed: string,
+        from: string,
+      ) => {
+        asked.push(`open ${from}`);
+        return { kind: 'done', hide: true } satisfies RunResult;
+      },
+      fillIn: (_id: string, _args: unknown, from: string) => {
+        asked.push(`fill ${from}`);
+        return { kind: 'done', hide: true } satisfies RunResult;
+      },
+    } as unknown as ActionDeps['quicklinks'];
+    const fake = fakeDeps({ quicklinks });
+    await runItem(
+      { itemId: 'quicklink:q1', action: 'open', query: '' },
+      fake.deps,
+      'panel',
+    );
+    await runItem(
+      { itemId: 'quicklink:q1', action: 'fill', query: '' },
+      fake.deps,
+      'panel',
+    );
+    await runHotkey('quicklink:q1', fake.deps);
+    await runDeepLink('offlane://run/quicklink:q1', fake.deps);
+    // A caller that doesn't say is taken for a link.
+    await runItem(
+      { itemId: 'quicklink:q1', action: 'open', query: '' },
+      fake.deps,
+    );
+    assert.deepEqual(asked, [
+      'open panel',
+      'fill panel',
+      'open hotkey',
+      'open link',
+      'open link',
+    ]);
+  });
+});
+
 describe('an app that runs', () => {
   const MAIL = 'app:com.apple.mail';
   const entry = {

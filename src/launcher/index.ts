@@ -4123,6 +4123,9 @@ export function createLauncherService(
   // Items' own aliases and hotkeys.
   const bindings: ItemBindings = new ItemBindings({
     store,
+    // As the list has them: what the Offlane folder takes in has no alias
+    // until all of it is in.
+    quicklinks: () => (shown ?? store).quicklinks(),
     views,
     hotkeys: new ItemHotkeys({
       register: (accelerator, onPress) =>
@@ -5376,6 +5379,7 @@ export function createLauncherService(
   // Every short name and hotkey in one list, each changed through its owner.
   const keysAndNames = new KeysAndNames({
     store,
+    quicklinks: () => (shown ?? store).quicklinks(),
     bindings,
     snippets,
     system: new SystemHotkeys(deps.systemShortcuts),

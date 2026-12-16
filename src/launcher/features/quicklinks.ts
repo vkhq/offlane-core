@@ -111,6 +111,9 @@ export interface QuicklinkDeps {
   approve?: (id: string) => void;
 }
 
+/** Where a run came from: a press in the panel, a hotkey or a link. */
+export type RunFrom = 'panel' | 'hotkey' | 'link';
+
 /** The choice that keeps an app that isn't installed any more. */
 const KEEP = 'keep';
 
@@ -134,8 +137,7 @@ export class Quicklinks {
   /** What the page lists. */
   summaries(): QuicklinkSummary[] {
     const apps = new Map(this.deps.apps().map((app) => [app.path, app]));
-    const links = this.deps.listed?.() ?? this.deps.store.quicklinks();
-    return links.map((link) => {
+    return this.shown().map((link) => {
       const app = link.openWith ? apps.get(link.openWith) : undefined;
       // The app it opens in says more than the site it goes to.
       return summaryOf(
@@ -147,7 +149,7 @@ export class Quicklinks {
   }
 
   get(id: string): Quicklink | undefined {
-    return this.deps.store.quicklinks().find((link) => link.id === id);
+    return this.shown().find((link) => link.id === id);
   }
 
   // ---- Opening
@@ -157,9 +159,10 @@ export class Quicklinks {
     id: string,
     args: Record<string, string>,
     typed: string,
+    from: RunFrom = 'link',
   ): Promise<RunResult> {
     const link = this.need(id);
-    const asked = this.trust(link);
+    const asked = this.trust(link, from);
     if (asked) return asked;
     const { missing } = fill(link.template, await this.context(link, args), {
       encode: 'none',
@@ -173,9 +176,10 @@ export class Quicklinks {
   fillIn(
     id: string,
     args: Record<string, string>,
+    from: RunFrom = 'link',
   ): Promise<RunResult> | RunResult {
     const link = this.need(id);
-    const asked = this.trust(link);
+    const asked = this.trust(link, from);
     if (asked) return asked;
     const specs = argumentsOf(link.template);
     return specs.length > 0
@@ -183,11 +187,17 @@ export class Quicklinks {
       : this.go(link, {}, '');
   }
 
-  /** Asks about a link from the Offlane folder that would run something
-   *  and isn't approved on this Mac yet: the second ↵ approves it, here
-   *  only. Null once it may open. */
-  private trust(link: Quicklink): RunDone | null {
+  /** Asks about a link from the Offlane folder that isn't approved on
+   *  this Mac yet: the second ↵ in the panel approves it, here only. From
+   *  a hotkey or a link there is nowhere to ask, so it is refused, as an
+   *  unapproved script is. Null once it may open. */
+  private trust(link: Quicklink, from: RunFrom): RunDone | null {
     if (!this.deps.held?.(link.id)) return null;
+    if (from !== 'panel') {
+      throw new Error(
+        `Open ${link.name} from the launcher first, to approve it`,
+      );
+    }
     if (!this.approval.ask(`approve ${link.id}`)) {
       return {
         kind: 'done',
@@ -198,6 +208,12 @@ export class Quicklinks {
     }
     this.deps.approve?.(link.id);
     return null;
+  }
+
+  /** The links as they are listed: one taken in from the Offlane folder
+   *  isn't, until all of the folder is in. */
+  private shown(): readonly Quicklink[] {
+    return this.deps.listed?.() ?? this.deps.store.quicklinks();
   }
 
   private need(id: string): Quicklink {
@@ -510,7 +526,7 @@ export class Quicklinks {
       ...(isQuicklinkIcon(icon) && { icon }),
       ...(tags.length > 0 && { tags }),
     };
-    const others = store.quicklinks().filter(({ id }) => id !== link.id);
+    const others = this.shown().filter(({ id }) => id !== link.id);
     const errors = quicklinkErrors(link, others, this.deps.aliasTaken);
     if (Object.keys(errors).length > 0) {
       const { name, ...others } = errors;
@@ -617,7 +633,8 @@ export class Quicklinks {
     const { alias, ...plain } = { ...entry, id: randomUUID() };
     const free =
       alias &&
-      !quicklinkErrors({ ...plain, alias }, links, this.deps.aliasTaken).alias;
+      !quicklinkErrors({ ...plain, alias }, this.shown(), this.deps.aliasTaken)
+        .alias;
     const link: Quicklink = free ? { ...plain, alias } : plain;
     if (Object.keys(quicklinkErrors(link)).length > 0) {
       throw new Error('That one can’t be added');

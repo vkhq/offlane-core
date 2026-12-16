@@ -18,6 +18,7 @@ import {
   isHotkeyMode,
 } from '../../../shared/launcher/appActions';
 import {
+  type Quicklink,
   quicklinkIdOf,
   quicklinkItemId,
 } from '../../../shared/launcher/quicklinks';
@@ -139,6 +140,9 @@ export interface BindingsDeps {
   /** Whether an item was hidden or disabled: its hotkey isn't held while
    *  it is, and is again once it is back. */
   off?: (itemId: string) => boolean;
+  /** The quicklinks as they are listed: one taken in from the Offlane
+   *  folder has no alias here until all of the folder is in. */
+  quicklinks?: () => readonly Quicklink[];
 }
 
 export class ItemBindings {
@@ -148,6 +152,10 @@ export class ItemBindings {
     return this.deps.nameOf(itemId);
   }
 
+  private quicklinks(): readonly Quicklink[] {
+    return this.deps.quicklinks?.() ?? this.deps.store.quicklinks();
+  }
+
   /** Every alias, by item id, for ranking: quicklinks' among them. */
   aliases(): Record<string, string> {
     const { store } = this.deps;
@@ -155,7 +163,7 @@ export class ItemBindings {
     for (const [itemId, { alias }] of Object.entries(store.bindings())) {
       if (alias) all.set(itemId, alias);
     }
-    for (const { id, alias } of store.quicklinks()) {
+    for (const { id, alias } of this.quicklinks()) {
       if (alias) all.set(quicklinkItemId(id), alias);
     }
     return Object.fromEntries(all);
@@ -243,7 +251,7 @@ export class ItemBindings {
     const id = quicklinkIdOf(itemId);
     if (id === null) this.change(itemId, { alias: alias || undefined });
     else {
-      const link = store.quicklinks().find((one) => one.id === id);
+      const link = this.quicklinks().find((one) => one.id === id);
       if (!link) throw new Error('That quicklink isn’t there any more');
       const { alias: before, ...rest } = link;
       // A name that was only its alias goes with it.
