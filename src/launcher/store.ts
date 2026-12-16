@@ -746,7 +746,14 @@ export class LauncherStore {
    *  Written at once, as a hold is. */
   markFromFolder(id: string): void {
     if (this.quicklinkFromFolder(id)) return;
-    const marked = [...(this.data.quicklinksFromFolder ?? []), id];
+    let marked = [...(this.data.quicklinksFromFolder ?? []), id];
+    // Past the most kept, the marks of links that aren't here go first: a
+    // link that came from the folder is never forgotten as such because
+    // others, past the most there may be, couldn't be kept.
+    if (marked.length > MAX_QUICKLINKS * 2) {
+      const here = new Set(this.data.quicklinks.map((link) => link.id));
+      marked = marked.filter((one) => one === id || here.has(one));
+    }
     this.data = {
       ...this.data,
       quicklinksFromFolder: marked.slice(-MAX_QUICKLINKS * 2),
@@ -1611,25 +1618,33 @@ export function readLauncherData(read: unknown): LauncherData {
     ) as Record<string, string>;
   }
   if (isObject(read.quicklinkHolds)) {
+    // Only the holds of links that are here: one for a link that isn't is
+    // made again as it is taken in, and never takes a kept one's place.
+    const here = new Set(data.quicklinks.map(({ id }) => id));
     const holds = Object.entries(read.quicklinkHolds).filter(
       ([id, hash]) =>
-        /^[a-z0-9-]{1,64}$/.test(id) &&
-        typeof hash === 'string' &&
-        SHA256.test(hash),
+        here.has(id) && typeof hash === 'string' && SHA256.test(hash),
     );
     data.quicklinkHolds = Object.fromEntries(
       holds.slice(-MAX_QUICKLINKS),
     ) as Record<string, string>;
   }
   if (Array.isArray(read.quicklinksFromFolder)) {
-    data.quicklinksFromFolder = [
+    const marked = [
       ...new Set(
         read.quicklinksFromFolder.filter(
           (id): id is string =>
             typeof id === 'string' && /^[a-z0-9-]{1,64}$/.test(id),
         ),
       ),
-    ].slice(-MAX_QUICKLINKS * 2);
+    ];
+    // Past the most kept, the marks of links that are here stay first.
+    const here = new Set(data.quicklinks.map(({ id }) => id));
+    data.quicklinksFromFolder = (
+      marked.length > MAX_QUICKLINKS * 2
+        ? marked.filter((id) => here.has(id))
+        : marked
+    ).slice(-MAX_QUICKLINKS * 2);
   }
   if (
     typeof read.scriptKey === 'string' &&

@@ -51,6 +51,7 @@ import {
   characterSet,
 } from '../../shared/launcher/characters/set';
 import {
+  MAX_QUICKLINKS,
   type Quicklink,
   readQuicklink,
 } from '../../shared/launcher/quicklinks';
@@ -461,6 +462,11 @@ export class LauncherKinds {
           // dropped, as the launcher does with its own file.
           const kept = link && readQuicklink(link, others);
           if (!kept) throw new Error('A quicklink couldn’t be kept.');
+          // One past the most there may be is refused before it is marked
+          // or held, so it leaves nothing behind to push out a kept one's.
+          if (others.length >= MAX_QUICKLINKS) {
+            throw new Error('A quicklink couldn’t be kept.');
+          }
           // Known as the folder's before it is kept: as it opens, it is
           // refused if it leads into the folder, however it got there.
           store.markFromFolder(kept.id);

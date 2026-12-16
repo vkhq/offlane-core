@@ -1146,6 +1146,35 @@ describe('a folder at its limits', () => {
     assert.ok(took < 120_000, `${Math.round(took)} ms`);
   });
 
+  test('links past the most there may be never make one kept seem made here', async () => {
+    const bob = mac('bob', null);
+    const folder = path.dirname(fileOf('quicklink', 'm00000'));
+    await mkdir(folder, { recursive: true });
+    for (let n = 0; n < 600; n += 1) {
+      const id = `m${String(n).padStart(5, '0')}`;
+      // Files elsewhere, each of which waits to be approved here.
+      await putFile('quicklink', id, {
+        name: `Link ${n}`,
+        template: path.join(base, 'elsewhere', `file-${n}.command`),
+      });
+    }
+    const two = await run(bob);
+    await two.settle();
+    assert.equal(two.store.quicklinks().length, 200);
+    // Each one kept is still known as the folder's and still held, here
+    // and after a restart: those that couldn't be kept leave nothing.
+    for (const { id } of two.store.quicklinks()) {
+      assert.equal(two.kinds.guard.fromFolder(id), true, id);
+      assert.notEqual(two.store.quicklinkHold(id), undefined, id);
+    }
+    two.store.flush();
+    const again = new LauncherStore(bob.storeFile);
+    for (const { id } of again.quicklinks()) {
+      assert.equal(again.quicklinkFromFolder(id), true, id);
+      assert.notEqual(again.quicklinkHold(id), undefined, id);
+    }
+  });
+
   test('a read-only folder: everything is kept here, and saved once it can be', async () => {
     const ann = mac('ann', '/Applications/Editor.app');
     let readOnly = true;
