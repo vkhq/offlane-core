@@ -204,9 +204,9 @@ describe('Merge Videos', () => {
       concatListOf(["/Volumes/USB/-it's a.mp4", '/Volumes/USB/b.mov']),
       "ffconcat version 1.0\nfile 'file:/Volumes/USB/-it'\\''s a.mp4'\nfile 'file:/Volumes/USB/b.mov'\n",
     );
-    assert.throws(
-      () => concatListOf(['/Volumes/USB/two\nlines.mp4']),
-      /line break in its name can’t be joined on this disk/,
-    );
+    assert.throws(() => concatListOf(['/Volumes/USB/two\nlines.mp4']), {
+      message:
+        'A clip with a line break in its name can’t be joined on this disk. Rename it, or choose a Download Folder on this Mac.',
+    });
   });
 });

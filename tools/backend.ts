@@ -339,6 +339,10 @@ export async function probeStreams(
 // decoder for formats whose patents are pooled.
 export { undecodableName } from '../shared/undecodable';
 
+// The save folder as Settings names it, for a message that tells the
+// person to choose another.
+export { SAVE_FOLDER_NAME } from '../shared/saveFolder';
+
 /** More of what `runFfmpeg` can do, for a tool that runs FFmpeg more than
  *  once or reads what it prints. */
 export type FfmpegRunOptions = {

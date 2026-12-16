@@ -4,7 +4,7 @@
 // black bars, at one frame rate, with silence where a clip has no sound,
 // and the whole is encoded once. Decided here, from what each clip is, so
 // every case is tested without FFmpeg.
-import type { MediaStream } from '../../backend';
+import { type MediaStream, SAVE_FOLDER_NAME } from '../../backend';
 
 /** One clip, as probed. */
 export type Clip = {
@@ -232,7 +232,7 @@ export const concatList = (partExts: string[]) =>
 export function concatListOf(paths: string[]) {
   if (paths.some((file) => /[\r\n]/.test(file))) {
     throw new Error(
-      'A clip with a line break in its name can’t be joined on this disk. Rename it, or choose a save folder on this Mac.',
+      `A clip with a line break in its name can’t be joined on this disk. Rename it, or choose a ${SAVE_FOLDER_NAME} on this Mac.`,
     );
   }
   return [
