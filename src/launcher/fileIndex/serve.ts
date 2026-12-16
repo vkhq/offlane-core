@@ -12,6 +12,7 @@
 //
 // The entry (./process.ts) gives it the channel to the core; tests give a
 // fake one, and fakes for the disk. No Electron import.
+import { searchedFolder } from '../../../shared/folder/fileSearch';
 import {
   checkToIndexProcess,
   type FromIndexProcess,
@@ -66,6 +67,8 @@ export function serveIndex(
   /** The index's folder: fixed by the first message that names one. */
   let dir: string | null = null;
   let folders: string[] = [];
+  /** The Offlane folder, as the core last said. */
+  let offlane: string | null = null;
   /** Once stopping or deleting, nothing else is done. */
   let ending: Promise<void> | null = null;
 
@@ -78,11 +81,17 @@ export function serveIndex(
   };
 
   const make = (at: string, home: string): FileIndexer => {
-    const ignore = new IgnoreFile(home);
+    // This process reads the folders anyway, so it waits for the Offlane
+    // folder's ignore file to be read.
+    const ignore = new IgnoreFile(home, null, {
+      folderFile: () => searchedFolder(offlane)?.ignore ?? null,
+      waitForFolder: true,
+    });
     return new FileIndexer({
       dir: at,
       home,
       folders: () => folders,
+      offlane: () => offlane,
       keeps: () => ignore.keeps(),
       report: (progress) => send({ type: 'progress', progress }),
       ...options.indexer,
@@ -135,6 +144,9 @@ export function serveIndex(
         if (dir !== null && dir !== message.dir) return;
         dir = message.dir;
         folders = message.folders;
+        offlane = message.offlane ?? null;
+        // Started again while open: the Offlane folder may have changed.
+        indexer?.offlaneChanged();
         indexer ??= make(message.dir, message.home);
         indexer
           .start(message.fullDisk)
@@ -148,6 +160,10 @@ export function serveIndex(
       case 'folders':
         folders = message.folders;
         indexer?.foldersChanged();
+        return;
+      case 'offlane':
+        offlane = message.folder;
+        indexer?.offlaneChanged();
         return;
       case 'lookAgain':
         indexer?.lookAgain(message.fullDisk);

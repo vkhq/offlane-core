@@ -66,6 +66,9 @@ export interface DuplicateFinderDeps {
   appName: string;
   /** Moves a file to the Trash. */
   trash: (file: string) => Promise<void>;
+  /** A folder never looked in, with all inside it: the Offlane folder's
+   *  `support`, whose files aren't the person's to tidy. */
+  leftOut?: () => string | null;
   /** A picture's difference hash; sharp's by default. */
   hashPicture?: HashPicture;
   now?: () => number;
@@ -353,6 +356,19 @@ export class DuplicateFinder {
     return (this.deps.now ?? Date.now)();
   }
 
+  /** The folder never looked in, as it really is, as the folders walked
+   *  are; null when there is none. */
+  private async leftOut(): Promise<string | null> {
+    let folder: string | null;
+    try {
+      folder = this.deps.leftOut?.() ?? null;
+    } catch {
+      folder = null;
+    }
+    if (folder === null || !path.isAbsolute(folder)) return null;
+    return realpath(folder).catch(() => folder);
+  }
+
   /** The home folder with its links resolved; null where it isn't one,
    *  and then nothing is read or moved. */
   private async realHome(): Promise<string | null> {
@@ -369,6 +385,7 @@ export class DuplicateFinder {
     const number = (this.scans += 1);
     const scannedAt = this.now();
     const home = await this.realHome();
+    const leftOut = await this.leftOut();
     const files: Found[] = [];
     const states: Scan['places'] = [];
     let whole = true;
@@ -379,7 +396,7 @@ export class DuplicateFinder {
         states.push({ place, state: 'empty' });
         continue;
       }
-      const read = await this.walk(home, place, files, key);
+      const read = await this.walk(home, place, files, key, leftOut);
       states.push({ place, state: read.state });
       if (!read.whole) whole = false;
     }
@@ -440,6 +457,7 @@ export class DuplicateFinder {
     place: DuplicatePlace,
     files: Found[],
     key: () => string,
+    leftOut: string | null,
   ): Promise<{ state: DuplicatePlaceState; whole: boolean }> {
     let top: string;
     try {
@@ -452,6 +470,10 @@ export class DuplicateFinder {
       };
     }
     if (!insideHome(home, top)) return { state: 'empty', whole: true };
+    const kept = (folder: string) =>
+      leftOut === null ||
+      (folder !== leftOut && !folder.startsWith(`${leftOut}/`));
+    if (!kept(top)) return { state: 'empty', whole: true };
     const folders: { folder: string; fromHome: string }[] = [
       { folder: top, fromHome: place },
     ];
@@ -466,7 +488,7 @@ export class DuplicateFinder {
         const where = path.join(folder, entry.name);
         const label = `${fromHome}/${entry.name}`;
         if (entry.isDirectory()) {
-          if (lookInside(entry.name, label)) {
+          if (lookInside(entry.name, label) && kept(where)) {
             folders.push({ folder: where, fromHome: label });
           }
           continue;

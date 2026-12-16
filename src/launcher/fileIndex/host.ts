@@ -43,6 +43,8 @@ export interface IndexWorker {
   lookAgain(fullDisk: boolean): void;
   /** The folders to look in changed. */
   foldersChanged(): void;
+  /** The Offlane folder was chosen, moved or is no longer used. */
+  offlaneChanged?(): void;
   /** Stops, noting where a look is, so the next start carries on. */
   stop(): Promise<void>;
   /** Stops and deletes the index, every file of it. */
@@ -395,6 +397,13 @@ export class FileIndexHost {
   /** The folders to look in changed. */
   foldersChanged(): void {
     if (this.running) this.worker?.foldersChanged();
+  }
+
+  /** The Offlane folder was chosen, moved or is no longer used: only the
+   *  old place and the new one are looked through again. Not running, the
+   *  next start sees to it. */
+  offlaneChanged(): void {
+    if (this.running) this.worker?.offlaneChanged?.();
   }
 
   /**

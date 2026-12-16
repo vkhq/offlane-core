@@ -87,6 +87,7 @@ import {
   checkFileAccessChoice,
   type FileAccessAnswer,
 } from '../../shared/launcher/fileAccess';
+import { searchedFolder } from '../../shared/folder/fileSearch';
 import { addIndexFolder } from '../../shared/launcher/fileIndex';
 import { FRECENCY_HALF_LIFE, valueAt } from '../../shared/launcher/frecency';
 import { isInputSourceId } from '../../shared/launcher/inputSource';
@@ -774,6 +775,9 @@ export interface LauncherServiceDeps {
   recipeTools?: RecipeTools;
   /** Where downloads and tools save, for Show Save Folder. */
   getSaveFolder: () => string;
+  /** The Offlane folder, once one is chosen: file search lists its
+   *  results, and leaves out what Offlane writes in it. */
+  offlaneFolder?: () => string | null;
   /** Whether a folder is one Offlane deletes files from by itself (its
    *  captures): a recipe's results are never saved beside them. */
   cleared?: (dir: string) => boolean;
@@ -1013,6 +1017,9 @@ export interface LauncherService {
   /** Typed Expansions, for its tweak: the keywords, and what is done when
    *  one is typed. */
   expansions: TypedExpansions;
+  /** Tells file search the Offlane folder was chosen, moved or is no
+   *  longer used: only the old place and the new one are looked at. */
+  offlaneFolderChanged(): void;
   /** Disk Tidy's three parts, for its methods: what can go from the home
    *  folder's caches and the like, copies and similar pictures, and apps,
    *  what removed ones left and login items. */
@@ -1323,7 +1330,18 @@ export function createLauncherService(
   };
   // The person's ignore file: what it names is left out of every list of
   // files found.
-  const ignoreFile = new IgnoreFile(deps.home);
+  // The Offlane folder's parts, for file search; none while whoever keeps
+  // the folder can't say where it is.
+  const offlaneParts = () => {
+    try {
+      return searchedFolder(deps.offlaneFolder?.() ?? null);
+    } catch {
+      return null;
+    }
+  };
+  const ignoreFile = new IgnoreFile(deps.home, null, {
+    folderFile: () => offlaneParts()?.ignore ?? null,
+  });
   // Offlane's own index of files, the only place the files view looks for
   // them by name. Nothing of it is made or read until the person asks for
   // it. It leaves out what the ignore file names too. The service only
@@ -1351,6 +1369,7 @@ export function createLauncherService(
         dir: launcherDir,
         home: deps.home,
         folders: () => store.getSettings().fileIndexFolders,
+        offlane: () => offlaneParts()?.folder ?? null,
         report,
       }),
     // A Settings page open on File Search follows it as it changes: a
@@ -3992,6 +4011,7 @@ export function createLauncherService(
     }),
     duplicates: new DuplicateFinder({
       home: deps.home,
+      leftOut: () => offlaneParts()?.support ?? null,
       appName: own.name,
       trash: deps.trash,
     }),
@@ -5683,6 +5703,7 @@ export function createLauncherService(
     projectOpener,
     folderRules,
     recordingWords,
+    offlaneFolderChanged: () => fileIndex.offlaneChanged(),
     finderActions,
     expansions,
     tidy,

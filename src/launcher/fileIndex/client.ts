@@ -75,6 +75,8 @@ export interface IndexProcessDeps {
   home: string;
   /** The folders the person added, besides their home folder. */
   folders: () => readonly string[];
+  /** The Offlane folder, when one is chosen. */
+  offlane?: () => string | null;
   /** Told how the index is getting on. */
   report: (progress: FileIndexProgress) => void;
   clock?: Clock;
@@ -331,6 +333,7 @@ export class IndexProcess implements IndexWorker {
       home: this.deps.home,
       folders: [...this.deps.folders()],
       fullDisk: this.fullDisk,
+      offlane: this.offlane(),
     });
     const said = await ready;
     if (!said && this.running === running && !running.ending) {
@@ -370,6 +373,22 @@ export class IndexProcess implements IndexWorker {
         type: 'folders',
         folders: [...this.deps.folders()],
       });
+    }
+  }
+
+  /** The Offlane folder to tell the process of: one that can't be read
+   *  is none, so the index never waits on whoever keeps it. */
+  private offlane(): string | null {
+    try {
+      return this.deps.offlane?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  offlaneChanged(): void {
+    if (this.running) {
+      this.send(this.running, { type: 'offlane', folder: this.offlane() });
     }
   }
 

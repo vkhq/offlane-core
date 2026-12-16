@@ -27,6 +27,15 @@
 // and the next look follows it: inside them once given, and without what
 // was listed in them once lost.
 //
+// The Offlane folder, once one is chosen, has rules of its own
+// (shared/folder/fileSearch.ts): its `data` is always looked in, and of its
+// `support` only the folders people write in are listed. What Offlane
+// writes there all day is dropped as it is heard of, before anything is
+// read. When the folder is chosen, moved or no longer used, only the old
+// place and the new one are looked through again, never the home folder;
+// that is noted once it is written, so a stop part way, or a change made
+// while the index was off, is put right at the next start.
+//
 // It only ever reads the disk: no file is changed, moved or deleted from
 // here but the index's own. Everything that touches the Mac is passed in,
 // so unit tests run it with fakes. No Electron import.
@@ -45,12 +54,18 @@ import {
   untilWeeklyLook,
 } from '../../../shared/launcher/fileEvents';
 import {
+  leftOutOfSearch,
+  placesToLookAgain,
+  type SearchedFolder,
+  searchedFolder,
+  searchRoots,
+} from '../../../shared/folder/fileSearch';
+import {
   BATCHES_PER_SAVE,
   belongsInIndex,
   changesToLook,
   type FileIndexProgress,
   type FileIndexState,
-  indexRoots,
   leftOutOfHome,
   type LookState,
   lookPlan,
@@ -99,6 +114,8 @@ export interface FileIndexerDeps {
   home: string;
   /** The folders the person added, besides their home folder. */
   folders: () => readonly string[];
+  /** The Offlane folder, when one is chosen. */
+  offlane?: () => string | null;
   /** Which paths the ignore file lets be listed, as it is now. */
   keeps: () => Promise<KeepsFile>;
   /** A path as it is on disk now; null for one that is gone. */
@@ -182,6 +199,15 @@ export class FileIndexer {
    *  forgets. */
   private generation = 0;
   private roots: string[] = [];
+  /** The Offlane folder whose rules the index follows now, and how many
+   *  times it has changed while the index was open. */
+  private folder: SearchedFolder | null = null;
+  private folderMoves = 0;
+  /** Whether a change of the Offlane folder is still to be written: its
+   *  places looked through again, and that noted. */
+  private folderDue = false;
+  /** The folders watched, as last watched. */
+  private watched = '';
   private unreadable = 0;
   private bytes = 0;
   /** Whether Offlane has Full Disk Access, as the core last said. */
@@ -208,17 +234,33 @@ export class FileIndexer {
     this.clock = deps.clock ?? realClock;
   }
 
-  /** Whether a path is the index's own folder, or in it, or the home
-   *  folder's Library. The index's own folder is never listed: each write
-   *  to the database would be heard of as a change, and looking at it
-   *  would write again, for ever. */
+  /** Whether a path is the index's own folder, or in it, the home
+   *  folder's Library, or a part of the Offlane folder's `support` that
+   *  isn't listed. The index's own folder is never listed: each write to
+   *  the database would be heard of as a change, and looking at it would
+   *  write again, for ever. */
   private leftOut(filePath: string): boolean {
     const own = this.deps.dir;
     return (
       filePath === own ||
       filePath.startsWith(`${own}/`) ||
-      leftOutOfHome(filePath, this.deps.home, this.roots)
+      leftOutOfHome(filePath, this.deps.home, this.roots) ||
+      leftOutOfSearch(filePath, this.folder)
     );
+  }
+
+  /** The Offlane folder as it is now, read from whoever keeps it. */
+  private folderNow(): SearchedFolder | null {
+    try {
+      return searchedFolder(this.deps.offlane?.() ?? null);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The folders looked in, for the Offlane folder followed now. */
+  private rootsNow(): string[] {
+    return searchRoots(this.deps.home, this.deps.folders(), this.folder);
   }
 
   /** The ignore file's say, with what is never listed left out too. */
@@ -271,12 +313,15 @@ export class FileIndexer {
     }
     this.failed = null;
     this.db = db;
+    // Read once the database is open, so a change while it opened is seen.
+    this.folder = this.folderNow();
+    this.folderDue = false;
     this.converting = this.older && db.meta(META.complete) !== '1';
     // Copying an older index is no first look: it lists all at the end.
     this.firstLook = !this.converting && db.meta(META.looked) === null;
     this.unreadable = Number(db.meta(META.unreadable) ?? 0) || 0;
     this.generation = this.clock.now();
-    this.roots = indexRoots(this.deps.home, this.deps.folders());
+    this.roots = this.rootsNow();
     db.setRoots(this.roots);
     // A folder taken off the list while it was off. Not while an older
     // index is still to be copied: what it lists is kept to the end.
@@ -289,6 +334,12 @@ export class FileIndexer {
       this.listedWith(db) === this.fullDisk &&
       this.carryOn(db)
     ) {
+      // The Offlane folder changed while it was off, or before what that
+      // changed was written: only its places are looked through again.
+      const listed = db.meta(META.offlane) ?? '';
+      if (listed !== (this.folder?.folder ?? '')) {
+        this.folderChanged(db, searchedFolder(listed));
+      }
       return true;
     }
     void this.lookEverything();
@@ -437,11 +488,78 @@ export class FileIndexer {
   foldersChanged(): void {
     const db = this.db;
     if (!db) return;
-    this.roots = indexRoots(this.deps.home, this.deps.folders());
+    this.roots = this.rootsNow();
     db.setRoots(this.roots);
     if (!this.converting) db.keepOnly(this.roots);
     void this.measure();
     void this.lookEverything();
+  }
+
+  /** The Offlane folder was chosen, moved or is no longer used: what is
+   *  listed of the old place and the new one is made to follow it, and
+   *  nothing else is looked through. While it is off, the next start sees
+   *  to it. */
+  offlaneChanged(): void {
+    const db = this.db;
+    if (!db) return;
+    const before = this.folder;
+    const after = this.folderNow();
+    if ((before?.folder ?? null) === (after?.folder ?? null)) return;
+    this.folder = after;
+    this.folderChanged(db, before);
+  }
+
+  /** Follows the Offlane folder now followed, after `before`: the folders
+   *  looked in again, what is outside them forgotten, and the places whose
+   *  rules changed looked through again, once what is under way is done. */
+  private folderChanged(db: IndexWriter, before: SearchedFolder | null): void {
+    this.folderMoves += 1;
+    this.folderDue = true;
+    this.roots = this.rootsNow();
+    db.setRoots(this.roots);
+    if (!this.converting) db.keepOnly(this.roots);
+    void this.measure();
+    // Waiting for disk space, nothing is watched or written: the look
+    // when there is space again sees to it all.
+    if (this.waiting) return;
+    if (this.watchKey() !== this.watched) this.watchAll(this.watchSince());
+    const places = placesToLookAgain(before, this.folder, this.roots);
+    if (places.length === 0) {
+      this.folderWritten(db, this.folderMoves);
+      return;
+    }
+    for (const place of places) this.rescan.add(place);
+    this.later();
+  }
+
+  /** Notes that what is listed follows the Offlane folder now followed,
+   *  if it hasn't changed again since `moves`. With macOS's numbered
+   *  changes, a folder looked in that is new to the mark is added to it,
+   *  now that it is looked through, so the next start can carry on. */
+  private folderWritten(db: IndexWriter, moves: number): void {
+    if (!this.folderDue || moves !== this.folderMoves || this.db !== db) {
+      return;
+    }
+    this.folderDue = false;
+    try {
+      db.setMeta(META.offlane, this.folder?.folder ?? '');
+    } catch (error) {
+      console.warn(
+        '[launcher] The file index’s folder couldn’t be noted:',
+        error,
+      );
+      return;
+    }
+    const mark = this.mark;
+    if (!this.deps.events || !mark) return;
+    const volumes = { ...mark.volumes };
+    let added = false;
+    for (const [root, volume] of Object.entries(this.volumesNow())) {
+      if (volume === null || Object.hasOwn(volumes, root)) continue;
+      volumes[root] = volume;
+      added = true;
+    }
+    if (added) this.saveMark(db, { id: mark.id, volumes });
   }
 
   /** Looks through everything again, as the person asked, with Full Disk
@@ -578,6 +696,8 @@ export class FileIndexer {
     if (!(await this.convert(db))) return;
     if (this.db !== db) return;
     let saved = readLookState(db.meta(META.look));
+    // A look through everything follows the Offlane folder as it is now.
+    const moves = this.folderMoves;
     // Fixed for the whole look, so that what it lists follows one access.
     const fullDisk = this.fullDisk;
     // A look begun with other access is started afresh: carried on, what
@@ -714,6 +834,8 @@ export class FileIndexer {
     db.setMeta(META.look, null);
     db.setMeta(META.unreadable, String(unreadable));
     db.setMeta(META.looked, String(this.clock.now()));
+    this.folderDue = true;
+    this.folderWritten(db, moves);
     this.unreadable = unreadable;
     this.firstLook = false;
     // The current file is whole now: an older Offlane's goes.
@@ -726,18 +848,41 @@ export class FileIndexer {
     this.lookLater(LOOK_EVERY_MS);
   }
 
+  /** What is watched besides the folders looked in: the Offlane folder's
+   *  `support`, where none of them holds it, so that a change to its
+   *  ignore file is heard of. Nothing else in it is listed from there. */
+  private watchedApart(): string[] {
+    const support = this.folder?.support;
+    return support && rootOf(support, this.roots) === null ? [support] : [];
+  }
+
+  /** The folders watched, as one text to tell a change by. */
+  private watchKey(): string {
+    return JSON.stringify([this.roots, this.watchedApart()]);
+  }
+
+  /** Where watching afresh hears from, so that nothing between the last
+   *  change heard and now is missed. */
+  private watchSince(): number | null {
+    if (!this.deps.events) return null;
+    if (this.heardUpTo > 0) return this.heardUpTo;
+    return this.mark?.id ?? this.deps.events.latestId();
+  }
+
   /** Watches each folder looked in, afresh: with macOS's numbered
    *  changes, from `since` (null: from now). */
   private watchAll(since: number | null): void {
     for (const off of this.unwatch) off();
     this.unwatch = [];
+    this.watched = this.watchKey();
     const db = this.db;
     const events = this.deps.events;
+    const apart = this.watchedApart();
     if (events) {
       this.heardUpTo = since ?? 0;
       this.unwatch.push(
         events.watch(
-          this.roots,
+          [...this.roots, ...apart],
           since,
           (list) => {
             if (this.db === db) this.heardEvents(list);
@@ -751,7 +896,7 @@ export class FileIndexer {
       return;
     }
     const watch = this.deps.watch ?? watchTree;
-    for (const root of this.roots) {
+    for (const root of [...this.roots, ...apart]) {
       this.unwatch.push(
         watch(
           root,
@@ -806,6 +951,9 @@ export class FileIndexer {
   private heardOf(filePath: string | null): void {
     if (!this.db || this.waiting) return;
     if (filePath === null) this.everything = true;
+    // The Offlane folder's ignore file changed: what it leaves out may
+    // have too, everywhere.
+    else if (filePath === this.folder?.ignore) this.everything = true;
     else {
       const root = rootOf(filePath, this.roots);
       if (!root || !belongsInIndex(filePath, root, this.fullDisk)) return;
@@ -837,6 +985,8 @@ export class FileIndexer {
     /** The latest change these cover: once they are written, the next
      *  start carries on after it. */
     const upTo = this.heardUpTo;
+    /** The change of the Offlane folder these cover, if any. */
+    const moves = this.folderMoves;
     this.heard = new Set();
     this.rescan = new Set();
     this.everything = false;
@@ -846,7 +996,9 @@ export class FileIndexer {
     const db = this.db;
     this.applying = this.apply(changes.paths, [...folders])
       .then((written) => {
-        if (written && db && this.db === db) this.heardTo(db, upTo);
+        if (!written || !db || this.db !== db) return;
+        this.heardTo(db, upTo);
+        this.folderWritten(db, moves);
       })
       .catch((error) => {
         console.error('[launcher] Changed files couldn’t be listed:', error);

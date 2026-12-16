@@ -102,6 +102,10 @@ export const META = {
    *  if it didn't. None in an index an older Offlane made, which looked
    *  inside them whatever its access. */
   fullDisk: 'fullDisk',
+  /** The Offlane folder whose rules what is listed follows, once all a
+   *  change of it needed is written; '' for none. None in an index made
+   *  before there was one, which is the same. */
+  offlane: 'offlane',
 } as const;
 
 /** SQLite's page cache for the index, per connection: small and fixed,
