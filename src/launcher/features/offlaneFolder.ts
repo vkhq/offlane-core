@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Offlane folder's commands in the launcher (Show Offlane Folder,
-// Manage Offlane Folder, Save to Offlane Folder Now), and the quiet line
+// Offlane Folder Settings, Save to Offlane Folder Now), and the quiet line
 // it says as it shows when the folder needs something. What each does is
 // decided in shared/folder/launcherCommands.ts; the folder itself is the
 // folder's service's, which this only asks. Its view is held in memory, so
