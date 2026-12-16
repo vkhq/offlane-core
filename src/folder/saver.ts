@@ -176,6 +176,11 @@ export interface FolderStatus {
   newerIn: Part[];
   /** The parts holding a damaged file, in order. */
   damagedIn: Part[];
+  /** The parts that are one file which were compared, the last time each
+   *  was, with no file of theirs in the folder and none written: only
+   *  what a comparison of the part itself found, never what a part read
+   *  for a snapshot, or one not compared yet, would suggest. */
+  missingIn: Part[];
 }
 
 export interface FolderSaverDeps {
@@ -313,6 +318,9 @@ export class FolderSaver {
   #contents: unknown = undefined;
   readonly #newer = new Set<string>();
   readonly #damaged = new Set<string>();
+  /** One-file parts last compared with no file in the folder, and none
+   *  written for them. Only read, through the status. */
+  readonly #missing = new Set<string>();
   readonly #listeners = new Set<(status: FolderStatus) => void>();
 
   #state: FolderState = 'none';
@@ -394,6 +402,7 @@ export class FolderSaver {
       damaged: this.#damaged.size,
       newerIn: partsOf(this.#newer),
       damagedIn: partsOf(this.#damaged),
+      missingIn: partsOf(this.#missing),
     };
   }
 
@@ -777,6 +786,7 @@ export class FolderSaver {
       this.#deleted = noted;
       this.#newer.clear();
       this.#damaged.clear();
+      this.#missing.clear();
       this.#held.clear();
       this.#folder = own.file;
       await this.#saveNotes();
@@ -1251,6 +1261,13 @@ export class FolderSaver {
     const action = decideItem(working, support);
     this.#newer.delete(name);
     this.#damaged.delete(name);
+    // Said only of a part that is one file, as compared now: nothing of it
+    // in the folder, and nothing written for it.
+    if (isOneFile(target.part) && support === 'absent' && action !== 'write') {
+      this.#missing.add(name);
+    } else {
+      this.#missing.delete(name);
+    }
     switch (action) {
       case 'none':
         break;

@@ -569,6 +569,54 @@ describe('a damaged working copy', () => {
     });
   });
 
+  test('the owner stopped part way: a part only read for a snapshot still waits', async () => {
+    await setPassword();
+    const first = run();
+    await first.inStep.start();
+    await makeEverything(first);
+    await first.settle();
+    await writeFile(path.join(data, 'launcher.json'), '{"v":1,');
+    const second = run();
+    await second.parts.idle();
+    const encrypt = sealer.encrypt;
+    let stopping: Promise<void> | null = null;
+    sealer.encrypt = async (text) => {
+      stopping ??= second.saver.stop();
+      second.clock.advance(QUIT_SAVE_MS);
+      await stopping;
+      return encrypt(text);
+    };
+    try {
+      await second.inStep.start().catch(() => {});
+      await stopping;
+      await second.saver.idle();
+      await second.parts.idle();
+    } finally {
+      sealer.encrypt = encrypt;
+    }
+    const note = JSON.parse(
+      await readFile(path.join(notes, PARTS_NOTE_FILE), 'utf8'),
+    ) as { waiting: string[] };
+    assert.ok(note.waiting.includes('learnt.launcher'));
+    assert.ok(note.waiting.includes('shortcuts.launcher'));
+    // The next start takes them back, and the folder was never emptied.
+    const third = run();
+    await third.inStep.start();
+    await third.settle();
+    assert.deepEqual(third.launcher.bindings(), {
+      'app:com.apple.Safari': { alias: 'sf', hotkey: 'Control+Alt+S' },
+    });
+    assert.ok(
+      Object.hasOwn(third.launcher.snapshot().frecency, 'app:com.apple.Safari'),
+    );
+    assert.ok(
+      Object.hasOwn(
+        (await learnt()).frecency as Fields,
+        'app:com.apple.Safari',
+      ),
+    );
+  });
+
   test('used meanwhile: the ranking is still taken back, not written over', async () => {
     await setPassword();
     const first = run();
@@ -707,6 +755,26 @@ describe('a damaged working copy', () => {
     await second.settle();
     assert.deepEqual(await waiting(), []);
     assert.ok(await exists(supportFile('learnt.locked')));
+  });
+
+  test('the owner says which parts it compared and found no file of', async () => {
+    await writeFile(path.join(data, 'tool-settings.json'), '{');
+    await writeFile(path.join(data, 'launcher.json'), '{');
+    const first = run();
+    // Nothing is said before anything is compared.
+    assert.deepEqual(first.saver.status().missingIn, []);
+    await first.inStep.start();
+    await first.saver.idle();
+    // Compared while waiting, with no file there; none written yet.
+    assert.deepEqual(first.saver.status().missingIn, [
+      'settings',
+      'shortcuts',
+      'thisMac',
+    ]);
+    await first.settle();
+    // Written once their waits ended: none is missing any more.
+    assert.deepEqual(first.saver.status().missingIn, []);
+    assert.ok(await exists(supportFile('shortcuts.json')));
   });
 
   test('changed by the person meanwhile: their change is kept, and saved', async () => {

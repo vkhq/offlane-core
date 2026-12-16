@@ -34,8 +34,6 @@ import type { Fields } from '../../shared/folder/envelope';
 import { isFields } from '../../shared/folder/envelope';
 import { sameValue } from '../../shared/folder/forms';
 import { readHomeLayout } from '../../shared/folder/homeLayout';
-import { ONE_FILES } from '../../shared/folder/oneFiles';
-import { WRITES_NOTHING } from '../../shared/folder/saving';
 import {
   appNames,
   appToTakeIn,
@@ -186,15 +184,10 @@ export class SettingsFiles {
   readonly #changedAt = new Map<SettingsPart, ChangedAt>();
   /** Parts taken in and not yet in place. */
   readonly #toShow = new Set<SettingsPart>();
-  /** Parts asked for while waiting, and parts whose file in the folder was
-   *  read, since the owner was last idle: one asked for and never read was
-   *  compared with no file there. */
-  readonly #askedWaiting = new Set<SettingsPart>();
-  readonly #readFromFolder = new Set<SettingsPart>();
-  /** Counts each of those, so a look at them waits for the owner to be
-   *  idle with nothing more asked. */
-  #asks = 0;
+  /** A look at what the owner found, once it is idle, under way. */
   #looking: Promise<void> | null = null;
+  /** Asked for again while looking: the owner is looked at once more. */
+  #lookAgain = false;
   readonly #stops: (() => void)[] = [];
   #noteRead: Promise<void>;
   #notes: Promise<void> = Promise.resolve();
@@ -268,8 +261,8 @@ export class SettingsFiles {
   part(part: SettingsPart): ListedFile {
     const read = async (): Promise<WorkingItem | null> => {
       if (await this.waiting(part)) {
-        this.#askedWaiting.add(part);
-        this.#asks += 1;
+        // Asked for while it waits: the owner may be comparing it, so what
+        // it found is looked at once it is idle.
         this.#lookAfterComparing();
         return null;
       }
@@ -279,13 +272,7 @@ export class SettingsFiles {
     return {
       file: part,
       read,
-      check: (value) => {
-        // The owner reads a part's file, and checks it, only where the
-        // folder holds one it can read.
-        this.#readFromFolder.add(part);
-        this.#asks += 1;
-        return this.#check(part, value);
-      },
+      check: (value) => this.#check(part, value),
       takeIn: (value) => this.#takeIn(part, value),
       search: {
         prepare: async () => () => {
@@ -303,51 +290,48 @@ export class SettingsFiles {
   // ---- A part the folder holds no file of
 
   /**
-   * Once the owner is idle, ends the wait of each part it compared while
-   * it waited with no file of it in the folder: there is nothing to take
-   * back, and a part waiting for ever would hold back its file. The owner
-   * reads and checks a part's file before it asks for the working copy's,
-   * so a part asked for and never checked had none that could be read. Of
-   * those, one the owner counts as damaged or a newer Offlane's is still
-   * there and keeps waiting, as does one it couldn't have compared: a
-   * locked part without the folder's key, or any while the folder is away.
+   * Once the owner is idle, ends the wait of each part it says it compared
+   * with no file of it in the folder, and wrote none: there is nothing to
+   * take back, and a part waiting for ever would hold back its file. Only
+   * the owner's own answer counts. A part it didn't compare, as Offlane
+   * quit or the folder was let go of part way, or one read only for a
+   * snapshot, keeps waiting, and the note on this Mac keeps it.
    */
   #lookAfterComparing(): void {
-    if (this.#looking || this.#stopped) return;
+    if (this.#stopped) return;
+    if (this.#looking) {
+      this.#lookAgain = true;
+      return;
+    }
     const look = async () => {
-      // Each read by later work is waited for too, so a part read for a
-      // snapshot before its own comparison is never taken as compared.
-      let asks: number;
       do {
-        asks = this.#asks;
+        this.#lookAgain = false;
         await this.#deps.folder.idle();
-      } while (asks !== this.#asks && !this.#stopped);
-      if (this.#stopped) return;
-      const asked = [...this.#askedWaiting].filter(
-        (part) => !this.#readFromFolder.has(part),
-      );
-      this.#askedWaiting.clear();
-      this.#readFromFolder.clear();
-      const status = this.#deps.folder.status();
-      if (WRITES_NOTHING.has(status.state)) return;
-      let ended = false;
-      for (const part of asked) {
-        if (status.newerIn.includes(part) || status.damagedIn.includes(part)) {
-          continue;
-        }
-        if (ONE_FILES[part].locked && status.private !== 'saved') continue;
-        for (const source of PART_SOURCES[part]) {
-          if (this.#waiting.delete(waitingName(part, source))) ended = true;
-        }
-        this.#pass(part, true);
-      }
-      if (ended) this.#saveNote();
+        if (this.#stopped) return;
+        this.#endMissing(this.#deps.folder.status().missingIn);
+      } while (this.#lookAgain);
     };
     this.#looking = look()
       .catch(() => {})
       .finally(() => {
         this.#looking = null;
       });
+  }
+
+  /** Ends the wait of each part in `missing` that waits. */
+  #endMissing(missing: readonly string[]): void {
+    let ended = false;
+    for (const part of ORDER) {
+      if (!missing.includes(part)) continue;
+      let was = false;
+      for (const source of PART_SOURCES[part]) {
+        if (this.#waiting.delete(waitingName(part, source))) was = true;
+      }
+      if (!was) continue;
+      ended = true;
+      this.#pass(part, true);
+    }
+    if (ended) this.#saveNote();
   }
 
   // ---- What each part holds
