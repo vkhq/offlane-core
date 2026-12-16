@@ -20,7 +20,12 @@ import type {
 } from '../../shared/storage';
 import { isAsideOf } from './kept';
 
-type Action = () => Promise<void> | void;
+/** Clears one item. It may give a note for the person, when there is more
+ *  to say than that it was cleared. */
+type Action = () =>
+  | Promise<void | { note?: string }>
+  | void
+  | { note?: string };
 
 export type InventoryDeps = {
   /** Electron's userData folder: everything the app keeps by itself. */
@@ -539,11 +544,14 @@ export class StorageInventory {
     return id in this.deps.actions;
   }
 
-  async clear(id: StorageItemId): Promise<void> {
+  /** Clears an item, and gives the note its action gave, if any. */
+  async clear(id: StorageItemId): Promise<string | undefined> {
     const action = this.deps.actions[id];
     if (!action) throw new Error('This can’t be cleared from here.');
-    await action();
+    const done = await action();
     await this.clearAside(id);
+    const note = done ? done.note : undefined;
+    return typeof note === 'string' ? note : undefined;
   }
 
   /** Deletes the copies of an item's files that were set aside as they

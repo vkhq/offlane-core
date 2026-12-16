@@ -67,6 +67,9 @@ export type StorageReport = {
   /** Everything listed, together. */
   total: number;
   items: StorageItem[];
+  /** After a clear, what to tell the person besides: that History's copy
+   *  in the Offlane folder goes too, say. */
+  note?: string;
 };
 
 /** What the preload exposes to the page as `window.storage`. */

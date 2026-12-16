@@ -195,9 +195,12 @@ export function addStorageMethods(
           reachesTheFolder(id),
           folder,
         );
-        await storage.clear(id);
+        const note = await storage.clear(id);
         if (trashFailed) throw trashFailed;
-        return storage.report();
+        const report = await storage.report();
+        // What to tell the person besides, such as History's copy in the
+        // Offlane folder going too.
+        return note ? { ...report, note } : report;
       },
     }),
   );

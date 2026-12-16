@@ -1011,9 +1011,8 @@ export function composeCore(options: ComposeOptions): Core {
           }
         }
       },
-      history: () => {
-        history.clear();
-      },
+      // Says, when a folder is in use, that its copy goes too.
+      history: () => history.clear(),
       'download-list': () => manager.clearFinished(),
       'tool-results': () => tools.clearFinished(),
       'unfinished-downloads': () => manager.discardUnfinished(),

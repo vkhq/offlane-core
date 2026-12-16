@@ -32,6 +32,7 @@ import { localOwner, ownerKey } from '../../../shared/core/owner';
 import { type Principal, scopesFor } from '../../../shared/core/principal';
 import { type Scope, scopes } from '../../../shared/core/scopes';
 import type { StorageItemId, StorageReport } from '../../../shared/storage';
+import { CLEARED_IN_FOLDER } from '../../../shared/folder/history';
 
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'storage-methods-')));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -285,6 +286,43 @@ describe('storage as methods', () => {
       );
     }
     assert.deepEqual(asked, []);
+  });
+
+  test('a clear’s note is passed on with the report', async () => {
+    const { registry } = made({
+      storage: {
+        report: async () => report,
+        clearable: () => true,
+        clear: async (id) =>
+          id === 'history' ? CLEARED_IN_FOLDER : undefined,
+        eraseAll: async () => {},
+        revealPath: async () => dir,
+      },
+    });
+    assert.deepEqual(
+      value(await registry.call('storage.clear', app, { id: 'history' })),
+      { ...report, note: CLEARED_IN_FOLDER },
+    );
+    assert.deepEqual(
+      value(await registry.call('storage.clear', app, { id: 'toolkits' })),
+      report,
+    );
+  });
+
+  test('the inventory gives the note an item’s clearing gave', async () => {
+    const inventory = new StorageInventory({
+      userData: dir,
+      home: dir,
+      saveFolder: () => dir,
+      savedFiles: () => [],
+      systemFiles: [],
+      actions: {
+        history: () => ({ note: CLEARED_IN_FOLDER }),
+        'web-cache': async () => {},
+      },
+    });
+    assert.equal(await inventory.clear('history'), CLEARED_IN_FOLDER);
+    assert.equal(await inventory.clear('web-cache'), undefined);
   });
 
   test('Erase All leaves the items it is told to, and the person’s files', async () => {
