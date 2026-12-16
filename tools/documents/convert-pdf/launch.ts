@@ -32,13 +32,15 @@ const words: Record<PdfFormat, readonly string[]> = {
 };
 
 // One row a format, as its options list them: Word, Excel and PowerPoint
-// first. A locked PDF's password is given on the tool's page, which its
-// rows open instead.
+// first. Word, the format most asked for, is offered whatever format was
+// used last. A locked PDF's password is given on the tool's page, which
+// its rows open instead.
 export default defineLaunch({
   kind: 'choice',
   action: 'Convert',
   words: { doing: 'Converting', done: 'Converted' },
   needsPage: needsPassword,
+  lead: choiceId('Word'),
   choices: choicesFrom(options.format.options, {}, (format) => ({
     id: choiceId(format),
     title: `Convert PDF to ${format}`,

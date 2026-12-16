@@ -21,7 +21,8 @@ import { type Launch, runs } from './launch';
  *  found by typing. */
 export const MAX_ROWS = 12;
 
-/** The most choices of one tool before anything is typed. */
+/** The most choices of one tool before anything is typed, besides the
+ *  one it leads with (see Launch.lead). */
 export const MAX_CHOICES = 2;
 
 /** The order tools are offered in for a kind of file, before use has
@@ -156,8 +157,9 @@ export interface HeldRowsInput {
 /** A row being built, with what decides whether it is shown before typing. */
 interface Draft {
   row: HeldRow;
-  /** 1: each tool's first row; 2: second choices; 3: a choice tool's row
-   *  that opens it; never: only once something is typed. */
+  /** 1: each tool's first row, and the choice it leads with; 2: second
+   *  choices; 3: a choice tool's row that opens it; never: only once
+   *  something is typed. */
   phase: 1 | 2 | 3 | 'typed';
 }
 
@@ -324,7 +326,14 @@ export function heldRows(input: HeldRowsInput): HeldRow[] {
               title: titled(choice.title, true),
               section: 'now',
             },
-            phase: index === 0 ? 1 : index < MAX_CHOICES ? 2 : 'typed',
+            // The one it leads with is offered with its first, as each
+            // tool's first is, so what was done last never hides it.
+            phase:
+              index === 0 || choice.id === launch.lead
+                ? 1
+                : index < MAX_CHOICES
+                  ? 2
+                  : 'typed',
           });
         });
         // Its other settings, on its page: for all the files only.

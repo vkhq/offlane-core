@@ -59,6 +59,10 @@ export interface Launch {
   words?: { doing: string; done: string };
   /** In first-use order. */
   choices?: LaunchChoice[];
+  /** The id of a choice offered before anything is typed whatever was
+   *  done before: the one most asked for (Convert PDF to Word), which a
+   *  choice used last would otherwise push out of sight. */
+  lead?: string;
   /** Choices made from the languages one of its options takes from this
    *  Mac (a `macChoice`), once they are known: one a language, the
    *  person's own first ("Translate to French"). They come after any in
@@ -345,6 +349,12 @@ export function checkLaunch(options: Options, launch: Launch): string[] {
     problems.push(
       `its languages set ${launch.languages.key}, which isn’t a language from this Mac`,
     );
+  }
+  if (
+    launch.lead !== undefined &&
+    !launch.choices?.some(({ id }) => id === launch.lead)
+  ) {
+    problems.push(`it leads with "${launch.lead}", which isn’t a choice`);
   }
   const seen = new Set<string>();
   for (const choice of launch.choices ?? []) {

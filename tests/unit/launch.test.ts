@@ -197,6 +197,22 @@ describe('what is wrong with a launch', () => {
     assert.equal(rememberable(more, 'toString'), false);
   });
 
+  test('a choice it leads with that it doesn’t offer', () => {
+    assert.deepEqual(problems({ ...launch, lead: 'mp3' }), []);
+    assert.deepEqual(problems({ ...launch, lead: 'ogg' }), [
+      'it leads with "ogg", which isn’t a choice',
+    ]);
+    assert.deepEqual(
+      problems({
+        kind: 'instant',
+        action: 'Mute',
+        words: { doing: 'Muting', done: 'Muted' },
+        lead: 'mp3',
+      }),
+      ['it leads with "mp3", which isn’t a choice'],
+    );
+  });
+
   test('one that runs needs its words, and a choice its choices', () => {
     assert.deepEqual(
       problems({ kind: 'choice', action: 'Convert', choices: [] }),

@@ -411,6 +411,47 @@ describe('what was done before', () => {
     assert.equal(rows.filter(({ last }) => last).length, 1);
   });
 
+  test('PDF to Word is offered beside the format used last, before typing', () => {
+    const pdf = (learnt: { used?: Record<string, number>; last?: string }) =>
+      heldRows({
+        holdId: 'h1',
+        kind: 'pdf',
+        count: 1,
+        tools: toolsForKinds(['pdf'], ready, [], {}, 0),
+        launchOf: (id) => launches.get(id),
+        facts: [namedFacts('Lease.pdf', 'pdf')],
+        ...learnt,
+      });
+    const converts = (rows: HeldRow[]) =>
+      rows
+        .filter(({ toolId, typed }) => toolId === 'convert-pdf' && !typed)
+        .map(({ title }) => title);
+    const after = pdf({
+      used: { 'convert-pdf': 1, 'convert-pdf:powerpoint': 1 },
+      last: 'convert-pdf:powerpoint',
+    });
+    assert.deepEqual(converts(after), [
+      'Convert PDF to PowerPoint',
+      'Convert PDF to Word',
+    ]);
+    // What was done last stays first, and selected.
+    assert.equal(after[0].title, 'Convert PDF to PowerPoint');
+    assert.equal(after[0].last, true);
+    assert.ok(after.filter(({ typed }) => !typed).length <= MAX_ROWS);
+    // Word used last is offered once.
+    assert.deepEqual(
+      converts(
+        pdf({
+          used: { 'convert-pdf': 1, 'convert-pdf:word': 1 },
+          last: 'convert-pdf:word',
+        }),
+      ),
+      ['Convert PDF to Word'],
+    );
+    // As before anything was done.
+    assert.deepEqual(converts(pdf({})), ['Convert PDF to Word']);
+  });
+
   test('a tool used last comes first, its own row selected', () => {
     const rows = audio({ used: { 'trim-audio': 1 }, last: 'trim-audio' });
     const adjust = rows.filter(({ section }) => section === 'adjust');
