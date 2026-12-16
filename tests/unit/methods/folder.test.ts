@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Offlane folder's methods: only Offlane's own app may call them, as
+// they name the folder's path and take its password, and every argument is
+// checked before the folder's service sees it. The service is faked.
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+
+import type { CallContext } from '../../../src/api/method';
+import { Registry } from '../../../src/api/registry';
+import { folderMethods } from '../../../src/methods/folder';
+import { errorCodes } from '../../../shared/core/errors';
+import { localOwner, ownerKey } from '../../../shared/core/owner';
+import {
+  mayHold,
+  type Principal,
+  scopesFor,
+} from '../../../shared/core/principal';
+import { type Scope, scopes } from '../../../shared/core/scopes';
+import { topicRules } from '../../../shared/core/topics';
+import { FOLDER_TOPIC } from '../../../shared/folder/api';
+
+const context = (
+  principal: Principal,
+  held: ReadonlySet<Scope> = scopesFor(principal),
+): CallContext => ({
+  principal,
+  scopes: held,
+  owner:
+    principal.kind === 'app' ? localOwner(1) : ownerKey('c1', principal.kind),
+  signal: new AbortController().signal,
+  audit: () => {},
+});
+
+const app = context({ kind: 'app' });
+// Each handed every scope by mistake: the registry must still refuse.
+const callers = [
+  context({ kind: 'grant', grant: 'g1', name: 'An AI App' }, new Set(scopes)),
+  context({ kind: 'launcher' }, new Set(scopes)),
+  context({ kind: 'shortcuts' }, new Set(scopes)),
+];
+
+const NAMES = [
+  'folder.state',
+  'folder.choose',
+  'folder.useHere',
+  'folder.setPassword',
+  'folder.unlock',
+  'folder.saveNow',
+  'folder.check',
+  'folder.move',
+  'folder.stop',
+];
+
+function made() {
+  const calls: unknown[][] = [];
+  const answer =
+    (name: string) =>
+    async (...args: unknown[]) => {
+      calls.push([name, ...args]);
+      return { answered: name };
+    };
+  const registry = new Registry({ hidden: [] });
+  for (const method of folderMethods({
+    folder: {
+      view: () => {
+        calls.push(['view']);
+        return { answered: 'view' } as never;
+      },
+      choose: answer('choose') as never,
+      useHere: answer('useHere') as never,
+      setPassword: answer('setPassword') as never,
+      unlock: answer('unlock') as never,
+      saveNow: answer('saveNow') as never,
+      check: answer('check') as never,
+      move: answer('move') as never,
+      stop: answer('stop') as never,
+    },
+  })) {
+    registry.add(method);
+  }
+  return { registry, calls };
+}
+
+const errorOf = (outcome: object) => {
+  assert.ok('error' in outcome, JSON.stringify(outcome));
+  return outcome.error as { code: number; message: string };
+};
+
+const PARAMS: Record<string, unknown> = {
+  'folder.choose': { path: '/Users/someone/Offlane', use: 'make' },
+  'folder.move': { path: '/Users/someone/Moved' },
+  'folder.setPassword': { password: 'correct horse battery' },
+  'folder.unlock': { password: 'correct horse battery' },
+};
+
+describe('the Offlane folder as methods', () => {
+  test('each needs settings, which only the app holds', () => {
+    for (const method of folderMethods({ folder: {} as never })) {
+      assert.ok(NAMES.includes(method.name), method.name);
+      assert.equal(method.scope, 'settings', method.name);
+    }
+    assert.equal(folderMethods({ folder: {} as never }).length, NAMES.length);
+    assert.equal(mayHold({ kind: 'app' }, 'settings'), true);
+    for (const caller of callers) {
+      assert.equal(mayHold(caller.principal, 'settings'), false);
+    }
+    // Told only to those that may ask.
+    assert.equal(topicRules[FOLDER_TOPIC].scope, 'settings');
+  });
+
+  test('the app calls each, with what it gave', async () => {
+    const { registry, calls } = made();
+    for (const name of NAMES) {
+      const outcome = await registry.call(name, app, PARAMS[name]);
+      assert.ok('result' in outcome, `${name}: ${JSON.stringify(outcome)}`);
+    }
+    assert.deepEqual(calls, [
+      ['view'],
+      ['choose', '/Users/someone/Offlane', 'make'],
+      ['useHere'],
+      ['setPassword', 'correct horse battery'],
+      ['unlock', 'correct horse battery'],
+      ['saveNow'],
+      ['check'],
+      ['move', '/Users/someone/Moved', undefined],
+      ['stop'],
+    ]);
+  });
+
+  test('no AI app, launcher or Shortcuts may call any', async () => {
+    const { registry, calls } = made();
+    for (const caller of callers) {
+      for (const name of NAMES) {
+        const outcome = await registry.call(name, caller, PARAMS[name]);
+        assert.equal(errorOf(outcome).code, errorCodes.forbidden, name);
+      }
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  test('every argument is checked before the folder sees it', async () => {
+    const { registry, calls } = made();
+    const bad: [string, unknown][] = [
+      ['folder.state', { extra: 1 }],
+      ['folder.saveNow', { path: '/Users' }],
+      ['folder.stop', []],
+      ['folder.choose', {}],
+      ['folder.choose', { path: 'relative/Offlane' }],
+      ['folder.choose', { path: '' }],
+      ['folder.choose', { path: '/Users/x\u0000/y' }],
+      ['folder.choose', { path: `/${'a'.repeat(2000)}` }],
+      ['folder.choose', { path: '/Users/x', use: 'delete' }],
+      ['folder.choose', { path: '/Users/x', more: true }],
+      ['folder.move', { path: 42 }],
+      ['folder.setPassword', {}],
+      ['folder.setPassword', { password: '' }],
+      ['folder.setPassword', { password: 12345678 }],
+      ['folder.unlock', { password: 'x'.repeat(2000) }],
+      ['folder.unlock', { password: 'right', also: 'wrong' }],
+    ];
+    for (const [name, params] of bad) {
+      const outcome = await registry.call(name, app, params);
+      assert.equal(errorOf(outcome).message, 'Invalid request', name);
+    }
+    assert.deepEqual(calls, []);
+  });
+});

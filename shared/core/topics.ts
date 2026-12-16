@@ -17,6 +17,7 @@ import { CARDS_TOPIC } from '../capture/card';
 import { SCROLL_TOPIC } from '../capture/scroll';
 import { CAPTURE_TOPIC } from '../capture/types';
 import { RECORDING_TOPIC } from '../capture/recording';
+import { FOLDER_TOPIC } from '../folder/api';
 import { RECIPE_RUN_TOPIC } from '../recipes/run';
 import { RULES_TOPIC } from '../rules/types';
 import { TWEAKS_TOPIC } from '../tweaks/types';
@@ -184,6 +185,9 @@ export const topicRules = Object.freeze({
   [ACCOUNT_TOPIC]: { scope: 'account', kind: 'state' },
   // Tweaks changed: those holding what `tweaks.list` needs ask again.
   [TWEAKS_TOPIC]: { scope: 'settings', kind: 'ping' },
+  // What `folder.state` answers, told whenever it changes: it names the
+  // folder's path, so only for those that may change settings.
+  [FOLDER_TOPIC]: { scope: 'settings', kind: 'state' },
   // What `meetings.state` answers, and each line of the transcript as it is
   // written: what was said in a meeting is the person's, as its recording
   // is, so only for those that may hold their files.
@@ -228,6 +232,7 @@ export type Topic =
   | typeof USAGE_TOPIC
   | typeof ACCOUNT_TOPIC
   | typeof TWEAKS_TOPIC
+  | typeof FOLDER_TOPIC
   | typeof MEETING_TOPIC
   | typeof MEETING_LINE_TOPIC
   | typeof RECIPE_RUN_TOPIC

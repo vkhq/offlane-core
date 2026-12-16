@@ -1,0 +1,717 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Offlane folder's service, on real temporary folders: choosing a folder,
+// setting and typing its password, saving now, Check Folder, moving it,
+// using it on this Mac when another named it, letting it go, and finding it
+// again at the next start. Everything is in a temporary folder made for the
+// test, which stands in for the home folder, so no test can reach a real
+// Offlane folder. The Keychain and the Mac's hardware are faked, and the
+// password's cost is the lowest a lock allows.
+import assert from 'node:assert/strict';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, test } from 'node:test';
+
+import { FOLDER_REFUSALS, type FolderView } from '../../../shared/folder/api';
+import type { Fields } from '../../../shared/folder/envelope';
+import type { Kind } from '../../../shared/folder/kinds';
+import {
+  FOLDER_KEY_PROBLEMS,
+  FORGOTTEN_PASSWORD_NOTE,
+} from '../../../shared/folder/password';
+import { PICK_REFUSALS, within } from '../../../shared/folder/pick';
+import { KEY_LOCK, USED_BY } from '../../../shared/folder/saving';
+import { copyFolder, CopyFailed, MOVING } from '../../../src/folder/copy';
+import type { ListedKind } from '../../../src/folder/inStep';
+import { OfflaneFolderInUse } from '../../../src/folder/inUse';
+import { MAC_KEY_FILE, macFolderKey } from '../../../src/folder/macKey';
+import { macPlaces } from '../../../src/folder/place';
+import type { WorkingItem } from '../../../src/folder/saver';
+import { ScriptsNotMoved } from '../../../src/folder/scripts';
+import {
+  CHOSEN_FILE,
+  MOVING_FILE,
+  OfflaneFolderService,
+} from '../../../src/folder/service';
+import {
+  type FolderPart,
+  type FolderSession,
+  openSession,
+} from '../../../src/folder/session';
+import { thisMacId } from '../../../src/folder/thisMac';
+import { folderOps } from '../../../src/folder/writer';
+import type { KeySealer } from '../../../src/launcher/db';
+import { StorageInventory } from '../../../src/storage/inventory';
+
+const PASSWORD = 'correct horse battery';
+
+/** The Keychain, faked: only it unwraps what it wrapped. */
+const sealer: KeySealer = {
+  encrypt: async (text) => Buffer.from(`sealed:${text}`, 'utf8'),
+  decrypt: async (data) => {
+    const text = data.toString('utf8');
+    if (!text.startsWith('sealed:')) throw new Error('Not ours.');
+    return text.slice(7);
+  },
+};
+
+/** One kind, its working copy in memory, as it joins the in-step part. */
+class MemoryKind implements ListedKind {
+  readonly items = new Map<string, WorkingItem>();
+  readonly search = {
+    prepare: async () => () => {},
+    drop: () => {},
+    ids: () => new Set(this.items.keys()),
+  };
+  constructor(readonly kind: Kind) {}
+  async list() {
+    return [...this.items.keys()];
+  }
+  async read(id: string) {
+    return this.items.get(id) ?? null;
+  }
+  check(_id: string, value: Readonly<Fields>): Fields | null {
+    return typeof value.title === 'string' ? { title: value.title } : null;
+  }
+  async takeIn(id: string, value: Fields, changed: number) {
+    this.items.set(id, { value, changed });
+  }
+  async remove(id: string) {
+    this.items.delete(id);
+  }
+}
+
+let base = '';
+let home = '';
+let notes = '';
+let quicklinks: MemoryKind;
+let snippets: MemoryKind;
+let inUse: OfflaneFolderInUse;
+let told: FolderView[] = [];
+let changes = 0;
+let sessions: { session: FolderSession; started: Promise<void> }[] = [];
+const services: OfflaneFolderService[] = [];
+
+beforeEach(async () => {
+  base = await realpath(await mkdtemp(path.join(tmpdir(), 'folder-svc-')));
+  home = path.join(base, 'home');
+  await mkdir(path.join(home, 'Library', 'Application Support', 'Offlane'), {
+    recursive: true,
+  });
+  notes = path.join(base, 'notes');
+  quicklinks = new MemoryKind('quicklink');
+  snippets = new MemoryKind('snippet');
+  inUse = new OfflaneFolderInUse();
+  told = [];
+  changes = 0;
+  sessions = [];
+});
+
+afterEach(async () => {
+  for (const service of services.splice(0)) await service.quit(0);
+  await rm(base, { recursive: true, force: true });
+});
+
+/** A service on this test's folders; `notesDir` stands for another Mac
+ *  when it is another folder. */
+function made(
+  options: {
+    notesDir?: string;
+    parts?: FolderPart[];
+    inUseOf?: OfflaneFolderInUse;
+  } = {},
+) {
+  const dir = options.notesDir ?? notes;
+  const macKey = macFolderKey(dir, sealer);
+  const parts: FolderPart[] = options.parts ?? [
+    ({ inStep }) => {
+      inStep.join(quicklinks);
+      inStep.join(snippets);
+      return () => {};
+    },
+  ];
+  const service = new OfflaneFolderService({
+    notes: dir,
+    pick: { places: places(), uid: process.getuid?.() ?? 0 },
+    writtenBy: '9.9.9',
+    macKey,
+    inUse: options.inUseOf ?? inUse,
+    changed: () => {
+      changes += 1;
+    },
+    tell: (view) => told.push(view),
+    keyCost: 10,
+    find: { skip: [], byNumber: async () => null },
+    open: (root, folderId) => {
+      const session = openSession({
+        root,
+        folderId,
+        notes: dir,
+        writer: folderOps(root),
+        macId: () => thisMacId(dir, async () => `machine-${dir}`),
+        macKey,
+        sealer,
+        parts,
+      });
+      const start = session.start.bind(session);
+      let started: Promise<void> = Promise.resolve();
+      session.start = () => (started = start());
+      const entry = {
+        session,
+        get started() {
+          return started;
+        },
+      };
+      sessions.push(entry);
+      return session;
+    },
+  });
+  services.push(service);
+  return { service, macKey };
+}
+
+/** A Mac's places around this test's home folder. The temporary folder
+ *  is the system's own on a Mac, so the system's folders that hold it are
+ *  left out here, and only here. */
+function places() {
+  const mac = macPlaces(
+    home,
+    path.join(home, 'Library', 'Application Support', 'Offlane'),
+  );
+  return { ...mac, system: mac.system.filter((dir) => !within(base, dir)) };
+}
+
+/** Waits until the latest session's start is over. */
+async function settled(): Promise<void> {
+  // The start is begun just after the service says the folder is in use.
+  await new Promise((resolve) => setImmediate(resolve));
+  await sessions.at(-1)?.started;
+}
+
+const rejectsWith = (message: string) => (error: unknown) =>
+  error instanceof Error && error.message === message;
+
+const exists = (file: string) =>
+  lstat(file).then(
+    () => true,
+    () => false,
+  );
+
+const readJson = async (file: string) =>
+  JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+
+/** Chooses a new folder at `~/Offlane`, and waits for it to be compared. */
+async function chooseNew(service: OfflaneFolderService) {
+  const root = path.join(home, 'Offlane');
+  const chosen = await service.choose(root, 'make');
+  assert.equal(chosen.done, true);
+  await settled();
+  return root;
+}
+
+describe('the Offlane folder’s service', () => {
+  test('without a folder it says so, and every change is refused', async () => {
+    const { service } = made();
+    assert.equal(service.view().state, 'none');
+    assert.equal(service.view().path, null);
+    for (const call of [
+      () => service.useHere(),
+      () => service.setPassword(PASSWORD),
+      () => service.unlock(PASSWORD),
+      () => service.saveNow(),
+      () => service.check(),
+      () => service.move(path.join(home, 'Elsewhere')),
+      () => service.stop(),
+    ]) {
+      await assert.rejects(call(), rejectsWith(FOLDER_REFUSALS.none));
+    }
+    // Starting with nothing noted uses nothing.
+    await service.start();
+    assert.equal(service.view().state, 'none');
+    assert.equal(inUse.now(), null);
+  });
+
+  test('a folder is only judged until the person says what to do', async () => {
+    const { service } = made();
+    const root = path.join(home, 'Offlane');
+    const asked = await service.choose(root);
+    assert.deepEqual(asked, {
+      done: false,
+      pick: { use: 'make', path: root, notes: [] },
+    });
+    assert.equal(await exists(root), false);
+    // What is done must be what would be done now.
+    await assert.rejects(
+      service.choose(root, 'open'),
+      rejectsWith(FOLDER_REFUSALS.changed),
+    );
+    assert.equal(await exists(root), false);
+    assert.equal(inUse.now(), null);
+  });
+
+  test('a folder that can’t be one is refused, in words without its path', async () => {
+    const { service } = made();
+    await assert.rejects(service.choose(home), rejectsWith(PICK_REFUSALS.home));
+    await assert.rejects(
+      service.choose(path.join(home, 'Library', 'Mine')),
+      rejectsWith(PICK_REFUSALS.system),
+    );
+    await mkdir(path.join(base, 'real'));
+    await symlink(path.join(base, 'real'), path.join(home, 'Linked'));
+    await assert.rejects(
+      service.choose(path.join(home, 'Linked'), 'make'),
+      rejectsWith(PICK_REFUSALS.link),
+    );
+    assert.equal(inUse.now(), null);
+  });
+
+  test('a new folder is made, used, compared and kept in mind', async () => {
+    quicklinks.items.set('q1', { value: { title: 'Mail' }, changed: 5 });
+    const { service } = made();
+    const root = await chooseNew(service);
+    const view = service.view();
+    assert.equal(view.path, root);
+    assert.equal(view.state, 'ready');
+    assert.equal(view.private, 'no-password');
+    assert.equal(inUse.now()?.root, root);
+    assert.ok(changes >= 1);
+    assert.equal(told.at(-1)?.state, 'ready');
+    // The readable kind is saved; the locked one waits for a password.
+    assert.ok(
+      await exists(path.join(root, 'support', 'quicklinks', 'q1.json')),
+    );
+    const mark = await readJson(path.join(notes, CHOSEN_FILE));
+    assert.equal((mark.mark as { path: string }).path, root);
+    // Another can't be chosen while this one is in use.
+    await assert.rejects(
+      service.choose(path.join(home, 'Second'), 'make'),
+      rejectsWith(FOLDER_REFUSALS.inUse),
+    );
+  });
+
+  test('a picked folder holding other things gets one made inside it', async () => {
+    const picked = path.join(home, 'Projects');
+    await mkdir(picked);
+    await writeFile(path.join(picked, 'notes.txt'), 'mine');
+    const { service } = made();
+    const asked = await service.choose(picked);
+    assert.equal(asked.done, false);
+    assert.equal(!asked.done && asked.pick.use, 'inside');
+    const chosen = await service.choose(picked, 'inside');
+    await settled();
+    assert.equal(chosen.done && chosen.view.path, path.join(picked, 'Offlane'));
+    assert.equal(
+      await readFile(path.join(picked, 'notes.txt'), 'utf8'),
+      'mine',
+    );
+  });
+
+  test('a password locks what is private, keeping all else in folder.json', async () => {
+    snippets.items.set('s1', { value: { title: 'Secret' }, changed: 3 });
+    const { service, macKey } = made();
+    const root = await chooseNew(service);
+    const own = path.join(root, 'support', 'folder.json');
+    // A key a later Offlane added is kept.
+    const before = await readJson(own);
+    await writeFile(own, JSON.stringify({ ...before, later: { kept: true } }));
+    assert.equal(
+      await exists(path.join(root, 'support', 'snippets', 's1', 's1.locked')),
+      false,
+    );
+
+    await assert.rejects(
+      service.setPassword('short'),
+      (error: unknown) =>
+        error instanceof Error && !error.message.includes(root),
+    );
+    const set = await service.setPassword(PASSWORD);
+    assert.equal(set.note, FORGOTTEN_PASSWORD_NOTE);
+    await settled();
+    await service.saveNow();
+    const after = await readJson(own);
+    assert.deepEqual(after.later, { kept: true });
+    assert.equal(after.id, before.id);
+    assert.equal(typeof after[KEY_LOCK], 'object');
+    assert.ok(await macKey.read(after.id as string));
+    assert.equal(service.view().private, 'saved');
+    const locked = await readFile(
+      path.join(root, 'support', 'snippets', 's1', 's1.locked'),
+    );
+    assert.equal(locked.includes(Buffer.from('Secret')), false);
+
+    // A new password locks the same key again: nothing else changes.
+    const key = await macKey.read(after.id as string);
+    await service.setPassword('another good password');
+    const again = await readJson(own);
+    assert.notDeepEqual(again[KEY_LOCK], after[KEY_LOCK]);
+    assert.deepEqual(await macKey.read(after.id as string), key);
+    assert.deepEqual(
+      await readFile(path.join(root, 'support', 'snippets', 's1', 's1.locked')),
+      locked,
+    );
+  });
+
+  test('the password is typed to open what is private on this Mac', async () => {
+    const { service, macKey } = made();
+    const root = await chooseNew(service);
+    await service.setPassword(PASSWORD);
+    const id = (await readJson(path.join(root, 'support', 'folder.json')))
+      .id as string;
+    // As on a Mac that hasn't been given the key.
+    await macKey.forget();
+    await service.stop().catch(() => {});
+    const second = made();
+    await second.service.choose(root, 'open');
+    await settled();
+    assert.equal(second.service.view().private, 'locked');
+    assert.equal(second.service.view().state, 'locked');
+    // Without the key, a new password can't be set.
+    await assert.rejects(
+      second.service.setPassword('a brand new password'),
+      rejectsWith(FOLDER_REFUSALS.notNow),
+    );
+    await assert.rejects(
+      second.service.unlock('not the password'),
+      rejectsWith(FOLDER_KEY_PROBLEMS.password),
+    );
+    assert.equal(await second.macKey.read(id), null);
+    const view = await second.service.unlock(PASSWORD);
+    assert.equal(view.private, 'saved');
+    assert.ok(await second.macKey.read(id));
+  });
+
+  test('a folder with no password can’t be unlocked', async () => {
+    const { service } = made();
+    await chooseNew(service);
+    await assert.rejects(
+      service.unlock(PASSWORD),
+      rejectsWith(FOLDER_KEY_PROBLEMS.none),
+    );
+  });
+
+  test('a folder another Mac uses is written to only once used here', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    await assert.rejects(
+      service.useHere(),
+      rejectsWith(FOLDER_REFUSALS.notElsewhere),
+    );
+    await service.quit(0);
+    const own = path.join(root, 'support', 'folder.json');
+    const file = await readJson(own);
+    await writeFile(own, JSON.stringify({ ...file, [USED_BY]: 'another-mac' }));
+    quicklinks.items.set('q2', { value: { title: 'New' }, changed: 9 });
+
+    const again = made();
+    await again.service.start();
+    await settled();
+    assert.equal(again.service.view().state, 'elsewhere');
+    await again.service.saveNow();
+    assert.equal(
+      await exists(path.join(root, 'support', 'quicklinks', 'q2.json')),
+      false,
+    );
+    const view = await again.service.useHere();
+    assert.equal(view.state, 'ready');
+    assert.ok(
+      await exists(path.join(root, 'support', 'quicklinks', 'q2.json')),
+    );
+  });
+
+  test('saving now and Check Folder answer how the folder stands', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    quicklinks.items.set('q3', { value: { title: 'Later' }, changed: 4 });
+    const checked = await service.check();
+    assert.equal(checked.view.state, 'ready');
+    assert.equal(typeof checked.takenIn, 'number');
+    assert.ok(
+      await exists(path.join(root, 'support', 'quicklinks', 'q3.json')),
+    );
+    const view = await service.saveNow();
+    assert.equal(view.waiting, 0);
+  });
+
+  test('the folder is found again after it was renamed on its disk', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    await service.quit(0);
+    const renamed = path.join(home, 'My Offlane');
+    await rename(root, renamed);
+    const again = made();
+    await again.service.start();
+    await settled();
+    assert.equal(again.service.view().path, renamed);
+    assert.equal(again.service.view().state, 'ready');
+    const mark = await readJson(path.join(notes, CHOSEN_FILE));
+    assert.equal((mark.mark as { path: string }).path, renamed);
+  });
+
+  test('another folder in its place is never used for it', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    await service.quit(0);
+    // Gone, and another made where it was.
+    await rm(root, { recursive: true });
+    const stranger = made({ notesDir: path.join(base, 'stranger') });
+    await stranger.service.choose(root, 'make');
+    await settled();
+    await stranger.service.quit(0);
+    const strangerFile = await readFile(
+      path.join(root, 'support', 'folder.json'),
+      'utf8',
+    );
+
+    const again = made();
+    await again.service.start();
+    await settled();
+    assert.equal(again.service.view().state, 'away');
+    await again.service.saveNow();
+    assert.equal(
+      await readFile(path.join(root, 'support', 'folder.json'), 'utf8'),
+      strangerFile,
+    );
+    assert.equal(await exists(path.join(root, 'support', 'quicklinks')), false);
+  });
+
+  test('a note of the folder that isn’t whole is as none', async () => {
+    await mkdir(notes, { recursive: true });
+    for (const text of ['{', '{"v":1,"mark":{"path":"relative"}}', '[]']) {
+      await writeFile(path.join(notes, CHOSEN_FILE), text);
+      const { service } = made();
+      await service.start();
+      assert.equal(service.view().state, 'none');
+    }
+  });
+
+  test('a move copies everything, checks it, and uses the copy', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    await mkdir(path.join(root, 'data', 'Films'), { recursive: true });
+    await writeFile(path.join(root, 'data', 'Films', 'film.mp4'), 'frames');
+    await writeFile(path.join(root, 'support', 'scripts', 'hello.sh'), 'echo');
+    // A link is never followed or copied.
+    await symlink('/etc/hosts', path.join(root, 'data', 'hosts'));
+    const target = path.join(home, 'Moved');
+
+    const asked = await service.move(target);
+    assert.equal(asked.done, false);
+    assert.equal(await exists(target), false);
+    const moved = await service.move(target, 'make');
+    await settled();
+    assert.equal(moved.done, true);
+    assert.equal(moved.done && moved.old, root);
+    assert.equal(service.view().path, target);
+    assert.equal(inUse.now()?.root, target);
+    assert.equal(
+      await readFile(path.join(target, 'data', 'Films', 'film.mp4'), 'utf8'),
+      'frames',
+    );
+    assert.equal(
+      await readFile(
+        path.join(target, 'support', 'scripts', 'hello.sh'),
+        'utf8',
+      ),
+      'echo',
+    );
+    assert.equal(await exists(path.join(target, 'data', 'hosts')), false);
+    // The old one is left as it was, for the person to put in the Trash.
+    assert.equal(
+      await readFile(path.join(root, 'data', 'Films', 'film.mp4'), 'utf8'),
+      'frames',
+    );
+    const mark = await readJson(path.join(notes, CHOSEN_FILE));
+    assert.equal((mark.mark as { path: string }).path, target);
+    assert.deepEqual(
+      (await readdir(home)).filter((name) => name.startsWith(MOVING)),
+      [],
+    );
+  });
+
+  test('a copy a stopped move left half made is cleared at the next start', async () => {
+    const half = path.join(home, `${MOVING}abc123`);
+    await mkdir(path.join(half, 'support'), { recursive: true });
+    await writeFile(path.join(half, 'support', 'folder.json'), '{}');
+    const theirs = path.join(home, 'Mine');
+    await mkdir(theirs);
+    await mkdir(notes, { recursive: true });
+    await writeFile(
+      path.join(notes, MOVING_FILE),
+      JSON.stringify({ v: 1, dir: home }),
+    );
+    const { service } = made();
+    await service.start();
+    assert.equal(await exists(half), false);
+    assert.equal(await exists(theirs), true);
+    assert.equal(await exists(path.join(notes, MOVING_FILE)), false);
+  });
+
+  test('a move is refused to where the folder is, or to another one', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    await assert.rejects(
+      service.move(root, 'make'),
+      rejectsWith(FOLDER_REFUSALS.sameForMove),
+    );
+    const other = made({
+      notesDir: path.join(base, 'other'),
+      inUseOf: new OfflaneFolderInUse(),
+    });
+    await other.service.choose(path.join(home, 'Other'), 'make');
+    await settled();
+    await assert.rejects(
+      service.move(path.join(home, 'Other'), 'make'),
+      rejectsWith(FOLDER_REFUSALS.openForMove),
+    );
+    // Inside the folder itself is inside an Offlane folder.
+    await assert.rejects(
+      service.move(path.join(root, 'data', 'Inner'), 'make'),
+      rejectsWith(PICK_REFUSALS['inside-offlane']),
+    );
+    assert.equal(service.view().path, root);
+  });
+
+  test('letting the folder go leaves it whole and forgets it on this Mac', async () => {
+    snippets.items.set('s1', { value: { title: 'Secret' }, changed: 3 });
+    const { service, macKey } = made();
+    const root = await chooseNew(service);
+    await service.setPassword(PASSWORD);
+    assert.ok(await exists(path.join(notes, MAC_KEY_FILE)));
+    // Scripts that can't be copied back keep the folder in use.
+    const failing = inUse.beforeStopping(async () => {
+      throw new ScriptsNotMoved('No.');
+    });
+    await assert.rejects(
+      service.stop(),
+      rejectsWith(FOLDER_REFUSALS.scriptsNotCopied),
+    );
+    assert.equal(inUse.now()?.root, root);
+    failing();
+
+    const before = changes;
+    const view = await service.stop();
+    assert.equal(view.state, 'none');
+    assert.equal(view.path, null);
+    assert.equal(inUse.now(), null);
+    assert.equal(await exists(path.join(notes, CHOSEN_FILE)), false);
+    assert.equal(await exists(path.join(notes, MAC_KEY_FILE)), false);
+    assert.equal(await macKey.read('anything'), null);
+    // The folder and what it holds stay; this Mac keeps its own copy.
+    assert.ok(await exists(path.join(root, 'support', 'folder.json')));
+    assert.ok(snippets.items.has('s1'));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(changes > before);
+    // Nothing is in use at the next start.
+    const again = made();
+    await again.service.start();
+    assert.equal(again.service.view().state, 'none');
+  });
+
+  test('a part that can’t join ends the session, and those joined leave', async () => {
+    const left: string[] = [];
+    const { service } = made({
+      parts: [
+        () => () => left.push('first'),
+        () => {
+          throw new Error('No.');
+        },
+      ],
+    });
+    await assert.rejects(
+      service.choose(path.join(home, 'Offlane'), 'make'),
+      rejectsWith(FOLDER_REFUSALS.notNow),
+    );
+    assert.deepEqual(left, ['first']);
+    assert.equal(inUse.now(), null);
+    // Nothing is noted, so the next start doesn't try it again.
+    assert.equal(await exists(path.join(notes, CHOSEN_FILE)), false);
+  });
+
+  test('Storage counts the folder’s own part, and never clears it', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    const userData = path.join(base, 'userData');
+    await mkdir(userData);
+    const inventory = new StorageInventory({
+      userData,
+      home,
+      saveFolder: () => home,
+      savedFiles: () => [],
+      systemFiles: [],
+      actions: {},
+      offlaneFolder: () => inUse.now()?.root ?? null,
+    });
+    const item = (await inventory.report()).items.find(
+      (each) => each.id === 'offlane-folder',
+    );
+    assert.ok(item);
+    assert.ok(item.size > 0);
+    assert.equal(item.clear, null);
+    assert.equal(item.location, '~/Offlane');
+    assert.equal(await inventory.revealPath('offlane-folder'), root);
+    assert.equal(inventory.clearable('offlane-folder'), false);
+    await service.stop();
+    assert.equal(
+      (await inventory.report()).items.some(
+        (each) => each.id === 'offlane-folder',
+      ),
+      false,
+    );
+  });
+});
+
+describe('copying the folder for a move', () => {
+  test('a place holding something refuses it, and nothing is left', async () => {
+    const from = path.join(base, 'from');
+    await mkdir(path.join(from, 'support'), { recursive: true });
+    await writeFile(path.join(from, 'support', 'a.json'), '{}');
+    const to = path.join(base, 'to');
+    await mkdir(to);
+    await writeFile(path.join(to, 'theirs.txt'), 'theirs');
+    await assert.rejects(copyFolder(from, to), CopyFailed);
+    assert.deepEqual(await readdir(to), ['theirs.txt']);
+    assert.deepEqual(
+      (await readdir(base)).filter((name) => name.startsWith(MOVING)),
+      [],
+    );
+  });
+
+  test('only what the Finder leaves by itself is taken away', async () => {
+    const from = path.join(base, 'from');
+    await mkdir(from);
+    await writeFile(path.join(from, 'a'), 'a');
+    const to = path.join(base, 'to');
+    await mkdir(to);
+    await writeFile(path.join(to, '.DS_Store'), '');
+    const copied = await copyFolder(from, to);
+    assert.deepEqual(copied, { files: 1, bytes: 1, left: 0 });
+    assert.deepEqual(await readdir(to), ['a']);
+  });
+
+  test('a link in the folder’s place is refused, and a stop ends it', async () => {
+    const real = path.join(base, 'real');
+    await mkdir(real);
+    await writeFile(path.join(real, 'a'), 'a');
+    await symlink(real, path.join(base, 'link'));
+    await assert.rejects(
+      copyFolder(path.join(base, 'link'), path.join(base, 'to')),
+      CopyFailed,
+    );
+    await assert.rejects(
+      copyFolder(real, path.join(base, 'to'), () => true),
+      CopyFailed,
+    );
+    assert.equal(await exists(path.join(base, 'to')), false);
+  });
+});

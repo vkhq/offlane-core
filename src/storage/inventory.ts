@@ -18,6 +18,7 @@ import type {
   StorageItemId,
   StorageReport,
 } from '../../shared/storage';
+import { SUPPORT } from '../../shared/folder/layout';
 import { isAsideOf } from './kept';
 
 /** Clears one item. It may give a note for the person, when there is more
@@ -41,6 +42,8 @@ export type InventoryDeps = {
   systemFiles: string[];
   /** How each item that can be cleared is cleared. */
   actions: Partial<Record<StorageItemId, Action>>;
+  /** The Offlane folder in use, or null: its `support` is counted. */
+  offlaneFolder?: () => string | null;
 };
 
 type Definition = {
@@ -470,6 +473,26 @@ export class StorageInventory {
       });
     }
 
+    // The Offlane folder's own part: what is saved there for another Mac.
+    // Results in its `data` are the person's files, so not counted again.
+    // Never cleared from here: Erase All and each Reset ask about it.
+    const offlane = this.deps.offlaneFolder?.() ?? null;
+    if (offlane) {
+      const support = await measureAll([path.join(offlane, SUPPORT)]);
+      items.push({
+        id: 'offlane-folder',
+        group: 'Your Files',
+        name: 'Offlane Folder',
+        description:
+          'What Offlane saves to your Offlane folder so you can move to another Mac: settings, aliases, scripts, and what you make, the private part locked with your password. Results in its data folder are counted as files you saved.',
+        location: this.display(offlane),
+        size: support.size,
+        files: support.files,
+        revealable: true,
+        clear: null,
+      });
+    }
+
     const other = await this.unclaimed();
     const otherSize = await measureAll(other.map((p) => this.abs(p)));
     if (other.length > 0) {
@@ -526,6 +549,7 @@ export class StorageInventory {
   async revealPath(id: StorageItemId): Promise<string | null> {
     if (id === 'saved-files') return this.deps.saveFolder();
     if (id === 'other') return this.deps.userData;
+    if (id === 'offlane-folder') return this.deps.offlaneFolder?.() ?? null;
     if (id === 'system') {
       for (const file of this.deps.systemFiles) {
         if (await exists(file)) return file;

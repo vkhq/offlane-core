@@ -1225,6 +1225,12 @@ export interface LauncherService {
   /** Scripts as they join the Offlane folder's keeping in step: read
    *  again from `support/scripts` at each comparison. */
   scriptsInFolder: ListedScripts;
+  /** Snippets, and a launcher setting taken in as Settings changes it,
+   *  for the parts that join the Offlane folder. */
+  folderParts: {
+    snippets: Snippets;
+    setLauncherSetting(name: string, value: unknown): Promise<void>;
+  };
   /** Stops what it runs on its own, as the core shuts down: scheduled
    *  waits, the clipboard watcher and the database it writes to, the app
    *  index's watchers, and scripts. What it keeps stays as it is. */
@@ -6263,6 +6269,10 @@ export function createLauncherService(
     scriptsInFolder: {
       read: async () => (on ? scripts.readFolder() : null),
       ids: () => scripts.ids(),
+    },
+    folderParts: {
+      snippets,
+      setLauncherSetting: (name, value) => backups.applySetting(name, value),
     },
     stop: () => {
       scheduler.stop();

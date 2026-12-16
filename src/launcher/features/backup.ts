@@ -158,6 +158,14 @@ export class Backups {
 
   constructor(private readonly deps: BackupsDeps) {}
 
+  /** Changes one of the launcher's settings as a restore does, checked
+   *  and put into effect, then holds its hotkeys again: for the Offlane
+   *  folder, which takes settings in the same way. */
+  async applySetting(name: string, value: unknown): Promise<void> {
+    await this.deps.setLauncherSetting(name, value);
+    this.deps.restored();
+  }
+
   private now(): number {
     return (this.deps.now ?? Date.now)();
   }

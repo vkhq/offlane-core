@@ -10,7 +10,7 @@
 // plain Node, and the line along which it can later run on its own.
 import path from 'node:path';
 
-import { realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { statfs } from 'node:fs/promises';
 import { cpus, hostname, release, tmpdir, totalmem, userInfo } from 'node:os';
 
@@ -121,6 +121,15 @@ import { addNotesMethods } from './methods/notes';
 import { addMeetingNotesMethods } from './methods/meetingNotes';
 import { MeetingNotesMaker } from './meetings/notes';
 import { OfflaneFolderInUse } from './folder/inUse';
+import { macFolderKey } from './folder/macKey';
+import { folderParts } from './folder/parts';
+import { macPlaces } from './folder/place';
+import { OfflaneFolderService } from './folder/service';
+import { openSession } from './folder/session';
+import { thisMacId } from './folder/thisMac';
+import { folderOps, threadWriter, WRITER_THREAD_FILE } from './folder/writer';
+import { addFolderMethods } from './methods/folder';
+import { FOLDER_TOPIC } from '../shared/folder/api';
 import { NotesFolder } from './notes/folder';
 import { addBreakMethods } from './methods/breaks';
 import { BreakNudges } from './breaks/nudges';
@@ -483,6 +492,19 @@ function permissionRows(
     return [];
   }
 }
+
+/** A folder's real path, links followed; as given where it can't be
+ *  found. */
+function realOrSame(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/** The Offlane folder's lines in the log: never a path. */
+const folderLog = (line: string) => console.log(`[folder] ${line}`);
 
 /** The names that give the person away in a log: their account's, their
  *  home folder's and their Mac's. */
@@ -974,6 +996,7 @@ export function composeCore(options: ComposeOptions): Core {
     home,
     saveFolder: () => settings.get().downloadDir,
     savedFiles,
+    offlaneFolder: () => offlaneFolder.now()?.root ?? null,
     systemFiles:
       process.platform === 'darwin'
         ? [
@@ -2097,6 +2120,50 @@ export function composeCore(options: ComposeOptions): Core {
         finders: withCaptures(options.launcherFinders, captures, captureFolder),
       })
     : null;
+  // The Offlane folder: which one is in use, and its methods, which only
+  // Offlane's own app may call. Each folder in use gets a session of its
+  // own, every part that keeps things joined to it (./folder/parts.ts).
+  const folderNotes = path.join(userData, 'folder');
+  const folderKey = macFolderKey(folderNotes, electron.keychain, folderLog);
+  const folderService = new OfflaneFolderService({
+    notes: folderNotes,
+    pick: {
+      places: macPlaces(realOrSame(home), realOrSame(userData)),
+      uid: process.getuid?.() ?? -1,
+    },
+    writtenBy: electron.app.version(),
+    macKey: folderKey,
+    inUse: offlaneFolder,
+    changed: () => launcher?.offlaneFolderChanged(),
+    tell: (view) => hub.emit(FOLDER_TOPIC, view),
+    open: (root, folderId) =>
+      openSession({
+        root,
+        folderId,
+        notes: folderNotes,
+        writer: existsSync(path.join(__dirname, WRITER_THREAD_FILE))
+          ? threadWriter(root, path.join(__dirname, WRITER_THREAD_FILE))
+          : folderOps(root),
+        macId: () => thisMacId(folderNotes),
+        macKey: folderKey,
+        sealer: electron.keychain,
+        parts: folderParts({
+          home,
+          notes: folderNotes,
+          macId: () => thisMacId(folderNotes),
+          history,
+          signatures,
+          launcher: () => launcher,
+          recipeTools,
+          settings: { app: settings, tools: toolSettings, tweaks },
+          homeLayout,
+          log: folderLog,
+        }),
+        log: folderLog,
+      }),
+    log: folderLog,
+  });
+  addFolderMethods(registry, { folder: folderService });
   const launcherTools = toolRows(
     catalog
       .filter(({ manifest }) => toolNames.has(manifest.id))
@@ -2366,6 +2433,9 @@ export function composeCore(options: ComposeOptions): Core {
       tweaks
         .start()
         .catch((error) => console.error('[tweaks] starting failed:', error));
+      // The Offlane folder in use, never waited for: it may be on a slow or
+      // sleeping disk, and this Mac's copy is enough to start.
+      folderService.start().catch(() => folderLog('It couldn’t be started.'));
     },
 
     forgetConnection(connection) {
@@ -2462,6 +2532,11 @@ export function composeCore(options: ComposeOptions): Core {
     // waits. Then what it learnt this session is written rather than lost.
     // The launcher's screen first: nothing waits on it any more, and none
     // attaches while the service stops.
+    // What waits for the Offlane folder is saved, for two seconds at most,
+    // while the launcher's database is still open to be read.
+    await folderService
+      .quit()
+      .catch((error) => console.error('[quit] folder failed:', error));
     step('launcher screen', () => screens.close());
     step('launcher', () => launcherLife?.stop());
     // A capture being taken ends, and leaves nothing behind.

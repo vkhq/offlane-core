@@ -16,6 +16,7 @@ export const storageItemIds = [
   'signatures',
   'usage',
   'scripts',
+  'offlane-folder',
   'unfinished-downloads',
   'lookups',
   'playback',

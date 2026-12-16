@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Offlane folder's methods as a face sees them: the topic the core tells
+// it on as the folder's state changes, what the methods answer, and what is
+// said when one is refused. Only Offlane's own app calls them: they hold the
+// folder's path and its password, so they need the settings scope, which no
+// AI app may hold. No Electron, Node or React imports, so the app's pages
+// load it.
+import type { PickNote } from './pick';
+import type { FolderState, Part, PrivateState } from './saving';
+
+/** Told whenever what `folder.state` answers changes, carrying it. */
+export const FOLDER_TOPIC = 'folder:state';
+
+/** How the folder in use stands, as `folder.state` answers. */
+export interface FolderView {
+  /** The folder in use, or null when Offlane has none. */
+  path: string | null;
+  state: FolderState;
+  /** What to say of `state`. */
+  words: string;
+  /** Whether what is private is saved. */
+  private: PrivateState;
+  /** What to say of `private`. */
+  privateWords: string;
+  /** When something was last saved (ms), or null. */
+  savedAt: number | null;
+  /** Changes not yet saved. */
+  waiting: number;
+  /** Files that need a newer Offlane: left whole, and not taken in. */
+  newer: number;
+  /** Files that couldn't be read or saved: left as they are. */
+  damaged: number;
+  newerIn: (Part | 'scripts')[];
+  damagedIn: (Part | 'scripts')[];
+  missingIn: Part[];
+  /** What the person should know of where the folder is: in a cloud
+   *  folder, on another disk, or where macOS asks. */
+  notes: PickNote[];
+}
+
+/** What can be done with a folder someone picked, as `folder.choose` and
+ *  `folder.move` answer when asked without `use`. */
+export type FolderPick =
+  /** Make the Offlane folder at `path`, which is empty or still to be made. */
+  | { use: 'make'; path: string; notes: PickNote[] }
+  /** It is an Offlane folder already: use it as it is. */
+  | { use: 'open'; path: string; notes: PickNote[] }
+  /** It holds other things: make the Offlane folder inside it, at `path`.
+   *  `found` is an Offlane folder already inside it, if there is one. */
+  | { use: 'inside'; path: string; found?: string; notes: PickNote[] };
+
+export type FolderUse = FolderPick['use'];
+
+export const FOLDER_USES: readonly FolderUse[] = ['make', 'open', 'inside'];
+
+/** What `folder.choose` and `folder.move` answer: what can be done, when
+ *  asked without `use`; the folder as it now stands, when it was done. A
+ *  move also says where the folder was, which is left as it is for the
+ *  person to put in the Trash. */
+export type FolderChosen =
+  | { done: false; pick: FolderPick }
+  | { done: true; view: FolderView; old?: string };
+
+/** What `folder.setPassword` answers. */
+export interface FolderPasswordSet {
+  view: FolderView;
+  /** Said once a password is made, so nobody learns it too late. */
+  note: string;
+}
+
+/** What `folder.check` answers: what Check Folder found. */
+export interface FolderChecked {
+  view: FolderView;
+  /** Things this Mac lacked, taken back from the folder. */
+  takenIn: number;
+  /** Things the launcher listed wrongly, now put right. */
+  listsPutRight: number;
+}
+
+/** What is said when a method is refused. Never a path, a key or a
+ *  password. */
+export const FOLDER_REFUSALS = {
+  none: 'Offlane isn’t using a folder.',
+  inUse: 'Offlane already uses a folder. Move it, or stop using it first.',
+  changed: 'That folder changed. Choose it again.',
+  busy: 'The Offlane folder can’t be changed now. Try again in a moment.',
+  notNow: 'Your Offlane folder can’t be used now.',
+  openForMove: 'That’s an Offlane folder already. Choose an empty folder.',
+  sameForMove: 'That’s where your Offlane folder is already.',
+  notMade: 'The Offlane folder couldn’t be made there.',
+  notMoved: 'Your Offlane folder couldn’t be moved. It’s still where it was.',
+  notStopped: 'Offlane couldn’t stop using its folder. Try again.',
+  scriptsNotCopied:
+    'Your scripts couldn’t be copied out of the Offlane folder, so it’s still in use. Try again.',
+  typeFirst: 'Type this folder’s password on this Mac first.',
+  notSet: 'The password couldn’t be set. Try again.',
+  notElsewhere: 'No other Mac is using your Offlane folder.',
+} as const;

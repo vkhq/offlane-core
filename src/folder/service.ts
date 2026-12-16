@@ -1,0 +1,625 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Offlane folder as the core's methods see it: which folder is in use,
+// choosing one, its password, saving now, Check Folder, moving it and
+// letting it go. It is the only part that starts or ends a folder's session
+// (./session.ts), and through it the folder's one owner, which still does
+// every write in the folder; this part writes only this Mac's own note of
+// which folder is in use, in the core's notes folder, and makes a new
+// folder's layout as it is chosen (./place.ts).
+//
+// This Mac's note of the folder is its mark (./place.ts): where it was, its
+// id and its numbers on its disk, so a folder renamed or moved on the same
+// disk is found again at the next start. A folder that is found in the
+// marked place with another id is never used in its stead.
+//
+// What changes the folder is done one at a time, in the order asked. Every
+// argument is untrusted: a path is judged as a picked folder always is
+// (shared/folder/pick.ts), and a password as the folder's key allows.
+//
+// No Electron import: everything is passed in, so tests run under Node with
+// a temporary folder; nothing here has a default place.
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
+
+import {
+  FOLDER_REFUSALS,
+  type FolderChecked,
+  type FolderChosen,
+  type FolderPasswordSet,
+  type FolderPick,
+  type FolderUse,
+  type FolderView,
+} from '../../shared/folder/api';
+import {
+  FOLDER_KEY_PROBLEMS,
+  FORGOTTEN_PASSWORD_NOTE,
+  folderPasswordProblem,
+} from '../../shared/folder/password';
+import { PICK_REFUSALS, type PickNote } from '../../shared/folder/pick';
+import {
+  FOLDER_STATE_WORDS,
+  PRIVATE_WORDS,
+  QUIT_SAVE_MS,
+} from '../../shared/folder/saving';
+import { clearMoving, copyFolder } from './copy';
+import type { OfflaneFolderInUse } from './inUse';
+import {
+  keyFitsLock,
+  lockFolderKey,
+  makeFolderKey,
+  unlockFolderKey,
+} from './key';
+import type { MacFolderKey } from './macKey';
+import { readNote, removeNote, writeNote } from './noteFile';
+import {
+  checkFolder,
+  examinePick,
+  type FindOptions,
+  type FolderMark,
+  findFolder,
+  makeFolder,
+  markFolder,
+  type PickContext,
+} from './place';
+import { ScriptsNotMoved } from './scripts';
+import type { FolderSession } from './session';
+
+/** This Mac's note of the folder in use, in the notes folder. */
+export const CHOSEN_FILE = 'chosen.json';
+/** This Mac's note of a move under way: where its copy is made. */
+export const MOVING_FILE = 'moving.json';
+const MAX_CHOSEN_BYTES = 16 * 1024;
+
+export interface FolderServiceDeps {
+  /** The core's notes folder on this Mac. Always given; never in the
+   *  Offlane folder. */
+  notes: string;
+  /** What a picked folder is judged against. */
+  pick: PickContext;
+  /** This Offlane's version, as a new folder's version file records. */
+  writtenBy: string;
+  /** Makes the session of the folder at `root`, every part joined. */
+  open: (root: string, folderId: string) => FolderSession;
+  macKey: MacFolderKey;
+  /** Which folder the parts that keep out of it are told is in use. */
+  inUse: OfflaneFolderInUse;
+  /** The folder in use changed place, came into use or was let go of. */
+  changed?: () => void;
+  /** Told what `view` gives each time it changes. */
+  tell?: (view: FolderView) => void;
+  /** How a folder moved on its disk is looked for at start. */
+  find?: FindOptions;
+  /** scrypt's cost for the password; for tests, which have no time for
+   *  the real one. */
+  keyCost?: number;
+  log?: (line: string) => void;
+}
+
+/** A mark read from the note, as untrusted. */
+function readMark(raw: unknown): FolderMark | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { v, mark } = raw as Record<string, unknown>;
+  if (v !== 1 || typeof mark !== 'object' || mark === null) return null;
+  const { path: at, id, device, inode } = mark as Record<string, unknown>;
+  if (
+    typeof at !== 'string' ||
+    !path.isAbsolute(at) ||
+    at.length > 4096 ||
+    typeof id !== 'string' ||
+    id.length === 0 ||
+    id.length > 200 ||
+    typeof device !== 'string' ||
+    !/^\d{1,40}$/.test(device) ||
+    typeof inode !== 'string' ||
+    !/^\d{1,40}$/.test(inode)
+  ) {
+    return null;
+  }
+  return { path: at, id, device, inode };
+}
+
+/** An error whose message is one of the folder's own refusals. */
+const refused = (message: string) => new Error(message);
+
+export class OfflaneFolderService {
+  readonly #deps: FolderServiceDeps;
+  #session: FolderSession | null = null;
+  #unlisten: (() => void) | null = null;
+  /** What the person should know of where the folder in use is. */
+  #notes: PickNote[] = [];
+  /** Changes to the folder, one at a time. */
+  #queue: Promise<unknown> = Promise.resolve();
+  /** Set while a move has the folder's session ended: the folder can't be
+   *  let go of from elsewhere meanwhile. */
+  #moving = false;
+  #quitting = false;
+  #last = '';
+
+  constructor(deps: FolderServiceDeps) {
+    if (typeof deps.notes !== 'string' || !path.isAbsolute(deps.notes)) {
+      throw new Error('The folder for notes must be given.');
+    }
+    this.#deps = deps;
+  }
+
+  /** How the folder in use stands. */
+  view(): FolderView {
+    const session = this.#session;
+    if (!session) {
+      return {
+        path: null,
+        state: 'none',
+        words: FOLDER_STATE_WORDS.none,
+        private: 'no-password',
+        privateWords: PRIVATE_WORDS['no-password'],
+        savedAt: null,
+        waiting: 0,
+        newer: 0,
+        damaged: 0,
+        newerIn: [],
+        damagedIn: [],
+        missingIn: [],
+        notes: [],
+      };
+    }
+    const status = session.status();
+    return {
+      path: session.root,
+      state: status.state,
+      words: FOLDER_STATE_WORDS[status.state],
+      private: status.private,
+      privateWords: PRIVATE_WORDS[status.private],
+      savedAt: status.savedAt,
+      waiting: status.waiting,
+      newer: status.newer,
+      damaged: status.damaged,
+      newerIn: [...status.newerIn],
+      damagedIn: [...status.damagedIn],
+      missingIn: [...status.missingIn],
+      notes: [...this.#notes],
+    };
+  }
+
+  /**
+   * Starts using the folder this Mac used last, if there is one: where it
+   * was, or where it was renamed or moved to on its disk. Never awaited on
+   * the way to showing the launcher or a window, as the folder may be on a
+   * slow or sleeping disk.
+   */
+  start(): Promise<void> {
+    return this.#serial(async () => {
+      if (this.#session || this.#quitting) return;
+      await this.#clearMoving();
+      const text = await readNote(
+        this.#deps.notes,
+        CHOSEN_FILE,
+        MAX_CHOSEN_BYTES,
+      );
+      let mark: FolderMark | null = null;
+      try {
+        mark = text === null ? null : readMark(JSON.parse(text));
+      } catch {
+        mark = null;
+      }
+      if (!mark) {
+        if (text !== null)
+          this.#log('This Mac’s note of its folder isn’t whole.');
+        this.#tell();
+        return;
+      }
+      const found = await findFolder(mark, this.#findOptions()).catch(
+        () => null,
+      );
+      let root = mark.path;
+      if (found && found !== mark.path) {
+        // Renamed or moved on its disk: its new place is noted, so it is
+        // found at once next time.
+        try {
+          const moved = await markFolder(found, mark.id);
+          await this.#keepMark(moved);
+          root = moved.path;
+        } catch {
+          root = found;
+        }
+      }
+      // Not found: used where it was all the same, as the folder's owner
+      // says it is away and looks again from time to time. A folder there
+      // with another id is never taken for it.
+      await this.#use(root, mark.id);
+    });
+  }
+
+  /**
+   * Chooses the Offlane folder, when none is in use. Without `use`, only
+   * says what can be done with the picked folder, and nothing is made or
+   * changed; with it, does that, which must be what would be done now.
+   */
+  choose(picked: string, use?: FolderUse): Promise<FolderChosen> {
+    return this.#serial(async () => {
+      if (this.#session) throw refused(FOLDER_REFUSALS.inUse);
+      const pick = await this.#judge(picked);
+      if (use === undefined) return { done: false, pick };
+      if (use !== pick.use) throw refused(FOLDER_REFUSALS.changed);
+      if (pick.use !== 'open') await this.#make(pick.path);
+      try {
+        const check = await checkFolder(pick.path);
+        if (check.state !== 'ready') throw new Error('Not ready.');
+        const mark = await markFolder(pick.path, check.id);
+        await this.#keepMark(mark);
+        await this.#use(mark.path, check.id);
+      } catch {
+        // Nothing is left noted for a folder that couldn't be used, so the
+        // next start doesn't try it again; a folder made just now stays, as
+        // choosing it again uses it.
+        await removeNote(this.#deps.notes, CHOSEN_FILE).catch(() => {});
+        throw refused(FOLDER_REFUSALS.notNow);
+      }
+      return { done: true, view: this.view() };
+    });
+  }
+
+  /** The folder names another Mac, and the person said to use it here. */
+  useHere(): Promise<FolderView> {
+    return this.#serial(async () => {
+      const session = this.#need();
+      if (session.status().state !== 'elsewhere') {
+        throw refused(FOLDER_REFUSALS.notElsewhere);
+      }
+      await session.useHere();
+      return this.view();
+    });
+  }
+
+  /**
+   * Sets the folder's password. A folder without one gets a new key, which
+   * locks everything private from now on; one that has one is locked again
+   * with the new password, which only a Mac that has its key can do, and
+   * which is how a forgotten password is put right on the Mac using it.
+   * Nothing else in the folder changes.
+   */
+  setPassword(password: string): Promise<FolderPasswordSet> {
+    return this.#serial(async () => {
+      const session = this.#need();
+      const problem = folderPasswordProblem(password);
+      if (problem) throw refused(problem);
+      if (session.status().state !== 'ready') {
+        throw refused(FOLDER_REFUSALS.notNow);
+      }
+      const own = await session.folderFile();
+      if (!own || own.id !== session.folderId) {
+        throw refused(FOLDER_REFUSALS.notNow);
+      }
+      let key: Buffer;
+      if (own.keyLock === undefined || own.keyLock === null) {
+        key = makeFolderKey();
+      } else {
+        const kept = await this.#deps.macKey.read(own.id);
+        if (!kept || !keyFitsLock(kept, own.keyLock)) {
+          throw refused(FOLDER_REFUSALS.typeFirst);
+        }
+        key = kept;
+      }
+      const lock = await lockFolderKey(
+        key,
+        password,
+        own.id,
+        this.#deps.keyCost,
+      );
+      try {
+        // Kept here first: a key the folder doesn't hold is never used,
+        // while a lock written without the key kept would lock this Mac
+        // out of what it just locked.
+        await this.#deps.macKey.keep(own.id, key);
+        await session.setKeyLock({ ...lock });
+      } catch {
+        throw refused(FOLDER_REFUSALS.notSet);
+      } finally {
+        await session.keyChanged().catch(() => {});
+      }
+      return { view: this.view(), note: FORGOTTEN_PASSWORD_NOTE };
+    });
+  }
+
+  /** Opens the folder's key with its password, and keeps it on this Mac,
+   *  so what is private is saved here from now. */
+  unlock(password: string): Promise<FolderView> {
+    return this.#serial(async () => {
+      const session = this.#need();
+      if (typeof password !== 'string' || password.length === 0) {
+        throw refused(FOLDER_KEY_PROBLEMS.password);
+      }
+      const own = await session.folderFile();
+      if (!own || own.id !== session.folderId) {
+        throw refused(FOLDER_REFUSALS.notNow);
+      }
+      if (own.keyLock === undefined || own.keyLock === null) {
+        throw refused(FOLDER_KEY_PROBLEMS.none);
+      }
+      const opened = await unlockFolderKey(own.keyLock, password, own.id);
+      if (!opened.ok) throw refused(FOLDER_KEY_PROBLEMS[opened.problem]);
+      try {
+        await this.#deps.macKey.keep(own.id, opened.key);
+      } catch {
+        throw refused(FOLDER_REFUSALS.notSet);
+      }
+      await session.keyChanged();
+      return this.view();
+    });
+  }
+
+  /** Saves everything waiting, now. */
+  async saveNow(): Promise<FolderView> {
+    await this.#need().saveNow();
+    return this.view();
+  }
+
+  /** Check Folder: compares this Mac, the folder and the lists, puts right
+   *  what it can, and says what it found. */
+  async check(): Promise<FolderChecked> {
+    const session = this.#need();
+    let report;
+    try {
+      report = await session.check();
+    } catch {
+      throw refused(FOLDER_REFUSALS.notNow);
+    }
+    return {
+      view: this.view(),
+      takenIn: report.takenIn,
+      listsPutRight: report.listsPutRight,
+    };
+  }
+
+  /**
+   * Moves the folder to a new place: it is copied whole, every file is
+   * compared with its copy, and only then is the copy used. The folder
+   * where it was is left as it was, for the person to put in the Trash.
+   * Without `use`, only says what can be done with the place picked.
+   */
+  move(picked: string, use?: FolderUse): Promise<FolderChosen> {
+    return this.#serial(async () => {
+      const session = this.#need();
+      const pick = await this.#judge(picked);
+      if (pick.use === 'open') {
+        throw refused(
+          pick.path === session.root
+            ? FOLDER_REFUSALS.sameForMove
+            : FOLDER_REFUSALS.openForMove,
+        );
+      }
+      if (use === undefined) return { done: false, pick };
+      if (use !== pick.use) throw refused(FOLDER_REFUSALS.changed);
+      const state = session.status().state;
+      if (state === 'away' || state === 'refused' || state === 'none') {
+        throw refused(FOLDER_REFUSALS.notNow);
+      }
+      const old = session.root;
+      const id = session.folderId;
+      // What waits is saved first, so the copy holds it.
+      await session.saveNow().catch(() => {});
+      this.#moving = true;
+      // Noted first, so a copy a stop left half made is cleared away at
+      // the next start: it holds everything the folder does.
+      const beside = path.dirname(pick.path);
+      await writeNote(
+        this.#deps.notes,
+        MOVING_FILE,
+        `${JSON.stringify({ v: 1, dir: beside })}\n`,
+      ).catch(() => {});
+      try {
+        await this.#end(session);
+        let copied = false;
+        let marked = false;
+        try {
+          await copyFolder(old, pick.path, () => this.#quitting);
+          copied = true;
+          const check = await checkFolder(pick.path);
+          if (check.state !== 'ready' || check.id !== id) {
+            throw new Error('Not the folder.');
+          }
+          const mark = await markFolder(pick.path, id);
+          await this.#keepMark(mark);
+          marked = true;
+          await this.#use(mark.path, id);
+        } catch (error) {
+          this.#log(
+            `The folder couldn’t be moved: ${error instanceof Error ? error.name : 'unknown'}.`,
+          );
+          // The copy is this move's own, so it goes, and the folder stays
+          // where it was, noted as it was.
+          if (copied) {
+            await rm(pick.path, { recursive: true, force: true }).catch(
+              () => {},
+            );
+          }
+          if (marked) {
+            await markFolder(old, id)
+              .then((mark) => this.#keepMark(mark))
+              .catch(() =>
+                this.#log('The folder’s old place couldn’t be noted.'),
+              );
+          }
+          if (!this.#quitting) {
+            await this.#use(old, id).catch(() =>
+              this.#log('The folder couldn’t be used again.'),
+            );
+          }
+          throw refused(FOLDER_REFUSALS.notMoved);
+        }
+      } finally {
+        this.#moving = false;
+        await removeNote(this.#deps.notes, MOVING_FILE).catch(() => {});
+      }
+      return { done: true, view: this.view(), old };
+    });
+  }
+
+  /**
+   * Stops using the folder: scripts are copied back out of it, what waits
+   * is saved, and this Mac forgets the folder and its key. The folder stays
+   * as it is, and this Mac keeps its working copy.
+   */
+  stop(): Promise<FolderView> {
+    return this.#serial(async () => {
+      this.#need();
+      try {
+        await this.#deps.inUse.stopUsing();
+      } catch (error) {
+        throw refused(
+          error instanceof ScriptsNotMoved
+            ? FOLDER_REFUSALS.scriptsNotCopied
+            : FOLDER_REFUSALS.notStopped,
+        );
+      }
+      return this.view();
+    });
+  }
+
+  /** As Offlane quits: what waits is saved for at most `budget` ms, and
+   *  nothing is written after. This Mac keeps its note of the folder. */
+  async quit(budget = QUIT_SAVE_MS): Promise<void> {
+    this.#quitting = true;
+    await this.#session?.stop(budget);
+  }
+
+  // ---- Within
+
+  #serial<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.#queue.then(work, work);
+    this.#queue = next.catch(() => {});
+    return next;
+  }
+
+  #need(): FolderSession {
+    if (!this.#session) throw refused(FOLDER_REFUSALS.none);
+    return this.#session;
+  }
+
+  #log(line: string): void {
+    try {
+      this.#deps.log?.(line);
+    } catch {
+      // A log that fails is never the folder's problem.
+    }
+  }
+
+  #findOptions(): FindOptions {
+    const places = this.#deps.pick.places;
+    return (
+      this.#deps.find ?? {
+        // Never looked through: where macOS asks, and the system's own.
+        skip: [...places.asks, ...places.system, ...places.appData],
+      }
+    );
+  }
+
+  /** What can be done with a picked folder; throws the refusal's words. */
+  async #judge(picked: string): Promise<FolderPick> {
+    const verdict = await examinePick(picked, this.#deps.pick);
+    if (verdict.use === 'refused')
+      throw refused(PICK_REFUSALS[verdict.refusal]);
+    return verdict;
+  }
+
+  async #make(root: string): Promise<void> {
+    try {
+      await makeFolder(root, { writtenBy: this.#deps.writtenBy });
+    } catch {
+      throw refused(FOLDER_REFUSALS.notMade);
+    }
+  }
+
+  /** Clears away a copy a move left half made when the core stopped. */
+  async #clearMoving(): Promise<void> {
+    const text = await readNote(this.#deps.notes, MOVING_FILE, 8 * 1024);
+    if (text === null) return;
+    try {
+      const { v, dir } = JSON.parse(text) as Record<string, unknown>;
+      if (v === 1 && typeof dir === 'string' && path.isAbsolute(dir)) {
+        await clearMoving(dir);
+      }
+    } catch {
+      this.#log('A move’s half-made copy couldn’t be cleared away.');
+    }
+    await removeNote(this.#deps.notes, MOVING_FILE).catch(() => {});
+  }
+
+  #keepMark(mark: FolderMark): Promise<void> {
+    return writeNote(
+      this.#deps.notes,
+      CHOSEN_FILE,
+      `${JSON.stringify({ v: 1, mark })}\n`,
+    );
+  }
+
+  /** Starts a session for the folder at `root`, and says it is in use. */
+  async #use(root: string, folderId: string): Promise<void> {
+    const session = this.#deps.open(root, folderId);
+    this.#session = session;
+    this.#notes = [];
+    this.#unlisten = session.onStatus(() => this.#tell());
+    await this.#deps.inUse.use(root, () => this.#letGo(session));
+    this.#changed();
+    this.#tell();
+    // Not waited for: a folder of 10,000 things is compared while the
+    // launcher goes on answering from this Mac's copy.
+    session.start().catch(() => this.#log('The folder couldn’t be compared.'));
+    examinePick(root, this.#deps.pick)
+      .then((verdict) => {
+        if (this.#session !== session || verdict.use === 'refused') return;
+        this.#notes = verdict.notes;
+        this.#tell();
+      })
+      .catch(() => {});
+  }
+
+  /** Ends a session, which saves what waits, without letting the folder
+   *  go: for a move, which puts another in its place. */
+  async #end(session: FolderSession): Promise<void> {
+    this.#unlisten?.();
+    this.#unlisten = null;
+    if (this.#session === session) this.#session = null;
+    await session.stop(QUIT_SAVE_MS);
+    this.#tell();
+  }
+
+  /**
+   * How the folder in use is let go of, from here or from Erase All and
+   * every Reset: this Mac's note of it goes first, so a failure leaves it
+   * in use, then the session ends, and the folder's key is forgotten.
+   */
+  async #letGo(session: FolderSession): Promise<void> {
+    if (this.#moving) throw new Error('Moving.');
+    if (this.#session !== session) return;
+    await removeNote(this.#deps.notes, CHOSEN_FILE);
+    await this.#end(session);
+    await this.#deps.macKey.forget().catch(() => {
+      this.#log('The folder’s key couldn’t be forgotten on this Mac.');
+    });
+    this.#notes = [];
+    // Told once the folder is forgotten, which happens just after this
+    // returns, so whoever is told asks and finds none.
+    setImmediate(() => this.#changed());
+    this.#tell();
+  }
+
+  #changed(): void {
+    try {
+      this.#deps.changed?.();
+    } catch {
+      this.#log('A part couldn’t be told the folder changed.');
+    }
+  }
+
+  #tell(): void {
+    const view = this.view();
+    const text = JSON.stringify(view);
+    if (text === this.#last) return;
+    this.#last = text;
+    try {
+      this.#deps.tell?.(view);
+    } catch {
+      // A face that fails is its own problem.
+    }
+  }
+}

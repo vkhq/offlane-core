@@ -51,6 +51,9 @@ const SCANNED: Record<string, Scanned> = {
         // written there.
         'src/grants/paths.ts',
         'src/usage/consent.ts',
+        // A picked Offlane folder is refused inside it; nothing is written
+        // there.
+        'src/folder/place.ts',
       ],
     },
   },
@@ -122,7 +125,11 @@ const SCANNED: Record<string, Scanned> = {
 };
 
 /** Sources a folder is handed to that write nothing there of their own. */
-const READ_ONLY = new Set(['src/storage/inventory.ts', 'src/grants/paths.ts']);
+const READ_ONLY = new Set([
+  'src/storage/inventory.ts',
+  'src/grants/paths.ts',
+  'src/folder/place.ts',
+]);
 
 const reports = (() => {
   const names = reportNames(new Date(Date.UTC(2026, 0, 2, 3, 4, 5)));
