@@ -89,13 +89,44 @@ describe('a quicklink in the folder', () => {
     });
   });
 
-  test('keeps the bundle id where the app isn’t installed', () => {
+  test('an app not installed here is left out', () => {
     const none: LauncherPlace = { ...bob, ...apps([]) };
     const read = quicklinkOf(link.id, quicklinkFile(link, ann), none);
-    assert.equal(read?.openWith, '/Applications/Editor.app');
+    assert.ok(read);
+    assert.equal(read.openWith, undefined);
+    assert.equal(read.openWithBundleId, undefined);
+  });
+
+  test('an app found by its path here is used, with its bundle id', () => {
+    const read = quicklinkOf(
+      'x1',
+      {
+        name: 'X',
+        template: 'https://x.test',
+        openWith: 'home:/Applications/Editor.app',
+      },
+      bob,
+    );
+    assert.equal(read?.openWith, '/Users/bob/Applications/Editor.app');
     assert.equal(read?.openWithBundleId, 'com.example.Editor');
-    // Written back from here, the file still names the app.
-    assert.equal(quicklinkFile(read!, none).openWithApp, 'com.example.Editor');
+  });
+
+  test('nothing in the folder’s support part is opened, nor an app in it', () => {
+    assert.equal(
+      quicklinkOf('x1', { name: 'X', path: 'offlane:/support/x.command' }, bob),
+      null,
+    );
+    const read = quicklinkOf(
+      'x1',
+      {
+        name: 'X',
+        template: 'https://x.test',
+        openWith: 'offlane:/data/Search.app',
+        openWithApp: 'com.example.Unknown',
+      },
+      bob,
+    );
+    assert.equal(read?.openWith, undefined);
   });
 
   test('a link is kept as it is', () => {

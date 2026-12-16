@@ -92,23 +92,33 @@ export function quicklinkOf(
     value;
   let target: unknown = template;
   if (path !== undefined) {
+    // Never a file in the folder's own support part: whoever can write
+    // there could put something to be opened beside the link.
+    if (typeof path === 'string' && /^offlane:\/+support(\/|$)/.test(path)) {
+      return null;
+    }
     target = fromPlace(path, here.roots);
     if (target === null) return null;
   }
   const bundle = isBundleId(openWithApp) ? openWithApp : undefined;
-  // A place read from the folder is only ever an app, as an import of
-  // quicklinks allows: never any other file to be opened with.
+  // The app it opens in is only ever one installed here, found by its
+  // bundle id or its path: never any other file, nor an app that came in
+  // the folder beside the link. One not installed here is left out, and
+  // the link opens as links of its kind do.
   const saved = openWith === undefined ? null : fromPlace(openWith, here.roots);
   const app =
     (bundle && here.appPath(bundle)) ||
-    (saved?.endsWith('.app') ? saved : null);
+    (saved && here.bundleOf(saved) !== null ? saved : null);
+  const appBundle = app
+    ? (bundle ?? here.bundleOf(app) ?? undefined)
+    : undefined;
   return readQuicklink(
     {
       id,
       name,
       template: target,
       ...(app && { openWith: app }),
-      ...(app && bundle && { openWithBundleId: bundle }),
+      ...(app && appBundle && { openWithBundleId: appBundle }),
       alias,
       icon,
       tags,
