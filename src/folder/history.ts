@@ -100,6 +100,9 @@ export class HistoryInFolder implements ListedKind {
   /** Days whose comparison with the folder's copy failed just now: never
    *  deleted until one has been made. */
   #unmerged = new Set<string>();
+  /** Days whose file the owner read just now, before reading this Mac's:
+   *  one it didn't had never been written to the folder. */
+  #seen = new Set<string>();
 
   constructor(deps: HistoryInFolderDeps) {
     this.#deps = deps;
@@ -147,6 +150,17 @@ export class HistoryInFolder implements ListedKind {
   }
 
   /**
+   * The folder was let go of: nothing more is told to it, and clearing
+   * History no longer says the folder's copy goes too. Another folder may
+   * be joined after.
+   */
+  leave(): void {
+    this.#joined = null;
+    this.#unmerged.clear();
+    this.#seen.clear();
+  }
+
+  /**
    * Removes one session the person removed. It goes from the database at
    * once, noted in the same write; the database tells the folder its day
    * changed, as with any change. The day is then saved again without it,
@@ -170,6 +184,7 @@ export class HistoryInFolder implements ListedKind {
     store.clear();
     this.#deps.changed();
     const joined = this.#joined;
+    // Said only while the folder is in use: one let go of keeps its copy.
     if (!joined) return {};
     // After any deletion still under way, so a day is never deleted twice
     // at once.
@@ -220,6 +235,7 @@ export class HistoryInFolder implements ListedKind {
     const checked = checkDay(day, value, checkMeta);
     const { store } = this.#deps;
     this.#unmerged.delete(day);
+    this.#seen.add(day);
     if (
       !checked ||
       !this.#joined ||
@@ -355,14 +371,20 @@ export class HistoryInFolder implements ListedKind {
    * The owner found nothing here of a day it was saving, once compared
    * with the folder's copy. When the person removed sessions of it, the
    * day truly is empty now, and is deleted from the folder; otherwise it
-   * was never this Mac's to delete. Not waited for, as this runs within
-   * the owner's own work.
+   * was never this Mac's to delete. A day whose file was never written
+   * has nothing to delete, and nothing there to keep out, so its notes of
+   * removals go. Not waited for, as this runs within the owner's own work.
    */
   #emptied(day: string): void {
     const failed = this.#unmerged.delete(day);
+    const seen = this.#seen.delete(day);
     const joined = this.#joined;
     const { store } = this.#deps;
     if (failed || !joined || store.removedIn(day).length === 0) return;
+    if (!seen) {
+      store.forgetRemoved(day, []);
+      return;
+    }
     this.#deleting = this.#deleting
       .then(async () => {
         // Made again meanwhile: saved, not deleted.

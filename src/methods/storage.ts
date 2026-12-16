@@ -67,6 +67,14 @@ export const FOLDER_NOT_STOPPED =
 export const SCRIPTS_NOT_COPIED =
   'Your scripts couldn’t be copied out of the Offlane folder, so it’s still in use and nothing was cleared. Try again.';
 
+/** Said after a Reset let go of the folder, which keeps its copy. */
+export const FOLDER_LET_GO_KEPT =
+  'Offlane no longer uses its folder. The folder keeps its copy.';
+
+/** Said after a Reset let go of the folder and sent its part to the Trash. */
+export const FOLDER_LET_GO_TRASHED =
+  'Offlane no longer uses its folder, and the folder’s support folder is in the Trash.';
+
 /** Said when the folder's own part couldn't go to the Trash. */
 export const SUPPORT_NOT_TRASHED =
   'The Offlane folder’s support folder couldn’t be moved to the Trash. It’s no longer used, and you can remove it yourself.';
@@ -190,16 +198,27 @@ export function addStorageMethods(
         if (!storage.clearable(id)) {
           throw new Error('This can’t be cleared from here.');
         }
-        const trashFailed = await letGoOfFolder(
-          deps.offlaneFolder,
-          reachesTheFolder(id),
+        const reaches = reachesTheFolder(id);
+        const steps = eraseSteps(
+          reaches,
+          (deps.offlaneFolder?.now() ?? null) !== null,
           folder,
         );
-        const note = await storage.clear(id);
+        const trashFailed = await letGoOfFolder(
+          deps.offlaneFolder,
+          reaches,
+          folder,
+        );
+        const cleared = await storage.clear(id);
         if (trashFailed) throw trashFailed;
         const report = await storage.report();
-        // What to tell the person besides, such as History's copy in the
-        // Offlane folder going too.
+        // What to tell the person besides: what became of the folder, as
+        // they chose, or what the item's clearing said.
+        const note = steps.stop
+          ? steps.trashSupport
+            ? FOLDER_LET_GO_TRASHED
+            : FOLDER_LET_GO_KEPT
+          : cleared;
         return note ? { ...report, note } : report;
       },
     }),

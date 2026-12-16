@@ -1414,7 +1414,12 @@ export function composeCore(options: ComposeOptions): Core {
     eraseAccount: () => account.erase(),
     offlaneFolder: {
       now: () => offlaneFolder.now(),
-      stopUsing: () => offlaneFolder.stopUsing(),
+      // History is told once the folder is let go of, so it no longer
+      // says that clearing it clears the folder's copy too.
+      stopUsing: async () => {
+        await offlaneFolder.stopUsing();
+        if (!offlaneFolder.now()) history.leave();
+      },
       trash: (dir) => electron.shell.trashItem(dir),
     },
   });

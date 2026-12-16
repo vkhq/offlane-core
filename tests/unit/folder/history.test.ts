@@ -42,6 +42,16 @@ import { type FolderWriter, folderOps } from '../../../src/folder/writer';
 import type { KeySealer } from '../../../src/launcher/db';
 import type { Clock } from '../../../src/launcher/scheduler';
 import { sessionMethods } from '../../../src/methods/sessions';
+import {
+  addStorageMethods,
+  FOLDER_LET_GO_KEPT,
+  FOLDER_LET_GO_TRASHED,
+} from '../../../src/methods/storage';
+import { Registry } from '../../../src/api/registry';
+import { OfflaneFolderInUse } from '../../../src/folder/inUse';
+import { StorageInventory } from '../../../src/storage/inventory';
+import { localOwner } from '../../../shared/core/owner';
+import { scopesFor } from '../../../shared/core/principal';
 import { SessionStore } from '../../../src/storage/sessions';
 import type { SessionInput } from '../../../shared/types';
 
@@ -478,6 +488,17 @@ describe('removing from History', () => {
     assert.equal(await exists(fileOf(today())), false);
   });
 
+  test('removed before its day was ever written: no file, and no note left behind', async () => {
+    const each = run();
+    await each.inStep.start();
+    const a = input();
+    each.store.save(a);
+    await each.history.removeSession(a.id);
+    await settle(each);
+    assert.equal(await exists(fileOf(today())), false);
+    assert.deepEqual(each.store.removedIn(today()), []);
+  });
+
   test('without a folder, removing and clearing work as before', async () => {
     const each = run({ join: false });
     const a = input();
@@ -607,6 +628,80 @@ describe('clearing History', () => {
     const clear = methods.find((method) => method.name === 'sessions.clear')!;
     const answer = await clear.run({} as never, undefined as never);
     assert.deepEqual(answer, { note: CLEARED_IN_FOLDER });
+  });
+
+  /** Settings › Storage over a real inventory, with History's folder in
+   *  use as the core sets it up: letting go of it tells History. */
+  async function storageOver(each: ReturnType<typeof run>) {
+    const inUse = new OfflaneFolderInUse();
+    await inUse.use(root, () => each.inStep.stop());
+    const trashed: string[] = [];
+    const registry = new Registry({ hidden: [base] });
+    addStorageMethods(registry, {
+      storage: new StorageInventory({
+        userData: base,
+        home: base,
+        saveFolder: () => base,
+        savedFiles: () => [],
+        systemFiles: [],
+        actions: { history: () => each.history.clear() },
+      }),
+      offlaneFolder: {
+        now: () => inUse.now(),
+        stopUsing: async () => {
+          await inUse.stopUsing();
+          if (!inUse.now()) each.history.leave();
+        },
+        trash: async (dir) => void trashed.push(dir),
+      },
+    });
+    const clear = async (folder?: 'keep' | 'too') => {
+      const outcome = await registry.call(
+        'storage.clear',
+        {
+          principal: { kind: 'app' },
+          scopes: scopesFor({ kind: 'app' }),
+          owner: localOwner(1),
+          signal: new AbortController().signal,
+          audit: () => {},
+        },
+        folder ? { id: 'history', folder } : { id: 'history' },
+      );
+      assert.ok('result' in outcome, JSON.stringify(outcome));
+      return outcome.result as { note?: string };
+    };
+    return { inUse, trashed, clear };
+  }
+
+  test('from Settings › Storage, kept by default: the folder is let go of first, keeps its copy, and is said to', async () => {
+    const each = run();
+    await each.inStep.start();
+    const a = input();
+    each.store.save(a);
+    await settle(each);
+    const storage = await storageOver(each);
+    const answer = await storage.clear();
+    assert.equal(answer.note, FOLDER_LET_GO_KEPT);
+    assert.equal(storage.inUse.now(), null);
+    assert.deepEqual(storage.trashed, []);
+    assert.deepEqual(each.store.list(), []);
+    await settle(each);
+    assert.deepEqual(await idsIn(today()), [a.id], 'the folder’s copy stays');
+    // Let go of, History no longer says the folder's copy goes.
+    assert.deepEqual(each.history.clear(), {});
+  });
+
+  test('from Settings › Storage, with the folder too: its support folder goes to the Trash, and is said to', async () => {
+    const each = run();
+    await each.inStep.start();
+    each.store.save(input());
+    await settle(each);
+    const storage = await storageOver(each);
+    const answer = await storage.clear('too');
+    assert.equal(answer.note, FOLDER_LET_GO_TRASHED);
+    assert.deepEqual(storage.trashed, [path.join(root, 'support')]);
+    assert.equal(storage.inUse.now(), null);
+    assert.deepEqual(each.store.list(), []);
   });
 
   test('stopped before the folder’s copy is cleared: nothing comes back, and it is cleared', async () => {
