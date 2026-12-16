@@ -534,8 +534,13 @@ export class FolderScripts {
             if (former !== id && !ids.has(former)) ids.set(former, id);
           }
         }
-        // Off stays off: the Offlane folder's is used once turned on.
-        if (before !== null) kept.use(inFolder, approvals);
+        // Off stays off: the Offlane folder's is used once turned on. One
+        // already in use stays so, with every approval it has: what is
+        // moved in then was left in a folder no longer used, whose
+        // approvals went when it stopped being used.
+        if (before !== null && before !== inFolder) {
+          kept.use(inFolder, approvals);
+        }
         kept.rename(scriptRenames(ids));
       },
     });

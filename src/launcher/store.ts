@@ -93,7 +93,7 @@ import {
   type TranslateKept,
 } from '../../shared/launcher/translate';
 import { readUsedReshapes, type ReshapeId } from '../../shared/text/reshape';
-import { renameItems } from '../../shared/folder/scripts';
+import { renameItems, renameList } from '../../shared/folder/scripts';
 import {
   characterKept,
   type CharacterKept,
@@ -613,12 +613,28 @@ export class LauncherStore {
   }
 
   /** Gives each item id in `renamed` what was kept of the one before it:
-   *  its ranking, alias, hotkey, pin and hiding. Written at once, and only
-   *  if anything was kept of one. Whether anything changed. */
+   *  its ranking, alias, hotkey, pin and hiding, and where its row for
+   *  what was typed is ordered or hidden. Written at once, and only if
+   *  anything was kept of one. Whether anything changed. */
   renameItems(renamed: ReadonlyMap<string, string>): boolean {
     const next = renameItems(this.data, renamed);
-    if (!next) return false;
+    const rows = this.data.settings.noMatchRows;
+    const order = rows && renameList(rows.order, renamed);
+    const hidden = rows && renameList(rows.hidden, renamed);
+    if (!next && !order && !hidden) return false;
     this.data = { ...this.data, ...next };
+    if (rows && (order || hidden)) {
+      this.data = {
+        ...this.data,
+        settings: {
+          ...this.data.settings,
+          noMatchRows: {
+            order: order ?? rows.order,
+            hidden: hidden ?? rows.hidden,
+          },
+        },
+      };
+    }
     this.file.write(this.data);
     this.file.flush();
     return true;

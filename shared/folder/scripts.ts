@@ -103,6 +103,18 @@ export function scriptRenames(
   return renamed;
 }
 
+/**
+ * A list of item ids with each in `renamed` given its new one, each once;
+ * null when none of them is in it, so nothing need be written.
+ */
+export function renameList(
+  from: readonly string[],
+  renamed: ReadonlyMap<string, string>,
+): string[] | null {
+  if (!from.some((id) => renamed.has(id))) return null;
+  return [...new Set(from.map((id) => renamed.get(id) ?? id))];
+}
+
 /** What the launcher keeps of items by their ids. */
 export interface ItemsLearnt {
   frecency: FrecencyTable;
@@ -140,9 +152,10 @@ export function renameItems(
     return Object.fromEntries(kept);
   };
   const list = (from: string[]): string[] => {
-    if (!from.some((id) => renamed.has(id))) return from;
+    const next = renameList(from, renamed);
+    if (!next) return from;
     changed = true;
-    return [...new Set(from.map((id) => renamed.get(id) ?? id))];
+    return next;
   };
   const frecency = table(learnt.frecency);
   const affinity = Object.fromEntries(

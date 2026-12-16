@@ -536,6 +536,26 @@ describe('the scripts folder as an Offlane folder comes into use', () => {
     assert.deepEqual(plain.state.renamed, []);
   });
 
+  test('one left in Offlane’s own folder, moved later, keeps the approvals of those in use', async () => {
+    const { home, root, own, inFolder } = setUp();
+    const inUse = write(inFolder, 'deploy.sh', 'deploy\n');
+    write(own, 'tidy.sh', 'tidy\n');
+    const { state, kept } = keptFake(inFolder);
+    state.approvals.set(inUse, sha('deploy\n'));
+    const scripts = new FolderScripts({
+      offlaneFolder: () => root,
+      own,
+      home,
+      kept,
+      sync: async () => {},
+    });
+    await scripts.adopt();
+    assert.deepEqual(readdirSync(inFolder).sort(), ['deploy.sh', 'tidy.sh']);
+    assert.equal(state.folder, inFolder);
+    // The one in use was approved, and still is: nothing switched.
+    assert.equal(state.approvals.get(inUse), sha('deploy\n'));
+  });
+
   test('its folders must be given', () => {
     const { kept } = keptFake(null);
     assert.throws(
@@ -568,6 +588,17 @@ describe('what the launcher keeps follows a script', () => {
     assert.deepEqual(store.bindings(), { [now]: { alias: 'td' } });
     assert.deepEqual(store.pins().items, [now]);
     assert.deepEqual(Object.keys(store.learnt().frecency), [now]);
+    // Where its row for what was typed is ordered or hidden follows too.
+    const fallback = `fallback:script:${'a'.repeat(32)}`;
+    const fallbackNow = `fallback:script:${'b'.repeat(32)}`;
+    store.setSettings({
+      noMatchRows: { order: [fallback], hidden: [fallback] },
+    });
+    assert.equal(store.renameItems(new Map([[fallback, fallbackNow]])), true);
+    assert.deepEqual(store.getSettings().noMatchRows, {
+      order: [fallbackNow],
+      hidden: [fallbackNow],
+    });
     // Nothing more to rename: nothing written.
     assert.equal(store.renameItems(new Map([[before, now]])), false);
     store.flush();
