@@ -23,6 +23,7 @@ import {
   type RecipeProblem,
   type Values,
 } from '../../shared/recipes/types';
+import { SAVE_FOLDER_NAME } from '../../shared/saveFolder';
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { FinderActions } from '../recipes/finderActions';
@@ -387,10 +388,12 @@ async function writeNew(dir: string, name: string, text: string) {
       return file;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
-      throw new Error('The recipe couldn’t be saved in the save folder');
+      throw new Error(
+        `The recipe couldn’t be saved in the ${SAVE_FOLDER_NAME}`,
+      );
     }
   }
-  throw new Error('The recipe couldn’t be saved in the save folder');
+  throw new Error(`The recipe couldn’t be saved in the ${SAVE_FOLDER_NAME}`);
 }
 
 /** Adds the recipes' methods to `registry`. */

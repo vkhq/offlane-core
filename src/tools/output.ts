@@ -9,6 +9,7 @@ import { constants } from 'node:fs';
 import { copyFile, link, mkdtemp, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
+import { SAVE_FOLDER_NAME } from '../../shared/saveFolder';
 import type { HandlerContext } from './queue';
 
 /** What the work made: a file in the temporary folder, and its extension
@@ -27,10 +28,12 @@ export function plainFileError(error: unknown): Error {
     case 'EACCES':
     case 'EPERM':
     case 'EROFS':
-      return new Error('Offlane isn’t allowed to save in the save folder.');
+      return new Error(
+        `Offlane isn’t allowed to save in the ${SAVE_FOLDER_NAME}.`,
+      );
     case 'ENOENT':
     case 'ENOTDIR':
-      return new Error('The save folder isn’t there any more.');
+      return new Error(`The ${SAVE_FOLDER_NAME} isn’t there any more.`);
     default:
       return error instanceof Error ? error : new Error(String(error));
   }

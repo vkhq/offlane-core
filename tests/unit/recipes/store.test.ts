@@ -303,6 +303,20 @@ describe('recipes in files', () => {
     assert.equal(held.name, 'Phone videos');
   });
 
+  test('a save folder that is gone says so, without its path', async () => {
+    const { registry, saved, store } = setUp();
+    const kept = await store.save(made());
+    rmSync(saved, { recursive: true });
+    const outcome = await registry.call('recipes.export', app, {
+      id: kept.id,
+    });
+    assert.ok('error' in outcome);
+    assert.equal(
+      outcome.error.message,
+      'The recipe couldn’t be saved in the Download Folder',
+    );
+  });
+
   test('a file’s name never climbs out of its folder or hides', () => {
     assert.equal(recipeFileName('../../x'), '-..-x.offlanerecipe');
     assert.equal(recipeFileName('.hidden'), 'hidden.offlanerecipe');

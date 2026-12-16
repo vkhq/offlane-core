@@ -13,7 +13,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
-import { writeOutput, workFolderPrefix } from '../../src/tools/output';
+import {
+  plainFileError,
+  writeOutput,
+  workFolderPrefix,
+} from '../../src/tools/output';
 import { ToolQueue, type ToolHandler } from '../../src/tools/queue';
 import { defineOptions } from '../../shared/tools';
 import type { ToolJob } from '../../shared/tools';
@@ -159,8 +163,25 @@ describe('saving an output', () => {
     await assert.rejects(
       writeOutput(context, '', 'png', async () => null),
       (error: Error) =>
-        error.message === 'The save folder isn’t there any more.',
+        error.message === 'The Download Folder isn’t there any more.',
     );
+  });
+
+  test('a folder it may not write in is named as Settings names it', () => {
+    for (const code of ['EACCES', 'EPERM', 'EROFS']) {
+      assert.equal(
+        plainFileError({ code }).message,
+        'Offlane isn’t allowed to save in the Download Folder.',
+        code,
+      );
+    }
+    for (const code of ['ENOENT', 'ENOTDIR']) {
+      assert.equal(
+        plainFileError({ code }).message,
+        'The Download Folder isn’t there any more.',
+        code,
+      );
+    }
   });
 });
 
