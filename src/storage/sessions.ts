@@ -12,6 +12,13 @@
 // values of a tool's password options are taken out before a session is
 // written, and any written before this was checked were taken out once.
 //
+// The Offlane folder keeps a copy of History, a file for each day (see
+// src/folder/history.ts). For it, each change made here is counted in the
+// same write, and whoever listens is told which days changed; what is
+// taken in from the folder is neither counted nor told, as it is already
+// there. When History is cleared, the time is kept, so nothing from before
+// it is ever taken back in.
+//
 // Uses Node's own node:sqlite, which Electron's Node has, so there is no
 // native module to rebuild. No Electron import, so the integration tests
 // can use it with plain Node.
@@ -20,6 +27,13 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
+import {
+  dayBounds,
+  dayOf,
+  type DayFile,
+  type DaySession,
+  tokensIn,
+} from '../../shared/folder/history';
 import type {
   FilePreview,
   SavedFile,
@@ -32,12 +46,14 @@ import type {
 import { openSqlite, useWal } from './sqlite';
 
 /** Bumped with each change to the tables; see `migrate`. */
-const version = 4;
+const version = 5;
 
 export type SessionStoreDeps = {
   /** The keys of tool `toolId`'s options that hold a password; none for a
    *  tool that has none, or isn't known. */
   secretKeys?: (toolId: string) => readonly string[];
+  /** The time (ms); for tests. */
+  now?: () => number;
 };
 
 /** `values` without the keys in `keys`; the same object if it has none. */
@@ -89,6 +105,14 @@ export function withoutPasswords(
   return changed ? JSON.stringify({ ...page, values, steps }) : state;
 }
 
+/** Days of History that changed here, and whether a run of theirs just
+ *  ended, as History's copy in the Offlane folder is then saved at once. */
+export type HistoryChange = { days: string[]; ended: boolean };
+
+/** A session as it comes back from the Offlane folder, checked, with its
+ *  files' paths already made this Mac's. */
+export type TakenSession = DaySession;
+
 /** Where a page of History starts: just after this session in its order. */
 export type SessionCursor = { updatedAt: number; rowid: number };
 
@@ -111,10 +135,15 @@ type Row = {
   state: string;
   created_at: number;
   updated_at: number;
+  results?: string | null;
 };
+
+/** How a run stands once it is over. */
+const ENDED = new Set<SessionStatus>(['done', 'failed', 'cancelled']);
 
 export class SessionStore {
   private db: DatabaseSync;
+  private listeners = new Set<(change: HistoryChange) => void>();
 
   constructor(
     file: string,
@@ -183,6 +212,21 @@ export class SessionStore {
         UPDATE sessions SET thumbnail_stale = 1
           WHERE json_extract(meta, '$.thumbnail') IS NOT NULL;
         UPDATE files SET preview = NULL;
+      `);
+    }
+    if (current < 5) {
+      // For the Offlane folder: sessions found by the day they began, the
+      // results of each run that ended (by run, as paths), and a count of
+      // the changes made here with the time History was last cleared.
+      this.db.exec(`
+        ALTER TABLE sessions ADD COLUMN results TEXT;
+        CREATE INDEX IF NOT EXISTS sessions_by_start
+          ON sessions (created_at);
+        CREATE TABLE IF NOT EXISTS folder_marks (
+          name TEXT PRIMARY KEY,
+          value INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO folder_marks (name, value) VALUES ('changes', 0);
       `);
     }
     if (current < 4) {
@@ -257,10 +301,11 @@ export class SessionStore {
    * its last-updated time unless its state changed.
    */
   save(input: SessionInput): SessionSummary {
-    const now = Date.now();
-    this.db
-      .prepare(
-        `INSERT INTO sessions
+    const now = this.now();
+    this.counted(() =>
+      this.db
+        .prepare(
+          `INSERT INTO sessions
            (id, tool_id, title, summary, meta, state, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
@@ -274,18 +319,21 @@ export class SessionStore {
            -- picture) keeps its time.
            updated_at = CASE WHEN sessions.state = excluded.state
              THEN sessions.updated_at ELSE excluded.updated_at END`,
-      )
-      .run(
-        input.id,
-        input.toolId,
-        input.title,
-        input.summary,
-        JSON.stringify(input.meta),
-        this.clean(input.toolId, input.state),
-        now,
-        now,
-      );
-    return this.get(input.id)!;
+        )
+        .run(
+          input.id,
+          input.toolId,
+          input.title,
+          input.summary,
+          JSON.stringify(input.meta),
+          this.clean(input.toolId, input.state),
+          now,
+          now,
+        ),
+    );
+    const saved = this.get(input.id)!;
+    this.tell([saved.createdAt], false);
+    return saved;
   }
 
   /** The latest sessions first, without their state. */
@@ -345,7 +393,11 @@ export class SessionStore {
     const row = this.db
       .prepare('SELECT * FROM sessions WHERE id = ?')
       .get(id) as Row | undefined;
-    return row ? { ...summaryOf(row), state: row.state } : null;
+    if (!row) return null;
+    const record: SessionRecord = { ...summaryOf(row), state: row.state };
+    const results = parseResults(row.results);
+    if (Object.keys(results).length > 0) record.results = results;
+    return record;
   }
 
   /**
@@ -354,14 +406,52 @@ export class SessionStore {
    */
   setJobStatus(jobId: string, status: SessionStatus): boolean {
     const key = `$.jobs."${jobId.replace(/"/g, '')}"`;
-    const { changes } = this.db
-      .prepare(
-        `UPDATE sessions SET meta = json_set(meta, ?, ?)
-           WHERE json_extract(meta, ?) IS NOT NULL
-             AND json_extract(meta, ?) != ?`,
-      )
-      .run(key, status, key, key, status);
-    return Number(changes) > 0;
+    const rows = this.counted(
+      () =>
+        this.db
+          .prepare(
+            `UPDATE sessions SET meta = json_set(meta, ?, ?)
+               WHERE json_extract(meta, ?) IS NOT NULL
+                 AND json_extract(meta, ?) != ?
+               RETURNING created_at`,
+          )
+          .all(key, status, key, key, status) as { created_at: number }[],
+      (found) => found.length > 0,
+    );
+    this.tell(
+      rows.map((row) => row.created_at),
+      ENDED.has(status),
+    );
+    return rows.length > 0;
+  }
+
+  /**
+   * Notes where run `jobId`'s results are, in the session it belongs to,
+   * so History can open them on another Mac, where the run isn't known.
+   * True when a session changed.
+   */
+  setResults(jobId: string, paths: readonly string[]): boolean {
+    const key = `$."${jobId.replace(/"/g, '')}"`;
+    const jobKey = `$.jobs."${jobId.replace(/"/g, '')}"`;
+    const kept = JSON.stringify(paths.slice(0, 1000));
+    const rows = this.counted(
+      () =>
+        this.db
+          .prepare(
+            `UPDATE sessions
+               SET results = json_set(COALESCE(results, '{}'), ?, json(?))
+               WHERE json_extract(meta, ?) IS NOT NULL
+                 AND json_extract(COALESCE(results, '{}'), ?) IS NOT json(?)
+               RETURNING created_at`,
+          )
+          .all(key, kept, jobKey, key, kept) as { created_at: number }[],
+      (found) => found.length > 0,
+    );
+    this.tell(
+      rows.map((row) => row.created_at),
+      false,
+    );
+    return rows.length > 0;
   }
 
   /** Sessions whose picture is to be made again, with their state. */
@@ -376,14 +466,25 @@ export class SessionStore {
    * and marks it done, without moving it in History.
    */
   setThumbnail(id: string, thumbnail: string | null) {
-    this.db
-      .prepare(
-        `UPDATE sessions SET thumbnail_stale = 0,
-           meta = CASE WHEN ? IS NULL THEN meta
-             ELSE json_set(meta, '$.thumbnail', ?) END
-         WHERE id = ?`,
-      )
-      .run(thumbnail, thumbnail, id);
+    const rows = this.counted(
+      () =>
+        this.db
+          .prepare(
+            `UPDATE sessions SET thumbnail_stale = 0,
+               meta = CASE WHEN ? IS NULL THEN meta
+                 ELSE json_set(meta, '$.thumbnail', ?) END
+             WHERE id = ?
+             RETURNING created_at`,
+          )
+          .all(thumbnail, thumbnail, id) as { created_at: number }[],
+      (found) => found.length > 0 && thumbnail !== null,
+    );
+    if (thumbnail !== null) {
+      this.tell(
+        rows.map((row) => row.created_at),
+        false,
+      );
+    }
   }
 
   /** A saved file's preview, if it has been made. */
@@ -401,12 +502,35 @@ export class SessionStore {
   }
 
   remove(id: string) {
-    this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+    const rows = this.counted(
+      () =>
+        this.db
+          .prepare('DELETE FROM sessions WHERE id = ? RETURNING created_at')
+          .all(id) as { created_at: number }[],
+      (found) => found.length > 0,
+    );
+    this.tell(
+      rows.map((row) => row.created_at),
+      false,
+    );
   }
 
-  /** Forgets every session, and the files they referred to. */
+  /**
+   * Forgets every session, and the files they referred to. The time is
+   * kept, so that nothing from before it is taken back in from the Offlane
+   * folder, even if a stop comes before the folder's copy is cleared.
+   */
   clear() {
-    this.db.exec('DELETE FROM sessions; DELETE FROM files;');
+    this.counted(() => {
+      this.db.exec('DELETE FROM sessions; DELETE FROM files;');
+      this.db
+        .prepare(
+          `INSERT INTO folder_marks (name, value) VALUES ('cleared', ?)
+             ON CONFLICT (name) DO UPDATE SET
+               value = max(folder_marks.value, excluded.value)`,
+        )
+        .run(this.now());
+    });
     // Gives the space back to the disk; deleted rows otherwise keep it. In
     // WAL mode the compacted pages land in the -wal file first, so it is
     // checkpointed and truncated too.
@@ -436,7 +560,7 @@ export class SessionStore {
            preview = CASE WHEN files.size = excluded.size
              THEN files.preview ELSE NULL END`,
       )
-      .run(token, filePath, file.name, file.size, file.type, Date.now());
+      .run(token, filePath, file.name, file.size, file.type, this.now());
     return {
       kind: 'saved-file',
       token,
@@ -457,6 +581,309 @@ export class SessionStore {
   close() {
     this.db.close();
   }
+
+  // ---- For History's copy in the Offlane folder
+
+  /** Calls `listener` after each change made here, with the days it
+   *  touched; gives what stops it. */
+  listen(listener: (change: HistoryChange) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** How many changes were made here, raised in the same write as each. */
+  changeCount(): number {
+    const row = this.db
+      .prepare("SELECT value FROM folder_marks WHERE name = 'changes'")
+      .get() as { value: number } | undefined;
+    return row?.value ?? 0;
+  }
+
+  /** When History was last cleared (ms), or null if never. */
+  clearedAt(): number | null {
+    const row = this.db
+      .prepare("SELECT value FROM folder_marks WHERE name = 'cleared'")
+      .get() as { value: number } | undefined;
+    return row?.value ?? null;
+  }
+
+  /** Every day a session began on, in order. */
+  days(): string[] {
+    const rows = this.db
+      .prepare('SELECT created_at FROM sessions ORDER BY created_at')
+      .all() as { created_at: number }[];
+    return [...new Set(rows.map((row) => dayOf(row.created_at)))];
+  }
+
+  /** The day session `id` began on, or null where there is none. */
+  dayOfSession(id: string): string | null {
+    const row = this.db
+      .prepare('SELECT created_at FROM sessions WHERE id = ?')
+      .get(id) as { created_at: number } | undefined;
+    return row ? dayOf(row.created_at) : null;
+  }
+
+  /** How many sessions began on `day`. */
+  countInDay(day: string): number {
+    const bounds = dayBounds(day);
+    if (!bounds) return 0;
+    const row = this.db
+      .prepare(
+        'SELECT count(*) AS n FROM sessions WHERE created_at >= ? AND created_at < ?',
+      )
+      .get(bounds.start, bounds.end) as { n: number };
+    return row.n;
+  }
+
+  /** The sessions that began on `day`, whole, and every file they could
+   *  name: those of the files table their states name. */
+  inDay(day: string): { sessions: DaySession[]; files: DayFile[] } {
+    const bounds = dayBounds(day);
+    if (!bounds) return { sessions: [], files: [] };
+    const rows = this.db
+      .prepare(
+        `SELECT id, tool_id, title, summary, meta, state, created_at,
+                updated_at, results
+           FROM sessions WHERE created_at >= ? AND created_at < ?
+           ORDER BY created_at, id`,
+      )
+      .all(bounds.start, bounds.end) as Row[];
+    const sessions = rows.map((row): DaySession => ({
+      id: row.id,
+      toolId: row.tool_id,
+      title: row.title,
+      summary: row.summary,
+      meta: parseMeta(row.meta) as Record<string, unknown>,
+      state: row.state,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      results: parseResults(row.results),
+    }));
+    const tokens = new Set<string>();
+    for (const session of sessions) {
+      for (const token of tokensIn(session.state)) tokens.add(token);
+    }
+    const lookUp = this.db.prepare(
+      'SELECT token, path, name, size, type FROM files WHERE token = ?',
+    );
+    const files: DayFile[] = [];
+    for (const token of tokens) {
+      const file = lookUp.get(token) as DayFile | undefined;
+      if (file) files.push(file);
+    }
+    return { sessions, files };
+  }
+
+  /**
+   * Deletes, of the sessions that began on `day`, those named in `ids` and
+   * any from before History was last cleared: never one made since. True
+   * when any was there. Counted, and not told: it is the deletion of the
+   * day itself, which whoever asked for it is making.
+   */
+  removeInDay(day: string, ids: readonly string[]): boolean {
+    const bounds = dayBounds(day);
+    if (!bounds) return false;
+    const cleared = this.clearedAt() ?? -1;
+    const rows = this.counted(
+      () =>
+        this.db
+          .prepare(
+            `DELETE FROM sessions
+               WHERE created_at >= ? AND created_at < ?
+                 AND (created_at <= ? OR id IN (SELECT value FROM json_each(?)))
+               RETURNING created_at`,
+          )
+          .all(bounds.start, bounds.end, cleared, JSON.stringify(ids)) as {
+          created_at: number;
+        }[],
+      (found) => found.length > 0,
+    );
+    return rows.length > 0;
+  }
+
+  /**
+   * Takes sessions in from the Offlane folder, with the files they name,
+   * in one write, neither counted nor told. A session already here is
+   * kept as it is, and one from before History was last cleared is left
+   * out. A file whose path is here already keeps its token, and the
+   * sessions taken in are made to name it by that one. Gives how many
+   * sessions were taken in, and how many were left out as cleared.
+   */
+  takeIn(
+    sessions: readonly TakenSession[],
+    files: readonly DayFile[],
+  ): { added: number; cleared: number } {
+    const before = this.clearedAt();
+    let added = 0;
+    let cleared = 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const exists = this.db.prepare('SELECT 1 FROM sessions WHERE id = ?');
+      const taking = sessions.filter((session) => {
+        if (before !== null && session.createdAt <= before) {
+          cleared += 1;
+          return false;
+        }
+        return !exists.get(session.id);
+      });
+      // Only the files the sessions taken in name, so nothing of one left
+      // out stays behind. Each keeps its token, unless its path is here
+      // under another, or its token names another path here.
+      const named = new Set(
+        taking.flatMap((session) => tokensIn(session.state)),
+      );
+      const tokens = new Map<string, string>();
+      const byPath = this.db.prepare('SELECT token FROM files WHERE path = ?');
+      const byToken = this.db.prepare('SELECT path FROM files WHERE token = ?');
+      const addFile = this.db.prepare(
+        `INSERT INTO files (token, path, name, size, type, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+      );
+      const now = this.now();
+      for (const file of files) {
+        if (!named.has(file.token) || tokens.has(file.token)) continue;
+        const here = byPath.get(file.path) as { token: string } | undefined;
+        if (here) {
+          tokens.set(file.token, here.token);
+          continue;
+        }
+        const token = byToken.get(file.token) ? randomUUID() : file.token;
+        addFile.run(token, file.path, file.name, file.size, file.type, now);
+        tokens.set(file.token, token);
+      }
+      const add = this.db.prepare(
+        `INSERT INTO sessions
+           (id, tool_id, title, summary, meta, state, created_at, updated_at,
+            results, thumbnail_stale)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const session of taking) {
+        const state = this.clean(
+          session.toolId,
+          renameTokens(session.state, tokens),
+        );
+        const results =
+          Object.keys(session.results).length > 0
+            ? JSON.stringify(session.results)
+            : null;
+        add.run(
+          session.id,
+          session.toolId,
+          session.title,
+          session.summary,
+          JSON.stringify(session.meta),
+          state,
+          session.createdAt,
+          session.updatedAt,
+          results,
+          // A session that came without its picture has it made again.
+          typeof session.meta.thumbnail === 'string' ? 0 : 1,
+        );
+        added += 1;
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return { added, cleared };
+  }
+
+  /**
+   * Runs `write` in one transaction with a raise of the count of changes,
+   * when `changed` says it changed something (always, without it).
+   */
+  private counted<T>(write: () => T, changed?: (result: T) => boolean): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = write();
+      if (!changed || changed(result)) {
+        this.db.exec(
+          "UPDATE folder_marks SET value = value + 1 WHERE name = 'changes'",
+        );
+      }
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  /** Tells each listener which days changed, by their sessions' start. */
+  private tell(starts: readonly number[], ended: boolean): void {
+    if (starts.length === 0 || this.listeners.size === 0) return;
+    const days = [...new Set(starts.map(dayOf))];
+    for (const listener of this.listeners) {
+      try {
+        listener({ days, ended });
+      } catch (error) {
+        console.error('[sessions] a listener failed:', error);
+      }
+    }
+  }
+}
+
+/** A session's results, by run, as kept; only well-formed entries. */
+function parseResults(
+  text: string | null | undefined,
+): Record<string, string[]> {
+  if (!text) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return {};
+  }
+  const results: Record<string, string[]> = {};
+  for (const [job, paths] of Object.entries(parsed)) {
+    if (!Array.isArray(paths)) continue;
+    const kept = paths.filter(
+      (each): each is string => typeof each === 'string',
+    );
+    if (kept.length > 0) results[job] = kept;
+  }
+  return results;
+}
+
+/**
+ * A page's state with saved files' tokens renamed as `tokens` says: those
+ * of `saved-file` objects only, so nothing else in it is touched. The same
+ * text when none is renamed.
+ */
+function renameTokens(state: string, tokens: ReadonlyMap<string, string>) {
+  if (![...tokens].some(([from, to]) => from !== to)) return state;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(state);
+  } catch {
+    return state;
+  }
+  let changed = false;
+  const stack: unknown[] = [parsed];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value !== 'object' || value === null) continue;
+    if (!Array.isArray(value)) {
+      const record = value as Record<string, unknown>;
+      if (record.kind === 'saved-file' && typeof record.token === 'string') {
+        const to = tokens.get(record.token);
+        if (to !== undefined && to !== record.token) {
+          record.token = to;
+          changed = true;
+        }
+      }
+    }
+    for (const child of Object.values(value)) stack.push(child);
+  }
+  return changed ? JSON.stringify(parsed) : state;
 }
 
 const summaryOf = (row: Omit<Row, 'state'>): SessionSummary => ({

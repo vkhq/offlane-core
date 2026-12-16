@@ -17,6 +17,7 @@ import type {
 } from '../../shared/types';
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
+import type { Cleared, HistoryInFolder } from '../folder/history';
 import type { SessionCursor, SessionStore } from '../storage/sessions';
 
 export type SessionMethodsDeps = {
@@ -37,6 +38,9 @@ export type SessionMethodsDeps = {
   previewFile: (file: string) => Promise<FilePreview>;
   /** Told after History changed, so whoever shows it can read it again. */
   changed: () => void;
+  /** History's copy in the Offlane folder: removing and clearing go
+   *  through it, so the folder's copy follows. */
+  history?: Pick<HistoryInFolder, 'removeSession' | 'clear'>;
 };
 
 const isString = (value: unknown, max = 4096): value is string =>
@@ -238,8 +242,9 @@ export function sessionMethods(
       name: 'sessions.remove',
       scope: 'history',
       params: byId,
-      run: (_ctx, { id }) => {
-        sessions.remove(id);
+      run: async (_ctx, { id }) => {
+        if (deps.history) await deps.history.removeSession(id);
+        else sessions.remove(id);
         changed();
       },
     }),
@@ -247,9 +252,12 @@ export function sessionMethods(
       name: 'sessions.clear',
       scope: 'history',
       params: none,
-      run: () => {
+      // Says, when it has to, that the Offlane folder's copy goes too.
+      run: (): Cleared => {
+        if (deps.history) return deps.history.clear();
         sessions.clear();
         changed();
+        return {};
       },
     }),
     defineMethod({

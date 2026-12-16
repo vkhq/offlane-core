@@ -288,6 +288,9 @@ export const TABLES = {
   'sessions.db': {
     sessions: movesLocked('History'),
     files: movesLocked('History’s files'),
+    folder_marks: never(
+      'How many changes History had, and when it was last cleared',
+    ),
   },
   'core/audit.db': {
     entries: never('What connected AI apps did'),

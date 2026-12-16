@@ -192,6 +192,7 @@ import { addRecordingSearchMethods } from './methods/recordingSearch';
 import { hearForSearch, sweepHeard } from './recordings/hearForSearch';
 import { RecordingSources } from './recordings/saidSources';
 import { addResultMethods } from './methods/results';
+import { HistoryInFolder } from './folder/history';
 import { addSessionMethods } from './methods/sessions';
 import { addSettingsMethods } from './methods/settings';
 import { addHomeLayoutMethods } from './methods/homeLayout';
@@ -871,6 +872,14 @@ export function composeCore(options: ComposeOptions): Core {
     secretKeys: (toolId) => secretKeys(toolModules.options.get(toolId) ?? {}),
   });
   const sessionsChanged = () => hub.emit(IPC.sessionsChanged, null);
+  // History's copy in the Offlane folder, joined once a folder is in use;
+  // removing and clearing go through it until then too.
+  const history = new HistoryInFolder({
+    store: sessions,
+    home: electron.app.home,
+    changed: sessionsChanged,
+    log: (line) => console.log(`[folder] ${line}`),
+  });
 
   // Saved signatures, sealed with a key the Keychain wraps.
   const signatures = new SignatureStore({
@@ -912,6 +921,12 @@ export function composeCore(options: ComposeOptions): Core {
     if (runStatuses.get(id) === status) return;
     runStatuses.set(id, status);
     try {
+      // Where its results are, kept with its session for History on
+      // another Mac, before the end that saves the session's day.
+      if (status === 'done') {
+        const output = manager.get(id)?.outputPath;
+        sessions.setResults(id, output ? [output] : tools.outputsOf(id));
+      }
       if (sessions.setJobStatus(id, status)) sessionsChanged();
     } catch (error) {
       console.error('[sessions] status update failed:', error);
@@ -997,8 +1012,7 @@ export function composeCore(options: ComposeOptions): Core {
         }
       },
       history: () => {
-        sessions.clear();
-        sessionsChanged();
+        history.clear();
       },
       'download-list': () => manager.clearFinished(),
       'tool-results': () => tools.clearFinished(),
@@ -1304,6 +1318,7 @@ export function composeCore(options: ComposeOptions): Core {
     sessions,
     previewFile: preview,
     changed: sessionsChanged,
+    history,
   });
 
   // An editor's frames, waveform and audio tracks.

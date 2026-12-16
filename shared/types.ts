@@ -471,6 +471,9 @@ export type SessionSummary = {
 export type SessionRecord = SessionSummary & {
   /** The page's tab state, as JSON. */
   state: string;
+  /** Where its runs' results are, by run, as paths: for a session brought
+   *  from another Mac, whose runs aren't known here. */
+  results?: Record<string, string[]>;
 };
 
 /** What a page saves: its summary and its state. */
