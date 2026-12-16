@@ -215,4 +215,17 @@ describe('the folder in use', () => {
     await using;
     assert.equal(inUse.now(), null);
   });
+
+  test('let go of while it is still being found, its owner is stopped', async () => {
+    const root = path.join(temp, 'early', 'Offlane');
+    const inUse = new OfflaneFolderInUse();
+    let stopped = false;
+    const using = inUse.use(root, async () => {
+      stopped = true;
+    });
+    await inUse.stopUsing();
+    await using;
+    assert.ok(stopped);
+    assert.equal(inUse.now(), null);
+  });
 });

@@ -68,6 +68,8 @@ const errorOf = (outcome: object) => {
 const report: StorageReport = { dataFolder: '~/Data', total: 0, items: [] };
 
 /** Methods over an inventory that notes what it is asked. */
+const unclearable = new Set<StorageItemId>(['scripts', 'signatures']);
+
 function made(over: Partial<StorageMethodsDeps> = {}) {
   const asked: string[] = [];
   const storage: StorageMethodsDeps['storage'] = {
@@ -75,7 +77,15 @@ function made(over: Partial<StorageMethodsDeps> = {}) {
       asked.push('report');
       return report;
     },
-    clear: async (id) => void asked.push(`clear ${id}`),
+    // As the core's own: the person's scripts and signatures are never
+    // cleared from here.
+    clearable: (id) => !unclearable.has(id),
+    clear: async (id) => {
+      if (unclearable.has(id)) {
+        throw new Error('This can’t be cleared from here.');
+      }
+      asked.push(`clear ${id}`);
+    },
     eraseAll: async (except = []) =>
       void asked.push(`eraseAll except ${except.join(',')}`),
     revealPath: async (id) => {
@@ -188,6 +198,7 @@ describe('storage as methods', () => {
     addStorageMethods(broken, {
       storage: {
         report: async () => report,
+        clearable: () => true,
         clear: async () => {},
         eraseAll: async () => {
           throw new Error('A file couldn’t be removed.');
@@ -428,6 +439,17 @@ describe('the Offlane folder when erasing or resetting', () => {
     errorOf(await t.registry.call('storage.eraseAll', app, { other: 1 }));
     errorOf(await t.registry.call('storage.eraseAll', app, ['too']));
     assert.deepEqual(t.order(), []);
+    assert.notEqual(t.inUse.now(), null);
+  });
+
+  test('an item that can’t be cleared leaves the folder as it was', async () => {
+    const t = await withFolder();
+    for (const id of ['scripts', 'signatures']) {
+      errorOf(
+        await t.registry.call('storage.clear', app, { id, folder: 'too' }),
+      );
+    }
+    assert.deepEqual(t.folderSteps(), []);
     assert.notEqual(t.inUse.now(), null);
   });
 

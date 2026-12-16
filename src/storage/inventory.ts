@@ -534,6 +534,11 @@ export class StorageInventory {
     return this.deps.userData;
   }
 
+  /** Whether `id` can be cleared from here at all. */
+  clearable(id: StorageItemId): boolean {
+    return id in this.deps.actions;
+  }
+
   async clear(id: StorageItemId): Promise<void> {
     const action = this.deps.actions[id];
     if (!action) throw new Error('This can’t be cleared from here.');

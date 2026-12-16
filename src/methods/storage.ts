@@ -36,7 +36,7 @@ import { holds } from './jobs';
 export type StorageMethodsDeps = {
   storage: Pick<
     StorageInventory,
-    'report' | 'clear' | 'eraseAll' | 'revealPath'
+    'report' | 'clearable' | 'clear' | 'eraseAll' | 'revealPath'
   >;
   /** What Erase All also removes that isn't in the data folder: the
    *  launcher's secret in the Keychain, in a packaged core. */
@@ -174,6 +174,11 @@ export function addStorageMethods(
       run: async (_ctx, { id, folder }): Promise<StorageReport> => {
         if (isAppStorageItem(id)) {
           throw new Error('This is cleared by the app’s window.');
+        }
+        // Refused before the folder is let go of: an item that can't be
+        // cleared must not stop the folder, or send its part to the Trash.
+        if (!storage.clearable(id)) {
+          throw new Error('This can’t be cleared from here.');
         }
         const trashFailed = await letGoOfFolder(
           deps.offlaneFolder,

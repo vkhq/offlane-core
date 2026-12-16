@@ -36,9 +36,6 @@ function realOf(file: string): string | null {
 export class OfflaneFolderInUse {
   #folder: FolderInUse | null = null;
   #stop: StopUsing | null = null;
-  /** Uses one at a time, so a folder let go of is never taken back by a
-   *  `use` that was looking for its real path meanwhile. */
-  #turn = 0;
 
   /** The folder in use, or null. */
   now(): FolderInUse | null {
@@ -54,11 +51,17 @@ export class OfflaneFolderInUse {
     if (typeof root !== 'string' || !path.isAbsolute(root)) {
       throw new Error('The Offlane folder must be given.');
     }
-    const turn = (this.#turn += 1);
-    const real = await realpath(root).catch(() => null);
-    if (turn !== this.#turn) return;
-    this.#folder = real && real !== root ? { root, real } : { root };
+    // In use at once, as written, so it is kept out and can be let go of
+    // while its real path is still being found. That path is added only if
+    // this is still the folder in use: one let go of, or replaced,
+    // meanwhile is never taken back.
+    const folder: FolderInUse = { root };
+    this.#folder = folder;
     this.#stop = stop;
+    const real = await realpath(root).catch(() => null);
+    if (this.#folder === folder && real && real !== root) {
+      this.#folder = { root, real };
+    }
   }
 
   /**
@@ -71,7 +74,6 @@ export class OfflaneFolderInUse {
   async stopUsing(): Promise<void> {
     const stop = this.#stop;
     if (!stop) return;
-    this.#turn += 1;
     await stop();
     if (this.#stop === stop) {
       this.#folder = null;
