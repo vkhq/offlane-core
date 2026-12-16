@@ -280,6 +280,22 @@ export function claimFolderFile(
   return Object.fromEntries(out);
 }
 
+/** `folder.json` holding `lock` as the folder's key's lock, from what was
+ *  there: every other key is kept as it was, in its place, as a later
+ *  Offlane may have added some. */
+export function lockedFolderFile(
+  previous: Record<string, unknown>,
+  lock: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!isRecord(lock)) throw new Error('Not a key’s lock');
+  // Kept as pairs and made into an object at the end, as above.
+  const out: [string, unknown][] = Object.entries(previous).map(
+    ([key, value]) => [key, key === KEY_LOCK ? lock : value],
+  );
+  if (!Object.hasOwn(previous, KEY_LOCK)) out.push([KEY_LOCK, lock]);
+  return Object.fromEntries(out);
+}
+
 // ---- contents.json
 
 /** The name a part has in `contents.json`: its folder, or its file, as a

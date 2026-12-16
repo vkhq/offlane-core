@@ -96,6 +96,7 @@ import {
   LOOK_AGAIN_MS,
   LOOKED_AT_AGAIN,
   isPart,
+  lockedFolderFile,
   paceOf,
   type Part,
   type PrivateState,
@@ -216,6 +217,9 @@ export interface FolderStatus {
 export interface FolderSaverDeps {
   /** The Offlane folder. Always given; there is no default. */
   root: string;
+  /** The folder's own id, where it is known: another Offlane folder found
+   *  in its place is taken for this one being away, and never used. */
+  folderId?: string;
   /** The core's own folder for its notes on the Offlane folder, on this
    *  Mac: deletions still to make, and snapshots. Never in the folder. */
   notes: string;
@@ -486,6 +490,58 @@ export class FolderSaver {
    *  is compared again. */
   keyChanged(): Promise<void> {
     return this.start();
+  }
+
+  /** What `folder.json` says now, read again, in turn with the rest of the
+   *  work; null where it can't be read or isn't sound. */
+  async folderFile(): Promise<FolderFile | null> {
+    let found: FolderFile | null = null;
+    await this.#run(async () => {
+      const loaded = await this.#writer.load(
+        `${SUPPORT}/${SUPPORT_FILES.folder}`,
+      );
+      if (loaded.status !== 'ok') return;
+      try {
+        found = readFolderFile(JSON.parse(loaded.text));
+      } catch {
+        found = null;
+      }
+    });
+    return found;
+  }
+
+  /**
+   * Writes the folder's key's lock into `folder.json`, keeping all else in
+   * it, for the folder whose id is `folderId`. Refused, and nothing is
+   * written, unless the folder is ready and is still that folder: a
+   * password is never set on a folder this Mac isn't saving to.
+   */
+  async setKeyLock(
+    folderId: string,
+    lock: Record<string, unknown>,
+  ): Promise<void> {
+    // Not saved unless the work below says so: a stop before it runs
+    // leaves it unsaved too.
+    let failure: unknown = new Error('Not saved.');
+    await this.#run(async () => {
+      if (this.#state !== 'ready') return;
+      const own = await this.#readOwnFile();
+      if (!own || own.file.id !== folderId) return;
+      const next = lockedFolderFile(own.raw, lock);
+      try {
+        await this.#writer.save(
+          `${SUPPORT}/${SUPPORT_FILES.folder}`,
+          `${JSON.stringify(next, null, 2)}\n`,
+        );
+      } catch (error) {
+        failure = error;
+        // A fault of the whole folder sets its state, as for any file.
+        throw error;
+      }
+      this.#folder = readFolderFile(next);
+      failure = null;
+    });
+    if (failure) throw failure;
   }
 
   /** An item changed in the working copy. Its file is written when its
@@ -814,6 +870,12 @@ export class FolderSaver {
     if (state !== 'ready') return this.#setState(state);
     const own = await this.#readOwnFile();
     if (!own) return;
+    if (
+      this.#deps.folderId !== undefined &&
+      own.file.id !== this.#deps.folderId
+    ) {
+      return this.#setState('away');
+    }
     const thisMac = await this.#thisMac();
     const use = folderUse({
       usedBy: own.file.usedBy,

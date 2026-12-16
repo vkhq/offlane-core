@@ -13,6 +13,7 @@ import {
   FOLDER_STATES,
   KEY_LOCK,
   LOOKED_AT_AGAIN,
+  lockedFolderFile,
   PRIVATE_WORDS,
   contentsFile,
   contentsName,
@@ -279,5 +280,28 @@ describe('the folder’s own file', () => {
     );
     assert.deepEqual(Object.keys(again), ['id', USED_BY, 'last']);
     assert.throws(() => claimFolderFile({ id: FOLDER_ID }, 'Not One'));
+  });
+
+  test('a key’s lock is written in, every other key kept in its place', () => {
+    const before = JSON.parse(
+      `{"id":"${FOLDER_ID}","${USED_BY}":"${MAC}","later":{"a":1},"__proto__":{"b":2}}`,
+    ) as Record<string, unknown>;
+    const lock = { format: 1, cost: 17 };
+    const after = lockedFolderFile(before, lock);
+    assert.deepEqual(Object.keys(after), [
+      'id',
+      USED_BY,
+      'later',
+      '__proto__',
+      KEY_LOCK,
+    ]);
+    assert.deepEqual(after[KEY_LOCK], lock);
+    assert.deepEqual(after.later, { a: 1 });
+    assert.equal(readFolderFile(after)?.keyLock, lock);
+    // A new lock takes the old one's place.
+    const again = lockedFolderFile(after, { format: 1, cost: 18 });
+    assert.deepEqual(Object.keys(again), Object.keys(after));
+    assert.deepEqual(again[KEY_LOCK], { format: 1, cost: 18 });
+    assert.throws(() => lockedFolderFile(before, [] as never));
   });
 });
