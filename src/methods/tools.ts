@@ -24,6 +24,7 @@ import {
 import type { Job } from '../../shared/types';
 import type { ToolExposure } from '../../shared/core/exposure';
 import type { Grant } from '../../shared/core/grants';
+import type { FolderInUse } from '../../shared/folder/keptOut';
 import type { CallContext } from '../api/method';
 import type { Registry } from '../api/registry';
 import {
@@ -120,6 +121,9 @@ export type GrantFiles = {
   userData: string;
   /** More folders no grant reads from. */
   alsoRefused?: readonly string[];
+  /** The Offlane folder in use now, if any, whose `support` no grant reads
+   *  from or saves in. */
+  offlaneFolder?: () => FolderInUse | null;
   /** The person's save folder, as it is now. */
   saveDir: () => string;
   /** Whether results can be written in a folder. */
@@ -205,6 +209,7 @@ export async function grantedFiles(
     home: rules.home,
     userData: rules.userData,
     ...(rules.alsoRefused && { alsoRefused: rules.alsoRefused }),
+    offlaneFolder: rules.offlaneFolder?.() ?? null,
   });
   try {
     const { dir } = await grantOutputFolder({
@@ -212,6 +217,7 @@ export async function grantedFiles(
       saveDir: rules.saveDir(),
       inputs: held,
       writable: rules.writable,
+      offlaneFolder: rules.offlaneFolder?.() ?? null,
     });
     return { held, saveDir: dir };
   } catch (error) {

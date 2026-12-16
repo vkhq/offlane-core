@@ -148,6 +148,7 @@ import type { FileKind } from '../../shared/fileKinds';
 import type { FilePreview } from '../../shared/types';
 import type { DownloadManager } from '../downloads/manager';
 import type { ExternalTools } from '../engine/external';
+import type { OfflaneFolderInUse } from '../folder/inUse';
 import type { SessionStore } from '../storage/sessions';
 import type { ToolSettings } from '../storage/tool-settings';
 import type { ToolQueue } from '../tools/queue';
@@ -776,6 +777,9 @@ export interface LauncherServiceDeps {
   /** Whether a folder is one Offlane deletes files from by itself (its
    *  captures): a recipe's results are never saved beside them. */
   cleared?: (dir: string) => boolean;
+  /** The Offlane folder in use, which recipes, folder rules and Disk Tidy
+   *  keep out of. */
+  offlaneFolder?: Pick<OfflaneFolderInUse, 'inSupport' | 'leftAlone'>;
   /** Every file downloads and tools made that is still there. */
   savedFiles: () => string[];
   /** Keeps a file's path by a token, for opening it in a tool. */
@@ -3422,6 +3426,7 @@ export function createLauncherService(
     saveDir: deps.getSaveFolder,
     savePlace: () => store.getSettings().saveResults ?? 'folder',
     ...(deps.cleared && { cleared: deps.cleared }),
+    inOfflaneSupport: (dir) => deps.offlaneFolder?.inSupport(dir) ?? false,
     look: async (file) => {
       const info = await lstat(file).catch(() => null);
       return info
@@ -3449,6 +3454,7 @@ export function createLauncherService(
     trash: deps.trash,
     madeElsewhere: deps.savedFiles,
     tell: (title, body) => notify(title, body),
+    inOfflaneSupport: (dir) => deps.offlaneFolder?.inSupport(dir) ?? false,
   });
   database.onErase(() => folderRules.erase());
   const padRows = new PadRows({
@@ -3971,6 +3977,7 @@ export function createLauncherService(
       own: { bundleId: own.bundleId, path: '' },
       appName: own.name,
       trash: deps.trash,
+      leftAlone: (file) => deps.offlaneFolder?.leftAlone(file) ?? false,
       emptyTrash: async () => {
         if (deps.hidden) throw new Error('That can’t be done on this Mac');
         const result = await runAppleScript(EMPTY_TRASH, 610_000);

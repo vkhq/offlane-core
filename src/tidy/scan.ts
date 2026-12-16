@@ -63,6 +63,9 @@ export interface DiskTidyDeps {
   trash: (file: string) => Promise<void>;
   /** Empties the Trash, as Finder does. */
   emptyTrash: () => Promise<void>;
+  /** Whether a file or folder is the Offlane folder, in its own part of
+   *  it, or holds it: never listed or moved. None is without it. */
+  leftAlone?: (file: string) => boolean;
   now?: () => number;
 }
 
@@ -228,6 +231,7 @@ export class DiskTidy {
       }
       if (
         home === null ||
+        this.leftAlone(found.path) ||
         !(await this.stillThere(found, home)) ||
         (rule.aged &&
           !oldEnough(
@@ -275,6 +279,13 @@ export class DiskTidy {
 
   private now(): number {
     return (this.deps.now ?? Date.now)();
+  }
+
+  /** Whether the Offlane folder keeps `file` out of Disk Tidy: asked as
+   *  each thing is listed, and again as it is moved, as the folder may
+   *  have been chosen in between. */
+  private leftAlone(file: string): boolean {
+    return this.deps.leftAlone?.(file) ?? false;
   }
 
   /** The apps to keep things for: those running, and Offlane itself. Null
@@ -354,6 +365,8 @@ export class DiskTidy {
         : none;
     }
     if (!insideHome(home, folder)) return none;
+    // A place taken whole that holds the Offlane folder is never offered.
+    if (rule.whole && this.leftAlone(folder)) return none;
     let names: string[];
     try {
       names = (await readdir(folder)).filter(listable);
@@ -387,7 +400,7 @@ export class DiskTidy {
     const found: Found[] = [];
     for (const name of names.sort((a, b) => a.localeCompare(b, 'en'))) {
       const where = path.join(folder, name);
-      if (!insideHome(home, where)) continue;
+      if (!insideHome(home, where) || this.leftAlone(where)) continue;
       const stats = await lstat(where).catch(() => null);
       if (!stats) continue;
       if (

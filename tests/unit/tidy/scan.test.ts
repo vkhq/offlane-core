@@ -16,6 +16,7 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import type { KeptApp } from '../../../shared/tidy/rules';
+import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { DiskTidy, type DiskTidyDeps } from '../../../src/tidy/scan';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -477,5 +478,47 @@ describe('moving to the Trash', () => {
     assert.equal(emptied(), 1);
     const trash = tidy.report()?.groups.find(({ rule }) => rule === 'trash');
     assert.deepEqual([trash?.count, trash?.state], [0, 'empty']);
+  });
+});
+
+describe('the Offlane folder', () => {
+  test('is never listed, nor anything in it', async () => {
+    const { home, at } = fixture();
+    // An Offlane folder put in Downloads, with a result of the person's
+    // in its data folder, beside an old download of theirs.
+    put(at('Downloads/Offlane/support/settings.json'), 100);
+    put(at('Downloads/Offlane/data/clip.mp4'), 100);
+    const inUse = new OfflaneFolderInUse();
+    await inUse.use(at('Downloads/Offlane'), async () => {});
+    const { tidy, trashed } = makeTidy(home, { leftAlone: inUse.leftAlone });
+    await tidy.scan();
+    const labels = tidy
+      .items({ rule: 'old-downloads' })
+      .items.map(({ label }) => label);
+    assert.deepEqual(labels.sort(), [
+      '~/Downloads/new.dmg',
+      '~/Downloads/old.zip',
+    ]);
+
+    assert.ok(
+      !everything(tidy).some(({ label }) => label.includes('Offlane/')),
+    );
+    assert.deepEqual(trashed, []);
+  });
+
+  test('chosen between the scan and the move, it stays where it is', async () => {
+    const { home, at } = fixture();
+    put(at('Downloads/Offlane/support/settings.json'), 100);
+    const inUse = new OfflaneFolderInUse();
+    const { tidy, trashed } = makeTidy(home, { leftAlone: inUse.leftAlone });
+    await tidy.scan();
+    const offlane = byLabel(tidy, '~/Downloads/Offlane');
+    const old = byLabel(tidy, '~/Downloads/old.zip');
+    await inUse.use(at('Downloads/Offlane'), async () => {});
+    const moved = await tidy.moveToTrash([offlane.id, old.id]);
+    assert.equal(moved.moved, 1);
+    assert.equal(moved.left, 1);
+    assert.deepEqual(trashed, [at('Downloads/old.zip')]);
+    assert.ok(existsSync(at('Downloads/Offlane/support/settings.json')));
   });
 });

@@ -22,6 +22,7 @@ import {
 import path from 'node:path';
 
 import type { Grant } from '../../shared/core/grants';
+import { type FolderInUse, inSupport } from '../../shared/folder/keptOut';
 import { outputFolder } from '../tools/outputFolder';
 
 /** Why a path was refused, for tests and the audit log. The words shown to
@@ -82,6 +83,9 @@ export type InputRules = {
   userData: string;
   /** More folders never to open from, such as the socket's own. */
   alsoRefused?: readonly string[];
+  /** The Offlane folder in use, if any: its `support` is never opened,
+   *  whatever folder was granted. */
+  offlaneFolder?: FolderInUse | null;
   /** The tool's own size limit, in bytes; none when not given. */
   maxBytes?: number;
 };
@@ -227,6 +231,9 @@ export async function checkInput(
   const refused = await refusedPlaces(rules);
   const realFolded = folded(real);
   if (refused.some((place) => within(realFolded, place))) refuse('never');
+  // Offlane's own part of its folder, reached either way.
+  const offlane = rules.offlaneFolder ?? null;
+  if (inSupport(asked, offlane) || inSupport(real, offlane)) refuse('never');
   // Hidden on the way there (a link named like a dot file) or where it
   // ends up: both are refused.
   if (hidden(asked) || hidden(real)) refuse('hidden');
@@ -391,6 +398,8 @@ export type OutputRules = {
   inputs: readonly Pick<HeldInput, 'path'>[];
   /** Whether results can be written in a folder. */
   writable: (dir: string) => boolean;
+  /** The Offlane folder in use, if any: no result goes in its `support`. */
+  offlaneFolder?: FolderInUse | null;
 };
 
 /**
@@ -411,6 +420,12 @@ export async function grantOutputFolder(
     resultsFolderName,
     grantFolderName(rules.grant),
   );
+  // A save folder inside Offlane's own part of its folder is never written
+  // in by an AI app's job, whatever led it there.
+  const offlane = rules.offlaneFolder ?? null;
+  if (inSupport(rules.saveDir, offlane) || inSupport(own, offlane)) {
+    refuse('not-allowed');
+  }
   const place = rules.grant.outputs === 'beside' ? 'beside' : 'folder';
   const inputs = rules.inputs.map((one) => one.path);
   if (place === 'beside') {
@@ -422,7 +437,10 @@ export async function grantOutputFolder(
       temporary: () => false,
       writable: rules.writable,
     });
-    if (chosen.dir !== own) return chosen;
+    if (chosen.dir !== own) {
+      if (inSupport(chosen.dir, offlane)) return { dir: await ownFolder(own) };
+      return chosen;
+    }
     const made = await ownFolder(own);
     return chosen.note ? { dir: made, note: chosen.note } : { dir: made };
   }

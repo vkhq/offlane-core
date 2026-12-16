@@ -37,6 +37,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 
+import { RULE_KEPT_OUT } from '../../shared/folder/keptOut';
 import { type Fingerprint, undoPlan } from '../../shared/launcher/undo';
 import type { RecipeTools } from '../../shared/recipes/check';
 import { nextFreeName, type RecipeRunView } from '../../shared/recipes/run';
@@ -213,6 +214,9 @@ export interface FolderRulesDeps {
   madeElsewhere?: () => Iterable<string>;
   /** Tells the person something happened while they weren't looking. */
   tell?: (title: string, body: string) => void;
+  /** Whether a folder is in Offlane's own part of its folder, which no
+   *  rule watches or moves files into. None is without it. */
+  inOfflaneSupport?: (folder: string) => boolean;
   now?: () => number;
   /** Calls `fn` after `ms`; what it answers with stops that. */
   timer?: (fn: () => void, ms: number) => () => void;
@@ -533,6 +537,11 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
       this.lookAt(live, kept.limitedUntil);
       return;
     }
+    // Its folder, or the one it moves files to, may have become part of
+    // the Offlane folder's own since the rule was kept: then it turns
+    // itself off rather than take anything from there or put it there.
+    const keptOut = this.keptOut(rule);
+    if (keptOut) return this.stopItself(live, keptOut);
     let entries: FolderEntry[] | null = null;
     let failed: unknown;
     try {
@@ -1004,6 +1013,19 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     };
   }
 
+  /** Why the Offlane folder keeps a rule out: its folder, or the one it
+   *  moves files to, is in Offlane's own part of it. Null if it doesn't. */
+  private keptOut(rule: FolderRule): string | null {
+    const inSupport = this.deps.inOfflaneSupport;
+    if (!inSupport) return null;
+    const folders = [rule.folder];
+    if (typeof rule.original === 'object') folders.push(rule.original.moveTo);
+    for (const folder of folders) {
+      if (inSupport(folder)) return RULE_KEPT_OUT;
+    }
+    return null;
+  }
+
   /** The other rules that are on, each with its recipe as it is now; one
    *  whose recipe can't run takes nothing. */
   private async othersOn(id: string): Promise<PlacedRule[]> {
@@ -1037,6 +1059,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     const { rule } = read;
     const where = folderProblem(rule.folder, this.deps.home);
     if (where) return { ok: false, problem: where };
+    const kept = this.keptOut(rule);
+    if (kept) return { ok: false, problem: kept };
     if (!(await this.isFolder(rule.folder))) {
       return { ok: false, problem: 'That folder isn’t there' };
     }
@@ -1233,6 +1257,8 @@ export class FolderRules extends EventEmitter<{ changed: [] }> {
     const live = this.live.get(id);
     if (!live) throw new Error('That rule isn’t there any more');
     const { rule } = live.kept;
+    const keptOut = this.keptOut(rule);
+    if (keptOut) throw new Error(keptOut);
     const recipe = await this.deps.recipes.runnable(rule.recipeId);
     let entries: FolderEntry[];
     try {

@@ -17,7 +17,8 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import { isJournal, renameAll } from '../../src/tools/journal';
-import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
+import { OfflaneFolderInUse } from '../../src/folder/inUse';
+import { LEFT_ALONE, type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import { renameInfo, stampOf } from '../../src/tools/renameInfo';
 import { addAnswer, nothingKnown, renameFiles } from '../../shared/rename/info';
 import { orderFiles } from '../../shared/rename/order';
@@ -535,5 +536,51 @@ describe('Undo renames back only what is as it was left', () => {
     assert.equal(spoilt.list()[0].canUndo, false);
     assert.equal(spoilt.undo(job.id), 'Nothing to undo.');
     assert.ok(existsSync(path.join(dir, 'a.txt')));
+  });
+});
+
+describe('Batch Rename leaves the Offlane folder alone', () => {
+  test('its support folder, its parts and the folder itself are refused', async () => {
+    const root = path.join(freshDir('offlane'), 'Offlane');
+    const support = path.join(root, 'support');
+    const data = path.join(root, 'data');
+    mkdirSync(path.join(support, 'scripts'), { recursive: true });
+    mkdirSync(data, { recursive: true });
+    const script = path.join(support, 'scripts', 'hello.sh');
+    const result = path.join(data, 'clip.txt');
+    writeFileSync(script, 'echo');
+    writeFileSync(result, 'clip');
+    const inUse = new OfflaneFolderInUse();
+    await inUse.use(root, async () => {});
+    const tools = new ToolQueue({
+      handlers: new Map([['batch-rename', handler as unknown as ToolHandler]]),
+      getFfmpeg: () => null,
+      getOutputDir: () => freshDir('out'),
+      leftAlone: inUse.leftAlone,
+    });
+    const values = addText(' old');
+    for (const paths of [
+      [script],
+      [support],
+      [root],
+      [data],
+      [result, script],
+    ]) {
+      assert.throws(
+        () => tools.run('batch-rename', { files: paths, links: [], values }),
+        { message: LEFT_ALONE },
+        paths.join(),
+      );
+    }
+    assert.deepEqual(names(path.join(support, 'scripts')), ['hello.sh']);
+    // A result in its data folder is the person's, and is renamed.
+    const job = await rename(
+      tools,
+      [result],
+      values,
+      await pageShows([result], values),
+    );
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.deepEqual(names(data), ['clip old.txt']);
   });
 });

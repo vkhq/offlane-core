@@ -29,6 +29,7 @@ import {
 import path from 'node:path';
 
 import { fileKindOf } from '../../shared/fileKinds';
+import { RECIPE_KEPT_OUT } from '../../shared/folder/keptOut';
 import { type Fingerprint, undoPlan } from '../../shared/launcher/undo';
 import { checkRecipe, type RecipeTools } from '../../shared/recipes/check';
 import {
@@ -75,6 +76,9 @@ export interface RecipeRunnerDeps {
   /** Whether a folder is one Offlane deletes files from by itself (its
    *  captures): never saved beside, as a tool's own run isn't. */
   cleared?: (dir: string) => boolean;
+  /** Whether a folder is in Offlane's own part of its folder, where no
+   *  recipe saves. None is without it. */
+  inOfflaneSupport?: (dir: string) => boolean;
   /**
    * Takes one use of a tool from today's free uses, for each step on each
    * file; false once none is left, and that file goes no further. Every
@@ -247,6 +251,9 @@ export class RecipeRunner extends EventEmitter<{
       }
     }
     const { save } = checked.recipe.end;
+    if (typeof save === 'object' && this.keptOut(save.folder)) {
+      throw new Error(RECIPE_KEPT_OUT);
+    }
     if (typeof save === 'object' && !this.writable(save.folder)) {
       throw new Error('The recipe’s folder isn’t there, or can’t be saved in');
     }
@@ -539,15 +546,28 @@ export class RecipeRunner extends EventEmitter<{
   /** Where a result made from `origin` goes. */
   private destination(run: Run, origin: string): string {
     const { save } = run.end;
-    if (typeof save === 'object') return save.folder;
+    // A recipe's own folder that has become part of the Offlane folder's
+    // own since the run started is passed over for the save folder, so
+    // what was made is kept and nothing is put there.
+    if (typeof save === 'object' && !this.keptOut(save.folder)) {
+      return save.folder;
+    }
     const beside =
       save === 'beside' || (this.deps.savePlace?.() ?? 'folder') === 'beside';
     const dir = path.dirname(origin);
     // Beside a file only where that can be written in, and never beside a
-    // capture, which would take the result with it when it is deleted;
-    // else in the save folder, as a tool's own run does.
+    // capture, which would take the result with it when it is deleted, nor
+    // in Offlane's own part of its folder; else in the save folder, as a
+    // tool's own run does.
     const cleared = this.deps.cleared?.(dir) ?? false;
-    return beside && !cleared && this.writable(dir) ? dir : this.deps.saveDir();
+    return beside && !cleared && !this.keptOut(dir) && this.writable(dir)
+      ? dir
+      : this.deps.saveDir();
+  }
+
+  /** Whether `dir` is in Offlane's own part of its folder. */
+  private keptOut(dir: string): boolean {
+    return this.deps.inOfflaneSupport?.(dir) ?? false;
   }
 
   /** Moves a result to `dir` under `name`, or "name (2)" and so on where

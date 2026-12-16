@@ -15,12 +15,15 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, test } from 'node:test';
 
+import { RULE_KEPT_OUT } from '../../../shared/folder/keptOut';
+import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { LIMIT_REACHED } from '../../../src/recipes/runner';
 import { emptyState, type RulesState } from '../../../src/rules/file';
 import {
@@ -822,5 +825,75 @@ describe('what may be kept', () => {
     await assert.rejects(t.rules.save(t.make()), /decrypted/);
     await assert.rejects(t.rules.list(), /decrypted/);
     await t.rules.stop();
+  });
+});
+
+describe('the Offlane folder’s own part', () => {
+  /** A rules watcher beside a made-up Offlane folder in the home folder,
+   *  not in use until `use` is called. */
+  function withFolder() {
+    const inUse = new OfflaneFolderInUse();
+    const t = setUp({ inOfflaneSupport: inUse.inSupport });
+    const root = path.join(t.home, 'Offlane');
+    const support = path.join(root, 'support');
+    const scripts = path.join(support, 'scripts');
+    const data = path.join(root, 'data');
+    for (const dir of [scripts, data]) mkdirSync(dir, { recursive: true });
+    const use = () => inUse.use(root, async () => {});
+    return { ...t, inUse, root, support, scripts, data, use };
+  }
+
+  test('a rule can’t watch it, or move files into it', async () => {
+    const t = withFolder();
+    await t.use();
+    await t.rules.start();
+    for (const folder of [t.support, t.scripts]) {
+      const saved = await t.rules.save(t.make({ folder }));
+      assert.ok(!saved.ok);
+      assert.equal(saved.problem, RULE_KEPT_OUT);
+    }
+    const moved = await t.rules.save(
+      t.make({ original: { moveTo: t.scripts } }),
+    );
+    assert.ok(!moved.ok);
+    assert.equal(moved.problem, RULE_KEPT_OUT);
+    // Nor through a link that leads there.
+    const link = path.join(t.home, 'Scripts link');
+    symlinkSync(t.scripts, link);
+    const linked = await t.rules.save(t.make({ folder: link }));
+    assert.ok(!linked.ok);
+    const dry = await t.rules.dryRun(t.make({ folder: t.scripts }));
+    assert.ok(!dry.ok);
+    // The folder's data part is the person's, and may be watched.
+    const results = await t.rules.save(t.make({ folder: t.data }));
+    assert.ok(results.ok, JSON.stringify(results));
+  });
+
+  test('a rule kept before the folder was chosen stops itself, and takes nothing', async () => {
+    const t = withFolder();
+    await t.rules.start();
+    const rule = await t.saveRule({ folder: t.scripts });
+    assert.equal((await t.view(rule.id)).state, 'watching');
+    await t.use();
+    await t.arrive('clip.mov', 'video', t.scripts);
+    const view = await t.view(rule.id);
+    assert.equal(view.state, 'off');
+    assert.equal(view.rule.on, false);
+    assert.equal(view.note, RULE_KEPT_OUT);
+    assert.deepEqual(t.runner.state.started, []);
+    assert.deepEqual(t.told, [RULE_KEPT_OUT]);
+    await assert.rejects(t.rules.runHere(rule.id, ['clip.mov']), {
+      message: RULE_KEPT_OUT,
+    });
+    assert.deepEqual(t.runner.state.started, []);
+  });
+
+  test('let go of, the folder keeps nothing out', async () => {
+    const t = withFolder();
+    await t.use();
+    await t.inUse.stopUsing();
+    await t.rules.start();
+    const saved = await t.rules.save(t.make({ folder: t.scripts }));
+    assert.ok(saved.ok, JSON.stringify(saved));
   });
 });

@@ -521,3 +521,95 @@ describe('where a grant’s results go', () => {
     );
   });
 });
+
+describe('the Offlane folder', () => {
+  // A made-up Offlane folder inside a folder the app was given.
+  const offlane = path.join(movies, 'Offlane');
+  const support = path.join(offlane, 'support');
+  const data = path.join(offlane, 'data');
+  const inUse = rules({ offlaneFolder: { root: offlane } });
+  const grant = {
+    id: 'grt_0123456789abcdef',
+    name: 'Helper',
+    outputs: 'subfolder' as const,
+  };
+
+  test('its support folder is never opened, whatever was granted', async () => {
+    const script = put(path.join(support, 'scripts', 'hello.sh'));
+    const settings = put(path.join(support, 'settings.json'));
+    await refusedFor(openGrantedInput(script, inUse), 'never');
+    await refusedFor(openGrantedInput(settings, inUse), 'never');
+    // Granted the Offlane folder itself, or its support folder, alike.
+    const given = (folder: string) =>
+      rules({
+        grant: { scopes: fileScopes, folders: [folder] },
+        offlaneFolder: { root: offlane },
+      });
+    await refusedFor(openGrantedInput(script, given(offlane)), 'never');
+    await refusedFor(openGrantedInput(script, given(support)), 'never');
+    // With no folder in use, the same file is opened as any other.
+    const held = await openGrantedInput(settings, rules());
+    await held.close();
+  });
+
+  test('nor reached through a link, a second name or another case', async () => {
+    const file = put(path.join(support, 'shortcuts.json'));
+    const link = path.join(movies, 'not-support');
+    symlinkSync(support, link);
+    await refusedFor(
+      openGrantedInput(path.join(link, 'shortcuts.json'), inUse),
+      'never',
+    );
+    // The folder known by a link of its own: where it really is counts.
+    const offlaneLink = path.join(root, 'offlane-link');
+    symlinkSync(offlane, offlaneLink);
+    await refusedFor(
+      openGrantedInput(
+        file,
+        rules({ offlaneFolder: { root: offlaneLink, real: offlane } }),
+      ),
+      'never',
+    );
+    // A path that differs only in case is the same place on a Mac.
+    await refusedFor(
+      checkInput(
+        file,
+        rules({ offlaneFolder: { root: path.join(movies, 'OFFLANE') } }),
+      ),
+      'never',
+    );
+  });
+
+  test('its data folder is read when it was given', async () => {
+    const result = put(path.join(data, 'clip.mp4'));
+    const held = await openGrantedInput(result, inUse);
+    assert.equal(held.path, result);
+    await held.close();
+  });
+
+  test('no result is saved in its support folder', async () => {
+    const input = put(path.join(movies, 'in-support-test.mov'));
+    // The save folder itself in support: refused.
+    mkdirSync(support, { recursive: true });
+    await refusedFor(
+      grantOutputFolder({
+        grant,
+        saveDir: support,
+        inputs: [{ path: input }],
+        writable: canWrite,
+        offlaneFolder: { root: offlane },
+      }),
+      'not-allowed',
+    );
+    // A save folder in data: the app's own folder there.
+    mkdirSync(data, { recursive: true });
+    const chosen = await grantOutputFolder({
+      grant,
+      saveDir: data,
+      inputs: [{ path: input }],
+      writable: canWrite,
+      offlaneFolder: { root: offlane },
+    });
+    assert.deepEqual(chosen, { dir: path.join(data, 'Offlane', 'Helper') });
+  });
+});

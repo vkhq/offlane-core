@@ -5,8 +5,24 @@
 // those items, and Erase All here clears everything else; the app clears its
 // own afterwards, page data last, as that reloads the window.
 //
+// Erase All, and clearing anything the Offlane folder holds a copy of (a
+// Reset), let go of the folder first: otherwise its copy would bring back
+// what was cleared at the next comparison, or be written over by it. The
+// caller says whether the folder's own part goes to the Trash too; keeping
+// it is the default, so a face that doesn't ask keeps it.
+//
 // Where an item is, for Show in Finder, is a path, so it is asked for under
 // `files.tokens` too. No Electron import, so the core can carry it as it is.
+import path from 'node:path';
+
+import {
+  eraseSteps,
+  type FolderInUse,
+  type FolderOnErase,
+  reachesTheFolder,
+  readFolderOnErase,
+} from '../../shared/folder/keptOut';
+import { SUPPORT } from '../../shared/folder/layout';
 import {
   isStorageItemId,
   type StorageItemId,
@@ -31,7 +47,52 @@ export type StorageMethodsDeps = {
   /** Signs the person out of their Offlane account on this Mac and removes
    *  what was kept of it. The account itself stays. */
   eraseAccount?: () => Promise<void>;
+  /** The Offlane folder in use, which is let go of before anything it
+   *  holds a copy of is erased. None is in use without it. */
+  offlaneFolder?: {
+    now(): FolderInUse | null;
+    stopUsing(): Promise<void>;
+    /** Moves a folder to the Trash. */
+    trash(dir: string): Promise<void>;
+  };
 };
+
+/** Said when the folder couldn't be let go of, and so nothing was erased. */
+export const FOLDER_NOT_STOPPED =
+  'Offlane couldn’t stop using its folder, so nothing was cleared. Try again.';
+
+/** Said when the folder's own part couldn't go to the Trash. */
+export const SUPPORT_NOT_TRASHED =
+  'The Offlane folder’s support folder couldn’t be moved to the Trash. It’s no longer used, and you can remove it yourself.';
+
+/**
+ * Lets go of the Offlane folder before something it holds a copy of is
+ * cleared, as the person chose; nothing happens for what it holds none
+ * of, or when none is in use. Throws, and nothing should be cleared, when
+ * it couldn't be let go of. Gives the failure to pass on after clearing,
+ * if its own part couldn't go to the Trash.
+ */
+async function letGoOfFolder(
+  folder: StorageMethodsDeps['offlaneFolder'],
+  reaches: boolean,
+  choice: FolderOnErase,
+): Promise<Error | null> {
+  const inUse = folder?.now() ?? null;
+  const steps = eraseSteps(reaches, inUse !== null, choice);
+  if (!folder || !inUse || !steps.stop) return null;
+  try {
+    await folder.stopUsing();
+  } catch {
+    throw new Error(FOLDER_NOT_STOPPED);
+  }
+  if (!steps.trashSupport) return null;
+  try {
+    await folder.trash(path.join(inUse.root, SUPPORT));
+    return null;
+  } catch {
+    return new Error(SUPPORT_NOT_TRASHED);
+  }
+}
 
 /** What the app's window keeps, which the app clears itself, in the order
  *  Erase All clears them: page data last, as it reloads the window. */
@@ -64,6 +125,31 @@ export function checkStorageItem(raw: unknown): { id: StorageItemId } {
   return { id };
 }
 
+/** An item to clear, and what becomes of the Offlane folder; keeping it
+ *  unless the caller says. */
+export function checkClear(raw: unknown): {
+  id: StorageItemId;
+  folder: FolderOnErase;
+} {
+  const { id } = checkStorageItem(raw);
+  const folder = readFolderOnErase(
+    (raw as { folder?: unknown } | null | undefined)?.folder,
+  );
+  return { id, folder };
+}
+
+/** What Erase All is asked with: nothing, or what becomes of the Offlane
+ *  folder. Anything else is refused. */
+export function checkEraseAll(raw: unknown): { folder: FolderOnErase } {
+  if (raw === undefined || raw === null) return { folder: 'keep' };
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid request');
+  }
+  const keys = Object.keys(raw);
+  if (keys.some((key) => key !== 'folder')) throw new Error('Invalid request');
+  return { folder: readFolderOnErase((raw as { folder?: unknown }).folder) };
+}
+
 /** Adds the storage methods to `registry`. */
 export function addStorageMethods(
   registry: Registry,
@@ -84,12 +170,18 @@ export function addStorageMethods(
     defineMethod({
       name: 'storage.clear',
       scope: 'storage',
-      params: checkStorageItem,
-      run: async (_ctx, { id }): Promise<StorageReport> => {
+      params: checkClear,
+      run: async (_ctx, { id, folder }): Promise<StorageReport> => {
         if (isAppStorageItem(id)) {
           throw new Error('This is cleared by the app’s window.');
         }
+        const trashFailed = await letGoOfFolder(
+          deps.offlaneFolder,
+          reachesTheFolder(id),
+          folder,
+        );
         await storage.clear(id);
+        if (trashFailed) throw trashFailed;
         return storage.report();
       },
     }),
@@ -103,13 +195,18 @@ export function addStorageMethods(
     defineMethod({
       name: 'storage.eraseAll',
       scope: 'storage',
-      params: none,
-      run: async (): Promise<void> => {
-        let failure: unknown = null;
+      params: checkEraseAll,
+      run: async (_ctx, { folder }): Promise<void> => {
+        // The folder first: if it can't be let go of, nothing is erased.
+        let failure: unknown = await letGoOfFolder(
+          deps.offlaneFolder,
+          true,
+          folder,
+        );
         try {
           await storage.eraseAll(APP_STORAGE_ITEMS);
         } catch (error) {
-          failure = error;
+          failure ??= error;
         }
         try {
           await deps.eraseElsewhere?.();

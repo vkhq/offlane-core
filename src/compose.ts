@@ -120,6 +120,7 @@ import { AgendaStore } from './agenda/store';
 import { addNotesMethods } from './methods/notes';
 import { addMeetingNotesMethods } from './methods/meetingNotes';
 import { MeetingNotesMaker } from './meetings/notes';
+import { OfflaneFolderInUse } from './folder/inUse';
 import { NotesFolder } from './notes/folder';
 import { addBreakMethods } from './methods/breaks';
 import { BreakNudges } from './breaks/nudges';
@@ -780,6 +781,10 @@ export function composeCore(options: ComposeOptions): Core {
   const captureFolder = path.join(userData, 'captures');
   const inCaptures = inFolder(captureFolder);
 
+  // Which Offlane folder is in use, for every part that keeps out of it:
+  // none until the folder's owner is started and says where it is.
+  const offlaneFolder = new OfflaneFolderInUse();
+
   // Every other tool's jobs, run by the handlers in tools/.
   const tools = new ToolQueue({
     handlers: toolModules.handlers,
@@ -798,6 +803,8 @@ export function composeCore(options: ComposeOptions): Core {
     // What is saved beside a capture or a recording would be deleted with
     // it: saved in the save folder instead, as the job then says.
     cleared: inCaptures,
+    // Batch Rename leaves the Offlane folder alone.
+    leftAlone: offlaneFolder.leftAlone,
     // Finished runs, still listed after a restart, as downloads are.
     file: path.join(userData, 'tools', 'jobs.json'),
     // Refused where this Mac can't run the tool, or hasn't the language.
@@ -1237,6 +1244,7 @@ export function composeCore(options: ComposeOptions): Core {
     grantOf: (id: string) => grants.active(id),
     home,
     userData,
+    offlaneFolder: () => offlaneFolder.now(),
     saveDir: () => settings.get().downloadDir,
     writable: canWrite,
   };
@@ -1379,6 +1387,11 @@ export function composeCore(options: ComposeOptions): Core {
     eraseElsewhere: options.eraseElsewhere,
     eraseUsage: () => usage.erase(),
     eraseAccount: () => account.erase(),
+    offlaneFolder: {
+      now: () => offlaneFolder.now(),
+      stopUsing: () => offlaneFolder.stopUsing(),
+      trash: (dir) => electron.shell.trashItem(dir),
+    },
   });
 
   // Sharing anonymous usage data: off until the person turns it on, and
@@ -1888,6 +1901,7 @@ export function composeCore(options: ComposeOptions): Core {
         recipeTools,
         getSaveFolder: () => settings.get().downloadDir,
         cleared: inCaptures,
+        offlaneFolder,
         appSettings: {
           get: () => ({ ...settings.get() }),
           defaults: () => ({ ...defaultSettings(electron.app.downloads) }),

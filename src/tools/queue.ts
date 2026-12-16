@@ -190,6 +190,10 @@ export function programToolkits(
   return [...new Set(needs.map(({ toolkit }) => toolkit))];
 }
 
+/** Why a tool that changes files where they are refused a run. */
+export const LEFT_ALONE =
+  'The Offlane folder is left as it is. Only results in its data folder can be changed.';
+
 export type QueueDeps = {
   handlers: Map<string, ToolHandler>;
   getFfmpeg: () => ResolvedFfmpeg | null;
@@ -216,6 +220,10 @@ export type QueueDeps = {
   cleared?: (dir: string) => boolean;
   /** Whether results can be written in a folder; a fake in tests. */
   canWrite?: (dir: string) => boolean;
+  /** Whether a tool that changes files where they are (Batch Rename) must
+   *  leave a file or folder alone, as it is the Offlane folder, in its own
+   *  part of it, or holds it. None is without it. */
+  leftAlone?: (file: string) => boolean;
   /** How many jobs run at once. */
   concurrency?: number;
   /** Where finished runs are kept, so they are still listed after the app
@@ -779,6 +787,9 @@ export class ToolQueue extends EventEmitter<{
         ? file
         : checkFile(file);
     const files = request.files.map(checkInput);
+    if (handler.inPlace && files.some((file) => this.deps.leftAlone?.(file))) {
+      throw new Error(LEFT_ALONE);
+    }
     const links = request.links.map(validateUrl);
     const inputs = [...files, ...links];
     if (inputs.length === 0) throw new Error('Nothing to work on.');

@@ -15,6 +15,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, test } from 'node:test';
 
+import { RECIPE_KEPT_OUT } from '../../../shared/folder/keptOut';
+import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import {
   LIMIT_REACHED,
   RecipeRunner,
@@ -596,5 +598,62 @@ describe('what is refused before anything starts', () => {
         }),
       /no longer offers that/,
     );
+  });
+});
+
+describe('the Offlane folder’s own part', () => {
+  /** A runner beside a made-up Offlane folder whose support folder is
+   *  where its files come from. */
+  async function withFolder() {
+    const inUse = new OfflaneFolderInUse();
+    const t = setup({ inOfflaneSupport: inUse.inSupport });
+    const root = path.join(path.dirname(t.save), 'Offlane');
+    const support = path.join(root, 'support');
+    mkdirSync(path.join(support, 'scripts'), { recursive: true });
+    await inUse.use(root, async () => {});
+    return { ...t, inUse, support };
+  }
+
+  test('a recipe can’t save in it', async () => {
+    const t = await withFolder();
+    for (const folder of [t.support, path.join(t.support, 'scripts')]) {
+      assert.throws(
+        () =>
+          t.runner.start(recipe([step('compress-pdf')], { save: { folder } }), {
+            paths: t.given('a.pdf'),
+          }),
+        { message: RECIPE_KEPT_OUT },
+      );
+    }
+    assert.deepEqual(t.fake.state.started, []);
+    assert.deepEqual(filesIn(t.support), []);
+  });
+
+  test('beside a file in it, results go to the save folder instead', async () => {
+    const t = await withFolder();
+    const file = path.join(t.support, 'scripts', 'notes.pdf');
+    writeFileSync(file, 'pdf');
+    await t.run(recipe([step('compress-pdf')], { save: 'beside' }), [file]);
+    assert.deepEqual(filesIn(t.support), ['scripts/notes.pdf']);
+    assert.deepEqual(filesIn(t.save), ['notes-compress-pdf.pdf']);
+  });
+
+  test('chosen while a run works, its folder is passed over and nothing is lost', async () => {
+    const inUse = new OfflaneFolderInUse();
+    const t = setup({ inOfflaneSupport: inUse.inSupport });
+    const root = path.join(path.dirname(t.save), 'Offlane');
+    const folder = path.join(root, 'support', 'scripts');
+    mkdirSync(folder, { recursive: true });
+    t.fake.state.hold = true;
+    const id = t.runner.start(
+      recipe([step('compress-pdf')], { save: { folder } }),
+      { paths: t.given('b.pdf') },
+    );
+    await inUse.use(root, async () => {});
+    await new Promise((resolve) => setImmediate(resolve));
+    t.fake.release();
+    await t.runner.ended(id);
+    assert.deepEqual(filesIn(folder), []);
+    assert.deepEqual(filesIn(t.save), ['b-compress-pdf.pdf']);
   });
 });

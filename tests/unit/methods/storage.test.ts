@@ -14,11 +14,14 @@ import { after, describe, test } from 'node:test';
 
 import type { CallContext } from '../../../src/api/method';
 import { Registry } from '../../../src/api/registry';
+import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import {
   addStorageMethods,
   APP_STORAGE_ITEMS,
+  FOLDER_NOT_STOPPED,
   isAppStorageItem,
   type StorageMethodsDeps,
+  SUPPORT_NOT_TRASHED,
 } from '../../../src/methods/storage';
 import { StorageInventory } from '../../../src/storage/inventory';
 import { eraseUsage, turnUsageOn, usageDir } from '../../../src/usage/consent';
@@ -295,5 +298,144 @@ describe('storage as methods', () => {
       message: 'History is busy',
     });
     assert.deepEqual(cleared, ['history', 'settings']);
+  });
+});
+
+describe('the Offlane folder when erasing or resetting', () => {
+  /** Methods beside a made-up Offlane folder in use, noting each step in
+   *  the order it is taken. */
+  async function withFolder(stop: () => Promise<void> = async () => {}) {
+    const root = path.join(mkdtempSync(path.join(dir, 'offlane-')), 'Offlane');
+    mkdirSync(path.join(root, 'support'), { recursive: true });
+    const inUse = new OfflaneFolderInUse();
+    // Every step, the folder's and the clearing's, in the order taken.
+    const steps: string[] = [];
+    await inUse.use(root, async () => {
+      steps.push('stop');
+      await stop();
+    });
+    let trashFails = false;
+    const { registry, asked } = made({
+      offlaneFolder: {
+        now: () => inUse.now(),
+        stopUsing: () => inUse.stopUsing(),
+        trash: async (folder) => {
+          if (trashFails) throw new Error(`no Trash for ${folder}`);
+          steps.push(`trash ${path.relative(root, folder)}`);
+        },
+      },
+    });
+    const seen = asked.push.bind(asked);
+    asked.push = (...more: string[]) => {
+      steps.push(...more.filter((one) => one !== 'report'));
+      return seen(...more);
+    };
+    const order = () => [...steps];
+    const folderSteps = () =>
+      steps.filter((one) => one === 'stop' || one.startsWith('trash'));
+    const cleared = () => asked.filter((one) => one !== 'report');
+    return {
+      root,
+      inUse,
+      registry,
+      steps,
+      cleared,
+      folderSteps,
+      order,
+      failTrash: () => {
+        trashFails = true;
+      },
+    };
+  }
+
+  test('Erase All lets go of the folder first, and keeps it by default', async () => {
+    const t = await withFolder();
+    value(await t.registry.call('storage.eraseAll', app, {}));
+    assert.deepEqual(t.order(), [
+      'stop',
+      `eraseAll except ${APP_STORAGE_ITEMS.join(',')}`,
+    ]);
+    assert.equal(t.inUse.now(), null);
+    assert.ok(existsSync(path.join(t.root, 'support')));
+  });
+
+  test('asked to, Erase All moves its support folder to the Trash', async () => {
+    const t = await withFolder();
+    value(await t.registry.call('storage.eraseAll', app, { folder: 'too' }));
+    assert.deepEqual(t.folderSteps(), ['stop', 'trash support']);
+    assert.equal(t.inUse.now(), null);
+  });
+
+  test('a Reset of what the folder holds lets go of it too', async () => {
+    const t = await withFolder();
+    value(
+      await t.registry.call('storage.clear', app, {
+        id: 'launcher',
+        folder: 'too',
+      }),
+    );
+    assert.deepEqual(t.order(), ['stop', 'trash support', 'clear launcher']);
+  });
+
+  test('clearing what the folder holds none of leaves it in use', async () => {
+    const t = await withFolder();
+    for (const id of ['toolkits', 'lookups', 'download-list']) {
+      value(await t.registry.call('storage.clear', app, { id, folder: 'too' }));
+    }
+    assert.deepEqual(t.folderSteps(), []);
+    assert.notEqual(t.inUse.now(), null);
+  });
+
+  test('if it can’t be let go of, nothing is cleared', async () => {
+    const t = await withFolder(() => Promise.reject(new Error('disk hung')));
+    const erased = errorOf(
+      await t.registry.call('storage.eraseAll', app, { folder: 'too' }),
+    );
+    assert.equal(erased.message, FOLDER_NOT_STOPPED);
+    const cleared = errorOf(
+      await t.registry.call('storage.clear', app, { id: 'history' }),
+    );
+    assert.equal(cleared.message, FOLDER_NOT_STOPPED);
+    assert.deepEqual(t.cleared(), []);
+    assert.notEqual(t.inUse.now(), null);
+  });
+
+  test('a Trash that fails is said, after everything else is cleared', async () => {
+    const t = await withFolder();
+    t.failTrash();
+    const erased = errorOf(
+      await t.registry.call('storage.eraseAll', app, { folder: 'too' }),
+    );
+    assert.equal(erased.message, SUPPORT_NOT_TRASHED);
+    assert.ok(!erased.message.includes('/'));
+    assert.deepEqual(t.cleared(), [
+      `eraseAll except ${APP_STORAGE_ITEMS.join(',')}`,
+    ]);
+    assert.equal(t.inUse.now(), null);
+  });
+
+  test('a choice that isn’t one of the two is refused before anything', async () => {
+    const t = await withFolder();
+    for (const folder of ['yes', true, 1, 'TOO']) {
+      errorOf(await t.registry.call('storage.eraseAll', app, { folder }));
+      errorOf(
+        await t.registry.call('storage.clear', app, {
+          id: 'history',
+          folder,
+        }),
+      );
+    }
+    errorOf(await t.registry.call('storage.eraseAll', app, { other: 1 }));
+    errorOf(await t.registry.call('storage.eraseAll', app, ['too']));
+    assert.deepEqual(t.order(), []);
+    assert.notEqual(t.inUse.now(), null);
+  });
+
+  test('with no folder in use, nothing is asked of one', async () => {
+    const t = await withFolder();
+    await t.inUse.stopUsing();
+    t.steps.length = 0;
+    value(await t.registry.call('storage.eraseAll', app, { folder: 'too' }));
+    assert.deepEqual(t.folderSteps(), []);
   });
 });
