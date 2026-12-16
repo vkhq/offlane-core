@@ -186,6 +186,13 @@ async function settle(each: ReturnType<typeof run>) {
   each.clock.advance(60_000);
   await each.saver.idle();
   await each.inStep.idle();
+  // A day found empty as it was saved is deleted after, by History, at
+  // the owner's pace.
+  await each.history.idle();
+  await each.inStep.idle();
+  each.clock.advance(60_000);
+  await each.saver.idle();
+  await each.inStep.idle();
 }
 
 const fileOf = (day: string) =>
@@ -360,13 +367,13 @@ describe('a day of History in the folder', () => {
 });
 
 describe('removing from History', () => {
-  test('stopped after the day’s deletion is noted, with the session still in the database: the next start removes it', async () => {
+  test('stopped after the day’s deletion is noted: the next start finishes it, and the session doesn’t come back', async () => {
     const first = run();
     await first.inStep.start();
     const a = input();
     first.store.save(a);
     await settle(first);
-    // The run stops just before the database takes it out: its store
+    // The run stops just before the database deletes the day: its store
     // refuses, as a stopped core would never get there.
     const stopping = run({
       over: (store) => {
@@ -379,12 +386,14 @@ describe('removing from History', () => {
     });
     await stopping.inStep.start();
     await settle(stopping);
-    await assert.rejects(stopping.history.removeSession(a.id));
+    await stopping.history.removeSession(a.id);
+    assert.equal(stopping.store.get(a.id), null, 'gone from History at once');
+    await settle(stopping);
     const note = JSON.parse(
       await readFile(path.join(notes, REMOVING_FILE), 'utf8'),
     ) as { items: Record<string, string[]> };
     assert.deepEqual(note.items, { history: [today()] });
-    assert.ok(stopping.store.get(a.id), 'still in the database');
+    assert.equal(await exists(fileOf(today())), true);
 
     const next = run();
     await next.inStep.start();
@@ -503,6 +512,56 @@ describe('a day compared as a whole', () => {
     );
     assert.ok(second.store.get(a.id), 'taken in here too');
     assert.ok(second.store.get(b.id));
+  });
+  test('removing this Mac’s only session of a day before the comparison: the folder’s other sessions of it stay', async () => {
+    const first = run();
+    await first.inStep.start();
+    const a = input();
+    const b = input();
+    first.store.save(a);
+    first.store.save(b);
+    await settle(first);
+
+    const second = run({ db: path.join(base, 'fresh.db') });
+    const c = input();
+    second.store.save(c);
+    await second.history.removeSession(c.id);
+    await second.inStep.start();
+    await settle(second);
+    await settle(second);
+    assert.deepEqual(
+      [...((await idsIn(today())) ?? [])].sort(),
+      [a.id, b.id].sort(),
+    );
+    assert.ok(second.store.get(a.id), 'taken in here');
+    assert.equal(second.store.get(c.id), null);
+  });
+
+  test('removing this Mac’s only session of a day once started: the folder’s other sessions stay, and the day goes once all are removed', async () => {
+    const first = run();
+    await first.inStep.start();
+    const a = input();
+    first.store.save(a);
+    await settle(first);
+
+    // A second Mac whose database lacks A until its first comparison.
+    const second = run({ db: path.join(base, 'fresh.db') });
+    const c = input();
+    second.store.save(c);
+    await second.inStep.start();
+    await settle(second);
+    await second.history.removeSession(c.id);
+    await settle(second);
+    await settle(second);
+    assert.deepEqual(await idsIn(today()), [a.id]);
+    assert.ok(second.store.get(a.id), 'taken in here');
+    assert.equal(second.store.get(c.id), null);
+
+    await second.history.removeSession(a.id);
+    await settle(second);
+    await settle(second);
+    assert.equal(await exists(fileOf(today())), false);
+    assert.equal(second.store.get(a.id), null);
   });
 });
 

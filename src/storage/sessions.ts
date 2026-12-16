@@ -700,23 +700,6 @@ export class SessionStore {
   }
 
   /**
-   * Notes that the person is removing session `id`, as the last of its
-   * day: it stays until the day's deletion takes it out (removeInDay),
-   * which a stop may leave for the next start. Not counted or told, as
-   * nothing in History changed yet. Gives its day, or null where there is
-   * no such session.
-   */
-  markRemoving(id: string): string | null {
-    const day = this.dayOfSession(id);
-    if (day === null) return null;
-    this.counted(
-      () => this.noteRemoved(id, day),
-      () => false,
-    );
-    return day;
-  }
-
-  /**
    * Deletes, of the sessions that began on `day`, those the person removed
    * and any from before History was last cleared: never one made since.
    * True when any was there. Counted, and not told: it is the deletion of

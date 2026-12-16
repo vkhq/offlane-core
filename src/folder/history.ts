@@ -16,10 +16,12 @@
 //
 // A session removed by the person is noted in the database, in the same
 // write that removes it, and never taken back in from the folder; the note
-// goes once the folder's copy no longer holds it. When it was the day's
-// last, it is noted before the day is deleted through FolderInStep, so a
-// stop at any point is finished at the next start, which takes out exactly
-// the sessions noted. Clearing
+// goes once the folder's copy no longer holds it. A removal never deletes a
+// day by itself: it is a change of the day, which the owner saves like any
+// other, compared as a whole first. Only when nothing is left of the day
+// after that, here or in the folder's copy, is it deleted through
+// FolderInStep, so a day still holding sessions this Mac hasn't taken in
+// yet is never deleted for a removal. Clearing
 // History deletes every day, and the database keeps when it was cleared:
 // a session from before that is never taken back in, and a day file still
 // holding one, say one the folder held while its disk was away, is
@@ -55,7 +57,7 @@ export interface HistoryInFolderDeps {
     | 'countInDay'
     | 'inDay'
     | 'removeInDay'
-    | 'markRemoving'
+    | 'removedIn'
     | 'forgetRemoved'
     | 'takeIn'
     | 'remove'
@@ -92,8 +94,12 @@ export class HistoryInFolder implements ListedKind {
   #joined: HistoryJoin | null = null;
   /** The days in what History's pages were last told of. */
   #listed = new Set<string>();
-  /** Clearing the folder's copy, after the database was cleared. */
-  #clearing: Promise<void> = Promise.resolve();
+  /** Deletions of days from the folder under way: clearing it, after the
+   *  database was cleared, and days left with nothing by removals. */
+  #deleting: Promise<void> = Promise.resolve();
+  /** Days whose comparison with the folder's copy failed just now: never
+   *  deleted until one has been made. */
+  #unmerged = new Set<string>();
 
   constructor(deps: HistoryInFolderDeps) {
     this.#deps = deps;
@@ -141,35 +147,15 @@ export class HistoryInFolder implements ListedKind {
   }
 
   /**
-   * Removes one session the person removed. Its day's file is saved again
-   * without it, or deleted when it was the day's last.
+   * Removes one session the person removed. It goes from the database at
+   * once, noted in the same write; the database tells the folder its day
+   * changed, as with any change. The day is then saved again without it,
+   * compared as a whole first, and deleted only when nothing else is left
+   * of it, here or in the folder's copy.
    */
-  async removeSession(id: string): Promise<void> {
-    const { store } = this.#deps;
-    const joined = this.#joined;
-    const day = store.dayOfSession(id);
-    if (!joined || day === null || store.countInDay(day) > 1) {
-      // Told to the folder by the database, as any change is.
-      store.remove(id);
-      return;
-    }
-    // Noted with the working copy before the day's deletion is: a stop
-    // after it is finished at the next start, which then knows which
-    // sessions to take out.
-    store.markRemoving(id);
-    try {
-      await joined.inStep.deleted(KIND, day);
-    } catch (error) {
-      // It is still deleted from the folder in a moment: only a stop before
-      // then would keep it there. Any other fault is left noted on this
-      // Mac, and finished at the next start.
-      if (!(error instanceof DeletionNotNoted)) throw error;
-      this.#log('A removal from History couldn’t be noted on this Mac.');
-    }
-    // Passed by, as the folder's work had stopped: the person still asked
-    // for it to go.
-    if (store.dayOfSession(id) !== null) store.remove(id);
-    this.#keepIfMadeSince(joined, day);
+  removeSession(id: string): Promise<void> {
+    this.#deps.store.remove(id);
+    return Promise.resolve();
   }
 
   /**
@@ -185,9 +171,9 @@ export class HistoryInFolder implements ListedKind {
     this.#deps.changed();
     const joined = this.#joined;
     if (!joined) return {};
-    // After any clearing still under way, so a day is never deleted twice
+    // After any deletion still under way, so a day is never deleted twice
     // at once.
-    this.#clearing = this.#clearing
+    this.#deleting = this.#deleting
       .then(() => this.#deleteDays(joined, days))
       .catch(() => {
         this.#log('History couldn’t be cleared from the Offlane folder yet.');
@@ -195,9 +181,9 @@ export class HistoryInFolder implements ListedKind {
     return { note: CLEARED_IN_FOLDER };
   }
 
-  /** Settles once the folder's copy has been told of every clearing. */
+  /** Settles once the folder's copy has been told of every deletion. */
   idle(): Promise<void> {
-    return this.#clearing;
+    return this.#deleting;
   }
 
   // ---- As a kind of the folder
@@ -208,6 +194,10 @@ export class HistoryInFolder implements ListedKind {
 
   async read(day: string): Promise<WorkingItem | null> {
     const { sessions, files } = this.#deps.store.inDay(day);
+    if (sessions.length === 0) {
+      this.#emptied(day);
+      return null;
+    }
     const saved = dayToSave(sessions, files, this.#roots());
     if (!saved) return null;
     if (saved.leftOut > 0) {
@@ -220,16 +210,23 @@ export class HistoryInFolder implements ListedKind {
 
   /**
    * A day read from the folder, checked. A day is compared as a whole: when
-   * this Mac has the day too, the sessions the folder holds and the working
-   * copy lacks, that the person didn't remove, are taken in now, before the
-   * owner writes the day from the working copy, so none is lost. Removals
-   * the folder's copy no longer holds are let go.
+   * this Mac has the day too, or removed sessions of it, the sessions the
+   * folder holds and the working copy lacks, that the person didn't
+   * remove, are taken in now, before the owner writes the day from the
+   * working copy or finds nothing left of it, so none is lost. Removals the
+   * folder's copy no longer holds are let go.
    */
   check(day: string, value: Readonly<Fields>): Fields | null {
     const checked = checkDay(day, value, checkMeta);
     const { store } = this.#deps;
-    if (!checked || !this.#joined || store.countInDay(day) === 0) {
-      // A day this Mac hasn't is taken in whole, after a snapshot.
+    this.#unmerged.delete(day);
+    if (
+      !checked ||
+      !this.#joined ||
+      (store.countInDay(day) === 0 && store.removedIn(day).length === 0)
+    ) {
+      // A day this Mac hasn't, and removed nothing of, is taken in whole,
+      // after a snapshot.
       return checked;
     }
     try {
@@ -241,14 +238,16 @@ export class HistoryInFolder implements ListedKind {
       const { added } = store.takeIn(sessions, files);
       if (added > 0) {
         this.#tellPages();
-        // Saved again with them, should the owner be deleting the day.
+        // Saved again with them, after the write under way.
         this.#joined.inStep.changed(KIND, day).catch(() => {
           this.#log('A change to History couldn’t be noted for the folder.');
         });
       }
     } catch {
       // Not taken in now: the day's file is left as it is, as damaged, and
-      // tried again at the next comparison.
+      // tried again at the next comparison. It is never deleted meanwhile,
+      // as what it holds wasn't seen.
+      this.#unmerged.add(day);
       this.#log('A day of History couldn’t be compared with the folder.');
       return null;
     }
@@ -321,9 +320,8 @@ export class HistoryInFolder implements ListedKind {
     return this.#deps.store.changeCount();
   }
 
-  /** Deletes a day: the sessions the person removed as its last, noted in
-   *  the database, and any from before History was cleared. Never one
-   *  made since. */
+  /** Deletes a day: any of its sessions the person removed and still
+   *  here, and any from before History was cleared. Never one made since. */
   async remove(day: string): Promise<void> {
     this.#deps.store.removeInDay(day);
   }
@@ -351,6 +349,38 @@ export class HistoryInFolder implements ListedKind {
         // Saved after its wait all the same.
       }
     }
+  }
+
+  /**
+   * The owner found nothing here of a day it was saving, once compared
+   * with the folder's copy. When the person removed sessions of it, the
+   * day truly is empty now, and is deleted from the folder; otherwise it
+   * was never this Mac's to delete. Not waited for, as this runs within
+   * the owner's own work.
+   */
+  #emptied(day: string): void {
+    const failed = this.#unmerged.delete(day);
+    const joined = this.#joined;
+    const { store } = this.#deps;
+    if (failed || !joined || store.removedIn(day).length === 0) return;
+    this.#deleting = this.#deleting
+      .then(async () => {
+        // Made again meanwhile: saved, not deleted.
+        if (store.countInDay(day) > 0) return;
+        try {
+          await joined.inStep.deleted(KIND, day);
+        } catch (error) {
+          // Not noted: it is still deleted in a moment, and a stop first
+          // leaves the day changed, which the next comparison settles.
+          if (!(error instanceof DeletionNotNoted)) {
+            this.#log('A day of History couldn’t be deleted from the folder.');
+          }
+        }
+        this.#keepIfMadeSince(joined, day);
+      })
+      .catch(() => {
+        this.#log('A day of History couldn’t be deleted from the folder.');
+      });
   }
 
   async #deleteDays(joined: HistoryJoin, days: readonly string[]) {
