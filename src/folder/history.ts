@@ -57,6 +57,7 @@ import type { PlaceRoots } from '../../shared/folder/places';
 import { checkMeta } from '../methods/sessions';
 import type { HistoryChange, SessionStore } from '../storage/sessions';
 import type { FolderInStep, ListedKind, SearchList } from './inStep';
+import { checkFolder } from './place';
 import { DeletionNotNoted, filePath, type WorkingItem } from './saver';
 
 const KIND = 'history' satisfies Kind;
@@ -486,16 +487,24 @@ export class HistoryInFolder implements ListedKind {
     const { store } = this.#deps;
     try {
       if (store.clearedAt(joined.folderId) === null) return;
+      // A file is gone only from a folder that is there and is the same
+      // one: with its disk unplugged, or another in its place, every file
+      // looks gone, and the days it still holds would come back.
+      if (!(await isThere(joined))) return;
+      const gone: string[] = [];
       for (const day of store.clearedDays(joined.folderId)) {
         const relative = filePath(KIND, day);
         if (!relative) continue;
-        const gone = await lstat(
+        const missing = await lstat(
           path.join(joined.folder, ...relative.split('/')),
         )
           .then(() => false)
           .catch((error: NodeJS.ErrnoException) => error.code === 'ENOENT');
-        if (gone) store.clearedDay(joined.folderId, day, false);
+        if (missing) gone.push(day);
       }
+      // Asked again, so a folder lost while looking lets go of nothing.
+      if (gone.length === 0 || !(await isThere(joined))) return;
+      for (const day of gone) store.clearedDay(joined.folderId, day, false);
     } catch {
       this.#log('A cleared day of History couldn’t be noted.');
     }
@@ -526,4 +535,10 @@ export class HistoryInFolder implements ListedKind {
       // A log that fails is never History's problem.
     }
   }
+}
+
+/** Whether the folder joined is where it was, and is the same folder. */
+async function isThere(joined: HistoryJoin): Promise<boolean> {
+  const found = await checkFolder(joined.folder);
+  return found.state === 'ready' && found.id === joined.folderId;
 }

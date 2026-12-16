@@ -16,6 +16,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   stat,
   writeFile,
@@ -793,6 +794,32 @@ describe('clearing History', () => {
     // Cleared while the folder couldn't be told: as after a stop.
     first.store.clear(folderId);
     assert.equal(await exists(fileOf(today())), true);
+
+    const second = run();
+    await second.inStep.start();
+    await settle(second);
+    await settle(second);
+    assert.equal(second.store.get(a.id), null, 'not taken back in');
+    assert.equal(await exists(fileOf(today())), false);
+  });
+
+  test('the folder out of reach meanwhile: its days aren’t taken for cleared, and nothing comes back', async () => {
+    const first = run();
+    await first.inStep.start();
+    const a = input();
+    first.store.save(a);
+    await settle(first);
+    // Cleared while the folder couldn't be told: as after a stop.
+    first.store.clear(folderId);
+    const stopping = first.saver.stop();
+    first.clock.advance(QUIT_SAVE_MS);
+    await stopping;
+    // Its disk unplugged, and History listed meanwhile.
+    const away = `${root}-away`;
+    await rename(root, away);
+    await first.history.list();
+    assert.notEqual(first.store.clearedAt(folderId), null, 'still kept');
+    await rename(away, root);
 
     const second = run();
     await second.inStep.start();

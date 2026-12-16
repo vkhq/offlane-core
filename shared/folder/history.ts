@@ -13,8 +13,9 @@
 // - Never saved: a password typed in a tool (taken out before a session is
 //   kept at all), work under way (a run still going or paused), and what a
 //   rename would undo (kept only with the tool's own results).
-// - A large picture is left out, and made again on the Mac that takes the
-//   day in, so a day's file stays small.
+// - A large picture is left out, so a day's file stays small. The Mac that
+//   takes the day in never makes one from the paths it names: whoever wrote
+//   the folder chose them.
 //
 // No Electron, Node or React imports.
 import type { Fields } from './envelope';
@@ -35,7 +36,7 @@ export const MAX_DAY_FILES = 50_000;
  *  an item's file may be (MAX_ITEM_BYTES), with room for its envelope. */
 export const DAY_BUDGET = 3_500_000;
 /** The largest picture of a session that is saved with it. A larger one is
- *  left out, and made again from what the session worked on. */
+ *  left out, and the session shows none on the Mac that takes it in. */
 export const MAX_SAVED_PICTURE = 128 * 1024;
 /** The longest state a session may have, as a page saves it. */
 export const MAX_STATE = 8 * 1024 * 1024;
