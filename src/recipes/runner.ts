@@ -86,6 +86,9 @@ export interface RecipeRunnerDeps {
   /** Whether a folder is one Offlane deletes files from by itself (its
    *  captures): never saved beside, as a tool's own run isn't. */
   cleared?: (dir: string) => boolean;
+  /** Whether a folder is where Offlane keeps what is pasted or recorded
+   *  for a while: never saved beside, as a tool's own run isn't. */
+  temporary?: (dir: string) => boolean;
   /** Whether a folder is in Offlane's own part of its folder, where no
    *  recipe saves. None is without it. */
   inOfflaneSupport?: (dir: string) => boolean;
@@ -111,7 +114,7 @@ export interface RecipeRunnerDeps {
  *  file (see SavedAway). */
 export type RecipeSavedAway = Extract<
   SavedAway,
-  'setting' | 'cleared' | 'unwritable'
+  'setting' | 'temporary' | 'cleared' | 'unwritable'
 >;
 
 /** Where a run's results would go, for one of its files (see savesTo):
@@ -637,6 +640,10 @@ export class RecipeRunner extends EventEmitter<{
     // in Offlane's own part of its folder; else in the save folder, as a
     // tool's own run does.
     if (!beside) return { dir: this.deps.saveDir(), why: 'setting' };
+    // Kept only a while, and the result with it.
+    if (this.deps.temporary?.(dir)) {
+      return { dir: this.deps.saveDir(), why: 'temporary' };
+    }
     // The person may look for it beside the capture: they are told, as a
     // tool's own run tells them.
     if (this.deps.cleared?.(dir)) {

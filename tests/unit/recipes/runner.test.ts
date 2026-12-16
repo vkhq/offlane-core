@@ -735,6 +735,27 @@ describe('where a run would save, asked before it starts', () => {
     );
   });
 
+  test('never beside what is pasted or recorded, there for a while', async () => {
+    for (const end of [
+      { save: 'beside' },
+      { save: 'settings' },
+    ] as Recipe['end'][]) {
+      const t = setup({
+        savePlace: () => 'beside',
+        temporary: (dir) => path.basename(dir) === 'Inbox',
+      });
+      const [a] = t.given('a.pdf');
+      const made = recipe([step('compress-pdf')], end);
+      assert.deepEqual(t.runner.savesTo(made, [a]), [
+        { input: a, to: 'download-folder', why: 'temporary' },
+      ]);
+      // And the run itself does as it was told.
+      await t.run(made, [a]);
+      assert.deepEqual(filesIn(t.inbox), ['a.pdf']);
+      assert.deepEqual(filesIn(t.save), ['a-compress-pdf.pdf']);
+    }
+  });
+
   test('a recipe that joins its files saves them where the first one’s go', () => {
     const { runner, given, inbox } = setup({ cleared: () => false });
     const other = path.join(path.dirname(inbox), 'Other');

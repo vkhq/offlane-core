@@ -805,6 +805,10 @@ export function composeCore(options: ComposeOptions): Core {
   // deleted with everything beside them.
   const captureFolder = path.join(userData, 'captures');
   const inCaptures = inFolder(captureFolder);
+  // What is pasted or recorded is kept in the temporary folder a while:
+  // never saved beside, by a tool's run or a recipe's.
+  const keptAWhile = (dir: string) =>
+    isInside(dir, tmpdir()) || isInside(dir, realpathSync(tmpdir()));
 
   // Which Offlane folder is in use, for every part that keeps out of it:
   // none until the folder's owner is started and says where it is.
@@ -823,8 +827,7 @@ export function composeCore(options: ComposeOptions): Core {
     savePlace: () => launcher?.store.getSettings().saveResults ?? 'folder',
     // What is pasted or recorded is kept in the temporary folder a while:
     // never saved beside.
-    temporary: (dir) =>
-      isInside(dir, tmpdir()) || isInside(dir, realpathSync(tmpdir())),
+    temporary: keptAWhile,
     // What is saved beside a capture or a recording would be deleted with
     // it: saved in the save folder instead, as the job then says.
     cleared: inCaptures,
@@ -1954,6 +1957,7 @@ export function composeCore(options: ComposeOptions): Core {
         recipeTools,
         getSaveFolder: () => settings.get().downloadDir,
         cleared: inCaptures,
+        temporary: keptAWhile,
         offlaneFolder,
         // Its commands ask the folder's service, made just below, only once
         // they are run or the panel shows.

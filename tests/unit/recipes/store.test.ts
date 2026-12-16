@@ -588,9 +588,11 @@ describe('where a kept recipe’s run would save, asked before it starts', () =>
     const dir = path.join(root, `targets-${(dirs += 1)}`);
     const inbox = path.join(dir, 'Inbox');
     const captures = path.join(dir, 'captures');
+    const temp = path.join(dir, 'Temp');
     const work = path.join(dir, 'work');
     mkdirSync(inbox, { recursive: true });
     mkdirSync(captures);
+    mkdirSync(temp);
     const setting = { place };
     let save = '';
     const runner = new RecipeRunner({
@@ -606,6 +608,7 @@ describe('where a kept recipe’s run would save, asked before it starts', () =>
       saveDir: () => save,
       savePlace: () => setting.place,
       cleared: (folder) => folder === captures,
+      temporary: (folder) => folder === temp,
     });
     const t = setUp(undefined, runner);
     save = t.saved;
@@ -617,7 +620,7 @@ describe('where a kept recipe’s run would save, asked before it starts', () =>
     const keep = async (end: Recipe['end']) =>
       (await t.call<Answer>('recipes.save', { recipe: made({ end }) })).recipe
         .id;
-    return { ...t, dir, inbox, captures, work, setting, file, keep };
+    return { ...t, dir, inbox, captures, temp, work, setting, file, keep };
   }
 
   test('by each Results choice, and Save Results for Settings', async () => {
@@ -666,6 +669,23 @@ describe('where a kept recipe’s run would save, asked before it starts', () =>
           { input: recording, to: 'download-folder', why: 'recording' },
         ],
         summary: 'mixed',
+      },
+    );
+  });
+
+  test('what is pasted or recorded goes to the save folder, saying so', async () => {
+    const t = withRunner('beside');
+    const pasted = t.file(t.temp, 'Pasted.png', 't1');
+    const voice = t.file(t.temp, 'Recording.m4a', 't2');
+    const id = await t.keep({ save: 'beside' });
+    assert.deepEqual(
+      await t.call('recipes.saveTargets', { id, files: [pasted, voice] }),
+      {
+        items: [
+          { input: pasted, to: 'download-folder', why: 'pasted' },
+          { input: voice, to: 'download-folder', why: 'recording' },
+        ],
+        summary: 'download-folder',
       },
     );
   });

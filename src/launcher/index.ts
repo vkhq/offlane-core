@@ -785,6 +785,9 @@ export interface LauncherServiceDeps {
   /** Whether a folder is one Offlane deletes files from by itself (its
    *  captures): a recipe's results are never saved beside them. */
   cleared?: (dir: string) => boolean;
+  /** Whether a folder is where Offlane keeps what is pasted or recorded
+   *  for a while: a recipe's results are never saved beside them. */
+  temporary?: (dir: string) => boolean;
   /** The Offlane folder in use, which recipes, folder rules and Disk Tidy
    *  keep out of. File search lists its results, and leaves out what
    *  Offlane writes in it. */
@@ -3492,6 +3495,7 @@ export function createLauncherService(
     saveDir: deps.getSaveFolder,
     savePlace: () => store.getSettings().saveResults ?? 'folder',
     ...(deps.cleared && { cleared: deps.cleared }),
+    ...(deps.temporary && { temporary: deps.temporary }),
     inOfflaneSupport: (dir) => deps.offlaneFolder?.inSupport(dir) ?? false,
     look: async (file) => {
       const info = await lstat(file).catch(() => null);
