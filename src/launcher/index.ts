@@ -74,6 +74,7 @@ import {
 import {
   type Launch,
   type LaunchMac,
+  type Values,
   withLanguages,
 } from '../../shared/launcher/launch';
 import { checkMoveKeys } from '../../shared/launcher/moveKeys';
@@ -6189,6 +6190,14 @@ export function createLauncherService(
             download: (id) => deps.manager.get(id),
           })[0],
         valuesOf: (row, known) => valuesOf(row, known, { quickRuns, launches }),
+        // What the run that made a file offers next, from the queue's own
+        // record of it: none for a download.
+        nextOf: (ref) => {
+          if (ref.source !== 'tool') return [];
+          const ran = deps.tools.ranWith(ref.jobId);
+          const next = ran && launches.get(ran.toolId)?.next;
+          return next ? next(ran.values as Values) : [];
+        },
         learn: (given2, signal) =>
           Promise.all(
             given2.map((file, at) =>

@@ -8,7 +8,7 @@ import type { CantRun } from './cantRun';
 import type { ToolInfo } from './fileTools';
 import { commonKind, type HeldFacts, type HeldRow, kindCounts } from './held';
 import { heldRows } from './heldRows';
-import type { Launch } from './launch';
+import type { Launch, NextStep } from './launch';
 import { pinRows } from './pins';
 
 /** What the rows for files are worked out from. */
@@ -40,13 +40,15 @@ export interface FileRowsDeps {
  * The rows of tools offered for files of these kinds, with ids good for
  * `holdId` alone: those that take them all, and, of several kinds, those
  * that take the files of each kind alone. Only the tools' rows: what is
- * done to a file itself (Open, Reveal) is the launcher's own.
+ * done to a file itself (Open, Reveal) is the launcher's own. What the run
+ * that made them offers next (`first`) comes before the rest.
  */
 export function rowsForFiles(
   holdId: string,
   kinds: readonly FileKind[],
   facts: readonly HeldFacts[],
   deps: FileRowsDeps,
+  first: readonly NextStep[] = [],
 ): HeldRow[] {
   const kind = commonKind(kinds);
   // Each file's name, as a tool that reads documents takes only those it
@@ -74,6 +76,7 @@ export function rowsForFiles(
     launchOf: (toolId) => deps.launchOf?.(toolId),
     used: deps.usedFor?.(kind),
     last: deps.lastFor?.(kind),
+    first,
     detailOf: (toolId) => deps.detailOf?.(toolId),
     missingToolkit: (toolId, names) =>
       deps.missingToolkit?.(toolId, names) ?? null,

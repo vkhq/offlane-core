@@ -667,6 +667,19 @@ export class ToolQueue extends EventEmitter<{
     }
   }
 
+  /**
+   * The tool a finished job ran and the values it ran with, for what to
+   * offer next for what it made. A run kept from before the core last
+   * started has no values: they aren't written down.
+   */
+  ranWith(
+    id: string,
+  ): { toolId: string; values: Readonly<Record<string, unknown>> } | undefined {
+    const entry = this.entries.get(id);
+    if (entry?.job.status !== 'done') return undefined;
+    return { toolId: entry.job.toolId, values: { ...entry.values } };
+  }
+
   /** Full paths of a finished job's outputs. */
   outputsOf(id: string): string[] {
     const entry = this.entries.get(id);

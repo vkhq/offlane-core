@@ -3,7 +3,9 @@ import { defineLaunch, needsPassword } from '../../launch';
 
 // A picture or a PDF is enough: its text is read in the language the Mac
 // finds and saved in the format last chosen. A locked PDF opens the tool,
-// for its password to be typed there.
+// for its password to be typed there. A searchable copy is what a scan
+// needs before it is converted, so Convert PDF to Word is offered first
+// for it.
 export default defineLaunch({
   kind: 'instant',
   action: 'Extract Text',
@@ -11,4 +13,8 @@ export default defineLaunch({
   remember: ['format', 'keepLineBreaks'],
   detail: (values) => String(values.format),
   needsPage: needsPassword,
+  next: (values) =>
+    values.format === 'Searchable PDF'
+      ? [{ toolId: 'convert-pdf', choice: 'word' }]
+      : [],
 });

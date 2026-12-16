@@ -35,6 +35,7 @@ import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
 import { localOwner } from '../../shared/core/owner';
 import type { Capabilities } from '../../shared/helper/protocol';
 import type { MacState } from '../../shared/helper/reasons';
+import type { Values } from '../../shared/launcher/launch';
 import { type PdfJob, checkJob } from '../../shared/pdf/jobs';
 import {
   MAX_SEARCH_CHARS,
@@ -55,6 +56,7 @@ import {
 } from '../../shared/pdf/searchable';
 import { type ToolJob, defaultValues } from '../../shared/tools';
 import handler, { saveAs } from '../../tools/text/extract-text/handler';
+import launch from '../../tools/text/extract-text/launch';
 import { options } from '../../tools/text/extract-text/options';
 import * as made from './pdf/documents';
 
@@ -616,7 +618,13 @@ describe('Extract Text, saving a searchable PDF', () => {
         queue.on('job-updated', check);
         check();
       });
-      return { job: ended, outputs: queue.outputsOf(job.id), jobs, progress };
+      return {
+        job: ended,
+        outputs: queue.outputsOf(job.id),
+        jobs,
+        progress,
+        ranWith: queue.ranWith(job.id),
+      };
     } finally {
       helper.stop();
     }
@@ -624,7 +632,13 @@ describe('Extract Text, saving a searchable PDF', () => {
 
   test('scanned pages are recognized and their text written into a copy', async () => {
     const { input, save, log } = setup(await made.scan(2));
-    const { job, outputs, jobs, progress } = await extract(input, save, log);
+    const {
+      job,
+      outputs,
+      jobs,
+      progress,
+      ranWith: ran,
+    } = await extract(input, save, log);
     assert.equal(job.status, 'done', job.error ?? '');
     assert.deepEqual(
       outputs.map((one) => path.basename(one)),
@@ -648,6 +662,13 @@ describe('Extract Text, saving a searchable PDF', () => {
       assert.ok(near(lines[1].box, [0.1, 0.25, 0.6, 0.1]));
     }
     assert.deepEqual(await pixels(copy), await pixels(readFileSync(input)));
+    // What it makes goes on to Convert PDF to Word, which needs its text.
+    assert.ok(ran);
+    assert.equal(ran.toolId, 'extract-text');
+    assert.equal(ran.values.format, 'Searchable PDF');
+    assert.deepEqual(launch.next?.(ran.values as Values), [
+      { toolId: 'convert-pdf', choice: 'word' },
+    ]);
     // The person's file is as it was.
     assert.deepEqual(readFileSync(input), Buffer.from(await made.scan(2)));
     // Progress only goes forward.

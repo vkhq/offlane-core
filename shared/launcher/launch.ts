@@ -27,6 +27,17 @@ export type { HeldFacts } from './held';
 /** A tool's option values, by key. */
 export type Values = Record<string, SettingValue>;
 
+/** A row offered first for what a run made: a tool, and the choice of it
+ *  to run, if it has choices. */
+export interface NextStep {
+  toolId: string;
+  choice?: string;
+}
+
+/** Whether two steps name the same row. */
+export const sameStep = (a: NextStep, b: NextStep) =>
+  a.toolId === b.toolId && a.choice === b.choice;
+
 /** One choice a tool offers as a row of its own: "Convert to MP3". */
 export interface LaunchChoice {
   /** Stable: it is in row ids and in what the launcher learns. */
@@ -80,6 +91,10 @@ export interface Launch {
   detail?: (values: Values) => string | null;
   /** Option keys worth remembering between runs. */
   remember?: string[];
+  /** What is offered first for the files a run of it with these values
+   *  made: Extract Text's searchable copy of a scan goes on to Convert PDF
+   *  to Word, which needs the text it gave. */
+  next?: (values: Values) => readonly NextStep[];
   /** Why it can't be done to this file (a codec it can't read), or null. */
   refuses?: (facts: HeldFacts) => string | null;
   /** Why it can't run on this file until the person gives something only

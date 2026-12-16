@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The rows of tools offered for files dropped or pasted on the main
 // window's Home or History: the same rows the launcher offers when it holds
-// them (rowsForFiles), each with the values its tool opens with. Nothing
+// them (rowsForFiles), each with the values its tool opens with; for what
+// runs made, what those runs offer next comes first. Nothing
 // is held and nothing is kept: the files are named by the preload's paths
 // or by tokens main handed out, and are forgotten once answered. No
 // Electron import, so unit tests can load it.
@@ -24,7 +25,12 @@ import {
   commonKind,
 } from '../../shared/launcher/held';
 import { namedFacts } from '../../shared/launcher/heldRows';
-import type { Launch, Values } from '../../shared/launcher/launch';
+import {
+  type Launch,
+  type NextStep,
+  sameStep,
+  type Values,
+} from '../../shared/launcher/launch';
 import type { OutputRef } from '../../shared/tools';
 import {
   type GivenFile,
@@ -42,6 +48,10 @@ export interface WindowActionsDeps {
   /** What a run or a download made, from main's own records; throws for
    *  one it has no record of. */
   outputPath?: (ref: unknown) => string;
+  /** What the run that made an output offers next (see Launch.next), from
+   *  main's own records: none for a download, or a run it has no record
+   *  of. */
+  nextOf?: (ref: OutputRef) => readonly NextStep[];
   /** The values a row's tool opens with, as a run of it would use. */
   valuesOf: (row: HeldRow, facts: HeldFacts | undefined) => Values | undefined;
   /** What is learnt of the files, until `signal` aborts; what isn't known
@@ -106,8 +116,16 @@ export async function resolveGiven(
   given: unknown,
   deps: Pick<WindowActionsDeps, 'filePath' | 'outputPath' | 'stat'>,
 ): Promise<string[]> {
+  return resolveChecked(checkGiven(given), deps);
+}
+
+/** The paths of the files given, once checked (see resolveGiven). */
+async function resolveChecked(
+  given: readonly GivenFile[],
+  deps: Pick<WindowActionsDeps, 'filePath' | 'outputPath' | 'stat'>,
+): Promise<string[]> {
   const { stat = statFile } = deps;
-  const paths = checkGiven(given).map((one) => {
+  const paths = given.map((one) => {
     if ('path' in one) return one.path;
     if ('output' in one) {
       if (!deps.outputPath) throw new Error('Not a file');
@@ -126,6 +144,30 @@ export async function resolveGiven(
     }),
   );
   return paths;
+}
+
+/**
+ * What is offered first for the files given: what the runs that made them
+ * all offer next, as far as every one of them offers it. None when any of
+ * them wasn't made by a run. Only an offer, so a run whose offer can't be
+ * told offers nothing, rather than failing the rows.
+ */
+export function nextFor(
+  given: readonly GivenFile[],
+  nextOf: WindowActionsDeps['nextOf'],
+): NextStep[] {
+  if (!nextOf || given.length === 0) return [];
+  const offers = given.map((one): readonly NextStep[] => {
+    if (!('output' in one)) return [];
+    try {
+      return nextOf(one.output);
+    } catch {
+      return [];
+    }
+  });
+  return offers[0].filter((step) =>
+    offers.every((offer) => offer.some((other) => sameStep(step, other))),
+  );
 }
 
 /** A tool job's id, as the queue makes them. */
@@ -177,7 +219,8 @@ export async function actionsFor(
   deps: WindowActionsDeps,
 ): Promise<WindowActions> {
   const { kindsOf = lookedKinds } = deps;
-  const paths = await resolveGiven(given, deps);
+  const checked = checkGiven(given);
+  const paths = await resolveChecked(checked, deps);
   const kinds = await kindsOf(paths);
   const named = paths.map((file, at) =>
     namedFacts(path.basename(file), kinds[at] ?? 'file'),
@@ -194,7 +237,13 @@ export async function actionsFor(
   const facts = named.map((name, at) => learnt[at] ?? name);
   const holdId = randomBytes(9).toString('base64url');
   // Dimmed where what was learnt shows a row can't help, as in the launcher.
-  const rows = rowsForFiles(holdId, kinds, facts, deps.rows);
+  const rows = rowsForFiles(
+    holdId,
+    kinds,
+    facts,
+    deps.rows,
+    nextFor(checked, deps.nextOf),
+  );
   const kind = commonKind(kinds);
   return {
     label: displayName(

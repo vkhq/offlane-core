@@ -452,6 +452,34 @@ describe('what was done before', () => {
     assert.deepEqual(converts(pdf({})), ['Convert PDF to Word']);
   });
 
+  test('what the run that made a PDF offers next comes before what was done last', () => {
+    const rows = heldRows({
+      holdId: 'h1',
+      kind: 'pdf',
+      count: 1,
+      tools: toolsForKinds(['pdf'], ready, [], {}, 0),
+      launchOf: (id) => launches.get(id),
+      facts: [namedFacts('Scan-searchable.pdf', 'pdf')],
+      used: {
+        'convert-pdf': 2,
+        'convert-pdf:powerpoint': 2,
+        'compress-pdf': 1,
+      },
+      last: 'compress-pdf',
+      first: [{ toolId: 'convert-pdf', choice: 'word' }],
+    });
+    const before = rows.filter(({ typed }) => !typed);
+    assert.equal(before[0].title, 'Convert PDF to Word');
+    // It takes the tool's first place from the format used most.
+    assert.ok(
+      rows.findIndex(({ choice }) => choice === 'powerpoint') >
+        rows.findIndex(({ choice }) => choice === 'word'),
+    );
+    // What was done last is still selected where it is.
+    assert.equal(before.find(({ last }) => last)?.title, 'Compress PDF');
+    assert.ok(before.length <= MAX_ROWS);
+  });
+
   test('a tool used last comes first, its own row selected', () => {
     const rows = audio({ used: { 'trim-audio': 1 }, last: 'trim-audio' });
     const adjust = rows.filter(({ section }) => section === 'adjust');
