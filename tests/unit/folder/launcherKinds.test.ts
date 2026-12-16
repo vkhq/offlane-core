@@ -32,6 +32,7 @@ import { FolderCatalogue } from '../../../src/folder/catalogue';
 import { FolderError } from '../../../src/folder/disk';
 import { FolderInStep } from '../../../src/folder/inStep';
 import {
+  type DiskLook,
   LauncherKinds,
   type LauncherKind,
   TIMES_FILE,
@@ -128,6 +129,8 @@ async function run(
     wrap?: (writer: FolderWriter) => FolderWriter;
     /** Called before anything joins: to watch the store from the start. */
     before?: (store: LauncherStore, kinds: LauncherKinds) => void;
+    /** How the disk is looked at, in place of the disk itself. */
+    disk?: DiskLook;
   } = {},
 ) {
   await mkdir(on.home, { recursive: true });
@@ -162,6 +165,7 @@ async function run(
     notes: on.notes,
     now: clock.now,
     shown: (kind) => shown.push(kind),
+    ...(more.disk && { disk: more.disk }),
   });
   runs.push({ saver, clock, kinds, store });
   more.before?.(store, kinds);
@@ -758,7 +762,7 @@ describe('quicklinks from the folder that would run something', () => {
     assert.deepEqual(two.store.quicklinks(), []);
   });
 
-  test('what would run is held until approved, on each Mac', async () => {
+  test('every file, and every app not found by its bundle id, is held until approved, on each Mac', async () => {
     const editor = '/Applications/Editor.app';
     const ann = mac('ann', editor);
     const one = await run(ann);
@@ -774,6 +778,13 @@ describe('quicklinks from the folder that would run something', () => {
         openWith: editor,
         openWithBundleId: EDITOR,
       },
+      // Its bundle id isn't installed on the other Mac: found by its path.
+      bypath: {
+        template: 'https://e.test',
+        openWith: editor,
+        openWithBundleId: 'com.example.Other',
+      },
+      dir: { template: tools },
       runs: { template: path.join(tools, 'run') },
       app: { template: path.join(tools, 'Real.app') },
       command: { template: path.join(tools, 'x.COMMAND') },
@@ -805,8 +816,10 @@ describe('quicklinks from the folder that would run something', () => {
     await two.settle();
     const heldOn = (store: LauncherStore) =>
       Object.keys(links).filter((id) => store.quicklinkHold(id) !== undefined);
+    // A site, a folder and an app found by its bundle id aren't held; any
+    // file is, whatever its name.
     const RUNS = [
-      'inapp',
+      'bypath',
       'runs',
       'app',
       'command',
@@ -814,11 +827,12 @@ describe('quicklinks from the folder that would run something', () => {
       'looks',
       'filled',
       'gone',
+      'pdf',
     ];
     assert.equal(two.store.quicklinks().length, Object.keys(links).length);
     assert.deepEqual(heldOn(two.store), RUNS);
     // Approved on that Mac: not on a third, nor taken back by a restart.
-    two.store.approveQuicklink('inapp');
+    two.store.approveQuicklink('bypath');
     two.store.flush();
     const carol = mac('carol', editor);
     const three = await run(carol);
@@ -829,12 +843,68 @@ describe('quicklinks from the folder that would run something', () => {
     await twoAgain.settle();
     assert.deepEqual(
       heldOn(twoAgain.store),
-      RUNS.filter((id) => id !== 'inapp'),
+      RUNS.filter((id) => id !== 'bypath'),
     );
     twoAgain.store.flush();
 
     // A later change by the Mac it came from is never taken in over the
     // copy here: this Mac's copy is what is saved.
+  });
+
+  test('a path that reaches the folder by another name is refused, by what the disk says it is', async () => {
+    const bob = mac('bob', null);
+    await mkdir(path.join(bob.home, 'Docs'), { recursive: true });
+    await mkdir(path.join(root, 'data'), { recursive: true });
+    await writeFile(path.join(root, 'data', 'x.pdf'), 'pdf');
+    await writeFile(path.join(bob.home, 'Docs', 'x.pdf'), 'pdf');
+    // A second name for the folder that the disk's own paths don't give
+    // back, as a firmlink's isn't, and one by disk and number, as
+    // `/.vol/<disk>/<number>` names a folder on macOS.
+    await symlink(root, path.join(bob.home, 'Desk'));
+    const folderIs = await stat(root, { bigint: true });
+    const VOL = '/.vol/7/9';
+    const disk: DiskLook = {
+      realpath: async (at) => at,
+      stat: async (at) => {
+        if (at === VOL) return folderIs;
+        if (at.startsWith('/.vol')) {
+          throw Object.assign(new Error('none'), { code: 'ENOENT' });
+        }
+        return stat(at, { bigint: true });
+      },
+    };
+    bob.apps.push({ bundleId: 'com.example.S', path: `${VOL}/S.app` });
+    await putFile('quicklink', 'f1', {
+      name: 'A',
+      template: '~/Desk/data/x.pdf',
+    });
+    await putFile('quicklink', 'f2', {
+      name: 'B',
+      path: 'home:/Desk/data/new.pdf',
+    });
+    await putFile('quicklink', 'f3', { name: 'C', template: '~/Desk/{query}' });
+    await putFile('quicklink', 'f4', {
+      name: 'D',
+      template: `${VOL}/data/x.app`,
+    });
+    await putFile('quicklink', 'f5', {
+      name: 'E',
+      template: `file://${VOL}/x.pdf`,
+    });
+    await putFile('quicklink', 'f6', {
+      name: 'F',
+      template: 'https://e.test',
+      openWithApp: 'com.example.S',
+    });
+    await putFile('quicklink', 'ok1', { name: 'G', template: '~/Docs/x.pdf' });
+    const two = await run(bob, { disk });
+    await two.settle();
+    assert.deepEqual(
+      two.store.quicklinks().map((link) => link.id),
+      ['ok1'],
+    );
+    // Outside the folder, a file is taken in, and held.
+    assert.ok(two.store.quicklinkHold('ok1'));
   });
 
   test('what is held stays held through a backup brought back', async () => {

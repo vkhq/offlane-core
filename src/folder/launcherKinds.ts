@@ -121,7 +121,29 @@ export interface LauncherKindsDeps {
    *  again, as some may have been taken in. */
   shown?: (kind: LauncherKind) => void;
   log?: (line: string) => void;
+  /** How the disk is looked at; the disk itself by default. */
+  disk?: DiskLook;
 }
+
+/** What a file or folder is, as the disk says: which disk, and which
+ *  thing on it, whatever path leads there. */
+export interface DiskEntry {
+  dev: bigint;
+  ino: bigint;
+  isFile(): boolean;
+  isDirectory(): boolean;
+}
+
+/** Looking at the disk: following every link, as opening does. */
+export interface DiskLook {
+  realpath(at: string): Promise<string>;
+  stat(at: string): Promise<DiskEntry>;
+}
+
+const DISK: DiskLook = {
+  realpath: (at) => realpath(at),
+  stat: (at) => stat(at, { bigint: true }),
+};
 
 /** The note of when each item last changed, in the notes folder. */
 export const TIMES_FILE = 'launcher-times.json';
@@ -167,14 +189,23 @@ const runHash = (link: Quicklink): string =>
     )
     .digest('hex');
 
+/** `at` and every folder above it, deepest first. */
+function andAbove(at: string): string[] {
+  const all = [at];
+  for (let up = path.dirname(at); up !== all.at(-1); up = path.dirname(up)) {
+    all.push(up);
+  }
+  return all;
+}
+
 /** The real path of `at`: its deepest part that is there with every link
  *  followed, and the rest as it is. */
-async function realPathOf(at: string): Promise<string> {
+async function realPathOf(disk: DiskLook, at: string): Promise<string> {
   const rest: string[] = [];
   let here = at;
   for (;;) {
     try {
-      return path.join(await realpath(here), ...rest.reverse());
+      return path.join(await disk.realpath(here), ...rest.reverse());
     } catch {
       const up = path.dirname(here);
       if (up === here) return at;
@@ -186,6 +217,7 @@ async function realPathOf(at: string): Promise<string> {
 
 export class LauncherKinds {
   readonly #deps: LauncherKindsDeps;
+  readonly #disk: DiskLook;
   readonly #now: () => number;
   /** What each kind held when last looked at, by id. */
   readonly #seen = new Map<LauncherKind, Seen>();
@@ -215,6 +247,7 @@ export class LauncherKinds {
 
   constructor(deps: LauncherKindsDeps) {
     this.#deps = deps;
+    this.#disk = deps.disk ?? DISK;
     this.#now = deps.now ?? Date.now;
   }
 
@@ -531,7 +564,11 @@ export class LauncherKinds {
   async #landsInFolder(link: Quicklink): Promise<boolean> {
     const { folder } = this.#deps.roots();
     if (folder === null) return false;
-    const realFolder = await realPathOf(folder);
+    const disk = this.#disk;
+    const realFolder = await realPathOf(disk, folder);
+    // The folder as the disk knows it: a path that reaches it by any other
+    // name (a firmlink, `/.vol`, a link, another case) is the same thing.
+    const folderIs = await disk.stat(folder).catch(() => null);
     const paths: { path: string; partial: boolean }[] = [];
     const where = targetPath(link.template, this.#deps.roots());
     if (where === 'unreadable') return true;
@@ -540,36 +577,57 @@ export class LauncherKinds {
     for (const { path: at, partial } of paths) {
       if (inFolder(at, folder, partial)) return true;
       // A part cut short isn't a name on the disk: its folder is followed.
+      const whole = partial ? path.dirname(at) : at;
+      const realWhole = await realPathOf(disk, whole);
       const real = partial
-        ? path.join(await realPathOf(path.dirname(at)), path.basename(at))
-        : await realPathOf(at);
+        ? path.join(realWhole, path.basename(at))
+        : realWhole;
       if (
         inFolder(real, realFolder, partial) ||
         inFolder(real, folder, partial)
       ) {
         return true;
       }
+      if (!folderIs) continue;
+      // The deepest part that is there, and each folder above it, by the
+      // path given and by the path the disk gives back.
+      for (const each of new Set([
+        ...andAbove(whole),
+        ...andAbove(realWhole),
+      ])) {
+        const found = await disk.stat(each).catch(() => null);
+        if (found && found.dev === folderIs.dev && found.ino === folderIs.ino) {
+          return true;
+        }
+      }
     }
     return false;
   }
 
   /**
-   * Whether opening a link from the folder would run something: it opens
-   * in an app it names, or its target is an app, a script or a program, by
-   * its name or as the disk has it. One whose path is filled in as it
-   * opens could be any of these, so it counts too.
+   * Whether a link from the folder waits for approval here before it opens:
+   * every one whose target is a file, or may be one (filled in as it
+   * opens, or not there yet), or is an app, and every one that opens in an
+   * app not found by its bundle id. A folder, a site, or a link that opens
+   * in an app found here by its bundle id outside the folder, isn't held.
    */
   async #wouldRun(link: Quicklink, value: Readonly<Fields>): Promise<boolean> {
-    if (link.openWith || value.openWithApp !== undefined) return true;
-    if (value.openWith !== undefined) return true;
+    if (link.openWith) {
+      const bundle = value.openWithApp;
+      const found =
+        typeof bundle === 'string' ? this.#place().appPath(bundle) : null;
+      if (found !== link.openWith) return true;
+    }
     const where = targetPath(link.template, this.#deps.roots());
     if (where === 'none') return false;
     if (where === 'unreadable' || where.filled) return true;
     if (runsByName(where.path)) return true;
+    const disk = this.#disk;
     try {
-      if (runsByName(await realpath(where.path))) return true;
-      const found = await stat(where.path);
-      return found.isFile() && (found.mode & 0o111) !== 0;
+      const found = await disk.stat(where.path);
+      if (!found.isDirectory()) return true;
+      // A folder that is an app runs as it opens.
+      return runsByName(await disk.realpath(where.path));
     } catch {
       // Nothing there now: what comes there later is opened as it is,
       // so it is held all the same.
