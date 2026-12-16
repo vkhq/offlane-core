@@ -1,0 +1,62 @@
+{
+  "file": "settings",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "app.maxConcurrent": 3,
+    "app.perSiteLimit": 2,
+    "app.fragmentConcurrency": 4,
+    "app.preferCompatible": true,
+    "app.embedMetadata": true,
+    "launcher.useFinderSelection": false,
+    "launcher.showInMenuBar": true,
+    "launcher.showOn": "key-window",
+    "launcher.returnAfter": 0,
+    "launcher.escapeKey": "clear-first",
+    "launcher.interfaceSize": "default",
+    "launcher.slimStart": false,
+    "launcher.matchStrictness": "default",
+    "launcher.faviconSource": "none",
+    "launcher.noMatchRows": {
+      "order": [],
+      "hidden": []
+    },
+    "launcher.notifyRuns": true,
+    "launcher.returnOnFile": "open",
+    "launcher.saveResults": "folder",
+    "launcher.confirmSeconds": 2,
+    "launcher.justNow": false,
+    "launcher.moveKeys": {
+      "ctrlNP": true,
+      "ctrlJK": false
+    },
+    "launcher.decimalSeparator": "system",
+    "launcher.windowGap": 0,
+    "launcher.screenEdgeGap": 0,
+    "launcher.gridColumns": 6,
+    "launcher.gridRows": 4,
+    "launcher.installFromDiskImages": false,
+    "launcher.systemAlerts": {
+      "disk": true,
+      "battery": true,
+      "cpu": true
+    },
+    "launcher.closeLastWindowQuits": false,
+    "launcher.dismissNotifications": false,
+    "launcher.activityHistory": true,
+    "launcher.speakToType": false,
+    "launcher.speakToTypeKey": null,
+    "launcher.speakToTypeSounds": true,
+    "tools.convert-audio": {
+      "format": "WAV",
+      "loud": true
+    },
+    "tweaks.key-chatter-filter": {
+      "on": true,
+      "options": {
+        "ms": "50"
+      }
+    }
+  }
+}

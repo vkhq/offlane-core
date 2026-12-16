@@ -607,16 +607,21 @@ function findEmits(program: ts.Program, root: string): Map<string, ts.Type[]> {
 // --- Types to schemas --------------------------------------------------------
 
 /** Turns TypeScript types into schemas, naming the types that have names so
- *  each is written once, in $defs. */
-class Converter {
+ *  each is written once, in $defs. The Offlane folder's description of its
+ *  saved forms is made by it too (./folder-forms.ts). */
+export class Converter {
   readonly defs: Record<string, Schema> = {};
   readonly #checker: ts.TypeChecker;
   readonly #names = new Map<ts.Type, string>();
   readonly #taken = new Set<string>();
   readonly #inline = new Set<ts.Type>();
+  readonly #mapped: boolean;
 
-  constructor(checker: ts.TypeChecker) {
+  /** `mapped` gives the fields a mapped type makes their own types, rather
+   *  than any value. */
+  constructor(checker: ts.TypeChecker, options: { mapped?: boolean } = {}) {
     this.#checker = checker;
+    this.#mapped = options.mapped ?? false;
   }
 
   /** The schema of a type, with `undefined` taken out of it. */
@@ -796,9 +801,14 @@ class Converter {
       const declaration =
         property.valueDeclaration ?? property.declarations?.[0];
       const at = declaration ?? property.declarations?.[0];
-      const propertyType = at
-        ? checker.getTypeOfSymbolAtLocation(property, at)
-        : checker.getAnyType();
+      // A property a mapped type makes has no declaration of its own: where
+      // asked, its type is the symbol's, as the mapping gave it.
+      const propertyType =
+        this.#mapped && !property.valueDeclaration
+          ? checker.getTypeOfSymbol(property)
+          : at
+            ? checker.getTypeOfSymbolAtLocation(property, at)
+            : checker.getAnyType();
       // Functions never cross the wire; JSON drops them.
       if (
         propertyType.getCallSignatures().length > 0 &&
@@ -817,6 +827,18 @@ class Converter {
       checker.getIndexTypeOfType(type, ts.IndexKind.String) ??
       checker.getIndexTypeOfType(type, ts.IndexKind.Number);
     if (index) schema.additionalProperties = this.schema(index, depth);
+    // Fields named by a pattern, such as `tools.${string}`, where asked:
+    // any other name may hold what any of the patterns' fields hold.
+    if (!index && this.#mapped) {
+      const patterned = checker
+        .getIndexInfosOfType(type)
+        .filter((info) => info.keyType.flags & ts.TypeFlags.TemplateLiteral)
+        .map((info) => this.schema(info.type, depth));
+      if (patterned.length === 1) schema.additionalProperties = patterned[0];
+      if (patterned.length > 1) {
+        schema.additionalProperties = { anyOf: patterned };
+      }
+    }
     if (Object.keys(schema.properties!).length === 0) delete schema.properties;
     return schema;
   }

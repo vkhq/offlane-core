@@ -35,6 +35,7 @@
     "build": "tsx scripts/build.ts && tsx scripts/api-schema.ts",
     "dev": "tsx scripts/dev.ts",
     "api-schema": "tsx scripts/api-schema.ts",
+    "folder-forms": "tsx scripts/folder-forms.ts",
     "catalog": "tsx scripts/catalog.ts",
     "new-tool": "tsx scripts/new-tool.ts",
     "build:helper": "scripts/build-helper.sh",

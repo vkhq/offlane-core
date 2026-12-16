@@ -1,0 +1,15 @@
+{
+  "id": "0a4a1001-4f99-44f7-a1b1-be4a27416ed4",
+  "made": "2026-12-13T09:00:00.000Z",
+  "keyLock": {
+    "format": 1,
+    "cost": 10,
+    "salt": "oGRA+4NMQrov61z2Pp2bKw==",
+    "iv": "YzD3KDP91bWijS+I",
+    "check": "AzPk97l1hm3cwEpSMHErBw==",
+    "fingerprint": "wSGFHSa2frZSzV0uWJmNgQ==",
+    "key": "2ejHm/FaShHGoFZVgf4Ols9aGAd0MFlIECWRSTetG7nzhAWPKAk3iG4ELQJkWsAS",
+    "sum": "A0zwZ2eCfKUxMM94jOOYhQ=="
+  },
+  "usedBy": "5a3c0f1e-2b4d-4e6f-8a9b-0c1d2e3f4a5b"
+}

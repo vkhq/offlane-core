@@ -1,0 +1,18 @@
+{
+  "kind": "choice",
+  "id": "characters",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "recents": [
+      "é"
+    ],
+    "own": {
+      "é": [
+        "accent"
+      ]
+    },
+    "tone": null
+  }
+}

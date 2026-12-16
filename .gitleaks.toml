@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Gitleaks' own rules, with one exception: the folder file of each sample
+# Offlane folder kept for the format's tests. Its key is made up for the
+# sample and locked with a password that is in the code on purpose, so a
+# test can open it; it guards nothing.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Made-up sample folders kept for tests"
+paths = ['''^tests/fixtures/folder/kept/[0-9]+/sample/support/folder\.json$''']

@@ -1,0 +1,2664 @@
+{
+  "support": {
+    "version": 1,
+    "needs": 1
+  },
+  "migrations": [],
+  "layout": {
+    "file.contents": "support/contents.json",
+    "file.folder": "support/folder.json",
+    "file.ignore": "support/ignore",
+    "file.learnt": "support/learnt.locked",
+    "file.readme": "support/README.txt",
+    "file.settings": "support/settings.json",
+    "file.shortcuts": "support/shortcuts.json",
+    "file.thisMac": "support/this-mac.json",
+    "file.version": "support/version.json",
+    "folder.data": "data",
+    "folder.extension-data": "support/extension-data",
+    "folder.extensions": "support/extensions",
+    "folder.history": "support/history",
+    "folder.scripts": "support/scripts",
+    "folder.support": "support",
+    "folder.widgets": "support/widgets",
+    "items.choices": "support/choices/ab12cd.json readable",
+    "items.history": "support/history/2026/2026-12-13.locked locked",
+    "items.layouts": "support/layouts/ab12cd.json readable",
+    "items.pad": "support/pad/ab/ab12cd.locked locked",
+    "items.pad-pictures": "support/pad-pictures/ab/ab12cd.locked locked",
+    "items.quicklinks": "support/quicklinks/ab12cd.json readable",
+    "items.recipes": "support/recipes/ab12cd.locked locked",
+    "items.rules": "support/rules/ab12cd.locked locked",
+    "items.schemes": "support/schemes/ab12cd.json readable",
+    "items.sessions": "support/sessions/ab12cd.json readable",
+    "items.signatures": "support/signatures/ab12cd.locked locked",
+    "items.snippets": "support/snippets/ab/ab12cd.locked locked",
+    "kind.choice": "support/choices/ab12cd.json sealed as choice",
+    "kind.history": "support/history/2026/2026-12-13.locked sealed as history",
+    "kind.layout": "support/layouts/ab12cd.json sealed as layout",
+    "kind.pad": "support/pad/ab/ab12cd.locked sealed as pad",
+    "kind.padPicture": "support/pad-pictures/ab/ab12cd.locked sealed as padPicture",
+    "kind.quicklink": "support/quicklinks/ab12cd.json sealed as quicklink",
+    "kind.recipe": "support/recipes/ab12cd.locked sealed as recipe",
+    "kind.rule": "support/rules/ab12cd.locked sealed as rule",
+    "kind.scheme": "support/schemes/ab12cd.json sealed as scheme",
+    "kind.session": "support/sessions/ab12cd.json sealed as session",
+    "kind.signature": "support/signatures/ab12cd.locked sealed as signature",
+    "kind.snippet": "support/snippets/ab/ab12cd.locked sealed as snippet",
+    "part.learnt": "support/learnt.locked sealed as file/learnt",
+    "part.settings": "support/settings.json readable",
+    "part.shortcuts": "support/shortcuts.json readable",
+    "part.thisMac": "support/this-mac.json readable",
+    "setting.app.downloadDir": "this-mac.json",
+    "setting.app.embedMetadata": "settings.json",
+    "setting.app.fragmentConcurrency": "settings.json",
+    "setting.app.maxConcurrent": "settings.json",
+    "setting.app.perSiteLimit": "settings.json",
+    "setting.app.preferCompatible": "settings.json",
+    "setting.app.proxy": "this-mac.json",
+    "setting.app.rateLimit": "this-mac.json",
+    "setting.launcher.activityHistory": "settings.json",
+    "setting.launcher.bluetoothOffAsleep": "this-mac.json",
+    "setting.launcher.clipboardHistory": "this-mac.json",
+    "setting.launcher.closeLastWindowQuits": "settings.json",
+    "setting.launcher.confirmSeconds": "settings.json",
+    "setting.launcher.decimalSeparator": "settings.json",
+    "setting.launcher.dismissNotifications": "settings.json",
+    "setting.launcher.enabled": "this-mac.json",
+    "setting.launcher.escapeKey": "settings.json",
+    "setting.launcher.externalBrightness": "this-mac.json",
+    "setting.launcher.faviconSource": "settings.json",
+    "setting.launcher.fileIndex": "this-mac.json",
+    "setting.launcher.fileIndexFolders": "this-mac.json",
+    "setting.launcher.gridColumns": "settings.json",
+    "setting.launcher.gridRows": "settings.json",
+    "setting.launcher.hotkey": "this-mac.json",
+    "setting.launcher.inputSource": "this-mac.json",
+    "setting.launcher.installFromDiskImages": "settings.json",
+    "setting.launcher.interfaceSize": "settings.json",
+    "setting.launcher.justNow": "settings.json",
+    "setting.launcher.lastWindowKeep": "this-mac.json",
+    "setting.launcher.matchStrictness": "settings.json",
+    "setting.launcher.menuBarGauges": "this-mac.json",
+    "setting.launcher.moveKeys": "settings.json",
+    "setting.launcher.noMatchRows": "settings.json",
+    "setting.launcher.notifyRuns": "settings.json",
+    "setting.launcher.quitAllKeep": "this-mac.json",
+    "setting.launcher.returnAfter": "settings.json",
+    "setting.launcher.returnOnFile": "settings.json",
+    "setting.launcher.saveResults": "settings.json",
+    "setting.launcher.screenEdgeGap": "settings.json",
+    "setting.launcher.screenshotFinder": "this-mac.json",
+    "setting.launcher.scriptsFolder": "this-mac.json",
+    "setting.launcher.showInMenuBar": "settings.json",
+    "setting.launcher.showOn": "settings.json",
+    "setting.launcher.slimStart": "settings.json",
+    "setting.launcher.speakToType": "settings.json",
+    "setting.launcher.speakToTypeEngine": "this-mac.json",
+    "setting.launcher.speakToTypeHistory": "this-mac.json",
+    "setting.launcher.speakToTypeKey": "settings.json",
+    "setting.launcher.speakToTypeMicrophone": "this-mac.json",
+    "setting.launcher.speakToTypeSounds": "settings.json",
+    "setting.launcher.speakToTypeVocabulary": "choice dictation-words",
+    "setting.launcher.systemAlerts": "settings.json",
+    "setting.launcher.useFinderSelection": "settings.json",
+    "setting.launcher.windowGap": "settings.json"
+  },
+  "forms": {
+    "choice": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/ChoiceForm"
+      }
+    },
+    "contents": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/ContentsForm"
+      }
+    },
+    "folder": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/FolderForm"
+      }
+    },
+    "history": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/HistoryForm"
+      }
+    },
+    "layout": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/LayoutForm"
+      }
+    },
+    "learnt": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/LearntForm"
+      }
+    },
+    "pad": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/PadForm"
+      }
+    },
+    "padPicture": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/PadPictureForm"
+      }
+    },
+    "quicklink": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/QuicklinkForm"
+      }
+    },
+    "recipe": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/RecipeForm"
+      }
+    },
+    "rule": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/RuleForm"
+      }
+    },
+    "scheme": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/SchemeBody"
+      }
+    },
+    "session": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/WorkList"
+      }
+    },
+    "settings": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "type": "object",
+        "properties": {
+          "app.maxConcurrent": {
+            "type": "number"
+          },
+          "app.perSiteLimit": {
+            "type": "number"
+          },
+          "app.fragmentConcurrency": {
+            "type": "number"
+          },
+          "app.preferCompatible": {
+            "type": "boolean"
+          },
+          "app.embedMetadata": {
+            "type": "boolean"
+          },
+          "launcher.useFinderSelection": {
+            "type": "boolean"
+          },
+          "launcher.showInMenuBar": {
+            "type": "boolean"
+          },
+          "launcher.showOn": {
+            "enum": [
+              "cursor",
+              "main",
+              "key-window"
+            ]
+          },
+          "launcher.returnAfter": {
+            "enum": [
+              0,
+              30,
+              90,
+              "never"
+            ]
+          },
+          "launcher.escapeKey": {
+            "enum": [
+              "clear-first",
+              "close"
+            ]
+          },
+          "launcher.interfaceSize": {
+            "enum": [
+              "small",
+              "default",
+              "large"
+            ]
+          },
+          "launcher.slimStart": {
+            "type": "boolean"
+          },
+          "launcher.matchStrictness": {
+            "enum": [
+              "default",
+              "loose",
+              "strict"
+            ]
+          },
+          "launcher.faviconSource": {
+            "enum": [
+              "none",
+              "site"
+            ]
+          },
+          "launcher.noMatchRows": {
+            "$ref": "#/$defs/NoMatchRows"
+          },
+          "launcher.notifyRuns": {
+            "type": "boolean"
+          },
+          "launcher.returnOnFile": {
+            "enum": [
+              "open",
+              "actions"
+            ]
+          },
+          "launcher.saveResults": {
+            "enum": [
+              "folder",
+              "beside"
+            ]
+          },
+          "launcher.confirmSeconds": {
+            "enum": [
+              5,
+              2
+            ]
+          },
+          "launcher.justNow": {
+            "type": "boolean"
+          },
+          "launcher.moveKeys": {
+            "$ref": "#/$defs/MoveKeys"
+          },
+          "launcher.decimalSeparator": {
+            "enum": [
+              "system",
+              "comma",
+              "point"
+            ]
+          },
+          "launcher.windowGap": {
+            "type": "number"
+          },
+          "launcher.screenEdgeGap": {
+            "type": "number"
+          },
+          "launcher.gridColumns": {
+            "type": "number"
+          },
+          "launcher.gridRows": {
+            "type": "number"
+          },
+          "launcher.installFromDiskImages": {
+            "type": "boolean"
+          },
+          "launcher.systemAlerts": {
+            "$ref": "#/$defs/AlertSettings"
+          },
+          "launcher.closeLastWindowQuits": {
+            "type": "boolean"
+          },
+          "launcher.dismissNotifications": {
+            "type": "boolean"
+          },
+          "launcher.activityHistory": {
+            "type": "boolean"
+          },
+          "launcher.speakToType": {
+            "type": "boolean"
+          },
+          "launcher.speakToTypeKey": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "launcher.speakToTypeSounds": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Values"
+            },
+            {
+              "$ref": "#/$defs/KeptTweak"
+            }
+          ]
+        }
+      }
+    },
+    "shortcuts": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/ShortcutsForm"
+      }
+    },
+    "signature": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/SignatureForm"
+      }
+    },
+    "snippet": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/SnippetForm"
+      }
+    },
+    "thisMac": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "type": "object",
+        "properties": {
+          "app.downloadDir": {
+            "type": "string"
+          },
+          "app.proxy": {
+            "type": "string"
+          },
+          "app.rateLimit": {
+            "type": "string"
+          },
+          "launcher.enabled": {
+            "type": "boolean"
+          },
+          "launcher.hotkey": {
+            "type": "string"
+          },
+          "launcher.inputSource": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "launcher.clipboardHistory": {
+            "$ref": "#/$defs/ClipboardSettings"
+          },
+          "launcher.scriptsFolder": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "launcher.screenshotFinder": {
+            "type": "boolean"
+          },
+          "launcher.fileIndex": {
+            "type": "boolean"
+          },
+          "launcher.fileIndexFolders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "launcher.quitAllKeep": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ExcludedApp"
+            }
+          },
+          "launcher.bluetoothOffAsleep": {
+            "type": "boolean"
+          },
+          "launcher.menuBarGauges": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "memory",
+                "cpu",
+                "battery",
+                "network"
+              ]
+            }
+          },
+          "launcher.lastWindowKeep": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ExcludedApp"
+            }
+          },
+          "launcher.externalBrightness": {
+            "type": "boolean"
+          },
+          "launcher.speakToTypeMicrophone": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "launcher.speakToTypeEngine": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "launcher.speakToTypeHistory": {
+            "type": "boolean"
+          },
+          "mac": {
+            "type": "string"
+          },
+          "displays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/DisplayPlace"
+            }
+          },
+          "idleCloser": {
+            "$ref": "#/$defs/IdleCloserKept"
+          },
+          "sound": {
+            "$ref": "#/$defs/SoundKept"
+          },
+          "home": {
+            "$ref": "#/$defs/HomeLayout"
+          }
+        },
+        "required": [
+          "mac",
+          "displays",
+          "idleCloser",
+          "sound"
+        ]
+      }
+    },
+    "version": {
+      "format": 1,
+      "needs": 1,
+      "schema": {
+        "$ref": "#/$defs/VersionForm"
+      }
+    }
+  },
+  "$defs": {
+    "AlertSettings": {
+      "type": "object",
+      "properties": {
+        "disk": {
+          "type": "boolean"
+        },
+        "cpu": {
+          "type": "boolean"
+        },
+        "battery": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "disk",
+        "cpu",
+        "battery"
+      ]
+    },
+    "Binding": {
+      "type": "object",
+      "properties": {
+        "alias": {
+          "type": "string"
+        },
+        "hotkey": {
+          "type": "string"
+        },
+        "does": {
+          "enum": [
+            "toggle",
+            "hide"
+          ]
+        }
+      }
+    },
+    "Bindings": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Binding"
+      }
+    },
+    "CalcEntry": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "number"
+        },
+        "result": {
+          "type": "string"
+        },
+        "copy": {
+          "type": "string"
+        },
+        "expression": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "result",
+        "copy",
+        "expression"
+      ]
+    },
+    "CharacterKept": {
+      "type": "object",
+      "properties": {
+        "recents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "own": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "const": "light"
+            },
+            {
+              "const": "medium-light"
+            },
+            {
+              "const": "medium"
+            },
+            {
+              "const": "medium-dark"
+            },
+            {
+              "const": "dark"
+            }
+          ]
+        }
+      },
+      "required": [
+        "recents",
+        "own",
+        "tone"
+      ]
+    },
+    "ChoiceForm": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TranslateKept"
+        },
+        {
+          "$ref": "#/$defs/CharacterKept"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "words": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "words"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "chosen": {
+              "type": "string"
+            },
+            "appearance": {
+              "enum": [
+                "light",
+                "dark",
+                "system"
+              ]
+            }
+          },
+          "required": [
+            "chosen",
+            "appearance"
+          ]
+        }
+      ]
+    },
+    "ClipPersist": {
+      "enum": [
+        "disk",
+        "memory"
+      ]
+    },
+    "ClipboardSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "retentionDays": {
+          "enum": [
+            1,
+            30,
+            90,
+            7
+          ]
+        },
+        "excludedApps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExcludedApp"
+          }
+        },
+        "tidyLinks": {
+          "type": "boolean"
+        },
+        "clearAfterMinutes": {
+          "enum": [
+            0,
+            5,
+            1,
+            15,
+            60
+          ]
+        },
+        "clearOnLock": {
+          "type": "boolean"
+        },
+        "persist": {
+          "$ref": "#/$defs/ClipPersist"
+        }
+      },
+      "required": [
+        "enabled",
+        "retentionDays",
+        "excludedApps",
+        "tidyLinks",
+        "clearAfterMinutes",
+        "clearOnLock",
+        "persist"
+      ]
+    },
+    "ContentsForm": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "number"
+        },
+        "needs": {
+          "type": "number"
+        },
+        "parts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "format",
+        "needs",
+        "parts"
+      ]
+    },
+    "DisplayPlace": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "x",
+        "y",
+        "width",
+        "height"
+      ]
+    },
+    "Entry": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "minItems": 2,
+      "items": false,
+      "maxItems": 2
+    },
+    "ExcludedApp": {
+      "type": "object",
+      "properties": {
+        "bundleId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bundleId",
+        "name"
+      ]
+    },
+    "FileKind": {
+      "enum": [
+        "file",
+        "image",
+        "video",
+        "audio",
+        "pdf",
+        "document"
+      ]
+    },
+    "FolderForm": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "made": {
+          "type": "string"
+        },
+        "usedBy": {
+          "type": "string"
+        },
+        "keyLock": {
+          "$ref": "#/$defs/KeyLock"
+        }
+      },
+      "required": [
+        "id",
+        "made"
+      ]
+    },
+    "FrecencyTable": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Entry"
+      }
+    },
+    "Hidden": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "items",
+        "actions"
+      ]
+    },
+    "HistoryFileForm": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "path",
+        "name",
+        "size",
+        "type"
+      ]
+    },
+    "HistoryForm": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HistorySessionForm"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HistoryFileForm"
+          }
+        }
+      },
+      "required": [
+        "sessions",
+        "files"
+      ]
+    },
+    "HistorySessionForm": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "toolId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "meta": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "state": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "results": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "id",
+        "toolId",
+        "title",
+        "summary",
+        "meta",
+        "state",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HomeLayout": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "tiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HomeTile"
+          }
+        }
+      },
+      "required": [
+        "v",
+        "tiles"
+      ]
+    },
+    "HomeTile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "size": {
+          "enum": [
+            "medium",
+            "small",
+            "large"
+          ]
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "IdleCloserKept": {
+      "type": "object",
+      "properties": {
+        "minutes": {
+          "enum": [
+            30,
+            15,
+            60,
+            120,
+            240,
+            480
+          ]
+        },
+        "apps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExcludedApp"
+          }
+        }
+      },
+      "required": [
+        "minutes",
+        "apps"
+      ]
+    },
+    "KeptOutput": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uid",
+        "name"
+      ]
+    },
+    "KeptTweak": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "on",
+        "options"
+      ]
+    },
+    "KeyLock": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "number"
+        },
+        "cost": {
+          "type": "number"
+        },
+        "salt": {
+          "type": "string"
+        },
+        "iv": {
+          "type": "string"
+        },
+        "check": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "sum": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "format",
+        "cost",
+        "salt",
+        "iv",
+        "check",
+        "fingerprint",
+        "key",
+        "sum"
+      ]
+    },
+    "LayoutForm": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "const": "layout"
+            },
+            "name": {
+              "type": "string"
+            },
+            "windows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SavedWindow"
+              }
+            }
+          },
+          "required": [
+            "of",
+            "name",
+            "windows"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "of": {
+              "const": "command"
+            },
+            "name": {
+              "type": "string"
+            },
+            "part": {
+              "$ref": "#/$defs/Part"
+            }
+          },
+          "required": [
+            "of",
+            "name",
+            "part"
+          ]
+        }
+      ]
+    },
+    "LearntForm": {
+      "type": "object",
+      "properties": {
+        "frecency": {
+          "$ref": "#/$defs/FrecencyTable"
+        },
+        "affinity": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FrecencyTable"
+          }
+        },
+        "kindAffinity": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FrecencyTable"
+          }
+        },
+        "calcHistory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CalcEntry"
+          }
+        }
+      },
+      "required": [
+        "frecency",
+        "affinity",
+        "kindAffinity",
+        "calcHistory"
+      ]
+    },
+    "ListApp": {
+      "type": "object",
+      "properties": {
+        "bundleId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bundleId",
+        "name"
+      ]
+    },
+    "ListMode": {
+      "enum": [
+        "block",
+        "allow"
+      ]
+    },
+    "Migrated": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "number"
+        },
+        "to": {
+          "type": "number"
+        },
+        "by": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "by",
+        "at"
+      ]
+    },
+    "MoveKeys": {
+      "type": "object",
+      "properties": {
+        "ctrlNP": {
+          "type": "boolean"
+        },
+        "ctrlJK": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ctrlNP",
+        "ctrlJK"
+      ]
+    },
+    "NoMatchRows": {
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hidden": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "order",
+        "hidden"
+      ]
+    },
+    "PadForm": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "created": {
+          "type": "number"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "binned": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "text",
+        "created",
+        "pinned",
+        "binned"
+      ]
+    },
+    "PadPictureForm": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "image/heic"
+          ]
+        },
+        "bytes": {
+          "type": "string"
+        },
+        "created": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "page",
+        "type",
+        "bytes",
+        "created"
+      ]
+    },
+    "Part": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ]
+    },
+    "Pins": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "actions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "items",
+        "actions"
+      ]
+    },
+    "QuicklinkForm": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "template": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "openWith": {
+          "type": "string"
+        },
+        "openWithApp": {
+          "type": "string"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "icon": {
+          "enum": [
+            "link",
+            "globe",
+            "folder",
+            "file",
+            "search",
+            "house",
+            "play",
+            "film",
+            "music",
+            "image",
+            "camera",
+            "mic",
+            "message",
+            "languages",
+            "map-pin",
+            "calendar",
+            "clock",
+            "tag",
+            "hash",
+            "lock",
+            "download",
+            "gauge",
+            "grid",
+            "sparkles"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "RecipeForm": {
+      "type": "object",
+      "properties": {
+        "recipe": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "icon": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "v": {
+              "const": 1
+            },
+            "accepts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FileKind"
+              }
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecipeStep"
+              }
+            },
+            "end": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "then": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "copy",
+                      "reveal",
+                      "tray"
+                    ]
+                  }
+                },
+                "save": {
+                  "anyOf": [
+                    {
+                      "const": "settings"
+                    },
+                    {
+                      "const": "beside"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "folder": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "folder"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "save"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "id",
+            "v",
+            "accepts",
+            "steps",
+            "end"
+          ]
+        },
+        "created": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "recipe",
+        "created"
+      ]
+    },
+    "RecipeStep": {
+      "type": "object",
+      "properties": {
+        "toolId": {
+          "type": "string"
+        },
+        "values": {
+          "$ref": "#/$defs/Values"
+        },
+        "ask": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "toolId",
+        "values"
+      ]
+    },
+    "Rect": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ]
+    },
+    "RuleForm": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "v": {
+              "const": 1
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "match": {
+              "$ref": "#/$defs/RuleMatch"
+            },
+            "recipeId": {
+              "type": "string"
+            },
+            "folder": {
+              "type": "string"
+            },
+            "original": {
+              "anyOf": [
+                {
+                  "const": "keep"
+                },
+                {
+                  "const": "trash"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "moveTo": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "moveTo"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "v",
+            "on",
+            "match",
+            "recipeId",
+            "folder",
+            "original"
+          ]
+        }
+      },
+      "required": [
+        "rule"
+      ]
+    },
+    "RuleMatch": {
+      "type": "object",
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileKind"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "minBytes": {
+          "type": "number"
+        },
+        "maxBytes": {
+          "type": "number"
+        },
+        "olderThanDays": {
+          "type": "number"
+        }
+      }
+    },
+    "SavedInput": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "uid": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "how": {
+              "const": "mute"
+            },
+            "muted": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "uid",
+            "name",
+            "how",
+            "muted"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "uid": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "how": {
+              "const": "volume"
+            },
+            "volume": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "uid",
+            "name",
+            "how",
+            "volume"
+          ]
+        }
+      ]
+    },
+    "SavedWindow": {
+      "type": "object",
+      "properties": {
+        "bundleId": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "frame": {
+          "$ref": "#/$defs/Rect"
+        }
+      },
+      "required": [
+        "bundleId",
+        "app",
+        "title",
+        "frame"
+      ]
+    },
+    "SchemeBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "light": {
+          "$ref": "#/$defs/SchemeColours"
+        },
+        "dark": {
+          "$ref": "#/$defs/SchemeColours"
+        }
+      },
+      "required": [
+        "name",
+        "light",
+        "dark"
+      ]
+    },
+    "SchemeColours": {
+      "type": "object",
+      "properties": {
+        "tint": {
+          "type": "string"
+        },
+        "ink": {
+          "type": "string"
+        },
+        "soft": {
+          "type": "string"
+        },
+        "faint": {
+          "type": "string"
+        },
+        "active": {
+          "type": "string"
+        },
+        "bar": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "menu": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "focus": {
+          "type": "string"
+        },
+        "focus-edge": {
+          "type": "string"
+        },
+        "focus-strong": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "error-soft": {
+          "type": "string"
+        },
+        "danger": {
+          "type": "string"
+        },
+        "done": {
+          "type": "string"
+        },
+        "insert": {
+          "type": "string"
+        },
+        "insert-hover": {
+          "type": "string"
+        },
+        "calc-unit": {
+          "type": "string"
+        },
+        "calc-operator": {
+          "type": "string"
+        },
+        "icon-tile": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tint",
+        "ink",
+        "soft",
+        "faint",
+        "active",
+        "bar",
+        "line",
+        "menu",
+        "field",
+        "focus",
+        "focus-edge",
+        "focus-strong",
+        "error",
+        "error-soft",
+        "danger",
+        "done",
+        "insert",
+        "insert-hover",
+        "calc-unit",
+        "calc-operator",
+        "icon-tile"
+      ]
+    },
+    "SettingValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        }
+      ]
+    },
+    "SettingsForm": {
+      "type": "object",
+      "properties": {
+        "app.downloadDir": {
+          "type": "string"
+        },
+        "app.maxConcurrent": {
+          "type": "number"
+        },
+        "app.perSiteLimit": {
+          "type": "number"
+        },
+        "app.fragmentConcurrency": {
+          "type": "number"
+        },
+        "app.proxy": {
+          "type": "string"
+        },
+        "app.rateLimit": {
+          "type": "string"
+        },
+        "app.preferCompatible": {
+          "type": "boolean"
+        },
+        "app.embedMetadata": {
+          "type": "boolean"
+        },
+        "app.cookiesBrowser": {
+          "type": "string"
+        },
+        "app.toolkitsOnboarded": {
+          "type": "boolean"
+        },
+        "launcher.enabled": {
+          "type": "boolean"
+        },
+        "launcher.hotkey": {
+          "type": "string"
+        },
+        "launcher.useFinderSelection": {
+          "type": "boolean"
+        },
+        "launcher.showInMenuBar": {
+          "type": "boolean"
+        },
+        "launcher.showOn": {
+          "enum": [
+            "cursor",
+            "main",
+            "key-window"
+          ]
+        },
+        "launcher.returnAfter": {
+          "enum": [
+            0,
+            30,
+            90,
+            "never"
+          ]
+        },
+        "launcher.escapeKey": {
+          "enum": [
+            "clear-first",
+            "close"
+          ]
+        },
+        "launcher.interfaceSize": {
+          "enum": [
+            "small",
+            "default",
+            "large"
+          ]
+        },
+        "launcher.slimStart": {
+          "type": "boolean"
+        },
+        "launcher.matchStrictness": {
+          "enum": [
+            "default",
+            "loose",
+            "strict"
+          ]
+        },
+        "launcher.faviconSource": {
+          "enum": [
+            "none",
+            "site"
+          ]
+        },
+        "launcher.noMatchRows": {
+          "$ref": "#/$defs/NoMatchRows"
+        },
+        "launcher.inputSource": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.notifyRuns": {
+          "type": "boolean"
+        },
+        "launcher.clipboardHistory": {
+          "$ref": "#/$defs/ClipboardSettings"
+        },
+        "launcher.scriptsFolder": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.returnOnFile": {
+          "enum": [
+            "open",
+            "actions"
+          ]
+        },
+        "launcher.saveResults": {
+          "enum": [
+            "folder",
+            "beside"
+          ]
+        },
+        "launcher.confirmSeconds": {
+          "enum": [
+            5,
+            2
+          ]
+        },
+        "launcher.justNow": {
+          "type": "boolean"
+        },
+        "launcher.screenshotFinder": {
+          "type": "boolean"
+        },
+        "launcher.fileIndex": {
+          "type": "boolean"
+        },
+        "launcher.fileIndexFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "launcher.fileIndexFullDisk": {
+          "type": "boolean"
+        },
+        "launcher.quitAllKeep": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExcludedApp"
+          }
+        },
+        "launcher.moveKeys": {
+          "$ref": "#/$defs/MoveKeys"
+        },
+        "launcher.decimalSeparator": {
+          "enum": [
+            "system",
+            "comma",
+            "point"
+          ]
+        },
+        "launcher.bluetoothOffAsleep": {
+          "type": "boolean"
+        },
+        "launcher.windowGap": {
+          "type": "number"
+        },
+        "launcher.screenEdgeGap": {
+          "type": "number"
+        },
+        "launcher.gridColumns": {
+          "type": "number"
+        },
+        "launcher.gridRows": {
+          "type": "number"
+        },
+        "launcher.installFromDiskImages": {
+          "type": "boolean"
+        },
+        "launcher.menuBarGauges": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "memory",
+              "cpu",
+              "battery",
+              "network"
+            ]
+          }
+        },
+        "launcher.systemAlerts": {
+          "$ref": "#/$defs/AlertSettings"
+        },
+        "launcher.closeLastWindowQuits": {
+          "type": "boolean"
+        },
+        "launcher.lastWindowKeep": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExcludedApp"
+          }
+        },
+        "launcher.dismissNotifications": {
+          "type": "boolean"
+        },
+        "launcher.activityHistory": {
+          "type": "boolean"
+        },
+        "launcher.externalBrightness": {
+          "type": "boolean"
+        },
+        "launcher.speakToType": {
+          "type": "boolean"
+        },
+        "launcher.speakToTypeKey": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.speakToTypeMicrophone": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.speakToTypeEngine": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.speakToTypeVocabulary": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "launcher.speakToTypeHistory": {
+          "type": "boolean"
+        },
+        "launcher.speakToTypeSounds": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Values"
+          },
+          {
+            "$ref": "#/$defs/KeptTweak"
+          }
+        ]
+      }
+    },
+    "ShortcutsForm": {
+      "type": "object",
+      "properties": {
+        "bindings": {
+          "$ref": "#/$defs/Bindings"
+        },
+        "pins": {
+          "$ref": "#/$defs/Pins"
+        },
+        "hidden": {
+          "$ref": "#/$defs/Hidden"
+        }
+      },
+      "required": [
+        "bindings",
+        "pins",
+        "hidden"
+      ]
+    },
+    "SignatureForm": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SignatureKind"
+        },
+        "made": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "png": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "kind",
+        "made",
+        "width",
+        "height",
+        "png"
+      ]
+    },
+    "SignatureKind": {
+      "enum": [
+        "drawn",
+        "typed",
+        "picture"
+      ]
+    },
+    "SnippetForm": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "keyword": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "format": {
+          "enum": [
+            "plain",
+            "markdown"
+          ]
+        },
+        "created": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "text",
+        "keyword",
+        "tags",
+        "format",
+        "created"
+      ]
+    },
+    "SoundKept": {
+      "type": "object",
+      "properties": {
+        "cycle": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KeptOutput"
+          }
+        },
+        "speakerVolume": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "const": 0
+            },
+            {
+              "const": 10
+            },
+            {
+              "const": 25
+            },
+            {
+              "const": 50
+            }
+          ]
+        },
+        "micsMuted": {
+          "type": "boolean"
+        },
+        "saved": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SavedInput"
+          }
+        }
+      },
+      "required": [
+        "cycle",
+        "speakerVolume",
+        "micsMuted",
+        "saved"
+      ]
+    },
+    "ThisMacForm": {
+      "type": "object",
+      "properties": {
+        "app.downloadDir": {
+          "type": "string"
+        },
+        "app.maxConcurrent": {
+          "type": "number"
+        },
+        "app.perSiteLimit": {
+          "type": "number"
+        },
+        "app.fragmentConcurrency": {
+          "type": "number"
+        },
+        "app.proxy": {
+          "type": "string"
+        },
+        "app.rateLimit": {
+          "type": "string"
+        },
+        "app.preferCompatible": {
+          "type": "boolean"
+        },
+        "app.embedMetadata": {
+          "type": "boolean"
+        },
+        "app.cookiesBrowser": {
+          "type": "string"
+        },
+        "app.toolkitsOnboarded": {
+          "type": "boolean"
+        },
+        "launcher.enabled": {
+          "type": "boolean"
+        },
+        "launcher.hotkey": {
+          "type": "string"
+        },
+        "launcher.useFinderSelection": {
+          "type": "boolean"
+        },
+        "launcher.showInMenuBar": {
+          "type": "boolean"
+        },
+        "launcher.showOn": {
+          "enum": [
+            "cursor",
+            "main",
+            "key-window"
+          ]
+        },
+        "launcher.returnAfter": {
+          "enum": [
+            0,
+            30,
+            90,
+            "never"
+          ]
+        },
+        "launcher.escapeKey": {
+          "enum": [
+            "clear-first",
+            "close"
+          ]
+        },
+        "launcher.interfaceSize": {
+          "enum": [
+            "small",
+            "default",
+            "large"
+          ]
+        },
+        "launcher.slimStart": {
+          "type": "boolean"
+        },
+        "launcher.matchStrictness": {
+          "enum": [
+            "default",
+            "loose",
+            "strict"
+          ]
+        },
+        "launcher.faviconSource": {
+          "enum": [
+            "none",
+            "site"
+          ]
+        },
+        "launcher.noMatchRows": {
+          "$ref": "#/$defs/NoMatchRows"
+        },
+        "launcher.inputSource": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.notifyRuns": {
+          "type": "boolean"
+        },
+        "launcher.clipboardHistory": {
+          "$ref": "#/$defs/ClipboardSettings"
+        },
+        "launcher.scriptsFolder": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.returnOnFile": {
+          "enum": [
+            "open",
+            "actions"
+          ]
+        },
+        "launcher.saveResults": {
+          "enum": [
+            "folder",
+            "beside"
+          ]
+        },
+        "launcher.confirmSeconds": {
+          "enum": [
+            5,
+            2
+          ]
+        },
+        "launcher.justNow": {
+          "type": "boolean"
+        },
+        "launcher.screenshotFinder": {
+          "type": "boolean"
+        },
+        "launcher.fileIndex": {
+          "type": "boolean"
+        },
+        "launcher.fileIndexFolders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "launcher.fileIndexFullDisk": {
+          "type": "boolean"
+        },
+        "launcher.quitAllKeep": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExcludedApp"
+          }
+        },
+        "launcher.moveKeys": {
+          "$ref": "#/$defs/MoveKeys"
+        },
+        "launcher.decimalSeparator": {
+          "enum": [
+            "system",
+            "comma",
+            "point"
+          ]
+        },
+        "launcher.bluetoothOffAsleep": {
+          "type": "boolean"
+        },
+        "launcher.windowGap": {
+          "type": "number"
+        },
+        "launcher.screenEdgeGap": {
+          "type": "number"
+        },
+        "launcher.gridColumns": {
+          "type": "number"
+        },
+        "launcher.gridRows": {
+          "type": "number"
+        },
+        "launcher.installFromDiskImages": {
+          "type": "boolean"
+        },
+        "launcher.menuBarGauges": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "memory",
+              "cpu",
+              "battery",
+              "network"
+            ]
+          }
+        },
+        "launcher.systemAlerts": {
+          "$ref": "#/$defs/AlertSettings"
+        },
+        "launcher.closeLastWindowQuits": {
+          "type": "boolean"
+        },
+        "launcher.lastWindowKeep": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExcludedApp"
+          }
+        },
+        "launcher.dismissNotifications": {
+          "type": "boolean"
+        },
+        "launcher.activityHistory": {
+          "type": "boolean"
+        },
+        "launcher.externalBrightness": {
+          "type": "boolean"
+        },
+        "launcher.speakToType": {
+          "type": "boolean"
+        },
+        "launcher.speakToTypeKey": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.speakToTypeMicrophone": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.speakToTypeEngine": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "launcher.speakToTypeVocabulary": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "launcher.speakToTypeHistory": {
+          "type": "boolean"
+        },
+        "launcher.speakToTypeSounds": {
+          "type": "boolean"
+        },
+        "mac": {
+          "type": "string"
+        },
+        "displays": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DisplayPlace"
+          }
+        },
+        "idleCloser": {
+          "$ref": "#/$defs/IdleCloserKept"
+        },
+        "sound": {
+          "$ref": "#/$defs/SoundKept"
+        },
+        "home": {
+          "$ref": "#/$defs/HomeLayout"
+        }
+      },
+      "required": [
+        "mac",
+        "displays",
+        "idleCloser",
+        "sound"
+      ]
+    },
+    "TranslateKept": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string"
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TranslatePair"
+          }
+        }
+      },
+      "required": [
+        "pairs"
+      ]
+    },
+    "TranslatePair": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "Values": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/SettingValue"
+      }
+    },
+    "VersionForm": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number"
+        },
+        "needs": {
+          "type": "number"
+        },
+        "writtenBy": {
+          "type": "string"
+        },
+        "migrated": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Migrated"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "needs",
+        "writtenBy",
+        "migrated"
+      ]
+    },
+    "WorkList": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/ListMode"
+        },
+        "apps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ListApp"
+          }
+        },
+        "sites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "mode",
+        "apps",
+        "sites"
+      ]
+    }
+  }
+}

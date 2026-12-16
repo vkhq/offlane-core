@@ -1,0 +1,21 @@
+{
+  "kind": "session",
+  "id": "c51faa148557a08cbf790156578b7a82",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "name": "Focus",
+    "mode": "block",
+    "apps": [
+      {
+        "bundleId": "com.example.Chat",
+        "name": "Chat"
+      }
+    ],
+    "sites": [
+      "example.com",
+      "*.example.org"
+    ]
+  }
+}

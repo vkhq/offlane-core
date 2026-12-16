@@ -1,0 +1,17 @@
+{
+  "kind": "layout",
+  "id": "leftthird",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "of": "command",
+    "name": "Left Third",
+    "part": {
+      "x": 0,
+      "y": 0,
+      "width": 0.3333333333333333,
+      "height": 1
+    }
+  }
+}
