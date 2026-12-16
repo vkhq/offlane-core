@@ -293,8 +293,7 @@ describe('storage as methods', () => {
       storage: {
         report: async () => report,
         clearable: () => true,
-        clear: async (id) =>
-          id === 'history' ? CLEARED_IN_FOLDER : undefined,
+        clear: async (id) => (id === 'history' ? CLEARED_IN_FOLDER : undefined),
         eraseAll: async () => {},
         revealPath: async () => dir,
       },
