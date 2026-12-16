@@ -93,6 +93,7 @@ import {
   type TranslateKept,
 } from '../../shared/launcher/translate';
 import { readUsedReshapes, type ReshapeId } from '../../shared/text/reshape';
+import { renameItems } from '../../shared/folder/scripts';
 import {
   characterKept,
   type CharacterKept,
@@ -170,8 +171,9 @@ export interface LauncherData {
   /** Scripts approved to run: by their real path, the SHA-256 of what was
    *  approved. Anything else in the file isn't run without asking. */
   scriptApprovals: Record<string, string>;
-  /** The key a script's id is a keyed hash of its path with, as base64:
-   *  made the first time it is needed. */
+  /** The key a script's id was a keyed hash of its path with, as base64,
+   *  before ids came from places: kept so what was learnt of a script can
+   *  follow it to its new id. */
   scriptKey?: string;
   /** The launcher's settings, as changed from their defaults. */
   settings: Partial<LauncherSettings>;
@@ -593,13 +595,33 @@ export class LauncherStore {
     this.file.flush();
   }
 
-  /** The key scripts' ids are keyed hashes with; made the first time. */
+  /** The key scripts' ids were keyed hashes with before they came from
+   *  their places; made if there is none. Nothing makes ids with it now. */
   scriptKey(make: () => string): string {
     if (!this.data.scriptKey) {
       this.data = { ...this.data, scriptKey: make() };
       this.file.write(this.data);
     }
     return this.data.scriptKey ?? '';
+  }
+
+  /** The key scripts' ids were keyed hashes with before they came from
+   *  their places, if one was made: so what was kept of them can follow
+   *  them to their new ids. */
+  formerScriptKey(): string | undefined {
+    return this.data.scriptKey;
+  }
+
+  /** Gives each item id in `renamed` what was kept of the one before it:
+   *  its ranking, alias, hotkey, pin and hiding. Written at once, and only
+   *  if anything was kept of one. Whether anything changed. */
+  renameItems(renamed: ReadonlyMap<string, string>): boolean {
+    const next = renameItems(this.data, renamed);
+    if (!next) return false;
+    this.data = { ...this.data, ...next };
+    this.file.write(this.data);
+    this.file.flush();
+    return true;
   }
 
   /** The reshapes used last. Read only. */

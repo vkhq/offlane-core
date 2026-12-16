@@ -161,6 +161,7 @@ export type LauncherMethodsService = Pick<
     | 'openScriptsFolder'
     | 'chooseScriptsFolder'
     | 'turnOffScripts'
+    | 'moveScriptsToFolder'
     | 'addIndexFolder'
     | 'removeIndexFolder'
     | 'lookAgainForFiles'
@@ -1422,6 +1423,9 @@ export function launcherMethods({
     ),
     launcherMethod('launcher.scripts.turnOff', none, () =>
       toldAsync(settings.turnOffScripts()),
+    ),
+    launcherMethod('launcher.scripts.moveToFolder', none, () =>
+      toldAsync(settings.moveScriptsToFolder()),
     ),
     launcherMethod('launcher.fileIndex.addFolder', none, () =>
       toldAsync(settings.addIndexFolder()),

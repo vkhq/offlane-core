@@ -6,7 +6,7 @@
 // shows, what is selected in the app in front) it asks through `face`.
 // No Electron import: what it needs of Electron is passed in.
 import { execFile } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { readFileSync, statfsSync, statSync } from 'node:fs';
 import {
   chmod,
@@ -252,6 +252,7 @@ import { recordQuickRun } from './features/quickHistory';
 import { QuickRuns } from './features/quickrun';
 import { Quicklinks } from './features/quicklinks';
 import { ScriptCommands } from './features/scripts';
+import { FolderScripts } from '../folder/scripts';
 import { Snippets } from './features/snippets';
 import { TypedExpansions } from './features/expansions';
 import { Pad } from '../pad/pages';
@@ -1015,8 +1016,10 @@ export interface LauncherService {
   /** Typed Expansions, for its tweak: the keywords, and what is done when
    *  one is typed. */
   expansions: TypedExpansions;
-  /** Tells file search the Offlane folder was chosen, moved or is no
-   *  longer used: only the old place and the new one are looked at. */
+  /** The Offlane folder was chosen, moved or is no longer used. File
+   *  search looks only at the old place and the new one; the scripts in
+   *  Offlane's own folder are moved into it, and the scripts folder is
+   *  read again. */
   offlaneFolderChanged(): void;
   /** Disk Tidy's three parts, for its methods: what can go from the home
    *  folder's caches and the like, copies and similar pictures, and apps,
@@ -1245,6 +1248,9 @@ export interface LauncherSettingsService {
   openScriptsFolder(): Promise<Acted<LauncherSettingsState>>;
   chooseScriptsFolder(): Promise<LauncherSettingsState>;
   turnOffScripts(): Promise<LauncherSettingsState>;
+  /** Moves the scripts of the folder the person chose into the Offlane
+   *  folder's, as offered, and uses that from then on. */
+  moveScriptsToFolder(): Promise<LauncherSettingsState>;
   /** Has the person choose a folder for the file index to look in. */
   addIndexFolder(): Promise<LauncherSettingsState>;
   /** Takes a folder off the file index's list. */
@@ -3852,7 +3858,15 @@ export function createLauncherService(
   // The person's own scripts, as commands.
   const scripts: ScriptCommands = new ScriptCommands({
     folder: () => store.getSettings().scriptsFolder,
-    key: () => store.scriptKey(() => randomBytes(32).toString('base64')),
+    offlaneFolder: () => deps.offlaneFolder?.now()?.root ?? null,
+    home: () => deps.home,
+    found: (listed) => {
+      folderScripts
+        .carry(listed)
+        .catch((error) =>
+          console.error('[launcher] Scripts’ ids couldn’t be carried:', error),
+        );
+    },
     approved: (file) => store.scriptApproval(file),
     approve: (file, hash) => store.approveScript(file, hash),
     views,
@@ -3877,6 +3891,30 @@ export function createLauncherService(
     if (on && folder) await scripts.sync();
     else scripts.stop();
   };
+  // Scripts in the Offlane folder, once one is in use.
+  const folderScripts: FolderScripts = new FolderScripts({
+    offlaneFolder: () => deps.offlaneFolder?.now()?.root ?? null,
+    own: path.join(path.dirname(deps.storeFile), 'Scripts'),
+    home: deps.home,
+    kept: {
+      folder: () => store.getSettings().scriptsFolder,
+      approval: (file) => store.scriptApproval(file),
+      formerKey: () => store.formerScriptKey(),
+      use: (folder, approvals) => {
+        store.setSettings({ scriptsFolder: folder });
+        store.forgetApprovals();
+        for (const [file, hash] of approvals) store.approveScript(file, hash);
+      },
+      rename: (renamed) => {
+        if (store.renameItems(renamed)) bindings.sync();
+      },
+    },
+    sync: async () => {
+      if (on && store.getSettings().scriptsFolder) await scripts.sync();
+      else scripts.stop();
+    },
+    log: (line) => console.warn(`[launcher] ${line}`),
+  });
   const timers: Timers = new Timers({
     scheduler,
     views,
@@ -4739,8 +4777,8 @@ export function createLauncherService(
     void pad.start();
     finderWarmUp.start();
     copyClock.start();
-    scripts
-      .sync()
+    folderScripts
+      .adopt()
       .catch((error) =>
         console.error('[launcher] The scripts folder couldn’t be read:', error),
       );
@@ -4847,7 +4885,10 @@ export function createLauncherService(
       bindings: bindings.rows(),
       pins: pins.rows(),
       permissions: permissions.list(),
-      scripts: scripts.status(),
+      scripts: {
+        ...scripts.status(),
+        ...(folderScripts.offered() && { moveOffered: true }),
+      },
       screenshots: captures.counts(),
       fileIndexStatus: fileIndex.status(),
       noMatchChoices: noMatchChoices(
@@ -5394,9 +5435,17 @@ export function createLauncherService(
         let folder = store.getSettings().scriptsFolder;
         if (!folder) {
           // Offlane's own, made now that it is asked for: only the person
-          // may read it or change what is in it.
-          folder = path.join(path.dirname(deps.storeFile), 'Scripts');
-          await mkdir(folder, { recursive: true, mode: 0o700 });
+          // may read it or change what is in it. The Offlane folder's,
+          // while one is in use, which is made with it.
+          const inFolder = folderScripts.inFolder();
+          folder = inFolder ?? folderScripts.defaultFolder();
+          // The Offlane folder's own folders are made with it, never here.
+          await mkdir(folder, {
+            recursive: inFolder === null,
+            mode: 0o700,
+          }).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'EEXIST') throw error;
+          });
           await useScriptsFolder(folder);
         }
         await fx.now({ kind: 'open', path: folder });
@@ -5409,6 +5458,10 @@ export function createLauncherService(
     },
     turnOffScripts: async () => {
       await useScriptsFolder(null);
+      return settingsState();
+    },
+    moveScriptsToFolder: async () => {
+      await folderScripts.moveOffered();
       return settingsState();
     },
     addIndexFolder: async () => {
@@ -5701,7 +5754,17 @@ export function createLauncherService(
     projectOpener,
     folderRules,
     recordingWords,
-    offlaneFolderChanged: () => fileIndex.offlaneChanged(),
+    offlaneFolderChanged: () => {
+      fileIndex.offlaneChanged();
+      folderScripts
+        .adopt()
+        .catch((error) =>
+          console.error(
+            '[launcher] The scripts folder couldn’t be read:',
+            error,
+          ),
+        );
+    },
     finderActions,
     expansions,
     tidy,

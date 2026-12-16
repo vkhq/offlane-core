@@ -625,6 +625,13 @@ export interface LauncherMethods {
     params: undefined;
     result: LauncherSettingsState;
   };
+  /** Moves the scripts of the folder the person chose into the Offlane
+   *  folder's, as `scripts.moveOffered` offers, and uses that from then
+   *  on. The folder they chose stays. */
+  'launcher.scripts.moveToFolder': {
+    params: undefined;
+    result: LauncherSettingsState;
+  };
   /** Has the person choose a folder for the file index to look in,
    *  besides the home folder; it is looked through at once while the index
    *  is on. */
@@ -867,6 +874,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.scripts.openFolder': true,
   'launcher.scripts.chooseFolder': true,
   'launcher.scripts.turnOff': true,
+  'launcher.scripts.moveToFolder': true,
   'launcher.fileIndex.addFolder': true,
   'launcher.fileIndex.removeFolder': true,
   'launcher.fileIndex.lookAgain': true,

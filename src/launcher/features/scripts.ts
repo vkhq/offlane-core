@@ -7,15 +7,20 @@
 // has changed is asked about first. It runs as itself (no shell), with its
 // arguments as separate entries, a small fixed environment, in a process
 // group of its own that is killed after 30 seconds, when script commands are
-// turned off, and as the app quits. The page names one only by a keyed hash
-// of where it is. Nothing is ever downloaded, and no script is shipped: the
-// one file this writes is a new script's template, when the person asks.
+// turned off, and as the app quits. The page names one only by a hash of its
+// place (shared/folder/places.ts), the same on another Mac. Nothing is ever
+// downloaded, and no script is shipped: the one file this writes is a new
+// script's template, when the person asks.
+// In the Offlane folder's scripts folder, a script that lost its executable
+// mark on its way there (copied through a cloud folder or an archive, say)
+// is still listed, and gets the mark back when the person approves it,
+// never before.
 // An inline script is run with nobody asking, to keep its row fresh: only
 // while the launcher shows, only once it is approved, and stopped as the
 // launcher hides.
 // No Electron import, so unit tests can load it.
 import { type ChildProcess, spawn } from 'node:child_process';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { constants, type FSWatcher, watch as watchFolder } from 'node:fs';
 import {
   chmod,
@@ -31,6 +36,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
+import type { PlaceRoots } from '../../../shared/folder/places';
+import { scriptsFolderIn } from '../../../shared/folder/scripts';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import type { CheckedRun } from '../../../shared/launcher/commands';
 import { Confirm } from '../../../shared/launcher/confirm';
@@ -66,6 +73,7 @@ import type {
   ScoredItem,
 } from '../../../shared/launcher/types';
 import type { DetailView, FormField } from '../../../shared/launcher/views';
+import { scriptIdOfPlace } from '../../folder/scripts';
 import type { Learnt } from '../search';
 import type { Views } from '../views';
 import { stopChild } from '../../signal';
@@ -115,9 +123,18 @@ interface Script {
   interpreter: string | null;
 }
 
+/** A script that is listed, as those listing it learn of it. */
+export interface ListedScript {
+  id: string;
+  /** Its real path. */
+  file: string;
+}
+
 /** What is there now, read and hashed, through one handle. */
 interface Read {
   hash: string;
+  /** Whether it is marked to run by its owner. */
+  marked: boolean;
   dev: number;
   ino: number;
   size: number;
@@ -134,8 +151,15 @@ type Ending =
 export interface ScriptDeps {
   /** The folder its scripts are in; null while script commands are off. */
   folder: () => string | null;
-  /** The key a script's id is a keyed hash of its path with. */
-  key: () => string;
+  /** The Offlane folder, while one is in use: scripts inside it are named
+   *  by their place in it, and in its scripts folder a script that lost
+   *  its executable mark gets it back when approved. */
+  offlaneFolder?: () => string | null;
+  /** The home folder, which scripts in it are named from. */
+  home?: () => string;
+  /** The scripts listed, each time the folder is read: so what was kept
+   *  of an id a script had before can follow it. */
+  found?: (listed: readonly ListedScript[]) => void;
   /** The SHA-256 of what was approved of the script at a path, if any. */
   approved: (file: string) => string | undefined;
   approve: (file: string, hash: string) => void;
@@ -185,6 +209,9 @@ export class ScriptCommands {
   private folderReal: string | null = null;
   /** Why nothing in the folder can be listed, if so. */
   private problem: string | null = null;
+  /** Whether the folder is the Offlane folder's scripts folder, where a
+   *  script that lost its executable mark is listed. */
+  private restoresMark = false;
   private watcher: FSWatcher | null = null;
   /** Read again on the next show: watching failed, or it isn't watched. */
   private stale = true;
@@ -316,6 +343,7 @@ export class ScriptCommands {
     const found = new Map<string, Script>();
     let real: string | null = null;
     let problem: string | null = null;
+    let restoresMark = false;
     if (folder) {
       try {
         real = await realpath(folder);
@@ -325,7 +353,12 @@ export class ScriptCommands {
           'The scripts folder isn’t there. Choose another in Settings › Launcher.';
       }
       if (real && !problem) {
-        for (const script of await this.list(real)) {
+        const roots = await this.roots();
+        restoresMark =
+          roots.folder !== null &&
+          (await realpath(scriptsFolderIn(roots.folder)).catch(() => null)) ===
+            real;
+        for (const script of await this.list(real, roots, restoresMark)) {
           if (found.size >= MAX_SCRIPTS) break;
           found.set(script.id, script);
         }
@@ -335,9 +368,32 @@ export class ScriptCommands {
     if (reading !== this.reading) return;
     this.folderReal = problem ? null : real;
     this.problem = problem;
+    this.restoresMark = restoresMark;
     this.scripts.clear();
     for (const [id, script] of found) this.scripts.set(id, script);
     this.keepFresh();
+    if (found.size > 0) {
+      try {
+        this.deps.found?.(
+          [...found.values()].map(({ id, file }) => ({ id, file })),
+        );
+      } catch (error) {
+        console.error(
+          '[launcher] Scripts’ ids couldn’t be carried over:',
+          error,
+        );
+      }
+    }
+  }
+
+  /** The places scripts are named from, as they really are. */
+  private async roots(): Promise<PlaceRoots> {
+    const home = (this.deps.home ?? homedir)();
+    const offlane = this.deps.offlaneFolder?.() ?? null;
+    return {
+      home: await realpath(home).catch(() => home),
+      folder: offlane ? await realpath(offlane).catch(() => null) : null,
+    };
   }
 
   /** Why nothing in a folder is run, if so: it isn't one, or someone else
@@ -357,7 +413,11 @@ export class ScriptCommands {
   }
 
   /** The commands in a folder, by name: its own files only, each checked. */
-  private async list(folder: string): Promise<Script[]> {
+  private async list(
+    folder: string,
+    roots: PlaceRoots,
+    restoresMark: boolean,
+  ): Promise<Script[]> {
     const names = (await readdir(folder).catch(() => [] as string[]))
       .filter((name) => !name.startsWith('.'))
       .sort();
@@ -365,7 +425,9 @@ export class ScriptCommands {
     const scripts: Script[] = [];
     for (const name of names) {
       if (scripts.length >= MAX_SCRIPTS) break;
-      const script = await this.check(folder, name).catch(() => null);
+      const script = await this.check(folder, name, roots, restoresMark).catch(
+        () => null,
+      );
       if (!script || seen.has(script.file)) continue;
       seen.add(script.file);
       scripts.push(script);
@@ -375,20 +437,25 @@ export class ScriptCommands {
 
   /** One of the folder's files, if it is a command: where it really is is
    *  still directly in the folder, and it passes fileProblem. */
-  private async check(folder: string, name: string): Promise<Script | null> {
+  private async check(
+    folder: string,
+    name: string,
+    roots: PlaceRoots,
+    restoresMark: boolean,
+  ): Promise<Script | null> {
     const file = await realpath(path.join(folder, name));
     if (path.dirname(file) !== folder) return null;
     const handle = await openFile(file, OPEN_FLAGS);
     try {
       const info = await handle.stat();
-      if (this.fileProblem(info)) return null;
+      if (this.fileProblem(info, restoresMark)) return null;
       const head = Buffer.alloc(SCRIPT_HEAD_BYTES);
       const { bytesRead } = await handle.read(head, 0, head.length, 0);
       const text = head.subarray(0, bytesRead).toString('utf8');
       const meta = parseScriptMeta(text);
       if (!meta) return null;
       return {
-        id: this.idOf(file),
+        id: scriptIdOfPlace(file, roots),
         file,
         name: shownName(path.basename(file)),
         meta,
@@ -400,29 +467,24 @@ export class ScriptCommands {
   }
 
   /** Why a file isn't run, if it isn't: not a regular file, not the
-   *  person's, not executable by them, writable by others, or too big. */
-  private fileProblem(info: {
-    isFile(): boolean;
-    uid: number;
-    mode: number;
-    size: number;
-  }): string | null {
+   *  person's, not executable by them (unless its mark is given back when
+   *  it is approved), writable by others, or too big. */
+  private fileProblem(
+    info: {
+      isFile(): boolean;
+      uid: number;
+      mode: number;
+      size: number;
+    },
+    restoresMark = this.restoresMark,
+  ): string | null {
     if (!info.isFile()) return 'It isn’t a file';
     if (info.uid !== this.uid()) return 'It isn’t yours';
-    if ((info.mode & 0o100) === 0)
+    if ((info.mode & 0o100) === 0 && !restoresMark)
       return 'It can’t be run: it isn’t executable';
     if ((info.mode & 0o022) !== 0) return 'Others can change it';
     if (info.size > MAX_SCRIPT_BYTES) return 'It is over 1 MB';
     return null;
-  }
-
-  /** A keyed hash of where it is: the same each launch, and nothing the page
-   *  could act on. */
-  private idOf(file: string): string {
-    return createHmac('sha256', this.deps.key())
-      .update(file)
-      .digest('hex')
-      .slice(0, 32);
   }
 
   // ---- Finding
@@ -712,22 +774,67 @@ export class ScriptCommands {
   ): Promise<RunDone | null> {
     const now = await this.read(script);
     const before = this.deps.approved(script.file);
-    if (before === now.hash) return null;
+    if (before === now.hash && now.marked) return null;
     if (hotkey) {
       throw new Error(
         `Run ${script.meta.title} from the launcher first, to approve it`,
       );
     }
     if (!this.confirm.ask(`${script.id} ${now.hash}`)) {
+      const why =
+        before !== now.hash
+          ? before
+            ? 'has changed'
+            : 'is new'
+          : 'isn’t marked to run';
       return {
         kind: 'done',
         hide: false,
         confirm: true,
-        toast: `“${script.name}” ${before ? 'has changed' : 'is new'}: press ↵ again to trust it and run it`,
+        toast: `“${script.name}” ${why}: press ↵ again to trust it and run it`,
       };
     }
     this.deps.approve(script.file, now.hash);
+    if (!now.marked) await this.mark(script, now);
     return null;
+  }
+
+  /**
+   * Gives a script that lost its executable mark its mark back, once the
+   * person approved it: through one handle, only if it is still the file
+   * that was read, and only for its owner; nothing else of its mode is
+   * given, and writing by others is taken away.
+   */
+  private async mark(script: Script, read: Read): Promise<void> {
+    const { title } = script.meta;
+    let handle: FileHandle;
+    try {
+      handle = await openFile(script.file, OPEN_FLAGS);
+    } catch {
+      throw new Error(`${title} isn’t there any more`);
+    }
+    try {
+      const info = await handle.stat();
+      if (
+        !info.isFile() ||
+        info.uid !== this.uid() ||
+        info.dev !== read.dev ||
+        info.ino !== read.ino ||
+        info.size !== read.size ||
+        info.mtimeMs !== read.mtimeMs
+      ) {
+        throw new Error(
+          `${title} changed as it was about to run. Run it again.`,
+        );
+      }
+      try {
+        await handle.chmod((info.mode & 0o755) | 0o100);
+      } catch {
+        throw new Error(`${title} couldn’t be marked to run`);
+      }
+    } finally {
+      await handle.close().catch(() => {});
+    }
   }
 
   /**
@@ -840,6 +947,7 @@ export class ScriptCommands {
       }
       return {
         hash: hash.digest('hex'),
+        marked: (info.mode & 0o100) !== 0,
         dev: info.dev,
         ino: info.ino,
         size: info.size,
@@ -909,6 +1017,11 @@ export class ScriptCommands {
     const read = await this.read(script);
     if (this.deps.approved(script.file) !== read.hash) {
       throw new Error(`${title} has changed. Run it again to approve it.`);
+    }
+    if (!read.marked) {
+      throw new Error(
+        `${title} isn’t marked to run. Run it again to trust it.`,
+      );
     }
     const folder = this.folderReal;
     if (!folder || path.dirname(script.file) !== folder) {

@@ -798,8 +798,10 @@ export interface LauncherSettingsState extends LauncherSettings {
   databaseProblem?: { message: string; resets: 'all' | 'clipboard' };
   /** What macOS lets it do. */
   permissions: PermissionRow[];
-  /** Script commands: how many are listed, and why none can be, if so. */
-  scripts: { count: number; problem?: string };
+  /** Script commands: how many are listed, and why none can be, if so.
+   *  `moveOffered` while the folder the person chose could be moved into
+   *  the Offlane folder's (launcher.scripts.moveToFolder). */
+  scripts: { count: number; problem?: string; moveOffered?: boolean };
   /** Screenshot Finder: how many captures it lists, and how far reading
    *  the text in the pictures has got. All zero while it is off. */
   screenshots: {

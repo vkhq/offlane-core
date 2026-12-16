@@ -437,6 +437,7 @@ describe('the launcher as methods', () => {
       ['launcher.lastWindowApps.remove', { bundleId: 'x'.repeat(256) }],
       ['launcher.permissions.request', { name: 'camera' }],
       ['launcher.scripts.turnOff', { folder: '/tmp' }],
+      ['launcher.scripts.moveToFolder', { from: '/tmp' }],
       ['launcher.fileIndex.addFolder', { folder: '/tmp' }],
       ['launcher.fileIndex.removeFolder', {}],
       ['launcher.fileIndex.removeFolder', { folder: 7 }],

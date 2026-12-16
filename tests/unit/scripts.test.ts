@@ -80,12 +80,19 @@ async function endsSoon(pid: number): Promise<boolean> {
 async function setUp({
   timeoutMs = 5000,
   watch,
+  offlane = false,
+  found,
 }: {
   timeoutMs?: number;
   watch?: () => never;
+  /** Whether the folder is the scripts folder of an Offlane folder. */
+  offlane?: boolean;
+  found?: (listed: readonly { id: string; file: string }[]) => void;
 } = {}) {
-  const folder = path.join(root, String((dirs += 1)));
-  mkdirSync(folder, { mode: 0o700 });
+  const top = path.join(root, String((dirs += 1)));
+  const offlaneFolder = path.join(top, 'Offlane');
+  const folder = offlane ? path.join(offlaneFolder, 'support', 'scripts') : top;
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
   chmodSync(folder, 0o700);
   const approvals = new Map<string, string>();
   const patches: ViewPatch[] = [];
@@ -98,7 +105,9 @@ async function setUp({
   const waits: { call: () => void; ms: number; cleared: boolean }[] = [];
   const scripts = new ScriptCommands({
     folder: () => state.folder,
-    key: () => 'a test key',
+    home: () => root,
+    offlaneFolder: () => offlaneFolder,
+    ...(found && { found }),
     approved: (file) => approvals.get(file),
     approve: (file, hash) => {
       calls.push(`approve ${path.basename(file)}`);
@@ -299,7 +308,7 @@ describe('which scripts are listed', () => {
     assert.deepEqual(unwatched.titles(), ['Added later']);
   });
 
-  test('ids are keyed hashes of where they are, the same each time', async () => {
+  test('ids are hashes of their place, the same each time', async () => {
     const { scripts, write, idOf, folder } = await setUp();
     write('a.sh', script('Alpha', 'echo a'));
     await scripts.sync();
@@ -964,5 +973,94 @@ describe('a new script', () => {
       /Turn on script commands in Settings › Launcher first/,
     );
     assert.deepEqual(readdirSync(folder), []);
+  });
+});
+
+describe('scripts in the Offlane folder', () => {
+  test('one that lost its executable mark is listed, and gets it back only once approved', async () => {
+    const { scripts, write, run, calls } = await setUp({ offlane: true });
+    const file = write('copied.sh', script('Copied', 'echo copied'), 0o600);
+    await scripts.sync();
+    const first = await run('Copied');
+    assert.match(
+      toastOf(first),
+      /^“copied\.sh” is new: press ↵ again to trust it and run it$/,
+    );
+    // Asked about, not approved: no mark yet.
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal(toastOf(await run('Copied')), 'copied');
+    assert.equal(calls[0], 'approve copied.sh');
+    assert.equal(statSync(file).mode & 0o777, 0o700);
+  });
+
+  test('approved, then its mark taken away, it is asked about again before running', async () => {
+    const { scripts, write, run, approveAndRun } = await setUp({
+      offlane: true,
+    });
+    const file = write('tidy.sh', script('Tidy', 'echo tidy'));
+    await scripts.sync();
+    await approveAndRun('Tidy');
+    chmodSync(file, 0o600);
+    // A hotkey never gives it back.
+    await assert.rejects(run('Tidy', true), /Run Tidy from the launcher first/);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    const asked = await run('Tidy');
+    assert.match(
+      toastOf(asked),
+      /“tidy\.sh” isn’t marked to run: press ↵ again/,
+    );
+    assert.equal(toastOf(await run('Tidy')), 'tidy');
+    assert.equal(statSync(file).mode & 0o777, 0o700);
+  });
+
+  test('only its owner’s mark is given; nothing others could use', async () => {
+    const { scripts, write, approveAndRun } = await setUp({ offlane: true });
+    const file = write('plain.sh', script('Plain', 'echo plain'), 0o400);
+    await scripts.sync();
+    assert.equal(toastOf(await approveAndRun('Plain')), 'plain');
+    assert.equal(statSync(file).mode & 0o7777, 0o500);
+  });
+
+  test('an inline one without its mark is never run unasked', async () => {
+    const { scripts, write, said, approvals } = await setUp({ offlane: true });
+    const file = write('clock.sh', counter('Clock'), 0o600);
+    await scripts.sync();
+    approvals.set(
+      file,
+      createHash('sha256').update(readFileSync(file)).digest('hex'),
+    );
+    scripts.shown();
+    await wait(300);
+    assert.equal(existsSync(`${file}.count`), false);
+    assert.deepEqual(said, []);
+  });
+
+  test('anywhere else, one without its mark isn’t listed, as before', async () => {
+    const { scripts, write, titles } = await setUp();
+    write('copied.sh', script('Copied', 'echo copied'), 0o600);
+    await scripts.sync();
+    assert.deepEqual(titles(), []);
+  });
+
+  test('its id comes from its place in the Offlane folder, wherever that is', async () => {
+    const one = await setUp({ offlane: true });
+    const two = await setUp({ offlane: true });
+    one.write('a.sh', script('Alpha', 'echo a'));
+    two.write('a.sh', script('Alpha', 'echo a'));
+    await one.scripts.sync();
+    await two.scripts.sync();
+    assert.equal(one.idOf('Alpha'), two.idOf('Alpha'));
+  });
+
+  test('what is listed is told, by id and where it really is', async () => {
+    const listed: (readonly { id: string; file: string }[])[] = [];
+    const { folder, write, idOf, scripts } = await setUp({
+      found: (each) => void listed.push(each),
+    });
+    write('a.sh', script('Alpha', 'echo a'));
+    await scripts.sync();
+    assert.deepEqual(listed.at(-1), [
+      { id: idOf('Alpha'), file: path.join(folder, 'a.sh') },
+    ]);
   });
 });
