@@ -124,19 +124,38 @@ export function folderLineOf(
   };
 }
 
+/** What the folder's commands say while no folder is chosen: the line
+ *  Show Offlane Folder shows in the panel, the row under it that opens
+ *  Settings › Offlane Folder, and the few words beside Save to Offlane
+ *  Folder Now. */
+export const NO_FOLDER_WORDS = {
+  line: 'You haven’t chosen an Offlane folder yet.',
+  choose: 'Choose a Folder in Settings',
+  saveSubtitle: 'No Offlane folder yet',
+} as const;
+
 /** What Show Offlane Folder does: shows it in Finder, says why it can't,
- *  or opens Settings › Offlane Folder, where one is chosen. */
+ *  or, with none chosen, says so in the panel and offers to choose one. */
 export type ShowFolderStep =
   | { do: 'open'; path: string }
   | { do: 'say'; text: string }
-  | { do: 'settings' };
+  | { do: 'choose'; line: string };
 
 export function showFolderStep(view: FolderView): ShowFolderStep {
-  if (view.path === null) return { do: 'settings' };
+  if (view.path === null) return { do: 'choose', line: NO_FOLDER_WORDS.line };
   if (view.state === 'away' && !view.moving) {
     return { do: 'say', text: FOLDER_LINES.away };
   }
   return { do: 'open', path: view.path };
+}
+
+/** The subtitles the folder's commands have in place of their usual one,
+ *  by id: with no folder chosen, Save to Offlane Folder Now says there is
+ *  none to save to, before it is run. */
+export function folderSubtitles(view: FolderView): Record<string, string> {
+  return view.path === null
+    ? { [SAVE_FOLDER_COMMAND.id]: NO_FOLDER_WORDS.saveSubtitle }
+    : {};
 }
 
 /** What Save to Offlane Folder Now says once it has saved what it could. */

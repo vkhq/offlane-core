@@ -5859,6 +5859,7 @@ export function createLauncherService(
       holding.retell();
       const { frecency, affinity } = store.snapshot();
       const money = rates.current();
+      const subtitles = folderCommands?.subtitles() ?? {};
       return {
         enabledExternal: enabledExternal(deps.externalTools),
         ready: [...ready],
@@ -5879,6 +5880,9 @@ export function createLauncherService(
         ),
         ...(money && { rates: money }),
         clipboardHistory: store.getSettings().clipboardHistory.enabled,
+        ...(Object.keys(subtitles).length > 0 && {
+          commandSubtitles: subtitles,
+        }),
         pins: pins.state(),
         returnOnFile: store.getSettings().returnOnFile,
         confirmMs: confirmTime(),

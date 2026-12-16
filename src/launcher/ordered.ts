@@ -254,6 +254,7 @@ export interface OrderedInput {
     | 'locale'
     | 'numbers'
     | 'clipboardHistory'
+    | 'commandSubtitles'
     | 'pins'
     | 'returnOnFile'
     | 'hints'
@@ -487,9 +488,7 @@ function listedSections(input: OrderedInput): Section[] {
     aliases: state.aliases,
     strictness: state.matchStrictness,
   };
-  const commands = state.clipboardHistory
-    ? commandItems
-    : commandItems.filter(({ id }) => id !== 'command:clipboard-history');
+  const commands = commandItemsFor(input);
   const items = [
     ...listedTools(input, (id) => isAlias(query, state.aliases[id])).map(
       (row) => withReason(row, state.cantRun),
@@ -736,10 +735,21 @@ export function orderedSections(input: OrderedInput): Section[] {
   return all.filter(({ items }) => items.length > 0);
 }
 
-const commandItemsFor = (input: OrderedInput) =>
-  input.state.clipboardHistory
-    ? commandItems
-    : commandItems.filter(({ id }) => id !== 'command:clipboard-history');
+/** Offlane's commands as listed now: Clipboard History only while it is
+ *  on, and each with the subtitle how things stand gives it, if any. */
+function commandItemsFor(input: OrderedInput): LauncherItem[] {
+  const { clipboardHistory, commandSubtitles = {} } = input.state;
+  return (
+    clipboardHistory
+      ? commandItems
+      : commandItems.filter(({ id }) => id !== 'command:clipboard-history')
+  ).map((item) => {
+    const subtitle = Object.hasOwn(commandSubtitles, item.id)
+      ? commandSubtitles[item.id]
+      : undefined;
+    return subtitle === undefined ? item : { ...item, subtitle };
+  });
+}
 
 /** What a tool offered for what is held is also found by: its words when
  *  nothing is held. */

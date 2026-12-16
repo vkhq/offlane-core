@@ -574,6 +574,11 @@ export interface LauncherState {
   rates?: Rates;
   /** Whether clipboard history is on: its command and its scope are. */
   clipboardHistory: boolean;
+  /** A command's subtitle in place of its usual one, by command id, while
+   *  how things stand is worth saying before it is run: Save to Offlane
+   *  Folder Now with no folder chosen. Left out when there is none, and a
+   *  face that doesn't know it shows the usual subtitle. */
+  commandSubtitles?: Record<string, string>;
   /** What is pinned to the empty launcher, and what is never listed. */
   pins: PinState;
   /** What ↵ does on a file found (Settings › Launcher). */

@@ -19,8 +19,10 @@ import {
   FOLDER_SETTINGS_PAGE,
   folderLineOf,
   folderProblemOf,
+  folderSubtitles,
   isFolderCommand,
   MAX_SAID,
+  NO_FOLDER_WORDS,
   SAVED_NOTES,
   savedNote,
   saveRefusedNote,
@@ -45,7 +47,8 @@ import {
   rank,
   rankScored,
 } from '../../../shared/launcher/rank';
-import type { LauncherItem } from '../../../shared/launcher/types';
+import type { LauncherItem, RunResult } from '../../../shared/launcher/types';
+import type { ListView } from '../../../shared/launcher/views';
 import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { macFolderKey } from '../../../src/folder/macKey';
 import { macPlaces } from '../../../src/folder/place';
@@ -56,9 +59,11 @@ import { folderOps } from '../../../src/folder/writer';
 import { type ActionDeps, runItem } from '../../../src/launcher/actions';
 import type { KeySealer } from '../../../src/launcher/db';
 import { Effects } from '../../../src/launcher/effects';
+import { Views } from '../../../src/launcher/views';
 import { commandItems } from '../../../src/launcher/ordered';
 import { allItems, appItems } from '../launcherItems';
 import {
+  chooseFolderView,
   type FolderCommandsDeps,
   OfflaneFolderCommands,
 } from '../../../src/launcher/features/offlaneFolder';
@@ -334,7 +339,7 @@ describe('what each command decides', () => {
     );
   });
 
-  test('Show Offlane Folder shows it, says it’s away, or opens Settings', () => {
+  test('Show Offlane Folder shows it, says it’s away, or that there is none', () => {
     assert.deepEqual(showFolderStep(viewOf()), { do: 'open', path: ROOT });
     assert.deepEqual(showFolderStep(viewOf({ state: 'refused' })), {
       do: 'open',
@@ -344,7 +349,10 @@ describe('what each command decides', () => {
       do: 'say',
       text: FOLDER_LINES.away,
     });
-    assert.deepEqual(showFolderStep(NO_FOLDER), { do: 'settings' });
+    assert.deepEqual(showFolderStep(NO_FOLDER), {
+      do: 'choose',
+      line: 'You haven’t chosen an Offlane folder yet.',
+    });
     // While it moves, the folder in use is still where it was.
     assert.deepEqual(
       showFolderStep(
@@ -369,6 +377,16 @@ describe('what each command decides', () => {
     );
     assert.equal(savedNote(viewOf({ state: 'none' })), FOLDER_REFUSALS.notNow);
     assert.equal(savedNote(NO_FOLDER), FOLDER_REFUSALS.none);
+  });
+
+  test('with no folder, Save to Offlane Folder Now’s row says so', () => {
+    assert.deepEqual(folderSubtitles(NO_FOLDER), {
+      'command:save-offlane-folder': 'No Offlane folder yet',
+    });
+    // With one, whatever its state, each row says what it always says.
+    for (const state of FOLDER_STATES) {
+      assert.deepEqual(folderSubtitles(viewOf({ state })), {}, state);
+    }
   });
 
   test('with no folder, saving says where to choose one', () => {
@@ -422,6 +440,7 @@ function fakeDeps(folderCommands?: OfflaneFolderCommands) {
     snippets: none,
     scripts: none,
     quicklinks: { get: () => undefined },
+    views: new Views(() => {}),
     cameFrom: () => 'Safari',
     ...(folderCommands && { folderCommands }),
   } as unknown as ActionDeps;
@@ -437,6 +456,7 @@ async function runCommand(id: string, commands?: OfflaneFolderCommands) {
   return {
     result: acted.value,
     effects: [...fake.batches.flat(), ...acted.effects],
+    deps: fake.deps,
   };
 }
 
@@ -491,15 +511,48 @@ describe('the commands, as the launcher runs them', () => {
     ]);
   });
 
-  test('Show Offlane Folder without one opens where one is chosen', async () => {
+  test('Show Offlane Folder without one says so, and offers to choose one', async () => {
     const { commands } = faked(() => NO_FOLDER);
     const done = await runCommand('command:show-offlane-folder', commands);
-    assert.deepEqual(done.effects, [
+    // Nothing is opened, and the panel isn't hidden: the line is shown in
+    // it, with the row that chooses a folder under it.
+    assert.deepEqual(done.effects, []);
+    assert.equal(done.result.kind, 'push');
+    const { view } = done.result as Extract<RunResult, { kind: 'push' }>;
+    assert.deepEqual(view, chooseFolderView(NO_FOLDER_WORDS.line));
+    assert.equal(view.type, 'list');
+    const [section] = (view as ListView).sections;
+    assert.equal(section.title, 'You haven’t chosen an Offlane folder yet.');
+    assert.equal(section.items.length, 1);
+    const [row] = section.items;
+    assert.equal(row.title, 'Choose a Folder in Settings');
+
+    // ↵ on it opens Settings › Offlane Folder, as the panel runs a row.
+    const chosen = await runCommand(row.id, commands);
+    assert.deepEqual(chosen.effects, [
       {
         kind: 'openPage',
         request: { path: FOLDER_SETTINGS_PAGE, from: 'Safari' },
       },
     ]);
+    assert.deepEqual(chosen.result, { kind: 'done', hide: true });
+  });
+
+  test('the rows’ subtitles follow the folder, and a failing service changes none', () => {
+    let view = NO_FOLDER;
+    const { commands } = faked(() => view);
+    assert.deepEqual(commands.subtitles(), {
+      'command:save-offlane-folder': NO_FOLDER_WORDS.saveSubtitle,
+    });
+    view = viewOf();
+    assert.deepEqual(commands.subtitles(), {});
+    const broken = new OfflaneFolderCommands({
+      view: () => {
+        throw new Error('broken');
+      },
+      saveNow: async () => NO_FOLDER,
+    });
+    assert.deepEqual(broken.subtitles(), {});
   });
 
   test('Show Offlane Folder says so when it can’t be found', async () => {
@@ -656,21 +709,25 @@ describe('the commands on a real folder', () => {
       saveNow: () => service.saveNow(),
     });
 
-  test('without a folder: Settings opens, and saving is refused', async () => {
+  test('without a folder: it is said, and saving is refused', async () => {
     const commands = commandsOf(made());
     const shown = await runCommand('command:show-offlane-folder', commands);
-    assert.deepEqual(shown.effects, [
-      {
-        kind: 'openPage',
-        request: { path: FOLDER_SETTINGS_PAGE, from: 'Safari' },
-      },
-    ]);
+    assert.deepEqual(shown.effects, []);
+    assert.deepEqual(
+      (shown.result as Extract<RunResult, { kind: 'push' }>).view,
+      chooseFolderView(NO_FOLDER_WORDS.line),
+    );
+    assert.deepEqual(commands.subtitles(), {
+      'command:save-offlane-folder': NO_FOLDER_WORDS.saveSubtitle,
+    });
     const saved = await runCommand('command:save-offlane-folder', commands);
     assert.equal(
       (saved.result as { toast?: string }).toast,
       FOLDER_REFUSALS.none,
     );
     assert.equal(commands.lineOnShow(), null);
+    // Nothing was made where a folder would go.
+    await assert.rejects(realpath(path.join(home, 'Offlane')));
   });
 
   test('with a folder: it is shown and saved to, and its loss said once', async () => {

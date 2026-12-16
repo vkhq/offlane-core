@@ -977,3 +977,36 @@ describe('the row selected as the panel shows', () => {
     assert.equal(selected({ query: '', main, shown, held }), undefined);
   });
 });
+
+describe('a command’s subtitle, as things stand', () => {
+  const SAVE = 'command:save-offlane-folder';
+  const rowsOf = (query: string, commandSubtitles?: Record<string, string>) => {
+    const { core } = inputs({ query });
+    const answer = orderedAnswer({
+      ...core,
+      state: { ...core.state, ...(commandSubtitles && { commandSubtitles }) },
+    });
+    return answer.sections.flatMap(({ items }) => items);
+  };
+  const subtitleOf = (rows: LauncherItem[]) =>
+    rows.find(({ id }) => id === SAVE)?.subtitle;
+
+  test('takes the place of the usual one, found or listed', () => {
+    const said = { [SAVE]: 'No Offlane folder yet' };
+    assert.equal(
+      subtitleOf(rowsOf('save offlane', said)),
+      'No Offlane folder yet',
+    );
+    assert.equal(subtitleOf(rowsOf('', said)), 'No Offlane folder yet');
+  });
+
+  test('without one, the row says what it always says', () => {
+    assert.equal(subtitleOf(rowsOf('save offlane')), 'Offlane');
+    assert.equal(subtitleOf(rowsOf('', {})), 'Offlane');
+    // Nor does one for another command change it.
+    assert.equal(
+      subtitleOf(rowsOf('save offlane', { 'command:settings': 'x' })),
+      'Offlane',
+    );
+  });
+});
