@@ -223,11 +223,10 @@ describe('what each command decides', () => {
 
   // As the ranking tests list them: the page's tools and commands with the
   // Mac's apps, ranked together, and as the launcher lists them, apps
-  // scored apart and merged, with what is named surely on top.
+  // scored apart and merged, with what is named surely on top. By id, as
+  // titles change: the save folder's command has been renamed before.
   const together = (typed: string) =>
-    rank(typed, [...allItems, ...appItems], undefined, 20).map(
-      ({ title }) => title,
-    );
+    rank(typed, [...allItems, ...appItems], undefined, 20).map(({ id }) => id);
   const merged = (typed: string) =>
     leadersFirst(
       typed,
@@ -237,24 +236,37 @@ describe('what each command decides', () => {
       ]
         .sort(byScore)
         .map(({ item }) => item),
-    ).map(({ title }) => title);
+    ).map(({ id }) => id);
+
+  const SYSTEM_SETTINGS = 'app:/System/Applications/System Settings.app';
+
+  test('the rows these name are the ones meant', () => {
+    const title = (id: string) =>
+      [...allItems, ...appItems].find((item) => item.id === id)?.title;
+    assert.equal(title('command:settings'), 'Settings');
+    assert.equal(title(SYSTEM_SETTINGS), 'System Settings');
+    assert.equal(title('command:show-save-folder'), 'Show Download Folder');
+  });
 
   test('"settings" still finds Settings, then System Settings', () => {
     for (const list of [together('settings'), merged('settings')]) {
-      assert.deepEqual(list.slice(0, 2), ['Settings', 'System Settings']);
-      assert.ok(list.indexOf('Offlane Folder Settings') > 1, list.join(', '));
+      assert.deepEqual(list.slice(0, 2), ['command:settings', SYSTEM_SETTINGS]);
+      assert.ok(
+        list.indexOf('command:offlane-folder-settings') > 1,
+        list.join(', '),
+      );
     }
   });
 
-  test('"folder" still finds Show Save Folder first', () => {
+  test('"folder" still finds Show Download Folder first', () => {
     for (const list of [together('folder'), merged('folder')]) {
-      assert.equal(list[0], 'Show Save Folder', list.join(', '));
+      assert.equal(list[0], 'command:show-save-folder', list.join(', '));
     }
   });
 
   test('"offlane folder" finds Show Offlane Folder first', () => {
     for (const list of [together('offlane folder'), merged('offlane folder')]) {
-      assert.equal(list[0], 'Show Offlane Folder', list.join(', '));
+      assert.equal(list[0], 'command:show-offlane-folder', list.join(', '));
     }
   });
 
@@ -263,14 +275,14 @@ describe('what each command decides', () => {
       together('offlane folder settings'),
       merged('offlane folder settings'),
     ]) {
-      assert.equal(list[0], 'Offlane Folder Settings', list.join(', '));
+      assert.equal(list[0], 'command:offlane-folder-settings', list.join(', '));
     }
   });
 
   test('each is found first by its whole title', () => {
-    for (const { title } of FOLDER_COMMANDS) {
-      assert.equal(together(title)[0], title);
-      assert.equal(merged(title)[0], title);
+    for (const { id, title } of FOLDER_COMMANDS) {
+      assert.equal(together(title)[0], id, title);
+      assert.equal(merged(title)[0], id, title);
     }
   });
 
@@ -284,7 +296,7 @@ describe('what each command decides', () => {
       now,
     };
     const found = rank('folder', [...allItems, ...appItems], context);
-    assert.equal(found[0]?.title, 'Show Offlane Folder');
+    assert.equal(found[0]?.id, 'command:show-offlane-folder');
   });
 
   test('Save to Offlane Folder Now can’t be run by a link', () => {
