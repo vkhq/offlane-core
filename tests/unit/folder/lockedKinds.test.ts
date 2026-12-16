@@ -162,6 +162,11 @@ async function aMac(
   const clock = new FakeClock();
   const database = new LauncherDatabase({ dir: launcher, sealer });
   const forgotten: string[] = [];
+  // What the launcher's other things hold, which a test may change.
+  const hooks = {
+    aliasOwner: (alias: string): string | null =>
+      alias === 'taken' ? 'Something' : null,
+  };
   const snippets = new Snippets({
     database,
     views: new Views(() => {}),
@@ -169,7 +174,7 @@ async function aMac(
     learnt: () => ({}) as never,
     recordUse: () => {},
     forget: (itemId) => forgotten.push(itemId),
-    aliasOwner: (alias) => (alias === 'taken' ? 'Something' : null),
+    aliasOwner: (alias) => hooks.aliasOwner(alias),
     locale: () => 'en-GB',
     now: clock.now,
   });
@@ -240,6 +245,7 @@ async function aMac(
     inStep,
     reads,
     forgotten,
+    hooks,
     /** Waits for the owner and the lists to settle. */
     async settle() {
       for (let round = 0; round < 4; round += 1) {
@@ -456,6 +462,101 @@ describe('snippets', () => {
     await again.start();
     assert.equal(await exists(fileOf('snippet', id)), false);
     assert.equal(await again.snippets.folderRead(id), null);
+  });
+
+  test('one a restore replaced is noted first, so a stop after brings nothing back', async () => {
+    await setPassword();
+    const a = await aMac('a');
+    await a.start();
+    const id = await makeSnippet(a, 'Mine', 'mine', 'sig');
+    await a.pass();
+    assert.ok(await exists(fileOf('snippet', id)));
+    // Each deletion is never finished: Offlane stops right after the
+    // restore's transaction.
+    a.snippets.tellFolder({
+      changed: (kind, changed) => a.inStep.changed(kind, changed),
+      deleted: () => new Promise<void>(() => {}),
+      deleting: (kind, ids) => a.inStep.deleting(kind, ids),
+      notDeleted: (kind, ids) => a.inStep.notDeleted(kind, ids),
+    });
+    const plan = await a.snippets.restore(
+      [
+        {
+          name: 'Theirs',
+          text: 'theirs',
+          keyword: 'sig',
+          created: 1,
+          updated: 1,
+          used: 0,
+        },
+      ],
+      'replace',
+    );
+    assert.deepEqual(plan.remove, [id]);
+    await a.settle();
+    macs = macs.filter((mac) => mac !== a);
+
+    const again = await aMac('a');
+    await again.start();
+    assert.equal(
+      await again.snippets.folderRead(id),
+      null,
+      'replaced snippet came back',
+    );
+    assert.equal(await exists(fileOf('snippet', id)), false);
+    const names = [];
+    for (const each of again.snippets.folderListed()) {
+      names.push((await again.snippets.folderRead(each))?.item.name);
+    }
+    assert.deepEqual(names, ['Theirs']);
+  });
+
+  test('a restore that fails lets go of what it noted', async () => {
+    await setPassword();
+    const a = await aMac('a');
+    await a.start();
+    const id = await makeSnippet(a, 'Mine', 'mine', 'sig');
+    await a.pass();
+    const notDeleted: string[][] = [];
+    a.snippets.tellFolder({
+      changed: (kind, changed) => a.inStep.changed(kind, changed),
+      deleted: (kind, deleted) => a.inStep.deleted(kind, deleted),
+      deleting: (kind, ids) => a.inStep.deleting(kind, ids),
+      notDeleted: (kind, ids) => {
+        notDeleted.push([...ids]);
+        return a.inStep.notDeleted(kind, ids);
+      },
+    });
+    // The restore's transaction fails, after its deletions were noted.
+    let plans = 0;
+    a.hooks.aliasOwner = () => {
+      plans += 1;
+      if (plans > 1) throw new Error('No aliases now');
+      return null;
+    };
+    await assert.rejects(
+      a.snippets.restore(
+        [
+          {
+            name: 'Theirs',
+            text: 'theirs',
+            keyword: 'sig',
+            created: 1,
+            updated: 1,
+            used: 0,
+          },
+        ],
+        'replace',
+      ),
+    );
+    assert.deepEqual(notDeleted, [[id]]);
+    await a.settle();
+    macs = macs.filter((mac) => mac !== a);
+
+    const again = await aMac('a');
+    await again.start();
+    assert.equal((await again.snippets.folderRead(id))?.item.name, 'Mine');
+    assert.ok(await exists(fileOf('snippet', id)));
   });
 
   test('a file damaged, cut short or from a later Offlane is left as it is', async () => {

@@ -20,6 +20,11 @@ export interface FolderTold {
   /** The person deleted an item: it is noted on this Mac, then taken out
    *  of its list, the working copy and the folder, in that order. */
   deleted(kind: Kind, id: string): Promise<void>;
+  /** Deletions about to be made together, noted before the change that
+   *  makes them; each is then finished with `deleted`. */
+  deleting(kind: Kind, ids: readonly string[]): Promise<void>;
+  /** Deletions noted with `deleting` that weren't made after all. */
+  notDeleted(kind: Kind, ids: readonly string[]): Promise<void>;
 }
 
 /** Tells of a change, without waiting: a failure is the folder's, never

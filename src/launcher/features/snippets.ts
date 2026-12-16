@@ -1046,69 +1046,103 @@ export class Snippets {
   ): Promise<SnippetPlan> {
     const nothing = { add: [], remove: [], same: 0, kept: 0, leftOut: 0 };
     if (theirs.length === 0) return nothing;
-    const done = await this.withDb(true, (db) =>
-      db.transaction(() => {
-        const rows = db.sql
-          .prepare('SELECT id, name, keyword, body FROM snippet')
-          .all() as {
-          id: string;
-          name: Uint8Array;
-          keyword: Uint8Array | null;
-          body: Uint8Array;
-        }[];
-        const plan = planSnippets(
-          rows.map((row) => ({
-            id: row.id,
-            name: db.unseal(row.name).toString(),
-            keyword: row.keyword ? db.unseal(row.keyword).toString() : null,
-            text: () => db.unseal(row.body).toString(),
-          })),
-          theirs,
-          choice,
-          (keyword) => this.deps.aliasOwner(keyword) !== null,
-        );
-        const remove = db.sql.prepare('DELETE FROM snippet WHERE id = ?');
-        for (const id of plan.remove) remove.run(id);
-        if (plan.remove.length > 0 || plan.add.length > 0) {
-          countChange(db.sql, 'snippet');
+    const planOf = (db: LauncherDb) => {
+      const rows = db.sql
+        .prepare('SELECT id, name, keyword, body FROM snippet')
+        .all() as {
+        id: string;
+        name: Uint8Array;
+        keyword: Uint8Array | null;
+        body: Uint8Array;
+      }[];
+      return planSnippets(
+        rows.map((row) => ({
+          id: row.id,
+          name: db.unseal(row.name).toString(),
+          keyword: row.keyword ? db.unseal(row.keyword).toString() : null,
+          text: () => db.unseal(row.body).toString(),
+        })),
+        theirs,
+        choice,
+        (keyword) => this.deps.aliasOwner(keyword) !== null,
+      );
+    };
+    // The snippets the backup's take the place of are noted for the folder
+    // before they go, as a single deletion is, so a stop part way through
+    // can't bring them back from there. The plan is made again in the
+    // transaction; what it no longer deletes is let go after.
+    const folder = this.folder;
+    let noted: string[] = [];
+    if (folder) {
+      const ahead = await this.withDb(false, (db) => gone(planOf(db)));
+      if (ahead && ahead.length > 0) {
+        try {
+          await folder.deleting('snippet', ahead);
+          noted = ahead;
+        } catch {
+          // Noted again as each is finished, after the change.
         }
-        const insert = db.sql.prepare(
-          `INSERT INTO snippet
-             (id, name, keyword, keyword_mac, body, tags, format, created,
-              updated, used)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        );
-        const made = plan.add.map((snippet): Entry => {
-          const entry: Entry = {
-            id: snippet.id ?? randomBytes(16).toString('hex'),
-            name: snippet.name,
-            keyword: snippet.keyword ?? null,
-            tags: snippetTags(snippet.tags ?? []),
-            format: snippet.format ?? 'plain',
-            created: snippet.created,
-            updated: snippet.updated,
-            used: snippet.used,
-          };
-          insert.run(
-            entry.id,
-            db.seal(entry.name),
-            entry.keyword === null ? null : db.seal(entry.keyword),
-            entry.keyword === null
-              ? null
-              : db.mac('keyword', keywordKey(entry.keyword)),
-            db.seal(snippet.text),
-            sealTags(db, entry.tags),
-            entry.format === 'plain' ? null : entry.format,
-            entry.created,
-            entry.updated,
-            entry.used,
+      }
+    }
+    const letGo = (ids: readonly string[]) => {
+      if (folder && ids.length > 0) {
+        folder.notDeleted('snippet', ids).catch(() => {});
+      }
+    };
+    let done;
+    try {
+      done = await this.withDb(true, (db) =>
+        db.transaction(() => {
+          const plan = planOf(db);
+          const remove = db.sql.prepare('DELETE FROM snippet WHERE id = ?');
+          for (const id of plan.remove) remove.run(id);
+          if (plan.remove.length > 0 || plan.add.length > 0) {
+            countChange(db.sql, 'snippet');
+          }
+          const insert = db.sql.prepare(
+            `INSERT INTO snippet
+               (id, name, keyword, keyword_mac, body, tags, format, created,
+                updated, used)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           );
-          return entry;
-        });
-        return { plan, made };
-      }),
-    );
-    if (!done) return nothing;
+          const made = plan.add.map((snippet): Entry => {
+            const entry: Entry = {
+              id: snippet.id ?? randomBytes(16).toString('hex'),
+              name: snippet.name,
+              keyword: snippet.keyword ?? null,
+              tags: snippetTags(snippet.tags ?? []),
+              format: snippet.format ?? 'plain',
+              created: snippet.created,
+              updated: snippet.updated,
+              used: snippet.used,
+            };
+            insert.run(
+              entry.id,
+              db.seal(entry.name),
+              entry.keyword === null ? null : db.seal(entry.keyword),
+              entry.keyword === null
+                ? null
+                : db.mac('keyword', keywordKey(entry.keyword)),
+              db.seal(snippet.text),
+              sealTags(db, entry.tags),
+              entry.format === 'plain' ? null : entry.format,
+              entry.created,
+              entry.updated,
+              entry.used,
+            );
+            return entry;
+          });
+          return { plan, made };
+        }),
+      );
+    } catch (error) {
+      letGo(noted);
+      throw error;
+    }
+    if (!done) {
+      letGo(noted);
+      return nothing;
+    }
     const taken = new Set(done.made.map(({ id }) => id));
     for (const id of done.plan.remove) {
       this.entries.delete(id);
@@ -1120,10 +1154,12 @@ export class Snippets {
       for (const entry of done.made) this.entries.set(entry.id, entry);
       this.refresh();
     }
-    // A snippet the backup's took the place of is gone already; the
-    // folder is told after, as the transaction had to be whole.
-    for (const id of done.plan.remove) {
-      if (!taken.has(id)) this.folder?.deleted('snippet', id).catch(() => {});
+    // Each one gone is finished now: out of the folder, and its note let
+    // go. One the plan no longer deleted is let go at once.
+    const removed = new Set(gone(done.plan));
+    letGo(noted.filter((id) => !removed.has(id)));
+    for (const id of removed) {
+      folder?.deleted('snippet', id).catch(() => {});
     }
     tellChanged(
       this.folder,
@@ -1553,4 +1589,11 @@ function readTags(json: string): string[] {
   } catch {
     return [];
   }
+}
+
+/** The snippets a restore's plan deletes for good: not one the backup's own
+ *  later self takes the place of, under the same id. */
+function gone(plan: SnippetPlan): string[] {
+  const back = new Set(plan.add.flatMap(({ id }) => (id ? [id] : [])));
+  return plan.remove.filter((id) => !back.has(id));
 }

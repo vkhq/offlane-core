@@ -278,11 +278,32 @@ export class FolderInStep {
     await this.#unnote(kind, id).catch(() => {
       this.#log('The note of a deletion couldn’t be changed on this Mac.');
     });
-    if (!noted) {
-      throw new DeletionNotNoted(
-        'A deletion couldn’t be noted on this Mac. It is saved to the Offlane folder in a moment.',
-      );
+    if (!noted) throw new DeletionNotNoted(NOT_NOTED);
+  }
+
+  /**
+   * Notes deletions about to be made together in one change of the working
+   * copy, before it is made, as `deleted` notes one: a stop between then
+   * finishes them at the next start, and none is taken back in from the
+   * folder meanwhile. Nothing is taken out here; each is finished with
+   * `deleted` once the change is made, or let go with `notDeleted` if it
+   * wasn't. Throws DeletionNotNoted when they couldn't be noted.
+   */
+  async deleting(kind: Kind, ids: readonly string[]): Promise<void> {
+    if (this.#stopped || !this.#kinds.has(kind)) return;
+    const checked = ids.filter((id) => isItemId(kind, id));
+    if (checked.length === 0) return;
+    try {
+      await this.#noteAll(kind, checked);
+    } catch {
+      throw new DeletionNotNoted(NOT_NOTED);
     }
+  }
+
+  /** Lets go of deletions noted with `deleting` that weren't made after
+   *  all, so the next start doesn't make them. */
+  async notDeleted(kind: Kind, ids: readonly string[]): Promise<void> {
+    await this.#unnoteAll(kind, ids);
   }
 
   /** Settles once the lists' work asked for so far is done. */
@@ -569,23 +590,38 @@ export class FolderInStep {
     return count;
   }
 
-  async #note(kind: Kind, id: string): Promise<void> {
+  #note(kind: Kind, id: string): Promise<void> {
+    return this.#noteAll(kind, [id]);
+  }
+
+  /** Notes `ids` of `kind` with one write of the note; none of them where
+   *  they wouldn't all fit. */
+  async #noteAll(kind: Kind, ids: readonly string[]): Promise<void> {
     await this.#readRemovingOnce();
-    if (this.#removing.get(kind)?.has(id)) return;
-    if (this.#notedCount() >= this.#maxNoted) {
+    const noted = this.#removing.get(kind);
+    const fresh = [...new Set(ids)].filter((id) => !noted?.has(id));
+    if (fresh.length === 0) return;
+    if (this.#notedCount() + fresh.length > this.#maxNoted) {
       throw new Error('Too many deletions are waiting.');
     }
-    let ids = this.#removing.get(kind);
-    if (!ids) this.#removing.set(kind, (ids = new Set()));
-    ids.add(id);
+    let set = noted;
+    if (!set) this.#removing.set(kind, (set = new Set()));
+    for (const id of fresh) set.add(id);
     await this.#saveRemoving();
   }
 
-  async #unnote(kind: Kind, id: string): Promise<void> {
+  #unnote(kind: Kind, id: string): Promise<void> {
+    return this.#unnoteAll(kind, [id]);
+  }
+
+  async #unnoteAll(kind: Kind, ids: readonly string[]): Promise<void> {
     await this.#readRemovingOnce();
-    const ids = this.#removing.get(kind);
-    if (!ids?.delete(id)) return;
-    if (ids.size === 0) this.#removing.delete(kind);
+    const set = this.#removing.get(kind);
+    if (!set) return;
+    let gone = false;
+    for (const id of ids) gone = set.delete(id) || gone;
+    if (!gone) return;
+    if (set.size === 0) this.#removing.delete(kind);
     await this.#saveRemoving();
   }
 
@@ -665,6 +701,10 @@ export class FolderInStep {
     }
   }
 }
+
+/** What the person is told where a deletion couldn't be noted. */
+const NOT_NOTED =
+  'A deletion couldn’t be noted on this Mac. It is saved to the Offlane folder in a moment.';
 
 /** An error's name only: never its message, which may hold a path. */
 const nameOf = (error: unknown) =>
