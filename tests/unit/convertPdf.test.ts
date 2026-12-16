@@ -62,6 +62,7 @@ import { workFolderPrefix } from '../../src/tools/output';
 import { ToolQueue } from '../../src/tools/queue';
 import { bundledTools } from '../../src/tools/registry';
 import handler, {
+  FROM_SCANS,
   FROM_TEXT_LAYER,
   PAGE_BREAKS,
   PDFA_SUFFIX,
@@ -123,9 +124,9 @@ const asked: Asked[] = [];
 
 /** The sheets the stand-in puts in a workbook it is asked for. */
 let sheets: Sheet[] = [];
-/** Whether the stand-in keeps the PDF's text, or, as the real converter
- *  does with a searchable scan, gives back a document with nothing in it. */
-let keepsText = true;
+/** The text the stand-in puts in what it makes, or null for a document
+ *  with nothing in it, as the real converter gives of a searchable scan. */
+let gives: string | null = 'converted';
 
 /** What the stand-in writes of the PDF: `text` in a document of `format`
  *  as its kind keeps text, or, for null, the kind's empty document. */
@@ -186,7 +187,7 @@ const converter: DocumentConverter = {
     });
     if (converting) await converting(signal);
     if (signal?.aborted) throw new DocumentConvertError('cancelled', 'No');
-    writeFileSync(out, officeFile(format, keepsText ? 'converted' : null), {
+    writeFileSync(out, officeFile(format, gives), {
       flag: 'wx',
     });
   },
@@ -233,7 +234,7 @@ after(() => {
 afterEach(() => {
   asked.length = 0;
   sheets = table;
-  keepsText = true;
+  gives = 'converted';
   converting = null;
   setDocumentConverter(converter);
 });
@@ -581,11 +582,11 @@ const isJpeg = (bytes: Buffer) => bytes[0] === 0xff && bytes[1] === 0xd8;
 
 describe('a searchable scan', () => {
   test('to Word, when the converter leaves its text out, is made of its text and its pages’ pictures', async () => {
-    keepsText = false;
+    gives = null;
     const { input, save } = setup(await searchable(await made.scan(2), [0, 1]));
     const { job, outputs } = await convert(input, save, { format: 'Word' });
     assert.equal(job.status, 'done', job.error ?? '');
-    assert.equal(job.note, `${FROM_TEXT_LAYER} ${PAGE_BREAKS}`);
+    assert.equal(job.note, `${FROM_SCANS} ${PAGE_BREAKS}`);
     assert.equal(asked.length, 1);
     // Only the document is left: no pictures, no work folder.
     assert.deepEqual(listed(save), ['Lease.docx']);
@@ -613,27 +614,25 @@ describe('a searchable scan', () => {
       files.get('docProps/core.xml')!.toString(),
       /<dc:title>Lease<\/dc:title>/,
     );
-    assert.deepEqual(await documentContent(outputs[0], 'docx'), {
-      text: true,
-      pictures: true,
-    });
+    const held = await documentContent(outputs[0], 'docx');
+    assert.equal(held?.pictures, true);
+    assert.match(held?.text ?? '', /Scanned page 1 words .*Scanned page 2/);
   });
 
   for (const format of ['OpenDocument Text', 'RTF'] as const) {
     test(`to ${format}, the same`, async () => {
-      keepsText = false;
+      gives = null;
       const { input, save } = setup(
         await searchable(await made.scan(2), [0, 1]),
       );
       const { job, outputs } = await convert(input, save, { format });
       assert.equal(job.status, 'done', job.error ?? '');
-      assert.equal(job.note, `${FROM_TEXT_LAYER} ${PAGE_BREAKS}`);
+      assert.equal(job.note, `${FROM_SCANS} ${PAGE_BREAKS}`);
       assert.deepEqual(listed(save), [nameOf(format)]);
       const ext = FORMATS[format];
-      assert.deepEqual(await documentContent(outputs[0], ext), {
-        text: true,
-        pictures: true,
-      });
+      const held = await documentContent(outputs[0], ext);
+      assert.equal(held?.pictures, true);
+      assert.match(held?.text ?? '', /Scanned page 1 words .*Scanned page 2/);
       const out = readFileSync(outputs[0]);
       if (ext === 'odt') {
         const files = unzip(out);
@@ -671,22 +670,66 @@ describe('a searchable scan', () => {
   });
 
   test('when the converter keeps its text, its document is kept as it made it', async () => {
+    // Laid out its own way: some words parted, one joined, one lost.
+    gives = 'Scan ned page 1words';
     const { input, save } = setup(await searchable(await made.scan(1), [0]));
+    for (const format of ['Word', 'PowerPoint'] as const) {
+      const { job, outputs } = await convert(input, save, { format });
+      assert.equal(job.status, 'done', job.error ?? '');
+      assert.equal(job.note ?? '', format === 'Word' ? PAGE_BREAKS : '');
+      assert.ok(
+        readFileSync(outputs[0]).equals(officeFile(FORMATS[format], gives)),
+      );
+    }
+  });
+
+  test('typed and scanned, when the converter keeps only the typed text, is built of all its text', async () => {
+    // As the real converter does: the drawn text is kept, the unseen text
+    // over the scan isn't.
+    gives = 'Page 1';
+    const scan = await searchable(await mixed(['text', 'scan']), [1]);
+    const { input, save } = setup(scan);
     const { job, outputs } = await convert(input, save, { format: 'Word' });
     assert.equal(job.status, 'done', job.error ?? '');
-    assert.equal(job.note, PAGE_BREAKS);
-    assert.ok(readFileSync(outputs[0]).equals(officeFile('docx', 'converted')));
+    assert.equal(job.note, `${FROM_SCANS} ${PAGE_BREAKS}`);
+    assert.equal(asked.length, 1);
+    assert.deepEqual(listed(save), ['Lease.docx']);
+    const files = unzip(readFileSync(outputs[0]));
+    const document = files.get('word/document.xml')!.toString('utf8');
+    // The typed page's text, then the scan's, with the scan's picture.
+    assert.match(document, />Page 1<.*>Scanned page 2 words</);
+    assert.equal(
+      [...files.keys()].filter((name) => name.startsWith('word/media/')).length,
+      1,
+    );
+    // A presentation of it is refused, offering what keeps its text.
+    const slides = await convert(input, save, { format: 'PowerPoint' });
+    assert.equal(slides.job.status, 'failed');
+    assert.equal(slides.job.error, noSlideText('Lease.pdf'));
+    assert.match(slides.job.error ?? '', /Word or Markdown/);
+    assert.deepEqual(listed(save), ['Lease.docx']);
+  });
+
+  test('typed only, when the converter gives back no text, is built of its text and said so', async () => {
+    gives = null;
+    const { input, save } = setup(await made.text(2));
+    const { job, outputs } = await convert(input, save, { format: 'Word' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(job.note, `${FROM_TEXT_LAYER} ${PAGE_BREAKS}`);
+    const held = await documentContent(outputs[0], 'docx');
+    assert.equal(held?.text, 'Page 1 Page 2 ');
+    assert.equal(held?.pictures, false);
   });
 
   test('with pages of text and plain scans, all of it is kept, and each scan’s picture', async () => {
-    keepsText = false;
+    gives = null;
     const scan = await searchable(await mixed(['text', 'scan', 'scan']), [1]);
     const { input, save } = setup(scan);
     const { job, outputs } = await convert(input, save, { format: 'Word' });
     assert.equal(job.status, 'done', job.error ?? '');
     assert.equal(
       job.note,
-      `${FROM_TEXT_LAYER} ${someScanned(1, false)} ${PAGE_BREAKS}`,
+      `${FROM_SCANS} ${someScanned(1, false)} ${PAGE_BREAKS}`,
     );
     const files = unzip(readFileSync(outputs[0]));
     const document = files.get('word/document.xml')!.toString('utf8');
@@ -701,7 +744,7 @@ describe('a searchable scan', () => {
   });
 
   test('when its pages can’t be drawn, its text is kept all the same, and that is said', async () => {
-    keepsText = false;
+    gives = null;
     const scan = await searchable(await made.scan(2), [0, 1]);
     const jobs = pdfJobs();
     setPdfJobs({
@@ -716,12 +759,11 @@ describe('a searchable scan', () => {
       assert.equal(job.status, 'done', job.error ?? '');
       assert.equal(
         job.note,
-        `${FROM_TEXT_LAYER} ${PAGE_BREAKS} ${picturesLeftOut(2)}`,
+        `${FROM_SCANS} ${PAGE_BREAKS} ${picturesLeftOut(2)}`,
       );
-      assert.deepEqual(await documentContent(outputs[0], 'docx'), {
-        text: true,
-        pictures: false,
-      });
+      const held = await documentContent(outputs[0], 'docx');
+      assert.equal(held?.pictures, false);
+      assert.match(held?.text ?? '', /Scanned page 1 words/);
       assert.deepEqual(listed(save), ['Lease.docx']);
     } finally {
       setPdfJobs(jobs);
@@ -729,7 +771,7 @@ describe('a searchable scan', () => {
   });
 
   test('to a presentation or a spreadsheet with nothing in it, is refused, leaving nothing', async () => {
-    keepsText = false;
+    gives = null;
     const { input, save } = setup(await searchable(await made.scan(1), [0]));
     for (const format of [
       'PowerPoint',

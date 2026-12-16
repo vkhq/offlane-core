@@ -35,6 +35,7 @@ import {
   pdfToOffice,
   pdfToPdfa,
   plainFileError,
+  shareFound,
   runSheets,
   workFolderPrefix,
   writeOutput,
@@ -104,6 +105,11 @@ export const noText = (name: string) => `No text was found in ${name}.`;
 export const FROM_TEXT_LAYER =
   'The Office document converter gave back no text, so this document was made of the PDF’s own text instead: each page’s text, then a picture of each scanned page.';
 
+/** Said when some pages were searchable scans whose text the converter's
+ *  document didn't keep, and the document was made of the text instead. */
+export const FROM_SCANS =
+  'Some pages were scans with a text layer, so the document was built from their text; their layout isn’t kept.';
+
 /** Said when pictures of some pages couldn't be kept in such a document. */
 export function picturesLeftOut(count: number): string {
   return count === 1
@@ -115,9 +121,9 @@ export function picturesLeftOut(count: number): string {
 export const noSheet = (name: string) =>
   `No table was found in ${name}, so no spreadsheet was made. ${TABLES_NEED_LINES}`;
 
-/** Said when a presentation came back with none of the PDF's text. */
+/** Said when a presentation came back without the PDF's text. */
 export const noSlideText = (name: string) =>
-  `The Office document converter left out the text of ${name}, so no presentation was made. Convert it to Word or Markdown to keep its text.`;
+  `The Office document converter left out the text of ${name}, so no presentation was made. Convert it to Word or Markdown instead: both keep its text.`;
 
 /** Said when a CSV would hold nothing. */
 export const noTable = (name: string) =>
@@ -173,8 +179,20 @@ type Read = {
   scanned: number;
   markdown: string;
   layer: LayerSource[];
+  /** The words of the pages that are searchable scans (pictures with
+   *  their text over them, unseen), up to `MAX_SCAN_WORDS`. */
+  scanWords: string[];
   cut: boolean;
 };
+
+/** The most words of searchable scans kept to look for in what the
+ *  converter made: a fair sample of any document. */
+const MAX_SCAN_WORDS = 2_000;
+
+/** The share of a searchable scan's words that must be in the converter's
+ *  document for it to have kept their text. Its layout may part or join
+ *  some words, so not all of them are asked for. */
+const KEPT_SHARE = 0.6;
 
 /** What of a PDF's text is kept as it is read: none, its Markdown, or each
  *  page's paragraphs. */
@@ -198,6 +216,7 @@ async function readPdf(
   const texts: string[] = [];
   const layer: LayerSource[] = [];
   let layerCut = false;
+  const scanWords: string[] = [];
   let length = 0;
   await pdfText(
     input,
@@ -209,6 +228,14 @@ async function readPdf(
         blank: text.blank,
         scanned: text.scanned,
       });
+      // A page that is a picture with words is a searchable scan: its
+      // words are the ones a converter may leave out.
+      if (text.scanned && keep !== 'markdown') {
+        for (const word of text.words) {
+          if (scanWords.length >= MAX_SCAN_WORDS) break;
+          scanWords.push(word.text);
+        }
+      }
       // Every page is read for what it is, but text only up to what a
       // document holds.
       const room = length <= MAX_DOCUMENT_CHARS;
@@ -246,6 +273,7 @@ async function readPdf(
     scanned: pagesToRecognize(facts).length,
     markdown: capped.text,
     layer,
+    scanWords,
     cut:
       keep === 'layer' ? layerCut : capped.cut || texts.length < facts.length,
   };
@@ -445,6 +473,8 @@ export default defineHandler({
     // Each page as read, for a document made of the PDF's text should the
     // converter leave its text out; kept only for the formats that can be.
     let layer: { pages: LayerSource[]; cut: boolean } | null = null;
+    // The words of its searchable scans, to look for in what is made.
+    let scanWords: string[] = [];
     context.progress(null);
 
     if (way === 'pdfa') {
@@ -470,6 +500,7 @@ export default defineHandler({
         way === 'text' ? 90 : READING_SHARE,
       );
       if (isLayerFormat(ext)) layer = { pages: read.layer, cut: read.cut };
+      scanWords = read.scanWords;
       if (signal.aborted) return;
       if (read.withText === 0) {
         throw new Error(read.scanned > 0 ? scannedWords(name) : noText(name));
@@ -525,11 +556,22 @@ export default defineHandler({
           } else {
             if (!isPdfToOfficeFormat(ext)) throw new Error(UNKNOWN_FORMAT);
             await pdfToOffice(source, file, ext, { signal });
-            // The PDF has text, so a document without any has lost it: it
-            // is made again of the text, or, where it can't be, refused.
-            // One that can't be looked in is left as the converter made it.
+            // The PDF has text, so a document without any has lost it; and
+            // one without most of its searchable scans' words has lost
+            // theirs (a spreadsheet only keeps tables, so only whether it
+            // has anything is asked of one). Such a document is made again
+            // of the text, or, where it can't be, refused. One that can't
+            // be looked in, or only in part, is left as the converter made
+            // it.
             const held = await documentContent(file, ext);
-            if (held && !held.text) {
+            const empty = held !== null && held.whole && !/\S/.test(held.text);
+            const lostScans =
+              held !== null &&
+              held.whole &&
+              !SHEETS.includes(format) &&
+              scanWords.length > 0 &&
+              shareFound(scanWords, held.text) < KEPT_SHARE;
+            if (empty || lostScans) {
               if (!layer || !isLayerFormat(ext)) {
                 throw new Error(
                   SHEETS.includes(format) ? noSheet(name) : noSlideText(name),
@@ -554,7 +596,9 @@ export default defineHandler({
                 // A new file only: never one that is there.
                 { flag: 'wx' },
               );
-              notes.unshift(FROM_TEXT_LAYER);
+              notes.unshift(
+                scanWords.length > 0 ? FROM_SCANS : FROM_TEXT_LAYER,
+              );
               const left =
                 layer.pages.filter((page) => page.pictured).length -
                 pictures.size;

@@ -17,9 +17,12 @@ import { after, describe, test } from 'node:test';
 
 import { zip } from '../../src/diagnostics/zip';
 import {
+  MAX_PART_BYTES,
   documentContent,
-  partHasText,
+  partText,
   rtfContent,
+  shareFound,
+  xmlText,
 } from '../../src/engines/documentContent';
 import {
   type LayerPage,
@@ -52,6 +55,16 @@ const zipOf = (parts: Record<string, string>) =>
     at,
   );
 
+/** What `documentContent` makes of a file: its text with its spaces made
+ *  single, whether all was read, and whether it has pictures. */
+async function looked(
+  file: string,
+  format: Parameters<typeof documentContent>[1],
+) {
+  const held = await documentContent(file, format);
+  return held && { ...held, text: held.text.replace(/\s+/g, ' ').trim() };
+}
+
 describe('what a document holds', () => {
   test('Word: text in runs, in the body or its headers; pictures in its media', async () => {
     const empty = saved(
@@ -61,21 +74,25 @@ describe('what a document holds', () => {
       }),
       'docx',
     );
-    assert.deepEqual(await documentContent(empty, 'docx'), {
-      text: false,
+    assert.deepEqual(await looked(empty, 'docx'), {
+      text: '',
+      whole: true,
       pictures: false,
     });
     const header = saved(
       zipOf({
-        'word/document.xml': '<w:document><w:body/></w:document>',
+        'word/document.xml':
+          '<w:document><w:body><w:p><w:r><w:t>Sign</w:t></w:r><w:r><w:t xml:space="preserve">ed here</w:t></w:r></w:p><w:p><w:r><w:t>Next</w:t></w:r></w:p></w:body></w:document>',
         'word/header1.xml':
-          '<w:hdr><w:r><w:t xml:space="preserve"> Lease </w:t></w:r></w:hdr>',
+          '<w:hdr><w:r><w:t xml:space="preserve"> Lease &amp; terms </w:t></w:r></w:hdr>',
         'word/media/image1.png': 'png',
       }),
       'docx',
     );
-    assert.deepEqual(await documentContent(header, 'docx'), {
-      text: true,
+    // Runs of one paragraph are joined as they are; paragraphs part words.
+    assert.deepEqual(await looked(header, 'docx'), {
+      text: 'Signed here Next Lease & terms',
+      whole: true,
       pictures: true,
     });
     // Text elsewhere (a style's name, a setting) isn't the document's.
@@ -86,28 +103,31 @@ describe('what a document holds', () => {
       }),
       'docx',
     );
-    assert.equal((await documentContent(named, 'docx'))?.text, false);
+    assert.equal((await looked(named, 'docx'))?.text, '');
   });
 
   test('PowerPoint and Excel: text on slides, and in cells', async () => {
     const slide = saved(
-      zipOf({ 'ppt/slides/slide2.xml': '<p:sld><a:t>Plan</a:t></p:sld>' }),
+      zipOf({
+        'ppt/slides/slide2.xml':
+          '<p:sld><a:p><a:r><a:t>Plan</a:t></a:r></a:p><a:p><a:r><a:t>B</a:t></a:r></a:p></p:sld>',
+      }),
       'pptx',
     );
-    assert.equal((await documentContent(slide, 'pptx'))?.text, true);
+    assert.equal((await looked(slide, 'pptx'))?.text, 'Plan B');
     const bare = saved(
       zipOf({ 'ppt/slides/slide1.xml': '<p:sld><a:t> </a:t></p:sld>' }),
       'pptx',
     );
-    assert.equal((await documentContent(bare, 'pptx'))?.text, false);
+    assert.equal((await looked(bare, 'pptx'))?.text, '');
     const cell = saved(
       zipOf({
         'xl/worksheets/sheet1.xml':
-          '<worksheet><sheetData><row><c><v>3</v></c></row></sheetData></worksheet>',
+          '<worksheet><sheetData><row><c><v>3</v></c><c><v>4</v></c></row></sheetData></worksheet>',
       }),
       'xlsx',
     );
-    assert.equal((await documentContent(cell, 'xlsx'))?.text, true);
+    assert.equal((await looked(cell, 'xlsx'))?.text, '3 4');
     const none = saved(
       zipOf({
         'xl/worksheets/sheet1.xml': '<worksheet><sheetData/></worksheet>',
@@ -115,7 +135,7 @@ describe('what a document holds', () => {
       }),
       'xlsx',
     );
-    assert.equal((await documentContent(none, 'xlsx'))?.text, false);
+    assert.equal((await looked(none, 'xlsx'))?.text, '');
   });
 
   test('OpenDocument: what is in its body', async () => {
@@ -126,90 +146,133 @@ describe('what a document holds', () => {
         zipOf({ 'content.xml': body('<text:p/>\n<text:p> </text:p>') }),
         format,
       );
-      assert.deepEqual(await documentContent(empty, format), {
-        text: false,
+      assert.deepEqual(await looked(empty, format), {
+        text: '',
+        whole: true,
         pictures: false,
       });
       const full = saved(
         zipOf({
-          'content.xml': body('<text:p>Lease &amp; terms</text:p>'),
+          'content.xml': body(
+            '<text:p>Lease<text:s/>&amp; <text:span>ter</text:span>ms</text:p><text:p>Next</text:p>',
+          ),
           'Pictures/1.jpg': 'jpg',
         }),
         format,
       );
-      assert.deepEqual(await documentContent(full, format), {
-        text: true,
+      assert.deepEqual(await looked(full, format), {
+        text: 'Lease & terms Next',
+        whole: true,
         pictures: true,
       });
     }
   });
 
-  test('a reference to a space is a space, to anything else is text', () => {
-    const words = /<w:t>([^<]*)<\/w:t>/g;
-    assert.equal(partHasText('<w:t>&#32;&#x20;&#9;</w:t>', words), false);
-    assert.equal(partHasText('<w:t>&amp;</w:t>', words), true);
-    assert.equal(partHasText('<w:t>&#233;</w:t>', words), true);
+  test('references are read back as the characters they name', () => {
+    assert.equal(xmlText('&#32;&#x20;&#9;'), '  \t');
+    assert.equal(xmlText('&amp;&lt;&#233;&#xE9;&bogus;'), '&<éé&bogus;');
+    assert.equal(partText('<w:t>a&#0;b</w:t>', /<w:t>([^<]*)<\/w:t>/g), 'a b');
   });
 
   test('RTF: its text, not its tables, markup or pictures', () => {
     assert.deepEqual(rtfContent('{\\rtf1 converted}'), {
-      text: true,
+      text: 'converted',
       pictures: false,
     });
     assert.deepEqual(
       rtfContent(
         '{\\rtf1\\ansi{\\fonttbl{\\f0\\fswiss Helvetica;}}{\\colortbl;\\red0\\green0\\blue0;}{\\*\\generator Writer;}{\\info{\\title Lease}}\\pard\\par\\page\\pard\\par}',
-      ),
-      { text: false, pictures: false },
+      ).text.trim(),
+      '',
     );
     assert.deepEqual(
       rtfContent(
         '{\\rtf1\\pard{\\pict\\jpegblip\\picw2\\pich2 ffd8ffe0}\\par}',
       ),
-      { text: false, pictures: true },
+      { text: ' ', pictures: true },
     );
-    // Characters given by number or code, and markup meant as text.
-    assert.equal(rtfContent('{\\rtf1\\uc1\\u8364?}').text, true);
-    assert.equal(rtfContent("{\\rtf1\\'e9}").text, true);
-    assert.equal(rtfContent('{\\rtf1\\{}').text, true);
-    assert.equal(rtfContent('{\\rtf1\\uc1\\par\\tab\\~}').text, false);
+    // Characters given by number or code, markup meant as text, and the
+    // words a paragraph's end parts.
+    assert.equal(rtfContent('{\\rtf1\\uc1\\u8364?5}').text, '€5');
+    assert.equal(rtfContent("{\\rtf1 caf\\'e9}").text, 'café');
+    assert.equal(rtfContent('{\\rtf1\\{a\\}}').text, '{a}');
+    assert.equal(rtfContent('{\\rtf1 one\\par two}').text, 'one two');
   });
 
   test('an RTF file is read as it is', async () => {
     const file = saved('{\\rtf1\\pard Lease\\par}', 'rtf');
-    assert.deepEqual(await documentContent(file, 'rtf'), {
-      text: true,
+    assert.deepEqual(await looked(file, 'rtf'), {
+      text: 'Lease',
+      whole: true,
       pictures: false,
     });
   });
 
   test('a file that can’t be looked in isn’t judged', async () => {
-    assert.equal(
-      await documentContent(saved('PK\x03\x04 docx', 'docx'), 'docx'),
-      null,
-    );
-    assert.equal(
-      await documentContent(path.join(root, 'gone.docx'), 'docx'),
-      null,
-    );
+    assert.equal(await looked(saved('PK\x03\x04 docx', 'docx'), 'docx'), null);
+    assert.equal(await looked(path.join(root, 'gone.docx'), 'docx'), null);
     // A link isn't followed.
     const real = saved(zipOf({ 'word/document.xml': '<w:t>A</w:t>' }), 'docx');
     const link = path.join(root, 'link.docx');
     symlinkSync(real, link);
-    assert.equal(await documentContent(link, 'docx'), null);
-    assert.equal(await documentContent(root, 'docx'), null);
+    assert.equal(await looked(link, 'docx'), null);
+    assert.equal(await looked(root, 'docx'), null);
   });
 
-  test('a part that is damaged isn’t text', async () => {
+  test('a part that is damaged is said not to have been read whole', async () => {
     const bytes = zipOf({ 'word/document.xml': '<w:t>Lease</w:t>'.repeat(50) });
     // The deflated data after the part's local header, spoilt.
     const start = 30 + 'word/document.xml'.length;
     bytes.fill(0xff, start, start + 8);
     const file = saved(bytes, 'docx');
-    assert.deepEqual(await documentContent(file, 'docx'), {
-      text: false,
+    assert.deepEqual(await looked(file, 'docx'), {
+      text: '',
+      whole: false,
       pictures: false,
     });
+  });
+
+  test('a long part is read only as far as it needs to be, and says so', async () => {
+    const paragraph = '<w:p><w:r><w:t>Lease</w:t></w:r></w:p>';
+    // Deflated to little, inflated past what is read.
+    const xml = `<w:document><w:body>${paragraph.repeat(
+      Math.ceil((MAX_PART_BYTES * 1.5) / paragraph.length),
+    )}<w:p><w:r><w:t>Unread</w:t></w:r></w:p></w:body></w:document>`;
+    const held = await documentContent(
+      saved(zipOf({ 'word/document.xml': xml }), 'docx'),
+      'docx',
+    );
+    assert.equal(held?.whole, false);
+    assert.match(held?.text ?? '', /^Lease Lease/);
+    assert.ok(!held?.text.includes('Unread'));
+    // No more than the limit's worth of XML was read.
+    assert.ok(
+      (held?.text.length ?? 0) <= (MAX_PART_BYTES / paragraph.length) * 6 + 6,
+    );
+    const rtf = await documentContent(
+      saved(`{\\rtf1 ${'word '.repeat(MAX_PART_BYTES / 4)}end}`, 'rtf'),
+      'rtf',
+    );
+    assert.equal(rtf?.whole, false);
+    assert.ok(!rtf?.text.includes('end'));
+  });
+});
+
+describe('how many of the words looked for are there', () => {
+  test('by word, whatever their case, marks or spacing', () => {
+    assert.equal(
+      shareFound(['Lease', 'TERMS,', 'café'], 'lease — Terms CAFÉ'),
+      1,
+    );
+    assert.equal(shareFound(['Lease', 'terms'], 'Lease'), 0.5);
+    assert.equal(shareFound(['Scanned', 'page', 'words'], 'Page 1'), 1 / 3);
+    // Words of one letter aren't counted; none at all is all there.
+    assert.equal(shareFound(['a', 'I'], ''), 1);
+    assert.equal(shareFound([], 'Lease'), 1);
+  });
+
+  test('a word run into others is found too', () => {
+    assert.equal(shareFound(['Signed'], 'Pleasesignedhere'), 1);
   });
 });
 
@@ -263,8 +326,9 @@ describe('a document made of a PDF’s text', () => {
       parts.get('docProps/core.xml')!.toString('utf8'),
       /<dc:title>Lease &lt;1&gt;<\/dc:title>/,
     );
-    assert.deepEqual(await documentContent(saved(bytes, 'docx'), 'docx'), {
-      text: true,
+    assert.deepEqual(await looked(saved(bytes, 'docx'), 'docx'), {
+      text: 'Terms <b>&</b> "conditions" Rent {is} \\due — café 😀 Second page',
+      whole: true,
       pictures: true,
     });
   });
@@ -289,8 +353,9 @@ describe('a document made of a PDF’s text', () => {
       parts.get('META-INF/manifest.xml')!.toString('utf8'),
       /full-path="Pictures\/page-1.jpg" manifest:media-type="image\/jpeg"/,
     );
-    assert.deepEqual(await documentContent(saved(bytes, 'odt'), 'odt'), {
-      text: true,
+    assert.deepEqual(await looked(saved(bytes, 'odt'), 'odt'), {
+      text: 'Terms <b>&</b> "conditions" Rent {is} \\due — café 😀 Second page',
+      whole: true,
       pictures: true,
     });
   });
@@ -305,8 +370,9 @@ describe('a document made of a PDF’s text', () => {
     assert.match(rtf, /\{\\title Lease \\\{1\\\}\}/);
     assert.match(rtf, /\\pict\\jpegblip\\picw1275\\pich1650/);
     assert.match(rtf, /ffd8ffe000104a46/);
-    assert.deepEqual(await documentContent(saved(bytes, 'rtf'), 'rtf'), {
-      text: true,
+    assert.deepEqual(await looked(saved(bytes, 'rtf'), 'rtf'), {
+      text: 'Terms <b>&</b> "conditions" Rent {is} \\due — café 😀 Second page',
+      whole: true,
       pictures: true,
     });
   });

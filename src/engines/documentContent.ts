@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// What a document the Office document converter made holds: whether any
-// text is in it, and whether any pictures are. A conversion that ends well
-// can still give back a document with nothing in it, as when the converter
-// leaves out a PDF's text that is drawn unseen over a picture of the page
-// (a searchable scan), so Convert PDF asks this before it calls a result
-// done.
+// What a document the Office document converter made holds: its text, as
+// far as it is read, and whether any pictures are in it. A conversion that
+// ends well can still give back a document without the PDF's text, as when
+// the converter leaves out text drawn unseen over a picture of the page (a
+// searchable scan), so Convert PDF looks before it calls a result done.
 //
 // The Office and OpenDocument formats are zips: their parts are found by
 // their list at the end, and the few that hold text are read here, through
-// the file's own handle, each only up to a size any real document's is
-// under. RTF is read as it is. Nothing in the file is run or followed; a
-// part too big to read is taken to hold something, as a document that big
-// isn't an empty one.
+// the file's own handle. A part is inflated as a stream, off the main
+// thread, and only its first few megabytes: enough to find text, and to
+// tell whether the words looked for are there in a document of any usual
+// length. What isn't read is said, so a long document is never judged by
+// its start alone. RTF is read as it is, as far. Nothing in the file is run
+// or followed.
 //
 // No Electron import.
 import { constants } from 'node:fs';
 import { type FileHandle, open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { inflateRawSync } from 'node:zlib';
+import { createInflateRaw } from 'node:zlib';
 
 import yauzl from 'yauzl';
 
@@ -26,82 +27,135 @@ import type { PdfToOfficeFormat } from '../../shared/documentFormats';
 
 /** What a document holds. */
 export type DocumentContent = {
-  /** Any text that isn't only spaces. */
-  text: boolean;
+  /** Its text, as far as it was read, with a space where a paragraph, a
+   *  cell or a line ends. */
+  text: string;
+  /** Whether all of it was read: false when a part was too long, damaged
+   *  or stored in a way not read here. */
+  whole: boolean;
   /** Any picture. */
   pictures: boolean;
 };
 
 /** The most of one part, or of an RTF file, that is read to look in it. */
-export const MAX_PART_BYTES = 128 * 1024 * 1024;
+export const MAX_PART_BYTES = 8 * 1024 * 1024;
+
+/** The most of all the parts that is read. */
+const MAX_READ_BYTES = 32 * 1024 * 1024;
 
 /** The most entries a document's zip is listed to: far more than any has. */
 const MAX_ENTRIES = 100_000;
 
+/** How much of a part's packed bytes is read from the file at a time. */
+const CHUNK = 256 * 1024;
+
+/** How a part's text is found: what matches `words` is its text, its first
+ *  group the words themselves, any other match a break between words; for
+ *  `body`, all of an OpenDocument body that isn't markup. Runs of text in
+ *  one paragraph are joined as they are, so a word split over two runs is
+ *  whole again. */
+type Words = RegExp | 'body';
+
 /** Where each zip format keeps its text, and its pictures. */
 const ZIP_PARTS: Record<
   Exclude<PdfToOfficeFormat, 'rtf'>,
-  { text: RegExp; pictures: RegExp; words: RegExp | 'body' }
+  { text: RegExp; pictures: RegExp; words: Words }
 > = {
   docx: {
     text: /^word\/(?:document|header\d*|footer\d*|footnotes|endnotes)\.xml$/,
     pictures: /^word\/media\/./,
-    words: /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g,
+    words:
+      /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<\/w:p>|<w:(?:tab|br|cr)\b[^>]*\/>/g,
   },
   pptx: {
     text: /^ppt\/slides\/slide\d+\.xml$/,
     pictures: /^ppt\/media\/./,
-    words: /<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>/g,
+    words: /<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>|<\/a:p>|<a:br\b[^>]*>/g,
   },
   xlsx: {
     text: /^xl\/(?:sharedStrings|worksheets\/sheet\d+)\.xml$/,
     pictures: /^xl\/media\/./,
-    // A shared or inline string, or a cell's value.
-    words: /<(?:t|v)(?:\s[^>]*)?>([^<]*)<\/(?:t|v)>/g,
+    // A shared or inline string, or a cell's value, each a word apart.
+    words: /<(?:t|v)(?:\s[^>]*)?>([^<]*)<\/(?:t|v)>|<\/(?:si|c|is)>/g,
   },
   odt: { text: /^content\.xml$/, pictures: /^Pictures\/./, words: 'body' },
   odp: { text: /^content\.xml$/, pictures: /^Pictures\/./, words: 'body' },
   ods: { text: /^content\.xml$/, pictures: /^Pictures\/./, words: 'body' },
 };
 
-/** Whether `text`, as XML writes it, is more than spaces: a reference to
- *  any character but a space is something. */
-function meant(text: string): boolean {
-  const plain = text.replace(/&#(?:x0*(?:20|9|a|d)|0*(?:32|9|10|13));/gi, ' ');
-  return /\S/.test(plain);
+/** The characters XML names, by name. */
+const NAMED: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+/** `text` as XML writes it, read back: references made characters again. */
+export function xmlText(text: string): string {
+  return text.replace(
+    /&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos));/gi,
+    (all, hex: string | undefined, dec: string | undefined, name?: string) => {
+      if (name) return NAMED[name.toLowerCase()] ?? all;
+      const code = hex ? parseInt(hex, 16) : Number(dec);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
+    },
+  );
 }
 
-/** Whether the XML `xml` of a part has words, by `words`. */
-export function partHasText(xml: string, words: RegExp | 'body'): boolean {
+/** The text of a part's XML, found by `words`. */
+export function partText(xml: string, words: Words): string {
   if (words === 'body') {
     // OpenDocument: everything in the body that isn't markup is the
-    // document's own text.
+    // document's own text; spaces, tabs, breaks and paragraphs' ends part
+    // words.
     const at = xml.search(/<office:body[\s>]/);
-    if (at === -1) return false;
-    return meant(xml.slice(at).replace(/<[^>]*>/g, ''));
+    if (at === -1) return '';
+    return xmlText(
+      xml
+        .slice(at)
+        .replace(
+          /<text:(?:s|tab|line-break)\b[^>]*\/>|<\/(?:text:p|text:h|table:table-cell)>/g,
+          ' ',
+        )
+        .replace(/<[^>]*>/g, ''),
+    );
   }
+  const pieces: string[] = [];
   for (const match of xml.matchAll(words)) {
-    if (meant(match[1])) return true;
+    pieces.push(match[1] === undefined ? ' ' : xmlText(match[1]));
   }
-  return false;
+  return pieces.join('');
 }
 
+/** The groups of RTF that hold no text of the document's: its tables of
+ *  fonts, colours and styles, pictures, and every group marked as one a
+ *  reader may skip. */
+const RTF_SKIPPED =
+  /^(?:\*|pict|fonttbl|colortbl|stylesheet|info|listtable|listoverridetable|rsidtbl|generator|xmlnstbl|themedata|colorschememapping|latentstyles|datastore|filetbl|revtbl|header\w*|footer\w*|object|shppict|nonshppict)$/;
+
+/** The RTF control words that end a line of text, a cell or a paragraph. */
+const RTF_BREAKS = /^(?:par|line|tab|cell|row|sect|page|emspace|enspace)$/;
+
 /**
- * The text RTF `source` shows, roughly: groups that hold no text of the
- * document's (its tables of fonts, colours and styles, pictures, and every
- * group marked as one a reader may skip) left out, control words dropped,
- * and characters written as codes counted as characters. Enough to tell
- * whether any text is there, and whether any picture is.
+ * The text RTF `source` shows, roughly: the groups that hold none left
+ * out, control words dropped (those that break a line made spaces), and
+ * characters written as codes made characters. Enough to tell what words
+ * are there, and whether any picture is.
  */
-export function rtfContent(source: string): DocumentContent {
-  const skipped =
-    /^(?:\*|pict|fonttbl|colortbl|stylesheet|info|listtable|listoverridetable|rsidtbl|generator|xmlnstbl|themedata|colorschememapping|latentstyles|datastore|filetbl|revtbl|header\w*|footer\w*|object|shppict|nonshppict)$/;
+export function rtfContent(source: string): Omit<DocumentContent, 'whole'> {
   let pictures = false;
-  let text = false;
+  const text: string[] = [];
   // How deep the group being skipped started, or -1 while none is.
   let skipFrom = -1;
   let depth = 0;
   let i = 0;
+  /** Skips the character a reader that doesn't know \u shows instead. */
+  const skipStandIn = () => {
+    if (source.startsWith("\\'", i)) i += 4;
+    else if (i < source.length && !/[\\{}]/.test(source[i])) i += 1;
+  };
   while (i < source.length) {
     const c = source[i];
     if (c === '{') {
@@ -109,7 +163,7 @@ export function rtfContent(source: string): DocumentContent {
       i += 1;
       if (skipFrom === -1 && source[i] === '\\') {
         const word = /^\\(\*|[a-z]+)/.exec(source.slice(i, i + 40))?.[1] ?? '';
-        if (skipped.test(word)) skipFrom = depth;
+        if (RTF_SKIPPED.test(word)) skipFrom = depth;
       }
       continue;
     }
@@ -123,25 +177,39 @@ export function rtfContent(source: string): DocumentContent {
       const next = source[i + 1] ?? '';
       if (/[a-z]/i.test(next)) {
         const word = /^\\([a-z]+)(-?\d+)? ?/i.exec(source.slice(i, i + 64));
-        const length = word?.[0].length ?? 2;
-        if (word?.[1] === 'pict') pictures = true;
-        // A character given by its number.
-        if (skipFrom === -1 && word?.[1] === 'u' && word[2]) text = true;
-        i += length;
+        i += word?.[0].length ?? 2;
+        const name = word?.[1] ?? '';
+        if (name === 'pict') pictures = true;
+        if (skipFrom !== -1) continue;
+        if (name === 'u' && word?.[2]) {
+          // A character given by its number, as a signed 16-bit unit.
+          const unit = Number(word[2]);
+          text.push(String.fromCharCode(unit < 0 ? unit + 0x10000 : unit));
+          skipStandIn();
+        } else if (RTF_BREAKS.test(name)) {
+          text.push(' ');
+        }
         continue;
       }
-      // A character given by its code, or a brace or backslash meant as
-      // one; any other symbol is markup.
-      if (skipFrom === -1 && (next === "'" || /[\\{}]/.test(next))) {
-        text = true;
+      if (skipFrom === -1) {
+        // A character given by its code, as Windows' Latin set numbers
+        // them near enough; or a brace or backslash meant as one.
+        if (next === "'") {
+          const code = parseInt(source.slice(i + 2, i + 4), 16);
+          if (Number.isFinite(code)) text.push(String.fromCharCode(code));
+        } else if (/[\\{}]/.test(next)) {
+          text.push(next);
+        } else if (next === '~') {
+          text.push(' ');
+        }
       }
       i += next === "'" ? 4 : 2;
       continue;
     }
-    if (skipFrom === -1 && /\S/.test(c)) text = true;
+    if (skipFrom === -1 && c !== '\r' && c !== '\n') text.push(c);
     i += 1;
   }
-  return { text, pictures };
+  return { text: text.join(''), pictures };
 }
 
 /** Reads parts of a zip through a file handle for yauzl, which then only
@@ -233,37 +301,66 @@ function zipParts(handle: FileHandle, size: number): Promise<ZipPart[] | null> {
   });
 }
 
-/** What reading a part found: its text, or that it is too big to read, or
- *  that it can't be read. */
-type PartRead = string | 'too-big' | null;
-
-/** The text of `part`, inflated here, up to `MAX_PART_BYTES`. */
-async function readPart(handle: FileHandle, part: ZipPart): Promise<PartRead> {
-  if (
-    part.uncompressedSize > MAX_PART_BYTES ||
-    part.compressedSize > MAX_PART_BYTES
-  ) {
-    return 'too-big';
+/** The packed bytes from `start`, `length` of them, a piece at a time. */
+async function* packed(handle: FileHandle, start: number, length: number) {
+  for (let done = 0; done < length; done += CHUNK) {
+    const piece = await readAt(
+      handle,
+      start + done,
+      Math.min(CHUNK, length - done),
+    );
+    if (piece.length === 0) return;
+    yield piece;
   }
+}
+
+/**
+ * Up to `most` bytes of `part`, inflated as a stream, which zlib does off
+ * the main thread; whether that was all of it. Null if it can't be read:
+ * damaged, or stored in a way other than the two every zip uses.
+ */
+async function readPart(
+  handle: FileHandle,
+  part: ZipPart,
+  most: number,
+): Promise<{ bytes: Buffer; whole: boolean } | null> {
   // The local header: 30 bytes, then the name and an extra field whose
   // lengths it gives.
   const header = await readAt(handle, part.headerOffset, 30);
   if (header.length < 30 || header.readUInt32LE(0) !== 0x04034b50) return null;
   const start =
     part.headerOffset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
-  const data = await readAt(handle, start, part.compressedSize);
-  if (data.length < part.compressedSize) return null;
+  if (part.method === 0) {
+    const length = Math.min(part.compressedSize, most);
+    const bytes = await readAt(handle, start, length);
+    return { bytes, whole: bytes.length === part.compressedSize };
+  }
+  if (part.method !== 8) return null;
+  const source = Readable.from(packed(handle, start, part.compressedSize));
+  const inflate = createInflateRaw();
+  source.on('error', (error) => inflate.destroy(error));
+  source.pipe(inflate);
+  const chunks: Buffer[] = [];
+  let got = 0;
+  let whole = true;
   try {
-    if (part.method === 0) return data.toString('utf8');
-    if (part.method === 8) {
-      return inflateRawSync(data, {
-        maxOutputLength: MAX_PART_BYTES,
-      }).toString('utf8');
+    for await (const chunk of inflate as AsyncIterable<Buffer>) {
+      const room = most - got;
+      chunks.push(chunk.length > room ? chunk.subarray(0, room) : chunk);
+      got += Math.min(chunk.length, room);
+      if (got >= most) {
+        // More may follow, unread.
+        whole = false;
+        break;
+      }
     }
   } catch {
-    // Damaged, or bigger than it said.
+    return null;
+  } finally {
+    source.destroy();
+    inflate.destroy();
   }
-  return null;
+  return { bytes: Buffer.concat(chunks), whole };
 }
 
 /**
@@ -284,9 +381,15 @@ export async function documentContent(
     const info = await handle.stat();
     if (!info.isFile()) return null;
     if (format === 'rtf') {
-      if (info.size > MAX_PART_BYTES) return { text: true, pictures: true };
-      const source = await readAt(handle, 0, info.size);
-      return rtfContent(source.toString('latin1'));
+      const source = await readAt(
+        handle,
+        0,
+        Math.min(info.size, MAX_PART_BYTES),
+      );
+      return {
+        ...rtfContent(source.toString('latin1')),
+        whole: info.size <= MAX_PART_BYTES,
+      };
     }
     const where = ZIP_PARTS[format];
     const parts = await zipParts(handle, info.size);
@@ -294,18 +397,67 @@ export async function documentContent(
     const pictures = parts.some(
       (part) => where.pictures.test(part.name) && part.uncompressedSize > 0,
     );
-    let text = false;
+    const texts: string[] = [];
+    let whole = true;
+    let left = MAX_READ_BYTES;
     for (const part of parts) {
-      if (text) break;
       if (!where.text.test(part.name)) continue;
-      const read = await readPart(handle, part);
-      if (read === 'too-big') text = true;
-      else if (read !== null) text = partHasText(read, where.words);
+      if (left <= 0) {
+        whole = false;
+        break;
+      }
+      const read = await readPart(handle, part, Math.min(MAX_PART_BYTES, left));
+      if (!read) {
+        whole = false;
+        continue;
+      }
+      left -= read.bytes.length;
+      if (!read.whole) whole = false;
+      texts.push(partText(read.bytes.toString('utf8'), where.words));
     }
-    return { text, pictures };
+    return { text: texts.join(' '), whole, pictures };
   } catch {
     return null;
   } finally {
     await handle?.close().catch(() => {});
   }
+}
+
+/** The words of `text`, as they are compared: letters and digits, in
+ *  lower case, two or more to a word. */
+export function wordsOf(text: string): string[] {
+  return (
+    text
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  ).filter((word) => word.length >= 2);
+}
+
+/** How many missing words are looked for within others: each is a search
+ *  of the whole text, so only a few are. */
+const LOOKED_WITHIN = 50;
+
+/**
+ * The share of `words` that are in `text`, from 0 to 1; 1 when there are
+ * none. A word the text has run into others (as a line laid out without
+ * its spaces) is found too, for the first few missing.
+ */
+export function shareFound(words: readonly string[], text: string): number {
+  const wanted = words.flatMap(wordsOf);
+  if (wanted.length === 0) return 1;
+  const have = new Set(wordsOf(text));
+  let joined: string | null = null;
+  let looked = 0;
+  let found = 0;
+  for (const word of wanted) {
+    if (have.has(word)) {
+      found += 1;
+    } else if (looked < LOOKED_WITHIN) {
+      looked += 1;
+      joined ??= [...have].join('\u0000');
+      if (joined.includes(word)) found += 1;
+    }
+  }
+  return found / wanted.length;
 }
