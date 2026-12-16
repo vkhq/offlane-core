@@ -353,8 +353,76 @@ describe('what a card does', () => {
       [{ to: 'tool' }, named(dir, capture(2))],
       [{ to: 'recipe', recipe: RECIPE }, named(dir, capture(3))],
     ]);
-    // Each has gone on, so each card goes.
+    // Mark Up's card goes; the others stay, saying where they went.
+    assert.deepEqual(
+      cards.state().cards.map(({ id, until, sent }) => ({ id, until, sent })),
+      [
+        {
+          id: capture(3).id,
+          until: null,
+          sent: { to: 'recipe', job: 'run-1' },
+        },
+        { id: capture(2).id, until: null, sent: { to: 'tool' } },
+      ],
+    );
+  });
+
+  test('a capture sent on can still be deleted from its card', async () => {
+    const { dir, add, cards, advance, removed } = await setUp({
+      launcher: true,
+      recipe: { kind: 'done', hide: true, job: 'run-1' },
+    });
+    cards.taken(await add(1));
+    cards.taken(await add(2));
+    await cards.act(capture(1).id, 'tool');
+    await cards.act(capture(2).id, 'recipe', RECIPE);
+    // Long after a card would have gone by itself, both are there.
+    advance(CARD_MS * 100);
+    assert.equal(cards.state().cards.length, 2);
+    for (const n of [1, 2]) await cards.act(capture(n).id, 'delete');
+    assert.deepEqual(removed, [capture(1).id, capture(2).id]);
     assert.deepEqual(cards.state().cards, []);
+    for (const n of [1, 2]) {
+      assert.equal(
+        existsSync(path.join(dir, captureFileName(capture(n).id))),
+        false,
+      );
+    }
+  });
+
+  test('closed, a card sent on goes, and its capture is kept', async () => {
+    const { dir, add, cards } = await setUp({ launcher: true });
+    cards.taken(await add(1));
+    await cards.act(capture(1).id, 'tool');
+    await cards.act(capture(1).id, 'close');
+    assert.deepEqual(cards.state().cards, []);
+    assert.ok(existsSync(path.join(dir, captureFileName(capture(1).id))));
+  });
+
+  test('a recipe asking its options first is sent with no run yet', async () => {
+    const view = { type: 'list', sections: [] } as never;
+    const { add, cards } = await setUp({
+      launcher: true,
+      recipe: { kind: 'push', viewId: 'v1', view },
+    });
+    cards.taken(await add(1));
+    await cards.act(capture(1).id, 'recipe', RECIPE);
+    assert.deepEqual(cards.state().cards[0].sent, { to: 'recipe' });
+  });
+
+  test('a pinned picture sent on stays pinned, for Delete', async () => {
+    const { add, cards, removed } = await setUp({
+      launcher: true,
+      recipe: { kind: 'done', hide: true, job: 'run-1' },
+    });
+    cards.taken(await add(1));
+    await cards.act(capture(1).id, 'pin');
+    await cards.act(capture(1).id, 'tool');
+    await cards.act(capture(1).id, 'recipe', RECIPE);
+    assert.deepEqual(cards.state().pins, [capture(1)]);
+    await cards.act(capture(1).id, 'delete');
+    assert.deepEqual(removed, [capture(1).id]);
+    assert.deepEqual(cards.state().pins, []);
   });
 
   test('a recipe that couldn’t start says why, and keeps the card', async () => {

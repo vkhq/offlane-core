@@ -20,6 +20,7 @@ import {
   addCard,
   CARD_WORDS,
   type CardAction,
+  type CardSent,
   type CardStack,
   dropCards,
   dueCards,
@@ -31,6 +32,7 @@ import {
   nextDue,
   offeredOn,
   pinCard,
+  sentCard,
 } from '../../shared/capture/card';
 import type { Capture } from '../../shared/capture/types';
 import type { Effect } from '../../shared/launcher/effects';
@@ -78,6 +80,11 @@ export interface CaptureCardsDeps {
 export interface CardActed {
   value: { note?: string };
   effects: Effect[];
+}
+
+/** What a card's action did, and where it sent the capture, if it did. */
+interface Doing extends CardActed {
+  sent?: CardSent;
 }
 
 /** How long reading a card's text may take. */
@@ -185,7 +192,7 @@ export class CaptureCards {
     if (action === 'recipe' && !isRecipeId(recipe)) {
       throw new Error(CARD_WORDS.noRecipe);
     }
-    const acted = await this.doing(id, action, recipe, signal);
+    const { sent, ...acted } = await this.doing(id, action, recipe, signal);
     // Gone while it was done (deleted, say): nothing more to change.
     if (!this.placeOf(id)) return acted;
     if (action === 'pin') {
@@ -194,6 +201,9 @@ export class CaptureCards {
       this.change(pinned);
     } else if (LEAVES[action]) {
       this.change(dropCards(this.stack, [id]));
+    } else if (sent) {
+      // Sent on, it stays for Delete, saying where it went.
+      this.change(sentCard(this.stack, id, sent));
     }
     return acted;
   }
@@ -209,7 +219,7 @@ export class CaptureCards {
     action: CardAction,
     recipe: string | undefined,
     signal: AbortSignal | undefined,
-  ): Promise<CardActed> {
+  ): Promise<Doing> {
     const none: CardActed = { value: {}, effects: [] };
     switch (action) {
       case 'pin':
@@ -251,11 +261,22 @@ export class CaptureCards {
             ? { to: 'recipe', recipe: recipe as string }
             : { to: action };
         const sent = await launcher.send(how, file);
-        const effects =
-          action === 'recipe'
-            ? [...sent.effects, ...recipeEffects(sent.value)]
-            : sent.effects;
-        return { value: {}, effects };
+        if (action === 'markup') return { value: {}, effects: sent.effects };
+        if (action === 'tool') {
+          return { value: {}, effects: sent.effects, sent: { to: 'tool' } };
+        }
+        const effects = [...sent.effects, ...recipeEffects(sent.value)];
+        // The run it started, for the face to show how it goes; only a
+        // run's own id is passed on, nothing else of what it answered.
+        const job =
+          sent.value?.kind === 'done' && typeof sent.value.job === 'string'
+            ? sent.value.job
+            : undefined;
+        return {
+          value: {},
+          effects,
+          sent: { to: 'recipe', ...(job !== undefined && { job }) },
+        };
       }
     }
   }

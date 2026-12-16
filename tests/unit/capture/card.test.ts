@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The capture card's rules: how cards stack and go, what the pointer and
 // the keyboard on one change, which card the keyboard reaches and what
-// each key does there, pinning, and the names a capture is saved by.
+// each key does there, pinning, a card sent on staying until it is closed,
+// and the names a capture is saved by.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
@@ -27,6 +28,7 @@ import {
   offeredOn,
   PIN_KEYS,
   pinCard,
+  sentCard,
 } from '../../../shared/capture/card';
 import type { Capture } from '../../../shared/capture/types';
 
@@ -118,6 +120,50 @@ describe('the stack', () => {
     assert.deepEqual(dropped.pins, []);
     // Nothing of these: the same stack.
     assert.equal(dropCards(dropped, [capture(8).id]), dropped);
+  });
+});
+
+describe('a card sent on', () => {
+  test('stays until it is closed, saying where it went', () => {
+    let stack = stacked(2);
+    stack = sentCard(stack, capture(1).id, { to: 'recipe', job: 'run-1' });
+    assert.equal(stack.cards[1].until, null);
+    assert.deepEqual(stack.cards[1].sent, { to: 'recipe', job: 'run-1' });
+    // The other card still goes on time; this one never does by itself.
+    assert.equal(nextDue(stack), 2000 + CARD_MS);
+    assert.deepEqual(dueCards(stack, 10 ** 12).gone, [capture(2).id]);
+    assert.deepEqual(dropCards(stack, [capture(1).id]).cards.length, 1);
+  });
+
+  test('touched and left, it still stays', () => {
+    let stack = stacked(1);
+    stack = sentCard(stack, capture(1).id, { to: 'tool' });
+    stack = holdCard(stack, capture(1).id, true, 3000);
+    stack = holdCard(stack, capture(1).id, false, 4000);
+    assert.equal(stack.cards[0].until, null);
+    assert.equal(stack.cards[0].held, false);
+    assert.deepEqual(dueCards(stack, 10 ** 12).gone, []);
+  });
+
+  test('pinned, it is a picture like any other', () => {
+    let stack = stacked(1);
+    stack = sentCard(stack, capture(1).id, { to: 'tool' });
+    stack = pinCard(stack, capture(1).id) as CardStack;
+    assert.deepEqual(stack.pins, [capture(1)]);
+  });
+
+  test('a card that isn’t there, or a pin, is no change', () => {
+    let stack = stacked(2);
+    stack = pinCard(stack, capture(1).id) as CardStack;
+    assert.equal(sentCard(stack, capture(1).id, { to: 'tool' }), stack);
+    assert.equal(sentCard(stack, capture(7).id, { to: 'tool' }), stack);
+  });
+
+  test('past the most cards, it can be the one that goes', () => {
+    let stack = stacked(MAX_CARDS);
+    stack = sentCard(stack, capture(1).id, { to: 'tool' });
+    const added = addCard(stack, capture(9), 9000);
+    assert.deepEqual(added.dropped, [capture(1).id]);
   });
 });
 
@@ -214,11 +260,11 @@ describe('actions', () => {
     }
   });
 
-  test('a card stays after a copy or a drag, and goes once sent on', () => {
-    assert.equal(LEAVES.copy, false);
-    assert.equal(LEAVES.drag, false);
-    assert.equal(LEAVES.text, false);
-    for (const gone of ['save', 'markup', 'tool', 'recipe', 'close'] as const) {
+  test('a card stays after a copy, a drag, a tool or a recipe', () => {
+    for (const kept of ['copy', 'drag', 'text', 'tool', 'recipe'] as const) {
+      assert.equal(LEAVES[kept], false, kept);
+    }
+    for (const gone of ['save', 'markup', 'close', 'delete'] as const) {
       assert.equal(LEAVES[gone], true, gone);
     }
   });

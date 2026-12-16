@@ -4,7 +4,9 @@
 // text in it, pin it over other windows, or send it to a tool or a recipe.
 // Several stack, newest first. Each leaves 8 seconds after it came, unless
 // the pointer or the keyboard is on it; it then stays until they leave it,
-// and goes 8 seconds after. A pinned picture stays until it is unpinned.
+// and goes 8 seconds after. A card sent to a tool or a recipe stays until
+// it is closed, so the capture can still be deleted once it has been used,
+// and says where it went. A pinned picture stays until it is unpinned.
 //
 // The rules of the stack, what each action does to it, which card the
 // keyboard reaches and what each key does are decided here; the core keeps
@@ -31,12 +33,19 @@ export const MAX_CARDS = 4;
 /** The most pictures pinned at once. */
 export const MAX_PINS = 8;
 
+/** Where a card's capture was sent: held in the launcher for a tool, or
+ *  run through a recipe, with the run it started once it has (a recipe
+ *  asking its options first starts none until they are given). */
+export type CardSent = { to: 'tool' } | { to: 'recipe'; job?: string };
+
 /** A card, as a face draws it: the capture, whether the pointer or the
  *  keyboard is on it, and when it goes by itself (ms since 1970), or null
- *  while something is on it. */
+ *  while something is on it or once it was sent on. `sent` says where it
+ *  was sent, for the face to show with its Close and Delete. */
 export interface CaptureCard extends Capture {
   held: boolean;
   until: number | null;
+  sent?: CardSent;
 }
 
 /** The cards, newest first; the pictures pinned, in the order they were
@@ -111,8 +120,8 @@ export function addCard(
 }
 
 /** The pointer or the keyboard came onto a card (`on`) or left it: on it,
- *  it stays; left, it goes CARD_MS later. A card that isn't there is no
- *  change. */
+ *  it stays; left, it goes CARD_MS later, unless it was sent on, when it
+ *  stays until it is closed. A card that isn't there is no change. */
 export function holdCard(
   stack: CardStack,
   id: string,
@@ -123,7 +132,26 @@ export function holdCard(
   const cards = stack.cards.map((card) =>
     card.id !== id
       ? card
-      : { ...card, held: on, until: on ? null : now + CARD_MS },
+      : {
+          ...card,
+          held: on,
+          until: on || card.sent ? null : now + CARD_MS,
+        },
+  );
+  return withKeys(cards, stack.pins, stack.tabbed);
+}
+
+/** A card whose capture was sent on: it no longer goes by itself, so the
+ *  person can still close it or delete the capture, and it says where the
+ *  capture went. A card that isn't there, or a pin, is no change. */
+export function sentCard(
+  stack: CardStack,
+  id: string,
+  sent: CardSent,
+): CardStack {
+  if (!where(stack, id).card) return stack;
+  const cards = stack.cards.map((card) =>
+    card.id !== id ? card : { ...card, until: null, sent },
   );
   return withKeys(cards, stack.pins, stack.tabbed);
 }
@@ -168,7 +196,7 @@ export function pinCard(stack: CardStack, id: string): CardStack | null {
   const { card, pin } = where(stack, id);
   if (pin || !card) return stack;
   if (stack.pins.length >= MAX_PINS) return null;
-  const { held: _held, until: _until, ...capture } = card;
+  const { held: _held, until: _until, sent: _sent, ...capture } = card;
   return withKeys(
     stack.cards.filter((one) => one !== card),
     [...stack.pins, capture],
@@ -230,7 +258,10 @@ export function offeredOn(action: CardAction, place: 'card' | 'pin'): boolean {
 
 /** Whether a card goes once the action is done: it has gone on somewhere,
  *  or the person is done with it. Copying, dragging and copying its text
- *  leave it, as the person may want it again. */
+ *  leave it, as the person may want it again. Sending it to a tool or a
+ *  recipe leaves it too, and a pinned picture with it: they are the only
+ *  place that offers Delete, and a capture used once may well be one the
+ *  person wants gone (sentCard). */
 export const LEAVES: Readonly<Record<CardAction, boolean>> = {
   drag: false,
   copy: false,
@@ -239,8 +270,8 @@ export const LEAVES: Readonly<Record<CardAction, boolean>> = {
   text: false,
   pin: true,
   unpin: true,
-  tool: true,
-  recipe: true,
+  tool: false,
+  recipe: false,
   close: true,
   delete: true,
 };
