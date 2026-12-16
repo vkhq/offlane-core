@@ -775,7 +775,7 @@ export interface LauncherServiceDeps {
   catalog: ToolCatalog;
   /** The tools a recipe may name, as it is checked against them. */
   recipeTools?: RecipeTools;
-  /** Where downloads and tools save, for Show Save Folder. */
+  /** Where downloads and tools save, for Show Download Folder. */
   getSaveFolder: () => string;
   /** Whether a folder is one Offlane deletes files from by itself (its
    *  captures): a recipe's results are never saved beside them. */

@@ -15,6 +15,7 @@ import { AppControl } from '../../../src/launcher/features/appControl';
 import type { RunningApp } from '../../../shared/launcher/appActions';
 import type { Effect } from '../../../shared/launcher/effects';
 import type { RunResult } from '../../../shared/launcher/types';
+import { SAVE_FOLDER_NAME } from '../../../src/tools/outputFolder';
 
 // Each action of the launcher used to call Electron itself: hide the panel,
 // open a file, write the clipboard. Now it lists effects, and the screen
@@ -614,7 +615,7 @@ describe('each action lists what the old code did, in its order', () => {
     }
   });
 
-  test('app commands: History, Show Save Folder, Keep Open, Choose Files', async () => {
+  test('app commands: History, Show Download Folder, Keep Open, Choose Files', async () => {
     const history = await run({ itemId: 'command:history', action: 'run' });
     assert.deepEqual(history.effects, [
       { kind: 'openPage', request: { path: '/history', from: 'Safari' } },
@@ -1447,7 +1448,7 @@ describe('⌘K on a row that runs on what is held', () => {
     );
     assert.ok(
       titles(['/Users/me/Movies/clip.mov'], 'beside').includes(
-        'Run and Save in the Save Folder',
+        `Run and Save in the ${SAVE_FOLDER_NAME}`,
       ),
     );
   });

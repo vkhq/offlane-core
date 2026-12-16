@@ -9,15 +9,15 @@
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { SAVE_FOLDER_NAME } from '../../shared/saveFolder';
+
+export { SAVE_FOLDER_NAME };
+
 /** Where results are saved, as the person chose: Settings, or once in ⌘K. */
 export type SavePlace = 'folder' | 'beside';
 
 export const isSavePlace = (value: unknown): value is SavePlace =>
   value === 'folder' || value === 'beside';
-
-/** The save folder as Settings names it, so a person told of it finds it
- *  there by the same name. */
-export const SAVE_FOLDER_NAME = 'Download Folder';
 
 /** What is said on a job saved in the save folder instead. */
 export const SPLIT_NOTE = `Saved in the ${SAVE_FOLDER_NAME}, as its files are in different folders.`;

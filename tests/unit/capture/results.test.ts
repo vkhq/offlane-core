@@ -15,6 +15,11 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import type { CaptureRecord } from '../../../shared/capture/types';
+import { APP_COMMANDS } from '../../../shared/launcher/commands';
+import {
+  quicklinkLibrary,
+  SAVE_FOLDER,
+} from '../../../shared/launcher/quicklinks-library';
 import { defineOptions, type ToolJob } from '../../../shared/tools';
 import { CaptureStore } from '../../../src/capture/store';
 import {
@@ -223,6 +228,15 @@ describe('a tool run on a capture, with results saved beside', () => {
 });
 
 describe('what a result moved to the save folder says', () => {
+  test('the launcher calls the folder by the same name', () => {
+    const show = APP_COMMANDS.find(
+      ({ id }) => id === 'command:show-save-folder',
+    );
+    assert.equal(show?.title, 'Show Download Folder');
+    const link = quicklinkLibrary.find(({ id }) => id === SAVE_FOLDER);
+    assert.equal(link?.name, 'Offlane Download Folder');
+  });
+
   test('the folder by the name Settings shows it under', () => {
     assert.equal(SAVE_FOLDER_NAME, 'Download Folder');
     for (const note of [CLEARED_NOTE, SPLIT_NOTE, UNWRITABLE_NOTE]) {

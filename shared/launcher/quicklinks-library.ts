@@ -1,5 +1,6 @@
 // Quicklinks to start from, added with "Add Quicklink from Library". No
 // Electron, Node or React imports.
+import { SAVE_FOLDER_NAME } from '../saveFolder';
 import type { Quicklink } from './quicklinks';
 
 type LibraryEntry = Pick<Quicklink, 'id' | 'name' | 'template' | 'alias'>;
@@ -135,7 +136,7 @@ export const quicklinkLibrary: readonly LibraryEntry[] = [
     template: 'https://drive.google.com/drive/search?q={query}',
     alias: 'gd',
   },
-  { id: SAVE_FOLDER, name: 'Offlane Save Folder', template: '' },
+  { id: SAVE_FOLDER, name: `Offlane ${SAVE_FOLDER_NAME}`, template: '' },
 ];
 
 const ids = new Set(quicklinkLibrary.map(({ id }) => `library:${id}`));

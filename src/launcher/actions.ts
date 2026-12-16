@@ -120,7 +120,7 @@ import type { RecentFiles } from './providers/recent';
 import type { SettingsOptions } from './providers/settingsOptions';
 import { actionItemId, actionOf } from '../../shared/launcher/actionHotkeys';
 import { actionKeyOf } from '../../shared/launcher/pins';
-import type { SavePlace } from '../tools/outputFolder';
+import { SAVE_FOLDER_NAME, type SavePlace } from '../tools/outputFolder';
 import type { ClipboardView } from './features/clipboard/view';
 import type { QuickRuns } from './features/quickrun';
 import type { Quicklinks } from './features/quicklinks';
@@ -212,7 +212,7 @@ export interface ActionDeps {
   trash: (file: string) => Promise<void>;
   /** Downloads, for Pause and Resume All Downloads. */
   manager: DownloadManager;
-  /** The folder downloads and tools save to, for Show Save Folder. */
+  /** The folder downloads and tools save to, for Show Download Folder. */
   getSaveFolder: () => string;
   /** Whether a folder is one Offlane deletes files from by itself (its
    *  captures): what is run on a file there saves in the save folder
@@ -1430,7 +1430,7 @@ export function listActions(
                 title:
                   otherPlace(deps) === 'beside'
                     ? 'Run and Save Beside the Original'
-                    : 'Run and Save in the Save Folder',
+                    : `Run and Save in the ${SAVE_FOLDER_NAME}`,
               }
             : action,
         )

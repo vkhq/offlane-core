@@ -14,6 +14,7 @@ import { PICK_COLOUR_COMMAND, RECENT_COLOURS_COMMAND } from './colourSampler';
 import { isScreenTextId, SCREEN_TEXT_COMMAND } from './screenText';
 import { CAPTURE_COMMANDS } from '../capture/types';
 import { RECORD_COMMANDS } from '../capture/recording';
+import { SAVE_FOLDER_NAME } from '../saveFolder';
 import {
   isSaidId,
   SAID_ACTIONS,
@@ -131,8 +132,9 @@ export const APP_COMMANDS = [
   },
   {
     id: 'command:show-save-folder',
-    title: 'Show Save Folder',
-    keywords: ['downloads', 'output', 'finder', 'reveal'],
+    title: `Show ${SAVE_FOLDER_NAME}`,
+    // Its old name still finds it.
+    keywords: ['downloads', 'output', 'finder', 'reveal', 'save folder'],
   },
   {
     id: 'command:pause-downloads',
