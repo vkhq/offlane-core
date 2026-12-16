@@ -653,6 +653,14 @@ export class SettingsFiles {
     const sources = (PART_SOURCES[part] as readonly Source[]).filter((source) =>
       this.#waiting.has(waitingName(part, source)),
     );
+    if (sources.length === 0) {
+      // The person changed it here after it was read, while a snapshot was
+      // made: what is here now is what the part holds, and it is saved,
+      // never written over by the folder's.
+      this.#last.delete(part);
+      this.#pass(part, true);
+      return;
+    }
     let refused = 0;
     switch (part) {
       case 'settings':

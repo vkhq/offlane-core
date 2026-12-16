@@ -797,6 +797,42 @@ describe('a damaged working copy', () => {
     });
   });
 
+  test('changed by the person while the snapshot is made: their change is kept', async () => {
+    const first = run();
+    await first.inStep.start();
+    await makeEverything(first);
+    await first.settle();
+    await writeFile(path.join(data, 'launcher.json'), 'not json');
+
+    const second = run();
+    await second.parts.idle();
+    // A setting changed here first, so settings.json isn't taken back and
+    // aliases are the first part to be.
+    second.launcher.setSettings({ matchStrictness: 'loose' as never });
+    const encrypt = sealer.encrypt;
+    let changed = false;
+    sealer.encrypt = async (text) => {
+      if (!changed) {
+        changed = true;
+        second.launcher.saveBinding('app:com.apple.Notes', { alias: 'nt' });
+      }
+      return encrypt(text);
+    };
+    try {
+      await second.inStep.start();
+      await second.settle();
+    } finally {
+      sealer.encrypt = encrypt;
+    }
+    assert.ok(changed);
+    assert.deepEqual(second.launcher.bindings(), {
+      'app:com.apple.Notes': { alias: 'nt' },
+    });
+    assert.deepEqual((await valueOf('shortcuts.json')).bindings, {
+      'app:com.apple.Notes': { alias: 'nt' },
+    });
+  });
+
   test('a store that is simply not there yet is new, and is saved', async () => {
     const first = run();
     await first.inStep.start();
