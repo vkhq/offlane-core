@@ -13,6 +13,7 @@ import {
   canKeep,
   linkOf,
 } from '../../../shared/launcher/browserTab';
+import { isBundleId } from '../../../shared/launcher/clipboard';
 import { ITEM_ACTIONS } from '../../../shared/launcher/commands';
 import {
   type ClashChoice,
@@ -453,11 +454,13 @@ export class Quicklinks {
     const text = (id: string) => String(values[id] ?? '').trim();
     // Changed or deleted from elsewhere meanwhile.
     if (before) this.need(before.id);
-    const openWith =
-      text('openWith') === KEEP
-        ? before?.openWith
-        : this.deps.apps().find(({ bundleId }) => bundleId === text('openWith'))
-            ?.path;
+    const kept = text('openWith') === KEEP;
+    const app = kept
+      ? undefined
+      : this.deps.apps().find(({ bundleId }) => bundleId === text('openWith'));
+    const openWith = kept ? before?.openWith : app?.path;
+    // Kept beside its path, so the app is found on another Mac.
+    const openWithBundleId = kept ? before?.openWithBundleId : app?.bundleId;
     const alias = text('alias').replace(/\s+/g, ' ');
     // One name for both; one that came with another keeps it.
     const ownName = before && before.name !== before.alias && before.alias;
@@ -468,6 +471,7 @@ export class Quicklinks {
       name: ownName ? before.name : alias,
       template: wholeTemplate(text('template')),
       ...(openWith && { openWith }),
+      ...(openWith && isBundleId(openWithBundleId) && { openWithBundleId }),
       ...(alias && { alias }),
       ...(isQuicklinkIcon(icon) && { icon }),
       ...(tags.length > 0 && { tags }),

@@ -3,6 +3,7 @@
 // Electron, Node or React imports, so main, the launcher page and the unit
 // tests all load it.
 import { aliasProblem, sameAlias } from './bindings';
+import { isBundleId } from './clipboard';
 import { isQuicklinkIcon, type QuicklinkIcon } from './quicklinkIcons';
 import type { LeftOut } from './snippets';
 import {
@@ -21,6 +22,9 @@ export interface Quicklink {
   template: string;
   /** The app it opens in, if not the usual one: its path. */
   openWith?: string;
+  /** That app's bundle id, so it is found on another Mac where its path
+   *  differs. */
+  openWithBundleId?: string;
   /** What it is run by: "yt", so that "yt cats" fills it with "cats". The
    *  name is the same, unless it came with one of its own. */
   alias?: string;
@@ -188,10 +192,8 @@ export function readQuicklink(
   others: readonly Quicklink[],
 ): Quicklink | null {
   if (!value || typeof value !== 'object') return null;
-  const { id, name, template, openWith, alias, icon, tags } = value as Record<
-    string,
-    unknown
-  >;
+  const { id, name, template, openWith, openWithBundleId, alias, icon, tags } =
+    value as Record<string, unknown>;
   if (typeof id !== 'string' || !ID.test(id)) return null;
   if (others.some((other) => other.id === id)) return null;
   if (typeof name !== 'string' || typeof template !== 'string') return null;
@@ -201,6 +203,9 @@ export function readQuicklink(
     template,
     ...(typeof openWith === 'string' &&
       openWith.startsWith('/') && { openWith }),
+    ...(typeof openWith === 'string' &&
+      openWith.startsWith('/') &&
+      isBundleId(openWithBundleId) && { openWithBundleId }),
     ...(isQuicklinkIcon(icon) && { icon }),
     ...(Array.isArray(tags) &&
       tags.length > 0 &&

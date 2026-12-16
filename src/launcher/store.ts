@@ -328,10 +328,26 @@ export type FromFolder = Partial<
   >
 >;
 
+/** The parts of what is kept that others follow, as each changes: the
+ *  Offlane folder saves its copy of them. `edit` is a change the person
+ *  made, a deletion included; `replace` is the whole store put in place at
+ *  once (Reset, or a backup brought back), whose gaps are no deletion. */
+export type KeptPart =
+  | 'quicklinks'
+  | 'schemes'
+  | 'windowSets'
+  | 'workSessions'
+  | 'translate'
+  | 'characters'
+  | 'settings'
+  | 'all';
+export type KeptListener = (part: KeptPart, how: 'edit' | 'replace') => void;
+
 export class LauncherStore {
   private readonly file: JsonFile<LauncherData>;
   private data: LauncherData;
   private readonly watchers = new Watchers();
+  private readonly keptListeners = new Set<KeptListener>();
 
   constructor(
     filePath: string,
@@ -443,6 +459,23 @@ export class LauncherStore {
     return this.data.colours;
   }
 
+  /** Calls `listener` after each change to a part others follow; gives
+   *  what stops it. */
+  onKept(listener: KeptListener): () => void {
+    this.keptListeners.add(listener);
+    return () => this.keptListeners.delete(listener);
+  }
+
+  private tell(part: KeptPart, how: 'edit' | 'replace' = 'edit'): void {
+    for (const listener of this.keptListeners) {
+      try {
+        listener(part, how);
+      } catch {
+        // A listener that fails is its own problem, never the store's.
+      }
+    }
+  }
+
   /** The links saved. Read only. */
   quicklinks(): readonly Quicklink[] {
     return this.data.quicklinks;
@@ -457,6 +490,7 @@ export class LauncherStore {
     this.data = { ...this.data, quicklinks: [...links] };
     this.file.write(this.data);
     this.file.flush();
+    this.tell('quicklinks');
   }
 
   /** Keeps a link: a new one, or in place of the one with its id. Written at
@@ -473,6 +507,7 @@ export class LauncherStore {
     };
     this.file.write(this.data);
     this.file.flush();
+    this.tell('quicklinks');
   }
 
   /** The aliases and hotkeys given to items. Read only. */
@@ -552,6 +587,7 @@ export class LauncherStore {
     this.data = { ...this.data, schemes: schemeStateOf(schemes) };
     this.file.write(this.data);
     this.file.flush();
+    this.tell('schemes');
   }
 
   /** What is to be done at a time. Read only. */
@@ -664,6 +700,7 @@ export class LauncherStore {
     };
     this.file.write(this.data);
     this.file.flush();
+    this.tell('translate');
   }
 
   /** Deletes a link, and what use taught of it. */
@@ -675,6 +712,7 @@ export class LauncherStore {
     this.saveBinding(quicklinkItemId(id), {});
     this.forget(quicklinkItemId(id));
     this.file.flush();
+    this.tell('quicklinks');
   }
 
   /** A copy of what is remembered now, for ranking. */
@@ -907,6 +945,7 @@ export class LauncherStore {
   setSettings(patch: Partial<LauncherSettings>): void {
     this.data = { ...this.data, settings: { ...this.data.settings, ...patch } };
     this.file.write(this.data);
+    this.tell('settings');
   }
 
   /** The names of the settings changed from how they start. */
@@ -985,6 +1024,7 @@ export class LauncherStore {
     if (scriptKey === undefined) delete this.data.scriptKey;
     this.file.write(this.data);
     this.file.flush();
+    this.tell('all', 'replace');
   }
 
   /** The arrangement of the displays saved; none while empty. Read only. */
@@ -1024,6 +1064,7 @@ export class LauncherStore {
     this.data = { ...this.data, workSessions: readWorkSessions(kept) };
     this.file.write(this.data);
     this.file.flush();
+    this.tell('workSessions');
   }
 
   /** What Sound keeps. Read only. */
@@ -1051,6 +1092,7 @@ export class LauncherStore {
     this.data = { ...this.data, windowSets: readWindowSets(sets) };
     this.file.write(this.data);
     this.file.flush();
+    this.tell('windowSets');
   }
 
   /** What Background Services keeps: how each was before Offlane first
@@ -1107,6 +1149,7 @@ export class LauncherStore {
       characters: characterKept(characters, charactersListed()),
     };
     this.file.write(this.data);
+    this.tell('characters');
   }
 
   /** Forgets what use taught it, the calculations kept, the colours picked
@@ -1124,6 +1167,7 @@ export class LauncherStore {
       characters: clearRecents(this.data.characters),
     };
     this.file.write(this.data);
+    this.tell('characters');
   }
 
   /** Forgets everything (for Settings › Storage). */
@@ -1131,6 +1175,7 @@ export class LauncherStore {
     this.data = empty();
     this.file.write(this.data);
     this.file.flush();
+    this.tell('all', 'replace');
   }
 }
 

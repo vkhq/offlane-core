@@ -458,6 +458,8 @@ describe('making and changing', () => {
       template: 'https://youtube.com/results?search_query={query}',
       alias: 'my yt',
       openWith: dir,
+      // Its app by bundle id too, so it is found on another Mac.
+      openWithBundleId: 'com.b',
     });
     assert.ok(quicklinks.summaries()[0].iconKey);
   });
