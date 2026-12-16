@@ -27,6 +27,9 @@ export interface RecipeRunView {
   results: string[];
   /** Each file that failed: its name, the step it failed at, and why. */
   failed: { file: string; step: number; error: string }[];
+  /** Why its results weren't saved where it was asked to save them, said
+   *  once for the run: beside a capture, they would go with it. */
+  note?: string;
   /** What a face does with the results once they are saved. */
   then: RecipeThen[];
   startedAt: number;

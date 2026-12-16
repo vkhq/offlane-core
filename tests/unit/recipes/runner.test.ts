@@ -23,6 +23,7 @@ import {
   type RecipeRunnerDeps,
   type RunnerQueue,
 } from '../../../src/recipes/runner';
+import { CLEARED_NOTE } from '../../../src/tools/outputFolder';
 import type { RecipeRunView } from '../../../shared/recipes/run';
 import type { Recipe, RecipeStep } from '../../../shared/recipes/types';
 import type { ToolJob } from '../../../shared/tools';
@@ -364,16 +365,38 @@ describe('a run', () => {
         cleared: (dir) => path.basename(dir) === 'Inbox',
         savePlace: () => 'beside',
       });
-      await run(
+      const ended = await run(
         recipe(
           [step('compress-pdf')],
           how === 'recipe' ? { save: 'beside' } : { save: 'settings' },
         ),
-        given('a.pdf'),
+        given('a.pdf', 'b.pdf'),
       );
-      assert.deepEqual(filesIn(inbox), ['a.pdf']);
-      assert.deepEqual(filesIn(save), ['a-compress-pdf.pdf']);
+      assert.deepEqual(filesIn(inbox), ['a.pdf', 'b.pdf']);
+      assert.deepEqual(filesIn(save), [
+        'a-compress-pdf.pdf',
+        'b-compress-pdf.pdf',
+      ]);
+      // Said once for the run, however many results it saved.
+      assert.equal(ended.note, CLEARED_NOTE);
     }
+  });
+
+  test('says nothing of where it saved when that is where it was asked', async () => {
+    const beside = setup({ cleared: () => false, savePlace: () => 'beside' });
+    const ended = await beside.run(
+      recipe([step('compress-pdf')], { save: 'beside' }),
+      beside.given('a.pdf'),
+    );
+    assert.equal(ended.note, undefined);
+    // In the save folder anyway, a capture's results need no word.
+    const folder = setup({ cleared: () => true });
+    const saved = await folder.run(
+      recipe([step('compress-pdf')]),
+      folder.given('a.pdf'),
+    );
+    assert.deepEqual(filesIn(folder.save), ['a-compress-pdf.pdf']);
+    assert.equal(saved.note, undefined);
   });
 });
 

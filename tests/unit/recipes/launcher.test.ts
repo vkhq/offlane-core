@@ -67,6 +67,7 @@ import {
 } from '../../../src/launcher/features/recipes';
 import { Held } from '../../../src/launcher/held';
 import { RecipeStore } from '../../../src/recipes/store';
+import { CLEARED_NOTE } from '../../../src/tools/outputFolder';
 import { runs } from '../quickRunsFake';
 import { realTools } from './tools';
 
@@ -836,6 +837,28 @@ describe('what a recipe does with its results, run from the launcher', () => {
     assert.deepEqual(
       delivered(view({ state: 'running', results: [] }), view({})),
       [[['copy', 'tray'], ['/v/a small.mov']]],
+    );
+  });
+
+  test('why its results went to the save folder, said once on its card', () => {
+    const events = new EventEmitter();
+    const chains: QuickChains = {
+      start: () => 'run1',
+      cancel: () => {},
+      on: (event, listener) => events.on(event, listener),
+    };
+    const { quick } = runs({ chains });
+    const card = quick.startRecipe(recipe(), {
+      paths: ['/v/a.mov'],
+      label: 'a.mov',
+    });
+    const said = view({ results: ['/s/a small.mov'], note: CLEARED_NOTE });
+    events.emit('run-updated', { ...said, state: 'running', results: [] });
+    events.emit('run-updated', said);
+    events.emit('run-updated', said);
+    assert.equal(
+      quick.job(card)?.detail,
+      `Saved as a small.mov. ${CLEARED_NOTE}`,
     );
   });
 

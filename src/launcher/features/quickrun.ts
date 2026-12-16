@@ -725,10 +725,16 @@ export class QuickRuns {
           : run.results.length > 0 || !failed
             ? 'done'
             : 'failed';
+    // What failed, then why the results were saved where they were.
     const note =
-      failed && status === 'done'
-        ? `${filesOf(run.failed.length)} failed. ${failed.file}: ${failed.error}`
-        : undefined;
+      [
+        failed && status === 'done'
+          ? `${filesOf(run.failed.length)} failed. ${failed.file}: ${failed.error}`
+          : undefined,
+        status === 'done' ? run.note : undefined,
+      ]
+        .filter(Boolean)
+        .join(' ') || undefined;
     batch.jobs.set(run.id, {
       ...job,
       status,
