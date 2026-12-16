@@ -12,6 +12,7 @@
 //
 // No Electron, Node or React imports.
 import { cleanFolder, indexRoots, rootOf } from '../launcher/fileIndex';
+import type { FolderInUse } from './keptOut';
 import { DATA, SCRIPTS, SUPPORT, SUPPORT_FILES } from './layout';
 
 /** The folders in `support` that file search lists: what people write
@@ -42,6 +43,15 @@ export function searchedFolder(folder: unknown): SearchedFolder | null {
     support: `${clean}/${SUPPORT}`,
     ignore: `${clean}/${SUPPORT}/${SUPPORT_FILES.ignore}`,
   };
+}
+
+/** The parts of the Offlane folder in use, or null when none is. File
+ *  search goes by the path the folder was chosen at, as it walks it, not
+ *  by where a link there leads. */
+export function searchedFolderInUse(
+  folder: FolderInUse | null,
+): SearchedFolder | null {
+  return searchedFolder(folder?.root ?? null);
 }
 
 const within = (filePath: string, folder: string) =>

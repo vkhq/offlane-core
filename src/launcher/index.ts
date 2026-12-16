@@ -87,7 +87,7 @@ import {
   checkFileAccessChoice,
   type FileAccessAnswer,
 } from '../../shared/launcher/fileAccess';
-import { searchedFolder } from '../../shared/folder/fileSearch';
+import { searchedFolderInUse } from '../../shared/folder/fileSearch';
 import { addIndexFolder } from '../../shared/launcher/fileIndex';
 import { FRECENCY_HALF_LIFE, valueAt } from '../../shared/launcher/frecency';
 import { isInputSourceId } from '../../shared/launcher/inputSource';
@@ -775,15 +775,13 @@ export interface LauncherServiceDeps {
   recipeTools?: RecipeTools;
   /** Where downloads and tools save, for Show Save Folder. */
   getSaveFolder: () => string;
-  /** The Offlane folder, once one is chosen: file search lists its
-   *  results, and leaves out what Offlane writes in it. */
-  offlaneFolder?: () => string | null;
   /** Whether a folder is one Offlane deletes files from by itself (its
    *  captures): a recipe's results are never saved beside them. */
   cleared?: (dir: string) => boolean;
   /** The Offlane folder in use, which recipes, folder rules and Disk Tidy
-   *  keep out of. */
-  offlaneFolder?: Pick<OfflaneFolderInUse, 'inSupport' | 'leftAlone'>;
+   *  keep out of. File search lists its results, and leaves out what
+   *  Offlane writes in it. */
+  offlaneFolder?: Pick<OfflaneFolderInUse, 'now' | 'inSupport' | 'leftAlone'>;
   /** Every file downloads and tools made that is still there. */
   savedFiles: () => string[];
   /** Keeps a file's path by a token, for opening it in a tool. */
@@ -1334,7 +1332,7 @@ export function createLauncherService(
   // the folder can't say where it is.
   const offlaneParts = () => {
     try {
-      return searchedFolder(deps.offlaneFolder?.() ?? null);
+      return searchedFolderInUse(deps.offlaneFolder?.now() ?? null);
     } catch {
       return null;
     }

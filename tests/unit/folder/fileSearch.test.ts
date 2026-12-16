@@ -24,10 +24,12 @@ import {
   leftOutOfSearch,
   placesToLookAgain,
   searchedFolder,
+  searchedFolderInUse,
   searchRoots,
 } from '../../../shared/folder/fileSearch';
 import { MAX_INDEX_FOLDERS } from '../../../shared/launcher/fileIndex';
 import { checkToIndexProcess } from '../../../shared/launcher/fileIndexMessages';
+import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { readFolderFromDisk } from '../../../src/launcher/fileIndex/crawl';
 import {
   FileIndexer,
@@ -794,6 +796,30 @@ describe('the file index’s process is told of the Offlane folder', () => {
       '/Users/me/Offlane',
     );
     assert.equal(checkToIndexProcess({ ...start, offlane: 'x' }), null);
+  });
+});
+
+describe('file search asks the folder in use where it is', () => {
+  test('none until one is used, then its path as chosen, and none once let go of', async () => {
+    const inUse = new OfflaneFolderInUse();
+    assert.equal(searchedFolderInUse(inUse.now()), null);
+
+    const real = path.join(newDir(), 'Offlane');
+    mkdirSync(real);
+    const link = path.join(newDir(), 'Linked');
+    symlinkSync(real, link);
+    await inUse.use(link, async () => {});
+    assert.equal(inUse.now()?.real, real);
+    // The path the person chose, which the index walks, not where it leads.
+    assert.deepEqual(searchedFolderInUse(inUse.now()), searchedFolder(link));
+
+    await inUse.stopUsing();
+    assert.equal(searchedFolderInUse(inUse.now()), null);
+  });
+
+  test('a folder that is no plain path is none', () => {
+    assert.equal(searchedFolderInUse({ root: '/' }), null);
+    assert.equal(searchedFolderInUse({ root: '/a/../b' }), null);
   });
 });
 
