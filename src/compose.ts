@@ -2142,6 +2142,14 @@ export function composeCore(options: ComposeOptions): Core {
       set: (dir) => {
         settings.update({ downloadDir: dir });
       },
+      // Tool runs fix their folder as they start, so new ones wait for the
+      // switch and those under way end first; downloads are pointed at the
+      // new place, and one running puts its file there as it finishes.
+      hold: () => tools.holdForMove(),
+      follow: (from, to) => {
+        manager.followFolder(from, to);
+        tools.followFolder(from, to);
+      },
     },
     tell: (view) => hub.emit(FOLDER_TOPIC, view),
     open: (root, folderId) =>

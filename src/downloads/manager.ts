@@ -45,6 +45,13 @@ const progressEmitMs = 250;
 const activeStatuses: JobStatus[] = ['probing', 'downloading', 'processing'];
 const isActive = (status: JobStatus) => activeStatuses.includes(status);
 
+/** Where `file` is under `to`, if it is under `from`. */
+function movedPath(file: string, from: string, to: string): string | null {
+  const within = path.relative(from, file);
+  if (within.startsWith('..') || path.isAbsolute(within)) return null;
+  return path.join(to, within);
+}
+
 /** Why a running process was stopped; decides what happens once it exits. */
 type StopReason = 'cancel' | 'pause' | 'shutdown';
 
@@ -93,6 +100,9 @@ export class DownloadManager extends EventEmitter<{
   /** Recent yt-dlp output per job, for "Copy debug info". */
   private logs = new Map<string, string[]>();
   private lastEmit = new Map<string, number>();
+  /** Jobs running as their save folder moved: where it was and is now, so
+   *  what yt-dlp still saves where it was is put where it is. */
+  private followed = new Map<string, { from: string; to: string }>();
   private retryTimer: NodeJS.Timeout | null = null;
   private store: JsonFile<Job[]>;
   private shuttingDown = false;
@@ -377,6 +387,33 @@ export class DownloadManager extends EventEmitter<{
     this.pump();
   }
 
+  /**
+   * The save folder moved from `from` to `to`, with the Offlane folder it
+   * was in: every download not yet finished whose folder was under `from`
+   * saves under `to` instead, from its next start or, for one running, as
+   * it finishes. One finished whose file is there in the new place too is
+   * shown there.
+   */
+  followFolder(from: string, to: string): void {
+    if (!path.isAbsolute(from) || !path.isAbsolute(to) || from === to) return;
+    for (const job of this.jobs.values()) {
+      const dir = movedPath(job.outputDir, from, to);
+      if (job.status === 'completed') {
+        const file = job.outputPath && movedPath(job.outputPath, from, to);
+        if (!file || !existsSync(file)) continue;
+        job.outputPath = file;
+        if (dir) job.outputDir = dir;
+        this.emitUpdate(job, true);
+        continue;
+      }
+      if (!dir) continue;
+      job.outputDir = dir;
+      if (this.running.has(job.id)) this.followed.set(job.id, { from, to });
+      this.emitUpdate(job, true);
+    }
+    this.persist();
+  }
+
   /** Removes the job from the list. Never deletes a finished download. */
   remove(id: string): void {
     if (this.running.has(id)) this.cancel(id);
@@ -494,7 +531,12 @@ export class DownloadManager extends EventEmitter<{
       })
       .finally(() => {
         // Only our own entry; a newer run for the same job may exist.
-        if (this.running.get(job.id) === running) this.running.delete(job.id);
+        if (this.running.get(job.id) === running) {
+          this.running.delete(job.id);
+          // A run that ended without its file starts again in its new
+          // folder, if it has one.
+          this.followed.delete(job.id);
+        }
         this.pump();
       });
   }
@@ -641,6 +683,7 @@ export class DownloadManager extends EventEmitter<{
     if (running.reason) return this.afterStop(job, running.reason);
 
     if (result.code === 0 && outputPath) {
+      outputPath = await this.whereFollowed(job.id, outputPath);
       job.outputPath = outputPath;
       job.progress = { ...tracker.snapshot(), percent: 100 };
       job.fileSize = await sizeOf(outputPath);
@@ -727,6 +770,30 @@ export class DownloadManager extends EventEmitter<{
       this.setStatus(job, 'canceled');
     }
     await this.cleanupTemp(job.id);
+  }
+
+  /**
+   * A file yt-dlp saved where the save folder was before it moved, put in
+   * the same place where it is now. Left where it is if that can't be done,
+   * or something is there already: never written over.
+   */
+  private async whereFollowed(id: string, file: string): Promise<string> {
+    const followed = this.followed.get(id);
+    this.followed.delete(id);
+    if (!followed) return file;
+    const target = movedPath(file, followed.from, followed.to);
+    if (!target || existsSync(target)) return file;
+    try {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      // A rename fails across drives; copied, then taken away, instead.
+      await fs.rename(file, target).catch(async () => {
+        await fs.copyFile(file, target, fs.constants.COPYFILE_EXCL);
+        await fs.rm(file, { force: true });
+      });
+      return target;
+    } catch {
+      return file;
+    }
   }
 
   private async cleanupTemp(id: string): Promise<void> {

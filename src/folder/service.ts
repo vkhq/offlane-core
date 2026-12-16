@@ -43,7 +43,7 @@ import {
   PRIVATE_WORDS,
   QUIT_SAVE_MS,
 } from '../../shared/folder/saving';
-import { catchUp, clearMoving, copyFolder } from './copy';
+import { catchUp, clearMoving, type Copied, copyFolder } from './copy';
 import type { OfflaneFolderInUse } from './inUse';
 import {
   keyFitsLock,
@@ -91,7 +91,15 @@ export interface FolderServiceDeps {
   saveFolder?: {
     get: () => string;
     set: (dir: string) => void | Promise<void>;
+    /** Holds back work that would save results, and waits for what is
+     *  under way, until the release it gives back is called. */
+    hold?: () => Promise<() => void>;
+    /** Points work not yet finished that saves under `from` at the same
+     *  place under `to`. */
+    follow?: (from: string, to: string) => void;
   };
+  /** Told as the copy of a move goes on, entry by entry. */
+  copying?: (entries: number) => void;
   /** Told what `view` gives each time it changes. */
   tell?: (view: FolderView) => void;
   /** How a folder moved on its disk is looked for at start. */
@@ -129,8 +137,22 @@ function readMark(raw: unknown): FolderMark | null {
  *  within the folder, the same in the copy, and whether it is there yet. */
 interface SaveInside {
   inOld: string;
+  /** As the setting names it, which work not yet finished holds. */
+  asSet: string;
   within: string;
   there: boolean;
+}
+
+/** What a move's copy took as found within the save folder, by paths
+ *  within it. */
+function looseWithin(copy: Copied, within: string): string[] {
+  const inside: string[] = [];
+  for (const file of copy.loose) {
+    const rel = path.relative(within, file);
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    inside.push(rel);
+  }
+  return inside;
 }
 
 /** An error whose message is one of the folder's own refusals. */
@@ -469,15 +491,27 @@ export class OfflaneFolderService {
       ).catch(() => {});
       let now = old;
       let moved: FolderResults | undefined;
+      let release: (() => void) | null = null;
+      let copy: Copied | null = null;
       try {
         // Where results are saved, if inside the folder: there, inside the
         // copy, from the switch on.
         const results = await this.#resultsInside(old);
+        // Nothing new starts saving in it until the switch, and what is
+        // under way ends first: what a run fixed as it started would go on
+        // saving where the folder was.
+        if (results) release = await this.#hold();
         await this.#end(session);
         let copied = false;
         let marked = false;
         try {
-          await copyFolder(old, pick.path, () => this.#quitting);
+          // Where results are saved is copied as found: a result finishing
+          // meanwhile is no failure, and the passes below bring it over.
+          copy = await copyFolder(old, pick.path, {
+            stopped: () => this.#quitting,
+            loose: results ? [path.join(old, results.within)] : [],
+            progress: this.#deps.copying,
+          });
           copied = true;
           const check = await checkFolder(pick.path);
           if (check.state !== 'ready' || check.id !== id) {
@@ -486,7 +520,11 @@ export class OfflaneFolderService {
           // A result finished while the folder was copied is copied too,
           // so nothing saved meanwhile is left behind.
           if (results?.there) {
-            await catchUp(results.inOld, path.join(pick.path, results.within));
+            await catchUp(
+              results.inOld,
+              path.join(pick.path, results.within),
+              looseWithin(copy, results.within),
+            );
           }
           const mark = await markFolder(pick.path, id);
           await this.#keepMark(mark);
@@ -502,6 +540,13 @@ export class OfflaneFolderService {
           this.#log(
             `The folder couldn’t be moved: ${error instanceof Error ? error.name : 'unknown'}.`,
           );
+          // A session made for the copy before the move failed is ended
+          // first: the old folder's is the one to use.
+          if (this.#session) {
+            await this.#end(this.#session).catch(() =>
+              this.#log('The copy’s session couldn’t be ended.'),
+            );
+          }
           // The copy is this move's own, so it goes, and the folder stays
           // where it was, noted as it was.
           if (copied) {
@@ -523,8 +568,9 @@ export class OfflaneFolderService {
           }
           throw refused(FOLDER_REFUSALS.notMoved);
         }
-        moved = await this.#moveResults(results, now);
+        moved = await this.#moveResults(results, now, copy);
       } finally {
+        release?.();
         this.#moving = null;
         await removeNote(this.#deps.notes, MOVING_FILE).catch(() => {});
         this.#tell();
@@ -602,7 +648,7 @@ export class OfflaneFolderService {
     const real = found ?? path.resolve(dir);
     const within = path.relative(top, real);
     if (within.startsWith('..') || path.isAbsolute(within)) return null;
-    return { inOld: real, within, there: found !== null };
+    return { inOld: real, asSet: dir, within, there: found !== null };
   }
 
   /**
@@ -614,6 +660,7 @@ export class OfflaneFolderService {
   async #moveResults(
     results: SaveInside | null,
     now: string,
+    copy: Copied | null,
   ): Promise<FolderResults | undefined> {
     const saveFolder = this.#deps.saveFolder;
     if (!saveFolder) return undefined;
@@ -637,12 +684,45 @@ export class OfflaneFolderService {
         note: RESULTS_NOTES.notMoved,
       };
     }
+    // Work not yet finished saves in the new place from now on; then what
+    // was saved in the old one meanwhile is copied over, and what finished
+    // there is shown where its copy is.
+    this.#follow(results, there);
     if (results.there || (await realpath(results.inOld).catch(() => null))) {
-      await catchUp(results.inOld, there).catch(() =>
+      await catchUp(
+        results.inOld,
+        there,
+        copy ? looseWithin(copy, results.within) : [],
+      ).catch(() =>
         this.#log('What was saved during the move couldn’t all be copied.'),
       );
     }
+    this.#follow(results, there);
     return { path: there, moved: true, note: RESULTS_NOTES.moved };
+  }
+
+  /** Holds back work that saves results, if there is a way to. */
+  async #hold(): Promise<(() => void) | null> {
+    try {
+      return (await this.#deps.saveFolder?.hold?.()) ?? null;
+    } catch {
+      this.#log('Work saving results couldn’t be held for the move.');
+      return null;
+    }
+  }
+
+  /** Points work not yet finished at the save folder's new place, under
+   *  each name its old place had. */
+  #follow(results: SaveInside, there: string): void {
+    const follow = this.#deps.saveFolder?.follow;
+    if (!follow) return;
+    for (const from of new Set([results.asSet, results.inOld])) {
+      try {
+        follow(from, there);
+      } catch {
+        this.#log('Work saving results couldn’t be pointed at the new place.');
+      }
+    }
   }
 
   #log(line: string): void {

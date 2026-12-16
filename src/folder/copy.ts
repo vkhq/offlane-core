@@ -12,9 +12,12 @@
 // folder, and the move goes on without them, as the folder itself never
 // makes any.
 //
-// What is saved in the folder while it is copied, as a result finishing, is
-// brought over by a last pass before the copy is used, and another just
-// after (`catchUp`).
+// The part of the folder where results are saved is copied as it is found:
+// a file there that grows, is renamed or goes while it is copied is no
+// failure, as a result finishing during the move does all three. That part
+// isn't compared; a last pass before the copy is used, and another just
+// after, bring over what changed (`catchUp`). The rest of the folder is
+// compared file by file.
 //
 // No Electron import.
 import { createHash, randomBytes } from 'node:crypto';
@@ -49,6 +52,28 @@ export interface Copied {
   bytes: number;
   /** Links and other things that aren't files or folders: left behind. */
   left: number;
+  /** Files copied from the parts copied as found, each by its path within
+   *  the copy, so a later pass can take away one that has gone since. */
+  loose: string[];
+}
+
+export interface CopyOptions {
+  /** Ends the copy early, as a failure. */
+  stopped?: () => boolean;
+  /** Folders within the one copied whose files may change as they are
+   *  copied: where results are saved. */
+  loose?: string[];
+  /** Told each time an entry is reached, with how many have been. */
+  progress?: (entries: number) => void;
+}
+
+const gone = (error: unknown) =>
+  (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+
+/** Whether `inner` is `dir` or inside it. */
+function isWithin(inner: string, dir: string): boolean {
+  const rel = path.relative(dir, inner);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
 /** Why a copy failed: said in the move's own words, never with a path. */
@@ -84,32 +109,62 @@ async function digestOf(file: string): Promise<string> {
 export async function copyFolder(
   from: string,
   to: string,
-  stopped: () => boolean = () => false,
+  options: CopyOptions = {},
 ): Promise<Copied> {
+  const stopped = options.stopped ?? (() => false);
+  const loose = (options.loose ?? []).map((dir) => path.resolve(dir));
   const making = path.join(
     path.dirname(to),
     `${MOVING}${randomBytes(6).toString('hex')}`,
   );
-  const copied: Copied = { files: 0, bytes: 0, left: 0 };
+  const copied: Copied = { files: 0, bytes: 0, left: 0, loose: [] };
   const pairs: [string, string][] = [];
   let entries = 0;
-  const walk = async (src: string, dst: string, depth: number) => {
+  const walk = async (
+    src: string,
+    dst: string,
+    depth: number,
+    asFound: boolean,
+  ) => {
     if (depth > MAX_DEPTH) throw new Error('Too deep.');
     // Open to this user only, as the folder itself is.
     await mkdir(dst, { mode: 0o700 });
-    for (const name of await readdir(src)) {
+    let names: string[];
+    try {
+      names = await readdir(src);
+    } catch (error) {
+      // A folder of results taken away as it was reached.
+      if (asFound && gone(error)) return;
+      throw error;
+    }
+    for (const name of names) {
       if (stopped()) throw new Error('Stopped.');
       if ((entries += 1) > MAX_ENTRIES) throw new Error('Too many.');
+      options.progress?.(entries);
       const inner = path.join(src, name);
-      const info = await lstat(inner);
+      const loosely = asFound || loose.some((dir) => isWithin(inner, dir));
+      let info;
+      try {
+        info = await lstat(inner);
+      } catch (error) {
+        // Renamed or taken away since the folder was listed.
+        if (loosely && gone(error)) continue;
+        throw error;
+      }
       if (info.isDirectory()) {
-        await walk(inner, path.join(dst, name), depth + 1);
+        await walk(inner, path.join(dst, name), depth + 1, loosely);
       } else if (info.isFile()) {
         const out = path.join(dst, name);
-        await copyFile(inner, out, constants.COPYFILE_EXCL);
+        try {
+          await copyFile(inner, out, constants.COPYFILE_EXCL);
+        } catch (error) {
+          if (loosely && gone(error)) continue;
+          throw error;
+        }
         // Private to this user, whatever the file was.
         await chmod(out, 0o600);
-        pairs.push([inner, out]);
+        if (loosely) copied.loose.push(path.relative(making, out));
+        else pairs.push([inner, out]);
         copied.files += 1;
         copied.bytes += info.size;
       } else {
@@ -122,7 +177,7 @@ export async function copyFolder(
     if (top.isSymbolicLink() || !top.isDirectory()) {
       throw new Error('Not a folder.');
     }
-    await walk(from, making, 0);
+    await walk(from, making, 0, false);
     for (const [src, dst] of pairs) {
       if (stopped()) throw new Error('Stopped.');
       const [a, b] = await Promise.all([digestOf(src), digestOf(dst)]);
@@ -154,10 +209,16 @@ export async function copyFolder(
 /**
  * Brings a copy up to date with what was written in `from` since it was
  * copied: each file that `to` lacks, or holds at another size, as one still
- * being written when it was copied, is copied again. Nothing in `to` is
- * taken away, and links are never followed. Says how many files it copied.
+ * being written when it was copied, is copied again. Of what is in `to`,
+ * only files named in `copiedBefore` (paths within `to`, as the copy made
+ * them) that have gone from `from` are taken away; links are never
+ * followed. Says how many files it copied.
  */
-export async function catchUp(from: string, to: string): Promise<number> {
+export async function catchUp(
+  from: string,
+  to: string,
+  copiedBefore: readonly string[] = [],
+): Promise<number> {
   let copiedNow = 0;
   let entries = 0;
   const walk = async (src: string, dst: string, depth: number) => {
@@ -170,12 +231,25 @@ export async function catchUp(from: string, to: string): Promise<number> {
     else if (there.isSymbolicLink() || !there.isDirectory()) {
       throw new Error('Not a folder.');
     }
-    for (const name of await readdir(src)) {
+    let names: string[];
+    try {
+      names = await readdir(src);
+    } catch (error) {
+      if (depth > 0 && gone(error)) return;
+      throw error;
+    }
+    for (const name of names) {
       if ((entries += 1) > MAX_ENTRIES) throw new Error('Too many.');
       // Never one of a copy's own hidden files from a pass before.
       if (name.startsWith(MOVING)) continue;
       const inner = path.join(src, name);
-      const info = await lstat(inner);
+      // Renamed or taken away since the folder was listed: the next pass,
+      // or the place it was renamed to, brings it.
+      const info = await lstat(inner).catch((error: unknown) => {
+        if (gone(error)) return null;
+        throw error;
+      });
+      if (!info) continue;
       const out = path.join(dst, name);
       if (info.isDirectory()) {
         await walk(inner, out, depth + 1);
@@ -195,6 +269,7 @@ export async function catchUp(from: string, to: string): Promise<number> {
           await rename(making, out);
         } catch (error) {
           await rm(making, { force: true }).catch(() => {});
+          if (gone(error)) continue;
           throw error;
         }
         copiedNow += 1;
@@ -207,6 +282,21 @@ export async function catchUp(from: string, to: string): Promise<number> {
       throw new Error('Not a folder.');
     }
     await walk(from, to, 0);
+    // What the move copied as found and has gone from where it came from
+    // since, as a partial file renamed once finished, goes from the copy
+    // too. Nothing else is ever taken away.
+    for (const within of copiedBefore) {
+      const was = path.join(from, within);
+      const copy = path.join(to, within);
+      if (!isWithin(copy, to) || within === '') continue;
+      const still = await lstat(was).catch((error: unknown) => {
+        if (gone(error)) return null;
+        throw error;
+      });
+      if (still) continue;
+      const kept = await lstat(copy).catch(() => null);
+      if (kept?.isFile()) await rm(copy, { force: true });
+    }
     return copiedNow;
   } catch (error) {
     throw new CopyFailed({ cause: error });

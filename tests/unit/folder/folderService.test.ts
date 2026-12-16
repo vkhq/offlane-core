@@ -19,6 +19,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
@@ -110,6 +111,8 @@ let inUse: OfflaneFolderInUse;
 let told: FolderView[] = [];
 let changes = 0;
 let sessions: { session: FolderSession; started: Promise<void> }[] = [];
+/** Sessions that were ended. */
+let ended = new Set<FolderSession>();
 const services: OfflaneFolderService[] = [];
 
 beforeEach(async () => {
@@ -125,6 +128,7 @@ beforeEach(async () => {
   told = [];
   changes = 0;
   sessions = [];
+  ended = new Set();
 });
 
 afterEach(async () => {
@@ -142,7 +146,10 @@ function made(
     saveFolder?: {
       get: () => string;
       set: (dir: string) => void | Promise<void>;
+      hold?: () => Promise<() => void>;
+      follow?: (from: string, to: string) => void;
     };
+    copying?: (entries: number) => void;
   } = {},
 ) {
   const dir = options.notesDir ?? notes;
@@ -165,6 +172,7 @@ function made(
     },
     tell: (view) => told.push(view),
     saveFolder: options.saveFolder,
+    copying: options.copying,
     keyCost: 10,
     find: { skip: [], byNumber: async () => null },
     open: (root, folderId) => {
@@ -178,6 +186,11 @@ function made(
         sealer,
         parts,
       });
+      const stop = session.stop.bind(session);
+      session.stop = (budget) => {
+        ended.add(session);
+        return stop(budget);
+      };
       const start = session.start.bind(session);
       let started: Promise<void> = Promise.resolve();
       session.start = () => (started = start());
@@ -645,6 +658,110 @@ describe('the Offlane folder’s service', () => {
     );
   });
 
+  test('a result written and renamed while the folder is copied is in the new folder', async () => {
+    let saveDir = '';
+    let oldResults = '';
+    let written = false;
+    const { service } = made({
+      saveFolder: {
+        get: () => saveDir,
+        set: (dir) => {
+          saveDir = dir;
+        },
+      },
+      // Part-way through the copy, a download goes on writing its partial
+      // file, then renames it once finished; another result starts.
+      copying: (entries) => {
+        if (written || entries < 3) return;
+        written = true;
+        writeFileSync(path.join(oldResults, 'film.mp4.part'), 'all of it');
+        renameSync(
+          path.join(oldResults, 'film.mp4.part'),
+          path.join(oldResults, 'film.mp4'),
+        );
+        writeFileSync(path.join(oldResults, 'next.mp4.part'), 'begun');
+      },
+    });
+    const root = await chooseNew(service);
+    oldResults = path.join(root, 'data', 'Results');
+    await mkdir(oldResults, { recursive: true });
+    // Reached first, before the copy's third entry.
+    await writeFile(path.join(oldResults, 'film.mp4.part'), 'some');
+    saveDir = oldResults;
+    const target = path.join(home, 'Moved');
+
+    const moved = await service.move(target, 'make');
+    await settled();
+    assert.ok(moved.done);
+    assert.ok(written);
+    const newResults = path.join(target, 'data', 'Results');
+    assert.equal(saveDir, newResults);
+    assert.equal(
+      await readFile(path.join(newResults, 'film.mp4'), 'utf8'),
+      'all of it',
+    );
+    assert.equal(
+      await readFile(path.join(newResults, 'next.mp4.part'), 'utf8'),
+      'begun',
+    );
+    // The partial file renamed meanwhile isn't left in the copy.
+    assert.equal(await exists(path.join(newResults, 'film.mp4.part')), false);
+  });
+
+  test('work saving results is held for the move, then pointed at the new place', async () => {
+    let saveDir = '';
+    const steps: string[] = [];
+    const { service } = made({
+      saveFolder: {
+        get: () => saveDir,
+        set: (dir) => {
+          steps.push('set');
+          saveDir = dir;
+        },
+        hold: async () => {
+          steps.push('hold');
+          return () => steps.push('release');
+        },
+        follow: (from, to) => steps.push(`follow ${from} → ${to}`),
+      },
+    });
+    const root = await chooseNew(service);
+    saveDir = path.join(root, 'data');
+    await mkdir(saveDir, { recursive: true });
+    const target = path.join(home, 'Moved');
+    await service.move(target, 'make');
+    const follow = `follow ${path.join(root, 'data')} → ${path.join(target, 'data')}`;
+    assert.deepEqual(steps, ['hold', 'set', follow, follow, 'release']);
+  });
+
+  test('a move that fails once the copy’s session is made ends that session', async () => {
+    const target = path.join(home, 'Moved');
+    // Taking the copy into use fails; the old folder still can be.
+    class Failing extends OfflaneFolderInUse {
+      override async use(
+        root: string,
+        stop: Parameters<OfflaneFolderInUse['use']>[1],
+      ) {
+        if (root === target) throw new Error('No.');
+        return super.use(root, stop);
+      }
+    }
+    const failing = new Failing();
+    const { service } = made({ inUseOf: failing });
+    const root = await chooseNew(service);
+    await assert.rejects(
+      service.move(target, 'make'),
+      rejectsWith(FOLDER_REFUSALS.notMoved),
+    );
+    await settled();
+    const ofCopy = sessions.filter(({ session }) => session.root === target);
+    assert.equal(ofCopy.length, 1);
+    assert.ok(ended.has(ofCopy[0].session));
+    assert.equal(service.view().path, root);
+    assert.equal(failing.now()?.root, root);
+    assert.equal(await exists(target), false);
+  });
+
   test('a save folder outside the folder is left where it is', async () => {
     const outside = path.join(home, 'Downloads');
     await mkdir(outside);
@@ -907,6 +1024,66 @@ describe('the Offlane folder’s service', () => {
 });
 
 describe('copying the folder for a move', () => {
+  test('where results are saved, files may change as they are copied; elsewhere not', async () => {
+    const from = path.join(base, 'from');
+    const results = path.join(from, 'data', 'Results');
+    await mkdir(results, { recursive: true });
+    await mkdir(path.join(from, 'support'));
+    await writeFile(path.join(from, 'support', 'a.json'), '{}');
+    for (const name of ['a.part', 'b.mp4', 'c.mp4']) {
+      await writeFile(path.join(results, name), name);
+    }
+    // Each file in the results is grown, renamed or taken away as it is
+    // reached.
+    let changed = false;
+    const copy = await copyFolder(from, path.join(base, 'to'), {
+      loose: [results],
+      progress: () => {
+        if (changed) return;
+        changed = true;
+        writeFileSync(path.join(results, 'b.mp4'), 'b.mp4 and more');
+        renameSync(path.join(results, 'a.part'), path.join(results, 'a.mp4'));
+        rmSync(path.join(results, 'c.mp4'));
+      },
+    });
+    assert.ok(changed);
+    assert.ok(copy.loose.every((file) => file.startsWith('data')));
+    await catchUp(
+      results,
+      path.join(base, 'to', 'data', 'Results'),
+      copy.loose.map((file) =>
+        path.relative(path.join('data', 'Results'), file),
+      ),
+    );
+    assert.deepEqual(
+      (await readdir(path.join(base, 'to', 'data', 'Results'))).sort(),
+      ['a.mp4', 'b.mp4'],
+    );
+    assert.equal(
+      await readFile(path.join(base, 'to', 'data', 'Results', 'b.mp4'), 'utf8'),
+      'b.mp4 and more',
+    );
+
+    // A file that changes after it was copied, anywhere else, fails the
+    // copy, leaving nothing: with three entries, the second is a file
+    // copied by the time the third is reached.
+    const strict = path.join(base, 'strict-from');
+    await mkdir(path.join(strict, 'support'), { recursive: true });
+    await writeFile(path.join(strict, 'support', 'a.json'), '{}');
+    await writeFile(path.join(strict, 'support', 'b.json'), '{}');
+    await assert.rejects(
+      copyFolder(strict, path.join(base, 'strict'), {
+        progress: (entries) => {
+          if (entries !== 3) return;
+          writeFileSync(path.join(strict, 'support', 'a.json'), '{"a":1}');
+          writeFileSync(path.join(strict, 'support', 'b.json'), '{"b":1}');
+        },
+      }),
+      CopyFailed,
+    );
+    assert.equal(await exists(path.join(base, 'strict')), false);
+  });
+
   test('what was written since the copy is copied too, and nothing else', async () => {
     const from = path.join(base, 'from');
     const to = path.join(base, 'to');
@@ -968,7 +1145,7 @@ describe('copying the folder for a move', () => {
     await mkdir(to);
     await writeFile(path.join(to, '.DS_Store'), '');
     const copied = await copyFolder(from, to);
-    assert.deepEqual(copied, { files: 1, bytes: 1, left: 0 });
+    assert.deepEqual(copied, { files: 1, bytes: 1, left: 0, loose: [] });
     assert.deepEqual(await readdir(to), ['a']);
   });
 
@@ -982,7 +1159,7 @@ describe('copying the folder for a move', () => {
       CopyFailed,
     );
     await assert.rejects(
-      copyFolder(real, path.join(base, 'to'), () => true),
+      copyFolder(real, path.join(base, 'to'), { stopped: () => true }),
       CopyFailed,
     );
     assert.equal(await exists(path.join(base, 'to')), false);

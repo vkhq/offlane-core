@@ -437,6 +437,9 @@ export class ToolQueue extends EventEmitter<{
   private readonly underWayFile: string | null;
   /** Set when the kept list is to be left as it is: it is never written. */
   private held = false;
+  /** Holds on new runs, as while the save folder moves: none starts while
+   *  there is one. */
+  private holds = 0;
 
   constructor(private deps: QueueDeps) {
     super();
@@ -1047,6 +1050,46 @@ export class ToolQueue extends EventEmitter<{
     if (ours.size > 0) this.noteUnderWay();
   }
 
+  /**
+   * Holds back runs that haven't started, and waits for those under way to
+   * end, so nothing is written in the save folder while it is moved. What
+   * it gives back lets runs start again; once is enough.
+   */
+  async holdForMove(): Promise<() => void> {
+    this.holds += 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.holds -= 1;
+      this.pump();
+    };
+    try {
+      await Promise.allSettled([...this.starts]);
+    } catch {
+      // allSettled never rejects; here so the hold is never kept by one.
+    }
+    return release;
+  }
+
+  /**
+   * The save folder moved from `from` to `to`, with the Offlane folder it
+   * was in: a run not yet started whose folder was chosen under `from`, as
+   * an AI app's results folder is, saves under `to` instead. One that uses
+   * the save folder takes it as it starts, so it needs nothing.
+   */
+  followFolder(from: string, to: string): void {
+    if (!path.isAbsolute(from) || !path.isAbsolute(to) || from === to) return;
+    for (const entry of this.entries.values()) {
+      if (entry.job.status !== 'queued' || entry.saveDir === undefined) {
+        continue;
+      }
+      const within = path.relative(from, entry.saveDir);
+      if (within.startsWith('..') || path.isAbsolute(within)) continue;
+      entry.saveDir = path.join(to, within);
+    }
+  }
+
   /** Cancels everything, for quitting; resolves once every run that was
    *  under way has ended and deleted what it had half made. */
   stopAll(): Promise<void> {
@@ -1123,6 +1166,7 @@ export class ToolQueue extends EventEmitter<{
   }
 
   private pump() {
+    if (this.holds > 0) return;
     const limit = this.deps.concurrency ?? 2;
     for (const entry of this.entries.values()) {
       if (this.running >= limit) return;
