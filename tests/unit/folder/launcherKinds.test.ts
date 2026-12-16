@@ -217,6 +217,26 @@ async function putFile(
   );
 }
 
+/** A writer whose every call throws `fault` while `when` says so. */
+const failing =
+  (
+    when: () => boolean,
+    fault: 'away' | 'read-only',
+    only?: readonly string[],
+  ) =>
+  (writer: FolderWriter): FolderWriter => {
+    const out = { ...writer } as Record<string, unknown>;
+    for (const [name, call] of Object.entries(writer)) {
+      if (typeof call !== 'function' || name === 'close') continue;
+      if (only && !only.includes(name)) continue;
+      out[name] = async (...args: unknown[]) => {
+        if (when()) throw new FolderError(fault);
+        return (call as (...all: unknown[]) => unknown).apply(writer, args);
+      };
+    }
+    return out as unknown as FolderWriter;
+  };
+
 const exists = (file: string) =>
   stat(file).then(
     () => true,
@@ -937,5 +957,160 @@ describe('what the launcher lists while a folder is taken in', () => {
         .sort(),
       ['mine1', 'theirs1'],
     );
+  });
+});
+
+describe('a folder at its limits', () => {
+  test('10,000 quicklinks: as many as may be kept come in, the rest stay', async () => {
+    const bob = mac('bob', null);
+    const folder = path.dirname(fileOf('quicklink', 'q00000'));
+    await mkdir(folder, { recursive: true });
+    const writes: Promise<void>[] = [];
+    for (let n = 0; n < 10_000; n += 1) {
+      const id = `q${String(n).padStart(5, '0')}`;
+      writes.push(
+        writeFile(
+          fileOf('quicklink', id),
+          JSON.stringify({
+            kind: 'quicklink',
+            id,
+            format: 1,
+            needs: 1,
+            changed: 5,
+            value: { name: `Link ${n}`, template: `https://x.test/${n}` },
+          }),
+        ),
+      );
+      if (writes.length >= 500) await Promise.all(writes.splice(0));
+    }
+    await Promise.all(writes);
+    const began = performance.now();
+    const two = await run(bob);
+    await two.settle();
+    const took = performance.now() - began;
+    assert.equal(two.store.quicklinks().length, 200);
+    assert.equal(two.kinds.shown.quicklinks().length, 200);
+    assert.equal((await readdir(folder)).length, 10_000);
+    // Nothing in the folder was written for it.
+    assert.deepEqual(
+      two.writes.filter((each) => each.includes('/quicklinks/')),
+      [],
+    );
+    // Far more than it takes, with the whole suite running at once.
+    assert.ok(took < 120_000, `${Math.round(took)} ms`);
+  });
+
+  test('a read-only folder: everything is kept here, and saved once it can be', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    let readOnly = true;
+    const one = await run(ann, {
+      wrap: failing(() => readOnly, 'read-only', ['save', 'remove', 'tidy']),
+    });
+    makeEverything(one.store, ann.home);
+    await one.settle();
+    assert.equal(one.saver.status().state, 'refused');
+    assert.equal(await exists(fileOf('quicklink', 'a1b2c3d4')), false);
+    assert.equal(one.store.quicklinks().length, 1);
+    assert.equal(one.kinds.shown.quicklinks().length, 1);
+    // A deletion meanwhile is kept for when it can be saved.
+    one.store.saveTranslate({ pairs: [] });
+    await one.settle();
+    readOnly = false;
+    await one.settle(LOOK_AGAIN_MS);
+    assert.equal(one.saver.status().state, 'ready');
+    assert.ok(await exists(fileOf('quicklink', 'a1b2c3d4')));
+    assert.ok(await exists(fileOf('layout', 'abcd1234')));
+    assert.equal(await exists(fileOf('choice', 'translate')), false);
+  });
+
+  test('a read-only folder another Mac filled: nothing is written, and it is taken in once it can be', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    const one = await run(ann);
+    makeEverything(one.store, ann.home);
+    await one.settle();
+    const bob = mac('bob', '/Applications/Editor.app');
+    let readOnly = true;
+    const two = await run(bob, {
+      wrap: failing(() => readOnly, 'read-only', ['save', 'remove', 'tidy']),
+    });
+    two.store.saveQuicklink({
+      id: 'mine1',
+      name: 'Mine',
+      template: 'https://m.test',
+    });
+    await two.settle();
+    // The folder isn't this Mac's to use until it can be written: what is
+    // here stays here, listed, and nothing is written.
+    assert.equal(two.saver.status().state, 'refused');
+    assert.deepEqual(two.writes, []);
+    assert.deepEqual(
+      two.kinds.shown.quicklinks().map((link) => link.id),
+      ['mine1'],
+    );
+    readOnly = false;
+    await two.settle(LOOK_AGAIN_MS);
+    assert.equal(two.saver.status().state, 'ready');
+    assert.deepEqual(
+      two.kinds.shown
+        .quicklinks()
+        .map((link) => link.id)
+        .sort(),
+      ['a1b2c3d4', 'mine1'],
+    );
+    assert.deepEqual(
+      two.kinds.shown.workLists().map((list) => list.name),
+      ['Focus'],
+    );
+    assert.ok(await exists(fileOf('quicklink', 'mine1')));
+  });
+
+  test('a folder unplugged half-way: nothing is lost, and it catches up', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    let saves = 0;
+    let away = false;
+    const one = await run(ann, {
+      wrap: (writer) =>
+        failing(
+          () => away,
+          'away',
+        )({
+          ...writer,
+          save: async (relative, text, sealing) => {
+            // Unplugged after the third file.
+            if (!relative.endsWith('contents.json') && (saves += 1) > 3)
+              away = true;
+            if (away) throw new FolderError('away');
+            return writer.save(relative, text, sealing);
+          },
+        }),
+    });
+    makeEverything(one.store, ann.home);
+    await one.settle();
+    assert.equal(one.saver.status().state, 'away');
+    // Made and deleted while it is away: kept here meanwhile.
+    one.store.saveQuicklink({
+      id: 'later1',
+      name: 'Later',
+      template: 'https://l.test',
+    });
+    one.store.saveWorkSessions({ lists: [], running: null, history: [] });
+    await one.settle();
+    assert.equal(one.store.quicklinks().length, 2);
+    away = false;
+    saves = -1_000;
+    await one.settle(LOOK_AGAIN_MS);
+    assert.equal(one.saver.status().state, 'ready');
+    for (const [kind, id] of [
+      ['quicklink', 'a1b2c3d4'],
+      ['quicklink', 'later1'],
+      ['scheme', 'custom-1'],
+      ['layout', 'abcd1234'],
+      ['layout', 'efgh5678'],
+      ['choice', 'translate'],
+      ['choice', 'dictation-words'],
+    ] as const) {
+      assert.ok(await exists(fileOf(kind, id)), `${kind} ${id}`);
+    }
+    assert.equal(await exists(fileOf('session', FOCUS)), false);
   });
 });
