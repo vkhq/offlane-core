@@ -7,6 +7,7 @@
 // load it.
 import type { PickNote } from './pick';
 import type { FolderState, Part, PrivateState } from './saving';
+import type { FolderNeeds } from './version';
 
 /** Told whenever what `folder.state` answers changes, carrying it. */
 export const FOLDER_TOPIC = 'folder:state';
@@ -40,6 +41,12 @@ export interface FolderView {
    *  folder in use, and where it goes. Everything else is how it stood as
    *  the move began. */
   moving: { from: string; to: string } | null;
+  /** The folder's support version, from its version file, where that was
+   *  read. Left out by an older core, as is `needs`. */
+  version?: number;
+  /** Set when a newer Offlane wrote the folder: which Offlane it needs, if
+   *  the folder names one, and how many things in it need that Offlane. */
+  needs?: FolderNeeds;
 }
 
 /** What can be done with a folder someone picked, as `folder.choose` and

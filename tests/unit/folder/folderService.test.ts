@@ -476,6 +476,78 @@ describe('the Offlane folder’s service', () => {
     assert.equal(view.waiting, 0);
   });
 
+  test('the folder’s support version is told, and nothing is needed', async () => {
+    const { service } = made();
+    await chooseNew(service);
+    const view = service.view();
+    assert.equal(view.version, 1);
+    assert.equal(view.needs, undefined);
+    assert.equal(told.at(-1)?.version, 1);
+  });
+
+  test('things in a later form say how many need a newer Offlane, and which', async () => {
+    quicklinks.items.set('q1', { value: { title: 'Mail' }, changed: 5 });
+    quicklinks.items.set('q2', { value: { title: 'News' }, changed: 5 });
+    const { service } = made();
+    const root = await chooseNew(service);
+    const version = path.join(root, 'support', 'version.json');
+    // A later support version this Offlane may still write, which names
+    // the Offlane it needs.
+    await writeFile(
+      version,
+      JSON.stringify({
+        ...(await readJson(version)),
+        version: 2,
+        writtenBy: '10.0.0',
+        needsOfflane: '10.2.0',
+      }),
+    );
+    const q1 = path.join(root, 'support', 'quicklinks', 'q1.json');
+    await writeFile(
+      q1,
+      JSON.stringify({ ...(await readJson(q1)), format: 99, needs: 99 }),
+    );
+    const { view } = await service.check();
+    assert.equal(view.state, 'ready');
+    assert.equal(view.version, 2);
+    assert.deepEqual(view.needs, { offlane: '10.2.0', things: 1 });
+    assert.equal(view.newer, 1);
+
+    // One that names an Offlane this one already passes says only how many.
+    await writeFile(
+      version,
+      JSON.stringify({ ...(await readJson(version)), needsOfflane: '9.0.0' }),
+    );
+    assert.deepEqual((await service.check()).view.needs, { things: 1 });
+  });
+
+  test('a folder only a newer Offlane may write says which, and no count', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    const version = path.join(root, 'support', 'version.json');
+    await writeFile(
+      version,
+      JSON.stringify({
+        ...(await readJson(version)),
+        version: 3,
+        needs: 3,
+        writtenBy: '10.0.0',
+        needsOfflane: '10.4.1',
+      }),
+    );
+    const { view } = await service.check();
+    assert.equal(view.state, 'newer');
+    assert.equal(view.version, 3);
+    assert.deepEqual(view.needs, { offlane: '10.4.1' });
+    assert.deepEqual(told.at(-1)?.needs, { offlane: '10.4.1' });
+
+    // A version file that can't be read says no version, and needs none.
+    await writeFile(version, '{ not json');
+    const after = (await service.check()).view;
+    assert.equal(after.version, undefined);
+    assert.equal(after.needs, undefined);
+  });
+
   test('the folder is found again after it was renamed on its disk', async () => {
     const { service } = made();
     const root = await chooseNew(service);

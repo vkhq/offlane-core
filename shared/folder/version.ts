@@ -4,6 +4,7 @@
 // locked. Its first three keys mean the same in every version, past or
 // future, as they are what every Offlane must be able to read; anything else
 // in it is kept as it was. No Electron, Node or React imports.
+import { compareVersions } from '../launcher/diskImages';
 
 /** The support version this Offlane writes. It goes up by one only when
  *  things already there have to move, each step with exactly one migration;
@@ -215,4 +216,57 @@ export function workOutVersion(
   // folder.json is made with the folder, so a folder that has it was
   // surely Offlane's; anything less is a good guess, not a sure one.
   return { version: 1, sure: ours.includes('folder.json') };
+}
+
+/** The key a later Offlane may write beside the first three: the lowest
+ *  Offlane, by its app version, that can use everything the folder holds.
+ *  This Offlane never writes it, and keeps it as it was. */
+export const NEEDS_OFFLANE = 'needsOfflane';
+
+/** The lowest Offlane the version file names as able to use the folder, or
+ *  null where it names none or the key isn't one. `value` is the file's
+ *  parsed JSON, untrusted. */
+export function neededOfflane(value: unknown): string | null {
+  if (!isObject(value)) return null;
+  const named = value[NEEDS_OFFLANE];
+  return typeof named === 'string' && APP_VERSION.test(named) ? named : null;
+}
+
+/** What is known of a folder a newer Offlane wrote. */
+export interface FolderNeeds {
+  /** The lowest Offlane that can use it, where the folder names one. */
+  offlane?: string;
+  /** How many things in it need that Offlane. Left out when the whole
+   *  folder needs it, as nothing in it was then read. */
+  things?: number;
+}
+
+/**
+ * What a folder needs of a newer Offlane, or null where this one can use
+ * all of it. It needs one when its support version is newer than `known`,
+ * or when files in it are in forms this Offlane doesn't know: `newer` of
+ * them, unless `whole`, when the folder can't be used at all and nothing in
+ * it was read. A version named that this Offlane, `appVersion`, already is
+ * or passes is no help, so it is left out.
+ */
+export function folderNeeds(found: {
+  version: number | null;
+  needsOfflane: string | null;
+  newer: number;
+  whole: boolean;
+  appVersion: string;
+  known?: number;
+}): FolderNeeds | null {
+  const known = found.known ?? SUPPORT_VERSION;
+  const newerVersion = found.version !== null && found.version > known;
+  if (!found.whole && !newerVersion && found.newer === 0) return null;
+  const needs: FolderNeeds = {};
+  if (
+    found.needsOfflane !== null &&
+    compareVersions(found.needsOfflane, found.appVersion) > 0
+  ) {
+    needs.offlane = found.needsOfflane;
+  }
+  if (!found.whole) needs.things = found.newer;
+  return needs;
 }

@@ -107,7 +107,11 @@ import {
   stateOfFault,
   WRITES_NOTHING,
 } from '../../shared/folder/saving';
-import { decideVersion, readVersionFile } from '../../shared/folder/version';
+import {
+  decideVersion,
+  neededOfflane,
+  readVersionFile,
+} from '../../shared/folder/version';
 import type { KeySealer } from '../launcher/db';
 import type { Clock } from '../launcher/scheduler';
 import { FolderError, faultOf } from './disk';
@@ -212,6 +216,12 @@ export interface FolderStatus {
    *  what a comparison of the part itself found, never what a part read
    *  for a snapshot, or one not compared yet, would suggest. */
   missingIn: Part[];
+  /** The folder's support version, as its version file said at the last
+   *  look; left out where there was none, or it couldn't be read. */
+  version?: number;
+  /** The lowest Offlane that can use the folder, where its version file
+   *  names one. */
+  needsOfflane?: string;
 }
 
 export interface FolderSaverDeps {
@@ -366,6 +376,8 @@ export class FolderSaver {
   #private: PrivateState = 'no-password';
   #savedAt: number | null = null;
   #folder: FolderFile | null = null;
+  /** What the version file said at the last look that read it. */
+  #version: { version: number; needsOfflane: string | null } | null = null;
   #key: Buffer | null = null;
   #macId: string | null = null;
   #started = false;
@@ -458,6 +470,14 @@ export class FolderSaver {
         ...(this.#scriptsDamaged.size > 0 ? ([SCRIPTS] as const) : []),
       ],
       missingIn: partsOf(this.#missing),
+      ...(this.#version
+        ? {
+            version: this.#version.version,
+            ...(this.#version.needsOfflane === null
+              ? {}
+              : { needsOfflane: this.#version.needsOfflane }),
+          }
+        : {}),
     };
   }
 
@@ -859,12 +879,21 @@ export class FolderSaver {
     this.#cancelLook?.();
     this.#cancelLook = null;
     const check = await this.#writer.check();
+    const found =
+      check.state === 'ready' ? readVersionFile(check.version) : null;
+    // A folder that is away, or that macOS won't show, is taken to be as
+    // it was last read; one that is no Offlane folder now says nothing.
+    if (check.state === 'ready') {
+      this.#version = found && {
+        version: found.version,
+        needsOfflane: neededOfflane(check.version),
+      };
+    } else if (check.state === 'not-offlane' || check.state === 'damaged') {
+      this.#version = null;
+    }
     const state = stateAtStart(
       check.state === 'ready'
-        ? {
-            check: 'ready',
-            version: decideVersion(readVersionFile(check.version)),
-          }
+        ? { check: 'ready', version: decideVersion(found) }
         : { check: check.state },
     );
     if (state !== 'ready') return this.#setState(state);

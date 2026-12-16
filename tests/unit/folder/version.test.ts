@@ -8,7 +8,10 @@ import { describe, test } from 'node:test';
 import {
   afterMigration,
   decideVersion,
+  folderNeeds,
   MAX_MIGRATED,
+  NEEDS_OFFLANE,
+  neededOfflane,
   newVersionFile,
   readVersionFile,
   SUPPORT_NEEDS,
@@ -221,5 +224,100 @@ describe('the version file after a migration', () => {
     assert.equal(({} as Record<string, unknown>).polluted, undefined);
     assert.ok(Object.hasOwn(v2, '__proto__'));
     assert.equal((v2 as { polluted?: unknown }).polluted, undefined);
+  });
+});
+
+describe('what a folder from a newer Offlane needs', () => {
+  const file = { version: 2, needs: 2, writtenBy: '2.4.0', migrated: [] };
+
+  test('the Offlane it names is read as untrusted, and kept by a migration', () => {
+    assert.equal(neededOfflane({ ...file, [NEEDS_OFFLANE]: '2.3.0' }), '2.3.0');
+    for (const bad of [
+      null,
+      [],
+      'needsOfflane',
+      file,
+      { ...file, [NEEDS_OFFLANE]: 2.3 },
+      { ...file, [NEEDS_OFFLANE]: '' },
+      { ...file, [NEEDS_OFFLANE]: '2.3.0 or later' },
+      { ...file, [NEEDS_OFFLANE]: '../2.3' },
+      { ...file, [NEEDS_OFFLANE]: '1'.repeat(65) },
+    ]) {
+      assert.equal(neededOfflane(bad), null);
+    }
+    // This Offlane writes no such key, and keeps one that is there.
+    assert.equal(NEEDS_OFFLANE in newVersionFile('2.0.0'), false);
+    const later = afterMigration(
+      { ...newVersionFile('2.0.0'), [NEEDS_OFFLANE]: '2.3.0' },
+      { to: 2, needs: 1, by: '2.1.0', at: AT },
+    );
+    assert.equal(neededOfflane(later), '2.3.0');
+    // Read as a version file all the same.
+    assert.deepEqual(
+      readVersionFile({ ...file, [NEEDS_OFFLANE]: '2.3.0' }),
+      file,
+    );
+  });
+
+  test('a folder this Offlane can use whole needs nothing', () => {
+    const base = {
+      needsOfflane: null,
+      newer: 0,
+      whole: false,
+      appVersion: '2.0.0',
+    };
+    assert.equal(folderNeeds({ ...base, version: 1 }), null);
+    assert.equal(folderNeeds({ ...base, version: null }), null);
+    // Not even where it names an Offlane.
+    assert.equal(
+      folderNeeds({ ...base, version: 1, needsOfflane: '2.3.0' }),
+      null,
+    );
+  });
+
+  test('things in later forms, or a later version, say how many', () => {
+    const base = {
+      version: 1,
+      needsOfflane: '2.3.0',
+      whole: false,
+      appVersion: '2.0.0',
+    };
+    assert.deepEqual(folderNeeds({ ...base, newer: 12 }), {
+      offlane: '2.3.0',
+      things: 12,
+    });
+    assert.deepEqual(folderNeeds({ ...base, newer: 0, version: 2 }), {
+      offlane: '2.3.0',
+      things: 0,
+    });
+    assert.deepEqual(folderNeeds({ ...base, newer: 3, needsOfflane: null }), {
+      things: 3,
+    });
+    // `known` stands for this Offlane's support version.
+    assert.equal(
+      folderNeeds({ ...base, newer: 0, version: 2, known: 2 }),
+      null,
+    );
+  });
+
+  test('a folder it can’t use at all says no count, as nothing was read', () => {
+    const base = { version: 3, newer: 5, whole: true, appVersion: '2.0.0' };
+    assert.deepEqual(folderNeeds({ ...base, needsOfflane: '2.10.1' }), {
+      offlane: '2.10.1',
+    });
+    assert.deepEqual(folderNeeds({ ...base, needsOfflane: null }), {});
+  });
+
+  test('an Offlane named that this one already is, or passes, is left out', () => {
+    const base = { version: 2, newer: 1, whole: false, appVersion: '2.10.0' };
+    for (const named of ['2.10.0', '2.9.9', '1.0', '2.10.0-beta.1']) {
+      assert.deepEqual(folderNeeds({ ...base, needsOfflane: named }), {
+        things: 1,
+      });
+    }
+    assert.deepEqual(folderNeeds({ ...base, needsOfflane: '2.10.1' }), {
+      offlane: '2.10.1',
+      things: 1,
+    });
   });
 });
