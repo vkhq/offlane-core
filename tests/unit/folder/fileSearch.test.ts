@@ -714,6 +714,39 @@ describe('the Offlane folder’s ignore file', () => {
     assert.equal((await ignore.keeps())(doc), false);
   });
 
+  test('a folder chosen while the last one’s file is still read has its own read', async () => {
+    const home = newDir();
+    const before = path.join(home, 'Before/support/ignore');
+    const after = path.join(home, 'After/support/ignore');
+    let chosen = before;
+    let release: () => void = () => {};
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const ignore = new IgnoreFile(
+      home,
+      async (file) => {
+        if (file === before) {
+          await slow;
+          return { stamp: '1', text: async () => 'Music/\n' };
+        }
+        return file === after
+          ? { stamp: '1', text: async () => 'Documents/\n' }
+          : null;
+      },
+      { folderFile: () => chosen, waitForFolder: true },
+    );
+    // The old folder's disk is slow; the person chooses another meanwhile.
+    const first = ignore.rules();
+    chosen = after;
+    const second = ignore.rules();
+    release();
+    await first;
+    const doc = { path: path.join(home, 'Documents'), folder: true };
+    assert.equal((await second).length, 1);
+    assert.equal((await ignore.keeps())(doc), false);
+  });
+
   test('no folder chosen, it says nothing', async () => {
     const home = newDir();
     const ignore = new IgnoreFile(home, null, {

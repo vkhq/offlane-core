@@ -93,8 +93,8 @@ interface Cached {
 export class IgnoreFile {
   private cached: Cached | null = null;
   private folderCached: Cached | null = null;
-  /** The folder's file being read, if it is. */
-  private folderReading: Promise<void> | null = null;
+  /** The folder's file being read, if it is, and which file that is. */
+  private folderReading: { file: string; done: Promise<void> } | null = null;
 
   /** `read`, when given, reads both files: in tests. */
   constructor(
@@ -135,25 +135,29 @@ export class IgnoreFile {
     return this.cached?.rules ?? [];
   }
 
-  /** Reads the folder's file again, once at a time. */
+  /** Reads the folder's file again, once at a time. A read of another
+   *  file, for a folder chosen before, is never waited on in its place:
+   *  that folder's disk may be the one that stopped answering. Only the
+   *  latest read keeps what it found. */
   private readFolder(file: string): Promise<void> {
-    this.folderReading ??= this.readRules(
+    if (this.folderReading?.file === file) return this.folderReading.done;
+    const reading: { file: string; done: Promise<void> } = {
       file,
-      this.folderCached,
-      readFolderFile,
-    )
-      .then(
-        (read) => {
-          this.folderCached = read;
-        },
-        () => {
-          this.folderCached = null;
-        },
-      )
-      .finally(() => {
-        this.folderReading = null;
-      });
-    return this.folderReading;
+      done: this.readRules(file, this.folderCached, readFolderFile)
+        .then(
+          (read) => {
+            if (this.folderReading === reading) this.folderCached = read;
+          },
+          () => {
+            if (this.folderReading === reading) this.folderCached = null;
+          },
+        )
+        .finally(() => {
+          if (this.folderReading === reading) this.folderReading = null;
+        }),
+    };
+    this.folderReading = reading;
+    return reading.done;
   }
 
   /** The folder's file's rules: none when no folder is chosen, its file
