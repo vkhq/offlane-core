@@ -6,6 +6,7 @@
 // feature's (src/launcher/features/clipboard/inOrder.ts). No Electron, Node
 // or React imports, so main, the launcher page and the unit tests load it.
 import type { OverlayView } from '../overlay';
+import { SAVE_FOLDER_COMMAND } from '../../folder/launcherCommands';
 
 /** How long it lasts after it was last used: started, added to or pasted
  *  from. */
@@ -22,8 +23,13 @@ export const STOP_IN_ORDER_ID = 'command:stop-paste-in-order';
 
 /** Those no link may run: any app or page can open a link, and one that
  *  pastes copies kept in clipboard history into the app in front would
- *  hand them to it. A hotkey is pressed by the person alone. */
-export const NOT_LINKED: readonly string[] = [PASTE_NEXT_ID, COLLECT_ID];
+ *  hand them to it; nor may one make Offlane write to its folder whenever
+ *  it likes. A hotkey is pressed by the person alone. */
+export const NOT_LINKED: readonly string[] = [
+  PASTE_NEXT_ID,
+  COLLECT_ID,
+  SAVE_FOLDER_COMMAND.id,
+];
 
 export const IN_ORDER_COMMANDS = [
   {
