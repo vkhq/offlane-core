@@ -571,20 +571,41 @@ async function searchable(
   onPages: readonly number[],
   words: (k: number) => string = scanWords,
 ): Promise<Uint8Array> {
+  return searchableOf(
+    bytes,
+    onPages.map((page) => ({
+      page,
+      lines: [{ text: words(page + 1), box: [0.1, 0.1, 0.6, 0.04] }],
+    })),
+  );
+}
+
+/** A searchable scan of `bytes`, with the lines of `pages` written unseen
+ *  over its pages, by the core's own searchable job. */
+async function searchableOf(
+  bytes: Uint8Array,
+  pages: SearchPage[],
+): Promise<Uint8Array> {
   const at = path.join(root, `searchable-${places++}`);
   mkdirSync(path.join(at, 'out'), { recursive: true });
   const input = path.join(at, 'scan.pdf');
   writeFileSync(input, bytes);
-  const pages: SearchPage[] = onPages.map((page) => ({
-    page,
-    lines: [{ text: words(page + 1), box: [0.1, 0.1, 0.6, 0.04] }],
-  }));
   const { files } = await pdfJobs().run(
     { kind: 'searchable', input, pages },
     { dir: path.join(at, 'out'), signal: new AbortController().signal },
   );
   return new Uint8Array(readFileSync(files[0]));
 }
+
+/** The lines of a searchable scan's page, as recognition gives them: three
+ *  close together, then two further down. */
+const scanLines: SearchPage['lines'] = [
+  { text: 'The first line of the scan', box: [0.1, 0.1, 0.6, 0.04] },
+  { text: 'The second line of it', box: [0.1, 0.15, 0.5, 0.04] },
+  { text: 'The third line ends it', box: [0.1, 0.2, 0.55, 0.04] },
+  { text: 'A block further down', box: [0.1, 0.4, 0.5, 0.04] },
+  { text: 'Its last line', box: [0.1, 0.45, 0.3, 0.04] },
+];
 
 /** Whether `bytes` are a JPEG's. */
 const isJpeg = (bytes: Buffer) => bytes[0] === 0xff && bytes[1] === 0xd8;
@@ -676,6 +697,89 @@ describe('a searchable scan', () => {
       `${scanWords(1)}\n\n${scanWords(2)}\n`,
     );
     assert.deepEqual(asked, []);
+  });
+
+  test('to Markdown, keeps a line break for each of its lines, and a blank line between blocks', async () => {
+    const { input, save } = setup(
+      await searchableOf(await made.scan(1), [{ page: 0, lines: scanLines }]),
+    );
+    const { job, outputs } = await convert(input, save, { format: 'Markdown' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(
+      readFileSync(outputs[0], 'utf8'),
+      'The first line of the scan  \nThe second line of it  \nThe third line ends it\n\nA block further down  \nIts last line\n',
+    );
+    // A page of HTML of it, made of the same Markdown, breaks there too.
+    const html = await convert(input, save, { format: 'HTML' });
+    assert.equal(html.job.status, 'done', html.job.error ?? '');
+    assert.match(
+      readFileSync(html.outputs[0], 'utf8'),
+      /<p>The first line of the scan<br \/>\nThe second line of it<br \/>\nThe third line ends it<\/p>/,
+    );
+  });
+
+  test('typed and scanned, to Markdown, keeps the scan’s lines and joins the typed page’s', async () => {
+    const scan = await searchableOf(await mixed(['text', 'scan']), [
+      { page: 1, lines: scanLines },
+    ]);
+    const { input, save } = setup(scan);
+    const { job, outputs } = await convert(input, save, { format: 'Markdown' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    const markdown = readFileSync(outputs[0], 'utf8');
+    assert.match(markdown, /The first line of the scan {2}\nThe second line/);
+    assert.match(markdown, /A block further down {2}\nIts last line\n$/);
+    // The typed page's own text has no break kept in it.
+    assert.doesNotMatch(markdown.split('The first line')[0], / {2}\n/);
+  });
+
+  test('to Word, when built of its text, keeps a break for each of its lines', async () => {
+    gives = null;
+    const { input, save } = setup(
+      await searchableOf(await made.scan(1), [{ page: 0, lines: scanLines }]),
+    );
+    const { job, outputs } = await convert(input, save, { format: 'Word' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(job.note, `${FROM_SCANS} ${PAGE_BREAKS}`);
+    const document = unzip(readFileSync(outputs[0]))
+      .get('word/document.xml')!
+      .toString('utf8');
+    // A paragraph for each block, its lines parted by breaks.
+    assert.match(
+      document,
+      /<w:p><w:r><w:t xml:space="preserve">The first line of the scan<\/w:t><w:br\/><w:t xml:space="preserve">The second line of it<\/w:t><w:br\/><w:t xml:space="preserve">The third line ends it<\/w:t><\/w:r><\/w:p>/,
+    );
+    assert.match(
+      document,
+      />A block further down<\/w:t><w:br\/><w:t xml:space="preserve">Its last line</,
+    );
+    // What is read of it has each line's words apart.
+    const held = await documentContent(outputs[0], 'docx');
+    assert.match(
+      held?.text ?? '',
+      /of the scan The second line of it The third/,
+    );
+  });
+
+  test('to OpenDocument Text and RTF, when built of its text, keeps a break for each of its lines', async () => {
+    gives = null;
+    const { input, save } = setup(
+      await searchableOf(await made.scan(1), [{ page: 0, lines: scanLines }]),
+    );
+    const odt = await convert(input, save, { format: 'OpenDocument Text' });
+    assert.equal(odt.job.status, 'done', odt.job.error ?? '');
+    const content = unzip(readFileSync(odt.outputs[0]))
+      .get('content.xml')!
+      .toString('utf8');
+    assert.match(
+      content,
+      />The first line of the scan<text:line-break\/>The second line of it<text:line-break\/>The third line ends it</,
+    );
+    const rtf = await convert(input, save, { format: 'RTF' });
+    assert.equal(rtf.job.status, 'done', rtf.job.error ?? '');
+    assert.match(
+      readFileSync(rtf.outputs[0], 'latin1'),
+      / The first line of the scan\\line The second line of it\\line The third line ends it\\par/,
+    );
   });
 
   test('when the converter keeps its text, its document is kept as it made it', async () => {

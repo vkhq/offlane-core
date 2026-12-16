@@ -249,17 +249,29 @@ async function readPdf(
       // document holds.
       const room = length <= MAX_DOCUMENT_CHARS;
       if (keep === 'markdown' && room) {
+        // A searchable scan's text was laid over its picture a line at a
+        // time, and its spacing seldom shows where a paragraph ends, so
+        // joining its lines can run a page into one paragraph: its lines
+        // are kept as the scan has them, a blank line between blocks.
         const own = layoutText(pdfLines(text.words, width, height), {
           format: 'Markdown',
-          keepLineBreaks: false,
+          keepLineBreaks: Boolean(text.scanned),
         });
         texts.push(own);
         length += own.length;
       } else if (keep === 'layer') {
         // Every page is kept, for its picture, past the text's end too.
+        // A searchable scan's lines are kept, as in Markdown; a heading's
+        // are joined, as one line.
         const paragraphs: LayerParagraph[] = room
           ? layoutParagraphs(pdfLines(text.words, width, height)).map(
-              ({ lines, heading }) => ({ text: joinLines(lines), heading }),
+              ({ lines, heading }) => ({
+                text:
+                  text.scanned && !heading
+                    ? lines.join('\n')
+                    : joinLines(lines),
+                heading,
+              }),
             )
           : [];
         for (const one of paragraphs) length += one.text.length;

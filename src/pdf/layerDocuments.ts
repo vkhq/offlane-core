@@ -18,7 +18,8 @@
 import { zip } from '../diagnostics/zip';
 import { escapeXml, xmlSafe } from './textDocuments';
 
-/** A paragraph of a page, as layout found it. */
+/** A paragraph of a page, as layout found it. A line break in its text
+ *  is kept as one in the document. */
 export type LayerParagraph = { text: string; heading: 0 | 1 | 2 };
 
 /** A picture of a page, drawn as it is seen: a JPEG's bytes, and its size
@@ -119,7 +120,13 @@ function wordParagraph(paragraph: LayerParagraph, pageStart: boolean): string {
     style || pageStart
       ? `<w:pPr>${style}${pageStart ? '<w:pageBreakBefore/>' : ''}</w:pPr>`
       : '';
-  return `<w:p>${props}<w:r><w:t xml:space="preserve">${escapeXml(paragraph.text)}</w:t></w:r></w:p>`;
+  // Each line its own text, with a break between them: Word reads a line
+  // break inside text as a space.
+  const text = paragraph.text
+    .split('\n')
+    .map((line) => `<w:t xml:space="preserve">${escapeXml(line)}</w:t>`)
+    .join('<w:br/>');
+  return `<w:p>${props}<w:r>${text}</w:r></w:p>`;
 }
 
 /** A Word paragraph holding the picture `id`, `size` points. */
@@ -303,7 +310,11 @@ function odfDocument(
     let pageStart = body.length > 0;
     const style = (name: string) => `${pageStart ? 'Start' : ''}${name}`;
     for (const paragraph of page.paragraphs) {
-      const text = escapeXml(paragraph.text);
+      // A line break inside text is a space to OpenDocument, as to Word.
+      const text = paragraph.text
+        .split('\n')
+        .map(escapeXml)
+        .join('<text:line-break/>');
       body.push(
         paragraph.heading
           ? `<text:h text:style-name="${style(`Heading${paragraph.heading}`)}" text:outline-level="${paragraph.heading}">${text}</text:h>`
