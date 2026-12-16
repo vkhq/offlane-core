@@ -762,6 +762,43 @@ describe('the Offlane folder’s service', () => {
     assert.equal(await exists(target), false);
   });
 
+  test('results saved in the folder itself never bring an older file over its own', async () => {
+    let saveDir = '';
+    let target = '';
+    const { service } = made({
+      saveFolder: {
+        get: () => saveDir,
+        set: async (dir) => {
+          // The copy's session writes one of the folder's own files just
+          // as the save folder is switched; a result is saved meanwhile.
+          await writeFile(
+            path.join(target, 'support', 'own.json'),
+            '{"written":"by the new session"}',
+          );
+          await writeFile(path.join(root, 'late.mp4'), 'late');
+          saveDir = dir;
+        },
+      },
+    });
+    const root = await chooseNew(service);
+    await writeFile(path.join(root, 'support', 'own.json'), '{"old":1}');
+    await writeFile(path.join(root, 'early.mp4'), 'early');
+    saveDir = root;
+    target = path.join(home, 'Moved');
+    const moved = await service.move(target, 'make');
+    assert.ok(moved.done);
+    assert.equal(saveDir, target);
+    assert.equal(
+      await readFile(path.join(target, 'support', 'own.json'), 'utf8'),
+      '{"written":"by the new session"}',
+    );
+    assert.equal(
+      await readFile(path.join(target, 'early.mp4'), 'utf8'),
+      'early',
+    );
+    assert.equal(await readFile(path.join(target, 'late.mp4'), 'utf8'), 'late');
+  });
+
   test('a save folder outside the folder is left where it is', async () => {
     const outside = path.join(home, 'Downloads');
     await mkdir(outside);
@@ -1073,6 +1110,24 @@ describe('copying the folder for a move', () => {
     await writeFile(path.join(strict, 'support', 'b.json'), '{}');
     await assert.rejects(
       copyFolder(strict, path.join(base, 'strict'), {
+        progress: (entries) => {
+          if (entries !== 3) return;
+          writeFileSync(path.join(strict, 'support', 'a.json'), '{"a":1}');
+          writeFileSync(path.join(strict, 'support', 'b.json'), '{"b":1}');
+        },
+      }),
+      CopyFailed,
+    );
+    assert.equal(await exists(path.join(base, 'strict')), false);
+
+    // The same when results are saved in the folder itself: its own part
+    // is still compared.
+    await writeFile(path.join(strict, 'support', 'a.json'), '{}');
+    await writeFile(path.join(strict, 'support', 'b.json'), '{}');
+    await assert.rejects(
+      copyFolder(strict, path.join(base, 'strict'), {
+        loose: [strict],
+        strict: [path.join(strict, 'support')],
         progress: (entries) => {
           if (entries !== 3) return;
           writeFileSync(path.join(strict, 'support', 'a.json'), '{"a":1}');

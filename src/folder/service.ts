@@ -37,6 +37,7 @@ import {
   FORGOTTEN_PASSWORD_NOTE,
   folderPasswordProblem,
 } from '../../shared/folder/password';
+import { SUPPORT } from '../../shared/folder/layout';
 import { PICK_REFUSALS, type PickNote } from '../../shared/folder/pick';
 import {
   FOLDER_STATE_WORDS,
@@ -141,6 +142,9 @@ interface SaveInside {
   asSet: string;
   within: string;
   there: boolean;
+  /** The folder's own part, by its real place: never copied as found,
+   *  nor brought over again, even when results are saved around it. */
+  support: string;
 }
 
 /** What a move's copy took as found within the save folder, by paths
@@ -510,6 +514,7 @@ export class OfflaneFolderService {
           copy = await copyFolder(old, pick.path, {
             stopped: () => this.#quitting,
             loose: results ? [path.join(old, results.within)] : [],
+            strict: [path.join(old, SUPPORT)],
             progress: this.#deps.copying,
           });
           copied = true;
@@ -524,6 +529,7 @@ export class OfflaneFolderService {
               results.inOld,
               path.join(pick.path, results.within),
               looseWithin(copy, results.within),
+              [results.support],
             );
           }
           const mark = await markFolder(pick.path, id);
@@ -648,7 +654,13 @@ export class OfflaneFolderService {
     const real = found ?? path.resolve(dir);
     const within = path.relative(top, real);
     if (within.startsWith('..') || path.isAbsolute(within)) return null;
-    return { inOld: real, asSet: dir, within, there: found !== null };
+    return {
+      inOld: real,
+      asSet: dir,
+      within,
+      there: found !== null,
+      support: path.join(top, SUPPORT),
+    };
   }
 
   /**
@@ -693,6 +705,7 @@ export class OfflaneFolderService {
         results.inOld,
         there,
         copy ? looseWithin(copy, results.within) : [],
+        [results.support],
       ).catch(() =>
         this.#log('What was saved during the move couldn’t all be copied.'),
       );

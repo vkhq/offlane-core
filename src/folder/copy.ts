@@ -63,6 +63,9 @@ export interface CopyOptions {
   /** Folders within the one copied whose files may change as they are
    *  copied: where results are saved. */
   loose?: string[];
+  /** Folders always compared file by file, even inside one of `loose`:
+   *  the folder's own part, when results are saved in the folder itself. */
+  strict?: string[];
   /** Told each time an entry is reached, with how many have been. */
   progress?: (entries: number) => void;
 }
@@ -113,6 +116,7 @@ export async function copyFolder(
 ): Promise<Copied> {
   const stopped = options.stopped ?? (() => false);
   const loose = (options.loose ?? []).map((dir) => path.resolve(dir));
+  const strict = (options.strict ?? []).map((dir) => path.resolve(dir));
   const making = path.join(
     path.dirname(to),
     `${MOVING}${randomBytes(6).toString('hex')}`,
@@ -142,7 +146,9 @@ export async function copyFolder(
       if ((entries += 1) > MAX_ENTRIES) throw new Error('Too many.');
       options.progress?.(entries);
       const inner = path.join(src, name);
-      const loosely = asFound || loose.some((dir) => isWithin(inner, dir));
+      const loosely =
+        !strict.some((dir) => isWithin(inner, dir)) &&
+        (asFound || loose.some((dir) => isWithin(inner, dir)));
       let info;
       try {
         info = await lstat(inner);
@@ -212,13 +218,19 @@ export async function copyFolder(
  * being written when it was copied, is copied again. Of what is in `to`,
  * only files named in `copiedBefore` (paths within `to`, as the copy made
  * them) that have gone from `from` are taken away; links are never
- * followed. Says how many files it copied.
+ * followed. What is in `skip` (folders within `from`) is never looked at:
+ * the folder's own part, which its owner writes in the copy once it is in
+ * use, and which an older file must never be put over. Says how many files
+ * it copied.
  */
 export async function catchUp(
   from: string,
   to: string,
   copiedBefore: readonly string[] = [],
+  skip: readonly string[] = [],
 ): Promise<number> {
+  const passed = skip.map((dir) => path.resolve(dir));
+  const skipped = (file: string) => passed.some((dir) => isWithin(file, dir));
   let copiedNow = 0;
   let entries = 0;
   const walk = async (src: string, dst: string, depth: number) => {
@@ -243,6 +255,7 @@ export async function catchUp(
       // Never one of a copy's own hidden files from a pass before.
       if (name.startsWith(MOVING)) continue;
       const inner = path.join(src, name);
+      if (skipped(inner)) continue;
       // Renamed or taken away since the folder was listed: the next pass,
       // or the place it was renamed to, brings it.
       const info = await lstat(inner).catch((error: unknown) => {
@@ -281,6 +294,7 @@ export async function catchUp(
     if (top.isSymbolicLink() || !top.isDirectory()) {
       throw new Error('Not a folder.');
     }
+    if (skipped(path.resolve(from))) return 0;
     await walk(from, to, 0);
     // What the move copied as found and has gone from where it came from
     // since, as a partial file renamed once finished, goes from the copy
@@ -288,7 +302,7 @@ export async function catchUp(
     for (const within of copiedBefore) {
       const was = path.join(from, within);
       const copy = path.join(to, within);
-      if (!isWithin(copy, to) || within === '') continue;
+      if (!isWithin(copy, to) || within === '' || skipped(was)) continue;
       const still = await lstat(was).catch((error: unknown) => {
         if (gone(error)) return null;
         throw error;
