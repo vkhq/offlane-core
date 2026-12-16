@@ -15,13 +15,14 @@ export type SavePlace = 'folder' | 'beside';
 export const isSavePlace = (value: unknown): value is SavePlace =>
   value === 'folder' || value === 'beside';
 
+/** The save folder as Settings names it, so a person told of it finds it
+ *  there by the same name. */
+export const SAVE_FOLDER_NAME = 'Download Folder';
+
 /** What is said on a job saved in the save folder instead. */
-export const SPLIT_NOTE =
-  'Saved in the save folder, as its files are in different folders.';
-export const UNWRITABLE_NOTE =
-  'Saved in the save folder, as Offlane can’t save beside the original.';
-export const CLEARED_NOTE =
-  'Saved in the save folder, so it isn’t deleted with the original.';
+export const SPLIT_NOTE = `Saved in the ${SAVE_FOLDER_NAME}, as its files are in different folders.`;
+export const UNWRITABLE_NOTE = `Saved in the ${SAVE_FOLDER_NAME}, as Offlane can’t save beside the original.`;
+export const CLEARED_NOTE = `Saved in the ${SAVE_FOLDER_NAME}, so it isn’t deleted with the original.`;
 
 export interface FolderFacts {
   /** The job's inputs: paths of files, or links. */

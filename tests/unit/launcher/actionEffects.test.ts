@@ -1472,3 +1472,29 @@ describe('⌘K on a row that runs on what is held', () => {
     );
   });
 });
+
+describe('About Launcher, on where results are saved', () => {
+  test('names the folder as Settings does, and what always goes there', async () => {
+    let shown = '';
+    const { deps } = fakeDeps({
+      views: {
+        push: (view: { markdown?: string }) => {
+          shown = view.markdown ?? '';
+          return { kind: 'done' };
+        },
+      },
+    } as unknown as Partial<ActionDeps>);
+    (deps.store as unknown as { getSettings: () => object }).getSettings =
+      () => ({ hotkey: 'Alt+Space', useFinderSelection: false });
+    await runItem(
+      { itemId: 'command:about-launcher', action: 'run', query: '' },
+      deps,
+    );
+    assert.match(shown, /saved as new files, in the Download Folder\./);
+    assert.match(
+      shown,
+      /captures and screen recordings, which Offlane deletes after a while, are always saved in the Download Folder\./,
+    );
+    assert.doesNotMatch(shown, /save folder/);
+  });
+});

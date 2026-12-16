@@ -21,6 +21,9 @@ import {
   CLEARED_NOTE,
   inFolder,
   outputFolder,
+  SAVE_FOLDER_NAME,
+  SPLIT_NOTE,
+  UNWRITABLE_NOTE,
 } from '../../../src/tools/outputFolder';
 import { writeOutput } from '../../../src/tools/output';
 import { ToolQueue, type ToolHandler } from '../../../src/tools/queue';
@@ -216,5 +219,18 @@ describe('a tool run on a capture, with results saved beside', () => {
     assert.deepEqual(outputs, [path.join(elsewhere, 'notes-copy.bin')]);
     assert.equal(done.note, undefined);
     assert.deepEqual(readdirSync(save), []);
+  });
+});
+
+describe('what a result moved to the save folder says', () => {
+  test('the folder by the name Settings shows it under', () => {
+    assert.equal(SAVE_FOLDER_NAME, 'Download Folder');
+    for (const note of [CLEARED_NOTE, SPLIT_NOTE, UNWRITABLE_NOTE]) {
+      assert.ok(note.startsWith('Saved in the Download Folder, '), note);
+    }
+    assert.equal(
+      CLEARED_NOTE,
+      'Saved in the Download Folder, so it isn’t deleted with the original.',
+    );
   });
 });
