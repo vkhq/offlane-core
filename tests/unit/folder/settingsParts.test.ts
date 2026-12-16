@@ -376,6 +376,33 @@ describe('saving', () => {
     }
   });
 
+  test('the proxy’s password never reaches the note or the folder', async () => {
+    await setPassword();
+    const first = run();
+    await first.inStep.start();
+    first.app.update({ proxy: 'http://me:hunter2pass@proxy.example:3128' });
+    await first.settle();
+    const thisMac = await readFile(supportFile('this-mac.json'), 'utf8');
+    // Another password alone changes nothing that is saved.
+    first.app.update({ proxy: 'http://me:other7pass@proxy.example:3128' });
+    await first.settle();
+    assert.equal(await readFile(supportFile('this-mac.json'), 'utf8'), thisMac);
+    assert.equal(
+      (await valueOf('this-mac.json'))['app.proxy'],
+      'http://me@proxy.example:3128',
+    );
+    for (const place of [root, notes]) {
+      for (const name of await readdir(place, { recursive: true })) {
+        const file = path.join(place, name);
+        if (!(await stat(file)).isFile()) continue;
+        const text = await readFile(file, 'utf8');
+        for (const password of ['hunter2pass', 'other7pass']) {
+          assert.ok(!text.includes(password), `${name} holds a password`);
+        }
+      }
+    }
+  });
+
   test('a change is written after its wait, and only what changed', async () => {
     const first = run();
     await first.inStep.start();

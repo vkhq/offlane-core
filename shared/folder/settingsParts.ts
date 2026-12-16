@@ -77,17 +77,48 @@ export const CHANGED_BY_USE: ReadonlySet<Waiting> = new Set<Waiting>([
   'settings.tools',
 ]);
 
-/** When a part last changed, by a digest of what it held then: so a part
- *  read again with nothing changed says the same time, and its file is the
- *  same, byte for byte. */
+/** When a part last changed, by a fingerprint of what it held then: so a
+ *  part read again with nothing changed says the same time, and its file
+ *  is the same, byte for byte. */
 export interface ChangedAt {
-  /** A digest of what it held, in hex. */
-  digest: string;
+  /** A fingerprint of what it held (`fingerprint`). */
+  fingerprint: string;
   /** When that changed (ms). */
   at: number;
 }
 
-const DIGEST = /^[0-9a-f]{64}$/;
+const FINGERPRINT = /^[0-9a-f]{32}$/;
+
+/** Each lane's start and multiplier: FNV-1a's 32-bit prime and offset, and
+ *  three more of the same kind, so the four lanes differ. */
+const LANES = [
+  [0x811c9dc5, 0x01000193],
+  [0x050c5d1f, 0x01000197],
+  [0x9e3779b9, 0x0100019d],
+  [0x2545f491, 0x010001a1],
+] as const;
+
+/**
+ * A fingerprint of a part's text, to tell whether it changed since it was
+ * last noted: four lanes of FNV-1a over its characters, 32 hex digits. It
+ * is no protection of what it is made from, and needs none: it is only
+ * ever compared, and what it is made from is never secret, as a proxy's
+ * password is taken out before. One made the same for two different texts
+ * would only leave a part's time of change as it was; its file is still
+ * written as it is.
+ */
+export function fingerprint(text: string): string {
+  const lanes: number[] = LANES.map(([start]) => start);
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    for (let lane = 0; lane < lanes.length; lane++) {
+      lanes[lane] = Math.imul(lanes[lane] ^ code, LANES[lane][1]);
+    }
+  }
+  return lanes
+    .map((lane) => (lane >>> 0).toString(16).padStart(8, '0'))
+    .join('');
+}
 
 const isPartName = (value: string): value is SettingsPart =>
   Object.hasOwn(PART_SOURCES, value);
@@ -109,12 +140,12 @@ export function readPartsNote(raw: unknown): {
   if (isFields(raw.changed)) {
     for (const [part, entry] of Object.entries(raw.changed)) {
       if (!isPartName(part) || !isFields(entry)) continue;
-      const { digest, at } = entry;
-      if (typeof digest !== 'string' || !DIGEST.test(digest)) continue;
+      const { fingerprint: print, at } = entry;
+      if (typeof print !== 'string' || !FINGERPRINT.test(print)) continue;
       if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) {
         continue;
       }
-      changed.set(part, { digest, at });
+      changed.set(part, { fingerprint: print, at });
     }
   }
   return { waiting, changed };

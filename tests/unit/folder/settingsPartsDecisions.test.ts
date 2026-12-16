@@ -15,6 +15,7 @@ import {
   appToTakeIn,
   ASKS_WHEN_ON,
   CHANGED_BY_USE,
+  fingerprint,
   joinSettings,
   launcherNames,
   launcherToTakeIn,
@@ -190,12 +191,42 @@ describe('whether a part waits for the folder', () => {
   });
 });
 
+describe('a part’s fingerprint', () => {
+  test('is the same for the same text, and differs for any change', () => {
+    const text = JSON.stringify({ 'app.maxConcurrent': 3 });
+    assert.match(fingerprint(text), /^[0-9a-f]{32}$/);
+    assert.equal(fingerprint(text), fingerprint(`${text}`));
+    const seen = new Set([fingerprint(text)]);
+    for (const other of [
+      '',
+      text.replace('3', '4'),
+      `${text} `,
+      text.split('').reverse().join(''),
+      'é'.repeat(1000),
+    ]) {
+      assert.ok(!seen.has(fingerprint(other)), other);
+      seen.add(fingerprint(other));
+    }
+  });
+
+  test('is made without a cryptographic hash, as it protects nothing', async () => {
+    const { readFile } = await import('node:fs/promises');
+    for (const file of [
+      'shared/folder/settingsParts.ts',
+      'src/folder/settingsParts.ts',
+    ]) {
+      const source = await readFile(file, 'utf8');
+      assert.ok(!source.includes('node:crypto'), file);
+    }
+  });
+});
+
 describe('this Mac’s note on the parts', () => {
-  const digest = 'a'.repeat(64);
+  const fingerprint = 'a'.repeat(32);
 
   test('is read back as it was written', () => {
     const waiting = new Set(['shortcuts.launcher', 'settings.tools'] as const);
-    const changed = new Map([['settings', { digest, at: 5 }]] as const);
+    const changed = new Map([['settings', { fingerprint, at: 5 }]] as const);
     const read = readPartsNote(
       JSON.parse(JSON.stringify(partsNoteFile(waiting, changed))),
     );
@@ -224,14 +255,18 @@ describe('this Mac’s note on the parts', () => {
         'learnt.launcher',
       ],
       changed: {
-        settings: { digest: 'short', at: 1 },
-        learnt: { digest, at: -1 },
-        shortcuts: { digest, at: 3 },
-        __proto__: { digest, at: 4 },
-        later: { digest, at: 5 },
+        settings: { fingerprint: 'short', at: 1 },
+        thisMac: { digest: 'a'.repeat(64), at: 2 },
+        learnt: { fingerprint, at: -1 },
+        shortcuts: { fingerprint, at: 3 },
+        __proto__: { fingerprint, at: 4 },
+        later: { fingerprint, at: 5 },
       },
     });
     assert.deepEqual([...read.waiting], ['learnt.launcher']);
-    assert.deepEqual([...read.changed], [['shortcuts', { digest, at: 3 }]]);
+    assert.deepEqual(
+      [...read.changed],
+      [['shortcuts', { fingerprint, at: 3 }]],
+    );
   });
 });

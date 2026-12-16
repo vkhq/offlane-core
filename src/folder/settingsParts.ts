@@ -27,8 +27,6 @@
 // new, and is saved.
 //
 // No Electron import: the stores are passed in, so tests run under Node.
-import { createHash } from 'node:crypto';
-
 import type { Settings } from '../../shared/types';
 import type { Fields } from '../../shared/folder/envelope';
 import { isFields } from '../../shared/folder/envelope';
@@ -40,6 +38,7 @@ import {
   CHANGED_BY_USE,
   type ChangedAt,
   type Found,
+  fingerprint,
   joinSettings,
   launcherNames,
   launcherToTakeIn,
@@ -341,13 +340,14 @@ export class SettingsFiles {
   }
 
   /** When `part` last changed: the time noted with what it held, while it
-   *  holds the same, or now, noted. */
+   *  holds the same, or now, noted. What it held is told by its
+   *  fingerprint, only ever compared. */
   #changedOf(part: SettingsPart, value: Fields): number {
-    const digest = createHash('sha256').update(canonical(value)).digest('hex');
+    const print = fingerprint(canonical(value));
     const noted = this.#changedAt.get(part);
-    if (noted?.digest === digest) return noted.at;
+    if (noted?.fingerprint === print) return noted.at;
     const at = Math.max(this.#now(), (noted?.at ?? 0) + 1);
-    this.#changedAt.set(part, { digest, at });
+    this.#changedAt.set(part, { fingerprint: print, at });
     this.#saveNote();
     return at;
   }
