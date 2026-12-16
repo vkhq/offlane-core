@@ -1157,6 +1157,19 @@ describe('the Offlane folder’s service', () => {
     );
     assert.ok(item);
     assert.ok(item.size > 0);
+    // Each part is sized, results apart from what Offlane keeps; the parts
+    // of `support` make it whole.
+    const parts = item.parts;
+    assert.ok(parts);
+    assert.equal(parts.support.size, item.size);
+    assert.equal(parts.support.files, item.files);
+    assert.equal(parts.data.files, 0);
+    const inSupport = Object.values(parts.inSupport);
+    assert.equal(
+      inSupport.reduce((sum, each) => sum + each.size, 0),
+      parts.support.size,
+    );
+    assert.ok(parts.inSupport.other.files >= 2);
     assert.equal(item.clear, null);
     assert.equal(item.location, '~/Offlane');
     assert.equal(await inventory.revealPath('offlane-folder'), root);

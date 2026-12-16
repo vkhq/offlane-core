@@ -13,12 +13,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type {
+  OfflaneFolderSizes,
   StorageGroup,
   StorageItem,
   StorageItemId,
   StorageReport,
+  StorageSize,
 } from '../../shared/storage';
-import { SUPPORT } from '../../shared/folder/layout';
+import { DATA, SUPPORT, SUPPORT_FOLDERS } from '../../shared/folder/layout';
 import { isAsideOf } from './kept';
 
 /** Clears one item. It may give a note for the person, when there is more
@@ -348,6 +350,68 @@ async function measure(
   return { size, files };
 }
 
+/**
+ * What each part of the Offlane folder at `root` takes, walked as `measure`
+ * walks: `data`, `support`, and what `support` holds by the folders in it
+ * this Offlane knows, the rest under `other`. Each part is walked on its
+ * own, so one that can't be read leaves the other counted. Anything else at
+ * the folder's top is no part of it, and not counted.
+ */
+export async function measureOfflaneFolder(
+  root: string,
+): Promise<OfflaneFolderSizes> {
+  const known = new Set(SUPPORT_FOLDERS);
+  const inSupport: Record<string, StorageSize> = {};
+  const data = await walkPart(path.join(root, DATA), () => {});
+  const support = await walkPart(path.join(root, SUPPORT), (names, size) => {
+    // Only what is inside one of the folders: a file or a link at the top
+    // with a folder's name is no folder of things.
+    const part = names.length >= 2 && known.has(names[0]) ? names[0] : 'other';
+    inSupport[part] ??= { size: 0, files: 0 };
+    inSupport[part].size += size;
+    inSupport[part].files += 1;
+  });
+  return { data, support, inSupport };
+}
+
+/** Bytes and files under one part, each file also given to `each` by its
+ *  names within the part; a part that is a link or a file is counted as
+ *  itself, never followed. */
+async function walkPart(
+  dir: string,
+  each: (names: string[], size: number) => void,
+): Promise<StorageSize> {
+  let stat;
+  try {
+    stat = await fs.lstat(dir);
+  } catch {
+    return { size: 0, files: 0 };
+  }
+  if (!stat.isDirectory()) {
+    each([], stat.size);
+    return { size: stat.size, files: 1 };
+  }
+  const found: StorageSize = { size: 0, files: 0 };
+  const entries = await fs
+    .readdir(dir, { recursive: true, withFileTypes: true })
+    .catch(() => []);
+  for (const entry of entries) {
+    if (entry.isDirectory()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    let size: number;
+    try {
+      size = (await fs.lstat(file)).size;
+    } catch {
+      // Gone while counting.
+      continue;
+    }
+    found.size += size;
+    found.files += 1;
+    each(path.relative(dir, file).split(path.sep), size);
+  }
+  return found;
+}
+
 async function measureAll(targets: string[]) {
   let size = 0;
   let files = 0;
@@ -478,7 +542,8 @@ export class StorageInventory {
     // Never cleared from here: Erase All and each Reset ask about it.
     const offlane = this.deps.offlaneFolder?.() ?? null;
     if (offlane) {
-      const support = await measureAll([path.join(offlane, SUPPORT)]);
+      const parts = await measureOfflaneFolder(offlane);
+      const support = parts.support;
       items.push({
         id: 'offlane-folder',
         group: 'Your Files',
@@ -490,6 +555,7 @@ export class StorageInventory {
         files: support.files,
         revealable: true,
         clear: null,
+        parts,
       });
     }
 

@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import { StorageInventory } from '../../src/storage/inventory';
+import {
+  measureOfflaneFolder,
+  StorageInventory,
+} from '../../src/storage/inventory';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'launcher-storage-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -120,4 +130,132 @@ test('what usage sharing keeps is listed where it is, not under Other, and never
     undefined,
   );
   rmSync(path.join(dir, 'usage'), { recursive: true });
+});
+
+test('the Offlane folder is sized by its parts in one walk, links counted as themselves', async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'offlane-sizes-')));
+  const elsewhere = realpathSync(
+    mkdtempSync(path.join(tmpdir(), 'offlane-sizes-else-')),
+  );
+  try {
+    const put = (relative: string, bytes: number) => {
+      const file = path.join(root, ...relative.split('/'));
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, 'x'.repeat(bytes));
+    };
+    put('data/Results/a.mp4', 1000);
+    put('data/b.pdf', 500);
+    put('support/version.json', 10);
+    put('support/folder.json', 20);
+    put('support/snippets/ab/ab-one.locked', 30);
+    put('support/snippets/cd/cd-two.locked', 40);
+    put('support/history/2027/2027-01-05.locked', 50);
+    put('support/scripts/hello.sh', 60);
+    // A kind a later Offlane added, and a file named like a known folder.
+    put('support/gadgets/g1.json', 70);
+    put('support/quicklinks', 5);
+    // Not a part of the folder: left out.
+    put('.DS_Store', 9000);
+    put('notes.txt', 9000);
+    // A link to a folder elsewhere is counted as itself, never followed.
+    writeFileSync(path.join(elsewhere, 'big'), 'x'.repeat(9000));
+    symlinkSync(elsewhere, path.join(root, 'support', 'rules'));
+
+    const sizes = await measureOfflaneFolder(root);
+    assert.deepEqual(sizes.data, { size: 1500, files: 2 });
+    assert.equal(sizes.inSupport.snippets.size, 70);
+    assert.equal(sizes.inSupport.snippets.files, 2);
+    assert.deepEqual(sizes.inSupport.history, { size: 50, files: 1 });
+    assert.deepEqual(sizes.inSupport.scripts, { size: 60, files: 1 });
+    assert.equal(sizes.inSupport.gadgets, undefined);
+    assert.equal(sizes.inSupport.quicklinks, undefined);
+    assert.equal(sizes.inSupport.rules, undefined);
+    // version.json, folder.json, gadgets, the file and the link.
+    assert.equal(sizes.inSupport.other.files, 5);
+    assert.ok(sizes.inSupport.other.size < 9000);
+    const parts = Object.values(sizes.inSupport);
+    assert.equal(
+      parts.reduce((sum, part) => sum + part.size, 0),
+      sizes.support.size,
+    );
+    assert.equal(
+      parts.reduce((sum, part) => sum + part.files, 0),
+      sizes.support.files,
+    );
+    assert.equal(sizes.support.files, 9);
+
+    // A part that is a link is counted as itself, never followed.
+    const linked = realpathSync(
+      mkdtempSync(path.join(tmpdir(), 'offlane-sizes-link-')),
+    );
+    try {
+      symlinkSync(elsewhere, path.join(linked, 'data'));
+      mkdirSync(path.join(linked, 'support'));
+      writeFileSync(path.join(linked, 'support', 'version.json'), 'x');
+      const sizes = await measureOfflaneFolder(linked);
+      assert.equal(sizes.data.files, 1);
+      assert.ok(sizes.data.size < 9000);
+      assert.deepEqual(sizes.support, { size: 1, files: 1 });
+    } finally {
+      rmSync(linked, { recursive: true, force: true });
+    }
+
+    // A folder that isn't there takes nothing.
+    assert.deepEqual(await measureOfflaneFolder(path.join(root, 'gone')), {
+      data: { size: 0, files: 0 },
+      support: { size: 0, files: 0 },
+      inSupport: {},
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(elsewhere, { recursive: true, force: true });
+  }
+});
+
+test('the Offlane folder’s item gives its parts, and its size is still its support', async () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'offlane-item-')));
+  try {
+    mkdirSync(path.join(root, 'data'));
+    mkdirSync(path.join(root, 'support', 'pad', 'ab'), { recursive: true });
+    writeFileSync(path.join(root, 'data', 'a.mp4'), 'x'.repeat(800));
+    writeFileSync(path.join(root, 'support', 'version.json'), 'x'.repeat(12));
+    writeFileSync(
+      path.join(root, 'support', 'pad', 'ab', 'ab-page.locked'),
+      'x'.repeat(88),
+    );
+    const storage = new StorageInventory({
+      userData: dir,
+      home: dir,
+      saveFolder: () => dir,
+      savedFiles: () => [],
+      systemFiles: [],
+      actions: {},
+      offlaneFolder: () => root,
+    });
+    const report = await storage.report();
+    const item = report.items.find(({ id }) => id === 'offlane-folder');
+    assert.equal(item?.size, 100);
+    assert.equal(item?.files, 2);
+    assert.deepEqual(item?.parts, {
+      data: { size: 800, files: 1 },
+      support: { size: 100, files: 2 },
+      inSupport: {
+        other: { size: 12, files: 1 },
+        pad: { size: 88, files: 1 },
+      },
+    });
+    // Results are counted once, as saved files, never in the total again.
+    assert.equal(
+      report.total,
+      report.items.reduce((sum, each) => sum + each.size, 0),
+    );
+    // No other item says what its parts are.
+    assert.ok(
+      report.items.every(
+        (each) => each.id === 'offlane-folder' || each.parts === undefined,
+      ),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
