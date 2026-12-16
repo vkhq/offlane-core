@@ -15,10 +15,12 @@ import { after, describe, test } from 'node:test';
 import type { CallContext } from '../../../src/api/method';
 import { Registry } from '../../../src/api/registry';
 import { OfflaneFolderInUse } from '../../../src/folder/inUse';
+import { ScriptsNotMoved } from '../../../src/folder/scripts';
 import {
   addStorageMethods,
   APP_STORAGE_ITEMS,
   FOLDER_NOT_STOPPED,
+  SCRIPTS_NOT_COPIED,
   isAppStorageItem,
   type StorageMethodsDeps,
   SUPPORT_NOT_TRASHED,
@@ -408,6 +410,38 @@ describe('the Offlane folder when erasing or resetting', () => {
     );
     assert.equal(cleared.message, FOLDER_NOT_STOPPED);
     assert.deepEqual(t.cleared(), []);
+    assert.notEqual(t.inUse.now(), null);
+  });
+
+  test('scripts are copied back out of the folder before it is let go of', async () => {
+    const t = await withFolder();
+    t.inUse.beforeStopping(async () => {
+      t.steps.push('copy scripts back');
+    });
+    value(await t.registry.call('storage.eraseAll', app, { folder: 'too' }));
+    assert.deepEqual(t.order().slice(0, 3), [
+      'copy scripts back',
+      'stop',
+      'trash support',
+    ]);
+    assert.equal(t.inUse.now(), null);
+  });
+
+  test('if scripts can’t be copied back, it is said plainly and nothing is cleared', async () => {
+    const t = await withFolder();
+    t.inUse.beforeStopping(() =>
+      Promise.reject(new ScriptsNotMoved('Your scripts couldn’t be copied.')),
+    );
+    for (const call of [
+      () => t.registry.call('storage.eraseAll', app, { folder: 'too' }),
+      () => t.registry.call('storage.clear', app, { id: 'launcher' }),
+    ]) {
+      const error = errorOf(await call());
+      assert.equal(error.message, SCRIPTS_NOT_COPIED);
+      assert.ok(!error.message.includes('/'));
+    }
+    // Never stopped, so still in use, and nothing of it went.
+    assert.deepEqual(t.order(), []);
     assert.notEqual(t.inUse.now(), null);
   });
 

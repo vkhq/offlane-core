@@ -36,6 +36,8 @@ function realOf(file: string): string | null {
 export class OfflaneFolderInUse {
   #folder: FolderInUse | null = null;
   #stop: StopUsing | null = null;
+  /** What is done before the folder is let go of, in the order given. */
+  readonly #before = new Set<() => Promise<void>>();
 
   /** The folder in use, or null. */
   now(): FolderInUse | null {
@@ -65,15 +67,31 @@ export class OfflaneFolderInUse {
   }
 
   /**
-   * Stops using the folder: its owner stops, and nothing is kept out any
-   * more. Nothing happens when none is in use. The folder is forgotten
-   * only once its owner has stopped, so nothing goes on writing in a
-   * folder that is no longer kept out; if stopping fails, it stays in use
-   * and the failure is passed on.
+   * Adds something done each time before the folder is let go of, while
+   * it is still in use: scripts copied back out of it. If it fails, the
+   * folder isn't let go of. Gives what removes it again.
+   */
+  beforeStopping(step: () => Promise<void>): () => void {
+    this.#before.add(step);
+    return () => {
+      this.#before.delete(step);
+    };
+  }
+
+  /**
+   * Stops using the folder: what must be done first is done, its owner
+   * stops, and nothing is kept out any more. Nothing happens when none is
+   * in use. The folder is forgotten only once its owner has stopped, so
+   * nothing goes on writing in a folder that is no longer kept out; if
+   * anything before that fails, it stays in use and the failure is passed
+   * on.
    */
   async stopUsing(): Promise<void> {
     const stop = this.#stop;
     if (!stop) return;
+    for (const step of [...this.#before]) await step();
+    // Another folder came into use meanwhile: that one isn't let go of.
+    if (this.#stop !== stop) return;
     await stop();
     if (this.#stop === stop) {
       this.#folder = null;

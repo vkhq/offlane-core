@@ -2093,6 +2093,10 @@ export function composeCore(options: ComposeOptions): Core {
       deps.hidden ? deps : { ...deps, input },
     );
     launcher = service;
+    // Before the Offlane folder is let go of, scripts are copied back out
+    // of it, so script commands go on working; if they can't be, it stays
+    // in use.
+    offlaneFolder.beforeStopping(() => service.copyScriptsBack());
     launcherLife = new LauncherLife({
       service,
       jobs: () => tools.underWay().length,

@@ -203,8 +203,9 @@ export interface FolderStatus {
   damaged: number;
   /** The parts holding a file that needs a newer Offlane, in order. */
   newerIn: Part[];
-  /** The parts holding a damaged file, in order. */
-  damagedIn: Part[];
+  /** The parts holding a damaged file, in order, then `scripts` when a
+   *  script there can't be used. */
+  damagedIn: (Part | typeof SCRIPTS)[];
   /** The parts that are one file which were compared, the last time each
    *  was, with no file of theirs in the folder and none written: only
    *  what a comparison of the part itself found, never what a part read
@@ -448,7 +449,10 @@ export class FolderSaver {
       newer: this.#newer.size,
       damaged: this.#damaged.size + this.#scriptsDamaged.size,
       newerIn: partsOf(this.#newer),
-      damagedIn: partsOf(this.#damaged),
+      damagedIn: [
+        ...partsOf(this.#damaged),
+        ...(this.#scriptsDamaged.size > 0 ? ([SCRIPTS] as const) : []),
+      ],
       missingIn: partsOf(this.#missing),
     };
   }

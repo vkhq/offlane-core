@@ -207,9 +207,12 @@ describe('scripts in step with the folder', () => {
       ['Beta', 'Gamma'],
     );
     assert.equal((await contents()).scripts, 3);
+    // Named in the status, as the part holding what can't be used.
+    assert.deepEqual(first.saver.status().damagedIn, ['scripts']);
     // Put right by the person: no longer counted.
     await chmod(path.join(scriptsFolder, 'open.sh'), 0o700);
     assert.equal((await first.inStep.check()).damaged, 0);
+    assert.deepEqual(first.saver.status().damagedIn, []);
   });
 
   test('while script commands use another folder, the count is left as it was', async () => {

@@ -28,6 +28,7 @@ import {
   type StorageItemId,
   type StorageReport,
 } from '../../shared/storage';
+import { ScriptsNotMoved } from '../folder/scripts';
 import { defineMethod } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { StorageInventory } from '../storage/inventory';
@@ -61,6 +62,11 @@ export type StorageMethodsDeps = {
 export const FOLDER_NOT_STOPPED =
   'Offlane couldn’t stop using its folder, so nothing was cleared. Try again.';
 
+/** Said when the scripts in the folder couldn't be copied back out of it,
+ *  and so it is still used and nothing was erased. */
+export const SCRIPTS_NOT_COPIED =
+  'Your scripts couldn’t be copied out of the Offlane folder, so it’s still in use and nothing was cleared. Try again.';
+
 /** Said when the folder's own part couldn't go to the Trash. */
 export const SUPPORT_NOT_TRASHED =
   'The Offlane folder’s support folder couldn’t be moved to the Trash. It’s no longer used, and you can remove it yourself.';
@@ -82,8 +88,12 @@ async function letGoOfFolder(
   if (!folder || !inUse || !steps.stop) return null;
   try {
     await folder.stopUsing();
-  } catch {
-    throw new Error(FOLDER_NOT_STOPPED);
+  } catch (error) {
+    throw new Error(
+      error instanceof ScriptsNotMoved
+        ? SCRIPTS_NOT_COPIED
+        : FOLDER_NOT_STOPPED,
+    );
   }
   if (!steps.trashSupport) return null;
   try {

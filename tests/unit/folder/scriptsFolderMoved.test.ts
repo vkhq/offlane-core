@@ -34,6 +34,7 @@ import {
   type ScriptsKept,
   ScriptsNotMoved,
 } from '../../../src/folder/scripts';
+import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { ScriptCommands } from '../../../src/launcher/features/scripts';
 import { Views } from '../../../src/launcher/views';
 
@@ -326,5 +327,43 @@ describe('an Offlane folder no longer used', () => {
     });
     assert.equal(state.folder, inFolder);
     assert.deepEqual(readdirSync(own), []);
+  });
+
+  test('letting go of the folder copies its scripts back first', async () => {
+    const { own, inFolder, state, folderScripts, sync, runByHotkey, approved } =
+      setUp();
+    approved('tidy.sh', TIDY);
+    const inUse = new OfflaneFolderInUse();
+    const stopped: string[] = [];
+    await inUse.use(state.root as string, async () => {
+      // Its scripts are already in Offlane's own folder as it stops.
+      stopped.push(readdirSync(own).join(','));
+      state.root = null;
+    });
+    inUse.beforeStopping(() => folderScripts.copyBack());
+    await inUse.stopUsing();
+    assert.deepEqual(stopped, ['tidy.sh']);
+    assert.equal(inUse.now(), null);
+    assert.equal(state.folder, own);
+    assert.deepEqual(readdirSync(inFolder), ['tidy.sh']);
+    await sync();
+    assert.equal(toastOf(await runByHotkey('Tidy')), 'tidy');
+  });
+
+  test('if they can’t be copied back, the folder isn’t let go of', async () => {
+    const { own, inFolder, state, folderScripts, approved } = setUp();
+    approved('tidy.sh', TIDY);
+    mkdirSync(own, { mode: 0o777 });
+    chmodSync(own, 0o777);
+    const inUse = new OfflaneFolderInUse();
+    let stops = 0;
+    await inUse.use(state.root as string, async () => {
+      stops += 1;
+    });
+    inUse.beforeStopping(() => folderScripts.copyBack());
+    await assert.rejects(inUse.stopUsing(), ScriptsNotMoved);
+    assert.equal(stops, 0);
+    assert.notEqual(inUse.now(), null);
+    assert.equal(state.folder, inFolder);
   });
 });
