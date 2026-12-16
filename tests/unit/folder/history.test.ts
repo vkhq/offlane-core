@@ -34,7 +34,7 @@ import { KEY_LOCK, QUIT_SAVE_MS } from '../../../shared/folder/saving';
 import { FolderCatalogue } from '../../../src/folder/catalogue';
 import { FolderError } from '../../../src/folder/disk';
 import { HistoryInFolder } from '../../../src/folder/history';
-import { FolderInStep } from '../../../src/folder/inStep';
+import { FolderInStep, REMOVING_FILE } from '../../../src/folder/inStep';
 import { FOLDER_KEY_BYTES, lockFolderKey } from '../../../src/folder/key';
 import { makeFolder } from '../../../src/folder/place';
 import { FolderSaver, filePath } from '../../../src/folder/saver';
@@ -126,6 +126,8 @@ function run(
     keyHere?: boolean;
     join?: boolean;
     wrap?: (writer: FolderWriter) => FolderWriter;
+    /** History's database as the adapter sees it, to stop part way. */
+    over?: (store: SessionStore) => SessionStore;
   } = {},
 ) {
   const clock = new FakeClock();
@@ -161,7 +163,7 @@ function run(
   runs.push({ saver, clock, store });
   const told = { pages: 0 };
   const history = new HistoryInFolder({
-    store,
+    store: more.over ? more.over(store) : store,
     home: more.home ?? home,
     changed: () => {
       told.pages += 1;
@@ -358,6 +360,65 @@ describe('a day of History in the folder', () => {
 });
 
 describe('removing from History', () => {
+  test('stopped after the day’s deletion is noted, with the session still in the database: the next start removes it', async () => {
+    const first = run();
+    await first.inStep.start();
+    const a = input();
+    first.store.save(a);
+    await settle(first);
+    // The run stops just before the database takes it out: its store
+    // refuses, as a stopped core would never get there.
+    const stopping = run({
+      over: (store) => {
+        const stopped = Object.create(store) as SessionStore;
+        stopped.removeInDay = () => {
+          throw new Error('Stopped.');
+        };
+        return stopped;
+      },
+    });
+    await stopping.inStep.start();
+    await settle(stopping);
+    await assert.rejects(stopping.history.removeSession(a.id));
+    const note = JSON.parse(
+      await readFile(path.join(notes, REMOVING_FILE), 'utf8'),
+    ) as { items: Record<string, string[]> };
+    assert.deepEqual(note.items, { history: [today()] });
+    assert.ok(stopping.store.get(a.id), 'still in the database');
+
+    const next = run();
+    await next.inStep.start();
+    await settle(next);
+    assert.equal(next.store.get(a.id), null);
+    assert.equal(await exists(fileOf(today())), false);
+    const after = run();
+    await after.inStep.start();
+    await settle(after);
+    assert.equal(after.store.get(a.id), null, 'and it doesn’t come back');
+  });
+
+  test('a removal that isn’t the day’s last, stopped before the day is saved, doesn’t come back', async () => {
+    const first = run();
+    await first.inStep.start();
+    const a = input();
+    const b = input();
+    first.store.save(a);
+    first.store.save(b);
+    await settle(first);
+    await first.history.removeSession(a.id);
+    // Left here, before the owner's wait is over: A began first.
+    assert.deepEqual(await idsIn(today()), [a.id, b.id]);
+
+    const second = run();
+    await second.inStep.start();
+    await settle(second);
+    assert.equal(second.store.get(a.id), null);
+    assert.deepEqual(await idsIn(today()), [b.id]);
+    // The note goes once the folder's copy no longer holds it.
+    await second.inStep.check();
+    assert.deepEqual(second.store.removedIn(today()), []);
+  });
+
   test('one of a day’s sessions: the day is saved again without it', async () => {
     const each = run();
     await each.inStep.start();
@@ -417,6 +478,31 @@ describe('removing from History', () => {
     each.store.save(input());
     assert.deepEqual(each.history.clear(), {});
     assert.deepEqual(each.store.list(), []);
+  });
+});
+
+describe('a day compared as a whole', () => {
+  test('a new database saving a session before the comparison: the folder’s day keeps every session', async () => {
+    const first = run();
+    await first.inStep.start();
+    const a = input();
+    const b = input();
+    first.store.save(a);
+    first.store.save(b);
+    await settle(first);
+
+    const second = run({ db: path.join(base, 'fresh.db') });
+    const c = input();
+    second.store.save(c);
+    await second.inStep.start();
+    await settle(second);
+    await settle(second);
+    assert.deepEqual(
+      [...((await idsIn(today())) ?? [])].sort(),
+      [a.id, b.id, c.id].sort(),
+    );
+    assert.ok(second.store.get(a.id), 'taken in here too');
+    assert.ok(second.store.get(b.id));
   });
 });
 
@@ -505,7 +591,7 @@ describe('clearing History', () => {
         ],
         [{ token, path: '/Users/ann/a.mp4', name: 'a', size: 1, type: '' }],
       );
-      assert.deepEqual(result, { added: 0, cleared: 1 });
+      assert.deepEqual(result, { added: 0, removed: 1 });
       assert.equal(store.filePath(token), null);
       assert.deepEqual(store.list(), []);
     } finally {

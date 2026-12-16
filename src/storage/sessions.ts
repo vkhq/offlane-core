@@ -138,6 +138,10 @@ type Row = {
   results?: string | null;
 };
 
+/** The most removals noted at once: far more than are ever waiting for
+ *  the folder's copy to let them go. */
+const MAX_REMOVED = 10_000;
+
 /** How a run stands once it is over. */
 const ENDED = new Set<SessionStatus>(['done', 'failed', 'cancelled']);
 
@@ -216,8 +220,10 @@ export class SessionStore {
     }
     if (current < 5) {
       // For the Offlane folder: sessions found by the day they began, the
-      // results of each run that ended (by run, as paths), and a count of
-      // the changes made here with the time History was last cleared.
+      // results of each run that ended (by run, as paths), a count of the
+      // changes made here with the time History was last cleared, and the
+      // sessions the person removed, until the folder's copy has let them
+      // go, so none is ever taken back in from it.
       this.db.exec(`
         ALTER TABLE sessions ADD COLUMN results TEXT;
         CREATE INDEX IF NOT EXISTS sessions_by_start
@@ -227,6 +233,13 @@ export class SessionStore {
           value INTEGER NOT NULL
         );
         INSERT OR IGNORE INTO folder_marks (name, value) VALUES ('changes', 0);
+        CREATE TABLE IF NOT EXISTS removed_sessions (
+          id TEXT PRIMARY KEY,
+          day TEXT NOT NULL,
+          at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS removed_sessions_by_day
+          ON removed_sessions (day);
       `);
     }
     if (current < 4) {
@@ -302,8 +315,12 @@ export class SessionStore {
    */
   save(input: SessionInput): SessionSummary {
     const now = this.now();
-    this.counted(() =>
+    this.counted(() => {
+      // Made again since it was removed: no longer to be kept out.
       this.db
+        .prepare('DELETE FROM removed_sessions WHERE id = ?')
+        .run(input.id);
+      return this.db
         .prepare(
           `INSERT INTO sessions
            (id, tool_id, title, summary, meta, state, created_at, updated_at)
@@ -329,8 +346,8 @@ export class SessionStore {
           this.clean(input.toolId, input.state),
           now,
           now,
-        ),
-    );
+        );
+    });
     const saved = this.get(input.id)!;
     this.tell([saved.createdAt], false);
     return saved;
@@ -501,12 +518,17 @@ export class SessionStore {
       .run(JSON.stringify(preview), token);
   }
 
+  /** Removes a session, noting in the same write that the person removed
+   *  it, so the Offlane folder's copy never brings it back. */
   remove(id: string) {
     const rows = this.counted(
-      () =>
-        this.db
+      () => {
+        const found = this.db
           .prepare('DELETE FROM sessions WHERE id = ? RETURNING created_at')
-          .all(id) as { created_at: number }[],
+          .all(id) as { created_at: number }[];
+        for (const row of found) this.noteRemoved(id, dayOf(row.created_at));
+        return found;
+      },
       (found) => found.length > 0,
     );
     this.tell(
@@ -522,7 +544,10 @@ export class SessionStore {
    */
   clear() {
     this.counted(() => {
-      this.db.exec('DELETE FROM sessions; DELETE FROM files;');
+      // Kept out by the time of clearing from now on.
+      this.db.exec(
+        'DELETE FROM sessions; DELETE FROM files; DELETE FROM removed_sessions;',
+      );
       this.db
         .prepare(
           `INSERT INTO folder_marks (name, value) VALUES ('cleared', ?)
@@ -675,12 +700,29 @@ export class SessionStore {
   }
 
   /**
-   * Deletes, of the sessions that began on `day`, those named in `ids` and
-   * any from before History was last cleared: never one made since. True
-   * when any was there. Counted, and not told: it is the deletion of the
-   * day itself, which whoever asked for it is making.
+   * Notes that the person is removing session `id`, as the last of its
+   * day: it stays until the day's deletion takes it out (removeInDay),
+   * which a stop may leave for the next start. Not counted or told, as
+   * nothing in History changed yet. Gives its day, or null where there is
+   * no such session.
    */
-  removeInDay(day: string, ids: readonly string[]): boolean {
+  markRemoving(id: string): string | null {
+    const day = this.dayOfSession(id);
+    if (day === null) return null;
+    this.counted(
+      () => this.noteRemoved(id, day),
+      () => false,
+    );
+    return day;
+  }
+
+  /**
+   * Deletes, of the sessions that began on `day`, those the person removed
+   * and any from before History was last cleared: never one made since.
+   * True when any was there. Counted, and not told: it is the deletion of
+   * the day itself, which whoever asked for it is making.
+   */
+  removeInDay(day: string): boolean {
     const bounds = dayBounds(day);
     if (!bounds) return false;
     const cleared = this.clearedAt() ?? -1;
@@ -690,10 +732,11 @@ export class SessionStore {
           .prepare(
             `DELETE FROM sessions
                WHERE created_at >= ? AND created_at < ?
-                 AND (created_at <= ? OR id IN (SELECT value FROM json_each(?)))
+                 AND (created_at <= ?
+                   OR id IN (SELECT id FROM removed_sessions WHERE day = ?))
                RETURNING created_at`,
           )
-          .all(bounds.start, bounds.end, cleared, JSON.stringify(ids)) as {
+          .all(bounds.start, bounds.end, cleared, day) as {
           created_at: number;
         }[],
       (found) => found.length > 0,
@@ -701,27 +744,53 @@ export class SessionStore {
     return rows.length > 0;
   }
 
+  /** The sessions of `day` the person removed, as still noted. */
+  removedIn(day: string): string[] {
+    const rows = this.db
+      .prepare('SELECT id FROM removed_sessions WHERE day = ? ORDER BY id')
+      .all(day) as { id: string }[];
+    return rows.map((row) => row.id);
+  }
+
+  /** Lets go of the removals noted for `day` that the folder's copy of it
+   *  no longer holds: there is nothing left there to keep out. */
+  forgetRemoved(day: string, stillHeld: readonly string[]): void {
+    this.db
+      .prepare(
+        `DELETE FROM removed_sessions WHERE day = ?
+           AND id NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .run(day, JSON.stringify(stillHeld));
+  }
+
   /**
    * Takes sessions in from the Offlane folder, with the files they name,
    * in one write, neither counted nor told. A session already here is
-   * kept as it is, and one from before History was last cleared is left
-   * out. A file whose path is here already keeps its token, and the
-   * sessions taken in are made to name it by that one. Gives how many
-   * sessions were taken in, and how many were left out as cleared.
+   * kept as it is, and one the person removed, or from before History was
+   * last cleared, is left out. A file whose path is here already keeps its
+   * token, and the sessions taken in are made to name it by that one.
+   * Gives how many sessions were taken in, and how many were left out as
+   * removed or cleared.
    */
   takeIn(
     sessions: readonly TakenSession[],
     files: readonly DayFile[],
-  ): { added: number; cleared: number } {
+  ): { added: number; removed: number } {
     const before = this.clearedAt();
     let added = 0;
-    let cleared = 0;
+    let removed = 0;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const exists = this.db.prepare('SELECT 1 FROM sessions WHERE id = ?');
+      const wasRemoved = this.db.prepare(
+        'SELECT 1 FROM removed_sessions WHERE id = ?',
+      );
       const taking = sessions.filter((session) => {
-        if (before !== null && session.createdAt <= before) {
-          cleared += 1;
+        if (
+          (before !== null && session.createdAt <= before) ||
+          wasRemoved.get(session.id)
+        ) {
+          removed += 1;
           return false;
         }
         return !exists.get(session.id);
@@ -786,7 +855,7 @@ export class SessionStore {
       this.db.exec('ROLLBACK');
       throw error;
     }
-    return { added, cleared };
+    return { added, removed };
   }
 
   /**
@@ -812,6 +881,23 @@ export class SessionStore {
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
+  }
+
+  /** Notes a removal by the person, within a write under way. Only the
+   *  latest MAX_REMOVED are kept, so the note can't grow without end. */
+  private noteRemoved(id: string, day: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO removed_sessions (id, day, at) VALUES (?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET day = excluded.day, at = excluded.at`,
+      )
+      .run(id, day, this.now());
+    this.db
+      .prepare(
+        `DELETE FROM removed_sessions WHERE id NOT IN
+           (SELECT id FROM removed_sessions ORDER BY at DESC LIMIT ?)`,
+      )
+      .run(MAX_REMOVED);
   }
 
   /** Tells each listener which days changed, by their sessions' start. */

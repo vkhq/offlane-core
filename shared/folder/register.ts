@@ -291,6 +291,9 @@ export const TABLES = {
     folder_marks: never(
       'How many changes History had, and when it was last cleared',
     ),
+    removed_sessions: never(
+      'Sessions removed from History, until the folder’s copy lets them go',
+    ),
   },
   'core/audit.db': {
     entries: never('What connected AI apps did'),
