@@ -10,6 +10,7 @@ export const KINDS = {
   scheme: { folder: 'schemes', locked: false, split: false },
   layout: { folder: 'layouts', locked: false, split: false },
   session: { folder: 'sessions', locked: false, split: false },
+  choice: { folder: 'choices', locked: false, split: false },
   snippet: { folder: 'snippets', locked: true, split: true },
   recipe: { folder: 'recipes', locked: true, split: false },
   rule: { folder: 'rules', locked: true, split: false },

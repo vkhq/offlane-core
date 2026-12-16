@@ -35,6 +35,7 @@ export const ITEM_FOLDERS = {
   schemes: { locked: false, split: false },
   layouts: { locked: false, split: false },
   sessions: { locked: false, split: false },
+  choices: { locked: false, split: false },
   snippets: { locked: true, split: true },
   recipes: { locked: true, split: false },
   rules: { locked: true, split: false },

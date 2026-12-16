@@ -42,6 +42,7 @@ export const CHAINS: Readonly<Record<Kind, FormChain>> = {
   scheme: { kind: 'scheme', ...FIRST },
   layout: { kind: 'layout', ...FIRST },
   session: { kind: 'session', ...FIRST },
+  choice: { kind: 'choice', ...FIRST },
   snippet: { kind: 'snippet', ...FIRST },
   recipe: { kind: 'recipe', ...FIRST },
   rule: { kind: 'rule', ...FIRST },

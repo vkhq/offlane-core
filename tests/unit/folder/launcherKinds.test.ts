@@ -1,0 +1,591 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Quicklinks, colour schemes, window layouts, work session lists and the
+// choices that are one thing each, saved to the Offlane folder from the
+// launcher's own store and taken back from it, through the folder's one
+// owner, with a real temporary folder. Each run has its own clock, which
+// moves only when told; a stop is a run left where it is. The folder's path
+// is always given, so no test can reach a real one.
+import assert from 'node:assert/strict';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, test } from 'node:test';
+
+import type { Kind } from '../../../shared/folder/kinds';
+import {
+  LOOK_AGAIN_MS,
+  QUIT_SAVE_MS,
+  SAVE_WAIT_MS,
+} from '../../../shared/folder/saving';
+import { BUILT_IN_SCHEMES } from '../../../shared/launcher/schemeBuiltIns';
+import { FolderCatalogue } from '../../../src/folder/catalogue';
+import { FolderError } from '../../../src/folder/disk';
+import { FolderInStep } from '../../../src/folder/inStep';
+import {
+  LauncherKinds,
+  type LauncherKind,
+  TIMES_FILE,
+  workListId,
+} from '../../../src/folder/launcherKinds';
+import { makeFolder } from '../../../src/folder/place';
+import { FolderSaver, filePath } from '../../../src/folder/saver';
+import { type FolderWriter, folderOps } from '../../../src/folder/writer';
+import type { KeySealer } from '../../../src/launcher/db';
+import type { Clock } from '../../../src/launcher/scheduler';
+import { LauncherStore } from '../../../src/launcher/store';
+
+const MAC = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+
+/** Each run starts an hour after the one before, as a restart would. */
+let started = Date.UTC(2026, 11, 15, 9, 0, 0);
+
+class FakeClock implements Clock {
+  at = (started += 60 * 60_000);
+  readonly timers = new Set<{ due: number; run: () => void }>();
+  now = () => this.at;
+  wait = (ms: number, then: () => void) => {
+    const timer = { due: this.at + ms, run: then };
+    this.timers.add(timer);
+    return () => {
+      this.timers.delete(timer);
+    };
+  };
+  advance(ms: number) {
+    this.at += ms;
+    for (const timer of Array.from(this.timers)) {
+      if (timer.due > this.at) continue;
+      this.timers.delete(timer);
+      timer.run();
+    }
+  }
+}
+
+const sealer: KeySealer = {
+  encrypt: async (text) => Buffer.from(`sealed:${text}`, 'utf8'),
+  decrypt: async (data) => data.toString('utf8').slice(7),
+};
+
+const EDITOR = 'com.example.Editor';
+const { light, dark } = BUILT_IN_SCHEMES[0]!;
+
+let base: string;
+let root: string;
+let runs: {
+  saver: FolderSaver;
+  clock: FakeClock;
+  kinds: LauncherKinds;
+  store: LauncherStore;
+}[] = [];
+
+beforeEach(async () => {
+  base = await realpath(await mkdtemp(path.join(tmpdir(), 'offlane-kinds-')));
+  root = path.join(base, 'Offlane');
+  await makeFolder(root, { writtenBy: '1.0.0' });
+});
+
+afterEach(async () => {
+  for (const { saver, clock, kinds, store } of runs) {
+    kinds.stop();
+    const stopping = saver.stop();
+    clock.advance(QUIT_SAVE_MS);
+    await stopping;
+    await kinds.idle();
+    store.flush();
+  }
+  runs = [];
+  await rm(base, { recursive: true, force: true });
+});
+
+/** One Mac: its home, its apps, its store and its notes. */
+interface Mac {
+  home: string;
+  apps: { bundleId: string; path: string }[];
+  storeFile: string;
+  notes: string;
+}
+
+const mac = (name: string, appPath: string | null): Mac => ({
+  home: path.join(base, name),
+  apps: appPath ? [{ bundleId: EDITOR, path: appPath }] : [],
+  storeFile: path.join(base, name, 'launcher.json'),
+  notes: path.join(base, name, 'folder'),
+});
+
+/** One run of the core on `on`, started. */
+async function run(
+  on: Mac,
+  more: { wrap?: (writer: FolderWriter) => FolderWriter } = {},
+) {
+  await mkdir(on.home, { recursive: true });
+  const clock = new FakeClock();
+  const store = new LauncherStore(on.storeFile, clock.now);
+  const catalogue = new FolderCatalogue(on.notes);
+  const ops = folderOps(root);
+  const writes: string[] = [];
+  const counted: FolderWriter = {
+    ...ops,
+    save: async (relative, text, sealing) => {
+      writes.push(relative);
+      return ops.save(relative, text, sealing);
+    },
+  };
+  const saver = new FolderSaver({
+    root,
+    notes: on.notes,
+    writer: more.wrap ? more.wrap(counted) : counted,
+    macId: async () => MAC,
+    macKey: { read: async () => null },
+    sealer,
+    clock,
+    inStep: catalogue,
+  });
+  const inStep = new FolderInStep({ saver, catalogue, notes: on.notes });
+  const shown: LauncherKind[] = [];
+  const kinds = new LauncherKinds({
+    store,
+    apps: () => on.apps,
+    roots: () => ({ home: on.home, folder: root }),
+    notes: on.notes,
+    now: clock.now,
+    shown: (kind) => shown.push(kind),
+  });
+  runs.push({ saver, clock, kinds, store });
+  kinds.join(inStep);
+  await inStep.start();
+  await kinds.idle();
+  /** Lets every wait end, and the work it starts settle. */
+  const settle = async (ms: number = SAVE_WAIT_MS.soon) => {
+    await kinds.idle();
+    await inStep.idle();
+    clock.advance(ms);
+    await saver.idle();
+    await inStep.idle();
+    await kinds.idle();
+  };
+  /** The files written, but `contents.json`, which is offered at each
+   *  save and written only when a count changed. */
+  const itemWrites = () =>
+    writes.filter((each) => each !== 'support/contents.json');
+  return {
+    clock,
+    store,
+    saver,
+    inStep,
+    kinds,
+    shown,
+    writes,
+    itemWrites,
+    settle,
+  };
+}
+
+const fileOf = (kind: Kind, id: string) =>
+  path.join(root, ...filePath(kind, id)!.split('/'));
+
+const readJson = async (kind: Kind, id: string) =>
+  JSON.parse(await readFile(fileOf(kind, id), 'utf8')) as {
+    value: Record<string, unknown>;
+    changed: number;
+  };
+
+const exists = (file: string) =>
+  stat(file).then(
+    () => true,
+    () => false,
+  );
+
+/** One of everything, as the person would make them. */
+function makeEverything(store: LauncherStore, home: string) {
+  store.saveQuicklink({
+    id: 'a1b2c3d4',
+    name: 'Notes',
+    template: `${home}/Documents/{query}.txt`,
+    openWith: '/Applications/Editor.app',
+    openWithBundleId: EDITOR,
+    alias: 'nt',
+  });
+  store.saveSchemes({
+    chosen: 'offlane',
+    appearance: 'light',
+    custom: [{ id: 'custom-1', name: 'Mine', light, dark }],
+  });
+  store.saveWindowSets({
+    layouts: [
+      {
+        id: 'abcd1234',
+        name: 'Desk',
+        windows: [
+          {
+            bundleId: EDITOR,
+            app: 'Editor',
+            title: 'Notes',
+            frame: { x: 0, y: 0, width: 800, height: 600 },
+          },
+        ],
+      },
+    ],
+    commands: [
+      {
+        id: 'efgh5678',
+        name: 'Left Third',
+        part: { x: 0, y: 0, width: 0.5, height: 1 },
+      },
+    ],
+  });
+  store.saveWorkSessions({
+    lists: [{ name: 'Focus', mode: 'block', apps: [], sites: ['example.com'] }],
+    running: null,
+    history: [],
+  });
+  store.saveTranslate({ to: 'fr', pairs: [{ from: 'en', to: 'de' }] });
+  store.saveCharacters({ recents: [], own: {}, tone: 'medium' });
+  store.setSettings({ speakToTypeVocabulary: ['Offlane'] });
+}
+
+const FOCUS = workListId('Focus');
+
+describe('saving the launcher’s things to the folder', () => {
+  test('one of each is written within its wait, readable', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    const one = await run(ann);
+    makeEverything(one.store, ann.home);
+    await one.settle(SAVE_WAIT_MS.soon - 1);
+    assert.equal(await exists(fileOf('quicklink', 'a1b2c3d4')), false);
+    await one.settle(1);
+    const link = await readJson('quicklink', 'a1b2c3d4');
+    assert.deepEqual(link.value, {
+      name: 'Notes',
+      path: 'home:/Documents/{query}.txt',
+      openWith: 'disk:/Applications/Editor.app',
+      openWithApp: EDITOR,
+      alias: 'nt',
+    });
+    assert.equal(link.changed, one.clock.now() - SAVE_WAIT_MS.soon);
+    for (const [kind, id] of [
+      ['scheme', 'custom-1'],
+      ['layout', 'abcd1234'],
+      ['layout', 'efgh5678'],
+      ['session', FOCUS],
+      ['choice', 'translate'],
+      ['choice', 'characters'],
+      ['choice', 'dictation-words'],
+      ['choice', 'scheme-in-use'],
+    ] as const) {
+      assert.ok(await exists(fileOf(kind, id)), `${kind} ${id}`);
+    }
+    assert.deepEqual((await readJson('choice', 'dictation-words')).value, {
+      words: ['Offlane'],
+    });
+  });
+
+  test('a file is written only if what it holds changed, across a restart', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    const one = await run(ann);
+    makeEverything(one.store, ann.home);
+    await one.settle();
+    // Something else changes: only its own file is written.
+    one.writes.length = 0;
+    one.store.saveTranslate({ to: 'es', pairs: [{ from: 'en', to: 'de' }] });
+    await one.settle();
+    assert.deepEqual(one.itemWrites(), [filePath('choice', 'translate')]);
+    // The same again is no change at all.
+    one.writes.length = 0;
+    one.store.saveTranslate({ to: 'es', pairs: [{ from: 'en', to: 'de' }] });
+    await one.settle();
+    assert.deepEqual(one.itemWrites(), []);
+
+    const before = await readFile(fileOf('quicklink', 'a1b2c3d4'), 'utf8');
+    one.store.flush();
+    const two = await run(ann);
+    await two.settle();
+    assert.deepEqual(two.itemWrites(), []);
+    assert.equal(
+      await readFile(fileOf('quicklink', 'a1b2c3d4'), 'utf8'),
+      before,
+    );
+  });
+
+  test('without the note of times, each file is written once more, then not', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    const one = await run(ann);
+    makeEverything(one.store, ann.home);
+    await one.settle();
+    one.store.flush();
+    await rm(path.join(ann.notes, TIMES_FILE));
+    const two = await run(ann);
+    await two.settle();
+    assert.ok(two.writes.includes(filePath('quicklink', 'a1b2c3d4')!));
+    two.store.flush();
+    const three = await run(ann);
+    await three.settle();
+    assert.deepEqual(three.itemWrites(), []);
+  });
+
+  test('a deletion by the person deletes the file; a reset doesn’t', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    const one = await run(ann);
+    makeEverything(one.store, ann.home);
+    await one.settle();
+    one.store.removeQuicklink('a1b2c3d4');
+    one.store.saveTranslate({ pairs: [] });
+    await one.settle();
+    assert.equal(await exists(fileOf('quicklink', 'a1b2c3d4')), false);
+    // Emptied by the person: the choice's file goes too.
+    assert.equal(await exists(fileOf('choice', 'translate')), false);
+
+    one.store.reset();
+    await one.settle();
+    assert.ok(await exists(fileOf('scheme', 'custom-1')));
+    assert.ok(await exists(fileOf('layout', 'abcd1234')));
+    assert.ok(await exists(fileOf('session', FOCUS)));
+    assert.ok(await exists(fileOf('choice', 'dictation-words')));
+  });
+
+  test('a full disk stops the saving, not the launcher, and it catches up', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    let full = true;
+    const one = await run(ann, {
+      wrap: (writer) => ({
+        ...writer,
+        save: async (relative, text, sealing) => {
+          if (full && relative.includes('/quicklinks/')) {
+            throw new FolderError('full');
+          }
+          return writer.save(relative, text, sealing);
+        },
+      }),
+    });
+    makeEverything(one.store, ann.home);
+    await one.settle();
+    assert.equal(one.saver.status().state, 'full');
+    // What was made is in the store, and the launcher has it.
+    assert.equal(one.store.quicklinks().length, 1);
+    assert.equal(await exists(fileOf('quicklink', 'a1b2c3d4')), false);
+    full = false;
+    // The folder is looked at again a while later, and everything is
+    // compared then.
+    await one.settle(LOOK_AGAIN_MS);
+    assert.equal(one.saver.status().state, 'ready');
+    assert.ok(await exists(fileOf('quicklink', 'a1b2c3d4')));
+    assert.ok(await exists(fileOf('choice', 'translate')));
+  });
+
+  test('a renamed list is a new file, and the old one goes', async () => {
+    const ann = mac('ann', null);
+    const one = await run(ann);
+    makeEverything(one.store, ann.home);
+    await one.settle();
+    one.store.saveWorkSessions({
+      lists: [{ name: 'Deep', mode: 'block', apps: [], sites: [] }],
+      running: null,
+      history: [],
+    });
+    await one.settle();
+    assert.equal(await exists(fileOf('session', FOCUS)), false);
+    assert.ok(await exists(fileOf('session', workListId('Deep'))));
+  });
+
+  test('a change made just before a stop is saved at the next start', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    const one = await run(ann);
+    one.store.saveTranslate({ to: 'fr', pairs: [] });
+    // Stopped before its wait is over: this run is left where it is.
+    await one.settle(SAVE_WAIT_MS.soon - 1);
+    assert.equal(await exists(fileOf('choice', 'translate')), false);
+    one.store.flush();
+    const two = await run(ann);
+    await two.settle(0);
+    assert.deepEqual((await readJson('choice', 'translate')).value, {
+      to: 'fr',
+      pairs: [],
+    });
+  });
+
+  test('a deletion made just before a stop is finished at the next start', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    const one = await run(ann);
+    makeEverything(one.store, ann.home);
+    await one.settle();
+    one.store.removeQuicklink('a1b2c3d4');
+    await one.kinds.idle();
+    one.store.flush();
+    // The file is still there, and is never taken back in.
+    assert.ok(await exists(fileOf('quicklink', 'a1b2c3d4')));
+    const two = await run(ann);
+    await two.settle();
+    assert.equal(two.store.quicklinks().length, 0);
+    assert.equal(await exists(fileOf('quicklink', 'a1b2c3d4')), false);
+  });
+});
+
+describe('taking the launcher’s things in from the folder', () => {
+  test('on another Mac, everything comes back, with that Mac’s paths', async () => {
+    const ann = mac('ann', '/Applications/Editor.app');
+    const one = await run(ann);
+    makeEverything(one.store, ann.home);
+    await one.settle();
+
+    const bob = mac(
+      'bob',
+      path.join(base, 'bob', 'Applications', 'Editor.app'),
+    );
+    const two = await run(bob);
+    await two.settle();
+    const [link] = two.store.quicklinks();
+    assert.deepEqual(link, {
+      id: 'a1b2c3d4',
+      name: 'Notes',
+      template: `${bob.home}/Documents/{query}.txt`,
+      openWith: path.join(base, 'bob', 'Applications', 'Editor.app'),
+      openWithBundleId: EDITOR,
+      alias: 'nt',
+    });
+    assert.deepEqual(
+      two.store.schemes().custom.map((one) => one.id),
+      ['custom-1'],
+    );
+    assert.equal(two.store.schemes().appearance, 'light');
+    assert.deepEqual(
+      two.store.windowSets().layouts.map((one) => one.id),
+      ['abcd1234'],
+    );
+    assert.deepEqual(
+      two.store.windowSets().commands.map((one) => one.id),
+      ['efgh5678'],
+    );
+    assert.deepEqual(
+      two.store.workSessions().lists.map((one) => one.name),
+      ['Focus'],
+    );
+    assert.deepEqual(two.store.translate(), {
+      to: 'fr',
+      pairs: [{ from: 'en', to: 'de' }],
+    });
+    assert.equal(two.store.characters().tone, 'medium');
+    assert.deepEqual(two.store.getSettings().speakToTypeVocabulary, [
+      'Offlane',
+    ]);
+    // Whoever draws them was told once they were in.
+    for (const kind of ['quicklink', 'scheme', 'layout', 'session', 'choice']) {
+      assert.ok(two.shown.includes(kind as LauncherKind), kind);
+    }
+    // Taking in tells the folder nothing back: no file was written for it,
+    // as the app was found by its bundle id and the file still names it.
+    assert.equal(
+      two.writes.filter((each) => each.includes('/quicklinks/')).length,
+      0,
+    );
+  });
+
+  test('a file that isn’t sound, or is a link, is left as it is and not taken in', async () => {
+    const ann = mac('ann', null);
+    await mkdir(path.dirname(fileOf('quicklink', 'bad1')), { recursive: true });
+    const envelope = (id: string, value: unknown) =>
+      JSON.stringify({
+        kind: 'quicklink',
+        id,
+        format: 1,
+        needs: 1,
+        changed: 5,
+        value,
+      });
+    const bad = {
+      bad1: envelope('bad1', { name: 'X', template: 'javascript:alert(1)' }),
+      bad2: envelope('bad2', { name: 'X', path: 'home:/../../etc/passwd' }),
+      bad3: '{"kind":"quicklink"',
+      bad4: envelope('other', { name: 'X', template: 'https://x.test' }),
+    };
+    for (const [id, text] of Object.entries(bad)) {
+      await writeFile(fileOf('quicklink', id), text);
+    }
+    const elsewhere = path.join(base, 'elsewhere.json');
+    await writeFile(
+      elsewhere,
+      envelope('link1', { name: 'X', template: 'https://x.test' }),
+    );
+    await symlink(elsewhere, fileOf('quicklink', 'link1'));
+    // A file that needs a newer Offlane is left whole, and not taken in.
+    const newer = JSON.stringify({
+      kind: 'quicklink',
+      id: 'newer1',
+      format: 3,
+      needs: 2,
+      changed: 5,
+      value: { name: 'Later', template: 'https://x.test' },
+    });
+    await writeFile(fileOf('quicklink', 'newer1'), newer);
+
+    const one = await run(ann);
+    await one.settle();
+    assert.deepEqual(one.store.quicklinks(), []);
+    for (const [id, text] of Object.entries(bad)) {
+      assert.equal(await readFile(fileOf('quicklink', id), 'utf8'), text);
+    }
+    assert.equal(await readFile(fileOf('quicklink', 'newer1'), 'utf8'), newer);
+    assert.ok(one.saver.status().newer >= 1);
+  });
+
+  test('more quicklinks than may be kept: the rest stay in the folder', async () => {
+    const ann = mac('ann', null);
+    const folder = path.dirname(fileOf('quicklink', 'q0000'));
+    await mkdir(folder, { recursive: true });
+    for (let n = 0; n < 230; n += 1) {
+      const id = `q${String(n).padStart(4, '0')}`;
+      await writeFile(
+        fileOf('quicklink', id),
+        JSON.stringify({
+          kind: 'quicklink',
+          id,
+          format: 1,
+          needs: 1,
+          changed: 5,
+          value: { name: `Link ${n}`, template: `https://x.test/${n}` },
+        }),
+      );
+    }
+    const one = await run(ann);
+    await one.settle();
+    assert.equal(one.store.quicklinks().length, 200);
+    assert.equal((await readdir(folder)).length, 230);
+    assert.equal(one.saver.status().damaged, 30);
+  });
+
+  test('a quicklink whose alias another has here comes without it', async () => {
+    const ann = mac('ann', null);
+    const one = await run(ann);
+    one.store.saveQuicklink({
+      id: 'mine1',
+      name: 'Mine',
+      template: 'https://mine.test',
+      alias: 'nt',
+    });
+    await one.settle();
+    await writeFile(
+      fileOf('quicklink', 'theirs1'),
+      JSON.stringify({
+        kind: 'quicklink',
+        id: 'theirs1',
+        format: 1,
+        needs: 1,
+        changed: 5,
+        value: { name: 'Theirs', template: 'https://theirs.test', alias: 'nt' },
+      }),
+    );
+    one.store.flush();
+    const two = await run(ann);
+    await two.settle();
+    const theirs = two.store.quicklinks().find((link) => link.id === 'theirs1');
+    assert.ok(theirs);
+    assert.equal(theirs.alias, undefined);
+  });
+});

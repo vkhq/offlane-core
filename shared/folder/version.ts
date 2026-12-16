@@ -189,6 +189,7 @@ const VERSION_1_NAMES = new Set([
   'schemes',
   'layouts',
   'sessions',
+  'choices',
   'snippets',
   'recipes',
   'rules',

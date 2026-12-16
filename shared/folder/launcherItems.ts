@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the launcher's own things are as files in the Offlane folder, and
+// back: quicklinks, colour schemes, window layouts and their commands, work
+// session lists, and a few choices that are one thing each (Translate's
+// pairs, Character Finder's characters, Speak to Type's words, and the
+// colour scheme in use). Each is checked field by field as it is read, by
+// the same rules the launcher reads its own file by, as anything in the
+// folder is untrusted.
+//
+// A file holds the thing as another Mac can use it: a quicklink's paths as a
+// place and the rest (./places.ts), and the app it opens in by its bundle id
+// as well as its path, so the app is found where its path differs. Reading
+// a file back gives this Mac's paths.
+//
+// No Electron, Node or React imports.
+import { characterKept, type CharacterKept } from '../launcher/characters/kept';
+import type { CharacterSet } from '../launcher/characters/set';
+import { isBundleId } from '../launcher/clipboard';
+import { type Quicklink, readQuicklink } from '../launcher/quicklinks';
+import {
+  APPEARANCES,
+  isSchemeId,
+  type Scheme,
+  schemeBodyOf,
+} from '../launcher/scheme';
+import { DEFAULT_SCHEME_ID, isBuiltInScheme } from '../launcher/schemeBuiltIns';
+import type { SchemeState } from '../launcher/schemeList';
+import { isVocabulary } from '../launcher/speakText';
+import { readTranslateKept, type TranslateKept } from '../launcher/translate';
+import { readWorkSessions, type WorkList } from '../launcher/workSessions';
+import {
+  type CustomCommand,
+  readWindowSets,
+  type SavedLayout,
+} from '../windows/saved';
+import type { Fields } from './envelope';
+import { readChoice } from './forms';
+import { fromPlace, type PlaceRoots, toPlace } from './places';
+
+/** What reading and writing these needs to know of this Mac. */
+export interface LauncherPlace {
+  roots: PlaceRoots;
+  /** The path of the app with this bundle id here; null for none. */
+  appPath(bundleId: string): string | null;
+  /** The bundle id of the app at this path here; null for none known. */
+  bundleOf(path: string): string | null;
+}
+
+/** Values as their JSON, keys in the order given. */
+const plain = (value: unknown): Fields =>
+  JSON.parse(JSON.stringify(value)) as Fields;
+
+// ---- Quicklinks
+
+/**
+ * A quicklink as its file holds it. A template that is a path is kept as
+ * `path`, a place and the rest; any other template, a link, as it is. The
+ * app it opens in is kept as a place and by its bundle id.
+ */
+export function quicklinkFile(link: Quicklink, here: LauncherPlace): Fields {
+  const out: Fields = { name: link.name };
+  const place = link.template.startsWith('/')
+    ? toPlace(link.template, here.roots)
+    : null;
+  if (place) out.path = place;
+  else out.template = link.template;
+  if (link.openWith) {
+    const app = toPlace(link.openWith, here.roots);
+    if (app) out.openWith = app;
+    const bundle = link.openWithBundleId ?? here.bundleOf(link.openWith);
+    if (isBundleId(bundle)) out.openWithApp = bundle;
+  }
+  if (link.alias !== undefined) out.alias = link.alias;
+  if (link.icon !== undefined) out.icon = link.icon;
+  if (link.tags && link.tags.length > 0) out.tags = [...link.tags];
+  return out;
+}
+
+/**
+ * The quicklink a file holds, with this Mac's paths: its app found by its
+ * bundle id where that is installed here, else by its place. Null for one
+ * that isn't sound, as the launcher would refuse it from its own file. An
+ * alias is checked against no other: the part that takes it in drops one
+ * that clashes.
+ */
+export function quicklinkOf(
+  id: string,
+  value: Readonly<Fields>,
+  here: LauncherPlace,
+): Quicklink | null {
+  const { name, template, path, openWith, openWithApp, alias, icon, tags } =
+    value;
+  let target: unknown = template;
+  if (path !== undefined) {
+    target = fromPlace(path, here.roots);
+    if (target === null) return null;
+  }
+  const bundle = isBundleId(openWithApp) ? openWithApp : undefined;
+  // A place read from the folder is only ever an app, as an import of
+  // quicklinks allows: never any other file to be opened with.
+  const saved = openWith === undefined ? null : fromPlace(openWith, here.roots);
+  const app =
+    (bundle && here.appPath(bundle)) ||
+    (saved?.endsWith('.app') ? saved : null);
+  return readQuicklink(
+    {
+      id,
+      name,
+      template: target,
+      ...(app && { openWith: app }),
+      ...(app && bundle && { openWithBundleId: bundle }),
+      alias,
+      icon,
+      tags,
+    },
+    [],
+  );
+}
+
+// ---- Colour schemes
+
+/** One of the person's colour schemes as its file holds it. */
+export function schemeFile(scheme: Scheme): Fields {
+  const { id: _id, ...body } = scheme;
+  return plain(body);
+}
+
+/** The scheme a file holds; null for one that isn't sound, or whose id is
+ *  one of Offlane's own, which are never kept. */
+export function schemeOf(id: string, value: Readonly<Fields>): Scheme | null {
+  if (!isSchemeId(id) || isBuiltInScheme(id)) return null;
+  try {
+    return { id, ...schemeBodyOf(value) };
+  } catch {
+    return null;
+  }
+}
+
+// ---- Window layouts and their commands
+
+/** What a file in the layouts folder holds: a layout, or a command. */
+export type WindowSet =
+  | { of: 'layout'; layout: SavedLayout }
+  | { of: 'command'; command: CustomCommand };
+
+export function windowSetFile(set: WindowSet): Fields {
+  if (set.of === 'layout') {
+    const { id: _id, ...rest } = set.layout;
+    return plain({ of: 'layout', ...rest });
+  }
+  const { id: _id, ...rest } = set.command;
+  return plain({ of: 'command', ...rest });
+}
+
+/** The layout or command a file holds; null for one that isn't sound, or
+ *  of a sort this Offlane doesn't know. */
+export function windowSetOf(
+  id: string,
+  value: Readonly<Fields>,
+): WindowSet | null {
+  const { of, ...rest } = value;
+  if (of === 'layout') {
+    const [layout] = readWindowSets({ layouts: [{ ...rest, id }] }).layouts;
+    return layout ? { of, layout } : null;
+  }
+  if (of === 'command') {
+    const [command] = readWindowSets({ commands: [{ ...rest, id }] }).commands;
+    return command ? { of, command } : null;
+  }
+  return null;
+}
+
+// ---- Work session lists
+
+/** A work list as its file holds it. Lists are known by their names, so a
+ *  list's id is made from its name (see the core's part). */
+export const workListFile = (list: WorkList): Fields => plain(list);
+
+/** The list a file holds; null for one that isn't sound, or whose name
+ *  doesn't give its id, so two files can never hold one list. */
+export function workListOf(
+  id: string,
+  value: Readonly<Fields>,
+  idOf: (name: string) => string,
+): WorkList | null {
+  const [list] = readWorkSessions({ lists: [value] }).lists;
+  if (!list || idOf(list.name) !== id) return null;
+  return list;
+}
+
+// ---- Choices: one thing each
+
+/** The choices kept as one file each, by their ids. */
+export const CHOICES = [
+  'translate',
+  'characters',
+  'dictation-words',
+  'scheme-in-use',
+] as const;
+export type Choice = (typeof CHOICES)[number];
+
+export const isChoice = (id: unknown): id is Choice =>
+  (CHOICES as readonly unknown[]).includes(id);
+
+/** What the choices are taken from, and given back to. */
+export interface ChoicesKept {
+  translate: TranslateKept;
+  characters: CharacterKept;
+  words: readonly string[];
+  schemes: Pick<SchemeState, 'chosen' | 'appearance'>;
+}
+
+/**
+ * Each choice's file, for those that hold anything: one left as it starts
+ * has none, so a Mac that has never made it can't write over the one in the
+ * folder, and one emptied by the person has its file deleted.
+ */
+export function choiceFiles(kept: ChoicesKept): Map<Choice, Fields> {
+  const files = new Map<Choice, Fields>();
+  const { translate, characters, words, schemes } = kept;
+  if (translate.to !== undefined || translate.pairs.length > 0) {
+    files.set('translate', plain(translate));
+  }
+  if (
+    characters.recents.length > 0 ||
+    Object.keys(characters.own).length > 0 ||
+    characters.tone !== null
+  ) {
+    files.set('characters', plain(characters));
+  }
+  if (words.length > 0) files.set('dictation-words', { words: [...words] });
+  if (schemes.chosen !== DEFAULT_SCHEME_ID || schemes.appearance !== 'dark') {
+    files.set('scheme-in-use', {
+      chosen: schemes.chosen,
+      appearance: schemes.appearance,
+    });
+  }
+  return files;
+}
+
+/** What one choice's file holds, as it is kept; null for one that isn't
+ *  sound. `set` is the characters there are, for Character Finder's. */
+export function choiceOf(
+  id: Choice,
+  value: Readonly<Fields>,
+  set: () => CharacterSet,
+):
+  | { id: 'translate'; kept: TranslateKept }
+  | { id: 'characters'; kept: CharacterKept }
+  | { id: 'dictation-words'; kept: string[] }
+  | { id: 'scheme-in-use'; kept: Pick<SchemeState, 'chosen' | 'appearance'> }
+  | null {
+  switch (id) {
+    case 'translate':
+      return { id, kept: readTranslateKept(value) };
+    case 'characters':
+      return { id, kept: characterKept(value, set()) };
+    case 'dictation-words':
+      return isVocabulary(value.words) ? { id, kept: [...value.words] } : null;
+    case 'scheme-in-use': {
+      if (!isSchemeId(value.chosen)) return null;
+      // A set this Offlane doesn't know is shown as the usual one, and kept
+      // in the file as it was.
+      const appearance = readChoice(value.appearance, APPEARANCES, 'dark');
+      return { id, kept: { chosen: value.chosen, appearance } };
+    }
+  }
+}
+
+/** A choice's file as it reads back: what this Offlane makes of it. */
+export function choiceFile(
+  read: NonNullable<ReturnType<typeof choiceOf>>,
+): Fields {
+  switch (read.id) {
+    case 'translate':
+    case 'characters':
+      return plain(read.kept);
+    case 'dictation-words':
+      return { words: [...read.kept] };
+    case 'scheme-in-use':
+      return { chosen: read.kept.chosen, appearance: read.kept.appearance };
+  }
+}
