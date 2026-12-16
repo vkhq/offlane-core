@@ -24,6 +24,11 @@ import { quickJobActions, sizesSaid } from '../../shared/launcher/quickJobs';
 import { namedFacts, quickActions } from '../../shared/launcher/heldRows';
 import type { Launch } from '../../shared/launcher/launch';
 import { SessionStore } from '../../src/storage/sessions';
+import {
+  CLEARED_NOTE,
+  SPLIT_NOTE,
+  UNWRITABLE_NOTE,
+} from '../../src/tools/outputFolder';
 import { pastTense } from '../../shared/verbs';
 import type { Options, ToolJob } from '../../shared/tools';
 import { loadTools } from './toolLaunches';
@@ -185,6 +190,23 @@ describe('running', () => {
     ]);
     // It was there to be seen.
     assert.deepEqual(notes, []);
+  });
+
+  test('where it was saved and why is one sentence, said first', () => {
+    for (const [note, why] of [
+      [CLEARED_NOTE, 'so it isn’t deleted with the original.'],
+      [SPLIT_NOTE, 'as its files are in different folders.'],
+      [UNWRITABLE_NOTE, 'as Offlane can’t save beside the original.'],
+    ]) {
+      const { quick, end } = setup({ open: true });
+      quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
+      end('0', { status: 'done', note: `${note} It had no sound.` });
+      const [job] = quick.list();
+      assert.equal(
+        job.detail,
+        `Saved as 0-muted.mov in the Download Folder, ${why} It had no sound.`,
+      );
+    }
   });
 
   test('one begun before the queue answers isn’t said to be waiting', () => {

@@ -27,6 +27,7 @@ import {
   inFolder,
   outputFolder,
   SAVE_FOLDER_NAME,
+  savedWithNote,
   SPLIT_NOTE,
   UNWRITABLE_NOTE,
 } from '../../../src/tools/outputFolder';
@@ -245,6 +246,37 @@ describe('what a result moved to the save folder says', () => {
     assert.equal(
       CLEARED_NOTE,
       'Saved in the Download Folder, so it isn’t deleted with the original.',
+    );
+  });
+});
+
+describe('what was saved and why there, said together', () => {
+  test('one sentence instead of two', () => {
+    assert.equal(
+      savedWithNote('Saved as Capture.png (18 KB)', CLEARED_NOTE),
+      'Saved as Capture.png (18 KB) in the Download Folder, so it isn’t deleted with the original.',
+    );
+  });
+
+  test('first, ahead of anything else the note says', () => {
+    assert.equal(
+      savedWithNote(
+        'Saved as a.png',
+        `1 file failed. b.png: Not a picture. ${SPLIT_NOTE}`,
+      ),
+      'Saved as a.png in the Download Folder, as its files are in different folders. 1 file failed. b.png: Not a picture.',
+    );
+    assert.equal(
+      savedWithNote('Saved as a.png', `${UNWRITABLE_NOTE} Saved as PNG.`),
+      'Saved as a.png in the Download Folder, as Offlane can’t save beside the original. Saved as PNG.',
+    );
+  });
+
+  test('without such a note, as it was', () => {
+    assert.equal(savedWithNote('Saved as a.png'), 'Saved as a.png.');
+    assert.equal(
+      savedWithNote('Saved as a.png', 'It had no sound.'),
+      'Saved as a.png. It had no sound.',
     );
   });
 });

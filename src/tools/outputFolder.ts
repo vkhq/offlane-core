@@ -24,6 +24,25 @@ export const SPLIT_NOTE = `Saved in the ${SAVE_FOLDER_NAME}, as its files are in
 export const UNWRITABLE_NOTE = `Saved in the ${SAVE_FOLDER_NAME}, as Offlane can’t save beside the original.`;
 export const CLEARED_NOTE = `Saved in the ${SAVE_FOLDER_NAME}, so it isn’t deleted with the original.`;
 
+const FOLDER_NOTES = [SPLIT_NOTE, UNWRITABLE_NOTE, CLEARED_NOTE];
+
+/**
+ * What a run saved and its note, said together: "Saved as clip.mov (18 KB)
+ * in the Download Folder, so it isn’t deleted with the original." Where it
+ * went and why come first, in one sentence, so a line cut short still says
+ * where the file is; the rest of the note follows. `saved` is "Saved as"
+ * and the names, without a full stop.
+ */
+export function savedWithNote(saved: string, note?: string): string {
+  const where = FOLDER_NOTES.find((said) => note?.includes(said));
+  if (!note || !where) return [`${saved}.`, note].filter(Boolean).join(' ');
+  const rest = note
+    .split(where)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return [`${saved}${where.slice('Saved'.length)}`, ...rest].join(' ');
+}
+
 export interface FolderFacts {
   /** The job's inputs: paths of files, or links. */
   inputs: readonly string[];

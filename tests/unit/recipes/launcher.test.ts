@@ -858,7 +858,34 @@ describe('what a recipe does with its results, run from the launcher', () => {
     events.emit('run-updated', said);
     assert.equal(
       quick.job(card)?.detail,
-      `Saved as a small.mov. ${CLEARED_NOTE}`,
+      'Saved as a small.mov in the Download Folder, so it isn’t deleted with the original.',
+    );
+  });
+
+  test('where its results went is said before what failed', () => {
+    const events = new EventEmitter();
+    const chains: QuickChains = {
+      start: () => 'run1',
+      cancel: () => {},
+      on: (event, listener) => events.on(event, listener),
+    };
+    const { quick } = runs({ chains });
+    const card = quick.startRecipe(recipe(), {
+      paths: ['/v/a.mov', '/v/b.mov'],
+      label: '2 files',
+    });
+    events.emit(
+      'run-updated',
+      view({
+        files: 2,
+        results: ['/s/a small.mov'],
+        failed: [{ file: 'b.mov', step: 1, error: 'Not a video.' }],
+        note: CLEARED_NOTE,
+      }),
+    );
+    assert.equal(
+      quick.job(card)?.detail,
+      'Saved as a small.mov in the Download Folder, so it isn’t deleted with the original. 1 file failed. b.mov: Not a video.',
     );
   });
 

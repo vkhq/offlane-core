@@ -54,7 +54,7 @@ import {
 import type { Options, ToolJob } from '../../../shared/tools';
 import { pastTense, progressive } from '../../../shared/verbs';
 import type { RecipeStart } from '../../recipes/runner';
-import type { SavePlace } from '../../tools/outputFolder';
+import { type SavePlace, savedWithNote } from '../../tools/outputFolder';
 import type { QuickRecord } from './quickHistory';
 
 /** What it needs of the tools' queue. */
@@ -725,13 +725,14 @@ export class QuickRuns {
           : run.results.length > 0 || !failed
             ? 'done'
             : 'failed';
-    // What failed, then why the results were saved where they were.
+    // Why the results were saved where they were, then what failed: where
+    // they went is said first, so a line cut short still says it.
     const note =
       [
+        status === 'done' ? run.note : undefined,
         failed && status === 'done'
           ? `${filesOf(run.failed.length)} failed. ${failed.file}: ${failed.error}`
           : undefined,
-        status === 'done' ? run.note : undefined,
       ]
         .filter(Boolean)
         .join(' ') || undefined;
@@ -1115,15 +1116,15 @@ function showEnded(batch: Batch): Shown {
     const [only] = ended;
     return {
       title: `${words.done} ${only.input}`,
-      detail: [
-        // A run can end with nothing to save (already as small as it gets),
-        // and its note says why.
-        batch.outputs.length > 0 &&
-          `Saved as ${batch.outputs.map((file) => path.basename(file)).join(', ')}${sizes ? ` (${sizes})` : ''}.`,
-        only.note,
-      ]
-        .filter(Boolean)
-        .join(' '),
+      // A run can end with nothing to save (already as small as it gets),
+      // and its note says why.
+      detail:
+        batch.outputs.length > 0
+          ? savedWithNote(
+              `Saved as ${batch.outputs.map((file) => path.basename(file)).join(', ')}${sizes ? ` (${sizes})` : ''}`,
+              only.note,
+            )
+          : (only.note ?? ''),
       state: 'done',
       progress: null,
     };
