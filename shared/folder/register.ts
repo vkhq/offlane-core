@@ -231,6 +231,9 @@ export const LAUNCHER_FIELDS = {
   quicklinkHolds: never(
     'Quicklinks from a folder that wait to be approved, on each Mac',
   ),
+  quicklinksFromFolder: never(
+    'Which quicklinks came from a folder, on each Mac',
+  ),
 } as const satisfies Record<string, Placement | Split>;
 
 // --- launcher/folder-rules -----------------------------------------------------

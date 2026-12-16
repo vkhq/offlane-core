@@ -632,7 +632,7 @@ import { type IndexerDeps, ScreenshotIndexer } from './screenshots/indexer';
 import { watchFolder } from './screenshots/watch';
 import { type ReadPicture, ReadQueue } from './screenshots/queue';
 import { pictureReader } from './screenshots/read';
-import { type LauncherShown, LauncherStore } from './store';
+import { type FolderGuard, type LauncherShown, LauncherStore } from './store';
 import { createLauncherUsage, type LauncherUsageDeps } from './usage';
 import { Views } from './views';
 import { actionsFor, LEARN_MS, launcherPaths } from './windowActions';
@@ -1003,8 +1003,10 @@ export interface LauncherService {
   recipes: RecipeStore;
   /** Lists quicklinks, colour schemes, window layouts and work lists from
    *  `shown` from now, or from the store again with null: the Offlane
-   *  folder's part holds back what it takes in until it is all in. */
-  listFrom(shown: LauncherShown | null): void;
+   *  folder's part holds back what it takes in until it is all in. With
+   *  `guard`, a quicklink taken in from the folder is refused as it opens
+   *  if it leads into the folder. */
+  listFrom(shown: LauncherShown | null, guard?: FolderGuard | null): void;
   /** Runs recipes, and the two steps "Do the same again" runs. */
   recipeRuns: RecipeRunner;
   /** Projects, kept beside the launcher's database, and what opens and
@@ -1313,6 +1315,8 @@ export function createLauncherService(
   /** What lists quicklinks, schemes, layouts and work lists, where that
    *  isn't the store itself. */
   let shown: LauncherShown | null = null;
+  /** The Offlane folder's guard, while a folder is in use. */
+  let folderGuard: FolderGuard | null = null;
   // The second ↵ takes as long as the person chose.
   setConfirmTime(store.getSettings().confirmSeconds * 1000);
 
@@ -1910,6 +1914,7 @@ export function createLauncherService(
     held: (id) => store.quicklinkHold(id) !== undefined,
     listed: () => (shown ?? store).quicklinks(),
     approve: (id) => store.approveQuicklink(id),
+    folder: () => folderGuard,
     aliasTaken: (alias) =>
       Object.values(store.bindings()).some((binding) =>
         sameAlias(binding.alias, alias),
@@ -5776,8 +5781,9 @@ export function createLauncherService(
     start,
     screenJoined,
     store,
-    listFrom: (next) => {
+    listFrom: (next, guard = null) => {
       shown = next;
+      folderGuard = guard;
     },
     apps: () => apps,
     isOn: () => on,

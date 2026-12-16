@@ -901,6 +901,11 @@ describe('quicklinks from the folder that would run something', () => {
       template: 'https://e.test',
       openWithApp: 'com.example.S',
     });
+    // A default that fills in a second name for the folder.
+    await putFile('quicklink', 'f7', {
+      name: 'H',
+      template: '~/{argument name="a" default="Desk"}/data/x.pdf',
+    });
     await putFile('quicklink', 'ok1', { name: 'G', template: '~/Docs/x.pdf' });
     const two = await run(bob, { disk });
     await two.settle();
@@ -910,9 +915,34 @@ describe('quicklinks from the folder that would run something', () => {
     );
     // Outside the folder, a file is taken in, and held.
     assert.ok(two.store.quicklinkHold('ok1'));
+    // And known as the folder's, so it is looked at again as it opens,
+    // by the same guard: by what the disk says each path is.
+    assert.equal(two.store.quicklinkFromFolder('ok1'), true);
+    two.store.saveQuicklink({ id: 'mine1', name: 'M', template: '~/x' });
+    assert.equal(two.kinds.guard.fromFolder('mine1'), false);
+    assert.equal(two.kinds.guard.fromFolder('ok1'), true);
+    assert.equal(
+      await two.kinds.guard.leadsIntoFolder(`${VOL}/anything/x.pdf`),
+      true,
+    );
+    assert.equal(
+      await two.kinds.guard.leadsIntoFolder(
+        path.join(bob.home, 'Desk', 'new', 'x.pdf'),
+      ),
+      true,
+    );
+    assert.equal(
+      await two.kinds.guard.leadsIntoFolder(
+        path.join(bob.home, 'Docs', 'x.pdf'),
+      ),
+      false,
+    );
+    // Deleted, it is no longer known as the folder's.
+    two.store.removeQuicklink('ok1');
+    assert.equal(two.store.quicklinkFromFolder('ok1'), false);
   });
 
-  test('what is held stays held through a backup brought back', async () => {
+  test('what is held, and what came from the folder, stays so through a backup brought back', async () => {
     const bob = mac('bob', null);
     await putFile('quicklink', 'r1', {
       name: 'Run',
@@ -923,8 +953,10 @@ describe('quicklinks from the folder that would run something', () => {
     assert.ok(two.store.quicklinkHold('r1'));
     const backup = two.store.backup();
     assert.ok(!JSON.stringify(backup).includes('quicklinkHolds'));
+    assert.ok(!JSON.stringify(backup).includes('quicklinksFromFolder'));
     two.store.restore(backup, false);
     assert.ok(two.store.quicklinkHold('r1'));
+    assert.ok(two.store.quicklinkFromFolder('r1'));
   });
 });
 

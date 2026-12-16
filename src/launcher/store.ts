@@ -231,6 +231,9 @@ export interface LauncherData {
    *  by id: the SHA-256 of what would run. Each opens only once the person
    *  approves it on this Mac, which takes it out. */
   quicklinkHolds?: Record<string, string>;
+  /** Quicklinks taken in from the Offlane folder, by id: each is refused
+   *  as it opens if it leads into the folder, approved or not. */
+  quicklinksFromFolder?: string[];
 }
 
 export interface Pins {
@@ -347,6 +350,15 @@ export type KeptPart =
   | 'settings'
   | 'all';
 export type KeptListener = (part: KeptPart, how: 'edit' | 'replace') => void;
+
+/** What the launcher asks of the Offlane folder as a quicklink opens. */
+export interface FolderGuard {
+  /** Whether the link was taken in from the Offlane folder. */
+  fromFolder(id: string): boolean;
+  /** Whether an absolute path is the folder or inside it, as the disk
+   *  knows it, whatever name leads there. */
+  leadsIntoFolder(at: string): Promise<boolean>;
+}
 
 /** What the launcher lists of the things the Offlane folder also keeps.
  *  While a folder is being taken in, its things wait here until they are
@@ -725,6 +737,24 @@ export class LauncherStore {
     return Object.hasOwn(holds, id) ? holds[id] : undefined;
   }
 
+  /** Whether a link was taken in from the Offlane folder. */
+  quicklinkFromFolder(id: string): boolean {
+    return this.data.quicklinksFromFolder?.includes(id) ?? false;
+  }
+
+  /** Marks a link as taken in from the Offlane folder, before it is kept.
+   *  Written at once, as a hold is. */
+  markFromFolder(id: string): void {
+    if (this.quicklinkFromFolder(id)) return;
+    const marked = [...(this.data.quicklinksFromFolder ?? []), id];
+    this.data = {
+      ...this.data,
+      quicklinksFromFolder: marked.slice(-MAX_QUICKLINKS * 2),
+    };
+    this.file.write(this.data);
+    this.file.flush();
+  }
+
   /** Holds a link until it is approved on this Mac. Written at once, so
    *  it is never opened unasked after a stop. */
   holdQuicklink(id: string, hash: string): void {
@@ -748,10 +778,14 @@ export class LauncherStore {
   /** Deletes a link, and what use taught of it. */
   removeQuicklink(id: string): void {
     const { [id]: _held, ...holds } = this.data.quicklinkHolds ?? {};
+    const marked = this.data.quicklinksFromFolder;
     this.data = {
       ...this.data,
       quicklinks: this.data.quicklinks.filter((link) => link.id !== id),
       ...(this.data.quicklinkHolds && { quicklinkHolds: holds }),
+      ...(marked && {
+        quicklinksFromFolder: marked.filter((one) => one !== id),
+      }),
     };
     this.saveBinding(quicklinkItemId(id), {});
     this.forget(quicklinkItemId(id));
@@ -1012,6 +1046,7 @@ export class LauncherStore {
       jobs: _jobs,
       scriptApprovals: _approvals,
       quicklinkHolds: _holds,
+      quicklinksFromFolder: _fromFolder,
       scriptKey: _key,
       displays: _displays,
       idleCloser: _idleCloser,
@@ -1051,6 +1086,7 @@ export class LauncherStore {
       held,
       workSessions,
       quicklinkHolds: holds,
+      quicklinksFromFolder: fromFolder,
     } = this.data;
     this.data = {
       ...read,
@@ -1071,6 +1107,9 @@ export class LauncherStore {
     // What waits for approval here stays held, whatever a backup says.
     if (holds === undefined) delete this.data.quicklinkHolds;
     else this.data.quicklinkHolds = holds;
+    // And what came from the folder is still known to have.
+    if (fromFolder === undefined) delete this.data.quicklinksFromFolder;
+    else this.data.quicklinksFromFolder = fromFolder;
     this.file.write(this.data);
     this.file.flush();
     this.tell('all', 'replace');
@@ -1581,6 +1620,16 @@ export function readLauncherData(read: unknown): LauncherData {
     data.quicklinkHolds = Object.fromEntries(
       holds.slice(-MAX_QUICKLINKS),
     ) as Record<string, string>;
+  }
+  if (Array.isArray(read.quicklinksFromFolder)) {
+    data.quicklinksFromFolder = [
+      ...new Set(
+        read.quicklinksFromFolder.filter(
+          (id): id is string =>
+            typeof id === 'string' && /^[a-z0-9-]{1,64}$/.test(id),
+        ),
+      ),
+    ].slice(-MAX_QUICKLINKS * 2);
   }
   if (
     typeof read.scriptKey === 'string' &&

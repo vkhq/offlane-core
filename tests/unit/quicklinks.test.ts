@@ -3,17 +3,21 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
 import { NO_BROWSER, type TabAnswer } from '../../src/launcher/browserTab';
 import { Quicklinks } from '../../src/launcher/features/quicklinks';
-import { LauncherStore } from '../../src/launcher/store';
+import { DISK, type DiskLook, reachesFolder } from '../../src/folder/reach';
+import { type FolderGuard, LauncherStore } from '../../src/launcher/store';
 import { Views } from '../../src/launcher/views';
 import {
   automaticIcon,
@@ -240,6 +244,8 @@ function setup(...links: Quicklink[]) {
   const views = new Views((patch) => patches.push(patch));
   /** Links still being taken in from the Offlane folder: not listed. */
   const hidden = new Set<string>();
+  /** The Offlane folder's guard, once one is in use. */
+  const folder: { guard: FolderGuard | null } = { guard: null };
   const quicklinks = new Quicklinks({
     store,
     views,
@@ -273,6 +279,7 @@ function setup(...links: Quicklink[]) {
     },
     held: (id) => store.quicklinkHold(id) !== undefined,
     listed: () => store.quicklinks().filter(({ id }) => !hidden.has(id)),
+    folder: () => folder.guard,
     approve: (id) => store.approveQuicklink(id),
     chooseFile: async () => chosen.file,
     chooseImport: async () => chosen.file,
@@ -294,6 +301,7 @@ function setup(...links: Quicklink[]) {
   return {
     store,
     hidden,
+    folder,
     done,
     patches,
     quicklinks,
@@ -342,7 +350,11 @@ describe('opening', () => {
     const asked = await quicklinks.open('x', {}, '', 'panel');
     assert.equal(asked.kind, 'done');
     assert.equal((asked as { confirm?: boolean }).confirm, true);
-    assert.match(String((asked as { toast?: string }).toast), /↵ again/);
+    // It says what it opens, and in what.
+    assert.equal(
+      (asked as { toast?: string }).toast,
+      `“X” came from the Offlane folder and opens https://e.com/ in ${path.basename(dir)}: press ↵ again to trust it and open it`,
+    );
     assert.deepEqual(done, []);
     assert.ok(store.quicklinkHold('x'));
     // The second ↵ approves it, here, and opens it.
@@ -355,16 +367,29 @@ describe('opening', () => {
     assert.equal(done.length, 4);
   });
 
-  test('a held one asks before Tab fills it in too', async () => {
-    const { quicklinks, store, done } = setup(
-      link('https://e.com/{query}', { openWith: dir }),
+  test('a held one asks once Tab has filled it in, saying where it goes', async () => {
+    const { quicklinks, store, done, submit } = setup(
+      link(`${path.dirname(dir)}/{query}`),
     );
     store.holdQuicklink('x', 'b'.repeat(64));
-    const asked = (await quicklinks.fillIn('x', {}, 'panel')) as {
+    const form = await quicklinks.fillIn('x', {}, 'panel');
+    assert.deepEqual(done, []);
+    const asked = (await submit(form, { arg0: path.basename(dir) })) as {
       confirm?: boolean;
+      toast?: string;
     };
     assert.equal(asked.confirm, true);
+    // The path as filled in, not only the link's name.
+    assert.ok(asked.toast?.includes(`opens ${dir}:`), String(asked.toast));
     assert.deepEqual(done, []);
+    assert.ok(store.quicklinkHold('x'));
+    // Filled in another way, it asks again: what was asked about isn't
+    // what would open.
+    const other = await quicklinks.fillIn('x', {}, 'panel');
+    const again = (await submit(other, { arg0: 'elsewhere' })) as {
+      confirm?: boolean;
+    };
+    assert.equal(again.confirm, true);
     assert.ok(store.quicklinkHold('x'));
   });
 
@@ -1296,5 +1321,140 @@ describe('the browser’s tab', () => {
       await assert.rejects(quicklinks.formFromTab(), /can’t be kept/);
     }
     assert.deepEqual(store.quicklinks(), []);
+  });
+});
+
+describe('a quicklink from the Offlane folder, as it opens', () => {
+  // A home with an Offlane folder in it, and a file there and beside it.
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'guard-')));
+  after(() => rmSync(home, { recursive: true, force: true }));
+  const root = path.join(home, 'Offlane');
+  mkdirSync(path.join(root, 'data'), { recursive: true });
+  writeFileSync(path.join(root, 'data', 'x.pdf'), 'pdf');
+  mkdirSync(path.join(root, 'Bad.app'));
+  mkdirSync(path.join(home, 'Docs'));
+  writeFileSync(path.join(home, 'Docs', 'x.pdf'), 'pdf');
+  // A second name for the home, so for the folder's parent.
+  symlinkSync(home, path.join(home, 'Again'));
+  symlinkSync(root, path.join(home, 'Desk'));
+  const VOL = '/.vol/7/9';
+
+  /** A guard over this folder; with a disk whose paths aren't followed
+   *  by `realpath`, as a firmlink's aren't, and that knows `/.vol`. */
+  const guardFor = (marked: Set<string>, firm = false): FolderGuard => {
+    const disk: DiskLook = firm
+      ? {
+          realpath: async (at) => at,
+          stat: async (at) => {
+            if (at === VOL) return stat(root, { bigint: true });
+            if (at.startsWith('/.vol')) throw new Error('none');
+            return stat(at, { bigint: true });
+          },
+        }
+      : DISK;
+    return {
+      fromFolder: (id) => marked.has(id),
+      leadsIntoFolder: (at) => reachesFolder(at, root, disk),
+    };
+  };
+
+  const tryOpen = async (
+    template: string,
+    args: Record<string, string> = {},
+    more: Partial<Quicklink> = {},
+    { firm = false, fromFolder = true } = {},
+  ) => {
+    const made = setup(link(template, more));
+    made.folder.guard = guardFor(new Set(fromFolder ? ['x'] : []), firm);
+    try {
+      await made.quicklinks.open('x', args, '', 'panel');
+      return made.done.slice(1);
+    } catch (error) {
+      assert.deepEqual(made.done, [], template);
+      return (error as Error).message;
+    }
+  };
+  const REFUSED =
+    'That quicklink leads into the Offlane folder, so it isn’t opened';
+
+  test('every way a template can lead into the folder is refused', async () => {
+    const cases: [string, Record<string, string>, Partial<Quicklink>?][] = [
+      [`${root}/data/x.pdf`, {}],
+      [`file://${root}/data/x.pdf`, {}],
+      [`file://localhost${encodeURI(root)}/data/x.pdf`, {}],
+      // A lone `{`, which is no placeholder and stays as it is.
+      [`${home}/{/../Offlane/data/x.pdf`, {}],
+      [`${home}/Docs/{query}/../../Offlane/data/x.pdf`, { query: 'a' }],
+      // Filled in to make the folder's name.
+      [`${home}/Off{query}/data/x.pdf`, { query: 'lane' }],
+      [`${home}/{query}/data/x.pdf`, { query: 'Offlane' }],
+      [`${home}/{query}`, { query: 'Offlane/data/x.pdf' }],
+      [`${home}/Docs/{query}`, { query: '../Offlane/data/x.pdf' }],
+      // Defaults side by side.
+      [
+        `${home}/{argument name="a" default="Off"}{argument name="b" default="lane"}/data/x.pdf`,
+        {},
+      ],
+      // A cut name through a second name for its parent.
+      [`${home}/Again/Off{query}`, { query: 'lane/data/x.pdf' }],
+      [`${home}/Desk/data/x.pdf`, {}],
+      // Whatever the case: the disk is asked, not the text.
+      [`${home}/Desk/DATA/../data/x.pdf`, {}],
+      // An app inside the folder, for a link outside it.
+      [`${home}/Docs/x.pdf`, {}, { openWith: path.join(root, 'Bad.app') }],
+      ['https://e.test', {}, { openWith: path.join(root, 'Bad.app') }],
+    ];
+    for (const [template, args, more] of cases) {
+      assert.equal(await tryOpen(template, args, more), REFUSED, template);
+    }
+  });
+
+  test('a firmlink and a `/.vol` path are refused by what the disk says', async () => {
+    for (const template of [
+      `${home}/Desk/data/x.pdf`,
+      `${home}/Again/Offlane/data/x.pdf`,
+      `${VOL}/data/x.pdf`,
+      `file://${VOL}/data/x.pdf`,
+      `${home}/{query}`,
+    ]) {
+      const args = { query: 'Desk/data/x.pdf' };
+      assert.equal(
+        await tryOpen(template, args, {}, { firm: true }),
+        REFUSED,
+        template,
+      );
+    }
+  });
+
+  test('one outside the folder opens, as does one made on this Mac', async () => {
+    assert.deepEqual(await tryOpen(`${home}/Docs/x.pdf`), [
+      `${home}/Docs/x.pdf`,
+    ]);
+    assert.deepEqual(
+      await tryOpen(`${home}/{query}`, { query: 'Docs/x.pdf' }),
+      [`${home}/Docs/x.pdf`],
+    );
+    // Made here: what it opens is the person's own choice.
+    assert.deepEqual(
+      await tryOpen(`${root}/data/x.pdf`, {}, {}, { fromFolder: false }),
+      [`${root}/data/x.pdf`],
+    );
+  });
+
+  test('refused even once approved, and before it is asked about', async () => {
+    const made = setup(link(`${home}/Desk/data/x.pdf`));
+    made.folder.guard = guardFor(new Set(['x']));
+    made.store.holdQuicklink('x', 'd'.repeat(64));
+    // Not asked about: refused before the approval is.
+    await assert.rejects(
+      made.quicklinks.open('x', {}, '', 'panel'),
+      /leads into the Offlane folder/,
+    );
+    made.store.approveQuicklink('x');
+    await assert.rejects(
+      made.quicklinks.open('x', {}, '', 'panel'),
+      /leads into the Offlane folder/,
+    );
+    assert.deepEqual(made.done, []);
   });
 });

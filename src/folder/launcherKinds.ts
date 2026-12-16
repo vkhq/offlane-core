@@ -20,8 +20,6 @@
 //
 // No Electron import: everything is passed in, so tests run under Node.
 import { createHash } from 'node:crypto';
-import { realpath, stat } from 'node:fs/promises';
-import path from 'node:path';
 
 import type { Fields } from '../../shared/folder/envelope';
 import { isItemId, type Kind } from '../../shared/folder/kinds';
@@ -31,7 +29,7 @@ import {
   choiceFiles,
   choiceOf,
   CHOICES,
-  inFolder,
+  defaultTargets,
   isChoice,
   type LauncherPlace,
   quicklinkFile,
@@ -61,9 +59,15 @@ import { DEFAULT_SCHEME_ID } from '../../shared/launcher/schemeBuiltIns';
 import type { SchemeState } from '../../shared/launcher/schemeList';
 import type { WorkList } from '../../shared/launcher/workSessions';
 import type { WindowSets } from '../../shared/windows/saved';
-import type { KeptPart, LauncherShown, LauncherStore } from '../launcher/store';
+import type {
+  FolderGuard,
+  KeptPart,
+  LauncherShown,
+  LauncherStore,
+} from '../launcher/store';
 import type { ListedKind, SearchList } from './inStep';
 import { readNote, writeNote } from './noteFile';
+import { DISK, type DiskLook, reachesFolder } from './reach';
 import { filePath, type WorkingItem } from './saver';
 
 /** The kinds this part brings, in the order they join: the colour schemes
@@ -87,6 +91,8 @@ export type LauncherKindsStore = Pick<
   | 'quicklinkHold'
   | 'holdQuicklink'
   | 'approveQuicklink'
+  | 'quicklinkFromFolder'
+  | 'markFromFolder'
   | 'schemes'
   | 'saveSchemes'
   | 'windowSets'
@@ -125,25 +131,7 @@ export interface LauncherKindsDeps {
   disk?: DiskLook;
 }
 
-/** What a file or folder is, as the disk says: which disk, and which
- *  thing on it, whatever path leads there. */
-export interface DiskEntry {
-  dev: bigint;
-  ino: bigint;
-  isFile(): boolean;
-  isDirectory(): boolean;
-}
-
-/** Looking at the disk: following every link, as opening does. */
-export interface DiskLook {
-  realpath(at: string): Promise<string>;
-  stat(at: string): Promise<DiskEntry>;
-}
-
-const DISK: DiskLook = {
-  realpath: (at) => realpath(at),
-  stat: (at) => stat(at, { bigint: true }),
-};
+export type { DiskLook } from './reach';
 
 /** The note of when each item last changed, in the notes folder. */
 export const TIMES_FILE = 'launcher-times.json';
@@ -188,32 +176,6 @@ const runHash = (link: Quicklink): string =>
       'utf8',
     )
     .digest('hex');
-
-/** `at` and every folder above it, deepest first. */
-function andAbove(at: string): string[] {
-  const all = [at];
-  for (let up = path.dirname(at); up !== all.at(-1); up = path.dirname(up)) {
-    all.push(up);
-  }
-  return all;
-}
-
-/** The real path of `at`: its deepest part that is there with every link
- *  followed, and the rest as it is. */
-async function realPathOf(disk: DiskLook, at: string): Promise<string> {
-  const rest: string[] = [];
-  let here = at;
-  for (;;) {
-    try {
-      return path.join(await disk.realpath(here), ...rest.reverse());
-    } catch {
-      const up = path.dirname(here);
-      if (up === here) return at;
-      rest.push(path.basename(here));
-      here = up;
-    }
-  }
-}
 
 export class LauncherKinds {
   readonly #deps: LauncherKindsDeps;
@@ -499,6 +461,9 @@ export class LauncherKinds {
           // dropped, as the launcher does with its own file.
           const kept = link && readQuicklink(link, others);
           if (!kept) throw new Error('A quicklink couldn’t be kept.');
+          // Known as the folder's before it is kept: as it opens, it is
+          // refused if it leads into the folder, however it got there.
+          store.markFromFolder(kept.id);
           this.#holdIfRuns(kept, runs);
           store.saveQuicklink(kept);
           break;
@@ -562,44 +527,20 @@ export class LauncherKinds {
   /** Whether a link's target, or its app, is inside the Offlane folder
    *  once every link on the way is followed. */
   async #landsInFolder(link: Quicklink): Promise<boolean> {
-    const { folder } = this.#deps.roots();
+    const roots = this.#deps.roots();
+    const { folder } = roots;
     if (folder === null) return false;
-    const disk = this.#disk;
-    const realFolder = await realPathOf(disk, folder);
-    // The folder as the disk knows it: a path that reaches it by any other
-    // name (a firmlink, `/.vol`, a link, another case) is the same thing.
-    const folderIs = await disk.stat(folder).catch(() => null);
     const paths: { path: string; partial: boolean }[] = [];
-    const where = targetPath(link.template, this.#deps.roots());
+    const where = targetPath(link.template, roots);
     if (where === 'unreadable') return true;
     if (where !== 'none') paths.push(where);
     if (link.openWith) paths.push({ path: link.openWith, partial: false });
+    // As it would open with nothing typed: each default, and each option.
+    const filled = defaultTargets(link.template, roots);
+    if (filled === null) return true;
+    paths.push(...filled.map((at) => ({ path: at, partial: false })));
     for (const { path: at, partial } of paths) {
-      if (inFolder(at, folder, partial)) return true;
-      // A part cut short isn't a name on the disk: its folder is followed.
-      const whole = partial ? path.dirname(at) : at;
-      const realWhole = await realPathOf(disk, whole);
-      const real = partial
-        ? path.join(realWhole, path.basename(at))
-        : realWhole;
-      if (
-        inFolder(real, realFolder, partial) ||
-        inFolder(real, folder, partial)
-      ) {
-        return true;
-      }
-      if (!folderIs) continue;
-      // The deepest part that is there, and each folder above it, by the
-      // path given and by the path the disk gives back.
-      for (const each of new Set([
-        ...andAbove(whole),
-        ...andAbove(realWhole),
-      ])) {
-        const found = await disk.stat(each).catch(() => null);
-        if (found && found.dev === folderIs.dev && found.ino === folderIs.ino) {
-          return true;
-        }
-      }
+      if (await reachesFolder(at, folder, this.#disk, partial)) return true;
     }
     return false;
   }
@@ -654,6 +595,15 @@ export class LauncherKinds {
       store.holdQuicklink(link.id, hash);
     }
   }
+
+  /** What the launcher asks as a link from the folder opens. */
+  readonly guard: FolderGuard = {
+    fromFolder: (id) => this.#deps.store.quicklinkFromFolder(id),
+    leadsIntoFolder: async (at) => {
+      const { folder } = this.#deps.roots();
+      return folder !== null && reachesFolder(at, folder, this.#disk);
+    },
+  };
 
   // ---- What the launcher shows
 

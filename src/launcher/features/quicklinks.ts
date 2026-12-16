@@ -60,7 +60,7 @@ import type {
 import { NO_BROWSER, type TabAnswer, tabRefused } from '../browserTab';
 import type { AppEntry } from '../providers/apps';
 import { iconKey } from '../providers/icons';
-import type { LauncherStore } from '../store';
+import type { FolderGuard, LauncherStore } from '../store';
 import type { Views } from '../views';
 
 export interface QuicklinkDeps {
@@ -109,6 +109,9 @@ export interface QuicklinkDeps {
    *  Mac before it opens, and approving it. */
   held?: (id: string) => boolean;
   approve?: (id: string) => void;
+  /** The Offlane folder's guard, while a folder is in use: a link taken
+   *  in from it never opens anything inside it. */
+  folder?: () => FolderGuard | null;
 }
 
 /** Where a run came from: a press in the panel, a hotkey or a link. */
@@ -162,8 +165,7 @@ export class Quicklinks {
     from: RunFrom = 'link',
   ): Promise<RunResult> {
     const link = this.need(id);
-    const asked = this.trust(link, from);
-    if (asked) return asked;
+    this.refuseUnasked(link, from);
     const { missing } = fill(link.template, await this.context(link, args), {
       encode: 'none',
     });
@@ -179,35 +181,52 @@ export class Quicklinks {
     from: RunFrom = 'link',
   ): Promise<RunResult> | RunResult {
     const link = this.need(id);
-    const asked = this.trust(link, from);
-    if (asked) return asked;
+    this.refuseUnasked(link, from);
     const specs = argumentsOf(link.template);
     return specs.length > 0
       ? this.ask(link, specs, args)
       : this.go(link, {}, '');
   }
 
+  /** A link from the Offlane folder that isn't approved on this Mac yet
+   *  is asked about only in the panel. From a hotkey or a link there is
+   *  nowhere to ask, so it is refused, as an unapproved script is. */
+  private refuseUnasked(link: Quicklink, from: RunFrom): void {
+    if (from === 'panel' || !this.deps.held?.(link.id)) return;
+    throw new Error(`Open ${link.name} from the launcher first, to approve it`);
+  }
+
   /** Asks about a link from the Offlane folder that isn't approved on
-   *  this Mac yet: the second ↵ in the panel approves it, here only. From
-   *  a hotkey or a link there is nowhere to ask, so it is refused, as an
-   *  unapproved script is. Null once it may open. */
-  private trust(link: Quicklink, from: RunFrom): RunDone | null {
+   *  this Mac yet, saying what it opens, as filled in now: the second ↵
+   *  approves it, here only. Null once it may open. */
+  private trust(link: Quicklink, opens: string): RunDone | null {
     if (!this.deps.held?.(link.id)) return null;
-    if (from !== 'panel') {
-      throw new Error(
-        `Open ${link.name} from the launcher first, to approve it`,
-      );
-    }
-    if (!this.approval.ask(`approve ${link.id}`)) {
+    const app = link.openWith ? path.basename(link.openWith, '.app') : null;
+    const what = app ? `${opens} in ${app}` : opens;
+    if (!this.approval.ask(`approve ${link.id} ${what}`)) {
       return {
         kind: 'done',
         hide: false,
         confirm: true,
-        toast: `“${link.name}” came from the Offlane folder: press ↵ again to trust it and open it`,
+        toast: `“${link.name}” came from the Offlane folder and opens ${what}: press ↵ again to trust it and open it`,
       };
     }
     this.deps.approve?.(link.id);
     return null;
+  }
+
+  /** Refuses a link from the Offlane folder whose path, or app, leads into
+   *  the folder as the disk knows it, however it was filled in or named. */
+  private async guard(link: Quicklink, paths: string[]): Promise<void> {
+    const folder = this.deps.folder?.();
+    if (!folder?.fromFolder(link.id)) return;
+    for (const at of paths) {
+      if (await folder.leadsIntoFolder(at)) {
+        throw new Error(
+          'That quicklink leads into the Offlane folder, so it isn’t opened',
+        );
+      }
+    }
   }
 
   /** The links as they are listed: one taken in from the Offlane folder
@@ -306,13 +325,15 @@ export class Quicklinks {
       // A path isn't a link: what goes in it is as it is.
       encode: kind === 'path' ? 'none' : 'url',
     });
-    if (link.openWith && !(await exists(link.openWith))) {
-      const app = path.basename(link.openWith, '.app');
-      throw new Error(`${app} isn’t installed any more`);
-    }
+    const apps = link.openWith ? [link.openWith] : [];
     let run: () => Promise<void>;
     if (kind === 'path' || kind === 'file') {
       const target = this.pathOf(text, kind);
+      // Where it lands as it opens is what counts, whatever its template.
+      await this.guard(link, [target, ...apps]);
+      const asked = this.trust(link, target);
+      if (asked) return asked;
+      await this.appThere(link);
       if (!(await exists(target))) {
         throw new Error(`There’s nothing at ${target}`);
       }
@@ -323,6 +344,10 @@ export class Quicklinks {
       };
     } else if (kind === 'web' || kind === 'other') {
       const url = new URL(text).href;
+      await this.guard(link, apps);
+      const asked = this.trust(link, url);
+      if (asked) return asked;
+      await this.appThere(link);
       if (kind === 'other' && !link.openWith && !(await deps.hasHandler(url))) {
         throw new Error(`No app here opens ${new URL(url).protocol} links`);
       }
@@ -333,6 +358,14 @@ export class Quicklinks {
     await run();
     deps.store.recordUse(quicklinkItemId(link.id), typed, 1);
     return { kind: 'done', hide: true };
+  }
+
+  /** Throws, in plain words, if the app it opens in has gone. */
+  private async appThere(link: Quicklink): Promise<void> {
+    if (link.openWith && !(await exists(link.openWith))) {
+      const app = path.basename(link.openWith, '.app');
+      throw new Error(`${app} isn’t installed any more`);
+    }
   }
 
   private pathOf(text: string, kind: 'path' | 'file'): string {
