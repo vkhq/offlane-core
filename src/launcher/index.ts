@@ -253,6 +253,7 @@ import { QuickRuns } from './features/quickrun';
 import { Quicklinks } from './features/quicklinks';
 import { ScriptCommands } from './features/scripts';
 import { FolderScripts } from '../folder/scripts';
+import type { ListedScripts } from '../folder/inStep';
 import { Snippets } from './features/snippets';
 import { TypedExpansions } from './features/expansions';
 import { Pad } from '../pad/pages';
@@ -1210,6 +1211,9 @@ export interface LauncherService {
   clearClipboard(): Promise<void>;
   /** Stops every script running, and what each started: on quit. */
   stopScripts(): void;
+  /** Scripts as they join the Offlane folder's keeping in step: read
+   *  again from `support/scripts` at each comparison. */
+  scriptsInFolder: ListedScripts;
   /** Stops what it runs on its own, as the core shuts down: scheduled
    *  waits, the clipboard watcher and the database it writes to, the app
    *  index's watchers, and scripts. What it keeps stays as it is. */
@@ -6218,6 +6222,10 @@ export function createLauncherService(
     },
     clearClipboard,
     stopScripts: () => scripts.killAll(),
+    scriptsInFolder: {
+      read: async () => (on ? scripts.readFolder() : null),
+      ids: () => scripts.ids(),
+    },
     stop: () => {
       scheduler.stop();
       // Nothing paused or slowed by Offlane stays so once it has gone.

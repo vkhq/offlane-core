@@ -73,6 +73,7 @@ import type {
   ScoredItem,
 } from '../../../shared/launcher/types';
 import type { DetailView, FormField } from '../../../shared/launcher/views';
+import type { ScriptsHeld } from '../../folder/saver';
 import { scriptIdOfPlace } from '../../folder/scripts';
 import type { Learnt } from '../search';
 import type { Views } from '../views';
@@ -121,6 +122,17 @@ interface Script {
   meta: ScriptMeta;
   /** The program its first line names, if any. */
   interpreter: string | null;
+}
+
+/** One entry of the folder, as it was checked. */
+type Checked = Script | 'folder' | 'plain' | 'unusable';
+
+/** What one reading of the folder found: the commands, every file by
+ *  name, and the files that can't be used, by name. */
+interface Listing {
+  scripts: Script[];
+  files: string[];
+  unusable: string[];
 }
 
 /** A script that is listed, as those listing it learn of it. */
@@ -212,6 +224,9 @@ export class ScriptCommands {
   /** Whether the folder is the Offlane folder's scripts folder, where a
    *  script that lost its executable mark is listed. */
   private restoresMark = false;
+  /** What the Offlane folder's scripts folder held at the last reading,
+   *  while it is the one in use. */
+  private inFolder: ScriptsHeld | null = null;
   private watcher: FSWatcher | null = null;
   /** Read again on the next show: watching failed, or it isn't watched. */
   private stale = true;
@@ -317,6 +332,7 @@ export class ScriptCommands {
     this.handed.clear();
     this.folderReal = null;
     this.problem = null;
+    this.inFolder = null;
     this.stale = true;
     this.lines.clear();
     this.killAll();
@@ -344,6 +360,7 @@ export class ScriptCommands {
     let real: string | null = null;
     let problem: string | null = null;
     let restoresMark = false;
+    let listing: Listing | null = null;
     if (folder) {
       try {
         real = await realpath(folder);
@@ -358,7 +375,8 @@ export class ScriptCommands {
           roots.folder !== null &&
           (await realpath(scriptsFolderIn(roots.folder)).catch(() => null)) ===
             real;
-        for (const script of await this.list(real, roots, restoresMark)) {
+        listing = await this.list(real, roots, restoresMark);
+        for (const script of listing.scripts) {
           if (found.size >= MAX_SCRIPTS) break;
           found.set(script.id, script);
         }
@@ -369,6 +387,16 @@ export class ScriptCommands {
     this.folderReal = problem ? null : real;
     this.problem = problem;
     this.restoresMark = restoresMark;
+    // What the Offlane folder's scripts folder holds, for its owner: only
+    // while it is the folder in use.
+    this.inFolder =
+      restoresMark && listing
+        ? {
+            files: listing.files,
+            listed: [...found.values()].map(({ file }) => path.basename(file)),
+            unusable: listing.unusable,
+          }
+        : null;
     this.scripts.clear();
     for (const [id, script] of found) this.scripts.set(id, script);
     this.keepFresh();
@@ -417,43 +445,56 @@ export class ScriptCommands {
     folder: string,
     roots: PlaceRoots,
     restoresMark: boolean,
-  ): Promise<Script[]> {
+  ): Promise<Listing> {
     const names = (await readdir(folder).catch(() => [] as string[]))
       .filter((name) => !name.startsWith('.'))
       .sort();
     const seen = new Set<string>();
-    const scripts: Script[] = [];
+    const listing: Listing = { scripts: [], files: [], unusable: [] };
     for (const name of names) {
-      if (scripts.length >= MAX_SCRIPTS) break;
-      const script = await this.check(folder, name, roots, restoresMark).catch(
-        () => null,
-      );
-      if (!script || seen.has(script.file)) continue;
-      seen.add(script.file);
-      scripts.push(script);
+      if (listing.scripts.length >= MAX_SCRIPTS) {
+        // Past the most listed, only counted.
+        const info = await lstat(path.join(folder, name)).catch(() => null);
+        if (info && !info.isDirectory()) listing.files.push(name);
+        continue;
+      }
+      const checked = await this.check(
+        folder,
+        name,
+        roots,
+        restoresMark,
+      ).catch((): Checked => 'unusable');
+      if (checked === 'folder') continue;
+      listing.files.push(name);
+      if (checked === 'unusable') listing.unusable.push(name);
+      if (typeof checked !== 'object' || seen.has(checked.file)) continue;
+      seen.add(checked.file);
+      listing.scripts.push(checked);
     }
-    return scripts;
+    return listing;
   }
 
-  /** One of the folder's files, if it is a command: where it really is is
-   *  still directly in the folder, and it passes fileProblem. */
+  /** One of the folder's entries: a command, where it really is is still
+   *  directly in the folder and it passes fileProblem; a folder; a plain
+   *  file, which says nothing of itself; or a file that can't be used. */
   private async check(
     folder: string,
     name: string,
     roots: PlaceRoots,
     restoresMark: boolean,
-  ): Promise<Script | null> {
+  ): Promise<Checked> {
     const file = await realpath(path.join(folder, name));
-    if (path.dirname(file) !== folder) return null;
+    if (path.dirname(file) !== folder) return 'unusable';
     const handle = await openFile(file, OPEN_FLAGS);
     try {
       const info = await handle.stat();
-      if (this.fileProblem(info, restoresMark)) return null;
+      if (info.isDirectory()) return 'folder';
+      if (this.fileProblem(info, restoresMark)) return 'unusable';
       const head = Buffer.alloc(SCRIPT_HEAD_BYTES);
       const { bytesRead } = await handle.read(head, 0, head.length, 0);
       const text = head.subarray(0, bytesRead).toString('utf8');
       const meta = parseScriptMeta(text);
-      if (!meta) return null;
+      if (!meta) return 'plain';
       return {
         id: scriptIdOfPlace(file, roots),
         file,
@@ -488,6 +529,22 @@ export class ScriptCommands {
   }
 
   // ---- Finding
+
+  /**
+   * Reads the folder again and says what the Offlane folder's scripts
+   * folder holds, for that folder's owner; null while script commands use
+   * another folder, or none.
+   */
+  async readFolder(): Promise<ScriptsHeld | null> {
+    if (!this.deps.folder()) return null;
+    await this.scan();
+    return this.inFolder;
+  }
+
+  /** The ids listed now. */
+  ids(): ReadonlySet<string> {
+    return new Set(this.scripts.keys());
+  }
 
   /** How many are listed, and why none can be, if so: for Settings. */
   status(): { count: number; problem?: string } {

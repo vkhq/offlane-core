@@ -24,6 +24,10 @@
 // are compared. Check Folder compares everything, puts right what it can,
 // makes the lists again, and says what it found.
 //
+// Scripts join as well, but their list is made from `support/scripts`
+// itself, as the folder is their only copy: each comparison reads it again,
+// through the owner, which counts what it holds.
+//
 // No Electron import: everything is passed in, so tests run under Node.
 import { differences } from '../../shared/folder/inStep';
 import { isItemId, isKind, KINDS, type Kind } from '../../shared/folder/kinds';
@@ -36,6 +40,7 @@ import {
   type FolderKind,
   type FolderOneFile,
   type FolderSaver,
+  type ScriptsHeld,
   type WorkingItem,
 } from './saver';
 
@@ -85,6 +90,15 @@ export interface ListedFile extends FolderOneFile {
   search?: FileList;
 }
 
+/** Scripts as they join: their list is made from the folder itself. */
+export interface ListedScripts {
+  /** Reads `support/scripts` again, making the list from it, and says
+   *  what it holds; null where script commands don't use it. */
+  read(): Promise<ScriptsHeld | null>;
+  /** The ids the list holds now. */
+  ids(): ReadonlySet<string>;
+}
+
 /** What Check Folder found. */
 export interface CheckReport {
   /** How the folder stands after it. */
@@ -125,6 +139,7 @@ export class FolderInStep {
   readonly #log: (line: string) => void;
   readonly #kinds = new Map<Kind, ListedKind>();
   readonly #files = new Map<OneFile, ListedFile>();
+  #scripts: ListedScripts | null = null;
   /** Deletions begun and not yet finished, by kind: noted on this Mac. */
   readonly #removing = new Map<Kind, Set<string>>();
   /** What was taken in and isn't in the lists yet. */
@@ -186,6 +201,14 @@ export class FolderInStep {
     this.#kinds.set(part.kind, part);
   }
 
+  /** Scripts join: here, and through this, the folder's owner, which reads
+   *  their folder at each comparison. */
+  joinScripts(part: ListedScripts): void {
+    if (this.#scripts) throw new Error('Scripts have joined.');
+    this.#saver.joinScripts({ read: () => part.read() });
+    this.#scripts = part;
+  }
+
   /** Whether the list of `kind` holds `id`: what aliases, pins and ranking
    *  ask to know whether what they point at is here. */
   listed(kind: Kind, id: string): boolean {
@@ -215,8 +238,14 @@ export class FolderInStep {
     return this.#serial(async () => {
       this.#takenIn = 0;
       await this.#finishRemoving();
+      // The scripts' list is made again from the folder as it is compared:
+      // what it held before is what is put right.
+      const scriptsBefore = new Set(this.#scripts?.ids() ?? []);
       await this.#compare(true);
-      const putRight = await this.#build(true);
+      const scriptsPutRight = this.#scripts
+        ? differences(scriptsBefore, this.#scripts.ids())
+        : 0;
+      const putRight = (await this.#build(true)) + scriptsPutRight;
       const status = this.#saver.status();
       return {
         state: status.state,

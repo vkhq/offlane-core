@@ -21,6 +21,13 @@
 // catalogue says is in step, with nothing of it changed on either side, is
 // passed by at a comparison (./catalogue.ts).
 //
+// Scripts join too (FolderScriptsPart), but the folder holds their only
+// copy: their working copy is what `support/scripts` itself holds, as the
+// launcher lists it, so the owner never writes one. Each comparison reads
+// that listing, decides by the scripts' own rule (shared/folder/copies.ts),
+// counts them in `contents.json`, and counts a script that can't be used
+// as damaged, left as it is.
+//
 // Deletions are noted on this Mac before they are acted on, and the note is
 // kept until each file is gone, so a stop at any moment can't bring a
 // deleted item back. One that can't be noted is never dropped: whoever
@@ -45,6 +52,7 @@ import {
   type SupportItem,
   type WorkingCopy,
   decideItem,
+  planKind,
 } from '../../shared/folder/copies';
 import {
   type Fields,
@@ -62,6 +70,7 @@ import {
 import {
   isDay,
   isItemId as isFileId,
+  SCRIPTS,
   SUPPORT,
   SUPPORT_FILES,
 } from '../../shared/folder/layout';
@@ -143,6 +152,26 @@ export interface FolderOneFile {
   check(value: Readonly<Fields>): Fields | null;
   /** Takes the part into the working copy, as `check` gave it. */
   takeIn(value: Fields, changed: number): Promise<void>;
+}
+
+/** What `support/scripts` holds, as the launcher read it just now. */
+export interface ScriptsHeld {
+  /** Every file in it, by name: what `contents.json` counts. */
+  files: readonly string[];
+  /** The scripts listed as commands, by file name. */
+  listed: readonly string[];
+  /** Files that would be commands but can't be used (not the person's,
+   *  changeable by others, too large, unreadable): left as they are. */
+  unusable: readonly string[];
+}
+
+/** How scripts join the folder: their only copy is `support/scripts`, so
+ *  nothing of them is written; each comparison reads it again. */
+export interface FolderScriptsPart {
+  /** Reads `support/scripts` again and lists what is in it; null where
+   *  script commands don't use the Offlane folder's, so it isn't counted
+   *  now. Throws when it can't be read. */
+  read(): Promise<ScriptsHeld | null>;
 }
 
 /** Which kinds are already in step with the folder, so a comparison can
@@ -298,6 +327,11 @@ export class FolderSaver {
   readonly #writer: FolderWriter;
   readonly #kinds = new Map<Kind, FolderKind>();
   readonly #files = new Map<OneFile, FolderOneFile>();
+  #scripts: FolderScriptsPart | null = null;
+  /** How many files `support/scripts` held when last read, if it was. */
+  #scriptFiles: number | null = null;
+  /** Scripts there that can't be used, by name. */
+  readonly #scriptsDamaged = new Set<string>();
   /** Changes and deletions waiting, by part and id, with when each is due. */
   readonly #waiting = new Map<
     string,
@@ -370,6 +404,19 @@ export class FolderSaver {
     };
   }
 
+  /** Scripts join the folder. Joined after the start, they are read at
+   *  once. */
+  joinScripts(part: FolderScriptsPart): void {
+    if (this.#scripts) throw new Error('Scripts have joined.');
+    this.#scripts = part;
+    if (this.#started) {
+      this.#run(async () => {
+        await this.#compareScripts();
+        await this.#writeContents();
+      }).catch(() => {});
+    }
+  }
+
   /** A kind, or a part that is one file, joins the folder. Joined after
    *  the start, it is compared at once. */
   join(part: FolderKind | FolderOneFile): void {
@@ -399,7 +446,7 @@ export class FolderSaver {
       savedAt: this.#savedAt,
       waiting: this.#waiting.size + unnoted,
       newer: this.#newer.size,
-      damaged: this.#damaged.size,
+      damaged: this.#damaged.size + this.#scriptsDamaged.size,
       newerIn: partsOf(this.#newer),
       damagedIn: partsOf(this.#damaged),
       missingIn: partsOf(this.#missing),
@@ -788,6 +835,8 @@ export class FolderSaver {
       this.#damaged.clear();
       this.#missing.clear();
       this.#held.clear();
+      this.#scriptFiles = null;
+      this.#scriptsDamaged.clear();
       this.#folder = own.file;
       await this.#saveNotes();
     }
@@ -851,8 +900,47 @@ export class FolderSaver {
     for (const file of files) {
       await this.#compareOne(file, mayTakeIn);
     }
+    await this.#compareScripts();
     await this.#writeContents();
     this.#savedAt = this.#clock.now();
+  }
+
+  /**
+   * Scripts, by their own rule: the folder is what counts, and the working
+   * copy is what the launcher lists from it, read again now. Nothing is
+   * ever written or deleted for one: a script the launcher can't use is
+   * dropped from its list and counted as damaged, left for the person.
+   */
+  async #compareScripts(): Promise<void> {
+    const part = this.#scripts;
+    if (!part || this.#stopped || WRITES_NOTHING.has(this.#state)) return;
+    let held: ScriptsHeld | null;
+    try {
+      held = await part.read();
+    } catch {
+      this.#log('The Offlane folder’s scripts couldn’t be read now.');
+      return;
+    }
+    this.#scriptsDamaged.clear();
+    if (!held) {
+      this.#scriptFiles = null;
+      return;
+    }
+    const support = new Map<string, 'same' | 'damaged'>();
+    for (const name of held.listed) support.set(name, 'same');
+    for (const name of held.unusable) support.set(name, 'damaged');
+    const plan = planKind(
+      { working: new Set(held.listed), deleted: new Set(), support },
+      true,
+    );
+    for (const [name, action] of plan) {
+      // A script is never written, taken in or deleted here: the folder
+      // holds its only copy, and the launcher lists it from there.
+      if (action === 'leave' || action === 'drop') {
+        this.#scriptsDamaged.add(name);
+      }
+    }
+    this.#scriptFiles = new Set(held.files).size;
   }
 
   async #compareKind(kind: FolderKind): Promise<void> {
@@ -1064,6 +1152,7 @@ export class FolderSaver {
       for (const [part, ids] of this.#held) {
         counts.set(contentsName(part), ids.size);
       }
+      if (this.#scriptFiles !== null) counts.set(SCRIPTS, this.#scriptFiles);
       const fields = contentsFile(this.#contents, counts);
       await this.#writer.save(CONTENTS_PATH, textOf(fields, false));
       this.#contents = fields;
@@ -1302,7 +1391,7 @@ export class FolderSaver {
         break;
       }
       case 'drop':
-        // Only for scripts, whose kind joins later.
+        // Only for scripts, which are settled apart (#compareScripts).
         break;
     }
     this.#hold(
