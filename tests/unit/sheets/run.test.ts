@@ -124,6 +124,8 @@ describe('a run', () => {
     assert.equal(done.status, 'done', done.error ?? '');
     assert.deepEqual(listed(save), ['Budget.csv']);
     assert.equal(done.note, SHEET_WORDS.valuesOnly);
+    // Saved directly in the save folder: no folder of its own to tell of.
+    assert.equal(done.folder, undefined);
   });
 
   test('several sheets as CSV are a file each, in a folder named after the workbook', async () => {
@@ -143,12 +145,29 @@ describe('a run', () => {
     );
   });
 
+  test('several sheets: the job says which folder they went in, as named on disk', async () => {
+    setSheetRunner(inProcess);
+    const { save, input } = setup('Year.xlsx', year());
+    const first = await runOn(input, save, 'CSV');
+    assert.equal(first.done.folder, 'Year');
+    // A second run can't have the same folder, and says the one it made.
+    const second = await runOn(input, save, 'CSV');
+    assert.equal(second.done.status, 'done', second.done.error ?? '');
+    assert.deepEqual(listed(save), ['Year', 'Year (2)']);
+    assert.equal(second.done.folder, 'Year (2)');
+    assert.deepEqual(second.done.outputs.sort(), [
+      'February.csv',
+      'January.csv',
+    ]);
+  });
+
   test('several sheets into a workbook stay one file', async () => {
     setSheetRunner(inProcess);
     const { save, input } = setup('Year.xlsx', year());
     const { done } = await runOn(input, save, 'OpenDocument');
     assert.equal(done.status, 'done', done.error ?? '');
     assert.deepEqual(listed(save), ['Year.ods']);
+    assert.equal(done.folder, undefined);
   });
 
   test('CSV to Excel, and the person’s file is as it was', async () => {

@@ -861,6 +861,10 @@ export type ToolJob = {
   progress: number | null;
   /** Names of the files it wrote. */
   outputs: string[];
+  /** Once done, the name of the folder it made for its files, when every
+   *  one of them is in it ("Year" for a workbook's sheets); none for files
+   *  saved directly in the save folder or beside their original. */
+  folder?: string;
   /** The input file's size in bytes; unknown for a link. */
   inputSize?: number;
   /** Once done, the size of what it wrote, all its files together. */

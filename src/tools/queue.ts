@@ -1358,6 +1358,16 @@ export class ToolQueue extends EventEmitter<{
       entry.folders = entry.folders.filter((folder) => isFolder(folder));
       // Why it isn't beside its file, if it was to be, before the tool's own.
       const said = [where.note, note].filter(Boolean).join(' ');
+      // The folder it made and put all its files in, by name as they are,
+      // so a card for several files can be titled after what is on disk.
+      const holders = new Set(
+        entry.outputs.map((output) => path.dirname(output)),
+      );
+      const [holder] = holders;
+      const folder =
+        holders.size === 1 && entry.folders.includes(holder)
+          ? path.basename(holder)
+          : undefined;
       if (journal && journal.length > 0) {
         entry.journal = { entries: journal, undone: false };
       }
@@ -1375,6 +1385,7 @@ export class ToolQueue extends EventEmitter<{
         progress: 100,
         ...(said && { note: said }),
         outputs: entry.outputs.map((output) => path.basename(output)),
+        ...(folder && { folder }),
         ...(entry.outputs.length > 0 && {
           outputSize: entry.outputs.reduce(
             (total, output) => total + (sizeOf(output) ?? 0),
