@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Offlane folder in the launcher: its three commands (Show Offlane
-// Folder, Manage Offlane Folder and Save to Offlane Folder Now), and the one
+// Folder, Offlane Folder Settings and Save to Offlane Folder Now), and the one
 // quiet line the launcher says as it shows when the folder needs something.
 // What each command does with the folder as it stands, and which line is
 // said, is decided here, without touching the disk; the launcher's service
@@ -12,24 +12,24 @@ import { FOLDER_STATE_WORDS, type FolderState } from './saving';
 /** The main window's route for Settings › Offlane Folder. */
 export const FOLDER_SETTINGS_PAGE = '/settings/folder';
 
+// Their words are whole phrases: one word alone ("folder", "settings",
+// "password") would name them as surely as the commands and apps that word
+// always found. They give way to those on a tie (GIVE_WAY in rank.ts), so
+// only "offlane folder" here goes by a phrase its title doesn't start with:
+// typed, Show Offlane Folder is what is meant.
 export const SHOW_FOLDER_COMMAND = {
   id: 'command:show-offlane-folder',
   title: 'Show Offlane Folder',
-  keywords: ['reveal offlane folder', 'support folder', 'data folder'],
+  keywords: ['offlane folder', 'reveal offlane folder'],
 } as const;
 
-// Not titled with "Settings": a title with that word ties with System
-// Settings, and a command wins the tie, so a search for "settings" would no
-// longer find what it always has. Its words are whole phrases for the same
-// reason: one word alone ("password") would tie with an app's name.
 export const FOLDER_SETTINGS_COMMAND = {
   id: 'command:offlane-folder-settings',
-  title: 'Manage Offlane Folder',
+  title: 'Offlane Folder Settings',
   keywords: [
-    'offlane folder settings',
-    'folder password',
+    'offlane folder password',
     'move offlane folder',
-    'check folder',
+    'check offlane folder',
     'stop using offlane folder',
   ],
 } as const;
@@ -37,7 +37,7 @@ export const FOLDER_SETTINGS_COMMAND = {
 export const SAVE_FOLDER_COMMAND = {
   id: 'command:save-offlane-folder',
   title: 'Save to Offlane Folder Now',
-  keywords: ['save now', 'save offlane folder'],
+  keywords: ['save offlane folder'],
 } as const;
 
 export const FOLDER_COMMANDS = [

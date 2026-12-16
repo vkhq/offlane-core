@@ -5,6 +5,7 @@
 // No Electron, Node or React imports, since both sides load this.
 import fuzzysort from 'fuzzysort';
 
+import { FOLDER_COMMANDS } from '../folder/launcherCommands';
 import {
   affinityKeys,
   AFFINITY_HALF_LIFE,
@@ -183,11 +184,40 @@ const SOURCE_ORDER: Record<Source, number> = {
   agenda: 13,
 };
 
-/** The order of scored items: by score, then kind, then title, so the
- *  order never jumps around as the query grows. Also merges items scored
- *  apart (apps in main, tools in the page) into one list. */
+/**
+ * Commands added after the rest, that give way to them: a word they share
+ * with an older command or app ("settings", "folder") still finds what it
+ * always found first. Unless one's whole title, or a phrase it goes by, is
+ * typed, it counts at most as a word of a title would, without a command's
+ * head start, and goes after the rest on an equal score. What use teaches
+ * still raises it.
+ */
+const GIVE_WAY: ReadonlySet<string> = new Set(
+  FOLDER_COMMANDS.map(({ id }) => id),
+);
+
+const givesWay = (item: { id: string }) => (GIVE_WAY.has(item.id) ? 1 : 0);
+
+/** How well an item that gives way matches: in full where its title or a
+ *  phrase it goes by is typed whole, otherwise at most as a word would. */
+function givenWay(query: string, item: LauncherItem, matched: number) {
+  const q = normalize(query);
+  if (
+    normalize(item.title) === q ||
+    (item.keywords ?? []).some((keyword) => normalize(keyword) === q)
+  ) {
+    return 1;
+  }
+  return Math.min(matched, SCORE.wordPrefix);
+}
+
+/** The order of scored items: by score, then those that give way last,
+ *  then kind, then title, so the order never jumps around as the query
+ *  grows. Also merges items scored apart (apps in main, tools in the page)
+ *  into one list. */
 export const byScore = (a: ScoredItem, b: ScoredItem) =>
   b.score - a.score ||
+  givesWay(a.item) - givesWay(b.item) ||
   SOURCE_ORDER[a.item.source] - SOURCE_ORDER[b.item.source] ||
   a.item.title.localeCompare(b.item.title);
 
@@ -656,17 +686,21 @@ export function rankScored(
   return items
     .map((item) => {
       const named = isAlias(query, context?.aliases?.[item.id]);
-      const matched = named
+      const found = named
         ? 1
         : match
           ? match(item)
           : matchQuality(query, item, strictness);
+      const gives = !named && GIVE_WAY.has(item.id);
+      const matched = gives && found > 0 ? givenWay(query, item, found) : found;
       const learnt = context
         ? FRECENCY_WEIGHT * frecencyOf(item.id, context, fMax) +
           AFFINITY_WEIGHT * affinityOf(item.id, query, context)
         : 0;
       const score =
-        matched * (1 + learnt) + PRIOR[item.source] + (named ? ALIAS_BONUS : 0);
+        matched * (1 + learnt) +
+        (gives ? 0 : PRIOR[item.source]) +
+        (named ? ALIAS_BONUS : 0);
       return { item, match: matched, score };
     })
     .filter(({ match }) => match >= least)

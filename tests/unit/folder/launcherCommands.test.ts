@@ -36,8 +36,14 @@ import {
   APP_COMMANDS,
   checkRunRequest,
 } from '../../../shared/launcher/commands';
+import { bump } from '../../../shared/launcher/frecency';
 import type { Effect } from '../../../shared/launcher/effects';
-import { rank } from '../../../shared/launcher/rank';
+import {
+  byScore,
+  leadersFirst,
+  rank,
+  rankScored,
+} from '../../../shared/launcher/rank';
 import type { LauncherItem } from '../../../shared/launcher/types';
 import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { macFolderKey } from '../../../src/folder/macKey';
@@ -50,6 +56,7 @@ import { type ActionDeps, runItem } from '../../../src/launcher/actions';
 import type { KeySealer } from '../../../src/launcher/db';
 import { Effects } from '../../../src/launcher/effects';
 import { commandItems } from '../../../src/launcher/ordered';
+import { allItems, appItems } from '../launcherItems';
 import {
   type FolderCommandsDeps,
   OfflaneFolderCommands,
@@ -186,7 +193,7 @@ describe('what each command decides', () => {
       FOLDER_COMMANDS.map(({ title }) => title),
       [
         'Show Offlane Folder',
-        'Manage Offlane Folder',
+        'Offlane Folder Settings',
         'Save to Offlane Folder Now',
       ],
     );
@@ -211,14 +218,72 @@ describe('what each command decides', () => {
       const theApp = found.findIndex(({ source }) => source === 'app');
       assert.ok(own === -1 || own > theApp, typed);
     }
-    // Each is found by its own name.
-    for (const { id, title } of FOLDER_COMMANDS) {
-      assert.equal(rank(title, commandItems)[0]?.id, id, title);
-    }
-    assert.equal(
-      rank('offlane folder settings', commandItems)[0]?.id,
-      'command:offlane-folder-settings',
+  });
+
+  // As the ranking tests list them: the page's tools and commands with the
+  // Mac's apps, ranked together, and as the launcher lists them, apps
+  // scored apart and merged, with what is named surely on top.
+  const together = (typed: string) =>
+    rank(typed, [...allItems, ...appItems], undefined, 20).map(
+      ({ title }) => title,
     );
+  const merged = (typed: string) =>
+    leadersFirst(
+      typed,
+      [
+        ...rankScored(typed, allItems, undefined, 20),
+        ...rankScored(typed, appItems, undefined, 20),
+      ]
+        .sort(byScore)
+        .map(({ item }) => item),
+    ).map(({ title }) => title);
+
+  test('"settings" still finds Settings, then System Settings', () => {
+    for (const list of [together('settings'), merged('settings')]) {
+      assert.deepEqual(list.slice(0, 2), ['Settings', 'System Settings']);
+      assert.ok(list.indexOf('Offlane Folder Settings') > 1, list.join(', '));
+    }
+  });
+
+  test('"folder" still finds Show Save Folder first', () => {
+    for (const list of [together('folder'), merged('folder')]) {
+      assert.equal(list[0], 'Show Save Folder', list.join(', '));
+    }
+  });
+
+  test('"offlane folder" finds Show Offlane Folder first', () => {
+    for (const list of [together('offlane folder'), merged('offlane folder')]) {
+      assert.equal(list[0], 'Show Offlane Folder', list.join(', '));
+    }
+  });
+
+  test('"offlane folder settings" finds Offlane Folder Settings first', () => {
+    for (const list of [
+      together('offlane folder settings'),
+      merged('offlane folder settings'),
+    ]) {
+      assert.equal(list[0], 'Offlane Folder Settings', list.join(', '));
+    }
+  });
+
+  test('each is found first by its whole title', () => {
+    for (const { title } of FOLDER_COMMANDS) {
+      assert.equal(together(title)[0], title);
+      assert.equal(merged(title)[0], title);
+    }
+  });
+
+  test('what use teaches still raises one that gives way', () => {
+    const now = Date.UTC(2026, 11, 1);
+    let entry;
+    for (let i = 0; i < 20; i += 1) entry = bump(entry, now);
+    const context = {
+      frecency: { 'command:show-offlane-folder': entry! },
+      affinity: {},
+      now,
+    };
+    const found = rank('folder', [...allItems, ...appItems], context);
+    assert.equal(found[0]?.title, 'Show Offlane Folder');
   });
 
   test('Show Offlane Folder shows it, says it’s away, or opens Settings', () => {
@@ -350,7 +415,7 @@ describe('the commands, as the launcher runs them', () => {
     }
   });
 
-  test('Manage Offlane Folder opens its page', async () => {
+  test('Offlane Folder Settings opens its page', async () => {
     const { commands } = faked(() => viewOf());
     const done = await runCommand('command:offlane-folder-settings', commands);
     assert.deepEqual(done.effects, [
