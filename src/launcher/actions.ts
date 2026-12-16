@@ -72,6 +72,8 @@ import {
 import { settingOptionUrl } from '../../shared/launcher/settingsOptions';
 import { FINDER_REFUSED_ID } from '../../shared/launcher/finder';
 import { ACCOUNT_PAGE, accountAllows } from './features/account';
+import type { OfflaneFolderCommands } from './features/offlaneFolder';
+import { isFolderCommand } from '../../shared/folder/launcherCommands';
 import {
   checkHoldItems,
   commonKind,
@@ -214,6 +216,8 @@ export interface ActionDeps {
   manager: DownloadManager;
   /** The folder downloads and tools save to, for Show Download Folder. */
   getSaveFolder: () => string;
+  /** The Offlane folder's commands, where the core has the folder. */
+  folderCommands?: OfflaneFolderCommands;
   /** Whether a folder is one Offlane deletes files from by itself (its
    *  captures): what is run on a file there saves in the save folder
    *  whichever way is chosen. */
@@ -2150,6 +2154,7 @@ async function runCommand(
 ): Promise<RunResult> {
   const id: CommandId = run.id;
   if (isSystemCommand(id)) return deps.system.run(id);
+  if (isFolderCommand(id)) return offered(deps.folderCommands).run(id, deps);
   if (isWindowCommand(id)) {
     if (!deps.windows) throw new Error('That isn’t offered');
     return deps.windows.run(id);

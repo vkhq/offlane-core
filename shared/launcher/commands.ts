@@ -35,6 +35,7 @@ import {
   projectOfItem,
 } from '../projects/launcher';
 import { EDGE_TRAY_COMMANDS } from './edgeTray';
+import { FOLDER_COMMANDS } from '../folder/launcherCommands';
 import {
   MUTE_MICS_COMMAND,
   NEXT_OUTPUT_COMMAND,
@@ -136,6 +137,7 @@ export const APP_COMMANDS = [
     // Its old name still finds it.
     keywords: ['downloads', 'output', 'finder', 'reveal', 'save folder'],
   },
+  ...FOLDER_COMMANDS,
   {
     id: 'command:pause-downloads',
     title: 'Pause All Downloads',
