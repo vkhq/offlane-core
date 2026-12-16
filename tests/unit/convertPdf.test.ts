@@ -4,8 +4,9 @@
 // this process over the real engine, so a scan, a locked PDF and one that
 // asks not to have its text copied are told as they would be. The Office
 // document converter is a stand-in that notes what it was asked and writes
-// a file of the kind asked for; the spreadsheet worker's own work makes
-// CSV of the workbooks it writes.
+// a file of the kind asked for, with the PDF's first words in it or, as the
+// real one gives for a searchable scan, nothing; the spreadsheet worker's
+// own work makes CSV of the workbooks it writes.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import {
@@ -24,8 +25,11 @@ import { after, afterEach, before, describe, test } from 'node:test';
 import { localOwner } from '../../shared/core/owner';
 import { checkLaunch } from '../../shared/launcher/launch';
 import { recipeUses } from '../../shared/recipes/tools';
+import type { SearchPage } from '../../shared/pdf/searchable';
 import type { ToolJob } from '../../shared/tools';
 import { catalog } from '../../shared/tools/catalog';
+import { zip } from '../../src/diagnostics/zip';
+import { documentContent } from '../../src/engines/documentContent';
 import {
   type DocumentConverter,
   DocumentConvertError,
@@ -36,7 +40,12 @@ import {
   PAGES_LOCKED,
   PAGES_WRONG_PASSWORD,
 } from '../../src/pdf/facts';
-import { PdfJobs, type WorkerHandle, setPdfJobs } from '../../src/pdf/pool';
+import {
+  PdfJobs,
+  type WorkerHandle,
+  pdfJobs,
+  setPdfJobs,
+} from '../../src/pdf/pool';
 import { PdfReader, setPdfReader } from '../../src/pdf/reader';
 import { pdfSecrets } from '../../src/pdf/secrets';
 import {
@@ -53,14 +62,18 @@ import { workFolderPrefix } from '../../src/tools/output';
 import { ToolQueue } from '../../src/tools/queue';
 import { bundledTools } from '../../src/tools/registry';
 import handler, {
+  FROM_TEXT_LAYER,
   PAGE_BREAKS,
   PDFA_SUFFIX,
   TABLES_NEED_LINES,
   NOT_PDF,
   TEXT_ONLY,
   UNKNOWN_FORMAT,
+  noSheet,
+  noSlideText,
   noTable,
   noText,
+  picturesLeftOut,
   scannedWords,
   someScanned,
 } from '../../tools/documents/convert-pdf/handler';
@@ -110,6 +123,52 @@ const asked: Asked[] = [];
 
 /** The sheets the stand-in puts in a workbook it is asked for. */
 let sheets: Sheet[] = [];
+/** Whether the stand-in keeps the PDF's text, or, as the real converter
+ *  does with a searchable scan, gives back a document with nothing in it. */
+let keepsText = true;
+
+/** What the stand-in writes of the PDF: `text` in a document of `format`
+ *  as its kind keeps text, or, for null, the kind's empty document. */
+function officeFile(format: string, text: string | null): Buffer {
+  const at = new Date(2026, 0, 1);
+  const part = (name: string, xml: string) =>
+    zip([{ name, data: Buffer.from(xml) }], at);
+  switch (format) {
+    case 'xlsx':
+      return workbookOf(
+        text ? sheets : [{ name: 'Page 1', rows: [] }],
+        'Excel',
+      );
+    case 'rtf':
+      return Buffer.from(
+        text
+          ? `{\\rtf1 ${text}}`
+          : '{\\rtf1\\ansi{\\fonttbl{\\f0 Helvetica;}}\\pard\\par\\page\\pard\\par}',
+      );
+    case 'docx':
+      // As seen: empty paragraphs with a page break, and no runs of text.
+      return part(
+        'word/document.xml',
+        `<w:document><w:body>${
+          text
+            ? `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`
+            : '<w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p/>'
+        }</w:body></w:document>`,
+      );
+    case 'pptx':
+      return part(
+        'ppt/slides/slide1.xml',
+        `<p:sld>${text ? `<a:t>${text}</a:t>` : ''}</p:sld>`,
+      );
+    default:
+      return part(
+        'content.xml',
+        `<office:document-content><office:body><office:text>${
+          text ? `<text:p>${text}</text:p>` : '<text:p/>'
+        }</office:text></office:body></office:document-content>`,
+      );
+  }
+}
 /** Waited for while it converts, when set: to cancel half way. */
 let converting: ((signal?: AbortSignal) => Promise<void>) | null = null;
 
@@ -127,13 +186,9 @@ const converter: DocumentConverter = {
     });
     if (converting) await converting(signal);
     if (signal?.aborted) throw new DocumentConvertError('cancelled', 'No');
-    const bytes =
-      format === 'xlsx'
-        ? workbookOf(sheets, 'Excel')
-        : format === 'rtf'
-          ? '{\\rtf1 converted}'
-          : `PK\x03\x04 ${format}`;
-    writeFileSync(out, bytes, { flag: 'wx' });
+    writeFileSync(out, officeFile(format, keepsText ? 'converted' : null), {
+      flag: 'wx',
+    });
   },
   toPdfa: async (input, out, level, { signal } = {}) => {
     asked.push({
@@ -178,6 +233,7 @@ after(() => {
 afterEach(() => {
   asked.length = 0;
   sheets = table;
+  keepsText = true;
   converting = null;
   setDocumentConverter(converter);
 });
@@ -470,6 +526,17 @@ describe('a scan', () => {
     assert.equal(csv.job.note, `${someScanned(1, true)} ${TABLES_NEED_LINES}`);
   });
 
+  test('says how many pictures couldn’t be kept', () => {
+    assert.equal(
+      picturesLeftOut(1),
+      'The picture of 1 page couldn’t be kept, so only its text is there.',
+    );
+    assert.equal(
+      picturesLeftOut(4),
+      'The pictures of 4 pages couldn’t be kept, so only their text is there.',
+    );
+  });
+
   test('says how many', () => {
     assert.equal(
       someScanned(3, false),
@@ -479,6 +546,208 @@ describe('a scan', () => {
       someScanned(1, true),
       '1 page is a picture with no text, so it was left out. Extract Text’s Searchable PDF can give it text first.',
     );
+  });
+});
+
+/** The words written unseen over page `k` (from 1) of `searchable`. */
+const scanWords = (k: number) => `Scanned page ${k} words`;
+
+/**
+ * A searchable scan, as Extract Text's Searchable PDF makes one: each page
+ * of `bytes` that `onPages` names (from 0) gets its words written over it
+ * unseen, by the core's own searchable job.
+ */
+async function searchable(
+  bytes: Uint8Array,
+  onPages: readonly number[],
+): Promise<Uint8Array> {
+  const at = path.join(root, `searchable-${places++}`);
+  mkdirSync(path.join(at, 'out'), { recursive: true });
+  const input = path.join(at, 'scan.pdf');
+  writeFileSync(input, bytes);
+  const pages: SearchPage[] = onPages.map((page) => ({
+    page,
+    lines: [{ text: scanWords(page + 1), box: [0.1, 0.1, 0.6, 0.04] }],
+  }));
+  const { files } = await pdfJobs().run(
+    { kind: 'searchable', input, pages },
+    { dir: path.join(at, 'out'), signal: new AbortController().signal },
+  );
+  return new Uint8Array(readFileSync(files[0]));
+}
+
+/** Whether `bytes` are a JPEG's. */
+const isJpeg = (bytes: Buffer) => bytes[0] === 0xff && bytes[1] === 0xd8;
+
+describe('a searchable scan', () => {
+  test('to Word, when the converter leaves its text out, is made of its text and its pages’ pictures', async () => {
+    keepsText = false;
+    const { input, save } = setup(await searchable(await made.scan(2), [0, 1]));
+    const { job, outputs } = await convert(input, save, { format: 'Word' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(job.note, `${FROM_TEXT_LAYER} ${PAGE_BREAKS}`);
+    assert.equal(asked.length, 1);
+    // Only the document is left: no pictures, no work folder.
+    assert.deepEqual(listed(save), ['Lease.docx']);
+    const files = unzip(readFileSync(outputs[0]));
+    const document = files.get('word/document.xml')?.toString('utf8') ?? '';
+    assert.match(document, />Scanned page 1 words</);
+    assert.match(document, />Scanned page 2 words</);
+    // The second page starts a page of its own.
+    assert.equal(document.match(/<w:pageBreakBefore\/>/g)?.length, 1);
+    const media = [...files.keys()].filter((name) =>
+      name.startsWith('word/media/'),
+    );
+    assert.equal(media.length, 2);
+    for (const name of media) assert.ok(isJpeg(files.get(name)!), name);
+    // Each picture is linked from the document, and its kind is known.
+    const links = files.get('word/_rels/document.xml.rels')!.toString();
+    for (const name of media) {
+      assert.ok(links.includes(`Target="${name.slice('word/'.length)}"`));
+    }
+    assert.match(
+      files.get('[Content_Types].xml')!.toString(),
+      /Extension="jpg" ContentType="image\/jpeg"/,
+    );
+    assert.match(
+      files.get('docProps/core.xml')!.toString(),
+      /<dc:title>Lease<\/dc:title>/,
+    );
+    assert.deepEqual(await documentContent(outputs[0], 'docx'), {
+      text: true,
+      pictures: true,
+    });
+  });
+
+  for (const format of ['OpenDocument Text', 'RTF'] as const) {
+    test(`to ${format}, the same`, async () => {
+      keepsText = false;
+      const { input, save } = setup(
+        await searchable(await made.scan(2), [0, 1]),
+      );
+      const { job, outputs } = await convert(input, save, { format });
+      assert.equal(job.status, 'done', job.error ?? '');
+      assert.equal(job.note, `${FROM_TEXT_LAYER} ${PAGE_BREAKS}`);
+      assert.deepEqual(listed(save), [nameOf(format)]);
+      const ext = FORMATS[format];
+      assert.deepEqual(await documentContent(outputs[0], ext), {
+        text: true,
+        pictures: true,
+      });
+      const out = readFileSync(outputs[0]);
+      if (ext === 'odt') {
+        const files = unzip(out);
+        assert.equal([...files.keys()][0], 'mimetype');
+        const content = files.get('content.xml')!.toString('utf8');
+        assert.match(content, />Scanned page 1 words</);
+        assert.match(content, />Scanned page 2 words</);
+        const pictures = [...files.keys()].filter((name) =>
+          name.startsWith('Pictures/'),
+        );
+        assert.equal(pictures.length, 2);
+        for (const name of pictures) {
+          assert.ok(isJpeg(files.get(name)!), name);
+          assert.ok(content.includes(`xlink:href="${name}"`), name);
+        }
+      } else {
+        const rtf = out.toString('latin1');
+        assert.match(rtf, /^\{\\rtf1/);
+        assert.match(rtf, / Scanned page 1 words\\par/);
+        assert.match(rtf, /\\pagebb/);
+        assert.equal(rtf.match(/\{\\pict\\jpegblip/g)?.length, 2);
+      }
+    });
+  }
+
+  test('to Markdown, has its text', async () => {
+    const { input, save } = setup(await searchable(await made.scan(2), [0, 1]));
+    const { job, outputs } = await convert(input, save, { format: 'Markdown' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(
+      readFileSync(outputs[0], 'utf8'),
+      `${scanWords(1)}\n\n${scanWords(2)}\n`,
+    );
+    assert.deepEqual(asked, []);
+  });
+
+  test('when the converter keeps its text, its document is kept as it made it', async () => {
+    const { input, save } = setup(await searchable(await made.scan(1), [0]));
+    const { job, outputs } = await convert(input, save, { format: 'Word' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(job.note, PAGE_BREAKS);
+    assert.ok(readFileSync(outputs[0]).equals(officeFile('docx', 'converted')));
+  });
+
+  test('with pages of text and plain scans, all of it is kept, and each scan’s picture', async () => {
+    keepsText = false;
+    const scan = await searchable(await mixed(['text', 'scan', 'scan']), [1]);
+    const { input, save } = setup(scan);
+    const { job, outputs } = await convert(input, save, { format: 'Word' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.equal(
+      job.note,
+      `${FROM_TEXT_LAYER} ${someScanned(1, false)} ${PAGE_BREAKS}`,
+    );
+    const files = unzip(readFileSync(outputs[0]));
+    const document = files.get('word/document.xml')!.toString('utf8');
+    assert.match(document, />Page 1</);
+    assert.match(document, />Scanned page 2 words</);
+    // The text page is text alone; both scans are pictures.
+    assert.equal(
+      [...files.keys()].filter((name) => name.startsWith('word/media/')).length,
+      2,
+    );
+    assert.equal(document.match(/<w:pageBreakBefore\/>/g)?.length, 2);
+  });
+
+  test('when its pages can’t be drawn, its text is kept all the same, and that is said', async () => {
+    keepsText = false;
+    const scan = await searchable(await made.scan(2), [0, 1]);
+    const jobs = pdfJobs();
+    setPdfJobs({
+      run: (job, options) =>
+        job.kind === 'pictures'
+          ? Promise.reject(new Error('Not drawn.'))
+          : jobs.run(job, options),
+    });
+    try {
+      const { input, save } = setup(scan);
+      const { job, outputs } = await convert(input, save, { format: 'Word' });
+      assert.equal(job.status, 'done', job.error ?? '');
+      assert.equal(
+        job.note,
+        `${FROM_TEXT_LAYER} ${PAGE_BREAKS} ${picturesLeftOut(2)}`,
+      );
+      assert.deepEqual(await documentContent(outputs[0], 'docx'), {
+        text: true,
+        pictures: false,
+      });
+      assert.deepEqual(listed(save), ['Lease.docx']);
+    } finally {
+      setPdfJobs(jobs);
+    }
+  });
+
+  test('to a presentation or a spreadsheet with nothing in it, is refused, leaving nothing', async () => {
+    keepsText = false;
+    const { input, save } = setup(await searchable(await made.scan(1), [0]));
+    for (const format of [
+      'PowerPoint',
+      'OpenDocument Presentation',
+      'Excel',
+      'OpenDocument Spreadsheet',
+    ] as const) {
+      const { job, outputs } = await convert(input, save, { format });
+      assert.equal(job.status, 'failed', format);
+      assert.equal(
+        job.error,
+        format === 'Excel' || format === 'OpenDocument Spreadsheet'
+          ? noSheet('Lease.pdf')
+          : noSlideText('Lease.pdf'),
+      );
+      assert.deepEqual(outputs, []);
+      assert.deepEqual(listed(save), []);
+    }
   });
 });
 

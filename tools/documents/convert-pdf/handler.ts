@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -13,10 +13,18 @@ import {
   cleanName,
   cutNote,
   defineHandler,
+  documentContent,
   epubDocument,
   htmlDocument,
+  isLayerFormat,
   isPdfToOfficeFormat,
+  joinLines,
   joinPages,
+  type LayerPage,
+  type LayerParagraph,
+  type LayerPicture,
+  layerDocument,
+  layoutParagraphs,
   layoutText,
   pagesToRecognize,
   pdfFound,
@@ -91,6 +99,26 @@ export function someScanned(count: number, textOnly: boolean): string {
 /** Said of a PDF with no text and no pictures of any. */
 export const noText = (name: string) => `No text was found in ${name}.`;
 
+/** Said when the converter gave back a document with none of the PDF's
+ *  text, and one was made of its text instead. */
+export const FROM_TEXT_LAYER =
+  'The Office document converter gave back no text, so this document was made of the PDF’s own text instead: each page’s text, then a picture of each scanned page.';
+
+/** Said when pictures of some pages couldn't be kept in such a document. */
+export function picturesLeftOut(count: number): string {
+  return count === 1
+    ? 'The picture of 1 page couldn’t be kept, so only its text is there.'
+    : `The pictures of ${count} pages couldn’t be kept, so only their text is there.`;
+}
+
+/** Said when a spreadsheet would hold nothing. */
+export const noSheet = (name: string) =>
+  `No table was found in ${name}, so no spreadsheet was made. ${TABLES_NEED_LINES}`;
+
+/** Said when a presentation came back with none of the PDF's text. */
+export const noSlideText = (name: string) =>
+  `The Office document converter left out the text of ${name}, so no presentation was made. Convert it to Word or Markdown to keep its text.`;
+
 /** Said when a CSV would hold nothing. */
 export const noTable = (name: string) =>
   `No table was found in ${name}, so no CSV was made. ${TABLES_NEED_LINES}`;
@@ -122,32 +150,54 @@ const SHEETS: readonly PdfFormat[] = [
  *  the rest: the converter says nothing of how far it has got. */
 const READING_SHARE = 20;
 
+/** How pictures of pages are drawn for a document made of the PDF's text:
+ *  clear enough to read on screen and in print, and not too big. */
+const PAGE_DPI = 150;
+const PAGE_QUALITY = 80;
+
+/** The most the pictures of pages may come to in one such document: more
+ *  are left out, and said. */
+const MAX_PICTURE_BYTES = 256 * 1024 * 1024;
+
 type Context = HandlerContext<OptionValues<typeof options>>;
 
+/** A page as read, for a document made of the PDF's text: its size in
+ *  points, its paragraphs, and whether it is mostly a picture. */
+type LayerSource = Omit<LayerPage, 'picture'> & { pictured: boolean };
+
 /** What reading a PDF found: how many pages have text of their own, how
- *  many are pictures with none, and, if asked for, its text as Markdown. */
+ *  many are pictures with none, and, if asked for, its text as Markdown or
+ *  as each page's paragraphs. */
 type Read = {
   withText: number;
   scanned: number;
   markdown: string;
+  layer: LayerSource[];
   cut: boolean;
 };
+
+/** What of a PDF's text is kept as it is read: none, its Markdown, or each
+ *  page's paragraphs. */
+type Keep = 'none' | 'markdown' | 'layer';
 
 /**
  * Reads every page of the PDF `input` with the core's PDF reader, which
  * says what the PDF tools say of a locked one, and of one that asks not to
- * have its text copied. With `keepText`, its text is laid out as Markdown
- * as it is read, up to what a document may hold.
+ * have its text copied. As `keep` asks, its text is laid out as Markdown,
+ * or as each page's paragraphs, as it is read, up to what a document may
+ * hold.
  */
 async function readPdf(
   context: Context,
   input: string,
   password: string,
-  keepText: boolean,
+  keep: Keep,
   share: number,
 ): Promise<Read> {
   const facts: { words: number; blank: boolean; scanned?: boolean }[] = [];
   const texts: string[] = [];
+  const layer: LayerSource[] = [];
+  let layerCut = false;
   let length = 0;
   await pdfText(
     input,
@@ -161,13 +211,28 @@ async function readPdf(
       });
       // Every page is read for what it is, but text only up to what a
       // document holds.
-      if (keepText && length <= MAX_DOCUMENT_CHARS) {
+      const room = length <= MAX_DOCUMENT_CHARS;
+      if (keep === 'markdown' && room) {
         const own = layoutText(pdfLines(text.words, width, height), {
           format: 'Markdown',
           keepLineBreaks: false,
         });
         texts.push(own);
         length += own.length;
+      } else if (keep === 'layer') {
+        // Every page is kept, for its picture, past the text's end too.
+        const paragraphs: LayerParagraph[] = room
+          ? layoutParagraphs(pdfLines(text.words, width, height)).map(
+              ({ lines, heading }) => ({ text: joinLines(lines), heading }),
+            )
+          : [];
+        for (const one of paragraphs) length += one.text.length;
+        if (!room && text.words.length > 0) layerCut = true;
+        layer.push({
+          size: [width, height],
+          paragraphs,
+          pictured: Boolean(text.scanned),
+        });
       }
       context.progress(((page + 1) / pages) * share);
       return true;
@@ -180,8 +245,65 @@ async function readPdf(
     // drawn as shapes, which the converter can only give as pictures.
     scanned: pagesToRecognize(facts).length,
     markdown: capped.text,
-    cut: capped.cut || texts.length < facts.length,
+    layer,
+    cut:
+      keep === 'layer' ? layerCut : capped.cut || texts.length < facts.length,
   };
+}
+
+/**
+ * Pictures of `pages` (from 0) of the PDF `source`, as they are seen, in
+ * a folder of their own in `dir`, read and then deleted; by page. Pages
+ * that can't be drawn, or past what a document may hold, are left out.
+ * Cancelling throws; any other failure leaves every picture out, as the
+ * text is what was asked for.
+ */
+async function pagePictures(
+  context: Context,
+  source: string,
+  pages: readonly LayerSource[],
+  dir: string,
+): Promise<Map<number, LayerPicture>> {
+  const wanted = pages.flatMap((page, at) => (page.pictured ? [at] : []));
+  const pictures = new Map<number, LayerPicture>();
+  if (wanted.length === 0) return pictures;
+  const folder = await mkdtemp(path.join(dir, 'pages-'));
+  try {
+    let files: string[];
+    try {
+      ({ files } = await pdfJobs().run(
+        {
+          kind: 'pictures',
+          input: source,
+          pages: wanted,
+          format: 'jpeg',
+          dpi: PAGE_DPI,
+          quality: PAGE_QUALITY,
+        },
+        { dir: folder, signal: context.signal },
+      ));
+    } catch (error) {
+      if (context.signal.aborted) throw error;
+      return pictures;
+    }
+    let total = 0;
+    for (const file of files) {
+      // The worker names each after the page, from 1: "Lease-03.jpg".
+      const number = /-(\d+)\.jpg$/.exec(path.basename(file))?.[1];
+      const page = number ? Number(number) - 1 : -1;
+      if (path.dirname(file) !== folder || !pages[page]?.pictured) continue;
+      const data = await readFile(file);
+      total += data.length;
+      if (total > MAX_PICTURE_BYTES) break;
+      const [width, height] = pages[page].size;
+      const side = (points: number) =>
+        Math.max(1, Math.ceil((points * PAGE_DPI) / 72 - 0.001));
+      pictures.set(page, { data, pixels: [side(width), side(height)] });
+    }
+    return pictures;
+  } finally {
+    await rm(folder, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 /**
@@ -320,6 +442,9 @@ export default defineHandler({
     const password = values.password ? pdfPassword(values.password) : '';
     const notes: string[] = [];
     let limited = false;
+    // Each page as read, for a document made of the PDF's text should the
+    // converter leave its text out; kept only for the formats that can be.
+    let layer: { pages: LayerSource[]; cut: boolean } | null = null;
     context.progress(null);
 
     if (way === 'pdfa') {
@@ -341,9 +466,10 @@ export default defineHandler({
         context,
         input,
         password,
-        way === 'text',
+        way === 'text' ? 'markdown' : isLayerFormat(ext) ? 'layer' : 'none',
         way === 'text' ? 90 : READING_SHARE,
       );
+      if (isLayerFormat(ext)) layer = { pages: read.layer, cut: read.cut };
       if (signal.aborted) return;
       if (read.withText === 0) {
         throw new Error(read.scanned > 0 ? scannedWords(name) : noText(name));
@@ -399,6 +525,42 @@ export default defineHandler({
           } else {
             if (!isPdfToOfficeFormat(ext)) throw new Error(UNKNOWN_FORMAT);
             await pdfToOffice(source, file, ext, { signal });
+            // The PDF has text, so a document without any has lost it: it
+            // is made again of the text, or, where it can't be, refused.
+            // One that can't be looked in is left as the converter made it.
+            const held = await documentContent(file, ext);
+            if (held && !held.text) {
+              if (!layer || !isLayerFormat(ext)) {
+                throw new Error(
+                  SHEETS.includes(format) ? noSheet(name) : noSlideText(name),
+                );
+              }
+              await rm(file, { force: true });
+              const pictures = await pagePictures(
+                context,
+                source,
+                layer.pages,
+                dir,
+              );
+              const pages: LayerPage[] = layer.pages.map((page, at) => ({
+                size: page.size,
+                paragraphs: page.paragraphs,
+                picture: pictures.get(at) ?? null,
+              }));
+              const stem = path.basename(name, path.extname(name));
+              await writeFile(
+                file,
+                layerDocument(ext, pages, stem, new Date()),
+                // A new file only: never one that is there.
+                { flag: 'wx' },
+              );
+              notes.unshift(FROM_TEXT_LAYER);
+              const left =
+                layer.pages.filter((page) => page.pictured).length -
+                pictures.size;
+              if (left > 0) notes.push(picturesLeftOut(left));
+              if (layer.cut) notes.push(cutNote(MAX_DOCUMENT_CHARS));
+            }
           }
           return { file, ext };
         },

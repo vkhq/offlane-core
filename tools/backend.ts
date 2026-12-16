@@ -973,6 +973,18 @@ export { toolkitsForFiles } from '../shared/toolkits';
 // document converter doesn't make (src/pdf/textDocuments.ts); and whether
 // a PDF is locked, so a copy is unlocked for the converter only when it is.
 export { epubDocument, htmlDocument } from '../src/pdf/textDocuments';
+// A PDF's text with pictures of its scanned pages, as a Word, OpenDocument
+// or RTF document, for when the converter gives back one with no text
+// (src/pdf/layerDocuments.ts); and whether a converted document has any
+// text or pictures in it at all.
+export {
+  type LayerPage,
+  type LayerParagraph,
+  type LayerPicture,
+  isLayerFormat,
+  layerDocument,
+} from '../src/pdf/layerDocuments';
+export { documentContent } from '../src/engines/documentContent';
 export { pdfFound } from '../src/pdf/facts';
 export { cleanName } from '../shared/pdf/names';
 export {
@@ -1159,7 +1171,7 @@ export {
 } from '../shared/text/chunks';
 export type { PartAnswer } from '../shared/text/chunks';
 export { capText, cutNote, MAX_DOCUMENT_CHARS } from '../shared/text/detect';
-export { layoutText } from '../shared/text/layout';
+export { joinLines, layoutParagraphs, layoutText } from '../shared/text/layout';
 export type { TextFormat } from '../shared/text/layout';
 export {
   inBatches,
