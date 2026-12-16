@@ -18,7 +18,7 @@
 //
 // No Electron import: everything is passed in, so tests run under Node with
 // a temporary folder; nothing here has a default place.
-import { rm } from 'node:fs/promises';
+import { realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -27,8 +27,10 @@ import {
   type FolderChosen,
   type FolderPasswordSet,
   type FolderPick,
+  type FolderResults,
   type FolderUse,
   type FolderView,
+  RESULTS_NOTES,
 } from '../../shared/folder/api';
 import {
   FOLDER_KEY_PROBLEMS,
@@ -41,7 +43,7 @@ import {
   PRIVATE_WORDS,
   QUIT_SAVE_MS,
 } from '../../shared/folder/saving';
-import { clearMoving, copyFolder } from './copy';
+import { catchUp, clearMoving, copyFolder } from './copy';
 import type { OfflaneFolderInUse } from './inUse';
 import {
   keyFitsLock,
@@ -85,6 +87,11 @@ export interface FolderServiceDeps {
   inUse: OfflaneFolderInUse;
   /** The folder in use changed place, came into use or was let go of. */
   changed?: () => void;
+  /** Where results are saved: one inside the folder moves with it. */
+  saveFolder?: {
+    get: () => string;
+    set: (dir: string) => void | Promise<void>;
+  };
   /** Told what `view` gives each time it changes. */
   tell?: (view: FolderView) => void;
   /** How a folder moved on its disk is looked for at start. */
@@ -118,6 +125,14 @@ function readMark(raw: unknown): FolderMark | null {
   return { path: at, id, device, inode };
 }
 
+/** A save folder inside the folder being moved: its real place, its path
+ *  within the folder, the same in the copy, and whether it is there yet. */
+interface SaveInside {
+  inOld: string;
+  within: string;
+  there: boolean;
+}
+
 /** An error whose message is one of the folder's own refusals. */
 const refused = (message: string) => new Error(message);
 
@@ -129,9 +144,17 @@ export class OfflaneFolderService {
   #notes: PickNote[] = [];
   /** Changes to the folder, one at a time. */
   #queue: Promise<unknown> = Promise.resolve();
-  /** Set while a move has the folder's session ended: the folder can't be
-   *  let go of from elsewhere meanwhile. */
-  #moving = false;
+  /** Set while a move is under way, from just after what waits is saved
+   *  until it is over: where the folder is and goes, and how it stood as
+   *  the move began, which is what is told meanwhile. The folder can't be
+   *  let go of from elsewhere then. */
+  #moving: { from: string; to: string; view: FolderView } | null = null;
+  /** How a moved folder stood before its move, said of its new session
+   *  until that session has looked at the folder for itself. */
+  #carried: { session: FolderSession; view: FolderView } | null = null;
+  /** The session being let go of, from the first step: a move that would
+   *  bring it back into use is refused from then on. */
+  #lettingGo: FolderSession | null = null;
   #quitting = false;
   #last = '';
 
@@ -145,6 +168,13 @@ export class OfflaneFolderService {
   /** How the folder in use stands. */
   view(): FolderView {
     const session = this.#session;
+    const moving = this.#moving;
+    // Until the move is over, the folder being moved is the one in use, as
+    // it stood: never none between one session ending and the next, nor a
+    // new session's first state before it has looked at its folder.
+    if (moving) {
+      return { ...moving.view, moving: { from: moving.from, to: moving.to } };
+    }
     if (!session) {
       return {
         path: null,
@@ -160,9 +190,17 @@ export class OfflaneFolderService {
         damagedIn: [],
         missingIn: [],
         notes: [],
+        moving: null,
       };
     }
     const status = session.status();
+    const carried = this.#carried;
+    if (carried?.session === session) {
+      if (status.state === 'none') {
+        return { ...carried.view, path: session.root, notes: [...this.#notes] };
+      }
+      this.#carried = null;
+    }
     return {
       path: session.root,
       state: status.state,
@@ -177,6 +215,7 @@ export class OfflaneFolderService {
       damagedIn: [...status.damagedIn],
       missingIn: [...status.missingIn],
       notes: [...this.#notes],
+      moving: null,
     };
   }
 
@@ -358,14 +397,14 @@ export class OfflaneFolderService {
 
   /** Saves everything waiting, now. */
   async saveNow(): Promise<FolderView> {
-    await this.#need().saveNow();
+    await this.#needNow().saveNow();
     return this.view();
   }
 
   /** Check Folder: compares this Mac, the folder and the lists, puts right
    *  what it can, and says what it found. */
   async check(): Promise<FolderChecked> {
-    const session = this.#need();
+    const session = this.#needNow();
     let report;
     try {
       report = await session.check();
@@ -383,7 +422,10 @@ export class OfflaneFolderService {
    * Moves the folder to a new place: it is copied whole, every file is
    * compared with its copy, and only then is the copy used. The folder
    * where it was is left as it was, for the person to put in the Trash.
-   * Without `use`, only says what can be done with the place picked.
+   * A save folder inside it moves with it, and what was saved there while
+   * it was copied is copied too. Meanwhile the folder is told as it stood,
+   * marked as being moved. Without `use`, only says what can be done with
+   * the place picked.
    */
   move(picked: string, use?: FolderUse): Promise<FolderChosen> {
     return this.#serial(async () => {
@@ -410,9 +452,13 @@ export class OfflaneFolderService {
       // move would bring the folder back into use. From here on, with
       // nothing awaited in between, it can't be let go of until the move
       // is over.
-      if (this.#session !== session) throw refused(FOLDER_REFUSALS.none);
+      if (this.#session !== session || this.#lettingGo === session) {
+        throw refused(FOLDER_REFUSALS.none);
+      }
       if (this.#quitting) throw refused(FOLDER_REFUSALS.notNow);
-      this.#moving = true;
+      const before = { ...this.view(), moving: null };
+      this.#moving = { from: old, to: pick.path, view: before };
+      this.#tell();
       // Noted first, so a copy a stop left half made is cleared away at
       // the next start: it holds everything the folder does.
       const beside = path.dirname(pick.path);
@@ -421,7 +467,12 @@ export class OfflaneFolderService {
         MOVING_FILE,
         `${JSON.stringify({ v: 1, dir: beside })}\n`,
       ).catch(() => {});
+      let now = old;
+      let moved: FolderResults | undefined;
       try {
+        // Where results are saved, if inside the folder: there, inside the
+        // copy, from the switch on.
+        const results = await this.#resultsInside(old);
         await this.#end(session);
         let copied = false;
         let marked = false;
@@ -432,10 +483,21 @@ export class OfflaneFolderService {
           if (check.state !== 'ready' || check.id !== id) {
             throw new Error('Not the folder.');
           }
+          // A result finished while the folder was copied is copied too,
+          // so nothing saved meanwhile is left behind.
+          if (results?.there) {
+            await catchUp(results.inOld, path.join(pick.path, results.within));
+          }
           const mark = await markFolder(pick.path, id);
           await this.#keepMark(mark);
           marked = true;
+          // Told as it stood until the copy has been looked at, never as
+          // if there were no folder.
           await this.#use(mark.path, id);
+          if (this.#session) {
+            this.#carried = { session: this.#session, view: before };
+          }
+          now = mark.path;
         } catch (error) {
           this.#log(
             `The folder couldn’t be moved: ${error instanceof Error ? error.name : 'unknown'}.`,
@@ -461,11 +523,13 @@ export class OfflaneFolderService {
           }
           throw refused(FOLDER_REFUSALS.notMoved);
         }
+        moved = await this.#moveResults(results, now);
       } finally {
-        this.#moving = false;
+        this.#moving = null;
         await removeNote(this.#deps.notes, MOVING_FILE).catch(() => {});
+        this.#tell();
       }
-      return { done: true, view: this.view(), old };
+      return { done: true, view: this.view(), old, results: moved };
     });
   }
 
@@ -508,6 +572,77 @@ export class OfflaneFolderService {
   #need(): FolderSession {
     if (!this.#session) throw refused(FOLDER_REFUSALS.none);
     return this.#session;
+  }
+
+  /** For what isn't done in turn: a move under way is said to be one. */
+  #needNow(): FolderSession {
+    if (this.#moving) throw refused(FOLDER_REFUSALS.moving);
+    return this.#need();
+  }
+
+  /**
+   * Where the save folder is within the folder at `root`, if it is inside
+   * it: its real place, and its path within, which is the same in the copy.
+   */
+  async #resultsInside(root: string): Promise<SaveInside | null> {
+    const saveFolder = this.#deps.saveFolder;
+    if (!saveFolder) return null;
+    let dir: string;
+    try {
+      dir = saveFolder.get();
+    } catch {
+      return null;
+    }
+    if (typeof dir !== 'string' || !path.isAbsolute(dir)) return null;
+    // One not made yet moves all the same, with nothing in it to copy.
+    const [found, top] = await Promise.all([
+      realpath(dir).catch(() => null),
+      realpath(root).catch(() => path.resolve(root)),
+    ]);
+    const real = found ?? path.resolve(dir);
+    const within = path.relative(top, real);
+    if (within.startsWith('..') || path.isAbsolute(within)) return null;
+    return { inOld: real, within, there: found !== null };
+  }
+
+  /**
+   * Points the save folder at the same place inside the moved folder, then
+   * copies what was saved in the old place since the last pass, so a result
+   * finished as the switch was made is there too. A save folder outside the
+   * folder is left as it is.
+   */
+  async #moveResults(
+    results: SaveInside | null,
+    now: string,
+  ): Promise<FolderResults | undefined> {
+    const saveFolder = this.#deps.saveFolder;
+    if (!saveFolder) return undefined;
+    if (!results) {
+      let dir = '';
+      try {
+        dir = saveFolder.get();
+      } catch {
+        // Said as it was: nothing changed it.
+      }
+      return { path: dir, moved: false, note: RESULTS_NOTES.stayed };
+    }
+    const there = path.join(now, results.within);
+    try {
+      await saveFolder.set(there);
+    } catch {
+      this.#log('The save folder couldn’t be moved with the folder.');
+      return {
+        path: results.inOld,
+        moved: false,
+        note: RESULTS_NOTES.notMoved,
+      };
+    }
+    if (results.there || (await realpath(results.inOld).catch(() => null))) {
+      await catchUp(results.inOld, there).catch(() =>
+        this.#log('What was saved during the move couldn’t all be copied.'),
+      );
+    }
+    return { path: there, moved: true, note: RESULTS_NOTES.moved };
   }
 
   #log(line: string): void {
@@ -591,6 +726,7 @@ export class OfflaneFolderService {
   /** Ends a session, which saves what waits, without letting the folder
    *  go: for a move, which puts another in its place. */
   async #end(session: FolderSession): Promise<void> {
+    if (this.#carried?.session === session) this.#carried = null;
     this.#unlisten?.();
     this.#unlisten = null;
     if (this.#session === session) this.#session = null;
@@ -606,8 +742,14 @@ export class OfflaneFolderService {
   async #letGo(session: FolderSession): Promise<void> {
     if (this.#moving) throw new Error('Moving.');
     if (this.#session !== session) return;
-    await removeNote(this.#deps.notes, CHOSEN_FILE);
-    await this.#end(session);
+    // Marked before anything is awaited, so a move can't begin in between.
+    this.#lettingGo = session;
+    try {
+      await removeNote(this.#deps.notes, CHOSEN_FILE);
+      await this.#end(session);
+    } finally {
+      this.#lettingGo = null;
+    }
     await this.#deps.macKey.forget().catch(() => {
       this.#log('The folder’s key couldn’t be forgotten on this Mac.');
     });

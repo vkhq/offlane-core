@@ -36,6 +36,10 @@ export interface FolderView {
   /** What the person should know of where the folder is: in a cloud
    *  folder, on another disk, or where macOS asks. */
   notes: PickNote[];
+  /** Set while the folder is being moved: where it is, which is still the
+   *  folder in use, and where it goes. Everything else is how it stood as
+   *  the move began. */
+  moving: { from: string; to: string } | null;
 }
 
 /** What can be done with a folder someone picked, as `folder.choose` and
@@ -59,7 +63,26 @@ export const FOLDER_USES: readonly FolderUse[] = ['make', 'open', 'inside'];
  *  person to put in the Trash. */
 export type FolderChosen =
   | { done: false; pick: FolderPick }
-  | { done: true; view: FolderView; old?: string };
+  | { done: true; view: FolderView; old?: string; results?: FolderResults };
+
+/** Where results are saved after a move: a save folder inside the Offlane
+ *  folder moves with it, and one outside it stays where it is. */
+export interface FolderResults {
+  /** The save folder now. */
+  path: string;
+  /** Whether it moved with the folder. */
+  moved: boolean;
+  /** What to tell the person. */
+  note: string;
+}
+
+/** What a move says of where results now go. */
+export const RESULTS_NOTES = {
+  moved: 'Results are now saved in the same place inside the moved folder.',
+  stayed: 'Results are still saved where they were.',
+  notMoved:
+    'Results are still saved in the old folder. Choose where they go in Settings.',
+} as const;
 
 /** What `folder.setPassword` answers. */
 export interface FolderPasswordSet {
@@ -95,4 +118,5 @@ export const FOLDER_REFUSALS = {
   typeFirst: 'Type this folder’s password on this Mac first.',
   notSet: 'The password couldn’t be set. Try again.',
   notElsewhere: 'No other Mac is using your Offlane folder.',
+  moving: 'Your Offlane folder is being moved. Try again when it’s done.',
 } as const;

@@ -12,6 +12,10 @@
 // folder, and the move goes on without them, as the folder itself never
 // makes any.
 //
+// What is saved in the folder while it is copied, as a result finishing, is
+// brought over by a last pass before the copy is used, and another just
+// after (`catchUp`).
+//
 // No Electron import.
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -143,6 +147,68 @@ export async function copyFolder(
     return copied;
   } catch (error) {
     await rm(making, { recursive: true, force: true }).catch(() => {});
+    throw new CopyFailed({ cause: error });
+  }
+}
+
+/**
+ * Brings a copy up to date with what was written in `from` since it was
+ * copied: each file that `to` lacks, or holds at another size, as one still
+ * being written when it was copied, is copied again. Nothing in `to` is
+ * taken away, and links are never followed. Says how many files it copied.
+ */
+export async function catchUp(from: string, to: string): Promise<number> {
+  let copiedNow = 0;
+  let entries = 0;
+  const walk = async (src: string, dst: string, depth: number) => {
+    if (depth > MAX_DEPTH) throw new Error('Too deep.');
+    const there = await lstat(dst).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!there) await mkdir(dst, { mode: 0o700 });
+    else if (there.isSymbolicLink() || !there.isDirectory()) {
+      throw new Error('Not a folder.');
+    }
+    for (const name of await readdir(src)) {
+      if ((entries += 1) > MAX_ENTRIES) throw new Error('Too many.');
+      // Never one of a copy's own hidden files from a pass before.
+      if (name.startsWith(MOVING)) continue;
+      const inner = path.join(src, name);
+      const info = await lstat(inner);
+      const out = path.join(dst, name);
+      if (info.isDirectory()) {
+        await walk(inner, out, depth + 1);
+      } else if (info.isFile()) {
+        const kept = await lstat(out).catch(() => null);
+        if (kept && kept.isFile() && kept.size === info.size) continue;
+        if (kept && !kept.isFile()) throw new Error('Not a file.');
+        // Copied beside it and renamed over it, so the file is there whole
+        // or as it was.
+        const making = path.join(
+          dst,
+          `${MOVING}${randomBytes(6).toString('hex')}`,
+        );
+        try {
+          await copyFile(inner, making, constants.COPYFILE_EXCL);
+          await chmod(making, 0o600);
+          await rename(making, out);
+        } catch (error) {
+          await rm(making, { force: true }).catch(() => {});
+          throw error;
+        }
+        copiedNow += 1;
+      }
+    }
+  };
+  try {
+    const top = await lstat(from);
+    if (top.isSymbolicLink() || !top.isDirectory()) {
+      throw new Error('Not a folder.');
+    }
+    await walk(from, to, 0);
+    return copiedNow;
+  } catch (error) {
     throw new CopyFailed({ cause: error });
   }
 }

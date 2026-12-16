@@ -2135,6 +2135,14 @@ export function composeCore(options: ComposeOptions): Core {
     macKey: folderKey,
     inUse: offlaneFolder,
     changed: () => launcher?.offlaneFolderChanged(),
+    // A save folder inside the Offlane folder moves with it; the settings'
+    // own store still does the writing.
+    saveFolder: {
+      get: () => settings.get().downloadDir,
+      set: (dir) => {
+        settings.update({ downloadDir: dir });
+      },
+    },
     tell: (view) => hub.emit(FOLDER_TOPIC, view),
     open: (root, folderId) =>
       openSession({

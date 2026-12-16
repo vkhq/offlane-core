@@ -23,7 +23,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
-import { FOLDER_REFUSALS, type FolderView } from '../../../shared/folder/api';
+import {
+  FOLDER_REFUSALS,
+  type FolderView,
+  RESULTS_NOTES,
+} from '../../../shared/folder/api';
 import type { Fields } from '../../../shared/folder/envelope';
 import type { Kind } from '../../../shared/folder/kinds';
 import {
@@ -32,7 +36,12 @@ import {
 } from '../../../shared/folder/password';
 import { PICK_REFUSALS, within } from '../../../shared/folder/pick';
 import { KEY_LOCK, USED_BY } from '../../../shared/folder/saving';
-import { copyFolder, CopyFailed, MOVING } from '../../../src/folder/copy';
+import {
+  catchUp,
+  copyFolder,
+  CopyFailed,
+  MOVING,
+} from '../../../src/folder/copy';
 import type { ListedKind } from '../../../src/folder/inStep';
 import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { MAC_KEY_FILE, macFolderKey } from '../../../src/folder/macKey';
@@ -130,6 +139,10 @@ function made(
     notesDir?: string;
     parts?: FolderPart[];
     inUseOf?: OfflaneFolderInUse;
+    saveFolder?: {
+      get: () => string;
+      set: (dir: string) => void | Promise<void>;
+    };
   } = {},
 ) {
   const dir = options.notesDir ?? notes;
@@ -151,6 +164,7 @@ function made(
       changes += 1;
     },
     tell: (view) => told.push(view),
+    saveFolder: options.saveFolder,
     keyCost: 10,
     find: { skip: [], byNumber: async () => null },
     open: (root, folderId) => {
@@ -539,6 +553,163 @@ describe('the Offlane folder’s service', () => {
     );
   });
 
+  test('while a move is under way the folder is told where it is, being moved', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    const target = path.join(home, 'Moved');
+    const asked: Promise<unknown>[] = [];
+    // Each answer is kept to look at once the move is over.
+    const kept = (ask: Promise<unknown>) =>
+      ask.then(
+        () => null,
+        (error: unknown) => error,
+      );
+    const seen = told.length;
+    // Asked for on the first view told as being moved, so while the move
+    // is under way: said to be under way, never that there is no folder.
+    const push = told.push.bind(told);
+    told.push = (...views: FolderView[]) => {
+      for (const view of views) {
+        push(view);
+        if (view.moving && asked.length === 0) {
+          asked.push(kept(service.saveNow()), kept(service.check()));
+        }
+      }
+      return told.length;
+    };
+    const moved = await service.move(target, 'make');
+    await settled();
+    assert.equal(moved.done, true);
+    assert.equal(asked.length, 2);
+    for (const ask of asked) {
+      assert.ok(rejectsWith(FOLDER_REFUSALS.moving)(await ask));
+    }
+    const during = told.slice(seen);
+    const first = during.findIndex((view) => view.moving !== null);
+    assert.ok(first >= 0);
+    assert.deepEqual(during[first].moving, { from: root, to: target });
+    assert.equal(during[first].path, root);
+    // Never none, from the move's start to its end.
+    for (const view of during.slice(first)) {
+      assert.notEqual(view.state, 'none');
+      assert.notEqual(view.path, null);
+    }
+    const last = during.at(-1);
+    assert.equal(last?.moving, null);
+    assert.equal(last?.path, target);
+    assert.equal(service.view().moving, null);
+    assert.equal(moved.done && moved.view.moving, null);
+    // Once it is over, both work again.
+    assert.equal((await service.saveNow()).path, target);
+  });
+
+  test('a save folder inside the folder moves with it, and nothing saved meanwhile is lost', async () => {
+    let saveDir = '';
+    const lateName = 'finished-at-the-switch.mp4';
+    let oldResults = '';
+    const { service } = made({
+      saveFolder: {
+        get: () => saveDir,
+        set: async (dir) => {
+          // A result finished just as the save folder was switched, still
+          // written where the save folder was.
+          await writeFile(path.join(oldResults, lateName), 'late');
+          saveDir = dir;
+        },
+      },
+    });
+    const root = await chooseNew(service);
+    oldResults = path.join(root, 'data', 'Results');
+    await mkdir(oldResults, { recursive: true });
+    await writeFile(path.join(oldResults, 'early.mp4'), 'early');
+    saveDir = oldResults;
+    const target = path.join(home, 'Moved');
+
+    const moved = await service.move(target, 'make');
+    await settled();
+    assert.ok(moved.done);
+    const newResults = path.join(target, 'data', 'Results');
+    assert.equal(saveDir, newResults);
+    assert.deepEqual(moved.results, {
+      path: newResults,
+      moved: true,
+      note: RESULTS_NOTES.moved,
+    });
+    assert.equal(
+      await readFile(path.join(newResults, 'early.mp4'), 'utf8'),
+      'early',
+    );
+    assert.equal(
+      await readFile(path.join(newResults, lateName), 'utf8'),
+      'late',
+    );
+  });
+
+  test('a save folder outside the folder is left where it is', async () => {
+    const outside = path.join(home, 'Downloads');
+    await mkdir(outside);
+    let setTo: string | null = null;
+    const { service } = made({
+      saveFolder: {
+        get: () => outside,
+        set: (dir) => {
+          setTo = dir;
+        },
+      },
+    });
+    await chooseNew(service);
+    const moved = await service.move(path.join(home, 'Moved'), 'make');
+    assert.ok(moved.done);
+    assert.equal(setTo, null);
+    assert.deepEqual(moved.results, {
+      path: outside,
+      moved: false,
+      note: RESULTS_NOTES.stayed,
+    });
+  });
+
+  test('a save folder inside the folder not made yet moves with it', async () => {
+    let saveDir = '';
+    const { service } = made({
+      saveFolder: {
+        get: () => saveDir,
+        set: (dir) => {
+          saveDir = dir;
+        },
+      },
+    });
+    const root = await chooseNew(service);
+    saveDir = path.join(root, 'data', 'Not Yet');
+    const target = path.join(home, 'Moved');
+    const moved = await service.move(target, 'make');
+    assert.ok(moved.done);
+    assert.equal(saveDir, path.join(target, 'data', 'Not Yet'));
+    assert.equal(moved.results?.moved, true);
+  });
+
+  test('a save folder that can’t be switched keeps results where they were', async () => {
+    let saveDir = '';
+    const { service } = made({
+      saveFolder: {
+        get: () => saveDir,
+        set: () => {
+          throw new Error('No.');
+        },
+      },
+    });
+    const root = await chooseNew(service);
+    saveDir = path.join(root, 'data');
+    const target = path.join(home, 'Moved');
+    const moved = await service.move(target, 'make');
+    assert.ok(moved.done);
+    assert.equal(service.view().path, target);
+    assert.deepEqual(moved.results, {
+      path: saveDir,
+      moved: false,
+      note: RESULTS_NOTES.notMoved,
+    });
+  });
+
   test('a copy a stopped move left half made is cleared at the next start', async () => {
     const half = path.join(home, `${MOVING}abc123`);
     await mkdir(path.join(half, 'support'), { recursive: true });
@@ -736,6 +907,44 @@ describe('the Offlane folder’s service', () => {
 });
 
 describe('copying the folder for a move', () => {
+  test('what was written since the copy is copied too, and nothing else', async () => {
+    const from = path.join(base, 'from');
+    const to = path.join(base, 'to');
+    await mkdir(path.join(from, 'Films'), { recursive: true });
+    await writeFile(path.join(from, 'Films', 'one.mp4'), 'one');
+    await writeFile(path.join(from, 'growing.mp4'), 'part');
+    await copyFolder(from, to);
+    // Written after the copy: a new file, a new folder, one that grew.
+    await writeFile(path.join(from, 'Films', 'two.mp4'), 'two');
+    await mkdir(path.join(from, 'New'));
+    await writeFile(path.join(from, 'New', 'three.mp4'), 'three');
+    await writeFile(path.join(from, 'growing.mp4'), 'part and the rest');
+    await symlink('/etc/hosts', path.join(from, 'hosts'));
+    // Kept in the copy, though no longer where it came from.
+    await writeFile(path.join(to, 'only-here.txt'), 'kept');
+    assert.equal(await catchUp(from, to), 3);
+    assert.equal(
+      await readFile(path.join(to, 'Films', 'two.mp4'), 'utf8'),
+      'two',
+    );
+    assert.equal(
+      await readFile(path.join(to, 'New', 'three.mp4'), 'utf8'),
+      'three',
+    );
+    assert.equal(
+      await readFile(path.join(to, 'growing.mp4'), 'utf8'),
+      'part and the rest',
+    );
+    assert.equal(await exists(path.join(to, 'hosts')), false);
+    assert.ok(await exists(path.join(to, 'only-here.txt')));
+    assert.deepEqual(
+      (await readdir(to)).filter((name) => name.startsWith(MOVING)),
+      [],
+    );
+    // Nothing more to do the second time.
+    assert.equal(await catchUp(from, to), 0);
+  });
+
   test('a place holding something refuses it, and nothing is left', async () => {
     const from = path.join(base, 'from');
     await mkdir(path.join(from, 'support'), { recursive: true });
