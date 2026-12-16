@@ -590,6 +590,36 @@ describe('the Offlane folder’s service', () => {
     assert.equal(await exists(path.join(root, 'support', 'quicklinks')), false);
   });
 
+  test('another folder in its place never tells its version as this one’s', async () => {
+    const { service } = made();
+    const root = await chooseNew(service);
+    await service.quit(0);
+    await rm(root, { recursive: true });
+    const stranger = made({ notesDir: path.join(base, 'stranger') });
+    await stranger.service.choose(root, 'make');
+    await settled();
+    await stranger.service.quit(0);
+    // The stranger was written by a later Offlane.
+    const version = path.join(root, 'support', 'version.json');
+    await writeFile(
+      version,
+      JSON.stringify({
+        ...(await readJson(version)),
+        version: 2,
+        writtenBy: '10.0.0',
+        needsOfflane: '10.4.1',
+      }),
+    );
+
+    const again = made();
+    await again.service.start();
+    await settled();
+    const view = again.service.view();
+    assert.equal(view.state, 'away');
+    assert.equal(view.version, undefined);
+    assert.equal(view.needs, undefined);
+  });
+
   test('a note of the folder that isn’t whole is as none', async () => {
     await mkdir(notes, { recursive: true });
     for (const text of ['{', '{"v":1,"mark":{"path":"relative"}}', '[]']) {
