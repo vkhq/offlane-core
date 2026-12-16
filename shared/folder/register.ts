@@ -313,6 +313,7 @@ export const FILES: readonly FileEntry[] = [
   },
   { path: 'tool-settings.json', ...moves('Tool settings last used') },
   { path: 'tweaks.json', ...moves('Which tweaks are on') },
+  { path: 'home-layout.json', ...thisMac('Home’s layout') },
   {
     path: 'external-tools.json',
     ...thisMac('Where yt-dlp is, and whether Download Video is on'),

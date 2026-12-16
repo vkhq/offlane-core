@@ -21,6 +21,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import type { Fields } from '../../../shared/folder/envelope';
+import type { HomeLayout } from '../../../shared/folder/homeLayout';
 import { KEY_LOCK, QUIT_SAVE_MS } from '../../../shared/folder/saving';
 import { PART_SOURCES } from '../../../shared/folder/settingsParts';
 import type { Launch } from '../../../shared/launcher/launch';
@@ -41,6 +42,7 @@ import { folderOps } from '../../../src/folder/writer';
 import type { KeySealer } from '../../../src/launcher/db';
 import type { Clock } from '../../../src/launcher/scheduler';
 import { LauncherStore } from '../../../src/launcher/store';
+import { HomeLayoutStore } from '../../../src/storage/home-layout';
 import { SettingsStore } from '../../../src/storage/settings';
 import { ToolSettings } from '../../../src/storage/tool-settings';
 import { Tweaks } from '../../../src/tweaks';
@@ -86,10 +88,18 @@ const toolLaunch: Launch = {
   words: { doing: 'Converting', done: 'Converted' },
   remember: ['format', 'loud'],
 };
+/** Two tools that keep the same settings. */
+const TOOLS = new Set(['convert-audio', 'trim-audio']);
 const toolDeps = {
-  launchOf: (id: string) => (id === 'convert-audio' ? toolLaunch : undefined),
-  optionsOf: (id: string) => (id === 'convert-audio' ? toolOptions : undefined),
+  launchOf: (id: string) => (TOOLS.has(id) ? toolLaunch : undefined),
+  optionsOf: (id: string) => (TOOLS.has(id) ? toolOptions : undefined),
 };
+
+/** Home's layout with these tiles. */
+const layout = (...ids: string[]): HomeLayout => ({
+  v: 1,
+  tiles: ids.map((id) => ({ id })),
+});
 
 let base: string;
 let root: string;
@@ -135,7 +145,7 @@ function run(
   more: {
     macId?: string;
     needs?: NeedState;
-    home?: Fields | null;
+    home?: HomeLayout;
   } = {},
 ) {
   const clock = new FakeClock();
@@ -169,11 +179,10 @@ function run(
     stop: () => {},
   });
   const setLauncher: string[] = [];
-  let home = more.home ?? null;
-  const homeListeners = new Set<() => void>();
-  const tookHome: Fields[] = [];
+  const home = new HomeLayoutStore(path.join(data, 'home-layout.json'));
+  if (more.home) home.set(more.home);
   const shown: string[] = [];
-  const deps: SettingsPartsDeps = {
+  const deps: Omit<SettingsPartsDeps, 'folder'> = {
     notes,
     macId: async () => more.macId ?? MAC,
     app,
@@ -184,16 +193,7 @@ function run(
       setLauncher.push(name);
       launcher.setSettings({ [name]: value });
     },
-    home: {
-      read: () => home,
-      takeIn: (layout) => {
-        tookHome.push(layout);
-      },
-      watch: (listener) => {
-        homeListeners.add(listener);
-        return () => homeListeners.delete(listener);
-      },
-    },
+    home,
     shown: (part) => {
       shown.push(part);
     },
@@ -214,7 +214,7 @@ function run(
     catalogue: new FolderCatalogue(notes),
     notes,
   });
-  const parts = joinSettingsParts(inStep, deps);
+  const parts = joinSettingsParts(inStep, { ...deps, folder: saver });
   runs.push({ saver, clock, stop: () => parts.stop() });
   /** Lets every wait end, and settles. */
   const settle = async () => {
@@ -230,6 +230,7 @@ function run(
     app.flush();
     launcher.flush();
     tools.flush();
+    home.flush();
   };
   return {
     clock,
@@ -243,14 +244,10 @@ function run(
     asked,
     started,
     setLauncher,
-    tookHome,
+    home,
     shown,
     settle,
     flush,
-    passHome(layout: Fields) {
-      home = layout;
-      for (const listener of homeListeners) listener();
-    },
   };
 }
 
@@ -315,7 +312,7 @@ async function makeEverything(each: ReturnType<typeof run>) {
 describe('saving', () => {
   test('each part is written to its own file, as the list says', async () => {
     await setPassword();
-    const first = run({ home: { tiles: ['clock'] } });
+    const first = run({ home: layout('clock') });
     await first.inStep.start();
     await makeEverything(first);
     await first.settle();
@@ -371,7 +368,7 @@ describe('saving', () => {
     assert.equal(thisMac['app.downloadDir'], '/Users/someone/Downloads');
     assert.equal(thisMac['app.proxy'], 'http://me@proxy.example:3128');
     assert.equal(thisMac['launcher.hotkey'], 'Command+Shift+Space');
-    assert.deepEqual(thisMac.home, { tiles: ['clock'] });
+    assert.deepEqual(thisMac.home, layout('clock'));
     // No password anywhere in the folder.
     for (const name of await readdir(path.join(root, 'support'))) {
       const text = await readFile(supportFile(name), 'utf8').catch(() => '');
@@ -405,7 +402,7 @@ describe('saving', () => {
 
   test('a start with nothing changed writes nothing, byte for byte', async () => {
     await setPassword();
-    const first = run({ home: { tiles: [] } });
+    const first = run({ home: layout() });
     await first.inStep.start();
     await makeEverything(first);
     await first.settle();
@@ -419,7 +416,7 @@ describe('saving', () => {
     const learntBefore = await readFile(supportFile('learnt.locked'));
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    const second = run({ home: { tiles: [] } });
+    const second = run({ home: layout() });
     await second.inStep.start();
     await second.settle();
     const after = await Promise.all(
@@ -436,16 +433,27 @@ describe('saving', () => {
   });
 
   test('Home’s layout passed on by the app is saved with this Mac’s own', async () => {
-    const first = run({ home: { tiles: ['clock'] } });
+    const first = run({ home: layout('clock') });
     await first.inStep.start();
     await first.settle();
-    first.passHome({ tiles: ['clock', 'weather'] });
+    first.home.set(layout('clock', 'weather'));
     await first.settle();
-    assert.deepEqual((await valueOf('this-mac.json')).home, {
-      tiles: ['clock', 'weather'],
-    });
-    // One too large isn't kept.
-    first.passHome({ big: 'x'.repeat(300 * 1024) });
+    assert.deepEqual(
+      (await valueOf('this-mac.json')).home,
+      layout('clock', 'weather'),
+    );
+    // One whose fields aren't a layout's is refused, and the file keeps the
+    // one before.
+    assert.throws(() =>
+      first.home.set({ v: 1, tiles: [{ id: 'clock', big: 'x' }] }),
+    );
+    await first.settle();
+    assert.deepEqual(
+      (await valueOf('this-mac.json')).home,
+      layout('clock', 'weather'),
+    );
+    // Cleared, as with the settings, it goes from the folder too.
+    first.home.clear();
     await first.settle();
     assert.ok(!Object.hasOwn(await valueOf('this-mac.json'), 'home'));
   });
@@ -559,6 +567,146 @@ describe('a damaged working copy', () => {
     assert.deepEqual((await valueOf('shortcuts.json')).bindings, {
       'app:com.apple.Safari': { alias: 'sf', hotkey: 'Control+Alt+S' },
     });
+  });
+
+  test('used meanwhile: the ranking is still taken back, not written over', async () => {
+    await setPassword();
+    const first = run();
+    await first.inStep.start();
+    await makeEverything(first);
+    await first.settle();
+    await writeFile(path.join(data, 'launcher.json'), '{"v":1,');
+    const second = run();
+    await second.parts.idle();
+    second.launcher.recordUse('app:com.apple.Notes', 'n');
+    await second.inStep.start();
+    await second.settle();
+    assert.ok(
+      Object.hasOwn(
+        second.launcher.snapshot().frecency,
+        'app:com.apple.Safari',
+      ),
+    );
+    assert.ok(
+      Object.hasOwn(
+        (await learnt()).frecency as Fields,
+        'app:com.apple.Safari',
+      ),
+    );
+  });
+
+  test('used meanwhile: what use added here is merged with the folder’s', async () => {
+    await setPassword();
+    const first = run();
+    await first.inStep.start();
+    await makeEverything(first);
+    await first.settle();
+    const before = first.launcher.snapshot().frecency['app:com.apple.Safari'];
+    await writeFile(path.join(data, 'launcher.json'), 'not json');
+
+    const second = run();
+    await second.parts.idle();
+    // A day later than the first run's uses.
+    second.clock.at = first.clock.at + 24 * 60 * 60_000;
+    second.launcher.recordUse('app:com.apple.Notes', 'n');
+    second.launcher.recordUse('app:com.apple.Safari', 's');
+    second.launcher.recordCalc({ expression: '3*3', result: '9', copy: '9' });
+    await second.inStep.start();
+    await second.settle();
+    const { frecency, affinity, calcHistory } = second.launcher.snapshot();
+    // Both sides' items, and one used on both counts both uses.
+    assert.ok(Object.hasOwn(frecency, 'app:com.apple.Notes'));
+    assert.ok(frecency['app:com.apple.Safari'][0] > before[0]);
+    assert.ok(Object.hasOwn(affinity.s, 'app:com.apple.Safari'));
+    assert.ok(Object.hasOwn(affinity.n, 'app:com.apple.Notes'));
+    assert.deepEqual(
+      calcHistory.map(({ expression }) => expression),
+      ['3*3', '2+2'],
+    );
+    // Each calculation's time is its own.
+    assert.equal(new Set(calcHistory.map(({ at }) => at)).size, 2);
+    // And the folder holds the merge.
+    const saved = await learnt();
+    assert.ok(Object.hasOwn(saved.frecency as Fields, 'app:com.apple.Notes'));
+    assert.equal((saved.calcHistory as Fields[]).length, 2);
+  });
+
+  test('a tool run meanwhile: the folder’s tool settings are still taken back', async () => {
+    const first = run();
+    await first.inStep.start();
+    await makeEverything(first);
+    first.tools.note('trim-audio', { format: 'MP3', loud: false });
+    first.flush();
+    await first.settle();
+    await writeFile(path.join(data, 'tool-settings.json'), '{');
+
+    const second = run();
+    await second.parts.idle();
+    // Run here before the folder is compared: the newer for that tool.
+    second.tools.note('convert-audio', { format: 'MP3', loud: false });
+    await second.inStep.start();
+    await second.settle();
+    assert.deepEqual(second.tools.get('convert-audio'), {
+      format: 'MP3',
+      loud: false,
+    });
+    assert.deepEqual(second.tools.get('trim-audio'), {
+      format: 'MP3',
+      loud: false,
+    });
+    const value = await valueOf('settings.json');
+    assert.deepEqual(value['tools.convert-audio'], {
+      format: 'MP3',
+      loud: false,
+    });
+    assert.deepEqual(value['tools.trim-audio'], { format: 'MP3', loud: false });
+    // The rest of the folder's settings are kept too.
+    assert.equal(value['app.maxConcurrent'], 5);
+  });
+
+  test('a folder with no file of a waiting part: the wait ends, and it is saved', async () => {
+    // Damaged before the folder ever held anything of it.
+    await writeFile(path.join(data, 'tool-settings.json'), '{');
+    const first = run();
+    first.app.update({ maxConcurrent: 7 });
+    await first.inStep.start();
+    await first.settle();
+    assert.equal((await valueOf('settings.json'))['app.maxConcurrent'], 7);
+    const note = JSON.parse(
+      await readFile(path.join(notes, PARTS_NOTE_FILE), 'utf8'),
+    ) as Fields;
+    assert.deepEqual(note.waiting, []);
+    // The next change is saved as any other.
+    first.tools.note('convert-audio', { format: 'WAV', loud: false });
+    await first.settle();
+    assert.deepEqual((await valueOf('settings.json'))['tools.convert-audio'], {
+      format: 'WAV',
+      loud: false,
+    });
+  });
+
+  test('a locked part with no file waits while the folder can’t be unlocked', async () => {
+    // A password, and no key for it on this Mac.
+    await setPassword();
+    const theKey = key;
+    key = null;
+    await writeFile(path.join(data, 'launcher.json'), '{');
+    const first = run();
+    await first.inStep.start();
+    await first.settle();
+    assert.equal(await first.parts.idle(), undefined);
+    const waiting = () =>
+      readFile(path.join(notes, PARTS_NOTE_FILE), 'utf8').then(
+        (text) => (JSON.parse(text) as Fields).waiting,
+      );
+    assert.deepEqual(await waiting(), ['learnt.launcher']);
+    // With the key, it is compared, and with no file there it waits no more.
+    key = theKey;
+    const second = run();
+    await second.inStep.start();
+    await second.settle();
+    assert.deepEqual(await waiting(), []);
+    assert.ok(await exists(supportFile('learnt.locked')));
   });
 
   test('changed by the person meanwhile: their change is kept, and saved', async () => {
@@ -732,14 +880,39 @@ describe('a folder someone changed', () => {
         mac: OTHER_MAC,
         'launcher.hotkey': 'Control+Space',
         'app.rateLimit': '1M',
-        home: { tiles: ['other'] },
+        home: layout('other'),
       },
     );
     assert.notEqual(second.launcher.getSettings().hotkey, 'Control+Space');
     assert.equal(second.app.get().rateLimit, '');
-    assert.deepEqual(second.tookHome, []);
+    assert.equal(second.home.get(), null);
     // It names this Mac once written again.
     assert.equal((await valueOf('this-mac.json')).mac, MAC);
+  });
+
+  test('file search and the screenshots list are never turned on, even by this Mac’s own', async () => {
+    const second = await plantAndStart(
+      {},
+      {
+        mac: MAC,
+        'launcher.fileIndex': true,
+        'launcher.screenshotFinder': true,
+        'launcher.hotkey': 'Control+Space',
+      },
+    );
+    assert.equal(second.launcher.getSettings().fileIndex, false);
+    assert.equal(second.launcher.getSettings().screenshotFinder, false);
+    assert.ok(!second.setLauncher.includes('fileIndex'));
+    assert.ok(!second.setLauncher.includes('screenshotFinder'));
+    // The rest of this Mac's own still come back.
+    assert.equal(second.launcher.getSettings().hotkey, 'Control+Space');
+  });
+
+  test('a Home layout this Offlane can’t read isn’t taken, and is kept there', async () => {
+    const odd = { v: 1, tiles: [{ id: 'clock', glow: 'later' }] };
+    const second = await plantAndStart({}, { mac: MAC, home: odd });
+    assert.equal(second.home.get(), null);
+    assert.deepEqual((await valueOf('this-mac.json')).home, odd);
   });
 
   test('this Mac’s own come back to this Mac', async () => {
@@ -751,14 +924,14 @@ describe('a folder someone changed', () => {
         'launcher.enabled': false,
         'app.rateLimit': '1M',
         'app.downloadDir': '/tmp/elsewhere',
-        home: { tiles: ['mine'] },
+        home: layout('mine'),
       },
     );
     assert.equal(second.launcher.getSettings().hotkey, 'Control+Space');
     assert.equal(second.launcher.getSettings().enabled, true);
     assert.equal(second.app.get().rateLimit, '1M');
     assert.equal(second.app.get().downloadDir, '/Users/someone/Downloads');
-    assert.deepEqual(second.tookHome, [{ tiles: ['mine'] }]);
+    assert.deepEqual(second.home.get(), layout('mine'));
   });
 
   test('aliases that clash or aren’t sound are left out here, and kept there', async () => {

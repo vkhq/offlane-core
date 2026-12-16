@@ -194,6 +194,7 @@ import { RecordingSources } from './recordings/saidSources';
 import { addResultMethods } from './methods/results';
 import { addSessionMethods } from './methods/sessions';
 import { addSettingsMethods } from './methods/settings';
+import { addHomeLayoutMethods } from './methods/homeLayout';
 import { addSignatureMethods } from './methods/signatures';
 import { addSilenceMethods } from './methods/silences';
 import { addCutWordsMethods } from './methods/cutWords';
@@ -225,6 +226,7 @@ import { NEWER_NOTE, newerFiles } from './storage/kept';
 import { SessionStore } from './storage/sessions';
 import { defaultSettings, SettingsStore } from './storage/settings';
 import { ToolSettings } from './storage/tool-settings';
+import { HomeLayoutStore } from './storage/home-layout';
 import { refreshThumbnails } from './thumbnails';
 import { OFFICE_CONVERT, RAW_PROGRAM } from './toolkits/catalog';
 import { FEED, type FeedSource } from './toolkits/feed';
@@ -857,6 +859,12 @@ export function composeCore(options: ComposeOptions): Core {
     },
   );
 
+  // Home's layout, as the app passes it on: kept with this Mac's own
+  // settings in the Offlane folder.
+  const homeLayout = new HomeLayoutStore(
+    path.join(userData, 'home-layout.json'),
+  );
+
   // Tool sessions, listed in History and opened again from there. A
   // password typed in a tool is never saved with one.
   const sessions = new SessionStore(path.join(userData, 'sessions.db'), {
@@ -1008,6 +1016,8 @@ export function composeCore(options: ComposeOptions): Core {
         recordingsLibrary.forget();
         externalTools.reset();
         toolSettings.clear();
+        // Home goes back to how it first was.
+        homeLayout.clear();
       },
       signatures: () => signatures.erase(),
       lookups: () => manager.clearProbeCache(),
@@ -1201,6 +1211,7 @@ export function composeCore(options: ComposeOptions): Core {
     browsers: () => installedBrowsers(),
     toolSettings,
   });
+  addHomeLayoutMethods(registry, { homeLayout });
 
   // Tools, their jobs and recordings: a page names its files by tokens or
   // as the person dropped or picked them.
@@ -2505,6 +2516,7 @@ export function composeCore(options: ComposeOptions): Core {
     step('account', () => account.stop());
     step('settings', () => settings.flush());
     step('tool settings', () => toolSettings.flush());
+    step('Home layout', () => homeLayout.flush());
     step('recordings library', () => recordingsLibrary.flush());
     step('sessions', () => sessions.close());
     // Grants are written as they change; only the wait for ones that run

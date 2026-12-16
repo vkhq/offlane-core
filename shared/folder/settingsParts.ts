@@ -68,6 +68,15 @@ const WAITING = new Set<string>(
 export const isWaiting = (value: unknown): value is Waiting =>
   typeof value === 'string' && WAITING.has(value);
 
+/** What changes with use alone, never by the person's hand: ranking and
+ *  calculator history, and the settings each tool was last run with. A
+ *  change of these never ends a wait, and what the folder holds of them is
+ *  merged with what use added meanwhile as it is taken in. */
+export const CHANGED_BY_USE: ReadonlySet<Waiting> = new Set<Waiting>([
+  'learnt.launcher',
+  'settings.tools',
+]);
+
 /** When a part last changed, by a digest of what it held then: so a part
  *  read again with nothing changed says the same time, and its file is the
  *  same, byte for byte. */
@@ -191,8 +200,9 @@ export function joinSettings(
 export const NEVER_LAUNCHER: readonly string[] = ['enabled', 'scriptsFolder'];
 
 /** The launcher's settings that have macOS ask for a permission as they are
- *  turned on. A folder can turn them off, never on: one that is on in the
- *  folder waits until the person turns it on here. */
+ *  turned on, or could: file search and the screenshots list look in
+ *  folders macOS asks about. A folder can turn them off, never on: one that
+ *  is on in the folder waits until the person turns it on here. */
 export const ASKS_WHEN_ON: readonly string[] = [
   'useFinderSelection',
   'speakToType',
@@ -200,6 +210,8 @@ export const ASKS_WHEN_ON: readonly string[] = [
   'dismissNotifications',
   'bluetoothOffAsleep',
   'externalBrightness',
+  'fileIndex',
+  'screenshotFinder',
 ];
 
 /** The app's settings a folder never changes: the save folder, the browser
@@ -263,6 +275,3 @@ export const THIS_MAC_KEYS = [
   'sound',
   'home',
 ] as const;
-
-/** The largest Home layout the app may pass on, as JSON text. */
-export const MAX_HOME_BYTES = 256 * 1024;

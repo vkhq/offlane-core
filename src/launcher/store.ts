@@ -26,10 +26,12 @@ import {
   affinityKeys,
   AFFINITY_HALF_LIFE,
   bump,
+  FRECENCY_HALF_LIFE,
   type FrecencyTable,
   isEntry,
   MAX_ENTRIES,
   prune,
+  valueAt,
 } from '../../shared/launcher/frecency';
 import {
   DEFAULT_CLIPBOARD,
@@ -672,9 +674,12 @@ export class LauncherStore {
 
   /**
    * Takes in what the Offlane folder gave back, read as the file on disk
-   * is, so nothing unsound is kept: each part given takes the place of what
-   * is here. An alias is checked against the quicklinks here. Written at
-   * once.
+   * is, so nothing unsound is kept. Aliases and hotkeys, pins and hidden
+   * items take the place of what is here, as they are the person's own and
+   * none were made here meanwhile. What use teaches is merged with what use
+   * taught here since, so neither is lost: each item's score is the two
+   * added, and the calculations are both lists, the latest first. An alias
+   * is checked against the quicklinks here. Written at once.
    */
   takeIn(given: FromFolder): void {
     const read = readLauncherData({
@@ -682,17 +687,45 @@ export class LauncherStore {
       quicklinks: this.data.quicklinks,
       v: 1,
     });
+    const now = this.now();
     const next = { ...this.data };
-    for (const key of [
-      'bindings',
-      'pins',
-      'hidden',
-      'frecency',
-      'affinity',
-      'kindAffinity',
-      'calcHistory',
-    ] as const) {
+    for (const key of ['bindings', 'pins', 'hidden'] as const) {
       if (given[key] !== undefined) Object.assign(next, { [key]: read[key] });
+    }
+    if (given.frecency !== undefined) {
+      next.frecency = prune(
+        mergeTables(read.frecency, next.frecency, FRECENCY_HALF_LIFE),
+        now,
+      );
+    }
+    if (given.affinity !== undefined) {
+      const affinity: Record<string, FrecencyTable> = {};
+      for (const key of keysOf(read.affinity, next.affinity)) {
+        affinity[key] = mergeTables(
+          read.affinity[key] ?? {},
+          next.affinity[key] ?? {},
+          AFFINITY_HALF_LIFE,
+        );
+      }
+      next.affinity = pruneAffinity(affinity, now);
+    }
+    if (given.kindAffinity !== undefined) {
+      const kindAffinity: Record<string, FrecencyTable> = {};
+      for (const kind of keysOf(read.kindAffinity, next.kindAffinity)) {
+        const table = prune(
+          mergeTables(
+            read.kindAffinity[kind] ?? {},
+            next.kindAffinity[kind] ?? {},
+            FRECENCY_HALF_LIFE,
+          ),
+          now,
+        );
+        if (Object.keys(table).length > 0) kindAffinity[kind] = table;
+      }
+      next.kindAffinity = kindAffinity;
+    }
+    if (given.calcHistory !== undefined) {
+      next.calcHistory = mergeCalcHistory(read.calcHistory, next.calcHistory);
     }
     this.data = next;
     this.file.write(this.data);
@@ -1067,6 +1100,67 @@ export class LauncherStore {
  * Each prefix's table pruned, prefixes left empty dropped, and at most
  * 2,000 prefixes kept: those used most lately.
  */
+/** The keys of two records, each once; never one an object has of its
+ *  own kind, as both were read as launcher.json is. */
+const keysOf = (
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>,
+): string[] => [...new Set([...Object.keys(a), ...Object.keys(b)])];
+
+/**
+ * Two tables of what use taught made one: an item in both has the two
+ * scores added, each as of the later of their times, so uses on either
+ * side count as they would have here. Made as pairs, so no key becomes an
+ * object's prototype.
+ */
+function mergeTables(
+  a: Readonly<FrecencyTable>,
+  b: Readonly<FrecencyTable>,
+  halfLife: number,
+): FrecencyTable {
+  const pairs: [string, [number, number]][] = [];
+  for (const id of keysOf(a, b)) {
+    const one = Object.hasOwn(a, id) ? a[id] : undefined;
+    const two = Object.hasOwn(b, id) ? b[id] : undefined;
+    const only = one && two ? undefined : (one ?? two);
+    if (only) {
+      pairs.push([id, [only[0], only[1]]]);
+      continue;
+    }
+    if (!one || !two) continue;
+    const time = Math.max(one[1], two[1]);
+    pairs.push([
+      id,
+      [valueAt(one, time, halfLife) + valueAt(two, time, halfLife), time],
+    ]);
+  }
+  return Object.fromEntries(pairs);
+}
+
+/**
+ * Two lists of calculations made one, the latest first: the same one in
+ * both is kept once, as of its latest use. Each one's time is its id, so a
+ * time both lists hold for different ones is moved a moment earlier.
+ */
+function mergeCalcHistory(
+  a: readonly CalcEntry[],
+  b: readonly CalcEntry[],
+): CalcEntry[] {
+  const byExpression = new Map<string, CalcEntry>();
+  for (const entry of [...a, ...b]) {
+    const kept = byExpression.get(entry.expression);
+    if (!kept || entry.at > kept.at) byExpression.set(entry.expression, entry);
+  }
+  const sorted = [...byExpression.values()].sort((x, y) => y.at - x.at);
+  const out: CalcEntry[] = [];
+  for (const entry of sorted.slice(0, MAX_CALC_HISTORY)) {
+    const before = out.at(-1);
+    const at = before && entry.at >= before.at ? before.at - 1 : entry.at;
+    out.push({ ...entry, at });
+  }
+  return out;
+}
+
 function pruneAffinity(
   affinity: Record<string, FrecencyTable>,
   now: number,

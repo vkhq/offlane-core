@@ -19,8 +19,12 @@
 // start but couldn't be used, set aside as damaged or left as a newer
 // Offlane's: the store then runs on what it starts with, and its empty part
 // must never be written over the folder's. That is noted on this Mac until
-// the part is taken in, or the person changes it here, so a stop before
-// then can't lose it. A store that isn't there at all is new, and is saved.
+// the part is taken in, the person changes it here, or the folder is
+// found to hold no file of it, so a stop before then can't lose it. A
+// change made by use alone (ranking, the settings a tool was last run
+// with) never ends the wait: what use added meanwhile is merged with what
+// the folder holds as it is taken in. A store that isn't there at all is
+// new, and is saved.
 //
 // No Electron import: the stores are passed in, so tests run under Node.
 import { createHash } from 'node:crypto';
@@ -29,15 +33,18 @@ import type { Settings } from '../../shared/types';
 import type { Fields } from '../../shared/folder/envelope';
 import { isFields } from '../../shared/folder/envelope';
 import { sameValue } from '../../shared/folder/forms';
+import { readHomeLayout } from '../../shared/folder/homeLayout';
+import { ONE_FILES } from '../../shared/folder/oneFiles';
+import { WRITES_NOTHING } from '../../shared/folder/saving';
 import {
   appNames,
   appToTakeIn,
+  CHANGED_BY_USE,
   type ChangedAt,
   type Found,
   joinSettings,
   launcherNames,
   launcherToTakeIn,
-  MAX_HOME_BYTES,
   PART_SOURCES,
   partsNoteFile,
   proxyWithoutPassword,
@@ -58,7 +65,7 @@ import type { ToolSettings } from '../storage/tool-settings';
 import type { Tweaks } from '../tweaks';
 import type { FolderInStep, ListedFile } from './inStep';
 import { readNote, removeNote, writeNote } from './noteFile';
-import type { WorkingItem } from './saver';
+import type { FolderSaver, WorkingItem } from './saver';
 
 /** This Mac's note on the parts, in the notes folder: those waiting to be
  *  taken back, and when each last changed. */
@@ -88,17 +95,23 @@ export interface SettingsSources {
   tweaks: Pick<Tweaks, 'saved' | 'checked' | 'takeIn' | 'found' | 'watch'>;
 }
 
-/** Home's layout, which the app passes on: this Mac's own. */
+/** Home's layout, which the app passes on: this Mac's own
+ *  (../storage/home-layout.ts). */
 export interface HomeLayout {
   /** As the app last passed it on; null where it hasn't. */
   read(): unknown;
-  /** Takes it back, for the app to use; on this Mac only. */
+  /** Takes it back, for the app to use; on this Mac only. Throws if it
+   *  isn't a layout. */
   takeIn(layout: Fields): void;
   /** Calls `listener` each time the app passes it on again. */
   watch(listener: () => void): () => void;
 }
 
 export interface SettingsPartsDeps extends SettingsSources {
+  /** The folder's one owner, only read: how it stands after it compared a
+   *  part, so a part waiting for a file the folder doesn't hold waits no
+   *  more. */
+  folder: Pick<FolderSaver, 'status' | 'idle'>;
   /** The core's notes folder on this Mac, as the folder's owner's. */
   notes: string;
   /** This Mac's id (./thisMac.ts). */
@@ -173,6 +186,15 @@ export class SettingsFiles {
   readonly #changedAt = new Map<SettingsPart, ChangedAt>();
   /** Parts taken in and not yet in place. */
   readonly #toShow = new Set<SettingsPart>();
+  /** Parts asked for while waiting, and parts whose file in the folder was
+   *  read, since the owner was last idle: one asked for and never read was
+   *  compared with no file there. */
+  readonly #askedWaiting = new Set<SettingsPart>();
+  readonly #readFromFolder = new Set<SettingsPart>();
+  /** Counts each of those, so a look at them waits for the owner to be
+   *  idle with nothing more asked. */
+  #asks = 0;
+  #looking: Promise<void> | null = null;
   readonly #stops: (() => void)[] = [];
   #noteRead: Promise<void>;
   #notes: Promise<void> = Promise.resolve();
@@ -230,6 +252,7 @@ export class SettingsFiles {
 
   async idle(): Promise<void> {
     await this.#noteRead;
+    await this.#looking;
     await this.#notes;
   }
 
@@ -244,14 +267,25 @@ export class SettingsFiles {
   /** One part, as it joins. */
   part(part: SettingsPart): ListedFile {
     const read = async (): Promise<WorkingItem | null> => {
-      if (await this.waiting(part)) return null;
+      if (await this.waiting(part)) {
+        this.#askedWaiting.add(part);
+        this.#asks += 1;
+        this.#lookAfterComparing();
+        return null;
+      }
       const value = await this.#value(part);
       return { value, changed: this.#changedOf(part, value) };
     };
     return {
       file: part,
       read,
-      check: (value) => this.#check(part, value),
+      check: (value) => {
+        // The owner reads a part's file, and checks it, only where the
+        // folder holds one it can read.
+        this.#readFromFolder.add(part);
+        this.#asks += 1;
+        return this.#check(part, value);
+      },
       takeIn: (value) => this.#takeIn(part, value),
       search: {
         prepare: async () => () => {
@@ -264,6 +298,56 @@ export class SettingsFiles {
         },
       },
     };
+  }
+
+  // ---- A part the folder holds no file of
+
+  /**
+   * Once the owner is idle, ends the wait of each part it compared while
+   * it waited with no file of it in the folder: there is nothing to take
+   * back, and a part waiting for ever would hold back its file. The owner
+   * reads and checks a part's file before it asks for the working copy's,
+   * so a part asked for and never checked had none that could be read. Of
+   * those, one the owner counts as damaged or a newer Offlane's is still
+   * there and keeps waiting, as does one it couldn't have compared: a
+   * locked part without the folder's key, or any while the folder is away.
+   */
+  #lookAfterComparing(): void {
+    if (this.#looking || this.#stopped) return;
+    const look = async () => {
+      // Each read by later work is waited for too, so a part read for a
+      // snapshot before its own comparison is never taken as compared.
+      let asks: number;
+      do {
+        asks = this.#asks;
+        await this.#deps.folder.idle();
+      } while (asks !== this.#asks && !this.#stopped);
+      if (this.#stopped) return;
+      const asked = [...this.#askedWaiting].filter(
+        (part) => !this.#readFromFolder.has(part),
+      );
+      this.#askedWaiting.clear();
+      this.#readFromFolder.clear();
+      const status = this.#deps.folder.status();
+      if (WRITES_NOTHING.has(status.state)) return;
+      let ended = false;
+      for (const part of asked) {
+        if (status.newerIn.includes(part) || status.damagedIn.includes(part)) {
+          continue;
+        }
+        if (ONE_FILES[part].locked && status.private !== 'saved') continue;
+        for (const source of PART_SOURCES[part]) {
+          if (this.#waiting.delete(waitingName(part, source))) ended = true;
+        }
+        this.#pass(part, true);
+      }
+      if (ended) this.#saveNote();
+    };
+    this.#looking = look()
+      .catch(() => {})
+      .finally(() => {
+        this.#looking = null;
+      });
   }
 
   // ---- What each part holds
@@ -382,7 +466,7 @@ export class SettingsFiles {
     }
   }
 
-  /** Home's layout as the app passed it on, if it is one that is kept. */
+  /** Home's layout as the app passed it on, checked as it is kept. */
   #home(): Fields | null {
     let layout: unknown;
     try {
@@ -390,7 +474,7 @@ export class SettingsFiles {
     } catch {
       return null;
     }
-    return isHome(layout) ? structuredClone(layout) : null;
+    return readHomeLayout(layout) as unknown as Fields | null;
   }
 
   #slice(part: SettingsPart, source: Source): string {
@@ -409,6 +493,9 @@ export class SettingsFiles {
     for (const part of ORDER) {
       const name = waitingName(part, source);
       if (!this.#baseline.has(name)) continue;
+      // Use alone never ends a wait: what it added is merged as the part
+      // is taken in.
+      if (CHANGED_BY_USE.has(name)) continue;
       // Changed here since it began to wait: the person's change is what
       // the part holds now, and it is no longer taken back.
       if (
@@ -568,9 +655,10 @@ export class SettingsFiles {
       }),
       ...this.#checkLauncher(value, ['displays', 'idleCloser', 'sound']),
     };
-    if (Object.hasOwn(value, 'home') && isHome(value.home)) {
-      out.home = value.home;
-    }
+    // A layout this Offlane can't read is left out, and kept in the file
+    // as it was.
+    const home = readHomeLayout(value.home);
+    if (home) out.home = home as unknown as Fields;
     return out;
   }
 
@@ -659,9 +747,10 @@ export class SettingsFiles {
       if (Array.isArray(value.displays)) {
         this.#deps.launcher.saveDisplays(value.displays as never);
       }
-      if (isFields(value.home)) {
+      const home = readHomeLayout(value.home);
+      if (home && this.#deps.home) {
         try {
-          this.#deps.home?.takeIn(value.home);
+          this.#deps.home.takeIn(home as unknown as Fields);
         } catch {
           refused += 1;
         }
@@ -768,14 +857,4 @@ function canonical(value: unknown): string {
         )
       : each,
   );
-}
-
-/** A Home layout that is kept: an object, and not too large. */
-function isHome(layout: unknown): layout is Fields {
-  if (!isFields(layout)) return false;
-  try {
-    return JSON.stringify(layout).length <= MAX_HOME_BYTES;
-  } catch {
-    return false;
-  }
 }

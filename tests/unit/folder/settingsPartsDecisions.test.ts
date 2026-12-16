@@ -14,6 +14,7 @@ import {
   appNames,
   appToTakeIn,
   ASKS_WHEN_ON,
+  CHANGED_BY_USE,
   joinSettings,
   launcherNames,
   launcherToTakeIn,
@@ -121,6 +122,14 @@ describe('what a folder can never change', () => {
     }
   });
 
+  test('file search and the screenshots list are among them', () => {
+    for (const name of ['fileIndex', 'screenshotFinder']) {
+      assert.ok(ASKS_WHEN_ON.includes(name), name);
+      assert.ok(Object.hasOwn(LAUNCHER_SETTINGS, name), name);
+      assert.deepEqual(launcherToTakeIn({ [name]: true }), {}, name);
+    }
+  });
+
   test('nor the save folder, the browser sign-ins come from, or the proxy', () => {
     assert.deepEqual(
       appToTakeIn({
@@ -163,6 +172,13 @@ describe('whether a part waits for the folder', () => {
     assert.equal(waitsForFolder('missing'), false);
     assert.equal(waitsForFolder('setAside'), true);
     assert.equal(waitsForFolder('held'), true);
+  });
+
+  test('only ranking and the tools’ last settings change by use alone', () => {
+    assert.deepEqual([...CHANGED_BY_USE].sort(), [
+      'learnt.launcher',
+      'settings.tools',
+    ]);
   });
 });
 

@@ -110,21 +110,23 @@ export class ToolSettings {
 
   /**
    * Takes in each tool's settings from the Offlane folder, checked as `note`
-   * checks them, in place of what is kept here for that tool. Tools not
-   * named keep what they have. Written at once.
+   * checks them, beside what is kept here: a tool run here since keeps what
+   * it was run with last, as that is the newer, and the folder's come
+   * before the rest as run longer ago. Written at once.
    */
   takeIn(tools: Readonly<Record<string, unknown>>): void {
-    const next = { ...this.data.tools };
+    const fromFolder: [string, Values][] = [];
     for (const [toolId, values] of Object.entries(tools)) {
+      if (Object.hasOwn(this.data.tools, toolId)) continue;
       const kept = this.checked(toolId, values);
       if (Object.keys(kept).length === 0) continue;
-      // Made as pairs, so an id such as `__proto__` is refused above.
-      delete next[toolId];
-      next[toolId] = kept;
+      fromFolder.push([toolId, kept]);
     }
+    // Made as pairs, so an id such as `__proto__` is refused above.
+    const next = [...fromFolder, ...Object.entries(this.data.tools)];
     this.data = {
       v: 1,
-      tools: Object.fromEntries(Object.entries(next).slice(-MAX_TOOLS)),
+      tools: Object.fromEntries(next.slice(-MAX_TOOLS)) as Saved['tools'],
     };
     this.file.write(this.data);
     this.file.flush();
