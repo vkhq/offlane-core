@@ -15,13 +15,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import type { CallContext } from '../../src/api/method';
+import { Registry } from '../../src/api/registry';
+import { addToolMethods } from '../../src/methods/tools';
 import {
   inFolder,
   isInside,
   type SavePlace,
 } from '../../src/tools/outputFolder';
 import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
+import type { CallOutcome } from '../../shared/core/errors';
+import { localOwner, ownerKey } from '../../shared/core/owner';
+import { type Principal, scopesFor } from '../../shared/core/principal';
+import { grantableScopes } from '../../shared/core/scopes';
 import type { ToolJob } from '../../shared/tools';
+import type { Job } from '../../shared/types';
 
 // The temporary folder is reached through a link on macOS.
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'saves-to-')));
@@ -281,5 +289,155 @@ describe('where a run would save, asked before it starts', () => {
         `saved where it was said for ${place}`,
       );
     }
+  });
+});
+
+/** A caller, with every scope its kind may hold. */
+const caller = (principal: Principal): CallContext => ({
+  principal,
+  scopes:
+    principal.kind === 'grant'
+      ? scopesFor(principal, grantableScopes)
+      : scopesFor(principal),
+  owner: principal.kind === 'app' ? localOwner(1) : ownerKey('c1', 0),
+  signal: new AbortController().signal,
+  audit: () => {},
+});
+
+const app = caller({ kind: 'app' });
+
+/** A world's queue as methods, with saved files by token and a download
+ *  that saved a file in the save folder. */
+function methods(w: ReturnType<typeof world>) {
+  const tokens = new Map<string, string>();
+  const downloaded = w.file(w.save, 'clip.mp4');
+  const downloadId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const registry = new Registry();
+  addToolMethods(registry, {
+    queue: w.queue,
+    catalog: {
+      about: () => undefined,
+      macReason: () => null,
+      missingToolkit: () => null,
+    },
+    fileOfToken: (token) => tokens.get(token) ?? null,
+    download: (id) =>
+      id === downloadId
+        ? ({ status: 'completed', outputPath: downloaded } as Job)
+        : undefined,
+    renameInfo: async () => ({ files: [], folders: [] }) as never,
+  });
+  const ask = (params: unknown, ctx = app): Promise<CallOutcome> =>
+    registry.call('tools.saveTargets', ctx, params);
+  const answer = async (params: unknown) => {
+    const outcome = await ask(params);
+    if ('error' in outcome) assert.fail(outcome.error.message);
+    return outcome.result;
+  };
+  return { tokens, downloadId, ask, answer };
+}
+
+describe('tools.saveTargets', () => {
+  test('each kind of input, named as a run names it', async () => {
+    const w = world();
+    w.setting.place = 'beside';
+    const m = methods(w);
+    m.tokens.set('mine', w.file(w.inbox, 'notes.txt'));
+    m.tokens.set('pasted', w.file(w.temp, 'Pasted.png'));
+    m.tokens.set('voice', w.file(w.temp, 'Recording.m4a'));
+    m.tokens.set('capture', w.file(w.captures, 'Screenshot.png'));
+    m.tokens.set('screen', w.file(w.captures, 'Screen Recording.mov'));
+    const download = { source: 'download', jobId: m.downloadId, index: 0 };
+    const files = ['mine', 'pasted', 'voice', 'capture', 'screen'].map(
+      (token) => ({ token }),
+    );
+    assert.deepEqual(
+      await m.answer({
+        toolId: 'echo',
+        files,
+        outputs: [download],
+        links: ['https://a.test/video'],
+      }),
+      {
+        items: [
+          { input: files[0], to: 'beside' },
+          { input: files[1], to: 'download-folder', why: 'pasted' },
+          { input: files[2], to: 'download-folder', why: 'recording' },
+          { input: files[3], to: 'download-folder', why: 'capture' },
+          { input: files[4], to: 'download-folder', why: 'recording' },
+          { input: download, to: 'download-folder', why: 'download' },
+          {
+            input: 'https://a.test/video',
+            to: 'download-folder',
+            why: 'link',
+          },
+        ],
+        summary: 'mixed',
+      },
+    );
+  });
+
+  test('Save Results set each way', async () => {
+    const w = world();
+    const m = methods(w);
+    const picked = { picked: w.file(w.inbox, 'a.txt') };
+    w.setting.place = 'folder';
+    assert.deepEqual(await m.answer({ files: [picked] }), {
+      items: [{ input: picked, to: 'download-folder', why: 'setting' }],
+      summary: 'download-folder',
+    });
+    w.setting.place = 'beside';
+    assert.deepEqual(await m.answer({ files: [picked] }), {
+      items: [{ input: picked, to: 'beside' }],
+      summary: 'beside',
+    });
+  });
+
+  test(
+    'a folder with no write permission sends them to the save folder',
+    { skip: writesAnywhere && 'this user may write in any folder' },
+    async () => {
+      const w = world();
+      w.setting.place = 'beside';
+      const m = methods(w);
+      const locked = path.join(w.dir, 'Locked');
+      mkdirSync(locked);
+      const picked = { picked: w.file(locked, 'a.txt') };
+      chmodSync(locked, 0o555);
+      assert.deepEqual(await m.answer({ files: [picked] }), {
+        items: [{ input: picked, to: 'download-folder', why: 'unwritable' }],
+        summary: 'download-folder',
+      });
+    },
+  );
+
+  test('the app alone may ask, and only as a run may be named', async () => {
+    const w = world();
+    const m = methods(w);
+    m.tokens.set('mine', w.file(w.inbox, 'a.txt'));
+    const grant = caller({ kind: 'grant', grant: 'g1', name: 'An AI App' });
+    const refused = await m.ask({ files: [{ token: 'mine' }] }, grant);
+    assert.ok('error' in refused);
+    assert.equal(refused.error.message, 'Forbidden');
+    for (const params of [
+      {},
+      { files: [] },
+      { files: [{ path: path.join(w.inbox, 'a.txt') }] },
+      { files: [{ picked: 'a.txt' }] },
+      { files: [{ token: 'unknown' }] },
+      { files: [{ token: 'mine' }], extra: true },
+      { files: [{ token: 'mine' }], toolId: 'nope' },
+      { files: [{ token: 'mine' }], toolId: 7 },
+      { links: ['file:///etc/hosts'] },
+      { outputs: [{ source: 'tool', jobId: 'x', index: 0 }] },
+      { files: Array(1001).fill({ token: 'mine' }) },
+      'files',
+    ]) {
+      const outcome = await m.ask(params);
+      assert.ok('error' in outcome, JSON.stringify(params));
+    }
+    // Asking, refused or not, made nothing and started nothing.
+    assert.deepEqual(readdirSync(w.inbox), ['a.txt']);
+    assert.deepEqual(w.queue.list(), []);
   });
 });

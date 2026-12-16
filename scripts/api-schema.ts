@@ -255,6 +255,12 @@ export const WIRE_PARAMS: Readonly<Record<string, string>> = {
     shown?: unknown;
   }`,
   'tools.renameInfo': '{ files: FileRef[] }',
+  'tools.saveTargets': `{
+    toolId?: string;
+    files?: FileRef[];
+    links?: string[];
+    outputs?: unknown;
+  }`,
   'jobs.makePreview': `{
     id: string;
     toolId: string;

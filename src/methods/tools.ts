@@ -12,6 +12,12 @@ import path from 'node:path';
 
 import type { FileKind } from '../../shared/fileKinds';
 import { MAX_PAGE_FILES } from '../../shared/pageInput';
+import {
+  keptWhy,
+  type SaveTargets,
+  saveTargets,
+  type SaveWhy,
+} from '../../shared/saveTargets';
 import type { RenameInfo } from '../../shared/rename/info';
 import {
   checkListShown,
@@ -36,8 +42,10 @@ import {
 } from '../grants/paths';
 import { checkGrantRun, ToolRefusedError } from '../grants/tools';
 import { TICKET_GONE } from '../pdf/secrets';
+import { validateUrl } from '../engine/args';
+import type { RecipeSavedAway } from '../recipes/runner';
 import { resolveOutputs } from '../tools/outputs';
-import type { ToolHandler, ToolQueue } from '../tools/queue';
+import type { SavesTo, ToolHandler, ToolQueue } from '../tools/queue';
 import { holds, mayFollow } from './jobs';
 
 /** What the tool list says of one tool. */
@@ -82,7 +90,13 @@ export type ToolCatalog = {
 export type ToolMethodsDeps = {
   queue: Pick<
     ToolQueue,
-    'connected' | 'optionsOf' | 'takes' | 'run' | 'ownerOf' | 'outputsOf'
+    | 'connected'
+    | 'optionsOf'
+    | 'takes'
+    | 'run'
+    | 'ownerOf'
+    | 'outputsOf'
+    | 'savesTo'
   >;
   catalog: ToolCatalog;
   /** Where a saved file's token points, or null. */
@@ -266,6 +280,54 @@ function runParams(raw: unknown) {
     ),
     shown,
   };
+}
+
+/** An earlier output as a caller names it, echoed back as checked. */
+type OutputName = { source: 'tool' | 'download'; jobId: string; index: number };
+
+/** One input of a run, as its caller named it. */
+export type RunInput = FileRef | OutputName | string;
+
+/** Checks the shape of a question about where a run would save: the
+ *  inputs as tools.run names them, and the tool if it is known. */
+function targetParams(raw: unknown) {
+  const { toolId, files = [], links = [], outputs, ...rest } = fields(raw);
+  if (
+    Object.keys(rest).length > 0 ||
+    (toolId !== undefined && !isString(toolId, 128)) ||
+    !Array.isArray(files) ||
+    files.length > MAX_RUN_FILES ||
+    !Array.isArray(links) ||
+    links.length > MAX_RUN_FILES ||
+    !links.every((link) => isString(link))
+  ) {
+    throw new Error('Invalid request');
+  }
+  return {
+    ...(toolId !== undefined && { toolId }),
+    files: files.map(checkFileRef),
+    links: links as string[],
+    outputs,
+  };
+}
+
+/**
+ * The word a caller is given for why results aren't saved beside an input:
+ * the queue's or the runner's own, but a file kept for a moment or in a
+ * folder Offlane clears is named for what it is, by its kind.
+ */
+export function saveWhyOf(
+  why: SavesTo['why'] | RecipeSavedAway | undefined,
+  input: string,
+): SaveWhy | undefined {
+  switch (why) {
+    case 'temporary':
+      return keptWhy(path.basename(input), 'pasted');
+    case 'cleared':
+      return keptWhy(path.basename(input), 'capture');
+    default:
+      return why;
+  }
 }
 
 /** The tool list: the tools a run can be started for, each with what a
@@ -466,6 +528,63 @@ export function addToolMethods(registry: Registry, deps: ToolMethodsDeps) {
     }
     return jobs;
   };
+
+  // Where a run would save its results, for each input, before it is
+  // started, so a page can say so beside Run. Its inputs are named as
+  // tools.run names them, and looked up the same way; then the queue
+  // answers by the code its jobs choose their folder with, looking only at
+  // folders. Nothing is made, written or queued. Only the app's pages ask:
+  // an AI app's results always go in its own folder.
+  registry.add({
+    name: 'tools.saveTargets',
+    scope: 'tools.run',
+    params: targetParams,
+    run: (
+      ctx,
+      request,
+    ): SaveTargets<RunInput, 'beside' | 'download-folder'> => {
+      if (ctx.principal.kind !== 'app') throw new Error('Forbidden');
+      const files = request.files.map((ref) => {
+        const found = fileFor(ctx, ref, deps.fileOfToken);
+        if (!found) throw new Error('A saved file is no longer known.');
+        // Never a folder found from wherever the core was started.
+        if (!path.isAbsolute(found)) {
+          throw new Error(`Can't read ${path.basename(found) || 'that file'}.`);
+        }
+        return found;
+      });
+      const earlier = resolveOutputs(request.outputs, {
+        toolOutputs: (id) =>
+          mayFollow(ctx, queue.ownerOf(id)) ? queue.outputsOf(id) : [],
+        download: (id) =>
+          holds(ctx, 'files.tokens') ? deps.download(id) : undefined,
+      });
+      // Each checked by resolveOutputs; told back with nothing else sent.
+      const named = ((request.outputs ?? []) as OutputName[]).map(
+        ({ source, jobId, index }): OutputName => ({ source, jobId, index }),
+      );
+      const links = request.links.map(validateUrl);
+      // In the order a run gives them to the queue.
+      const inputs = [...files, ...earlier, ...links];
+      if (inputs.length === 0) throw new Error('Nothing to work on.');
+      const asked: RunInput[] = [...request.files, ...named, ...request.links];
+      const answers = queue.savesTo(inputs, request.toolId);
+      return saveTargets(
+        answers.map(({ to, why }, at) => {
+          const input = asked[at];
+          // A download is in the save folder already: its results are too.
+          const download =
+            typeof input === 'object' &&
+            'source' in input &&
+            input.source === 'download' &&
+            to === 'download-folder';
+          const said =
+            saveWhyOf(why, inputs[at]) ?? (download ? 'download' : undefined);
+          return { input, to, ...(said && { why: said }) };
+        }),
+      );
+    },
+  });
 
   // Batch Rename's list: what is known of the caller's files and the names
   // in their folders, by keys in place of paths (see tools/renameInfo.ts).

@@ -4,6 +4,8 @@
 // only Offlane's own app reaching them, and a file read as untrusted.
 import assert from 'node:assert/strict';
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -26,7 +28,9 @@ import {
   type RecipeMethodsDeps,
   recipeMethods,
 } from '../../../src/methods/recipes';
+import { RecipeRunner } from '../../../src/recipes/runner';
 import { RecipeStore } from '../../../src/recipes/store';
+import type { SavePlace } from '../../../src/tools/outputFolder';
 import { errorCodes } from '../../../shared/core/errors';
 import { topicRules } from '../../../shared/core/topics';
 import { localOwner, ownerKey } from '../../../shared/core/owner';
@@ -411,6 +415,7 @@ describe('who may reach them', () => {
     'recipes.import',
     'recipes.export',
     'recipes.run',
+    'recipes.saveTargets',
     'recipes.runs',
     'recipes.cancelRun',
     'recipes.undoRun',
@@ -466,6 +471,12 @@ describe('who may reach them', () => {
         'recipes.run',
         { id: 'a'.repeat(32), files: [{ path: '/x.mov' }], asked: [[1]] },
       ],
+      ['recipes.saveTargets', { id: 'a'.repeat(32), files: [] }],
+      [
+        'recipes.saveTargets',
+        { id: 'a'.repeat(32), files: [{ token: 't' }], asked: [] },
+      ],
+      ['recipes.saveTargets', { id: 'a'.repeat(32), files: [{ path: 'x' }] }],
       ['recipes.cancelRun', { run: '../x' }],
       ['recipes.undoRun', { run: 1 }],
     ] as const) {
@@ -513,6 +524,7 @@ describe('running a kept recipe', () => {
       list: () => [view(runId)],
       cancel: (id) => cancelled.push(id),
       undo: async () => ({ moved: 1, left: 0 }),
+      savesTo: () => [],
     });
     const { recipe } = await call<Answer>('recipes.save', {
       recipe: made({ end: { save: 'settings' } }),
@@ -550,6 +562,7 @@ describe('running a kept recipe', () => {
       list: () => [],
       cancel: () => {},
       undo: async () => ({ moved: 0, left: 0 }),
+      savesTo: () => assert.fail('nothing is asked'),
     });
     for (const files of [[{ token: 'unknown' }], [{ path: '/x.mov' }]]) {
       const outcome = await registry.call('recipes.run', app, {
@@ -565,5 +578,134 @@ describe('running a kept recipe', () => {
       scope: 'launcher',
       kind: 'stream',
     });
+  });
+});
+
+describe('where a kept recipe’s run would save, asked before it starts', () => {
+  /** A store with a real runner, whose queue is never asked to run, and
+   *  files in folders of their own. */
+  function withRunner(place: SavePlace = 'folder') {
+    const dir = path.join(root, `targets-${(dirs += 1)}`);
+    const inbox = path.join(dir, 'Inbox');
+    const captures = path.join(dir, 'captures');
+    const work = path.join(dir, 'work');
+    mkdirSync(inbox, { recursive: true });
+    mkdirSync(captures);
+    const setting = { place };
+    let save = '';
+    const runner = new RecipeRunner({
+      queue: {
+        run: () => assert.fail('nothing is run'),
+        cancel: () => {},
+        remove: () => {},
+        outputsOf: () => [],
+        on: () => {},
+      },
+      tools: realTools,
+      workDir: work,
+      saveDir: () => save,
+      savePlace: () => setting.place,
+      cleared: (folder) => folder === captures,
+    });
+    const t = setUp(undefined, runner);
+    save = t.saved;
+    const file = (folder: string, name: string, token: string) => {
+      writeFileSync(path.join(folder, name), name);
+      t.tokens.set(token, path.join(folder, name));
+      return { token };
+    };
+    const keep = async (end: Recipe['end']) =>
+      (await t.call<Answer>('recipes.save', { recipe: made({ end }) })).recipe
+        .id;
+    return { ...t, dir, inbox, captures, work, setting, file, keep };
+  }
+
+  test('by each Results choice, and Save Results for Settings', async () => {
+    const t = withRunner('beside');
+    const clip = t.file(t.inbox, 'clip.mov', 't1');
+    const own = path.join(t.dir, 'Out');
+    mkdirSync(own);
+    const ask = async (end: Recipe['end']) =>
+      t.call('recipes.saveTargets', { id: await t.keep(end), files: [clip] });
+    assert.deepEqual(await ask({ save: 'beside' }), {
+      items: [{ input: clip, to: 'beside' }],
+      summary: 'beside',
+    });
+    assert.deepEqual(await ask({ save: { folder: own } }), {
+      items: [{ input: clip, to: 'recipe-folder' }],
+      summary: 'recipe-folder',
+    });
+    const settings = await t.keep({ save: 'settings' });
+    const asked = () =>
+      t.call('recipes.saveTargets', { id: settings, files: [clip] });
+    assert.deepEqual(await asked(), {
+      items: [{ input: clip, to: 'beside' }],
+      summary: 'beside',
+    });
+    t.setting.place = 'folder';
+    assert.deepEqual(await asked(), {
+      items: [{ input: clip, to: 'download-folder', why: 'setting' }],
+      summary: 'download-folder',
+    });
+    // Nothing was made: not the run's folder, nor a result.
+    assert.equal(existsSync(t.work), false);
+    assert.deepEqual(readdirSync(t.inbox), ['clip.mov']);
+    assert.deepEqual(readdirSync(own), []);
+  });
+
+  test('a mixed set: a screen recording goes to the save folder, saying so', async () => {
+    const t = withRunner();
+    const clip = t.file(t.inbox, 'clip.mov', 't1');
+    const recording = t.file(t.captures, 'Screen Recording.mov', 't2');
+    const id = await t.keep({ save: 'beside' });
+    assert.deepEqual(
+      await t.call('recipes.saveTargets', { id, files: [clip, recording] }),
+      {
+        items: [
+          { input: clip, to: 'beside' },
+          { input: recording, to: 'download-folder', why: 'recording' },
+        ],
+        summary: 'mixed',
+      },
+    );
+  });
+
+  test(
+    'a folder with no write permission sends them to the save folder',
+    { skip: process.getuid?.() === 0 && 'this user may write in any folder' },
+    async () => {
+      const t = withRunner();
+      const locked = path.join(t.dir, 'Locked');
+      mkdirSync(locked);
+      const clip = t.file(locked, 'clip.mov', 't1');
+      chmodSync(locked, 0o555);
+      try {
+        const id = await t.keep({ save: 'beside' });
+        assert.deepEqual(
+          await t.call('recipes.saveTargets', { id, files: [clip] }),
+          {
+            items: [{ input: clip, to: 'download-folder', why: 'unwritable' }],
+            summary: 'download-folder',
+          },
+        );
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+    },
+  );
+
+  test('refused as a run would be', async () => {
+    const t = withRunner();
+    const clip = t.file(t.inbox, 'clip.mov', 't1');
+    const gone = await t.keep({ save: { folder: path.join(t.dir, 'Gone') } });
+    for (const [params, message] of [
+      [{ id: gone, files: [clip] }, /folder isn’t there/],
+      [{ id: 'a'.repeat(32), files: [clip] }, /./],
+      [{ id: gone, files: [{ token: 'unknown' }] }, /isn’t there any more/],
+    ] as const) {
+      const outcome = await t.registry.call('recipes.saveTargets', app, params);
+      assert.ok('error' in outcome);
+      assert.match(outcome.error.message, message);
+    }
   });
 });

@@ -406,6 +406,7 @@ describe('tools.run from a grant', () => {
         },
         ownerOf: () => undefined,
         outputsOf: () => [],
+        savesTo: () => [],
       },
       catalog: {
         about: () => undefined,
@@ -496,6 +497,7 @@ describe('tools.run from a grant', () => {
         },
         ownerOf: () => undefined,
         outputsOf: () => [],
+        savesTo: () => [],
       },
       catalog: {
         about: () => undefined,

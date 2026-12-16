@@ -24,12 +24,13 @@ import {
   type Values,
 } from '../../shared/recipes/types';
 import { SAVE_FOLDER_NAME } from '../../shared/saveFolder';
+import { type SaveTargets, saveTargets } from '../../shared/saveTargets';
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { FinderActions } from '../recipes/finderActions';
 import { MAX_RECIPE_FILES, type RecipeRunner } from '../recipes/runner';
 import { RecipeError, type RecipeStore } from '../recipes/store';
-import { checkFileRef, fileFor } from './tools';
+import { checkFileRef, type FileRef, fileFor, saveWhyOf } from './tools';
 
 export type RecipeMethodsDeps = {
   store: Pick<
@@ -45,7 +46,10 @@ export type RecipeMethodsDeps = {
     | 'noteUsed'
   >;
   /** Runs them; without it, a recipe can't be run here. */
-  runs?: Pick<RecipeRunner, 'start' | 'get' | 'list' | 'cancel' | 'undo'>;
+  runs?: Pick<
+    RecipeRunner,
+    'start' | 'get' | 'list' | 'cancel' | 'undo' | 'savesTo'
+  >;
   /** Where a saved file's token points, or null. */
   fileOfToken: (token: string) => string | null;
   /** The folder an exported recipe is written in: the save folder. */
@@ -272,6 +276,42 @@ export function recipeMethods(
         const view = runs.get(run);
         if (!view) throw new Error('The recipe couldn’t be started');
         return view;
+      },
+    }),
+    // Where a run of a kept recipe on these files would save its results,
+    // for each, before it is started: by the recipe's own Results choice,
+    // decided by the runner as its runs decide. The recipe and the files
+    // are looked up as recipes.run looks them up, and refused as it would
+    // refuse them; nothing is made, written or started.
+    defineMethod({
+      name: 'recipes.saveTargets',
+      scope: 'launcher',
+      params: (raw) => {
+        const { id, files } = fields(raw, ['id', 'files']);
+        if (
+          !Array.isArray(files) ||
+          files.length === 0 ||
+          files.length > MAX_RECIPE_FILES
+        ) {
+          throw new Error('Invalid request');
+        }
+        return { id: idOf(id), files: files.map(checkFileRef) };
+      },
+      run: async (ctx, { id, files }): Promise<SaveTargets<FileRef>> => {
+        const runs = deps.runs;
+        if (!runs) throw new Error('Recipes can’t be run now');
+        const recipe = await store.runnable(id);
+        const paths = files.map((ref) => {
+          const file = fileFor(ctx, ref, deps.fileOfToken);
+          if (!file) throw new Error('That file isn’t there any more');
+          return file;
+        });
+        return saveTargets(
+          runs.savesTo(recipe, paths).map(({ to, why }, at) => {
+            const said = saveWhyOf(why, paths[at]);
+            return { input: files[at], to, ...(said && { why: said }) };
+          }),
+        );
       },
     }),
     // Which recipes Finder's right-click menu shows, by id.
