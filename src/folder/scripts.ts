@@ -19,7 +19,10 @@
 // A script's id comes from its place (shared/folder/places.ts), not its
 // full path, so its alias, hotkey and ranking still work on another Mac
 // and after the Offlane folder is moved. The ids it had before, keyed
-// hashes of its path, are given their new ones as it is listed.
+// hashes of its path and its place in an Offlane folder no longer in use,
+// are given their new ones as it is listed. Script commands that used a
+// former Offlane folder's scripts folder use the one in use instead, and
+// before the folder stops being used its scripts are copied back.
 //
 // No Electron import: everything is passed in, so tests run under Node.
 import { createHash, createHmac, randomUUID } from 'node:crypto';
@@ -42,6 +45,7 @@ import { type PlaceRoots, toPlace } from '../../shared/folder/places';
 import {
   isMovableName,
   movedNames,
+  offlaneRootOfScripts,
   scriptRenames,
   scriptsFolderIn,
   scriptsFolderUse,
@@ -51,6 +55,7 @@ import {
   parseScriptMeta,
   SCRIPT_HEAD_BYTES,
 } from '../../shared/launcher/scripts';
+import { isOfflaneFolder } from './place';
 
 /**
  * A script's id: a hash of its place, the same on every Mac and wherever
@@ -247,6 +252,8 @@ export async function moveScripts(options: {
   /** Only files that say they are script commands: for a folder of the
    *  person's own, which may hold anything else. */
   scriptsOnly?: boolean;
+  /** Copied rather than moved: nothing in `from` is taken out. */
+  keepSource?: boolean;
 }): Promise<{ moved: MovedScript[]; left: number }> {
   const { uid } = options;
   const to = await readyFolder(options.to, uid);
@@ -290,6 +297,7 @@ export async function moveScripts(options: {
       { cause: error },
     );
   }
+  if (options.keepSource) return { moved, left };
   // Switched: each is taken out of its old place, unless it was changed
   // there meanwhile, as then that is the person's newer copy. One that
   // can't be taken out is taken out at the next move.
@@ -458,14 +466,32 @@ export class FolderScripts {
     return this.#serial(async () => {
       try {
         const inFolder = this.inFolder();
+        let setting = this.#deps.kept.folder();
+        // Scripts used from an Offlane folder that is no longer the one in
+        // use, as when the folder was moved: the one in use holds them now,
+        // so its scripts folder is used, rather than a place that is gone
+        // or a copy left behind.
+        if (
+          inFolder &&
+          setting !== null &&
+          setting !== inFolder &&
+          (await this.#formerFolder(setting))
+        ) {
+          await this.#switchFrom(setting, inFolder);
+          setting = inFolder;
+        }
         const use = scriptsFolderUse({
-          setting: this.#deps.kept.folder(),
+          setting,
           own: this.#deps.own,
           inFolder,
           ownHasFiles: await hasMovableScripts(this.#deps.own, this.#uid()),
         });
         if (use === 'move' && inFolder) {
-          await this.#move(this.#deps.own, inFolder, true, false);
+          await this.#move(this.#deps.own, inFolder, {
+            removeFolder: true,
+            scriptsOnly: false,
+            keepSource: false,
+          });
         }
       } catch (error) {
         this.#log(
@@ -491,27 +517,107 @@ export class FolderScripts {
         throw new ScriptsNotMoved('There are no scripts to move.');
       }
       try {
-        await this.#move(chosen, inFolder, false, true);
+        await this.#move(chosen, inFolder, {
+          removeFolder: false,
+          scriptsOnly: true,
+          keepSource: false,
+        });
       } finally {
         await this.#deps.sync();
       }
     });
   }
 
+  /**
+   * Before the Offlane folder stops being used: its scripts are copied
+   * into Offlane's own folder, which script commands use from then on if
+   * they used the Offlane folder's, with the approvals of those copied
+   * whole and what the launcher learnt of them. The folder keeps its own
+   * copies, as it stays as it is. Nothing is done when no Offlane folder is
+   * in use or the person's own folder is used. Throws ScriptsNotMoved, with
+   * what to say.
+   */
+  copyBack(): Promise<void> {
+    return this.#serial(async () => {
+      const inFolder = this.inFolder();
+      const setting = this.#deps.kept.folder();
+      if (!inFolder || (setting !== null && setting !== inFolder)) return;
+      try {
+        await this.#move(inFolder, this.#deps.own, {
+          removeFolder: false,
+          scriptsOnly: false,
+          keepSource: true,
+        });
+      } catch (error) {
+        throw new ScriptsNotMoved(
+          'Your scripts couldn’t be copied back from the Offlane folder. Nothing was changed.',
+          { cause: error },
+        );
+      } finally {
+        await this.#deps.sync();
+      }
+    });
+  }
+
+  /** Whether `folder` is the scripts folder of an Offlane folder other than
+   *  the one in use: one that is still an Offlane folder, or is gone
+   *  altogether, as one moved or binned is. A folder of that shape that is
+   *  there and is no Offlane folder is the person's own. */
+  async #formerFolder(folder: string): Promise<boolean> {
+    const root = offlaneRootOfScripts(folder);
+    if (!root || (await this.#isCurrent(root))) return false;
+    if (await isOfflaneFolder(root)) return true;
+    return (await lstat(root).catch(() => null)) === null;
+  }
+
+  /** Whether `root` is the Offlane folder in use, however it is reached. */
+  async #isCurrent(root: string): Promise<boolean> {
+    const current = this.#deps.offlaneFolder();
+    if (!current) return false;
+    if (root === current) return true;
+    const real = await realpath(root).catch(() => null);
+    return (
+      real !== null && real === (await realpath(current).catch(() => null))
+    );
+  }
+
+  /**
+   * Script commands go from a former Offlane folder's scripts folder to
+   * the one in use, which holds them now. Nothing is moved: what is there
+   * is theirs. An approval follows a script there of the same name, only
+   * if it holds exactly what was approved. Its id comes from its place in
+   * the folder, which is the same, so what was learnt of it stays.
+   */
+  async #switchFrom(former: string, inFolder: string): Promise<void> {
+    const { kept } = this.#deps;
+    const uid = this.#uid();
+    const to = await readyFolder(inFolder, uid);
+    const approvals = new Map<string, string>();
+    for (const name of (await movable(to, uid)).names) {
+      const approved = kept.approval(path.join(former, name));
+      if (!approved) continue;
+      const file = path.join(to, name);
+      const read = await readScript(file, uid);
+      if (read && sha256(read.bytes) === approved)
+        approvals.set(file, approved);
+    }
+    // The person chose another folder meanwhile: theirs is the newer choice.
+    if (kept.folder() !== former) return;
+    kept.use(inFolder, approvals);
+  }
+
   async #move(
     from: string,
-    inFolder: string,
-    removeFolder: boolean,
-    scriptsOnly: boolean,
+    to: string,
+    how: { removeFolder: boolean; scriptsOnly: boolean; keepSource: boolean },
   ) {
     const { kept } = this.#deps;
     const before = kept.folder();
     await moveScripts({
       from,
-      to: inFolder,
+      to,
       uid: this.#uid(),
-      removeFolder,
-      scriptsOnly,
+      ...how,
       switched: async (moved) => {
         // The person chose another folder, or turned scripts off, while
         // these were being written: theirs is the newer choice, so what
@@ -542,12 +648,12 @@ export class FolderScripts {
             if (former !== id && !ids.has(former)) ids.set(former, id);
           }
         }
-        // Off stays off: the Offlane folder's is used once turned on. One
+        // Off stays off: the folder moved to is used once turned on. One
         // already in use stays so, with every approval it has: what is
         // moved in then was left in a folder no longer used, whose
         // approvals went when it stopped being used.
-        if (before !== null && before !== inFolder) {
-          kept.use(inFolder, approvals);
+        if (before !== null && before !== to) {
+          kept.use(to, approvals);
         }
         kept.rename(scriptRenames(ids));
       },
@@ -563,13 +669,34 @@ export class FolderScripts {
   async carry(listed: readonly { id: string; file: string }[]): Promise<void> {
     const key = this.#deps.kept.formerKey();
     const home = await realpath(this.#deps.home).catch(() => this.#deps.home);
+    // Each folder listed, once: the Offlane folder it is the scripts folder
+    // of, if that is no longer in use, as the scripts there had their place
+    // in it as ids while it was.
+    const formerRoots = new Map<string, string | null>();
     const ids = new Map<string, string>();
     for (const { id, file } of listed) {
-      for (const former of formerScriptIds(file, { key, home })) {
+      const dir = path.dirname(file);
+      if (!formerRoots.has(dir)) {
+        formerRoots.set(dir, await this.#formerRootOf(dir));
+      }
+      const root = formerRoots.get(dir) ?? null;
+      for (const former of [
+        ...(root ? [scriptIdOfPlace(file, { home, folder: root })] : []),
+        ...formerScriptIds(file, { key, home }),
+      ]) {
         if (former !== id && !ids.has(former)) ids.set(former, id);
       }
     }
     if (ids.size > 0) this.#deps.kept.rename(scriptRenames(ids));
+  }
+
+  /** The Offlane folder, as it really is, that `dir` is the scripts folder
+   *  of, if it is an Offlane folder not in use; null otherwise. */
+  async #formerRootOf(dir: string): Promise<string | null> {
+    const root = offlaneRootOfScripts(dir);
+    if (!root || (await this.#isCurrent(root))) return null;
+    if (!(await isOfflaneFolder(root))) return null;
+    return realpath(root).catch(() => null);
   }
 
   #serial<T>(work: () => Promise<T>): Promise<T> {

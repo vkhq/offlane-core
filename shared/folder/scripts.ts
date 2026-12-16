@@ -15,6 +15,19 @@ import { SCRIPTS, SUPPORT } from './layout';
 export const scriptsFolderIn = (root: string): string =>
   `${root.replace(/\/+$/, '')}/${SUPPORT}/${SCRIPTS}`;
 
+/**
+ * The Offlane folder a scripts folder is the `support/scripts` of, by its
+ * path alone; null when it is shaped like no Offlane folder's. Whether
+ * that folder is, or was, an Offlane folder is for the caller to find out.
+ */
+export function offlaneRootOfScripts(folder: string): string | null {
+  const names = folder.replace(/\/+$/, '').split('/');
+  if (names.length < 4 || names[0] !== '') return null;
+  if (names.at(-1) !== SCRIPTS || names.at(-2) !== SUPPORT) return null;
+  const root = names.slice(0, -2).join('/');
+  return root === '' ? null : root;
+}
+
 /** What is done with the scripts folder once an Offlane folder is in use. */
 export type ScriptsFolderUse =
   /** Nothing: script commands use the Offlane folder's already, or are off

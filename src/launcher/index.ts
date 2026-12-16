@@ -1211,6 +1211,11 @@ export interface LauncherService {
   clearClipboard(): Promise<void>;
   /** Stops every script running, and what each started: on quit. */
   stopScripts(): void;
+  /** The Offlane folder is about to stop being used: its scripts are
+   *  copied back into Offlane's own folder, which is used from then on if
+   *  the Offlane folder's was. Throws, with what to say, if they couldn't
+   *  be. */
+  copyScriptsBack(): Promise<void>;
   /** Scripts as they join the Offlane folder's keeping in step: read
    *  again from `support/scripts` at each comparison. */
   scriptsInFolder: ListedScripts;
@@ -6222,6 +6227,7 @@ export function createLauncherService(
     },
     clearClipboard,
     stopScripts: () => scripts.killAll(),
+    copyScriptsBack: () => folderScripts.copyBack(),
     scriptsInFolder: {
       read: async () => (on ? scripts.readFolder() : null),
       ids: () => scripts.ids(),
