@@ -221,6 +221,21 @@ describe('golden ranking, after use', () => {
   }
 });
 
+test('each kind of Office file, searched for alone, finds Convert to PDF', () => {
+  for (const query of [
+    'spreadsheet',
+    'excel',
+    'word',
+    'powerpoint',
+    'docx',
+    'xlsx',
+    'pptx',
+  ]) {
+    const found = ids(rank(query, [...allItems, ...appItems]));
+    assert.ok(found.includes('tool:convert-to-pdf'), query);
+  }
+});
+
 test('using Compress PDF three times makes "comp" put it first', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'launcher-rank-'));
   try {

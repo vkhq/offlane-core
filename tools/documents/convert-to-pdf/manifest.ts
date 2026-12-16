@@ -45,6 +45,15 @@ export default defineTool({
   requiresFor: { documents: office },
   keywords: [
     'pdf',
+    // The kinds of file it takes, on their own, so a search for any of them
+    // finds it as well as the tool that converts them to something else.
+    'word',
+    'excel',
+    'powerpoint',
+    'spreadsheet',
+    'docx',
+    'xlsx',
+    'pptx',
     'make pdf',
     'save as pdf',
     'print to pdf',
@@ -53,6 +62,7 @@ export default defineTool({
     'doc to pdf',
     'excel to pdf',
     'xlsx to pdf',
+    'spreadsheet to pdf',
     'powerpoint to pdf',
     'pptx to pdf',
     'slides to pdf',
