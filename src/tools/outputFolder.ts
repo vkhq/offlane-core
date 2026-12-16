@@ -43,6 +43,24 @@ export function savedWithNote(saved: string, note?: string): string {
   return [`${saved}${where.slice('Saved'.length)}`, ...rest].join(' ');
 }
 
+/**
+ * Why results go to the save folder rather than beside their file: the
+ * person's choice; a link, which has no folder; a file Offlane keeps for
+ * a moment; one in a folder Offlane clears by itself; a folder that can't
+ * be written; or files in different folders.
+ */
+export type SavedAway =
+  | 'setting'
+  | 'link'
+  | 'temporary'
+  | 'cleared'
+  | 'unwritable'
+  | 'split';
+
+/** Where a job's results go, what it then says, and why it isn't beside
+ *  its files, when it isn't. */
+export type ChosenFolder = { dir: string; note?: string; why?: SavedAway };
+
 export interface FolderFacts {
   /** The job's inputs: paths of files, or links. */
   inputs: readonly string[];
@@ -78,9 +96,11 @@ export function outputFolder({
   cleared = () => false,
   writable,
   real = (dir) => dir,
-}: FolderFacts): { dir: string; note?: string } {
-  if (place !== 'beside') return { dir: saveDir };
-  if (inputs.length === 0 || !inputs.every(isFile)) return { dir: saveDir };
+}: FolderFacts): ChosenFolder {
+  if (place !== 'beside') return { dir: saveDir, why: 'setting' };
+  if (inputs.length === 0 || !inputs.every(isFile)) {
+    return { dir: saveDir, why: 'link' };
+  }
   // Where each really is, so the folder written to is the one checked.
   const dirs = [...new Set(inputs.map((input) => path.dirname(input)))];
   const reals = dirs.map((dir) => {
@@ -91,15 +111,19 @@ export function outputFolder({
     }
   });
   if (dirs.some((dir, at) => temporary(dir) || temporary(reals[at] ?? dir))) {
-    return { dir: saveDir };
+    return { dir: saveDir, why: 'temporary' };
   }
   if (dirs.some((dir, at) => cleared(dir) || cleared(reals[at] ?? dir))) {
-    return { dir: saveDir, note: CLEARED_NOTE };
+    return { dir: saveDir, note: CLEARED_NOTE, why: 'cleared' };
   }
   const [dir] = reals;
-  if (!dir) return { dir: saveDir, note: UNWRITABLE_NOTE };
-  if (new Set(reals).size > 1) return { dir: saveDir, note: SPLIT_NOTE };
-  return writable(dir) ? { dir } : { dir: saveDir, note: UNWRITABLE_NOTE };
+  if (!dir) return { dir: saveDir, note: UNWRITABLE_NOTE, why: 'unwritable' };
+  if (new Set(reals).size > 1) {
+    return { dir: saveDir, note: SPLIT_NOTE, why: 'split' };
+  }
+  return writable(dir)
+    ? { dir }
+    : { dir: saveDir, note: UNWRITABLE_NOTE, why: 'unwritable' };
 }
 
 /** Whether `file` is `dir` or inside it. */

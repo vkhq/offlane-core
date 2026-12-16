@@ -77,11 +77,22 @@ import { openKeptSync } from '../storage/kept';
 import { plainFileError } from './output';
 import {
   canWrite,
+  type ChosenFolder,
   isSavePlace,
   outputFolder,
   realFolder,
+  type SavedAway,
   type SavePlace,
 } from './outputFolder';
+
+/** Where a run's results would go, for one of its inputs (see savesTo):
+ *  beside it, or in the save folder; and why not beside it, or that its
+ *  tool changes it where it is. */
+export type SavesTo = {
+  input: string;
+  to: 'beside' | 'download-folder';
+  why?: SavedAway | 'in-place';
+};
 
 export type HandlerContext<V> = {
   /** An absolute file path, or an http(s) link: the first of `inputs`. */
@@ -1194,6 +1205,65 @@ export class ToolQueue extends EventEmitter<{
     }
   }
 
+  /**
+   * The folder a job's outputs go in, as it starts, and why not beside its
+   * files if they don't go there: where `place` says, or Settings does
+   * when it says nothing. One choice, whether a job is starting or a
+   * caller only asks (see savesTo).
+   */
+  private folderFor(
+    inputs: readonly string[],
+    { place, saveDir }: { place?: SavePlace; saveDir: string },
+  ): ChosenFolder {
+    return outputFolder({
+      inputs,
+      isFile: (one) => path.isAbsolute(one),
+      place: place ?? this.deps.savePlace?.() ?? 'folder',
+      saveDir,
+      temporary: this.deps.temporary ?? (() => false),
+      cleared: this.deps.cleared,
+      writable: this.deps.canWrite ?? canWrite,
+      real: realFolder,
+    });
+  }
+
+  /**
+   * Where a run of `toolId` on `inputs` (paths of files, or links) would
+   * save its results, for each input in order, chosen as each of its jobs
+   * chooses as it starts: inputs a tool combines together, the others one
+   * by one, as `run` makes its jobs. Without a tool, each input is one
+   * job's. Only folders are looked at: nothing is made or written, and
+   * whether a run would be refused is not asked.
+   */
+  savesTo(inputs: readonly string[], toolId?: string): SavesTo[] {
+    const handler =
+      toolId === undefined ? undefined : this.deps.handlers.get(toolId);
+    if (toolId !== undefined && !handler) {
+      throw new Error(`This tool isn't connected yet.`);
+    }
+    const saveDir = this.deps.getOutputDir();
+    // A file beside which is the save folder itself has its results there.
+    let saveReal = saveDir;
+    try {
+      saveReal = realFolder(saveDir);
+    } catch {
+      // Not there yet: none of the inputs can be in it.
+    }
+    const groups = handler?.combines
+      ? [[...inputs]]
+      : inputs.map((one) => [one]);
+    return groups.flatMap((group): SavesTo[] => {
+      // Changed where it is: it saves nothing anywhere else.
+      if (handler?.inPlace) {
+        return group.map((input) => ({ input, to: 'beside', why: 'in-place' }));
+      }
+      const { dir, why } = this.folderFor(group, { saveDir });
+      const to =
+        dir === saveDir || dir === saveReal ? 'download-folder' : 'beside';
+      return group.map((input) => ({ input, to, ...(why && { why }) }));
+    });
+  }
+
   /** A new path for one of `entry`'s outputs in `dir`, named `stem` with
    *  `ext`, never one that exists or that another job is to write. */
   private claim(entry: Entry, dir: string, stem: string, ext: string) {
@@ -1256,17 +1326,9 @@ export class ToolQueue extends EventEmitter<{
     // Decided once, as it starts: every output of the job goes there.
     const where = entry.handler.inPlace
       ? { dir: saveDir }
-      : outputFolder({
-          inputs: entry.inputs,
-          isFile: (one) => path.isAbsolute(one),
-          place: entry.saveDir
-            ? 'folder'
-            : (entry.place ?? this.deps.savePlace?.() ?? 'folder'),
+      : this.folderFor(entry.inputs, {
+          place: entry.saveDir ? 'folder' : entry.place,
           saveDir,
-          temporary: this.deps.temporary ?? (() => false),
-          cleared: this.deps.cleared,
-          writable: this.deps.canWrite ?? canWrite,
-          real: realFolder,
         });
     const context: HandlerContext<OptionValues<Options>> = {
       input,

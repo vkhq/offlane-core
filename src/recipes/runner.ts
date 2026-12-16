@@ -17,7 +17,7 @@
 // No Electron import, so unit tests load it.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, realpathSync, statSync } from 'node:fs';
 import {
   constants,
   copyFile,
@@ -39,11 +39,17 @@ import {
   runProgress,
 } from '../../shared/recipes/run';
 import { recipeUseOf } from '../../shared/recipes/tools';
-import type { Recipe, RecipeStep, Values } from '../../shared/recipes/types';
+import type {
+  Recipe,
+  RecipeEnd,
+  RecipeStep,
+  Values,
+} from '../../shared/recipes/types';
 import type { ToolJob } from '../../shared/tools';
 import {
   CLEARED_NOTE,
   canWrite as canWriteDir,
+  type SavedAway,
   type SavePlace,
 } from '../tools/outputFolder';
 
@@ -100,6 +106,21 @@ export interface RecipeRunnerDeps {
   record?: (run: RecipeRunView) => void;
   now?: () => number;
 }
+
+/** Why a recipe's results go to the save folder rather than beside their
+ *  file (see SavedAway). */
+export type RecipeSavedAway = Extract<
+  SavedAway,
+  'setting' | 'cleared' | 'unwritable'
+>;
+
+/** Where a run's results would go, for one of its files (see savesTo):
+ *  beside it, in the save folder, or in the recipe's own folder. */
+export type RecipeSavesTo = {
+  input: string;
+  to: 'beside' | 'download-folder' | 'recipe-folder';
+  why?: RecipeSavedAway;
+};
 
 /** What a run is asked with: the files, and the values asked for. */
 export interface RecipeStart {
@@ -256,13 +277,7 @@ export class RecipeRunner extends EventEmitter<{
         throw new Error(`${checked.recipe.name} doesn’t take ${name}.`);
       }
     }
-    const { save } = checked.recipe.end;
-    if (typeof save === 'object' && this.keptOut(save.folder)) {
-      throw new Error(RECIPE_KEPT_OUT);
-    }
-    if (typeof save === 'object' && !this.writable(save.folder)) {
-      throw new Error('The recipe’s folder isn’t there, or can’t be saved in');
-    }
+    this.checkOwnFolder(checked.recipe.end.save);
     const id = randomUUID();
     const dir = path.join(this.deps.workDir, id);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -312,6 +327,58 @@ export class RecipeRunner extends EventEmitter<{
     }
     this.changed(run);
     return id;
+  }
+
+  /** Throws where a recipe's own folder can't be saved in now: a run of
+   *  it isn't started. */
+  private checkOwnFolder(save: RecipeEnd['save']): void {
+    if (typeof save === 'object' && this.keptOut(save.folder)) {
+      throw new Error(RECIPE_KEPT_OUT);
+    }
+    if (typeof save === 'object' && !this.writable(save.folder)) {
+      throw new Error('The recipe’s folder isn’t there, or can’t be saved in');
+    }
+  }
+
+  /**
+   * Where a run of `recipe` on `paths` would save the results made from
+   * each, in order, and why not beside it: chosen as the run chooses once
+   * its results are made, by the same code. A recipe that joins its files
+   * saves them where the first one's would go. Throws, as a run's start
+   * would, where the recipe's own folder can't be saved in. Only folders
+   * are looked at: nothing is made or written.
+   */
+  savesTo(recipe: Recipe, paths: readonly string[]): RecipeSavesTo[] {
+    const { save } = recipe.end;
+    this.checkOwnFolder(save);
+    // Only a file's own folder is looked at, never one a bare name would
+    // find from wherever the core was started.
+    for (const file of paths) {
+      if (!path.isAbsolute(file)) {
+        throw new Error(`Can’t read ${path.basename(file) || 'that file'}.`);
+      }
+    }
+    const saveDir = this.deps.saveDir();
+    let saveReal = saveDir;
+    try {
+      saveReal = realpathSync(saveDir);
+    } catch {
+      // Not there yet: none of the files can be in it.
+    }
+    const joins = recipe.steps.some((step) => {
+      const use = recipeUseOf(step.toolId);
+      return 'joins' in use && Boolean(use.joins);
+    });
+    return paths.map((input) => {
+      const { dir, why } = this.destination(save, joins ? paths[0] : input);
+      const to =
+        typeof save === 'object' && dir === save.folder
+          ? 'recipe-folder'
+          : dir === saveDir || dir === saveReal
+            ? 'download-folder'
+            : 'beside';
+      return { input, to, ...(why && { why }) };
+    });
   }
 
   /** Whether results may be written in `dir`. */
@@ -535,7 +602,7 @@ export class RecipeRunner extends EventEmitter<{
     );
     for (const [at, { file, origin }] of items.entries()) {
       try {
-        const { dir, note } = this.destination(run, origin);
+        const { dir, note } = this.destination(run.end.save, origin);
         const saved = await this.place(file, dir, names[at]);
         // Said only of a result that was saved, and only once.
         if (note) run.note ??= note;
@@ -548,18 +615,19 @@ export class RecipeRunner extends EventEmitter<{
     }
   }
 
-  /** Where a result made from `origin` goes, and what the run then says
-   *  of it, if anything. */
+  /** Where a result made from `origin` goes, what the run then says of
+   *  it, if anything, and why it isn't beside `origin`, when it isn't and
+   *  the recipe has no folder of its own. */
   private destination(
-    run: Run,
+    save: RecipeEnd['save'],
     origin: string,
-  ): { dir: string; note?: string } {
-    const { save } = run.end;
-    // A recipe's own folder that has become part of the Offlane folder's
-    // own since the run started is passed over for the save folder, so
-    // what was made is kept and nothing is put there.
-    if (typeof save === 'object' && !this.keptOut(save.folder)) {
-      return { dir: save.folder };
+  ): { dir: string; note?: string; why?: RecipeSavedAway } {
+    if (typeof save === 'object') {
+      if (!this.keptOut(save.folder)) return { dir: save.folder };
+      // A recipe's own folder that has become part of the Offlane folder's
+      // own since the run started is passed over for the save folder, so
+      // what was made is kept and nothing is put there.
+      return { dir: this.deps.saveDir(), why: 'unwritable' };
     }
     const beside =
       save === 'beside' || (this.deps.savePlace?.() ?? 'folder') === 'beside';
@@ -568,15 +636,15 @@ export class RecipeRunner extends EventEmitter<{
     // capture, which would take the result with it when it is deleted, nor
     // in Offlane's own part of its folder; else in the save folder, as a
     // tool's own run does.
-    if (!beside) return { dir: this.deps.saveDir() };
+    if (!beside) return { dir: this.deps.saveDir(), why: 'setting' };
     // The person may look for it beside the capture: they are told, as a
     // tool's own run tells them.
     if (this.deps.cleared?.(dir)) {
-      return { dir: this.deps.saveDir(), note: CLEARED_NOTE };
+      return { dir: this.deps.saveDir(), note: CLEARED_NOTE, why: 'cleared' };
     }
     return !this.keptOut(dir) && this.writable(dir)
       ? { dir }
-      : { dir: this.deps.saveDir() };
+      : { dir: this.deps.saveDir(), why: 'unwritable' };
   }
 
   /** Whether `dir` is in Offlane's own part of its folder. */

@@ -439,7 +439,10 @@ export async function grantOutputFolder(
     });
     if (chosen.dir !== own) {
       if (inSupport(chosen.dir, offlane)) return { dir: await ownFolder(own) };
-      return chosen;
+      // Where and what it says, without why: an AI app's folder is its own.
+      return chosen.note
+        ? { dir: chosen.dir, note: chosen.note }
+        : { dir: chosen.dir };
     }
     const made = await ownFolder(own);
     return chosen.note ? { dir: made, note: chosen.note } : { dir: made };

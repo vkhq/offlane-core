@@ -680,3 +680,111 @@ describe('the Offlane folder’s own part', () => {
     assert.deepEqual(filesIn(t.save), ['b-compress-pdf.pdf']);
   });
 });
+
+describe('where a run would save, asked before it starts', () => {
+  test('as each Results choice says, and Save Results for Settings', () => {
+    const { runner, given, save, inbox } = setup({
+      savePlace: () => 'beside',
+    });
+    const [a] = given('a.pdf');
+    const own = path.join(inbox, 'Out');
+    mkdirSync(own);
+    const asked = (end: Recipe['end']) =>
+      runner.savesTo(recipe([step('compress-pdf')], end), [a]);
+    assert.deepEqual(asked({ save: 'beside' }), [{ input: a, to: 'beside' }]);
+    assert.deepEqual(asked({ save: 'settings' }), [{ input: a, to: 'beside' }]);
+    assert.deepEqual(asked({ save: { folder: own } }), [
+      { input: a, to: 'recipe-folder' },
+    ]);
+    // Settings saying the save folder.
+    const folder = setup({ savePlace: () => 'folder' });
+    const [b] = folder.given('b.pdf');
+    assert.deepEqual(
+      folder.runner.savesTo(recipe([step('compress-pdf')]), [b]),
+      [{ input: b, to: 'download-folder', why: 'setting' }],
+    );
+    // The recipe's own choice of beside is kept whatever Settings says.
+    assert.deepEqual(
+      folder.runner.savesTo(
+        recipe([step('compress-pdf')], { save: 'beside' }),
+        [b],
+      ),
+      [{ input: b, to: 'beside' }],
+    );
+    assert.deepEqual(filesIn(save), []);
+  });
+
+  test('never beside a capture, nor where it can’t be written', () => {
+    const { runner, given } = setup({
+      cleared: (dir) => path.basename(dir) === 'Inbox',
+      canWrite: (dir) => path.basename(dir) !== 'Locked',
+    });
+    const [capture] = given('a.pdf');
+    const locked = path.join(path.dirname(path.dirname(capture)), 'Locked');
+    const beside = recipe([step('compress-pdf')], { save: 'beside' });
+    assert.deepEqual(
+      runner.savesTo(beside, [capture, path.join(locked, 'b.pdf')]),
+      [
+        { input: capture, to: 'download-folder', why: 'cleared' },
+        {
+          input: path.join(locked, 'b.pdf'),
+          to: 'download-folder',
+          why: 'unwritable',
+        },
+      ],
+    );
+  });
+
+  test('a recipe that joins its files saves them where the first one’s go', () => {
+    const { runner, given, inbox } = setup({ cleared: () => false });
+    const other = path.join(path.dirname(inbox), 'Other');
+    mkdirSync(other);
+    const [a] = given('a.pdf');
+    const b = path.join(other, 'b.pdf');
+    writeFileSync(b, 'b');
+    const merge = recipe([step('merge-pdfs')], { save: 'beside' });
+    assert.deepEqual(runner.savesTo(merge, [a, b]), [
+      { input: a, to: 'beside' },
+      { input: b, to: 'beside' },
+    ]);
+  });
+
+  test('refused as a run would be, and nothing made either way', () => {
+    const { runner, given, work, inbox } = setup({
+      canWrite: (dir) => !dir.endsWith('Locked'),
+    });
+    const [a] = given('a.pdf');
+    assert.throws(
+      () =>
+        runner.savesTo(
+          recipe([step('compress-pdf')], {
+            save: { folder: path.join(inbox, 'Locked') },
+          }),
+          [a],
+        ),
+      /folder isn’t there/,
+    );
+    assert.throws(
+      () => runner.savesTo(recipe([step('compress-pdf')]), ['a.pdf']),
+      /Can’t read a\.pdf/,
+    );
+    runner.savesTo(recipe([step('compress-pdf')], { save: 'beside' }), [a]);
+    assert.equal(existsSync(work), false);
+    assert.deepEqual(filesIn(inbox), ['a.pdf']);
+  });
+
+  test('says where a run then saves', async () => {
+    for (const end of [
+      { save: 'beside' },
+      { save: 'settings' },
+    ] as Recipe['end'][]) {
+      const t = setup();
+      const [a] = t.given('a.pdf');
+      const made = recipe([step('compress-pdf')], end);
+      const [said] = t.runner.savesTo(made, [a]);
+      await t.run(made, [a]);
+      const where = said.to === 'beside' ? t.inbox : t.save;
+      assert.ok(filesIn(where).includes('a-compress-pdf.pdf'));
+    }
+  });
+});

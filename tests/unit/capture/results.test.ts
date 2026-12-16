@@ -93,12 +93,12 @@ describe('where a result of a capture is saved', () => {
       const input = await keep(store, kind);
       assert.deepEqual(
         outputFolder({ ...facts(input, save, captures), place: 'beside' }),
-        { dir: save, note: CLEARED_NOTE },
+        { dir: save, note: CLEARED_NOTE, why: 'cleared' },
       );
       // In the save folder anyway: nothing to say.
       assert.deepEqual(
         outputFolder({ ...facts(input, save, captures), place: 'folder' }),
-        { dir: save },
+        { dir: save, why: 'setting' },
       );
     });
   }
@@ -126,7 +126,7 @@ describe('where a result of a capture is saved', () => {
         inputs: [input, capture],
         place: 'beside',
       }),
-      { dir: save, note: CLEARED_NOTE },
+      { dir: save, note: CLEARED_NOTE, why: 'cleared' },
     );
   });
 
