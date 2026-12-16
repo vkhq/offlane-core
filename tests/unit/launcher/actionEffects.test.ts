@@ -15,7 +15,6 @@ import { AppControl } from '../../../src/launcher/features/appControl';
 import type { RunningApp } from '../../../shared/launcher/appActions';
 import type { Effect } from '../../../shared/launcher/effects';
 import type { RunResult } from '../../../shared/launcher/types';
-import { SAVE_FOLDER_NAME } from '../../../src/tools/outputFolder';
 
 // Each action of the launcher used to call Electron itself: hide the panel,
 // open a file, write the clipboard. Now it lists effects, and the screen
@@ -1448,7 +1447,7 @@ describe('⌘K on a row that runs on what is held', () => {
     );
     assert.ok(
       titles(['/Users/me/Movies/clip.mov'], 'beside').includes(
-        `Run and Save in the ${SAVE_FOLDER_NAME}`,
+        'Run and Save in the Download Folder',
       ),
     );
   });
@@ -1492,9 +1491,10 @@ describe('About Launcher, on where results are saved', () => {
       deps,
     );
     assert.match(shown, /saved as new files, in the Download Folder\./);
-    assert.match(
-      shown,
-      /captures and screen recordings, which Offlane deletes after a while, are always saved in the Download Folder\./,
+    assert.ok(
+      shown.includes(
+        "Links, downloads, what was pasted, and captures and screen recordings (Offlane deletes those after a while) always go to the Download Folder, as does a file in a folder Offlane can't write to.",
+      ),
     );
     assert.doesNotMatch(shown, /save folder/);
   });
