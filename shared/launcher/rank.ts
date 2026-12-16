@@ -190,13 +190,15 @@ const SOURCE_ORDER: Record<Source, number> = {
  * always found first. Unless one's whole title, or a phrase it goes by, is
  * typed, it counts at most as a word of a title would, without a command's
  * head start, and goes after the rest on an equal score. What use teaches
- * still raises it.
+ * still raises it. Among themselves they tie-break in the order listed, not
+ * by title: a word they all share ("folder") is most likely meant for Show
+ * Offlane Folder, and the title would put it last.
  */
-const GIVE_WAY: ReadonlySet<string> = new Set(
-  FOLDER_COMMANDS.map(({ id }) => id),
+const GIVE_WAY: ReadonlyMap<string, number> = new Map(
+  FOLDER_COMMANDS.map(({ id }, at) => [id, at + 1]),
 );
 
-const givesWay = (item: { id: string }) => (GIVE_WAY.has(item.id) ? 1 : 0);
+const givesWay = (item: { id: string }) => GIVE_WAY.get(item.id) ?? 0;
 
 /** How well an item that gives way matches: in full where its title or a
  *  phrase it goes by is typed whole, otherwise at most as a word would. */

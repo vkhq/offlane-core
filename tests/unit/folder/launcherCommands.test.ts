@@ -270,6 +270,23 @@ describe('what each command decides', () => {
     }
   });
 
+  test('of the three, Show Offlane Folder comes first for a word they share', () => {
+    const own = (list: string[]) => list.filter((id) => isFolderCommand(id));
+    for (const typed of ['folder', 'offlane folder', 'offlane']) {
+      for (const list of [together(typed), merged(typed)]) {
+        assert.deepEqual(
+          own(list),
+          [
+            'command:show-offlane-folder',
+            'command:offlane-folder-settings',
+            'command:save-offlane-folder',
+          ],
+          typed,
+        );
+      }
+    }
+  });
+
   test('"offlane folder settings" finds Offlane Folder Settings first', () => {
     for (const list of [
       together('offlane folder settings'),
