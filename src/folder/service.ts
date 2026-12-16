@@ -236,6 +236,9 @@ export class OfflaneFolderService {
    */
   choose(picked: string, use?: FolderUse): Promise<FolderChosen> {
     return this.#serial(async () => {
+      // Asked for as Offlane quits: nothing is opened that would go on
+      // writing after the quit.
+      if (this.#quitting) throw refused(FOLDER_REFUSALS.notNow);
       if (this.#session) throw refused(FOLDER_REFUSALS.inUse);
       const pick = await this.#judge(picked);
       if (use === undefined) return { done: false, pick };
@@ -305,6 +308,9 @@ export class OfflaneFolderService {
         own.id,
         this.#deps.keyCost,
       );
+      // Let go of while the key was being locked, as by Erase All: its key
+      // is forgotten, and keeping it now would leave it behind.
+      if (this.#session !== session) throw refused(FOLDER_REFUSALS.notSet);
       try {
         // Kept here first: a key the folder doesn't hold is never used,
         // while a lock written without the key kept would lock this Mac
@@ -337,6 +343,9 @@ export class OfflaneFolderService {
       }
       const opened = await unlockFolderKey(own.keyLock, password, own.id);
       if (!opened.ok) throw refused(FOLDER_KEY_PROBLEMS[opened.problem]);
+      // Let go of while the password was tried, as by Erase All: its key
+      // is forgotten, and keeping it now would leave it behind.
+      if (this.#session !== session) throw refused(FOLDER_REFUSALS.notNow);
       try {
         await this.#deps.macKey.keep(own.id, opened.key);
       } catch {
@@ -397,6 +406,12 @@ export class OfflaneFolderService {
       const id = session.folderId;
       // What waits is saved first, so the copy holds it.
       await session.saveNow().catch(() => {});
+      // Let go of meanwhile, as by Erase All, or Offlane is quitting: the
+      // move would bring the folder back into use. From here on, with
+      // nothing awaited in between, it can't be let go of until the move
+      // is over.
+      if (this.#session !== session) throw refused(FOLDER_REFUSALS.none);
+      if (this.#quitting) throw refused(FOLDER_REFUSALS.notNow);
       this.#moving = true;
       // Noted first, so a copy a stop left half made is cleared away at
       // the next start: it holds everything the folder does.

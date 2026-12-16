@@ -618,6 +618,70 @@ describe('the Offlane folder’s service', () => {
     assert.equal(again.service.view().state, 'none');
   });
 
+  test('a folder let go of during a move stays let go of', async () => {
+    const { service } = made();
+    await chooseNew(service);
+    const target = path.join(home, 'Moved');
+    // Erase All lets the folder go while the move is under way.
+    const moving = service.move(target, 'make');
+    await inUse.stopUsing();
+    await assert.rejects(moving, rejectsWith(FOLDER_REFUSALS.none));
+    assert.equal(inUse.now(), null);
+    assert.equal(service.view().state, 'none');
+    assert.equal(await exists(path.join(notes, CHOSEN_FILE)), false);
+    assert.equal(await exists(target), false);
+  });
+
+  test('a key typed as the folder is let go of is not kept', async () => {
+    const { service, macKey } = made();
+    const root = await chooseNew(service);
+    await service.setPassword(PASSWORD);
+    await macKey.forget();
+    await service.stop();
+    const second = made();
+    await second.service.choose(root, 'open');
+    await settled();
+    // Erase All lets the folder go while the password is being tried.
+    const session = sessions.at(-1)!.session;
+    const read = session.folderFile.bind(session);
+    session.folderFile = async () => {
+      const file = await read();
+      await inUse.stopUsing();
+      return file;
+    };
+    await assert.rejects(
+      second.service.unlock(PASSWORD),
+      rejectsWith(FOLDER_REFUSALS.notNow),
+    );
+    assert.equal(await exists(path.join(notes, MAC_KEY_FILE)), false);
+  });
+
+  test('a password set as the folder is let go of leaves no key', async () => {
+    const { service } = made();
+    await chooseNew(service);
+    const session = sessions.at(-1)!.session;
+    const read = session.folderFile.bind(session);
+    session.folderFile = async () => {
+      const file = await read();
+      await inUse.stopUsing();
+      return file;
+    };
+    await assert.rejects(
+      service.setPassword(PASSWORD),
+      rejectsWith(FOLDER_REFUSALS.notSet),
+    );
+    assert.equal(await exists(path.join(notes, MAC_KEY_FILE)), false);
+  });
+
+  test('a folder chosen as Offlane quits is not used', async () => {
+    const { service } = made();
+    const choosing = service.choose(path.join(home, 'Offlane'), 'make');
+    await service.quit(0);
+    await assert.rejects(choosing, rejectsWith(FOLDER_REFUSALS.notNow));
+    assert.equal(sessions.length, 0);
+    assert.equal(inUse.now(), null);
+  });
+
   test('a part that can’t join ends the session, and those joined leave', async () => {
     const left: string[] = [];
     const { service } = made({
