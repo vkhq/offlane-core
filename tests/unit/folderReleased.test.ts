@@ -49,6 +49,7 @@ describe('reading what git says', () => {
           'M\tsrc/folder/migrations/2.ts',
           'A\tsrc/folder/migrations/3.ts',
           'D\ttests/fixtures/folder/kept/1/forms.json',
+          'M\tsrc/folder/migrations/index.ts',
           '',
         ].join('\n'),
       ),
@@ -106,18 +107,29 @@ describe('on a repository', () => {
 
     file('tests/fixtures/folder/kept/2/forms.json', '{}\n');
     file('src/folder/migrations/2.ts', 'export {};\n');
+    // A new migration is added to the list, which a release has too.
+    file(
+      'src/folder/migrations/index.ts',
+      "import './2';\nexport const MIGRATIONS = [];\n",
+    );
     file('README.md', 'Anything else may change.\n');
     git(['add', '.']);
     git(['commit', '--quiet', '-m', 'Second']);
     assert.deepEqual(problemsSince('v1.0.0', git), []);
 
+    git(['tag', 'v1.1.0']);
+    git(['push', '--quiet', 'origin', '--tags']);
+    assert.equal(releasedTag(git), 'v1.1.0');
+
     file('tests/fixtures/folder/kept/1/forms.json', '{ "edited": true }\n');
-    git(['rm', '--quiet', 'src/folder/migrations/index.ts']);
+    file('src/folder/migrations/2.ts', 'export const edited = true;\n');
+    git(['rm', '--quiet', 'tests/fixtures/folder/kept/2/forms.json']);
     git(['add', '.']);
     git(['commit', '--quiet', '-m', 'Third']);
-    assert.deepEqual(problemsSince('v1.0.0', git), [
-      'src/folder/migrations/index.ts was taken away',
+    assert.deepEqual(problemsSince('v1.1.0', git), [
+      'src/folder/migrations/2.ts was changed',
       'tests/fixtures/folder/kept/1/forms.json was changed',
+      'tests/fixtures/folder/kept/2/forms.json was taken away',
     ]);
   });
 });

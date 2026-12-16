@@ -24,10 +24,15 @@ export const RELEASED_PATHS = [
   'tests/fixtures/folder/kept',
 ];
 
+/** The list of migrations, which grows by one with each new migration: it
+ *  may change, while each migration's own file may not. */
+export const MIGRATION_LIST = 'src/folder/migrations/index.ts';
+
 /**
  * The files a release had that are now changed or gone, from what
  * `git diff --name-status --no-renames <release> HEAD` printed: one line
- * each, its status, a tab, and its path. Files added since are allowed.
+ * each, its status, a tab, and its path. Files added since are allowed, and
+ * so is a change to the list of migrations.
  */
 export const changedSinceRelease = (nameStatus) =>
   nameStatus
@@ -37,7 +42,7 @@ export const changedSinceRelease = (nameStatus) =>
       const tab = line.indexOf('\t');
       return { status: line.slice(0, tab), file: line.slice(tab + 1) };
     })
-    .filter(({ status }) => status !== 'A')
+    .filter(({ status, file }) => status !== 'A' && file !== MIGRATION_LIST)
     .map(({ status, file }) =>
       status === 'D' ? `${file} was taken away` : `${file} was changed`,
     );
