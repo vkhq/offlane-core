@@ -254,7 +254,7 @@ import { type GridInput, isGridSide } from '../../shared/windows/grid';
 import { Schemes } from './features/schemes';
 import { Pins } from './features/pins';
 import { recordQuickRun } from './features/quickHistory';
-import { QuickRuns } from './features/quickrun';
+import { QuickRuns, type QuickRunEvent } from './features/quickrun';
 import { Quicklinks } from './features/quicklinks';
 import { ScriptCommands } from './features/scripts';
 import { FolderScripts } from '../folder/scripts';
@@ -928,6 +928,10 @@ export interface LauncherServiceDeps {
   /** Captures of the screen, which the core keeps. Without them none is
    *  taken here. */
   captures?: () => CaptureTaker | null;
+  /** Told of each run started here on files as it starts and as it ends,
+   *  whether or not the launcher shows it: a capture's card follows the
+   *  run on its capture by this. */
+  onRun?: (event: QuickRunEvent) => void;
   /** Recordings of the screen, which the core keeps. Without them none is
    *  made here. */
   recordings?: () => Recorder | null;
@@ -4322,6 +4326,8 @@ export function createLauncherService(
       face.runsChanged();
     },
     notify: (note) => runNotes.ended(note),
+    titleOf: (toolId) => deps.catalog.names.get(toolId),
+    told: (event) => deps.onRun?.(event),
     deliver: (then, files) => {
       const paths = [...files];
       if (then.includes('reveal')) fx.add({ kind: 'reveal', paths });

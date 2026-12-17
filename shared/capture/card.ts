@@ -14,6 +14,7 @@
 // ids alone.
 //
 // Pure: no Electron, Node or React here.
+import type { SaveTo, SaveWhy } from '../saveTargets';
 import type { Capture } from './types';
 
 /** Told to those holding the launcher scope each time the cards change,
@@ -33,10 +34,27 @@ export const MAX_CARDS = 4;
 /** The most pictures pinned at once. */
 export const MAX_PINS = 8;
 
-/** Where a card's capture was sent: held in the launcher for a tool, or
- *  run through a recipe, with the run it started once it has (a recipe
- *  asking its options first starts none until they are given). */
-export type CardSent = { to: 'tool' } | { to: 'recipe'; job?: string };
+/**
+ * Where a card's capture was sent: held in the launcher for a tool, or run
+ * through a recipe, with the run it started once it has (a recipe asking
+ * its options first starts none until they are given, and a capture held
+ * starts none until a tool is chosen for it). A run of one tool names it.
+ * Once that run has ended, `outcome` says how, with the names of the files
+ * it saved (never their folder), where they were saved and why where every
+ * one shares that, and the line the launcher says of it. A newer run on the
+ * capture takes the place of an older one's. Each field past `to` is
+ * optional, so a face that doesn't know it passes it over.
+ */
+export type CardSent = {
+  to: 'tool' | 'recipe';
+  tool?: { id: string; title: string };
+  job?: string;
+  outcome?: 'done' | 'failed' | 'cancelled';
+  results?: string[];
+  savedTo?: SaveTo;
+  savedWhy?: SaveWhy;
+  note?: string;
+};
 
 /** A card, as a face draws it: the capture, whether the pointer or the
  *  keyboard is on it, and when it goes by itself (ms since 1970), or null

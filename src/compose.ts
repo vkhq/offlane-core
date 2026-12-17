@@ -2077,6 +2077,9 @@ export function composeCore(options: ComposeOptions): Core {
           take: (target, options) => captures.take(target, options),
           carded: () => captureCards.drawn,
         }),
+        // A card sent on to a tool or a recipe follows the run on its
+        // capture, to say which tool it went to and how it ended.
+        onRun: (event) => captureCards.ran(event),
         recordingWords,
         recordings: () => ({
           start: (target, options, signal) =>

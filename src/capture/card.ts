@@ -38,6 +38,7 @@ import type { Capture } from '../../shared/capture/types';
 import type { Effect } from '../../shared/launcher/effects';
 import type { RunResult } from '../../shared/launcher/types';
 import { isRecipeId } from '../../shared/recipes/types';
+import type { QuickRunEvent } from '../launcher/features/quickrun';
 import type { ReadPicture } from '../launcher/screenshots/queue';
 import type { Captures } from './captures';
 
@@ -100,6 +101,40 @@ const realClock: CardClock = {
   },
 };
 
+/** A card's `sent` once a run on its capture has started or ended. Started,
+ *  it is that run, with its tool where it has one, in place of any run
+ *  before. Ended, it says how, the names of what it saved (never their
+ *  folder, as the cards reach a face by ids alone), where they were saved
+ *  and why where every one shares that, and the launcher's line of it. */
+export function sentOnRun(sent: CardSent, event: QuickRunEvent): CardSent {
+  const { to } = sent;
+  if (event.kind === 'started') {
+    return {
+      to,
+      job: event.id,
+      ...(event.tool && { tool: { ...event.tool } }),
+    };
+  }
+  const [first] = event.saved ?? [];
+  const shared =
+    first &&
+    event.saved?.length === event.outputs.length &&
+    event.saved.every(
+      ({ savedTo, savedWhy }) =>
+        savedTo === first.savedTo && savedWhy === first.savedWhy,
+    );
+  return {
+    ...sent,
+    outcome: event.state,
+    ...(event.outputs.length > 0 && {
+      results: event.outputs.map((file) => path.basename(file)),
+    }),
+    ...(shared && { savedTo: first.savedTo }),
+    ...(shared && first.savedWhy && { savedWhy: first.savedWhy }),
+    ...(event.detail && { note: event.detail }),
+  };
+}
+
 /** What the face does once a recipe was asked for: shows the form of what
  *  it asks at each run, or the launcher with its card. A recipe that
  *  couldn't start says why, as an error. */
@@ -122,6 +157,10 @@ export class CaptureCards {
   private asked = false;
   /** Readings of text under way, which `stop` ends. */
   private readonly reading = new Set<AbortController>();
+  /** The file each card's capture was sent on as, by the capture's id: a
+   *  run started on that file, from the card or later in the launcher, is
+   *  the card's to follow. Kept only while its card is. */
+  private readonly sentFiles = new Map<string, string>();
 
   constructor(private readonly deps: CaptureCardsDeps) {
     this.clock = deps.clock ?? realClock;
@@ -167,7 +206,29 @@ export class CaptureCards {
     this.stopWait = null;
     for (const controller of this.reading) controller.abort();
     this.reading.clear();
+    this.sentFiles.clear();
     this.stack = emptyStack();
+  }
+
+  /**
+   * A run in the launcher started or ended. One started on the file a card
+   * sent on becomes the card's run, with its tool where it has one; one
+   * that ended says on the card how, and where its results went. Whoever
+   * started it, and whether or not anything shows the card or the run.
+   */
+  ran(event: QuickRunEvent): void {
+    let next = this.stack;
+    for (const card of this.stack.cards) {
+      const { sent } = card;
+      if (!sent) continue;
+      const file = this.sentFiles.get(card.id);
+      const ours =
+        event.kind === 'started'
+          ? file !== undefined && event.paths.includes(file)
+          : sent.job === event.id;
+      if (ours) next = sentCard(next, card.id, sentOnRun(sent, event));
+    }
+    this.change(next);
   }
 
   /**
@@ -262,6 +323,8 @@ export class CaptureCards {
             : { to: action };
         const sent = await launcher.send(how, file);
         if (action === 'markup') return { value: {}, effects: sent.effects };
+        // A run started on it from here on is the card's.
+        this.sentFiles.set(id, file);
         if (action === 'tool') {
           return { value: {}, effects: sent.effects, sent: { to: 'tool' } };
         }
@@ -346,6 +409,12 @@ export class CaptureCards {
   private change(next: CardStack): void {
     const changed = next !== this.stack;
     this.stack = next;
+    // A card gone, or pinned, follows no run.
+    for (const id of this.sentFiles.keys()) {
+      if (!next.cards.some((card) => card.id === id)) {
+        this.sentFiles.delete(id);
+      }
+    }
     this.stopWait?.();
     this.stopWait = null;
     const due = nextDue(next);

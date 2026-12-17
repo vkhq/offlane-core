@@ -133,7 +133,34 @@ export interface QuickDeps {
   emptyFolder?: (dir: string) => Promise<boolean>;
   /** The time, a fake in tests. */
   now?: () => number;
+  /** A tool's title, as the person knows it: "Compress Video". */
+  titleOf?: (toolId: string) => string | undefined;
+  /** Told of each run as it starts and as it ends, whether or not the
+   *  launcher shows it: the capture cards follow those run on captures. */
+  told?: (event: QuickRunEvent) => void;
 }
+
+/**
+ * A run as it starts, by its id here: the files it runs on and, for one of
+ * a single tool, that tool. And as it ends: how, what it made, where each
+ * was saved and why (when that is known of every one), and the line its
+ * card says of it. One whose every job was cancelled ends `cancelled`.
+ */
+export type QuickRunEvent =
+  | {
+      kind: 'started';
+      id: string;
+      paths: readonly string[];
+      tool?: { id: string; title: string };
+    }
+  | {
+      kind: 'ended';
+      id: string;
+      state: 'done' | 'failed' | 'cancelled';
+      outputs: readonly string[];
+      saved?: readonly SavedPlace[];
+      detail: string;
+    };
 
 /** What to start: a tool, on files main holds, with one of its choices. */
 export interface QuickStart {
@@ -396,6 +423,13 @@ export class QuickRuns {
       session: batch.session,
     });
     changed();
+    const title = this.deps.titleOf?.(toolId);
+    this.tell({
+      kind: 'started',
+      id: batch.id,
+      paths: [...paths],
+      ...(title && { tool: { id: toolId, title } }),
+    });
     return batch.id;
   }
 
@@ -723,6 +757,8 @@ export class QuickRuns {
     this.batches = [batch, ...this.batches];
     this.keepFew();
     this.deps.changed();
+    // Several tools, one after another: no one tool is named.
+    this.tell({ kind: 'started', id: batch.id, paths: [...paths] });
     return batch.id;
   }
 
@@ -997,19 +1033,47 @@ export class QuickRuns {
     batch.waiting.delete(jobId);
     if (batch.waiting.size > 0) return this.deps.changed();
     // Nothing left but what was cancelled, on purpose.
-    if (endedOf(batch).length === 0) return this.drop(batch);
+    if (endedOf(batch).length === 0) {
+      this.drop(batch);
+      this.tell({
+        kind: 'ended',
+        id: batch.id,
+        state: 'cancelled',
+        outputs: [],
+        detail: 'Cancelled',
+      });
+      return;
+    }
     batch.ended = true;
     batch.endedAt = (this.deps.now ?? Date.now)();
+    const shown = show(batch);
     if (!this.deps.visible()) {
-      const { title, detail } = show(batch);
       this.deps.notify({
-        title,
-        body: detail,
+        title: shown.title,
+        body: shown.detail,
         outputs: [...batch.outputs],
         ms: batch.endedAt - batch.startedAt,
       });
     }
     this.deps.changed();
+    this.tell({
+      kind: 'ended',
+      id: batch.id,
+      state: shown.state === 'failed' ? 'failed' : 'done',
+      outputs: [...batch.outputs],
+      ...(shown.saved && { saved: shown.saved }),
+      detail: shown.detail,
+    });
+  }
+
+  /** Tells whoever follows runs of one: a listener's mistake changes
+   *  nothing of the run or of what the launcher shows. */
+  private tell(event: QuickRunEvent): void {
+    try {
+      this.deps.told?.(event);
+    } catch (error) {
+      console.error('[launcher] A run’s news wasn’t passed on:', error);
+    }
   }
 }
 
