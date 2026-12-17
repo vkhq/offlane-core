@@ -75,6 +75,7 @@ const goodParams: Record<string, unknown> = {
   'launcher.holdLink': { url: 'https://example.com/' },
   'launcher.release': {},
   'launcher.dragOut': { id: 'run:1' },
+  'launcher.saveTargets': { row: 'held:h1:compress-video' },
   'launcher.typed': { requestId: 1, text: '720p' },
   'launcher.jobAction': { id: 'r1', action: 'cancel' },
   'launcher.menu': { hotkey: 'Alt+Space' },
@@ -576,6 +577,18 @@ describe('the launcher as methods', () => {
       ['launcher.edgeTray.act', { action: 'drag', ids: ['../a'] }],
       ['launcher.edgeTray.act', { action: 'drag', paths: ['/a'] }],
       ['launcher.edgeTray.zones', { display: 1 }],
+      ['launcher.saveTargets', {}],
+      ['launcher.saveTargets', { row: 5 }],
+      ['launcher.saveTargets', { row: 'file:/Users/someone/a.mp4' }],
+      ['launcher.saveTargets', { row: 'held:h1:compress-video', once: true }],
+      [
+        'launcher.saveTargets',
+        { row: 'held:h1:compress-video', elsewhere: 'yes' },
+      ],
+      [
+        'launcher.saveTargets',
+        { row: 'held:h1:compress-video', path: '/Users/someone/a.mp4' },
+      ],
     ];
     for (const [name, params] of refused) {
       test(`${name} ${JSON.stringify(params).slice(0, 60)}`, async () => {
@@ -801,6 +814,33 @@ describe('the launcher as methods', () => {
       (await ask({ submenus: true, filter: 'gif' })).map(({ title }) => title),
       ['Open in Video to GIF'],
     );
+  });
+
+  test('where a held row saves is asked of the service by its id, as ↵ or as ⌘K’s once', async () => {
+    const { registry, calls } = made();
+    const asked = await registry.call('launcher.saveTargets', app, {
+      row: 'held:h1:convert-audio:mp3@audio',
+    });
+    assert.deepEqual(asked, {
+      result: {
+        items: [{ input: { held: 0, name: 'a.mp4' }, to: 'beside' }],
+        summary: 'beside',
+      },
+    });
+    await registry.call('launcher.saveTargets', app, {
+      row: `held:h1:recipe-${'a'.repeat(32)}`,
+      elsewhere: true,
+    });
+    assert.deepEqual(calls, [
+      {
+        name: 'heldSaveTargets',
+        args: ['held:h1:convert-audio:mp3@audio', false],
+      },
+      {
+        name: 'heldSaveTargets',
+        args: [`held:h1:recipe-${'a'.repeat(32)}`, true],
+      },
+    ]);
   });
 
   test('a link is handed to the service as it came', async () => {

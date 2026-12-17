@@ -55,6 +55,7 @@ import { hostOf } from '../../shared/launcher/urls';
 import { handBackName } from '../../shared/launcher/window';
 import {
   checkRelease,
+  type HeldSaveInput,
   type HeldShown,
   type HeldState,
   heldItem,
@@ -155,6 +156,8 @@ import type { SessionStore } from '../storage/sessions';
 import type { ToolSettings } from '../storage/tool-settings';
 import type { ToolQueue } from '../tools/queue';
 import type { RecipeTools } from '../../shared/recipes/check';
+import { recipeItemId } from '../../shared/recipes/launcher';
+import type { SaveTargets } from '../../shared/saveTargets';
 import { RecipeRunner } from '../recipes/runner';
 import { RecipeStore } from '../recipes/store';
 import { RulesFile } from '../rules/file';
@@ -174,6 +177,7 @@ import {
   nameOfItem,
   openFilesInTool,
   openInMainWindow,
+  otherPlace,
   readyTools,
   deepLinkItem,
   runDeepLink,
@@ -538,7 +542,7 @@ import { Timers } from './features/timers';
 import { BrowserTabs } from './browserTab';
 import { FOLDER_LEVELS, FOLDER_MS, scanFolder } from './folders';
 import { Held } from './held';
-import { valuesOf } from './heldRun';
+import { heldSaveTargets, valuesOf } from './heldRun';
 import { Intake } from './intake';
 import { type NoteWindow, RunNotes } from './notify';
 import { CopiedFiles, CopyClock, waitsForFinder } from './copiedFiles';
@@ -1131,6 +1135,13 @@ export interface LauncherService {
   paste(): Promise<PasteAnswer>;
   chooseFiles(): Promise<void>;
   dragOut(id: unknown): Acted<void>;
+  /** Where a held row's run would save, for each file it would be given:
+   *  as ↵ runs it, or (`elsewhere`) as ⌘K's saving the other way once
+   *  does. Nothing is run or changed (see heldRun.ts). */
+  heldSaveTargets(
+    row: string,
+    elsewhere: boolean,
+  ): Promise<SaveTargets<HeldSaveInput>>;
   viewSearch(viewId: unknown, query: unknown, filter: unknown): unknown;
   gridSearch(viewId: unknown, query: unknown, filter: unknown): unknown;
   formSubmit(viewId: unknown, values: unknown): unknown;
@@ -6104,6 +6115,23 @@ export function createLauncherService(
       value: undefined,
       effects: [{ kind: 'dragOut', files: filesToDrag(id, actionDeps) }],
     }),
+    // Asked of the same queue and runner a run from the row starts on, so
+    // the answer can't differ from where the run saves.
+    heldSaveTargets: (row, elsewhere) =>
+      heldSaveTargets(row, elsewhere, {
+        held: holding,
+        elsewhere: otherPlace(actionDeps),
+        toolSavesTo: (paths, toolId, place) =>
+          deps.tools.savesTo(paths, toolId, place && { place }),
+        // Refused as runFiles refuses a recipe that is no longer listed,
+        // then as a run refuses one that can't run as it is now.
+        recipeSavesTo: async (recipeId, paths) => {
+          if (!recipeRows.has(recipeItemId(recipeId))) {
+            throw new Error('That recipe isn’t there any more');
+          }
+          return recipeRuns.savesTo(await recipes.runnable(recipeId), paths);
+        },
+      }),
     // Rows for a view the service searches; only one opened this show.
     viewSearch: (viewId, query, filter) => views.search(viewId, query, filter),
     // Cells for a grid the service searches; only one opened this show.

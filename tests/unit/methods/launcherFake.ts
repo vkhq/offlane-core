@@ -91,6 +91,10 @@ export function fakeLauncherService() {
       value: undefined,
       effects: [{ kind: 'dragOut', files: ['/Users/someone/a.mp4'] }],
     })),
+    heldSaveTargets: answer('heldSaveTargets', async () => ({
+      items: [{ input: { held: 0, name: 'a.mp4' }, to: 'beside' as const }],
+      summary: 'beside' as const,
+    })),
     typed: answer('typed', (request: { requestId: number; text: string }) => ({
       ...request,
       holdId: null,

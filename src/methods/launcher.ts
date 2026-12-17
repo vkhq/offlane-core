@@ -34,7 +34,11 @@ import type {
 } from '../../shared/launcher/types';
 import { foldActions } from '../../shared/launcher/actionMenu';
 import { checkFileAccessChoice } from '../../shared/launcher/fileAccess';
-import { checkHoldItems, checkRelease } from '../../shared/launcher/held';
+import {
+  checkHoldItems,
+  checkRelease,
+  parseHeldRowId,
+} from '../../shared/launcher/held';
 import { MAX_READ_CHARS } from '../../shared/launcher/readAloud';
 import { isValidAccelerator } from '../../shared/launcher/hotkey';
 import { checkFrom } from '../../shared/launcher/keysPage';
@@ -114,6 +118,7 @@ export type LauncherMethodsService = Pick<
   | 'chooseFiles'
   | 'release'
   | 'dragOut'
+  | 'heldSaveTargets'
   | 'typed'
   | 'jobAction'
   | 'menu'
@@ -1060,6 +1065,23 @@ export function launcherMethods({
       (raw) => ({ id: text(only(raw, ['id']).id) }),
       // A row listed this show, or the hold, by id: never a path.
       ({ id }) => service.dragOut(id),
+    ),
+    launcherMethod(
+      'launcher.saveTargets',
+      (raw) => {
+        const { row, elsewhere } = only(raw, ['row', 'elsewhere']);
+        // Only a held row's id; whether it is one of this hold's, the
+        // service alone knows.
+        if (typeof row !== 'string' || !parseHeldRowId(row)) {
+          throw new Error('Invalid request');
+        }
+        return {
+          row,
+          ...(elsewhere !== undefined && { elsewhere: yes(elsewhere) }),
+        };
+      },
+      // Only asked: the row isn't claimed, and nothing held is let go.
+      ({ row, elsewhere }) => service.heldSaveTargets(row, elsewhere ?? false),
     ),
     launcherMethod('launcher.typed', checkTypedRequest, (request) =>
       service.typed(request),

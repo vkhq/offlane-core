@@ -14,7 +14,7 @@ import type {
   FileAccessChoice,
   FileAccessView,
 } from '../launcher/fileAccess';
-import type { HeldShown, HeldState } from '../launcher/held';
+import type { HeldSaveInput, HeldShown, HeldState } from '../launcher/held';
 import type {
   EdgeTrayState,
   EdgeTrayZone,
@@ -60,6 +60,7 @@ import type {
 } from '../launcher/views';
 import type { WalkStep, Walkthrough } from '../launcher/walkthrough';
 import type { ProjectMenuLine } from '../projects/launcher';
+import type { SaveTargets } from '../saveTargets';
 import type { WindowActions } from '../launcher/window';
 import type {
   PastSession,
@@ -382,6 +383,13 @@ export interface LauncherMethods {
   'launcher.release': { params: { last?: true }; result: void };
   /** The files a row or the hold stands for, to drag out of the face. */
   'launcher.dragOut': { params: { id: string }; result: Acted<void> };
+  /** Where a held row's run would save its results, for each file it would
+   *  be given, before it runs: as ↵ would run it, or (`elsewhere`) as ⌘K's
+   *  saving the other way once would. Nothing is run or changed. */
+  'launcher.saveTargets': {
+    params: { row: string; elsewhere?: boolean };
+    result: SaveTargets<HeldSaveInput>;
+  };
   /** What is typed while files are held, read as settings. */
   'launcher.typed': { params: TypedRequest; result: TypedAnswer };
   /** A button of a quick conversion's card. */
@@ -819,6 +827,7 @@ const methodSet: Record<LauncherMethodName, true> = {
   'launcher.choose': true,
   'launcher.release': true,
   'launcher.dragOut': true,
+  'launcher.saveTargets': true,
   'launcher.typed': true,
   'launcher.jobAction': true,
   'launcher.menu': true,

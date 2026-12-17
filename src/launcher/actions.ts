@@ -1718,7 +1718,7 @@ const holdsCaptures = (deps: Pick<ActionDeps, 'held' | 'cleared'>) =>
   deps.held.paths().some((file) => deps.cleared?.(path.dirname(file)) ?? false);
 
 /** Where the one-off choice in ⌘K saves: where Settings doesn't. */
-const otherPlace = (deps: Pick<ActionDeps, 'store'>): SavePlace =>
+export const otherPlace = (deps: Pick<ActionDeps, 'store'>): SavePlace =>
   deps.store.getSettings().saveResults === 'beside' ? 'folder' : 'beside';
 
 /** The second ↵ a heavy run needs. */

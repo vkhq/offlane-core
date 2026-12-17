@@ -21,12 +21,17 @@ import {
   type HeldFileAction,
   heldFilesOf,
   type HeldRow,
+  type HeldSaveInput,
   selectionLabel,
 } from '../../shared/launcher/held';
 import { heldStep, kindTitle } from '../../shared/launcher/heldRows';
 import type { Launch, Values } from '../../shared/launcher/launch';
 import type { ActionId, RunResult } from '../../shared/launcher/types';
+import { type SaveTargets, saveTargets } from '../../shared/saveTargets';
+import type { RecipeSavesTo } from '../recipes/runner';
 import type { SavePlace } from '../tools/outputFolder';
+import type { SavesTo } from '../tools/queue';
+import { saveWhyOf } from '../tools/saveWhy';
 import type { QuickRuns } from './features/quickrun';
 import type { Held } from './held';
 
@@ -291,6 +296,92 @@ async function holdInside(row: HeldRow, deps: HeldRunDeps): Promise<RunResult> {
   }
   deps.held.hold(paths, deps.held.state()?.origin ?? 'drop', { kinds });
   return { kind: 'done', hide: false };
+}
+
+/** What is said of a row whose ↵ saves nothing from the launcher: one that
+ *  opens its tool, does what a File row says, holds a folder's files, or
+ *  is for a held link. */
+export const SAVES_NOTHING = 'That row doesn’t save anything';
+
+export interface HeldSavesDeps {
+  held: Pick<Held, 'lookup' | 'heldLink' | 'paths' | 'kinds'>;
+  /** Where ⌘K's saving the other way once saves: where Settings doesn't. */
+  elsewhere: SavePlace;
+  /** Where a run of a tool on these files would save, as the queue that
+   *  runs it decides, with the place it would be started with. */
+  toolSavesTo: (
+    paths: readonly string[],
+    toolId: string,
+    place?: SavePlace,
+  ) => readonly Pick<SavesTo, 'to' | 'why'>[];
+  /** Where a run of a kept recipe on these files would save, as its
+   *  runner decides; throws, as its run would, where it can't run. */
+  recipeSavesTo: (
+    recipeId: string,
+    paths: readonly string[],
+  ) => Promise<readonly Pick<RecipeSavesTo, 'to' | 'why'>[]>;
+}
+
+/**
+ * Where ↵ on a held row would save what it makes, for each file it would be
+ * given, before it runs: or (`elsewhere`) where ⌘K's saving the other way
+ * once would. The row is looked up and its files picked as `runHeldRow`
+ * picks them, and the place is chosen by the code the run itself chooses
+ * by: the queue's for a tool, with the place ↵ or ⌘K starts it with, and
+ * the recipe runner's for a kept recipe, which follows the recipe's own
+ * Results choice whichever key ran it. Nothing is claimed, looked at again,
+ * run or let go of; a row of an earlier hold is refused. Each file is named
+ * by its place among those held and its name as the page shows it, never
+ * by its path.
+ */
+export async function heldSaveTargets(
+  itemId: string,
+  elsewhere: boolean,
+  deps: HeldSavesDeps,
+): Promise<SaveTargets<HeldSaveInput>> {
+  const row = deps.held.lookup(itemId);
+  if (!row) throw new Error('That isn’t offered any more');
+  if (deps.held.heldLink() !== null || row.file || row.inside || row.again) {
+    throw new Error(SAVES_NOTHING);
+  }
+  // A row for the files of one kind, of several, is for those alone.
+  const held = deps.held.paths();
+  const mine = heldFilesOf(row.id, deps.held.kinds());
+  const paths = mine.map((at) => held[at]);
+  if (paths.length === 0) throw new Error('That isn’t offered any more');
+  // Only a row whose ↵ runs saves from here: one that opens its tool
+  // leaves it to the tool's page, and one dimmed only says why.
+  if (heldStep(row, 'do').step !== 'run') throw new Error(SAVES_NOTHING);
+  let answers: readonly Pick<SavesTo | RecipeSavesTo, 'to' | 'why'>[];
+  if (row.recipe) {
+    answers = await deps.recipeSavesTo(row.recipe, paths);
+  } else if (row.toolId) {
+    answers = deps.toolSavesTo(
+      paths,
+      row.toolId,
+      elsewhere ? deps.elsewhere : undefined,
+    );
+  } else {
+    throw new Error(SAVES_NOTHING);
+  }
+  // Held anew while a recipe was looked up: the row was for what was held
+  // before.
+  if (deps.held.lookup(itemId) !== row) {
+    throw new Error('That isn’t offered any more');
+  }
+  return saveTargets(
+    answers.map(({ to, why }, at) => {
+      const said = saveWhyOf(why, paths[at]);
+      return {
+        input: {
+          held: mine[at],
+          name: displayName(path.basename(paths[at])),
+        },
+        to,
+        ...(said && { why: said }),
+      };
+    }),
+  );
 }
 
 /** How long ↵ on a setting that needs the file's length waits for it. */

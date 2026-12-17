@@ -30,6 +30,11 @@ export type HeldFileAction =
   | 'open-link'
   | 'copy-link';
 
+/** One of the files held, as the launcher's answer of where a run will
+ *  save names it: its place among the files held, in the order they were
+ *  held, and its name as the page shows it. Never its path. */
+export type HeldSaveInput = { held: number; name: string };
+
 /** What main tells the page is held. Names, never paths. */
 export interface HeldState {
   /** New each time what is held changes. */
