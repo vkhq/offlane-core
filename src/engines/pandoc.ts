@@ -31,14 +31,13 @@
 // tests give a fake one.
 import { constants } from 'node:fs';
 import {
-  copyFile,
-  link,
-  lstat,
+  type FileHandle,
   mkdir,
   mkdtemp,
   open,
   readdir,
   rm,
+  rmdir,
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
@@ -312,38 +311,89 @@ function looksLike(start: Buffer, to: DocumentConvertTo): boolean {
  * than a name (# starts a fragment, ? a query, % an escape, : a scheme,
  * \ a slash) becomes "_", or the pictures wouldn't show.
  */
-async function freePicturesName(out: string): Promise<string> {
+async function claimPicturesFolder(out: string): Promise<string> {
   const stem = Array.from(path.parse(out).name.replace(/[#?%:\\]/g, '_'))
     .slice(0, 200)
     .join('');
   const base = `${stem || 'Document'}_files`;
   for (let count = 1; count <= 100; count += 1) {
     const name = count === 1 ? base : `${base} ${count}`;
-    const taken = await lstat(path.join(path.dirname(out), name)).then(
+    // Claimed by making it, which fails if anything is there by that
+    // name: never looked up first and made after.
+    const made = await mkdir(path.join(path.dirname(out), name)).then(
       () => true,
-      () => false,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'EEXIST') return false;
+        throw error;
+      },
     );
-    if (!taken) return name;
+    if (made) return name;
   }
   throw new ConvertDocumentError('failed', WORDS.exists);
 }
 
+/** Opened for reading without following a link or waiting on a pipe:
+ *  what is read is what was opened, never a path looked up again. */
+const openNoFollow = (file: string) =>
+  open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+
 /**
- * Puts the folder `from` at `to`, which must not be there yet: each
- * folder made again and each file linked (or copied, on a drive without
- * links). Anything else (a link) is left out.
+ * Copies what `from` holds, from its start, into `to`, made new: never a
+ * file that is there, nor through a link. Throws EEXIST if `to` is there.
+ */
+async function copyHandle(from: FileHandle, to: string): Promise<void> {
+  const target = await open(
+    to,
+    constants.O_WRONLY |
+      constants.O_CREAT |
+      constants.O_EXCL |
+      constants.O_NOFOLLOW,
+  );
+  try {
+    const chunk = Buffer.alloc(1024 * 1024);
+    let at = 0;
+    for (;;) {
+      const { bytesRead } = await from.read(chunk, 0, chunk.length, at);
+      if (bytesRead === 0) break;
+      await target.write(chunk, 0, bytesRead);
+      at += bytesRead;
+    }
+  } catch (error) {
+    await target.close().catch(() => {});
+    await rm(to, { force: true }).catch(() => {});
+    throw error;
+  }
+  await target.close();
+}
+
+/**
+ * Puts what the folder `from` holds into `to`, a folder this run made
+ * and nothing else has written to: each folder made again, each file
+ * copied through a handle opened without following a link. A link, or
+ * anything else that is neither, is left out, by what the folder lists
+ * and again by what each opened file is, so nothing outside `from` is
+ * ever copied in.
  */
 async function placeFolder(from: string, to: string): Promise<void> {
-  await mkdir(to);
   for (const entry of await readdir(from, { withFileTypes: true })) {
     const source = path.join(from, entry.name);
     const target = path.join(to, entry.name);
     if (entry.isDirectory()) {
+      // A folder swapped for a link after it was listed is refused here.
+      const folder = await openNoFollow(source).catch(() => null);
+      const info = await folder?.stat().catch(() => null);
+      await folder?.close().catch(() => {});
+      if (!info?.isDirectory()) continue;
+      await mkdir(target);
       await placeFolder(source, target);
     } else if (entry.isFile()) {
-      await link(source, target).catch(() =>
-        copyFile(source, target, constants.COPYFILE_EXCL),
-      );
+      const file = await openNoFollow(source).catch(() => null);
+      if (!file) continue;
+      try {
+        if ((await file.stat()).isFile()) await copyHandle(file, target);
+      } finally {
+        await file.close().catch(() => {});
+      }
     }
   }
 }
@@ -464,13 +514,17 @@ export class PandocConverter {
           await writeFile(given, decoded.text, { flag: 'wx' });
         }
       } else {
-        await copyFile(input, given, constants.COPYFILE_EXCL);
+        // From the handle checked above, not the path again.
+        await copyHandle(handle, given);
       }
       await handle.close().catch(() => {});
 
+      // The pictures' folder is claimed now, as the output's links name
+      // it, and taken away again if nothing is put in it.
       const pictures = PICTURES_BESIDE.includes(to)
-        ? await freePicturesName(out)
+        ? await claimPicturesFolder(out)
         : null;
+      if (pictures) placed.push(path.join(path.dirname(out), pictures));
       const title =
         to === 'html'
           ? Array.from(path.parse(out).name).slice(0, 200).join('')
@@ -493,61 +547,57 @@ export class PandocConverter {
       if (signal?.aborted) throw cancelled();
 
       const made = path.join(work, outputName(to));
-      const info = await lstat(made).catch(() => null);
-      if (!info?.isFile() || (info.size === 0 && !MAY_BE_EMPTY.includes(to))) {
-        throw new ConvertDocumentError('failed', WORDS.noOutput);
-      }
-      const start = Buffer.alloc(16);
-      const madeHandle = await open(
-        made,
-        constants.O_RDONLY | constants.O_NOFOLLOW,
-      );
-      try {
-        await madeHandle.read(start, 0, start.length, 0);
-      } finally {
-        await madeHandle.close().catch(() => {});
-      }
-      if (!looksLike(start, to)) {
-        throw new ConvertDocumentError('failed', WORDS.noOutput);
-      }
-
+      // Opened once, without following a link: what is checked is what is
+      // put in place, never the path looked up again.
+      const output = await openNoFollow(made).catch(() => null);
+      if (!output) throw new ConvertDocumentError('failed', WORDS.noOutput);
       let picturesPlaced: string | null = null;
-      if (pictures) {
-        const extracted = path.join(work, pictures);
-        const found = await lstat(extracted).catch(() => null);
-        if (found?.isDirectory()) {
-          const target = path.join(path.dirname(out), pictures);
-          await placeFolder(extracted, target).catch(
-            (error: NodeJS.ErrnoException) => {
-              // Made by this run only if it got as far as making it.
-              if (error.code !== 'EEXIST') placed.push(target);
-              throw new ConvertDocumentError(
-                'failed',
-                error.code === 'EEXIST' ? WORDS.exists : WORDS.notSaved,
-              );
-            },
-          );
-          placed.push(target);
-          picturesPlaced = target;
+      try {
+        const info = await output.stat();
+        if (!info.isFile() || (info.size === 0 && !MAY_BE_EMPTY.includes(to))) {
+          throw new ConvertDocumentError('failed', WORDS.noOutput);
         }
-      }
-      // A link, not a move, so it never replaces a file that is there; a
-      // copy, as carefully, on a drive without links.
-      const failed = await link(made, out).then(
-        () => null,
-        (error: NodeJS.ErrnoException) =>
-          error.code === 'EEXIST'
-            ? error
-            : copyFile(made, out, constants.COPYFILE_EXCL).then(
-                () => null,
-                (copyError: NodeJS.ErrnoException) => copyError,
-              ),
-      );
-      if (failed) {
-        throw new ConvertDocumentError(
-          'failed',
-          failed.code === 'EEXIST' ? WORDS.exists : WORDS.notSaved,
+        const start = Buffer.alloc(16);
+        await output.read(start, 0, start.length, 0);
+        if (!looksLike(start, to)) {
+          throw new ConvertDocumentError('failed', WORDS.noOutput);
+        }
+
+        if (pictures) {
+          const target = path.join(path.dirname(out), pictures);
+          const extracted = path.join(work, pictures);
+          // Only a folder, never a link to one; anything else is none.
+          const folder = await openNoFollow(extracted).catch(() => null);
+          const isFolder = (
+            await folder?.stat().catch(() => null)
+          )?.isDirectory();
+          await folder?.close().catch(() => {});
+          if (isFolder) {
+            await placeFolder(extracted, target).catch(() => {
+              throw new ConvertDocumentError('failed', WORDS.notSaved);
+            });
+          }
+          if (isFolder && (await readdir(target)).length > 0) {
+            picturesPlaced = target;
+          } else {
+            // Claimed for nothing: let go of it again.
+            await rmdir(target).catch(() => {});
+            placed.splice(placed.indexOf(target), 1);
+          }
+        }
+        // Made new from the handle checked, so it never replaces a file
+        // that is there.
+        await copyHandle(output, out).then(
+          () => placed.push(out),
+          (error: NodeJS.ErrnoException) => {
+            throw new ConvertDocumentError(
+              'failed',
+              error.code === 'EEXIST' ? WORDS.exists : WORDS.notSaved,
+            );
+          },
         );
+      } finally {
+        await output.close().catch(() => {});
       }
       return { pictures: picturesPlaced };
     } catch (error) {

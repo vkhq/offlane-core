@@ -14,6 +14,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -292,6 +293,8 @@ type Behaviour =
   | {
       answer: (request: ConvertRequest) => unknown;
       files?: Record<string, string>;
+      /** Links to make in the conversion's folder: name → where to. */
+      links?: Record<string, string>;
     }
   | 'hang'
   | 'crash';
@@ -343,6 +346,11 @@ function fakeWorkers(behave: (request: ConvertRequest) => Behaviour) {
             const at = path.join(raw.folder, name);
             mkdirSync(path.dirname(at), { recursive: true });
             writeFileSync(at, data);
+          }
+          for (const [name, to] of Object.entries(behaviour.links ?? {})) {
+            const at = path.join(raw.folder, name);
+            mkdirSync(path.dirname(at), { recursive: true });
+            symlinkSync(to, at);
           }
           for (const one of listeners.message) one(behaviour.answer(raw));
         }, 5);
@@ -748,6 +756,59 @@ describe('converting a document, with a fake worker', () => {
       assert.deepEqual(leftIn(dir), ['Nothing.odt']);
       engine.stop();
     }
+  });
+
+  test('an output that is a link is never followed or put in place', async () => {
+    const outside = job('Secret.docx', ZIP);
+    const { engine } = converter(() => ({
+      answer: done,
+      links: { 'output.docx': outside.input },
+    }));
+    const { dir, input } = job('Linked.odt');
+    const refused = await refusal(
+      engine.convert(input, path.join(dir, 'Linked.docx')),
+    );
+    assert.match(refused.message, /made no usable file/);
+    assert.deepEqual(leftIn(dir), ['Linked.odt']);
+    engine.stop();
+  });
+
+  test('links among the pictures are left out', async () => {
+    const outside = freshDir('pandoc-outside');
+    writeFileSync(path.join(outside, 'secret.png'), 'secret');
+    const { engine } = converter((raw) => ({
+      answer: done,
+      files: {
+        'output.html': '<p>pictures</p>',
+        [`${raw.pictures}/media/a.png`]: 'png',
+      },
+      links: {
+        [`${raw.pictures}/media/b.png`]: path.join(outside, 'secret.png'),
+        [`${raw.pictures}/more`]: outside,
+      },
+    }));
+    const { dir, input } = job('Mixed.docx');
+    const result = await engine.convert(input, path.join(dir, 'Mixed.html'));
+    const pictures = path.join(dir, 'Mixed_files');
+    assert.deepEqual(result, { pictures });
+    assert.deepEqual(readdirSync(pictures), ['media']);
+    assert.deepEqual(readdirSync(path.join(pictures, 'media')), ['a.png']);
+    engine.stop();
+  });
+
+  test('a pictures folder that is a link is none, and leaves no folder', async () => {
+    const outside = freshDir('pandoc-outside');
+    writeFileSync(path.join(outside, 'secret.png'), 'secret');
+    const { engine } = converter((raw) => ({
+      answer: done,
+      files: { 'output.md': 'text' },
+      links: { [raw.pictures!]: outside },
+    }));
+    const { dir, input } = job('Away.docx');
+    const result = await engine.convert(input, path.join(dir, 'Away.md'));
+    assert.deepEqual(result, { pictures: null });
+    assert.deepEqual(leftIn(dir), ['Away.docx', 'Away.md']);
+    engine.stop();
   });
 
   test('a file of that name already there is never replaced', async () => {
