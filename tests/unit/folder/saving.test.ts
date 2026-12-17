@@ -232,11 +232,12 @@ describe('the folder’s own file', () => {
     const lock = { format: 1 };
     assert.deepEqual(
       readFolderFile({ id: FOLDER_ID, [USED_BY]: MAC, [KEY_LOCK]: lock }),
-      { id: FOLDER_ID, usedBy: MAC, keyLock: lock },
+      { id: FOLDER_ID, usedBy: MAC, macName: null, keyLock: lock },
     );
     assert.deepEqual(readFolderFile({ id: FOLDER_ID }), {
       id: FOLDER_ID,
       usedBy: null,
+      macName: null,
       keyLock: undefined,
     });
   });

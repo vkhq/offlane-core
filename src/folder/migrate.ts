@@ -38,7 +38,7 @@ import {
 import path from 'node:path';
 
 import { SUPPORT, SUPPORT_FILES } from '../../shared/folder/layout';
-import { KEY_LOCK, USED_BY } from '../../shared/folder/saving';
+import { KEY_LOCK, USED_BY, USED_BY_NAME } from '../../shared/folder/saving';
 import {
   ASIDE,
   type BeforeAbout,
@@ -719,10 +719,11 @@ async function swapIn(
 const MAX_OWN_FILE_BYTES = 1024 * 1024;
 
 /**
- * Gives the copy being put back the folder's own file's use and password
- * as they are now, not as they were before the update: putting back what
- * the folder held never undoes which Mac took it on since, or a password
- * set since. Everything else of the file is the copy's.
+ * Gives the copy being put back the folder's own file's use, with the name
+ * of the Mac that uses it, and password as they are now, not as they were
+ * before the update: putting back what the folder held never undoes which
+ * Mac took it on since, or a password set since. Everything else of the
+ * file is the copy's.
  */
 async function keepUseAndPassword(support: string, staged: string) {
   const read = async (dir: string) => {
@@ -735,7 +736,7 @@ async function keepUseAndPassword(support: string, staged: string) {
   };
   const now = await read(support);
   const kept = await read(staged);
-  for (const name of [USED_BY, KEY_LOCK]) {
+  for (const name of [USED_BY, USED_BY_NAME, KEY_LOCK]) {
     if (Object.hasOwn(now, name)) kept[name] = now[name];
     else delete kept[name];
   }

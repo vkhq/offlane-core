@@ -12,12 +12,18 @@
 // as a Mac whose id changed on a passing failure would find its own folder
 // in use by "another Mac".
 //
+// The Mac's name, as people see it, is read here too: the folder keeps it
+// beside the id, so another Mac can say which Mac the folder is from.
+//
 // No Electron import, so unit tests load it.
 import { execFile } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, open, rename, rm } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import path from 'node:path';
+
+import { cleanMacName } from '../../shared/folder/saving';
 
 /** The file, in the core's folder for its notes on the Offlane folder. */
 export const THIS_MAC_FILE = 'this-mac.json';
@@ -53,6 +59,44 @@ export function macHardwareId(): Promise<string | null> {
         );
         resolve(found ? found[1].toUpperCase() : null);
       },
+    );
+  });
+}
+
+/** A host name as macOS makes one from the Mac's name, such as
+ *  "Office-iMac.local", without the part that only says it is local. */
+const LOCAL_SUFFIX = /\.local\.?$/i;
+
+/**
+ * This Mac's name as people see it, as set in System Settings › General ›
+ * Sharing, made safe to keep: from `scutil`, or else the host name. Null
+ * where neither gives one. scutil asks nothing of the person. `computer`
+ * and `host` give the two; tests pass their own.
+ */
+export async function thisMacName(
+  computer: () => Promise<string | null> = macComputerName,
+  host: () => string = hostname,
+): Promise<string | null> {
+  const given = await computer().catch(() => null);
+  const name = cleanMacName(given);
+  if (name !== null) return name;
+  try {
+    return cleanMacName(host().replace(LOCAL_SUFFIX, ''));
+  } catch {
+    return null;
+  }
+}
+
+/** On a Mac, its computer name; null anywhere else, or if it can't be
+ *  read. */
+function macComputerName(): Promise<string | null> {
+  if (process.platform !== 'darwin') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile(
+      '/usr/sbin/scutil',
+      ['--get', 'ComputerName'],
+      { timeout: 5_000, maxBuffer: 64 * 1024 },
+      (error, stdout) => resolve(error ? null : String(stdout)),
     );
   });
 }

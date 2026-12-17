@@ -229,6 +229,14 @@ export const PRIVATE_WORDS: Readonly<Record<PrivateState, string>> = {
 export const USED_BY = 'usedBy';
 /** In `folder.json`: the folder's key, locked by its password. */
 export const KEY_LOCK = 'keyLock';
+/** In `folder.json`: the name people see for the Mac that uses the folder,
+ *  with that Mac's id beside it. An Offlane from before the name was
+ *  written keeps the key as it was when it takes the folder over, so the
+ *  name counts only while its id is the one `usedBy` names. */
+export const USED_BY_NAME = 'usedByName';
+
+/** The longest a Mac's name is kept or shown, in characters. */
+export const MAX_MAC_NAME = 64;
 
 /** What `folder.json` says, as the part that saves reads it. */
 export interface FolderFile {
@@ -236,6 +244,9 @@ export interface FolderFile {
   /** The Mac that uses the folder, or null where none was named yet. One
    *  named in a way this Offlane can't read is never taken for this Mac. */
   usedBy: string | null;
+  /** The name people see for the Mac that uses the folder, made safe to
+   *  show; null where the folder doesn't say, or says it of another Mac. */
+  macName: string | null;
   /** The key's lock, still to be read; undefined where there is none. */
   keyLock: unknown;
 }
@@ -246,37 +257,86 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** A Mac's id as it is written: short, and plain. */
 const MAC_ID = /^[0-9a-z-]{1,64}$/;
 
+/** Characters that are never kept in a Mac's name: control characters,
+ *  halves of a character left alone, line and paragraph separators, and
+ *  the marks that turn text around, which could make a name read as
+ *  something else. */
+const NOT_IN_NAME =
+  /[\p{Cc}\p{Cs}\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+
+/**
+ * A Mac's name, as it is kept and shown, from what was read anywhere (the
+ * folder, or macOS): without control characters, trimmed, and at most
+ * `MAX_MAC_NAME` characters, never cut inside one. Null where nothing is
+ * left, or it isn't text.
+ */
+export function cleanMacName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  // Looked at only as far as a name could need, so a huge value costs
+  // nothing: what is left out would be cut off below anyway.
+  const plain = value
+    .slice(0, MAX_MAC_NAME * 16)
+    .replace(NOT_IN_NAME, '')
+    .trim();
+  const name = Array.from(plain).slice(0, MAX_MAC_NAME).join('').trimEnd();
+  return name === '' ? null : name;
+}
+
+/** The name `folder.json` gives the Mac that uses it, where it gives one
+ *  for that Mac. */
+function nameOf(value: unknown, usedBy: string | null): string | null {
+  if (usedBy === null || usedBy === 'unknown' || !isRecord(value)) {
+    return null;
+  }
+  return value.mac === usedBy ? cleanMacName(value.name) : null;
+}
+
 /** `folder.json` read as untrusted; null where it has no sound id. */
 export function readFolderFile(value: unknown): FolderFile | null {
   if (!isRecord(value)) return null;
   const id = folderIdOf(value);
   if (!id) return null;
   const used = value[USED_BY];
+  const usedBy =
+    used === undefined || used === null
+      ? null
+      : typeof used === 'string' && MAC_ID.test(used)
+        ? used
+        : 'unknown';
   return {
     id,
-    usedBy:
-      used === undefined || used === null
-        ? null
-        : typeof used === 'string' && MAC_ID.test(used)
-          ? used
-          : 'unknown',
+    usedBy,
+    macName: nameOf(value[USED_BY_NAME], usedBy),
     keyLock: value[KEY_LOCK],
   };
 }
 
-/** `folder.json` naming `macId` as the Mac that uses it, from what was
- *  there: every other key is kept as it was, in its place. */
+/**
+ * `folder.json` naming `macId` as the Mac that uses it, from what was
+ * there, with `macName` as that Mac's name: every other key is kept as it
+ * was, in its place. Where this Mac's name isn't known, the name of the Mac
+ * before is taken away, so it is never taken for this one's.
+ */
 export function claimFolderFile(
   previous: Record<string, unknown>,
   macId: string,
+  macName: string | null = null,
 ): Record<string, unknown> {
   if (!MAC_ID.test(macId)) throw new Error('Not a Mac’s id');
+  const name = cleanMacName(macName);
+  const named = name === null ? null : { mac: macId, name };
   // Kept as pairs and made into an object at the end, so that a key such
   // as __proto__ from the file is kept as a key like any other.
-  const out: [string, unknown][] = Object.entries(previous).map(
-    ([key, value]) => [key, key === USED_BY ? macId : value],
-  );
+  const out: [string, unknown][] = [];
+  for (const [key, value] of Object.entries(previous)) {
+    if (key === USED_BY) out.push([key, macId]);
+    else if (key !== USED_BY_NAME) out.push([key, value]);
+    else if (named) out.push([key, named]);
+  }
   if (!Object.hasOwn(previous, USED_BY)) out.push([USED_BY, macId]);
+  if (named && !Object.hasOwn(previous, USED_BY_NAME)) {
+    out.push([USED_BY_NAME, named]);
+  }
   return Object.fromEntries(out);
 }
 

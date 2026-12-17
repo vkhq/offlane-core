@@ -35,7 +35,7 @@ import {
   STAGED,
   SWAP_LIST,
 } from '../../../shared/folder/migrating';
-import { USED_BY, KEY_LOCK } from '../../../shared/folder/saving';
+import { USED_BY, USED_BY_NAME, KEY_LOCK } from '../../../shared/folder/saving';
 import { readVersionFile } from '../../../shared/folder/version';
 import { FOLDER_KEY_BYTES, lockFolderKey } from '../../../src/folder/key';
 import { lockFile, openLocked } from '../../../src/folder/lockedFile';
@@ -1265,7 +1265,7 @@ describe('the folder’s owner updates it as it opens it', () => {
     await saver.stop();
   });
 
-  test('put back keeps which Mac uses the folder, and a password set since', async () => {
+  test('put back keeps which Mac uses the folder, its name, and a password set since', async () => {
     await fill();
     const first = JSON.parse(await readFile(support('folder.json'), 'utf8'));
     assert.equal(first[KEY_LOCK], undefined);
@@ -1276,11 +1276,17 @@ describe('the folder’s owner updates it as it opens it', () => {
     // Since the update, another Mac took the folder on, and a password
     // was set.
     const other = '16fd2706-8baf-433b-82eb-8c7fada847da';
+    const named = { mac: other, name: 'Studio' };
     const lock = await lockFolderKey(KEY, 'a later password', folderId, 10);
     const now = JSON.parse(await readFile(support('folder.json'), 'utf8'));
     await writeFile(
       support('folder.json'),
-      JSON.stringify({ ...now, [USED_BY]: other, [KEY_LOCK]: lock }),
+      JSON.stringify({
+        ...now,
+        [USED_BY]: other,
+        [USED_BY_NAME]: named,
+        [KEY_LOCK]: lock,
+      }),
     );
     const put = await putBack({
       root,
@@ -1295,6 +1301,7 @@ describe('the folder’s owner updates it as it opens it', () => {
     const after = JSON.parse(await readFile(support('folder.json'), 'utf8'));
     assert.equal(after.id, folderId);
     assert.equal(after[USED_BY], other);
+    assert.deepEqual(after[USED_BY_NAME], named);
     assert.deepEqual(after[KEY_LOCK], lock);
 
     // And a password taken away since isn't put back either.
