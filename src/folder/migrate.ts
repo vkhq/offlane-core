@@ -15,7 +15,7 @@
 //    may count what it made.
 // 3. A short list of what goes where is written beside `support`. From
 //    here on, a stop at any moment is finished from the list, before
-//    anything reads the folder, by whichever Mac opens it next.
+//    anything reads the folder, by whichever Mac uses it next.
 // 4. `support` is moved aside, the new one is moved in, its version file is
 //    written last, the list is taken away, then the old one.
 //
@@ -318,6 +318,14 @@ export async function finishSwap(
     if (options.folderId !== undefined && list.folderId !== options.folderId) {
       return 'stuck';
     }
+  } else if (
+    (await kindAt(path.join(root, SWAP_LIST)).catch(() => 'other')) !==
+    'missing'
+  ) {
+    // A list that is there but can't be read now, as a disk that fails to
+    // read it would have it, is not no list: taken as none, what is left
+    // of the swap would be cleared away with its version file unwritten.
+    return 'stuck';
   }
   const support = path.join(root, SUPPORT);
   const staged = path.join(root, STAGED);

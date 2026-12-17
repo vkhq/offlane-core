@@ -713,6 +713,36 @@ describe('stopped or failing at the worst moment', () => {
     assert.deepEqual(await exactly(root), then);
   });
 
+  test('a list that is there but can’t be read now is never taken as no list', async () => {
+    await fill();
+    // Stopped once the new folder is in, before its version file is.
+    const stopped = await migrateFolder(
+      await deps(4, {
+        step: (op) => {
+          if (op === 'write-version') throw new Error('Stopped here.');
+        },
+      }),
+    );
+    assert.equal(stopped.ok, false);
+    assert.ok(await exists(path.join(root, ASIDE)));
+    const list = await readFile(path.join(root, SWAP_LIST), 'utf8');
+    // The list can't be read for now: here, too long to be read, as a disk
+    // that fails to read it would have it.
+    await writeFile(
+      path.join(root, SWAP_LIST),
+      list.trimEnd() + ' '.repeat(100 * 1024),
+    );
+    const before = await exactly(root);
+    assert.equal(await finishSwap(root, { folderId }), 'stuck');
+    assert.deepEqual(await exactly(root), before);
+
+    // Once it can be read again, the swap is finished as ever.
+    await writeFile(path.join(root, SWAP_LIST), list);
+    assert.equal(await finishSwap(root, { folderId }), 'finished');
+    assert.equal((await versionOf())?.version, 4);
+    assert.equal(await exists(path.join(root, ASIDE)), false);
+  });
+
   test('a failing migration leaves every byte as it was', async () => {
     await fill();
     const before = await exactly(root);
