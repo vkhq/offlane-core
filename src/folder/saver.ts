@@ -517,9 +517,10 @@ export class FolderSaver {
   #version: { version: number; needsOfflane: string | null } | null = null;
   /** An update under way or not finished, as the status says it. */
   #migration: { state: MigrationState; from: number; to: number } | null = null;
-  /** The folder and version an update failed for, until Try Again: it
-   *  isn't made again by itself meanwhile. */
-  #failedAt: string | null = null;
+  /** The folder and version an update failed for, and what was said of
+   *  it, until Try Again or the next start: it isn't made again by itself
+   *  meanwhile. */
+  #failedAt: { at: string; state: 'failed' | 'mac-full' } | null = null;
   #before: FolderBefore | null = null;
   #key: Buffer | null = null;
   #macId: string | null = null;
@@ -782,7 +783,10 @@ export class FolderSaver {
         if (!result.swapping) {
           await removeNote(this.#deps.notes, PUT_BACK_FILE).catch(() => {});
         }
-        const state = result.fault ? stateOfFault(result.fault) : null;
+        // This Mac's disk filling is no fault of the folder's, whose state
+        // is left as it was.
+        const state =
+          result.fault && !result.onThisMac ? stateOfFault(result.fault) : null;
         if (state) this.#setState(state);
         this.#log('The copy from before the update couldn’t be put back.');
         return;
@@ -1478,8 +1482,8 @@ export class FolderSaver {
       this.#migration = { state: 'put-back', from, to };
       return false;
     }
-    if (this.#failedAt === at) {
-      this.#migration = { state: 'failed', from, to };
+    if (this.#failedAt?.at === at) {
+      this.#migration = { state: this.#failedAt.state, from, to };
       return false;
     }
     this.#migration = { state: 'running', from, to };
@@ -1509,9 +1513,22 @@ export class FolderSaver {
         this.#migration = { state: 'password', from, to };
         return false;
       case 'stopped':
-        this.#migration = null;
+        // Given up because Offlane is stopping: nothing went wrong, and the
+        // next start makes it.
+        this.#migration = { state: 'waiting', from, to };
         return false;
       default: {
+        // This Mac's own disk filling as the copy from before was kept on
+        // it is no fault of the folder's, and looking at the folder again
+        // changes nothing: it waits for Try Again, or the next start.
+        if (result.onThisMac) {
+          this.#failedAt = { at, state: 'mac-full' };
+          this.#migration = { state: 'mac-full', from, to };
+          this.#log(
+            'The Offlane folder couldn’t be updated: this Mac’s disk is full.',
+          );
+          return false;
+        }
         // The disk's own fault (unplugged, full, refused) sets the folder's
         // state, and the update is made again when the folder is looked at
         // again; any other waits for Try Again.
@@ -1520,7 +1537,7 @@ export class FolderSaver {
           this.#migration = null;
           throw new FolderError(result.fault as 'away');
         }
-        this.#failedAt = at;
+        this.#failedAt = { at, state: 'failed' };
         this.#migration = { state: 'failed', from, to };
         this.#log(
           `The Offlane folder couldn’t be updated: ${result.fault ?? 'failed'}.`,

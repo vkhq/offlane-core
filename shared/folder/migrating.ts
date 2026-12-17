@@ -246,8 +246,10 @@ export function latestBefore(
 export const MIGRATION_STATES = [
   'running',
   'failed',
+  'mac-full',
   'password',
   'put-back',
+  'waiting',
 ] as const;
 
 export type MigrationState = (typeof MIGRATION_STATES)[number];
@@ -257,10 +259,14 @@ export const MIGRATION_WORDS: Readonly<Record<MigrationState, string>> = {
   running: 'Updating your folder…',
   failed:
     'Your Offlane folder couldn’t be updated, so it’s as it was. Offlane carries on with what’s on this Mac.',
+  'mac-full':
+    'This Mac’s disk is full, so your Offlane folder couldn’t be updated. It’s as it was. Make room on this Mac, then choose Try Again.',
   password:
     'Type your Offlane folder’s password on this Mac to finish updating it.',
   'put-back':
     'Your Offlane folder is as it was before the update. Offlane carries on with what’s on this Mac.',
+  waiting:
+    'Your Offlane folder hasn’t been updated yet. It will be the next time Offlane starts.',
 };
 
 /** An update, as the folder's state says it. */

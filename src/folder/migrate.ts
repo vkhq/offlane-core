@@ -105,7 +105,25 @@ export type MigrateResult =
       /** Set once the swap has begun: its list stays, and the next look
        *  at the folder finishes it. */
       swapping?: true;
+      /** Set where `fault` is this Mac's own disk filling as the copy from
+       *  before was kept on it, not the Offlane folder's: looking at the
+       *  folder again changes nothing until room is made here. */
+      onThisMac?: true;
     };
+
+/** What a failed update or put back says, from what was thrown, and whether
+ *  it was thrown as this Mac's copy from before was being kept. */
+function failedWith(error: unknown, keeping: boolean): MigrateResult {
+  const fault = faultIn(error);
+  return {
+    ok: false,
+    why: 'failed',
+    ...(fault === 'failed' ? {} : { fault }),
+    // Only writing fills a disk, and while the copy is kept the only
+    // writing is to this Mac's notes; the folder is only read.
+    ...(keeping && fault === 'full' && { onThisMac: true as const }),
+  };
+}
 
 /** Why an update was given up, with nothing wrong with the disk. */
 class NotMade extends Error {
@@ -494,7 +512,9 @@ export async function migrateFolder(deps: MigrateDeps): Promise<MigrateResult> {
   // before it begins, with nothing touched.
   if (!(await readyForSwap(deps))) return { ok: false, why: 'failed' };
   let before: string | null = null;
+  let keeping = false;
   try {
+    keeping = true;
     await step('copy-before');
     before = await keepBefore(
       deps.root,
@@ -508,6 +528,7 @@ export async function migrateFolder(deps: MigrateDeps): Promise<MigrateResult> {
       },
       deps.stopped,
     );
+    keeping = false;
     // Each step is made in a copy of its own, from the folder as the step
     // before left it, and checked right after it runs, so an update of
     // several steps goes through exactly what one at a time would. A
@@ -548,12 +569,7 @@ export async function migrateFolder(deps: MigrateDeps): Promise<MigrateResult> {
     if (before)
       await rm(before, { recursive: true, force: true }).catch(() => {});
     if (deps.stopped()) return { ok: false, why: 'stopped' };
-    const fault = faultIn(error);
-    return {
-      ok: false,
-      why: 'failed',
-      ...(fault === 'failed' ? {} : { fault }),
-    };
+    return failedWith(error, keeping);
   }
   return swapIn(deps.root, deps.folderId, step, {
     why: 'update',
@@ -651,7 +667,9 @@ export async function putBack(deps: PutBackDeps): Promise<MigrateResult> {
   const staged = path.join(deps.root, STAGED);
   if (!(await readyForSwap(deps))) return { ok: false, why: 'failed' };
   let kept: string | null = null;
+  let keeping = false;
   try {
+    keeping = true;
     await step('copy-before');
     kept = await keepBefore(
       deps.root,
@@ -665,6 +683,7 @@ export async function putBack(deps: PutBackDeps): Promise<MigrateResult> {
       },
       deps.stopped,
     );
+    keeping = false;
     await step('copy-staged');
     const from = path.join(deps.notes, BEFORE_DIR, found.name, SUPPORT);
     const copied = await copyFolder(from, staged, { stopped: deps.stopped });
@@ -678,12 +697,7 @@ export async function putBack(deps: PutBackDeps): Promise<MigrateResult> {
     await clearLeftovers(deps.root).catch(() => {});
     if (kept) await rm(kept, { recursive: true, force: true }).catch(() => {});
     if (deps.stopped()) return { ok: false, why: 'stopped' };
-    const fault = faultIn(error);
-    return {
-      ok: false,
-      why: 'failed',
-      ...(fault === 'failed' ? {} : { fault }),
-    };
+    return failedWith(error, keeping);
   }
   // The copy holds its own version file, as it was.
   return swapIn(deps.root, deps.folderId, step, {

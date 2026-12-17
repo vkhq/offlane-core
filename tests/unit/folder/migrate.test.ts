@@ -691,7 +691,18 @@ describe('stopped or failing at the worst moment', () => {
           },
         }),
       );
-      assert.deepEqual(result, { ok: false, why: 'failed', fault: 'full' }, at);
+      // The copy from before is the only thing written on this Mac's own
+      // disk, not the folder's, and is said so.
+      assert.deepEqual(
+        result,
+        {
+          ok: false,
+          why: 'failed',
+          fault: 'full',
+          ...(at === 'copy-before' && { onThisMac: true }),
+        },
+        at,
+      );
       assert.deepEqual(await exactly(root), before, at);
       assert.deepEqual(await listBefore(notes), [], at);
     }
@@ -894,6 +905,94 @@ describe('the folder’s owner updates it as it opens it', () => {
     assert.equal(saver.status().state, 'ready');
     assert.equal(saver.status().version, 4);
     await saver.stop();
+  });
+
+  test('this Mac’s disk full as the copy from before is kept says so, and waits for Try Again', async () => {
+    await fill();
+    await lockWithKey();
+    const before = await exactly(root);
+    let full = true;
+    let tries = 0;
+    const saver = new FolderSaver({
+      root,
+      folderId,
+      notes,
+      writer: folderOps(root),
+      macId: async () => MAC,
+      macKey: { read: async () => KEY },
+      sealer,
+      writtenBy: '2.4.0',
+      migrations: MADE_UP,
+      supportVersion: 4,
+      clock: new FakeClock(),
+      migrateStep: (op) => {
+        if (op !== 'copy-before') return;
+        tries += 1;
+        if (full) {
+          throw Object.assign(new Error('No space left on device'), {
+            code: 'ENOSPC',
+          });
+        }
+      },
+    });
+    await saver.start();
+    // The folder itself is fine: its state isn't full, only the update
+    // waits.
+    assert.equal(saver.status().state, 'migrating');
+    assert.equal(saver.status().migration?.state, 'mac-full');
+    assert.deepEqual(await exactly(root), before);
+    // Looked at again, it isn't tried again by itself.
+    await saver.start();
+    assert.equal(saver.status().migration?.state, 'mac-full');
+    assert.equal(tries, 1);
+    full = false;
+    await saver.updateAgain();
+    assert.equal(tries, 2);
+    assert.equal(saver.status().state, 'ready');
+    assert.equal(saver.status().version, 4);
+    await saver.stop();
+  });
+
+  test('given up because Offlane is stopping, it isn’t said to have failed', async () => {
+    await fill();
+    await lockWithKey();
+    const before = await exactly(root);
+    // Offlane stops in the middle of the update, and its time to finish
+    // is up at once.
+    let quitting = false;
+    const clock: Clock = {
+      now: () => NOW,
+      wait: (_ms, then) => {
+        if (quitting) setImmediate(then);
+        return () => {};
+      },
+    };
+    let stopping: Promise<void> | null = null;
+    const saver: FolderSaver = new FolderSaver({
+      root,
+      folderId,
+      notes,
+      writer: folderOps(root),
+      macId: async () => MAC,
+      macKey: { read: async () => KEY },
+      sealer,
+      writtenBy: '2.4.0',
+      migrations: MADE_UP,
+      supportVersion: 4,
+      clock,
+      migrateStep: async (op) => {
+        if (op !== 'run' || quitting) return;
+        quitting = true;
+        stopping = saver.stop();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      },
+    });
+    await saver.start();
+    await stopping;
+    assert.ok(quitting);
+    assert.equal(saver.status().migration?.state, 'waiting');
+    assert.deepEqual(await exactly(root), before);
+    assert.deepEqual(await listBefore(notes), []);
   });
 
   test('put back, it isn’t updated again until Try Again', async () => {
