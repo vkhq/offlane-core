@@ -1193,6 +1193,78 @@ describe('the folder’s owner updates it as it opens it', () => {
     }
   });
 
+  test('a folder left mid-swap by another Mac, chosen to be used here, is finished, then named as this Mac’s', async () => {
+    for (const at of ['move-aside', 'move-in', 'write-version'] as const) {
+      await rm(root, { recursive: true });
+      await rm(notes, { recursive: true });
+      await mkdir(notes);
+      await makeFolder(root, {
+        writtenBy: '1.0.0',
+        now: () => NOW,
+        id: folderId,
+      });
+      await fill();
+      const own = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+      await writeFile(
+        support('folder.json'),
+        JSON.stringify({
+          ...own,
+          [USED_BY]: '16fd2706-8baf-433b-82eb-8c7fada847da',
+        }),
+      );
+      const stopped = await migrateFolder(
+        await deps(4, {
+          step: (op) => {
+            if (op === at) throw new Error('Stopped here.');
+          },
+        }),
+      );
+      assert.equal(stopped.ok, false, at);
+      const saver = await owner(MADE_UP);
+      await saver.beginOpening({ clash: 'both', setUpLike: false });
+      await saver.start();
+      assert.notEqual(saver.status().state, 'elsewhere', at);
+      assert.notEqual(saver.status().state, 'damaged', at);
+      assert.equal(saver.status().version, 4, at);
+      const now = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+      assert.equal(now[USED_BY], MAC, at);
+      assert.deepEqual((await readdir(root)).sort(), ['data', 'support'], at);
+      await saver.stop();
+    }
+  });
+
+  test('a choice to use the folder here, noted before another Mac’s swap stopped, finishes that swap at the next start', async () => {
+    await fill();
+    const own = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+    await writeFile(
+      support('folder.json'),
+      JSON.stringify({
+        ...own,
+        [USED_BY]: '16fd2706-8baf-433b-82eb-8c7fada847da',
+      }),
+    );
+    // Chosen here, and Offlane stopped before it looked at the folder.
+    const first = await owner(MADE_UP);
+    await first.beginOpening({ clash: 'both', setUpLike: false });
+    // The other Mac then stopped part of the way through its swap.
+    const stopped = await migrateFolder(
+      await deps(4, {
+        step: (op) => {
+          if (op === 'move-in') throw new Error('Stopped here.');
+        },
+      }),
+    );
+    assert.equal(stopped.ok, false);
+    const saver = await owner(MADE_UP);
+    await saver.start();
+    assert.notEqual(saver.status().state, 'elsewhere');
+    assert.equal(saver.status().version, 4);
+    const now = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+    assert.equal(now[USED_BY], MAC);
+    assert.deepEqual((await readdir(root)).sort(), ['data', 'support']);
+    await saver.stop();
+  });
+
   test('put back keeps which Mac uses the folder, and a password set since', async () => {
     await fill();
     const first = JSON.parse(await readFile(support('folder.json'), 'utf8'));

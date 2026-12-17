@@ -664,15 +664,7 @@ export class FolderSaver {
   useHere(): Promise<void> {
     this.#started = true;
     return this.#run(async () => {
-      // A swap another Mac left half-done is finished first, as this Mac
-      // becomes the folder's user: claimed before, the claim would be in
-      // the old `support`, or nowhere while it is moved aside.
-      const listed =
-        (await readNote(this.#deps.root, SWAP_LIST, MAX_SWAP_LIST_BYTES)) !==
-        null;
-      if (listed && (await this.#finishSwap()) === 'stuck') {
-        return this.#setState('damaged');
-      }
+      if (!(await this.#finishTakenSwap())) return;
       const own = await this.#readOwnFile();
       if (!own) return;
       await this.#claim(own.raw);
@@ -694,6 +686,7 @@ export class FolderSaver {
   }): Promise<void> {
     let failure: unknown = new Error('Not noted.');
     await this.#run(async () => {
+      if (!(await this.#finishTakenSwap())) return;
       const own = await this.#readOwnFile();
       if (!own) return;
       if (
@@ -1321,6 +1314,24 @@ export class FolderSaver {
   }
 
   /**
+   * Where a swap's list is written, finishes it as the person takes the
+   * folder on here, so this Mac becomes its user: claimed before, the claim
+   * would be in the old `support`, which the swap replaces, or nowhere
+   * while it is moved aside. False, with the folder damaged, where the
+   * swap can't be finished.
+   */
+  async #finishTakenSwap(): Promise<boolean> {
+    const listed =
+      (await readNote(this.#deps.root, SWAP_LIST, MAX_SWAP_LIST_BYTES)) !==
+      null;
+    if (listed && (await this.#finishSwap()) === 'stuck') {
+      this.#setState('damaged');
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Where a swap's list is written, finishes the swap before anything
    * reads the folder, if the folder is this Mac's: its own file is read
    * from `support`, or from the new one while that is aside. Another
@@ -1356,7 +1367,14 @@ export class FolderSaver {
       thisMac: await this.#thisMac(),
       workingCopy: this.#deps.workingCopy?.() ?? 'ok',
     });
-    if (use.action === 'elsewhere') return 'elsewhere';
+    if (use.action === 'elsewhere') {
+      // Unless the person chose to use it here, and it is to be named as
+      // this Mac's: then this Mac is its user.
+      await this.#loadOpening(file.id);
+      const claiming =
+        this.#opening?.folder === file.id && this.#opening.claim === true;
+      if (!claiming) return 'elsewhere';
+    }
     if (use.action === 'offer-restore') return 'restore';
     return (await this.#finishSwap()) === 'stuck' ? 'damaged' : null;
   }
