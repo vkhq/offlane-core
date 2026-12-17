@@ -52,6 +52,10 @@ export interface LaunchChoice {
   pointless?: (facts: HeldFacts) => string | null;
   /** Why it can't be done to this file, or null. */
   refuses?: (facts: HeldFacts) => string | null;
+  /** What is said when `refuses` refuses every one of several files, of
+   *  them all ("These 3 PDFs are scans: …"); without it, the first file's
+   *  reason is said. */
+  refusedAll?: (count: number) => string;
 }
 
 /**

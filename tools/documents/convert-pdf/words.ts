@@ -6,3 +6,7 @@
 /** Said of a PDF whose pages are all pictures with no text. */
 export const scannedWords = (name: string) =>
   `${name} is a scan: its pages are pictures with no text, so converting it would give pictures and no words. Make a searchable copy with Extract Text’s Searchable PDF first, then convert that.`;
+
+/** Said of several PDFs, every one a scan, held together. */
+export const scansWords = (count: number) =>
+  `These ${count} PDFs are scans: their pages are pictures with no text, so converting them would give pictures and no words. Make searchable copies with Extract Text’s Searchable PDF first, then convert those.`;

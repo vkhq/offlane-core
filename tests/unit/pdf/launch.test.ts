@@ -59,6 +59,7 @@ import type { PdfJob } from '../../../shared/pdf/jobs';
 import type { ToolJob } from '../../../shared/tools';
 import { loadTools, type ToolFiles } from '../toolLaunches';
 import { scannedWords } from '../../../tools/documents/convert-pdf/handler';
+import { scansWords } from '../../../tools/documents/convert-pdf/words';
 import * as made from './documents';
 
 const tools = loadTools();
@@ -709,6 +710,28 @@ describe('the rows for a PDF held', () => {
     // Its own page is still there, for whatever it can do.
     const page = rows.find((row) => row.id === 'held:h1:convert-pdf');
     assert.equal(page?.blocked, undefined);
+  });
+
+  test('of several scans say so of them all, not of the first', () => {
+    const scans = ['A.pdf', 'B.pdf', 'C.pdf'].map((name) =>
+      pdfFacts({ name, pages: 1, locked: false, scanned: true }),
+    );
+    const word = rowsFor(scans).find((row) => row.choice === 'word');
+    assert.deepEqual(word?.blocked, { reason: scansWords(3) });
+    assert.match(scansWords(3), /^These 3 PDFs are scans: /);
+    assert.equal(heldItem(word!).subtitle, scansWords(3));
+    // One of them not a scan, nothing is refused.
+    const mixed = [
+      ...scans.slice(0, 2),
+      pdfFacts({ name: 'C.pdf', scanned: false }),
+    ];
+    assert.equal(
+      rowsFor(mixed).find((row) => row.choice === 'word')?.blocked,
+      undefined,
+    );
+    // One alone is named, in the words its run says.
+    const one = rowsFor([scans[0]]).find((row) => row.choice === 'word');
+    assert.deepEqual(one?.blocked, { reason: scannedWords('A.pdf') });
   });
 
   test('are dimmed in place once the PDF is found to be a scan', () => {

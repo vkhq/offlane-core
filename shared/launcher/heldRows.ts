@@ -517,7 +517,11 @@ export function rowProblem(
     : undefined;
   for (const check of [launch.refuses, choice?.refuses, choice?.pointless]) {
     const problem = check && problemOf(check, facts);
-    if (problem) return problem;
+    if (!problem) continue;
+    // Several refused alike are spoken of together, not by the first.
+    return check === choice?.refuses && choice.refusedAll && facts.length > 1
+      ? choice.refusedAll(facts.length)
+      : problem;
   }
   return null;
 }
