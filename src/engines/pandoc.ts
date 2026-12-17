@@ -172,6 +172,8 @@ export type PandocConverterDeps = {
   memoryMiB?: number;
   /** Whose turn it is; the core's one line unless tests give their own. */
   turns?: Turns;
+  /** The most plain text may take in pandoc's own format, in bytes. */
+  plainDocumentBytes?: number;
 };
 
 export type ConvertDocumentOptions = {
@@ -210,40 +212,84 @@ function checkPath(file: unknown): asserts file is string {
 /** A file's kind, by its extension. */
 const kindOf = (file: string) => path.extname(file).slice(1).toLowerCase();
 
+/** The most plain text may take once in pandoc's own document format, in
+ *  bytes: a text of many short words takes several times its own size. */
+export const MAX_PLAIN_DOCUMENT_BYTES = 256 * 1024 * 1024;
+
 /**
  * Plain text as pandoc's own document format: a paragraph for each run of
  * lines between blank ones, its lines kept apart, its words as words. No
- * character in it can be read as markup.
+ * character in it can be read as markup. Given as pieces of JSON, a word
+ * at a time, so a long text is never held as one object or string: one of
+ * millions of short words would take gigabytes of this process's memory,
+ * and more than a string can hold.
  */
-export function plainTextDocument(text: string): string {
-  const blocks: unknown[] = [];
-  let lines: string[] = [];
-  const flush = () => {
-    if (lines.length === 0) return;
-    const inlines: unknown[] = [];
-    lines.forEach((line, index) => {
-      if (index > 0) inlines.push({ t: 'LineBreak' });
-      line
-        .trim()
-        .split(/[ \t]+/)
-        .forEach((word, at) => {
-          if (at > 0) inlines.push({ t: 'Space' });
-          inlines.push({ t: 'Str', c: word });
-        });
-    });
-    blocks.push({ t: 'Para', c: inlines });
-    lines = [];
-  };
-  for (const line of text.split('\n')) {
-    if (line.trim() === '') flush();
-    else lines.push(line);
+export function* plainTextPieces(text: string): Generator<string> {
+  yield `{"pandoc-api-version":${JSON.stringify(DOCUMENT_FORMAT_VERSION)},"meta":{},"blocks":[`;
+  let paragraphs = 0;
+  let inParagraph = false;
+  for (let at = 0; at <= text.length;) {
+    const newline = text.indexOf('\n', at);
+    const end = newline === -1 ? text.length : newline;
+    const line = text.slice(at, end).trim();
+    at = end + 1;
+    if (line === '') {
+      if (inParagraph) yield ']}';
+      inParagraph = false;
+      continue;
+    }
+    if (inParagraph) {
+      yield ',{"t":"LineBreak"}';
+    } else {
+      yield `${paragraphs > 0 ? ',' : ''}{"t":"Para","c":[`;
+      paragraphs += 1;
+    }
+    let words = 0;
+    for (const [word] of line.matchAll(/[^ \t]+/g)) {
+      const str = `{"t":"Str","c":${JSON.stringify(word)}}`;
+      yield words > 0 ? `,{"t":"Space"},${str}` : inParagraph ? `,${str}` : str;
+      words += 1;
+    }
+    inParagraph = true;
   }
-  flush();
-  return JSON.stringify({
-    'pandoc-api-version': DOCUMENT_FORMAT_VERSION,
-    meta: {},
-    blocks,
-  });
+  if (inParagraph) yield ']}';
+  yield ']}';
+}
+
+/** Plain text as pandoc's own document format, whole (see
+ *  plainTextPieces). */
+export const plainTextDocument = (text: string): string =>
+  Array.from(plainTextPieces(text)).join('');
+
+/** Writes plain text as pandoc's own document format into the new file
+ *  `file`, a little at a time; one that would take more than `most` bytes
+ *  is too big. */
+async function writePlainTextDocument(
+  file: string,
+  text: string,
+  most: number,
+): Promise<void> {
+  const out = await open(file, 'wx');
+  try {
+    let pending = '';
+    let written = 0;
+    const flush = async () => {
+      const bytes = Buffer.from(pending, 'utf8');
+      pending = '';
+      written += bytes.length;
+      if (written > most) {
+        throw new ConvertDocumentError('too-big', WORDS.tooBig);
+      }
+      await out.write(bytes);
+    };
+    for (const piece of plainTextPieces(text)) {
+      pending += piece;
+      if (pending.length >= 1024 * 1024) await flush();
+    }
+    await flush();
+  } finally {
+    await out.close().catch(() => {});
+  }
 }
 
 /** The first bytes each kind made with a fixed start begins with: a zip's
@@ -259,10 +305,15 @@ function looksLike(start: Buffer, to: DocumentConvertTo): boolean {
 /**
  * The name of the folder an output's pictures go in: "Report_files", as
  * browsers name a page's, or with a number after it if that is taken. The
- * output's links name it, so it is chosen before converting.
+ * output's links name it, so it is chosen before converting. pandoc puts
+ * the name in those links as it is, so a character a link reads as more
+ * than a name (# starts a fragment, ? a query, % an escape, : a scheme,
+ * \ a slash) becomes "_", or the pictures wouldn't show.
  */
 async function freePicturesName(out: string): Promise<string> {
-  const stem = Array.from(path.parse(out).name).slice(0, 200).join('');
+  const stem = Array.from(path.parse(out).name.replace(/[#?%:\\]/g, '_'))
+    .slice(0, 200)
+    .join('');
   const base = `${stem || 'Document'}_files`;
   for (let count = 1; count <= 100; count += 1) {
     const name = count === 1 ? base : `${base} ${count}`;
@@ -390,11 +441,15 @@ export class PandocConverter {
         if (!decoded) {
           throw new ConvertDocumentError('unreadable', WORDS.unreadable);
         }
-        await writeFile(
-          given,
-          from === 'txt' ? plainTextDocument(decoded.text) : decoded.text,
-          { flag: 'wx' },
-        );
+        if (from === 'txt') {
+          await writePlainTextDocument(
+            given,
+            decoded.text,
+            this.deps.plainDocumentBytes ?? MAX_PLAIN_DOCUMENT_BYTES,
+          );
+        } else {
+          await writeFile(given, decoded.text, { flag: 'wx' });
+        }
       } else {
         await copyFile(input, given, constants.COPYFILE_EXCL);
       }

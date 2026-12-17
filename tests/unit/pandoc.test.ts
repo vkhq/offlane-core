@@ -377,7 +377,13 @@ function converter(
     installed = true,
     timeoutMs = 10_000,
     idleMs = 10_000,
-  }: { installed?: boolean; timeoutMs?: number; idleMs?: number } = {},
+    plainDocumentBytes,
+  }: {
+    installed?: boolean;
+    timeoutMs?: number;
+    idleMs?: number;
+    plainDocumentBytes?: number;
+  } = {},
 ) {
   const workers = fakeWorkers(behave);
   const engines = freshDir('pandoc-engines');
@@ -391,6 +397,7 @@ function converter(
     timeoutMs: () => timeoutMs,
     idleMs,
     turns: new Turns(),
+    plainDocumentBytes,
   });
   return { engine, workers };
 }
@@ -507,6 +514,49 @@ describe('converting a document, with a fake worker', () => {
         ],
       },
     ]);
+    engine.stop();
+  });
+
+  test('plain text is written a little at a time, and too much is refused', async () => {
+    const { engine, workers } = converter(() => ({
+      answer: done,
+      files: { 'output.md': 'made' },
+    }));
+    const text = 'one two\nthree\n\n\nfour\n'.repeat(50_000);
+    const plain = job('Long.txt', text);
+    await engine.convert(plain.input, path.join(plain.dir, 'Long.md'));
+    assert.equal(
+      workers.started[0].seen[0]['input.json'],
+      plainTextDocument(text),
+    );
+    engine.stop();
+
+    // Short words take several times their size: past the limit, it is
+    // too big before any worker starts, and nothing is left.
+    const small = converter(() => ({ answer: done }), {
+      plainDocumentBytes: 4096,
+    });
+    const many = job('Many.txt', 'a\n'.repeat(1000));
+    const refused = await refusal(
+      small.engine.convert(many.input, path.join(many.dir, 'Many.md')),
+    );
+    assert.equal(refused.code, 'too-big');
+    assert.match(refused.message, /too big/);
+    assert.equal(small.workers.started.length, 0);
+    assert.deepEqual(leftIn(many.dir), ['Many.txt']);
+  });
+
+  test('a pictures folder’s name never breaks its links', async () => {
+    const { engine, workers } = converter((raw) => ({
+      answer: done,
+      files: { 'output.html': `<img src="${raw.pictures}/a.png">` },
+    }));
+    const { dir, input } = job('Invoice #3?%:x\\y.docx');
+    await engine.convert(input, path.join(dir, 'Invoice #3?%:x\\y.html'));
+    const [sent] = workers.started[0].sent;
+    assert.equal(sent.pictures, 'Invoice _3___x_y_files');
+    // The page's title is still the name it is saved under.
+    assert.equal(sent.title, 'Invoice #3?%:x\\y');
     engine.stop();
   });
 
