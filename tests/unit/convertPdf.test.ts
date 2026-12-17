@@ -24,7 +24,7 @@ import path from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
 
 import { localOwner } from '../../shared/core/owner';
-import { checkLaunch } from '../../shared/launcher/launch';
+import { checkLaunch, SCANNED } from '../../shared/launcher/launch';
 import { recipeUses } from '../../shared/recipes/tools';
 import type { SearchPage } from '../../shared/pdf/searchable';
 import type { ToolJob } from '../../shared/tools';
@@ -523,6 +523,39 @@ describe('a scan', () => {
       assert.match(job.error ?? '', /Extract Text’s Searchable PDF/);
       assert.deepEqual(asked, []);
       assert.deepEqual(listed(save), []);
+    }
+  });
+
+  test('is refused in the launcher for each format a run refuses, and only those', async () => {
+    const facts = {
+      name: 'Scan.pdf',
+      ext: 'pdf',
+      kind: 'pdf',
+      count: 1,
+      pages: 1,
+      locked: false,
+      scanned: true,
+    } as const;
+    for (const choice of launch.choices ?? []) {
+      const format = String(choice.values.format);
+      const { input, save } = setup(await made.scan(1), 'Scan.pdf');
+      const { job } = await convert(input, save, { format });
+      const refused = job.error === scannedWords('Scan.pdf');
+      assert.equal(refused, format !== 'PDF/A', format);
+      assert.equal(
+        choice.refuses?.(facts) ?? null,
+        refused ? SCANNED : null,
+        format,
+      );
+      // Nothing is refused of a PDF with text, or before it is known.
+      assert.equal(
+        choice.refuses?.({ ...facts, scanned: false }) ?? null,
+        null,
+      );
+      assert.equal(
+        choice.refuses?.({ ...facts, scanned: undefined }) ?? null,
+        null,
+      );
     }
   });
 

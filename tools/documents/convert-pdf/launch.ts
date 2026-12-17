@@ -4,6 +4,7 @@ import {
   choicesFrom,
   defineLaunch,
   needsPassword,
+  needsText,
 } from '../../launch';
 import { type PdfFormat, options } from './options';
 
@@ -34,7 +35,9 @@ const words: Record<PdfFormat, readonly string[]> = {
 // One row a format, as its options list them: Word, Excel and PowerPoint
 // first. Word, the format most asked for, is offered whatever format was
 // used last. A locked PDF's password is given on the tool's page, which
-// its rows open instead.
+// its rows open instead. A scan has no text for any format but PDF/A, an
+// archival copy that keeps each page as it is, so the others are refused
+// for it, as a run of them would be.
 export default defineLaunch({
   kind: 'choice',
   action: 'Convert',
@@ -46,5 +49,6 @@ export default defineLaunch({
     title: `Convert PDF to ${format}`,
     values: { format },
     words: words[format as PdfFormat] ?? [],
+    ...(format !== 'PDF/A' && { refuses: needsText }),
   })),
 });

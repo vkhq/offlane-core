@@ -29,6 +29,7 @@ import { toolsForKinds } from '../../../shared/launcher/fileTools';
 import {
   factsDetails,
   type HeldFacts,
+  heldItem,
   type HeldRow,
 } from '../../../shared/launcher/held';
 import {
@@ -42,6 +43,7 @@ import {
   launchValues,
   NEEDS_PASSWORD,
   runs,
+  SCANNED,
 } from '../../../shared/launcher/launch';
 import { windowStep } from '../../../shared/launcher/window';
 import { parsePlan } from '../../../shared/pdf/plan';
@@ -643,6 +645,48 @@ describe('the rows for a PDF held', () => {
     const dimmed = after.find((row) => row.toolId === 'compress-pdf');
     assert.deepEqual(dimmed?.blocked, { reason: NEEDS_PASSWORD, fix: 'open' });
     assert.equal(dimmed?.does, 'open');
+  });
+
+  test('of a scan refuse its text conversions, saying why, but not PDF/A', () => {
+    const scan = [pdfFacts({ pages: 3, locked: false, scanned: true })];
+    const rows = rowsFor(scan);
+    const convert = rows.filter(
+      (row) => row.toolId === 'convert-pdf' && row.choice,
+    );
+    assert.equal(convert.length, 12);
+    for (const row of convert) {
+      if (row.choice === 'pdf-a') {
+        assert.equal(row.blocked, undefined);
+        continue;
+      }
+      assert.deepEqual(row.blocked, { reason: SCANNED }, row.title);
+      assert.deepEqual(heldStep(row, 'do'), { step: 'say', note: SCANNED });
+      assert.deepEqual(windowStep(row), { step: 'say', note: SCANNED });
+    }
+    const word = convert.find((row) => row.choice === 'word');
+    assert.equal(word?.title, 'Convert PDF to Word');
+    assert.equal(heldItem(word!).dimmed, SCANNED);
+    // Its own page is still there, for whatever it can do.
+    const page = rows.find((row) => row.id === 'held:h1:convert-pdf');
+    assert.equal(page?.blocked, undefined);
+  });
+
+  test('are dimmed in place once the PDF is found to be a scan', () => {
+    const before = rowsFor([pdfFacts()]);
+    const word = before.find((row) => row.choice === 'word');
+    assert.equal(word?.blocked, undefined);
+    const after = dimRows(
+      before,
+      [pdfFacts({ pages: 3, locked: false, scanned: true })],
+      launchOf,
+    );
+    assert.deepEqual(
+      after.map(({ id }) => id),
+      before.map(({ id }) => id),
+    );
+    assert.deepEqual(after.find((row) => row.choice === 'word')?.blocked, {
+      reason: SCANNED,
+    });
   });
 
   test('of a PDF that opens are offered to run at once from a search', () => {

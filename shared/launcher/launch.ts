@@ -164,6 +164,15 @@ export const NEEDS_PASSWORD = 'Needs its password';
 export const needsPassword = ({ locked }: HeldFacts): string | null =>
   locked ? NEEDS_PASSWORD : null;
 
+/** What a row that needs a PDF's own text says of a scan, whose pages are
+ *  pictures with no text: Extract Text gives them text first. */
+export const SCANNED =
+  'This PDF is a scan with no text. Extract Text can make it searchable.';
+
+/** Says a PDF is a scan, with no text for a tool that needs it. */
+export const needsText = ({ scanned }: HeldFacts): string | null =>
+  scanned ? SCANNED : null;
+
 /** What main knows of this Mac's languages, for values only it can give:
  *  each list a `macChoice` option takes, and the languages the person reads,
  *  in the system's order. */

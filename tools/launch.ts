@@ -13,4 +13,5 @@ export {
   type LaunchChoice,
   type Values,
   needsPassword,
+  needsText,
 } from '../shared/launcher/launch';
