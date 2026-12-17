@@ -160,13 +160,17 @@ const programs: PublishedPart[] = [
     // from pandoc's own sources, less 12 syntax definitions whose
     // licences can't be passed on (code in those languages converts
     // without colour). Its zip holds the licences of all it is built from.
+    // pandoc itself is GPL-2.0-or-later; this build as a whole is passed on
+    // under GPL-3.0-or-later, as a GPL-3.0-or-later syntax definition it
+    // holds asks (the release's manifest.json and its
+    // licenses/pandoc-wasm-GPL-3.0-or-later.txt), so the sheet says that.
     id: 'pandoc',
     name: 'pandoc',
     role: 'program',
     program: null,
     version: '3.14',
     release: 'pandoc-3.14-r1',
-    licence: spdx('GPL-2.0-or-later'),
+    licence: spdx('GPL-3.0-or-later'),
     madeBy: 'The pandoc project',
     targets: ['any'],
     files: [

@@ -137,7 +137,12 @@ describe('published parts', () => {
   test('the document converter is pinned to its release, GPL and all', () => {
     const pandoc = publishedParts.find((one) => one.id === 'pandoc')!;
     assert.equal(pandoc.release, 'pandoc-3.14-r1');
-    assert.equal(pandoc.licence.name, 'GPL-2.0-or-later');
+    // pandoc is GPL-2.0-or-later; the build as a whole, GPL-3.0-or-later.
+    assert.equal(pandoc.licence.name, 'GPL-3.0-or-later');
+    assert.equal(
+      pandoc.licence.url,
+      'https://spdx.org/licenses/GPL-3.0-or-later.html',
+    );
     assert.deepEqual(pandoc.contents, ['pandoc.wasm']);
     const row = downloadPart(pandoc);
     assert.equal(row.bytes, 17_294_326);

@@ -879,7 +879,7 @@ describe('offered for download', () => {
     assert.equal(sheet.bytes, 17_294_326);
     assert.deepEqual(
       sheet.parts.map((part) => [part.name, part.madeBy, part.licence.name]),
-      [['pandoc', 'The pandoc project', 'GPL-2.0-or-later']],
+      [['pandoc', 'The pandoc project', 'GPL-3.0-or-later']],
     );
     const family = engineFamilies({
       catalog: publishedParts,
