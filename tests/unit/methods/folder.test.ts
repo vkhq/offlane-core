@@ -51,6 +51,7 @@ const NAMES = [
   'folder.trashOld',
   'folder.keepOld',
   'folder.stop',
+  'folder.stillNeeded',
 ];
 
 function made() {
@@ -78,6 +79,7 @@ function made() {
       trashOld: answer('trashOld') as never,
       keepOld: answer('keepOld') as never,
       stop: answer('stop') as never,
+      stillNeeded: answer('stillNeeded') as never,
     },
   })) {
     registry.add(method);
@@ -130,6 +132,7 @@ describe('the Offlane folder as methods', () => {
       ['trashOld'],
       ['keepOld'],
       ['stop'],
+      ['stillNeeded', undefined, undefined],
     ]);
   });
 
@@ -194,6 +197,15 @@ describe('the Offlane folder as methods', () => {
       ['folder.trashOld', { path: '/Users/someone/Offlane' }],
       ['folder.keepOld', { path: '/Users/someone/Offlane' }],
       ['folder.trashOld', []],
+      ['folder.stillNeeded', { cursor: 5 }],
+      ['folder.stillNeeded', { cursor: 'abc' }],
+      ['folder.stillNeeded', { cursor: '-1' }],
+      ['folder.stillNeeded', { cursor: '1234567' }],
+      ['folder.stillNeeded', { limit: 0 }],
+      ['folder.stillNeeded', { limit: 201 }],
+      ['folder.stillNeeded', { limit: 1.5 }],
+      ['folder.stillNeeded', { limit: '10' }],
+      ['folder.stillNeeded', { kind: 'toolkit' }],
     ];
     for (const [name, params] of bad) {
       const outcome = await registry.call(name, app, params);
@@ -235,5 +247,15 @@ describe('the Offlane folder as methods', () => {
       ],
       ['useHere', { clash: 'both' }],
     ]);
+  });
+
+  test('what this Mac still needs is asked for a page at a time', async () => {
+    const { registry, calls } = made();
+    const page = await registry.call('folder.stillNeeded', app, {
+      cursor: '50',
+      limit: 25,
+    });
+    assert.ok('result' in page, JSON.stringify(page));
+    assert.deepEqual(calls, [['stillNeeded', '50', 25]]);
   });
 });

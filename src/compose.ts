@@ -126,6 +126,7 @@ import { macFolderKey } from './folder/macKey';
 import { folderParts } from './folder/parts';
 import { macPlaces } from './folder/place';
 import { OfflaneFolderService } from './folder/service';
+import { gatherStillNeeded } from './folder/stillNeeded';
 import { openSession } from './folder/session';
 import { thisMacId } from './folder/thisMac';
 import { folderOps, threadWriter, WRITER_THREAD_FILE } from './folder/writer';
@@ -2207,6 +2208,16 @@ export function composeCore(options: ComposeOptions): Core {
     },
     tell: (view) => hub.emit(FOLDER_TOPIC, view),
     trash: (dir) => electron.shell.trashItem(dir),
+    // What this Mac still needs, from each part that owns a piece of it.
+    stillNeeded: () =>
+      gatherStillNeeded({
+        toolkits: () => toolkits.list(),
+        requires: (toolId) => requirements.get(toolId) ?? [],
+        toolsUsed: () => Object.keys(toolSettings.all()),
+        tweaks: () => tweaks.list(),
+        launcher: () => launcher?.stillNeeded() ?? null,
+        log: folderLog,
+      }),
     macId: () => thisMacId(folderNotes),
     open: (root, folderId) =>
       openSession({

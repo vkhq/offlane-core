@@ -12,6 +12,10 @@ import {
   type FolderUse,
 } from '../../shared/folder/api';
 import { isClashChoice } from '../../shared/folder/opening';
+import {
+  MAX_STILL_NEEDED_PAGE,
+  readStillNeededCursor,
+} from '../../shared/folder/stillNeeded';
 import { defineMethod, type Method } from '../api/method';
 import type { Registry } from '../api/registry';
 import type { OfflaneFolderService } from '../folder/service';
@@ -30,6 +34,7 @@ export type FolderMethodsDeps = {
     | 'trashOld'
     | 'keepOld'
     | 'stop'
+    | 'stillNeeded'
   >;
 };
 
@@ -176,6 +181,30 @@ export function checkNewPassword(raw: unknown): {
   return { password, current };
 }
 
+/** Where a page of what this Mac still needs starts, and how long it is. */
+export function checkStillNeeded(raw: unknown): {
+  cursor?: string;
+  limit?: number;
+} {
+  const { cursor, limit } = fields(raw, ['cursor', 'limit']);
+  if (cursor !== undefined && readStillNeededCursor(cursor) === null) {
+    throw new Error('Invalid request');
+  }
+  if (
+    limit !== undefined &&
+    (typeof limit !== 'number' ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > MAX_STILL_NEEDED_PAGE)
+  ) {
+    throw new Error('Invalid request');
+  }
+  return {
+    ...(cursor === undefined ? {} : { cursor: cursor as string }),
+    ...(limit === undefined ? {} : { limit }),
+  };
+}
+
 export function folderMethods(
   deps: FolderMethodsDeps,
 ): Method<unknown, unknown>[] {
@@ -265,6 +294,14 @@ export function folderMethods(
       scope: 'settings',
       params: (raw) => fields(raw, []),
       run: () => folder.stop(),
+    }),
+    // What this Mac still needs, a page at a time, each with its button;
+    // nothing on it is done until the person presses one.
+    defineMethod({
+      name: 'folder.stillNeeded',
+      scope: 'settings',
+      params: checkStillNeeded,
+      run: (_ctx, { cursor, limit }) => folder.stillNeeded(cursor, limit),
     }),
   ];
   return methods as Method<unknown, unknown>[];

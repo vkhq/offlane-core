@@ -551,6 +551,31 @@ export class ScriptCommands {
     };
   }
 
+  /**
+   * The scripts listed whose content isn't approved on this Mac: new ones,
+   * those changed since, and those that lost their executable mark. Each is
+   * read and hashed as a run would, nothing more: nothing is approved or
+   * changed. One that can't be read now isn't counted, as running it would
+   * say what is wrong. At most `max`.
+   */
+  async unapproved(max: number): Promise<{ itemId: string; title: string }[]> {
+    const found: { itemId: string; title: string }[] = [];
+    // As listed now: a reading of the folder meanwhile changes the map.
+    for (const script of Array.from(this.scripts.values())) {
+      if (found.length >= max) break;
+      const before = this.deps.approved(script.file);
+      let now: Read;
+      try {
+        now = await this.read(script);
+      } catch {
+        continue;
+      }
+      if (before === now.hash && now.marked) continue;
+      found.push({ itemId: scriptItemId(script.id), title: script.meta.title });
+    }
+    return found;
+  }
+
   /** Scripts matching what is typed in the launcher, ranked as the rest. */
   search(text: string): ScoredItem[] {
     if (!text.trim() || this.scripts.size === 0) return [];

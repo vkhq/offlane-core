@@ -65,6 +65,12 @@ import {
   isClashChoice,
   shortWords,
 } from '../../shared/folder/opening';
+import {
+  readStillNeededCursor,
+  type StillNeededItem,
+  type StillNeededPage,
+  stillNeededPage,
+} from '../../shared/folder/stillNeeded';
 import { folderNeeds } from '../../shared/folder/version';
 import {
   catchUp,
@@ -156,6 +162,8 @@ export interface FolderServiceDeps {
   /** scrypt's cost for the password; for tests, which have no time for
    *  the real one. */
   keyCost?: number;
+  /** What this Mac still needs, worked out afresh (./stillNeeded.ts). */
+  stillNeeded?: () => Promise<StillNeededItem[]>;
   log?: (line: string) => void;
 }
 
@@ -593,6 +601,25 @@ export class OfflaneFolderService {
       await session.keyChanged();
       return this.view();
     });
+  }
+
+  /**
+   * One page of what this Mac still needs, worked out afresh: shown after
+   * a folder another Mac used is opened here, and whenever it is asked for
+   * again, so what was done drops off. Nothing on it is done until the
+   * person presses its button. Needs no folder in use, as it says what this
+   * Mac lacks; and isn't done in turn, as it changes nothing.
+   */
+  async stillNeeded(cursor?: string, limit?: number): Promise<StillNeededPage> {
+    // The method checks the cursor; one that isn't sound starts afresh.
+    const start = readStillNeededCursor(cursor) ?? 0;
+    let items: StillNeededItem[] = [];
+    try {
+      items = (await this.#deps.stillNeeded?.()) ?? [];
+    } catch {
+      throw refused(FOLDER_REFUSALS.notNow);
+    }
+    return stillNeededPage(items, start, limit);
   }
 
   /** Saves everything waiting, now. */

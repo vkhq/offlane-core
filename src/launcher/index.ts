@@ -90,6 +90,7 @@ import {
   type FileAccessAnswer,
 } from '../../shared/launcher/fileAccess';
 import { searchedFolderInUse } from '../../shared/folder/fileSearch';
+import { targetPath } from '../../shared/folder/launcherItems';
 import { addIndexFolder } from '../../shared/launcher/fileIndex';
 import { FRECENCY_HALF_LIFE, valueAt } from '../../shared/launcher/frecency';
 import { isInputSourceId } from '../../shared/launcher/inputSource';
@@ -641,6 +642,7 @@ import { type IndexerDeps, ScreenshotIndexer } from './screenshots/indexer';
 import { watchFolder } from './screenshots/watch';
 import { type ReadPicture, ReadQueue } from './screenshots/queue';
 import { pictureReader } from './screenshots/read';
+import { type LauncherStillNeeded, launcherStillNeeded } from './stillNeeded';
 import { type FolderGuard, type LauncherShown, LauncherStore } from './store';
 import { createLauncherUsage, type LauncherUsageDeps } from './usage';
 import { Views } from './views';
@@ -1251,6 +1253,9 @@ export interface LauncherService {
   /** Scripts as they join the Offlane folder's keeping in step: read
    *  again from `support/scripts` at each comparison. */
   scriptsInFolder: ListedScripts;
+  /** What its parts say this Mac still lacks of what they keep, for the
+   *  Offlane folder's list of it. Only read. */
+  stillNeeded(): Promise<LauncherStillNeeded>;
   /** Snippets, and a launcher setting taken in as Settings changes it,
    *  for the parts that join the Offlane folder. */
   folderParts: {
@@ -6333,6 +6338,38 @@ export function createLauncherService(
     clearClipboard,
     stopScripts: () => scripts.killAll(),
     copyScriptsBack: () => folderScripts.copyBack(),
+    stillNeeded: () =>
+      launcherStillNeeded({
+        unapproved: (max) => scripts.unapproved(max),
+        bindings: () => bindings.rows(),
+        pinned: () => store.pins().items,
+        // Known only once the apps have been read.
+        installed: () => {
+          const listed = apps?.list() ?? [];
+          return listed.length > 0
+            ? new Set(listed.map((app) => app.bundleId))
+            : null;
+        },
+        appAt: (where) =>
+          lstat(where).then(
+            (info) => info.isDirectory(),
+            () => false,
+          ),
+        // As the list has them, so one being taken in isn't said yet.
+        quicklinks: () => (shown ?? store).quicklinks(),
+        targetOf: (template) => {
+          const where = targetPath(template, {
+            home: deps.home,
+            folder: deps.offlaneFolder?.now()?.root ?? null,
+          });
+          if (typeof where === 'string') return null;
+          // Cut inside a name: what is filled in finishes it, so only the
+          // folder it is in can be looked for.
+          return where.partial ? path.dirname(where.path) : where.path;
+        },
+        recipes: () => recipes.all(),
+        rules: () => folderRules.list(),
+      }),
     scriptsInFolder: {
       read: async () => (on ? scripts.readFolder() : null),
       ids: () => scripts.ids(),
