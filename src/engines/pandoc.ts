@@ -46,7 +46,7 @@ import {
   type DocumentConvertFrom,
   type DocumentConvertTo,
   PICTURES_BESIDE,
-  isDocumentConvertFrom,
+  documentConvertKind,
   isDocumentConvertTo,
 } from '../../shared/documentFormats';
 import { decodeDocument } from '../../shared/text/detect';
@@ -447,9 +447,10 @@ export class PandocConverter {
 
   /**
    * Makes `input`, a document of a kind its extension names (one of
-   * DOCUMENT_CONVERT_FROM), into `out`, of the kind its extension names
-   * (one of DOCUMENT_CONVERT_TO). Both paths are absolute; `out` is a new
-   * file in the job's folder. Throws a ConvertDocumentError in words.
+   * DOCUMENT_CONVERT_FROM, or a name for one: see documentConvertKind),
+   * into `out`, of the kind its extension names (one of
+   * DOCUMENT_CONVERT_TO). Both paths are absolute; `out` is a new file in
+   * the job's folder. Throws a ConvertDocumentError in words.
    */
   async convert(
     input: string,
@@ -459,9 +460,9 @@ export class PandocConverter {
     const { signal } = options;
     checkPath(input);
     checkPath(out);
-    const from = kindOf(input);
+    const from = documentConvertKind(input);
     const to = kindOf(out);
-    if (!isDocumentConvertFrom(from)) {
+    if (!from) {
       throw new ConvertDocumentError('unsupported', WORDS.cantRead);
     }
     if (!isDocumentConvertTo(to)) {

@@ -49,6 +49,7 @@ import {
   partsEngine,
   sheetTitle,
 } from '../../shared/engineDownloads';
+import { documentConvertKind } from '../../shared/documentFormats';
 import { type EngineSources, engineOffers } from '../../shared/engines';
 import { freshDir } from '../fixtures/texts';
 
@@ -111,6 +112,16 @@ describe('what pandoc is asked to do', () => {
     assert.deepEqual(text['input-files'], ['input.json']);
     assert.equal(inputName('txt'), 'input.json');
     assert.equal(outputName('epub'), 'output.epub');
+  });
+
+  test('a file is read as the kind its extension names', () => {
+    assert.equal(documentConvertKind('/a/Report.DOCX'), 'docx');
+    assert.equal(documentConvertKind('Page.htm'), 'html');
+    assert.equal(documentConvertKind('Notes.markdown'), 'md');
+    assert.equal(documentConvertKind('Book.tex'), 'tex');
+    for (const name of ['Old.doc', 'Report', '.md', '/a.md/Report', 'x.']) {
+      assert.equal(documentConvertKind(name), null, name);
+    }
   });
 
   test('its runtime stops a quarter below the memory’s ceiling', () => {
@@ -522,6 +533,25 @@ describe('converting a document, with a fake worker', () => {
         ],
       },
     ]);
+    engine.stop();
+  });
+
+  test('an older web page’s name and Markdown’s long one are read by kind', async () => {
+    const { engine, workers } = converter((raw) => ({
+      answer: done,
+      files: { [outputName(raw.to)]: ZIP },
+    }));
+    const page = job('Old.HTM', '<p>Old</p>');
+    await engine.convert(page.input, path.join(page.dir, 'Old.docx'));
+    const notes = job('Notes.markdown', '# Notes\n');
+    await engine.convert(notes.input, path.join(notes.dir, 'Notes.docx'));
+    const [first, second] = workers.started[0].sent;
+    assert.equal(first.from, 'html');
+    assert.equal(second.from, 'md');
+    assert.deepEqual(workers.started[0].seen[0], {
+      'input.html': '<p>Old</p>',
+    });
+    assert.deepEqual(workers.started[0].seen[1], { 'input.md': '# Notes\n' });
     engine.stop();
   });
 

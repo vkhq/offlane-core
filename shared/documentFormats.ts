@@ -78,7 +78,8 @@ export const isPdfaLevel = (value: unknown): value is PdfaLevel =>
 // documents into each other, rather than into PDFs. Pictures stay inside
 // the formats that hold them (Word, OpenDocument, RTF and EPUB); for HTML
 // and Markdown they are put in a folder beside the file; plain text has
-// none.
+// none. A file is read as the kind its extension names; ".htm" and
+// ".markdown" are read as HTML and Markdown.
 
 /** Documents the document converter reads, by extension. */
 export const DOCUMENT_CONVERT_FROM = [
@@ -122,3 +123,20 @@ export const isDocumentConvertTo = (
   value: unknown,
 ): value is DocumentConvertTo =>
   DOCUMENT_CONVERT_TO.includes(value as DocumentConvertTo);
+
+/** Extensions that name a kind the document converter reads by another
+ *  name: an older web page's, and Markdown's long one. */
+const DOCUMENT_CONVERT_ALIASES: Readonly<Record<string, DocumentConvertFrom>> =
+  { htm: 'html', markdown: 'md' };
+
+/** The kind the document converter reads a file named `name` as, by its
+ *  extension in any case; null for one it doesn't read. */
+export function documentConvertKind(name: string): DocumentConvertFrom | null {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot < name.lastIndexOf('/')) return null;
+  const extension = name.slice(dot + 1).toLowerCase();
+  if (isDocumentConvertFrom(extension)) return extension;
+  return Object.hasOwn(DOCUMENT_CONVERT_ALIASES, extension)
+    ? DOCUMENT_CONVERT_ALIASES[extension]
+    : null;
+}
