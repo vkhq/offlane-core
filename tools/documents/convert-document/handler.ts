@@ -9,6 +9,7 @@ import {
   defineHandler,
   documentConvertKind,
 } from '../../backend';
+import { compoundStreamNames } from './compound';
 import { FORMATS, isDocumentFormat, options } from './options';
 
 /** What each kind of document read is called, in what is said of one. */
@@ -50,6 +51,11 @@ export const reallyPicture = (name: string, kind: DocumentConvertFrom) =>
  *  of the kind made before 2007, which the converter doesn't read. */
 export const reallyOldOffice = (name: string) =>
   `${name} is really an older Office document, which can’t be converted here. Save it as a Word document (.docx) first.`;
+
+/** Said of a newer Office document locked with a password, which comes
+ *  as a compound file holding its real document encrypted. */
+export const lockedByPassword = (name: string) =>
+  `${name} is protected by a password. Open it in Word, remove the password, and try again.`;
 
 /** Said of a document whose pages were laid out: what flows comes over,
  *  how its pages looked doesn't. */
@@ -113,9 +119,17 @@ export function disguisedAs(
   return null;
 }
 
-/** The first bytes of `file`, opened without waiting on a pipe; null if
- *  it isn't a plain file, or can't be read, which the converter says. */
-async function startOf(file: string): Promise<Buffer | null> {
+/** What a file named as a document really is, if that is a kind no
+ *  document is (see disguisedAs), or a compound file locked with a
+ *  password. */
+export type Disguise = ReturnType<typeof disguisedAs> | 'locked';
+
+/** What `file` really is, by its first bytes, and for a compound file by
+ *  the streams in it: one holding an EncryptedPackage is a newer Office
+ *  document locked with a password, any other an older one. Opened without
+ *  waiting on a pipe; null if it isn't a plain file, or can't be read,
+ *  which the converter says. */
+async function disguiseOf(file: string): Promise<Disguise> {
   const handle = await open(
     file,
     constants.O_RDONLY | constants.O_NONBLOCK,
@@ -125,7 +139,14 @@ async function startOf(file: string): Promise<Buffer | null> {
     if (!(await handle.stat()).isFile()) return null;
     const start = Buffer.alloc(16);
     const { bytesRead } = await handle.read(start, 0, start.length, 0);
-    return start.subarray(0, bytesRead);
+    const found = disguisedAs(start.subarray(0, bytesRead));
+    if (found !== 'old-office') return found;
+    const streams = await compoundStreamNames(async (position, length) => {
+      const part = Buffer.alloc(length);
+      const { bytesRead: got } = await handle.read(part, 0, length, position);
+      return part.subarray(0, got);
+    }).catch(() => null);
+    return streams?.has('EncryptedPackage') ? 'locked' : 'old-office';
   } catch {
     return null;
   } finally {
@@ -156,8 +177,8 @@ function notesFor(
  * seven are made. Pictures stay inside the formats that hold them, and go
  * in a folder beside HTML and Markdown. What can't come with it (a page's
  * design, LaTeX typeset) is said in its note. A file named as a document
- * that is really a PDF, a picture or an older Office document, or is empty,
- * is told so plainly before any work.
+ * that is really a PDF, a picture or an older Office document, one locked
+ * with a password, or an empty one, is told so plainly before any work.
  */
 export default defineHandler({
   options,
@@ -175,14 +196,15 @@ export default defineHandler({
     }
     // A file that is really another kind is said to be, rather than
     // refused as damaged; an empty one, by the converter.
-    const start = await startOf(input);
-    switch (start && disguisedAs(start)) {
+    switch (await disguiseOf(input)) {
       case 'pdf':
         throw new Error(reallyPdf(name, from));
       case 'picture':
         throw new Error(reallyPicture(name, from));
       case 'old-office':
         throw new Error(reallyOldOffice(name));
+      case 'locked':
+        throw new Error(lockedByPassword(name));
     }
     if (signal.aborted) return;
 

@@ -60,10 +60,12 @@ import handler, {
   alreadyIn,
   disguisedAs,
   picturesBeside,
+  lockedByPassword,
   reallyOldOffice,
   reallyPdf,
   reallyPicture,
 } from '../../tools/documents/convert-document/handler';
+import { compoundStreamNames } from '../../tools/documents/convert-document/compound';
 import launch from '../../tools/documents/convert-document/launch';
 import {
   FORMATS,
@@ -104,6 +106,70 @@ const SOURCES: Record<string, string> = {
   org: '* Notes\n',
   tex: '\\section{Notes}\n',
 };
+
+/**
+ * A compound file with 512-byte sectors, as Office writes one: its header,
+ * one sector of its allocation table, then its directory, a root and an
+ * entry for each of `entries` (a stream, or a storage), four to a sector,
+ * chained through the table. Stream contents aren't needed to find names.
+ */
+function compoundFile(entries: [string, 'stream' | 'storage'][]): Buffer {
+  const all: [string, number][] = [
+    ['Root Entry', 5],
+    ...entries.map(([name, kind]): [string, number] => [
+      name,
+      kind === 'stream' ? 2 : 1,
+    ]),
+  ];
+  const directorySectors = Math.ceil(all.length / 4);
+  const header = Buffer.alloc(512);
+  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(header);
+  header.writeUInt16LE(0x3e, 0x18);
+  header.writeUInt16LE(3, 0x1a);
+  header.writeUInt16LE(0xfffe, 0x1c);
+  header.writeUInt16LE(9, 0x1e);
+  header.writeUInt16LE(6, 0x20);
+  header.writeUInt32LE(1, 0x2c);
+  // The directory starts after the table, in sector 1.
+  header.writeUInt32LE(1, 0x30);
+  header.writeUInt32LE(0xfffffffe, 0x3c);
+  header.writeUInt32LE(0xfffffffe, 0x44);
+  header.fill(0xff, 0x4c);
+  // The table is sector 0.
+  header.writeUInt32LE(0, 0x4c);
+  const table = Buffer.alloc(512, 0xff);
+  table.writeUInt32LE(0xfffffffd, 0);
+  for (let at = 1; at <= directorySectors; at += 1) {
+    table.writeUInt32LE(at === directorySectors ? 0xfffffffe : at + 1, at * 4);
+  }
+  const directory = Buffer.alloc(directorySectors * 512);
+  all.forEach(([name, kind], at) => {
+    const entry = directory.subarray(at * 128, at * 128 + 128);
+    const bytes = Buffer.from(`${name}\0`, 'utf16le');
+    bytes.copy(entry);
+    entry.writeUInt16LE(bytes.length, 0x40);
+    entry[0x42] = kind;
+  });
+  return Buffer.concat([header, table, directory]);
+}
+
+/** A newer Word document locked with a password, as Office saves one: its
+ *  encrypted package last, in the directory's second sector. */
+const LOCKED = compoundFile([
+  ['\x06DataSpaces', 'storage'],
+  ['Version', 'stream'],
+  ['DataSpaceMap', 'stream'],
+  ['EncryptionInfo', 'stream'],
+  ['EncryptedPackage', 'stream'],
+]);
+
+/** A Word 97–2004 document. */
+const OLD_WORD = compoundFile([
+  ['WordDocument', 'stream'],
+  ['1Table', 'stream'],
+  ['\x01CompObj', 'stream'],
+  ['\x05SummaryInformation', 'stream'],
+]);
 
 /** What a fake worker does with a request. */
 type Behaviour =
@@ -388,6 +454,8 @@ describe('what is refused, in plain words', () => {
       Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]),
       reallyOldOffice('Old.docx'),
     ],
+    ['Older.docx', OLD_WORD, reallyOldOffice('Older.docx')],
+    ['Locked.docx', LOCKED, lockedByPassword('Locked.docx')],
   ];
   for (const [name, data, words] of disguises) {
     test(`${name}: ${words.split(',')[0]}`, async () => {
@@ -412,6 +480,33 @@ describe('what is refused, in plain words', () => {
       reallyPicture('Scan.docx', 'docx'),
       /Rename it as the picture/,
     );
+  });
+
+  test('a locked document is told by its streams, not its first bytes', async () => {
+    const reader =
+      (bytes: Buffer) => async (position: number, length: number) =>
+        bytes.subarray(position, position + length);
+    assert.deepEqual(
+      [...((await compoundStreamNames(reader(LOCKED))) ?? [])].sort(),
+      ['DataSpaceMap', 'EncryptedPackage', 'EncryptionInfo', 'Version'],
+    );
+    assert.equal(
+      (await compoundStreamNames(reader(OLD_WORD)))?.has('EncryptedPackage'),
+      false,
+    );
+    assert.equal(
+      lockedByPassword('Locked.docx'),
+      'Locked.docx is protected by a password. Open it in Word, remove the password, and try again.',
+    );
+    // Cut short, or a chain that loops: no names, so an older document.
+    assert.equal(
+      await compoundStreamNames(reader(LOCKED.subarray(0, 700))),
+      null,
+    );
+    const looped = Buffer.from(LOCKED);
+    looped.writeUInt32LE(1, 512 + 8);
+    assert.equal(await compoundStreamNames(reader(looped)), null);
+    assert.equal(await compoundStreamNames(reader(Buffer.from(ZIP))), null);
   });
 
   test('what a document holds isn’t taken for a disguise', () => {
