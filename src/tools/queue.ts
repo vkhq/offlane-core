@@ -1232,10 +1232,16 @@ export class ToolQueue extends EventEmitter<{
    * save its results, for each input in order, chosen as each of its jobs
    * chooses as it starts: inputs a tool combines together, the others one
    * by one, as `run` makes its jobs. Without a tool, each input is one
-   * job's. Only folders are looked at: nothing is made or written, and
-   * whether a run would be refused is not asked.
+   * job's. `place` is the one a run would be started with, where it says
+   * other than Settings, as ⌘K's saving the other way once does. Only
+   * folders are looked at: nothing is made or written, and whether a run
+   * would be refused is not asked.
    */
-  savesTo(inputs: readonly string[], toolId?: string): SavesTo[] {
+  savesTo(
+    inputs: readonly string[],
+    toolId?: string,
+    { place }: { place?: SavePlace } = {},
+  ): SavesTo[] {
     const handler =
       toolId === undefined ? undefined : this.deps.handlers.get(toolId);
     if (toolId !== undefined && !handler) {
@@ -1257,7 +1263,7 @@ export class ToolQueue extends EventEmitter<{
       if (handler?.inPlace) {
         return group.map((input) => ({ input, to: 'beside', why: 'in-place' }));
       }
-      const { dir, why } = this.folderFor(group, { saveDir });
+      const { dir, why } = this.folderFor(group, { place, saveDir });
       const to =
         dir === saveDir || dir === saveReal ? 'download-folder' : 'beside';
       return group.map((input) => ({ input, to, ...(why && { why }) }));

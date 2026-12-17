@@ -290,6 +290,47 @@ describe('where a run would save, asked before it starts', () => {
       );
     }
   });
+
+  test('a run started to save the other way once is answered for that way', async () => {
+    for (const [setting, once] of [
+      ['folder', 'beside'],
+      ['beside', 'folder'],
+    ] as const) {
+      const w = world();
+      w.setting.place = setting;
+      const input = w.file(w.inbox, 'a.txt');
+      const [said] = w.queue.savesTo([input], 'echo', { place: once });
+      assert.equal(
+        said.to,
+        once === 'beside' ? 'beside' : 'download-folder',
+        `asked for ${once}`,
+      );
+      // Settings is still what is answered without it.
+      assert.notEqual(w.queue.savesTo([input], 'echo')[0].to, said.to);
+      await ended(
+        w.queue,
+        w.queue.run('echo', {
+          files: [input],
+          links: [],
+          values: {},
+          place: once,
+        }),
+      );
+      const where = said.to === 'beside' ? w.inbox : w.save;
+      assert.ok(
+        readdirSync(where).includes('a words.txt'),
+        `saved where it was said for ${once}`,
+      );
+    }
+  });
+
+  test('saving once the other way never puts results beside a capture', () => {
+    const w = world();
+    const capture = w.file(w.captures, 'Screenshot.png');
+    assert.deepEqual(w.queue.savesTo([capture], 'echo', { place: 'beside' }), [
+      { input: capture, to: 'download-folder', why: 'cleared' },
+    ]);
+  });
 });
 
 /** A caller, with every scope its kind may hold. */
