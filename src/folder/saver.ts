@@ -168,6 +168,14 @@ import {
 } from './migrate';
 import { type Migration, MIGRATIONS } from './migrations';
 import { readNote, removeNote, writeNote } from './noteFile';
+import {
+  activePair,
+  type FormPair,
+  olderToWrite,
+  olderWins,
+  PAIRS,
+  readPairMark,
+} from '../../shared/folder/twoForms';
 import { makeSnapshot, type SnapshotItem } from './snapshots';
 import type { FolderWriter, Loaded, Sealing } from './writer';
 
@@ -334,6 +342,9 @@ export interface FolderSaverDeps {
   supportVersion?: number;
   /** Called before each step of an update that changes a disk; for tests. */
   migrateStep?: StepHook;
+  /** The kinds saved in two forms for a while; for tests, which make up
+   *  their own. */
+  pairs?: readonly FormPair[];
   clock?: Clock;
   log?: (line: string) => void;
 }
@@ -1083,12 +1094,22 @@ export class FolderSaver {
         const target = this.#targetOf(each.part, each.id);
         if (!target) continue;
         try {
-          const working = isOneFile(each.part)
-            ? 'ask'
-            : this.#deleted.get(each.part)?.has(each.id)
+          if (isOneFile(each.part)) {
+            await this.#settle(target, 'ask');
+          } else {
+            const working = this.#deleted.get(each.part)?.has(each.id)
               ? 'deleted'
               : 'present';
-          await this.#settle(target, working);
+            // The old form goes first, while the deletion is still noted,
+            // so a stop can't leave it behind for an older Offlane.
+            if (working === 'deleted') {
+              await this.#keepOlder(each.part, each.id, working);
+            }
+            await this.#settle(target, working);
+            if (working === 'present') {
+              await this.#keepOlder(each.part, each.id, working);
+            }
+          }
           settled += 1;
         } catch (error) {
           // A fault of the whole folder stops the rest, which waits for it
@@ -1509,6 +1530,136 @@ export class FolderSaver {
     }
   }
 
+  /** The pair whose new form is `kind`, while this Offlane still writes
+   *  its old form. */
+  #pairOf(kind: Kind): FormPair | null {
+    return activePair(
+      this.#deps.pairs ?? PAIRS,
+      kind,
+      this.#deps.writtenBy ?? '0.0.0',
+    );
+  }
+
+  /** The old form's file of one item, read and understood; null where
+   *  there is none, or it can't be used. */
+  async #readOlder(
+    pair: FormPair,
+    id: string,
+  ): Promise<{
+    relative: string;
+    sealing: Sealing | undefined;
+    loaded: Loaded;
+    read: ReturnType<typeof readItem> | null;
+  } | null> {
+    const relative = filePath(pair.older, id);
+    if (!relative || !this.#writable(pair.older)) return null;
+    const sealing =
+      KINDS[pair.older].locked && this.#key
+        ? { key: this.#key, kind: pair.older, id }
+        : undefined;
+    const loaded = await this.#writer.load(relative, sealing);
+    let read: ReturnType<typeof readItem> | null = null;
+    if (loaded.status === 'ok' && loaded.text.length <= MAX_ITEM_BYTES) {
+      try {
+        read = readItem(
+          JSON.parse(loaded.text),
+          { kind: pair.older, id },
+          CHAINS[pair.older],
+        );
+      } catch {
+        read = null;
+      }
+    }
+    return { relative, sealing, loaded, read };
+  }
+
+  /**
+   * Takes in an item's old form where an older Offlane changed or made it
+   * after this one last wrote it, and later than this Mac's copy changed.
+   * Gives whether it was taken in; the new form is then written from it.
+   */
+  async #takeOlder(
+    pair: FormPair,
+    kind: FolderKind,
+    id: string,
+    mayTakeIn: () => Promise<boolean>,
+  ): Promise<boolean> {
+    try {
+      const found = await this.#readOlder(pair, id);
+      if (found?.read?.status !== 'ok') return false;
+      const item = found.read.item;
+      const mark = readPairMark(item.extra, { kind: pair.kind, id });
+      const working = await kind.read(id);
+      if (!olderWins({ changed: item.envelope.changed, mark }, working)) {
+        return false;
+      }
+      let understood: Fields | null = null;
+      try {
+        understood = kind.check(id, pair.fromOlder(item.value));
+      } catch {
+        understood = null;
+      }
+      if (!understood || !(await mayTakeIn()) || this.#stopped) return false;
+      await kind.takeIn(id, understood, item.envelope.changed);
+      return true;
+    } catch (error) {
+      if (stateOfFault(faultOf(error))) throw error;
+      // The old form can't be read now: the new one is what counts.
+      return false;
+    }
+  }
+
+  /**
+   * Keeps an item's old form in step with its new one, while the pair is
+   * still written: written from the new form, changing only the fields the
+   * old one has, and deleted with it. A file of the old form a later
+   * Offlane wrote, or one damaged, is left as it is.
+   */
+  async #keepOlder(
+    kind: Kind,
+    id: string,
+    working: 'present' | 'absent' | 'deleted',
+  ): Promise<void> {
+    const pair = this.#pairOf(kind);
+    const part = this.#kinds.get(kind);
+    if (!pair || !part || working === 'absent') return;
+    try {
+      const found = await this.#readOlder(pair, id);
+      if (!found) return;
+      if (working === 'deleted') {
+        await this.#writer.remove(found.relative);
+        this.#hold(pair.older, id, false);
+        return;
+      }
+      const now = await part.read(id);
+      if (!now) return;
+      if (found.loaded.status !== 'missing' && found.read?.status !== 'ok') {
+        return;
+      }
+      const fields = olderToWrite(
+        pair,
+        { id, value: now.value, changed: now.changed },
+        found.read?.status === 'ok' ? found.read.item : null,
+      );
+      if (!fields) return;
+      const locked = KINDS[pair.older].locked;
+      const text = textOf(fields, locked);
+      if (found.loaded.status === 'ok' && found.loaded.text === text) return;
+      await this.#writer.save(
+        found.relative,
+        text,
+        found.sealing && {
+          ...found.sealing,
+          format: fields.format as number,
+          needs: fields.needs as number,
+        },
+      );
+      this.#hold(pair.older, id, true);
+    } catch (error) {
+      if (!this.#oneFile(error, pair.older, id)) throw error;
+    }
+  }
+
   async #readKey(): Promise<void> {
     const folder = this.#folder;
     this.#key = null;
@@ -1662,6 +1813,9 @@ export class FolderSaver {
     const inStep = this.#deps.inStep;
     const folder = this.#folder;
     if (!inStep || !folder) return false;
+    // The old form of a kind in two forms may be changed by an older
+    // Offlane, which this Mac's catalogue can't know of.
+    if (this.#pairOf(kind)) return false;
     if (
       side.noted.size > 0 ||
       (this.#deleted.get(kind)?.size ?? 0) > 0 ||
@@ -1723,6 +1877,14 @@ export class FolderSaver {
     const deleted = this.#deleted.get(kind.kind) ?? new Set<string>();
     const unnoted = this.#unnoted.get(kind.kind);
     const ids = new Set([...side.working, ...deleted, ...side.support]);
+    // An item an older Offlane made in the old form only is taken in too.
+    const pair = this.#pairOf(kind.kind);
+    if (pair && this.#writable(pair.older)) {
+      await this.#writer.tidy(pair.older);
+      const older = await this.#writer.list(pair.older);
+      this.#held.set(pair.older, new Set(older.ids));
+      for (const id of older.ids) ids.add(id);
+    }
     for (const id of ids) {
       if (this.#stopped) return;
       // Deleted since the working copy was listed: the listing is out of
@@ -1744,7 +1906,24 @@ export class FolderSaver {
         if (working === 'present' && noted) {
           await this.#unnote(kind.kind, id);
         }
-        await this.#settle(target, working, mayTakeIn);
+        // A change an older Offlane made to the old form is taken in
+        // first, so the new form is written from it.
+        let now: 'present' | 'absent' | 'deleted' = working;
+        if (
+          pair &&
+          working !== 'deleted' &&
+          (await this.#takeOlder(pair, kind, id, mayTakeIn))
+        ) {
+          now = 'present';
+        }
+        // The old form goes first on a deletion, while it is still noted.
+        if (pair && now === 'deleted') {
+          await this.#keepOlder(kind.kind, id, now);
+        }
+        await this.#settle(target, now, mayTakeIn);
+        if (pair && now !== 'deleted') {
+          await this.#keepOlder(kind.kind, id, now);
+        }
       } catch (error) {
         if (!this.#oneFile(error, kind.kind, id)) throw error;
       }
