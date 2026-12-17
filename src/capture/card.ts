@@ -13,6 +13,7 @@
 //
 // No Electron import: the captures, the launcher, the text reader, the
 // clock and the disk are passed in, so tests run under plain Node.
+import { realpathSync } from 'node:fs';
 import { copyFile, constants, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -91,6 +92,16 @@ export interface CaptureCardsDeps {
     job(id: string): ToolJob | undefined;
     outputsOf(id: string): string[];
     recipe(id: string): RecipeRunView | undefined;
+    /** The files a queue job runs on. */
+    inputsOf(id: string): readonly string[];
+    /** The files a recipe's run was started on. */
+    recipeInputsOf(id: string): readonly string[];
+    /** Whether a queue job is a step of a recipe's run, which the card
+     *  follows as the run. */
+    stepOfRecipe(id: string): boolean;
+    /** A tool's title, and whether it makes files smaller, as the line
+     *  said of its run then says by how much. */
+    tool(toolId: string): { title: string; smaller: boolean } | undefined;
   };
   clock?: CardClock;
 }
@@ -112,6 +123,7 @@ interface RunEnded {
 interface Followed {
   run: string;
   label: string;
+  tool?: { id: string; title: string };
   follow: QuickFollow;
   jobs: Map<string, ToolJob | undefined>;
   /** The recipe's run as it last stood. */
@@ -169,6 +181,18 @@ export function sentOnEnd(sent: CardSent, ended: RunEnded): CardSent {
   };
 }
 
+/** The paths a file may be named by in a run: as given, and with its
+ *  links followed (the temporary folder is reached through one on macOS). */
+function pathsOf(file: string): Set<string> {
+  const paths = new Set([file]);
+  try {
+    paths.add(realpathSync(file));
+  } catch {
+    // Gone meanwhile: it is named as given, or not at all.
+  }
+  return paths;
+}
+
 /** Where a queue job saved what it made, as it says. */
 const placeOf = (job: ToolJob): SavedPlace | undefined =>
   job.savedTo && {
@@ -210,6 +234,17 @@ export class CaptureCards {
   /** The run each card follows, by the capture's id; kept, once it has
    *  ended, for Undo. Kept only while its card is. */
   private readonly followed = new Map<string, Followed>();
+  /** Every path each card's capture may be named by in a run, by the
+   *  capture's id: the one it was sent on as, and that path with its links
+   *  followed. */
+  private readonly sentPaths = new Map<string, Set<string>>();
+  /** Cards being sent on now, by the capture's id, with how many sends are
+   *  under way: their `sent` is the send's to set, so nothing else changes
+   *  it meanwhile, and how a run ended is said once it has. */
+  private readonly sending = new Map<string, number>();
+  /** Queue jobs and recipe runs already looked at for a card to take up,
+   *  while any card follows a capture. */
+  private readonly considered = new Set<string>();
 
   constructor(private readonly deps: CaptureCardsDeps) {
     this.clock = deps.clock ?? realClock;
@@ -256,7 +291,10 @@ export class CaptureCards {
     for (const controller of this.reading) controller.abort();
     this.reading.clear();
     this.sentFiles.clear();
+    this.sentPaths.clear();
     this.followed.clear();
+    this.sending.clear();
+    this.considered.clear();
     this.stack = emptyStack();
   }
 
@@ -269,53 +307,129 @@ export class CaptureCards {
    * card or the run.
    */
   ran(event: QuickRunEvent): void {
-    let next = this.stack;
-    for (const card of this.stack.cards) {
-      if (event.kind === 'started') {
+    if (event.kind === 'started') {
+      for (const card of this.stack.cards) {
         const file = this.sentFiles.get(card.id);
-        if (file === undefined || !event.paths.includes(file)) continue;
-        this.followed.set(card.id, {
+        if (file === undefined || !this.isOurs(card.id, event.paths)) continue;
+        this.follow(card.id, {
           run: event.id,
           label: displayName(path.basename(file)),
+          ...(event.tool && { tool: { ...event.tool } }),
           follow: event.follow,
-          jobs: new Map(
-            'jobs' in event.follow
-              ? event.follow.jobs.map((id) => [id, undefined])
-              : [],
-          ),
-          ended: false,
         });
-        // Being sent on still, it is given its `sent` with this run.
-        if (card.sent) {
-          next = sentCard(next, card.id, {
-            to: card.sent.to,
-            job: event.id,
-            ...(event.tool && { tool: { ...event.tool } }),
-          });
-        }
-      } else {
-        const { sent } = card;
-        if (
-          event.moved > 0 &&
-          sent?.job === event.id &&
-          sent.outcome === 'done'
-        ) {
-          next = sentCard(next, card.id, {
-            ...sent,
-            undone: true,
-            note: CARD_WORDS.undone(event.moved, event.left),
-          });
-        }
+      }
+      // What has happened to it already, as it stands where it runs.
+      this.lookAgain();
+      return;
+    }
+    let next = this.stack;
+    for (const card of this.stack.cards) {
+      const { sent } = card;
+      if (
+        event.moved > 0 &&
+        sent?.job === event.id &&
+        sent.outcome === 'done' &&
+        !this.sending.has(card.id)
+      ) {
+        next = sentCard(next, card.id, {
+          ...sent,
+          undone: true,
+          note: CARD_WORDS.undone(event.moved, event.left),
+        });
       }
     }
     this.change(next);
-    // What has happened to it already, as it stands where it runs.
-    if (event.kind === 'started') this.lookAgain();
+  }
+
+  /** Whether any of `paths` names the file a card's capture was sent on
+   *  as. */
+  private isOurs(id: string, paths: readonly string[]): boolean {
+    const ours = this.sentPaths.get(id);
+    return !!ours && paths.some((one) => ours.has(one));
+  }
+
+  /** A card takes up a run: it says so, unless it is being sent on, when
+   *  the send says where it went. */
+  private follow(
+    id: string,
+    run: Omit<Followed, 'jobs' | 'ended' | 'lastRun'>,
+  ): void {
+    this.followed.set(id, {
+      ...run,
+      jobs: new Map(
+        'jobs' in run.follow
+          ? run.follow.jobs.map((jobId) => [jobId, undefined])
+          : [],
+      ),
+      ended: false,
+    });
+    const card = this.stack.cards.find((one) => one.id === id);
+    if (!card?.sent || this.sending.has(id)) return;
+    this.change(
+      sentCard(this.stack, id, {
+        to: card.sent.to,
+        job: run.run,
+        ...(run.tool && { tool: { ...run.tool } }),
+      }),
+    );
+  }
+
+  /**
+   * A queue job or a recipe's run seen for the first time: once what
+   * started it has had its say (the launcher names its own runs as it
+   * starts them, and a recipe its steps), one on a card's capture that no
+   * card follows yet is taken up, however it was started: from a tool's
+   * page in the app, say.
+   */
+  private consider(id: string, recipe: boolean): void {
+    if (this.sentPaths.size === 0 || this.considered.has(id)) return;
+    this.considered.add(id);
+    queueMicrotask(() => {
+      try {
+        this.takeUp(id, recipe);
+      } catch (error) {
+        console.error('[capture] A run on a capture wasn’t followed:', error);
+      }
+    });
+  }
+
+  private takeUp(id: string, recipe: boolean): void {
+    const runs = this.deps.runs;
+    if (!runs) return;
+    for (const one of this.followed.values()) {
+      if (
+        'recipe' in one.follow ? one.follow.recipe === id : one.jobs.has(id)
+      ) {
+        return;
+      }
+    }
+    if (!recipe && runs.stepOfRecipe(id)) return;
+    // Each input as given and with its links followed, as a page may name
+    // the capture by either.
+    const inputs = [
+      ...(recipe ? runs.recipeInputsOf(id) : runs.inputsOf(id)),
+    ].flatMap((one) => (path.isAbsolute(one) ? [...pathsOf(one)] : []));
+    const job = recipe ? undefined : runs.job(id);
+    const tool = job && runs.tool(job.toolId);
+    for (const card of this.stack.cards) {
+      const file = this.sentFiles.get(card.id);
+      if (file === undefined || !this.isOurs(card.id, inputs)) continue;
+      this.follow(card.id, {
+        run: id,
+        label: displayName(path.basename(file)),
+        ...(job && tool && { tool: { id: job.toolId, title: tool.title } }),
+        follow: recipe
+          ? { recipe: id }
+          : { jobs: [id], smaller: tool?.smaller ?? false },
+      });
+    }
+    this.lookAgain();
   }
 
   /** A job of the tool queue moved on: a card whose run it is learns how
    *  the run ended, once each of its jobs has. */
   jobUpdated(job: ToolJob): void {
+    this.consider(job.id, false);
     for (const [id, one] of this.followed) {
       if (one.ended || !one.jobs.has(job.id)) continue;
       one.jobs.set(job.id, job);
@@ -326,6 +440,7 @@ export class CaptureCards {
   /** A recipe's run moved on: a card whose run it is learns how it
    *  ended, once it has. */
   recipeUpdated(run: RecipeRunView): void {
+    this.consider(run.id, true);
     for (const [id, one] of this.followed) {
       if (one.ended || !('recipe' in one.follow)) continue;
       if (one.follow.recipe !== run.id) continue;
@@ -357,7 +472,8 @@ export class CaptureCards {
     const ended =
       'recipe' in one.follow ? this.recipeEnd(one) : this.jobsEnd(one);
     if (!ended) return;
-    // A card still being sent on is told once it has its `sent`.
+    // A card being sent on is told once the send has set its `sent`.
+    if (this.sending.has(id)) return;
     const card = this.stack.cards.find((each) => each.id === id);
     if (!card?.sent || card.sent.job !== one.run) return;
     one.ended = true;
@@ -452,6 +568,28 @@ export class CaptureCards {
     if (action === 'recipe' && !isRecipeId(recipe)) {
       throw new Error(CARD_WORDS.noRecipe);
     }
+    // Sent on, the card's `sent` is the send's to set: a run that starts
+    // or ends meanwhile is said once it has.
+    const sends = action === 'tool' || action === 'recipe';
+    if (sends) this.sending.set(id, (this.sending.get(id) ?? 0) + 1);
+    try {
+      return await this.acting(id, action, recipe, signal);
+    } finally {
+      if (sends) {
+        const left = (this.sending.get(id) ?? 1) - 1;
+        if (left > 0) this.sending.set(id, left);
+        else this.sending.delete(id);
+        this.lookAgain();
+      }
+    }
+  }
+
+  private async acting(
+    id: string,
+    action: CardAction,
+    recipe: string | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<CardActed> {
     const { sent, ...acted } = await this.doing(id, action, recipe, signal);
     // Gone while it was done (deleted, say): nothing more to change.
     if (!this.placeOf(id)) return acted;
@@ -463,12 +601,17 @@ export class CaptureCards {
       this.change(dropCards(this.stack, [id]));
     } else if (sent) {
       // Sent on, it stays for Delete, saying where it went. A run it
-      // followed before is followed no more, unless it is this one, which
-      // may have ended already.
+      // followed before is followed no more, unless it is this one, whose
+      // tool it keeps; how that ended, if it has, is said as the send ends.
       const one = this.followed.get(id);
-      if (one && one.run !== sent.job) this.followed.delete(id);
-      this.change(sentCard(this.stack, id, sent));
-      if (one && one.run === sent.job) this.lookAgain();
+      const kept = one && sent.job !== undefined && one.run === sent.job;
+      if (one && !kept) this.followed.delete(id);
+      this.change(
+        sentCard(this.stack, id, {
+          ...sent,
+          ...(kept && one.tool && { tool: { ...one.tool } }),
+        }),
+      );
     }
     return acted;
   }
@@ -529,13 +672,19 @@ export class CaptureCards {
         // is sent.
         // Not sent after all, it stays as it was.
         const before = this.sentFiles.get(id);
-        if (action !== 'markup') this.sentFiles.set(id, file);
+        const beforePaths = this.sentPaths.get(id);
+        if (action !== 'markup') {
+          this.sentFiles.set(id, file);
+          this.sentPaths.set(id, pathsOf(file));
+        }
         let sent: Awaited<ReturnType<CardLauncher['send']>>;
         try {
           sent = await launcher.send(how, file);
         } catch (error) {
           if (before === undefined) this.sentFiles.delete(id);
           else this.sentFiles.set(id, before);
+          if (beforePaths === undefined) this.sentPaths.delete(id);
+          else this.sentPaths.set(id, beforePaths);
           throw error;
         }
         if (action === 'markup') return { value: {}, effects: sent.effects };
@@ -627,9 +776,13 @@ export class CaptureCards {
     for (const id of [...this.sentFiles.keys(), ...this.followed.keys()]) {
       if (!next.cards.some((card) => card.id === id)) {
         this.sentFiles.delete(id);
+        this.sentPaths.delete(id);
         this.followed.delete(id);
       }
     }
+    // With no card following a capture, nothing need be remembered of what
+    // was looked at.
+    if (this.sentPaths.size === 0) this.considered.clear();
     this.stopWait?.();
     this.stopWait = null;
     const due = nextDue(next);

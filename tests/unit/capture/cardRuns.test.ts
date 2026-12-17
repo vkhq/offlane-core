@@ -5,7 +5,13 @@
 // the launcher's own runs, with a queue and a recipe runner in memory.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -59,8 +65,16 @@ async function setUp() {
   await store.folder();
   const chainEvents = new EventEmitter();
   let chainIds = 0;
+  /** The files each recipe's run was started on, as the runner keeps them,
+   *  and the queue jobs that are steps of one. */
+  const recipeInputs = new Map<string, readonly string[]>();
+  const steps = new Set<string>();
   const chains: QuickChains = {
-    start: () => `chain-${++chainIds}`,
+    start: (_recipe, { paths }) => {
+      const id = `chain-${++chainIds}`;
+      recipeInputs.set(id, paths);
+      return id;
+    },
     cancel: (id) =>
       chainEvents.emit('run-updated', chainView(id, { state: 'cancelled' })),
     on: (event, listener) => chainEvents.on(event, listener),
@@ -68,6 +82,8 @@ async function setUp() {
   const told: QuickRunEvent[] = [];
   const published: CardStack[] = [];
   const trashed: string[] = [];
+  /** Done while a recipe is sent on from a card, as its run starts. */
+  const hooks: { duringRecipe?: () => void } = {};
   let cards: CaptureCards | null = null;
   const launcher = runs({
     chains,
@@ -93,6 +109,7 @@ async function setUp() {
       send: async (how, file) => {
         if (how.to !== 'recipe') return { value: undefined, effects: [] };
         const job = launcher.quick.startRecipe(recipe, { paths: [file] });
+        hooks.duringRecipe?.();
         return { value: { kind: 'done', hide: false, job }, effects: [] };
       },
     }),
@@ -102,6 +119,13 @@ async function setUp() {
       job: (id) => launcher.jobs.get(id),
       outputsOf: (id) => launcher.queue.outputsOf(id),
       recipe: () => undefined,
+      inputsOf: (id) => launcher.inputs.get(id) ?? [],
+      recipeInputsOf: (id) => recipeInputs.get(id) ?? [],
+      stepOfRecipe: (id) => steps.has(id),
+      tool: (id) =>
+        id === 'mute-video'
+          ? { title: 'Mute Video', smaller: false }
+          : undefined,
     },
   });
   // Where the runs go on: the queue and the recipe runner tell the cards
@@ -121,7 +145,20 @@ async function setUp() {
   /** The newest recipe run ends, as the runner says. */
   const endChain = (change: Partial<RecipeRunView>) =>
     chainEvents.emit('run-updated', chainView(`chain-${chainIds}`, change));
-  return { cards, launcher, add, sentOf, told, endChain, trashed };
+  return {
+    cards,
+    launcher,
+    add,
+    sentOf,
+    told,
+    endChain,
+    trashed,
+    published,
+    hooks,
+    chainEvents,
+    recipeInputs,
+    steps,
+  };
 }
 
 const chainView = (
@@ -439,5 +476,145 @@ describe('undone', () => {
     cards.ran({ kind: 'undone', id: 'another', moved: 1, left: 0 });
     cards.ran({ kind: 'undone', id: job, moved: 0, left: 1 });
     assert.deepEqual(sentOf(1), before);
+  });
+});
+
+/** Lets what waits for the current task to end run: a card takes up a run
+ *  started elsewhere once what started it has had its say. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/** A run on the capture started in the tool queue directly, as a tool's
+ *  page in the app starts one. */
+const fromPage = (launcher: ReturnType<typeof runs>, file: string): string => {
+  const [job] = launcher.queue.run('mute-video', {
+    files: [file],
+    links: [],
+    values: {},
+  });
+  return job.id;
+};
+
+describe('a run started elsewhere', () => {
+  test('from a tool’s page in the app, on the capture held: the card takes it up', async () => {
+    const { cards, launcher, add, sentOf } = await setUp();
+    const { one, file } = await add(1);
+    await cards.act(one.id, 'tool');
+    const job = fromPage(launcher, file);
+    await settle();
+    assert.deepEqual(sentOf(1), {
+      to: 'tool',
+      job,
+      tool: { id: 'mute-video', title: 'Mute Video' },
+    });
+    const name = `${path.parse(path.basename(file)).name}-muted.mov`;
+    launcher.end(job, {
+      status: 'done',
+      outputs: [name],
+      savedTo: 'download-folder',
+      savedWhy: 'setting',
+      outputSize: 254_000,
+    });
+    assert.equal(sentOf(1)?.outcome, 'done');
+    assert.equal(
+      sentOf(1)?.note,
+      `Saved as ${name} (254 KB) in the Download Folder.`,
+    );
+  });
+
+  test('named through a link to the capture, the same', async () => {
+    const { cards, launcher, add, sentOf } = await setUp();
+    const { one, file } = await add(1);
+    await cards.act(one.id, 'tool');
+    const link = path.join(root, `link-${++dirs}.png`);
+    symlinkSync(file, link);
+    const job = fromPage(launcher, link);
+    await settle();
+    assert.equal(sentOf(1)?.job, job);
+    launcher.end(job, { status: 'failed', error: 'It has no video.' });
+    assert.equal(sentOf(1)?.outcome, 'failed');
+  });
+
+  test('a job on another file, or a recipe’s own step, isn’t taken up', async () => {
+    const { cards, launcher, add, sentOf, steps } = await setUp();
+    const { one, file } = await add(1);
+    const other = await add(2);
+    await cards.act(one.id, 'tool');
+    const elsewhere = fromPage(launcher, '/v/clip.mov');
+    const notSent = fromPage(launcher, other.file);
+    steps.add(String(launcher.jobs.size));
+    const step = fromPage(launcher, file);
+    await settle();
+    for (const job of [elsewhere, notSent, step]) {
+      launcher.end(job, { status: 'done' });
+    }
+    assert.deepEqual(sentOf(1), { to: 'tool' });
+    assert.equal(sentOf(2), undefined);
+  });
+
+  test('a recipe run from the app on the capture held: the card takes it up', async () => {
+    const { cards, add, sentOf, chainEvents, recipeInputs } = await setUp();
+    const { one, file } = await add(1);
+    await cards.act(one.id, 'tool');
+    recipeInputs.set('app-run', [file]);
+    chainEvents.emit('run-updated', chainView('app-run', { state: 'running' }));
+    await settle();
+    assert.deepEqual(sentOf(1), { to: 'tool', job: 'app-run' });
+    chainEvents.emit(
+      'run-updated',
+      chainView('app-run', {
+        results: ['/Downloads/Capture small.jpg'],
+        saved: [{ savedTo: 'download-folder', savedWhy: 'setting' }],
+        sizes: [254_000],
+      }),
+    );
+    assert.equal(sentOf(1)?.outcome, 'done');
+  });
+
+  test('one the launcher started is its, by the launcher’s id, not taken up again', async () => {
+    const { cards, launcher, add, sentOf } = await setUp();
+    const { one, file } = await add(1);
+    await cards.act(one.id, 'tool');
+    const job = launcher.quick.start({ toolId: 'mute-video', paths: [file] });
+    await settle();
+    assert.equal(sentOf(1)?.job, job);
+  });
+});
+
+describe('sent again', () => {
+  test('with the new run ending as it is sent: never the old `to`, never back to running', async () => {
+    const { cards, launcher, add, sentOf, published, hooks, endChain } =
+      await setUp();
+    const { one, file } = await add(1);
+    // Sent to a tool, run, and done.
+    await cards.act(one.id, 'tool');
+    launcher.quick.start({ toolId: 'mute-video', paths: [file] });
+    launcher.end('0', { status: 'done' });
+    assert.equal(sentOf(1)?.outcome, 'done');
+    const told = published.length;
+    // Sent again, to a recipe, whose run ends before the send is done.
+    hooks.duringRecipe = () =>
+      endChain({
+        results: ['/Downloads/Capture small.jpg'],
+        saved: [{ savedTo: 'download-folder', savedWhy: 'setting' }],
+        sizes: [254_000],
+      });
+    await cards.act(one.id, 'recipe', RECIPE);
+    const job = sentOf(1)?.job;
+    assert.ok(job);
+    // The faces were never told the tool's `to` with the recipe's run, nor
+    // the recipe's run as running once it had ended.
+    for (const stack of published.slice(told)) {
+      const sent = stack.cards.find(({ id }) => id === one.id)?.sent;
+      if (sent?.job === job) assert.equal(sent.to, 'recipe');
+    }
+    assert.deepEqual(sentOf(1), {
+      to: 'recipe',
+      job,
+      outcome: 'done',
+      results: ['Capture small.jpg'],
+      savedTo: 'download-folder',
+      savedWhy: 'setting',
+      note: 'Saved as Capture small.jpg (254 KB) in the Download Folder.',
+    });
   });
 });

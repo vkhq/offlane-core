@@ -39,7 +39,10 @@ export const MAX_PINS = 8;
  * Where a card's capture was sent: held in the launcher for a tool, or run
  * through a recipe, with the run it started once it has (a recipe asking
  * its options first starts none until they are given, and a capture held
- * starts none until a tool is chosen for it). A run of one tool names it.
+ * starts none until a tool is chosen for it). `job` is the launcher's id
+ * for the run, or for one started elsewhere on the capture (a tool's page
+ * in the app, say), the tool queue's job or the recipe runner's run. A run
+ * of one tool names it.
  * Once that run has ended, `outcome` says how, with the names of the files
  * it saved (never their folder), where they were saved and why where every
  * one shares that, and the line the launcher says of it. `undone` says

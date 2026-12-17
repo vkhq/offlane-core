@@ -1726,6 +1726,18 @@ export function composeCore(options: ComposeOptions): Core {
       job: (id) => tools.list().find((job) => job.id === id),
       outputsOf: (id) => tools.outputsOf(id),
       recipe: (id) => launcher?.recipeRuns.get(id) ?? undefined,
+      inputsOf: (id) => tools.inputsOf(id),
+      recipeInputsOf: (id) => launcher?.recipeRuns.inputsOf(id) ?? [],
+      stepOfRecipe: (id) => launcher?.recipeRuns.ownsJob(id) ?? false,
+      tool: (toolId) => {
+        const title = toolModules.names.get(toolId);
+        return title === undefined
+          ? undefined
+          : {
+              title,
+              smaller: toolModules.launches.get(toolId)?.action === 'Compress',
+            };
+      },
     },
   });
   // A card's mistake never reaches the queue's own update.

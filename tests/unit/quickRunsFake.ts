@@ -24,6 +24,8 @@ const options = {
 export function runs(more: Partial<QuickDeps> = {}) {
   const events = new EventEmitter();
   const jobs = new Map<string, ToolJob>();
+  /** The paths each job runs on, as a queue keeps them. */
+  const inputs = new Map<string, string[]>();
   const cancelled: string[] = [];
   const started: { toolId: string; files: string[]; values: unknown }[] = [];
   const clock = { now: 1_000_000 };
@@ -50,6 +52,7 @@ export function runs(more: Partial<QuickDeps> = {}) {
           createdAt: 0,
         };
         jobs.set(job.id, job);
+        inputs.set(job.id, [file]);
         events.emit('job-updated', job);
         return job;
       });
@@ -83,6 +86,7 @@ export function runs(more: Partial<QuickDeps> = {}) {
     quick,
     queue,
     jobs,
+    inputs,
     events,
     end,
     cancelled,
