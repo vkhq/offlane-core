@@ -713,6 +713,17 @@ function setUp({
     form: null,
   };
   const pushed: DetailView[] = [];
+  // Everything else here answers at once, but the shelf's file is on a real
+  // disk, which a busy machine can keep waiting for any number of turns.
+  // What the feature asks of it is remembered until it ends, so the tests
+  // wait for that and not for a count of turns.
+  const onDisk = new Set<Promise<unknown>>();
+  const track = <T>(work: Promise<T>): Promise<T> => {
+    onDisk.add(work);
+    const done = () => onDisk.delete(work);
+    work.then(done, done);
+    return work;
+  };
   const shelf = new ShelfFeature({
     native: () => native,
     trusted: (ask) => {
@@ -729,7 +740,11 @@ function setUp({
         return { kind: 'push', viewId: 'f', view };
       },
     },
-    file,
+    file: {
+      read: () => track(file.read()),
+      write: (kept) => track(file.write(kept)),
+      remove: () => track(file.remove()),
+    },
     openApp: async (where) => {
       mac.opened.push(where);
       const bundleId = [...mac.installed.keys()].find((id) =>
@@ -752,12 +767,16 @@ function setUp({
       clock.now += ms;
     },
   });
-  /** Lets what goes on after an answer finish. */
+  /** Lets what goes on after an answer finish: each turn lets the fakes
+   *  answer, and while work is still under way it can only be waiting on
+   *  the disk, so that is waited for, however long it takes. */
   const settled = async () => {
-    for (let n = 0; n < 5000 && shelf.underWay(); n += 1) {
+    for (;;) {
       await new Promise((resolve) => setImmediate(resolve));
+      if (!shelf.underWay()) return;
+      assert.ok(onDisk.size > 0, 'under way, but waiting on nothing');
+      await Promise.allSettled(onDisk);
     }
-    assert.equal(shelf.underWay(), null);
   };
   /** Shelves, asked for twice. */
   const shelveTwice = async (): Promise<RunResult> => {
