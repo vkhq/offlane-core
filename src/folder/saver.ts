@@ -165,6 +165,7 @@ import {
   migrateFolder,
   putBack,
   type StepHook,
+  type SwapFinished,
 } from './migrate';
 import { type Migration, MIGRATIONS } from './migrations';
 import { readNote, removeNote, writeNote } from './noteFile';
@@ -1295,6 +1296,18 @@ export class FolderSaver {
     await this.#writer.save(`${SUPPORT}/${SUPPORT_FILES.folder}`, text);
   }
 
+  /** Finishes a swap a stop left, from its list; with `listedOnly`
+   *  false, also clears away what was left without one. */
+  #finishSwap(listedOnly: boolean): Promise<SwapFinished> {
+    return finishSwap(this.#deps.root, {
+      ...(this.#deps.folderId !== undefined && {
+        folderId: this.#deps.folderId,
+      }),
+      ...(this.#deps.migrateStep && { step: this.#deps.migrateStep }),
+      listedOnly,
+    });
+  }
+
   async #thisMac(): Promise<string> {
     this.#macId ??= await this.#deps.macId();
     return this.#macId;
@@ -1307,13 +1320,11 @@ export class FolderSaver {
     this.#cancelLook = null;
     this.#migration = null;
     // A swap a stop left half-done is finished before anything reads the
-    // folder; one that can't be is never guessed at.
-    const swap = await finishSwap(this.#deps.root, {
-      ...(this.#deps.folderId !== undefined && {
-        folderId: this.#deps.folderId,
-      }),
-      ...(this.#deps.migrateStep && { step: this.#deps.migrateStep }),
-    });
+    // folder; one that can't be is never guessed at. Only a listed swap is
+    // finished here, by whichever Mac looks: what is there without a list
+    // may be an update another Mac is making, and is cleared away only
+    // once the folder is known to be this Mac's.
+    const swap = await this.#finishSwap(true);
     if (swap === 'stuck') return this.#setState('damaged');
     await dropOldBefore(this.#deps.notes, this.#clock.now()).catch(() =>
       this.#log('Old copies of the Offlane folder couldn’t be deleted.'),
@@ -1369,6 +1380,9 @@ export class FolderSaver {
       return this.#setState('elsewhere');
     }
     if (use.action === 'offer-restore') return this.#setState('restore');
+    if ((await this.#finishSwap(false)) === 'stuck') {
+      return this.#setState('damaged');
+    }
     const kept = await beforeFor(
       this.#deps.notes,
       own.file.id,

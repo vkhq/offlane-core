@@ -568,6 +568,44 @@ describe('stopped or failing at the worst moment', () => {
     assert.deepEqual((await readdir(root)).sort(), ['data', 'support']);
   });
 
+  test('two Macs finishing the same written swap at once come to the same folder', async () => {
+    const reference = await madeOnce();
+    for (const at of ['move-aside', 'move-in', 'write-version'] as const) {
+      await rm(root, { recursive: true });
+      await rm(notes, { recursive: true });
+      await mkdir(notes);
+      await makeFolder(root, {
+        writtenBy: '1.0.0',
+        now: () => NOW,
+        id: folderId,
+      });
+      await fill();
+      // Stopped with the list written, just before `at`.
+      const stopped = await migrateFolder(
+        await deps(4, {
+          step: (op) => {
+            if (op === at) throw new Error('Stopped here.');
+          },
+        }),
+      );
+      assert.equal(stopped.ok, false, at);
+      assert.equal(await exists(path.join(root, SWAP_LIST)), true, at);
+      // Both take each step together; one of them doesn't use the folder,
+      // and only finishes what the list says.
+      const together = async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+      };
+      const both = await Promise.all([
+        finishSwap(root, { folderId, step: together }),
+        finishSwap(root, { folderId, step: together, listedOnly: true }),
+      ]);
+      for (const each of both) assert.notEqual(each, 'stuck', at);
+      // The next look clears what is left, and the folder is the same.
+      assert.notEqual(await finishSwap(root, { folderId }), 'stuck', at);
+      assert.deepEqual(await tree(root), reference, at);
+    }
+  });
+
   test('a half-made copy, and a list half written, are cleared away', async () => {
     await fill();
     const original = await exactly(root);
@@ -993,6 +1031,79 @@ describe('the folder’s owner updates it as it opens it', () => {
     assert.equal(saver.status().migration?.state, 'waiting');
     assert.deepEqual(await exactly(root), before);
     assert.deepEqual(await listBefore(notes), []);
+  });
+
+  test('an update another Mac is making is never cleared away from this one', async () => {
+    await fill();
+    const own = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+    await writeFile(
+      support('folder.json'),
+      JSON.stringify({
+        ...own,
+        [USED_BY]: '16fd2706-8baf-433b-82eb-8c7fada847da',
+      }),
+    );
+    // The other Mac is part of the way through copying `support` for its
+    // update, with no list written yet.
+    await mkdir(path.join(root, STAGED, 'quicklinks'), { recursive: true });
+    await writeFile(path.join(root, STAGED, 'quicklinks', 'q.json'), '{}');
+    await mkdir(path.join(root, `${STAGED}-2`));
+    const before = await exactly(root);
+    const saver = await owner(MADE_UP);
+    await saver.start();
+    assert.equal(saver.status().state, 'elsewhere');
+    assert.deepEqual(await exactly(root), before);
+    await saver.stop();
+  });
+
+  test('put back keeps which Mac uses the folder, and a password set since', async () => {
+    await fill();
+    const first = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+    assert.equal(first[KEY_LOCK], undefined);
+    assert.deepEqual(await migrateFolder(await deps(4)), {
+      ok: true,
+      version: 4,
+    });
+    // Since the update, another Mac took the folder on, and a password
+    // was set.
+    const other = '16fd2706-8baf-433b-82eb-8c7fada847da';
+    const lock = await lockFolderKey(KEY, 'a later password', folderId, 10);
+    const now = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+    await writeFile(
+      support('folder.json'),
+      JSON.stringify({ ...now, [USED_BY]: other, [KEY_LOCK]: lock }),
+    );
+    const put = await putBack({
+      root,
+      notes,
+      folderId,
+      version: 4,
+      now: () => NOW + 1000,
+      stopped: () => false,
+    });
+    assert.deepEqual(put, { ok: true, version: 1 });
+    assert.equal((await versionOf())?.version, 1);
+    const after = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+    assert.equal(after.id, folderId);
+    assert.equal(after[USED_BY], other);
+    assert.deepEqual(after[KEY_LOCK], lock);
+
+    // And a password taken away since isn't put back either.
+    await migrateFolder(await deps(4));
+    const locked = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+    delete locked[KEY_LOCK];
+    await writeFile(support('folder.json'), JSON.stringify(locked));
+    await putBack({
+      root,
+      notes,
+      folderId,
+      version: 4,
+      now: () => NOW + 2000,
+      stopped: () => false,
+    });
+    const last = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+    assert.equal(last[KEY_LOCK], undefined);
+    assert.equal(last[USED_BY], other);
   });
 
   test('put back, it isn’t updated again until Try Again', async () => {

@@ -37,7 +37,8 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 
-import { SUPPORT } from '../../shared/folder/layout';
+import { SUPPORT, SUPPORT_FILES } from '../../shared/folder/layout';
+import { KEY_LOCK, USED_BY } from '../../shared/folder/saving';
 import {
   ASIDE,
   type BeforeAbout,
@@ -286,16 +287,23 @@ export type SwapFinished =
  * anything else reads the folder. A folder that isn't there is left for
  * whoever reads it next to find away. `folderId`, where known, must be the
  * list's: one written in another folder's place is never acted on.
+ *
+ * With `listedOnly`, only a swap whose list is written is finished, and
+ * nothing is cleared away. Each step of a listed swap comes to the same
+ * whichever Mac takes it, so any Mac may, even one that doesn't use the
+ * folder; but what is there without a list may be an update another Mac
+ * is still making, so it is cleared only by the Mac that uses the folder.
  */
 export async function finishSwap(
   root: string,
-  options: { folderId?: string; step?: StepHook } = {},
+  options: { folderId?: string; step?: StepHook; listedOnly?: boolean } = {},
 ): Promise<SwapFinished> {
   const step = options.step ?? (() => {});
   if ((await kindAt(root).catch(() => 'missing' as const)) !== 'folder') {
     return 'nothing';
   }
   const text = await readNote(root, SWAP_LIST, MAX_SWAP_LIST_BYTES);
+  if (text === null && options.listedOnly) return 'nothing';
   let list: SwapList | null = null;
   if (text !== null) {
     try {
@@ -330,6 +338,9 @@ export async function finishSwap(
       staged: hasStaged,
       aside: hasAside,
     });
+    if (options.listedOnly && (next === 'nothing' || next === 'clear')) {
+      return finished ? 'finished' : 'nothing';
+    }
     switch (next) {
       case 'nothing':
         await clearLeftovers(root);
@@ -348,11 +359,11 @@ export async function finishSwap(
         continue;
       case 'move-aside':
         await step('move-aside');
-        await rename(support, aside);
+        await renameUnlessTaken(support, aside);
         continue;
       case 'move-in':
         await step('move-in');
-        await rename(staged, support);
+        await renameUnlessTaken(staged, support);
         continue;
       case 'write-version': {
         const done = list as SwapList;
@@ -372,8 +383,33 @@ export async function finishSwap(
         continue;
       }
       case 'stuck':
+        // Another Mac finishing the same swap may have taken its last
+        // steps meanwhile: with its list gone, the swap is over.
+        if (
+          list &&
+          (await kindAt(root).catch(() => 'missing')) === 'folder' &&
+          (await kindAt(path.join(root, SWAP_LIST)).catch(() => 'other')) ===
+            'missing'
+        ) {
+          list = null;
+          finished = true;
+          continue;
+        }
         return 'stuck';
     }
+  }
+}
+
+/** Takes one step of a listed swap. Where what it moves is gone and is
+ *  where it goes, another Mac finishing the same swap took the step first,
+ *  and the swap goes on from what is there now; where neither is there,
+ *  the folder is away, and that is said. */
+async function renameUnlessTaken(from: string, to: string): Promise<void> {
+  try {
+    await rename(from, to);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if ((await kindAt(to).catch(() => 'missing')) !== 'folder') throw error;
   }
 }
 
@@ -640,6 +676,37 @@ async function swapIn(
 
 // ---- Putting back
 
+/** The most the folder's own file may hold, read to put a copy back. */
+const MAX_OWN_FILE_BYTES = 1024 * 1024;
+
+/**
+ * Gives the copy being put back the folder's own file's use and password
+ * as they are now, not as they were before the update: putting back what
+ * the folder held never undoes which Mac took it on since, or a password
+ * set since. Everything else of the file is the copy's.
+ */
+async function keepUseAndPassword(support: string, staged: string) {
+  const read = async (dir: string) => {
+    const text = await readNote(dir, SUPPORT_FILES.folder, MAX_OWN_FILE_BYTES);
+    const value: unknown = text === null ? null : JSON.parse(text);
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new NotMade('The folder’s own file can’t be read.');
+    }
+    return value as Record<string, unknown>;
+  };
+  const now = await read(support);
+  const kept = await read(staged);
+  for (const name of [USED_BY, KEY_LOCK]) {
+    if (Object.hasOwn(now, name)) kept[name] = now[name];
+    else delete kept[name];
+  }
+  await writeNote(
+    staged,
+    SUPPORT_FILES.folder,
+    `${JSON.stringify(kept, null, 2)}\n`,
+  );
+}
+
 export interface PutBackDeps {
   root: string;
   notes: string;
@@ -689,6 +756,7 @@ export async function putBack(deps: PutBackDeps): Promise<MigrateResult> {
     const copied = await copyFolder(from, staged, { stopped: deps.stopped });
     if (copied.left > 0) throw new NotMade('Something can’t be copied.');
     await keepRunnable(from, staged);
+    await keepUseAndPassword(path.join(deps.root, SUPPORT), staged);
     await step('check');
     await readBack(staged);
     if (deps.stopped()) throw new NotMade('Stopped.');
