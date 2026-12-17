@@ -18,6 +18,7 @@ import { after, describe, test } from 'node:test';
 import type { CallContext } from '../../src/api/method';
 import { Registry } from '../../src/api/registry';
 import {
+  endedDetail,
   QuickRuns,
   SOME_SAVED_AWAY,
 } from '../../src/launcher/features/quickrun';
@@ -296,8 +297,19 @@ const before = (answer: SaveTargets<unknown>): SavedPlace[] =>
     ...(why && { savedWhy: why }),
   }));
 
-/** The line under a card's detail, if it has one. */
-const lineOf = (card: QuickJob) => card.detail.split('\n')[1] ?? null;
+/** The line that says where a card's results went and why, if it has
+ *  one: always its first, above what it saved. */
+const lineOf = (card: Pick<QuickJob, 'detail'>) =>
+  card.detail.includes('\n') ? card.detail.split('\n')[0] : null;
+
+const CAPTURE_LINE =
+  'Saved in your Download Folder: Offlane deletes captures later, with what is beside them.';
+const RECORDING_LINE =
+  'Saved in your Download Folder: Offlane keeps the recording only a while.';
+const UNWRITABLE_LINE =
+  'Saved in your Download Folder: Offlane can’t save in that folder.';
+const SPLIT_LINE =
+  'Saved in your Download Folder: the files are in different folders.';
 
 describe('the line said of a result saved away from its original', () => {
   test('one plain sentence for each reason worth saying', () => {
@@ -607,6 +619,77 @@ describe('a recipe’s finished run', () => {
   });
 });
 
+describe('a finished card’s detail, with a long name', () => {
+  const long = `${'Quarterly report for the whole of the north region '.repeat(5)}final.pdf`;
+  /** The detail of one job that saved `long`, with its note. */
+  const detail = (place: SavedPlace, note?: string) =>
+    endedDetail({
+      jobs: [
+        {
+          id: '1',
+          toolId: 'compress-pdf',
+          input: 'in.pdf',
+          status: 'done',
+          progress: 100,
+          outputs: [long],
+          inputSize: 2000,
+          outputSize: 1000,
+          createdAt: 0,
+          ...(note && { note }),
+        },
+      ],
+      outputs: [path.join('/out', long)],
+      saved: [place],
+      smaller: true,
+    }).detail;
+
+  const away: [SaveWhy, string, string?][] = [
+    ['link', 'Saved in your Download Folder: a link has no folder.'],
+    ['download', 'Saved in your Download Folder: the download is there.'],
+    [
+      'pasted',
+      'Saved in your Download Folder: the original is in a temporary folder.',
+    ],
+    ['capture', CAPTURE_LINE, CLEARED_NOTE],
+    ['recording', RECORDING_LINE],
+    ['recording', RECORDING_LINE, CLEARED_NOTE],
+    ['unwritable', UNWRITABLE_LINE, UNWRITABLE_NOTE],
+    ['split', SPLIT_LINE, SPLIT_NOTE],
+  ];
+  for (const [savedWhy, line, note] of away) {
+    test(`${savedWhy}${note ? ', with its note' : ''}: where and why come first`, () => {
+      const said = detail({ savedTo: 'download-folder', savedWhy }, note);
+      assert.equal(said, `${line}\nSaved as ${long} (1.0 KB, 50% smaller).`);
+    });
+  }
+
+  test('what else a note says follows the name', () => {
+    assert.equal(
+      detail(
+        { savedTo: 'download-folder', savedWhy: 'unwritable' },
+        `${UNWRITABLE_NOTE} Saved as PNG.`,
+      ),
+      `${UNWRITABLE_LINE}\nSaved as ${long} (1.0 KB, 50% smaller). Saved as PNG.`,
+    );
+  });
+
+  test('beside the original, or in place, the card is as it was', () => {
+    for (const place of [
+      { savedTo: 'beside' },
+      { savedTo: 'beside', savedWhy: 'in-place' },
+    ] as const) {
+      assert.equal(detail(place), `Saved as ${long} (1.0 KB, 50% smaller).`);
+    }
+  });
+
+  test('where Save Results put it, the folder is named after the name', () => {
+    assert.equal(
+      detail({ savedTo: 'download-folder', savedWhy: 'setting' }),
+      `Saved as ${long} (1.0 KB, 50% smaller) in the Download Folder.`,
+    );
+  });
+});
+
 describe('a launcher run’s card', () => {
   /** Holds `files`, asks where ↵ on Compress Video would save them, runs
    *  it as ↵ does, and gives what was said before and the card after. */
@@ -633,9 +716,8 @@ describe('a launcher run’s card', () => {
     place: SavePlace;
     input: (w: World) => string;
     said: SavedPlace;
-    /** The line under its detail, or the note that already says it. */
+    /** The line above what it saved, saying where and why. */
     line: string | null;
-    note?: string;
   }[] = [
     {
       name: 'beside its original',
@@ -663,52 +745,72 @@ describe('a launcher run’s card', () => {
       place: 'beside',
       input: (w) => w.file(w.temp, 'Recording.mov'),
       said: { savedTo: 'download-folder', savedWhy: 'recording' },
-      line: 'Saved in your Download Folder: Offlane keeps the recording only a while.',
+      line: RECORDING_LINE,
     },
     {
-      name: 'a capture, whose note says it already',
+      name: 'a capture, whose note would say it too',
       place: 'beside',
       input: (w) => w.file(w.captures, 'Screenshot.png'),
       said: { savedTo: 'download-folder', savedWhy: 'capture' },
-      line: null,
-      note: CLEARED_NOTE,
+      line: CAPTURE_LINE,
     },
     {
-      name: 'a screen recording, whose note says it already',
+      name: 'a screen recording, whose note would say it too',
       place: 'beside',
       input: (w) => w.file(w.captures, 'Screen Recording.mov'),
       said: { savedTo: 'download-folder', savedWhy: 'recording' },
-      line: null,
-      note: CLEARED_NOTE,
+      line: RECORDING_LINE,
     },
     {
-      name: 'a folder that can’t be saved in, whose note says it already',
+      name: 'a folder that can’t be saved in, whose note would say it too',
       place: 'beside',
       input: (w) => w.file(w.locked, 'a.mov'),
       said: { savedTo: 'download-folder', savedWhy: 'unwritable' },
-      line: null,
-      note: UNWRITABLE_NOTE,
+      line: UNWRITABLE_LINE,
     },
   ];
 
-  for (const { name, place, input, said, line, note } of cases) {
+  for (const { name, place, input, said, line } of cases) {
     test(`${name}: says where, as was said before it ran`, async () => {
       const w = world(place);
       const { before, card } = await heldRun(w, [input(w)]);
       assert.equal(card.state, 'done');
       assert.deepEqual(before, [said]);
       assert.deepEqual(card.saved, [said]);
-      // The card's own line is kept, first.
-      assert.match(card.detail, /^Saved as /);
       assert.equal(lineOf(card), line);
-      if (note) {
-        const where = note.slice('Saved'.length, -1);
-        assert.ok(card.detail.includes(where), card.detail);
-        // Said once.
+      // What it saved follows, on the card's own line.
+      assert.match(card.detail.split('\n').at(-1) ?? '', /^Saved as /);
+      // Where it went is said once, whatever its note said too.
+      if (line) {
         assert.equal(card.detail.split('Download Folder').length, 2);
+        assert.ok(!card.detail.includes(CLEARED_NOTE), card.detail);
+        assert.ok(!card.detail.includes(UNWRITABLE_NOTE), card.detail);
       }
     });
   }
+
+  test('a long name never hides where and why: they come first', async () => {
+    const long = `${'A very long name for a scanned document '.repeat(6)}`;
+    for (const { name, place, input, line } of cases) {
+      const w = world(place);
+      const file = input(w);
+      const renamed = path.join(
+        path.dirname(file),
+        `${long}${path.extname(file)}`,
+      );
+      writeFileSync(renamed, 'long');
+      const { card } = await heldRun(w, [renamed]);
+      const [top] = card.detail.split('\n');
+      if (line) {
+        assert.equal(top, line, name);
+        assert.ok(!top.includes(long), name);
+      } else {
+        // Beside the original, or where Save Results put it: as it was.
+        assert.match(top, /^Saved as A very long name/, name);
+        assert.ok(!card.detail.includes('\n'), name);
+      }
+    }
+  });
 
   test('saving once the other way, with ⌘K, is said as it was before', async () => {
     const w = world('folder');
@@ -729,7 +831,7 @@ describe('a launcher run’s card', () => {
       w.file(w.temp, 'a.png'),
       w.file(w.temp, 'b.png'),
     ]);
-    assert.match(card.detail.split('\n')[0], /^All saved/);
+    assert.match(card.detail.split('\n')[1], /^All saved/);
     assert.equal(
       lineOf(card),
       'Saved in your Download Folder: the original is in a temporary folder.',
@@ -759,7 +861,7 @@ describe('a launcher run’s card', () => {
     assert.ok(!card.detail.includes('\n'));
   });
 
-  test('files in different folders, taken together: said by its note alone', async () => {
+  test('files in different folders, taken together: said once, first', async () => {
     const w = world('beside');
     const files = [w.file(w.inbox, 'a.txt'), w.file(w.other, 'b.txt')];
     const asked = w.queue
@@ -772,8 +874,8 @@ describe('a launcher run’s card', () => {
     const said = { savedTo: 'download-folder', savedWhy: 'split' };
     assert.deepEqual(asked, [said, said]);
     assert.deepEqual(card.saved, [said]);
-    assert.ok(card.detail.includes(SPLIT_NOTE.slice('Saved'.length, -1)));
-    assert.equal(lineOf(card), null);
+    assert.equal(lineOf(card), SPLIT_LINE);
+    assert.ok(!card.detail.includes(SPLIT_NOTE), card.detail);
   });
 
   test('a recipe run from the launcher says where, as was said before', async () => {
@@ -808,7 +910,7 @@ describe('a launcher run’s card', () => {
     assert.deepEqual(card.saved, [
       { savedTo: 'download-folder', savedWhy: 'capture' },
     ]);
-    assert.equal(lineOf(card), null);
+    assert.equal(lineOf(card), CAPTURE_LINE);
     assert.equal(card.detail.split('Download Folder').length, 2);
   });
 

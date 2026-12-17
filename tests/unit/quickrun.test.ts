@@ -1169,7 +1169,7 @@ describe('what was saved, in size', () => {
       'All saved in the Download Folder: 2 files, 2.0 KB.',
     );
     // Beside the original, nothing more is said; for another reason, the
-    // reason's own line says where.
+    // reason's own line says where, first, so a long name never hides it.
     const beside = setup({ open: true });
     beside.quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
     beside.end('0', { status: 'done', savedTo: 'beside' });
@@ -1183,7 +1183,7 @@ describe('what was saved, in size', () => {
     });
     assert.equal(
       link.quick.list()[0].detail,
-      'Saved as 0-muted.mov.\nSaved in your Download Folder: a link has no folder.',
+      'Saved in your Download Folder: a link has no folder.\nSaved as 0-muted.mov.',
     );
   });
 

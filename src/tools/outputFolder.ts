@@ -48,6 +48,14 @@ export function savedWithNote(saved: string, note?: string): string {
   return [`${saved}${where.slice('Saved'.length)}`, ...rest].join(' ');
 }
 
+/** A run's note less what it says of where its results went, when that is
+ *  said on a line of its own; none if nothing else is left. */
+export function withoutWhere(note?: string): string | undefined {
+  let rest = note ?? '';
+  for (const said of FOLDER_NOTES) rest = rest.split(said).join(' ');
+  return rest.replace(/\s+/g, ' ').trim() || undefined;
+}
+
 /**
  * Why results go to the save folder rather than beside their file: the
  * person's choice; a link, which has no folder; a file Offlane keeps for

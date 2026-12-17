@@ -64,6 +64,7 @@ import {
   type SavePlace,
   savedWithNote,
   saysWhere,
+  withoutWhere,
 } from '../../tools/outputFolder';
 import type { QuickRecord } from './quickHistory';
 
@@ -1333,8 +1334,26 @@ export function endedDetail({ jobs, outputs, saved, smaller }: RunEnd): {
   // Saved in the save folder because Save Results says so: the folder is
   // named, as nothing else says where the files went.
   const folderSaid = bySetting(saved) ? ` in the ${SAVE_FOLDER_NAME}` : '';
+  // Saved away from the originals for a reason worth saying: where and why
+  // come first, so a card cut short by a long name still says them.
+  const away = savedAwaySaid(saved);
   if (jobs.length === 1) {
     const [only] = jobs;
+    if (away && outputs.length > 0) {
+      return {
+        state: 'done',
+        // Its note's own word of where they went is said by the line, once.
+        detail: withLine(
+          away,
+          [
+            `Saved as ${outputs.map((file) => path.basename(file)).join(', ')}${sizes ? ` (${sizes})` : ''}.`,
+            withoutWhere(only.note),
+          ]
+            .filter(Boolean)
+            .join(' '),
+        ),
+      };
+    }
     return {
       state: 'done',
       // A run can end with nothing to save (already as small as it gets),
@@ -1347,23 +1366,22 @@ export function endedDetail({ jobs, outputs, saved, smaller }: RunEnd): {
               only.note,
             )
           : (only.note ?? ''),
-        saysWhere(only.note) ? null : savedAwaySaid(saved),
+        saysWhere(only.note) ? null : away,
       ),
     };
   }
+  const said = first
+    ? `${failed.length} failed. ${why}`
+    : outputs.length > 0
+      ? sizes
+        ? `All saved${folderSaid}: ${sizes}.`
+        : `All saved${folderSaid}.`
+      : 'Nothing needed saving.';
   return {
     state: 'done',
-    // No job's note is shown here, so where they went is always said.
-    detail: withLine(
-      first
-        ? `${failed.length} failed. ${why}`
-        : outputs.length > 0
-          ? sizes
-            ? `All saved${folderSaid}: ${sizes}.`
-            : `All saved${folderSaid}.`
-          : 'Nothing needed saving.',
-      savedAwaySaid(saved),
-    ),
+    // No job's note is shown here, so where they went is always said, and
+    // first, as a failure's name can be long.
+    detail: away ? withLine(away, said) : said,
   };
 }
 
