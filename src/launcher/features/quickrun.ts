@@ -135,16 +135,26 @@ export interface QuickDeps {
   now?: () => number;
   /** A tool's title, as the person knows it: "Compress Video". */
   titleOf?: (toolId: string) => string | undefined;
-  /** Told of each run as it starts and as it ends, whether or not the
-   *  launcher shows it: the capture cards follow those run on captures. */
+  /** Told of each run as it starts, and as what it made is undone,
+   *  whether or not the launcher shows it: the capture cards follow those
+   *  run on captures. */
   told?: (event: QuickRunEvent) => void;
 }
 
 /**
- * A run as it starts, by its id here: the files it runs on and, for one of
- * a single tool, that tool. And as it ends: how, what it made, where each
- * was saved and why (when that is known of every one), and the line its
- * card says of it. One whose every job was cancelled ends `cancelled`.
+ * What a run here is made of, to follow it where it runs rather than here,
+ * where it may be forgotten while it goes on: the tool queue's jobs, and
+ * whether its tool makes files smaller (as its line then says by how
+ * much), or the recipe runner's run.
+ */
+export type QuickFollow =
+  | { jobs: readonly string[]; smaller: boolean }
+  | { recipe: string };
+
+/**
+ * A run as it starts, by its id here: the files it runs on, for one of a
+ * single tool that tool, and what to follow to learn how it ends. And
+ * what it made moved to the Trash by Undo, as many as were and were left.
  */
 export type QuickRunEvent =
   | {
@@ -152,15 +162,9 @@ export type QuickRunEvent =
       id: string;
       paths: readonly string[];
       tool?: { id: string; title: string };
+      follow: QuickFollow;
     }
-  | {
-      kind: 'ended';
-      id: string;
-      state: 'done' | 'failed' | 'cancelled';
-      outputs: readonly string[];
-      saved?: readonly SavedPlace[];
-      detail: string;
-    };
+  | { kind: 'undone'; id: string; moved: number; left: number };
 
 /** What to start: a tool, on files main holds, with one of its choices. */
 export interface QuickStart {
@@ -429,6 +433,10 @@ export class QuickRuns {
       id: batch.id,
       paths: [...paths],
       ...(title && { tool: { id: toolId, title } }),
+      follow: {
+        jobs: jobs.map(({ id }) => id),
+        smaller: launch.action === 'Compress',
+      },
     });
     return batch.id;
   }
@@ -758,7 +766,12 @@ export class QuickRuns {
     this.keepFew();
     this.deps.changed();
     // Several tools, one after another: no one tool is named.
-    this.tell({ kind: 'started', id: batch.id, paths: [...paths] });
+    this.tell({
+      kind: 'started',
+      id: batch.id,
+      paths: [...paths],
+      follow: { recipe: runId },
+    });
     return batch.id;
   }
 
@@ -768,42 +781,9 @@ export class QuickRuns {
     const batch = this.batchOf(run.id);
     const job = batch?.jobs.get(run.id);
     if (!batch || !job) return;
-    const [failed] = run.failed;
-    const status: ToolJob['status'] =
-      run.state === 'running'
-        ? 'running'
-        : run.state === 'cancelled'
-          ? 'cancelled'
-          : run.results.length > 0 || !failed
-            ? 'done'
-            : 'failed';
-    // Why the results were saved where they were, then what failed: where
-    // they went is said first, so a line cut short still says it.
-    const note =
-      [
-        status === 'done' ? run.note : undefined,
-        failed && status === 'done'
-          ? `${filesOf(run.failed.length)} failed. ${failed.file}: ${failed.error}`
-          : undefined,
-      ]
-        .filter(Boolean)
-        .join(' ') || undefined;
-    // How large what it saved is, as a tool's own run says it.
-    const sizes =
-      run.sizes?.length === run.results.length && run.results.length > 0
-        ? run.sizes
-        : undefined;
-    batch.jobs.set(run.id, {
-      ...job,
-      status,
-      progress: status === 'running' ? run.progress : null,
-      outputs: run.results.map((file) => path.basename(file)),
-      ...(sizes && {
-        outputSize: sizes.reduce((total, size) => total + size, 0),
-      }),
-      ...(status === 'failed' && { error: failed?.error }),
-      ...(note && { note }),
-    });
+    const updated = recipeRunJob(run, job);
+    batch.jobs.set(run.id, updated);
+    const { status } = updated;
     if (status === 'running') return this.deps.changed();
     batch.outputs.push(...run.results);
     batch.saved.push(...run.results.map((_, at) => run.saved?.[at]));
@@ -1013,7 +993,9 @@ export class QuickRuns {
       return undoNote(0, batch.outputs.length);
     }
     this.drop(batch);
-    return undoNote(moved, batch.outputs.length - moved);
+    const left = batch.outputs.length - moved;
+    this.tell({ kind: 'undone', id: batch.id, moved, left });
+    return undoNote(moved, left);
   }
 
   /** Moves to the Trash those of `folders` that are now empty. */
@@ -1033,37 +1015,19 @@ export class QuickRuns {
     batch.waiting.delete(jobId);
     if (batch.waiting.size > 0) return this.deps.changed();
     // Nothing left but what was cancelled, on purpose.
-    if (endedOf(batch).length === 0) {
-      this.drop(batch);
-      this.tell({
-        kind: 'ended',
-        id: batch.id,
-        state: 'cancelled',
-        outputs: [],
-        detail: 'Cancelled',
-      });
-      return;
-    }
+    if (endedOf(batch).length === 0) return this.drop(batch);
     batch.ended = true;
     batch.endedAt = (this.deps.now ?? Date.now)();
-    const shown = show(batch);
     if (!this.deps.visible()) {
+      const { title, detail } = show(batch);
       this.deps.notify({
-        title: shown.title,
-        body: shown.detail,
+        title,
+        body: detail,
         outputs: [...batch.outputs],
         ms: batch.endedAt - batch.startedAt,
       });
     }
     this.deps.changed();
-    this.tell({
-      kind: 'ended',
-      id: batch.id,
-      state: shown.state === 'failed' ? 'failed' : 'done',
-      outputs: [...batch.outputs],
-      ...(shown.saved && { saved: shown.saved }),
-      detail: shown.detail,
-    });
   }
 
   /** Tells whoever follows runs of one: a listener's mistake changes
@@ -1075,6 +1039,50 @@ export class QuickRuns {
       console.error('[launcher] A run’s news wasn’t passed on:', error);
     }
   }
+}
+
+/**
+ * A recipe's run as the one job a launcher card shows it as: how it stands,
+ * what it saved and how large, and why its results went where they did,
+ * then what failed. `job` is that card's job as it was.
+ */
+export function recipeRunJob(run: RecipeRunView, job: ToolJob): ToolJob {
+  const [failed] = run.failed;
+  const status: ToolJob['status'] =
+    run.state === 'running'
+      ? 'running'
+      : run.state === 'cancelled'
+        ? 'cancelled'
+        : run.results.length > 0 || !failed
+          ? 'done'
+          : 'failed';
+  // Why the results were saved where they were, then what failed: where
+  // they went is said first, so a line cut short still says it.
+  const note =
+    [
+      status === 'done' ? run.note : undefined,
+      failed && status === 'done'
+        ? `${filesOf(run.failed.length)} failed. ${failed.file}: ${failed.error}`
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined;
+  // How large what it saved is, as a tool's own run says it.
+  const sizes =
+    run.sizes?.length === run.results.length && run.results.length > 0
+      ? run.sizes
+      : undefined;
+  return {
+    ...job,
+    status,
+    progress: status === 'running' ? run.progress : null,
+    outputs: run.results.map((file) => path.basename(file)),
+    ...(sizes && {
+      outputSize: sizes.reduce((total, size) => total + size, 0),
+    }),
+    ...(status === 'failed' && { error: failed?.error }),
+    ...(note && { note }),
+  };
 }
 
 /** A step as it was started, without its files. */
@@ -1199,70 +1207,100 @@ function showRunning({ words, jobs, waiting }: Batch): Shown {
 function showEnded(batch: Batch): Shown {
   const { words, action } = batch;
   const ended = endedOf(batch);
-  const failed = ended.filter(({ status }) => status === 'failed');
-  const worked = ended.length - failed.length;
+  const failed = ended.filter(({ status }) => status === 'failed').length;
+  const worked = ended.length - failed;
+  const { state, detail } = endedDetail({
+    jobs: ended,
+    outputs: batch.outputs,
+    saved: batch.saved,
+    smaller: action === 'Compress',
+  });
+  const title =
+    worked === 0
+      ? `${action} failed`
+      : ended.length === 1
+        ? `${words.done} ${ended[0].input}`
+        : failed > 0
+          ? `${words.done} ${filesOf(worked)}, ${failed} failed`
+          : `${words.done} ${filesOf(worked)}`;
+  return { title, detail, state, progress: null };
+}
+
+/** What a run had come to once every job of it ended: its jobs that were
+ *  done or failed (none cancelled), what they made in order, where each
+ *  was saved, and whether its tool makes files smaller. */
+export interface RunEnd {
+  jobs: readonly ToolJob[];
+  outputs: readonly string[];
+  saved: readonly (SavedPlace | undefined)[];
+  smaller: boolean;
+}
+
+/**
+ * The line said of a run that has ended, and whether it failed: what it
+ * saved, how large, and where, or what went wrong. The launcher's card and
+ * anything that follows the same jobs say it alike.
+ */
+export function endedDetail({ jobs, outputs, saved, smaller }: RunEnd): {
+  state: 'done' | 'failed';
+  detail: string;
+} {
+  const failed = jobs.filter(({ status }) => status === 'failed');
+  const worked = jobs.length - failed.length;
   const [first] = failed;
   const why =
     first && `${first.input}: ${first.error ?? 'Something went wrong.'}`;
   if (worked === 0) {
     return {
-      title: `${action} failed`,
-      detail: failed.length > 1 ? `${filesOf(failed.length)}. ${why}` : why,
       state: 'failed',
-      progress: null,
+      detail: failed.length > 1 ? `${filesOf(failed.length)}. ${why}` : why,
     };
   }
   // What was saved, in size: "61 MB, 75% smaller" for one that makes files
   // smaller.
-  const saved = ended.filter(
-    ({ status, outputs }) => status === 'done' && outputs.length > 0,
-  );
   const sizes =
-    batch.outputs.length > 0
-      ? sizesSaid(saved, { smaller: action === 'Compress' })
+    outputs.length > 0
+      ? sizesSaid(
+          jobs.filter(
+            ({ status, outputs: made }) => status === 'done' && made.length > 0,
+          ),
+          { smaller },
+        )
       : null;
   // Saved in the save folder because Save Results says so: the folder is
   // named, as nothing else says where the files went.
-  const folderSaid = bySetting(batch.saved)
-    ? ` in the ${SAVE_FOLDER_NAME}`
-    : '';
-  if (ended.length === 1) {
-    const [only] = ended;
+  const folderSaid = bySetting(saved) ? ` in the ${SAVE_FOLDER_NAME}` : '';
+  if (jobs.length === 1) {
+    const [only] = jobs;
     return {
-      title: `${words.done} ${only.input}`,
+      state: 'done',
       // A run can end with nothing to save (already as small as it gets),
       // and its note says why. Where it went, if its note doesn't say so
       // already, on a line of its own.
       detail: withLine(
-        batch.outputs.length > 0
+        outputs.length > 0
           ? savedWithNote(
-              `Saved as ${batch.outputs.map((file) => path.basename(file)).join(', ')}${sizes ? ` (${sizes})` : ''}${saysWhere(only.note) ? '' : folderSaid}`,
+              `Saved as ${outputs.map((file) => path.basename(file)).join(', ')}${sizes ? ` (${sizes})` : ''}${saysWhere(only.note) ? '' : folderSaid}`,
               only.note,
             )
           : (only.note ?? ''),
-        saysWhere(only.note) ? null : savedAwaySaid(batch.saved),
+        saysWhere(only.note) ? null : savedAwaySaid(saved),
       ),
-      state: 'done',
-      progress: null,
     };
   }
   return {
-    title: first
-      ? `${words.done} ${filesOf(worked)}, ${failed.length} failed`
-      : `${words.done} ${filesOf(worked)}`,
+    state: 'done',
     // No job's note is shown here, so where they went is always said.
     detail: withLine(
       first
         ? `${failed.length} failed. ${why}`
-        : batch.outputs.length > 0
+        : outputs.length > 0
           ? sizes
             ? `All saved${folderSaid}: ${sizes}.`
             : `All saved${folderSaid}.`
           : 'Nothing needed saving.',
-      savedAwaySaid(batch.saved),
+      savedAwaySaid(saved),
     ),
-    state: 'done',
-    progress: null,
   };
 }
 

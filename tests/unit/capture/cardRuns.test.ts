@@ -67,6 +67,7 @@ async function setUp() {
   };
   const told: QuickRunEvent[] = [];
   const published: CardStack[] = [];
+  const trashed: string[] = [];
   let cards: CaptureCards | null = null;
   const launcher = runs({
     chains,
@@ -75,6 +76,9 @@ async function setUp() {
       told.push(event);
       cards?.ran(event);
     },
+    // What a run made, as Undo finds it unchanged.
+    look: async () => ({ size: 1, mtimeMs: 1, ino: 1, file: true }),
+    trash: async (file) => void trashed.push(file),
   });
   launcher.state.open = false;
   cards = new CaptureCards({
@@ -94,7 +98,16 @@ async function setUp() {
     }),
     readText: async () => ({ ok: true, text: '', engine: 'macos' }),
     saveFolder: async () => path.join(root, 'Desktop'),
+    runs: {
+      job: (id) => launcher.jobs.get(id),
+      outputsOf: (id) => launcher.queue.outputsOf(id),
+      recipe: () => undefined,
+    },
   });
+  // Where the runs go on: the queue and the recipe runner tell the cards
+  // themselves, as the core wires them.
+  launcher.events.on('job-updated', (job) => cards?.jobUpdated(job));
+  chainEvents.on('run-updated', (run) => cards?.recipeUpdated(run));
   const add = async (n: number) => {
     const one = capture(n);
     writeFileSync(path.join(dir, captureFileName(one.id)), `picture ${n}`);
@@ -108,7 +121,7 @@ async function setUp() {
   /** The newest recipe run ends, as the runner says. */
   const endChain = (change: Partial<RecipeRunView>) =>
     chainEvents.emit('run-updated', chainView(`chain-${chainIds}`, change));
-  return { cards, launcher, add, sentOf, told, endChain };
+  return { cards, launcher, add, sentOf, told, endChain, trashed };
 }
 
 const chainView = (
@@ -229,7 +242,7 @@ describe('sent to a tool', () => {
     await cards.act(one.id, 'pin');
     launcher.quick.start({ toolId: 'mute-video', paths: [file] });
     launcher.end('0', { status: 'done' });
-    assert.equal(told.length, 2);
+    assert.equal(told.length, 1);
     assert.equal(sentOf(1), undefined);
     assert.deepEqual(cards.state().cards, []);
   });
@@ -306,7 +319,7 @@ describe('whoever watches', () => {
     assert.equal(sentOf(1)?.outcome, 'done');
     assert.deepEqual(
       told.map(({ kind }) => kind),
-      ['started', 'ended'],
+      ['started'],
     );
     // And the card stays, for Delete.
     assert.equal(cards.state().cards[0].until, null);
@@ -330,5 +343,101 @@ describe('whoever watches', () => {
     } finally {
       console.error = logged;
     }
+  });
+});
+
+describe('whatever the launcher forgets', () => {
+  test('turned off, then reset, during a tool’s run: the card still learns how it ended', async () => {
+    const { cards, launcher, add, sentOf } = await setUp();
+    const { one, file } = await add(1);
+    await cards.act(one.id, 'tool');
+    const job = launcher.quick.start({ toolId: 'mute-video', paths: [file] });
+    launcher.end('0', { status: 'running', progress: 10 });
+    // The launcher turned off, then reset: it shows the run no more.
+    launcher.quick.forget();
+    launcher.quick.forget();
+    assert.equal(launcher.quick.job(job), null);
+    const name = `${path.parse(path.basename(file)).name}-muted.mov`;
+    launcher.end('0', {
+      status: 'done',
+      outputs: [name],
+      savedTo: 'download-folder',
+      savedWhy: 'setting',
+      outputSize: 254_000,
+    });
+    assert.deepEqual(sentOf(1), {
+      to: 'tool',
+      job,
+      tool: { id: 'mute-video', title: 'Mute Video' },
+      outcome: 'done',
+      results: [name],
+      savedTo: 'download-folder',
+      savedWhy: 'setting',
+      note: `Saved as ${name} (254 KB) in the Download Folder.`,
+    });
+  });
+
+  test('turned off, then reset, during a recipe’s run: the same', async () => {
+    const { cards, launcher, add, sentOf, endChain } = await setUp();
+    const { one } = await add(1);
+    await cards.act(one.id, 'recipe', RECIPE);
+    launcher.quick.forget();
+    launcher.quick.forget();
+    endChain({
+      results: ['/Downloads/Capture small.jpg'],
+      saved: [{ savedTo: 'download-folder', savedWhy: 'setting' }],
+      sizes: [254_000],
+    });
+    assert.equal(sentOf(1)?.outcome, 'done');
+    assert.equal(
+      sentOf(1)?.note,
+      'Saved as Capture small.jpg (254 KB) in the Download Folder.',
+    );
+  });
+
+  test('a run that ended before it was followed is said to have', async () => {
+    const { cards, launcher, add, sentOf } = await setUp();
+    const { one, file } = await add(1);
+    await cards.act(one.id, 'tool');
+    // The queue's job is done already as the card first looks at it.
+    const job = launcher.quick.start({ toolId: 'mute-video', paths: [file] });
+    launcher.jobs.set('0', { ...launcher.jobs.get('0')!, status: 'failed' });
+    cards.ran({
+      kind: 'started',
+      id: job,
+      paths: [file],
+      follow: { jobs: ['0'], smaller: false },
+    });
+    assert.equal(sentOf(1)?.outcome, 'failed');
+  });
+});
+
+describe('undone', () => {
+  test('Undo moving its results to the Trash says so on the card', async () => {
+    const { cards, launcher, add, sentOf, trashed } = await setUp();
+    const { one, file } = await add(1);
+    await cards.act(one.id, 'tool');
+    launcher.quick.start({ toolId: 'mute-video', paths: [file] });
+    const name = `${path.parse(path.basename(file)).name}-muted.mov`;
+    launcher.end('0', { status: 'done', outputs: [name] });
+    assert.match(sentOf(1)?.note ?? '', /^Saved as/);
+    launcher.state.open = true;
+    await launcher.quick.undoLatest();
+    assert.equal(trashed.length, 1);
+    assert.equal(sentOf(1)?.undone, true);
+    assert.equal(sentOf(1)?.note, 'Undone: moved to the Trash');
+    assert.equal(sentOf(1)?.outcome, 'done');
+  });
+
+  test('another run’s Undo, or one that moved nothing, leaves it be', async () => {
+    const { cards, launcher, add, sentOf } = await setUp();
+    const { one, file } = await add(1);
+    await cards.act(one.id, 'tool');
+    const job = launcher.quick.start({ toolId: 'mute-video', paths: [file] });
+    launcher.end('0', { status: 'done' });
+    const before = sentOf(1);
+    cards.ran({ kind: 'undone', id: 'another', moved: 1, left: 0 });
+    cards.ran({ kind: 'undone', id: job, moved: 0, left: 1 });
+    assert.deepEqual(sentOf(1), before);
   });
 });

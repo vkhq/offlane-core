@@ -79,5 +79,17 @@ export function runs(more: Partial<QuickDeps> = {}) {
     record: (run) => sessions.push(run.session),
     ...more,
   });
-  return { quick, end, cancelled, started, clock, state, sessions, folders };
+  return {
+    quick,
+    queue,
+    jobs,
+    events,
+    end,
+    cancelled,
+    started,
+    clock,
+    state,
+    sessions,
+    folders,
+  };
 }

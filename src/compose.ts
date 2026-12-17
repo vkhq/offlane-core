@@ -1720,6 +1720,21 @@ export function composeCore(options: ComposeOptions): Core {
     readText: pictureReader(),
     saveFolder: async () =>
       screenshotsFolder(await readCaptureLocation(), electron.app.home),
+    // A run on a capture is followed where it runs, so its card learns how
+    // it ended whatever the launcher forgets meanwhile.
+    runs: {
+      job: (id) => tools.list().find((job) => job.id === id),
+      outputsOf: (id) => tools.outputsOf(id),
+      recipe: (id) => launcher?.recipeRuns.get(id) ?? undefined,
+    },
+  });
+  // A card's mistake never reaches the queue's own update.
+  tools.on('job-updated', (job) => {
+    try {
+      captureCards.jobUpdated(job);
+    } catch (error) {
+      console.error('[capture] A card missed how its run went:', error);
+    }
   });
   captures.start();
   addCaptureMethods(registry, { captures });
@@ -2077,8 +2092,8 @@ export function composeCore(options: ComposeOptions): Core {
           take: (target, options) => captures.take(target, options),
           carded: () => captureCards.drawn,
         }),
-        // A card sent on to a tool or a recipe follows the run on its
-        // capture, to say which tool it went to and how it ended.
+        // A card sent on to a tool or a recipe takes the run started on its
+        // capture, to say which tool it went to, and what Undo did.
         onRun: (event) => captureCards.ran(event),
         recordingWords,
         recordings: () => ({
@@ -2280,9 +2295,14 @@ export function composeCore(options: ComposeOptions): Core {
       optionsOf: (toolId) => tools.optionsOf(toolId),
       grantFiles,
     });
-    service.recipeRuns.on('run-updated', (run) =>
-      hub.emit(RECIPE_RUN_TOPIC, run),
-    );
+    service.recipeRuns.on('run-updated', (run) => {
+      hub.emit(RECIPE_RUN_TOPIC, run);
+      try {
+        captureCards.recipeUpdated(run);
+      } catch (error) {
+        console.error('[capture] A card missed how its run went:', error);
+      }
+    });
     // Folder rules too, with a ping whenever one or its log changes.
     addRuleMethods(registry, { rules: service.folderRules });
     service.folderRules.on('changed', () => hub.emit(RULES_TOPIC, null));

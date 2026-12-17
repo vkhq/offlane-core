@@ -36,9 +36,18 @@ import {
 } from '../../shared/capture/card';
 import type { Capture } from '../../shared/capture/types';
 import type { Effect } from '../../shared/launcher/effects';
+import { displayName } from '../../shared/launcher/held';
 import type { RunResult } from '../../shared/launcher/types';
+import type { RecipeRunView } from '../../shared/recipes/run';
 import { isRecipeId } from '../../shared/recipes/types';
-import type { QuickRunEvent } from '../launcher/features/quickrun';
+import type { SavedPlace } from '../../shared/saveTargets';
+import type { ToolJob } from '../../shared/tools';
+import {
+  endedDetail,
+  type QuickFollow,
+  type QuickRunEvent,
+  recipeRunJob,
+} from '../launcher/features/quickrun';
 import type { ReadPicture } from '../launcher/screenshots/queue';
 import type { Captures } from './captures';
 
@@ -74,7 +83,40 @@ export interface CaptureCardsDeps {
   readText: ReadPicture;
   /** The folder captures are saved in: where the Mac saves screenshots. */
   saveFolder: () => Promise<string>;
+  /** Where a run on a capture goes on, as it stands now: the tool queue's
+   *  jobs, with the paths of what each saved, and the recipe runner's
+   *  runs. Without it, a card says which run it went to, not how it
+   *  ended. */
+  runs?: {
+    job(id: string): ToolJob | undefined;
+    outputsOf(id: string): string[];
+    recipe(id: string): RecipeRunView | undefined;
+  };
   clock?: CardClock;
+}
+
+/** How a run a card follows ended: what it saved, in order, where each
+ *  was saved and why, and the line said of it. */
+interface RunEnded {
+  outcome: 'done' | 'failed' | 'cancelled';
+  outputs: readonly string[];
+  saved: readonly (SavedPlace | undefined)[];
+  detail: string;
+}
+
+/** A run a card follows where it runs, not in the launcher, which may
+ *  forget it while it goes on: by the launcher's id for it (the card's
+ *  `job`, which Undo names too), its file's name for what is said of it,
+ *  and what it is made of, with each queue job or the recipe's run as it
+ *  last stood. */
+interface Followed {
+  run: string;
+  label: string;
+  follow: QuickFollow;
+  jobs: Map<string, ToolJob | undefined>;
+  /** The recipe's run as it last stood. */
+  lastRun?: RecipeRunView;
+  ended: boolean;
 }
 
 /** What an action did: a note for the person, and what the face does. */
@@ -101,39 +143,43 @@ const realClock: CardClock = {
   },
 };
 
-/** A card's `sent` once a run on its capture has started or ended. Started,
- *  it is that run, with its tool where it has one, in place of any run
- *  before. Ended, it says how, the names of what it saved (never their
- *  folder, as the cards reach a face by ids alone), where they were saved
- *  and why where every one shares that, and the launcher's line of it. */
-export function sentOnRun(sent: CardSent, event: QuickRunEvent): CardSent {
-  const { to } = sent;
-  if (event.kind === 'started') {
-    return {
-      to,
-      job: event.id,
-      ...(event.tool && { tool: { ...event.tool } }),
-    };
-  }
-  const [first] = event.saved ?? [];
+/** A card's `sent` once a run on its capture has ended: how, the names of
+ *  what it saved (never their folder, as the cards reach a face by ids
+ *  alone), where they were saved and why where every one shares that, and
+ *  the line said of it, as the launcher says it. */
+export function sentOnEnd(sent: CardSent, ended: RunEnded): CardSent {
+  const { outputs, saved } = ended;
+  const [first] = saved;
   const shared =
-    first &&
-    event.saved?.length === event.outputs.length &&
-    event.saved.every(
-      ({ savedTo, savedWhy }) =>
-        savedTo === first.savedTo && savedWhy === first.savedWhy,
+    first !== undefined &&
+    saved.length === outputs.length &&
+    saved.every(
+      (place) =>
+        place?.savedTo === first.savedTo && place.savedWhy === first.savedWhy,
     );
   return {
     ...sent,
-    outcome: event.state,
-    ...(event.outputs.length > 0 && {
-      results: event.outputs.map((file) => path.basename(file)),
+    outcome: ended.outcome,
+    ...(outputs.length > 0 && {
+      results: outputs.map((file) => path.basename(file)),
     }),
     ...(shared && { savedTo: first.savedTo }),
     ...(shared && first.savedWhy && { savedWhy: first.savedWhy }),
-    ...(event.detail && { note: event.detail }),
+    ...(ended.detail && { note: ended.detail }),
   };
 }
+
+/** Where a queue job saved what it made, as it says. */
+const placeOf = (job: ToolJob): SavedPlace | undefined =>
+  job.savedTo && {
+    savedTo: job.savedTo,
+    ...(job.savedWhy && { savedWhy: job.savedWhy }),
+  };
+
+const finished = (job: ToolJob | undefined) =>
+  job?.status === 'done' ||
+  job?.status === 'failed' ||
+  job?.status === 'cancelled';
 
 /** What the face does once a recipe was asked for: shows the form of what
  *  it asks at each run, or the launcher with its card. A recipe that
@@ -161,6 +207,9 @@ export class CaptureCards {
    *  run started on that file, from the card or later in the launcher, is
    *  the card's to follow. Kept only while its card is. */
   private readonly sentFiles = new Map<string, string>();
+  /** The run each card follows, by the capture's id; kept, once it has
+   *  ended, for Undo. Kept only while its card is. */
+  private readonly followed = new Map<string, Followed>();
 
   constructor(private readonly deps: CaptureCardsDeps) {
     this.clock = deps.clock ?? realClock;
@@ -207,28 +256,178 @@ export class CaptureCards {
     for (const controller of this.reading) controller.abort();
     this.reading.clear();
     this.sentFiles.clear();
+    this.followed.clear();
     this.stack = emptyStack();
   }
 
   /**
-   * A run in the launcher started or ended. One started on the file a card
-   * sent on becomes the card's run, with its tool where it has one; one
-   * that ended says on the card how, and where its results went. Whoever
-   * started it, and whether or not anything shows the card or the run.
+   * A run in the launcher started, or what it saved was undone. One started
+   * on the file a card sent on becomes the card's run, with its tool where
+   * it has one, and is followed where it runs (see `jobUpdated` and
+   * `recipeUpdated`), whatever the launcher then forgets. One undone says so
+   * on the card. Whoever started it, and whether or not anything shows the
+   * card or the run.
    */
   ran(event: QuickRunEvent): void {
     let next = this.stack;
     for (const card of this.stack.cards) {
-      const { sent } = card;
-      if (!sent) continue;
-      const file = this.sentFiles.get(card.id);
-      const ours =
-        event.kind === 'started'
-          ? file !== undefined && event.paths.includes(file)
-          : sent.job === event.id;
-      if (ours) next = sentCard(next, card.id, sentOnRun(sent, event));
+      if (event.kind === 'started') {
+        const file = this.sentFiles.get(card.id);
+        if (file === undefined || !event.paths.includes(file)) continue;
+        this.followed.set(card.id, {
+          run: event.id,
+          label: displayName(path.basename(file)),
+          follow: event.follow,
+          jobs: new Map(
+            'jobs' in event.follow
+              ? event.follow.jobs.map((id) => [id, undefined])
+              : [],
+          ),
+          ended: false,
+        });
+        // Being sent on still, it is given its `sent` with this run.
+        if (card.sent) {
+          next = sentCard(next, card.id, {
+            to: card.sent.to,
+            job: event.id,
+            ...(event.tool && { tool: { ...event.tool } }),
+          });
+        }
+      } else {
+        const { sent } = card;
+        if (
+          event.moved > 0 &&
+          sent?.job === event.id &&
+          sent.outcome === 'done'
+        ) {
+          next = sentCard(next, card.id, {
+            ...sent,
+            undone: true,
+            note: CARD_WORDS.undone(event.moved, event.left),
+          });
+        }
+      }
     }
     this.change(next);
+    // What has happened to it already, as it stands where it runs.
+    if (event.kind === 'started') this.lookAgain();
+  }
+
+  /** A job of the tool queue moved on: a card whose run it is learns how
+   *  the run ended, once each of its jobs has. */
+  jobUpdated(job: ToolJob): void {
+    for (const [id, one] of this.followed) {
+      if (one.ended || !one.jobs.has(job.id)) continue;
+      one.jobs.set(job.id, job);
+      this.endIfDone(id, one);
+    }
+  }
+
+  /** A recipe's run moved on: a card whose run it is learns how it
+   *  ended, once it has. */
+  recipeUpdated(run: RecipeRunView): void {
+    for (const [id, one] of this.followed) {
+      if (one.ended || !('recipe' in one.follow)) continue;
+      if (one.follow.recipe !== run.id) continue;
+      one.lastRun = run;
+      this.endIfDone(id, one);
+    }
+  }
+
+  /** Each run followed, as it stands now where it runs: one that ended
+   *  before it was followed is said to have. */
+  private lookAgain(): void {
+    const runs = this.deps.runs;
+    for (const [id, one] of this.followed) {
+      if (one.ended) continue;
+      if ('recipe' in one.follow) {
+        one.lastRun = runs?.recipe(one.follow.recipe) ?? one.lastRun;
+      } else {
+        for (const jobId of one.jobs.keys()) {
+          const job = runs?.job(jobId);
+          if (job) one.jobs.set(jobId, job);
+        }
+      }
+      this.endIfDone(id, one);
+    }
+  }
+
+  /** Says on a card how its run ended, if it has. */
+  private endIfDone(id: string, one: Followed): void {
+    const ended =
+      'recipe' in one.follow ? this.recipeEnd(one) : this.jobsEnd(one);
+    if (!ended) return;
+    // A card still being sent on is told once it has its `sent`.
+    const card = this.stack.cards.find((each) => each.id === id);
+    if (!card?.sent || card.sent.job !== one.run) return;
+    one.ended = true;
+    this.change(sentCard(this.stack, id, sentOnEnd(card.sent, ended)));
+  }
+
+  /** How a run of the tool queue's jobs ended, once each has: what the
+   *  launcher would say of it. */
+  private jobsEnd(one: Followed): RunEnded | null {
+    const jobs = [...one.jobs.values()];
+    if (!jobs.every(finished)) return null;
+    const ended = (jobs as ToolJob[]).filter(
+      ({ status }) => status === 'done' || status === 'failed',
+    );
+    if (ended.length === 0) {
+      return {
+        outcome: 'cancelled',
+        outputs: [],
+        saved: [],
+        detail: CARD_WORDS.cancelled,
+      };
+    }
+    const outputs: string[] = [];
+    const saved: (SavedPlace | undefined)[] = [];
+    for (const job of ended) {
+      if (job.status !== 'done') continue;
+      const made = this.deps.runs?.outputsOf(job.id) ?? [];
+      outputs.push(...made);
+      saved.push(...made.map(() => placeOf(job)));
+    }
+    const smaller = 'jobs' in one.follow && one.follow.smaller;
+    const { state, detail } = endedDetail({
+      jobs: ended,
+      outputs,
+      saved,
+      smaller,
+    });
+    return { outcome: state, outputs, saved, detail };
+  }
+
+  /** How a recipe's run ended, once it has. */
+  private recipeEnd(one: Followed): RunEnded | null {
+    const run = one.lastRun;
+    if (!run || run.state === 'running') return null;
+    if (run.state === 'cancelled') {
+      return {
+        outcome: 'cancelled',
+        outputs: [],
+        saved: [],
+        detail: CARD_WORDS.cancelled,
+      };
+    }
+    const job = recipeRunJob(run, {
+      id: run.id,
+      toolId: '',
+      input: one.label,
+      status: 'running',
+      progress: null,
+      outputs: [],
+      createdAt: run.startedAt,
+    });
+    const outputs = run.results;
+    const saved = outputs.map((_, at) => run.saved?.[at]);
+    const { state, detail } = endedDetail({
+      jobs: [job],
+      outputs,
+      saved,
+      smaller: false,
+    });
+    return { outcome: state, outputs, saved, detail };
   }
 
   /**
@@ -263,8 +462,13 @@ export class CaptureCards {
     } else if (LEAVES[action]) {
       this.change(dropCards(this.stack, [id]));
     } else if (sent) {
-      // Sent on, it stays for Delete, saying where it went.
+      // Sent on, it stays for Delete, saying where it went. A run it
+      // followed before is followed no more, unless it is this one, which
+      // may have ended already.
+      const one = this.followed.get(id);
+      if (one && one.run !== sent.job) this.followed.delete(id);
       this.change(sentCard(this.stack, id, sent));
+      if (one && one.run === sent.job) this.lookAgain();
     }
     return acted;
   }
@@ -321,10 +525,20 @@ export class CaptureCards {
           action === 'recipe'
             ? { to: 'recipe', recipe: recipe as string }
             : { to: action };
-        const sent = await launcher.send(how, file);
+        // A run started on it from here on is the card's, a recipe's as it
+        // is sent.
+        // Not sent after all, it stays as it was.
+        const before = this.sentFiles.get(id);
+        if (action !== 'markup') this.sentFiles.set(id, file);
+        let sent: Awaited<ReturnType<CardLauncher['send']>>;
+        try {
+          sent = await launcher.send(how, file);
+        } catch (error) {
+          if (before === undefined) this.sentFiles.delete(id);
+          else this.sentFiles.set(id, before);
+          throw error;
+        }
         if (action === 'markup') return { value: {}, effects: sent.effects };
-        // A run started on it from here on is the card's.
-        this.sentFiles.set(id, file);
         if (action === 'tool') {
           return { value: {}, effects: sent.effects, sent: { to: 'tool' } };
         }
@@ -410,9 +624,10 @@ export class CaptureCards {
     const changed = next !== this.stack;
     this.stack = next;
     // A card gone, or pinned, follows no run.
-    for (const id of this.sentFiles.keys()) {
+    for (const id of [...this.sentFiles.keys(), ...this.followed.keys()]) {
       if (!next.cards.some((card) => card.id === id)) {
         this.sentFiles.delete(id);
+        this.followed.delete(id);
       }
     }
     this.stopWait?.();
