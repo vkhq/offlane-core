@@ -787,16 +787,29 @@ describe('converting a document, with a fake worker', () => {
         'unreadable',
         /couldn’t be read/,
       ],
-      [
-        engine.convert(job('Empty.docx', '').input, path.join(dir, 'D.odt')),
-        'unreadable',
-        /couldn’t be read/,
-      ],
     ];
     for (const [promise, code, words] of cases) {
       const refused = await refusal(promise);
       assert.equal(refused.code, code);
       assert.match(refused.message, words);
+    }
+    assert.equal(workers.started.length, 0);
+  });
+
+  test('an empty file: said so, by its name, not as damaged', async () => {
+    const { engine, workers } = converter(() => 'hang');
+    for (const name of ['Empty.docx', 'Empty.txt']) {
+      const { dir, input } = job(name, '');
+      const refused = await refusal(
+        engine.convert(input, path.join(dir, 'Out.odt')),
+      );
+      assert.equal(refused.code, 'empty');
+      assert.equal(
+        refused.message,
+        `${name} is empty, so there’s nothing to convert.`,
+      );
+      assert.ok(!refused.message.includes(dir));
+      assert.deepEqual(leftIn(dir), [name]);
     }
     assert.equal(workers.started.length, 0);
   });

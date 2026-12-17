@@ -105,6 +105,7 @@ export type ConvertDocumentErrorCode =
   | 'not-downloaded'
   | 'unsupported'
   | 'unreadable'
+  | 'empty'
   | 'too-big'
   | 'too-long'
   | 'cancelled'
@@ -132,6 +133,7 @@ const WORDS = {
   path: 'Can’t read that file.',
   unreadable:
     'This document couldn’t be read. It may be damaged, or not the kind of file its name says.',
+  empty: (name: string) => `${name} is empty, so there’s nothing to convert.`,
   tooBig: 'This document is too big to convert on this Mac.',
   tooLong: 'The document converter took too long, so it was stopped.',
   crashed: 'The document converter stopped unexpectedly.',
@@ -347,7 +349,8 @@ async function placeFolder(from: string, to: string): Promise<void> {
 }
 
 /** The input, opened without waiting (a pipe named like a document is
- *  never waited on), if it is a plain file with something in it. */
+ *  never waited on), if it is a plain file; null if it isn't, or can't be
+ *  opened. */
 async function openInput(file: string) {
   const handle = await open(
     file,
@@ -355,7 +358,7 @@ async function openInput(file: string) {
   ).catch(() => null);
   if (!handle) return null;
   const info = await handle.stat().catch(() => null);
-  if (!info?.isFile() || info.size === 0) {
+  if (!info?.isFile()) {
     await handle.close().catch(() => {});
     return null;
   }
@@ -422,6 +425,14 @@ export class PandocConverter {
     const opened = await openInput(input);
     if (!opened) throw new ConvertDocumentError('unreadable', WORDS.unreadable);
     const { handle, size } = opened;
+    if (size === 0) {
+      await handle.close().catch(() => {});
+      // Its name, never its path: a path can carry a person's name.
+      throw new ConvertDocumentError(
+        'empty',
+        WORDS.empty(path.basename(input)),
+      );
+    }
     if (size > (TEXT_KINDS.includes(from) ? MAX_TEXT_BYTES : MAX_INPUT_BYTES)) {
       await handle.close().catch(() => {});
       throw new ConvertDocumentError('too-big', WORDS.tooBig);
