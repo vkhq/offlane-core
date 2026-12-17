@@ -59,6 +59,12 @@ export const recipeUses: Readonly<Record<string, RecipeUse>> = {
   'convert-pdf': {
     refused: 'What it makes depends on the format chosen',
   },
+  // It reads only the kinds of document the document converter does, and
+  // a recipe passes on documents of any sort.
+  'convert-document': {
+    refused:
+      'It takes only some kinds of document, which a recipe can’t tell apart',
+  },
 
   // Files.
   'create-archive': { makes: 'file', joins: true, takesAny: true },

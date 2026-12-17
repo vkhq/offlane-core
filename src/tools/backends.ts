@@ -9,6 +9,7 @@ import convertAudioHandler from '../../tools/audio/convert-audio/handler';
 import extractAudioHandler from '../../tools/audio/extract-audio/handler';
 import recordAudioHandler from '../../tools/audio/record-audio/handler';
 import trimAudioHandler from '../../tools/audio/trim-audio/handler';
+import convertDocumentHandler from '../../tools/documents/convert-document/handler';
 import convertPdfHandler from '../../tools/documents/convert-pdf/handler';
 import convertSpreadsheetHandler from '../../tools/documents/convert-spreadsheet/handler';
 import convertToPdfHandler from '../../tools/documents/convert-to-pdf/handler';
@@ -64,6 +65,7 @@ import convertAudioLaunch from '../../tools/audio/convert-audio/launch';
 import extractAudioLaunch from '../../tools/audio/extract-audio/launch';
 import recordAudioLaunch from '../../tools/audio/record-audio/launch';
 import trimAudioLaunch from '../../tools/audio/trim-audio/launch';
+import convertDocumentLaunch from '../../tools/documents/convert-document/launch';
 import convertPdfLaunch from '../../tools/documents/convert-pdf/launch';
 import convertSpreadsheetLaunch from '../../tools/documents/convert-spreadsheet/launch';
 import convertToPdfLaunch from '../../tools/documents/convert-to-pdf/launch';
@@ -122,6 +124,7 @@ export const handlers: readonly (readonly [string, ToolHandler])[] = [
   ['extract-audio', extractAudioHandler],
   ['record-audio', recordAudioHandler],
   ['trim-audio', trimAudioHandler],
+  ['convert-document', convertDocumentHandler],
   ['convert-pdf', convertPdfHandler],
   ['convert-spreadsheet', convertSpreadsheetHandler],
   ['convert-to-pdf', convertToPdfHandler],
@@ -181,6 +184,7 @@ export const launches: readonly (readonly [string, Launch])[] = [
   ['extract-audio', extractAudioLaunch],
   ['record-audio', recordAudioLaunch],
   ['trim-audio', trimAudioLaunch],
+  ['convert-document', convertDocumentLaunch],
   ['convert-pdf', convertPdfLaunch],
   ['convert-spreadsheet', convertSpreadsheetLaunch],
   ['convert-to-pdf', convertToPdfLaunch],

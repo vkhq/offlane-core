@@ -967,6 +967,13 @@ export {
   pdfToPdfa,
 } from '../src/engines/documents';
 export { OFFICE_CONVERT } from '../src/toolkits/catalog';
+// Documents turned into each other by the document converter, downloaded
+// in Settings › Engines: a handler names the files, never the program.
+export { convertDocument } from '../src/engines/pandoc';
+export {
+  type DocumentConvertFrom,
+  documentConvertKind,
+} from '../shared/documentFormats';
 // Markdown, HTML, books and comics made into PDFs with nothing to download:
 // pages printed, books laid out by the PDF engine (src/pdf/convert.ts).
 export { CANT_CONVERT, convertToPdf } from '../src/pdf/convert';

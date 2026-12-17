@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { already, choiceId, choicesFrom, defineLaunch } from '../../launch';
+import { type DocumentFormat, SAME_FORMAT, options } from './options';
+
+/** What each format's row is found by: its own names, then each common
+ *  conversion that ends in it ("Word to Markdown"), as people search for
+ *  them. */
+const words: Record<DocumentFormat, readonly string[]> = {
+  Word: [
+    'word',
+    'docx',
+    'markdown to word',
+    'markdown to docx',
+    'md to docx',
+    'html to word',
+    'html to docx',
+    'web page to word',
+    'odt to word',
+    'odt to docx',
+    'rtf to word',
+    'rtf to docx',
+    'epub to word',
+    'text to word',
+    'txt to docx',
+    'notebook to word',
+    'ipynb to docx',
+    'latex to word',
+    'tex to docx',
+    'rst to docx',
+    'org to docx',
+  ],
+  Markdown: [
+    'markdown',
+    'md',
+    'word to markdown',
+    'docx to markdown',
+    'docx to md',
+    'html to markdown',
+    'html to md',
+    'web page to markdown',
+    'odt to markdown',
+    'rtf to markdown',
+    'epub to markdown',
+    'notebook to markdown',
+    'ipynb to md',
+    'latex to markdown',
+    'tex to md',
+    'rst to markdown',
+    'org to markdown',
+  ],
+  HTML: [
+    'html',
+    'web page',
+    'word to html',
+    'docx to html',
+    'markdown to html',
+    'md to html',
+    'odt to html',
+    'rtf to html',
+    'epub to html',
+    'notebook to html',
+    'ipynb to html',
+    'latex to html',
+    'tex to html',
+    'rst to html',
+    'org to html',
+  ],
+  EPUB: [
+    'epub',
+    'ebook',
+    'e-book',
+    'word to epub',
+    'docx to epub',
+    'markdown to epub',
+    'md to epub',
+    'html to epub',
+    'odt to epub',
+    'rtf to epub',
+    'text to epub',
+  ],
+  'Plain Text': [
+    'text',
+    'txt',
+    'plain text',
+    'word to text',
+    'docx to txt',
+    'html to text',
+    'html to txt',
+    'markdown to text',
+    'md to txt',
+    'epub to text',
+    'epub to txt',
+    'rtf to text',
+    'odt to text',
+  ],
+  OpenDocument: [
+    'odt',
+    'opendocument',
+    'libreoffice',
+    'word to odt',
+    'docx to odt',
+    'markdown to odt',
+    'html to odt',
+    'rtf to odt',
+  ],
+  RTF: [
+    'rtf',
+    'rich text',
+    'word to rtf',
+    'docx to rtf',
+    'markdown to rtf',
+    'html to rtf',
+    'odt to rtf',
+  ],
+};
+
+// One row a format: Word and Markdown shown first, as most conversions are
+// between those; HTML, EPUB, plain text, OpenDocument and RTF once
+// something is typed. Making a file into its own format isn't offered.
+// Each runs on the document converter, which a row says is still to be
+// downloaded, as the run would.
+export default defineLaunch({
+  kind: 'choice',
+  action: 'Convert',
+  words: { doing: 'Converting', done: 'Converted' },
+  choices: choicesFrom(
+    options.format.options,
+    { first: ['Word', 'Markdown'] },
+    (format) => ({
+      id: choiceId(format),
+      title: `Convert to ${format}`,
+      values: { format },
+      words: words[format as DocumentFormat] ?? [],
+      pointless: already(format, SAME_FORMAT[format as DocumentFormat] ?? []),
+    }),
+  ),
+});

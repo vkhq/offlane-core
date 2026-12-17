@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { constants } from 'node:fs';
+import { open, rm } from 'node:fs/promises';
+import path from 'node:path';
+
+import {
+  type DocumentConvertFrom,
+  convertDocument,
+  defineHandler,
+  documentConvertKind,
+} from '../../backend';
+import { FORMATS, isDocumentFormat, options } from './options';
+
+/** What each kind of document read is called, in what is said of one. */
+const KIND_NAMES: Record<DocumentConvertFrom, string> = {
+  docx: 'a Word document',
+  odt: 'an OpenDocument file',
+  rtf: 'an RTF file',
+  html: 'a web page',
+  md: 'a Markdown file',
+  epub: 'an EPUB book',
+  txt: 'a text file',
+  ipynb: 'a notebook',
+  rst: 'a reStructuredText file',
+  org: 'an Org file',
+  tex: 'a LaTeX file',
+};
+
+/** Said when the Format isn't one it makes. */
+export const UNKNOWN_FORMAT = 'Convert Document can’t make that format.';
+
+/** Said of a file of a kind it doesn't read. */
+export const CANT_READ = 'Convert Document can’t read this kind of file.';
+
+/** Said of a document already in the format chosen. */
+export const alreadyIn = (name: string, kind: DocumentConvertFrom) =>
+  `${name} is already ${KIND_NAMES[kind]}. Choose another format under Format.`;
+
+/** Said of a file named as a document that is really a PDF. */
+export const reallyPdf = (name: string, kind: DocumentConvertFrom) =>
+  `${name} is really a PDF, not ${KIND_NAMES[kind]}. Convert it with Convert PDF.`;
+
+/** Said of a file named as a document that is really a picture. */
+export const reallyPicture = (name: string, kind: DocumentConvertFrom) =>
+  `${name} is really a picture, not ${KIND_NAMES[kind]}, so it has no text to convert. Extract Text can read the words in it.`;
+
+/** Said of a file named as a document that is really an Office document
+ *  of the kind made before 2007, which the converter doesn't read. */
+export const reallyOldOffice = (name: string) =>
+  `${name} is really an older Office document, which can’t be converted here. Save it as a Word document (.docx) first.`;
+
+/** Said of a document whose pages were laid out: what flows comes over,
+ *  how its pages looked doesn't. */
+export const PAGE_DESIGN =
+  'Page design isn’t kept: headers, footers, columns and exact fonts are left out.';
+
+/** Said of LaTeX source, which is read rather than typeset. */
+export const LATEX_AS_TEXT =
+  'LaTeX is read as text, not typeset, so its maths and layout may not come out as they would print.';
+
+/** Said of a document made into plain text. */
+export const TEXT_ONLY =
+  'Saved as plain text: formatting and pictures are left out.';
+
+/** Said of HTML or Markdown whose pictures were put beside it. */
+export const picturesBeside = (folder: string) =>
+  `Its pictures are in the folder “${folder}” beside it.`;
+
+/** The kinds whose pages were laid out by whoever made them. */
+const LAID_OUT: readonly DocumentConvertFrom[] = [
+  'docx',
+  'odt',
+  'rtf',
+  'epub',
+  'html',
+];
+
+/** What a file really is, by its first bytes, when that is a kind no
+ *  document is: a PDF, a picture or an older Office document. Null for
+ *  anything else, which the converter reads or says it can't. */
+export function disguisedAs(
+  start: Uint8Array,
+): 'pdf' | 'picture' | 'old-office' | null {
+  const bytes = Buffer.from(start);
+  const text = bytes.toString('latin1');
+  if (text.startsWith('%PDF-')) return 'pdf';
+  if (
+    text.startsWith('\x89PNG\r\n\x1a\n') ||
+    text.startsWith('\xff\xd8\xff') ||
+    text.startsWith('GIF87a') ||
+    text.startsWith('GIF89a') ||
+    text.startsWith('II*\0') ||
+    text.startsWith('MM\0*') ||
+    (text.startsWith('RIFF') && text.slice(8, 12) === 'WEBP') ||
+    (text.slice(4, 8) === 'ftyp' &&
+      [
+        'heic',
+        'heix',
+        'hevc',
+        'heim',
+        'heis',
+        'mif1',
+        'msf1',
+        'avif',
+        'avis',
+      ].includes(text.slice(8, 12)))
+  ) {
+    return 'picture';
+  }
+  if (text.startsWith('\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1')) return 'old-office';
+  return null;
+}
+
+/** The first bytes of `file`, opened without waiting on a pipe; null if
+ *  it isn't a plain file, or can't be read, which the converter says. */
+async function startOf(file: string): Promise<Buffer | null> {
+  const handle = await open(
+    file,
+    constants.O_RDONLY | constants.O_NONBLOCK,
+  ).catch(() => null);
+  if (!handle) return null;
+  try {
+    if (!(await handle.stat()).isFile()) return null;
+    const start = Buffer.alloc(16);
+    const { bytesRead } = await handle.read(start, 0, start.length, 0);
+    return start.subarray(0, bytesRead);
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/** What the person is told of a document made from `from` into `to`, in
+ *  one line, if anything. */
+function notesFor(
+  from: DocumentConvertFrom,
+  to: string,
+  pictures: string | null,
+): string[] {
+  const notes: string[] = [];
+  if (to === 'txt') notes.push(TEXT_ONLY);
+  else if (LAID_OUT.includes(from)) notes.push(PAGE_DESIGN);
+  if (from === 'tex') notes.push(LATEX_AS_TEXT);
+  if (pictures) notes.push(picturesBeside(path.basename(pictures)));
+  return notes;
+}
+
+/**
+ * Makes a document into the format under Format, by the document
+ * converter, downloaded in Settings › Engines, and saves it as a new file
+ * named after it. Word, OpenDocument, RTF, HTML, Markdown, EPUB, plain
+ * text, notebooks, reStructuredText, Org and LaTeX are read; the first
+ * seven are made. Pictures stay inside the formats that hold them, and go
+ * in a folder beside HTML and Markdown. What can't come with it (a page's
+ * design, LaTeX typeset) is said in its note. A file named as a document
+ * that is really a PDF, a picture or an older Office document, or is empty,
+ * is told so plainly before any work.
+ */
+export default defineHandler({
+  options,
+  async run(context) {
+    const { input, values, signal } = context;
+    const { format } = values;
+    if (!isDocumentFormat(format)) throw new Error(UNKNOWN_FORMAT);
+    const to = FORMATS[format];
+    const name = path.basename(input);
+    const from = documentConvertKind(name);
+    if (!from) throw new Error(CANT_READ);
+    // Read by kind, so a .htm page is already HTML.
+    if (from === to) {
+      throw new Error(alreadyIn(name, from));
+    }
+    // A file that is really another kind is said to be, rather than
+    // refused as damaged; an empty one, by the converter.
+    const start = await startOf(input);
+    switch (start && disguisedAs(start)) {
+      case 'pdf':
+        throw new Error(reallyPdf(name, from));
+      case 'picture':
+        throw new Error(reallyPicture(name, from));
+      case 'old-office':
+        throw new Error(reallyOldOffice(name));
+    }
+    if (signal.aborted) return;
+
+    context.progress(null);
+    // The document converter is the Engine option's only engine, which
+    // the queue has checked is downloaded.
+    const out = context.outputPath('', to);
+    const { pictures } = await convertDocument(path.resolve(input), out, {
+      signal,
+    });
+    if (signal.aborted) {
+      // The queue takes the document away; its pictures are this run's to.
+      if (pictures) {
+        await rm(pictures, { recursive: true, force: true }).catch(() => {});
+      }
+      return;
+    }
+    const notes = notesFor(from, to, pictures);
+    if (notes.length > 0) context.note(notes.join(' '));
+  },
+});

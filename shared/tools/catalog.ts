@@ -17,6 +17,8 @@ import recordAudioManifest from '../../tools/audio/record-audio/manifest';
 import { options as recordAudioOptions } from '../../tools/audio/record-audio/options';
 import trimAudioManifest from '../../tools/audio/trim-audio/manifest';
 import { options as trimAudioOptions } from '../../tools/audio/trim-audio/options';
+import convertDocumentManifest from '../../tools/documents/convert-document/manifest';
+import { options as convertDocumentOptions } from '../../tools/documents/convert-document/options';
 import convertPdfManifest from '../../tools/documents/convert-pdf/manifest';
 import { options as convertPdfOptions } from '../../tools/documents/convert-pdf/options';
 import convertSpreadsheetManifest from '../../tools/documents/convert-spreadsheet/manifest';
@@ -152,6 +154,11 @@ export const catalog: readonly CatalogEntry[] = [
     options: recordAudioOptions,
   },
   { group: 'audio', manifest: trimAudioManifest, options: trimAudioOptions },
+  {
+    group: 'documents',
+    manifest: convertDocumentManifest,
+    options: convertDocumentOptions,
+  },
   {
     group: 'documents',
     manifest: convertPdfManifest,

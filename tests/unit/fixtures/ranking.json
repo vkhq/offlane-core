@@ -41,6 +41,7 @@
       "query": "convert",
       "expectTop": [
         "tool:convert-audio",
+        "tool:convert-document",
         "tool:convert-images",
         "tool:convert-pdf",
         "tool:convert-spreadsheet",

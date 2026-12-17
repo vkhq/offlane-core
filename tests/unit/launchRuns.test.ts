@@ -23,6 +23,10 @@ import type { HelperRun } from '../../src/helper/run';
 import { setImageRunner } from '../../src/images/pool';
 import type { ImageJob } from '../../src/images/messages';
 import { setDocumentConverter } from '../../src/engines/documents';
+import {
+  type PandocConverter,
+  setPandocConverter,
+} from '../../src/engines/pandoc';
 import { setSheetRunner } from '../../src/sheets/run';
 import { convertSheets } from '../../src/sheets/work';
 import { type ToolHandler, ToolQueue } from '../../src/tools/queue';
@@ -143,6 +147,10 @@ const expected: Record<string, { kind: string; first?: string[] }> = {
   'convert-pdf': {
     kind: 'choice',
     first: ['Convert PDF to Word', 'Convert PDF to Excel'],
+  },
+  'convert-document': {
+    kind: 'choice',
+    first: ['Convert to Word', 'Convert to Markdown'],
   },
 };
 
@@ -270,6 +278,7 @@ exit 0
   writeFileSync(path.join(root, 'in', 'clip.mov'), 'not a real video');
   writeFileSync(path.join(root, 'in', 'song.wav'), 'not a real sound');
   writeFileSync(path.join(root, 'in', 'table.csv'), 'Name,Count\nPears,3\n');
+  writeFileSync(path.join(root, 'in', 'notes.rst'), 'Notes\n=====\n');
   writeFileSync(
     path.join(root, 'in', 'notes.txt'),
     'Everything stays on this Mac.\n\nNothing is sent anywhere.\n',
@@ -299,6 +308,20 @@ exit 0
     toOffice: () => Promise.reject(new Error('Not asked')),
     toPdfa: () => Promise.reject(new Error('Not asked')),
   });
+  // The document converter, as a stand-in that notes the kinds of file it
+  // was asked to make one into the other.
+  setPandocConverter({
+    available: () => true,
+    convert: async (input: string, out: string) => {
+      writeFileSync(
+        log,
+        `convert-document ${path.extname(input)} ${path.extname(out)}\n`,
+        { flag: 'a' },
+      );
+      writeFileSync(out, 'made', { flag: 'wx' });
+      return { pictures: null };
+    },
+  } as unknown as PandocConverter);
   // The spreadsheet worker's own work, done here rather than in a process
   // of its own, noting the format it was asked for.
   setSheetRunner({
@@ -397,6 +420,8 @@ const engines = new Engines({
     },
   }),
   run: helperRun,
+  // The document converter is downloaded.
+  installed: (id) => (id === 'pandoc' ? 1 : null),
 });
 
 before(() => setEngines(engines));
@@ -406,6 +431,7 @@ after(() => {
   setImageRunner(null);
   setSheetRunner(null);
   setDocumentConverter(null);
+  setPandocConverter(null);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -434,17 +460,20 @@ async function runTool(
     // Every toolkit's program is in, as the converter's stand-in is.
     program: (_toolkit, name) => path.join(root, 'bin', name),
   });
-  // Documents have no kind of their own: a text tool reads a .txt, and
-  // Convert Spreadsheet and Convert to PDF a CSV.
+  // Documents have no kind of their own: a text tool reads a .txt,
+  // Convert Spreadsheet and Convert to PDF a CSV, and Convert Document
+  // reStructuredText, which it makes into every format.
   const input = tool.readsText
     ? 'notes.txt'
     : tool.id === 'convert-spreadsheet' || tool.id === 'convert-to-pdf'
       ? 'table.csv'
-      : {
-          video: 'clip.mov',
-          audio: 'song.wav',
-          image: 'photo.png',
-        }[tool.accepts[0] as 'video' | 'audio' | 'image'];
+      : tool.id === 'convert-document'
+        ? 'notes.rst'
+        : {
+            video: 'clip.mov',
+            audio: 'song.wav',
+            image: 'photo.png',
+          }[tool.accepts[0] as 'video' | 'audio' | 'image'];
   const ended = new Promise<ToolJob>((resolve) =>
     queue.on('job-updated', (job) => {
       if (job.status !== 'queued' && job.status !== 'running') resolve(job);
@@ -524,6 +553,20 @@ const proof: Record<
   'convert-spreadsheet': ({ args }, { format }) =>
     args === `convert-sheet ${String(format)}\n`,
   'convert-to-pdf': ({ args }) => args === 'to-pdf .csv\n',
+  // Into the format the choice names.
+  'convert-document': ({ args }, { format }) =>
+    args ===
+    `convert-document .rst .${
+      {
+        Word: 'docx',
+        Markdown: 'md',
+        HTML: 'html',
+        EPUB: 'epub',
+        'Plain Text': 'txt',
+        OpenDocument: 'odt',
+        RTF: 'rtf',
+      }[String(format)]
+    }\n`,
   'remove-metadata': ({ op }) =>
     op?.kind === 'strip' &&
     op.drop.location &&
