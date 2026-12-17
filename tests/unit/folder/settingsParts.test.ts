@@ -1245,3 +1245,58 @@ describe('the parts', () => {
     assert.ok(Object.hasOwn(note.changed as Fields, 'shortcuts'));
   });
 });
+
+describe('opening a folder another Mac used', () => {
+  test('Keep Both joins aliases and pins, and set up like that Mac takes its own settings but its save folder and displays', async () => {
+    const other = run({ macId: OTHER_MAC });
+    await other.inStep.start();
+    other.launcher.saveBinding('app:com.apple.Safari', { alias: 'sf' });
+    other.launcher.savePins(
+      { items: ['app:com.apple.Safari'], actions: {} },
+      { items: [], actions: [] },
+    );
+    other.launcher.setSettings({ hotkey: 'Command+Shift+Space' });
+    other.app.update({ downloadDir: '/Users/other/Elsewhere' });
+    other.launcher.saveDisplays([{ id: 'other display' }] as never);
+    other.flush();
+    await other.settle();
+    const stopping = other.saver.stop();
+    other.clock.advance(QUIT_SAVE_MS);
+    await stopping;
+    runs = runs.filter((each) => each !== runs[0]);
+
+    // This Mac has its own data, notes and things.
+    data = path.join(base, 'data-here');
+    notes = path.join(base, 'notes-here');
+    await mkdir(data, { recursive: true });
+    const here = run();
+    here.launcher.saveBinding('app:com.apple.Chess', { alias: 'ch' });
+    here.launcher.savePins(
+      { items: ['app:com.apple.Chess'], actions: {} },
+      { items: [], actions: [] },
+    );
+    here.flush();
+    await here.saver.beginOpening({ clash: 'both', setUpLike: true });
+    await here.inStep.start();
+    await here.settle();
+
+    const { bindings, pins } = here.launcher.snapshot();
+    assert.deepEqual(Object.keys(bindings).sort(), [
+      'app:com.apple.Chess',
+      'app:com.apple.Safari',
+    ]);
+    assert.deepEqual([...pins.items].sort(), [
+      'app:com.apple.Chess',
+      'app:com.apple.Safari',
+    ]);
+    assert.equal(here.launcher.getSettings().hotkey, 'Command+Shift+Space');
+    assert.equal(here.app.get().downloadDir, '/Users/someone/Downloads');
+    assert.deepEqual(here.launcher.snapshot().displays ?? [], []);
+    assert.equal(here.saver.status().opening, undefined);
+    const saved = await valueOf('shortcuts.json');
+    assert.deepEqual(Object.keys(saved.bindings as Fields).sort(), [
+      'app:com.apple.Chess',
+      'app:com.apple.Safari',
+    ]);
+  });
+});
