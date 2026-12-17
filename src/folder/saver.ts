@@ -55,7 +55,7 @@
 //
 // The folder's path is always given: nothing here has a default place, so
 // no test can reach a real Offlane folder. No Electron import.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, open, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -399,6 +399,26 @@ interface Target {
   takeIn(value: Fields, changed: number, how?: TakeInHow): Promise<void>;
   /** Takes the folder's item in as a copy under `id`: an item's only. */
   copy?(id: string, value: Fields, changed: number): Promise<void>;
+}
+
+/** The id of the copy Keep Both takes in of the folder's `id` of `part`,
+ *  as it was last changed then: the same for the same item. */
+function copyIdOf(
+  folder: string,
+  part: Part,
+  id: string,
+  changed: number,
+): string {
+  const hex = createHash('sha256')
+    .update(JSON.stringify([folder, part, id, changed]))
+    .digest('hex');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20, 32),
+  ].join('-');
 }
 
 export class FolderSaver {
@@ -1219,7 +1239,17 @@ export class FolderSaver {
     this.#contents = undefined;
     await this.#readKey();
     this.#setState(this.#private === 'locked' ? 'locked' : 'ready');
-    if (opening) await this.#countShort(opening);
+    if (opening) {
+      await this.#countShort(opening);
+      // A folder with no password holds nothing private, so there is
+      // nothing of those parts to take in: waiting for them would leave
+      // the opening under way for good. Once a password is set here, they
+      // are saved to the folder as any change is.
+      if (this.#private === 'no-password' && opening.left.some(isLocked)) {
+        opening.left = opening.left.filter((part) => !isLocked(part));
+        await this.#keepOpening(opening);
+      }
+    }
     await this.#compareAll();
   }
 
@@ -1620,6 +1650,9 @@ export class FolderSaver {
       check: (value) => kind.check(id, value),
       takeIn: (value, changed) => kind.takeIn(id, value, changed),
       copy: async (copyId, value, changed) => {
+        // Taken in already, by an opening that was stopped before it was
+        // done: kept as it is, as it may have been changed here since.
+        if ((await kind.read(copyId)) !== null) return;
         const checked = kind.check(copyId, value);
         if (!checked) throw new Error('Not an item.');
         await kind.takeIn(copyId, checked, changed);
@@ -1875,7 +1908,10 @@ export class FolderSaver {
         return true;
       case 'copy': {
         if (!target.copy) return false;
-        const id = randomUUID();
+        // The same copy each time, so an opening stopped before this Mac's
+        // was written over the folder's never makes a second one when it
+        // carries on.
+        const id = copyIdOf(opening.folder, target.part, target.id, changed);
         await target.copy(id, theirs, changed);
         // Saved to the folder in a moment, as anything made here is.
         this.#wait(target.part, id, this.#clock.now());

@@ -470,6 +470,45 @@ describe('opening a folder another Mac used', () => {
     assert.equal(await noteOf(b), null);
   });
 
+  test('Keep Both stopped before this Mac’s is written carries on without a second copy', async () => {
+    await usedByA();
+    const b = macB();
+    // The disk is unplugged as the snippets are written.
+    const ops = folderOps(root);
+    let unplugged = true;
+    const writer: FolderWriter = {
+      ...ops,
+      async save(relative, text, sealing) {
+        if (unplugged && relative.startsWith('support/snippets/')) {
+          throw new FolderError('away');
+        }
+        return ops.save(relative, text, sealing);
+      },
+    };
+    const first = saverOf(b, { writer });
+    await first.beginOpening({ clash: 'both', setUpLike: false });
+    await first.start();
+    assert.equal(first.status().state, 'away');
+    const [[copyId]] = b.snippets.withTitle('Shared, as A has it');
+    await quit(first);
+    unplugged = false;
+    // The copy is changed here meanwhile.
+    b.snippets.put(copyId, 'Copy, changed on B', clock.now());
+
+    const second = saverOf(b);
+    await second.start();
+    await second.saveNow();
+    await second.idle();
+    assert.equal(b.snippets.withTitle('Shared, as A has it').length, 0);
+    assert.equal(b.snippets.title(copyId), 'Copy, changed on B');
+    assert.equal(b.snippets.title('s2'), 'Shared, as B has it');
+    assert.deepEqual(
+      (await snippetFiles()).sort(),
+      ['s1', 's2', 's3', copyId].sort(),
+    );
+    assert.equal(await noteOf(b), null);
+  });
+
   test('a locked part waits for the password, then is taken in by the same choice', async () => {
     await usedByA();
     const b = macB();
@@ -556,6 +595,21 @@ describe('opening a folder another Mac used', () => {
     assert.equal(b.snippets.title('s1'), 'Only on A');
     assert.equal(saver.status().damaged, 0);
     assert.equal(await linkTitle('q1'), 'Link, as B has it');
+  });
+
+  test('a folder with no password holds nothing private, so the opening is done without it', async () => {
+    const a = mac(MAC_A, 'a');
+    a.links.put('q1', 'Link, as A has it');
+    a.settings.put('dark');
+    const first = saverOf(a);
+    await first.start();
+    await quit(first);
+    const b = macB();
+    const saver = await openAs(b, 'both');
+    assert.equal(saver.status().private, 'no-password');
+    assert.equal(b.links.title('q1'), 'Link, as A has it');
+    assert.equal(saver.status().opening, undefined);
+    assert.equal(await noteOf(b), null);
   });
 
   test('10,000 things come in with Keep Both', async () => {
