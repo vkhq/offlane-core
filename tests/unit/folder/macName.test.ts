@@ -24,6 +24,7 @@ import { keptForms } from '../../../scripts/folder-forms';
 import { lookInside } from '../../../src/folder/look';
 import { makeFolder } from '../../../src/folder/place';
 import { FolderSaver } from '../../../src/folder/saver';
+import { openSession } from '../../../src/folder/session';
 import { thisMacName } from '../../../src/folder/thisMac';
 import { folderOps } from '../../../src/folder/writer';
 import type { KeySealer } from '../../../src/launcher/db';
@@ -289,6 +290,29 @@ describe('a folder used on two Macs', () => {
     assert.equal(inside?.macName, 'Office iMac');
     // The Mac itself is given its own name too.
     assert.equal((await lookAs(MAC_A))?.macName, 'Office iMac');
+  });
+
+  test('a session hands the name on to the folder’s owner', async () => {
+    const session = openSession({
+      root,
+      folderId,
+      notes: path.join(base, 'notes-session'),
+      writer: folderOps(root),
+      macId: async () => MAC_A,
+      macName: async () => 'Office iMac',
+      macKey: { read: async () => null },
+      sealer,
+      parts: [],
+      clock,
+    });
+    await session.start();
+    const stopping = session.stop();
+    clock.advance(QUIT_SAVE_MS);
+    await stopping;
+    assert.deepEqual((await ownFile())[USED_BY_NAME], {
+      mac: MAC_A,
+      name: 'Office iMac',
+    });
   });
 
   test('a Mac that takes the folder over writes its own name', async () => {
