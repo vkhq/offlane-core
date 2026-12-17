@@ -60,6 +60,9 @@ export const ENTRIES: readonly Entry[] = [
     from: 'src/engines/translationWorkerMain.ts',
     to: 'translation-worker.cjs',
   },
+  // The document converter's worker (engines/pandoc.ts, through
+  // compose.ts).
+  { from: 'src/engines/pandocWorkerMain.ts', to: 'pandoc-worker.cjs' },
   // The file index's own process (launcher/fileIndex/client.ts).
   { from: 'src/launcher/fileIndex/process.ts', to: 'file-index-worker.cjs' },
   // The thread the Offlane folder is written from (folder/writer.ts).

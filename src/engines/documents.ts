@@ -184,8 +184,9 @@ export class Turns {
   }
 }
 
-/** The core's one line for conversions, whichever converter runs them. */
-const sharedTurns = new Turns();
+/** The core's one line for conversions, whichever converter runs them:
+ *  this one, or the document converter (./pandoc.ts). */
+export const sharedTurns = new Turns();
 
 /** A path the program may be given: absolute and plain, so it can never
  *  be read as an option or reach somewhere other than it says. */

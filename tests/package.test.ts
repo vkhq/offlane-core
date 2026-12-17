@@ -178,6 +178,7 @@ test('the core and every worker it starts are built, by the names it uses', () =
       'image-worker.cjs',
       SHEET_WORKER_FILE,
       'translation-worker.cjs',
+      'pandoc-worker.cjs',
       INDEX_WORKER_FILE,
       WRITER_THREAD_FILE,
       'launcher-test-server.js',

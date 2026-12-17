@@ -74,6 +74,7 @@ import {
   ENGINE_PART as TRANSLATION_ENGINE,
   MozillaTranslation,
 } from './engines/translation';
+import { PandocConverter, setPandocConverter } from './engines/pandoc';
 import { Whisper } from './engines/whisper';
 import { addAuditMethods, AuditLog } from './grants/audit';
 import { GrantStore } from './grants/store';
@@ -722,6 +723,19 @@ export function composeCore(options: ComposeOptions): Core {
       }),
   });
   installedEngines.on('changed', () => mozillaTranslation.stopIfIdle());
+  // The document converter, in a worker of its own, on its installed
+  // program, checked against its hash before it runs. A worker with
+  // nothing to do lets go of it when downloads change, so a build removed
+  // or updated isn't kept.
+  const pandocConverter = new PandocConverter({
+    installed: (id) => installedEngines.installed(id),
+    start: () =>
+      workers.fork(path.join(__dirname, 'pandoc-worker.cjs'), [], {
+        serviceName: `${brand.productName} Documents`,
+      }),
+  });
+  installedEngines.on('changed', () => pandocConverter.stopIfIdle());
+  setPandocConverter(pandocConverter);
   const subjectEngine = new SubjectEngine({
     file: (id, relative) => installedEngines.file(id, relative),
     verify: (id) => installedEngines.verify(id),
@@ -2599,6 +2613,8 @@ export function composeCore(options: ComposeOptions): Core {
     step('llama', () => llama.stop());
     // A translation under way stops with its worker.
     step('translation', () => mozillaTranslation.stop());
+    // So does a document being converted.
+    step('documents', () => pandocConverter.stop());
     // So do the PDF and image workers and the Mac helper, and what they
     // were doing.
     processesStopped = true;

@@ -3,7 +3,8 @@
 // What the Documents toolkit's Office document converter takes and makes,
 // as file extensions, for the tools that use it and the pages that show
 // their options. Only what the toolkit's build does: it makes no CSV,
-// Markdown, HTML or EPUB from a PDF, so none is listed.
+// Markdown, HTML or EPUB from a PDF, so none is listed. Then the same for
+// the downloaded document converter.
 //
 // No Electron, Node or React import: both processes use this file.
 
@@ -72,3 +73,52 @@ export const isPdfToOfficeFormat = (
 
 export const isPdfaLevel = (value: unknown): value is PdfaLevel =>
   PDFA_LEVELS.includes(value as PdfaLevel);
+
+// The document converter, downloaded in Settings › Engines: it turns
+// documents into each other, rather than into PDFs. Pictures stay inside
+// the formats that hold them (Word, OpenDocument, RTF and EPUB); for HTML
+// and Markdown they are put in a folder beside the file; plain text has
+// none.
+
+/** Documents the document converter reads, by extension. */
+export const DOCUMENT_CONVERT_FROM = [
+  'docx',
+  'odt',
+  'rtf',
+  'html',
+  'md',
+  'epub',
+  'txt',
+  'ipynb',
+  'rst',
+  'org',
+  'tex',
+] as const;
+
+export type DocumentConvertFrom = (typeof DOCUMENT_CONVERT_FROM)[number];
+
+/** Documents the document converter makes, by extension. */
+export const DOCUMENT_CONVERT_TO = [
+  'docx',
+  'odt',
+  'rtf',
+  'html',
+  'md',
+  'epub',
+  'txt',
+] as const;
+
+export type DocumentConvertTo = (typeof DOCUMENT_CONVERT_TO)[number];
+
+/** The kinds made with their pictures in a folder beside them. */
+export const PICTURES_BESIDE: readonly DocumentConvertTo[] = ['html', 'md'];
+
+export const isDocumentConvertFrom = (
+  value: unknown,
+): value is DocumentConvertFrom =>
+  DOCUMENT_CONVERT_FROM.includes(value as DocumentConvertFrom);
+
+export const isDocumentConvertTo = (
+  value: unknown,
+): value is DocumentConvertTo =>
+  DOCUMENT_CONVERT_TO.includes(value as DocumentConvertTo);
