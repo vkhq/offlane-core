@@ -664,6 +664,15 @@ export class FolderSaver {
   useHere(): Promise<void> {
     this.#started = true;
     return this.#run(async () => {
+      // A swap another Mac left half-done is finished first, as this Mac
+      // becomes the folder's user: claimed before, the claim would be in
+      // the old `support`, or nowhere while it is moved aside.
+      const listed =
+        (await readNote(this.#deps.root, SWAP_LIST, MAX_SWAP_LIST_BYTES)) !==
+        null;
+      if (listed && (await this.#finishSwap()) === 'stuck') {
+        return this.#setState('damaged');
+      }
       const own = await this.#readOwnFile();
       if (!own) return;
       await this.#claim(own.raw);

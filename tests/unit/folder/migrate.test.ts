@@ -1152,6 +1152,13 @@ describe('the folder’s owner updates it as it opens it', () => {
       await saver.start();
       assert.equal(saver.status().state, 'elsewhere', at);
       assert.deepEqual(await exactly(root), before, at);
+      // Taken on here, this Mac finishes the swap, then names itself.
+      await saver.useHere();
+      assert.equal(saver.status().state, 'ready', at);
+      assert.equal(saver.status().version, 4, at);
+      const now = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+      assert.equal(now[USED_BY], MAC, at);
+      assert.deepEqual((await readdir(root)).sort(), ['data', 'support'], at);
       await saver.stop();
     }
   });
