@@ -92,6 +92,7 @@ import {
   unlockFolderKey,
 } from './key';
 import type { MacFolderKey } from './macKey';
+import { BEFORE_DIR } from './migrate';
 import { readNote, removeNote, writeNote } from './noteFile';
 import {
   checkFolder,
@@ -104,6 +105,7 @@ import {
   markFolder,
   type PickContext,
 } from './place';
+import { PUT_BACK_FILE } from './saver';
 import { ScriptsNotMoved } from './scripts';
 import type { FolderSession } from './session';
 
@@ -1294,6 +1296,15 @@ export class OfflaneFolderService {
     await removeNote(this.#deps.notes, OLD_FILE).catch(() => {
       this.#log('The note of the folder’s old place couldn’t be removed.');
     });
+    // The copies of the folder from before an update go too: a folder this
+    // Mac no longer uses leaves nothing of it behind here.
+    await rm(path.join(this.#deps.notes, BEFORE_DIR), {
+      recursive: true,
+      force: true,
+    }).catch(() => {
+      this.#log('Copies of the folder couldn’t be deleted from this Mac.');
+    });
+    await removeNote(this.#deps.notes, PUT_BACK_FILE).catch(() => {});
     this.#notes = [];
     // Told once the folder is forgotten, which happens just after this
     // returns, so whoever is told asks and finds none.

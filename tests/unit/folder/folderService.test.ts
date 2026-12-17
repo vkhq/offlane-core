@@ -50,9 +50,14 @@ import {
 import type { ListedKind } from '../../../src/folder/inStep';
 import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { MAC_KEY_FILE, macFolderKey } from '../../../src/folder/macKey';
+import { BEFORE_DIR } from '../../../src/folder/migrate';
 import type { Migration } from '../../../src/folder/migrations';
 import { macPlaces } from '../../../src/folder/place';
-import { OPENING_FILE, type WorkingItem } from '../../../src/folder/saver';
+import {
+  OPENING_FILE,
+  PUT_BACK_FILE,
+  type WorkingItem,
+} from '../../../src/folder/saver';
 import { openingNote } from '../../../shared/folder/opening';
 import { ScriptsNotMoved } from '../../../src/folder/scripts';
 import {
@@ -1148,9 +1153,17 @@ describe('the Offlane folder’s service', () => {
     assert.equal(inUse.now()?.root, root);
     failing();
 
+    // A copy from before an update, and a note that one was put back.
+    await mkdir(path.join(notes, BEFORE_DIR, '1-0123456789ab'), {
+      recursive: true,
+    });
+    await writeFile(path.join(notes, PUT_BACK_FILE), '{}');
+
     const before = changes;
     const view = await service.stop();
     assert.equal(view.state, 'none');
+    assert.equal(await exists(path.join(notes, BEFORE_DIR)), false);
+    assert.equal(await exists(path.join(notes, PUT_BACK_FILE)), false);
     assert.equal(view.path, null);
     assert.equal(inUse.now(), null);
     assert.equal(await exists(path.join(notes, CHOSEN_FILE)), false);
