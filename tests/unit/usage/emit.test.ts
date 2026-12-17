@@ -35,6 +35,7 @@ import {
   toolkitInstallAction,
   toolRunParams,
 } from '../../../src/usage/emit';
+import { QUEUE_FILE, RECENT_FILE } from '../../../src/usage/queue';
 import {
   SEND_AFTER_MS,
   type CollectBody,
@@ -130,11 +131,35 @@ function rig(options: { quiet?: () => boolean } = {}) {
     emitter,
     calls,
     files: () => (existsSync(dir) ? readdirSync(dir).sort() : null),
-    /** Everything in the folder, as one text to look through. */
+    /** Everything in the folder, as one text to look through. A file is
+     *  written whole under a temporary name and then renamed, so one with
+     *  that name is passed over: its text is read under the real name. A
+     *  file deleted between the listing and the read holds nothing. */
     kept: () =>
       (existsSync(dir) ? readdirSync(dir) : [])
-        .map((name) => readFileSync(path.join(dir, name), 'utf8'))
+        .filter((name) => !name.endsWith('.tmp'))
+        .map((name) => {
+          try {
+            return readFileSync(path.join(dir, name), 'utf8');
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+            throw error;
+          }
+        })
         .join('\n'),
+    /** Waits until what was sent is written down: the sent events' file
+     *  there, the waiting events' file gone and no write half done. The
+     *  request is answered before the files are written again. */
+    async written() {
+      await until(() => {
+        const names = existsSync(dir) ? readdirSync(dir) : [];
+        return (
+          names.includes(RECENT_FILE) &&
+          !names.includes(QUEUE_FILE) &&
+          !names.some((name) => name.endsWith('.tmp'))
+        );
+      }, 'the sent events written');
+    },
     queued: async () => (await service.state()).queued,
     /** Waits until so many events wait to be sent. */
     async waiting(count: number) {
@@ -387,6 +412,7 @@ describe('runs, counted once the person shares usage data', () => {
     );
     assert.equal(events[1].params.source, 'mcp');
     assert.equal(events[1].params.outcome, 'failed');
+    await r.written();
     const everything = [
       kept,
       r.kept(),
