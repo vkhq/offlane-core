@@ -5,7 +5,10 @@
 // No Electron, Node or React imports, since both sides load this.
 import fuzzysort from 'fuzzysort';
 
-import { FOLDER_COMMANDS } from '../folder/launcherCommands';
+import {
+  FOLDER_COMMANDS,
+  SHOW_FOLDER_COMMAND,
+} from '../folder/launcherCommands';
 import {
   affinityKeys,
   AFFINITY_HALF_LIFE,
@@ -200,6 +203,25 @@ const GIVE_WAY: ReadonlyMap<string, number> = new Map(
 
 const givesWay = (item: { id: string }) => GIVE_WAY.get(item.id) ?? 0;
 
+/**
+ * Words that name a row as surely as its whole title would, by row id: it
+ * leads the list with the rows whose title was typed (leadersFirst), above
+ * an app or a command that the words only start a word of. "folder" is
+ * meant for one of the two folders Offlane shows, not for an app such as
+ * Folder Actions Setup, nor for the Offlane folder's other commands, which
+ * what use teaches would otherwise lift above Show Offlane Folder once
+ * they had been run. Between the two, the score still decides: Show
+ * Download Folder, the older, unless use says otherwise.
+ */
+const MEANT: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['folder', new Set(['command:show-save-folder', SHOW_FOLDER_COMMAND.id])],
+  ['offlane folder', new Set([SHOW_FOLDER_COMMAND.id])],
+]);
+
+/** Whether what is typed, normalised, names the row as its title would. */
+const meant = (q: string, id: string | undefined) =>
+  id !== undefined && (MEANT.get(q)?.has(id) ?? false);
+
 /** How well an item that gives way matches: in full where its title or a
  *  phrase it goes by is typed whole, otherwise at most as a word would. */
 function givenWay(query: string, item: LauncherItem, matched: number) {
@@ -367,7 +389,8 @@ function isWholeKeyword(keyword: string, q: string, squashed: string) {
 
 /** How surely what is typed names an item, by its words alone. */
 const LEAD = {
-  /** It is the item's title ("downloads", "wifi" for Wi-Fi). */
+  /** It is the item's title ("downloads", "wifi" for Wi-Fi), or words
+   *  that name it as surely (MEANT). */
   title: 2,
   /** The item's title, or a later word of it, starts with it ("saf" for
    *  Safari, "trash" for Empty Trash), or it is one of the words the item
@@ -378,18 +401,25 @@ const LEAD = {
 
 /**
  * How surely what is typed names an item, from the item's own words: its
- * title typed whole; then the start of its title or of a word of it,
+ * title typed whole, or words that name it as surely (MEANT); then the start of its title or of a word of it,
  * letter for letter, or one of its keywords typed whole; 0 for any weaker
  * match, words run together ("apps" in "App Store") among them. What it
  * scores is left to rankScored: this only says which rows lead the list
  * (leadersFirst).
  */
-export function leadOf(query: string, item: Matchable): number {
+export function leadOf(
+  query: string,
+  item: Matchable & { id?: string },
+): number {
   const q = normalize(query);
   if (!q) return LEAD.none;
   const title = normalize(item.title);
   const squashed = squash(q);
-  if (title === q || (squashed !== '' && squash(title) === squashed)) {
+  if (
+    title === q ||
+    (squashed !== '' && squash(title) === squashed) ||
+    meant(q, item.id)
+  ) {
     return LEAD.title;
   }
   if (

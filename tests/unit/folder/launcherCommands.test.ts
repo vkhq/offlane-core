@@ -321,6 +321,73 @@ describe('what each command decides', () => {
     assert.equal(found[0]?.id, 'command:show-offlane-folder');
   });
 
+  describe('once the others have been run, and with an app named for folders', () => {
+    const now = Date.UTC(2026, 11, 1);
+    let used;
+    for (let i = 0; i < 20; i += 1) used = bump(used, now);
+    // As on a Mac where Settings and Save Now were tried: run often, and
+    // just now, for both words.
+    const context = {
+      frecency: {
+        'command:offlane-folder-settings': used!,
+        'command:save-offlane-folder': used!,
+      },
+      affinity: {},
+      now,
+    };
+    const folderApp: LauncherItem = {
+      id: 'app:/System/Library/CoreServices/Applications/Folder Actions Setup.app',
+      source: 'app',
+      title: 'Folder Actions Setup',
+      actions: ['open'],
+    };
+    const apps = [...appItems, folderApp];
+    // As the launcher lists them: apps scored apart and merged, with what
+    // is named surely on top.
+    const listed = (typed: string) =>
+      leadersFirst(
+        typed,
+        [
+          ...rankScored(typed, allItems, context, 20),
+          ...rankScored(typed, apps, context, 20),
+        ]
+          .sort(byScore)
+          .map(({ item }) => item),
+      ).map(({ id }) => id);
+    const before = (list: string[], first: string, then: string) =>
+      list.indexOf(first) !== -1 && list.indexOf(first) < list.indexOf(then);
+
+    test('"offlane folder" still lists Show Offlane Folder first', () => {
+      const list = listed('offlane folder');
+      assert.equal(list[0], 'command:show-offlane-folder', list.join(', '));
+    });
+
+    test('"folder" lists Show Offlane Folder above the other two and the app', () => {
+      const list = listed('folder');
+      for (const then of [
+        'command:offlane-folder-settings',
+        'command:save-offlane-folder',
+        folderApp.id,
+      ]) {
+        assert.ok(
+          before(list, 'command:show-offlane-folder', then),
+          list.join(', '),
+        );
+      }
+      // The Download Folder, the older, is still first.
+      assert.equal(list[0], 'command:show-save-folder', list.join(', '));
+    });
+
+    test('a word that only starts a title still lists the app first', () => {
+      // "fold" names no row surely as its title: the app leads, as ever.
+      const list = listed('fold');
+      assert.ok(
+        before(list, folderApp.id, 'command:show-offlane-folder'),
+        list.join(', '),
+      );
+    });
+  });
+
   test('Save to Offlane Folder Now can’t be run by a link', () => {
     assert.equal(mayDeepLink('command:save-offlane-folder'), false);
     assert.equal(mayDeepLink('command:show-offlane-folder'), true);
