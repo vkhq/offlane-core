@@ -31,7 +31,8 @@ export type EngineArea =
   | 'text'
   | 'speech'
   | 'translation'
-  | 'model';
+  | 'model'
+  | 'document';
 
 export const ENGINE_AREAS: readonly EngineArea[] = [
   'media',
@@ -40,6 +41,7 @@ export const ENGINE_AREAS: readonly EngineArea[] = [
   'speech',
   'translation',
   'model',
+  'document',
 ];
 
 export const isEngineArea = (value: unknown): value is EngineArea =>
@@ -200,6 +202,15 @@ export const ENGINES: readonly EngineDefinition[] = [
     window: LLAMA_CONTEXT,
     memory: LLAMA_LEAST_MEMORY,
   },
+  // Turning documents into each other has no macOS engine: only the
+  // document converter, downloaded.
+  {
+    id: 'pandoc',
+    kind: 'download',
+    area: 'document',
+    name: 'Document Converter',
+    parts: ['pandoc'],
+  },
 ];
 
 /** The engines of `area`, in the menu's order. */
@@ -223,6 +234,9 @@ export const AREA_COMMANDS: Record<EngineArea, readonly HelperCommand[]> = {
   speech: ['transcribe', 'speech-language'],
   translation: ['translate', 'translation-language'],
   model: ['generate', 'count-tokens'],
+  // The document converter is called by its own functions
+  // (src/engines/pandoc.ts), never through the helper's commands.
+  document: [],
 };
 
 /** The area whose engines work in the languages of each list a Language
@@ -333,6 +347,8 @@ function macosReason(
   if (area === 'media') {
     return mac.status === 'known' ? null : toolReason(name, ['text'], mac);
   }
+  // Converting documents has no macOS engine to ask about (see ENGINES).
+  if (area === 'document') return null;
   return toolReason(name, [area], mac);
 }
 

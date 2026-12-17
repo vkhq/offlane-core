@@ -121,6 +121,14 @@ describe('the engines each area has', () => {
   test('macOS first in every area, then the downloads', () => {
     for (const area of ENGINE_AREAS) {
       const engines = enginesOf(area);
+      // Converting documents has no macOS engine: only its download.
+      if (area === 'document') {
+        assert.deepEqual(
+          engines.map((one) => [one.id, one.kind]),
+          [['pandoc', 'download']],
+        );
+        continue;
+      }
       assert.equal(engines[0].id, MACOS, area);
       assert.ok(engines.length >= 2, area);
       assert.ok(

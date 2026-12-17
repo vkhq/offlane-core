@@ -123,14 +123,29 @@ describe('published parts', () => {
     }
   });
 
-  test('programs are for Apple silicon, but the WebAssembly one', () => {
+  test('programs are for Apple silicon, but the WebAssembly ones', () => {
+    const everyMac = ['translation-engine', 'pandoc'];
     for (const one of publishedParts.filter((p) => p.role === 'program')) {
       assert.deepEqual(
         one.targets,
-        one.id === 'translation-engine' ? ['any'] : ['mac-arm64'],
+        everyMac.includes(one.id) ? ['any'] : ['mac-arm64'],
         one.id,
       );
     }
+  });
+
+  test('the document converter is pinned to its release, GPL and all', () => {
+    const pandoc = publishedParts.find((one) => one.id === 'pandoc')!;
+    assert.equal(pandoc.release, 'pandoc-3.14-r1');
+    assert.equal(pandoc.licence.name, 'GPL-2.0-or-later');
+    assert.deepEqual(pandoc.contents, ['pandoc.wasm']);
+    const row = downloadPart(pandoc);
+    assert.equal(row.bytes, 17_294_326);
+    assert.equal(
+      row.sha256,
+      'd74eb427b14ec0366b8ef7d35d1d641924804b486455a1854c8e976b7f83c94b',
+    );
+    assert.ok(row.madeBy.length > 0);
   });
 
   test('a file too big for one is in pieces of the published length', () => {

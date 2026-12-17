@@ -7,8 +7,9 @@
 // hashes here, and is then offered as an update.
 //
 // Programs are built for Apple silicon only, for now; the translation
-// engine is WebAssembly, which every Mac runs. Tesseract's language files
-// are pinned by Git's hash, the only one their releases list.
+// engine and the document converter are WebAssembly, which every Mac
+// runs. Tesseract's language files are pinned by Git's hash, the only one
+// their releases list.
 //
 // No Electron import.
 import type { PartFile, PublishedPart } from './parts';
@@ -153,6 +154,29 @@ const programs: PublishedPart[] = [
       ),
     ],
     contents: ['bergamot-translator.js', 'bergamot-translator.wasm'],
+  },
+  {
+    // The document converter: pandoc, built by this project's toolkits
+    // from pandoc's own sources, less 12 syntax definitions whose
+    // licences can't be passed on (code in those languages converts
+    // without colour). Its zip holds the licences of all it is built from.
+    id: 'pandoc',
+    name: 'pandoc',
+    role: 'program',
+    program: null,
+    version: '3.14',
+    release: 'pandoc-3.14-r1',
+    licence: spdx('GPL-2.0-or-later'),
+    madeBy: 'The pandoc project',
+    targets: ['any'],
+    files: [
+      zip(
+        'pandoc-3.14-r1-wasm.zip',
+        17294326,
+        'd74eb427b14ec0366b8ef7d35d1d641924804b486455a1854c8e976b7f83c94b',
+      ),
+    ],
+    contents: ['pandoc.wasm'],
   },
 ];
 

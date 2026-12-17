@@ -47,6 +47,7 @@ const AREA_DOING: Record<EngineArea, string> = {
   speech: 'transcribe',
   translation: 'translate',
   model: 'summarize',
+  document: 'convert documents',
 };
 
 /** The sheet's title for `engine`. */
@@ -280,6 +281,7 @@ const FAMILIES: readonly { program: string; name: string; short: string }[] = [
   { program: 'onnxruntime', name: 'BiRefNet Lite', short: '' },
   { program: 'translation-engine', name: 'Mozilla Translation', short: '' },
   { program: 'llama-cpp', name: 'Qwen3.5 4B (llama.cpp)', short: '' },
+  { program: 'pandoc', name: 'Document Converter (pandoc)', short: '' },
 ];
 
 /** The engines whose program is `program`, in the menu's order. */
