@@ -1032,6 +1032,50 @@ describe('what was saved, in size', () => {
     assert.equal(sizesSaid([]), null);
   });
 
+  test('with the folder, where Save Results put it in the Download Folder', () => {
+    const setting = {
+      status: 'done',
+      savedTo: 'download-folder',
+      savedWhy: 'setting',
+    } as const;
+    const one = setup({ open: true });
+    one.quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
+    one.end('0', { ...setting, outputs: ['0-muted.mov'], outputSize: 254_000 });
+    assert.equal(
+      one.quick.list()[0].detail,
+      'Saved as 0-muted.mov (254 KB) in the Download Folder.',
+    );
+    const several = setup({ open: true });
+    several.quick.start({
+      toolId: 'mute-video',
+      paths: ['/v/a.mov', '/v/b.mov'],
+    });
+    for (const id of ['0', '1']) {
+      several.end(id, { ...setting, outputs: [`${id}.mov`], outputSize: 1000 });
+    }
+    assert.equal(
+      several.quick.list()[0].detail,
+      'All saved in the Download Folder: 2 files, 2.0 KB.',
+    );
+    // Beside the original, nothing more is said; for another reason, the
+    // reason's own line says where.
+    const beside = setup({ open: true });
+    beside.quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
+    beside.end('0', { status: 'done', savedTo: 'beside' });
+    assert.equal(beside.quick.list()[0].detail, 'Saved as 0-muted.mov.');
+    const link = setup({ open: true });
+    link.quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
+    link.end('0', {
+      status: 'done',
+      savedTo: 'download-folder',
+      savedWhy: 'link',
+    });
+    assert.equal(
+      link.quick.list()[0].detail,
+      'Saved as 0-muted.mov.\nSaved in your Download Folder: a link has no folder.',
+    );
+  });
+
   test('is said with what was saved', () => {
     const events = new EventEmitter();
     const quick = new QuickRuns({

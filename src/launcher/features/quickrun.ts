@@ -752,11 +752,19 @@ export class QuickRuns {
       ]
         .filter(Boolean)
         .join(' ') || undefined;
+    // How large what it saved is, as a tool's own run says it.
+    const sizes =
+      run.sizes?.length === run.results.length && run.results.length > 0
+        ? run.sizes
+        : undefined;
     batch.jobs.set(run.id, {
       ...job,
       status,
       progress: status === 'running' ? run.progress : null,
       outputs: run.results.map((file) => path.basename(file)),
+      ...(sizes && {
+        outputSize: sizes.reduce((total, size) => total + size, 0),
+      }),
       ...(status === 'failed' && { error: failed?.error }),
       ...(note && { note }),
     });
@@ -1149,6 +1157,11 @@ function showEnded(batch: Batch): Shown {
     batch.outputs.length > 0
       ? sizesSaid(saved, { smaller: action === 'Compress' })
       : null;
+  // Saved in the save folder because Save Results says so: the folder is
+  // named, as nothing else says where the files went.
+  const folderSaid = bySetting(batch.saved)
+    ? ` in the ${SAVE_FOLDER_NAME}`
+    : '';
   if (ended.length === 1) {
     const [only] = ended;
     return {
@@ -1159,7 +1172,7 @@ function showEnded(batch: Batch): Shown {
       detail: withLine(
         batch.outputs.length > 0
           ? savedWithNote(
-              `Saved as ${batch.outputs.map((file) => path.basename(file)).join(', ')}${sizes ? ` (${sizes})` : ''}`,
+              `Saved as ${batch.outputs.map((file) => path.basename(file)).join(', ')}${sizes ? ` (${sizes})` : ''}${saysWhere(only.note) ? '' : folderSaid}`,
               only.note,
             )
           : (only.note ?? ''),
@@ -1179,8 +1192,8 @@ function showEnded(batch: Batch): Shown {
         ? `${failed.length} failed. ${why}`
         : batch.outputs.length > 0
           ? sizes
-            ? `All saved: ${sizes}.`
-            : 'All saved.'
+            ? `All saved${folderSaid}: ${sizes}.`
+            : `All saved${folderSaid}.`
           : 'Nothing needed saving.',
       savedAwaySaid(batch.saved),
     ),
@@ -1193,6 +1206,16 @@ function showEnded(batch: Batch): Shown {
  *  so whatever reads the result reads it too. */
 const withLine = (detail: string, line: string | null): string =>
   line ? (detail ? `${detail}\n${line}` : line) : detail;
+
+/** Whether every result of a run is known to be in the save folder because
+ *  Save Results says so: none where nothing was saved, or where any result
+ *  went elsewhere or for another reason. */
+const bySetting = (saved: readonly (SavedPlace | undefined)[]): boolean =>
+  saved.length > 0 &&
+  saved.every(
+    (place) =>
+      place?.savedTo === 'download-folder' && place.savedWhy === 'setting',
+  );
 
 /** What is said of a run whose results went to the save folder though Save
  *  Results says beside the original, for more than one reason. */

@@ -30,6 +30,10 @@ export interface RecipeRunView {
    *  beside the file it was made from: the reason recipes.saveTargets gave
    *  for that file before the run. None until one is saved. */
   saved?: SavedPlace[];
+  /** The size of each of `results` in bytes, in the same order, as it was
+   *  saved, so a face can say how large what it made is. None where one of
+   *  them couldn't be looked at. */
+  sizes?: number[];
   /** Each file that failed: its name, the step it failed at, and why. */
   failed: { file: string; step: number; error: string }[];
   /** Why its results weren't saved where it was asked to save them, said

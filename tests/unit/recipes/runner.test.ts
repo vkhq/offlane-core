@@ -249,6 +249,20 @@ describe('a run', () => {
     assert.equal(recorded.length, 1);
   });
 
+  test('says how large each result is as it was saved', async () => {
+    const { run, given } = setup();
+    const ended = await run(recipe([step('compress-pdf')]), given('a.pdf'));
+    assert.deepEqual(ended.sizes, [readFileSync(ended.results[0]).length]);
+    // None where a result couldn't be looked at.
+    const blind = setup({ look: async () => null });
+    const unknown = await blind.run(
+      recipe([step('compress-pdf')]),
+      blind.given('b.pdf'),
+    );
+    assert.equal(unknown.results.length, 1);
+    assert.equal(unknown.sizes, undefined);
+  });
+
   test('fifty files go down the steps each on its own', async () => {
     const { run, given, save, work } = setup();
     const names = Array.from({ length: 50 }, (_, at) => `Page ${at + 1}.pdf`);

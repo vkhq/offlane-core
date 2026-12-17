@@ -213,6 +213,16 @@ const plainError = (error: unknown): string => {
   return 'The result couldn’t be saved.';
 };
 
+/** The size of each result as it was saved, for its view: none until one
+ *  is saved, and none where any of them couldn't be looked at. */
+function sizesOf(run: Run): { sizes?: number[] } {
+  const sizes = run.results.map((file) => run.made.get(file)?.size);
+  if (sizes.length === 0 || sizes.some((size) => size === undefined)) {
+    return {};
+  }
+  return { sizes: sizes as number[] };
+}
+
 /**
  * Moves `from` to `to`, never over a file there: by a hard link, which
  * fails on one that is there, then the old name let go; or, across disks,
@@ -855,6 +865,7 @@ export class RecipeRunner extends EventEmitter<{
       ...(run.saved.length > 0 && {
         saved: run.saved.map((place) => ({ ...place })),
       }),
+      ...sizesOf(run),
       failed: run.failed.map((one) => ({ ...one })),
       ...(run.note && { note: run.note }),
       // A list, never a function: nothing that awaits a run runs it.
