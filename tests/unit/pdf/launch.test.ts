@@ -19,7 +19,7 @@ import path from 'node:path';
 import { after, afterEach, describe, test } from 'node:test';
 
 import { Facts } from '../../../src/launcher/facts';
-import { pdfFound } from '../../../src/pdf/facts';
+import { pdfFound, SCAN_LOOK_MS } from '../../../src/pdf/facts';
 import { PdfJobs, type WorkerHandle, setPdfJobs } from '../../../src/pdf/pool';
 import { PdfReader, setPdfReader } from '../../../src/pdf/reader';
 import { serveJob, serveReader } from '../../../src/pdf/worker/serve';
@@ -200,7 +200,60 @@ describe('what the launcher learns of a held PDF', () => {
     assert.equal(facts.pages, 12);
     assert.equal(facts.locked, false);
     assert.match(factsDetails(facts) ?? '', /^12 pages · \d/);
-    assert.deepEqual(asked, ['open', 'close']);
+    // Its first page has words, so it isn't a scan: no more is read.
+    assert.equal(facts.scanned, false);
+    assert.deepEqual(asked, ['open', 'text', 'close']);
+  });
+
+  test('that one whose pages are pictures with no text is a scan', async () => {
+    const { reader } = useWorkers();
+    const asked: string[] = [];
+    const ask = reader.ask.bind(reader);
+    reader.ask = ((one, askOptions) => {
+      asked.push(one.do);
+      return ask(one, askOptions);
+    }) as typeof reader.ask;
+    const { input } = setup(await made.scan(3), 'Scan.pdf');
+    const facts = await learn(input);
+    assert.equal(facts.pages, 3);
+    assert.equal(facts.scanned, true);
+    // Every page, as Convert PDF reads them to decide, and no more.
+    assert.deepEqual(asked, ['open', 'text', 'text', 'text', 'close']);
+  });
+
+  test('that one with blank pages and text isn’t a scan', async () => {
+    useWorkers();
+    const { input } = setup(await made.blankPages());
+    assert.equal((await learn(input)).scanned, false);
+  });
+
+  test('nothing of a scan, of one that is locked or won’t be copied', async () => {
+    useWorkers();
+    const locked = setup(await made.locked('Zanzibar'));
+    assert.equal((await learn(locked.input)).scanned, undefined);
+    const limited = setup(await made.limited('owner'));
+    assert.equal((await learn(limited.input)).scanned, undefined);
+  });
+
+  test('that one is a scan only as the reader says, and only a yes or no', async () => {
+    for (const [found, said] of [
+      [{ pages: 2, scanned: true }, true],
+      [{ pages: 2, scanned: false }, false],
+      [{ pages: 2 }, undefined],
+      [{ pages: 2, scanned: 'yes' }, undefined],
+    ] as const) {
+      const facts = new Facts({
+        ffmpeg: () => null,
+        stat: async () => ({ size: 10, mtimeMs: 1 }),
+        pdf: async () => found as { pages: number; scanned?: boolean },
+      });
+      const one = await facts.of(
+        { path: '/a/Scan.pdf', kind: 'pdf' },
+        new AbortController().signal,
+      );
+      assert.equal(one.scanned, said, JSON.stringify(found));
+      assert.equal(one.pages, 2);
+    }
   });
 
   test('that one is locked, and nothing of its pages', async () => {
@@ -218,6 +271,22 @@ describe('what the launcher learns of a held PDF', () => {
     const facts = await learn(input);
     assert.equal(facts.locked, false);
     assert.equal(facts.pages, 2);
+  });
+
+  test('a long scan’s pages, when it can’t be read through in time', async () => {
+    const { reader } = useWorkers();
+    const ask = reader.ask.bind(reader);
+    // Each page's text slower than the time given to read them all.
+    reader.ask = (async (one, askOptions) => {
+      if (one.do === 'text') {
+        await new Promise((resolve) => setTimeout(resolve, SCAN_LOOK_MS / 2));
+      }
+      return ask(one, askOptions);
+    }) as typeof reader.ask;
+    const { input } = setup(await made.scan(4), 'Scan.pdf');
+    const facts = await learn(input);
+    assert.equal(facts.pages, 4);
+    assert.equal(facts.scanned, undefined);
   });
 
   test('only its size, when it isn’t a PDF after all', async () => {

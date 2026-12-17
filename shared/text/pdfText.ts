@@ -34,6 +34,12 @@ export function pagesToRecognize(pages: readonly PageFacts[]): number[] {
   return found;
 }
 
+/** Whether a PDF whose pages say so is a scan: no page has words of its
+ *  own, and some are to be recognized. Convert PDF refuses such a PDF, as
+ *  converting it would give pictures and no words. */
+export const isScan = (pages: readonly PageFacts[]): boolean =>
+  pages.every((page) => page.words === 0) && pagesToRecognize(pages).length > 0;
+
 /** `pages` in runs of at most `size`, in order. */
 export function inBatches<T>(pages: readonly T[], size: number): T[][] {
   const runs: T[][] = [];

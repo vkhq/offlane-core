@@ -618,6 +618,11 @@ export interface HeldFacts {
   pages?: number;
   /** Whether a PDF needs its password to be opened at all. */
   locked?: boolean;
+  /** Whether a PDF is a scan: its pages are pictures with no text, as
+   *  Convert PDF decides it. Never known of a locked one, nor of one that
+   *  asks not to have its text copied, nor while its pages are still
+   *  being read. */
+  scanned?: boolean;
   /** A camera RAW file's details, where the camera RAW reader is
    *  installed: the camera ("Canon EOS R5"), the lens, the exposure ("1/250
    *  s · f/4 · ISO 400") and when it was taken, by the camera's own clock

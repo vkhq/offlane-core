@@ -14,6 +14,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 import { isJobPath } from '../../shared/pdf/jobs';
+import { isScan, type PageFacts } from '../../shared/text/pdfText';
 import type { PageText } from '../../shared/pdf/text';
 import type { PdfId, PdfOpened } from '../../shared/pdf/types';
 import { CANCELLED, PdfError } from './messages';
@@ -149,16 +150,27 @@ async function opened(
   return answer;
 }
 
+/** How long the launcher reads a PDF's pages for whether it is a scan:
+ *  well within the time it looks at a file, so its pages are still said of
+ *  a long scan that can't be read through in time. */
+export const SCAN_LOOK_MS = 1000;
+
 /**
  * What the launcher is told of the PDF at `input`: its pages, or that it
  * needs its password; null when it can't be opened as a PDF, or `signal`
  * aborts first. Asked after what is on a PDF screen, and let go of again
  * whatever happens.
+ *
+ * Whether it is a scan is said too, decided as Convert PDF decides it,
+ * from each page's own words: reading stops at the first page with words,
+ * so a PDF with text costs a page. Of a scan every page is read, for up to
+ * SCAN_LOOK_MS; past that, or for a PDF that asks not to have its text
+ * copied (which Convert PDF refuses for that), it isn't said.
  */
 export async function pdfFound(
   input: string,
   signal: AbortSignal,
-): Promise<{ pages: number } | { locked: true } | null> {
+): Promise<{ pages: number; scanned?: boolean } | { locked: true } | null> {
   const file = path.resolve(input);
   if (!isJobPath(file)) return null;
   const reader = pdfReader();
@@ -170,11 +182,42 @@ export async function pdfFound(
     );
     if (opened.state === 'locked') return { locked: true };
     if (opened.state === 'failed') return null;
-    return { pages: opened.info.pages.length };
+    const pages = opened.info.pages.length;
+    const scanned = opened.info.limits.copy
+      ? null
+      : await scanOf(reader, doc, pages, signal);
+    return { pages, ...(scanned !== null && { scanned }) };
   } catch {
     // The reader stopped, or it was no longer wanted: nothing is known.
     return null;
   } finally {
     reader.ask({ do: 'close', doc }).catch(() => {});
   }
+}
+
+/** Whether the open PDF `doc` of `count` pages is a scan; null when that
+ *  can't be told within SCAN_LOOK_MS, or reading a page fails. */
+async function scanOf(
+  reader: ReturnType<typeof pdfReader>,
+  doc: PdfId,
+  count: number,
+  signal: AbortSignal,
+): Promise<boolean | null> {
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(SCAN_LOOK_MS)]);
+  const pages: PageFacts[] = [];
+  try {
+    for (let page = 0; page < count; page += 1) {
+      if (stop.aborted) return null;
+      const text = await reader.ask(
+        { do: 'text', doc, page },
+        { priority: 2, signal: stop },
+      );
+      // A page with words of its own: Convert PDF has text to work with.
+      if (text.words.length > 0) return false;
+      pages.push({ words: 0, blank: text.blank, scanned: text.scanned });
+    }
+  } catch {
+    return null;
+  }
+  return isScan(pages);
 }

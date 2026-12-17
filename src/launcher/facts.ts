@@ -4,7 +4,7 @@
 // reader. Looked at after the page is told what is held, never holding it
 // up: at most two at a time, each stopped after two seconds or when the
 // files are let go. Without the toolkit, only the size of video and audio
-// is known.
+// is known. Of a PDF, whether it is a scan with no text is learnt as well.
 //
 // A camera RAW file is read by the camera RAW reader, where the Media
 // toolkit has it: its camera, lens, exposure, full size and date taken,
@@ -234,8 +234,9 @@ export const frameArgs = (file: string) => [
   'pipe:1',
 ];
 
-/** What the PDF reader found of a PDF: its pages, or that it is locked. */
-export type PdfFound = { pages: number } | { locked: true };
+/** What the PDF reader found of a PDF: its pages, and whether it is a
+ *  scan where that was told; or that it is locked. */
+export type PdfFound = { pages: number; scanned?: boolean } | { locked: true };
 
 /** Opens a PDF only to say what it found; null when it can't be read. */
 export type ReadPdf = (
@@ -446,12 +447,13 @@ export class Facts {
     }
   }
 
-  /** A PDF's pages, or that it is locked; nothing if the reader can't say
-   *  within LOOK_MS, or fails. */
+  /** A PDF's pages, and whether it is a scan where the reader told; or
+   *  that it is locked. Nothing if the reader can't say within LOOK_MS, or
+   *  fails. */
   private async lookInPdf(
     file: string,
     signal: AbortSignal,
-  ): Promise<Pick<HeldFacts, 'pages' | 'locked'>> {
+  ): Promise<Pick<HeldFacts, 'pages' | 'locked' | 'scanned'>> {
     const read = this.deps.pdf;
     if (!read) return {};
     // As long as a program may take, and no longer than the files are held.
@@ -461,9 +463,12 @@ export class Facts {
       .catch(() => null);
     if (!found || stop.aborted) return {};
     if ('locked' in found) return { locked: true };
-    return Number.isSafeInteger(found.pages) && found.pages > 0
-      ? { pages: found.pages, locked: false }
-      : {};
+    if (!Number.isSafeInteger(found.pages) || found.pages <= 0) return {};
+    return {
+      pages: found.pages,
+      locked: false,
+      ...(typeof found.scanned === 'boolean' && { scanned: found.scanned }),
+    };
   }
 
   /** A small frame of a video, as a data: URL; null without the toolkit,

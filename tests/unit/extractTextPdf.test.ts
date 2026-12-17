@@ -51,6 +51,7 @@ import type { Word } from '../../shared/pdf/text';
 import {
   inBatches,
   joinPages,
+  isScan,
   pagesToRecognize,
   pdfLines,
   readNote,
@@ -66,6 +67,30 @@ import * as made from './pdf/documents';
 
 const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'extract-pdf-')));
 after(() => rmSync(root, { recursive: true, force: true }));
+
+describe('whether a PDF is a scan', () => {
+  test('only with no words on any page, and a page to recognize', () => {
+    assert.equal(
+      isScan([
+        { words: 0, blank: false, scanned: true },
+        { words: 0, blank: true },
+      ]),
+      true,
+    );
+    // A slip with little ink on it is still a scan.
+    assert.equal(isScan([{ words: 0, blank: true, scanned: true }]), true);
+    assert.equal(
+      isScan([
+        { words: 0, blank: false, scanned: true },
+        { words: 4, blank: false },
+      ]),
+      false,
+    );
+    // Blank pages alone have nothing to recognize: no text, but no scan.
+    assert.equal(isScan([{ words: 0, blank: true }]), false);
+    assert.equal(isScan([]), false);
+  });
+});
 
 describe('which pages are recognized', () => {
   test('only those with no words that aren’t blank', () => {
