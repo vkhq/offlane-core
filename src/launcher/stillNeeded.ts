@@ -123,6 +123,7 @@ export async function launcherStillNeeded(
       apps.push({ bundleId, name: bundleId, by: 'item' });
     }
     for (const link of quicklinks) {
+      if (apps.length >= MAX_EACH) break;
       const bundleId = link.openWithBundleId;
       if (!bundleId || installed.has(bundleId)) continue;
       // Found where its path says, even if the index hasn't listed it yet;

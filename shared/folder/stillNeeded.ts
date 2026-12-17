@@ -201,11 +201,23 @@ const REACHED_OVER_THE_NETWORK: ReadonlySet<string> = new Set([
   'home',
 ]);
 
-/** Whether `file` may be looked for on the disk. Names are compared in
- *  any case, as macOS's disks find them. */
+/** Where macOS also shows the top of its startup disk's data, the folders
+ *  it mounts over the network among them. */
+const DATA_VOLUME = ['system', 'volumes', 'data'];
+
+/** Whether `file` may be looked for on the disk: not in a folder macOS
+ *  mounts over the network, whichever way it is reached. Names are
+ *  compared in any case, as macOS's disks find them. */
 export function mayLookFor(file: string): boolean {
-  const top = file.split('/').find((part) => part !== '');
-  return top === undefined || !REACHED_OVER_THE_NETWORK.has(top.toLowerCase());
+  const parts = file
+    .split('/')
+    .filter((part) => part !== '' && part !== '.')
+    .map((part) => part.toLowerCase());
+  // A `..` could climb into one: such a path is never looked for.
+  if (parts.includes('..')) return false;
+  const data = DATA_VOLUME.every((name, i) => parts[i] === name);
+  const top = parts[data ? DATA_VOLUME.length : 0];
+  return top === undefined || !REACHED_OVER_THE_NETWORK.has(top);
 }
 
 /** A name taken in from a part, as one line, cut short where it is long.

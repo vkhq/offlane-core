@@ -393,12 +393,22 @@ describe('gathering what this Mac still needs', () => {
       '/net/host/share',
       '/Network/Servers/x',
       '/home/x',
+      '/System/Volumes/Data/net/host/x',
+      '/system/volumes/data/Home/x',
+      '/./net/x',
+      '/Users/../net/x',
       '//NET/x',
       '/Home',
     ]) {
       assert.equal(mayLookFor(file), false, file);
     }
-    for (const file of ['/Users/x', '/Volumes/Work', '/network-notes', '/']) {
+    for (const file of [
+      '/Users/x',
+      '/Volumes/Work',
+      '/network-notes',
+      '/System/Volumes/Data/Users/x',
+      '/',
+    ]) {
       assert.equal(mayLookFor(file), true, file);
     }
     const looked: string[] = [];
