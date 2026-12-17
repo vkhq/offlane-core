@@ -23,9 +23,11 @@ import {
   heldRows,
   heldStep,
   kindTitle,
+  leadRows,
   MAX_ROWS,
   namedFacts,
 } from '../../shared/launcher/heldRows';
+import type { Launch } from '../../shared/launcher/launch';
 import { loadTools } from './toolLaunches';
 
 const tools = loadTools();
@@ -867,6 +869,71 @@ describe('typing while files are held', () => {
         ['Open to Adjust', 2],
         ['File', 0],
       ],
+    );
+  });
+});
+
+describe('what the files need first', () => {
+  const launches: Record<string, Launch> = {
+    first: {
+      kind: 'instant',
+      action: 'First',
+      words: { doing: 'Doing', done: 'Done' },
+      firstFor: ({ ext }) => ext === 'pdf',
+    },
+    other: {
+      kind: 'instant',
+      action: 'Other',
+      words: { doing: 'Doing', done: 'Done' },
+    },
+  };
+  const launchOf = (toolId: string) => launches[toolId];
+  const row = (key: string, extra: Partial<HeldRow> = {}): HeldRow => ({
+    id: heldRowId('h1', key),
+    toolId: key.split('@')[0],
+    title: key,
+    section: 'now',
+    does: 'run',
+    ...extra,
+  });
+  const file = (name: string, kind: FileKind): HeldFacts => ({
+    name,
+    ext: name.split('.').pop() ?? '',
+    kind,
+    count: 1,
+  });
+  const pdf = file('a.pdf', 'pdf');
+
+  test('moves to the top of its section, and is shown before typing', () => {
+    const rows = [
+      row('other'),
+      row('first', { typed: true }),
+      row('other-open', { toolId: 'other', section: 'adjust', does: 'open' }),
+    ];
+    const led = leadRows(rows, [pdf], launchOf);
+    assert.deepEqual(
+      led.map(({ id }) => id),
+      ['held:h1:first', 'held:h1:other', 'held:h1:other-open'],
+    );
+    assert.equal(led[0].typed, undefined);
+    // Already first, the same rows are given back.
+    assert.equal(leadRows(led, [pdf], launchOf), led);
+  });
+
+  test('stays where it is when not every file needs it, or it can’t run', () => {
+    const rows = [row('other'), row('first')];
+    assert.equal(leadRows(rows, [pdf, file('b.mov', 'video')], launchOf), rows);
+    assert.equal(leadRows(rows, [], launchOf), rows);
+    const blocked = [row('other'), row('first', { blocked: { reason: 'No' } })];
+    assert.equal(leadRows(blocked, [pdf], launchOf), blocked);
+  });
+
+  test('of several kinds, a row for one kind asks it of those files alone', () => {
+    const rows = [row('other'), row('first@pdf')];
+    const led = leadRows(rows, [pdf, file('b.mov', 'video')], launchOf);
+    assert.deepEqual(
+      led.map(({ id }) => id),
+      ['held:h1:first@pdf', 'held:h1:other'],
     );
   });
 });

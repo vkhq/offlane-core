@@ -97,6 +97,10 @@ export interface Launch {
   next?: (values: Values) => readonly NextStep[];
   /** Why it can't be done to this file (a codec it can't read), or null. */
   refuses?: (facts: HeldFacts) => string | null;
+  /** Whether this file needs it before anything else: Extract Text for a
+   *  scan, which has no text for the other tools until it gives it some.
+   *  Its rows then come first (see leadRows). */
+  firstFor?: (facts: HeldFacts) => boolean;
   /** Why it can't run on this file until the person gives something only
    *  its page takes ("Needs its password"), or null. Its rows that would
    *  run are dimmed with it, and ↵ opens the tool instead. */

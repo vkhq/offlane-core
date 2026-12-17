@@ -39,6 +39,7 @@ import {
 } from '../../shared/launcher/held';
 import {
   dimRows,
+  leadRows,
   macDim,
   namedFacts,
   typedRunsFor,
@@ -781,13 +782,18 @@ export class Held {
   }
 
   /** Keeps what was learnt of the files, and gives the rows dimmed where
-   *  it shows they can't help; the same rows when nothing changed. */
+   *  it shows they can't help, with what they need first moved to the top
+   *  (leadRows); the same rows when nothing changed. */
   private learn(facts: HeldFacts[], rows: HeldRow[]): HeldRow[] {
     this.known = facts;
     const launchOf = this.deps.launchOf;
     if (!launchOf) return rows;
-    const dimmed = dimRows(rows, this.factsKnown(), launchOf);
-    return dimmed.every((row, at) => row === rows[at]) ? rows : dimmed;
+    const known = this.factsKnown();
+    const learnt = leadRows(dimRows(rows, known, launchOf), known, launchOf);
+    return learnt.length === rows.length &&
+      learnt.every((row, at) => row === rows[at])
+      ? rows
+      : [...learnt];
   }
 
   private filesState(id: string): HeldState {

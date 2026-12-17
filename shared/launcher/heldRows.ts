@@ -560,6 +560,50 @@ export function dimRows(
   });
 }
 
+/**
+ * The rows with those of a tool the files need before anything else (see
+ * Launch.firstFor: Extract Text for a scan) moved to the top of their
+ * section, and shown before anything is typed; the rest keep their order.
+ * A row for the files of one kind asks it of those alone, and one that
+ * can't be done isn't moved. The same array when nothing changes.
+ *
+ * The one move made to rows already shown: what tells it (a scan) is
+ * learnt only after they are, and until it is done nothing else offered
+ * for the files can help.
+ */
+export function leadRows(
+  rows: readonly HeldRow[],
+  facts: readonly HeldFacts[],
+  launchOf: (toolId: string) => Launch | undefined,
+): readonly HeldRow[] {
+  const leads = (row: HeldRow) => {
+    const check = row.toolId && launchOf(row.toolId)?.firstFor;
+    if (!check || row.blocked || row.setting) return false;
+    const kind = heldKindOf(row.id);
+    const these = kind ? facts.filter((one) => one.kind === kind) : facts;
+    return these.length > 0 && these.every(check);
+  };
+  const leading = rows.filter(leads);
+  if (leading.length === 0) return rows;
+  const shown = (row: HeldRow): HeldRow => {
+    if (!row.typed) return row;
+    const { typed: _typed, ...rest } = row;
+    return rest;
+  };
+  const placed = new Set<HeldRow['section']>();
+  const out: HeldRow[] = [];
+  for (const row of rows) {
+    if (!placed.has(row.section)) {
+      placed.add(row.section);
+      out.push(
+        ...leading.filter(({ section }) => section === row.section).map(shown),
+      );
+    }
+    if (!leading.includes(row)) out.push(row);
+  }
+  return out.every((row, at) => row === rows[at]) ? rows : out;
+}
+
 /** What is known of a file before it is looked at: its name. */
 export const namedFacts = (name: string, kind: FileKind): HeldFacts => ({
   name,

@@ -5,7 +5,7 @@ import { defineLaunch, needsPassword } from '../../launch';
 // finds and saved in the format last chosen. A locked PDF opens the tool,
 // for its password to be typed there. A searchable copy is what a scan
 // needs before it is converted, so Convert PDF to Word is offered first
-// for it.
+// for it; and for a scan, Extract Text itself is offered first.
 export default defineLaunch({
   kind: 'instant',
   action: 'Extract Text',
@@ -13,6 +13,7 @@ export default defineLaunch({
   remember: ['format', 'keepLineBreaks'],
   detail: (values) => String(values.format),
   needsPage: needsPassword,
+  firstFor: ({ scanned }) => scanned === true,
   next: (values) =>
     values.format === 'Searchable PDF'
       ? [{ toolId: 'convert-pdf', choice: 'word' }]

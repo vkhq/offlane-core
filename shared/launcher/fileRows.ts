@@ -7,7 +7,7 @@ import type { FileKind } from '../fileKinds';
 import type { CantRun } from './cantRun';
 import type { ToolInfo } from './fileTools';
 import { commonKind, type HeldFacts, type HeldRow, kindCounts } from './held';
-import { heldRows } from './heldRows';
+import { heldRows, leadRows } from './heldRows';
 import type { Launch, NextStep } from './launch';
 import { pinRows } from './pins';
 
@@ -84,10 +84,12 @@ export function rowsForFiles(
     facts,
     byKind,
   });
-  // What the person pinned for this kind first, and what they hid left out.
-  return pinRows(
+  // What the person pinned for this kind first, and what they hid left out;
+  // then what the files need before anything else, above all.
+  const pinned = pinRows(
     rows,
     kind === 'file' ? [] : (deps.pinnedFor?.(kind) ?? []),
     deps.hiddenActions?.() ?? new Set(),
   );
+  return [...leadRows(pinned, facts, (toolId) => deps.launchOf?.(toolId))];
 }

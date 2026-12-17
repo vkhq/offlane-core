@@ -18,19 +18,22 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, describe, test } from 'node:test';
 
-import { Facts } from '../../../src/launcher/facts';
+import { type Described, Facts } from '../../../src/launcher/facts';
+import { Held } from '../../../src/launcher/held';
 import { pdfFound, SCAN_LOOK_MS } from '../../../src/pdf/facts';
 import { PdfJobs, type WorkerHandle, setPdfJobs } from '../../../src/pdf/pool';
 import { PdfReader, setPdfReader } from '../../../src/pdf/reader';
 import { serveJob, serveReader } from '../../../src/pdf/worker/serve';
 import { type ToolHandler, ToolQueue } from '../../../src/tools/queue';
 import type { FileKind } from '../../../shared/fileKinds';
+import { rowsForFiles } from '../../../shared/launcher/fileRows';
 import { toolsForKinds } from '../../../shared/launcher/fileTools';
 import {
   factsDetails,
   type HeldFacts,
   heldItem,
   type HeldRow,
+  type HeldState,
 } from '../../../shared/launcher/held';
 import {
   dimRows,
@@ -687,6 +690,75 @@ describe('the rows for a PDF held', () => {
     assert.deepEqual(after.find((row) => row.choice === 'word')?.blocked, {
       reason: SCANNED,
     });
+  });
+
+  test('of a scan offer Extract Text first, and only of a scan', () => {
+    const toolsFor = (kinds: FileKind[]) =>
+      toolsForKinds(kinds, ready, [], {}, 0);
+    const first = (facts: HeldFacts[]) =>
+      rowsForFiles(
+        'h1',
+        facts.map(() => 'pdf' as const),
+        facts,
+        // Compress PDF used most, and pinned, as it might be.
+        {
+          toolsFor,
+          launchOf,
+          usedFor: () => ({ 'compress-pdf': 9 }),
+          pinnedFor: () => ['compress-pdf'],
+        },
+      ).filter((row) => !row.typed)[0]?.toolId;
+    const scan = pdfFacts({ pages: 3, locked: false, scanned: true });
+    const text = pdfFacts({ pages: 3, locked: false, scanned: false });
+    assert.equal(first([scan]), 'extract-text');
+    assert.equal(first([scan, { ...scan, name: 'Two.pdf' }]), 'extract-text');
+    assert.equal(first([text]), 'compress-pdf');
+    assert.equal(first([pdfFacts()]), 'compress-pdf');
+    // Of a scan and a PDF with text, the text one needs nothing first.
+    assert.equal(first([scan, { ...text, name: 'Two.pdf' }]), 'compress-pdf');
+    // Nor of a locked one, whose rows open for its password.
+    assert.equal(
+      first([pdfFacts({ locked: true, scanned: true })]),
+      'compress-pdf',
+    );
+  });
+
+  test('held, move Extract Text first once the PDF is found to be a scan', () => {
+    let tell: ((found: Described) => void) | undefined;
+    const pushed: (HeldState | null)[] = [];
+    const held = new Held({
+      toolsFor: (kinds) => toolsForKinds(kinds, ready, [], {}, 0),
+      launchOf,
+      push: (state) => pushed.push(state),
+      newId: () => 'h1',
+      look: (_files, _signal, told) => {
+        tell = told;
+      },
+    });
+    held.hold(['/a/Scan.pdf'], 'finder');
+    const before = held.state()?.rows ?? [];
+    const toolRows = (rows: readonly HeldRow[]) =>
+      rows.filter((row) => row.toolId && !row.typed);
+    assert.notEqual(toolRows(before)[0]?.toolId, 'extract-text');
+    tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: true })] });
+    const after = held.state()?.rows ?? [];
+    assert.equal(pushed.at(-1)?.rows, after);
+    assert.equal(after[0]?.toolId, 'extract-text');
+    assert.equal(after[0]?.blocked, undefined);
+    assert.equal(after[0]?.typed, undefined);
+    // Nothing else is moved, added or taken away.
+    assert.deepEqual(
+      after.slice(1).map(({ id }) => id),
+      before
+        .filter(({ toolId }) => toolId !== 'extract-text')
+        .map(({ id }) => id),
+    );
+    assert.deepEqual(after.find((row) => row.choice === 'word')?.blocked, {
+      reason: SCANNED,
+    });
+    // Learnt again, nothing changes.
+    tell?.({ facts: [pdfFacts({ pages: 3, locked: false, scanned: true })] });
+    assert.equal(held.state()?.rows, after);
   });
 
   test('of a PDF that opens are offered to run at once from a search', () => {
