@@ -876,7 +876,8 @@ async function quickRun(
 }
 
 /** Starts a tool on files, as main worked it out, and learns it for that
- *  kind of file. The panel stays, its card taking the keys. */
+ *  kind of file once it has worked. The panel stays, its card taking the
+ *  keys. */
 function startRun(
   {
     toolId,
@@ -895,14 +896,12 @@ function startRun(
   },
   deps: ActionDeps,
 ): RunResult {
-  const job = deps.quickRuns.start({
-    toolId,
-    choice,
-    paths,
-    facts,
-    label,
-  });
-  deps.store.recordKind(commonKind(kinds), toolId, choice);
+  // Learnt only once it has worked: a refused run isn't a use.
+  const kind = commonKind(kinds);
+  const job = deps.quickRuns.start(
+    { toolId, choice, paths, facts, label },
+    { worked: () => deps.store.recordKind(kind, toolId, choice) },
+  );
   deps.walkthrough?.tried('tool');
   return { kind: 'done', hide: false, job };
 }

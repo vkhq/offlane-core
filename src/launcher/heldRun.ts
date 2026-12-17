@@ -199,22 +199,28 @@ async function doHeld(
       };
     }
     // Started, or why not thrown, with the files still held to try again.
-    const job = deps.quickRuns.start({
-      toolId: tool.id,
-      choice: row.choice,
-      ...(typed && { typed }),
-      ...(place && { place }),
-      paths,
-      facts,
-      // As the chip says it: safe to show, whatever is in a name.
-      label: displayName(
-        selectionLabel(
-          paths.map((file) => path.basename(file)),
-          kinds,
+    // What was done is learnt for this kind of file only once it has worked:
+    // a run refused, as a scan is by a conversion that needs its text, or
+    // one that failed, isn't a use to offer it first for.
+    const kind = commonOf(kinds);
+    const job = deps.quickRuns.start(
+      {
+        toolId: tool.id,
+        choice: row.choice,
+        ...(typed && { typed }),
+        ...(place && { place }),
+        paths,
+        facts,
+        // As the chip says it: safe to show, whatever is in a name.
+        label: displayName(
+          selectionLabel(
+            paths.map((file) => path.basename(file)),
+            kinds,
+          ),
         ),
-      ),
-    });
-    deps.store.recordKind(commonOf(kinds), tool.id, row.choice);
+      },
+      { worked: () => deps.store.recordKind(kind, tool.id, row.choice) },
+    );
     deps.walkthrough?.tried('tool');
     // Spent: what is held is let go, and the run's card takes the keys.
     deps.held.used();

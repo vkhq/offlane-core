@@ -4669,7 +4669,7 @@ export function createLauncherService(
     },
     rows: rowDeps,
     sizeOf,
-    start: (start) => quickRuns.start(start),
+    start: (start, then) => quickRuns.start(start, then),
     running: (id) => quickRuns.running(id),
     recordKind: (kind, toolId, choice) => {
       store.recordKind(kind, toolId, choice);

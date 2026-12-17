@@ -296,6 +296,58 @@ describe('running', () => {
     );
   });
 
+  test('is told it worked once it has ended, if anything of it did', () => {
+    const { quick, end } = setup({ open: true });
+    let worked = 0;
+    quick.start(
+      { toolId: 'mute-video', paths: ['/a.mov', '/b.mov'] },
+      { worked: () => void (worked += 1) },
+    );
+    end('0', { status: 'failed', error: 'No video.' });
+    assert.equal(worked, 0);
+    end('1', { status: 'done' });
+    assert.equal(worked, 1);
+    // Told again of a job it has, nothing more is said.
+    end('1', { status: 'done' });
+    assert.equal(worked, 1);
+  });
+
+  test('a run refused, failed or cancelled throughout never worked', () => {
+    const { quick, end } = setup({ open: true });
+    let worked = 0;
+    const told = { worked: () => void (worked += 1) };
+    quick.start({ toolId: 'mute-video', paths: ['/scan.mov'] }, told);
+    end('0', { status: 'failed', error: 'It is a scan.' });
+    const id = quick.start({ toolId: 'mute-video', paths: ['/b.mov'] }, told);
+    quick.act(id, 'cancel');
+    assert.equal(worked, 0);
+    // Nor what can't start.
+    assert.throws(() =>
+      quick.start({ toolId: 'mute-video', paths: ['/gone.mov'] }, told),
+    );
+    assert.equal(worked, 0);
+  });
+
+  test('its own mistake in being told changes nothing of the run', () => {
+    const { quick, end } = setup({ open: true });
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+      quick.start(
+        { toolId: 'mute-video', paths: ['/a.mov'] },
+        {
+          worked: () => {
+            throw new Error('No store');
+          },
+        },
+      );
+      end('0', { status: 'done' });
+    } finally {
+      console.error = quiet;
+    }
+    assert.equal(quick.list()[0]?.state, 'done');
+  });
+
   test('what can’t start throws, and leaves nothing shown', () => {
     const { quick } = setup({ open: true });
     assert.throws(

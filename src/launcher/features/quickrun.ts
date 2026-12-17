@@ -238,6 +238,8 @@ interface Batch {
   retried: boolean;
   /** What it made, as each was when its job ended: what Undo checks. */
   made: Map<string, Fingerprint | null>;
+  /** Told once, when it ends, if any of its jobs worked. */
+  worked?: () => void;
   /** Those still being looked at. */
   looking: Promise<void>[];
   /** It was undone, or is being: never twice. */
@@ -344,8 +346,10 @@ export class QuickRuns {
    * them), and answers with its id here. Never for a tool without a
    * launch.ts, one that must be opened unless values were typed for it, or
    * one whose file must be looked at on its page. Throws what is wrong.
+   * `worked` is told once it has ended, if any of its jobs worked: never
+   * of one refused, failed or cancelled throughout.
    */
-  start(start: QuickStart): string {
+  start(start: QuickStart, { worked }: { worked?: () => void } = {}): string {
     const { toolId, paths, typed } = start;
     const { queue, record, changed } = this.deps;
     const launch = this.deps.launchOf(toolId);
@@ -413,6 +417,7 @@ export class QuickRuns {
       made: new Map(),
       looking: [],
       undone: false,
+      ...(worked && { worked }),
     };
     this.batches = [batch, ...this.batches];
     this.keepFew();
@@ -1052,6 +1057,15 @@ export class QuickRuns {
     if (endedOf(batch).length === 0) return this.drop(batch);
     batch.ended = true;
     batch.endedAt = (this.deps.now ?? Date.now)();
+    const { worked } = batch;
+    delete batch.worked;
+    if (worked && endedOf(batch).some(({ status }) => status === 'done')) {
+      try {
+        worked();
+      } catch (error) {
+        console.error('[launcher] A run’s use wasn’t learnt:', error);
+      }
+    }
     if (!this.deps.visible()) {
       const { title, detail } = show(batch);
       this.deps.notify({

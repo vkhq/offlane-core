@@ -90,14 +90,16 @@ function setup(
   const opened: { tool: string; paths: readonly string[]; values?: Values }[] =
     [];
   const learnt: unknown[][] = [];
+  const workers: (() => void)[] = [];
   let dropped = 0;
   const deps: HeldRunDeps = {
     held,
     quickRuns: {
       can: (id) => launches.get(id)?.kind !== 'editor',
-      start: (start) => {
+      start: (start, then) => {
         if (fails) throw new Error(fails);
         started.push(start);
+        if (then?.worked) workers.push(then.worked);
         return `run${started.length}`;
       },
       valuesFor: ({ choice }) => ({ format: choice ?? 'default', quality: 60 }),
@@ -128,6 +130,8 @@ function setup(
     started,
     opened,
     learnt,
+    /** Each run started has ended, and worked. */
+    worked: () => workers.forEach((worked) => worked()),
     pushed,
     dropped: () => dropped,
     tell: (found: Described) => tell?.(found),
@@ -152,7 +156,7 @@ describe('↵ on a row that runs', () => {
   });
 
   test('runs it once, on the files held, and lets them go', async () => {
-    const { deps, row, started, learnt, held, dropped } = setup([
+    const { deps, row, started, learnt, held, dropped, worked } = setup([
       '/v/a.mov',
       '/v/b.mov',
     ]);
@@ -168,6 +172,9 @@ describe('↵ on a row that runs', () => {
         label: '2 videos',
       },
     ]);
+    // Learnt for videos only once it has worked: a refused run isn't a use.
+    assert.deepEqual(learnt, []);
+    worked();
     assert.deepEqual(learnt, [['video', 'compress-video', undefined]]);
     // Let go: nothing it offered can be run again.
     assert.equal(held.state(), null);
@@ -279,7 +286,7 @@ describe('⌘↵, and rows that open', () => {
   });
 
   test('a dimmed row only says why on ↵', async () => {
-    const { deps, held, started, opened } = setup(['/v/a.mov']);
+    const { deps, held, started, opened, learnt } = setup(['/v/a.mov']);
     const state = held.state();
     assert.ok(state);
     const dimmed = state.rows.find(({ toolId }) => toolId === 'compress-video');
@@ -295,6 +302,8 @@ describe('⌘↵, and rows that open', () => {
       toast: 'HEVC video can’t be converted yet',
     });
     assert.deepEqual([started, opened], [[], []]);
+    // Refused, it is no use of the tool.
+    assert.deepEqual(learnt, []);
   });
 });
 

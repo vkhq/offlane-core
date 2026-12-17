@@ -42,8 +42,9 @@ export interface ActionHotkeyDeps {
   /** What the rows are worked out from: the launcher's own. */
   rows: FileRowsDeps;
   sizeOf: (paths: readonly string[]) => Promise<number>;
-  /** QuickRuns, the one owner of launcher runs. */
-  start: (start: QuickStart) => string;
+  /** QuickRuns, the one owner of launcher runs; `worked` is told once a
+   *  run has ended, if any of it worked. */
+  start: (start: QuickStart, then: { worked: () => void }) => string;
   running: (runId: string) => boolean;
   /** Learns what was done to this kind of file. */
   recordKind: (kind: FileKind, toolId: string, choice?: string) => void;
@@ -121,19 +122,22 @@ export class ActionHotkeys {
       deps.recordKind(kind, toolId, choice);
       return deps.ask(paths, kinds);
     }
-    const runId = deps.start({
-      toolId,
-      ...(choice !== undefined && { choice }),
-      paths,
-      ...(facts.length === 1 && { facts: facts[0] }),
-      label: displayName(
-        selectionLabel(
-          paths.map((file) => path.basename(file)),
-          kinds,
+    // Learnt only once it has worked: a refused run isn't a use.
+    const runId = deps.start(
+      {
+        toolId,
+        ...(choice !== undefined && { choice }),
+        paths,
+        ...(facts.length === 1 && { facts: facts[0] }),
+        label: displayName(
+          selectionLabel(
+            paths.map((file) => path.basename(file)),
+            kinds,
+          ),
         ),
-      ),
-    });
-    deps.recordKind(kind, toolId, choice);
+      },
+      { worked: () => deps.recordKind(kind, toolId, choice) },
+    );
     for (const [one, id] of this.going) {
       if (!deps.running(id)) this.going.delete(one);
     }

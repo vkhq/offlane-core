@@ -70,6 +70,7 @@ function make(selected: string[], more: Partial<ActionHotkeyDeps> = {}) {
   const asked: (readonly string[])[] = [];
   const pills: string[] = [];
   const learnt: unknown[][] = [];
+  const workers: (() => void)[] = [];
   let ended = false;
   const deps: ActionHotkeyDeps = {
     finderOn: () => true,
@@ -80,8 +81,9 @@ function make(selected: string[], more: Partial<ActionHotkeyDeps> = {}) {
       launchOf: (id) => launches.get(id),
     },
     sizeOf: async (paths) => paths.length * 1000,
-    start: (start) => {
+    start: (start, { worked }) => {
       started.push(start);
+      workers.push(worked);
       return `run${started.length}`;
     },
     running: () => !ended,
@@ -104,13 +106,18 @@ function make(selected: string[], more: Partial<ActionHotkeyDeps> = {}) {
     asked,
     pills,
     learnt,
+    /** Each run started has ended, and worked. */
+    worked: () => workers.forEach((worked) => worked()),
     end: () => void (ended = true),
   };
 }
 
 describe('a hotkey on an action', () => {
   test('runs it on Finder’s selection, with a pill, no panel', async () => {
-    const { hotkeys, started, pills, learnt } = make(['/m/a.mp3', '/m/b.mp3']);
+    const { hotkeys, started, pills, learnt, worked } = make([
+      '/m/a.mp3',
+      '/m/b.mp3',
+    ]);
     const result = await hotkeys.press(actionItemId('convert-audio:wav'));
     assert.deepEqual(result, { kind: 'done', hide: false });
     assert.deepEqual(started, [
@@ -122,6 +129,9 @@ describe('a hotkey on an action', () => {
       },
     ]);
     assert.deepEqual(pills, ['run1']);
+    // Learnt only once it has worked: a refused run is no use of it.
+    assert.deepEqual(learnt, []);
+    worked();
     assert.deepEqual(learnt, [['audio', 'convert-audio', 'wav']]);
   });
 
