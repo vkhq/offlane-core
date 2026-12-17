@@ -426,7 +426,7 @@ export const FILES: readonly FileEntry[] = [
   {
     path: 'folder/',
     ...never(
-      'This Mac’s id, its folder and key, deletions to save, snapshots, a catalogue',
+      'This Mac’s id, folder, key, deletions, snapshots, catalogue, older copies',
     ),
   },
   // Named by when each was made, by reportNames in

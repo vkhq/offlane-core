@@ -32,6 +32,7 @@ import {
 } from '../../../shared/folder/api';
 import type { Fields } from '../../../shared/folder/envelope';
 import type { Kind } from '../../../shared/folder/kinds';
+import { MIGRATION_WORDS } from '../../../shared/folder/migrating';
 import {
   FOLDER_KEY_PROBLEMS,
   FORGOTTEN_PASSWORD_NOTE,
@@ -49,6 +50,7 @@ import {
 import type { ListedKind } from '../../../src/folder/inStep';
 import { OfflaneFolderInUse } from '../../../src/folder/inUse';
 import { MAC_KEY_FILE, macFolderKey } from '../../../src/folder/macKey';
+import type { Migration } from '../../../src/folder/migrations';
 import { macPlaces } from '../../../src/folder/place';
 import { OPENING_FILE, type WorkingItem } from '../../../src/folder/saver';
 import { openingNote } from '../../../shared/folder/opening';
@@ -160,6 +162,8 @@ function made(
     copying?: (entries: number) => void;
     space?: (dir: string) => Promise<number | null>;
     trash?: (dir: string) => Promise<void>;
+    migrations?: readonly Migration[];
+    supportVersion?: number;
   } = {},
 ) {
   const dir = options.notesDir ?? notes;
@@ -197,6 +201,11 @@ function made(
         macKey,
         sealer,
         parts,
+        writtenBy: '9.9.9',
+        ...(options.migrations && { migrations: options.migrations }),
+        ...(options.supportVersion !== undefined && {
+          supportVersion: options.supportVersion,
+        }),
       });
       const stop = session.stop.bind(session);
       session.stop = (budget) => {
@@ -493,6 +502,70 @@ describe('the Offlane folder’s service', () => {
     assert.equal(view.version, 1);
     assert.equal(view.needs, undefined);
     assert.equal(told.at(-1)?.version, 1);
+  });
+
+  test('an update that fails says so, and Try Again and Put Back are offered', async () => {
+    let fail = true;
+    const toTwo: Migration = {
+      to: 2,
+      needs: 1,
+      title: 'A made-up update',
+      async run({ into }) {
+        if (fail) throw new Error('Not this time.');
+        await writeFile(path.join(into, 'made-up.json'), '{}');
+      },
+    };
+    const { service } = made({ migrations: [toTwo], supportVersion: 2 });
+    await assert.rejects(service.putBack(), rejectsWith(FOLDER_REFUSALS.none));
+    const root = await chooseNew(service);
+    let view = service.view();
+    assert.equal(view.state, 'migrating');
+    assert.deepEqual(view.migration, {
+      state: 'failed',
+      from: 1,
+      to: 2,
+      words: MIGRATION_WORDS.failed,
+    });
+    assert.equal(view.before, undefined);
+    await assert.rejects(
+      service.putBack(),
+      rejectsWith(FOLDER_REFUSALS.noCopy),
+    );
+    assert.equal(
+      await exists(path.join(root, 'support', 'made-up.json')),
+      false,
+    );
+
+    fail = false;
+    view = await service.updateAgain();
+    assert.equal(view.state, 'ready');
+    assert.equal(view.version, 2);
+    assert.equal(view.migration, undefined);
+    assert.equal(view.before?.version, 1);
+    assert.equal(
+      await exists(path.join(root, 'support', 'made-up.json')),
+      true,
+    );
+    await assert.rejects(
+      service.updateAgain(),
+      rejectsWith(FOLDER_REFUSALS.notUpdating),
+    );
+
+    view = await service.putBack();
+    assert.equal(view.migration?.state, 'put-back');
+    assert.equal(view.migration?.words, MIGRATION_WORDS['put-back']);
+    assert.equal(view.version, 1);
+    assert.equal(
+      await exists(path.join(root, 'support', 'made-up.json')),
+      false,
+    );
+    // Told as it changed, without a path in what is said.
+    assert.equal(told.at(-1)?.migration?.state, 'put-back');
+    assert.ok(!told.at(-1)?.migration?.words.includes('/'));
+
+    view = await service.updateAgain();
+    assert.equal(view.state, 'ready');
+    assert.equal(view.version, 2);
   });
 
   test('things in a later form say how many need a newer Offlane, and which', async () => {

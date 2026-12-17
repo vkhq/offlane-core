@@ -2230,6 +2230,7 @@ export function composeCore(options: ComposeOptions): Core {
         macId: () => thisMacId(folderNotes),
         macKey: folderKey,
         sealer: electron.keychain,
+        writtenBy: electron.app.version(),
         parts: folderParts({
           home,
           notes: folderNotes,

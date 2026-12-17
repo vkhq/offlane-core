@@ -52,6 +52,8 @@ const NAMES = [
   'folder.keepOld',
   'folder.stop',
   'folder.stillNeeded',
+  'folder.updateAgain',
+  'folder.putBack',
 ];
 
 function made() {
@@ -80,6 +82,8 @@ function made() {
       keepOld: answer('keepOld') as never,
       stop: answer('stop') as never,
       stillNeeded: answer('stillNeeded') as never,
+      updateAgain: answer('updateAgain') as never,
+      putBack: answer('putBack') as never,
     },
   })) {
     registry.add(method);
@@ -133,6 +137,8 @@ describe('the Offlane folder as methods', () => {
       ['keepOld'],
       ['stop'],
       ['stillNeeded', undefined, undefined],
+      ['updateAgain'],
+      ['putBack'],
     ]);
   });
 
@@ -153,6 +159,8 @@ describe('the Offlane folder as methods', () => {
       ['folder.state', { extra: 1 }],
       ['folder.saveNow', { path: '/Users' }],
       ['folder.stop', []],
+      ['folder.updateAgain', { to: 4 }],
+      ['folder.putBack', { version: 1 }],
       ['folder.choose', {}],
       ['folder.choose', { path: 'relative/Offlane' }],
       ['folder.choose', { path: '' }],

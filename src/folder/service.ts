@@ -55,6 +55,7 @@ import {
 } from '../../shared/folder/password';
 import { SUPPORT } from '../../shared/folder/layout';
 import { PICK_REFUSALS, type PickNote } from '../../shared/folder/pick';
+import { MIGRATION_WORDS } from '../../shared/folder/migrating';
 import {
   FOLDER_STATE_WORDS,
   PRIVATE_WORDS,
@@ -332,6 +333,13 @@ export class OfflaneFolderService {
             },
           }
         : {}),
+      ...(status.migration && {
+        migration: {
+          ...status.migration,
+          words: MIGRATION_WORDS[status.migration.state],
+        },
+      }),
+      ...(status.before && { before: { ...status.before } }),
     };
   }
 
@@ -620,6 +628,37 @@ export class OfflaneFolderService {
       throw refused(FOLDER_REFUSALS.notNow);
     }
     return stillNeededPage(items, start, limit);
+  }
+
+  /** Try Again: makes again an update of the folder that failed, or whose
+   *  copy from before was put back. */
+  updateAgain(): Promise<FolderView> {
+    return this.#serial(async () => {
+      const session = this.#needNow();
+      const migration = session.status().migration;
+      if (!migration || migration.state === 'running') {
+        throw refused(FOLDER_REFUSALS.notUpdating);
+      }
+      await session.updateAgain();
+      return this.view();
+    });
+  }
+
+  /**
+   * Put Back: the copy of the folder from before its last update, which
+   * this Mac keeps for 30 days, takes the place of what it holds now; that
+   * is kept on this Mac too. The folder isn't updated again until Try
+   * Again, and Offlane carries on with what is on this Mac meanwhile.
+   */
+  putBack(): Promise<FolderView> {
+    return this.#serial(async () => {
+      const session = this.#needNow();
+      if (!session.status().before) throw refused(FOLDER_REFUSALS.noCopy);
+      if (!(await session.putBack())) {
+        throw refused(FOLDER_REFUSALS.notPutBack);
+      }
+      return this.view();
+    });
   }
 
   /** Saves everything waiting, now. */

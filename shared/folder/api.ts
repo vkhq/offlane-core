@@ -6,6 +6,7 @@
 // AI app may hold. No Electron, Node or React imports, so the app's pages
 // load it.
 import type { ClashChoice, ShortPart } from './opening';
+import type { FolderBefore, FolderMigration } from './migrating';
 import type { PickNote } from './pick';
 import type { FolderState, Part, PrivateState } from './saving';
 import type { FolderNeeds } from './version';
@@ -55,6 +56,13 @@ export interface FolderView {
    *  Offlane to offer to put in the Trash (`folder.trashOld`) or forget
    *  (`folder.keepOld`). Left out when there is none, and by an older core. */
   old?: string;
+  /** Set while the folder is updated to a newer support version, and when
+   *  an update didn't finish: `folder.updateAgain` is Try Again. Left out
+   *  by an older core. */
+  migration?: FolderMigration;
+  /** Set where this Mac keeps a copy of the folder from before an update,
+   *  which `folder.putBack` restores. Left out by an older core. */
+  before?: FolderBefore;
 }
 
 /** How taking in a folder that was in use already stands. */
@@ -215,4 +223,7 @@ export const FOLDER_REFUSALS = {
     'Results are still saved in the old copy of your Offlane folder. Choose where they go in Settings first.',
   notTrashed:
     'The old copy of your Offlane folder couldn’t be moved to the Trash. You can remove it yourself.',
+  notUpdating: 'Your Offlane folder isn’t waiting to be updated.',
+  noCopy: 'There’s no copy from before the update to put back.',
+  notPutBack: 'The copy from before the update couldn’t be put back.',
 } as const;

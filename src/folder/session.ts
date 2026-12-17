@@ -19,6 +19,7 @@ import type { Clock } from '../launcher/scheduler';
 import { FolderCatalogue } from './catalogue';
 import { type CheckReport, FolderInStep } from './inStep';
 import type { MacFolderKey } from './macKey';
+import type { Migration } from './migrations';
 import { FolderSaver, type FolderStatus } from './saver';
 import type { FolderWriter } from './writer';
 
@@ -47,6 +48,12 @@ export interface FolderSessionDeps {
   macKey: Pick<MacFolderKey, 'read'>;
   sealer: KeySealer;
   parts: readonly FolderPart[];
+  /** This Offlane's version, as an update of the folder records. */
+  writtenBy?: string;
+  /** The migrations carried, and the support version they come to; for
+   *  tests, which make up their own. */
+  migrations?: readonly Migration[];
+  supportVersion?: number;
   clock?: Clock;
   log?: (line: string) => void;
 }
@@ -73,6 +80,10 @@ export interface FolderSession {
   }): Promise<void>;
   /** The folder's key came to this Mac, or went. */
   keyChanged(): Promise<void>;
+  /** Try Again, for an update that failed or was put back. */
+  updateAgain(): Promise<void>;
+  /** Put Back, for the copy from before an update; gives whether it was. */
+  putBack(): Promise<boolean>;
   folderFile(): ReturnType<FolderSaver['folderFile']>;
   setKeyLock(lock: Record<string, unknown>): Promise<void>;
   /** Every part leaves, then the owner saves what waits for at most
@@ -99,6 +110,11 @@ export function openSession(deps: FolderSessionDeps): FolderSession {
     macKey: deps.macKey,
     sealer: deps.sealer,
     inStep: catalogue,
+    ...(deps.writtenBy !== undefined && { writtenBy: deps.writtenBy }),
+    ...(deps.migrations && { migrations: deps.migrations }),
+    ...(deps.supportVersion !== undefined && {
+      supportVersion: deps.supportVersion,
+    }),
     ...(deps.clock && { clock: deps.clock }),
     log,
   });
@@ -144,6 +160,8 @@ export function openSession(deps: FolderSessionDeps): FolderSession {
     useHere: () => saver.useHere(),
     beginOpening: (choice) => saver.beginOpening(choice),
     keyChanged: () => saver.keyChanged(),
+    updateAgain: () => saver.updateAgain(),
+    putBack: () => saver.putBack(),
     folderFile: () => saver.folderFile(),
     setKeyLock: (lock) => saver.setKeyLock(deps.folderId, lock),
     stop: (budget) => {

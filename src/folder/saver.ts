@@ -53,6 +53,12 @@
 // folder names: once another Mac has taken it over, this one writes
 // nothing more, and says so.
 //
+// A folder of an older support version is updated first (./migrate.ts), at
+// each look at it: after an update of Offlane, when an older folder is
+// opened, and when one comes back. Nothing else is written to it meanwhile,
+// and the copies are compared only once it is done. A swap of `support` a
+// stop left half-done is finished before anything else reads the folder.
+//
 // The folder's path is always given: nothing here has a default place, so
 // no test can reach a real Offlane folder. No Electron import.
 import { createHash, randomUUID } from 'node:crypto';
@@ -135,10 +141,16 @@ import {
   stateOfFault,
   WRITES_NOTHING,
 } from '../../shared/folder/saving';
+import type {
+  FolderBefore,
+  MigrationState,
+} from '../../shared/folder/migrating';
 import {
   decideVersion,
   neededOfflane,
   readVersionFile,
+  SUPPORT_VERSION,
+  type VersionFile,
 } from '../../shared/folder/version';
 import type { KeySealer } from '../launcher/db';
 import type { Clock } from '../launcher/scheduler';
@@ -146,6 +158,15 @@ import { FolderError, faultOf } from './disk';
 import { keyFitsLock } from './key';
 import { countHeld, countScripts, readContents } from './look';
 import type { MacFolderKey } from './macKey';
+import {
+  beforeFor,
+  dropOldBefore,
+  finishSwap,
+  migrateFolder,
+  putBack,
+  type StepHook,
+} from './migrate';
+import { type Migration, MIGRATIONS } from './migrations';
 import { readNote, removeNote, writeNote } from './noteFile';
 import { makeSnapshot, type SnapshotItem } from './snapshots';
 import type { FolderWriter, Loaded, Sealing } from './writer';
@@ -274,6 +295,12 @@ export interface FolderStatus {
     left: Part[];
     short: ShortPart[];
   };
+  /** An update of the folder under way, or one that didn't finish; left
+   *  out when there is none. */
+  migration?: { state: MigrationState; from: number; to: number };
+  /** The copy from before an update that Put Back would restore, where
+   *  this Mac keeps one for this folder. */
+  before?: FolderBefore;
 }
 
 export interface FolderSaverDeps {
@@ -299,6 +326,14 @@ export interface FolderSaverDeps {
   inStep?: KindsInStep;
   /** The most deletions kept noted at once; for tests. */
   maxNoted?: number;
+  /** This Offlane's version, as an update records in the version file. */
+  writtenBy?: string;
+  /** The migrations carried, and the support version they come to; for
+   *  tests, which make up their own. */
+  migrations?: readonly Migration[];
+  supportVersion?: number;
+  /** Called before each step of an update that changes a disk; for tests. */
+  migrateStep?: StepHook;
   clock?: Clock;
   log?: (line: string) => void;
 }
@@ -318,6 +353,10 @@ const MAX_OPENING_BYTES = 64 * 1024;
 export function forgetOpening(notes: string): Promise<void> {
   return removeNote(notes, OPENING_FILE);
 }
+
+/** This Mac's note of a folder whose copy from before an update was put
+ *  back: it isn't updated again until Try Again. */
+export const PUT_BACK_FILE = 'put-back.json';
 /** The most deletions noted: far more than are ever waiting. */
 const MAX_NOTED = 100_000;
 const MAX_NOTE_BYTES = 16 * 1024 * 1024;
@@ -465,6 +504,12 @@ export class FolderSaver {
   #folder: FolderFile | null = null;
   /** What the version file said at the last look that read it. */
   #version: { version: number; needsOfflane: string | null } | null = null;
+  /** An update under way or not finished, as the status says it. */
+  #migration: { state: MigrationState; from: number; to: number } | null = null;
+  /** The folder and version an update failed for, until Try Again: it
+   *  isn't made again by itself meanwhile. */
+  #failedAt: string | null = null;
+  #before: FolderBefore | null = null;
   #key: Buffer | null = null;
   #macId: string | null = null;
   /** The opening under way of the folder in use, if one is. */
@@ -580,6 +625,8 @@ export class FolderSaver {
               : { needsOfflane: this.#version.needsOfflane }),
           }
         : {}),
+      ...(this.#migration && { migration: { ...this.#migration } }),
+      ...(this.#before && { before: { ...this.#before } }),
     };
   }
 
@@ -658,9 +705,81 @@ export class FolderSaver {
   }
 
   /** The folder's key may have come to this Mac, or gone: what is private
-   *  is compared again. */
+   *  is compared again, and an update that waited for it is made. */
   keyChanged(): Promise<void> {
     return this.start();
+  }
+
+  /** Try Again: an update that failed, or whose copy from before was put
+   *  back, is made again. */
+  updateAgain(): Promise<void> {
+    this.#started = true;
+    return this.#run(async () => {
+      this.#failedAt = null;
+      await removeNote(this.#deps.notes, PUT_BACK_FILE);
+      await this.#open();
+    });
+  }
+
+  /**
+   * Put Back: the latest copy of `support` from before an update, kept on
+   * this Mac, takes the place of the folder's. What it holds now is kept
+   * on this Mac first. The folder isn't updated again until Try Again, and
+   * nothing is written to it meanwhile. Gives whether it was put back.
+   */
+  async putBack(): Promise<boolean> {
+    let done = false;
+    await this.#run(async () => {
+      if (!this.#started) return;
+      if (this.#state !== 'ready' && this.#state !== 'locked') {
+        if (
+          this.#state !== 'migrating' ||
+          this.#migration?.state === 'running'
+        ) {
+          return;
+        }
+      }
+      const own = await this.#readOwnFile();
+      if (!own) return;
+      const id = own.file.id;
+      if (this.#deps.folderId !== undefined && id !== this.#deps.folderId) {
+        return;
+      }
+      const version = this.#version?.version;
+      const before = await beforeFor(this.#deps.notes, id, this.#clock.now());
+      if (version === undefined || !before) return;
+      // Noted before the swap, so a stop in the middle never has the next
+      // start update again what was just put back. Taken away if nothing
+      // was put back.
+      await writeNote(
+        this.#deps.notes,
+        PUT_BACK_FILE,
+        `${JSON.stringify({ v: 1, folderId: id, version: before.version })}\n`,
+      );
+      const result = await putBack({
+        root: this.#deps.root,
+        notes: this.#deps.notes,
+        folderId: id,
+        version,
+        now: this.#clock.now,
+        stopped: () => this.#stopped,
+        ...(this.#deps.migrateStep && { step: this.#deps.migrateStep }),
+      });
+      if (!result.ok) {
+        // Before its swap began, the folder is as it was, so the note
+        // goes; after, the next look finishes the swap, and it stays.
+        if (!result.swapping) {
+          await removeNote(this.#deps.notes, PUT_BACK_FILE).catch(() => {});
+        }
+        const state = result.fault ? stateOfFault(result.fault) : null;
+        if (state) this.#setState(state);
+        this.#log('The copy from before the update couldn’t be put back.');
+        return;
+      }
+      done = true;
+      await this.#open();
+    });
+    return done;
   }
 
   /** What `folder.json` says now, read again, in turn with the rest of the
@@ -1156,9 +1275,24 @@ export class FolderSaver {
     return this.#macId;
   }
 
-  async #open(): Promise<void> {
+  /** Looks at the folder. `updated` once an update was just made, so a
+   *  folder that still reads as older is never updated twice in a row. */
+  async #open(updated = false): Promise<void> {
     this.#cancelLook?.();
     this.#cancelLook = null;
+    this.#migration = null;
+    // A swap a stop left half-done is finished before anything reads the
+    // folder; one that can't be is never guessed at.
+    const swap = await finishSwap(this.#deps.root, {
+      ...(this.#deps.folderId !== undefined && {
+        folderId: this.#deps.folderId,
+      }),
+      ...(this.#deps.migrateStep && { step: this.#deps.migrateStep }),
+    });
+    if (swap === 'stuck') return this.#setState('damaged');
+    await dropOldBefore(this.#deps.notes, this.#clock.now()).catch(() =>
+      this.#log('Old copies of the Offlane folder couldn’t be deleted.'),
+    );
     const check = await this.#writer.check();
     const found =
       check.state === 'ready' ? readVersionFile(check.version) : null;
@@ -1175,10 +1309,12 @@ export class FolderSaver {
     }
     const state = stateAtStart(
       check.state === 'ready'
-        ? { check: 'ready', version: decideVersion(found) }
+        ? { check: 'ready', version: decideVersion(found, this.#known()) }
         : { check: check.state },
     );
-    if (state !== 'ready') return this.#setState(state);
+    if (state !== 'ready' && state !== 'migrating') {
+      return this.#setState(state);
+    }
     const own = await this.#readOwnFile();
     if (!own) return;
     if (
@@ -1208,6 +1344,31 @@ export class FolderSaver {
       return this.#setState('elsewhere');
     }
     if (use.action === 'offer-restore') return this.#setState('restore');
+    const kept = await beforeFor(
+      this.#deps.notes,
+      own.file.id,
+      this.#clock.now(),
+    ).catch(() => null);
+    this.#before = kept && { at: kept.at, version: kept.version };
+    if (state === 'migrating') {
+      // Updated first; only then is anything else written, this Mac's
+      // claim on the folder included, so an update that fails leaves the
+      // folder as it was.
+      if (
+        !updated &&
+        found &&
+        check.state === 'ready' &&
+        (await this.#migrate(own.file, found, check.version as object))
+      ) {
+        return this.#open(true);
+      }
+      this.#migration ??= {
+        state: 'failed',
+        from: found?.version ?? 0,
+        to: this.#known(),
+      };
+      return this.#setState('migrating');
+    }
     if (own.file.usedBy === null || claim) await this.#claim(own.raw);
     if (opening?.claim) {
       opening.claim = false;
@@ -1251,6 +1412,101 @@ export class FolderSaver {
       }
     }
     await this.#compareAll();
+  }
+
+  /** The support version this Offlane writes. */
+  #known(): number {
+    return this.#deps.supportVersion ?? SUPPORT_VERSION;
+  }
+
+  /** The folder's key, where this Mac keeps the one its lock holds. */
+  async #keyOf(folder: FolderFile): Promise<Buffer | null> {
+    if (folder.keyLock === undefined || folder.keyLock === null) return null;
+    const key = await this.#deps.macKey.read(folder.id).catch(() => null);
+    return key && keyFitsLock(key, folder.keyLock) ? key : null;
+  }
+
+  /** Whether the copy from before an update was put back for this folder
+   *  at this version, so it isn't updated again until Try Again. */
+  async #heldBack(folderId: string, version: number): Promise<boolean> {
+    const text = await readNote(this.#deps.notes, PUT_BACK_FILE, 4096);
+    if (text === null) return false;
+    try {
+      const note = JSON.parse(text) as Record<string, unknown>;
+      return note.folderId === folderId && note.version === version;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Updates the folder from the version its file says to the one this
+   * Offlane writes. Gives whether it was made; otherwise says why in the
+   * status, and the folder is as it was, or its swap is finished at the
+   * next look.
+   */
+  async #migrate(
+    folder: FolderFile,
+    found: VersionFile,
+    raw: object,
+  ): Promise<boolean> {
+    const from = found.version;
+    const to = this.#known();
+    const at = `${folder.id}\u0000${from}\u0000${to}`;
+    if (await this.#heldBack(folder.id, from)) {
+      this.#migration = { state: 'put-back', from, to };
+      return false;
+    }
+    if (this.#failedAt === at) {
+      this.#migration = { state: 'failed', from, to };
+      return false;
+    }
+    this.#migration = { state: 'running', from, to };
+    this.#setState('migrating');
+    this.#tell();
+    const result = await migrateFolder({
+      root: this.#deps.root,
+      notes: this.#deps.notes,
+      folderId: folder.id,
+      from,
+      to,
+      versionFile: raw,
+      migrations: this.#deps.migrations ?? MIGRATIONS,
+      appVersion: this.#deps.writtenBy ?? '0.0.0',
+      now: this.#clock.now,
+      key: await this.#keyOf(folder),
+      stopped: () => this.#stopped,
+      ...(this.#deps.migrateStep && { step: this.#deps.migrateStep }),
+    });
+    if (result.ok) {
+      this.#migration = null;
+      this.#log(`The Offlane folder was updated to version ${to}.`);
+      return true;
+    }
+    switch (result.why) {
+      case 'password':
+        this.#migration = { state: 'password', from, to };
+        return false;
+      case 'stopped':
+        this.#migration = null;
+        return false;
+      default: {
+        // The disk's own fault (unplugged, full, refused) sets the folder's
+        // state, and the update is made again when the folder is looked at
+        // again; any other waits for Try Again.
+        const state = result.fault ? stateOfFault(result.fault) : null;
+        if (state) {
+          this.#migration = null;
+          throw new FolderError(result.fault as 'away');
+        }
+        this.#failedAt = at;
+        this.#migration = { state: 'failed', from, to };
+        this.#log(
+          `The Offlane folder couldn’t be updated: ${result.fault ?? 'failed'}.`,
+        );
+        return false;
+      }
+    }
   }
 
   async #readKey(): Promise<void> {

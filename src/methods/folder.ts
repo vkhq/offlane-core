@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Offlane folder as methods: how it stands, choosing it, its password,
 // saving now, Check Folder, moving it, putting where it was in the Trash,
-// and letting it go. Every one needs
+// letting it go, and an update of it that didn't finish or is to be put
+// back. Every one needs
 // `settings`, which only Offlane's own app holds and no grant, launcher or
 // Shortcuts extension ever may: they name the folder's path and take its
 // password. Every argument is untrusted and checked here for its shape, and
@@ -35,6 +36,8 @@ export type FolderMethodsDeps = {
     | 'keepOld'
     | 'stop'
     | 'stillNeeded'
+    | 'updateAgain'
+    | 'putBack'
   >;
 };
 
@@ -302,6 +305,20 @@ export function folderMethods(
       scope: 'settings',
       params: checkStillNeeded,
       run: (_ctx, { cursor, limit }) => folder.stillNeeded(cursor, limit),
+    }),
+    // Try Again, for an update of the folder that didn't finish.
+    defineMethod({
+      name: 'folder.updateAgain',
+      scope: 'settings',
+      params: (raw) => fields(raw, []),
+      run: () => folder.updateAgain(),
+    }),
+    // Put Back, for the copy from before an update this Mac keeps.
+    defineMethod({
+      name: 'folder.putBack',
+      scope: 'settings',
+      params: (raw) => fields(raw, []),
+      run: () => folder.putBack(),
     }),
   ];
   return methods as Method<unknown, unknown>[];
