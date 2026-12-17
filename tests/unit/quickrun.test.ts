@@ -30,7 +30,7 @@ import {
   UNWRITABLE_NOTE,
 } from '../../src/tools/outputFolder';
 import { pastTense } from '../../shared/verbs';
-import type { Options, ToolJob } from '../../shared/tools';
+import { type Options, TAKES_MINUTES, type ToolJob } from '../../shared/tools';
 import { loadTools } from './toolLaunches';
 
 /** Mute, as the tests run it: it runs as it is. */
@@ -190,6 +190,28 @@ describe('running', () => {
     ]);
     // It was there to be seen.
     assert.deepEqual(notes, []);
+  });
+
+  test('one said to take a few minutes says so under how far it is, until it ends', () => {
+    const { quick, end } = setup({ open: true });
+    quick.start({ toolId: 'mute-video', paths: ['/v/clip.mov'] });
+    end('0', { status: 'running', progress: 10 });
+    assert.equal(quick.list()[0].detail, '10%');
+    end('0', { status: 'running', progress: 10, slow: true });
+    assert.equal(quick.list()[0].detail, `10%\n${TAKES_MINUTES}`);
+    // The queue lets it go as the job ends; the card's line goes too.
+    end('0', { status: 'done', slow: undefined });
+    assert.equal(quick.list()[0].detail, 'Saved as 0-muted.mov.');
+  });
+
+  test('of several, the line is there while one that is slow still runs', () => {
+    const { quick, end } = setup({ open: true });
+    quick.start({ toolId: 'mute-video', paths: ['/a.mov', '/b.mov'] });
+    end('0', { status: 'running', progress: 50, slow: true });
+    assert.equal(quick.list()[0].detail, `0 of 2 done\n${TAKES_MINUTES}`);
+    end('0', { status: 'done', slow: undefined });
+    end('1', { status: 'running', progress: 10 });
+    assert.equal(quick.list()[0].detail, '1 of 2 done');
   });
 
   test('where it was saved and why is one sentence, said first', () => {

@@ -53,7 +53,11 @@ import {
   RECIPE_VERSION,
   type RecipeThen,
 } from '../../../shared/recipes/types';
-import type { Options, ToolJob } from '../../../shared/tools';
+import {
+  type Options,
+  TAKES_MINUTES,
+  type ToolJob,
+} from '../../../shared/tools';
 import { pastTense, progressive } from '../../../shared/verbs';
 import type { RecipeStart } from '../../recipes/runner';
 import {
@@ -1222,13 +1226,20 @@ function showRunning({ words, jobs, waiting }: Batch): Shown {
       all.length === 1
         ? `${doing} ${only.input}`
         : `${doing} ${filesOf(all.length)}`,
-    detail: !started
-      ? 'Waiting for other work to finish'
-      : all.length > 1
-        ? `${all.length - waiting.size} of ${all.length} done`
-        : progress === null
-          ? 'Starting…'
-          : `${progress}%`,
+    // Under how far it is, that it can take a while, once any of its jobs
+    // still going has found work that can.
+    detail: withLine(
+      !started
+        ? 'Waiting for other work to finish'
+        : all.length > 1
+          ? `${all.length - waiting.size} of ${all.length} done`
+          : progress === null
+            ? 'Starting…'
+            : `${progress}%`,
+      all.some(({ status, slow }) => status === 'running' && slow)
+        ? TAKES_MINUTES
+        : null,
+    ),
     state: 'running',
     progress,
   };

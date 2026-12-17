@@ -23,8 +23,10 @@ export interface QuickJob {
   /** "Muting clip.mov", then "Muted clip.mov". */
   title: string;
   /** A line under it: how far it is, what it made, or what went wrong.
-   *  Once ended, a second line, after a line break, says where its results
-   *  went when that isn't beside their originals and wasn't chosen. */
+   *  While it runs, a second line, after a line break, says it can take a
+   *  few minutes when it has found work that can (a scan to recognize).
+   *  Once ended, a second line says where its results went when that isn't
+   *  beside their originals and wasn't chosen. */
   detail: string;
   state: 'running' | 'done' | 'failed';
   /** 0 to 100 while it runs; null while it can't tell. */
