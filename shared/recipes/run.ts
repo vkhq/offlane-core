@@ -3,6 +3,7 @@
 // its results are called, and which of a tool's values a recipe may hold.
 // The runner (src/recipes/runner.ts) does the rest. No Electron, Node or
 // React import.
+import type { SavedPlace } from '../saveTargets';
 import { defaultValues, type Options } from '../tools';
 import type { RecipeThen, Values } from './types';
 
@@ -25,6 +26,10 @@ export interface RecipeRunView {
   files: number;
   /** What it saved, where it saved it. */
   results: string[];
+  /** Where each of `results` was saved, in the same order, and why not
+   *  beside the file it was made from: the reason recipes.saveTargets gave
+   *  for that file before the run. None until one is saved. */
+  saved?: SavedPlace[];
   /** Each file that failed: its name, the step it failed at, and why. */
   failed: { file: string; step: number; error: string }[];
   /** Why its results weren't saved where it was asked to save them, said

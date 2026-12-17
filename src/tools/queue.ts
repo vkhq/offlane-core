@@ -75,6 +75,7 @@ import type { ResolvedFfmpeg } from '../engine/binaries';
 import { ToolkitMissingError } from '../toolkits/store';
 import { openKeptSync } from '../storage/kept';
 import { plainFileError } from './output';
+import { savedPlaceOf } from './saveWhy';
 import {
   canWrite,
   type ChosenFolder,
@@ -425,6 +426,8 @@ type Entry = {
   saveDir?: string;
   /** What its tool's list showed when it was run. */
   shown?: ListShown;
+  /** Its first input is a file a download saved. */
+  download?: boolean;
   /** What it renamed in place, once done. */
   journal?: KeptJournal;
   /** Whom it belongs to and who started it (see RunOwner). */
@@ -783,6 +786,9 @@ export class ToolQueue extends EventEmitter<{
       saveDir?: string;
       /** What the tool's list showed (see ListShown), already checked. */
       shown?: ListShown;
+      /** Where in `files` those a download saved are, which a finished
+       *  job run on one says, as the answer before it did. */
+      downloads?: readonly number[];
     },
     /** Whom its jobs belong to: the app itself unless said. */
     who: RunBy = { owner: APP_ITSELF, by: { kind: 'app' } },
@@ -839,7 +845,7 @@ export class ToolQueue extends EventEmitter<{
     this.checkPrograms(handler, values, files);
 
     const groups = handler.combines ? [inputs] : inputs.map((one) => [one]);
-    const jobs = groups.map((group): ToolJob => {
+    const jobs = groups.map((group, at): ToolJob => {
       const names = group.map((input) =>
         files.includes(input) ? path.basename(input) : input,
       );
@@ -876,6 +882,10 @@ export class ToolQueue extends EventEmitter<{
         ...(request.saveDir !== undefined &&
           path.isAbsolute(request.saveDir) && { saveDir: request.saveDir }),
         ...(request.shown && { shown: request.shown }),
+        // A group is one input, in order, or all of them from the first.
+        ...(request.downloads?.includes(handler.combines ? 0 : at) && {
+          download: true,
+        }),
         // A run the app started itself is held by no page.
         owner: { ...who, held: who.owner !== APP_ITSELF },
       });
@@ -1248,6 +1258,30 @@ export class ToolQueue extends EventEmitter<{
       throw new Error(`This tool isn't connected yet.`);
     }
     const saveDir = this.deps.getOutputDir();
+    const groups = handler?.combines
+      ? [[...inputs]]
+      : inputs.map((one) => [one]);
+    return groups.flatMap((group): SavesTo[] => {
+      const { to, why } = this.placeFor(group, handler, { place, saveDir });
+      return group.map((input) => ({ input, to, ...(why && { why }) }));
+    });
+  }
+
+  /**
+   * The folder a job's outputs go in and where that is, said as savesTo
+   * says it: one answer for a job starting and a caller only asking, so
+   * what is said before a run and of it once done always agree. A tool
+   * that changes its files where they are saves nothing anywhere else.
+   */
+  private placeFor(
+    inputs: readonly string[],
+    handler: Pick<ToolHandler, 'inPlace'> | undefined,
+    { place, saveDir }: { place?: SavePlace; saveDir: string },
+  ): Omit<ChosenFolder, 'why'> & Pick<SavesTo, 'to' | 'why'> {
+    if (handler?.inPlace) {
+      return { dir: saveDir, to: 'beside', why: 'in-place' };
+    }
+    const chosen = this.folderFor(inputs, { place, saveDir });
     // A file beside which is the save folder itself has its results there.
     let saveReal = saveDir;
     try {
@@ -1255,19 +1289,11 @@ export class ToolQueue extends EventEmitter<{
     } catch {
       // Not there yet: none of the inputs can be in it.
     }
-    const groups = handler?.combines
-      ? [[...inputs]]
-      : inputs.map((one) => [one]);
-    return groups.flatMap((group): SavesTo[] => {
-      // Changed where it is: it saves nothing anywhere else.
-      if (handler?.inPlace) {
-        return group.map((input) => ({ input, to: 'beside', why: 'in-place' }));
-      }
-      const { dir, why } = this.folderFor(group, { place, saveDir });
-      const to =
-        dir === saveDir || dir === saveReal ? 'download-folder' : 'beside';
-      return group.map((input) => ({ input, to, ...(why && { why }) }));
-    });
+    const { dir } = chosen;
+    return {
+      ...chosen,
+      to: dir === saveDir || dir === saveReal ? 'download-folder' : 'beside',
+    };
   }
 
   /** A new path for one of `entry`'s outputs in `dir`, named `stem` with
@@ -1330,12 +1356,17 @@ export class ToolQueue extends EventEmitter<{
     // an AI app's results never fall back to the person's own folder.
     const saveDir = entry.saveDir ?? this.deps.getOutputDir();
     // Decided once, as it starts: every output of the job goes there.
-    const where = entry.handler.inPlace
-      ? { dir: saveDir }
-      : this.folderFor(entry.inputs, {
-          place: entry.saveDir ? 'folder' : entry.place,
-          saveDir,
-        });
+    const where = this.placeFor(entry.inputs, entry.handler, {
+      place: entry.saveDir ? 'folder' : entry.place,
+      saveDir,
+    });
+    // Said of it once done, as it was said of its first input before it
+    // started. Not of one saving in a folder chosen for it, an AI app's,
+    // which is neither beside its files nor the person's save folder.
+    const saved =
+      entry.saveDir === undefined
+        ? savedPlaceOf(where, input, { download: entry.download })
+        : undefined;
     const context: HandlerContext<OptionValues<Options>> = {
       input,
       inputs: [...entry.inputs],
@@ -1465,6 +1496,7 @@ export class ToolQueue extends EventEmitter<{
         status: 'done',
         progress: 100,
         ...(said && { note: said }),
+        ...saved,
         outputs: entry.outputs.map((output) => path.basename(output)),
         ...(folder && { folder }),
         ...(entry.outputs.length > 0 && {

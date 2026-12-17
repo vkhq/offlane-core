@@ -19,6 +19,7 @@ import {
   engineOption,
   isSecretTicket,
   type Options,
+  type OutputRef,
   secretKeys,
   type ToolJob,
 } from '../../shared/tools';
@@ -39,7 +40,7 @@ import { checkGrantRun, ToolRefusedError } from '../grants/tools';
 import { TICKET_GONE } from '../pdf/secrets';
 import { validateUrl } from '../engine/args';
 import { resolveOutputs } from '../tools/outputs';
-import { saveWhyOf } from '../tools/saveWhy';
+import { savedPlaceOf } from '../tools/saveWhy';
 import type { ToolHandler, ToolQueue } from '../tools/queue';
 import { holds, mayFollow } from './jobs';
 
@@ -494,6 +495,14 @@ export function addToolMethods(registry: Registry, deps: ToolMethodsDeps) {
         attachments,
         ...(shown && { shown }),
         ...(granted && { saveDir: granted.saveDir }),
+        // Where those a download saved are among them, as tools.saveTargets
+        // tells them apart.
+        downloads: earlier.flatMap((_, at) =>
+          (request.outputs as Pick<OutputRef, 'source'>[])[at].source ===
+          'download'
+            ? [files.length + at]
+            : [],
+        ),
       },
       { owner: ctx.owner, by: ctx.principal },
     );
@@ -510,7 +519,8 @@ export function addToolMethods(registry: Registry, deps: ToolMethodsDeps) {
   // tools.run names them, and looked up the same way; then the queue
   // answers by the code its jobs choose their folder with, looking only at
   // folders. Nothing is made, written or queued. Only the app's pages ask:
-  // an AI app's results always go in its own folder.
+  // an AI app's results always go in its own folder. A finished job says
+  // the same of its first input (ToolJob's `savedTo` and `savedWhy`).
   registry.add({
     name: 'tools.saveTargets',
     scope: 'tools.run',
@@ -552,11 +562,11 @@ export function addToolMethods(registry: Registry, deps: ToolMethodsDeps) {
           const download =
             typeof input === 'object' &&
             'source' in input &&
-            input.source === 'download' &&
-            to === 'download-folder';
-          const said =
-            saveWhyOf(why, inputs[at]) ?? (download ? 'download' : undefined);
-          return { input, to, ...(said && { why: said }) };
+            input.source === 'download';
+          const { savedWhy } = savedPlaceOf({ to, why }, inputs[at], {
+            download,
+          });
+          return { input, to, ...(savedWhy && { why: savedWhy }) };
         }),
       );
     },

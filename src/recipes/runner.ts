@@ -39,6 +39,7 @@ import {
   runProgress,
 } from '../../shared/recipes/run';
 import { recipeUseOf } from '../../shared/recipes/tools';
+import type { SavedPlace } from '../../shared/saveTargets';
 import type {
   Recipe,
   RecipeEnd,
@@ -52,6 +53,7 @@ import {
   type SavedAway,
   type SavePlace,
 } from '../tools/outputFolder';
+import { savedPlaceOf } from '../tools/saveWhy';
 
 /** What it needs of the tools' queue. */
 export interface RunnerQueue {
@@ -175,6 +177,8 @@ interface Run {
   chains: Chain[];
   files: number;
   results: string[];
+  /** Where each of `results` was saved, and why, in the same order. */
+  saved: SavedPlace[];
   failed: RecipeRunView['failed'];
   state: RecipeRunView['state'];
   /** Said once on the run's result: see RecipeRunView. */
@@ -311,6 +315,7 @@ export class RecipeRunner extends EventEmitter<{
       })),
       files: paths.length,
       results: [],
+      saved: [],
       failed: [],
       state: 'running',
       cancelled: false,
@@ -361,6 +366,28 @@ export class RecipeRunner extends EventEmitter<{
         throw new Error(`Can’t read ${path.basename(file) || 'that file'}.`);
       }
     }
+    const joins = recipe.steps.some((step) => {
+      const use = recipeUseOf(step.toolId);
+      return 'joins' in use && Boolean(use.joins);
+    });
+    return paths.map((input) => {
+      const { to, why } = this.placeFor(save, joins ? paths[0] : input);
+      return { input, to, ...(why && { why }) };
+    });
+  }
+
+  /**
+   * Where a result made from `origin` goes and where that is, said as
+   * savesTo says it: one answer for a run saving its results and a caller
+   * only asking, so what is said before a run and of it once done always
+   * agree.
+   */
+  private placeFor(
+    save: RecipeEnd['save'],
+    origin: string,
+  ): ReturnType<RecipeRunner['destination']> & Pick<RecipeSavesTo, 'to'> {
+    const chosen = this.destination(save, origin);
+    const { dir } = chosen;
     const saveDir = this.deps.saveDir();
     let saveReal = saveDir;
     try {
@@ -368,20 +395,15 @@ export class RecipeRunner extends EventEmitter<{
     } catch {
       // Not there yet: none of the files can be in it.
     }
-    const joins = recipe.steps.some((step) => {
-      const use = recipeUseOf(step.toolId);
-      return 'joins' in use && Boolean(use.joins);
-    });
-    return paths.map((input) => {
-      const { dir, why } = this.destination(save, joins ? paths[0] : input);
-      const to =
+    return {
+      ...chosen,
+      to:
         typeof save === 'object' && dir === save.folder
           ? 'recipe-folder'
           : dir === saveDir || dir === saveReal
             ? 'download-folder'
-            : 'beside';
-      return { input, to, ...(why && { why }) };
-    });
+            : 'beside',
+    };
   }
 
   /** Whether results may be written in `dir`. */
@@ -605,11 +627,12 @@ export class RecipeRunner extends EventEmitter<{
     );
     for (const [at, { file, origin }] of items.entries()) {
       try {
-        const { dir, note } = this.destination(run.end.save, origin);
-        const saved = await this.place(file, dir, names[at]);
+        const where = this.placeFor(run.end.save, origin);
+        const saved = await this.place(file, where.dir, names[at]);
         // Said only of a result that was saved, and only once.
-        if (note) run.note ??= note;
+        if (where.note) run.note ??= where.note;
         run.results.push(saved);
+        run.saved.push(savedPlaceOf(where, origin));
         const look = this.deps.look;
         run.made.set(saved, look ? await look(saved).catch(() => null) : null);
       } catch (error) {
@@ -829,6 +852,9 @@ export class RecipeRunner extends EventEmitter<{
       steps: run.steps.length,
       files: run.files,
       results: [...run.results],
+      ...(run.saved.length > 0 && {
+        saved: run.saved.map((place) => ({ ...place })),
+      }),
       failed: run.failed.map((one) => ({ ...one })),
       ...(run.note && { note: run.note }),
       // A list, never a function: nothing that awaits a run runs it.

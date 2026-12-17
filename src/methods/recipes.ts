@@ -30,7 +30,7 @@ import type { Registry } from '../api/registry';
 import type { FinderActions } from '../recipes/finderActions';
 import { MAX_RECIPE_FILES, type RecipeRunner } from '../recipes/runner';
 import { RecipeError, type RecipeStore } from '../recipes/store';
-import { saveWhyOf } from '../tools/saveWhy';
+import { savedPlaceOf } from '../tools/saveWhy';
 import { checkFileRef, type FileRef, fileFor } from './tools';
 
 export type RecipeMethodsDeps = {
@@ -283,7 +283,8 @@ export function recipeMethods(
     // for each, before it is started: by the recipe's own Results choice,
     // decided by the runner as its runs decide. The recipe and the files
     // are looked up as recipes.run looks them up, and refused as it would
-    // refuse them; nothing is made, written or started.
+    // refuse them; nothing is made, written or started. A finished run says
+    // the same of each result (RecipeRunView's `saved`).
     defineMethod({
       name: 'recipes.saveTargets',
       scope: 'launcher',
@@ -309,8 +310,8 @@ export function recipeMethods(
         });
         return saveTargets(
           runs.savesTo(recipe, paths).map(({ to, why }, at) => {
-            const said = saveWhyOf(why, paths[at]);
-            return { input: files[at], to, ...(said && { why: said }) };
+            const { savedWhy } = savedPlaceOf({ to, why }, paths[at]);
+            return { input: files[at], to, ...(savedWhy && { why: savedWhy }) };
           }),
         );
       },

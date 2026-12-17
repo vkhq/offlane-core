@@ -31,7 +31,7 @@ import { type SaveTargets, saveTargets } from '../../shared/saveTargets';
 import type { RecipeSavesTo } from '../recipes/runner';
 import type { SavePlace } from '../tools/outputFolder';
 import type { SavesTo } from '../tools/queue';
-import { saveWhyOf } from '../tools/saveWhy';
+import { savedPlaceOf } from '../tools/saveWhy';
 import type { QuickRuns } from './features/quickrun';
 import type { Held } from './held';
 
@@ -371,14 +371,14 @@ export async function heldSaveTargets(
   }
   return saveTargets(
     answers.map(({ to, why }, at) => {
-      const said = saveWhyOf(why, paths[at]);
+      const { savedWhy } = savedPlaceOf({ to, why }, paths[at]);
       return {
         input: {
           held: mine[at],
           name: displayName(path.basename(paths[at])),
         },
         to,
-        ...(said && { why: said }),
+        ...(savedWhy && { why: savedWhy }),
       };
     }),
   );

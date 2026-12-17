@@ -18,6 +18,7 @@ import {
   type MacChoiceSource,
   type MacChoices,
 } from './helper/reasons';
+import type { SaveWhy } from './saveTargets';
 
 /**
  * When an option is shown: only while another option (by key) has one of
@@ -871,6 +872,14 @@ export type ToolJob = {
   outputSize?: number;
   /** Once done, anything the person should know about the result. */
   note?: string;
+  /** Once done, where its results were saved: beside its first input, or
+   *  in the save folder. None for a run saving in a folder chosen for it,
+   *  as an AI app's is, and for one kept from before this was said. */
+  savedTo?: 'beside' | 'download-folder';
+  /** Once done, why they aren't beside its first input, or that its tool
+   *  changed it where it is: the reason tools.saveTargets gave for that
+   *  input before the run. */
+  savedWhy?: SaveWhy;
   error?: string;
   createdAt: number;
   /** While it runs, what it has made so far, for its card: a transcript's
