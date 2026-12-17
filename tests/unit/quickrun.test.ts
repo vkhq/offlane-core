@@ -20,7 +20,11 @@ import {
 } from '../../shared/launcher/commands';
 import { freshRunSelected, runItemId } from '../../shared/launcher/finished';
 import { heldRowId } from '../../shared/launcher/held';
-import { quickJobActions, sizesSaid } from '../../shared/launcher/quickJobs';
+import {
+  quickJobActions,
+  quickJobTitles,
+  sizesSaid,
+} from '../../shared/launcher/quickJobs';
 import { namedFacts, quickActions } from '../../shared/launcher/heldRows';
 import type { Launch } from '../../shared/launcher/launch';
 import { SessionStore } from '../../src/storage/sessions';
@@ -514,6 +518,10 @@ describe('its buttons', () => {
     end('2', { status: 'done' });
     end('3', { status: 'done' });
     assert.deepEqual(may(), ['reveal', 'dismiss']);
+  });
+
+  test('its run is opened in Offlane, as the app’s own run card says', () => {
+    assert.equal(quickJobTitles.session, 'Open in Offlane');
   });
 
   test('cancel stops what is left, and it goes, with nothing said', () => {

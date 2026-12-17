@@ -118,7 +118,7 @@ export const quickJobTitles: Record<QuickJobAction, string> = {
   retry: 'Try Again',
   settings: 'Change Settings',
   copy: 'Copy',
-  session: 'Open in History',
+  session: 'Open in Offlane',
 };
 
 /** Whether every file a run made is text its card can copy. */
