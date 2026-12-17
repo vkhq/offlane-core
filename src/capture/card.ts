@@ -452,18 +452,23 @@ export class CaptureCards {
   /** Each run followed, as it stands now where it runs: one that ended
    *  before it was followed is said to have. */
   private lookAgain(): void {
-    const runs = this.deps.runs;
     for (const [id, one] of this.followed) {
       if (one.ended) continue;
-      if ('recipe' in one.follow) {
-        one.lastRun = runs?.recipe(one.follow.recipe) ?? one.lastRun;
-      } else {
-        for (const jobId of one.jobs.keys()) {
-          const job = runs?.job(jobId);
-          if (job) one.jobs.set(jobId, job);
-        }
-      }
+      this.refresh(one);
       this.endIfDone(id, one);
+    }
+  }
+
+  /** A run followed, as it stands now where it runs. */
+  private refresh(one: Followed): void {
+    const runs = this.deps.runs;
+    if ('recipe' in one.follow) {
+      one.lastRun = runs?.recipe(one.follow.recipe) ?? one.lastRun;
+      return;
+    }
+    for (const jobId of one.jobs.keys()) {
+      const job = runs?.job(jobId);
+      if (job) one.jobs.set(jobId, job);
     }
   }
 
@@ -602,16 +607,26 @@ export class CaptureCards {
     } else if (sent) {
       // Sent on, it stays for Delete, saying where it went. A run it
       // followed before is followed no more, unless it is this one, whose
-      // tool it keeps; how that ended, if it has, is said as the send ends.
+      // tool it keeps; how that ended, if it has, is said with it, so the
+      // faces are never told it runs once it has ended. With another send
+      // of the card still under way, that send says it.
       const one = this.followed.get(id);
       const kept = one && sent.job !== undefined && one.run === sent.job;
       if (one && !kept) this.followed.delete(id);
-      this.change(
-        sentCard(this.stack, id, {
-          ...sent,
-          ...(kept && one.tool && { tool: { ...one.tool } }),
-        }),
-      );
+      let said: CardSent = {
+        ...sent,
+        ...(kept && one.tool && { tool: { ...one.tool } }),
+      };
+      if (kept && !one.ended && this.sending.get(id) === 1) {
+        this.refresh(one);
+        const ended =
+          'recipe' in one.follow ? this.recipeEnd(one) : this.jobsEnd(one);
+        if (ended) {
+          one.ended = true;
+          said = sentOnEnd(said, ended);
+        }
+      }
+      this.change(sentCard(this.stack, id, said));
     }
     return acted;
   }

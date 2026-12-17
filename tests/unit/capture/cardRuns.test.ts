@@ -605,7 +605,10 @@ describe('sent again', () => {
     // the recipe's run as running once it had ended.
     for (const stack of published.slice(told)) {
       const sent = stack.cards.find(({ id }) => id === one.id)?.sent;
-      if (sent?.job === job) assert.equal(sent.to, 'recipe');
+      if (sent?.job === job) {
+        assert.equal(sent.to, 'recipe');
+        assert.equal(sent.outcome, 'done');
+      }
     }
     assert.deepEqual(sentOf(1), {
       to: 'recipe',
