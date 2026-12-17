@@ -808,15 +808,20 @@ export class OfflaneFolderService {
       const session = this.#need();
       const old = this.#old;
       if (!old) throw refused(FOLDER_REFUSALS.noOld);
+      // While the folder in use can't be reached, the old one may be the
+      // only copy there is: it stays, and is offered again once it's back.
+      const state = session.status().state;
+      if (state === 'away' || state === 'refused') {
+        throw refused(FOLDER_REFUSALS.notNow);
+      }
+      const inUse = await this.#isInUse(session.root, old);
+      if (inUse === null) throw refused(FOLDER_REFUSALS.notNow);
       // Results that couldn't be moved with the folder are still saved
       // there: the person chooses another place first.
       if (await this.#resultsInside(old.path)) {
         throw refused(FOLDER_REFUSALS.oldHoldsResults);
       }
-      if (
-        !(await isMarked(old.path, old)) ||
-        (await this.#isInUse(session.root, old))
-      ) {
+      if (inUse || !(await isMarked(old.path, old))) {
         await this.#forgetOld();
         throw refused(FOLDER_REFUSALS.oldChanged);
       }
@@ -994,9 +999,9 @@ export class OfflaneFolderService {
 
   /** Whether `old` is the folder in use at `root`, the same folder on the
    *  same disk whatever its path, or holds it: the person may have put the
-   *  moved folder inside the old one since. Taken to be so where that
-   *  can't be told. */
-  async #isInUse(root: string, old: FolderMark): Promise<boolean> {
+   *  moved folder inside the old one since. Null where that can't be told,
+   *  as when the folder in use can't be reached. */
+  async #isInUse(root: string, old: FolderMark): Promise<boolean | null> {
     try {
       const real = await realpath(root);
       const info = await lstat(real, { bigint: true });
@@ -1009,7 +1014,12 @@ export class OfflaneFolderService {
       const rel = path.relative(await realpath(old.path), real);
       return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
     } catch {
-      return true;
+      // The old place gone is said by its own check; the folder in use
+      // gone means nothing can be told.
+      return await realpath(root).then(
+        () => true,
+        () => null,
+      );
     }
   }
 

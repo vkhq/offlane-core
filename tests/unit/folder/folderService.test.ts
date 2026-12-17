@@ -1711,6 +1711,26 @@ describe('after a move, where the folder was', () => {
     assert.ok(await exists(path.join(target, 'support', 'folder.json')));
   });
 
+  test('isn’t binned, and is still offered, while the folder in use is away', async () => {
+    const { binned, trash } = fakeTrash();
+    const { service } = made({ trash });
+    const { root, target } = await moveOnce(service);
+    // The moved folder's disk is unplugged: the old one may be the only
+    // copy there is, so it stays, and is offered again once it is back.
+    const aside = path.join(base, 'Unplugged');
+    await rename(target, aside);
+    await assert.rejects(
+      service.trashOld(),
+      rejectsWith(FOLDER_REFUSALS.notNow),
+    );
+    assert.deepEqual(binned, []);
+    assert.equal(service.view().old, root);
+    assert.ok(await exists(path.join(notes, OLD_FILE)));
+    await rename(aside, target);
+    await service.trashOld();
+    assert.deepEqual(binned, [root]);
+  });
+
   test('isn’t binned once the folder in use was put inside it', async () => {
     const { binned, trash } = fakeTrash();
     const { service } = made({ trash });
