@@ -437,9 +437,11 @@ export class PandocConverter {
       await handle.close().catch(() => {});
       throw new ConvertDocumentError('too-big', WORDS.tooBig);
     }
-    const done = await this.turns.take(signal).catch(async (error) => {
+    // The line is shared with the Office document converter, whose own
+    // error says a wait was cancelled: this converter's says it here.
+    const done = await this.turns.take(signal).catch(async () => {
       await handle.close().catch(() => {});
-      throw error;
+      throw cancelled();
     });
     let work: string | null = null;
     /** What was put beside `out`, taken away again if a later step fails. */

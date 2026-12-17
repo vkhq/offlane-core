@@ -20,7 +20,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
-  type ConvertDocumentError,
+  ConvertDocumentError,
   DOCUMENT_CONVERTER_PART,
   PandocConverter,
   type PandocWorkerHandle,
@@ -710,7 +710,9 @@ describe('converting a document, with a fake worker', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(workers.started.length, 0, 'nothing runs out of turn');
     controller.abort();
-    assert.equal((await two).code, 'cancelled');
+    const left = await two;
+    assert.ok(left instanceof ConvertDocumentError);
+    assert.equal(left.code, 'cancelled');
     release();
     await one;
     assert.equal(workers.started[0].sent.length, 1);
