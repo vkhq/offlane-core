@@ -239,10 +239,15 @@ export function latestBefore(
  *  - `running`: it is being made; nothing else is written meanwhile.
  *  - `failed`: it couldn't be made; the folder is as it was, nothing is
  *    written to it, and Try Again makes it again.
+ *  - `mac-full`: this Mac's own disk filled as the copy from before was
+ *    kept on it; the folder is as it was, and it waits for Try Again or the
+ *    next start.
  *  - `password`: it has to open what is locked, so it waits for the
  *    folder's password on this Mac.
  *  - `put-back`: the copy from before it was put back in Settings, so this
- *    Offlane doesn't update the folder again until Try Again. */
+ *    Offlane doesn't update the folder again until Try Again.
+ *  - `waiting`: it was given up because Offlane stopped first; nothing went
+ *    wrong, and the next start makes it. */
 export const MIGRATION_STATES = [
   'running',
   'failed',
