@@ -131,8 +131,9 @@ describe('the built core', { timeout: 120_000 }, () => {
 
   test('keeps core.js small', () => {
     const { size } = statSync(path.join(dist, 'core.js'));
+    // Room for everything the core does, the Offlane folder's updates included.
     assert.ok(
-      size < 4 * 1024 * 1024,
+      size < 4.25 * 1024 * 1024,
       `core.js is ${(size / 1024 / 1024).toFixed(1)} MB: V8 holds all of it for as long as the core runs, so look at what made it grow.`,
     );
   });
