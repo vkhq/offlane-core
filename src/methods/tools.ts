@@ -12,12 +12,7 @@ import path from 'node:path';
 
 import type { FileKind } from '../../shared/fileKinds';
 import { MAX_PAGE_FILES } from '../../shared/pageInput';
-import {
-  keptWhy,
-  type SaveTargets,
-  saveTargets,
-  type SaveWhy,
-} from '../../shared/saveTargets';
+import { type SaveTargets, saveTargets } from '../../shared/saveTargets';
 import type { RenameInfo } from '../../shared/rename/info';
 import {
   checkListShown,
@@ -43,9 +38,9 @@ import {
 import { checkGrantRun, ToolRefusedError } from '../grants/tools';
 import { TICKET_GONE } from '../pdf/secrets';
 import { validateUrl } from '../engine/args';
-import type { RecipeSavedAway } from '../recipes/runner';
 import { resolveOutputs } from '../tools/outputs';
-import type { SavesTo, ToolHandler, ToolQueue } from '../tools/queue';
+import { saveWhyOf } from '../tools/saveWhy';
+import type { ToolHandler, ToolQueue } from '../tools/queue';
 import { holds, mayFollow } from './jobs';
 
 /** What the tool list says of one tool. */
@@ -309,25 +304,6 @@ function targetParams(raw: unknown) {
     links: links as string[],
     outputs,
   };
-}
-
-/**
- * The word a caller is given for why results aren't saved beside an input:
- * the queue's or the runner's own, but a file kept for a moment or in a
- * folder Offlane clears is named for what it is, by its kind.
- */
-export function saveWhyOf(
-  why: SavesTo['why'] | RecipeSavedAway | undefined,
-  input: string,
-): SaveWhy | undefined {
-  switch (why) {
-    case 'temporary':
-      return keptWhy(path.basename(input), 'pasted');
-    case 'cleared':
-      return keptWhy(path.basename(input), 'capture');
-    default:
-      return why;
-  }
 }
 
 /** The tool list: the tools a run can be started for, each with what a

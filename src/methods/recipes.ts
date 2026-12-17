@@ -30,7 +30,8 @@ import type { Registry } from '../api/registry';
 import type { FinderActions } from '../recipes/finderActions';
 import { MAX_RECIPE_FILES, type RecipeRunner } from '../recipes/runner';
 import { RecipeError, type RecipeStore } from '../recipes/store';
-import { checkFileRef, type FileRef, fileFor, saveWhyOf } from './tools';
+import { saveWhyOf } from '../tools/saveWhy';
+import { checkFileRef, type FileRef, fileFor } from './tools';
 
 export type RecipeMethodsDeps = {
   store: Pick<
