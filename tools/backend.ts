@@ -1179,8 +1179,14 @@ export {
 } from '../shared/text/chunks';
 export type { PartAnswer } from '../shared/text/chunks';
 export { capText, cutNote, MAX_DOCUMENT_CHARS } from '../shared/text/detect';
-export { joinLines, layoutParagraphs, layoutText } from '../shared/text/layout';
-export type { TextFormat } from '../shared/text/layout';
+export {
+  joinLines,
+  layoutPages,
+  layoutParagraphs,
+  layoutText,
+  writeParagraphs,
+} from '../shared/text/layout';
+export type { PageLines, TextFormat } from '../shared/text/layout';
 export {
   inBatches,
   joinPages,

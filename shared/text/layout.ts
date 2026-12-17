@@ -291,6 +291,54 @@ function paragraphsOf(lines: Box[]): { lines: Box[]; size: number }[] {
   }));
 }
 
+/** The most lines a heading has: more is a paragraph of large text. */
+const HEADING_LINES = 3;
+
+/** A paragraph of a page before its heading is known: its lines, and the
+ *  height they have, in the units the page is measured in. */
+type Sized = { lines: string[]; size: number };
+
+/** A page's paragraphs in reading order, each with its size, and the size
+ *  of its body text: the size most of its lines have. Sizes are shares of
+ *  the picture's height, times `scale`. */
+function sizedParagraphs(
+  lines: readonly RecognizedLine[],
+  scale = 1,
+): { paragraphs: Sized[]; body: number } {
+  const boxes = boxesOf(lines);
+  if (boxes.length === 0) return { paragraphs: [], body: 0 };
+  const found = blocksOf(rowsOf(boxes)).flatMap((block) =>
+    columnsOf(block).flatMap(paragraphsOf),
+  );
+  return {
+    paragraphs: found.map(({ lines: group, size }) => ({
+      lines: group.map((line) => line.text),
+      size: size * scale,
+    })),
+    body: median(found.flatMap((one) => one.lines.map(height))) * scale,
+  };
+}
+
+/** The heading level of a paragraph of `size` with `count` lines, on a
+ *  page whose body text is `body`: level 1 at about twice the size, 2 at
+ *  clearly larger, else none. */
+function levelOf(
+  size: number,
+  count: number,
+  body: number,
+): Paragraph['heading'] {
+  if (!(body > 0) || count > HEADING_LINES) return 0;
+  const ratio = size / body;
+  return ratio >= 1.75 ? 1 : ratio >= 1.3 ? 2 : 0;
+}
+
+/** Only something set apart from the rest of its page is a heading: a page
+ *  whose every paragraph would be one has none. */
+const setApart = (paragraphs: Paragraph[]): Paragraph[] =>
+  paragraphs.every((one) => one.heading)
+    ? paragraphs.map((one) => ({ ...one, heading: 0 }))
+    : paragraphs;
+
 /**
  * The lines recognition found on one picture, as paragraphs in reading
  * order. A short paragraph of text clearly larger than most of the page's
@@ -300,26 +348,88 @@ function paragraphsOf(lines: Box[]): { lines: Box[]; size: number }[] {
 export function layoutParagraphs(
   lines: readonly RecognizedLine[],
 ): Paragraph[] {
-  const boxes = boxesOf(lines);
-  if (boxes.length === 0) return [];
-  const found = blocksOf(rowsOf(boxes)).flatMap((block) =>
-    columnsOf(block).flatMap(paragraphsOf),
+  const { paragraphs, body } = sizedParagraphs(lines);
+  return setApart(
+    paragraphs.map(({ lines: group, size }) => ({
+      lines: group,
+      heading: levelOf(size, group.length, body),
+    })),
   );
-  // The size of the page's body text: the size most of its lines have.
-  const body = median(found.flatMap((one) => one.lines.map(height)));
-  const level = (size: number, count: number): Paragraph['heading'] => {
-    if (body <= 0 || count > 3) return 0;
-    const ratio = size / body;
-    return ratio >= 1.75 ? 1 : ratio >= 1.3 ? 2 : 0;
-  };
-  const paragraphs = found.map(({ lines: group, size }) => ({
-    lines: group.map((line) => line.text),
-    heading: level(size, group.length),
-  }));
-  // Only something set apart from the rest is a heading.
-  return paragraphs.every((one) => one.heading)
-    ? paragraphs.map((one) => ({ ...one, heading: 0 }))
-    : paragraphs;
+}
+
+/** One page of a document to lay out: its lines, with boxes as shares of
+ *  the page, and the page's height, in points. */
+export type PageLines = {
+  lines: readonly RecognizedLine[];
+  height: number;
+};
+
+/** How much larger than its page's body text a paragraph must be to take
+ *  a heading's level from another page: larger, though not by as much as a
+ *  page's own heading must be. */
+const CARRIED_RATIO = 1.15;
+
+/** How near a heading's size, from below, text must be to be a heading of
+ *  its level on another page: recognition sizes the same text a little
+ *  differently from line to line. */
+const CARRIED_SIZE = 0.9;
+
+/**
+ * The pages of one document, each as `layoutParagraphs` lays it out, with
+ * its headings found the same way on every page: a size that is a heading
+ * on one page is a heading on the others too. Each page's own headings are
+ * found by its body text first. Then a short paragraph on any page that is
+ * at least about the size of a heading found anywhere, and larger than its
+ * own page's body text, is a heading of that level as well, so a title the
+ * size of the first page's is a title on every page, whatever else is on
+ * them.
+ */
+export function layoutPages(pages: readonly PageLines[]): Paragraph[][] {
+  // Sizes are in points, so pages of different sizes are measured alike.
+  const sized = pages.map(({ lines, height: points }) =>
+    sizedParagraphs(lines, Number.isFinite(points) && points > 0 ? points : 1),
+  );
+  const own = sized.map(({ paragraphs, body }) =>
+    setApart(
+      paragraphs.map(({ lines, size }) => ({
+        lines,
+        heading: levelOf(size, lines.length, body),
+      })),
+    ),
+  );
+  // The smallest heading of each level found on any page.
+  const least = { 1: Infinity, 2: Infinity };
+  for (const [at, page] of own.entries()) {
+    for (const [i, paragraph] of page.entries()) {
+      if (!paragraph.heading) continue;
+      const size = sized[at].paragraphs[i].size;
+      least[paragraph.heading] = Math.min(least[paragraph.heading], size);
+    }
+  }
+  if (least[1] === Infinity && least[2] === Infinity) return own;
+  return own.map((page, at) => {
+    const { paragraphs, body } = sized[at];
+    return setApart(
+      page.map((paragraph, i) => {
+        const { size } = paragraphs[i];
+        if (
+          paragraph.heading ||
+          paragraph.lines.length > HEADING_LINES ||
+          !(body > 0) ||
+          size < CARRIED_RATIO * body
+        ) {
+          return paragraph;
+        }
+        const heading =
+          size >= CARRIED_SIZE * least[1]
+            ? 1
+            : size >= CARRIED_SIZE * least[2]
+              ? 2
+              : 0;
+        return heading ? { ...paragraph, heading } : paragraph;
+      }),
+    );
+  });
 }
 
 /**
@@ -369,8 +479,16 @@ export function layoutText(
   lines: readonly RecognizedLine[],
   options: LayoutOptions,
 ): string {
+  return writeParagraphs(layoutParagraphs(lines), options);
+}
+
+/** Paragraphs laid out already, written out as `layoutText` writes them. */
+export function writeParagraphs(
+  laid: readonly Paragraph[],
+  options: LayoutOptions,
+): string {
   const markdown = options.format === 'Markdown';
-  const paragraphs = layoutParagraphs(lines).map((paragraph) => {
+  const paragraphs = laid.map((paragraph) => {
     if (markdown && paragraph.heading) {
       const mark = paragraph.heading === 1 ? '#' : '##';
       return `${mark} ${escapeMarkdown(joinLines(paragraph.lines))}`;

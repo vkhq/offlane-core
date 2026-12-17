@@ -25,8 +25,7 @@ import {
   type LayerParagraph,
   type LayerPicture,
   layerDocument,
-  layoutParagraphs,
-  layoutText,
+  layoutPages,
   pagesToRecognize,
   pdfFound,
   pdfJobs,
@@ -35,11 +34,13 @@ import {
   pdfText,
   pdfToOffice,
   pdfToPdfa,
+  type PageLines,
   plainFileError,
   shareFound,
   runSheets,
   workFolderPrefix,
   writeOutput,
+  writeParagraphs,
 } from '../../backend';
 import type { OptionValues } from '../../options';
 import {
@@ -206,8 +207,8 @@ type Keep = 'none' | 'markdown' | 'layer';
  * Reads every page of the PDF `input` with the core's PDF reader, which
  * says what the PDF tools say of a locked one, and of one that asks not to
  * have its text copied. As `keep` asks, its text is laid out as Markdown,
- * or as each page's paragraphs, as it is read, up to what a document may
- * hold.
+ * or as each page's paragraphs, once every page is read, up to what a
+ * document may hold.
  */
 async function readPdf(
   context: Context,
@@ -217,8 +218,13 @@ async function readPdf(
   share: number,
 ): Promise<Read> {
   const facts: { words: number; blank: boolean; scanned?: boolean }[] = [];
-  const texts: string[] = [];
-  const layer: LayerSource[] = [];
+  // Each page's lines, kept until every page is read: a heading is found
+  // the same way on every page, by the sizes of headings on all of them.
+  const pageLines: (PageLines & {
+    size: [number, number];
+    scanned: boolean;
+  })[] = [];
+  let kept = 0;
   let layerCut = false;
   const scanWords: string[] = [];
   const otherWords = new Map<string, number>();
@@ -246,46 +252,55 @@ async function readPdf(
         for (const word of text.words) countWords(otherWords, word.text);
       }
       // Every page is read for what it is, but text only up to what a
-      // document holds.
+      // document holds. For a document of pages, every page is kept, for
+      // its picture, past the text's end too.
       const room = length <= MAX_DOCUMENT_CHARS;
-      if (keep === 'markdown' && room) {
-        // A searchable scan's text was laid over its picture a line at a
-        // time, and its spacing seldom shows where a paragraph ends, so
-        // joining its lines can run a page into one paragraph: its lines
-        // are kept as the scan has them, a blank line between blocks.
-        const own = layoutText(pdfLines(text.words, width, height), {
-          format: 'Markdown',
-          keepLineBreaks: Boolean(text.scanned),
-        });
-        texts.push(own);
-        length += own.length;
-      } else if (keep === 'layer') {
-        // Every page is kept, for its picture, past the text's end too.
-        // A searchable scan's lines are kept, as in Markdown; a heading's
-        // are joined, as one line.
-        const paragraphs: LayerParagraph[] = room
-          ? layoutParagraphs(pdfLines(text.words, width, height)).map(
-              ({ lines, heading }) => ({
-                text:
-                  text.scanned && !heading
-                    ? lines.join('\n')
-                    : joinLines(lines),
-                heading,
-              }),
-            )
-          : [];
-        for (const one of paragraphs) length += one.text.length;
-        if (!room && text.words.length > 0) layerCut = true;
-        layer.push({
+      if (keep !== 'none' && (room || keep === 'layer')) {
+        const lines = room ? pdfLines(text.words, width, height) : [];
+        for (const line of lines) length += line.text.length;
+        if (room) kept += 1;
+        else if (text.words.length > 0) layerCut = true;
+        pageLines.push({
+          lines,
+          height,
           size: [width, height],
-          paragraphs,
-          pictured: Boolean(text.scanned),
+          scanned: Boolean(text.scanned),
         });
       }
       context.progress(((page + 1) / pages) * share);
       return true;
     },
   );
+  const laid = keep === 'none' ? [] : layoutPages(pageLines);
+  // A searchable scan's text was laid over its picture a line at a time,
+  // and its spacing seldom shows where a paragraph ends, so joining its
+  // lines can run a page into one paragraph: its lines are kept as the
+  // scan has them, a blank line between blocks.
+  const texts =
+    keep === 'markdown'
+      ? laid.map((paragraphs, at) =>
+          writeParagraphs(paragraphs, {
+            format: 'Markdown',
+            keepLineBreaks: pageLines[at].scanned,
+          }),
+        )
+      : [];
+  // In a document of pages, a searchable scan's lines are kept, as in
+  // Markdown; a heading's are joined, as one line.
+  const layer: LayerSource[] =
+    keep === 'layer'
+      ? laid.map((paragraphs, at) => ({
+          size: pageLines[at].size,
+          paragraphs: paragraphs.map(({ lines, heading }): LayerParagraph => ({
+            text:
+              pageLines[at].scanned && !heading
+                ? lines.join('\n')
+                : joinLines(lines),
+            heading,
+          })),
+          pictured: pageLines[at].scanned,
+        }))
+      : [];
   const capped = capText(joinPages(texts), MAX_DOCUMENT_CHARS);
   return {
     withText: facts.filter((page) => page.words > 0).length,
@@ -296,8 +311,7 @@ async function readPdf(
     layer,
     scanWords,
     otherWords,
-    cut:
-      keep === 'layer' ? layerCut : capped.cut || texts.length < facts.length,
+    cut: keep === 'layer' ? layerCut : capped.cut || kept < facts.length,
   };
 }
 

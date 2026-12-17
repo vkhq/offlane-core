@@ -732,6 +732,58 @@ describe('a searchable scan', () => {
     assert.doesNotMatch(markdown.split('The first line')[0], / {2}\n/);
   });
 
+  test('to Markdown, has a title on every page that has one, not only the first', async () => {
+    // Each page has a title of one size; the second's body text was read
+    // a little larger, so on its own its title isn't set apart enough.
+    const page = (title: string, body: string[], size: number) => [
+      { text: title, box: [0.1, 0.05, 0.4, 0.04] as const },
+      ...body.map((text, i) => ({
+        text,
+        box: [0.1, 0.15 + i * (size + 0.008), 0.6, size] as const,
+      })),
+    ];
+    const { input, save } = setup(
+      await searchableOf(await made.scan(2), [
+        {
+          page: 0,
+          lines: page(
+            'Garden Notes for Spring',
+            ['Sow peas in March', 'Lift the leeks', 'Mulch the beds'],
+            0.028,
+          ),
+        },
+        {
+          page: 1,
+          lines: page(
+            'Shed Inventory',
+            ['Two spades', 'One rake', 'A coiled hose'],
+            0.032,
+          ),
+        },
+      ]),
+    );
+    const { job, outputs } = await convert(input, save, { format: 'Markdown' });
+    assert.equal(job.status, 'done', job.error ?? '');
+    const markdown = readFileSync(outputs[0], 'utf8');
+    assert.match(markdown, /^## Garden Notes for Spring\n\nSow peas/);
+    assert.match(markdown, /\n\n## Shed Inventory\n\nTwo spades {2}\n/);
+    // A document built of its text has them as headings too.
+    gives = null;
+    const word = await convert(input, save, { format: 'Word' });
+    assert.equal(word.job.status, 'done', word.job.error ?? '');
+    const document = unzip(readFileSync(word.outputs[0]))
+      .get('word/document.xml')!
+      .toString('utf8');
+    for (const title of ['Garden Notes for Spring', 'Shed Inventory']) {
+      assert.match(
+        document,
+        new RegExp(
+          `<w:pStyle w:val="Heading2"/>(<w:pageBreakBefore/>)?</w:pPr><w:r><w:t xml:space="preserve">${title}<`,
+        ),
+      );
+    }
+  });
+
   test('to Word, when built of its text, keeps a break for each of its lines', async () => {
     gives = null;
     const { input, save } = setup(
