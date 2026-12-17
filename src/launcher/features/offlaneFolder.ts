@@ -7,7 +7,7 @@
 // nothing here reads the folder on the way to showing the panel.
 //
 // No Electron import.
-import type { FolderView } from '../../../shared/folder/api';
+import { FOLDER_REFUSALS, type FolderView } from '../../../shared/folder/api';
 import {
   FOLDER_SETTINGS_COMMAND,
   FOLDER_SETTINGS_PAGE,
@@ -15,6 +15,7 @@ import {
   folderLineOf,
   folderSubtitles,
   NO_FOLDER_WORDS,
+  SAVE_FOLDER_COMMAND,
   SHOW_FOLDER_COMMAND,
   savedNote,
   saveRefusedNote,
@@ -52,7 +53,7 @@ export class OfflaneFolderCommands {
       case 'command:show-offlane-folder':
         return this.#show(deps);
       case 'command:save-offlane-folder':
-        return this.#saveNow();
+        return this.#saveNow(deps);
     }
   }
 
@@ -101,25 +102,38 @@ export class OfflaneFolderCommands {
     }
   }
 
-  async #saveNow(): Promise<RunResult> {
+  async #saveNow(deps: RunDeps): Promise<RunResult> {
+    // No folder yet: the refusal is said in the panel, which stays, with
+    // the way to choose one under it, as Show Offlane Folder says it. A
+    // note that hid the panel by itself went unseen.
+    const none = () =>
+      deps.views.push(
+        chooseFolderView(FOLDER_REFUSALS.none, SAVE_FOLDER_COMMAND.title),
+      );
     let toast: string;
     try {
-      toast = savedNote(await this.#deps.saveNow());
+      const view = await this.#deps.saveNow();
+      if (view.path === null) return none();
+      toast = savedNote(view);
     } catch (error) {
       toast = saveRefusedNote(error);
+      if (toast === FOLDER_REFUSALS.none) return none();
     }
     // The panel stays to say so, then hides by itself.
     return { kind: 'done', hide: false, toast, thenHide: true, slow: true };
   }
 }
 
-/** The view Show Offlane Folder pushes while no folder is chosen: the line
- *  as its heading, and one row, Offlane Folder Settings' own, so ↵ opens
- *  Settings › Offlane Folder as that command does. */
-export function chooseFolderView(line: string): ListView {
+/** The view pushed while no folder is chosen, titled for the command run:
+ *  the line as its heading, and one row, Offlane Folder Settings' own, so
+ *  ↵ opens Settings › Offlane Folder as that command does. */
+export function chooseFolderView(
+  line: string,
+  title: string = SHOW_FOLDER_COMMAND.title,
+): ListView {
   return {
     type: 'list',
-    title: SHOW_FOLDER_COMMAND.title,
+    title,
     sections: [
       {
         title: line,

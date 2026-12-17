@@ -992,12 +992,12 @@ describe('a command’s subtitle, as things stand', () => {
     rows.find(({ id }) => id === SAVE)?.subtitle;
 
   test('takes the place of the usual one, found or listed', () => {
-    const said = { [SAVE]: 'No Offlane folder yet' };
+    const said = { [SAVE]: 'No Offlane folder chosen yet' };
     assert.equal(
       subtitleOf(rowsOf('save offlane', said)),
-      'No Offlane folder yet',
+      'No Offlane folder chosen yet',
     );
-    assert.equal(subtitleOf(rowsOf('', said)), 'No Offlane folder yet');
+    assert.equal(subtitleOf(rowsOf('', said)), 'No Offlane folder chosen yet');
   });
 
   test('without one, the row says what it always says', () => {

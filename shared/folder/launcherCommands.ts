@@ -131,7 +131,7 @@ export function folderLineOf(
 export const NO_FOLDER_WORDS = {
   line: 'You haven’t chosen an Offlane folder yet.',
   choose: 'Choose a Folder in Settings',
-  saveSubtitle: 'No Offlane folder yet',
+  saveSubtitle: 'No Offlane folder chosen yet',
 } as const;
 
 /** What Show Offlane Folder does: shows it in Finder, says why it can't,
