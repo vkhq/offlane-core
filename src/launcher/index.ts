@@ -4362,6 +4362,9 @@ export function createLauncherService(
       const names = await readdir(dir).catch(() => null);
       return names !== null && names.every((name) => name === '.DS_Store');
     },
+    // A folder a run owned whole: only a real folder, not a link to one.
+    realFolder: async (dir) =>
+      (await lstat(dir).catch(() => null))?.isDirectory() ?? false,
     // The conversion goes on, whether or not it can be listed.
     record: (run) =>
       void recordQuickRun(run, {

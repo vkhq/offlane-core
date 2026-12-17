@@ -79,6 +79,9 @@ export interface QuickQueue {
   outputsOf(jobId: string): string[];
   /** Folders a finished job made for its outputs. */
   foldersOf?(jobId: string): string[];
+  /** Folders a finished job claimed as its own whole (an HTML page's
+   *  pictures), which go with its outputs whatever they hold. */
+  ownedFoldersOf?(jobId: string): string[];
   on(event: 'job-updated', listener: (job: ToolJob) => void): unknown;
   on(event: 'job-removed', listener: (jobId: string) => void): unknown;
 }
@@ -131,6 +134,9 @@ export interface QuickDeps {
   /** Whether a folder is there and holds nothing (but Finder's own
    *  .DS_Store): a fake in tests. */
   emptyFolder?: (dir: string) => Promise<boolean>;
+  /** Whether a folder is there, and is a folder rather than a link to
+   *  one: a fake in tests. */
+  realFolder?: (dir: string) => Promise<boolean>;
   /** The time, a fake in tests. */
   now?: () => number;
   /** A tool's title, as the person knows it: "Compress Video". */
@@ -202,6 +208,8 @@ interface Batch {
   saved: (SavedPlace | undefined)[];
   /** Folders its jobs made for their outputs: Undo takes one once empty. */
   folders: string[];
+  /** Folders its jobs owned whole: Undo takes them with its files. */
+  owned: string[];
   /** Every one has ended. */
   ended: boolean;
   endedAt?: number;
@@ -381,6 +389,7 @@ export class QuickRuns {
       outputs: [],
       saved: [],
       folders: [],
+      owned: [],
       ended: false,
       seen: false,
       carded: true,
@@ -746,6 +755,7 @@ export class QuickRuns {
       outputs: [],
       saved: [],
       folders: [],
+      owned: [],
       ended: false,
       seen: false,
       carded: true,
@@ -899,6 +909,7 @@ export class QuickRuns {
     };
     batch.saved.push(...outputs.map(() => place));
     batch.folders.push(...(this.deps.queue.foldersOf?.(job.id) ?? []));
+    batch.owned.push(...(this.deps.queue.ownedFoldersOf?.(job.id) ?? []));
     // What each is as it ends, so Undo can tell it is still the run's own.
     const look = this.deps.look;
     if (look) {
@@ -983,9 +994,14 @@ export class QuickRuns {
         console.warn('[launcher] Couldn’t move a file to the Trash:', error);
       }
     }
-    // A folder the run made for its files goes too, once they have left it
-    // empty: never one that something else is in, nor any it didn't make.
-    if (moved > 0) await this.trashEmptied(batch.folders);
+    // A folder the run owned whole (an HTML page's pictures) goes with its
+    // files, whatever it holds; a folder it made for its files goes too,
+    // once they have left it empty: never one that something else is in,
+    // nor any it didn't make.
+    if (moved > 0) {
+      await this.trashOwned(batch.owned);
+      await this.trashEmptied(batch.folders);
+    }
     // Nothing could go (its files are being run on, say): it stays, to be
     // undone later.
     if (moved === 0) {
@@ -996,6 +1012,20 @@ export class QuickRuns {
     const left = batch.outputs.length - moved;
     this.tell({ kind: 'undone', id: batch.id, moved, left });
     return undoNote(moved, left);
+  }
+
+  /** Moves to the Trash those of `folders`, each owned whole by a run,
+   *  that are still real folders: never a link put in one's place. */
+  private async trashOwned(folders: readonly string[]): Promise<void> {
+    const { realFolder, trash } = this.deps;
+    if (!realFolder || !trash) return;
+    for (const folder of new Set(folders)) {
+      try {
+        if (await realFolder(folder)) await trash(folder);
+      } catch (error) {
+        console.warn('[launcher] Couldn’t move a folder to the Trash:', error);
+      }
+    }
   }
 
   /** Moves to the Trash those of `folders` that are now empty. */

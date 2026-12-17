@@ -33,6 +33,8 @@ export function runs(more: Partial<QuickDeps> = {}) {
   const sessions: (string | undefined)[] = [];
   /** Folders each job made for its outputs, by job id, as a test says. */
   const folders = new Map<string, string[]>();
+  /** Folders each job owned whole, by job id, as a test says. */
+  const owned = new Map<string, string[]>();
   const end = (id: string, change: Partial<ToolJob>) => {
     const job = { ...jobs.get(id)!, ...change };
     jobs.set(id, job);
@@ -68,6 +70,8 @@ export function runs(more: Partial<QuickDeps> = {}) {
         : [],
     foldersOf: (id: string) =>
       jobs.get(id)?.status === 'done' ? (folders.get(id) ?? []) : [],
+    ownedFoldersOf: (id: string) =>
+      jobs.get(id)?.status === 'done' ? (owned.get(id) ?? []) : [],
     on: (event: string, listener: (value: never) => void) =>
       events.on(event, listener as (value: unknown) => void),
   };
@@ -95,5 +99,6 @@ export function runs(more: Partial<QuickDeps> = {}) {
     state,
     sessions,
     folders,
+    owned,
   };
 }

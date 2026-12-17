@@ -14,8 +14,10 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  renameSync,
   writeFileSync,
 } from 'node:fs';
+import { lstat, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, describe, test } from 'node:test';
@@ -46,7 +48,8 @@ import {
 import type { ConvertRequest } from '../../src/engines/pandocWorker';
 import { downloadPart } from '../../src/toolkits/parts';
 import { publishedParts } from '../../src/toolkits/publishedParts';
-import { ToolQueue } from '../../src/tools/queue';
+import { QuickRuns } from '../../src/launcher/features/quickrun';
+import { UNDER_WAY_FILE, ToolQueue } from '../../src/tools/queue';
 import { bundledTools } from '../../src/tools/registry';
 import handler, {
   CANT_READ,
@@ -234,12 +237,13 @@ function ended(queue: ToolQueue, id: string): Promise<ToolJob> {
   });
 }
 
-function queueFor(save: string, downloaded = true) {
+function queueFor(save: string, downloaded = true, file?: string) {
   return new ToolQueue({
     handlers: new Map([['convert-document', handler]]),
     getFfmpeg: () => null,
     getOutputDir: () => save,
     engineOffers: () => offers(downloaded),
+    ...(file && { file }),
   });
 }
 
@@ -530,38 +534,203 @@ describe('cancelling', () => {
     assert.deepEqual(listed(files), ['Long.docx']);
   });
 
-  test('just as the converter ends, takes its pictures too', async () => {
-    const controller = new AbortController();
+  test('just as the converter ends, takes its document and pictures', async () => {
     const { save, input } = setup('Late.docx', ZIP);
-    const out = path.join(save, 'Late.md');
-    const pictures = path.join(save, 'Late_files');
+    const queue = queueFor(save);
+    let id = '';
     // A converter that finishes as the run is cancelled: its document and
-    // pictures are in place, and the run hasn't had its turn again.
+    // pictures are in place, claimed as the real one claims them, and the
+    // run hasn't had its turn again.
     setPandocConverter({
       available: () => true,
-      convert: async () => {
-        writeFileSync(out, 'made');
+      convert: async (
+        _from: string,
+        out: string,
+        { claimFolder }: { claimFolder: (folder: string) => void },
+      ) => {
+        const pictures = path.join(save, 'Late_files');
         mkdirSync(pictures);
+        claimFolder(pictures);
         writeFileSync(path.join(pictures, 'a.png'), 'png');
-        controller.abort();
+        writeFileSync(out, 'made');
+        queue.cancel(id);
         return { pictures };
       },
     } as unknown as PandocConverter);
-    let noted: string | undefined;
-    await handler.run({
-      input,
-      inputs: [input],
-      values: { engine: 'pandoc', format: 'Markdown' },
-      signal: controller.signal,
-      progress: () => {},
-      note: (text: string) => {
-        noted = text;
+    const [started] = queue.run('convert-document', {
+      files: [input],
+      links: [],
+      values: { format: 'Markdown' },
+    });
+    id = started.id;
+    const job = await ended(queue, id);
+    assert.equal(job.status, 'cancelled');
+    assert.deepEqual(listed(save), []);
+  });
+});
+
+describe('the folders a run makes are the queue’s', () => {
+  /** A converter whose pages each have a picture. */
+  const withPicture = () =>
+    converterWith(
+      makes((request) => ({
+        [`${request.pictures}/media/a.png`]: 'png',
+      })),
+    );
+
+  test('its pictures’ folder is listed with the result; its work folder is gone', async () => {
+    withPicture();
+    const { save, input } = setup('Report.docx', ZIP);
+    const { queue, job } = await runOn(input, save, 'HTML');
+    assert.equal(job.status, 'done', job.error ?? '');
+    const pictures = path.join(save, 'Report_files');
+    assert.deepEqual(queue.ownedFoldersOf(job.id), [pictures]);
+    assert.deepEqual(queue.foldersOf(job.id), [pictures]);
+    assert.deepEqual(listed(save), ['Report.html', 'Report_files']);
+  });
+
+  test('a folder can be claimed only beside the run’s own results', async () => {
+    const elsewhere = mkdtempSync(path.join(root, 'elsewhere-'));
+    const claims: string[] = [];
+    setPandocConverter({
+      available: () => true,
+      convert: async (
+        _from: string,
+        out: string,
+        { claimFolder }: { claimFolder: (folder: string) => void },
+      ) => {
+        for (const folder of [
+          elsewhere,
+          out,
+          path.join(path.dirname(out), 'not made'),
+          `${path.dirname(out)}/../x`,
+        ]) {
+          try {
+            claimFolder(folder);
+          } catch {
+            claims.push(folder);
+          }
+        }
+        writeFileSync(out, 'made');
+        return { pictures: null };
       },
-      outputPath: () => out,
-    } as unknown as Parameters<typeof handler.run>[0]);
-    // The document is the queue's to take away, as it is for any run.
-    assert.deepEqual(listed(save), ['Late.md']);
-    assert.equal(noted, undefined);
+    } as unknown as PandocConverter);
+    const { save, input } = setup('Notes.md', SOURCES.md);
+    const { job } = await runOn(input, save, 'Word');
+    assert.equal(job.status, 'done', job.error ?? '');
+    // Every one was refused, and the folder elsewhere left as it was.
+    assert.equal(claims.length, 4);
+    assert.ok(listed(root).includes(path.basename(elsewhere)));
+  });
+
+  test('Undo moves the pictures’ folder to the Bin with the page', async () => {
+    withPicture();
+    const { save, input } = setup('Report.docx', ZIP);
+    const bin = mkdtempSync(path.join(root, 'bin-'));
+    const queue = queueFor(save);
+    const quick = new QuickRuns({
+      queue,
+      ready: () => true,
+      launchOf: (id) => (id === 'convert-document' ? launch : undefined),
+      visible: () => true,
+      changed: () => {},
+      notify: () => {},
+      look: async (file) => {
+        const info = await lstat(file).catch(() => null);
+        return info
+          ? {
+              size: info.size,
+              mtimeMs: info.mtimeMs,
+              ino: info.ino,
+              file: info.isFile(),
+            }
+          : null;
+      },
+      trash: async (file) =>
+        renameSync(file, path.join(bin, path.basename(file))),
+      emptyFolder: async (dir) => (await readdir(dir)).length === 0,
+      realFolder: async (dir) =>
+        (await lstat(dir).catch(() => null))?.isDirectory() ?? false,
+    });
+    const done = new Promise<ToolJob>((resolve) =>
+      queue.on('job-updated', (job) => {
+        if (job.status === 'done' || job.status === 'failed') resolve(job);
+      }),
+    );
+    quick.start({ toolId: 'convert-document', paths: [input], choice: 'html' });
+    const job = await done;
+    assert.equal(job.status, 'done', job.error ?? '');
+    assert.deepEqual(listed(save), ['Report.html', 'Report_files']);
+    // The launcher hears of the end after the queue's own listeners.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(await quick.undoLatest(), 'Moved 1 file to the Trash');
+    assert.deepEqual(listed(save), []);
+    assert.deepEqual(listed(bin), ['Report.html', 'Report_files']);
+  });
+
+  test('a run killed part way: the next start takes its work and pictures folders', async () => {
+    const { engine, workers } = converterWith(() => 'hang');
+    const { files, save, input } = setup('Long.docx', ZIP);
+    const state = mkdtempSync(path.join(root, 'state-'));
+    const runsFile = path.join(state, 'runs.json');
+    const queue = queueFor(save, true, runsFile);
+    queue.run('convert-document', {
+      files: [input],
+      links: [],
+      values: { format: 'HTML' },
+    });
+    while (workers.sent.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    // Under way: its work folder, holding the document, and its pictures'
+    // folder are there, each written down as the run's whole.
+    const [request] = workers.sent;
+    assert.deepEqual(listed(save).sort(), [
+      path.basename(request.folder),
+      'Long_files',
+    ]);
+    const claims = readFileSync(path.join(state, UNDER_WAY_FILE), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { path: string; whole?: true });
+    for (const folder of [request.folder, path.join(save, 'Long_files')]) {
+      assert.ok(
+        claims.some((claim) => claim.path === folder && claim.whole),
+        folder,
+      );
+    }
+    // The core is killed: the next one, as it starts, clears what it left.
+    const next = queueFor(save, true, runsFile);
+    next.clearLeftovers();
+    assert.deepEqual(listed(save), []);
+    assert.deepEqual(listed(files), ['Long.docx']);
+    engine.stop();
+  });
+
+  test('a folder put in a claimed one’s place since is left', async () => {
+    // The person's own folder, made well before the run claims its own.
+    const theirs = mkdtempSync(path.join(root, 'theirs-'));
+    writeFileSync(path.join(theirs, 'mine.txt'), 'mine');
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    const { engine, workers } = converterWith(() => 'hang');
+    const { save, input } = setup('Kept.docx', ZIP);
+    const state = mkdtempSync(path.join(root, 'state-'));
+    const runsFile = path.join(state, 'runs.json');
+    queueFor(save, true, runsFile).run('convert-document', {
+      files: [input],
+      links: [],
+      values: { format: 'HTML' },
+    });
+    while (workers.sent.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    // Moved into the claimed folder's place, it keeps the time it was made.
+    const pictures = path.join(save, 'Kept_files');
+    rmSync(pictures, { recursive: true });
+    renameSync(theirs, pictures);
+    queueFor(save, true, runsFile).clearLeftovers();
+    assert.deepEqual(listed(pictures), ['mine.txt']);
+    engine.stop();
   });
 });
 

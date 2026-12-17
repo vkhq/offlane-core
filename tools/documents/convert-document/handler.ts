@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { constants } from 'node:fs';
-import { open, rm } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -190,16 +190,13 @@ export default defineHandler({
     // The document converter is the Engine option's only engine, which
     // the queue has checked is downloaded.
     const out = context.outputPath('', to);
+    // Its work folder and its pictures' folder are the queue's to keep or
+    // take away, with the document.
     const { pictures } = await convertDocument(path.resolve(input), out, {
       signal,
+      ...(context.claimFolder && { claimFolder: context.claimFolder }),
     });
-    if (signal.aborted) {
-      // The queue takes the document away; its pictures are this run's to.
-      if (pictures) {
-        await rm(pictures, { recursive: true, force: true }).catch(() => {});
-      }
-      return;
-    }
+    if (signal.aborted) return;
     const notes = notesFor(from, to, pictures);
     if (notes.length > 0) context.note(notes.join(' '));
   },

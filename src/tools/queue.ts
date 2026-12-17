@@ -136,6 +136,15 @@ export type HandlerContext<V> = {
    * outputs, unless something else was put in it meanwhile.
    */
   outputFolder?: (name: string) => string;
+  /**
+   * Claims `folder`, which the handler has just made beside one of the
+   * job's outputs and has written nothing into yet, as the job's own, with
+   * all it will hold: a work folder, or the folder an HTML page's pictures
+   * go in. From then on the queue owns it: it is listed with the job's
+   * folders and taken whole if the job fails or is cancelled, or by the
+   * next start if the core is killed first. Throws for anything else.
+   */
+  claimFolder?: (folder: string) => void;
   /** The FFmpeg in use; throws if there is none. */
   ffmpeg: () => { ffmpeg: string; ffprobe: string };
   /** The path of a toolkit's program, as `ToolHandler.programs` named it;
@@ -325,7 +334,15 @@ export const UNDER_WAY_FILE = 'under-way.json';
 
 /** One output or folder of a run under way, when it was claimed, and the
  *  real path of the folder it is in then. */
-type UnderWay = { path: string; since: number; in: string; folder?: true };
+type UnderWay = {
+  path: string;
+  since: number;
+  in: string;
+  folder?: true;
+  /** A folder that is the run's whole, with all it holds (see
+   *  HandlerContext.claimFolder). */
+  whole?: true;
+};
 
 /** The real path of the folder `file` is in, or null if it can't be found. */
 function realParent(file: string): string | null {
@@ -377,14 +394,30 @@ export function clearUnderWay(
       // Not a whole line.
     }
   }
-  const files = items.filter((item) => !item?.folder);
+  const files = items.filter((item) => !item?.folder && !item?.whole);
   const folders = items.filter((item) => item?.folder);
+  const wholes = items.filter((item) => item?.whole);
   for (const item of files) {
     if (!stillIn(item) || ours(item.path)) continue;
     try {
       const stat = lstatSync(item.path);
       if (stat.isFile() && stat.mtimeMs >= item.since - clockSlackMs) {
         rmSync(item.path, { force: true });
+      }
+    } catch {
+      // Gone already.
+    }
+  }
+  // A folder the run made and owned whole goes with all it holds: only a
+  // real folder, not a link, and one made since it was claimed, so one put
+  // there later, which keeps its older time, is the person's.
+  for (const item of wholes) {
+    if (!stillIn(item) || ours(item.path)) continue;
+    try {
+      const stat = lstatSync(item.path);
+      const made = stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.ctimeMs;
+      if (stat.isDirectory() && made >= item.since - clockSlackMs) {
+        rmSync(item.path, { recursive: true, force: true });
       }
     } catch {
       // Gone already.
@@ -415,6 +448,9 @@ type Entry = {
   outputs: string[];
   /** Folders it made for its outputs. */
   folders: string[];
+  /** Folders it claimed as its own whole (see HandlerContext.claimFolder),
+   *  which go with all they hold. */
+  owned?: string[];
   /** Each of its outputs and folders as claimed, by path. */
   claimed?: Map<string, UnderWay>;
   /** Its work has ended: what it made is no longer under way. */
@@ -735,10 +771,21 @@ export class ToolQueue extends EventEmitter<{
   }
 
   /** Folders a finished job made for its outputs, as `outputFolder` gave
-   *  them: none for one that saved its files directly. */
+   *  them, and those it claimed whole: none for one that saved its files
+   *  directly. */
   foldersOf(id: string): string[] {
     const entry = this.entries.get(id);
-    return entry?.job.status === 'done' ? [...entry.folders] : [];
+    return entry?.job.status === 'done'
+      ? [...entry.folders, ...(entry.owned ?? [])]
+      : [];
+  }
+
+  /** Folders a finished job claimed as its own whole (see
+   *  HandlerContext.claimFolder): they go with its outputs, whatever they
+   *  hold. */
+  ownedFoldersOf(id: string): string[] {
+    const entry = this.entries.get(id);
+    return entry?.job.status === 'done' ? [...(entry.owned ?? [])] : [];
   }
 
   /** What a finished job's output `file` was made from: its first input. */
@@ -1150,7 +1197,11 @@ export class ToolQueue extends EventEmitter<{
       if (entry.job.status !== 'running' || entry.settled || !entry.claimed) {
         continue;
       }
-      for (const made of [...entry.outputs, ...entry.folders]) {
+      for (const made of [
+        ...entry.outputs,
+        ...entry.folders,
+        ...(entry.owned ?? []),
+      ]) {
         const item = entry.claimed.get(made);
         if (item) items.push(item);
       }
@@ -1316,12 +1367,17 @@ export class ToolQueue extends EventEmitter<{
 
   /** Notes `file` as claimed by `entry` now, and writes that down before
    *  the handler can write to it. */
-  private markClaimed(entry: Entry, file: string, folder = false) {
+  private markClaimed(
+    entry: Entry,
+    file: string,
+    folder: false | 'folder' | 'whole' = false,
+  ) {
     const item: UnderWay = {
       path: file,
       since: Date.now(),
       in: realParent(file) ?? '',
-      ...(folder && { folder }),
+      ...(folder === 'folder' && { folder: true as const }),
+      ...(folder === 'whole' && { whole: true as const }),
     };
     entry.claimed ??= new Map();
     entry.claimed.set(file, item);
@@ -1442,9 +1498,31 @@ export class ToolQueue extends EventEmitter<{
             throw plainFileError(error);
           }
           entry.folders.push(candidate);
-          this.markClaimed(entry, candidate, true);
+          this.markClaimed(entry, candidate, 'folder');
           return candidate;
         }
+      },
+      claimFolder: (folder) => {
+        // Only a real folder, by a plain name, beside one of the job's own
+        // outputs while it runs, and claimed once.
+        if (
+          entry.settled ||
+          typeof folder !== 'string' ||
+          !path.isAbsolute(folder) ||
+          path.normalize(folder) !== folder ||
+          folder.includes('\0') ||
+          !entry.outputs.some(
+            (output) => path.dirname(output) === path.dirname(folder),
+          ) ||
+          entry.outputs.includes(folder) ||
+          entry.owned?.includes(folder) ||
+          !isFolder(folder)
+        ) {
+          throw new Error('That folder can’t be kept with the results.');
+        }
+        entry.owned ??= [];
+        entry.owned.push(folder);
+        this.markClaimed(entry, folder, 'whole');
       },
       ffmpeg: () => {
         const found = this.deps.getFfmpeg();
@@ -1474,6 +1552,10 @@ export class ToolQueue extends EventEmitter<{
       // them is remembered, so undoing the run can take it too once empty.
       for (const folder of entry.folders) removeMadeFolder(folder);
       entry.folders = entry.folders.filter((folder) => isFolder(folder));
+      // A folder claimed whole that the handler took away again isn't kept.
+      if (entry.owned) {
+        entry.owned = entry.owned.filter((folder) => isFolder(folder));
+      }
       // Why it isn't beside its file, if it was to be, before the tool's own.
       const said = [where.note, note].filter(Boolean).join(' ');
       // The folder it made and put all its files in, by name as they are,
@@ -1517,6 +1599,9 @@ export class ToolQueue extends EventEmitter<{
       entry.outputs = [];
       for (const folder of entry.folders) removeMadeFolder(folder);
       entry.folders = [];
+      // What it claimed whole is its own, with all it holds.
+      for (const folder of entry.owned ?? []) removeOwnedFolder(folder);
+      entry.owned = [];
       entry.settled = true;
       this.noteUnderWay();
       if (entry.controller.signal.aborted) {
@@ -1561,6 +1646,16 @@ function removeMadeFolder(dir: string) {
     }
   } catch {
     // Left as it is: it is only an empty folder.
+  }
+}
+
+/** Deletes a folder a job claimed whole, with all it holds: only a real
+ *  folder, never a link put in its place. */
+function removeOwnedFolder(dir: string) {
+  try {
+    if (isFolder(dir)) rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Left as it is; the next start finds it no longer listed.
   }
 }
 

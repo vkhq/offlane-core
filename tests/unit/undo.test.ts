@@ -189,6 +189,52 @@ describe('Undo', () => {
     assert.deepEqual(trashed, ['/out/b-muted.mov']);
   });
 
+  test('a folder the run owned whole goes with its files, whatever it holds', async () => {
+    const files = new Map<string, Fingerprint>();
+    const trashed: string[] = [];
+    const folders = new Set(['/out/Report_files']);
+    const setup = runs({
+      look: async (file) => files.get(file) ?? null,
+      trash: async (file) => {
+        trashed.push(file);
+        files.delete(file);
+        folders.delete(file);
+      },
+      realFolder: async (dir) => folders.has(dir),
+    });
+    setup.quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+    setup.owned.set('0', ['/out/Report_files']);
+    files.set('/out/a-muted.mov', print({ ino: 0 }));
+    setup.end('0', { status: 'done' });
+    assert.equal(await setup.quick.undoLatest(), 'Moved 1 file to the Trash');
+    assert.deepEqual(trashed, ['/out/a-muted.mov', '/out/Report_files']);
+  });
+
+  test('one owned whole stays when none of the run’s files could go, or it is a link', async () => {
+    const trashed: string[] = [];
+    const left = runs({
+      look: async () => null,
+      trash: async (file) => void trashed.push(file),
+      realFolder: async () => true,
+    });
+    left.quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+    left.owned.set('0', ['/out/a_files']);
+    left.end('0', { status: 'done' });
+    await left.quick.undoLatest();
+    assert.equal(trashed.length, 0);
+
+    const linked = runs({
+      look: async () => print({ ino: 0 }),
+      trash: async (file) => void trashed.push(file),
+      realFolder: async () => false,
+    });
+    linked.quick.start({ toolId: 'mute-video', paths: ['/in/a.mov'] });
+    linked.owned.set('0', ['/out/a_files']);
+    linked.end('0', { status: 'done' });
+    await linked.quick.undoLatest();
+    assert.deepEqual(trashed, ['/out/a-muted.mov']);
+  });
+
   test('a folder is left when none of the run’s files could go', async () => {
     const trashed: string[] = [];
     const setup = runs({

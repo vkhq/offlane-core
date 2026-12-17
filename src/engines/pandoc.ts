@@ -180,6 +180,12 @@ export type PandocConverterDeps = {
 export type ConvertDocumentOptions = {
   /** Aborting stops the conversion, or its wait for its turn. */
   signal?: AbortSignal;
+  /** Given each folder this makes beside `out` (its work folder, and the
+   *  one an HTML or Markdown file's pictures go in) as soon as it is made,
+   *  before anything is written into it, so the job's queue owns it: takes
+   *  it if the job fails, is cancelled or is killed, and with the result
+   *  on Undo. A throw stops the conversion. */
+  claimFolder?: (folder: string) => void;
 };
 
 /** What a conversion made besides its file. */
@@ -499,6 +505,7 @@ export class PandocConverter {
     const placed: string[] = [];
     try {
       work = await mkdtemp(path.join(path.dirname(out), '.convert-document-'));
+      options.claimFolder?.(work);
       const given = path.join(work, inputName(from));
       if (TEXT_KINDS.includes(from)) {
         const decoded = decodeDocument(await handle.readFile());
@@ -525,7 +532,10 @@ export class PandocConverter {
       const pictures = PICTURES_BESIDE.includes(to)
         ? await claimPicturesFolder(out)
         : null;
-      if (pictures) placed.push(path.join(path.dirname(out), pictures));
+      if (pictures) {
+        placed.push(path.join(path.dirname(out), pictures));
+        options.claimFolder?.(path.join(path.dirname(out), pictures));
+      }
       const title =
         to === 'html'
           ? Array.from(path.parse(out).name).slice(0, 200).join('')
