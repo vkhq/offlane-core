@@ -32,6 +32,7 @@ import {
   rename,
   rm,
   rmdir,
+  statfs,
 } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -99,6 +100,60 @@ async function digestOf(file: string): Promise<string> {
     return hash.digest('hex');
   } finally {
     await handle.close().catch(() => {});
+  }
+}
+
+/** Whether a failure was the disk running out of space, wherever in its
+ *  causes that was said. */
+export function wasFull(error: unknown): boolean {
+  let at: unknown = error;
+  for (let depth = 0; depth < 8 && at instanceof Error; depth += 1) {
+    if ((at as NodeJS.ErrnoException).code === 'ENOSPC') return true;
+    at = at.cause;
+  }
+  return false;
+}
+
+/**
+ * How many bytes the files in the folder at `root` hold, as a copy of it
+ * would need: links and anything else that isn't a file or a folder are
+ * passed by, as a copy leaves them. Null where it couldn't all be read,
+ * or it holds more than a copy takes.
+ */
+export async function folderBytes(root: string): Promise<number | null> {
+  let bytes = 0;
+  let entries = 0;
+  const walk = async (dir: string, depth: number): Promise<boolean> => {
+    if (depth > MAX_DEPTH) return false;
+    for (const name of await readdir(dir)) {
+      if ((entries += 1) > MAX_ENTRIES) return false;
+      const inner = path.join(dir, name);
+      const info = await lstat(inner);
+      if (info.isDirectory()) {
+        if (!(await walk(inner, depth + 1))) return false;
+      } else if (info.isFile()) {
+        bytes += info.size;
+      }
+    }
+    return true;
+  };
+  try {
+    const top = await lstat(root);
+    if (top.isSymbolicLink() || !top.isDirectory()) return null;
+    return (await walk(root, 0)) ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The bytes free for this user on the disk `dir` is on, or null where
+ *  that can't be told. */
+export async function freeBytes(dir: string): Promise<number | null> {
+  try {
+    const info = await statfs(dir);
+    return Number(info.bavail) * Number(info.bsize);
+  } catch {
+    return null;
   }
 }
 

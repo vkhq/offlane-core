@@ -51,6 +51,10 @@ export interface FolderView {
   /** Set while a folder that was in use already is being taken in on this
    *  Mac. Left out by an older core. */
   opening?: FolderOpeningView;
+  /** Where the folder was before it was last moved, left whole there, for
+   *  Offlane to offer to put in the Trash (`folder.trashOld`) or forget
+   *  (`folder.keepOld`). Left out when there is none, and by an older core. */
+  old?: string;
 }
 
 /** How taking in a folder that was in use already stands. */
@@ -147,6 +151,19 @@ export const RESULTS_NOTES = {
     'Results are still saved in the old folder. Choose where they go in Settings.',
 } as const;
 
+/** What `folder.trashOld` and `folder.keepOld` answer. */
+export interface FolderOldDone {
+  view: FolderView;
+  /** What to tell the person. */
+  note: string;
+}
+
+/** What is said once the old place of a moved folder is dealt with. */
+export const OLD_NOTES = {
+  trashed: 'The old copy of your Offlane folder is in the Trash.',
+  kept: 'The old copy of your Offlane folder stays where it is.',
+} as const;
+
 /** What `folder.setPassword` answers. */
 export interface FolderPasswordSet {
   view: FolderView;
@@ -184,4 +201,18 @@ export const FOLDER_REFUSALS = {
   moving: 'Your Offlane folder is being moved. Try again when it’s done.',
   notOpen:
     'Choose what to do where this Mac and the folder differ only for a folder that’s in use already.',
+  elsewhereForMove:
+    'Another Mac is using your Offlane folder. Use it on this Mac before moving it.',
+  noSpace: 'There isn’t enough space there for your Offlane folder.',
+  typeCurrent:
+    'Type the folder’s current password to set a new one. If you’ve forgotten it, set a new one on a Mac where it was typed before.',
+  useHereFirst:
+    'Another Mac is using your Offlane folder. Use it on this Mac before setting a new password.',
+  noOld: 'There’s no old copy of your Offlane folder to put in the Trash.',
+  oldChanged:
+    'The old copy of your Offlane folder has changed or gone, so Offlane left it alone.',
+  oldHoldsResults:
+    'Results are still saved in the old copy of your Offlane folder. Choose where they go in Settings first.',
+  notTrashed:
+    'The old copy of your Offlane folder couldn’t be moved to the Trash. You can remove it yourself.',
 } as const;

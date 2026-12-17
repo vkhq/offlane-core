@@ -611,7 +611,10 @@ export async function markFolder(
 
 /** Whether `dir` is the marked folder: the same folder on the same disk,
  *  not a link, and with the same id inside. */
-async function isMarked(dir: string, mark: FolderMark): Promise<boolean> {
+export async function isMarked(
+  dir: string,
+  mark: FolderMark,
+): Promise<boolean> {
   try {
     const info = await lstat(dir, { bigint: true });
     if (!info.isDirectory()) return false;

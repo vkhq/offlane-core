@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Offlane folder as methods: how it stands, choosing it, its password,
-// saving now, Check Folder, moving it and letting it go. Every one needs
+// saving now, Check Folder, moving it, putting where it was in the Trash,
+// and letting it go. Every one needs
 // `settings`, which only Offlane's own app holds and no grant, launcher or
 // Shortcuts extension ever may: they name the folder's path and take its
 // password. Every argument is untrusted and checked here for its shape, and
@@ -26,6 +27,8 @@ export type FolderMethodsDeps = {
     | 'saveNow'
     | 'check'
     | 'move'
+    | 'trashOld'
+    | 'keepOld'
     | 'stop'
   >;
 };
@@ -146,17 +149,31 @@ function openOf(given: {
   };
 }
 
+/** Whether a password, as typed, has a shape that can be one. */
+const isTyped = (password: unknown): password is string =>
+  typeof password === 'string' &&
+  password.length > 0 &&
+  password.length <= MAX_PASSWORD;
+
 /** A password, as typed. What it may be is the folder's to say. */
 export function checkPassword(raw: unknown): { password: string } {
   const { password } = fields(raw, ['password']);
-  if (
-    typeof password !== 'string' ||
-    password.length === 0 ||
-    password.length > MAX_PASSWORD
-  ) {
-    throw new Error('Invalid request');
-  }
+  if (!isTyped(password)) throw new Error('Invalid request');
   return { password };
+}
+
+/** A new password, and the one the folder has now if it was typed: a Mac
+ *  that keeps the folder's key needs none, which is how a forgotten
+ *  password is put right. */
+export function checkNewPassword(raw: unknown): {
+  password: string;
+  current?: string;
+} {
+  const { password, current } = fields(raw, ['password', 'current']);
+  if (!isTyped(password)) throw new Error('Invalid request');
+  if (current === undefined) return { password };
+  if (!isTyped(current)) throw new Error('Invalid request');
+  return { password, current };
 }
 
 export function folderMethods(
@@ -198,8 +215,11 @@ export function folderMethods(
     defineMethod({
       name: 'folder.setPassword',
       scope: 'settings',
-      params: checkPassword,
-      run: (_ctx, { password }) => folder.setPassword(password),
+      params: checkNewPassword,
+      run: (_ctx, { password, current }) =>
+        current === undefined
+          ? folder.setPassword(password)
+          : folder.setPassword(password, current),
     }),
     defineMethod({
       name: 'folder.unlock',
@@ -224,6 +244,21 @@ export function folderMethods(
       scope: 'settings',
       params: checkPicked,
       run: (_ctx, { path, use }) => folder.move(path, use),
+    }),
+    // Where the folder was before it was moved, which the move left whole:
+    // put in the Trash, or kept and no longer offered. Neither takes a
+    // path: only the place the core noted itself can go.
+    defineMethod({
+      name: 'folder.trashOld',
+      scope: 'settings',
+      params: (raw) => fields(raw, []),
+      run: () => folder.trashOld(),
+    }),
+    defineMethod({
+      name: 'folder.keepOld',
+      scope: 'settings',
+      params: (raw) => fields(raw, []),
+      run: () => folder.keepOld(),
     }),
     defineMethod({
       name: 'folder.stop',

@@ -48,6 +48,8 @@ const NAMES = [
   'folder.saveNow',
   'folder.check',
   'folder.move',
+  'folder.trashOld',
+  'folder.keepOld',
   'folder.stop',
 ];
 
@@ -73,6 +75,8 @@ function made() {
       saveNow: answer('saveNow') as never,
       check: answer('check') as never,
       move: answer('move') as never,
+      trashOld: answer('trashOld') as never,
+      keepOld: answer('keepOld') as never,
       stop: answer('stop') as never,
     },
   })) {
@@ -123,6 +127,8 @@ describe('the Offlane folder as methods', () => {
       ['saveNow'],
       ['check'],
       ['move', '/Users/someone/Moved', undefined],
+      ['trashOld'],
+      ['keepOld'],
       ['stop'],
     ]);
   });
@@ -177,12 +183,35 @@ describe('the Offlane folder as methods', () => {
       ['folder.useHere', { clash: 'every' }],
       ['folder.useHere', { setUpLike: true }],
       ['folder.useHere', { clash: 'both', password: 'secret words' }],
+      ['folder.setPassword', { password: 'a new password', current: '' }],
+      ['folder.setPassword', { password: 'a new password', current: 42 }],
+      [
+        'folder.setPassword',
+        { password: 'a new password', current: 'x'.repeat(2000) },
+      ],
+      ['folder.setPassword', { current: 'the one it has now' }],
+      // Never a path: only the place the core noted itself goes.
+      ['folder.trashOld', { path: '/Users/someone/Offlane' }],
+      ['folder.keepOld', { path: '/Users/someone/Offlane' }],
+      ['folder.trashOld', []],
     ];
     for (const [name, params] of bad) {
       const outcome = await registry.call(name, app, params);
       assert.equal(errorOf(outcome).message, 'Invalid request', name);
     }
     assert.deepEqual(calls, []);
+  });
+
+  test('a new password is set with the current one when it was typed', async () => {
+    const { registry, calls } = made();
+    const outcome = await registry.call('folder.setPassword', app, {
+      password: 'a brand new password',
+      current: 'correct horse battery',
+    });
+    assert.ok('result' in outcome, JSON.stringify(outcome));
+    assert.deepEqual(calls, [
+      ['setPassword', 'a brand new password', 'correct horse battery'],
+    ]);
   });
 
   test('a folder in use already is opened with the choice given', async () => {
