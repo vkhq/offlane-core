@@ -1,0 +1,16 @@
+{
+  "kind": "choice",
+  "id": "translate",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "to": "de",
+    "pairs": [
+      {
+        "from": "en",
+        "to": "de"
+      }
+    ]
+  }
+}

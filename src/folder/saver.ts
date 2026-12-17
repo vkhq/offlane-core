@@ -327,6 +327,9 @@ export interface FolderSaverDeps {
   writer: FolderWriter;
   /** This Mac's id (./thisMac.ts). */
   macId: () => Promise<string>;
+  /** This Mac's name as people see it, written beside its id as it starts
+   *  using the folder (./thisMac.ts). Without it, no name is written. */
+  macName?: () => Promise<string | null>;
   /** The folder's key as this Mac keeps it (./macKey.ts). */
   macKey: Pick<MacFolderKey, 'read'>;
   /** Wraps snapshots' keys: this Mac's Keychain in the app. */
@@ -1297,7 +1300,11 @@ export class FolderSaver {
 
   async #claim(raw: Record<string, unknown>): Promise<void> {
     const macId = await this.#thisMac();
-    const text = `${JSON.stringify(claimFolderFile(raw, macId), null, 2)}\n`;
+    // Read each time, as the person may have renamed the Mac since. A name
+    // that can't be read never stops the folder being used.
+    const name = (await this.#deps.macName?.().catch(() => null)) ?? null;
+    const claimed = claimFolderFile(raw, macId, name);
+    const text = `${JSON.stringify(claimed, null, 2)}\n`;
     await this.#writer.save(`${SUPPORT}/${SUPPORT_FILES.folder}`, text);
   }
 

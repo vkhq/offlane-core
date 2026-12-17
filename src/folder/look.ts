@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A look inside an Offlane folder that is already in use, before this Mac
-// opens it: which Mac uses it, whether it has a password, how many things
-// each part holds, and whether the copy that came over is incomplete, as
-// `contents.json` says what each part should hold. Nothing is opened that
-// is locked, and nothing is written: the folder may still be another
-// Mac's. Every file is read as untrusted.
+// opens it: which Mac uses it and that Mac's name, whether it has a
+// password, how many things each part holds, and whether the copy that came
+// over is incomplete, as `contents.json` says what each part should hold.
+// Nothing is opened that is locked, and nothing is written: the folder may
+// still be another Mac's. Every file is read as untrusted.
 //
 // The folder's owner counts what each part holds the same way as it opens
 // the folder, so the two can never disagree on what is missing.
@@ -212,6 +212,10 @@ export async function lookInside(
 
   return {
     usedBy,
+    // Only of a Mac the folder names, as the name is that Mac's.
+    ...(usedBy !== 'none' && own.macName !== null
+      ? { macName: own.macName }
+      : {}),
     locked: own.keyLock !== undefined && own.keyLock !== null,
     holds: [...held]
       .filter(([, count]) => count > 0)

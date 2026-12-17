@@ -1,0 +1,76 @@
+{
+  "file": "thisMac",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "mac": "5a3c0f1e-2b4d-4e6f-8a9b-0c1d2e3f4a5b",
+    "app.downloadDir": "/Users/sample/Downloads",
+    "app.proxy": "",
+    "app.rateLimit": "",
+    "launcher.enabled": true,
+    "launcher.hotkey": "Alt+Space",
+    "launcher.inputSource": null,
+    "launcher.clipboardHistory": {
+      "enabled": false,
+      "retentionDays": 30,
+      "excludedApps": [
+        {
+          "bundleId": "com.1password.1password",
+          "name": "1Password"
+        },
+        {
+          "bundleId": "com.agilebits.onepassword7",
+          "name": "1Password 7"
+        },
+        {
+          "bundleId": "com.bitwarden.desktop",
+          "name": "Bitwarden"
+        },
+        {
+          "bundleId": "com.apple.keychainaccess",
+          "name": "Keychain Access"
+        },
+        {
+          "bundleId": "com.apple.Passwords",
+          "name": "Passwords"
+        }
+      ],
+      "tidyLinks": false,
+      "clearAfterMinutes": 0,
+      "clearOnLock": false,
+      "persist": "disk"
+    },
+    "launcher.scriptsFolder": null,
+    "launcher.screenshotFinder": false,
+    "launcher.fileIndex": false,
+    "launcher.fileIndexFolders": [],
+    "launcher.quitAllKeep": [],
+    "launcher.bluetoothOffAsleep": false,
+    "launcher.menuBarGauges": [],
+    "launcher.lastWindowKeep": [],
+    "launcher.externalBrightness": false,
+    "launcher.speakToTypeMicrophone": null,
+    "launcher.speakToTypeEngine": null,
+    "launcher.speakToTypeHistory": true,
+    "displays": [],
+    "idleCloser": {
+      "minutes": 60,
+      "apps": []
+    },
+    "sound": {
+      "cycle": [],
+      "speakerVolume": null,
+      "micsMuted": false,
+      "saved": []
+    },
+    "home": {
+      "v": 1,
+      "tiles": [
+        {
+          "id": "clock"
+        }
+      ]
+    }
+  }
+}

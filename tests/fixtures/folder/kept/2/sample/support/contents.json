@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "needs": 1,
+  "parts": {
+    "choices": 4,
+    "history": 1,
+    "layouts": 2,
+    "learnt.locked": 1,
+    "pad": 1,
+    "pad-pictures": 1,
+    "quicklinks": 2,
+    "recipes": 1,
+    "rules": 1,
+    "schemes": 1,
+    "sessions": 1,
+    "settings.json": 1,
+    "shortcuts.json": 1,
+    "signatures": 1,
+    "snippets": 2,
+    "this-mac.json": 1
+  }
+}

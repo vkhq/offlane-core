@@ -80,7 +80,7 @@ const TYPES_NAME = 'SavedForms';
  *  only if it can't be helped. */
 const OWN_FILE_FORMS = {
   version: { format: 1, needs: 1 },
-  folder: { format: 1, needs: 1 },
+  folder: { format: 2, needs: 1 },
   contents: { format: 1, needs: 1 },
 } as const;
 

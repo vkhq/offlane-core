@@ -1,0 +1,11 @@
+{
+  "kind": "quicklink",
+  "id": "ql-movies",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "name": "Movies",
+    "path": "home:/Movies"
+  }
+}

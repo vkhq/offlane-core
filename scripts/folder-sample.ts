@@ -63,6 +63,8 @@ import { Tweaks } from '../src/tweaks';
 export const SAMPLE_PASSWORD = 'sample folder password';
 /** The made-up Mac that wrote every sample. */
 export const SAMPLE_MAC = '5a3c0f1e-2b4d-4e6f-8a9b-0c1d2e3f4a5b';
+/** The name the Mac that made the sample goes by. */
+export const SAMPLE_MAC_NAME = 'Sample Mac';
 /** The made-up home folder its paths were saved from. */
 export const SAMPLE_HOME = '/Users/sample';
 /** The scrypt cost a sample's key is locked at: the least there is, as a
@@ -429,6 +431,7 @@ export async function makeSample(
     notes,
     writer,
     macId: async () => SAMPLE_MAC,
+    macName: async () => SAMPLE_MAC_NAME,
     macKey: { read: async (folder) => (folder === id ? key : null) },
     sealer,
     clock,

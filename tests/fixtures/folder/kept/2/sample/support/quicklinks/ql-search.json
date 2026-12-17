@@ -1,0 +1,17 @@
+{
+  "kind": "quicklink",
+  "id": "ql-search",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "name": "Search Docs",
+    "template": "https://example.com/search?q={query}",
+    "openWith": "disk:/Applications/Safari.app",
+    "openWithApp": "com.apple.Safari",
+    "alias": "docs",
+    "tags": [
+      "work"
+    ]
+  }
+}

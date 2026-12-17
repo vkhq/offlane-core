@@ -1,0 +1,19 @@
+{
+  "id": "61aa312d-590c-4c9c-aa66-3d07e7fd10a1",
+  "made": "2026-12-13T09:00:00.000Z",
+  "keyLock": {
+    "format": 1,
+    "cost": 10,
+    "salt": "5cSs5nvP2vBYTqrt+nAWnw==",
+    "iv": "2JzC38jEhM/cR8Ro",
+    "check": "8akH4U6LZUK4P/xdXliTgA==",
+    "fingerprint": "kt//hTTjkQkRWr4bfz/Udg==",
+    "key": "gtF0hQoEhw5WXJG2u9PH40j0kVx3ASb5XEBs27Y0Azx+1AFvW9vLh4VU5ZS/8e2K",
+    "sum": "g/KdTiAxyfb77UY5iN4nnA=="
+  },
+  "usedBy": "5a3c0f1e-2b4d-4e6f-8a9b-0c1d2e3f4a5b",
+  "usedByName": {
+    "mac": "5a3c0f1e-2b4d-4e6f-8a9b-0c1d2e3f4a5b",
+    "name": "Sample Mac"
+  }
+}

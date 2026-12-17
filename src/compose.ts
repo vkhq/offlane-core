@@ -128,7 +128,7 @@ import { macPlaces } from './folder/place';
 import { OfflaneFolderService } from './folder/service';
 import { gatherStillNeeded } from './folder/stillNeeded';
 import { openSession } from './folder/session';
-import { thisMacId } from './folder/thisMac';
+import { thisMacId, thisMacName } from './folder/thisMac';
 import { folderOps, threadWriter, WRITER_THREAD_FILE } from './folder/writer';
 import { addFolderMethods } from './methods/folder';
 import { FOLDER_TOPIC } from '../shared/folder/api';
@@ -2228,6 +2228,7 @@ export function composeCore(options: ComposeOptions): Core {
           ? threadWriter(root, path.join(__dirname, WRITER_THREAD_FILE))
           : folderOps(root),
         macId: () => thisMacId(folderNotes),
+        macName: () => thisMacName(),
         macKey: folderKey,
         sealer: electron.keychain,
         writtenBy: electron.app.version(),

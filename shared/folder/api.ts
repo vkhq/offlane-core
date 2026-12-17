@@ -88,6 +88,10 @@ export interface FolderInside {
   /** Which Mac the folder names as its user: this one, another, none yet,
    *  or one that can't be told apart from this one now. */
   usedBy: 'this' | 'other' | 'none' | 'unknown';
+  /** The name people see for that Mac, as it was when it started using
+   *  the folder; left out where the folder doesn't say. Text from the
+   *  folder, made safe to show: no control characters, and short. */
+  macName?: string;
   /** Whether it has a password, which opens what is private in it. */
   locked: boolean;
   /** How many files each part holds, by its name in `support`, leaving

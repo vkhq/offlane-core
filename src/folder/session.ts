@@ -45,6 +45,8 @@ export interface FolderSessionDeps {
   notes: string;
   writer: FolderWriter;
   macId: () => Promise<string>;
+  /** This Mac's name as people see it, for the folder to keep. */
+  macName?: () => Promise<string | null>;
   macKey: Pick<MacFolderKey, 'read'>;
   sealer: KeySealer;
   parts: readonly FolderPart[];
@@ -107,6 +109,7 @@ export function openSession(deps: FolderSessionDeps): FolderSession {
     notes: deps.notes,
     writer: deps.writer,
     macId: deps.macId,
+    ...(deps.macName && { macName: deps.macName }),
     macKey: deps.macKey,
     sealer: deps.sealer,
     inStep: catalogue,

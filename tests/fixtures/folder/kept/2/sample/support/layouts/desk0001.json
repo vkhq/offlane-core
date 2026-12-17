@@ -1,0 +1,24 @@
+{
+  "kind": "layout",
+  "id": "desk0001",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "of": "layout",
+    "name": "Desk",
+    "windows": [
+      {
+        "bundleId": "com.example.Editor",
+        "app": "Editor",
+        "title": "Notes",
+        "frame": {
+          "x": 0,
+          "y": 0,
+          "width": 800,
+          "height": 600
+        }
+      }
+    ]
+  }
+}

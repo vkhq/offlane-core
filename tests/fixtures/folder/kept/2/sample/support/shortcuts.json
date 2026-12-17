@@ -1,0 +1,26 @@
+{
+  "file": "shortcuts",
+  "format": 1,
+  "needs": 1,
+  "changed": 1797152400000,
+  "value": {
+    "bindings": {
+      "app:com.apple.Safari": {
+        "alias": "sf",
+        "hotkey": "Control+Alt+S"
+      }
+    },
+    "pins": {
+      "items": [
+        "app:com.apple.Safari"
+      ],
+      "actions": {}
+    },
+    "hidden": {
+      "items": [
+        "app:com.apple.Chess"
+      ],
+      "actions": []
+    }
+  }
+}

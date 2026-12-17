@@ -200,6 +200,9 @@ export interface FolderForm {
   made: string;
   /** The Mac that uses it. */
   usedBy?: string;
+  /** The name people see for the Mac that uses it, with that Mac's id: the
+   *  name is that Mac's only while `usedBy` names the same id. */
+  usedByName?: { mac: string; name: string };
   /** Its key, locked by its password. */
   keyLock?: KeyLock;
 }
