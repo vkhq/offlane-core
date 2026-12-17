@@ -150,9 +150,10 @@ async function opened(
   return answer;
 }
 
-/** How long the launcher reads a PDF's pages for whether it is a scan:
- *  well within the time it looks at a file, so its pages are still said of
- *  a long scan that can't be read through in time. */
+/** How long, from when it is asked, the launcher reads a PDF for whether
+ *  it is a scan: well within the time it looks at a file, so its pages are
+ *  still said of a long scan that can't be read through in time, and of
+ *  one slow to open, as they were before scans were looked for. */
 export const SCAN_LOOK_MS = 1000;
 
 /**
@@ -163,8 +164,8 @@ export const SCAN_LOOK_MS = 1000;
  *
  * Whether it is a scan is said too, decided as Convert PDF decides it,
  * from each page's own words: reading stops at the first page with words,
- * so a PDF with text costs a page. Of a scan every page is read, for up to
- * SCAN_LOOK_MS; past that, or for a PDF that asks not to have its text
+ * so a PDF with text costs a page. Of a scan every page is read, until
+ * SCAN_LOOK_MS after it was asked for; past that, or for a PDF that asks not to have its text
  * copied (which Convert PDF refuses for that), it isn't said.
  */
 export async function pdfFound(
@@ -175,6 +176,9 @@ export async function pdfFound(
   if (!isJobPath(file)) return null;
   const reader = pdfReader();
   const doc: PdfId = randomBytes(18).toString('base64url');
+  // Counted from now: what opening it takes isn't added to the time a
+  // file is looked at.
+  const scanBy = AbortSignal.any([signal, AbortSignal.timeout(SCAN_LOOK_MS)]);
   try {
     const opened = await reader.ask(
       { do: 'open', doc, path: file },
@@ -185,7 +189,7 @@ export async function pdfFound(
     const pages = opened.info.pages.length;
     const scanned = opened.info.limits.copy
       ? null
-      : await scanOf(reader, doc, pages, signal);
+      : await scanOf(reader, doc, pages, scanBy);
     return { pages, ...(scanned !== null && { scanned }) };
   } catch {
     // The reader stopped, or it was no longer wanted: nothing is known.
@@ -196,14 +200,13 @@ export async function pdfFound(
 }
 
 /** Whether the open PDF `doc` of `count` pages is a scan; null when that
- *  can't be told within SCAN_LOOK_MS, or reading a page fails. */
+ *  can't be told before `stop`, or reading a page fails. */
 async function scanOf(
   reader: ReturnType<typeof pdfReader>,
   doc: PdfId,
   count: number,
-  signal: AbortSignal,
+  stop: AbortSignal,
 ): Promise<boolean | null> {
-  const stop = AbortSignal.any([signal, AbortSignal.timeout(SCAN_LOOK_MS)]);
   const pages: PageFacts[] = [];
   try {
     for (let page = 0; page < count; page += 1) {

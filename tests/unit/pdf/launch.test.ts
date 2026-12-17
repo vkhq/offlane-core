@@ -294,6 +294,27 @@ describe('what the launcher learns of a held PDF', () => {
     assert.equal(facts.scanned, undefined);
   });
 
+  test('a slow scan’s pages, when opening it took most of the time', async () => {
+    const { reader } = useWorkers();
+    const ask = reader.ask.bind(reader);
+    // Opened in more than the time given to read a scan, but well within
+    // the time a file is looked at: its pages were always said of it.
+    reader.ask = (async (one, askOptions) => {
+      const wait =
+        one.do === 'open'
+          ? SCAN_LOOK_MS * 1.2
+          : one.do === 'text'
+            ? SCAN_LOOK_MS * 1.5
+            : 0;
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+      return ask(one, askOptions);
+    }) as typeof reader.ask;
+    const { input } = setup(await made.scan(2), 'Scan.pdf');
+    const facts = await learn(input);
+    assert.equal(facts.pages, 2);
+    assert.equal(facts.scanned, undefined);
+  });
+
   test('only its size, when it isn’t a PDF after all', async () => {
     useWorkers();
     const { input } = setup(made.notPdf(), 'Not.pdf');
