@@ -113,6 +113,10 @@ export type HandlerContext<V> = {
    *  transcript's words as they are heard). The last one wins; it goes
    *  when the job ends. A preview has none. */
   partial?: (text: string) => void;
+  /** Says the job has found work that can take a few minutes (a scan's
+   *  pages to recognize), for its card to say so while it runs. A preview
+   *  has none. */
+  slow?: () => void;
   /**
    * A new path in the output folder, named after the input with `suffix`
    * and the extension `ext`, never one that exists or that another job is
@@ -1230,8 +1234,12 @@ export class ToolQueue extends EventEmitter<{
 
   private update(entry: Entry, patch: Partial<ToolJob>) {
     entry.job = { ...entry.job, ...patch };
-    // What it had made so far is only for while it runs.
-    if (patch.status && finished(patch.status)) delete entry.job.partial;
+    // What it had made so far, and that it can take a while, are only for
+    // while it runs.
+    if (patch.status && finished(patch.status)) {
+      delete entry.job.partial;
+      delete entry.job.slow;
+    }
     this.emit('job-updated', entry.job);
     // Kept once it has finished, one way or another.
     if (patch.status && finished(patch.status)) {
@@ -1453,6 +1461,11 @@ export class ToolQueue extends EventEmitter<{
         if (now - lastPartial < 250 || entry.job.status !== 'running') return;
         lastPartial = now;
         this.update(entry, { partial: text });
+      },
+      // Said once, and only while it runs.
+      slow: () => {
+        if (entry.job.status !== 'running' || entry.job.slow) return;
+        this.update(entry, { slow: true });
       },
       // Beside the original, the folder is looked at again: one swapped
       // for a link since the job started isn't followed.

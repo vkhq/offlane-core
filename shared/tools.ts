@@ -851,6 +851,10 @@ export type ToolJobStatus =
   | 'failed'
   | 'cancelled';
 
+/** What a run's card says while it does work that can take a few minutes:
+ *  the same words wherever such a run is shown. */
+export const TAKES_MINUTES = 'This can take a few minutes.';
+
 /** One run of a tool on one input. */
 export type ToolJob = {
   id: string;
@@ -885,6 +889,10 @@ export type ToolJob = {
   /** While it runs, what it has made so far, for its card: a transcript's
    *  newest words. Gone once it ends, and never kept. */
   partial?: string;
+  /** While it runs, it has found work that can take a few minutes, as a
+   *  scan's pages to recognize are: its card says so (TAKES_MINUTES). Gone
+   *  once it ends, and never kept. */
+  slow?: true;
   /** Once done, how many files it renamed in place (Batch Rename). */
   renamed?: number;
   /** Undo can still rename them back. */

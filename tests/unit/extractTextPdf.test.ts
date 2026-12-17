@@ -360,6 +360,8 @@ describe('Extract Text, run on a PDF', () => {
       engineOffers: (id) => engines.offersFor(id),
     });
     let id = '';
+    // Whether it was ever said, while it ran, to take a few minutes.
+    let slow = false;
     setPdfJobs({
       run: (job, jobOptions) => {
         jobs.push(job);
@@ -377,6 +379,7 @@ describe('Extract Text, run on a PDF', () => {
       const ended = await new Promise<ToolJob>((resolve) => {
         const check = () => {
           const now = queue.list().find((one) => one.id === job.id)!;
+          if (now.status === 'running' && now.slow) slow = true;
           if (now.status !== 'queued' && now.status !== 'running') {
             queue.off('job-updated', check);
             resolve(now);
@@ -396,7 +399,13 @@ describe('Extract Text, run on a PDF', () => {
       } catch {
         // Nothing was recognized.
       }
-      return { job: ended, outputs: queue.outputsOf(job.id), jobs, sent };
+      return {
+        job: ended,
+        outputs: queue.outputsOf(job.id),
+        jobs,
+        sent,
+        slow,
+      };
     } finally {
       helper.stop();
     }
@@ -408,8 +417,10 @@ describe('Extract Text, run on a PDF', () => {
 
   test('a PDF of text is read from its text, with nothing recognized', async () => {
     const { input, save, log } = setup(await made.text(3), 'Lease.pdf');
-    const { job, outputs, jobs, sent } = await extract(input, save, log);
+    const { job, outputs, jobs, sent, slow } = await extract(input, save, log);
     assert.equal(job.status, 'done', job.error ?? '');
+    // Quick to read: it is never said to take a few minutes.
+    assert.equal(slow, false);
     assert.deepEqual(
       outputs.map((one) => path.basename(one)),
       ['Lease.txt'],
@@ -433,10 +444,14 @@ describe('Extract Text, run on a PDF', () => {
 
   test('scanned pages are drawn, recognized, and the pictures deleted', async () => {
     const { input, save, log } = setup(await made.scan(2));
-    const { job, outputs, jobs, sent } = await extract(input, save, log, {
+    const { job, outputs, jobs, sent, slow } = await extract(input, save, log, {
       format: 'Markdown',
     });
     assert.equal(job.status, 'done', job.error ?? '');
+    // Said to take a few minutes while its pages were recognized, and no
+    // more once it ended.
+    assert.equal(slow, true);
+    assert.equal(job.slow, undefined);
     assert.equal(path.basename(outputs[0]), 'Scan.md');
     assert.equal(
       readFileSync(outputs[0], 'utf8'),

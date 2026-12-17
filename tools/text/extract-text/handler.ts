@@ -202,6 +202,8 @@ async function recognizePages(
   let handed = 0;
   let stopped = false;
   if (scanned.length === 0) return { notDrawn, left: 0 };
+  // Recognizing pages is what makes a run long: its card says so.
+  context.slow?.();
   const folder = await mkdtemp(path.join(os.tmpdir(), 'offlane-text-'));
   try {
     let done = 0;

@@ -588,6 +588,8 @@ describe('Extract Text, saving a searchable PDF', () => {
     });
     let id = '';
     const progress: number[] = [];
+    // Whether it was ever said, while it ran, to take a few minutes.
+    let slow = false;
     setPdfJobs({
       run: (job, jobOptions) => {
         jobs.push(job);
@@ -610,6 +612,7 @@ describe('Extract Text, saving a searchable PDF', () => {
         const check = () => {
           const now = queue.list().find((one) => one.id === job.id)!;
           if (typeof now.progress === 'number') progress.push(now.progress);
+          if (now.status === 'running' && now.slow) slow = true;
           if (now.status !== 'queued' && now.status !== 'running') {
             queue.off('job-updated', check);
             resolve(now);
@@ -623,6 +626,7 @@ describe('Extract Text, saving a searchable PDF', () => {
         outputs: queue.outputsOf(job.id),
         jobs,
         progress,
+        slow,
         ranWith: queue.ranWith(job.id),
       };
     } finally {
@@ -637,9 +641,14 @@ describe('Extract Text, saving a searchable PDF', () => {
       outputs,
       jobs,
       progress,
+      slow,
       ranWith: ran,
     } = await extract(input, save, log);
     assert.equal(job.status, 'done', job.error ?? '');
+    // Said to take a few minutes while its pages were recognized, and no
+    // more once it ended.
+    assert.equal(slow, true);
+    assert.equal(job.slow, undefined);
     assert.deepEqual(
       outputs.map((one) => path.basename(one)),
       ['Scan-searchable.pdf'],
@@ -729,8 +738,9 @@ describe('Extract Text, saving a searchable PDF', () => {
 
   test('a PDF that is all text already is said so, and nothing saved', async () => {
     const { input, save, log } = setup(await made.text(2), 'Lease.pdf');
-    const { job, outputs, jobs } = await extract(input, save, log);
+    const { job, outputs, jobs, slow } = await extract(input, save, log);
     assert.equal(job.status, 'failed');
+    assert.equal(slow, false);
     assert.equal(
       job.error,
       'Lease.pdf can already be searched: every page has text of its own.',
