@@ -15,6 +15,8 @@ import {
   MIGRATION_WORDS,
   nextSwapStep,
   readBeforeAbout,
+  goneName,
+  isGone,
   readSwapList,
   STAGED,
   stagedFor,
@@ -74,6 +76,20 @@ test('each step of an update has a copy of its own, cleared by name', () => {
     '.offlane-support-before',
   ]) {
     assert.equal(isStepCopy(name), false, name);
+  }
+});
+
+test('what is cleared away has a leftover name of its own', () => {
+  assert.equal(isGone(goneName('0123456789ab')), true);
+  for (const name of [
+    goneName(''),
+    goneName('0123456789AB'),
+    goneName('0123456789abc'),
+    goneName('../x'),
+    '.offlane-support-before',
+    '.offlane-support-next',
+  ]) {
+    assert.equal(isGone(name), false, name);
   }
 });
 

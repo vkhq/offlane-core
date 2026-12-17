@@ -31,6 +31,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import {
   ASIDE,
   BEFORE_KEPT_MS,
+  GONE,
   STAGED,
   SWAP_LIST,
 } from '../../../shared/folder/migrating';
@@ -513,7 +514,11 @@ describe('stopped or failing at the worst moment', () => {
       );
       // Stopped as what was left is cleared away, the update is made, and
       // what was left is cleared at the next look.
-      assert.equal(stopped.ok, ops[stopAt] === 'clear', `at ${ops[stopAt]}`);
+      assert.equal(
+        stopped.ok,
+        ops[stopAt] === 'clear' || ops[stopAt] === 'empty',
+        `at ${ops[stopAt]}`,
+      );
       // Before the swap begins, the folder is as it was; once it is over,
       // it is the new one; in between, its list says how to finish.
       const listed = await exists(path.join(root, SWAP_LIST));
@@ -568,7 +573,7 @@ describe('stopped or failing at the worst moment', () => {
     assert.deepEqual((await readdir(root)).sort(), ['data', 'support']);
   });
 
-  test('two Macs finishing the same written swap at once come to the same folder', async () => {
+  test('two runs finishing the same written swap at once come to the same folder', async () => {
     const reference = await madeOnce();
     for (const at of ['move-aside', 'move-in', 'write-version'] as const) {
       await rm(root, { recursive: true });
@@ -590,20 +595,78 @@ describe('stopped or failing at the worst moment', () => {
       );
       assert.equal(stopped.ok, false, at);
       assert.equal(await exists(path.join(root, SWAP_LIST)), true, at);
-      // Both take each step together; one of them doesn't use the folder,
-      // and only finishes what the list says.
+      // Both take each step together.
       const together = async () => {
         await new Promise((resolve) => setImmediate(resolve));
       };
       const both = await Promise.all([
         finishSwap(root, { folderId, step: together }),
-        finishSwap(root, { folderId, step: together, listedOnly: true }),
+        finishSwap(root, { folderId, step: together }),
       ]);
       for (const each of both) assert.notEqual(each, 'stuck', at);
       // The next look clears what is left, and the folder is the same.
       assert.notEqual(await finishSwap(root, { folderId }), 'stuck', at);
       assert.deepEqual(await tree(root), reference, at);
     }
+  });
+
+  test('a Mac that read the swap just before another finished it leaves support in place', async () => {
+    await fill();
+    const stopped = await migrateFolder(
+      await deps(2, {
+        step: (op) => {
+          if (op === 'move-aside') throw new Error('Stopped here.');
+        },
+      }),
+    );
+    assert.equal(stopped.ok, false);
+    let once = true;
+    await finishSwap(root, {
+      folderId,
+      step: async (op) => {
+        if (op === 'move-aside' && once) {
+          once = false;
+          assert.equal(await finishSwap(root, { folderId }), 'finished');
+        }
+      },
+    });
+    assert.notEqual(await finishSwap(root, { folderId }), 'stuck');
+    assert.equal((await versionOf())?.version, 2);
+    assert.deepEqual((await readdir(root)).sort(), ['data', 'support']);
+  });
+
+  test('what is cleared away is renamed first, and one left half cleared goes at the next look', async () => {
+    await fill();
+    // A stop as the old support was being emptied, under its leftover
+    // name.
+    const gone = path.join(root, `${GONE}-0123456789ab`);
+    await mkdir(path.join(gone, 'quicklinks'), { recursive: true });
+    await writeFile(path.join(gone, 'quicklinks', 'q.json'), '{}');
+    // Names like it that aren't ours are left alone.
+    await mkdir(path.join(root, `${GONE}-not-ours`));
+    assert.equal(await finishSwap(root, { folderId }), 'nothing');
+    assert.equal(await exists(gone), false);
+    assert.equal(await exists(path.join(root, `${GONE}-not-ours`)), true);
+    await rm(path.join(root, `${GONE}-not-ours`), { recursive: true });
+
+    // An update clears the old support through a leftover name: the old
+    // place is gone before it is emptied.
+    const seen: string[][] = [];
+    assert.deepEqual(
+      await migrateFolder(
+        await deps(2, {
+          step: async (op) => {
+            if (op === 'empty') seen.push((await readdir(root)).sort());
+          },
+        }),
+      ),
+      { ok: true, version: 2 },
+    );
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].length, 3);
+    assert.deepEqual(seen[0].slice(1), ['data', 'support']);
+    assert.match(seen[0][0], /^\.offlane-support-gone-[0-9a-f]{12}$/);
+    assert.deepEqual((await readdir(root)).sort(), ['data', 'support']);
   });
 
   test('a half-made copy, and a list half written, are cleared away', async () => {
@@ -1054,6 +1117,43 @@ describe('the folder’s owner updates it as it opens it', () => {
     assert.equal(saver.status().state, 'elsewhere');
     assert.deepEqual(await exactly(root), before);
     await saver.stop();
+  });
+
+  test('a half-done swap in a folder another Mac uses is left as it is', async () => {
+    for (const at of ['move-aside', 'move-in', 'write-version'] as const) {
+      await rm(root, { recursive: true });
+      await rm(notes, { recursive: true });
+      await mkdir(notes);
+      await makeFolder(root, {
+        writtenBy: '1.0.0',
+        now: () => NOW,
+        id: folderId,
+      });
+      await fill();
+      const own = JSON.parse(await readFile(support('folder.json'), 'utf8'));
+      await writeFile(
+        support('folder.json'),
+        JSON.stringify({
+          ...own,
+          [USED_BY]: '16fd2706-8baf-433b-82eb-8c7fada847da',
+        }),
+      );
+      // The other Mac stopped part of the way through its swap.
+      const stopped = await migrateFolder(
+        await deps(4, {
+          step: (op) => {
+            if (op === at) throw new Error('Stopped here.');
+          },
+        }),
+      );
+      assert.equal(stopped.ok, false, at);
+      const before = await exactly(root);
+      const saver = await owner(MADE_UP);
+      await saver.start();
+      assert.equal(saver.status().state, 'elsewhere', at);
+      assert.deepEqual(await exactly(root), before, at);
+      await saver.stop();
+    }
   });
 
   test('put back keeps which Mac uses the folder, and a password set since', async () => {

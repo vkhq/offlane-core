@@ -28,6 +28,21 @@ export function isStepCopy(name: string): boolean {
   return /^\.offlane-support-next-[1-9][0-9]{0,8}$/.test(name);
 }
 
+/** What is being cleared away of a swap is first given this name, then
+ *  `-` and 12 hex characters of its own, so nothing moved later to where
+ *  it was can land on a folder half emptied. */
+export const GONE = '.offlane-support-gone';
+
+/** The name of one folder being cleared away, from its random part. */
+export function goneName(random: string): string {
+  return `${GONE}-${random}`;
+}
+
+/** Whether a name at the top of the folder is one being cleared away. */
+export function isGone(name: string): boolean {
+  return /^\.offlane-support-gone-[0-9a-f]{12}$/.test(name);
+}
+
 /** The old `support` once it is moved aside for the new one. */
 export const ASIDE = '.offlane-support-before';
 /** The list of what goes where, written before the swap begins and taken

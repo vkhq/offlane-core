@@ -141,9 +141,12 @@ import {
   stateOfFault,
   WRITES_NOTHING,
 } from '../../shared/folder/saving';
-import type {
-  FolderBefore,
-  MigrationState,
+import {
+  type FolderBefore,
+  MAX_SWAP_LIST_BYTES,
+  type MigrationState,
+  STAGED,
+  SWAP_LIST,
 } from '../../shared/folder/migrating';
 import {
   decideVersion,
@@ -1296,16 +1299,57 @@ export class FolderSaver {
     await this.#writer.save(`${SUPPORT}/${SUPPORT_FILES.folder}`, text);
   }
 
-  /** Finishes a swap a stop left, from its list; with `listedOnly`
-   *  false, also clears away what was left without one. */
-  #finishSwap(listedOnly: boolean): Promise<SwapFinished> {
+  /** Finishes a swap a stop left, from its list, and clears away what
+   *  was left without one. Only once the folder is known to be this
+   *  Mac's. */
+  #finishSwap(): Promise<SwapFinished> {
     return finishSwap(this.#deps.root, {
       ...(this.#deps.folderId !== undefined && {
         folderId: this.#deps.folderId,
       }),
       ...(this.#deps.migrateStep && { step: this.#deps.migrateStep }),
-      listedOnly,
     });
+  }
+
+  /**
+   * Where a swap's list is written, finishes the swap before anything
+   * reads the folder, if the folder is this Mac's: its own file is read
+   * from `support`, or from the new one while that is aside. Another
+   * Mac's folder is left exactly as it is, for the Mac it is used by, or
+   * for this one once it is taken on here. The state to set where the
+   * folder isn't opened further; null where it goes on.
+   */
+  async #finishOwnSwap(): Promise<FolderState | null> {
+    const root = this.#deps.root;
+    const list = await readNote(root, SWAP_LIST, MAX_SWAP_LIST_BYTES);
+    if (list === null) return null;
+    let file: FolderFile | null = null;
+    for (const dir of [SUPPORT, STAGED]) {
+      const text = await readNote(
+        path.join(root, dir),
+        SUPPORT_FILES.folder,
+        MAX_NOTE_BYTES,
+      );
+      if (text === null) continue;
+      try {
+        file = readFolderFile(JSON.parse(text));
+      } catch {
+        file = null;
+      }
+      break;
+    }
+    if (!file) return 'damaged';
+    if (this.#deps.folderId !== undefined && file.id !== this.#deps.folderId) {
+      return 'away';
+    }
+    const use = folderUse({
+      usedBy: file.usedBy,
+      thisMac: await this.#thisMac(),
+      workingCopy: this.#deps.workingCopy?.() ?? 'ok',
+    });
+    if (use.action === 'elsewhere') return 'elsewhere';
+    if (use.action === 'offer-restore') return 'restore';
+    return (await this.#finishSwap()) === 'stuck' ? 'damaged' : null;
   }
 
   async #thisMac(): Promise<string> {
@@ -1320,12 +1364,12 @@ export class FolderSaver {
     this.#cancelLook = null;
     this.#migration = null;
     // A swap a stop left half-done is finished before anything reads the
-    // folder; one that can't be is never guessed at. Only a listed swap is
-    // finished here, by whichever Mac looks: what is there without a list
-    // may be an update another Mac is making, and is cleared away only
-    // once the folder is known to be this Mac's.
-    const swap = await this.#finishSwap(true);
-    if (swap === 'stuck') return this.#setState('damaged');
+    // folder, by the Mac the folder is used by only; one that can't be is
+    // never guessed at. What is there without a list may be an update
+    // another Mac is making, and is cleared away only once the folder is
+    // known to be this Mac's, below.
+    const early = await this.#finishOwnSwap();
+    if (early) return this.#setState(early);
     await dropOldBefore(this.#deps.notes, this.#clock.now()).catch(() =>
       this.#log('Old copies of the Offlane folder couldn’t be deleted.'),
     );
@@ -1380,7 +1424,7 @@ export class FolderSaver {
       return this.#setState('elsewhere');
     }
     if (use.action === 'offer-restore') return this.#setState('restore');
-    if ((await this.#finishSwap(false)) === 'stuck') {
+    if ((await this.#finishSwap()) === 'stuck') {
       return this.#setState('damaged');
     }
     const kept = await beforeFor(

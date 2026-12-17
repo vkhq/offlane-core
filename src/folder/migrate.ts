@@ -44,6 +44,8 @@ import {
   type BeforeAbout,
   type BeforeFound,
   beforeToDrop,
+  goneName,
+  isGone,
   isStepCopy,
   latestBefore,
   MAX_SWAP_LIST_BYTES,
@@ -87,7 +89,10 @@ export type MigrateOp =
   | 'move-in'
   | 'write-version'
   | 'remove-list'
-  | 'clear';
+  | 'clear'
+  /** Once what is cleared away has its leftover name, before it is
+   *  emptied. */
+  | 'empty';
 
 /** Called before each step; for tests, which throw from it. */
 export type StepHook = (op: MigrateOp) => void | Promise<void>;
@@ -181,14 +186,15 @@ async function writeTop(root: string, name: string, text: string) {
 }
 
 /** Clears away what a stop left at the top of the Offlane folder: a list
- *  half written, a copy half made, and the copies the steps of an update
- *  before its last made. Only names this part uses. */
+ *  half written, a copy half made, the copies the steps of an update
+ *  before its last made, and what was being cleared away. Only names this
+ *  part uses. */
 async function clearLeftovers(root: string): Promise<void> {
   const names = await readdir(root).catch(() => [] as string[]);
   for (const name of names) {
     if (name.startsWith(`${SWAP_LIST}.`) && name.endsWith('.tmp')) {
       await rm(path.join(root, name), { force: true }).catch(() => {});
-    } else if (isStepCopy(name)) {
+    } else if (isStepCopy(name) || isGone(name)) {
       await rm(path.join(root, name), { recursive: true, force: true }).catch(
         () => {},
       );
@@ -288,22 +294,18 @@ export type SwapFinished =
  * whoever reads it next to find away. `folderId`, where known, must be the
  * list's: one written in another folder's place is never acted on.
  *
- * With `listedOnly`, only a swap whose list is written is finished, and
- * nothing is cleared away. Each step of a listed swap comes to the same
- * whichever Mac takes it, so any Mac may, even one that doesn't use the
- * folder; but what is there without a list may be an update another Mac
- * is still making, so it is cleared only by the Mac that uses the folder.
+ * Only the Mac the folder is used by calls this: another Mac writes
+ * nothing to it, and what is there may be an update the other is making.
  */
 export async function finishSwap(
   root: string,
-  options: { folderId?: string; step?: StepHook; listedOnly?: boolean } = {},
+  options: { folderId?: string; step?: StepHook } = {},
 ): Promise<SwapFinished> {
   const step = options.step ?? (() => {});
   if ((await kindAt(root).catch(() => 'missing' as const)) !== 'folder') {
     return 'nothing';
   }
   const text = await readNote(root, SWAP_LIST, MAX_SWAP_LIST_BYTES);
-  if (text === null && options.listedOnly) return 'nothing';
   let list: SwapList | null = null;
   if (text !== null) {
     try {
@@ -338,9 +340,6 @@ export async function finishSwap(
       staged: hasStaged,
       aside: hasAside,
     });
-    if (options.listedOnly && (next === 'nothing' || next === 'clear')) {
-      return finished ? 'finished' : 'nothing';
-    }
     switch (next) {
       case 'nothing':
         await clearLeftovers(root);
@@ -348,8 +347,8 @@ export async function finishSwap(
       case 'clear':
         try {
           await step('clear');
-          await rm(staged, { recursive: true, force: true });
-          await rm(aside, { recursive: true, force: true });
+          await clearAway(root, staged, step);
+          await clearAway(root, aside, step);
         } catch (error) {
           // Once a swap is done, what is left beside it is only cleared
           // away, and the next look tries again.
@@ -359,7 +358,18 @@ export async function finishSwap(
         continue;
       case 'move-aside':
         await step('move-aside');
-        await renameUnlessTaken(support, aside);
+        if (await renameUnlessTaken(support, aside)) {
+          // Read just before another run finished the swap, this one may
+          // have moved the new `support` aside: with the list gone, it is
+          // moved straight back, and the swap is over.
+          if (
+            (await kindAt(path.join(root, SWAP_LIST)).catch(() => 'other')) ===
+            'missing'
+          ) {
+            await rename(aside, support);
+            return 'finished';
+          }
+        }
         continue;
       case 'move-in':
         await step('move-in');
@@ -404,13 +414,34 @@ export async function finishSwap(
  *  where it goes, another Mac finishing the same swap took the step first,
  *  and the swap goes on from what is there now; where neither is there,
  *  the folder is away, and that is said. */
-async function renameUnlessTaken(from: string, to: string): Promise<void> {
+async function renameUnlessTaken(from: string, to: string): Promise<boolean> {
   try {
     await rename(from, to);
+    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     if ((await kindAt(to).catch(() => 'missing')) !== 'folder') throw error;
+    return false;
   }
+}
+
+/** Clears a folder of the swap away. It is first given a hidden name of
+ *  its own, and only then emptied, so nothing moved to its place later
+ *  can land on a folder half emptied. One gone already is no matter. */
+async function clearAway(
+  root: string,
+  at: string,
+  step: StepHook,
+): Promise<void> {
+  const gone = path.join(root, goneName(randomBytes(6).toString('hex')));
+  try {
+    await rename(at, gone);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  await step('empty');
+  await rm(gone, { recursive: true, force: true });
 }
 
 // ---- Copies kept on this Mac
